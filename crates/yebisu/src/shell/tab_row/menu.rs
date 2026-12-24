@@ -111,7 +111,13 @@ impl Smoke {
 
     /// A second tap on a tab's label renames it (the first moved there);
     /// on Herdr 2 only a document tab (#144 D3), `begin_rename` says why.
-    pub(super) fn tab_double_tap(&mut self, host: &str, id: &str, boot: &str, generation: u64) {
+    pub(in crate::shell) fn tab_double_tap(
+        &mut self,
+        host: &str,
+        id: &str,
+        boot: &str,
+        generation: u64,
+    ) {
         let target = RenameTarget {
             host: host.to_owned(),
             kind: self.terminal.herdr_kind(),

@@ -26,6 +26,7 @@ fn point(action: EntryAction, place: Place, enabled: bool) -> EntryPoint {
 
 fn overflow_action(item: OverflowItem) -> Option<EntryAction> {
     match item {
+        OverflowItem::Compose => Some(EntryAction::Compose),
         OverflowItem::Paste => Some(EntryAction::Paste),
         OverflowItem::PasteImage => Some(EntryAction::PasteImage),
         OverflowItem::SelectText => Some(EntryAction::Select),
@@ -43,7 +44,10 @@ fn overflow_action(item: OverflowItem) -> Option<EntryAction> {
         | OverflowItem::NextPane
         | OverflowItem::ZoomPane
         | OverflowItem::ClosePane
-        | OverflowItem::ResizePanes => None,
+        | OverflowItem::ResizePanes
+        | OverflowItem::PaneMap
+        | OverflowItem::FitTab
+        | OverflowItem::KeepSize => None,
     }
 }
 
@@ -110,6 +114,12 @@ fn frame_entry_points(state: &ChromeState, out: &mut Vec<EntryPoint>) {
         out.push(point(EntryAction::Reconnect, Place::StatusBar, true));
     }
     out.push(point(EntryAction::Shortcuts, Place::StatusBar, true));
+    for place in [Place::StatusBar, Place::MenuBar, Place::Keyboard] {
+        out.push(EntryPoint {
+            reason: (!state.connected).then_some(overflow_menu::NOT_CONNECTED),
+            ..point(EntryAction::Compose, place, state.connected)
+        });
+    }
     if state.sidebar_forced {
         // The status bar hides "Show sidebar" while the width forces the
         // rail; the rail's own toggle carries the reason.
@@ -223,6 +233,7 @@ pub(crate) fn required_entry_actions(state: &ChromeState) -> Vec<EntryAction> {
         EntryAction::Split,
         EntryAction::Shortcuts,
         EntryAction::ToggleSidebar,
+        EntryAction::Compose,
         // Issue 140: the Host menu, a host row's long press and Shortcuts.
         EntryAction::ForwardPort,
     ]);

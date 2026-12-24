@@ -39,7 +39,7 @@ impl Template {
     }
 
     /// The cleaned text, without the photos.
-    pub(super) fn text(&self) -> &str {
+    pub fn text(&self) -> &str {
         &self.text
     }
 

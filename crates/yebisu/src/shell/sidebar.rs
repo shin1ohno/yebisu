@@ -17,6 +17,7 @@ use std::{
 
 pub(crate) mod agent_icon;
 pub(crate) mod agent_menu;
+pub(crate) mod family_rows;
 pub(crate) mod forward_row;
 pub(crate) mod grouping;
 pub(crate) mod icons;
@@ -25,6 +26,7 @@ pub(crate) mod model;
 pub(crate) mod pins;
 mod section;
 pub(crate) mod target;
+pub(crate) mod terminals;
 pub(crate) mod view;
 
 /// AGENTS row height in points (SidebarSpec 5).
@@ -65,6 +67,8 @@ pub(crate) struct SidebarState {
     pins: RefCell<pins::Pins>,
     pin_store: pins::Store,
     pub(in crate::shell) agent_menu: Option<agent_menu::AgentMenu>,
+    /// The agents whose helpers are folded away (`family_rows.rs`).
+    pub(in crate::shell) folded: BTreeSet<AgentIdentity>,
 }
 
 #[derive(Debug, Default)]
@@ -113,6 +117,7 @@ impl SidebarState {
         self.forget(host, HerdrKind::Herdr2);
         self.collapsed_hosts.remove(host);
         self.host_order.retain(|saved| saved != host);
+        self.folded.retain(|id| id.host != host);
         if self.selected_host == host {
             self.selected_host.clear();
         }

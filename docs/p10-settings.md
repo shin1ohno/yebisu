@@ -46,6 +46,15 @@ before reconnect handling. A UIKit BackgroundTask spans the durable write,
 including an already-running write. Foreground retries unsaved state. A process
 terminated before atomic rename keeps the previous complete file. A corrupt or
 unknown-version file remains untouched and is reported, never silently reset.
+
+The key bar has a file of its own, `yebisu-key-rows.json`, on the same thread and
+under the same rules (`settings/key_rows.rs`): the settings file is refused above
+4096 bytes, by older builds too, and snippets can be longer. It is written only
+after a person changes a key; without it the default keys show. Key names, actions
+and fields of a later build at the same version are kept and written back. A file
+that cannot be read is replaced only by the button in Settings › Key bar. Snippets
+are plain text in the app container, so the key editor says not to save a password.
+
 The settings sheet and its visual prerequisites remain P11, not fake P10 controls.
 
 ## Measured sheet prerequisite closure (A4, corrected after D1)

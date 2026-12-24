@@ -9,8 +9,14 @@
 //! under its 206 pt minimum there with Japanese input (#265). A hardware
 //! keyboard alone shows neither (#229).
 
-use super::keys::{self, Key, Slot};
+use super::keys;
 use gpui::Modifiers;
+use std::borrow::Cow;
+use yebisu_parity::key_rows::{self, KeyRows};
+pub(crate) use yebisu_parity::key_rows::{Button, Item};
+
+/// The last entry of the … menu, which opens Settings › Key bar.
+pub(crate) const EDIT_KEYS: &str = "Edit keys…";
 
 /// Where the software keyboard is: herdr-uikit's `KeyboardPlacement`, as
 /// a host type the tests can set.
@@ -130,24 +136,6 @@ pub(crate) fn settle(
     }
 }
 
-/// One key button: its key, item id and latch state.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Button {
-    pub(crate) id: u32,
-    pub(crate) key: &'static Key,
-    pub(crate) selected: bool,
-}
-
-/// One item of the row or the bar.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) enum Item {
-    Key(Button),
-    /// The flick arrow key: up, down, left and right.
-    Arrows([Button; 4]),
-    /// The … menu's entries.
-    More(Vec<Button>),
-}
-
 /// The keys in herdr-uikit's shape: the accessory row's items or the bar's
 /// groups, the other empty; both empty when no keys must show.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -156,6 +144,8 @@ pub(crate) struct Model {
     pub(crate) row: Vec<Item>,
     pub(crate) leading: Vec<Vec<Item>>,
     pub(crate) trailing: Vec<Vec<Item>>,
+    /// The … menu's entries.
+    pub(crate) menu: Vec<Button>,
 }
 
 impl Model {
@@ -166,81 +156,102 @@ impl Model {
             .chain(self.leading.iter().chain(&self.trailing).flatten())
     }
 
-    /// The keys drawn selected (latched), in order.
+    /// The keys drawn selected (latched), in order; only built-in keys latch.
     pub(crate) fn selected(&self) -> Vec<&'static str> {
         self.items()
             .filter_map(|item| match item {
-                Item::Key(button) if button.selected => Some(button.key.name),
+                Item::Key(Button {
+                    name: Cow::Borrowed(name),
+                    selected: true,
+                    ..
+                }) => Some(*name),
                 _ => None,
             })
             .collect()
     }
+
+    /// How many keys the … menu has; none without its button (qa.state).
+    #[cfg(any(all(target_os = "ios", target_abi = "sim"), test))]
+    pub(crate) fn menu_keys(&self) -> usize {
+        if self.items().any(|item| *item == Item::More) {
+            self.menu.len()
+        } else {
+            0
+        }
+    }
+
+    /// The … menu as UIKit shows it: the person's keys, then Edit keys….
+    pub(crate) fn menu_entries(&self) -> Vec<MenuEntry> {
+        self.menu
+            .iter()
+            .map(|button| MenuEntry {
+                id: button.id,
+                title: button.accessibility_label.to_string(),
+                symbol: button.symbol,
+                identifier: bar_id(&button.name),
+            })
+            .chain([MenuEntry {
+                id: key_rows::EDIT_ID,
+                title: EDIT_KEYS.into(),
+                symbol: Some("slider.horizontal.3"),
+                identifier: bar_id("edit"),
+            }])
+            .collect()
+    }
 }
 
-/// The keys for `layout` (none for `None`), with `latch` drawn selected.
-pub(crate) fn model(layout: Option<Layout>, latch: Modifiers) -> Model {
+/// One entry of the … menu.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct MenuEntry {
+    pub(crate) id: u32,
+    pub(crate) title: String,
+    pub(crate) symbol: Option<&'static str>,
+    pub(crate) identifier: String,
+}
+
+/// The row's and the bar's QA identifier of the key `name`.
+pub(crate) fn bar_id(name: &str) -> String {
+    format!("key-bar-{name}")
+}
+
+/// The keys of `rows` for `layout` (none for `None`), with `latch` drawn
+/// selected.
+pub(crate) fn model(rows: &KeyRows, layout: Option<Layout>, latch: Modifiers) -> Model {
     let Some(layout) = layout else {
         return Model::default();
     };
-    let button = |index: usize| {
-        keys::ALL.get(index).map(|key| Button {
-            id: keys::id(index),
-            key,
-            selected: match key.action {
-                keys::Action::Control => latch.control,
-                keys::Action::Alt => latch.alt,
-                keys::Action::Command => latch.platform,
-                _ => false,
-            },
-        })
+    let surface = match layout {
+        Layout::Row => key_rows::Surface::Row,
+        Layout::Bar => key_rows::Surface::Bar,
     };
-    let buttons = |indices: &[usize]| -> Vec<Button> {
-        indices.iter().filter_map(|&index| button(index)).collect()
-    };
-    let item = |slot: &Slot, menu: &[usize]| -> Option<Item> {
-        match *slot {
-            Slot::Key(index) => button(index).map(Item::Key),
-            Slot::Arrows => {
-                let [up, down, left, right] = keys::ARROWS.map(button);
-                Some(Item::Arrows([up?, down?, left?, right?]))
-            }
-            Slot::More => Some(Item::More(buttons(menu))),
-        }
-    };
-    let items = |slots: &[Slot], menu: &[usize]| -> Vec<Item> {
-        slots.iter().filter_map(|slot| item(slot, menu)).collect()
-    };
-    let groups = |groups: &[&[Slot]]| -> Vec<Vec<Item>> {
-        groups
-            .iter()
-            .map(|group| items(group, &keys::BAR_MENU))
-            .collect()
+    let view = key_rows::view(rows, surface, keys::mods(latch));
+    let model = Model {
+        layout: Some(layout),
+        menu: view.menu,
+        ..Model::default()
     };
     match layout {
         Layout::Row => Model {
-            layout: Some(layout),
-            row: items(&keys::ROW, &keys::ROW_MENU),
-            ..Model::default()
+            row: view.leading.into_iter().flatten().collect(),
+            ..model
         },
         Layout::Bar => Model {
-            layout: Some(layout),
-            leading: groups(&keys::BAR_LEADING),
-            trailing: groups(&keys::BAR_TRAILING),
-            ..Model::default()
+            leading: view.leading,
+            trailing: view.trailing,
+            ..model
         },
     }
 }
 
-/// The row's and the bar's QA identifier of `key`.
-pub(crate) fn bar_id(key: &Key) -> String {
-    format!("key-bar-{}", key.name)
-}
-
 #[cfg(target_os = "ios")]
 mod uikit {
-    use super::{Button, Item, Model, bar_id, keys};
+    use super::{Button, Item, Model, bar_id};
     use herdr_uikit::{
         KeyboardAccessory, KeyboardArrows, KeyboardBar, KeyboardBarItem, KeyboardBarMenuEntry,
+    };
+    use yebisu_parity::key_rows::{
+        MORE_ID,
+        catalog::{ARROWS_LABEL, ARROWS_NAME, MORE_LABEL, MORE_NAME, MORE_SYMBOL, MORE_TITLE},
     };
 
     /// Which surface an item is for: the row shows words, the bar symbols.
@@ -253,53 +264,57 @@ mod uikit {
     fn key(button: &Button, on: On) -> KeyboardBarItem {
         let symbol = match on {
             // A key without a label (Hide) shows its symbol on the row too.
-            On::Row if !button.key.label.is_empty() => None,
-            _ => button.key.symbol.map(Into::into),
+            On::Row if !button.label.is_empty() => None,
+            _ => button.symbol.map(Into::into),
         };
         KeyboardBarItem {
             id: button.id,
-            title: button.key.label.into(),
+            title: button.label.to_string(),
             symbol,
-            accessibility_label: button.key.accessibility_label.into(),
-            identifier: bar_id(button.key),
+            accessibility_label: button.accessibility_label.to_string(),
+            identifier: bar_id(&button.name),
             selected: button.selected,
             menu: Vec::new(),
             arrows: None,
         }
     }
 
-    fn item(item: &Item, on: On) -> KeyboardBarItem {
+    fn item(item: &Item, model: &Model, on: On) -> KeyboardBarItem {
         match item {
             Item::Key(button) => key(button, on),
-            Item::Arrows([up, down, left, right]) => KeyboardBarItem {
-                id: up.id,
-                title: String::new(),
-                symbol: None,
-                accessibility_label: keys::ARROWS_LABEL.into(),
-                identifier: format!("key-bar-{}", keys::ARROWS_NAME),
+            Item::Arrows(arrows) => {
+                let [up, down, left, right] = arrows.as_ref();
+                KeyboardBarItem {
+                    id: up.id,
+                    title: String::new(),
+                    symbol: None,
+                    accessibility_label: ARROWS_LABEL.into(),
+                    identifier: bar_id(ARROWS_NAME),
+                    selected: false,
+                    menu: Vec::new(),
+                    arrows: Some(KeyboardArrows {
+                        up: up.id,
+                        down: down.id,
+                        left: left.id,
+                        right: right.id,
+                    }),
+                }
+            }
+            Item::More => KeyboardBarItem {
+                id: MORE_ID,
+                title: MORE_TITLE.into(),
+                symbol: (on == On::Bar).then(|| MORE_SYMBOL.into()),
+                accessibility_label: MORE_LABEL.into(),
+                identifier: bar_id(MORE_NAME),
                 selected: false,
-                menu: Vec::new(),
-                arrows: Some(KeyboardArrows {
-                    up: up.id,
-                    down: down.id,
-                    left: left.id,
-                    right: right.id,
-                }),
-            },
-            Item::More(entries) => KeyboardBarItem {
-                id: u32::MAX,
-                title: keys::MORE_TITLE.into(),
-                symbol: (on == On::Bar).then(|| keys::MORE_SYMBOL.into()),
-                accessibility_label: keys::MORE_LABEL.into(),
-                identifier: format!("key-bar-{}", keys::MORE_NAME),
-                selected: false,
-                menu: entries
-                    .iter()
-                    .map(|button| KeyboardBarMenuEntry {
-                        id: button.id,
-                        title: button.key.accessibility_label.into(),
-                        symbol: button.key.symbol.map(Into::into),
-                        identifier: bar_id(button.key),
+                menu: model
+                    .menu_entries()
+                    .into_iter()
+                    .map(|entry| KeyboardBarMenuEntry {
+                        id: entry.id,
+                        title: entry.title,
+                        symbol: entry.symbol.map(Into::into),
+                        identifier: entry.identifier,
                     })
                     .collect(),
                 arrows: None,
@@ -311,7 +326,7 @@ mod uikit {
         let groups = |groups: &[Vec<Item>]| -> Vec<Vec<KeyboardBarItem>> {
             groups
                 .iter()
-                .map(|group| group.iter().map(|it| item(it, On::Bar)).collect())
+                .map(|group| group.iter().map(|it| item(it, model, On::Bar)).collect())
                 .collect()
         };
         KeyboardBar {
@@ -322,7 +337,11 @@ mod uikit {
 
     pub(crate) fn row(model: &Model) -> KeyboardAccessory {
         KeyboardAccessory {
-            items: model.row.iter().map(|it| item(it, On::Row)).collect(),
+            items: model
+                .row
+                .iter()
+                .map(|it| item(it, model, On::Row))
+                .collect(),
         }
     }
 }

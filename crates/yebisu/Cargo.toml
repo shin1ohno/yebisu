@@ -49,6 +49,8 @@ gpui.workspace = true
 # Named only to match the SDK's typed device-key errors in key_ops/provider.rs.
 sheprd-credentials.workspace = true
 herdr-uikit.workspace = true
+# The photo picker and dictation of the compose sheet.
+yebisu-native = { path = "../yebisu-native" }
 # Polls herdr-uikit's NativeSearchEvents (a futures::Stream) in shell/search.rs;
 # the same version and features herdr-uikit already builds.
 futures = { version = "0.3.34", default-features = false, features = ["std"] }

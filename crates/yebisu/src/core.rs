@@ -61,6 +61,9 @@ mod history_tests;
 mod history_transport;
 #[cfg(test)]
 mod image_tests;
+mod keep;
+pub(crate) use keep::rule as size_rule;
+pub(crate) mod kin;
 #[cfg(test)]
 mod leftover_space_tests;
 #[cfg(all(test, unix))]
@@ -78,11 +81,13 @@ mod pane_tree_tests;
 #[cfg(test)]
 mod pane_worker_tests;
 mod paste;
+pub(crate) use paste::{Render, Upload};
 mod paste_path;
 #[cfg(test)]
 pub(crate) mod paste_test_support;
 #[cfg(any(target_os = "ios", test))]
 mod poll;
+pub(crate) mod preview;
 #[cfg(test)]
 pub(crate) mod publication_probe;
 #[cfg(test)]
@@ -144,10 +149,12 @@ pub(crate) enum Command {
     PutImage {
         destination: Destination,
         ticket: crate::handoff_ticket::PasteTicket,
-        bytes: Vec<u8>,
+        upload: Upload,
         reply: SyncSender<PasteOutcome>,
     },
     Resize(Size),
+    /// Fit to iPad: the drawn tab takes this iPad's size (`keep.rs`).
+    TakeSize,
     Split,
     SplitInDirection(bool),
     NewTab,
@@ -222,7 +229,7 @@ pub(super) struct Queued {
 
 pub(crate) struct PasteOutcome {
     pub serial: u64,
-    pub result: Result<crate::handoff_ticket::Queued, String>,
+    pub result: Result<crate::handoff_ticket::Queued, crate::handoff_ticket::PasteError>,
 }
 
 /// The terminal panes and title that C2's tab row can draw for one tab.
@@ -348,6 +355,8 @@ pub(crate) struct Discovery {
     unanswered: std::collections::BTreeSet<String>,
     /// The answering `space-<ms>` spaces, for Close Space (#249 B).
     listed: std::collections::BTreeMap<String, Listed>,
+    /// What the last list of each answering space says of its terminals.
+    facts: kin::SessionFacts,
     /// The answering sessions' terminals that a Herdr client pinned.
     pinned: std::collections::BTreeMap<String, agent_labels::Pinned>,
 }
@@ -497,12 +506,14 @@ impl Session {
     ) -> crate::Result<Self> {
         let host = target.host.clone();
         let name = target.name.clone();
+        let screens = preview::PreviewMailbox::default();
         let statuses = status::StatusMailbox::default();
         let sessions = Arc::new(Mutex::new(SessionLists {
             published: Default::default(),
             discovery,
             current: name.clone(),
             notice: None,
+            previews: screens.clone(),
             statuses: statuses.clone(),
         }));
         let worker_sessions = sessions.clone();
@@ -569,6 +580,14 @@ impl Session {
                         .inspect_err(|error| tracing::warn!(%error, "Herdr 2 status poll"))
                         .ok()
                     });
+                    let _previews = preview::PreviewThread::start(
+                        &backend,
+                        screens.clone(),
+                        shared.clone(),
+                        stopped.clone(),
+                    )
+                    .inspect_err(|error| tracing::warn!(%error, "Herdr 2 previews"))
+                    .ok();
                     // The official app's document is the `default` core's
                     // (#144 Design A); its reader is dropped with the worker.
                     let use_doc = target.name == "default";

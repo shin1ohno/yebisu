@@ -59,6 +59,11 @@ pub enum DictateFailure {
 }
 
 /// The words of one dictation.
+///
+/// Apple's recognizer has two habits. On the device it can start again from
+/// nothing after a pause, without a word about it; and after it said that an
+/// utterance is over, its next text can still have that utterance in it. Both
+/// would lose or repeat words, so `partial` looks for them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Transcript {
     /// The segments before the last one that ended.
@@ -76,14 +81,27 @@ impl Transcript {
     /// text must stay; an empty one keeps the last result.
     pub fn partial(&mut self, text: &str, segment_end: bool) -> Result<()> {
         let text = self.admit(text)?;
+        if restarted(&self.live, &text) {
+            self.settle();
+        }
+        if self.live.is_empty() && goes_on(&self.last, &text) {
+            self.last.clear();
+        }
         if !segment_end || !text.is_empty() {
             self.live = text;
         }
-        if segment_end && !self.live.is_empty() {
+        if segment_end {
+            self.settle();
+        }
+        Ok(())
+    }
+
+    /// Keeps the live words: what comes next is after them.
+    fn settle(&mut self) {
+        if !self.live.is_empty() {
             self.settled = joined(&self.settled, &self.last);
             self.last = std::mem::take(&mut self.live);
         }
-        Ok(())
     }
 
     /// Takes the last text of the dictation; an empty one keeps the last
@@ -124,17 +142,39 @@ fn joined(before: &str, after: &str) -> String {
 /// True when two results differ only in capitals, spaces and punctuation,
 /// which a recognizer adds at the end.
 fn same_words(one: &str, other: &str) -> bool {
-    fn letters(text: &str) -> impl Iterator<Item = char> {
-        text.chars()
-            .filter(|c| {
-                !c.is_whitespace()
-                    && !c.is_control()
-                    && !c.is_ascii_punctuation()
-                    && !"、。，．！？…،؟".contains(*c)
-            })
-            .flat_map(char::to_lowercase)
-    }
     letters(one).eq(letters(other))
+}
+
+/// The letters of a text, without what a recognizer adds later.
+fn letters(text: &str) -> impl Iterator<Item = char> {
+    text.chars()
+        .filter(|c| {
+            !c.is_whitespace()
+                && !c.is_control()
+                && !c.is_ascii_punctuation()
+                && !"、。，．！？…،؟".contains(*c)
+        })
+        .flat_map(char::to_lowercase)
+}
+
+/// True when `new` is the utterance `ended` with more words after it.
+fn goes_on(ended: &str, new: &str) -> bool {
+    let mut new = letters(new);
+    letters(ended).next().is_some()
+        && letters(ended).all(|letter| new.next() == Some(letter))
+        && new.next().is_some()
+}
+
+/// True when `new` is no later form of `old`: a recognizer changes words, but
+/// it does not drop half of what it heard and begin with other words.
+fn restarted(old: &str, new: &str) -> bool {
+    let shared = letters(old)
+        .zip(letters(new))
+        .take_while(|(a, b)| a == b)
+        .count();
+    let (before, after) = (letters(old).count(), letters(new).count());
+    // A short text can turn into anything.
+    before >= 8 && after > 0 && after * 2 <= before && shared * 2 < after.max(2)
 }
 
 /// What goes between dictated text and the characters beside it: one space

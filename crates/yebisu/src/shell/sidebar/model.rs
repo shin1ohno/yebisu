@@ -2,7 +2,7 @@
 //! the view draws it. Owner: L3.
 use super::{
     AgentIdentity, AgentRow, Observed, SidebarState, agent_icon::AgentIcon, agent_order,
-    agent_order_in, display_name,
+    agent_order_in, display_name, terminals::HostTerminal,
 };
 use crate::{
     board::snapshot,
@@ -218,6 +218,12 @@ pub(crate) struct AgentLine {
 }
 
 impl AgentLine {
+    /// Its own tab is in a space of this host. A helper without one still
+    /// counts in the space of the agent that started it.
+    pub(crate) fn in_tab(&self) -> bool {
+        self.row.tab > 0
+    }
+
     pub(crate) fn place(&self, host: &HostName) -> String {
         match &self.space {
             Some(space) => format!("{space} · {host}"),
@@ -237,6 +243,8 @@ pub(crate) struct HostEntry {
     pub(crate) generation: u64,
     pub(crate) spaces: Vec<SpaceEntry>,
     pub(crate) agents: Vec<AgentLine>,
+    /// Every terminal it listed, plain shells included (`terminals.rs`).
+    pub(crate) terminals: Vec<HostTerminal>,
 }
 
 impl HostEntry {
@@ -252,6 +260,7 @@ impl HostEntry {
             generation: 0,
             spaces: Vec::new(),
             agents: Vec::new(),
+            terminals: Vec::new(),
         }
     }
 
@@ -404,7 +413,7 @@ pub(crate) fn blocked_reason(agent: &ClientShellAgent) -> Option<String> {
         .find_map(|(_, reason)| safe_caption(reason))
 }
 
-fn space_name(number: usize, label: &str) -> String {
+pub(super) fn space_name(number: usize, label: &str) -> String {
     safe_caption(label).unwrap_or_else(|| format!("Space {number}"))
 }
 

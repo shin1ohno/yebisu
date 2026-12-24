@@ -14,7 +14,30 @@ fn listens(source: &str) -> bool {
     ["LongPressEvent", "TouchDragEvent", "PinchEvent"]
         .iter()
         .any(|event| code.contains(event))
-        || (code.contains("yebisu_parity") && code.contains("gesture"))
+        || code.split("yebisu_parity::").skip(1).any(names_gestures)
+}
+
+/// Whether the path after `yebisu_parity::` is its `gesture` module, alone or
+/// in a group. Another word with "gesture" in it (`fresh_gesture`) is not.
+fn names_gestures(path: &str) -> bool {
+    let path = path.trim_start();
+    let Some(group) = path.strip_prefix('{') else {
+        return path.starts_with("gesture");
+    };
+    let mut depth = 1;
+    let group: String = group
+        .chars()
+        .take_while(|c| {
+            depth += match c {
+                '{' => 1,
+                '}' => -1,
+                _ => 0,
+            };
+            depth > 0
+        })
+        .collect();
+    let mut words = group.split(|c: char| !c.is_alphanumeric() && c != '_');
+    words.any(|word| word == "gesture")
 }
 
 fn listeners(root: &Path, directory: &Path, found: &mut BTreeSet<String>) {
@@ -44,6 +67,17 @@ fn review_10764749991_every_touch_gesture_has_a_help_row() {
     let mut found = BTreeSet::new();
     listeners(&root, &root, &mut found);
     assert!(found.len() >= 7, "the scan finds the handlers: {found:?}");
+    for known in [
+        "edit_menu_gestures.rs",
+        "shell/compact/pager.rs",
+        "shell/header_swipe.rs",
+        "shell/hosts_sheet/delete_view.rs",
+        "shell/inbox/gesture.rs",
+        "shell/key_band/quick.rs",
+        "shell/swipe.rs",
+    ] {
+        assert!(found.contains(known), "the scan misses {known}");
+    }
     let named: BTreeSet<_> = GESTURES.iter().map(|row| row.handled_in.into()).collect();
     let missing: Vec<_> = found.difference(&named).collect();
     assert!(missing.is_empty(), "add a row to GESTURES for {missing:?}");

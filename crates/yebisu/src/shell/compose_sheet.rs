@@ -1,21 +1,442 @@
 //! Compose: a longer text, photos and dictation, sent as one paste
-//! (docs/parity.md). The rules are in `yebisu_parity::compose`.
-use crate::app::Smoke;
-use gpui::{AnyElement, Context, Window};
+//! (docs/parity.md). The rules are in `yebisu_parity::compose`: a `Composer`
+//! is the open sheet, and the `Desk` has the drafts and sends the messages.
+//!
+//! While the sheet is open the terminal receives nothing: the message field
+//! has the window focus and the terminal's input is detached and fenced, as
+//! for the other sheets (`KeyOwner::ComposeSheet`, `footer/keys.rs`).
+mod field;
+mod host_files;
+mod lines;
+mod media;
+mod photos;
+mod send;
+pub(crate) mod services;
+mod view;
+
+pub(crate) use field::ComposeField;
+use field::FieldEvent;
+
+use crate::{
+    app::Smoke,
+    handoff::Payload,
+    shell::{HerdrKind, herdr2_frame::ConnectionKey, sidebar::agent_icon::AgentIcon},
+    terminal::InputTarget,
+    terminal_input::Destination,
+};
+use gpui::{AppContext as _, Context, Entity, Keystroke, Subscription, Window};
+use sheprd_client::protocol::AgentStatus;
+use sheprd_core_client::wire::StatusState;
+use std::time::Instant;
+use yebisu_parity::compose::{Desk, DictationId, DraftKey, Effect, Msg, Reader, Target, clean};
+
+pub(crate) const LABEL: &str = "Compose";
+/// The hardware key that opens the sheet, and closes it again.
+pub(crate) const SHORTCUT: &str = "⌘E";
+/// How long a tap waits for the pane that comes into view.
+const PANE_WAIT_MS: u64 = 3_000;
+const NO_TERMINAL: &str = "Compose needs a connected terminal";
 
 /// The open sheet, the drafts and the message on its way.
-#[derive(Debug, Default)]
-pub(crate) struct ComposeState {}
+#[derive(Default)]
+pub(crate) struct ComposeState {
+    pub(crate) desk: Desk,
+    open: Option<OpenSheet>,
+    sending: Option<send::Sending>,
+    photos: photos::Photos,
+    pub(crate) services: services::Services,
+    /// The photo picker, or the photos of it that still load.
+    picking: Option<media::Picking>,
+    /// The dictation whose words the sheet takes.
+    dictating: Option<DictationId>,
+    /// The picker closed: the next frame gives the field the keyboard.
+    refocus: bool,
+    /// How a photo gets to a Herdr 1 host; `None` is over SSH.
+    pub(crate) host_files: Option<host_files::Put>,
+    /// Where the times that the desk gets begin.
+    clock: Option<Instant>,
+    keys: Option<Subscription>,
+    /// Compose was tapped at this time, while the pane changed.
+    wanted: Option<u64>,
+}
 
-impl Smoke {
-    /// Runs on the 33 ms app timer.
-    pub(crate) fn poll_compose(&mut self, _cx: &mut Context<Self>) {}
+struct OpenSheet {
+    field: Entity<ComposeField>,
+    /// The terminal that the sheet was opened for.
+    target: Target,
+    /// The agent or the tab that the message goes to.
+    name: String,
+    /// Discard was tapped once; the next tap deletes the draft.
+    discarding: bool,
+    /// Why Paste or a photo did not work.
+    notice: Option<String>,
+    _events: Subscription,
+    _changes: Subscription,
+}
 
-    pub(crate) fn render_compose(
-        &mut self,
-        _window: &mut Window,
-        _cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        None
+impl std::fmt::Debug for ComposeState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // Never the text: a draft can hold a secret.
+        f.debug_struct("ComposeState")
+            .field("open", &self.open.is_some())
+            .field("drafts", &self.desk.drafts().len())
+            .field("sending", &self.desk.sending())
+            .finish_non_exhaustive()
     }
 }
+
+/// The program in the terminal in front.
+struct Program {
+    /// yebisu's name of a known agent.
+    app: Option<&'static str>,
+    /// True when any agent runs there.
+    agent: bool,
+    /// The agent waits for an answer to a question or a permission.
+    asks: bool,
+    name: Option<String>,
+}
+
+fn target_of(destination: &Destination) -> Target {
+    Target {
+        generation: destination.generation,
+        boot: destination.boot.clone(),
+        target: match &destination.target {
+            InputTarget::Pane(id) => format!("pane:{id}"),
+            InputTarget::Popup(id) => format!("popup:{id}"),
+        },
+    }
+}
+
+/// A name from a host on one line, short enough for the title.
+fn title_name(name: &str) -> Option<String> {
+    let start: String = name.chars().take(200).collect();
+    let line = clean(&start).replace(['\n', '\t'], " ");
+    let line: String = line.trim().chars().take(40).collect();
+    (!line.is_empty()).then_some(line)
+}
+
+impl Smoke {
+    pub(crate) fn compose_open(&self) -> bool {
+        self.shell.compose.open.is_some()
+    }
+
+    /// The message field of the open sheet.
+    pub(crate) fn compose_field(&self) -> Option<Entity<ComposeField>> {
+        self.shell
+            .compose
+            .open
+            .as_ref()
+            .map(|open| open.field.clone())
+    }
+
+    /// The terminal in front, also while a sheet covers it. While its next
+    /// frame is on the way, after a resize, the pane that has the focus counts.
+    fn compose_destination(&self) -> Option<Destination> {
+        if !self.terminal.open || self.terminal.navigating.is_some() {
+            return None;
+        }
+        let live = &self.terminal.live;
+        let generation = self.terminal.link.generation;
+        crate::terminal_input::destination(live, generation).or_else(|| {
+            let snapshot = live.snapshot.as_ref()?;
+            crate::terminal_input::frame_pending(live).then_some(Destination {
+                generation,
+                epoch: live.input_epoch,
+                boot: snapshot.boot_id.clone(),
+                target: InputTarget::Pane(snapshot.focused_pane_id.clone()?),
+            })
+        })
+    }
+
+    /// The draft of the terminal in front belongs to its host and pane.
+    fn compose_key(&self, target: &Target) -> DraftKey {
+        let connection = ConnectionKey::of(&self.terminal);
+        let kind = match connection.kind {
+            HerdrKind::Herdr1 => 1,
+            HerdrKind::Herdr2 => 2,
+        };
+        DraftKey {
+            host: format!("{kind}:{}", connection.host),
+            target: target.target.clone(),
+        }
+    }
+
+    /// True when the terminal in front has a draft.
+    pub(crate) fn compose_has_draft(&self) -> bool {
+        self.compose_destination().is_some_and(|destination| {
+            let key = self.compose_key(&target_of(&destination));
+            self.shell.compose.desk.drafts().get(&key).is_some()
+        })
+    }
+
+    /// The agent in the pane, as its host reported it last.
+    fn compose_program(&self, destination: &Destination) -> Program {
+        let mut program = Program {
+            app: None,
+            agent: false,
+            asks: false,
+            name: None,
+        };
+        let InputTarget::Pane(pane) = &destination.target else {
+            return program;
+        };
+        if let Some(core) = &self.terminal.core {
+            let statuses = core.statuses().unwrap_or_default();
+            let status = statuses
+                .iter()
+                .find(|status| status.address == *pane)
+                .and_then(|status| status.status.as_ref());
+            if let Some(status) = status {
+                let icon = AgentIcon::from_app(Some(&status.app));
+                program.agent = true;
+                program.app = Some(icon.label());
+                program.asks = status.state == StatusState::Blocked
+                    && matches!(status.kind.as_deref(), Some("question" | "permission"));
+                program.name = title_name(&status.title).or_else(|| title_name(&status.app));
+            }
+        } else if let Some(agent) = crate::board::snapshot(&self.terminal.live)
+            .and_then(|snapshot| snapshot.agents.iter().find(|agent| agent.pane_id == *pane))
+        {
+            program.agent = true;
+            program.app = Some(AgentIcon::of_agent(agent).label());
+            program.asks = agent.agent_status == AgentStatus::Blocked;
+            program.name = [&agent.name, &agent.display_agent, &agent.agent]
+                .into_iter()
+                .flatten()
+                .find_map(|name| title_name(name));
+        }
+        program
+    }
+
+    /// Milliseconds since the first call, for the desk.
+    fn compose_now(&mut self, cx: &Context<Self>) -> u64 {
+        let now = cx.background_executor().now();
+        let start = *self.shell.compose.clock.get_or_insert(now);
+        u64::try_from(now.saturating_duration_since(start).as_millis()).unwrap_or(u64::MAX)
+    }
+
+    /// Opens the sheet for the terminal in front, with its draft. Another
+    /// sheet, a search or no terminal opens nothing.
+    pub(crate) fn open_compose(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.input_modal() || self.find.is_some() || self.search_open() || self.rename_open() {
+            return;
+        }
+        self.shell.compose.wanted = None;
+        if self.terminal.open && self.terminal.navigating.is_some() {
+            // The message is for the pane that comes, not for the one that goes.
+            self.shell.compose.wanted = Some(self.compose_now(cx));
+            return;
+        }
+        let Some(destination) = self.compose_destination() else {
+            self.terminal.live.status = NO_TERMINAL.into();
+            cx.notify();
+            return;
+        };
+        let target = target_of(&destination);
+        let key = self.compose_key(&target);
+        let program = self.compose_program(&destination);
+        let composer = match self.shell.compose.desk.open(&key, program.agent) {
+            Ok(composer) => composer,
+            Err(error) => {
+                self.notifications.set_status(format!("Compose: {error}"));
+                cx.notify();
+                return;
+            }
+        };
+        self.retire_palette_in_window(cx);
+        self.shell.sidebar.long_press = None;
+        self.shell.frame.overflow_open = false;
+        self.shell.frame.key_band.clear();
+        let field = cx.new(|cx| ComposeField::new(composer, cx));
+        let focus = field.read(cx).focus_handle();
+        self.shell.compose.open = Some(OpenSheet {
+            _events: cx.subscribe_in(&field, window, |this, _, event, window, cx| {
+                this.compose_event(*event, window, cx);
+            }),
+            _changes: cx.observe(&field, |this, _, cx| {
+                if let Some(open) = &mut this.shell.compose.open {
+                    open.discarding = false;
+                    open.notice = None;
+                }
+                cx.notify();
+            }),
+            field,
+            target,
+            name: program.name.unwrap_or_else(|| "the terminal".into()),
+            discarding: false,
+            notice: None,
+        });
+        self.hand_keys_to_compose(&focus, window, cx);
+        window.request_virtual_keyboard();
+        crate::qa_ax::count("compose_open");
+        cx.notify();
+    }
+
+    /// Opens the sheet for a tap that came while the pane changed.
+    fn open_wanted_compose(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(since) = self.shell.compose.wanted else {
+            return;
+        };
+        let late = self.compose_now(cx).saturating_sub(since) >= PANE_WAIT_MS;
+        if late {
+            self.shell.compose.wanted = None;
+        } else if self.terminal.navigating.is_none() {
+            self.open_compose(window, cx);
+        }
+    }
+
+    fn compose_event(&mut self, event: FieldEvent, window: &mut Window, cx: &mut Context<Self>) {
+        match event {
+            FieldEvent::Paste => self.paste_in_compose(window, cx),
+            FieldEvent::Effect(Effect::Send) => self.send_compose(window, cx),
+            FieldEvent::Effect(Effect::Close) => self.keep_compose(window, cx),
+            FieldEvent::Effect(effect) => self.run_media(effect, window, cx),
+        }
+    }
+
+    /// Paste in the sheet: text goes into the message, a picture beside it.
+    pub(crate) fn paste_in_compose(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(field) = self.compose_field() else {
+            return;
+        };
+        match crate::handoff_clipboard::read(false, cx) {
+            Ok(Payload::Text(text)) => {
+                field.update(cx, |field, cx| field.update(Msg::Paste(text), window, cx));
+            }
+            Ok(Payload::Image(bytes)) => self.attach_photo("Pasted image", bytes, cx),
+            Err(error) => {
+                self.tell_compose_notice(crate::core_paste_view::paste_error(error), cx);
+            }
+        }
+        cx.notify();
+    }
+
+    /// Shows `reason` in the sheet until the message changes. The change that
+    /// led here is still being told, so the text comes after it.
+    fn tell_compose_notice(&mut self, reason: impl Into<String>, cx: &mut Context<Self>) {
+        let (this, reason) = (cx.entity(), reason.into());
+        cx.defer(move |cx| {
+            this.update(cx, |this, cx| {
+                if let Some(open) = &mut this.shell.compose.open {
+                    open.notice = Some(reason);
+                }
+                cx.notify();
+            });
+        });
+    }
+
+    /// The sheet closed: its text stays as the draft of its pane.
+    fn keep_compose(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(open) = self.shell.compose.open.take() else {
+            return;
+        };
+        let field = open.field.read(cx);
+        if let Err(error) = self.shell.compose.desk.keep(field.composer()) {
+            self.notifications.set_status(format!("Compose: {error}"));
+        }
+        let composed = field.composed();
+        self.leave_media();
+        self.leave_compose(composed, window, cx);
+    }
+
+    /// Gives the terminal its keys back.
+    fn leave_compose(&mut self, composed: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if composed {
+            // UIKit can still commit the composition, which is in the message
+            // already. Only a retired text client or a tap ends this fence.
+            self.terminal.input.reject_mark("composition");
+        }
+        self.refresh_terminal_input();
+        if self.terminal.open && self.terminal.input.destination.is_some() {
+            self.restore_terminal_keys(window, cx, "compose-close");
+        } else {
+            self.return_keys_to_terminal(window, cx);
+        }
+        cx.notify();
+    }
+
+    /// Close, a tap beside the sheet, or its shortcut: the draft stays.
+    pub(crate) fn close_compose(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(field) = self.compose_field() {
+            field.update(cx, |field, cx| field.update(Msg::Close, window, cx));
+        }
+    }
+
+    /// The first tap on Discard asks, the second one deletes the draft.
+    fn discard_compose(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(open) = &mut self.shell.compose.open else {
+            return;
+        };
+        if !std::mem::replace(&mut open.discarding, true) {
+            cx.notify();
+            return;
+        }
+        let field = open.field.clone();
+        field.update(cx, |field, cx| field.update(Msg::Discard, window, cx));
+    }
+
+    /// The program that reads the message, when it is sent.
+    fn compose_reader(&self) -> Reader {
+        let Some(destination) = self.compose_destination() else {
+            return Reader::default();
+        };
+        let program = self.compose_program(&destination);
+        Reader::new(program.app, program.asks)
+    }
+
+    /// ⌘E opens and closes the sheet, wherever the focus is.
+    pub(crate) fn install_compose_key(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if self.shell.compose.keys.is_some() {
+            return;
+        }
+        let owner = window.window_handle();
+        let view = cx.entity().downgrade();
+        self.shell.compose.keys = Some(cx.intercept_keystrokes(move |event, window, app| {
+            if window.window_handle() != owner || !is_shortcut(&event.keystroke) {
+                return;
+            }
+            let _ = view.update(app, |this, cx| {
+                if this.compose_open() {
+                    this.close_compose(window, cx);
+                } else if this.input_modal()
+                    || !this.terminal.open
+                    || this.terminal_claims_command_keys(window)
+                {
+                    return;
+                } else {
+                    this.open_compose(window, cx);
+                }
+                cx.stop_propagation();
+                window.prevent_default();
+            });
+        }));
+    }
+
+    /// `qa.state`'s `compose`: sizes and states, never the text.
+    fn compose_qa(&self, cx: &gpui::App) -> serde_json::Value {
+        let compose = &self.shell.compose;
+        serde_json::json!({
+            "open": compose.open.is_some(),
+            "length": compose.open.as_ref().map(|open| {
+                open.field.read(cx).composer().editor().len_utf16()
+            }),
+            "photos": compose.open.as_ref().map(|open| {
+                open.field.read(cx).composer().view().photos.len()
+            }),
+            "drafts": compose.desk.drafts().len(),
+            "sending": compose.desk.sending().is_some(),
+        })
+    }
+}
+
+fn is_shortcut(key: &Keystroke) -> bool {
+    key.key == "e" && key.modifiers.platform && key.modifiers.number_of_modifiers() == 1
+}
+
+#[cfg(test)]
+#[path = "compose_sheet/lines_tests.rs"]
+mod lines_tests;
+
+#[cfg(test)]
+#[path = "compose_sheet_tests.rs"]
+mod tests;

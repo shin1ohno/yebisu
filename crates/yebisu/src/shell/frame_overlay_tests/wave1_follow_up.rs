@@ -231,7 +231,7 @@ fn herdr2_chrome_dispatches_tab_actions_and_scrolls_above_the_keyboard(cx: &mut 
     assert!(before.bottom() > menu.bottom());
     cx.simulate_event(ScrollEvent {
         position: menu.center(),
-        delta: ScrollDelta::Pixels(point(px(0.), px(-240.))),
+        delta: ScrollDelta::Pixels(point(px(0.), px(-380.))),
         modifiers: Modifiers::none(),
         touch_phase: TouchPhase::Moved,
         source: ScrollSource::Touch,

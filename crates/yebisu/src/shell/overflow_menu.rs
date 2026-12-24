@@ -28,6 +28,8 @@ const HERDR2_TAB_COMMANDS: [(OverflowItem, Command, &str, &str); 3] = [
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum OverflowItem {
+    /// The compose sheet: write a longer message, then send it as one paste.
+    Compose,
     Paste,
     PasteImage,
     SelectText,
@@ -49,11 +51,18 @@ pub(crate) enum OverflowItem {
     ZoomPane,
     ClosePane,
     ResizePanes,
+    /// Every pane of the tab, live (`pane_map/sheet.rs`).
+    PaneMap,
+    /// The tab takes this iPad's size now.
+    FitTab,
+    /// Whether this host's tabs keep the computer's size until a key.
+    KeepSize,
 }
 
 impl OverflowItem {
     pub(crate) fn label(self) -> &'static str {
         match self {
+            Self::Compose => super::compose_sheet::LABEL,
             Self::Paste => "Paste",
             Self::PasteImage => "Paste image",
             Self::SelectText => "Select text",
@@ -72,6 +81,9 @@ impl OverflowItem {
             Self::ZoomPane => "Zoom pane",
             Self::ClosePane => "Close pane…",
             Self::ResizePanes => "Resize panes",
+            Self::PaneMap => "Show all panes",
+            Self::FitTab => "Fit to iPad",
+            Self::KeepSize => "Keep the computer's size",
         }
     }
 }
@@ -82,6 +94,7 @@ impl OverflowItem {
     fn qa_mark(self, label: &'static str) -> Option<AnyElement> {
         use crate::qa_ax::ids;
         match self {
+            Self::Compose => crate::qa_ax::mark(ids::MENU_COMPOSE, label),
             Self::Paste => crate::qa_ax::mark(ids::MENU_PASTE, label),
             Self::PasteImage => crate::qa_ax::mark(ids::MENU_PASTE_IMAGE, label),
             Self::SelectText => crate::qa_ax::mark(ids::MENU_SELECT_TEXT, label),
@@ -100,6 +113,9 @@ impl OverflowItem {
             Self::ZoomPane => crate::qa_ax::mark(ids::MENU_ZOOM_PANE, label),
             Self::ClosePane => crate::qa_ax::mark(ids::MENU_CLOSE_PANE, label),
             Self::ResizePanes => crate::qa_ax::mark(ids::MENU_RESIZE_PANES, label),
+            Self::PaneMap => crate::qa_ax::mark(ids::MENU_PANE_MAP, label),
+            Self::FitTab => crate::qa_ax::mark(ids::MENU_FIT_TAB, label),
+            Self::KeepSize => crate::qa_ax::mark(ids::MENU_KEEP_SIZE, label),
         }
     }
 }
@@ -128,6 +144,7 @@ fn entry(item: OverflowItem, enabled: bool, reason: &'static str) -> OverflowEnt
 pub(crate) fn overflow_menu_items(state: &ChromeState) -> Vec<OverflowEntry> {
     let online = state.connected;
     let paste = [
+        entry(OverflowItem::Compose, online, NOT_CONNECTED),
         entry(OverflowItem::Paste, online, NOT_CONNECTED),
         entry(OverflowItem::PasteImage, online, NOT_CONNECTED),
     ];
@@ -233,7 +250,21 @@ impl Smoke {
             .flatten();
         let split = current.as_ref().is_some_and(|tab| tab.panes.len() > 1);
         let mut rows = Vec::new();
-        for mut menu_entry in menu_entries_for_frame(&state, compact_top.is_some()) {
+        let map = entry(OverflowItem::PaneMap, state.connected, NOT_CONNECTED);
+        let entries = menu_entries_for_frame(&state, compact_top.is_some());
+        let own = |item| entry(item, state.connected, NOT_CONNECTED);
+        let fit = (herdr2 && self.terminal.live.watching).then(|| own(OverflowItem::FitTab));
+        // Rarely used, so it moves no other row.
+        let keep = herdr2.then(|| own(OverflowItem::KeepSize));
+        // Beside Next pane, with the other pane controls.
+        let at = entries
+            .iter()
+            .position(|row| row.item == OverflowItem::NextPane)
+            .map_or(0, |next| next + 1);
+        let mut entries = entries;
+        entries.insert(at, map);
+        let entries = fit.into_iter().chain(entries).chain(keep);
+        for mut menu_entry in entries {
             let item = menu_entry.item;
             if item == OverflowItem::CommandPalette {
                 menu_entry.enabled = !self.input_modal()
@@ -274,7 +305,7 @@ impl Smoke {
             if let Some(catalog) = &catalog {
                 if matches!(
                     item,
-                    OverflowItem::Paste | OverflowItem::Reconnect | OverflowItem::SelectText
+                    OverflowItem::Compose | OverflowItem::Reconnect | OverflowItem::SelectText
                 ) {
                     rows.push(menu_divider().into_any_element());
                 }
@@ -317,10 +348,17 @@ impl Smoke {
                 DETACH_LABEL
             } else if item == OverflowItem::ZoomPane && current.as_ref().is_some_and(|t| t.zoomed) {
                 "Unzoom pane"
+            } else if item == OverflowItem::KeepSize && self.keeps_computer_size() {
+                "Always fit to iPad"
             } else {
                 item.label()
             };
-            rows.push(overflow_row(rows.len(), menu_entry, label, None, None, cx));
+            let keys = match item {
+                OverflowItem::Compose => Some(super::compose_sheet::SHORTCUT.to_owned()),
+                OverflowItem::PaneMap => Some("⇧⌘M".to_owned()),
+                _ => None,
+            };
+            rows.push(overflow_row(rows.len(), menu_entry, label, None, keys, cx));
         }
         Some(
             div()
@@ -410,6 +448,10 @@ impl Smoke {
         cx: &mut Context<Self>,
     ) {
         let result = match item {
+            OverflowItem::Compose => {
+                self.open_compose(window, cx);
+                Ok(())
+            }
             OverflowItem::Paste => {
                 self.start_paste(false, cx);
                 Ok(())
@@ -460,6 +502,15 @@ impl Smoke {
             OverflowItem::ZoomPane => self.run_action(Command::Zoom),
             OverflowItem::ClosePane => self.run_action(Command::ClosePane),
             OverflowItem::ResizePanes => self.run_action(Command::ResizeMode),
+            OverflowItem::PaneMap => {
+                self.open_pane_map(None, window, cx);
+                Ok(())
+            }
+            OverflowItem::FitTab => self.try_core_command(crate::core::Command::TakeSize),
+            OverflowItem::KeepSize => {
+                self.set_keeps_computer_size(!self.keeps_computer_size(), cx);
+                Ok(())
+            }
         };
         if let Err(e) = result {
             self.terminal.live.status = e.to_string();

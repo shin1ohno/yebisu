@@ -1,5 +1,5 @@
 //! The spaces of a host as each publication showed them, and their order.
-use super::{Discovery, SessionInfo, status};
+use super::{Discovery, SessionInfo, preview, status};
 use std::sync::{Arc, Mutex};
 
 pub(super) type SessionList = Arc<Mutex<SessionLists>>;
@@ -21,6 +21,8 @@ pub(super) struct SessionLists {
     /// A failed stop, shown until the space is removed or the user acts: the
     /// worker puts it over every screen it publishes (`worker.rs`).
     pub(super) notice: Option<String>,
+    /// The live screens of the pane map and the peek (`preview.rs`).
+    pub(super) previews: preview::PreviewMailbox,
     /// What the status poll listed last: the worker names tabs from it.
     pub(super) statuses: status::StatusMailbox,
 }

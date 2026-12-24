@@ -1489,6 +1489,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1e0e367e4e7da84520dedcac1901e4da967309406d1e51017ae1abfb97adbd38"
 dependencies = [
  "bitflags 2.13.2",
+ "block2",
  "objc2",
 ]
 
@@ -3714,6 +3715,8 @@ version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "13a380031deed8e99db00065c45937da434ca987c034e13b87e4441f9e4090be"
 dependencies = [
+ "bitflags 2.13.2",
+ "block2",
  "objc2",
  "objc2-foundation",
 ]
@@ -7392,6 +7395,7 @@ dependencies = [
  "yebisu-et",
  "yebisu-mod-renderer",
  "yebisu-mod-wire",
+ "yebisu-native",
  "yebisu-parity",
 ]
 
@@ -7424,6 +7428,20 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "url",
+]
+
+[[package]]
+name = "yebisu-native"
+version = "0.1.1"
+dependencies = [
+ "block2",
+ "dispatch2",
+ "objc2",
+ "objc2-avf-audio",
+ "objc2-foundation",
+ "objc2-ui-kit",
+ "raw-window-handle",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

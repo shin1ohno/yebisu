@@ -6,14 +6,25 @@ use crate::core::{
     screen::{self, Screen},
     store::{Saved, Workspace},
 };
-use sheprd_backend::{Backend as _, Role, Size, Terminal as _};
+use sheprd_backend::{Backend as _, Role, Size, SurfaceUpdate, Terminal as _};
 use sheprd_core_client::{CoreBackend, CoreTerminal};
+use std::time::{Duration, Instant};
+
+/// How long a tab attached anew may take to paint before it is used as it is.
+const FIRST_PAINT: Duration = Duration::from_secs(1);
+const PAINT_WAIT: Duration = Duration::from_millis(50);
 
 #[derive(Default)]
 pub(in crate::core) struct Active {
     pub(in crate::core) terminals: Vec<CoreTerminal>,
     pub(in crate::core) screens: Vec<Screen>,
     fixed_columns: Option<u16>,
+    /// The tab keeps the size it has on the computer (`core/keep.rs`).
+    watching: bool,
+    /// The watched pane that a mouse is in: attached at the size it has.
+    driven: Option<(usize, Size)>,
+    /// The size each terminal was sent last.
+    sent: Vec<Option<Size>>,
     qa_ids: Vec<String>,
     qa_announced: Vec<bool>,
     qa_offsets: Vec<Option<usize>>,
@@ -47,6 +58,7 @@ impl Active {
         fixed_columns: Option<u16>,
     ) -> crate::Result<Self> {
         loop {
+            let watching = fixed_columns.is_none() && workspace.begin_attach();
             let Some(saved) = active_layout(workspace) else {
                 return Ok(Self::default());
             };
@@ -62,9 +74,23 @@ impl Active {
             };
             let mut terminals = Vec::with_capacity(saved.ids.len());
             let mut gone = None;
+            let mut sent = Vec::with_capacity(saved.ids.len());
+            let role = if watching {
+                Role::Observer
+            } else {
+                Role::Active
+            };
             for (id, initial) in saved.ids.iter().zip(&sizes) {
-                match backend.attach(id, initial.unwrap_or(drawn), Role::Active) {
-                    Ok(terminal) => terminals.push(terminal),
+                let listed = workspace
+                    .keep
+                    .listed(id.as_str())
+                    .filter(|_| fixed_columns.is_none());
+                let size = listed.or(*initial).unwrap_or(drawn);
+                match backend.attach(id, size, role) {
+                    Ok(terminal) => {
+                        terminals.push(terminal);
+                        sent.push((!watching).then_some(size));
+                    }
                     Err(error) if ended::finished(&error) => {
                         gone = Some(id.clone());
                         break;
@@ -89,6 +115,9 @@ impl Active {
                     terminals,
                     screens,
                     fixed_columns,
+                    watching,
+                    driven: None,
+                    sent,
                     qa_ids,
                     qa_announced,
                     qa_offsets,
@@ -132,6 +161,10 @@ impl Active {
             };
             self.terminals.remove(index);
             self.screens.remove(index);
+            self.driven = None;
+            if index < self.sent.len() {
+                self.sent.remove(index);
+            }
             if !self.qa_ids.is_empty() {
                 self.qa_ids.remove(index);
                 self.qa_announced.remove(index);
@@ -150,6 +183,120 @@ impl Active {
         Ok(closed)
     }
 
+    pub(in crate::core) fn watching(&self) -> bool {
+        self.watching
+    }
+
+    /// The size this iPad gave pane `index`; `None` for one it only watches.
+    pub(in crate::core) fn sent(&self, index: usize) -> Option<Size> {
+        if self.watching {
+            return self
+                .driven
+                .filter(|(driven, _)| *driven == index)
+                .map(|(_, size)| size);
+        }
+        self.sent.get(index).copied().flatten()
+    }
+
+    /// Attaches the drawn tab anew after its rule changed. What is on the
+    /// screen stays until the new attachments paint.
+    pub(in crate::core) fn attach_again(
+        &mut self,
+        backend: &CoreBackend,
+        workspace: &mut Workspace,
+        (size, column): crate::core::keep::Room,
+    ) -> crate::Result<()> {
+        let mut next = Self::attach(backend, workspace, size, column)?;
+        if next.screens.len() == self.screens.len() {
+            next.screens = std::mem::take(&mut self.screens);
+        }
+        *self = next;
+        let deadline = Instant::now() + FIRST_PAINT;
+        for index in 0..self.terminals.len() {
+            self.first_paint(index, deadline)?;
+        }
+        Ok(())
+    }
+
+    /// Reads pane `index` until its new attachment has painted, at most to
+    /// `deadline`. Before that its emulator is blank and does not know what
+    /// the program asked for: a paste would go without its brackets and a
+    /// wheel turn nowhere.
+    fn first_paint(&mut self, index: usize, deadline: Instant) -> crate::Result<()> {
+        while let Some(left) = deadline.checked_duration_since(Instant::now()) {
+            let updates = self.terminals[index].next(left.min(PAINT_WAIT))?;
+            let painted = updates.iter().any(|update| match update {
+                SurfaceUpdate::Frame(frame) => frame.cells.iter().any(|cell| cell.symbol != " "),
+                SurfaceUpdate::Rows { .. } | SurfaceUpdate::Ended(_) => true,
+                _ => false,
+            });
+            for update in updates {
+                // The blank frame of a new emulator is no screen.
+                if painted || !matches!(update, SurfaceUpdate::Frame(_)) {
+                    self.screens[index].apply(update);
+                }
+            }
+            if painted {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    /// Lets the mouse into watched pane `index`: a viewer that types, of
+    /// exactly the size the pane has. A program that does not read the mouse
+    /// needs none, its history scrolls here.
+    pub(in crate::core) fn drive(
+        &mut self,
+        backend: &CoreBackend,
+        id: &sheprd_backend::TerminalId,
+        index: usize,
+    ) -> crate::Result<()> {
+        if self.driven.is_some_and(|(driven, _)| driven == index) {
+            return Ok(());
+        }
+        let Some(size) = self
+            .screens
+            .get(index)
+            .filter(|screen| screen.mouse_reporting && !screen.ended)
+            .and_then(|screen| screen.frame.as_ref())
+            .and_then(|frame| Size::new(frame.width, frame.height).ok())
+        else {
+            return Ok(());
+        };
+        match backend.attach(id, size, Role::Active) {
+            Ok(terminal) => {
+                self.terminals[index] = terminal;
+                self.driven = Some((index, size));
+                self.first_paint(index, Instant::now() + FIRST_PAINT)
+            }
+            // It ended meanwhile; the screen says so soon.
+            Err(error) if ended::finished(&error) => Ok(()),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    /// Keeps the size each watched pane has in `saved`, so the tab is drawn
+    /// at it; true when one changed.
+    pub(super) fn note_sizes(&self, saved: &mut Saved) -> bool {
+        let sizes = self.watching.then(|| {
+            self.screens
+                .iter()
+                .map(|screen| {
+                    screen
+                        .frame
+                        .as_ref()
+                        .map_or((80, 24), |frame| (frame.width, frame.height))
+                })
+                .collect::<Vec<_>>()
+        });
+        if saved.watched == sizes {
+            return false;
+        }
+        saved.watched = sizes;
+        true
+    }
+
     /// Sends each drawn pane its size; an ended or hidden pane keeps its own.
     pub(super) fn resize(
         &mut self,
@@ -157,14 +304,19 @@ impl Active {
         size: Size,
         column: Option<crate::shell::single_pane::ColumnMetrics>,
     ) -> crate::Result<()> {
+        if self.watching {
+            return Ok(());
+        }
         let sizes = if let Some(columns) = self.fixed_columns {
             vec![Some(Size::new(columns, size.rows())?); self.terminals.len()]
         } else {
             screen::sizes(size, saved, column)?
         };
-        for ((terminal, screen), sent) in self.terminals.iter_mut().zip(&self.screens).zip(sizes) {
-            if let (false, Some(sent)) = (screen.ended, sent) {
-                terminal.resize(sent)?;
+        self.sent.resize(self.terminals.len(), None);
+        for (index, sent) in sizes.into_iter().enumerate().take(self.terminals.len()) {
+            if let (false, Some(sent)) = (self.screens[index].ended, sent) {
+                self.terminals[index].resize(sent)?;
+                self.sent[index] = Some(sent);
             }
         }
         Ok(())
@@ -306,7 +458,7 @@ impl Active {
     pub(in crate::core) fn drain_census(
         &mut self,
         index: usize,
-        updates: Vec<sheprd_backend::SurfaceUpdate>,
+        updates: Vec<SurfaceUpdate>,
     ) -> crate::Result<Option<crate::core::history_device::CensusResult>> {
         let Some((active, scanner)) = self.census.as_mut() else {
             return Err(crate::Error::HistoryObservation("census not active"));
@@ -445,6 +597,7 @@ pub(in crate::core) fn retain_fixture(
         active: workspace.active,
         doc_view: workspace.doc_view.clone(),
         migrated: workspace.migrated,
+        ..Workspace::default()
     };
     crate::history_device::retain_reconnect(
         &qa.launch_id,

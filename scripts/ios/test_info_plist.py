@@ -31,5 +31,30 @@ class ResizableScene(unittest.TestCase):
         self.assertEqual(self.info.get("UIUserInterfaceStyle"), "Dark")
 
 
+class Permissions(unittest.TestCase):
+    """iPadOS ends an app that asks for a permission without its text (issue 90)."""
+
+    def setUp(self):
+        self.info = plistlib.loads(PLIST.read_bytes())
+
+    def test_issue_90_every_permission_that_is_asked_for_has_a_text(self):
+        for key in ("NSMicrophoneUsageDescription",
+                    "NSSpeechRecognitionUsageDescription",
+                    "NSLocalNetworkUsageDescription"):
+            text = self.info.get(key)
+            self.assertIsInstance(text, str, key)
+            self.assertGreater(len(text.strip()), 20, key)
+
+    def test_the_speech_text_says_where_the_speech_can_go(self):
+        self.assertIn("Apple", self.info["NSSpeechRecognitionUsageDescription"])
+
+    def test_photos_need_no_permission(self):
+        """The picker runs outside the app; asking for the library would be more than it needs."""
+        for key in ("NSPhotoLibraryUsageDescription",
+                    "NSPhotoLibraryAddUsageDescription",
+                    "NSCameraUsageDescription"):
+            self.assertNotIn(key, self.info)
+
+
 if __name__ == "__main__":
     unittest.main()

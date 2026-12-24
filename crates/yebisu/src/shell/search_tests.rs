@@ -23,6 +23,8 @@ mod display;
 mod events;
 #[path = "search_tests/fake.rs"]
 pub(crate) mod fake;
+#[path = "search_tests/jump.rs"]
+mod jump;
 #[path = "search_tests/open.rs"]
 mod open;
 #[path = "search_tests/select.rs"]

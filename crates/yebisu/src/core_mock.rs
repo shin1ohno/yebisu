@@ -9,6 +9,7 @@ mod qa_tick_tests;
 mod records;
 #[cfg(test)]
 pub(crate) mod transport;
+pub(crate) mod viewers;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
 use sheprd_core_client::{
@@ -28,6 +29,7 @@ pub(crate) struct Host {
     terminals: Arc<Mutex<Vec<String>>>,
     doc: doc::Store,
     history: history::Store,
+    viewers: viewers::Viewers,
 }
 impl Default for Host {
     fn default() -> Self {
@@ -45,6 +47,7 @@ impl Default for Host {
             terminals: Arc::new(Mutex::new(terminals)),
             doc,
             history: history::Store::default(),
+            viewers: viewers::Viewers::default(),
         }
     }
 }
@@ -140,6 +143,8 @@ impl Host {
         let namespace = self.terminals.clone();
         let doc = self.doc.clone();
         let history = self.history.connect();
+        let viewers = self.viewers.clone();
+        let connection = viewers.connect();
         let (client, mut server) = UnixStream::pair()?;
         client.set_read_timeout(Some(Duration::from_millis(10)))?;
         client.set_write_timeout(Some(Duration::from_secs(5)))?;
@@ -265,6 +270,10 @@ impl Host {
                             subscriptions.remove(&frame.channel);
                             // A detached channel gets no more live output.
                             channels.remove(&frame.channel);
+                            viewers.detach(frame.channel);
+                        }
+                        if frame.kind == Kind::Resize {
+                            viewers.resize(connection, frame.channel, &frame.payload);
                         }
                         #[cfg(test)]
                         if frame.kind == Kind::Resize
@@ -345,6 +354,7 @@ impl Host {
                         {
                             t["status"] = status;
                         }
+                        viewers.describe_into(id, &mut t);
                         #[cfg(test)]
                         doc.dress(id, &mut t);
                         t
@@ -387,6 +397,10 @@ impl Host {
                             // A get the test leaves unanswered (`Get::Silent`).
                             None => continue,
                         }
+                    } else if method == "terminal.attach"
+                        && let Some(refusal) = viewers.refusal(&request["params"])
+                    {
+                        Some(Err(refusal))
                     } else {
                         doc.call(method, &request["params"])
                     };
@@ -457,9 +471,12 @@ impl Host {
                             next_channel += 1;
                             channels.insert(number, id.to_owned());
                             channel = Some(number);
+                            viewers.attach(connection, number, &request["params"]);
                             let mut t = terminal(id);
-                            t["cols"] = request["params"]["cols"].clone();
-                            t["rows"] = request["params"]["rows"].clone();
+                            if !viewers.tracks_sizes() {
+                                t["cols"] = request["params"]["cols"].clone();
+                                t["rows"] = request["params"]["rows"].clone();
+                            }
                             json!({"channel":number,"terminal":t})
                         }
                         Some("events.subscribe") => {
@@ -507,8 +524,10 @@ impl Host {
                         } else {
                             String::new()
                         };
+                        let asked =
+                            viewers.modes(channels.get(&channel).map_or("", String::as_str));
                         let output = format!(
-                            "{modes}\x1b[2J\x1b[H\x1b[38;2;136;192;208myebisu P9 Herdr 2\r\nprivate core wire peer · {} · pane {channel}\r\n日本語 IME · Split · Detach / Reattach\x1b[0m{links}\r\n$ ",
+                            "{modes}{asked}\x1b[2J\x1b[H\x1b[38;2;136;192;208myebisu P9 Herdr 2\r\nprivate core wire peer · {} · pane {channel}\r\n日本語 IME · Split · Detach / Reattach\x1b[0m{links}\r\n$ ",
                             channels
                                 .get(&channel)
                                 .map(String::as_str)
@@ -628,6 +647,7 @@ pub(crate) fn named(
         terminals: Arc::new(Mutex::new(Vec::new())),
         doc: doc::Store::default(),
         history: history::Store::default(),
+        viewers: viewers::Viewers::default(),
     };
     host.with_paste(false, probe)
 }
@@ -636,6 +656,11 @@ impl Host {
     /// The opt-in server-history fixture (`core_mock/history.rs`).
     pub(crate) fn history(&self) -> &history::Store {
         &self.history
+    }
+
+    /// Who attached, resized and detached, and what each terminal is.
+    pub(crate) fn viewers(&self) -> &viewers::Viewers {
+        &self.viewers
     }
 
     /// The host's documents, for tests to change and read.

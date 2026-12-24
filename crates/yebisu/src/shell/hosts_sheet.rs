@@ -39,6 +39,7 @@ pub(crate) use view::button as sheet_button;
 
 pub(crate) use connect_errors::{connect_error, saved_chain};
 pub(crate) use field_paint::FieldPaint;
+pub(crate) use options_field::{FieldKind, OptionsField};
 
 /// Developer controls live in the Hosts sheet and only in a Simulator build.
 pub(crate) const fn developer_buttons_allowed(ios: bool, simulator: bool) -> bool {
@@ -68,7 +69,7 @@ pub(crate) struct HostsSheetState {
     pub(crate) add: Option<AddHostSession>,
     name: Option<gpui::Entity<name_field::NameField>>,
     /// The SSH options field of the open Add host or Edit host sheet.
-    options: Option<gpui::Entity<options_field::OptionsField>>,
+    options: Option<gpui::Entity<OptionsField>>,
     /// The open Edit host sheet's Herdr 2 transport (E2b).
     et: options_et::EtEdit,
     /// The jump hosts' lines the worker made for the open sheet.

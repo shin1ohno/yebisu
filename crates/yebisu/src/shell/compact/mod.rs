@@ -17,12 +17,13 @@ use crate::{
         fit::{docked_keyboard_height, ime_keyboard},
         key_band::ROW_HEIGHT,
         sidebar::icons::Icon,
-        status_bar::status_line,
+        status_bar::{compact_quick_room, status_line},
         style::{color, metric, radius, text, weight},
         tab_row::icons::Icon as TabIcon,
     },
 };
 use gpui::{AnyElement, Context, MouseButton, Role, Window, div, prelude::*, px, rgb};
+use yebisu_parity::key_rows;
 
 // Compact.dc.html:23, :25 and :53. The rule is drawn separately.
 const TOP_BAR: f32 = 52.0;
@@ -39,6 +40,7 @@ enum Panel {
 
 #[derive(Debug, Default)]
 pub(super) struct CompactState {
+    waiting: Option<pager::Waiting>,
     panel: Option<Panel>,
     active: bool,
     pager: Option<Pager>,
@@ -196,7 +198,7 @@ impl Smoke {
             controls.tab_row_trailing.max(HEADER_SPACING),
             cx,
         );
-        let status = self.render_compact_status(cx);
+        let status = self.render_compact_status(geometry.width, window, cx);
         let panel = match self.shell.single_pane.compact.panel {
             Some(Panel::Sidebar) => Some(self.render_compact_sidebar(geometry.width, cx)),
             Some(Panel::Tabs) => {
@@ -245,6 +247,7 @@ impl Smoke {
                             .child(body)
                             .children(self.render_edit_bar(cx))
                             .children(pane_controls)
+                            .children(self.render_size_chip(cx))
                             .children(self.render_url_card(window, cx)),
                     )
                     .children(self.render_qa_strip(cx))
@@ -269,6 +272,7 @@ impl Smoke {
         let name = selected.map_or_else(|| "Tabs".to_owned(), |index| tabs[index].1.clone());
         let index = selected.map_or(0, |index| index + 1);
         let count = tabs.len();
+        let map = selected.and_then(|index| self.tab_maps().into_iter().nth(index));
         let status = selected
             .and_then(|index| {
                 crate::board::snapshot(&self.terminal.live)?
@@ -330,6 +334,7 @@ impl Smoke {
                     .px(px(HEADER_SPACING))
                     .rounded(radius::of(radius::CONTROL))
                     .child(dot(status))
+                    .children(map.map(|map| self.compact_map_button(&map, cx)))
                     .child(
                         div()
                             .min_w_0()
@@ -375,10 +380,21 @@ impl Smoke {
             .into_any_element()
     }
 
-    fn render_compact_status(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_compact_status(
+        &mut self,
+        width: f32,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let state = self.chrome_state();
         self.observe_disconnect(state.connected, cx);
         let (line, accessibility_label) = self.compact_status_labels(&state);
+        // Issue 1168: Enter and the arrows beside the key row, which has the
+        // keys that a person put on it and may be scrolled away.
+        let row = &self.shell.frame.key_rows;
+        let row = row.entries(key_rows::Surface::Compact, key_rows::Zone::Keys);
+        let quick_keys =
+            self.quick_keys_now(compact_quick_room(width, state.connected), &row, window);
         div()
             .id("shell-compact-status")
             .aria_label(accessibility_label)
@@ -394,7 +410,9 @@ impl Smoke {
             } else {
                 color::RED
             }))
-            .child(div().min_w_0().truncate().child(line))
+            .child(div().min_w_0().flex_1().truncate().child(line))
+            .children(state.connected.then(|| self.compose_button(true, cx)))
+            .children(self.render_quick_keys(&quick_keys, cx))
             .into_any_element()
     }
 

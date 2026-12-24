@@ -213,6 +213,7 @@ impl DocTabs {
         let (tab, pane) = (id("tb")?, id("p")?);
         let folder = self.folder(backend, workspace);
         let terminal = run(backend, (&space, &tab), folder.as_deref())?;
+        workspace.keep.started(&terminal.address);
         writer.send(Intent::NewTab {
             space: space.clone(),
             tab_id: tab.clone(),
@@ -287,6 +288,7 @@ impl DocTabs {
             .ok_or_else(|| crate::Error::Ssh(NO_DOCUMENT.into()))?;
         let (space, tab, pane) = (id("sp")?, id("tb")?, id("p")?);
         let terminal = run(backend, (&space, &tab), None)?;
+        workspace.keep.started(&terminal.address);
         writer.send(Intent::NewSpace {
             space_id: space.clone(),
             folder: terminal.cwd,
@@ -544,6 +546,7 @@ impl DocTabs {
             active,
             doc_view: workspace.doc_view.clone(),
             migrated: workspace.migrated,
+            ..Workspace::default()
         }
     }
 
@@ -808,6 +811,7 @@ fn drawn_layout(
         protected,
         ids,
         vertical,
+        watched: None,
     }
 }
 

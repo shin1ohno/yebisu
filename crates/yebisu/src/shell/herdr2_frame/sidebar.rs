@@ -8,6 +8,7 @@ use crate::{
         sidebar::{
             SidebarState, display_name,
             model::{HostEntry, HostLink, host_link, order_hosts},
+            terminals,
         },
     },
     terminal_view::TerminalView,
@@ -92,13 +93,14 @@ pub(crate) fn herdr2_hosts(
             entry.generation = terminal.link.generation;
             entry.boot = crate::board::snapshot(&terminal.live)
                 .map_or_else(String::new, |snapshot| snapshot.boot_id.clone());
-            let mut entry = session::host_entry(
-                entry,
-                core.map_or(terminal.listed.current.as_str(), |core| core.name()),
-                (&catalog, &terminal.listed.rows),
-                statuses.as_deref().unwrap_or_default(),
-                state,
-            );
+            let facts = core.map(crate::core::Session::facts).unwrap_or_default();
+            let published = session::Published {
+                current: core.map_or(terminal.listed.current.as_str(), |core| core.name()),
+                catalog: &catalog,
+                statuses: statuses.as_deref().unwrap_or_default(),
+                facts: &facts,
+            };
+            let mut entry = session::describe(entry, published, &terminal.listed.rows, state);
             for space in &mut entry.spaces {
                 space.current &= entry.selected;
             }
@@ -114,6 +116,7 @@ pub(crate) fn herdr2_hosts(
     let own = own_agents(&hosts, &processes);
     drop_viewers(&mut hosts, &views);
     drop_relisted_of(&mut hosts, &processes, &own);
+    drop_relisted_terminals(&mut hosts, &processes);
     order_hosts(&mut hosts, &state.host_order);
     hosts
 }
@@ -171,11 +174,38 @@ fn drop_relisted_of(hosts: &mut [HostEntry], processes: &Processes, own: &[OwnAg
                 own.iter()
                     .find(|(owner, a, p)| *owner != host.host && a == terminal && *p == pid)
             };
-            line.space_id.is_some() || relisted().is_none()
+            line.in_tab() || relisted().is_none()
         });
         if host.agents.len() < listed {
             rename(host);
         }
+    }
+}
+
+/// The same for all terminals: search finds one of a connected host there,
+/// and not a second time among the ones another host relists.
+fn drop_relisted_terminals(hosts: &mut [HostEntry], processes: &Processes) {
+    let own = hosts
+        .iter()
+        .flat_map(|host| {
+            host.terminals.iter().filter_map(|terminal| {
+                let (address, pid) = process(processes, &host.host, &terminal.pane)?;
+                other_machine(address)
+                    .is_none()
+                    .then(|| (host.host.clone(), address.to_owned(), pid))
+            })
+        })
+        .collect::<Vec<OwnAgent>>();
+    for host in hosts {
+        host.terminals.retain(|terminal| {
+            let relisted = || {
+                let (address, pid) = process(processes, &host.host, &terminal.pane)?;
+                let (_, address) = other_machine(address)?;
+                own.iter()
+                    .find(|(owner, a, p)| *owner != host.host && a == address && *p == pid)
+            };
+            terminal.tab > 0 || relisted().is_none()
+        });
     }
 }
 
@@ -206,7 +236,7 @@ pub(super) fn drop_viewers(hosts: &mut [HostEntry], views: &Views) {
             .iter()
             .filter_map(|line| {
                 let (session, address) = session::split_pane_identity(&line.row.identity.pane);
-                (session == shown).then(|| (address.to_owned(), line.space_id.is_some()))
+                (session == shown).then(|| (address.to_owned(), line.in_tab()))
             })
             .collect::<BTreeMap<_, _>>();
         let dropped = shows
@@ -226,6 +256,20 @@ pub(super) fn drop_viewers(hosts: &mut [HostEntry], views: &Views) {
             continue;
         }
         tracing::debug!(host = %host.host, ?dropped, "agents: one row per viewed agent");
+        // The helpers of the agent whose row goes nest under the row that stays.
+        for terminal in &mut host.terminals {
+            let Some(parent) = &terminal.parent else {
+                continue;
+            };
+            let (session, address) = session::split_pane_identity(parent);
+            if session == shown
+                && let Some((viewer, target, gone)) =
+                    dropped.iter().find(|(_, _, gone)| *gone == address)
+            {
+                let stays = if gone == viewer { target } else { viewer };
+                terminal.parent = Some(session::pane_identity(session, stays));
+            }
+        }
         host.agents.retain(|line| {
             let (session, address) = session::split_pane_identity(&line.row.identity.pane);
             session != shown || !dropped.iter().any(|(_, _, gone)| *gone == address)
@@ -297,9 +341,29 @@ impl Smoke {
             && session == super::HERDR2_SESSION
             && (space.is_some() || documented))
             .then(|| crate::core::Command::SelectDocSpace(space.map(str::to_owned)));
+        // A helper that is in no tab is looked at first: opening it would save
+        // a tab for it and give it this iPad's size.
+        let helper = session == core.name()
+            && address.is_some_and(|address| {
+                let facts = core.facts();
+                let started = facts
+                    .get(session)
+                    .and_then(|facts| facts.get(address))
+                    .is_some_and(|fact| fact.parent.is_some());
+                let sessions = core.sessions(view.live.input_epoch);
+                started
+                    && sessions
+                        .iter()
+                        .find(|row| row.name == session)
+                        .is_some_and(|row| !terminals::places(row).contains_key(address))
+            });
         if session == core.name() {
             self.select_host_kind(host, HerdrKind::Herdr2);
             self.shell.sidebar.reveal_host(host);
+            if let Some(address) = address.filter(|_| helper) {
+                self.peek_soon(address);
+                return Ok(());
+            }
             if let Some(address) = address {
                 self.try_core_command(crate::core::Command::FocusAddress(address.to_owned()))?;
             }

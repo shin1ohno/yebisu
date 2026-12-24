@@ -115,11 +115,14 @@ impl Smoke {
                 .core
                 .as_ref()
                 .and_then(|core| {
-                    core.statuses()?
+                    let status = core
+                        .statuses()?
                         .into_iter()
-                        .find(|status| status.address == id && status.status.is_some())
+                        .find(|status| status.address == id && status.status.is_some())?;
+                    let facts = core.facts();
+                    let fact = facts.get(core.name()).and_then(|facts| facts.get(id));
+                    Some(agent_name(&status, fact, None))
                 })
-                .map(|status| agent_name(&status, None))
                 .filter(|name| name != id)
                 .unwrap_or_default(),
         }

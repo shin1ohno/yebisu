@@ -493,8 +493,14 @@ impl Composer {
         if room == 0 {
             return Err(Error::Full("the photo list"));
         }
-        // One screenshot is the common case, and one tap picks it.
-        let limit = if screenshots { 1 } else { room };
+        // One picture is the common case, and with a limit of one the first
+        // tap picks it. A message with a photo already wants more of them, and
+        // then the picker takes several at a time.
+        let limit = if screenshots || self.photos.is_empty() {
+            1
+        } else {
+            room
+        };
         Ok(Effect::PresentPhotos { screenshots, limit })
     }
 

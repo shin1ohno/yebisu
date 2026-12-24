@@ -78,6 +78,7 @@ pub(crate) const PAGER_PANE_1: &str = "qa.pager.pane.1";
 pub(crate) const PAGER_PANE_2: &str = "qa.pager.pane.2";
 /// The overflow menu's items (shell/overflow_menu.rs, `OverflowItem`), one
 /// per item in `OverflowItem` order.
+pub(crate) const MENU_COMPOSE: &str = "qa.menu.compose";
 pub(crate) const MENU_PASTE: &str = "qa.menu.paste";
 pub(crate) const MENU_PASTE_IMAGE: &str = "qa.menu.paste-image";
 pub(crate) const MENU_SELECT_TEXT: &str = "qa.menu.select-text";
@@ -109,6 +110,15 @@ pub(crate) const MENU_NEXT_PANE: &str = "qa.menu.next-pane";
 pub(crate) const MENU_ZOOM_PANE: &str = "qa.menu.zoom-pane";
 pub(crate) const MENU_CLOSE_PANE: &str = "qa.menu.close-pane";
 pub(crate) const MENU_RESIZE_PANES: &str = "qa.menu.resize-panes";
+/// The pane map sheet: the menu's row, Done, and a peek's Open as tab.
+pub(crate) const MENU_PANE_MAP: &str = "qa.menu.pane-map";
+pub(crate) const PANE_MAP_CLOSE: &str = "qa.pane-map.close";
+pub(crate) const PANE_MAP_OPEN_TAB: &str = "qa.pane-map.open-tab";
+/// The size of a tab that is open on the computer too: the menu's rows and
+/// the button over the terminal.
+pub(crate) const MENU_FIT_TAB: &str = "qa.menu.fit-tab";
+pub(crate) const MENU_KEEP_SIZE: &str = "qa.menu.keep-size";
+pub(crate) const FIT_TAB: &str = "qa.terminal.fit-tab";
 /// N panes: the compact pager's dots for panes 3 to 6.
 pub(crate) const PAGER_PANE_3: &str = "qa.pager.pane.3";
 pub(crate) const PAGER_PANE_4: &str = "qa.pager.pane.4";
@@ -126,6 +136,9 @@ pub(crate) const RESIZE_DONE: &str = "qa.resize.done";
 /// The in-app key band's ctrl key (shell/key_band, #229): the band has no
 /// accessibility elements of its own.
 pub(crate) const KEY_BAND_CTRL: &str = "qa.keyband.ctrl";
+/// Enter at the end of the status bar while the keyboard is down
+/// (shell/key_band/quick.rs, issue 1168).
+pub(crate) const STATUS_KEY_ENTER: &str = "qa.status.key-enter";
 /// The QA band's input controls (terminal_controls.rs, `YEBISU_INPUT_QA`).
 #[cfg_attr(
     not(all(target_os = "ios", target_abi = "sim")),
@@ -179,6 +192,12 @@ pub(crate) const SETTINGS_PAGE_DISPLAY: &str = "qa.settings.page.display";
 pub(crate) const SETTINGS_PAGE_THEME: &str = "qa.settings.page.theme";
 pub(crate) const SETTINGS_PAGE_INPUT: &str = "qa.settings.page.input";
 pub(crate) const SETTINGS_PAGE_SHORTCUTS: &str = "qa.settings.page.shortcuts";
+pub(crate) const SETTINGS_PAGE_KEY_BAR: &str = "qa.settings.page.key-bar";
+/// Settings › Key bar: Add key… and the key editor.
+pub(crate) const SETTINGS_KEY_BAR_ADD: &str = "qa.settings.key-bar.add";
+pub(crate) const SETTINGS_KEY_BAR_LABEL: &str = "qa.settings.key-bar.label";
+pub(crate) const SETTINGS_KEY_BAR_TEXT: &str = "qa.settings.key-bar.text";
+pub(crate) const SETTINGS_KEY_BAR_SAVE: &str = "qa.settings.key-bar.save";
 pub(crate) const SETTINGS_PAGE_CONNECTION: &str = "qa.settings.page.connection";
 pub(crate) const SETTINGS_PAGE_NOTIFICATIONS: &str = "qa.settings.page.notifications";
 pub(crate) const SETTINGS_PAGE_HOSTS_AND_KEYS: &str = "qa.settings.page.hosts-and-keys";
@@ -683,6 +702,19 @@ pub(crate) const FORWARD_FIELD: &str = "qa.forward.field";
 pub(crate) const FORWARD_SUBMIT: &str = "qa.forward.submit";
 pub(crate) const FORWARD_CLOSE: &str = "qa.forward.close";
 pub(crate) const FORWARD_CHIP: &str = "qa.forward.chip";
+/// The compose sheet (shell/compose_sheet/view.rs) and the button in the
+/// status bar that opens it.
+pub(crate) const COMPOSE_OPEN: &str = "qa.compose.open";
+pub(crate) const COMPOSE_FIELD: &str = "qa.compose.field";
+pub(crate) const COMPOSE_PHOTO: &str = "qa.compose.photo";
+pub(crate) const COMPOSE_SCREENSHOT: &str = "qa.compose.screenshot";
+pub(crate) const COMPOSE_DICTATE: &str = "qa.compose.dictate";
+pub(crate) const COMPOSE_PASTE: &str = "qa.compose.paste";
+pub(crate) const COMPOSE_REMOVE: &str = "qa.compose.remove";
+pub(crate) const COMPOSE_RETURN: &str = "qa.compose.return";
+pub(crate) const COMPOSE_SEND: &str = "qa.compose.send";
+pub(crate) const COMPOSE_CLOSE: &str = "qa.compose.close";
+pub(crate) const COMPOSE_DISCARD: &str = "qa.compose.discard";
 /// The sidebar's first forward row (shell/sidebar/forward_row.rs): a tap
 /// opens a listening forward's page in Safari.
 pub(crate) const FORWARD_ROW: &str = "qa.forward.row";

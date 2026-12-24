@@ -7,4 +7,5 @@ mod lifecycle;
 mod model;
 mod retirement;
 pub(crate) mod support;
+mod tabs;
 mod view;

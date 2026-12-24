@@ -21,7 +21,18 @@ The owner asked for every screen and function of the official app in yebisu, wit
 - **Demo herd** speaks Herdr 2's protocol from inside the app, on a host name that never resolves, and is never saved.
 - **Closing asks first**: a tab (its ×, menus, ⌘W, the palette), a space and one terminal, unless every terminal in it
   has already ended. Settings › Sidebar can skip the question for a plain idle shell; what the host does not tell asks.
-- **Watching never resizes** the computer's terminal: maps, previews and peeks attach as observers only.
+- **Watching never resizes** the computer's terminal: maps, previews and peeks attach as observers only. So does an
+  opened tab of the `herdr-app` document (Herdr 2): it is drawn whole at the computer's size, takes the iPad's with the
+  first key, a new pane or Fit to iPad, and is given back when another screen sizes it. A mouse event for a program that
+  reads the mouse goes through a viewer of the size the pane has. "Always fit to iPad" in the header menu is per host.
+  Tabs the computer does not show are sized at once. On Herdr 1 an opened tab still takes the iPad's size: its protocol
+  sends a client only what fits the size it asked for.
+- **Helpers** (Herdr 2's `parent`) are drawn under the agent that started them and fold away; a tap on one that is in no
+  tab is a peek, with Open as tab. Herdr 1 does not say who started what, so its agents stay a flat list.
+- **The pane map** opens from the current tab's map, the header menu or Shift-Command-M. A Herdr 1 tab has a layout only
+  after it was on the screen once, and live text only while it is; until then the map says how many panes it has.
+- **Search** lists the terminals that have no AGENTS row under TERMINALS, the last used first. Command-P, the magnifier
+  and pulling the sidebar's list down open it.
 - Machines found in an SSH config or a tailnet are suggestions; nothing is read from a host without a tap, and trust
   stays an explicit tap.
 
@@ -29,3 +40,8 @@ The owner asked for every screen and function of the official app in yebisu, wit
 
 `crates/yebisu-parity` holds the rules with no GPUI, UIKit, clock, thread, file or network, so the iPad app and the
 browser demo run the same code. The app side is under `crates/yebisu/src/shell/`.
+
+Compose is `shell/compose_sheet.rs` and its folder. Apple's photo picker and recognizer are in `crates/yebisu-native`,
+the one new place with `unsafe` code; its crate has no GPUI and is empty on other systems. The app reads both through
+the traits of `compose_sheet/services.rs`, which the host tests replace. Dictation uses Apple's recognizer, on the iPad
+where it can; a speech model to download is not part of yebisu. `docs/device-check.md` has the owner's steps.

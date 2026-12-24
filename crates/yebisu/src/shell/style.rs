@@ -116,6 +116,12 @@ pub(crate) mod tint {
         rgb: color::BACKGROUND,
         alpha: 0.66,
     };
+    /// Behind the compose sheet: light, so that the question an agent asks
+    /// stays readable while the person answers it.
+    pub(crate) const COMPOSE_SCRIM: Tint = Tint {
+        rgb: color::BACKGROUND,
+        alpha: 0.25,
+    };
     /// Behind the Shortcuts popover, above the status bar:
     /// `rgba(16,20,25,0.45)` (Shortcuts.dc.html:20).
     pub(crate) const POPOVER_SCRIM: Tint = Tint {

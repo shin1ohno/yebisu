@@ -109,6 +109,12 @@ pub(crate) const GESTURES: &[Gesture] = &[
         "shell/inbox/gesture.rs",
     ),
     row(
+        SIDEBAR,
+        "Pull the list down past its top",
+        "Opens search",
+        "shell/search/pull.rs",
+    ),
+    row(
         HOSTS,
         "Swipe a host left",
         "Shows Delete",
@@ -125,6 +131,12 @@ pub(crate) const GESTURES: &[Gesture] = &[
         "Hold an arrow key",
         "Repeats the arrow",
         "shell/key_band/hold.rs",
+    ),
+    row(
+        KEYS,
+        "Flick or hold the arrow key in the status bar",
+        "Sends that arrow, or repeats it",
+        "shell/key_band/quick.rs",
     ),
 ];
 

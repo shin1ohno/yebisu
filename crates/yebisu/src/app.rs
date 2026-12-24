@@ -149,6 +149,7 @@ impl Smoke {
                 if weak
                     .update(cx, |this, cx| {
                         this.ticks += 1;
+                        crate::shell::swipe::motion::follow_reduce_motion(cx);
                         #[cfg(all(target_os = "ios", target_abi = "sim"))]
                         crate::animation_qa::sample(&this.observation);
                         // Simulator QA: a stalled main thread leaves a gap.
@@ -315,6 +316,11 @@ impl Smoke {
                 ) {
                     this.host_entry_suspended = true;
                     this.retire_host_entry(cx);
+                    // Not when only inactive: the question for the microphone
+                    // makes the app inactive too.
+                    if phase != gpui::AppLifecyclePhase::Inactive {
+                        this.pause_compose(cx);
+                    }
                 } else {
                     this.host_entry_suspended = false;
                 }
@@ -362,6 +368,7 @@ impl Render for Smoke {
         }
         self.prepare_new_space(window, cx);
         self.schedule_find_open_retry(window, cx);
+        self.schedule_page_retry(window, cx);
         self.reconcile_palette(window, cx);
         self.prepare_close_question(window, cx);
         // Check the selection against the frame this draw shows before the

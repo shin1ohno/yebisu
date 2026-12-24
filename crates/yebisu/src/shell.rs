@@ -117,6 +117,7 @@ pub(crate) enum EntryAction {
     Shortcuts,
     ToggleSidebar,
     ForwardPort,
+    Compose,
 }
 
 /// Where an entry point lives (plan v2 5.2 legend).
@@ -179,6 +180,8 @@ pub(crate) struct ShellState {
     /// #238 E-1 spike: the mod scene drawn in M2.
     pub(crate) mod_view: crate::mod_view::ModViewState,
     // The official app's features (docs/parity.md), one field per stream.
+    /// Settings › Key bar while it is open.
+    pub(crate) key_rows: crate::settings_sheet::KeyRowsView,
     pub(crate) inbox: inbox::InboxState,
     pub(crate) swipe: swipe::SwipeState,
     pub(crate) compose: compose_sheet::ComposeState,

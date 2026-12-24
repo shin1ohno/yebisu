@@ -44,6 +44,10 @@
 	</array>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Find nearby SSH hosts with Bonjour and connect to your Herdr hosts.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>yebisu listens only while you dictate a message in Compose.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>yebisu turns your speech into text in Compose. If this iPad cannot do that by itself, Apple's servers do it.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

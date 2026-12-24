@@ -1,6 +1,7 @@
 //! One paste's lifetime, shared by the UI, the core worker, and its put call.
 use sheprd_core_client::{Delivery, WriteGate};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use yebisu_parity::compose::SendFailure;
 
 #[derive(Clone)]
 pub(crate) struct PasteTicket {
@@ -25,6 +26,28 @@ pub(crate) enum Cancellation {
 }
 #[derive(Debug)]
 pub(crate) struct Queued;
+
+/// Why a paste did not go out: what the status line says, and what it means
+/// for a message of the compose sheet.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("{text}")]
+pub(crate) struct PasteError {
+    pub text: String,
+    pub failure: SendFailure,
+}
+
+impl PasteError {
+    pub fn new(failure: SendFailure, text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            failure,
+        }
+    }
+    /// The pane, tab or connection is not the one of the paste any more.
+    pub fn changed(text: &str) -> Self {
+        Self::new(SendFailure::TargetChanged, text)
+    }
+}
 
 impl PasteTicket {
     pub fn new(serial: u64) -> Self {
@@ -77,11 +100,11 @@ impl PasteTicket {
     }
     pub fn queue(
         &self,
-        send: impl FnOnce() -> Result<Option<WriteGate>, String>,
-    ) -> Result<Queued, String> {
+        send: impl FnOnce() -> Result<Option<WriteGate>, PasteError>,
+    ) -> Result<Queued, PasteError> {
         let mut state = self.lock();
         if !matches!(*state, TicketState::Pending) {
-            return Err("Paste cancelled: target changed".into());
+            return Err(PasteError::changed("Paste cancelled: target changed"));
         }
         match send() {
             Ok(Some(gate)) => {
@@ -90,7 +113,10 @@ impl PasteTicket {
             }
             Ok(None) => {
                 *state = TicketState::Failed;
-                Err("Paste failed: terminal ended".into())
+                Err(PasteError::new(
+                    SendFailure::Disconnected,
+                    "Paste failed: terminal ended",
+                ))
             }
             Err(error) => {
                 *state = TicketState::Failed;

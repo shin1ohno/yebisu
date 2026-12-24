@@ -25,6 +25,8 @@ pub(crate) enum KeyOwner {
     ForwardSheet,
     /// A question about closing something (`close_ask.rs`).
     CloseQuestion,
+    ComposeSheet,
+    PaneMap,
 }
 
 impl Smoke {
@@ -35,10 +37,14 @@ impl Smoke {
             KeyOwner::HostsSheet
         } else if self.forward_sheet_open() {
             KeyOwner::ForwardSheet
+        } else if self.compose_open() {
+            KeyOwner::ComposeSheet
         } else if self.new_space_open() {
             KeyOwner::NewSpaceSheet
         } else if self.close_question_open() {
             KeyOwner::CloseQuestion
+        } else if self.pane_map_open() {
+            KeyOwner::PaneMap
         } else {
             KeyOwner::Terminal
         }
@@ -63,14 +69,16 @@ impl Smoke {
     }
 
     /// Whether typed text (IME, `insertText:`) belongs to the terminal: a
-    /// terminal is open and neither Hosts, the forward sheet nor New space
-    /// covers it.
+    /// terminal is open and neither Hosts, the forward sheet, Compose nor New
+    /// space covers it.
     pub(crate) fn terminal_owns_text_input(&self) -> bool {
         self.terminal.open
             && !self.hosts_sheet_modal()
             && !self.forward_sheet_open()
+            && !self.compose_open()
             && !self.new_space_open()
             && !self.close_question_open()
+            && !self.pane_map_open()
     }
 
     /// Footer Hosts opened the sheet: give it the window focus and take the
@@ -92,11 +100,42 @@ impl Smoke {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.key_owner() != KeyOwner::ForwardSheet || self.terminal_owns_text_input() {
+        self.hand_keys_to_field(KeyOwner::ForwardSheet, field, window, cx);
+    }
+
+    /// The compose sheet opened: its message field takes the keys, the same.
+    pub(crate) fn hand_keys_to_compose(
+        &mut self,
+        field: &gpui::FocusHandle,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.hand_keys_to_field(KeyOwner::ComposeSheet, field, window, cx);
+    }
+
+    fn hand_keys_to_field(
+        &mut self,
+        sheet: KeyOwner,
+        field: &gpui::FocusHandle,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.key_owner() != sheet || self.terminal_owns_text_input() {
             return;
         }
         self.take_terminal_input();
         field.focus(window, cx);
+        window.notify_text_input_changed(&self.terminal_focus);
+    }
+
+    /// The pane map opened: it takes the keys as the Hosts sheet does, so
+    /// that nothing typed while looking reaches a terminal.
+    pub(crate) fn hand_keys_to_pane_map(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.key_owner() != KeyOwner::PaneMap || self.terminal_owns_text_input() {
+            return;
+        }
+        self.take_terminal_input();
+        self.focus.focus(window, cx);
         window.notify_text_input_changed(&self.terminal_focus);
     }
 

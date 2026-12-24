@@ -117,6 +117,12 @@ impl Smoke {
         }
         self.shell.panes.close = None;
         self.shell.panes.resize = self.pane_owner().map(|(owner, _)| owner);
+        // The lines are moved where this iPad draws them.
+        if self.terminal.live.watching
+            && let Err(error) = self.try_core_command(CoreCommand::TakeSize)
+        {
+            self.terminal.live.status = error.to_string();
+        }
     }
 
     /// Ends a question or Resize mode whose host, connection or tab is gone.

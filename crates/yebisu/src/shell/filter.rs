@@ -11,41 +11,90 @@
 //! owns keys, composition and Paste while it is up; the query it sends is
 //! kept here and stays after the panel closed, shown by the magnifier's
 //! color and the "Filtered by" row with its Clear button.
-use super::sidebar::{AgentRow, model::AgentLine};
+use super::{
+    HerdrKind,
+    sidebar::{
+        AgentRow,
+        model::{AgentLine, HostEntry},
+    },
+};
 use crate::app::Smoke;
 use crate::shell::style::{color, metric};
 use gpui::{AnyElement, Context, Role, canvas, div, prelude::*, px, rgb};
+use std::collections::HashMap;
+use yebisu_parity::jump::fold;
 
 /// Label of the button that clears an active filter.
 pub(crate) const CLEAR_LABEL: &str = "Clear filter";
 /// The magnifier's spoken name (`search::search_label` adds the filter).
 pub(crate) const SEARCH_LABEL: &str = "Search spaces and agents";
 
-/// The AGENTS lines a query leaves, in their order (`filter_rows`).
-pub(crate) fn filter_lines(lines: Vec<AgentLine>, query: &str) -> Vec<AgentLine> {
-    let rows: Vec<AgentRow> = lines.iter().map(|line| line.row.clone()).collect();
-    let kept: Vec<&AgentRow> = filter_rows(&rows, query);
+/// The AGENTS lines a query leaves, in their order: a line matches by its
+/// name, its host (`filter_rows`) and everything else its terminal is known
+/// by: its title, name, program, folder, space, tab and address.
+pub(crate) fn filter_lines(
+    lines: Vec<AgentLine>,
+    hosts: &[HostEntry],
+    query: &str,
+) -> Vec<AgentLine> {
+    if query.trim().is_empty() {
+        return lines;
+    }
+    let words = words(hosts);
     lines
         .into_iter()
-        .filter(|line| kept.iter().any(|row| row.identity == line.row.identity))
+        .filter(|line| matches_line(line, &words, query))
         .collect()
 }
 
-/// True when every word of `query` appears in `text`, ignoring case. An empty
-/// query matches everything.
+pub(crate) fn matches_line(line: &AgentLine, words: &Words<'_>, query: &str) -> bool {
+    let id = &line.row.identity;
+    let known = words
+        .get(&(id.host.as_str(), id.kind, id.pane.as_str()))
+        .map_or("", String::as_str);
+    matches(query, &format!("{} {known}", row_text(&line.row)))
+}
+
+/// What each terminal is known by, by its host and pane.
+pub(crate) type Words<'a> = HashMap<(&'a str, HerdrKind, &'a str), String>;
+
+pub(crate) fn words(hosts: &[HostEntry]) -> Words<'_> {
+    hosts
+        .iter()
+        .flat_map(|host| {
+            host.terminals.iter().map(|terminal| {
+                let key = (host.host.as_str(), host.kind, terminal.pane.as_str());
+                (key, terminal.words())
+            })
+        })
+        .collect()
+}
+
+/// How much of a query and of a text is read.
+const READ: usize = 2048;
+
+/// True when every word of `query` appears in `text`, ignoring case and the
+/// full width a Japanese keyboard gives letters. An empty query matches
+/// everything.
 pub(crate) fn matches(query: &str, text: &str) -> bool {
-    let haystack = text.to_lowercase();
-    query
+    let haystack = fold(text, READ);
+    fold(query, READ)
         .split_whitespace()
-        .all(|word| haystack.contains(&word.to_lowercase()))
+        .all(|word| haystack.contains(word))
 }
 
 /// The rows a query leaves, in their order. A row matches by its name or its
 /// host, so `pro-dev` lists that host's agents.
+#[cfg(test)]
 pub(crate) fn filter_rows<'a>(rows: &'a [AgentRow], query: &str) -> Vec<&'a AgentRow> {
     rows.iter()
-        .filter(|row| matches(query, &format!("{} {}", row.name, row.identity.host)))
+        .filter(|row| matches(query, &row_text(row)))
         .collect()
+}
+
+/// What a row's own text and host say of it.
+fn row_text(row: &AgentRow) -> String {
+    format!("{} {}", row.name, row.identity.host)
 }
 
 /// The magnifier's color: the accent while a filter is kept.

@@ -25,6 +25,7 @@ fn overflow_menu_items_for_herdr1() {
     assert_eq!(
         items(&selecting),
         [
+            Compose,
             Paste,
             PasteImage,
             SelectText,
@@ -40,6 +41,7 @@ fn overflow_menu_items_for_herdr1() {
     assert_eq!(
         items(&idle),
         [
+            Compose,
             Paste,
             PasteImage,
             SelectText,
@@ -79,6 +81,7 @@ fn overflow_menu_items_for_herdr2() {
         [
             NewTab,
             Split,
+            Compose,
             Paste,
             PasteImage,
             Reconnect,
@@ -106,7 +109,7 @@ fn overflow_menu_items_for_herdr2() {
     );
     let without_find = overflow_menu_items(&state(HerdrKind::Herdr2, true, false, false));
     assert!(find(&without_find, Find).is_none());
-    for item in [NewTab, Split, Paste, PasteImage, Detach] {
+    for item in [NewTab, Split, Compose, Paste, PasteImage, Detach] {
         assert!(find(&with_find, item).is_some_and(|entry| entry.enabled));
     }
     let offline = overflow_menu_items(&state(HerdrKind::Herdr2, false, false, false));

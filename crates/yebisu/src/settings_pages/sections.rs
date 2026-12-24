@@ -1,7 +1,8 @@
 //! Settings navigation and section order.
 use super::Page;
 
-/// Canvas order, with the Notifications section from plan v2.
+/// Canvas order, with the Notifications section from plan v2 and the Key
+/// bar section beside Shortcuts (docs/parity.md).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Section {
     Display,
@@ -9,6 +10,7 @@ pub(crate) enum Section {
     Sidebar,
     Input,
     Shortcuts,
+    KeyBar,
     Connection,
     Notifications,
     HostsAndKeys,
@@ -27,6 +29,7 @@ pub(crate) const GROUPS: [(&str, &[Section]); 3] = [
         &[
             Section::Input,
             Section::Shortcuts,
+            Section::KeyBar,
             Section::Connection,
             Section::Notifications,
         ],
@@ -52,6 +55,7 @@ pub(crate) fn section_for_page(page: Page) -> Option<Section> {
         // The shortcut list; its priority toggle is the Input page's
         // Shortcut priority row (plan v2 7.4).
         Page::Keyboard => Section::Shortcuts,
+        Page::KeyRows => Section::KeyBar,
         Page::DeviceKey => Section::HostsAndKeys,
         Page::General | Page::Feedback => Section::About,
         Page::Notifications => Section::Notifications,
@@ -69,6 +73,7 @@ impl Section {
             Self::Sidebar => "Sidebar",
             Self::Input => "Input",
             Self::Shortcuts => "Shortcuts and gestures",
+            Self::KeyBar => "Key bar",
             Self::Connection => "Connection",
             Self::Notifications => "Notifications",
             Self::HostsAndKeys => "Hosts and keys",
@@ -84,6 +89,7 @@ impl Section {
             Self::Sidebar => Page::Sidebar,
             Self::Input => Page::Input,
             Self::Shortcuts => Page::Keyboard,
+            Self::KeyBar => Page::KeyRows,
             Self::Connection => Page::Connection,
             Self::Notifications => Page::Notifications,
             Self::HostsAndKeys => Page::DeviceKey,

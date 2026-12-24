@@ -73,8 +73,12 @@ pub(super) fn load(root: &Path) -> Result<ReadMarks> {
 
 pub(super) fn save(root: &Path, marks: &ReadMarks) -> Result<()> {
     let bytes = marks.encode()?;
-    let pending = "yebisu-inbox-read.pending";
-    Ok(crate::persist::write_atomic(root, FILE, pending, &bytes)?)
+    Ok(crate::persist::write_atomic(
+        root,
+        FILE,
+        "yebisu-inbox-read.pending",
+        &bytes,
+    )?)
 }
 
 fn root() -> Option<PathBuf> {

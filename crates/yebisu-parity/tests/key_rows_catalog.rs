@@ -210,6 +210,7 @@ fn extra_keys_have_ids_from_100_and_are_on_no_default_surface() {
         (117, "f12", Action::Key("f12")),
         (118, "shift-tab", Action::Chord("tab", shift)),
         (119, "compose", Action::Compose),
+        (120, "shift", Action::Shift),
     ];
     assert_eq!(catalog::EXTRA.len(), expected.len());
     let rows = KeyRows::default();
@@ -223,7 +224,7 @@ fn extra_keys_have_ids_from_100_and_are_on_no_default_surface() {
             }
         }
     }
-    for id in [23, 99, 120, 999, 1000, u32::MAX - 1, u32::MAX] {
+    for id in [23, 99, 121, 999, 1000, u32::MAX - 1, u32::MAX] {
         assert_eq!(catalog::by_id(id), None, "{id}");
     }
 }
@@ -242,5 +243,5 @@ fn every_name_is_unique_and_none_reads_as_another_kind_of_entry() {
             key.name
         );
     }
-    assert_eq!(names.len(), 45);
+    assert_eq!(names.len(), 46);
 }
