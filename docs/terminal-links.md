@@ -122,6 +122,10 @@ Terminal content is untrusted (AGENTS.md):
   address or path too, as in `https://example.com/pathを参照`, and so do `、`
   and `。`. Such text stays where it starts a path segment or a value
   (`/wiki/日本語`) or is part of a host name (`terminal_links/text_end.rs`).
+  It also stays after a letter where the address visibly goes on
+  (`/API仕様書.html`), and in a query, a fragment or a wiki's page name
+  (`/wiki/C言語`), unless it starts as a sentence goes on: with hiragana, a
+  Korean particle or punctuation.
   Herdr 1's answer for a wrapped address is cut the same way.
 - A word is a path only with the shape of one: it starts with `~/`, `./` or
   `../`, is absolute with two folders or names, or ends in a file name with an

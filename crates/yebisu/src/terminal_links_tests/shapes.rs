@@ -86,6 +86,21 @@ fn issue_1480_an_address_ends_where_chinese_or_japanese_text_follows_it() {
             "https://example.com/a",
         ),
         ("https://a.test/xとhttps://b.test/y", 25, "https://b.test/y"),
+        ("https://example.com/を参照", 6, "https://example.com/"),
+        ("https://a.test/xや/etc/hosts", 6, "https://a.test/x"),
+        ("https://a.test/x参照.", 6, "https://a.test/x"),
+        ("https://a.test/?id=3を参照", 6, "https://a.test/?id=3"),
+        ("https://a.test/?q=Rust를", 6, "https://a.test/?q=Rust"),
+        (
+            "https://ja.wikipedia.org/wiki/Rust（言語）",
+            6,
+            "https://ja.wikipedia.org/wiki/Rust",
+        ),
+        (
+            "https://ja.wikipedia.org/wiki/Unixを参照",
+            6,
+            "https://ja.wikipedia.org/wiki/Unix",
+        ),
     ] {
         let link = read_at(text, column);
         assert_eq!(link.map(|l| l.target), Some(web(url)), "{text}");
@@ -105,6 +120,15 @@ fn issue_1480_chinese_and_japanese_text_inside_an_address_stays() {
         "https://example.com/a-日本",
         "https://日本語.jp/a",
         "https://example日本.jp/a",
+        "https://ja.wikipedia.org/wiki/C言語",
+        "https://ja.wikipedia.org/wiki/JR東日本",
+        "https://ja.wikipedia.org/wiki/Tシャツ",
+        "https://ko.wikipedia.org/wiki/C언어",
+        "https://zh.wikipedia.org/zh-cn/C语言",
+        "https://a.test/search?q=C言語&l=ja",
+        "https://a.test/README.md#API仕様",
+        "https://a.test/docs/API仕様書.html",
+        "https://a.test/v2資料/a",
     ] {
         assert_eq!(read_at(url, 7).map(|l| l.target), Some(web(url)), "{url}");
     }
@@ -115,6 +139,14 @@ fn issue_1480_a_path_ends_where_japanese_text_follows_it() {
     let link = read_at("src/main.rsを参照", 6);
     assert_eq!(link.map(|l| (l.target, l.columns)), path().zip(Some(5..16)));
     assert_eq!(read_at("src/main.rsを参照", 17), None);
+    let link = read_at("詳細は、src/main.rs:12", 14);
+    assert_eq!(
+        link.map(|l| (l.target, l.columns)),
+        path().zip(Some(13..27)),
+        "a path after a comma"
+    );
+    let link = read_at("docs/API仕様書.md", 6);
+    assert_eq!(link.map(|l| l.target), path(), "a file name in two scripts");
 }
 
 #[test]

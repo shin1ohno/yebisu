@@ -8,8 +8,8 @@ use std::ops::Range;
 
 #[path = "text_end.rs"]
 mod text_end;
-use text_end::path_like;
 pub(super) use text_end::{address_end, file_position, windows_path};
+use text_end::{ends_clause, path_like};
 
 /// The longest address accepted, the bound the fork's `WebUrl` keeps.
 const MAX_URL_BYTES: usize = 8192;
@@ -151,7 +151,8 @@ fn word(text: &str, hit: usize) -> Option<(Range<usize>, bool)> {
     if !text.is_char_boundary(hit) {
         return None;
     }
-    let start = text[..hit].rfind(separates).map_or(0, |at| {
+    let edge = |c| separates(c) || ends_clause(c);
+    let start = text[..hit].rfind(edge).map_or(0, |at| {
         at + text[at..].chars().next().map_or(1, char::len_utf8)
     });
     let end = start + address_end(text.get(start..)?);
