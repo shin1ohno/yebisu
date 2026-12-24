@@ -1,7 +1,12 @@
 //! Reads the program in a listed Herdr 2 terminal and the count its labels ask
 //! to show, for its `kin::Fact`. Every text is the host's: bounded,
 //! one line, and nothing at all when it does not read as what it should be.
-use super::{Session, SessionList, kin::Facts, running::base, screen::Screen};
+use super::{
+    Session, SessionList,
+    kin::Facts,
+    running::{base, command},
+    screen::Screen,
+};
 use sheprd_backend::TerminalId;
 use sheprd_core_client::wire::Terminal;
 use std::{
@@ -50,15 +55,13 @@ pub(super) fn ring(lists: &SessionList, screens: &mut [Screen], ids: &[TerminalI
 
 /// The name of the program that runs in the terminal now.
 pub(super) fn program(terminal: &Terminal) -> Option<String> {
-    let running = terminal.foreground.as_ref();
-    let argv = running
-        .map(|running| running.argv.as_slice())
-        .filter(|argv| argv.first().is_some_and(|name| !name.is_empty()));
-    let name = match (argv, running) {
-        (Some([runner, script, ..]), _) if RUNNERS.contains(&base(runner)) => script,
-        (Some([name, ..]), _) => name,
-        (_, Some(running)) if !running.name.is_empty() => &running.name,
-        _ => terminal.argv.first()?,
+    let argv = command(terminal);
+    let name = match argv.as_slice() {
+        [runner, script, ..] if RUNNERS.contains(&base(runner)) && !script.starts_with('-') => {
+            script
+        }
+        [name, ..] => name,
+        [] => return None,
     };
     let name = base(name.trim());
     let fits = !name.is_empty()

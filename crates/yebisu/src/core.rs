@@ -120,7 +120,7 @@ mod regression_tests;
 #[cfg(any(target_os = "ios", test))]
 pub(crate) mod remote;
 pub(crate) mod remote_core;
-mod running;
+pub(crate) mod running;
 pub(crate) mod running_only;
 pub(crate) use running::is_shell;
 #[cfg(all(test, unix))]

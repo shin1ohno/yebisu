@@ -70,3 +70,64 @@ fn an_ended_terminal_runs_nothing() -> Outcome {
     assert!(!runs_program(&terminal(ended)?));
     Ok(())
 }
+
+/// The official app starts a program from its + menu inside the person's
+/// login shell; the shell's name is not the program's.
+#[test]
+fn issue_785_the_login_shell_around_an_agent_does_not_name_it() -> Outcome {
+    use crate::shell::sidebar::agent_icon::AgentIcon;
+    let fish = [
+        "/opt/homebrew/bin/fish",
+        "-lic",
+        "command $argv[2..]; exec $argv[1] -li",
+        "/opt/homebrew/bin/fish",
+        "cursor-agent",
+    ];
+    let zsh = [
+        "/bin/zsh",
+        "-lic",
+        "\"$@\"; exec \"$0\" -li",
+        "/bin/zsh",
+        "cursor-agent",
+    ];
+    for argv in [fish, zsh] {
+        let agent = terminal(json!({"argv": argv}))?;
+        assert_eq!(super::started(&agent), Some("cursor-agent"));
+        assert!(runs_program(&agent), "{argv:?}");
+        let seen = super::agents::seen(&agent).status.map(|status| status.app);
+        let icon = AgentIcon::from_app(seen.as_deref());
+        assert_eq!(icon, AgentIcon::Cursor);
+        // The shell that the wrapper leaves behind runs nothing.
+        let shell = json!({"argv": argv, "foreground":
+            {"pid": 7, "name": "fish", "argv": [argv[0], "-li"]}});
+        assert!(!runs_program(&terminal(shell)?));
+    }
+    let plain = terminal(json!({"argv": ["/bin/zsh", "-l"]}))?;
+    assert_eq!(super::started(&plain), Some("zsh"));
+    assert!(!runs_program(&plain));
+    Ok(())
+}
+
+#[test]
+fn a_shell_with_a_script_or_a_command_is_not_at_its_prompt() -> Outcome {
+    for (argv, prompt) in [
+        (&["-zsh"][..], true),
+        (&["/bin/bash", "--rcfile", "/x/rc", "-i"], true),
+        (&["fish", "-li"], true),
+        (&["pwsh", "-NoLogo", "-NoExit", "-Command", "x"], true),
+        (&["cmd.exe", "/K", "x"], true),
+        (&["bash", "agent.sh"], false),
+        (&["bash", "-lc", "claude"], false),
+        (&["fish", "--command=claude"], false),
+        (&["pwsh", "-File", "x.ps1"], false),
+        (&["claude"], false),
+    ] {
+        let shown = terminal(
+            json!({"argv": ["zsh"], "pid": 3, "status": {"state": "idle"},
+            "foreground": {"pid": 7, "name": "x", "argv": argv}}),
+        )?;
+        assert_eq!(super::shell_is_back(&shown), prompt, "{argv:?}");
+        assert_eq!(runs_program(&shown), !prompt, "{argv:?}");
+    }
+    Ok(())
+}

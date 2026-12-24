@@ -187,6 +187,7 @@ fn doc_space(tabs: usize, busy: &[&str]) -> DocSpace {
             })
             .collect(),
         busy: busy.iter().map(|t| (*t).to_owned()).collect(),
+        pane_names: Default::default(),
     }
 }
 

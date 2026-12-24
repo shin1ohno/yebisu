@@ -225,6 +225,7 @@ fn offline_doc_projection_preserves_document_rows() {
                 tree: None,
                 tabs: Vec::new(),
                 busy: Vec::new(),
+                pane_names: Default::default(),
             },
             DocSpace {
                 id: "two".into(),
@@ -234,6 +235,7 @@ fn offline_doc_projection_preserves_document_rows() {
                 tree: None,
                 tabs: Vec::new(),
                 busy: Vec::new(),
+                pane_names: Default::default(),
             },
         ]),
         selected: Some("two".into()),
@@ -673,6 +675,7 @@ fn offline_doc_cached_space(id: &str, local: usize) -> crate::core::SessionInfo 
         tree: None,
         tabs: Vec::new(),
         busy: Vec::new(),
+        pane_names: Default::default(),
     };
     offline_doc_cached(DocRows::Readable(vec![space]), local, true)
 }

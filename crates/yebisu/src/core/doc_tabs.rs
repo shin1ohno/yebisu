@@ -988,5 +988,11 @@ fn doc_space(
             .filter(|address| busy.contains(*address))
             .cloned()
             .collect(),
+        pane_names: space
+            .pane_names
+            .iter()
+            .map(|(terminal, name)| (terminal.clone(), one_line(name)))
+            .filter(|(_, name)| !name.is_empty())
+            .collect(),
     }
 }

@@ -254,7 +254,7 @@ pub(in crate::core) fn catalog_sessions(
                     .terminals
                     .iter()
                     .filter(|terminal| terminal.state == TerminalState::Live)
-                    .map(crate::shell::herdr2_frame::CoreStatus::from)
+                    .map(crate::core::running::agents::seen)
                     .collect();
                 let mut session = session_info(name, &saved, true, statuses);
                 session.core_id = Some(row.core_id);

@@ -42,6 +42,7 @@ pub(super) fn space(id: &str, name: &str, tabs: Vec<TabInfo>) -> DocSpace {
         tree: None,
         tabs,
         busy: Vec::new(),
+        pane_names: Default::default(),
     }
 }
 

@@ -296,3 +296,32 @@ fn issue_747_the_list_keeps_the_names_given_and_tells_a_rename() {
     assert_eq!(names, [("t1".to_owned(), "review".to_owned())]);
     assert!(read(None) && mailbox.names().is_empty());
 }
+
+fn wire(value: serde_json::Value) -> Terminal {
+    serde_json::from_value(value).unwrap_or_else(|e| panic!("wire terminal: {e}"))
+}
+
+/// Ctrl-C ended the agent, but nothing took back its last report.
+#[test]
+fn issue_767_an_agent_that_quit_is_not_working() {
+    let mailbox = StatusMailbox::default();
+    let list = |foreground: serde_json::Value| {
+        let next = mailbox.note_now(&[wire(serde_json::json!({
+            "address": "t1", "state": "live", "pid": 100, "argv": ["zsh"],
+            "status": {"app": "opencode", "state": "working"}, "foreground": foreground,
+        }))]);
+        mailbox.publish(next);
+        let latest = mailbox.latest().unwrap_or_default();
+        let state = latest[0].status.as_ref().map(|status| status.state);
+        (state, mailbox.busy().unwrap_or_default())
+    };
+    use sheprd_core_client::wire::StatusState::Working;
+    assert_eq!(
+        list(serde_json::json!({"pid": 120, "name": "opencode"})),
+        (Some(Working), vec!["t1".to_owned()])
+    );
+    assert_eq!(
+        list(serde_json::json!({"pid": 100, "name": "zsh"})),
+        (None, Vec::new())
+    );
+}

@@ -41,7 +41,7 @@ pub(super) fn new_tab(info: &ListedTerminal) -> crate::Result<Tab> {
 /// What a tab outside the document is called: the terminal's own name, the
 /// program running in it now, its title, or the program it began with.
 pub(in crate::core) fn label(info: &ListedTerminal) -> String {
-    let began = info.argv.first().map(|arg| running::base(arg));
+    let began = running::started(info).map(running::base);
     let now = info.foreground.as_ref().map(|now| {
         let name = Some(now.name.as_str()).filter(|name| !name.is_empty());
         let name = name.or_else(|| now.argv.first().map(String::as_str));

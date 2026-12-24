@@ -13,7 +13,10 @@
 pub(crate) use super::pane_tree::Axis;
 use super::{herdr_doc_tree, herdr_doc_twins as twins, pane_tree::Node};
 use serde_json::{Map, Value, json};
-use std::{collections::BTreeSet, io::Read};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    io::Read,
+};
 
 /// The document's name in herdr-core.
 pub(crate) const NAME: &str = "herdr-app";
@@ -67,6 +70,7 @@ pub(crate) struct SpaceView {
     pub(crate) name: String,
     pub(crate) folder: String,
     pub(crate) tabs: Vec<TabView>,
+    pub(crate) pane_names: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -214,6 +218,7 @@ pub(crate) fn parse_view(value: &Value) -> Result<View, DocError> {
         let at = format!("spaces[{i}]");
         let space = space.as_object().ok_or_else(|| unreadable(&at))?;
         let mut tabs = Vec::new();
+        let mut pane_names = BTreeMap::new();
         for (j, tab) in array(space.get("tabs"), &format!("{at}.tabs"))?
             .iter()
             .enumerate()
@@ -225,6 +230,7 @@ pub(crate) fn parse_view(value: &Value) -> Result<View, DocError> {
                 walk_node(root, &format!("{at}.root"), &mut walk)?;
             }
             let root = present(tab.get("root"));
+            pane_names.extend(root.map(herdr_doc_tree::pane_names).unwrap_or_default());
             let tree = root
                 .filter(|_| !walk.other)
                 .and_then(herdr_doc_tree::project)
@@ -255,6 +261,7 @@ pub(crate) fn parse_view(value: &Value) -> Result<View, DocError> {
             name: text(space, "name", &at)?,
             folder: text(space, "folder", &at)?,
             tabs,
+            pane_names,
         });
     }
     Ok(View { spaces })

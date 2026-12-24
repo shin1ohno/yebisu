@@ -10,6 +10,8 @@
 //! part, without a login shell's leading `-` or a Windows `.exe`.
 use sheprd_core_client::wire::{Foreground, Terminal, TerminalState};
 
+pub(crate) mod agents;
+
 // keep-sorted start
 const SHELLS: [&str; 15] = [
     "bash",
@@ -51,22 +53,115 @@ pub(super) fn program_name(foreground: &Foreground) -> Option<&str> {
     Some(base(name)).filter(|name| !name.is_empty())
 }
 
+/// The options of a shell whose value is the next argument.
+const SHELL_VALUES: [&str; 6] = ["+O", "+o", "--init-file", "--rcfile", "-O", "-o"];
+
+/// Whether `argv` is a shell that waits at its prompt: it was given neither
+/// a script nor a command to run.
+fn waits(argv: &[String]) -> bool {
+    let Some((shell, rest)) = argv.split_first() else {
+        return false;
+    };
+    if !is_shell(shell) {
+        return false;
+    }
+    let has = |names: &[&str]| {
+        rest.iter()
+            .any(|arg| names.iter().any(|name| arg.eq_ignore_ascii_case(name)))
+    };
+    match base(shell) {
+        "cmd" => return !has(&["/c"]),
+        "powershell" | "pwsh" => {
+            let runs = ["-c", "-command", "-encodedcommand", "-f", "-file"];
+            return has(&["-noexit"]) || !has(&runs);
+        }
+        _ => {}
+    }
+    let mut args = rest.iter().map(String::as_str);
+    while let Some(arg) = args.next() {
+        if SHELL_VALUES.contains(&arg) {
+            args.next();
+        } else if arg == "--command" || arg.starts_with("--command=") || !arg.starts_with('-') {
+            return false;
+        } else if !arg.starts_with("--") && arg.contains('c') {
+            return false;
+        }
+    }
+    true
+}
+
+/// `argv` without the login shell that the official app starts a program
+/// in: `fish -lic 'command $argv[2..]; exec $argv[1] -li' fish <program>`,
+/// and `zsh -lic '"$@"; exec "$0" -li' zsh <program>`.
+fn unwrapped(argv: &[String]) -> &[String] {
+    if let [shell, flags, script, again, program @ ..] = argv
+        && !program.is_empty()
+        && is_shell(shell)
+        && is_shell(again)
+        && flags.starts_with('-')
+        && flags.ends_with('c')
+        && (script.contains("exec $argv[1] ") || script.contains("exec \"$0\" "))
+    {
+        return program;
+    }
+    argv
+}
+
+/// The command line that runs in `terminal` now, without the official app's
+/// login shell around it: the foreground's, else the one it was started
+/// with. Empty when nothing names one.
+pub(crate) fn command(terminal: &Terminal) -> Vec<String> {
+    let own = || unwrapped(&terminal.argv).to_vec();
+    let Some(foreground) = &terminal.foreground else {
+        return own();
+    };
+    if foreground.argv.first().is_some_and(|name| !name.is_empty()) {
+        return unwrapped(&foreground.argv).to_vec();
+    }
+    if foreground.name.is_empty() {
+        return own();
+    }
+    vec![foreground.name.clone()]
+}
+
+/// The program `terminal` was started as, without a login shell around it.
+pub(crate) fn started(terminal: &Terminal) -> Option<&str> {
+    let program = unwrapped(&terminal.argv).first()?;
+    program.rsplit('/').next()
+}
+
+/// Whether the shell in the foreground of `terminal` waits for a command. One
+/// without its command line counts when it is the terminal's own process,
+/// started as a shell alone.
+pub(crate) fn at_prompt(terminal: &Terminal) -> bool {
+    let Some(foreground) = &terminal.foreground else {
+        return false;
+    };
+    if !foreground.argv.is_empty() {
+        return waits(&foreground.argv);
+    }
+    is_shell(&foreground.name) && terminal.pid == Some(foreground.pid) && waits(&terminal.argv)
+}
+
+/// Whether the agent that `terminal` reported has quit: its shell is back.
+/// A core that does not name the terminal's own process says too little.
+pub(crate) fn shell_is_back(terminal: &Terminal) -> bool {
+    terminal.pid.is_some() && at_prompt(terminal)
+}
+
 /// Whether the live `terminal` runs a program or an agent. An ended one
-/// runs nothing; one that names no program runs its default shell.
+/// runs nothing; one that names no program runs its default shell. A status
+/// left behind by an agent that quit runs nothing either.
 pub(crate) fn runs_program(terminal: &Terminal) -> bool {
     if terminal.state != TerminalState::Live {
         return false;
     }
-    if terminal.status.is_some() {
+    if terminal.status.is_some() && !shell_is_back(terminal) {
         return true;
     }
-    let program = terminal
-        .foreground
-        .as_ref()
-        .and_then(|fg| fg.argv.first().cloned().or_else(|| Some(fg.name.clone())))
-        .filter(|name| !name.is_empty())
-        .or_else(|| terminal.argv.first().cloned());
-    program.is_some_and(|name| !is_shell(&name))
+    command(terminal)
+        .first()
+        .is_some_and(|name| !name.is_empty() && !is_shell(name))
 }
 
 /// The addresses of the live terminals in `terminals` that run a program or

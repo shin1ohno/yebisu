@@ -98,6 +98,7 @@ fn issue_2125_the_tabs_own_name_comes_first() {
             tree: None,
             tabs: vec![tab],
             busy: Vec::new(),
+            pane_names: Default::default(),
         };
         let catalog = [SessionInfo {
             name: "default".into(),

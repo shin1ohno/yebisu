@@ -21,6 +21,8 @@ mod entry;
 mod facts;
 #[path = "herdr2_frame_tests/kin_rows.rs"]
 mod kin_rows;
+#[path = "herdr2_frame_tests/listed.rs"]
+mod listed;
 #[path = "herdr2_frame_tests/names.rs"]
 mod names;
 #[path = "herdr2_frame_tests/offline_doc_rows.rs"]

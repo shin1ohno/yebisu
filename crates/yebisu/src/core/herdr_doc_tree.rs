@@ -12,6 +12,31 @@
 use super::herdr_doc::DocError;
 use super::pane_tree::{Axis, Child, Extent, Node};
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
+
+/// The titles that the blocks of a tab were given, by terminal. A block may
+/// be anywhere in the tree, also below what yebisu cannot draw.
+pub(crate) fn pane_names(root: &Value) -> BTreeMap<String, String> {
+    let mut names = BTreeMap::new();
+    // The document's parser bounds the depth (128), so this list is short.
+    let mut nodes = vec![root];
+    while let Some(node) = nodes.pop() {
+        let terminal = node.pointer("/content/terminal").and_then(Value::as_str);
+        let title = node.get("title").and_then(Value::as_str);
+        if let (Some(terminal), Some(title)) = (terminal, title) {
+            names.insert(terminal.to_owned(), title.to_owned());
+        }
+        for key in ["children", "floating"] {
+            nodes.extend(
+                node.get(key)
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten(),
+            );
+        }
+    }
+    names
+}
 
 /// The deepest tree yebisu splits further in the document. Each container
 /// nests the JSON two levels, and the readers of the document (herdr-core's

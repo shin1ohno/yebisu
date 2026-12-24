@@ -38,4 +38,6 @@ pub(crate) struct DocSpace {
     /// Its live terminals that run a program or an agent: Close Space
     /// asks first when there is one (#231).
     pub(crate) busy: Vec<String>,
+    /// The names its panes were given, by terminal.
+    pub(crate) pane_names: std::collections::BTreeMap<String, String>,
 }

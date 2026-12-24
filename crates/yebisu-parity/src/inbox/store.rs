@@ -252,9 +252,21 @@ impl Inbox {
             });
         let same = prev.is_some() || !self.agents.contains_key(&key);
         let mark = self.marks.get(&key).filter(|_| same).cloned();
-        let mark = seen::carry(prev.map(|prev| &prev.report), mark, &report, epoch, looking);
+        let was_unread = prev.is_some_and(|prev| seen::unread(&prev.report, mark.as_ref()));
+        let blink = prev.and_then(|prev| prev.blink(&report, now_ms));
+        let mut mark = seen::carry(prev.map(|prev| &prev.report), mark, &report, epoch, looking);
+        if blink == Some(false)
+            && let Some(read) = seen::read(&report, mark.as_ref(), epoch, false)
+        {
+            mark = read.mark;
+        }
         let unread = seen::unread(&report, mark.as_ref());
-        let (next, news) = Agent::step(prev, report, unread, settled, looking, now_ms);
+        let (mut next, news) = Agent::step(prev, report, unread, settled, looking, now_ms);
+        next.note_rest(prev, was_unread, now_ms);
+        if let Some(prev) = prev.filter(|_| blink.is_some()) {
+            next.rest_again(prev);
+        }
+        let news = news.filter(|_| blink.is_none());
         let banner = news.map(|news| Banner {
             key: key.clone(),
             news,

@@ -8,7 +8,7 @@
 //! dirty so the UI draws again, and the UI reads the list from the session.
 //! The poll stops when its guard drops (the worker returned) or the session
 //! is dropped, and the guard joins it within `JOIN_BOUND`.
-use super::kin::Facts;
+use super::{kin::Facts, running::agents};
 use crate::{live::Live, shell::herdr2_frame::CoreStatus};
 use sheprd_core_client::wire::{Terminal, TerminalState};
 use std::{
@@ -371,7 +371,7 @@ impl StatusMailbox {
         listing.facts = facts;
         drop(listing);
         self.note_commands(terminals);
-        terminals.iter().map(CoreStatus::from).collect()
+        terminals.iter().map(agents::seen).collect()
     }
 
     #[cfg(test)]

@@ -482,3 +482,49 @@ fn issue_753_the_rails_menu_lights_the_row_under_the_pointer(cx: &mut TestAppCon
     assert!(!lit(cx, "rail-menu-open"));
     assert!(!lit(cx, "rail-menu-new-tab"), "a disabled row");
 }
+
+/// Every icon of the narrow rail stands in one column, whichever host it
+/// belongs to.
+#[gpui::test]
+fn issue_448_the_rails_icons_stand_in_one_column(cx: &mut TestAppContext) {
+    let (view, cx) = show(cx, "alpha");
+    view.update(cx, |this, cx| {
+        this.select_host("zeta");
+        this.setup.hosts = vec!["zeta".into(), "alpha".into(), "saved-offline".into()];
+        this.terminal.live.connected = true;
+        this.terminal.live.snapshot = Some(Arc::new(snapshot()));
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let items = view.read_with(cx, |this, _| {
+        rail_items(&this.rail_hosts(), &this.setup).len()
+    });
+    assert_eq!(items, 4, "three hosts and one space");
+    let column = bounds(cx, "rail-item-0").center().x;
+    // The items after the hosts and spaces are the agents.
+    let mut rows = 0;
+    while let Some(row) = cx.debug_bounds(format!("rail-item-{}", rows + 1).leak()) {
+        rows += 1;
+        assert_eq!(row.size.width, px(64.), "rail-item-{rows}");
+        assert!(
+            (row.center().x - column).abs() < px(0.5),
+            "rail-item-{rows}: {row:?}"
+        );
+    }
+    assert!(rows > items, "and an agent");
+    for name in [
+        "rail-new-space-icon",
+        "rail-inbox",
+        "rail-hosts",
+        "rail-hosts-icon",
+        "rail-settings",
+        "rail-settings-icon",
+        "rail-expand",
+    ] {
+        let at = bounds(cx, name).center().x;
+        assert!(
+            (at - column).abs() < px(0.5),
+            "{name}: {at:?} and {column:?}"
+        );
+    }
+}

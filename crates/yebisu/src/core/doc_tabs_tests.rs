@@ -761,3 +761,48 @@ fn issue_1883_a_document_tab_closed_here_stays_closed_until_it_is_opened() {
         [pair("1", &["t1"]), pair("logs", &["box/t7"])]
     );
 }
+
+/// A pane named in the desktop app is an agent of that name here.
+#[test]
+fn issue_1990_a_pane_named_on_the_desktop_has_that_name_in_agents() {
+    use crate::shell::{
+        herdr2_frame::{CoreStatus, session::catalog_content},
+        sidebar::SidebarState,
+    };
+    let status = |address: &str| CoreStatus {
+        address: address.into(),
+        status: serde_json::from_value(serde_json::json!({"app": "claude", "state": "idle",
+            "title": format!("Claude Code {address}")}))
+        .ok(),
+    };
+    let shown = |title: Value| {
+        let value = serde_json::json!({"spaces": [{"id": B1, "tabs": [{"id": "tb1", "root":
+        {"type": "row", "children": [
+            {"type": "block", "title": title, "content": {"terminal": "t1"}},
+            {"type": "column", "children": [
+                {"type": "block", "content": {"terminal": "t2"}},
+            ]},
+        ]}}]}]});
+        let mut workspace = Workspace::default();
+        let mut doc = DocTabs::default();
+        doc.take(snapshot(&value, &["t1", "t2"]), &mut workspace);
+        let session = super::SessionInfo {
+            name: "default".into(),
+            tabs: Vec::new(),
+            confirmed: true,
+            core_id: None,
+            statuses: Vec::new(),
+            created: 0,
+            doc: doc.catalog(&workspace),
+        };
+        let statuses = [status("t1"), status("t2")];
+        let state = SidebarState::default();
+        let (_, lines) = catalog_content("h", 1, "default", &[session], &statuses, &state);
+        lines.into_iter().map(|l| l.shown).collect::<Vec<_>>()
+    };
+    let named = shown("review !642".into());
+    assert_eq!(named, ["review !642", "Claude Code t2"]);
+    for none in [Value::Null, " \n".into()] {
+        assert_eq!(shown(none), ["Claude Code t1", "Claude Code t2"]);
+    }
+}

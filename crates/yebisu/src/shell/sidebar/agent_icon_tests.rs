@@ -387,3 +387,45 @@ fn the_canvas_sizes_and_ink() {
     assert_eq!(RAIL, Place { size: 12., gap: 4. });
     assert_eq!(INK, 0xacb2bb);
 }
+
+/// Every mark is a bare glyph in the text's ink: a background tile or a
+/// frame around one of them would make the rows uneven.
+#[test]
+fn issue_1039_no_agent_icon_has_a_tile_or_a_colour_of_its_own() {
+    let renderer = gpui::SvgRenderer::new(Arc::new(()));
+    for icon in AgentIcon::ALL {
+        let name = icon.label();
+        let text = std::str::from_utf8(icon.bytes()).unwrap_or_else(|e| panic!("{name}: {e}"));
+        for paint in ["fill=\"", "stroke=\"", "stop-color=\"", "fill:", "stroke:"] {
+            for value in text.split(paint).skip(1) {
+                let value = value
+                    .split(['"', ';', '}'])
+                    .next()
+                    .unwrap_or_default()
+                    .trim();
+                assert!(
+                    matches!(value, "currentColor" | "none"),
+                    "{name}: {paint}{value}"
+                );
+            }
+        }
+        assert!(
+            !text.contains("<image"),
+            "{name}: a picture has its own colours"
+        );
+        let image = renderer
+            .render_single_frame(icon.bytes(), 4.)
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+        let pixels = image.as_bytes(0).unwrap_or_default();
+        let inked = pixels
+            .iter()
+            .skip(3)
+            .step_by(4)
+            .filter(|alpha| **alpha > 127);
+        let share = inked.count() as f64 / (pixels.len() / 4) as f64;
+        assert!(
+            (0.02..0.9).contains(&share),
+            "{name}: {share:.3} of the canvas is inked"
+        );
+    }
+}

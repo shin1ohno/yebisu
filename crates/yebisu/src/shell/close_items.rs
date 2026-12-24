@@ -11,6 +11,7 @@ use super::{
         agent_menu::AgentMenu,
         long_press::{LongPressMenu, PressedRow},
         model::CAPTION_LIMIT,
+        terminals,
         view::SidebarTap,
     },
     style::{color, metric, radius, shadow, text},
@@ -121,7 +122,12 @@ impl Smoke {
                         .find(|status| status.address == id && status.status.is_some())?;
                     let facts = core.facts();
                     let fact = facts.get(core.name()).and_then(|facts| facts.get(id));
-                    Some(agent_name(&status, fact, None))
+                    let row = crate::actions::current_core_session(&self.terminal);
+                    let pane = row.as_ref().and_then(|row| {
+                        let place = terminals::places(row).remove(id)?;
+                        place.pane
+                    });
+                    Some(agent_name(&status, fact, None, pane.as_deref()))
                 })
                 .filter(|name| name != id)
                 .unwrap_or_default(),

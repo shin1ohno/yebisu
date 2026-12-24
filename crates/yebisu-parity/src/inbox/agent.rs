@@ -16,7 +16,22 @@ pub(super) struct Agent {
     owed: bool,
     /// The last stop that was news, shown or watched.
     told: Option<u64>,
+    /// What it was before it began to work, while it works.
+    rested: Option<Rest>,
 }
+
+/// A calm agent just before it began to work.
+#[derive(Clone, Copy, Debug)]
+struct Rest {
+    /// When the work began.
+    until_ms: u64,
+    since_ms: u64,
+    unread: bool,
+}
+
+/// Work shorter than this is no turn: an agent that only loads its tools
+/// again says so for some 75 ms. An answer takes longer.
+const SHORTEST_TURN_MS: u64 = 1_000;
 
 /// What counts as the same turn for a screen that stays on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -43,6 +58,7 @@ impl Agent {
             since_ms: if settled { now_ms } else { 0 },
             owed: false,
             told: None,
+            rested: None,
             report,
         };
         let word = next.report.word;
@@ -56,6 +72,40 @@ impl Agent {
             next.told = Some(next.stops);
         }
         (next, news.filter(|_| !looking))
+    }
+
+    /// `report` ends work that was too short to be a turn: whether the agent
+    /// was unread before it. The time of two lists at one instant is unknown.
+    pub(super) fn blink(&self, report: &Report, now_ms: u64) -> Option<bool> {
+        let rest = self.rested.filter(|_| report.word.calm())?;
+        let worked = now_ms.saturating_sub(rest.until_ms);
+        (1..SHORTEST_TURN_MS)
+            .contains(&worked)
+            .then_some(rest.unread)
+    }
+
+    /// Notes what the agent was when it begins to work.
+    pub(super) fn note_rest(&mut self, prev: Option<&Self>, was_unread: bool, now_ms: u64) {
+        self.rested = prev
+            .filter(|_| self.report.word == Word::Working)
+            .and_then(|prev| {
+                prev.rested.or_else(|| {
+                    prev.report.word.calm().then_some(Rest {
+                        until_ms: now_ms,
+                        since_ms: prev.since_ms,
+                        unread: was_unread,
+                    })
+                })
+            });
+    }
+
+    /// The agent goes on resting as before the short work: no news of it,
+    /// and its row keeps its place.
+    pub(super) fn rest_again(&mut self, prev: &Self) {
+        if let Some(rest) = prev.rested {
+            self.since_ms = rest.since_ms;
+            self.told = Some(self.stops);
+        }
     }
 
     fn follow(&mut self, prev: &Self, unread: bool, now_ms: u64) -> Option<News> {

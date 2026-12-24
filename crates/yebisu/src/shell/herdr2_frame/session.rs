@@ -1,6 +1,7 @@
 //! Translate the worker's session catalog and terminal statuses to sidebar rows.
 use super::{
     CoreStatus, HERDR2_SESSION, core_status_to_sidebar,
+    family::{status_of, waited_for},
     machine_rows::{self, MachineTerminal},
 };
 use crate::{
@@ -19,7 +20,6 @@ use crate::{
             terminals::{self, HostTerminal},
             worktrees,
         },
-        sidebar_status::SidebarStatus,
     },
 };
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -40,9 +40,15 @@ pub(crate) fn one_line(text: &str) -> String {
 }
 
 /// What an agent's row calls it: first the name a person gave its tab (not
-/// when another agent shares the tab: the rows would start alike), then what
-/// it says it does, else its terminal's own title or name; else its program.
-pub(crate) fn agent_name(status: &CoreStatus, fact: Option<&Fact>, tab: Option<&str>) -> String {
+/// when another agent shares the tab: the rows would start alike), then the
+/// one given to its pane, then what it says it does, else its terminal's own
+/// title or name; else its program.
+pub(crate) fn agent_name(
+    status: &CoreStatus,
+    fact: Option<&Fact>,
+    tab: Option<&str>,
+    pane: Option<&str>,
+) -> String {
     let report = status.status.as_ref();
     let app = report.map_or("", |report| report.app.as_str());
     let first = |names: &[&str]| {
@@ -50,6 +56,7 @@ pub(crate) fn agent_name(status: &CoreStatus, fact: Option<&Fact>, tab: Option<&
         names.find(|name| !name.is_empty())
     };
     let title = first(&[
+        pane.unwrap_or_default(),
         report.map_or("", |report| report.title.as_str()),
         fact.and_then(|fact| fact.task(app)).unwrap_or_default(),
         fact.map_or("", |fact| fact.name.as_str()),
@@ -63,20 +70,6 @@ pub(crate) fn agent_name(status: &CoreStatus, fact: Option<&Fact>, tab: Option<&
             first(&[&app_name(app), &app_name(program)])
                 .unwrap_or_else(|| one_line(&status.address))
         }
-    }
-}
-
-/// The agent whose program runs in a terminal; none for a shell.
-fn program_icon(fact: Option<&Fact>) -> Option<AgentIcon> {
-    AgentIcon::of_program(&fact?.program)
-}
-
-/// An agent that reports nothing still runs: its state is unknown (herdr-app
-/// issues 109, 125, 158 and 538). A shell stays out.
-pub(crate) fn shown_status(entry: &CoreStatus, fact: Option<&Fact>) -> SidebarStatus {
-    match core_status_to_sidebar(Some(entry)) {
-        SidebarStatus::NoStatus if program_icon(fact).is_some() => SidebarStatus::Unknown,
-        status => status,
     }
 }
 
@@ -190,10 +183,11 @@ pub(crate) fn content(
             .get(&session.name)
             .map_or(&nothing, |facts| facts.as_ref());
         let placed = terminals::placed_all(session, statuses, facts);
+        let waiting = waited_for(statuses, &placed, facts);
         all.extend(terminals::herdr2(session, statuses, facts, &placed));
         for (entry, place) in statuses.iter().zip(placed) {
             let fact = facts.get(&entry.address);
-            let status = shown_status(entry, fact);
+            let status = status_of(core_status_to_sidebar(Some(entry)), &waiting, entry);
             if status.is_agent() {
                 reported.push((session, entry, status, fact, place));
             }
@@ -233,13 +227,15 @@ pub(crate) fn content(
             AgentRow {
                 received: state.received(&identity),
                 identity,
-                name: agent_name(entry, *fact, named),
+                name: agent_name(
+                    entry,
+                    *fact,
+                    named,
+                    own.and_then(|place| place.pane.as_deref()),
+                ),
                 tab: own.map_or(0, |place| place.tab as u64 + 1),
                 status: *status,
-                icon: match &entry.status {
-                    Some(status) => AgentIcon::from_app(Some(&status.app)),
-                    None => program_icon(*fact).unwrap_or(AgentIcon::Generic),
-                },
+                icon: AgentIcon::from_app(entry.status.as_ref().map(|s| s.app.as_str())),
             }
         })
         .collect::<Vec<_>>();

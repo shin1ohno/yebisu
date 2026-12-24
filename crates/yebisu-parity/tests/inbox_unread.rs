@@ -572,3 +572,48 @@ fn herdr_1_seen_on_another_client_ends_a_mark_unread() {
     inbox.observe(one(Word::Idle, 9), &nobody());
     assert_eq!(group(&inbox), Some(Group::Done));
 }
+
+/// A Codex that only loads its tools again says "working" for 75 ms; the
+/// core counts a turn, but nothing was asked and nothing is new.
+#[test]
+fn issue_641_an_agent_that_blinked_did_not_finish() {
+    let at = |batch: Batch, now_ms: u64| Batch { now_ms, ..batch };
+    for turns in [true, false] {
+        let two = |word, turn| two(word, turns.then_some(turn), turns.then_some(19));
+        let mut inbox = Inbox::default();
+        inbox.observe(at(two(Word::Idle, 19), 1_000), &nobody());
+        assert!(
+            inbox
+                .observe(at(two(Word::Working, 19), 5_000), &nobody())
+                .is_empty()
+        );
+        let effects = inbox.observe(at(two(Word::Idle, 20), 5_075), &nobody());
+        assert_eq!(group(&inbox), Some(Group::Idle), "turns: {turns}");
+        let told = effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::Banner(_)));
+        assert!(!told, "{effects:?}");
+        let row = inbox.sections(&|_| None, &|_| 0);
+        assert_eq!(row[0].1[0].since_ms, 0, "the row keeps its place");
+
+        // Real work after it is news.
+        inbox.observe(at(two(Word::Working, 20), 10_000), &nobody());
+        let effects = inbox.observe(at(two(Word::Idle, 21), 15_000), &nobody());
+        assert_eq!(group(&inbox), Some(Group::Done), "turns: {turns}");
+        assert!(
+            effects
+                .iter()
+                .any(|effect| matches!(effect, Effect::Banner(_)))
+        );
+
+        // A blink of an agent nobody has read yet does not read it.
+        inbox.observe(at(two(Word::Working, 21), 20_000), &nobody());
+        let effects = inbox.observe(at(two(Word::Idle, 22), 20_075), &nobody());
+        assert_eq!(group(&inbox), Some(Group::Done), "turns: {turns}");
+        assert!(
+            !effects
+                .iter()
+                .any(|effect| matches!(effect, Effect::Banner(_)))
+        );
+    }
+}

@@ -6,8 +6,8 @@ use crate::{
     core::{DocRows, SessionInfo, kin, other_machine},
     shell::{
         herdr2_frame::{
-            CoreStatus,
-            session::{one_line, pane_identity, shown_status, space_identity},
+            CoreStatus, core_status_to_sidebar,
+            session::{one_line, pane_identity, space_identity},
         },
         sidebar_status::{SidebarStatus, from_agent_status},
     },
@@ -28,6 +28,8 @@ pub(crate) struct Place {
     pub(crate) tab: usize,
     /// The tab's name when a person gave it one.
     pub(crate) named: Option<String>,
+    /// The name a person gave the pane.
+    pub(crate) pane: Option<String>,
 }
 
 /// One terminal of a host. Texts are one line and bounded; an empty one is
@@ -108,6 +110,7 @@ pub(crate) fn places(session: &SessionInfo) -> HashMap<&str, Place> {
                         named: (!tab.auto_name)
                             .then(|| one_line(&tab.label))
                             .filter(|name| !name.is_empty()),
+                        pane: space.pane_names.get(pane).cloned(),
                     });
                 }
             }
@@ -125,6 +128,7 @@ pub(crate) fn places(session: &SessionInfo) -> HashMap<&str, Place> {
                 space: one_line(&session.name),
                 tab: index,
                 named: None,
+                pane: None,
             });
         }
     }
@@ -200,7 +204,7 @@ pub(crate) fn herdr2(
                     .parent
                     .as_deref()
                     .map(|parent| pane_identity(&session.name, parent)),
-                status: shown_status(entry, Some(fact)),
+                status: core_status_to_sidebar(Some(entry)),
                 name: fact.name.clone(),
                 title,
                 program: fact.program.clone(),

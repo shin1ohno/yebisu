@@ -245,3 +245,36 @@ fn hosts_rows_keep_layout_and_gestures_in_the_regular_sidebar(cx: &mut TestAppCo
 fn hosts_rows_keep_layout_and_gestures_in_the_compact_sidebar(cx: &mut TestAppContext) {
     rows_keep_layout_and_gestures(cx, 340.);
 }
+
+/// A name that starts with an emoji is drawn once, right after the dot: no
+/// letter tile stands before it.
+#[gpui::test]
+fn issue_1371_a_space_name_with_an_emoji_has_no_tile_before_it(cx: &mut TestAppContext) {
+    let (view, _receipts, cx) = terminal_at(cx, "A", 1200.);
+    view.update(cx, |this, cx| {
+        let live = &mut this.terminal.live;
+        let mut snapshot = live.snapshot.as_deref().cloned();
+        if let Some(snapshot) = &mut snapshot {
+            snapshot.workspaces[1].label = "🚀 api".into();
+        }
+        live.snapshot = snapshot.map(std::sync::Arc::new);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let dot = bounds(cx, "sidebar-space-A-w2-dot");
+    let name = bounds(cx, "sidebar-space-name-A-w2");
+    assert_eq!(name.origin.x - dot.right(), px(metric::INLINE_GAP));
+    assert_eq!(dot.size.width, px(metric::DOT));
+    let width = |cx: &mut VisualTestContext, text: &str| text_width(cx, text, text::NAME, false);
+    assert!(
+        width(cx, "🚀 api") > width(cx, "api"),
+        "the emoji has a width"
+    );
+    assert_width(
+        cx,
+        "sidebar-space-name-A-w2".into(),
+        "🚀 api",
+        text::NAME,
+        false,
+    );
+}

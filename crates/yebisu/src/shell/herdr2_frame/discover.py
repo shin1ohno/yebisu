@@ -30,6 +30,18 @@ def rpc(connection, replies, method, params):
     return response["result"]
 
 
+def command(argv):
+    """What yebisu reads of a command line (`core/running.rs`): the program,
+    and for one that runs another (a shell, an interpreter, `agent`) its
+    first arguments, each cut to the end that names it."""
+    if not isinstance(argv, list) or not argv:
+        return []
+    name = str(argv[0]).rsplit("/", 1)[-1].lstrip("-")
+    runs = name.endswith("sh") or name.startswith("python") or name in ("agent", "bun", "deno", "node", "nodejs", "nu")
+    cut = lambda arg: arg[-120:] if arg.startswith("/") else arg[:120]
+    return [str(argv[0])] + [cut(str(arg)) for arg in argv[1 : 6 if runs else 1]]
+
+
 def list_terminals(endpoint):
     """[core id, terminals, pid]; None when no server is there (no socket, or
     nothing listens); "unknown" when one may be there but did not answer."""
@@ -47,26 +59,26 @@ def list_terminals(endpoint):
         rows = []
         for terminal in terminals:
             row = {k: terminal[k] for k in ("address", "state", "name", "title", "status", "pid", "parent") if k in terminal}
-            row["argv"] = terminal.get("argv", [])[:1]
-            # Another Herdr client pinned it (herdr-app docs/labels.md).
+            row["argv"] = command(terminal.get("argv"))
+            # Another Herdr client pinned or named it (herdr-app docs/labels.md).
             labels = terminal.get("labels")
             labels = labels if isinstance(labels, dict) else {}
             kept = {k: labels[k] for k in ("badge.count", "badge.tone")
                     if isinstance(labels.get(k), str) and len(labels[k]) <= 16}
-            if isinstance(labels.get("herdr.pinned"), str) and labels["herdr.pinned"]:
-                kept["herdr.pinned"] = "1"
+            for mark in ("herdr.pinned", "herdr.mute"):
+                if isinstance(labels.get(mark), str) and labels[mark]:
+                    kept[mark] = "1"
+            if isinstance(labels.get("herdr.name"), str):
+                kept["herdr.name"] = labels["herdr.name"][:160]
             if kept:
                 row["labels"] = kept
             # What runs in it now (Close Space asks for a program, #249).
             foreground = terminal.get("foreground")
             if isinstance(foreground, dict) and "pid" in foreground:
-                argv = foreground.get("argv", [])
-                # Of a script its runner says nothing; other arguments stay there.
-                runner = bool(argv) and os.path.basename(argv[0]) in ("bun", "deno", "node", "python", "python3")
                 row["foreground"] = {
                     "pid": foreground["pid"],
                     "name": foreground.get("name", ""),
-                    "argv": argv[: 2 if runner else 1],
+                    "argv": command(foreground.get("argv")),
                 }
             rows.append(row)
         return [core_id, rows, pid]

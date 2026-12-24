@@ -7,10 +7,10 @@
 //! status is left to the agent's own news.
 use super::{
     Session,
-    running::{is_shell, program_name},
+    running::{at_prompt, program_name},
     status::StatusMailbox,
 };
-use sheprd_core_client::wire::{Foreground, Terminal, TerminalState};
+use sheprd_core_client::wire::{Terminal, TerminalState};
 use std::{
     collections::{BTreeMap, VecDeque},
     sync::PoisonError,
@@ -30,16 +30,6 @@ pub(crate) struct Finished {
     pub(crate) program: String,
 }
 
-/// Whether the terminal's own shell waits for a command. A script that a
-/// shell runs is a command: it has another process and an argument.
-fn at_prompt(terminal: &Terminal, foreground: &Foreground, name: &str) -> bool {
-    let options_only = |argv: &[String]| {
-        let mut rest = argv.iter().skip(1);
-        rest.all(|arg| arg.starts_with('-') && arg != "-c")
-    };
-    is_shell(name) && (terminal.pid == Some(foreground.pid) || options_only(&foreground.argv))
-}
-
 /// What runs in each terminal, since when.
 #[derive(Default)]
 pub(crate) struct Commands {
@@ -57,15 +47,14 @@ impl Commands {
             }
             let was = before.get(&terminal.address);
             let foreground = terminal.foreground.as_ref();
-            let Some((foreground, name)) = foreground.and_then(|f| Some((f, program_name(f)?)))
-            else {
+            let Some(name) = foreground.and_then(program_name) else {
                 // The core did not say this time.
                 if let Some(was) = was {
                     self.running.insert(terminal.address.clone(), was.clone());
                 }
                 continue;
             };
-            if !at_prompt(terminal, foreground, name) {
+            if !at_prompt(terminal) {
                 // A step of the same command keeps its start.
                 let since = was.map_or(now, |(_, since)| *since);
                 let entry = (name.to_owned(), since);

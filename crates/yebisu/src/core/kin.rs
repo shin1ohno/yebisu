@@ -4,7 +4,7 @@
 //!
 //! All of it comes from the host, so it is data: one line, bounded, and a
 //! parent only counts when it names a terminal of the same list.
-use super::{facts::Count, other_machine};
+use super::{facts::Count, other_machine, running::agents::given_name};
 use crate::shell::{herdr2_frame::session::one_line, sidebar::agent_icon::AgentIcon};
 use sheprd_core_client::wire::{Terminal, TerminalState};
 use std::{collections::BTreeMap, sync::Arc};
@@ -19,7 +19,7 @@ const TERMINALS: usize = 4096;
 pub(crate) struct Fact {
     /// The address, in the same list, of the terminal that started this one.
     pub(crate) parent: Option<String>,
-    /// The name a person or a script gave it.
+    /// The name a person or a script gave it (`agents::given_name`).
     pub(crate) name: String,
     /// The title its program set, without the symbols an agent puts first.
     pub(crate) title: String,
@@ -81,7 +81,7 @@ fn fact(terminal: &Terminal, parent: Option<String>) -> Fact {
         .unwrap_or(&terminal.cwd);
     Fact {
         parent,
-        name: one_line(terminal.name.as_deref().unwrap_or_default()),
+        name: given_name(terminal).unwrap_or_default(),
         title: without_symbols(&one_line(terminal.title.as_deref().unwrap_or_default())),
         program: super::facts::program(terminal).unwrap_or_default(),
         count: super::facts::count(&terminal.labels),
@@ -139,6 +139,17 @@ pub(crate) fn above<'a>(facts: &'a Facts, address: &str) -> Vec<&'a str> {
         at = facts.get(parent).and_then(|fact| fact.parent.as_deref());
     }
     found
+}
+
+/// The terminals `address` works for: `above`, but none when they run in a
+/// circle, where nobody leads.
+pub(crate) fn leaders<'a>(facts: &'a Facts, address: &str) -> Vec<&'a str> {
+    let found = above(facts, address);
+    let next = found
+        .last()
+        .and_then(|last| facts.get(*last)?.parent.as_deref());
+    let circle = next.is_some_and(|next| next == address || found.contains(&next));
+    if circle { Vec::new() } else { found }
 }
 
 impl super::Session {
