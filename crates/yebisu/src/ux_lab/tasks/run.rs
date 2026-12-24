@@ -1,0 +1,243 @@
+//! One job: a design, a task, a device, a person and a seed, from the launch
+//! of the app to the record of the run.
+use super::{
+    super::{
+        choose,
+        goal::Outcome,
+        mind::{self, Person},
+        screen::{Device, Screen},
+        world::World,
+    },
+    Place, Setup,
+    score::{Facts, Score, score},
+};
+use gpui::{ClipboardItem, Image, ImageFormat};
+use serde_json::Value;
+use std::{collections::BTreeMap, time::Duration};
+
+/// Keys on the way still reach their agent, and the answer the screen.
+const SETTLE: Duration = Duration::from_millis(500);
+
+/// One line of the job file.
+#[derive(Clone, Debug, Default, serde::Deserialize)]
+#[serde(default)]
+pub(crate) struct Job {
+    /// Values of `shell::design::Design`; null is the commit's own app.
+    pub(crate) design: Value,
+    /// What the record calls the design; its values when empty.
+    pub(crate) name: String,
+    pub(crate) task: String,
+    /// The name of a device, or one in full.
+    pub(crate) device: Value,
+    pub(crate) person: String,
+    pub(crate) seed: u64,
+    /// A folder for a picture of the first and the last screen.
+    pub(crate) pictures: Option<String>,
+}
+
+#[derive(Debug, serde::Serialize)]
+pub(crate) struct Record {
+    design: Value,
+    task: String,
+    device: String,
+    person: String,
+    seed: u64,
+    #[serde(flatten)]
+    score: Score,
+}
+
+fn failed(what: String) -> crate::Error {
+    std::io::Error::other(what).into()
+}
+
+impl Job {
+    fn label(&self) -> Value {
+        match self.name.as_str() {
+            "" => self.design.clone(),
+            name => name.into(),
+        }
+    }
+
+    fn device(&self) -> crate::Result<Device> {
+        match &self.device {
+            Value::Null => Ok(Device::default()),
+            Value::String(name) => {
+                Device::named(name).ok_or_else(|| failed(format!("no device {name}")))
+            }
+            device => {
+                serde_json::from_value(device.clone()).map_err(|e| failed(format!("device: {e}")))
+            }
+        }
+    }
+
+    /// The record of a job that broke, so that its place is not empty.
+    pub(crate) fn broken(&self, error: &str) -> Value {
+        serde_json::json!({"design": self.label(), "task": self.task, "device": self.device,
+            "person": self.person, "seed": self.seed, "error": error})
+    }
+}
+
+/// The terminals of each space of a host's document, by the space's id.
+fn spaces(document: &Value) -> BTreeMap<String, Vec<String>> {
+    fn terminals(node: &Value, found: &mut Vec<String>) {
+        if let Some(terminal) = node["content"]["terminal"].as_str() {
+            found.push(terminal.to_owned());
+        }
+        let children = node["children"].as_array().into_iter().flatten();
+        children.for_each(|child| terminals(child, found));
+    }
+    let mut spaces = BTreeMap::new();
+    for space in document["spaces"].as_array().into_iter().flatten() {
+        let mut found = Vec::new();
+        for tab in space["tabs"].as_array().into_iter().flatten() {
+            terminals(&tab["root"], &mut found);
+        }
+        spaces.insert(space["id"].as_str().unwrap_or_default().to_owned(), found);
+    }
+    spaces
+}
+
+/// Host by host, the ids of its spaces.
+fn space_ids(world: &World, setup: &Setup) -> Vec<(String, BTreeMap<String, Vec<String>>)> {
+    let hosts = setup.fleet.hosts.iter().map(|host| host.name.clone());
+    hosts
+        .map(|host| (host.clone(), spaces(&world.document(&host))))
+        .collect()
+}
+
+fn new_spaces(
+    before: &[(String, BTreeMap<String, Vec<String>>)],
+    after: &[(String, BTreeMap<String, Vec<String>>)],
+) -> Vec<Place> {
+    let mut places = Vec::new();
+    for ((host, old), (_, new)) in before.iter().zip(after) {
+        for (_, terminals) in new.iter().filter(|(id, _)| !old.contains_key(*id)) {
+            places.extend(
+                terminals
+                    .iter()
+                    .map(|terminal| (host.clone(), terminal.clone())),
+            );
+        }
+    }
+    places
+}
+
+/// A small screenshot, as the owner copied it before the task.
+fn screenshot() -> crate::Result<Image> {
+    let picture = image::RgbaImage::from_fn(320, 200, |x, y| {
+        let frame = x < 8 || y < 24;
+        image::Rgba(if frame {
+            [94, 129, 172, 255]
+        } else {
+            [236, 239, 244, 255]
+        })
+    });
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    picture
+        .write_to(&mut bytes, image::ImageFormat::Png)
+        .map_err(|e| failed(format!("screenshot: {e}")))?;
+    Ok(Image::from_bytes(ImageFormat::Png, bytes.into_inner()))
+}
+
+fn picture(screen: &mut Screen, job: &Job, name: &str) -> crate::Result<()> {
+    let Some(folder) = &job.pictures else {
+        return Ok(());
+    };
+    std::fs::create_dir_all(folder)?;
+    let path = format!("{folder}/{}-{}-{name}.png", job.task, job.seed);
+    let picture = screen.picture()?;
+    picture
+        .save(path)
+        .map_err(|e| failed(format!("picture: {e}")))
+}
+
+/// Waits until the threads of the closed app are gone (a call in flight ends
+/// with its timeout), so that the next run of this process has only its own.
+fn quiet() {
+    let busy = || {
+        let threads = std::fs::read_dir("/proc/self/task")
+            .into_iter()
+            .flatten()
+            .flatten();
+        let names = threads.filter_map(|t| std::fs::read_to_string(t.path().join("comm")).ok());
+        let mut names =
+            names.map(|name| name.starts_with("yebisu-") || name.starts_with("lab-host"));
+        names.any(|ours| ours)
+    };
+    // Simulated time, so waiting costs nothing.
+    for _ in 0..200 {
+        if !busy() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// Everything the score needs from the moment the owner is given the task.
+pub(crate) struct Watch {
+    start: f64,
+    spaces: Vec<(String, BTreeMap<String, Vec<String>>)>,
+}
+
+impl Watch {
+    /// Starts the task: from here on time counts.
+    pub(crate) fn start(screen: &mut Screen, setup: &Setup) -> crate::Result<Self> {
+        let clipboard = ClipboardItem::new_image(&screenshot()?);
+        screen
+            .hands
+            .cx
+            .update(|cx| cx.write_to_clipboard(clipboard));
+        Ok(Self {
+            spaces: space_ids(&screen.world, setup),
+            start: screen.world.now(),
+        })
+    }
+
+    /// Ends it: what came of it by the world's own account.
+    pub(crate) fn end(self, screen: &mut Screen, setup: &Setup, outcome: &Outcome) -> Score {
+        let world = screen.world.clone();
+        let end = world.now();
+        screen.hands.wait(SETTLE);
+        let copied = screen.hands.cx.update(|cx| cx.read_from_clipboard());
+        let facts = Facts {
+            start: self.start,
+            end,
+            log: world.log(),
+            shown: world.shown(),
+            said: world.said(),
+            unsent: world.unsent(),
+            clipboard: copied.and_then(|item| item.text()).unwrap_or_default(),
+            in_new_spaces: new_spaces(&self.spaces, &space_ids(&world, setup)),
+        };
+        score(setup, &facts, outcome)
+    }
+}
+
+/// Runs one job in a freshly launched app.
+pub(crate) fn run(job: &Job) -> crate::Result<Record> {
+    choose(&job.design).map_err(|e| failed(format!("design: {e}")))?;
+    let setup = super::make(&job.task, job.seed);
+    let setup = setup.ok_or_else(|| failed(format!("no task {}", job.task)))?;
+    let device = job.device()?;
+    let name = device.name.clone();
+    let mut person = Person::named(&job.person, job.seed)?;
+    let mut screen = Screen::boot(&setup.fleet, device)?;
+    screen
+        .hands
+        .wait(Duration::from_secs_f64(setup.warm_up_seconds));
+    picture(&mut screen, job, "start")?;
+    let watch = Watch::start(&mut screen, &setup)?;
+    let outcome = mind::pursue(&mut screen, &mut person, &setup.goal, setup.limit_seconds);
+    let score = watch.end(&mut screen, &setup, &outcome);
+    picture(&mut screen, job, "end")?;
+    drop(screen);
+    quiet();
+    Ok(Record {
+        design: job.label(),
+        task: job.task.clone(),
+        device: name,
+        person: job.person.clone(),
+        seed: job.seed,
+        score,
+    })
+}

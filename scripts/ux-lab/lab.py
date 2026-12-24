@@ -6,7 +6,7 @@
 
 A lab is built in its own tree, `target/ux-lab/<name>/tree`: a copy of the
 working tree, or of any commit. A commit older than the lab gets the lab's
-own files and its three seams from this checkout, so that commit 2c5fd08 and
+own files and its seams (`seams()`) from this checkout, so that commit 2c5fd08 and
 a new design run through exactly the same laboratory. GPUI is the pinned
 revision plus `gpui-lab.patch`, which only exposes what a frame drew.
 """
@@ -108,6 +108,18 @@ def seams(tree):
     replace(app / 'src/core_view.rs', '    #[cfg(not(target_os = "ios"))]\n    {\n        Err(',
             '    #[cfg(all(test, ux_lab))]\n    if let Some(backend) = crate::ux_lab::dial(host) {\n'
             '        return backend;\n    }\n    #[cfg(not(target_os = "ios"))]\n    {\n        Err(')
+    # The iPad keeps the open space and tab in a folder; so does each lab run.
+    replace(app / 'src/core_view.rs', '        #[cfg(not(target_os = "ios"))]\n        let root = None;\n',
+            '        let root = crate::ux_lab::root();\n')
+    # Only the cost of a run: what the worker composed there without an upload
+    # was thrown away. Every later commit has it as product code.
+    if 'fn waiting(&self)' not in (app / 'src/core/paste.rs').read_text():
+        replace(app / 'src/core/paste.rs', 'impl Uploads {\n',
+                'impl Uploads {\n    pub fn waiting(&self) -> bool {\n        !self.pending.is_empty()\n    }\n')
+        replace(app / 'src/core/worker.rs',
+                '        if let Some(saved) = active_layout(&workspace) {\n            let current = screen::publish(',
+                '        if uploads.waiting()\n            && let Some(saved) = active_layout(&workspace)\n        {\n'
+                '            let current = screen::publish(')
     for name, kind in (('status.rs', 'Status'), ('herdr_doc_sync.rs', 'Doc')):
         replace(app / 'src/core' / name, f'            #[cfg(test)]\n            source: {kind}Source::Off,',
                 f'            #[cfg(test)]\n            source: if cfg!(ux_lab) {{ {kind}Source::Core }}'

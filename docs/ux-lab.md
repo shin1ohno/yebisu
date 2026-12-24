@@ -33,10 +33,11 @@ scripts/ux-lab/virtual_clock.c   simulated time for every thread
 scripts/ux-lab/gpui-lab.patch    exposes what a frame drew; behaviour unchanged
 scripts/ux-lab/tournament.py     designs, seeds, racing, ranking, report
 crates/yebisu/src/ux_lab/        compiled only with cfg(ux_lab)
-  fleet.rs host.rs               agents on a plan; a machine on a socket
+  fleet.rs agent.rs face.rs      agents on a plan, their keys and their looks
+  world.rs host.rs               the machines and the log; a machine on a socket
   screen.rs sight.rs hands.rs    launch and pictures; what is visible; touch and keys
   person/                        timing, noticing, reading, slips, decisions
-  tasks/                         tasks, their success and their errors
+  tasks/                         fleets from a seed, tasks, one run, its score
   catchup.rs                     checks of the summary, the finder and lost hosts
 crates/yebisu/src/shell/design.rs   the switchable design; default = today's app
 ```
@@ -60,16 +61,56 @@ One run = one design x task x device x person x seed, one JSON line:
 
 ```json
 {"design":"…","task":"clear-ten","device":"pro13","person":"desk_expert","seed":7,
- "done":true,"seconds":41.2,"taps":21,"keys":10,"scrolls":2,
+ "done":true,"seconds":41.2,"idle_seconds":0,"taps":21,"keys":10,"scrolls":2,
  "errors":{"wrong_answer":0,"wrong_agent":0,"stray_keys":0,"dead_taps":1,"wrong_taps":0},
- "missed":0,"notice_seconds":[3.1],"steps":[["look",0.4],["tap",0.6]]}
+ "missed":0,"notice_seconds":[3.1],"answer_seconds":[4.0],
+ "steps":[["look",0.4],["tap",0.6]]}
 ```
+
+`YEBISU_UX_JOBS` names a file with one job per line, `{design, task, device,
+person, seed}` and, when wanted, `name` (what the record calls the design) and
+`pictures` (a folder for the first and the last screen). Each job gets an app
+of its own and prints one line `RECORD {..}`; a job that breaks prints a record
+with `error` and ends the process.
+
+- `done`: the world is as the goal wants it. A wrong answer ends its question
+  too, so it counts here and is told in `errors`.
+- `idle_seconds`: the part of `seconds` before the first question could be
+  answered (nobody had asked, or the host was away). No design can shorten it.
+- `answer_seconds`: from each question, or the start of the task, to its right
+  answer. `notice_seconds` is what the person says; this is the fleet's log.
+- `missed`: questions open for ten seconds or more at the end that the person
+  neither answered nor noticed; after a catch-up, agents missing from the
+  report or with a wrong state in it.
 
 `taps` are touches on the glass outside the software keyboard; `keys` are touches
 on the software keyboard or its row and presses of a hardware key. Both are
 reported; the goal counts taps + software keys together, because both are taps
 to the owner. An error is anything that reached the wrong agent, a wrong answer,
 input nobody asked for, or a waiting agent left unnoticed at the end.
+
+### Tasks
+
+Every fleet has five hosts, two to four spaces each, 50 agents (Claude Code,
+Codex, Gemini) and five shells, with invented names that resemble each other,
+in English and Japanese. The same seed gives the same fleet.
+
+| Task | What the owner is given | Done when |
+|---|---|---|
+| `notice-one` | reads one agent; 5 to 45 s later another one asks | it is answered |
+| `clear-ten` | ten wait on at least four hosts, every kind of question; three more begin | ten are answered |
+| `morning` | 7 wait, 5 failed, 14 finished since last night | the report is given |
+| `find-back` | two half-remembered words of one title | it was shown, and the first terminal is again |
+| `compare` | two agents of one tab | both were shown at once, one alone at the end, no new terminal left |
+| `start-agent` | a host and a program | it runs in a new space there |
+| `prompt-ja` | a long Japanese prompt, a screenshot on the clipboard | the named agent got both |
+| `copy-line` | an identifier in an agent's output | its line is on the clipboard |
+| `open-link` | part of an address in an agent's output | the app opened it |
+| `recover` | the shown host goes away for 8 to 20 s; an agent asks meanwhile | it is answered |
+
+Two agents of `clear-ten` ask for the same command in two folders, right in one
+and wrong in the other. The status report has the words the real integrations
+send, which seldom hold the command, so a design has to show the terminal's.
 
 ### Score
 
@@ -105,6 +146,9 @@ back times and mistakes. Until then every report says "public timing data".
   believes at the end and did on the way (`Outcome`).
 - `tasks/` makes a fleet and a `Goal` from a task's name and a seed, scores the
   `Outcome` against the fleet's own log, and writes the record.
+- `Meant::after_reading` are words as the terminal shows them, each in one row
+  from 54 columns on. Compare them without spaces: the terminal sets Japanese
+  characters apart, and Japanese beside Latin letters is read as two texts.
 - `mind/` pursues a `Goal` through `Screen` alone:
   `pursue(&mut Screen, &mut Person, &Goal, limit: f64) -> Outcome`.
 - `person/` knows how long acts take and how they fail; it knows no goal.

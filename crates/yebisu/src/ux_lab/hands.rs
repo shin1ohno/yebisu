@@ -3,7 +3,7 @@
 //! UIKit's own accessory row.
 use crate::{
     app::Smoke,
-    edit_menu::{Availability, MenuPresenter, MenuToken},
+    edit_menu::{Availability, EditAction, MenuPresenter, MenuToken},
     shell::key_band::{bar::Placement, keys},
 };
 use gpui::{
@@ -30,6 +30,8 @@ enum Dismissal {
     #[default]
     None,
     Application,
+    /// The keyboard's own hide key: it stays away until the app asks for it.
+    User,
 }
 
 /// The software keyboard, from the calls GPUI makes on its platform window.
@@ -52,7 +54,7 @@ impl SoftKeyboard {
         let shows = window.virtual_keyboard_requests();
         let hides = window.virtual_keyboard_dismissals();
         let states = window.text_input_state_changes();
-        if hides > self.seen.1 {
+        if hides > self.seen.1 && self.dismissal != Dismissal::User {
             self.dismissal = Dismissal::Application;
         }
         if shows > self.seen.0 {
@@ -65,7 +67,9 @@ impl SoftKeyboard {
                 _ => continue,
             }
             // `Keyboard::focus_changed`: an app's own hide ends with the focus.
-            self.dismissal = Dismissal::None;
+            if self.dismissal == Dismissal::Application {
+                self.dismissal = Dismissal::None;
+            }
         }
         self.seen = (shows, hides, states.len());
     }
@@ -434,6 +438,35 @@ impl Hands {
             .unwrap_or_else(|error| panic!("{chord}: {error}"))
             .with_simulated_ime();
         self.press(keystroke, true)
+    }
+
+    /// Chooses an item of the edit menu, if it is open.
+    pub(crate) fn menu_item(&mut self, action: EditAction) -> bool {
+        // UIKit runs the item's action first and closes the menu after it.
+        let Some((token, _)) = self.menu.0.borrow().shown else {
+            return false;
+        };
+        let app = self.app.clone();
+        self.cx
+            .update_window(self.window, |_, window, cx| {
+                app.update(cx, |this, cx| {
+                    let token = Some(MenuToken::Recorded(token));
+                    this.native_menu_action(action, token, window, cx);
+                });
+            })
+            .unwrap_or_else(|error| panic!("{error}"));
+        self.menu.0.borrow_mut().shown = None;
+        self.cx.run_until_parked();
+        true
+    }
+
+    /// The key at the keyboard's corner that hides it.
+    pub(crate) fn hide_key(&mut self) -> bool {
+        let shown = self.keyboard.is_up();
+        if shown {
+            self.keyboard.dismissal = Dismissal::User;
+        }
+        shown
     }
 
     /// A key of UIKit's accessory row over the software keyboard.

@@ -29,7 +29,7 @@ fn ask(command: &str, options: &[&str]) -> Step {
         ],
         options: options.iter().map(ToString::to_string).collect(),
         want: Some(1),
-        text: None,
+        ..Default::default()
     })
 }
 
@@ -38,9 +38,8 @@ fn ask_text(question: &str) -> Step {
         kind: "question".into(),
         msg: question.into(),
         screen: vec![format!("● {question}")],
-        options: Vec::new(),
-        want: None,
         text: Some("続けて".into()),
+        ..Default::default()
     })
 }
 
@@ -55,6 +54,7 @@ fn agent(title: &str, plan: Vec<Step>) -> Vec<AgentSpec> {
         app: "claude".into(),
         title: title.into(),
         plan,
+        ..Default::default()
     }]
 }
 
@@ -67,6 +67,7 @@ fn host(name: &str, tabs: Vec<Vec<AgentSpec>>) -> HostSpec {
             folder: "/home/owner/src/api".into(),
             tabs,
         }],
+        ..Default::default()
     }
 }
 
@@ -169,9 +170,9 @@ impl Run {
         let said = entries.filter_map(|entry| {
             let what = match entry.what {
                 Happened::Answered { answer, .. } => format!("answer {answer}"),
-                Happened::Stray { bytes } => format!("stray {bytes}"),
-                Happened::Prompted { text } => format!("prompt {text}"),
-                Happened::Phase { .. } => return None,
+                Happened::Stray { keys } => format!("stray {keys}"),
+                Happened::Prompted { text, .. } => format!("prompt {text}"),
+                _ => return None,
             };
             Some(format!("{}/{}: {what}", entry.host, entry.agent))
         });
