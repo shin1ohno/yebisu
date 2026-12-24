@@ -7397,10 +7397,14 @@ dependencies = [
 name = "yebisu-bell"
 version = "0.1.1"
 dependencies = [
+ "getrandom 0.4.3",
+ "p256",
+ "rustix",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
  "tokio",
+ "toml 1.1.6+spec-1.1.0",
  "yebisu-bell-core",
 ]
 

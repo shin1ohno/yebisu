@@ -1,5 +1,21 @@
 //! The origin's interface: the same for this host and, through a link, for
 //! every other host. One task owns the desk behind it.
+//!
+//! - [`task`]: the owner task behind a local [`OriginHandle`];
+//! - `answers`: its part that decides an answer and hands it over once;
+//! - `questions`, `admit`, `journal`, `outbox`: what it keeps, how an ask
+//!   becomes a card, its lines in the record, and its events for the hub;
+//! - `agents`: one list out of what all sources say;
+//! - [`terminal`]: what this host's terminals must be able to do.
+
+mod admit;
+mod agents;
+mod answers;
+mod journal;
+mod outbox;
+mod questions;
+pub mod task;
+pub mod terminal;
 
 use crate::{Error, Result};
 use serde::{Deserialize, Serialize};

@@ -1,0 +1,228 @@
+//! Answers in the owner task: decide, record, hand over once, report.
+
+use super::{
+    questions,
+    task::{Owner, resolved},
+};
+use crate::source::HandOff;
+use std::{
+    collections::{HashMap, HashSet, VecDeque},
+    time::Duration,
+};
+use tokio::{sync::oneshot, task::Id, time::timeout};
+use yebisu_bell_core::{
+    answer::Answer,
+    desk::{Closed, Commit, Decision, HandOver, Outcome},
+    framed,
+    id::{DeviceId, Digest, QuestionId, RequestId},
+    record::Event,
+};
+
+/// Presses whose decision is already in the record; the desk remembers as many.
+const MAX_RECORDED: usize = 4_096;
+/// Retries of one press that wait for its hand-over. One more gets no answer,
+/// which its sender reads as `unknown`.
+const MAX_WAITERS: usize = 64;
+
+type Press = (DeviceId, RequestId);
+
+/// What the owner task remembers about presses beside the desk.
+#[derive(Default)]
+pub(super) struct Presses {
+    recorded: HashSet<Press>,
+    order: VecDeque<Press>,
+    waiting: HashMap<QuestionId, Vec<oneshot::Sender<Outcome>>>,
+}
+
+impl Presses {
+    /// Marks a press as recorded; `false` when it already was. A copied
+    /// envelope that is sent again and again must not fill the disk.
+    pub(super) fn recorded(&mut self, device: DeviceId, request: RequestId) -> bool {
+        let press = (device, request);
+        if !self.recorded.insert(press) {
+            return false;
+        }
+        self.order.push_back(press);
+        while self.order.len() > MAX_RECORDED {
+            if let Some(oldest) = self.order.pop_front() {
+                self.recorded.remove(&oldest);
+            }
+        }
+        true
+    }
+
+    fn wait(&mut self, question: QuestionId, reply: oneshot::Sender<Outcome>) {
+        let waiting = self.waiting.entry(question).or_default();
+        if waiting.len() < MAX_WAITERS {
+            waiting.push(reply);
+        }
+    }
+
+    fn reply(&mut self, question: &QuestionId, outcome: Outcome) {
+        for reply in self.waiting.remove(question).unwrap_or_default() {
+            let _ = reply.send(outcome);
+        }
+    }
+}
+
+impl Owner {
+    pub(super) async fn answer(&mut self, answer: Answer, reply: oneshot::Sender<Outcome>) {
+        let now = self.clock.mono_ms();
+        // Before the desk does it silently: an expiry has lines and an event.
+        self.expire(now).await;
+        let keys = self.roster.borrow().get(&answer.device).cloned();
+        match self.desk.decide(&answer, keys.as_ref(), now) {
+            Decision::Commit(commit) => self.commit(&answer, commit, reply).await,
+            // The same press again, while its first copy is being handed over.
+            Decision::InProgress => self.presses.wait(answer.question, reply),
+            Decision::Final(outcome) => {
+                // Whoever can reach the port can send these two. They stay out
+                // of the record, or a stranger could fill the disk.
+                let stranger = matches!(outcome, Outcome::Unauthorized | Outcome::Malformed);
+                if !stranger && self.presses.recorded(answer.device, answer.request) {
+                    let content = content(&answer);
+                    self.journal
+                        .note(vec![received(&answer), decided(&answer, content, outcome)])
+                        .await;
+                }
+                let _ = reply.send(outcome);
+            }
+        }
+    }
+
+    /// The desk has accepted the answer and takes no other for this question.
+    /// The commit reaches the disk before the answer can reach the agent, so a
+    /// crash in between is seen as `unknown` and never as unanswered.
+    async fn commit(&mut self, answer: &Answer, commit: Commit, reply: oneshot::Sender<Outcome>) {
+        let question = commit.question;
+        let content = content(answer);
+        self.presses.recorded(commit.device, commit.request);
+        self.presses.wait(question, reply);
+        let lines = vec![
+            received(answer),
+            Event::Committed {
+                question,
+                device: commit.device,
+                request: commit.request,
+                content: content.clone(),
+            },
+        ];
+        if self.journal.require(lines).await.is_err() {
+            // Not handed over and never will be. `unknown` is the one result
+            // that sends the person to the terminal, where the agent still asks.
+            self.desk.settle(&question, HandOver::Unknown);
+            self.journal
+                .note(vec![
+                    received(answer),
+                    decided(answer, content, Outcome::Unknown),
+                    resolved(question, Closed::Withdrawn),
+                ])
+                .await;
+            self.presses.reply(&question, Outcome::Unknown);
+            self.forget_live(
+                question,
+                Closed::Withdrawn,
+                Some((answer.device, answer.request)),
+            );
+            return;
+        }
+        let channel = self.questions.get_mut(&question).and_then(|live| {
+            live.press = Some(questions::Press {
+                device: commit.device,
+                request: commit.request,
+                content,
+            });
+            live.channel.take()
+        });
+        let handing = hand_over(channel, commit, self.limits.hand_over);
+        let id = self.handing.spawn(handing).id();
+        self.handing_to.insert(id, question);
+    }
+
+    /// A hand-over has ended, one way or another.
+    pub(super) async fn handed(&mut self, id: Id, result: HandOver) {
+        let Some(question) = self.handing_to.remove(&id) else {
+            return;
+        };
+        let Some(live) = self.questions.get_mut(&question) else {
+            return;
+        };
+        let (Some(press), resumed) = (live.press.clone(), live.resumed) else {
+            return;
+        };
+        let Some(outcome) = self.desk.settle(&question, result) else {
+            return;
+        };
+        let reason = self.desk.closed(&question).unwrap_or(Closed::Withdrawn);
+        let mut lines = vec![
+            Event::HandedOver {
+                question,
+                request: press.request,
+                result: result.into(),
+            },
+            Event::AnswerDecided {
+                question,
+                device: press.device,
+                request: press.request,
+                content: press.content,
+                outcome,
+            },
+            resolved(question, reason),
+        ];
+        if resumed {
+            lines.push(Event::Resumed { question });
+        }
+        self.journal.note(lines).await;
+        self.presses.reply(&question, outcome);
+        // At the terminal somebody was faster: then no press closed it.
+        let by = (result != HandOver::Lost).then_some((press.device, press.request));
+        self.forget_live(question, reason, by);
+    }
+}
+
+/// Hands one answer to one source, once. It runs beside the owner task, so a
+/// slow agent delays nobody else's answer.
+async fn hand_over(
+    channel: Option<oneshot::Sender<HandOff>>,
+    commit: Commit,
+    limit: Duration,
+) -> HandOver {
+    let Some(channel) = channel else {
+        return HandOver::Lost;
+    };
+    let (done, result) = oneshot::channel();
+    if channel.send(HandOff { commit, done }).is_err() {
+        // The agent went on before it could see the answer.
+        return HandOver::Lost;
+    }
+    match timeout(limit, result).await {
+        Ok(Ok(result)) => result,
+        // Taken, but its end is not known: the agent may have the answer.
+        Ok(Err(_)) | Err(_) => HandOver::Unknown,
+    }
+}
+
+fn content(answer: &Answer) -> String {
+    Digest::from_bytes(framed::sha256(&answer.signed_bytes())).to_string()
+}
+
+fn received(answer: &Answer) -> Event {
+    Event::AnswerReceived {
+        question: answer.question,
+        device: answer.device,
+        request: answer.request,
+        level: answer.level,
+        surface: answer.surface.clone(),
+        sent_ms: answer.sent_ms,
+    }
+}
+
+fn decided(answer: &Answer, content: String, outcome: Outcome) -> Event {
+    Event::AnswerDecided {
+        question: answer.question,
+        device: answer.device,
+        request: answer.request,
+        content,
+        outcome,
+    }
+}
