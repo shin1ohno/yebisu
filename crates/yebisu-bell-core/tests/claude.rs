@@ -93,9 +93,14 @@ fn a_command_is_shown_whole_and_allowed_once() {
     );
 
     let commit = decide(&card, Level::Unlocked, vec![pick(&["c1"])], None).unwrap();
+    // Parsed, not compared as text: the whole workspace builds serde_json with
+    // `preserve_order`, this crate alone without it.
+    let printed = prepared.responder.respond(&commit).unwrap();
+    assert!(!printed.contains('\n'));
     assert_eq!(
-        prepared.responder.respond(&commit).unwrap(),
-        r#"{"hookSpecificOutput":{"decision":{"behavior":"allow"},"hookEventName":"PermissionRequest"}}"#
+        serde_json::from_str::<Value>(&printed).unwrap(),
+        json!({ "hookSpecificOutput": {
+            "hookEventName": "PermissionRequest", "decision": { "behavior": "allow" } } })
     );
     let denied = output(&prepared, &card, vec![pick(&["c2"])], None);
     assert_eq!(denied["behavior"], "deny");
@@ -143,8 +148,9 @@ fn a_risky_or_long_command_needs_presence_and_says_why() {
 fn arguments_that_are_not_understood_are_still_shown() {
     let input = json!({ "command": "ls", "timeout": 5, "new_field": { "a": "b\nc" } });
     let (prepared, _) = ready(&call("Bash", input));
-    let rest = r#"その他の引数: {"new_field":{"a":"b\nc"},"timeout":5}"#;
-    assert!(prepared.ask.evidence.contains(rest));
+    let (_, rest) = prepared.ask.evidence.split_once("その他の引数: ").unwrap();
+    let rest: Value = serde_json::from_str(rest.lines().next().unwrap()).unwrap();
+    assert_eq!(rest, json!({ "new_field": { "a": "b\nc" }, "timeout": 5 }));
     // A description cannot pass for the command.
     let input = json!({ "command": "rm x", "description": "ok\n\nls" });
     let (prepared, card) = ready(&call("Bash", input));
