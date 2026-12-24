@@ -102,7 +102,7 @@ pub enum RowEffect<K, A> {
         /// The row that closes.
         row: K,
     },
-    /// A full swipe: run `action` on `row`, which goes back.
+    /// A full swipe: run `action` on `row`, which goes back. No row is open.
     Commit {
         /// The row that was swiped.
         row: K,
@@ -200,7 +200,10 @@ impl<K, A> Default for RowSwipe<K, A> {
 }
 
 impl<K: Clone + Eq, A: Copy> RowSwipe<K, A> {
-    /// Takes one step that the platform delivered to `row`.
+    /// Takes one step that the platform delivered to `row`. Only a `Started`
+    /// step reads the other arguments.
+    // So the caller can pass on every later step, also one that arrives over
+    // another row or none: a trackpad's coast follows the pointer.
     pub fn step(
         &mut self,
         row: &K,
@@ -337,7 +340,8 @@ impl<K: Clone + Eq, A: Copy> RowSwipe<K, A> {
                 // A coast that runs on past the stop is not remembered.
                 grip.along = grip.along.clamp(0.0, grip.most);
             }
-            return redraw(grip.offset() != before);
+            let moved = grip.offset() != before;
+            return self.arrive(s).unwrap_or_else(|| redraw(moved));
         }
         match gesture.track.heading {
             None => RowEffect::None,
@@ -376,12 +380,14 @@ impl<K: Clone + Eq, A: Copy> RowSwipe<K, A> {
             // A gesture that starts on an open row can only close it.
             edge.full = None;
         }
-        let most = if edge.full.is_some() {
+        let sign = gesture.dir.sign(side);
+        let stop = if edge.full.is_some() {
             gesture.width
         } else {
             edge.room
         };
-        let sign = gesture.dir.sign(side);
+        // A row caught on its way from further out does not jump to its stop.
+        let most = stop.max(from * sign);
         let mut along = (from + gesture.track.x) * sign;
         if s.source == Source::Trackpad {
             along = along.clamp(0.0, most);
@@ -396,7 +402,42 @@ impl<K: Clone + Eq, A: Copy> RowSwipe<K, A> {
         let moved = grip.offset() != from;
         gesture.grip = Some(grip);
         self.gesture = Some(gesture);
-        closed.map_or(redraw(moved), |row| RowEffect::Closed { row })
+        match closed {
+            // If this row has arrived too, the next step says so.
+            Some(row) => RowEffect::Closed { row },
+            None => self.arrive(s).unwrap_or_else(|| redraw(moved)),
+        }
+    }
+
+    /// Opens or closes a trackpad's row as soon as it is all the way there.
+    // Its `Ended` comes after the coast, seconds later, and a click before that
+    // must find the row as it looks. At the end itself, `lift` decides.
+    fn arrive(&mut self, s: Step) -> Option<RowEffect<K, A>> {
+        if s.source != Source::Trackpad || s.phase == Phase::Ended {
+            return None;
+        }
+        let gesture = self.gesture.as_ref()?;
+        let grip = gesture.grip.as_ref()?;
+        let room = grip.edge.room;
+        if self.is_open(&gesture.row) {
+            if grip.along > 0.0 {
+                return None;
+            }
+            return self
+                .open
+                .take()
+                .map(|open| RowEffect::Closed { row: open.row });
+        }
+        if room <= 0.0 || grip.along < room {
+            return None;
+        }
+        let (row, side) = (gesture.row.clone(), grip.side);
+        self.open = Some(Open {
+            row: row.clone(),
+            side,
+            offset: room * grip.sign,
+        });
+        Some(RowEffect::Opened { row, side })
     }
 
     /// The finger lifted: the row runs its action, opens or closes.
