@@ -111,6 +111,19 @@ impl Desk<'_> {
         });
         self.cx.run_until_parked();
     }
+    /// A key the app leaves to UIKit, which does not type it yet. Nothing
+    /// else runs before the next call.
+    pub(crate) fn down_without_text(&mut self, key: &'static str) {
+        let event = KeyDownEvent {
+            keystroke: keystroke(key),
+            is_held: false,
+            prefer_character_input: false,
+        };
+        self.cx.update(|window, cx| {
+            let result = window.dispatch_event(PlatformInput::KeyDown(event), cx);
+            assert!(result.propagate, "the app typed {key} itself");
+        });
+    }
     pub(crate) fn up(&mut self, key: &'static str) {
         let keystroke = keystroke(key);
         self.cx.update(|window, cx| {

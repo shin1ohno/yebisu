@@ -36,7 +36,7 @@ impl Smoke {
                 (Effect::Field(id, event), Some(window)) => {
                     self.field_event(id, event, window, cx);
                 }
-                (Effect::AskQuiet, Some(window)) => Self::ask_quiet(window, cx),
+                (Effect::AskQuiet, Some(window)) => self.ask_quiet(window, cx),
                 (Effect::AskTold, Some(window)) => Self::ask_told(window, cx),
                 (
                     effect @ (Effect::Run(..)
@@ -162,10 +162,16 @@ impl Smoke {
         self.carry_out(effects, Some(window), cx);
     }
 
-    /// `Core::quiet` once the main queue ran what is on it now: GPUI's
-    /// foreground tasks are blocks on that queue.
-    fn ask_quiet(window: &Window, cx: &mut Context<Self>) {
+    /// `Core::quiet` once UIKit delivered the text of every press so far. A
+    /// foreground task is a block of its own on the main queue; between two
+    /// `update`s it holds nothing of the app, so the callbacks can enter it.
+    /// On a Mac the text comes from blocks on that queue, in order.
+    fn ask_quiet(&self, window: &Window, cx: &mut Context<Self>) {
+        let on_mac = self.on_mac;
         cx.spawn_in(window, async move |this, cx| {
+            if !on_mac {
+                super::drain::pending_text(cx);
+            }
             this.update_in(cx, |this, window, cx| {
                 let effects = this.with_core(|core, keys| core.quiet(keys));
                 this.carry_out(effects, Some(window), cx);

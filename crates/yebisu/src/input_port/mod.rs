@@ -7,6 +7,7 @@
 //!   handler, at the root of the window; `keys` and `handler` behind them;
 //! - `keymap`: the app's shortcuts; `effects`: what the core asks for;
 //! - `paste`: the terminal's clipboard; `field`: every text field, drawn.
+mod drain;
 mod effects;
 pub(crate) mod field;
 mod field_paint;
