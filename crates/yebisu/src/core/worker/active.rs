@@ -5,7 +5,7 @@ use super::{
     viewer::{Viewer, rejoin},
 };
 use crate::core::{
-    ended,
+    ended, other_machine,
     screen::{self, Screen},
     status::StatusMailbox,
     store::{Saved, Workspace},
@@ -175,6 +175,17 @@ impl Active {
             self.terminals[saved.active].focus(true)?;
         }
         Ok(closed)
+    }
+
+    /// Whether every pane of the tab has lost its program for good. One of
+    /// another machine whose end nobody confirmed may still run there: the
+    /// machine is away, and its space is not removed for that.
+    pub(super) fn over(&self, saved: &Saved) -> bool {
+        !self.screens.is_empty()
+            && self.screens.iter().zip(&saved.ids).all(|(screen, id)| {
+                let confirmed = other_machine(id.as_str()).is_none() || screen.exit_code.is_some();
+                screen.ended && !screen.absent && confirmed
+            })
     }
 
     /// Sends each drawn pane its size; an ended or hidden pane keeps its own.

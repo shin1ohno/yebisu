@@ -10,7 +10,7 @@
 use super::Active;
 use crate::{
     core::{
-        screen,
+        other_machine, screen,
         status::{Seen, StatusMailbox},
         store::Saved,
     },
@@ -104,7 +104,9 @@ impl Viewer {
         }
         let since = self.stopped_at(now);
         match statuses.seen_since(address, since) {
-            Some(Seen::Gone) => true,
+            // A machine that is away lists nothing: its terminal is never
+            // judged absent, and the user can close the pane.
+            Some(Seen::Gone) => other_machine(address).is_none(),
             Some(Seen::Live) => false,
             Some(Seen::Restarting) | None => {
                 self.attempt.is_none() && now.saturating_duration_since(since) >= CONFIRM

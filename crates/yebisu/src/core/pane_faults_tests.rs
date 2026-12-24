@@ -1,10 +1,17 @@
 //! One request or one pane that fails, through the real worker: the session,
 //! its other panes and its other tabs stay.
-use super::{Command, Session, SessionTarget, status};
+use super::{
+    Command, Session, SessionTarget, status,
+    vacate::{Stopped, set_test_stopper},
+};
 use crate::{core_mock::Host, live::Live, terminal_input::destination};
 use sheprd_backend::{ClientPaneInputEvent, Size};
 use std::{
-    sync::{Arc, Mutex, PoisonError, mpsc},
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
     time::{Duration, Instant},
 };
 
@@ -42,6 +49,43 @@ impl Rig {
             inbox,
             wire,
         }
+    }
+
+    /// The space `name` of the machine `named`, opened on `focus`.
+    fn open(host: &Host, named: &str, name: &str, focus: &str) -> Self {
+        let (backend, wire) = host.recorded(false).unwrap_or_else(|e| panic!("mock: {e}"));
+        let inbox = Arc::new(Mutex::new(Live::default()));
+        let session = Session::start_worker(
+            SessionTarget {
+                host: named.into(),
+                name: name.into(),
+                focus: Some(focus.into()),
+                expected_core_id: None,
+                initial_doc_selection: None,
+            },
+            (GENERATION, inbox.clone()),
+            move || Ok(backend),
+            None,
+            crate::shell::single_pane::Mailbox::detached(),
+            (
+                status::PollPlan {
+                    source: status::StatusSource::Core,
+                    period: Duration::from_millis(50),
+                },
+                super::herdr_doc_sync::DocPlan::default(),
+            ),
+            super::Discovery::default(),
+        )
+        .unwrap_or_else(|e| panic!("start: {e}"));
+        let rig = Self {
+            session,
+            inbox,
+            wire,
+        };
+        rig.send(Command::Resize(
+            Size::new(80, 24).unwrap_or_else(|e| panic!("size: {e}")),
+        ));
+        rig
     }
 
     fn live<T>(&self, read: impl FnOnce(&Live) -> T) -> T {
@@ -231,39 +275,8 @@ fn issue_1883_a_machine_that_is_away_does_not_take_the_connection_with_it() {
     let host = host(&["t1", "box/t7"]);
     host.faults()
         .refuse("terminal.attach", "box/t7", UNREACHABLE);
-    let (backend, wire) = host.recorded(false).unwrap_or_else(|e| panic!("mock: {e}"));
-    let inbox = Arc::new(Mutex::new(Live::default()));
     // As after a relaunch: the saved tab in use is box's.
-    let session = Session::start_worker(
-        SessionTarget {
-            host: "pane-faults".into(),
-            name: "default".into(),
-            focus: Some("box/t7".into()),
-            expected_core_id: None,
-            initial_doc_selection: None,
-        },
-        (GENERATION, inbox.clone()),
-        move || Ok(backend),
-        None,
-        crate::shell::single_pane::Mailbox::detached(),
-        (
-            status::PollPlan {
-                source: status::StatusSource::Core,
-                period: Duration::from_millis(50),
-            },
-            super::herdr_doc_sync::DocPlan::default(),
-        ),
-        super::Discovery::default(),
-    )
-    .unwrap_or_else(|e| panic!("start: {e}"));
-    let rig = Rig {
-        session,
-        inbox,
-        wire,
-    };
-    rig.send(Command::Resize(
-        Size::new(80, 24).unwrap_or_else(|e| panic!("size: {e}")),
-    ));
+    let rig = Rig::open(&host, "pane-faults", "default", "box/t7");
     rig.until("the pane says why", |live| {
         live.connected && text(live).contains("box is not reachable")
     });
@@ -275,6 +288,72 @@ fn issue_1883_a_machine_that_is_away_does_not_take_the_connection_with_it() {
     });
     rig.type_text("x");
     assert_eq!(rig.received(), b"x");
+}
+
+/// A space whose server is stopped once nothing holds it; true once it was.
+fn stops(host: &str) -> Arc<AtomicBool> {
+    let stopped = Arc::new(AtomicBool::new(false));
+    let seen = stopped.clone();
+    set_test_stopper(
+        host,
+        Arc::new(move |_, _| {
+            seen.store(true, Ordering::Release);
+            Ok(Stopped::Done)
+        }),
+    );
+    stopped
+}
+
+#[test]
+fn issue_1883_a_space_is_not_removed_while_the_machine_of_its_only_tab_is_away() {
+    let host = host(&["t1", "box/t7"]);
+    let stopped = stops("away-attach");
+    let rig = Rig::open(&host, "away-attach", "work", "box/t7");
+    rig.until("the tab of box", |live| drawn(live) == ["box/t7"]);
+    rig.send(Command::FocusAddress("t1".into()));
+    rig.until("the tab of t1", |live| drawn(live) == ["t1"]);
+    // The core lists nothing of a machine that does not answer.
+    host.faults()
+        .refuse("terminal.attach", "box/t7", UNREACHABLE);
+    host.set_live(&["t1"]);
+    rig.send(Command::CloseTab("t1".into()));
+    rig.until("the pane says why", |live| {
+        text(live).contains("box is not reachable")
+    });
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(!stopped.load(Ordering::Acquire), "the space was stopped");
+    assert!(!rig.session.finished());
+    assert_eq!(rig.live(drawn), ["box/t7"]);
+}
+
+#[test]
+fn issue_1883_a_space_is_not_removed_when_the_stream_of_its_only_tab_is_cut() {
+    let host = host(&["box/t7"]);
+    let stopped = stops("away-stream");
+    let rig = Rig::open(&host, "away-stream", "work", "box/t7");
+    rig.until("the tab of box", |live| text(live).contains('$'));
+    host.set_live(&[]);
+    host.faults().close_streams("box/t7", "closed");
+    rig.until("the cut stream", |live| live.status.contains("ended"));
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(!stopped.load(Ordering::Acquire), "the space was stopped");
+    assert!(!rig.session.finished());
+}
+
+#[test]
+fn issue_920_a_split_pane_of_another_machine_waits_until_the_machine_is_back() {
+    let (host, rig) = with_box();
+    rig.send(Command::Split);
+    rig.until("the split", |live| drawn(live) == ["box/t7", "t2"]);
+    host.set_live(&["t1", "t2"]);
+    host.faults().runs("box/t7", 200, "BACK");
+    host.faults().close_streams("box/t7", "closed");
+    rig.until("the cut stream", |live| live.status.contains("ended: 1"));
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(rig.live(drawn), ["box/t7", "t2"]);
+    host.set_live(&["t1", "t2", "box/t7"]);
+    rig.until("the terminal of box", |live| text(live).contains("BACK"));
+    assert_eq!(rig.live(drawn), ["box/t7", "t2"]);
 }
 
 #[test]

@@ -719,8 +719,7 @@ pub(super) fn run(
         unstarted &= workspace.tabs.is_empty();
         let gone = (workspace.tabs.is_empty() && !unstarted)
             || (workspace.tabs.len() == 1
-                && !active.screens.is_empty()
-                && active.screens.iter().all(|screen| screen.ended));
+                && active_layout(&workspace).is_some_and(|saved| active.over(saved)));
         if !qa_active && !vacate::protected(&name) && watch.due(gone, Instant::now()) {
             match vacate_space(&backend, &stopper, &name, connected_at)? {
                 Vacated::Busy => watch.busy(Instant::now()),
