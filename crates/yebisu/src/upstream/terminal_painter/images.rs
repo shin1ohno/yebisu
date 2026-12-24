@@ -242,6 +242,9 @@ pub(crate) struct ImageCache {
     decoding: usize,
     tick: u64,
     finished: Finished,
+    /// Textures `has_room` gave up, released by the next paint; at most
+    /// `MAX_DECODES` of them for each paint.
+    replaced: Vec<Arc<RenderImage>>,
 }
 
 impl ImageCache {
@@ -266,7 +269,7 @@ impl ImageCache {
                 State::Decoding | State::Failed => Lookup::Wait,
             };
         }
-        if self.decoding >= MAX_DECODES || self.entries.len() >= MAX_ENTRIES {
+        if self.decoding >= MAX_DECODES || !self.has_room() {
             return Lookup::Wait;
         }
         self.decoding += 1;
@@ -280,6 +283,32 @@ impl ImageCache {
             },
         );
         Lookup::Decode
+    }
+
+    /// Whether one more image fits. A program that draws a new picture several
+    /// times a second fills the set long before any is idle, so a full set
+    /// gives up the entry unused for longest. Entries of the paint before this
+    /// one stay: this paint may come to them yet.
+    fn has_room(&mut self) -> bool {
+        if self.entries.len() < MAX_ENTRIES {
+            return true;
+        }
+        let oldest = self
+            .entries
+            .iter()
+            .filter(|(_, entry)| {
+                !matches!(entry.state, State::Decoding) && entry.tick + 1 < self.tick
+            })
+            .min_by_key(|(_, entry)| entry.tick)
+            .map(|(serial, _)| *serial);
+        let Some(entry) = oldest.and_then(|serial| self.entries.remove(&serial)) else {
+            return false;
+        };
+        self.bytes -= entry.bytes;
+        if let State::Ready(texture) = entry.state {
+            self.replaced.push(texture);
+        }
+        true
     }
 
     pub(crate) fn finish(&mut self, serial: u64, result: Result<Arc<RenderImage>>) {
@@ -310,7 +339,7 @@ impl ImageCache {
     /// Drops idle entries, then the least recently used ones while over
     /// budget. Decodes in flight and anything this paint used stay.
     fn evict(&mut self, now: Instant) -> Vec<Arc<RenderImage>> {
-        let mut released = Vec::new();
+        let mut released = std::mem::take(&mut self.replaced);
         let mut remove = |entries: &mut HashMap<u64, Entry>, bytes: &mut usize, serial| {
             if let Some(entry) = entries.remove(&serial) {
                 *bytes -= entry.bytes;
@@ -345,6 +374,12 @@ impl ImageCache {
             remove(&mut self.entries, &mut self.bytes, serial);
         }
         released
+    }
+
+    /// The entries and texture bytes kept, for tests of a long run.
+    #[cfg(test)]
+    pub(crate) fn kept(&self) -> (usize, usize) {
+        (self.entries.len(), self.bytes)
     }
 
     /// Starts a paint and drops the textures it evicts from the atlas. A

@@ -18,6 +18,8 @@ mod grid_edges;
 // yebisu's own file, so not under `upstream`.
 #[path = "../../terminal_painter_tests/image_frames.rs"]
 mod image_frames;
+#[path = "../../terminal_view_tests/long_run.rs"]
+mod long_run;
 // Paint counts are recorded only with the integration-test feature.
 mod link_underline;
 #[path = "../../terminal_view_tests/painted.rs"]

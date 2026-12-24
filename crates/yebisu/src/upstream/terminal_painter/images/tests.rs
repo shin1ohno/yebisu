@@ -226,3 +226,32 @@ fn textures_are_released_when_idle_or_over_budget() {
     assert!(!cache.entries.contains_key(&0));
     assert!(cache.bytes <= MAX_TEXTURE_BYTES);
 }
+
+/// Issue 560's long run: with the set full of pictures less than a minute
+/// old, a new one still appears, and none on screen is given up for it.
+#[test]
+fn issue_560_a_full_set_still_shows_a_new_image() {
+    let mut cache = ImageCache::default();
+    let now = Instant::now();
+    let full = MAX_ENTRIES as u64;
+    for serial in 0..full {
+        cache.begin(now);
+        ready(&mut cache, serial, 1, now);
+    }
+    cache.begin(now);
+    assert!(matches!(cache.lookup(full, now), Lookup::Decode));
+    assert_eq!(cache.entries.len(), MAX_ENTRIES);
+    assert!(!cache.entries.contains_key(&0), "the oldest made room");
+    assert_eq!(cache.bytes, (MAX_ENTRIES - 1) * 4);
+    assert_eq!(cache.begin(now).len(), 1, "its texture is released");
+
+    // Everything kept was on screen a paint ago: the new image waits.
+    let mut cache = ImageCache::default();
+    cache.begin(now);
+    for serial in 0..full {
+        ready(&mut cache, serial, 1, now);
+    }
+    cache.begin(now);
+    assert!(matches!(cache.lookup(full, now), Lookup::Wait));
+    assert_eq!(cache.entries.len(), MAX_ENTRIES);
+}
