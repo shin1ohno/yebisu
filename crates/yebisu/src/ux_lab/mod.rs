@@ -10,6 +10,7 @@ mod fonts;
 mod goal;
 mod hands;
 mod host;
+mod pane_tests;
 mod screen;
 mod sight;
 

@@ -330,6 +330,7 @@ impl Smoke {
         self.rename_frame_tick(window, cx);
         // #238 E-1 spike: the QA fixture for M2, read once.
         self.mod_view_tick(cx);
+        self.follow_shown(window, cx);
         if self.compact_window_at(window) {
             return self.render_compact_frame(body, window, cx);
         }
@@ -374,7 +375,8 @@ impl Smoke {
                         geometry.tab_row.width,
                         cx,
                     ))
-                    .child(rule()),
+                    .child(rule())
+                    .children(self.render_pane_title(geometry.tab_row.width, cx)),
                 ColumnSlot::FindBar => column.children(self.render_find_bar(cx)),
                 // The edit bar is absolute (edit_bar.rs): placed inside the
                 // relative terminal slot it floats over the terminal's top
@@ -391,9 +393,13 @@ impl Smoke {
                         .children(self.render_edit_bar(cx))
                         .children(self.render_pane_controls(window, cx))
                         .children(self.render_url_card(window, cx))
-                        .children(self.render_waiting_inbox(cx)),
+                        .children(self.render_waiting_inbox(cx))
+                        .children(self.render_waiting_list(geometry.tab_row.width, cx)),
                 ),
-                ColumnSlot::EditBar => column,
+                ColumnSlot::EditBar => {
+                    let room = geometry.terminal.map_or(0., |rect| rect.height);
+                    column.children(self.render_answer_pad(geometry.tab_row.width, room, cx))
+                }
                 ColumnSlot::QaStrip => column.children(self.render_qa_strip(cx)),
                 ColumnSlot::StatusBar => column
                     .children(self.render_next_bar(cx))

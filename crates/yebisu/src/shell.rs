@@ -8,6 +8,8 @@
 
 // keep-sorted start
 pub(crate) mod add_host;
+pub(crate) mod advance;
+pub(crate) mod answer_pad;
 pub(crate) mod attention;
 pub(crate) mod design;
 pub(crate) mod disconnect;
@@ -153,6 +155,10 @@ pub(crate) struct ShellState {
     pub(crate) sidebar: sidebar::SidebarState,
     /// The agents that wait for the user, across hosts.
     pub(crate) attention: attention::AttentionState,
+    /// Answers under the shown terminal.
+    pub(crate) pad: answer_pad::PadState,
+    /// Whose terminal is shown, was shown before and comes next.
+    pub(crate) advance: advance::AdvanceState,
     pub(crate) rail: rail::RailState,
     pub(crate) edit_bar: edit_bar::EditBarState,
     pub(crate) shortcuts: shortcuts::ShortcutsState,

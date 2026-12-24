@@ -319,6 +319,11 @@ impl Smoke {
                 .core
                 .as_ref()
                 .ok_or_else(|| crate::Error::Ssh("Herdr 2 is not connected".into()))?;
+            // An agent was named where its row was opened; anything else ends
+            // the way to it.
+            if !matches!(command, Command::FocusAddress(_)) {
+                this.shell.advance.asks_for(None);
+            }
             core.invalidate_input();
             this.terminal.input.detach();
             this.handoff.cancel();

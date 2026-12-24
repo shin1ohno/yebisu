@@ -200,6 +200,13 @@ impl Smoke {
         };
         let overflow = self.render_overflow_menu_at(Some(TOP_BAR + RULE), cx);
         let pane_controls = self.render_pane_controls(window, cx);
+        let title = self.render_pane_title(geometry.width, cx);
+        let waiting = self.render_waiting_list(geometry.width, cx);
+        let room = match geometry.fit(pager.is_some(), self.find.is_some()) {
+            TerminalFit::Fits(rect) => rect.height,
+            TerminalFit::TooSmall(small) => small.available.height,
+        };
+        let pad = self.render_answer_pad(geometry.width, room, cx);
         div()
             .id("shell-compact-frame")
             .debug_selector(|| "shell-compact-frame".into())
@@ -218,6 +225,7 @@ impl Smoke {
                     .flex_col()
                     .child(bar)
                     .child(rule())
+                    .children(title)
                     .children(pager.map(|pager| pager.render(cx)))
                     .children(self.render_find_bar(cx))
                     .child(
@@ -231,8 +239,10 @@ impl Smoke {
                             .child(body)
                             .children(self.render_edit_bar(cx))
                             .children(pane_controls)
-                            .children(self.render_url_card(window, cx)),
+                            .children(self.render_url_card(window, cx))
+                            .children(waiting),
                     )
+                    .children(pad)
                     .children(self.render_qa_strip(cx))
                     .child(rule())
                     .child(status)

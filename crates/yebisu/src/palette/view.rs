@@ -70,6 +70,7 @@ impl Smoke {
                         let label = match group {
                             0 => "TABS",
                             1 => "PANES",
+                            3 => "AGENTS",
                             _ => "SPACE AND APP",
                         };
                         list = list.child(

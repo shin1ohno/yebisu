@@ -144,6 +144,17 @@ impl World {
         state.machines.values().flat_map(of).collect()
     }
 
+    /// Types to an agent at its own machine, past the app.
+    pub(crate) fn type_to(&self, host: &str, address: &str, bytes: &[u8]) {
+        self.with(host, |machine, now, log| {
+            if let Some(agent) = machine.agents.get_mut(address) {
+                let mut news = Vec::new();
+                agent.input(bytes, now, &mut news);
+                log.add(address, news);
+            }
+        });
+    }
+
     /// A host that is down ends its connections and refuses new ones.
     pub(crate) fn set_down(&self, host: &str, down: bool) {
         if let Some(machine) = self.lock().machines.get_mut(host) {

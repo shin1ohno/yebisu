@@ -54,6 +54,18 @@ pub(crate) fn shortcut_rows_in_context(
             }
         })
         .collect::<Vec<_>>();
+    if crate::shell::design::current().agent_keys {
+        // The palette lists the answers a question has; the sheet has the keys.
+        rows.retain(|row| !row.command_id.is_some_and(|id| id.starts_with("focus_agent_")));
+        rows.push(ShortcutRow {
+            command_id: None,
+            label: "Answer 1 to 9 of the question shown".into(),
+            shortcuts: vec!["⌥⌘1 … ⌥⌘9".into()],
+            available: true,
+            reason: None,
+            shortcut_eligible: !actions::key_path_masked(terminal, state) && !state.herdr_prefix,
+        });
+    }
     rows.push(ShortcutRow {
         command_id: None,
         label: "Command Palette (alternate shortcut)".into(),
