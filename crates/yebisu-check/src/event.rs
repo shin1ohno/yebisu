@@ -242,6 +242,11 @@ pub enum TouchPhase {
 }
 
 /// What happened. Field names are part of the file format.
+///
+/// A cause is recorded before its effect leaves the app: a key or a
+/// confirmation before it is sent to the host. The host notes its input on
+/// another thread, and input that comes before its cause looks like input
+/// that nobody typed.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "k", rename_all = "snake_case")]
 pub enum Event {
@@ -251,8 +256,9 @@ pub enum Event {
         attempt: u32,
     },
     /// The marked text is now this, however it changed: the input method set
-    /// it, or an edit inside it left the rest marked (then `text` is the rest
-    /// and `selected` the caret in it). Empty text ends the composition without
+    /// it, an edit inside it left the rest marked (then `text` is the rest and
+    /// `selected` the caret in it), or yebisu changed it by itself, which is
+    /// what a rotation must not do. Empty text ends the composition without
     /// confirming it. `selected` is the clause, in UTF-16.
     Mark {
         field: Field,
@@ -281,7 +287,9 @@ pub enum Event {
     /// last drawn, taken from the drawing and not computed again for the
     /// answer; `None` while that text was not drawn yet, or not since the
     /// terminal changed its size. UIKit often asks just before the drawing, so
-    /// the recorder repeats the event with `painted` once that is done.
+    /// the recorder repeats the event with `painted` once that is done, with
+    /// the `offered` that UIKit got. A question from before a change of size is
+    /// not repeated after it: that would look as if UIKit had asked again.
     Candidate {
         range: (usize, usize),
         offered: Rect,

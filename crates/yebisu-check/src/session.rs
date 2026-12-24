@@ -330,6 +330,9 @@ impl Session {
     /// Ends the gesture as it stands: what was not seen stays `not_observed`,
     /// or `not_possible` with the owner's reason.
     pub fn close(&mut self, impossible: Option<&str>) {
+        if self.gesture().is_none() {
+            return;
+        }
         self.settle(impossible);
         self.index += 1;
         self.attempt = 1;

@@ -151,6 +151,24 @@ fn input_after_the_end_fails_the_gesture_it_belongs_to() {
 }
 
 /// A late receipt says nothing about what the owner saw or pressed.
+/// Nothing is left to run, but the last gesture can still turn out wrong.
+#[test]
+fn a_finished_session_stays_finished_and_still_sees_late_input() {
+    let mut session = Session::new(catalog(json!([types("one", "neko")])), 0);
+    let end = type_word(&mut session, "neko", 0);
+    assert!(session.tick(end + 900));
+    session.close(None);
+    session.again();
+    assert_eq!(session.standing(), Standing::Finished);
+    assert_eq!(session.position(), (1, 1));
+    assert_eq!(statuses(&session), [("one", 1, Status::Pass)]);
+    session.push(got("neko"), end + 1500);
+    assert_eq!(
+        statuses(&session),
+        [("one", 1, Status::Pass), ("one", 1, Status::Fail)]
+    );
+}
+
 #[test]
 fn late_input_fails_only_the_claims_about_input() {
     let pressed = json!(
