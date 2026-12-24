@@ -1,0 +1,18 @@
+{
+  "v": 1,
+  "name": "reply",
+  "about": "Free text instead of a choice reaches the agent word for word and never as an approval.",
+  "devices": [
+    {"name": "phone", "kind": "phone"}
+  ],
+  "steps": [
+    {"do": "ask", "question": "q1", "prompt": {"tool": "bash", "command": "echo {mark}"}},
+    {"do": "press", "press": "p1", "device": "phone", "question": "q1", "pick": {"reply": "それは消さないで。{mark} だけ直して\n理由も書いて"}, "level": "unlocked"},
+    {"do": "send", "press": "p1"},
+    {"do": "ask", "question": "q2", "prompt": {"tool": "bash", "command": "echo {mark}"}},
+    {"do": "press", "press": "p2", "device": "phone", "question": "q2", "pick": {"reply": "{mark} later"}, "level": "locked"},
+    {"do": "send", "press": "p2"},
+    {"do": "press", "press": "p3", "device": "phone", "question": "q2", "pick": "deny", "level": "locked"},
+    {"do": "send", "press": "p3"}
+  ]
+}

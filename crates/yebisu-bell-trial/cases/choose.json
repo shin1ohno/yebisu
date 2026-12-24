@@ -1,0 +1,20 @@
+{
+  "v": 1,
+  "name": "choose",
+  "about": "The agent's own question: options, several options and own words arrive as chosen.",
+  "devices": [
+    {"name": "phone", "kind": "phone"},
+    {"name": "watch", "kind": "watch"}
+  ],
+  "steps": [
+    {"do": "ask", "question": "q1", "prompt": {"tool": "choose", "questions": [{"question": "Which framework for {mark}?", "header": "Framework", "options": ["React", "Vue", "Svelte"]}, {"question": "Which checks for {mark}?", "header": "Checks", "options": ["単体テスト", "Lint", "Types"], "multi": true}]}},
+    {"do": "press", "press": "p1", "device": "phone", "question": "q1", "pick": {"options": [["Vue"], ["単体テスト", "Types"]]}, "level": "locked"},
+    {"do": "send", "press": "p1"},
+    {"do": "ask", "question": "q2", "prompt": {"tool": "choose", "questions": [{"question": "Which way, {mark}?", "header": "Way", "options": ["Left", "Right"]}]}},
+    {"do": "press", "press": "p2", "device": "phone", "question": "q2", "pick": {"words": ["まっすぐ {mark}"]}, "level": "unlocked"},
+    {"do": "send", "press": "p2"},
+    {"do": "ask", "question": "q3", "prompt": {"tool": "choose", "questions": [{"question": "Which way, {mark}?", "header": "Way", "options": ["Left", "Right"]}]}},
+    {"do": "press", "press": "p3", "device": "watch", "question": "q3", "pick": {"options": [["Right"]]}, "level": "locked"},
+    {"do": "send", "press": "p3"}
+  ]
+}

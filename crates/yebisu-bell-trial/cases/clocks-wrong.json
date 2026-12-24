@@ -1,0 +1,23 @@
+{
+  "v": 1,
+  "name": "clocks-wrong",
+  "about": "Device clocks are hours off in both directions; time is recorded, not trusted.",
+  "devices": [
+    {"name": "phone", "kind": "phone", "clock_ms": -25200000},
+    {"name": "watch", "kind": "watch", "clock_ms": 32400000}
+  ],
+  "steps": [
+    {"do": "ask", "question": "q1", "prompt": {"tool": "bash", "command": "echo {mark}"}},
+    {"do": "press", "press": "p1", "device": "phone", "question": "q1", "pick": "allow", "level": "unlocked"},
+    {"do": "receipts", "device": "phone", "how": "send"},
+    {"do": "send", "press": "p1"},
+    {"do": "ask", "question": "q2", "prompt": {"tool": "bash", "command": "echo {mark}"}},
+    {"do": "press", "press": "p2", "device": "watch", "question": "q2", "pick": "allow", "level": "unlocked"},
+    {"do": "receipts", "device": "watch", "how": "send"},
+    {"do": "send", "press": "p2"},
+    {"do": "ask", "question": "q3", "prompt": {"tool": "bash", "command": "echo {mark}"}},
+    {"do": "press", "press": "p3", "device": "phone", "question": "q3", "pick": "allow", "level": "unlocked"},
+    {"do": "clock", "device": "phone", "by_ms": 2592000000},
+    {"do": "send", "press": "p3"}
+  ]
+}

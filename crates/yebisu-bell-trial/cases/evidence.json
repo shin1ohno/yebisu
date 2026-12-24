@@ -1,0 +1,16 @@
+{
+  "v": 1,
+  "name": "evidence",
+  "about": "The complete text behind a card has the hash on the card, also when the card shows only a part.",
+  "devices": [
+    {"name": "phone", "kind": "phone"}
+  ],
+  "steps": [
+    {"do": "ask", "question": "q1", "prompt": {"tool": "bash", "command": "echo {mark}"}},
+    {"do": "read", "device": "phone", "question": "q1"},
+    {"do": "ask", "question": "q2", "prompt": {"tool": "bash", "command": "echo {mark}", "pad_to": 3000}},
+    {"do": "read", "device": "phone", "question": "q2"},
+    {"do": "press", "press": "p1", "device": "phone", "question": "q1", "pick": "allow", "level": "unlocked"},
+    {"do": "send", "press": "p1"}
+  ]
+}

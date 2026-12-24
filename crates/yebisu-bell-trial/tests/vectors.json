@@ -1,0 +1,83 @@
+{
+  "everyday_secret": "0000000000000000000000000000000000000000000000000000000000001111",
+  "everyday_public": "BA3MdkjHijEY8mEoZv6D7xn0AwT2IzmeEhGhDys9HAXPMOgCdne8uRKUPpn_cRQOqbwkcTvht1wx_0BUckxPnQA",
+  "sealing_secret": "0000000000000000000000000000000000000000000000000000000000002222",
+  "card": {
+    "v": 1,
+    "question": "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f",
+    "host": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+    "host_name": "pro-dev",
+    "agent": "claude",
+    "place": "yebisu",
+    "kind": "approval",
+    "title": "Bash",
+    "body": "git push origin main",
+    "body_cut": true,
+    "parts": [
+      {
+        "header": "",
+        "text": "Allow this command?",
+        "multi": false,
+        "custom": false,
+        "choices": [
+          {
+            "id": "c1",
+            "label": "許可",
+            "effect": "allow",
+            "need": "unlocked"
+          },
+          {
+            "id": "c2",
+            "label": "Deny",
+            "effect": "deny",
+            "need": "locked"
+          }
+        ]
+      },
+      {
+        "header": "Checks",
+        "text": "Which?",
+        "multi": true,
+        "custom": true,
+        "choices": []
+      }
+    ],
+    "reply": "unlocked",
+    "evidence": "16f880284c51ff513ff5465f0082c75d9c7ebb186e65e98b4fa362534044846a",
+    "asked_ms": 1798104297000,
+    "expires_ms": 1798190697000,
+    "digest": "97f0e1f96112309d11f55c4f761a14cd0918de95152c90d6d86e69cfa62a3bc8"
+  },
+  "answer": {
+    "v": 1,
+    "device": "2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b",
+    "level": "unlocked",
+    "question": "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f",
+    "host": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+    "digest": "97f0e1f96112309d11f55c4f761a14cd0918de95152c90d6d86e69cfa62a3bc8",
+    "answers": [
+      {
+        "choices": [
+          "c1",
+          "c2"
+        ],
+        "text": null
+      },
+      {
+        "choices": [],
+        "text": "はい\nyes"
+      }
+    ],
+    "reply": null,
+    "request": "3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c",
+    "sent_ms": 1798104301000,
+    "surface": "watch",
+    "signature": "4bgMfTbI5SXlgTnb3Fqqat0ERFQGCVJW8Rpu7h79GzFq6TsHqWQBrvySkvL6yP4EtvR79cHxPhzVYf0CfQwKdA"
+  },
+  "answer_message_sha256": "db10a50535acec5dcdad6204602710148cc88fadd7a825d132805b75726aef8b",
+  "receipts": "[{\"push\":\"4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d\",\"event\":\"received\"}]",
+  "receipt_signature": "Cq8fCptaYOr99J0qX0ZdYAfhGcHGZHt3kXQ9jK94orUDYNngzAVEmH2Cqs6EpXqZta77Z1R65Cldyy1Fz02VYg",
+  "collapse": "Ap_Q0N_IpXZM0bczpXSBmV3_8mMSxevc",
+  "plain": "{\"v\":1,\"text\":\"エージェント\"}",
+  "sealed": "BIVw6V2FglKG25LHgxdnm92P_jyQ0K-EKRv2QTK2b8yZySbwhyEtdbH028XUmZtMVgWt9m24AaTeNxza0568VeUAAQIDBAUGBwgJCgsKG9DI5-_qt-P6kuHIAKi4kI0Gnk5h2QQyExGqoQ3Gdg1DFTRp46vgYfyrSlhJyOSs5-A"
+}

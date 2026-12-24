@@ -58,6 +58,10 @@ fn words(events: Vec<SourceEvent>) -> Vec<String> {
                 episode: Episode(number),
                 ..
             } => Some(format!("resumed {number}")),
+            SourceEvent::Folder {
+                episode: Episode(number),
+                ..
+            } => Some(format!("folder {number}")),
             SourceEvent::Agents { .. } => None,
             SourceEvent::Gap { .. } => Some("gap".to_owned()),
         })

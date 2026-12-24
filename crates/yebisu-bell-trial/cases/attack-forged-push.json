@@ -1,0 +1,16 @@
+{
+  "v": 1,
+  "name": "attack-forged-push",
+  "about": "Pushes from someone with the device's token but without its key, or with a changed text.",
+  "devices": [
+    {"name": "phone", "kind": "phone"}
+  ],
+  "steps": [
+    {"do": "ask", "question": "q1", "prompt": {"tool": "bash", "command": "echo {mark}"}},
+    {"do": "forged_push", "device": "phone", "question": "q1", "how": "wrong_key"},
+    {"do": "forged_push", "device": "phone", "question": "q1", "how": "changed_text"},
+    {"do": "receipts", "device": "phone", "how": "send"},
+    {"do": "press", "press": "p1", "device": "phone", "question": "q1", "pick": "allow", "level": "unlocked"},
+    {"do": "send", "press": "p1"}
+  ]
+}

@@ -1,0 +1,25 @@
+{
+  "v": 1,
+  "name": "offline-for-hours",
+  "about": "The phone is away for hours of its own time; two of three questions are over when it comes back.",
+  "devices": [
+    {"name": "phone", "kind": "phone"},
+    {"name": "tablet", "kind": "tablet"}
+  ],
+  "steps": [
+    {"do": "hold", "device": "phone"},
+    {"do": "ask", "question": "q1", "prompt": {"tool": "bash", "command": "echo {mark}"}},
+    {"do": "ask", "question": "q2", "prompt": {"tool": "bash", "command": "echo {mark}"}},
+    {"do": "ask", "question": "q3", "prompt": {"tool": "bash", "command": "echo {mark}"}},
+    {"do": "press", "press": "p1", "device": "tablet", "question": "q1", "pick": "allow", "level": "unlocked"},
+    {"do": "send", "press": "p1"},
+    {"do": "terminal", "question": "q2", "how": "tool_ran"},
+    {"do": "clock", "device": "phone", "by_ms": 18000000},
+    {"do": "release", "device": "phone", "order": "newest"},
+    {"do": "press", "press": "p2", "device": "phone", "question": "q2", "pick": "allow", "level": "unlocked"},
+    {"do": "send", "press": "p2"},
+    {"do": "press", "press": "p3", "device": "phone", "question": "q3", "pick": "allow", "level": "unlocked"},
+    {"do": "send", "press": "p3"},
+    {"do": "receipts", "device": "phone", "how": "send"}
+  ]
+}

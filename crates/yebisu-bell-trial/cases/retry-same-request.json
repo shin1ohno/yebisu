@@ -1,0 +1,21 @@
+{
+  "v": 1,
+  "name": "retry-same-request",
+  "about": "A lost reply makes the device repeat its request; it gets the recorded result.",
+  "devices": [
+    {"name": "phone", "kind": "phone"},
+    {"name": "watch", "kind": "watch"}
+  ],
+  "steps": [
+    {"do": "ask", "question": "q1", "prompt": {"tool": "bash", "command": "echo {mark}"}},
+    {"do": "press", "press": "p1", "device": "phone", "question": "q1", "pick": "allow", "level": "unlocked"},
+    {"do": "press", "press": "p2", "device": "watch", "question": "q1", "pick": "deny", "level": "locked"},
+    {"do": "send", "press": "p1", "times": 3},
+    {"do": "send", "press": "p2", "times": 2},
+    {"do": "ask", "question": "q2", "prompt": {"tool": "bash", "command": "echo {mark}"}},
+    {"do": "press", "press": "p3", "device": "phone", "question": "q2", "pick": "allow", "level": "unlocked"},
+    {"do": "together", "steps": [{"do": "send", "press": "p3"}, {"do": "send", "press": "p3"}]},
+    {"do": "send", "press": "p3"},
+    {"do": "send", "press": "p1"}
+  ]
+}

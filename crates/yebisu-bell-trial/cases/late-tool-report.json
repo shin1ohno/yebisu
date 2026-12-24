@@ -1,0 +1,17 @@
+{
+  "v": 1,
+  "name": "late-tool-report",
+  "about": "The agent's report of a finished tool comes after its next, identical question; that question stays open.",
+  "devices": [
+    {"name": "phone", "kind": "phone"}
+  ],
+  "steps": [
+    {"do": "ask", "question": "q1", "agent": "a", "mark": "same", "slow_report": true, "prompt": {"tool": "bash", "command": "echo {mark}"}},
+    {"do": "press", "press": "p1", "device": "phone", "question": "q1", "pick": "allow", "level": "unlocked"},
+    {"do": "send", "press": "p1"},
+    {"do": "ask", "question": "q2", "agent": "a", "mark": "same", "prompt": {"tool": "bash", "command": "echo {mark}"}},
+    {"do": "report", "question": "q1"},
+    {"do": "press", "press": "p2", "device": "phone", "question": "q2", "pick": "allow", "level": "unlocked"},
+    {"do": "send", "press": "p2"}
+  ]
+}
