@@ -3,8 +3,8 @@
 use yebisu_parity::{
     Result,
     key_rows::{
-        Chord, Edit, Effect, Entry, Item, KeyRows, Mods, Snippet, Surface, Zone, press, shifted,
-        view,
+        Chord, Edit, Effect, Entry, Item, KeyRows, Mods, Snippet, Surface, Zone, latched, press,
+        shifted, view,
     },
 };
 
@@ -37,7 +37,8 @@ fn issue_2077_the_shift_latch_goes_to_the_next_key_and_is_spent() -> Result<()> 
     Ok(())
 }
 
-/// The terminal has no key for Shift with a symbol: it is the other symbol.
+/// The terminal has no key for Shift with a symbol: it is the other symbol,
+/// also with another modifier, as a hardware press names it.
 #[test]
 fn shift_with_a_symbol_key_types_the_other_symbol() -> Result<()> {
     let rows = KeyRows::default();
@@ -45,11 +46,7 @@ fn shift_with_a_symbol_key_types_the_other_symbol() -> Result<()> {
         (20, SHIFT, Effect::Commit(Snippet::new("?")?)),
         (21, SHIFT, Effect::Commit(Snippet::new("_")?)),
         (18, SHIFT, Effect::Commit(Snippet::new("|")?)),
-        (
-            7,
-            SHIFT.union(CTRL),
-            Effect::Key(Chord::parse("ctrl+shift+[")?),
-        ),
+        (7, SHIFT.union(CTRL), Effect::Key(Chord::parse("ctrl+{")?)),
     ] {
         assert_eq!(press(&rows, id, latch, false).effects, [effect], "{id}");
     }
@@ -72,6 +69,26 @@ fn a_typed_letter_becomes_its_capital_and_a_longer_text_is_left_alone() {
     ] {
         assert_eq!(shifted(typed).as_deref(), expected, "{typed:?}");
     }
+}
+
+/// The software keyboard's letter under the bar's latch.
+#[test]
+fn a_typed_character_under_a_latch_is_named_as_a_hardware_press() -> Result<()> {
+    let ctrl_shift = SHIFT.union(CTRL);
+    for (typed, latch, expected) in [
+        ("c", CTRL, Some("ctrl+c")),
+        ("P", CTRL, Some("ctrl+shift+p")),
+        ("p", ctrl_shift, Some("ctrl+shift+p")),
+        ("[", ctrl_shift, Some("ctrl+{")),
+        (" ", CTRL, Some("ctrl+space")),
+        ("ab", CTRL, None),
+        ("\n", CTRL, None),
+        ("", CTRL, None),
+    ] {
+        let expected = expected.map(Chord::parse).transpose()?;
+        assert_eq!(latched(typed, latch), expected, "{typed:?}");
+    }
+    Ok(())
 }
 
 #[test]
