@@ -111,7 +111,16 @@ impl TerminalPainter {
             },
         );
 
-        paint_name(label, outline, focused, chip, window, cx)
+        let name = paint_name(label, outline, focused, chip, window, cx);
+        if self.frames.held.as_ref() == Some(&pane.pane_id) {
+            window.paint_quad(fill(outline, Rgba::from(style::tint::HELD_PANE)));
+        }
+        if let Some(half) = self.frames.landing
+            && half.intersects(&outline)
+        {
+            window.paint_quad(fill(half, Rgba::from(style::tint::SELECTED)));
+        }
+        name
     }
 
     /// A chip for the single pane while its rename is open (issue #143):

@@ -11,7 +11,12 @@
 //! official app cannot read puts its layout out of use on the Mac (R1).
 //! Everything here is pure, apart from `new_id`'s random bytes.
 pub(crate) use super::pane_tree::Axis;
-use super::{herdr_doc_blocks::Blocks, herdr_doc_tree, herdr_doc_twins as twins, pane_tree::Node};
+use super::{
+    herdr_doc_blocks::Blocks,
+    herdr_doc_move::{self, Moved, Side},
+    herdr_doc_tree, herdr_doc_twins as twins,
+    pane_tree::Node,
+};
 use serde_json::{Map, Value, json};
 use std::{collections::BTreeSet, io::Read};
 
@@ -168,6 +173,15 @@ pub(crate) enum Intent {
     Migrate {
         space_id: String,
         tabs: Vec<MigratedTab>,
+    },
+    /// A whole tab, or one pane, goes beside the pane of terminal `beside`
+    /// in another place of the document; no terminal ends
+    /// (`herdr_doc_move`, herdr-app #1648).
+    Move {
+        what: Moved,
+        beside: String,
+        side: Side,
+        new_container: String,
     },
     /// Tests: write this value as it is, so each gate is tested alone.
     #[cfg(test)]
@@ -341,7 +355,7 @@ fn pair(root: &Value) -> Option<&str> {
     }
 }
 
-fn holds_terminal(node: &Value, terminal: &str) -> bool {
+pub(super) fn holds_terminal(node: &Value, terminal: &str) -> bool {
     block_terminal(node) == Some(terminal) || children(node).any(|c| holds_terminal(c, terminal))
 }
 
@@ -357,7 +371,7 @@ fn children(node: &Value) -> impl Iterator<Item = &Value> {
         .flatten()
 }
 
-fn block_terminal(node: &Value) -> Option<&str> {
+pub(super) fn block_terminal(node: &Value) -> Option<&str> {
     (node.get("type")? == "block")
         .then(|| node.get("content")?.get("terminal")?.as_str())
         .flatten()
@@ -480,6 +494,12 @@ pub(crate) fn apply(value: &Value, intent: &Intent) -> Result<Applied, DocError>
             // Every copy: they share the terminals that end with it.
             twins::remove(next, &twins::spaces(&view, id))
         }
+        Intent::Move {
+            what,
+            beside,
+            side,
+            new_container,
+        } => herdr_doc_move::apply(next, &view, what, (beside, *side), new_container),
         Intent::Migrate { space_id, tabs } => {
             // A terminal the document already names stays where it is, so
             // a migration that landed once adds nothing the second time.
@@ -597,7 +617,7 @@ pub(crate) fn apply(value: &Value, intent: &Intent) -> Result<Applied, DocError>
 }
 
 /// The path of tab `j` of space `i`'s root.
-fn root_at(i: usize, j: usize) -> [Step; 5] {
+pub(super) fn root_at(i: usize, j: usize) -> [Step; 5] {
     [
         "spaces".into(),
         i.into(),
@@ -617,7 +637,7 @@ fn container_tab(view: &View, value: &Value, id: &str) -> Option<(usize, usize)>
     })
 }
 
-fn tab_index(view: &View, find: impl Fn(&TabView) -> bool) -> Option<(usize, usize)> {
+pub(super) fn tab_index(view: &View, find: impl Fn(&TabView) -> bool) -> Option<(usize, usize)> {
     view.spaces.iter().enumerate().find_map(|(i, space)| {
         let j = space.tabs.iter().position(&find)?;
         Some((i, j))
@@ -639,7 +659,7 @@ fn push(object: &mut Value, key: &str, item: Value) -> Result<(), DocError> {
 /// The official app's split (Design C; issue D4 rule): beside the block in a
 /// parent of the same direction, halving a `weight`; otherwise the block is
 /// wrapped, with its size, in a new container of the split's direction.
-fn split(
+pub(super) fn split(
     root: &mut Value,
     terminal: &str,
     axis: Axis,
@@ -746,8 +766,12 @@ fn only_intended(original: &Value, candidate: &Value, intent: &Intent) -> bool {
     let Ok(view) = parse_view(original) else {
         return false;
     };
+    if let Intent::Move { what, beside, .. } = intent {
+        return herdr_doc_move::only_moved(original, candidate, what, beside);
+    }
     let mut undone = candidate.clone();
     let restored = match intent {
+        Intent::Move { .. } => false,
         Intent::RenameSpace { id, .. } => {
             twins::unrename(original, &mut undone, &twins::space_paths(&view, id))
         }

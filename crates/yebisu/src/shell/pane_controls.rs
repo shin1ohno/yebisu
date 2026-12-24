@@ -64,6 +64,8 @@ pub(crate) struct PaneControlsState {
     pub(crate) close: Option<CloseAsk>,
     pub(crate) resize: Option<Owner>,
     pub(crate) drag: Option<Drag>,
+    /// The pane held by the top edge of its frame.
+    pub(crate) grip: Option<super::pane_grip::Grip>,
     /// Settings › Display: a flat shadow under each pane of a split.
     pub(crate) shadow: bool,
 }
@@ -131,6 +133,13 @@ impl Smoke {
     pub(crate) fn settle_pane_controls(&mut self) -> Option<TabInfo> {
         let current = self.pane_owner();
         let owner = current.as_ref().map(|(owner, _)| owner);
+        let held = self.shell.panes.grip.as_ref().map(|grip| &grip.pane);
+        if held.is_some_and(|held| {
+            let tab = current.as_ref().map(|(_, tab)| tab);
+            tab.is_none_or(|tab| !tab.panes.contains(held))
+        }) {
+            self.shell.panes.grip = None;
+        }
         if self
             .shell
             .panes

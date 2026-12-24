@@ -136,13 +136,12 @@ impl Smoke {
         let Some(prompt) = self.shell.prompt.take() else {
             return;
         };
-        let mut texts = prompt.fields.iter().map(|(_, field)| {
-            let text = field.read(cx).text().trim().to_owned();
-            text
-        });
-        let name = texts.next().unwrap_or_default();
-        let argv = crate::core::words(&texts.next().unwrap_or_default());
-        drop(texts);
+        let typed = |index: usize| {
+            let field = prompt.fields.get(index);
+            field.map(|(_, field)| field.read(cx).text().trim().to_owned())
+        };
+        let name = typed(0).unwrap_or_default();
+        let argv = crate::core::words(&typed(1).unwrap_or_default());
         // The sheet is gone while its answer is used: a command to the core
         // is refused under any sheet.
         let result = match (&prompt.ask, argv) {

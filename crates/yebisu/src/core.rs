@@ -50,6 +50,7 @@ mod herdr_doc;
 pub(crate) mod herdr_doc_blocks;
 #[cfg(test)]
 mod herdr_doc_close_tests;
+mod herdr_doc_move;
 mod herdr_doc_prune;
 #[cfg(test)]
 mod herdr_doc_prune_tests;
@@ -150,6 +151,7 @@ mod worker;
 
 use crate::{live::Live, terminal_input::Destination};
 pub(crate) use doc_tabs::NO_CLOSE_DOCUMENT;
+pub(crate) use herdr_doc_move::{Moved, Side};
 pub(crate) use named_close::{
     Listed, NOT_ANSWERING as NAMED_CLOSE_NOT_ANSWERING, PROTECTED as NAMED_CLOSE_PROTECTED,
     STARTED_SINCE as NAMED_CLOSE_STARTED_SINCE, listed_closable,
@@ -161,7 +163,7 @@ use std::sync::{
     atomic::{AtomicBool, AtomicU64, Ordering},
     mpsc::{self, SyncSender},
 };
-pub(crate) use worker::{ONE_SHOWN, aimed};
+pub(crate) use worker::{ONE_SHOWN, PROTECTED, aimed};
 
 pub(crate) enum Command {
     Input(Destination, ClientPaneInputEvent),
@@ -249,6 +251,13 @@ pub(crate) enum Command {
         path: Vec<usize>,
         index: usize,
         at: u16,
+    },
+    /// A tab or a pane goes to the side of terminal `beside`'s pane, with
+    /// everything running in it.
+    Move {
+        what: Moved,
+        beside: String,
+        side: Side,
     },
     /// `command`, pressed while `pane` was the one in use: refused when it
     /// is not any more (`worker/aim.rs`).

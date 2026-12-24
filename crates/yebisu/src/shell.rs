@@ -39,6 +39,7 @@ pub(crate) mod overflow_menu;
 pub(crate) mod overlay;
 pub(crate) mod own_commands;
 pub(crate) mod pane_controls;
+pub(crate) mod pane_grip;
 pub(crate) mod pane_map;
 pub(crate) mod prompt_sheet;
 pub(crate) mod qa_strip;

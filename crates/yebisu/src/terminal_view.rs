@@ -383,9 +383,14 @@ impl Smoke {
                     let theme = this.terminal_theme();
                     let ground = theme.background;
                     let shadow = this.shell.panes.shadow;
+                    let landing = this.grip_landing().map(|landing| landing.half);
+                    let held = this.shell.panes.grip.as_ref();
+                    let held = held.filter(|grip| grip.moving).map(|grip| grip.pane.clone());
                     let terminal = &mut this.terminal;
                     let (font_size, line_height) = terminal.drawn_font(bounds, (font_size, line_height), &face, window);
                     terminal.painter.frames.shadow = shadow;
+                    terminal.painter.frames.held = held;
+                    terminal.painter.frames.landing = landing;
                     terminal.painter.set_appearance(font_size,line_height,theme);
                     terminal.painter.set_face_options(terminal.font.options());
                     terminal.painter.keys_elsewhere = keys_elsewhere;
@@ -702,6 +707,7 @@ impl Smoke {
                     // Behind the wheel: it gets what the terminal leaves.
                     .child(crate::shell::swipe::coast_stop("terminal-coast"))
                     .child(self.terminal_wheel_canvas(cx))
+                    .child(self.pane_grip_layer(cx))
                     .children(self.render_other_panes())
                     .children(self.jump_to_bottom_buttons(cx))
                     .children(self.loading_notice(cx))

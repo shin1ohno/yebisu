@@ -15,6 +15,10 @@ pub(crate) struct PaneFrames {
     pub(crate) shadow: bool,
     /// The outline of each pane whose agent wants attention.
     pub(crate) inks: BTreeMap<String, u32>,
+    /// The pane held by its grip, drawn dimmed, and where it would go
+    /// (`shell/pane_grip.rs`).
+    pub(crate) held: Option<String>,
+    pub(crate) landing: Option<gpui::Bounds<gpui::Pixels>>,
 }
 
 /// The outline of a pane without the focus whose agent is in `status`: the

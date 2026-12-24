@@ -26,6 +26,7 @@ use std::{
 pub(super) mod active;
 mod aim;
 mod failure;
+mod moves;
 mod panes;
 #[cfg(test)]
 pub(super) mod pass_timing;
@@ -41,8 +42,8 @@ use tab_names::{new_tab, spawn_tab};
 
 pub(super) use active::Active;
 pub(crate) use aim::aimed;
-pub(crate) use panes::ONE_SHOWN;
 use panes::{Done, Panes};
+pub(crate) use panes::{ONE_SHOWN, PROTECTED};
 use removal::{Vacated, clear_notice, forget_space, notice, set_notice, vacate_space};
 
 /// Why a terminal is not opened: it ended.
@@ -635,6 +636,7 @@ pub(super) fn run(
                 | Command::Orientation
                 | Command::ResizePane(_)
                 | Command::MoveDivider { .. }
+                | Command::Move { .. }
                 | Command::ClosePane(_)
                 | Command::CloseTerminal(_) => {
                     // Whoever lays the tab out here works here, so it takes the
@@ -665,6 +667,12 @@ pub(super) fn run(
                         Command::MoveDivider { path, index, at } => {
                             panes.drag(&mut workspace, (&path, index, at))
                         }
+                        Command::Move { what, beside, side } => panes.move_beside(
+                            &mut workspace,
+                            &mut active,
+                            &what,
+                            (&beside, side),
+                        )?,
                         Command::CloseTerminal(address) if !panes::drawn(&workspace, &address) => {
                             panes.close_elsewhere(&mut workspace, &address)
                         }

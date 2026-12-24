@@ -100,6 +100,11 @@ pub(crate) mod tint {
         rgb: color::ACCENT,
         alpha: 0.22,
     };
+    /// Over a pane that is being moved.
+    pub(crate) const HELD_PANE: Tint = Tint {
+        rgb: color::BACKGROUND,
+        alpha: 0.6,
+    };
     /// The current space row: `rgba(136,192,208,0.15)` (Main.dc.html:49).
     pub(crate) const CURRENT_ROW: Tint = Tint {
         rgb: color::ACCENT,

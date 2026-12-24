@@ -816,3 +816,50 @@ fn issue_1589_a_split_never_lands_on_the_pane_that_took_over(cx: &mut TestAppCon
     rig.stop(cx);
     let _ = std::fs::remove_dir_all(&rig.root);
 }
+
+/// herdr-app #1648 with tabs only the iPad has: the whole tab goes beside
+/// the pane in use, its rows and columns and its terminals with it.
+#[gpui::test]
+fn issue_1648_an_ipad_only_tab_moves_beside_the_pane_in_use(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    let rig = Rig {
+        view: view.clone(),
+        root: root("move-tab"),
+        host: crate::core_mock::Host::default(),
+        column: Mailbox::detached(),
+    };
+    let receipts = Rig::start(cx, view.clone(), &rig);
+    four(cx, &rig);
+    let first = view.read_with(cx, |this, _| this.core_tabs().remove(0));
+    rig.send(cx, Command::NewTab);
+    rig.until(cx, "a tab", |live| live.status.contains("1 pane(s)"));
+    let tabs = view.read_with(cx, |this, _| this.core_tabs());
+    assert_eq!(tabs.len(), 2);
+    // The open tab cannot move beside itself; the menu says so.
+    view.update(cx, |this, _| {
+        let (command, reason) = this.tab_move(&tabs[1].id);
+        assert!(command.is_none() && reason.is_some());
+        let (command, reason) = this.tab_move(&first.id);
+        assert_eq!(reason, None);
+        this.core_command(command.unwrap_or_else(|| panic!("no move")));
+    });
+    rig.until(cx, "five panes", |live| {
+        live.status.contains("5 pane(s)") && panes(live) == 5
+    });
+    let saved = rig.saved();
+    let all = [&tabs[1].panes[..], &first.panes[..]].concat();
+    assert_eq!(ids(&saved), all);
+    assert_eq!(saved.active, 0, "the pane in use stays in use");
+    let tree = saved.tree.unwrap_or_else(|| panic!("tree"));
+    assert!(tree.valid());
+    assert_eq!(tree.parent_axis(&first.panes[1]), Some(Axis::Column));
+    let tabs = view.read_with(cx, |this, _| this.core_tabs());
+    assert_eq!(tabs.len(), 1);
+    // Every terminal still runs, and none was ended on the way.
+    while let Ok((channel, bytes)) = receipts.recv_timeout(Duration::from_millis(100)) {
+        let text = String::from_utf8_lossy(&bytes);
+        assert!(channel != 0 || !text.contains("terminal.kill"), "{text}");
+    }
+    rig.stop(cx);
+    let _ = std::fs::remove_dir_all(&rig.root);
+}

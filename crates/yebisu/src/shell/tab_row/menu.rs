@@ -159,6 +159,35 @@ impl Smoke {
         (target, reason)
     }
 
+    /// "Move beside this pane" of tab `id`: the tab goes, whole and running,
+    /// to the right of the pane in use (herdr-app #1648); or why it cannot.
+    pub(crate) fn tab_move(
+        &self,
+        id: &str,
+    ) -> (Option<crate::core::Command>, Option<&'static str>) {
+        let tabs = self.core_tabs();
+        let moved = tabs.iter().find(|tab| tab.id == id);
+        let open = tabs.iter().find(|tab| tab.active);
+        let (Some(moved), Some(open)) = (moved, open) else {
+            return (None, Some("The tab changed"));
+        };
+        if moved.active {
+            return (None, Some("Open the tab to put it beside first"));
+        }
+        if moved.protected || open.protected {
+            return (None, Some(crate::core::PROTECTED));
+        }
+        let Some(pane) = open.panes.get(open.focused_pane) else {
+            return (None, Some("The tab changed"));
+        };
+        let command = crate::core::Command::Move {
+            what: crate::core::Moved::Tab(id.to_owned()),
+            beside: pane.clone(),
+            side: crate::core::Side::Right,
+        };
+        (Some(command), None)
+    }
+
     /// The open tab menu, drawn over everything at the press. `rename`: the
     /// row can show the rename field (the compact tab list cannot).
     pub(in crate::shell) fn render_tab_menu(
@@ -186,6 +215,7 @@ impl Smoke {
                 .child(label)
         };
         let close = menu.clone();
+        let moving = menu.core.then(|| self.tab_move(&menu.id));
         let list = div()
             .id("shell-tab-menu")
             .debug_selector(|| "shell-tab-menu".into())
@@ -230,6 +260,27 @@ impl Smoke {
                         })),
                 )
             })
+            .children(moving.map(|(command, reason)| {
+                let command = std::cell::RefCell::new(command);
+                item("shell-tab-menu-move", "Move beside this pane")
+                    .debug_selector(|| "shell-tab-menu-move".into())
+                    .menu_hover(reason.is_none())
+                    .when(reason.is_some(), |row| row.text_color(rgb(color::DISABLED)))
+                    .children(reason.map(|why| {
+                        div()
+                            .text_points(text::SMALL)
+                            .text_color(rgb(color::DISABLED))
+                            .child(why)
+                    }))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.shell.rename.tab_menu = None;
+                        match command.borrow_mut().take() {
+                            Some(command) => this.core_command(command),
+                            None => this.terminal.live.status = reason.unwrap_or_default().into(),
+                        }
+                        cx.notify();
+                    }))
+            }))
             .child(
                 item("shell-tab-menu-close", "Close Tab")
                     .debug_selector(|| "shell-tab-menu-close".into())

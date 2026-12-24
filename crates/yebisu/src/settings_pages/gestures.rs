@@ -85,6 +85,12 @@ pub(crate) const GESTURES: &[Gesture] = &[
         "shell/pane_controls.rs",
     ),
     row(
+        PANES,
+        "Drag a pane by the top edge of its frame",
+        "Moves the pane beside another one",
+        "shell/pane_grip.rs",
+    ),
+    row(
         SIDEBAR,
         "Touch and hold a host, space or agent",
         "Opens its menu",

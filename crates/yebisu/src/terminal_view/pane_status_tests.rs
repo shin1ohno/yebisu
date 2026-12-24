@@ -134,8 +134,8 @@ fn issue_655_a_waiting_agent_colors_its_pane_until_it_is_answered(cx: &mut TestA
     ] {
         for right in [AgentStatus::Working, AgentStatus::Blocked] {
             let frames = PaneFrames {
-                shadow: false,
                 inks: inks(left, right),
+                ..PaneFrames::default()
             };
             let edges = painted(cx, frames);
             assert_eq!(edges[0].0, rgb(ink).into(), "{left:?}");
