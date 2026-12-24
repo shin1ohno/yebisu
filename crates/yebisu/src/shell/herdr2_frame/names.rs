@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 #[cfg(all(target_os = "ios", not(test)))]
 const MAX_OUTPUT: u64 = 16_384;
 
-/// The ssh command that names `folders`.
+/// The script that names `folders`.
 pub(crate) fn command(folders: &[String]) -> String {
     let joined = folders.join("\0");
     let hex = joined
@@ -79,7 +79,7 @@ pub(crate) fn ask(
     folders: &[String],
     cancelled: impl Fn() -> bool,
 ) -> Option<BTreeMap<String, String>> {
-    let (exit, output) = sheprd_client::run_ssh_command(
+    let (exit, output) = crate::remote_sh::run(
         host,
         &command(folders),
         std::time::Duration::from_secs(3),

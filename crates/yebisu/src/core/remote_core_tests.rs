@@ -1,5 +1,5 @@
 //! Issue 1628: the scripts, run by a real `/bin/sh` over a private home.
-use super::{connect_command, installed_command};
+use super::{connect_script, installed_script};
 use std::{
     fs,
     os::unix::fs::{PermissionsExt, symlink},
@@ -91,10 +91,10 @@ fn path_with(dir: &Path) -> PathBuf {
 }
 
 fn finds(host: &Host, env: &[(&str, &Path)], says: &str) -> crate::Result<()> {
-    let probe = host.run(&installed_command(), env)?;
+    let probe = host.run(&installed_script(), env)?;
     assert!(probe.status.success(), "{probe:?}");
     assert_eq!(probe.stdout, b"installed\0", "{probe:?}");
-    let connect = host.run(&connect_command("default")?, env)?;
+    let connect = host.run(&connect_script("default")?, env)?;
     assert!(connect.status.success(), "{connect:?}");
     assert_eq!(
         String::from_utf8_lossy(&connect.stdout),
@@ -133,7 +133,7 @@ fn issue_1628_a_moved_mise_folder_is_followed_only_when_absolute() -> crate::Res
     let host = Host::new()?;
     host.install(&host.0.join("relative"), "herdr-core", "hc")?;
     let relative = Path::new("relative");
-    let probe = host.run(&installed_command(), &[("MISE_DATA_DIR", relative)])?;
+    let probe = host.run(&installed_script(), &[("MISE_DATA_DIR", relative)])?;
     assert!(probe.stdout.is_empty(), "{probe:?}");
     Ok(())
 }
@@ -144,12 +144,12 @@ fn issue_1628_a_shim_on_path_is_the_last_choice() -> crate::Result<()> {
     // Off PATH, a shim is not an install.
     let shims = host.mise().join("shims");
     host.executable(&shims.join("hc"), r#"printf 'shim %s' "$*""#)?;
-    let probe = host.run(&installed_command(), &[])?;
+    let probe = host.run(&installed_script(), &[])?;
     assert!(
         probe.status.success() && probe.stdout.is_empty(),
         "{probe:?}"
     );
-    let connect = host.run(&connect_command("default")?, &[])?;
+    let connect = host.run(&connect_script("default")?, &[])?;
     assert_eq!(connect.status.code(), Some(127), "{connect:?}");
     // The host's own PATH names it, as before, and nothing better is there.
     finds(&host, &[("PATH", &path_with(&shims))], "shim")?;
@@ -162,5 +162,5 @@ fn issue_1628_a_shim_on_path_is_the_last_choice() -> crate::Result<()> {
 
 #[test]
 fn a_session_name_the_client_refuses_never_reaches_a_command() {
-    assert!(connect_command("a; rm -rf ~").is_err());
+    assert!(connect_script("a; rm -rf ~").is_err());
 }

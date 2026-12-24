@@ -74,10 +74,10 @@ pub enum Error {
     /// The sign-in worked and the shell refused the check: nothing is known
     /// about Herdr on the host, so it is not called missing.
     #[error(
-        "Signed in, but this host could not run the Herdr check. It needs /bin/sh, \
+        "Signed in, but this host could not run the Herdr check ({0}). It needs /bin/sh, \
          so a Windows host cannot be used yet."
     )]
-    HerdrCheck,
+    HerdrCheck(String),
     #[error("SSH operation failed: {0}")]
     Ssh(String),
     /// An ET start or session failed (et/client.rs); no yebisu-et error

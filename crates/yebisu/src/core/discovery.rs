@@ -1,6 +1,12 @@
 //! Background Herdr 2 space discovery script and polling thread.
+#[cfg(target_os = "ios")]
+use super::poll;
 #[cfg(all(target_os = "ios", not(test)))]
 use super::{Live, SessionList, due_vacancies, record_discovery, retire_vacant, vacate};
+#[cfg(target_os = "ios")]
+use crate::remote_sh;
+#[cfg(target_os = "ios")]
+use std::collections::BTreeSet;
 #[cfg(all(target_os = "ios", not(test)))]
 use std::sync::{
     Arc, Mutex,
@@ -25,6 +31,37 @@ exit 0
 "#,
 );
 
+#[cfg(target_os = "ios")]
+const OUTPUT_LIMIT: u64 = 48_000;
+
+/// The spaces `host` lists, by the discovery poll's own query (it never
+/// starts a server). Used before reopening a saved space at launch.
+#[cfg(target_os = "ios")]
+pub(crate) fn probe_spaces(host: &str) -> crate::Result<BTreeSet<String>> {
+    Ok(poll::listed_spaces(&output(host)?))
+}
+
+/// The spaces of `host` whose server answers now, by the same query; used
+/// before every dial `launch_restore/auto_connect.rs` makes.
+#[cfg(target_os = "ios")]
+pub(crate) fn probe_running_spaces(host: &str) -> crate::Result<BTreeSet<String>> {
+    Ok(poll::running_spaces(&output(host)?))
+}
+
+#[cfg(target_os = "ios")]
+fn output(host: &str) -> crate::Result<Vec<u8>> {
+    use crate::shell::hosts_sheet::{connect_error, stored_chain};
+    let timeout = std::time::Duration::from_secs(3);
+    let (exit, output) = remote_sh::run(host, DISCOVER, timeout, OUTPUT_LIMIT, || false)
+        .map_err(|error| connect_error(error, &stored_chain(host), host))?;
+    if !exit.success() {
+        return Err(crate::Error::Ssh(
+            "Herdr 2 space listing did not finish".into(),
+        ));
+    }
+    Ok(output)
+}
+
 #[cfg(all(target_os = "ios", not(test)))]
 pub(super) fn start_discovery(
     (host, current): (String, String),
@@ -41,11 +78,11 @@ pub(super) fn start_discovery(
         .spawn(move || {
             let stopped = || stop.load(Ordering::Acquire);
             while !stopped() {
-                let output = sheprd_client::run_ssh_command(
+                let output = remote_sh::run(
                     &host,
                     DISCOVER,
                     Duration::from_secs(3),
-                    48_000,
+                    OUTPUT_LIMIT,
                     stopped,
                 )
                 .ok()

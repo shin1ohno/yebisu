@@ -7,7 +7,8 @@
 //! PATH first, then the usual folders, then mise. A mise shim reads project
 //! files and can install tools, so it is the last choice, and only one that
 //! the host itself put on PATH. Paths stay in variables and are never
-//! evaluated.
+//! evaluated. Both are scripts for `/bin/sh`: `remote_sh` starts them from any
+//! login shell.
 use crate::{Error, Result};
 
 /// Runs `$path` through each candidate; the loop's body follows.
@@ -21,26 +22,19 @@ for path in "$(command -v hc 2>/dev/null || :)" "$(command -v herdr-core 2>/dev/
 
 /// Prints `installed` and a NUL when the host has Herdr 2. Starts nothing.
 #[cfg_attr(not(any(target_os = "ios", test)), allow(dead_code))]
-pub(super) fn installed_command() -> String {
-    in_posix_shell(&format!(
-        "{CANDIDATES}    printf 'installed\\000'\n    exit 0\ndone\nexit 0"
-    ))
+pub(crate) fn installed_script() -> String {
+    format!("{CANDIDATES}    printf 'installed\\000'\n    exit 0\ndone\nexit 0")
 }
 
 /// Runs Herdr 2's `connect` for `session`; 127 when the host has none.
 #[cfg_attr(not(any(target_os = "ios", test)), allow(dead_code))]
-pub(super) fn connect_command(session: &str) -> Result<String> {
+pub(super) fn connect_script(session: &str) -> Result<String> {
     // The pinned client's own check of a session name.
     sheprd_client::core_connect_command(session).map_err(|error| Error::Ssh(error.to_string()))?;
-    Ok(in_posix_shell(&format!(
+    Ok(format!(
         "{CANDIDATES}    exec \"$path\" connect --session {}\ndone\nexit 127",
         quoted(session)
-    )))
-}
-
-/// The login shell can be any shell; the script is for `/bin/sh`.
-fn in_posix_shell(script: &str) -> String {
-    format!("/bin/sh -c {}", quoted(script))
+    ))
 }
 
 /// `text` as one single-quoted shell word.

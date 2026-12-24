@@ -372,7 +372,12 @@ pub(crate) fn scan_reply(
     allow(dead_code, reason = "the iOS Authenticate arm asks")
 )]
 pub(crate) fn check_refused(error: &sheprd_client::Error) -> Option<Error> {
-    matches!(error, sheprd_client::Error::RemoteCommand(_)).then_some(Error::HerdrCheck)
+    match error {
+        sheprd_client::Error::RemoteCommand(status) => {
+            Some(crate::core::host_check::refused(status.code(), b""))
+        }
+        _ => None,
+    }
 }
 
 /// Why the sign-in's own connection failed after its scan passed: only a
@@ -459,8 +464,7 @@ pub(crate) fn execute(job: Job) -> Result<Reply> {
             // The client's probe does not know every place Herdr 2 can be
             // (`core/remote_core.rs`). Asked now that the route is saved.
             if !facts.herdr1 && !facts.herdr2 {
-                facts.herdr2 =
-                    crate::core::discover_host(&target, || false).is_ok_and(|host| host.installed);
+                facts.herdr2 = crate::core::host_check::installed(&target).unwrap_or_default();
             }
             Ok(Reply::SignedIn(
                 hosts,

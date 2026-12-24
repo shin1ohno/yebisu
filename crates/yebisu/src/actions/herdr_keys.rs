@@ -1,5 +1,7 @@
 //! Herdr [keys] bindings resolved to the existing iPad action catalog.
 mod host;
+#[cfg(test)]
+pub(crate) use host::READ_CONFIG;
 mod ime;
 use gpui::{Keystroke, Modifiers};
 use sheprd_commands::Command;

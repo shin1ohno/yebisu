@@ -74,6 +74,22 @@ fn issue_186_a_check_that_failed_says_so_and_can_be_repeated() {
     assert_eq!(found.selection(), Some((HOST, HerdrKind::Herdr1)));
 }
 
+#[test]
+fn issue_1865_a_failed_check_is_told_and_is_no_missing_herdr2() {
+    let refused = crate::core::host_check::refused(Some(255), b"Wsl/Service/E_INVALIDARG\r\n");
+    let mut chooser = chooser();
+    chooser.finish_check(
+        0,
+        checked(HOST, Ok(HostProbe::Missing), || Err(refused.to_string())),
+    );
+    let error = chooser.error.clone().unwrap_or_default();
+    assert!(
+        error.contains("exit 255: Wsl/Service/E_INVALIDARG"),
+        "{error}"
+    );
+    assert!(!chooser.no_herdr(), "a check that failed found nothing out");
+}
+
 /// Checks the test answers itself: each one started gets a sender.
 type Answers = Rc<RefCell<Vec<Sender<Checked>>>>;
 

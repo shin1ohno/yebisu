@@ -5,9 +5,12 @@ mod attach_tests;
 #[cfg(target_os = "ios")]
 mod dial;
 mod discovery;
+#[cfg(test)]
 use discovery::DISCOVER;
 #[cfg(all(target_os = "ios", not(test)))]
 use discovery::start_discovery;
+#[cfg(target_os = "ios")]
+pub(crate) use discovery::{probe_running_spaces, probe_spaces};
 #[cfg(test)]
 mod discovery_tests;
 mod doc_tabs;
@@ -42,6 +45,10 @@ pub(crate) mod herdr_doc_sync;
 mod herdr_doc_tests;
 mod herdr_doc_tree;
 pub(crate) mod history;
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) mod host_check;
+#[cfg(test)]
+pub(crate) use host_check::HERDR1_CHECK;
 #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
 #[allow(dead_code)]
 mod history_device;
@@ -83,7 +90,7 @@ mod poll;
 pub(crate) mod publication_probe;
 #[cfg(test)]
 mod regression_tests;
-mod remote_core;
+pub(crate) mod remote_core;
 mod running;
 #[cfg(all(test, unix))]
 mod saved_space_tests;
@@ -828,64 +835,6 @@ impl Session {
     }
 }
 
-#[cfg(target_os = "ios")]
-pub(crate) struct HostDiscovery {
-    pub(crate) installed: bool,
-}
-
-/// Check whether a Herdr 2 binary is available on a chooser destination.
-#[cfg(target_os = "ios")]
-pub(crate) fn discover_host(
-    host: &str,
-    cancelled: impl Fn() -> bool,
-) -> crate::Result<HostDiscovery> {
-    use std::time::Duration;
-    let command = remote_core::installed_command();
-    let (exit, output) =
-        sheprd_client::run_ssh_command(host, &command, Duration::from_secs(3), 16_384, cancelled)
-            .map_err(|error| crate::Error::Ssh(error.to_string()))?;
-    if !exit.success() {
-        return Err(crate::Error::Ssh("Herdr 2 discovery did not finish".into()));
-    }
-    Ok(HostDiscovery {
-        installed: output == b"installed\0",
-    })
-}
-
-/// The spaces `host` lists, by the discovery poll's own query (it never
-/// starts a server). Used before reopening a saved space at launch.
-#[cfg(target_os = "ios")]
-pub(crate) fn probe_spaces(host: &str) -> crate::Result<std::collections::BTreeSet<String>> {
-    Ok(poll::listed_spaces(&discovery_output(host)?))
-}
-
-/// The spaces of `host` whose server answers now, by the same query; used
-/// before every dial `launch_restore/auto_connect.rs` makes.
-#[cfg(target_os = "ios")]
-pub(crate) fn probe_running_spaces(
-    host: &str,
-) -> crate::Result<std::collections::BTreeSet<String>> {
-    Ok(poll::running_spaces(&discovery_output(host)?))
-}
-
-#[cfg(target_os = "ios")]
-fn discovery_output(host: &str) -> crate::Result<Vec<u8>> {
-    let (exit, output) = sheprd_client::run_ssh_command(
-        host,
-        DISCOVER,
-        std::time::Duration::from_secs(3),
-        48_000,
-        || false,
-    )
-    .map_err(|error| crate::Error::Ssh(error.to_string()))?;
-    if !exit.success() {
-        return Err(crate::Error::Ssh(
-            "Herdr 2 space listing did not finish".into(),
-        ));
-    }
-    Ok(output)
-}
-
 #[cfg(test)]
 pub(crate) fn listed_spaces(output: &[u8]) -> std::collections::BTreeSet<String> {
     poll::listed_spaces(output)
@@ -894,6 +843,25 @@ pub(crate) fn listed_spaces(output: &[u8]) -> std::collections::BTreeSet<String>
 #[cfg(test)]
 pub(crate) fn running_spaces(output: &[u8]) -> std::collections::BTreeSet<String> {
     poll::running_spaces(output)
+}
+
+/// The scripts of this module that a host runs, for `remote_sh_tests.rs`.
+#[cfg(test)]
+pub(crate) fn remote_scripts() -> Vec<(&'static str, String)> {
+    let expect = vacate::Expect::seen("c0ffee".into(), None);
+    vec![
+        ("discovery", DISCOVER.to_owned()),
+        ("Herdr 2 check", remote_core::installed_script()),
+        ("Herdr 1 check", HERDR1_CHECK.to_owned()),
+        (
+            "space stop",
+            vacate::stop_command("space-1", &expect).unwrap_or_else(|e| panic!("stop: {e}")),
+        ),
+        (
+            "connect",
+            remote_core::connect_script("default").unwrap_or_else(|e| panic!("{e}")),
+        ),
+    ]
 }
 
 /// Removes every Herdr 2 layout this iPad saved for `host` under `root`

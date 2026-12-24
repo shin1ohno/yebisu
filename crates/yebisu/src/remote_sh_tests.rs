@@ -1,0 +1,144 @@
+//! Every script yebisu sends, started by a login shell that is not POSIX.
+use super::command;
+use std::{
+    os::unix::fs::PermissionsExt as _,
+    path::{Path, PathBuf},
+    process::{Command, Output},
+};
+
+/// The words of `line` as nushell, fish and csh all read them: bare words
+/// and single-quoted ones. Anything else is a parse error, as those shells
+/// give for `for`, `if`, `&&`, `2>`, a here-document or `'\''`.
+fn login_shell(line: &str) -> Result<Vec<String>, String> {
+    let mut words = Vec::new();
+    let mut rest = line;
+    while !rest.is_empty() {
+        let (word, after) = if let Some(quoted) = rest.strip_prefix('\'') {
+            quoted.split_once('\'').ok_or("an open quote")?
+        } else {
+            rest.split_at(rest.find(' ').unwrap_or(rest.len()))
+        };
+        let quoted = rest.starts_with('\'');
+        let plain = |ch: char| ch.is_ascii_alphanumeric() || "/-_.".contains(ch);
+        if quoted && (word.contains(['\n', '!']) || word.contains(r"\\")) {
+            return Err(format!("{word:?} differs between shells"));
+        }
+        if !quoted && (word.is_empty() || !word.chars().all(plain)) {
+            return Err(format!("{word:?} is shell syntax"));
+        }
+        if quoted && word.ends_with('\\') {
+            return Err("an escaped quote".into());
+        }
+        words.push(word.to_owned());
+        rest = match after.strip_prefix(' ') {
+            Some(rest) => rest,
+            None if after.is_empty() => after,
+            None => return Err(format!("{after:?} follows a word")),
+        };
+    }
+    if words.first().is_none_or(|first| !first.starts_with('/')) {
+        return Err("no program".into());
+    }
+    Ok(words)
+}
+
+struct Home(PathBuf);
+
+impl Home {
+    fn new(name: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("yr{:x}{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join(".local/bin")).unwrap_or_else(|e| panic!("home: {e}"));
+        Self(dir)
+    }
+
+    fn program(&self, name: &str, text: &str) {
+        let path = self.0.join(".local/bin").join(name);
+        std::fs::write(&path, text).unwrap_or_else(|e| panic!("{name}: {e}"));
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+    }
+}
+
+impl Drop for Home {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn run(words: &[String], home: &Path) -> Output {
+    Command::new(&words[0])
+        .args(&words[1..])
+        .env_clear()
+        .env("HOME", home)
+        .env("PATH", "/usr/bin:/bin")
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap_or_else(|e| panic!("{words:?}: {e}"))
+}
+
+/// Each script's name and text.
+fn scripts() -> Vec<(&'static str, String)> {
+    let mut all = crate::core::remote_scripts();
+    all.push(("port scan", crate::forwards::scan::COMMAND.to_owned()));
+    all.push((
+        "space names",
+        crate::shell::herdr2_frame::names::command(&["/tmp".into()]),
+    ));
+    all.push((
+        "EternalTerminal start",
+        yebisu_et::bootstrap::COMMAND.to_owned(),
+    ));
+    all.push((
+        "Herdr keys",
+        crate::actions::herdr_keys::READ_CONFIG.to_owned(),
+    ));
+    all
+}
+
+#[test]
+fn issue_240_every_remote_script_starts_from_any_login_shell() {
+    let home = Home::new("all");
+    home.program("hc", "#!/bin/sh\nprintf '%s ' \"$@\"\n");
+    let scripts = scripts();
+    assert!(scripts.len() >= 8, "a script is not covered");
+    for (name, script) in scripts {
+        // The control: sent as it is, the login shell refuses it.
+        assert!(login_shell(&script).is_err(), "{name} needs no wrapping");
+        let words =
+            login_shell(&command(&script)).unwrap_or_else(|e| panic!("{name}: parse error: {e}"));
+        let sent = run(&words, &home.0);
+        let meant = run(&["/bin/sh".into(), "-c".into(), script], &home.0);
+        assert_eq!(sent.status.code(), meant.status.code(), "{name}");
+        assert_eq!(
+            String::from_utf8_lossy(&sent.stdout),
+            String::from_utf8_lossy(&meant.stdout),
+            "{name}"
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&sent.stderr).replace("sh: 1:", "sh:"),
+            String::from_utf8_lossy(&meant.stderr).replace("sh: 1:", "sh:"),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn issue_240_an_installed_herdr2_is_found_from_any_login_shell() {
+    let home = Home::new("found");
+    home.program("hc", "#!/bin/sh\n");
+    let words = login_shell(&command(&crate::core::remote_core::installed_script()))
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(run(&words, &home.0).stdout, b"installed\0");
+}
+
+#[test]
+fn a_script_arrives_byte_for_byte() {
+    let home = Home::new("bytes");
+    let text = "it's \\n \\\\ \"$HOME\" `id` 100% ! é\n\ttwo";
+    let script = format!("cat <<'END'\n{text}\nEND\nexit 7\n");
+    let words = login_shell(&command(&script)).unwrap_or_else(|e| panic!("{e}"));
+    let output = run(&words, &home.0);
+    assert_eq!(String::from_utf8_lossy(&output.stdout), format!("{text}\n"));
+    assert_eq!(output.status.code(), Some(7));
+}

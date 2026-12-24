@@ -131,11 +131,7 @@ pub(super) fn start(
                 &host,
                 sheprd_client::ssh::probe_host(&host, super::super::HERDR2_SESSION)
                     .map_err(|error| probe_reason(&error)),
-                || {
-                    crate::core::discover_host(&host, || false)
-                        .map(|found| found.installed)
-                        .map_err(|error| error.to_string())
-                },
+                || crate::core::host_check::installed(&host).map_err(|error| error.to_string()),
             )
         }))
     }

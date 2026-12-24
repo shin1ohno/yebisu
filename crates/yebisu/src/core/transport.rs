@@ -26,7 +26,9 @@ pub(crate) fn connect(host: &str, session: &str) -> crate::Result<CoreBackend> {
     }
     // Through the saved route for a host with jumps, as the dial goes.
     crate::shell::hosts_sheet::connect_scan::check(host)?;
-    let command = super::remote_core::connect_command(session)?;
+    let script = super::remote_core::connect_script(session)?;
+    // One command line for etserver, whatever starts it there.
+    let command = crate::remote_sh::command(&script);
     // Before the setting is read: a change of it, or the host's removal,
     // that comes later ends the session this dial starts, at its
     // registration (`et/registry.rs`, `register`).
@@ -64,13 +66,13 @@ pub(crate) fn connect(host: &str, session: &str) -> crate::Result<CoreBackend> {
         })
     };
     let dialed = et_transport::dial(&facts, &command, env, bootstrap, || {
-        dial::dial(host, &command)
+        dial::dial(host, &script)
     })?;
     et_transport::core_over(
         dialed,
         |stream| Ok(history::backend(Core::over(stream)?)),
         |dialed| over_ssh(host, dialed),
-        || dial::dial(host, &command),
+        || dial::dial(host, &script),
     )
 }
 
