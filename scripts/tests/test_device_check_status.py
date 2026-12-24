@@ -1,0 +1,119 @@
+"""The inventory and the state of every written device check."""
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "device_check"))
+import inventory  # noqa: E402
+import status  # noqa: E402
+
+DOCUMENT = "# Checks\n\nBackground.\n\n1. Type `abc`. Exactly one\n   line appears.\n2. Press Escape.\n"
+
+
+def item(name, step, quote, **more):
+    return {"id": name, "step_id": step, "quote": quote, "action": "a", "expected": "e", "ja": "j",
+            "kind": "observe", "conditions": [], "topics": [], "platforms": ["ipad"], **more}
+
+
+def part():
+    return {"chunk": "d", "file": "d.md", "start": 1, "end": 7,
+            "steps": [{"step_id": "d/1", "section": "Checks", "line_start": 5, "line_end": 6},
+                      {"step_id": "d/2", "section": "Checks", "line_start": 7, "line_end": 7}],
+            "items": [item("d/1.1", "d/1", "Exactly one line appears"), item("d/2.1", "d/2", "Press Escape")],
+            "skipped": [{"line_start": 3, "line_end": 3, "reason": "background"}]}
+
+
+class Inventory(unittest.TestCase):
+    def check(self, document=DOCUMENT, change=lambda part: None):
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / "d.md").write_text(document, encoding="utf-8")
+            one = part()
+            change(one)
+            return inventory.problems(one, Path(folder))
+
+    def test_a_quote_may_cross_a_line_break(self):
+        self.assertEqual(self.check(), [])
+
+    def test_a_changed_sentence_is_noticed(self):
+        found = self.check(DOCUMENT.replace("Exactly one", "At least one"))
+        self.assertEqual(len(found), 1)
+        self.assertIn("d/1.1: the document no longer says", found[0])
+
+    def test_a_new_line_that_no_step_covers_is_noticed(self):
+        found = self.check(DOCUMENT.replace("Background.\n", "Also press Tab.\nBackground.\n").replace("2. Press Escape.\n", "2. Press Escape."),
+                           lambda one: one.update(end=8))
+        self.assertTrue(any("belongs to no step" in problem for problem in found), found)
+
+    def test_a_step_without_an_item_is_noticed(self):
+        found = self.check(change=lambda one: one["items"].pop())
+        self.assertEqual(found, ["step d/2 has no item"])
+
+    def test_the_shipped_inventory_matches_the_documents(self):
+        parts = inventory.load()
+        self.assertEqual([problem for one in parts for problem in inventory.problems(one)], [])
+        self.assertGreater(len(inventory.items(parts)), 2000)
+
+
+AGREED = {"agree": True, "note": "n"}
+PROOF = {"item": "a", "route": "machine_now", "evidence": [{"name": "t", "shows": "s"}],
+         "break": "b", "review": AGREED, "break_result": {"killed": True}}
+
+
+class State(unittest.TestCase):
+    def now(self, record, gestures=(), result=None, more=None):
+        proofs = {"a": record, **(more or {})}
+        return status.state("a", proofs, {"a": list(gestures)} if gestures else {}, {"a": result} if result else {})[0]
+
+    def test_a_machine_proof_needs_evidence_a_break_and_a_reviewer(self):
+        self.assertEqual(self.now(PROOF), "proven")
+        for missing in ({"evidence": []}, {"review": {"agree": False}}, {"break_result": {"killed": False}}, {"break_result": {}}):
+            self.assertEqual(self.now({**PROOF, **missing}), "to_prove", missing)
+
+    def test_a_hand_waits_for_the_session_and_is_open_without_a_gesture(self):
+        self.assertEqual(self.now({"item": "a", "route": "hand"}, ["g"]), "session")
+        self.assertEqual(self.now({"item": "a", "route": "device_auto"}, ["g"]), "automatic")
+        self.assertEqual(self.now({"item": "a", "route": "hand"}), "open")
+        self.assertEqual(self.now({"item": "a", "route": "real_host"}), "host")
+
+    def test_a_failure_on_the_device_outranks_a_machine_proof(self):
+        self.assertEqual(self.now(PROOF, ["g"], {"status": "fail"}), "failed")
+        self.assertEqual(self.now({"item": "a", "route": "hand"}, ["g"], {"status": "pass"}), "passed")
+        self.assertEqual(self.now({"item": "a", "route": "hand"}, ["g"], {"status": "not_possible"}), "session")
+
+    def test_same_as_takes_the_state_of_its_target_and_never_runs_in_a_circle(self):
+        same = {"item": "a", "route": "same_as", "same_as": "b"}
+        self.assertEqual(self.now(same, more={"b": {**PROOF, "item": "b"}}), "proven")
+        with self.assertRaises(status.StatusError):
+            self.now(same, more={"b": {"item": "b", "route": "same_as", "same_as": "a"}})
+
+    def test_results_from_a_simulator_or_a_browser_count_for_nothing(self):
+        with tempfile.TemporaryDirectory() as folder:
+            for number, environment in enumerate(("simulator", "host_test", "browser", "device")):
+                (Path(folder) / f"{number}.json").write_text(json.dumps({"build": {"environment": environment}}), encoding="utf-8")
+            self.assertEqual([one["build"]["environment"] for one in status.sessions(Path(folder))], ["device"])
+
+
+class Page(unittest.TestCase):
+    def test_names_are_replaced(self):
+        text = "cd /Users/someone/ManagedProjects/x/tools/just; ssh me@box.home.local; 100.1.2.3; me@100.1.2.3; 127.0.0.1"
+        shown = status.redact(text)
+        self.assertIsNone(status.FORBIDDEN.search(shown), shown)
+        self.assertIn("127.0.0.1", shown)
+
+    def test_a_name_that_slips_through_stops_the_page(self):
+        row = {"id": "a", "step": "s", "state": "open", "ja": "j", "quote": "q", "file": "f", "line": 1,
+               "section": "owner@shin1ohno", "topics": [], "gestures": [], "same_as": None, "decide": "",
+               "broken_by": "", "evidence": [], "why": "", "result": None}
+        self.assertNotIn("shin1ohno", status.page([row]))
+        original, status.redact = status.redact, lambda text: text
+        try:
+            with self.assertRaises(status.StatusError):
+                status.page([row])
+        finally:
+            status.redact = original
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>実機確認の1時間</title>
+<meta name="claude:search" content="yebisuというiPad用端末アプリの、書かれた実機確認の手順を約1時間の案内つき確認にまとめる作業の経過ページ。最初の10分をブラウザの中のiPadで操作でき、日本語入力やキー操作をその場で判定する。下に全項目の状態と証拠の一覧、検索、所有者に必要なことがある。">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Source+Code+Pro:wght@400;600&family=Zen+Kaku+Gothic+New:wght@400;700;900&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<section class="band field">
+  <div class="wrap">
+    <div class="head">
+      <div>
+        <h1>書かれた手順を、案内つきの1時間にする</h1>
+        <p id="total">一覧を読み込んでいます。</p>
+      </div>
+      <dl class="figures">
+        <div><dt>機械で証明済み</dt><dd id="f-machine">–</dd></div>
+        <div><dt>実機の手が要る</dt><dd id="f-hand">–</dd></div>
+        <div><dt>実機で合格</dt><dd id="f-device">–</dd></div>
+      </dl>
+    </div>
+    <div class="ipad">
+      <div class="screen" id="screen">
+        <aside>
+          <b>yebisu</b>
+          <i>HOSTS</i>
+          <div class="row"><span class="dot"></span>練習用ホスト 1<small>Herdr 1 · 接続中</small></div>
+          <div class="row now">default<small>作業中のスペース</small></div>
+          <div class="row"><span class="dot off"></span>練習用ホスト 2<small>Herdr 2 · 後半で使います</small></div>
+        </aside>
+        <div class="tabs"><span>1 · sh</span></div>
+        <div class="panes" id="panes"><textarea class="kana" id="kana" rows="1" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" aria-label="練習用の端末への入力"></textarea></div>
+        <div class="status"><span id="where"></span><span>Shortcuts</span></div>
+        <section class="card" id="card" aria-live="polite" aria-label="確認の案内">判定器を読み込んでいます。</section>
+      </div>
+    </div>
+    <div class="bench">
+      <div>
+        <h3>最初の10分を試す</h3>
+        <p>端末をクリックして、ご自分のキーボードと日本語入力で進められます。判定しているのは、アプリに入る判定器と同じものです。</p>
+        <div class="btns"><button type="button" id="demo">お手本の手で進める</button><button type="button" id="restart">はじめから</button></div>
+        <label for="fault">わざと壊して、判定が気づくか見る</label>
+        <select id="fault"></select>
+      </div>
+      <div>
+        <h3>アプリが記録していること</h3>
+        <ol class="tape" id="tape"></ol>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="band">
+  <div class="wrap">
+    <h2>あなたに必要なこと</h2>
+    <ul class="needs">
+<!-- needs -->
+    </ul>
+  </div>
+</section>
+
+<section class="band" style="padding-top:0">
+  <div class="wrap">
+    <h2>全項目の状態</h2>
+    <p style="margin-top:8px">手順を、それぞれ単独で合否を言える観察に分けました。行を開くと、原文、証拠、確かめ方が出ます。</p>
+    <div class="bars" id="bars"></div>
+    <div class="tools">
+      <input id="find" type="search" placeholder="語句で探す（例：候補、Escape、分割）" aria-label="語句で探す">
+      <select id="topic" aria-label="話題"><option value="">すべての話題</option></select>
+      <span class="note" id="found"></span>
+    </div>
+    <div id="list"></div>
+    <button type="button" class="more" id="more" hidden>続きを表示</button>
+  </div>
+</section>
+
+<section class="band" style="background:var(--panel)">
+  <div class="wrap">
+    <h2>どう数えているか</h2>
+    <p style="margin-top:10px">「機械で証明済み」は、原文と同じ内容を確かめる証拠があり、わざと壊すとその証拠が失敗し、別の査読者が同意したものだけです。シミュレーターの結果は、日本語入力、外付けキーボード、指の操作の証明には使いません。このページで試した結果も数えません。</p>
+    <ul class="log">
+<!-- log -->
+    </ul>
+  </div>
+</section>
+<script type="module" src="app.js"></script>
+</body>
+</html>
