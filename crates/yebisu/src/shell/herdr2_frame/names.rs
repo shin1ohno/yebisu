@@ -138,7 +138,7 @@ pub(crate) fn ask(
     let (exit, output) = crate::core::remote::run_ssh_command(
         host,
         &command(folders),
-        std::time::Duration::from_secs(3),
+        Duration::from_secs(3),
         MAX_OUTPUT,
         cancelled,
     )
