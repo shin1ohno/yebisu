@@ -147,6 +147,10 @@ export class Ipad {
     this.record({ k: "discard", field: "terminal", why });
   }
   // ---- keys
+  // A press the input method keeps; only its release is told to the app.
+  hold(key) {
+    if (!MODIFIERS.has(key)) this.held.add(NAMES[key] ?? key.toLowerCase());
+  }
   // Text without a key: the emoji list, dictation.
   insert(text) {
     if (this.fence) return;

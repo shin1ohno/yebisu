@@ -192,7 +192,7 @@ function listen() {
   kana.addEventListener("keydown", event => {
     mine();
     if (event.metaKey) return;
-    if (composing || event.isComposing || event.keyCode === 229) return;
+    if (composing || event.isComposing || event.keyCode === 229) return ipad.hold(event.key);
     if (ipad.key(event.key, { ctrl: event.ctrlKey, repeat: event.repeat })) event.preventDefault();
   });
   kana.addEventListener("keyup", event => ipad.key(event.key, { up: true }));
