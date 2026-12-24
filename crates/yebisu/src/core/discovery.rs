@@ -38,7 +38,7 @@ pub(super) fn start_discovery(
     let stopper = vacate::stopper(&host);
     thread::Builder::new()
         .name("yebisu-core-discovery".into())
-        .spawn(move || {
+        .spawn(crate::wake::inherit(move || {
             let stopped = || stop.load(Ordering::Acquire);
             while !stopped() {
                 let output = sheprd_client::run_ssh_command(
@@ -56,6 +56,8 @@ pub(super) fn start_discovery(
                     && let Ok(mut live) = inbox.lock()
                 {
                     live.dirty = true;
+                    drop(live);
+                    crate::wake::raise();
                 }
                 // A space found vacant at two polls, 5 s apart, goes: its
                 // server is stopped (if still empty) and its row leaves the
@@ -76,6 +78,8 @@ pub(super) fn start_discovery(
                                 .unwrap_or_default();
                         }
                         live.dirty = true;
+                        drop(live);
+                        crate::wake::raise();
                     }
                 }
                 // The active session still uses its own one-second listing.
@@ -86,6 +90,6 @@ pub(super) fn start_discovery(
                     thread::sleep(Duration::from_millis(100));
                 }
             }
-        })
+        }))
         .map(drop)
 }

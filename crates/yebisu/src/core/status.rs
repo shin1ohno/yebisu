@@ -257,7 +257,7 @@ impl StatusPoll {
         let stopped = move || own.load(Ordering::Acquire) || session_stop.load(Ordering::Acquire);
         let thread = std::thread::Builder::new()
             .name("yebisu-core-status".into())
-            .spawn(move || {
+            .spawn(crate::wake::inherit(move || {
                 // Dropped when this thread ends: the guard's bounded wait.
                 let _ended = ended_tx;
                 let mut failures = 0;
@@ -274,6 +274,8 @@ impl StatusPoll {
                     };
                     if changed && let Ok(mut live) = inbox.lock() {
                         live.dirty = true;
+                        drop(live);
+                        crate::wake::raise();
                     }
                     let mut waited = Duration::ZERO;
                     while waited < period && !stopped() {
@@ -282,7 +284,7 @@ impl StatusPoll {
                         waited += step;
                     }
                 }
-            })?;
+            }))?;
         Ok(Self {
             stop,
             ended,

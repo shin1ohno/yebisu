@@ -229,7 +229,10 @@ impl Context {
     pub fn verdict(&self, inbox: &Mutex<Live>, host: &str, generation: u64) -> Verdict {
         match inbox.try_lock() {
             Ok(live) => Verdict::of(self.validate(&live, host, generation)),
-            Err(TryLockError::WouldBlock) => Verdict::Undecided,
+            Err(TryLockError::WouldBlock) => {
+                crate::wake::retry();
+                Verdict::Undecided
+            }
             Err(TryLockError::Poisoned(_)) => Verdict::Invalid(Failure::Native),
         }
     }

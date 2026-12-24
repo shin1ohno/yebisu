@@ -10,7 +10,7 @@ import unittest
 SRC = Path(__file__).resolve().parents[2] / "crates/yebisu/src"
 SIMULATOR = '#[cfg(all(target_os = "ios", target_abi = "sim"))]'
 SIMULATOR_OR_TEST = '#[cfg(any(all(target_os = "ios", target_abi = "sim"), test))]'
-CALLERS = ("diagnostics.rs", "app.rs", "terminal_view.rs")
+CALLERS = ("diagnostics.rs", "app.rs", "event_loop.rs", "terminal_view.rs")
 
 
 def code_lines(text):
@@ -54,8 +54,9 @@ class ReceiptGates(unittest.TestCase):
                     found += 1
                     with self.subTest(file=name, line=line):
                         self.assertEqual(nearest_cfg(lines, at), SIMULATOR)
-        # diagnostics: receipts_wanted and capture; app: heartbeat and register_global; terminal_view: drain.
-        self.assertEqual(found, 5)
+        # diagnostics: receipts_wanted and capture; app: register_global; event_loop: heartbeat and whether the
+        # 33 ms samples run; terminal_view: drain.
+        self.assertEqual(found, 6)
 
     def test_no_other_production_file_calls_into_the_module(self):
         callers = sorted(path.name for path in SRC.rglob("*.rs") if "qa_ax::input::" in path.read_text()
@@ -89,9 +90,11 @@ class ReceiptGates(unittest.TestCase):
         self.assertLess(poll.index("qa_ax::input::drain(&self.observation)"), poll.index("qa_ax::refresh_if_wanted(cx)"))
 
     def test_the_heartbeat_runs_on_the_one_second_tick(self):
-        text = (SRC / "app.rs").read_text()
-        tick = text[text.index("Duration::from_secs(1)"):text.index("Duration::from_millis(33)")]
-        self.assertIn("qa_ax::input::heartbeat(&this.observation, this.ticks)", tick)
+        text = (SRC / "event_loop.rs").read_text()
+        ticks = body(text, "fn spawn_ticks(")
+        self.assertIn(".timer(Duration::from_secs(1)).await;", ticks)
+        self.assertIn("view.update(cx, Smoke::tick)", ticks)
+        self.assertIn("qa_ax::input::heartbeat(&self.observation, self.ticks)", body(text, "fn tick("))
 
     def test_the_module_keeps_no_string_it_was_sent(self):
         text = (SRC / "qa_ax_input.rs").read_text()

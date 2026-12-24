@@ -154,6 +154,7 @@ impl Smoke {
             let result = read.await;
             let _ = weak.update(cx, |this, _| {
                 this.launch.phase = Phase::Loaded(usable(result));
+                crate::wake::raise();
             });
         })
         .detach();

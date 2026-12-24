@@ -81,6 +81,19 @@ impl Redial {
         true
     }
 
+    /// When `connected` clears the attempts.
+    fn settles(&self) -> Option<Instant> {
+        let since = self.connected_since.filter(|_| self.attempts > 0)?;
+        Some(since + SETTLED)
+    }
+
+    /// When `due` makes the next attempt. At once when the last one did not
+    /// start a dial: the view is still ended and nothing is scheduled.
+    fn next(&self) -> Option<Instant> {
+        SCHEDULE.get(self.attempts as usize)?;
+        Some(self.next_at.unwrap_or_else(Instant::now))
+    }
+
     /// The view waits for Reconnect: every attempt was made.
     #[cfg(test)]
     pub(crate) fn gave_up(&self) -> bool {
@@ -169,12 +182,39 @@ impl Smoke {
         self.poll_core_redial_at(Instant::now(), cx);
     }
 
-    pub(crate) fn poll_core_redial_at(&mut self, now: Instant, cx: &mut Context<Self>) {
-        if !self.redial.enabled || self.terminal.reconnect.suspended || self.setup.busy {
-            return;
-        }
+    /// Not while suspended or while a host job runs; the end of either asks
+    /// for the next poll.
+    fn redials(&self) -> bool {
         #[cfg(all(target_os = "ios", not(target_abi = "sim")))]
         if crate::history_device::active().is_some() {
+            return false;
+        }
+        self.redial.enabled && !self.terminal.reconnect.suspended && !self.setup.busy
+    }
+
+    /// When `poll_core_redial` has something to do that nothing raises.
+    pub(crate) fn core_redial_deadline(&self) -> Option<Instant> {
+        if !self.redials() {
+            return None;
+        }
+        let hidden = self
+            .board
+            .hidden_core
+            .values()
+            .chain(self.board.hidden.values())
+            .map(|view| (view, true));
+        hidden
+            .chain([(&self.terminal, self.terminal.open)])
+            .filter_map(|(view, dials)| match state(view) {
+                State::Connected => view.redial.settles(),
+                State::Ended(_) if dials => view.redial.next(),
+                State::Ended(_) | State::Other => None,
+            })
+            .min()
+    }
+
+    pub(crate) fn poll_core_redial_at(&mut self, now: Instant, cx: &mut Context<Self>) {
+        if !self.redials() {
             return;
         }
         let mut hidden = Vec::new();
@@ -245,3 +285,7 @@ mod tests;
 #[cfg(test)]
 #[path = "core_redial_herdr1_tests.rs"]
 mod herdr1_tests;
+
+#[cfg(test)]
+#[path = "core_redial_deadline_tests.rs"]
+mod deadline_tests;

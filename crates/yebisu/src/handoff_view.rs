@@ -24,6 +24,7 @@ impl Smoke {
             && !self.native_field_open()
         {
             let Ok(live) = self.terminal.link.inbox.try_lock() else {
+                crate::wake::retry();
                 return;
             };
             crate::terminal_input::destination(&live, self.terminal.link.generation).map(

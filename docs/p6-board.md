@@ -1,6 +1,6 @@
 # P6 snapshot status board
 
-Each saved host starts its own `Link` when a terminal opens. One worker continuously drains each ordered receiver into a bounded latest-state mailbox, including hosts off screen. The UI polls selected and hidden mailboxes every 33 ms without waiting on their locks. Switching selection transfers the host's connection rather than reconnecting it. Hidden clipboard effects are drained without replay on selection.
+Each saved host starts its own `Link` when a terminal opens. One worker continuously drains each ordered receiver into a bounded latest-state mailbox, including hosts off screen. The worker then wakes the UI's event loop (`event_loop.rs`), which takes selected and hidden mailboxes without waiting on their locks. Switching selection transfers the host's connection rather than reconnecting it. Hidden clipboard effects are drained without replay on selection.
 
 The board reads the latest daemon snapshot, including a metadata snapshot awaiting its matching terminal surface. Terminal painting still requires a coherent boot/revision pair. Agent status, space status and harness names come directly from snapshot fields; there is no terminal-output parser or seen ledger. Unknown values remain explicit. All rows are reachable in the scrolling board.
 
