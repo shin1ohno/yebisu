@@ -46,12 +46,19 @@ impl<M: Machine> Sim<M> {
             if !sim.app.hardware && sim.uikit.hidden {
                 break;
             }
-            let before = sim.letter();
-            run(&mut sim, typed, &mut Vec::new());
-            if !sim.uikit.marked.is_empty() {
-                run(&mut sim, Step::Accept, &mut Vec::new());
+            if !sim.app.hardware && !sim.uikit.responder {
+                // No keyboard is on the screen and nobody hid it.
+                faults.push(Fault::Dead);
+                break;
             }
+            let before = sim.letter();
+            // A letter that is dropped at once is as dead as one that waits
+            // for ever.
             let mut after = Vec::new();
+            run(&mut sim, typed, &mut after);
+            if !sim.uikit.marked.is_empty() {
+                run(&mut sim, Step::Accept, &mut after);
+            }
             sim.settle(&mut after, &run);
             let arrived = before.is_some_and(|char| {
                 !sim.ghost
