@@ -93,6 +93,16 @@ pub enum Effect<T, C> {
     AskTold,
 }
 
+impl<T, C> Effect<T, C> {
+    /// Whether the app may show the cursor somewhere else after it.
+    pub(crate) fn may_move(&self) -> bool {
+        matches!(
+            self,
+            Self::Run(..) | Self::Field(_, FieldEvent::Submit(_) | FieldEvent::Cancel)
+        )
+    }
+}
+
 /// Whether the app took a press, or UIKit is to type it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Answer {

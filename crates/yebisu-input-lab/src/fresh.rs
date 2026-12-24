@@ -195,6 +195,9 @@ impl Machine for Fresh {
         let effects = self.core.key_up(key);
         self.outs(effects)
     }
+    fn control_down(&mut self) {
+        self.core.control_down();
+    }
     fn ime_press(&mut self, app: &App) -> (bool, Vec<Out>) {
         let (first, effects) = self.core.ime_press(&mut Self::keys(app));
         (first, self.outs(effects))

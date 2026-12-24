@@ -535,6 +535,25 @@ impl<M: Machine> Sim<M> {
         self.observe(events, faults);
         let waits =
             self.uikit.timing == Timing::Queued && matches!(key, Key::Interrupt | Key::Control);
+        if self.uikit.timing == Timing::Queued && !waits {
+            // Any other press makes the chords that wait run first.
+            let chords: Vec<Job> = self
+                .uikit
+                .queue
+                .iter()
+                .copied()
+                .filter(|job| matches!(job, Job::Chord(_) | Job::ChordUp(_)))
+                .collect();
+            self.uikit
+                .queue
+                .retain(|job| !matches!(job, Job::Chord(_) | Job::ChordUp(_)));
+            for chord in chords {
+                self.run(chord, deleted, events, faults);
+            }
+        }
+        if chord && stroke.mods.has(Mods::CONTROL) {
+            self.input.control_down();
+        }
         if waits {
             route = Route::App;
             self.uikit.queue.push_back(Job::Chord(key));

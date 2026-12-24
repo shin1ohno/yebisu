@@ -442,7 +442,8 @@ impl<T: Clone + PartialEq> Core<T> {
         if let Some(leaving) = &self.leaving
             && (leaving.text == text || !pressed)
         {
-            self.settle(Some(text), out);
+            let text = self.without_prefix(text);
+            self.settle(Some(&text), out);
             // It has said its last word.
             self.settled = None;
             return true;

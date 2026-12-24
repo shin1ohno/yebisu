@@ -38,6 +38,8 @@ pub(crate) struct Awaited<T> {
     pub place: Place<T>,
     /// What the key types if the layout does not hold it back as an accent.
     pub accent: Option<String>,
+    /// Control went down after it: a Control chord comes later than its text.
+    pub before_control: bool,
     pub age: Age,
 }
 
