@@ -2,6 +2,7 @@ import { loadJudge } from "./judge.js";
 import { FAULTS, Ipad } from "./ipad.js";
 import { HANDS } from "./hands.js";
 import { showItems } from "./items.js";
+import { showQuestions } from "./questions.js";
 
 const $ = id => document.getElementById(id);
 const kana = $("kana"); // never leaves the document: that would end a conversion
@@ -258,3 +259,4 @@ try {
   $("card").replaceChildren(make("p", { textContent: `判定器を読み込めませんでした（${error.message}）。下の一覧は使えます。` }));
 }
 showItems();
+showQuestions();

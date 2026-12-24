@@ -87,6 +87,15 @@ button{min-height:44px;cursor:pointer}
 .needs{list-style:none;padding:0;margin:22px 0 0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 40px}
 .needs li{border-top:2px solid var(--ink);padding:14px 0 22px}
 .needs b{display:block;font-size:18px}.needs span{color:var(--soft)}
+.questions{margin:18px 0 0;padding:0;list-style:none;counter-reset:q}
+.questions li{counter-increment:q;border-top:2px solid var(--ink);padding:16px 0 26px;display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:8px 40px;align-items:start}
+.questions h3{text-wrap:wrap;grid-column:1;line-height:1.6;font-weight:700}.questions h3::before{content:counter(q) "．"}
+.questions p,.questions small{grid-column:1}.questions small:empty{display:none}
+.picks{grid-column:2;grid-row:1/5;display:grid;gap:8px}
+.picks button{text-align:left;background:var(--bg);border:1.5px solid var(--rule);border-radius:10px;padding:10px 14px;line-height:1.5}
+.picks button:hover:enabled{border-color:var(--link)}.picks button:disabled{opacity:.6;cursor:default}
+.picks button[aria-pressed=true]{background:var(--link);border-color:var(--link);color:var(--bg);font-weight:700}
+@media(max-width:860px){.questions li{grid-template-columns:minmax(0,1fr)}.picks{grid-column:1;grid-row:auto}}
 /* states */
 .bars{margin:20px 0 26px;display:grid;gap:6px}
 .bars button{display:grid;grid-template-columns:14em minmax(0,1fr) 8.5em;gap:14px;align-items:center;background:none;border:0;border-radius:8px;padding:4px 6px;text-align:left}
@@ -103,7 +112,7 @@ button{min-height:44px;cursor:pointer}
 .item[open] summary{font-weight:700}
 .item small{color:var(--soft);font-size:13px;font-weight:400;overflow-wrap:anywhere}
 .tag{font-size:13px;font-weight:700;white-space:nowrap}
-.t-proven,.t-passed{color:var(--pass)}.t-failed{color:var(--fail)}.t-decision,.t-to_prove,.t-host{color:var(--wait)}.t-session,.t-automatic,.t-planned,.t-open{color:var(--soft)}
+.t-proven,.t-passed{color:var(--pass)}.t-failed{color:var(--fail)}.t-decision,.t-to_prove,.t-host{color:var(--wait)}.t-session,.t-automatic,.t-planned,.t-retired,.t-open{color:var(--soft)}
 .item dl{margin:0 0 16px;padding:12px 16px;background:var(--panel);border-radius:10px;display:grid;grid-template-columns:7em minmax(0,1fr);gap:6px 14px;font-size:15px}
 .item dt{color:var(--soft)}.item dd{margin:0;overflow-wrap:anywhere}
 .more{display:block;margin:18px auto 0;border:2px solid var(--ink);background:none;border-radius:10px;padding:8px 26px;font-weight:700}

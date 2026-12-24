@@ -13,5 +13,6 @@ remap="--remap-path-prefix=$HOME=~ --remap-path-prefix=$root=yebisu"
 (cd "$page/judge" && RUSTFLAGS="$remap" CARGO_TARGET_DIR=$target python3 "$root/scripts/guarded.py" \
   cargo build --locked --release --target wasm32-unknown-unknown)
 cp "$target/wasm32-unknown-unknown/release/yebisu_check_page.wasm" "$out/judge.wasm"
-cp "$page"/{index.html,style.css,app.js,items.js,ipad.js,judge.js,shell.js,hands.js} "$out/"
+cp "$page"/{index.html,style.css,app.js,items.js,questions.js,ipad.js,judge.js,shell.js,hands.js} "$out/"
+cp "$root/device-check/questions.json" "$out/"
 python3 "$root/scripts/device_check/status.py" --page "$out/items.json"

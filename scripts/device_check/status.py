@@ -17,6 +17,7 @@ States
   planned     needs a hand or the device, but no gesture asks for it yet
   to_prove    a machine can prove it, but the proof or its break is missing
   decision    the wording is out of date; the owner decides
+  retired     a later document or an owner decision left nothing to observe
   open        nobody has decided yet what can prove it
 """
 import argparse
@@ -33,7 +34,7 @@ ROOT = inventory.ROOT
 PROOFS = ROOT / "device-check" / "proofs"
 RESULTS = ROOT / "device-check" / "results"
 CATALOG = ROOT / "crates" / "yebisu-check" / "catalog" / "session.json"
-STATES = ("proven", "passed", "failed", "session", "automatic", "host", "planned", "to_prove", "decision", "open")
+STATES = ("proven", "passed", "failed", "session", "automatic", "host", "planned", "to_prove", "decision", "retired", "open")
 # What only a real device can show, and the platform it shows it for. A result
 # from anywhere else is ignored, and a Mac says nothing about an iPad.
 DEVICE = {"device": "ipad", "mac": "mac"}
@@ -143,8 +144,8 @@ def state(item, proofs, gestures, results, platforms=("ipad",)):
         return ("session" if ids else "open"), ids, latest
     if proven(record):
         return "proven", ids, latest
-    if record["route"] == "decision":
-        return "decision", ids, latest
+    if record["route"] in ("decision", "retired"):
+        return record["route"], ids, latest
     if record["route"] in ("machine_now", "machine_new"):
         return "to_prove", ids, latest
     if ids:

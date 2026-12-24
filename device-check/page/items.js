@@ -7,7 +7,7 @@ const make = (tag, props = {}, ...children) => {
 };
 export const STATES = {
   proven: "機械で証明済み", passed: "実機で合格", failed: "実機で不合格", session: "手で確かめる",
-  automatic: "実機で自動", host: "ホストが要る", planned: "手が要る（案内は未作成）", to_prove: "証明を作る", decision: "判断が要る", open: "仕分け中",
+  automatic: "実機で自動", host: "ホストが要る", planned: "手が要る（案内は未作成）", to_prove: "証明を作る", decision: "判断が要る", retired: "対象外（理由つき）", open: "仕分け中",
 };
 const TOPICS = {
   ime: "日本語入力", keyboard: "キーボード", shortcut: "ショートカット", touch: "指の操作", selection: "選択", clipboard: "コピーと貼り付け",
