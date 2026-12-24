@@ -124,6 +124,16 @@ impl Ghost {
         }
     }
 
+    /// A surface closed. What was typed there goes with it, also when the same
+    /// step opens it again.
+    pub fn closed(&mut self, surface: Surface) {
+        for token in &mut self.tokens {
+            if matches!(token.spot, Some(Spot::Field(of, _)) if of == surface) {
+                token.state = State::Void;
+            }
+        }
+    }
+
     /// The person takes back what `text` names.
     pub fn void(&mut self, text: &str) {
         for char in text.chars() {

@@ -71,6 +71,9 @@ pub struct UiKit {
     /// The composition as the input source has it.
     pub marked: String,
     pub accent: Option<char>,
+    /// An accent key went down and the main queue has not run since. A person
+    /// does not press two in that time.
+    pub accented: bool,
     pub queue: VecDeque<Job>,
     /// The text view is first responder.
     pub responder: bool,
@@ -97,6 +100,7 @@ impl UiKit {
             source: Source::Plain,
             marked: String::new(),
             accent: None,
+            accented: false,
             queue: VecDeque::new(),
             responder: true,
             wanted: false,
