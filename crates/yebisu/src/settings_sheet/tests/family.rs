@@ -123,18 +123,25 @@ fn issue_82_a_tap_chooses_and_escape_or_a_tap_outside_only_closes_the_list(
 #[gpui::test]
 fn issue_82_the_list_stays_inside_a_low_window(cx: &mut TestAppContext) {
     let (sheet, cx) = chooser(cx, 800.);
-    cx.simulate_resize(size(px(1200.), px(420.)));
-    cx.run_until_parked();
-    // The row may be below the fold there; the list is still in the window.
-    sheet
-        .view
-        .update(cx, |this, cx| this.toggle_family_list(cx));
-    cx.run_until_parked();
-    let list = bounds(cx, "settings-family-list");
-    assert!(
-        list.top() >= px(0.) && list.bottom() <= px(420.),
-        "{list:?}"
-    );
+    // The second window is lower than the whole list.
+    for height in [420., 250.] {
+        cx.simulate_resize(size(px(1200.), px(height)));
+        cx.run_until_parked();
+        // The row may be below the fold there; the list is still in the window.
+        sheet
+            .view
+            .update(cx, |this, cx| this.toggle_family_list(cx));
+        cx.run_until_parked();
+        let list = bounds(cx, "settings-family-list");
+        assert!(
+            list.top() >= px(0.) && list.bottom() <= px(height),
+            "{height}: {list:?}"
+        );
+        assert!(list.size.height >= px(metric::TOUCH), "{height}: {list:?}");
+        sheet
+            .view
+            .update(cx, |this, cx| this.toggle_family_list(cx));
+    }
 }
 
 #[gpui::test]
