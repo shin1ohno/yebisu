@@ -48,13 +48,17 @@ pub(crate) struct Drawn {
     snapshot: Option<Arc<ClientShellSnapshot>>,
     navigating: Option<String>,
     rename: Option<crate::shell::rename::RenameTicket>,
-    core: Option<(
-        Vec<crate::core::SessionInfo>,
-        Option<Vec<crate::shell::herdr2_frame::CoreStatus>>,
-        // Which agents have a row also depends on these two.
-        BTreeMap<String, i32>,
-        BTreeMap<String, String>,
-    )>,
+    core: Option<DrawnCore>,
+}
+
+/// Herdr 2's part of `Drawn`, from the mailboxes beside its snapshot.
+#[derive(PartialEq)]
+struct DrawnCore {
+    sessions: Vec<crate::core::SessionInfo>,
+    statuses: Option<Vec<crate::shell::herdr2_frame::CoreStatus>>,
+    /// Which agents have a row also depends on these two.
+    pids: BTreeMap<String, i32>,
+    views: BTreeMap<String, String>,
 }
 
 impl Drawn {
@@ -69,13 +73,11 @@ impl Drawn {
             snapshot: latest.filter(|_| !terminal.core_mode).cloned(),
             navigating: terminal.navigating.as_ref().map(|n| n.request.clone()),
             rename: live.rename.clone(),
-            core: terminal.core.as_ref().map(|core| {
-                (
-                    core.sessions(live.input_epoch),
-                    core.statuses(),
-                    core.pids(),
-                    core.views(),
-                )
+            core: terminal.core.as_ref().map(|core| DrawnCore {
+                sessions: core.sessions(live.input_epoch),
+                statuses: core.statuses(),
+                pids: core.pids(),
+                views: core.views(),
             }),
         }
     }
