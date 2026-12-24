@@ -15,11 +15,15 @@ use alacritty_terminal::{
     vte::ansi::{Color, CursorShape, CursorStyle, NamedColor, Processor, StdSyncHandler},
 };
 use sheprd_client::protocol::{CellData, CursorState};
+use std::time::{Duration, Instant};
 
 mod text;
 
 /// Lines above the screen that a pane keeps.
 pub(super) const HISTORY: usize = 5_000;
+/// How long the app may go on sending key reports after the program ended
+/// them: it reads the end later than the host sent it.
+const LATE_REPORTS: Duration = Duration::from_secs(1);
 
 // `CellData::modifier` bits (crate::terminal).
 const STYLES: [(Flags, u16); 7] = [
@@ -64,6 +68,9 @@ pub(super) struct Screen {
     /// Grows by two with every change: Herdr 1's odd revisions are half-done
     /// content, which nothing may search.
     content: u64,
+    /// The program has key reports on, and when it last turned them off.
+    reporting: bool,
+    reported: Option<Instant>,
 }
 
 impl Screen {
@@ -82,6 +89,8 @@ impl Screen {
             term: Term::new(config, &size(cols, rows), VoidListener),
             parser: Processor::new(),
             content: 2,
+            reporting: false,
+            reported: None,
         }
     }
 
@@ -89,6 +98,11 @@ impl Screen {
         if !bytes.is_empty() {
             self.parser.advance(&mut self.term, bytes);
             self.content += 2;
+            let modes = self.term.mode();
+            let on = modes.intersects(TermMode::KITTY_KEYBOARD_PROTOCOL);
+            if std::mem::replace(&mut self.reporting, on) && !on {
+                self.reported = Some(Instant::now());
+            }
         }
     }
 
@@ -128,6 +142,13 @@ impl Screen {
         self.term
             .mode()
             .contains(TermMode::REPORT_ALL_KEYS_AS_ESC | TermMode::REPORT_EVENT_TYPES)
+    }
+
+    /// Whether a key report means a key here: the program asked for reports,
+    /// or did a moment ago.
+    pub(super) fn reads_reports(&self) -> bool {
+        let late = |at: Instant| at.elapsed() < LATE_REPORTS;
+        self.reporting || self.reported.is_some_and(late)
     }
 
     /// Moves the view `lines` up into the history; negative moves back down.

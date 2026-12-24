@@ -61,6 +61,9 @@ pub(super) struct Link {
 }
 
 impl Link {
+    pub(super) fn new(id: LinkId, stream: UnixStream) -> Self {
+        Self { id, stream }
+    }
     pub(super) fn write(&mut self, bytes: &[u8]) -> io::Result<()> {
         self.stream.write_all(bytes)
     }
@@ -196,7 +199,7 @@ impl<D: Daemon> Desk<D> {
         stream.set_write_timeout(Some(WRITE_LIMIT))?;
         let id = self.next;
         let reading = stream.try_clone()?;
-        if !self.daemon.dialed(Link { id, stream }) {
+        if !self.daemon.dialed(Link::new(id, stream)) {
             return Ok(false);
         }
         self.next += 1;

@@ -6,7 +6,7 @@ use super::{
     host::{Daemon, Link, LinkId},
     orders::{Orders, image},
     pane::Pane,
-    shell::{REPORT_KEYS, REPORT_KEYS_OFF},
+    shell::{REPORT_KEYS, REPORT_NO_KEYS},
 };
 use serde_json::{Value, json};
 use sheprd_client::{
@@ -260,11 +260,30 @@ impl Herdr1 {
         popup.or(self.board.focused()).map(str::to_owned)
     }
 
+    /// Does `act` to the program in front, or records that none was there.
+    fn on_front(&mut self, did: &str, act: impl FnOnce(&mut Pane)) {
+        let front = self.front().filter(|pane| self.program(pane).is_some());
+        let Some(front) = front else {
+            return self.orders.did(&format!("failed {did}"));
+        };
+        self.orders.did(did);
+        if let Some(pane) = self.program(&front) {
+            act(pane);
+        }
+    }
+
+    /// Whether the connection still stands. What arrives after its end was
+    /// sent before: it is recorded, and nothing comes of it.
+    fn connected(&self, link: LinkId) -> bool {
+        let mut seats = self.seats.iter();
+        seats.any(|seat| seat.link.id == link && !seat.dropped)
+    }
+
     /// Records what reached `pane`, whether or not the pane still exists: a
     /// late delivery must show. Only a live connection's input runs.
     fn input(&mut self, link: LinkId, pane: &str, what: Received) {
         self.orders.received(pane, what.clone());
-        if self.seats.iter().any(|seat| seat.link.id == link)
+        if self.connected(link)
             && let Some(program) = self.program(pane)
         {
             program.input(&what);
@@ -510,7 +529,7 @@ impl Daemon for Herdr1 {
             ClientMessage::Input { data } => {
                 let pane = self.front().unwrap_or_default();
                 let mut decoder = Decoder::default();
-                let found = decoder.feed(&data);
+                let found = decoder.feed(&data, false);
                 for what in found.into_iter().chain(decoder.finish()) {
                     self.input(link, &pane, what);
                 }
@@ -530,7 +549,9 @@ impl Daemon for Herdr1 {
                     .find_map(|key| params[key].as_str());
                 let method = request["method"].as_str().unwrap_or_default();
                 self.orders.requested(method, target.map(str::to_owned));
-                self.orders.queue(Command { link, request });
+                if self.connected(link) {
+                    self.orders.queue(Command { link, request });
+                }
             }
             ClientMessage::ClientShellResize { surface_size, .. } => {
                 let size = format!("{}x{}", surface_size.cols, surface_size.rows);
@@ -573,23 +594,19 @@ impl Daemon for Herdr1 {
     fn act(&mut self, act: &Act) {
         match act {
             Act::Shell { line, .. } => {
-                self.orders.did(&format!("shell {line}"));
-                if let Some(pane) = self.front().and_then(|pane| self.program(&pane)) {
+                self.on_front(&format!("shell {line}"), |pane| {
                     pane.run_from_host(line);
-                }
+                });
             }
             Act::Print { text, .. } => {
-                self.orders.did("print");
-                if let Some(pane) = self.front().and_then(|pane| self.program(&pane)) {
+                self.on_front("print", |pane| {
                     pane.print(text);
-                }
+                });
             }
             Act::ReportKeys { on, .. } => {
-                self.orders
-                    .did(super::switched("report_keys", *on).as_str());
-                if let Some(pane) = self.front().and_then(|pane| self.program(&pane)) {
-                    pane.set_mode(if *on { REPORT_KEYS } else { REPORT_KEYS_OFF });
-                }
+                self.on_front(&super::switched("report_keys", *on), |pane| {
+                    pane.set_mode(if *on { REPORT_KEYS } else { REPORT_NO_KEYS });
+                });
             }
             Act::FocusPane { pane, .. } => {
                 if self.board.focus_pane(pane).is_err() {

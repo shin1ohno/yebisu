@@ -3,6 +3,7 @@ use super::super::tests::{
     Rig, commit, hosts_acts, inputs, key, phase, png, press, requests, rows, text,
 };
 use super::*;
+use crate::device_check::tap::{Tape, tests::turn};
 use sheprd_backend::{
     Backend as _, ClientKeyCode, ClientKeyKind, ClientMouseKind, ClientMousePosition,
     ClientPaneInputEvent, FrameData, KeyReporting, Role, Size, Spawn, SurfaceUpdate, Terminal as _,
@@ -336,6 +337,66 @@ fn a_dropped_core_is_away_until_it_is_restored() {
     assert_eq!(rig.received(2).len(), 2);
 }
 
+/// Text can still be on its way when the host breaks the link. It was typed
+/// into `p1`, so it shows as that and not as another place's input, and the
+/// shell that comes next does not get it.
+#[test]
+fn what_a_broken_link_still_brings_keeps_its_terminals_name() {
+    let _turn = turn();
+    let tape = Tape::start();
+    let mut core = Herdr2::new("h2");
+    let (_app, end) = UnixStream::pair().unwrap_or_else(|e| panic!("{e}"));
+    assert!(core.dialed(Link::new(1, end)));
+    core.message(1, Mail::Hello(b"{\"id\":0}".to_vec()));
+    let send = |core: &mut Herdr2, channel, payload: &[u8]| {
+        let (kind, payload) = (Kind::Data, payload.to_vec());
+        core.message(
+            1,
+            Mail::Frame {
+                channel,
+                kind,
+                payload,
+            },
+        );
+        core.tick(Instant::now());
+    };
+    let call = |method: &str, params: Value| {
+        json!({"id": 1, "method": method, "params": params}).to_string()
+    };
+    let attach = call(
+        "terminal.attach",
+        json!({"terminal": "p1", "cols": 80, "rows": 24}),
+    );
+    send(&mut core, 0, attach.as_bytes());
+    send(&mut core, 1, b"before");
+    core.act(&Act::Restart { host: "h2".into() });
+    send(&mut core, 1, b"late\x1b[200~cut");
+    let kill = call("terminal.kill", json!({"terminal": "p1"}));
+    send(&mut core, 0, kill.as_bytes());
+    core.gone(1);
+    assert!(core.seats.is_empty());
+    let p1 = core.live("p1").map(|terminal| terminal.pane.screen.text());
+    let shown = p1.unwrap_or_else(|e| panic!("p1 was killed: {e}"));
+    assert!(!shown.concat().contains("late"), "{shown:?}");
+    let events: Vec<Event> = tape.take().into_iter().map(|(_, event)| event).collect();
+    assert_eq!(
+        inputs(&events),
+        [
+            at("p1", text("before")),
+            at("p1", text("late")),
+            at("p1", chord::raw(b"\x1b[200~cut")),
+        ]
+    );
+    assert_eq!(
+        requests(&events, "h2"),
+        [
+            ("attach", ""),
+            ("terminal.attach", "p1"),
+            ("terminal.kill", "p1")
+        ]
+    );
+}
+
 #[test]
 fn a_restart_gives_every_terminal_a_fresh_shell() {
     let rig = Rig::start();
@@ -470,7 +531,7 @@ fn output_stops_at_the_viewers_credit_and_goes_on_with_more() {
 
 #[test]
 fn a_program_that_exits_ends_its_terminal() {
-    let _rig = Rig::start();
+    let rig = Rig::start();
     let core = dial();
     let mut app = Viewer::attach(&core, "p2", 80, 24);
     app.run("exit");
@@ -478,6 +539,36 @@ fn a_program_that_exits_ends_its_terminal() {
     let all = core.core().list(true).unwrap_or_else(|e| panic!("{e}"));
     let ended = all.terminals.iter().find(|t| t.address == "p2");
     assert_eq!(ended.and_then(|t| t.reason.as_deref()), Some("exited"));
+    // An act that found no program must not look done.
+    let p1 = TerminalId::new("p1").unwrap_or_else(|e| panic!("{e}"));
+    core.kill(&p1).unwrap_or_else(|e| panic!("{e}"));
+    rig.act(r#"{"do":"shell","host":"h2","line":"cat"}"#);
+    rig.wait_did("h2", "failed shell cat");
+    assert_eq!(hosts_acts(&rig.events(), "h2"), ["failed shell cat"]);
+}
+
+/// The app encodes a key for what the program asked. When it gets that wrong
+/// a real program prints the bytes, so the record must not name the key.
+#[test]
+fn a_key_report_that_no_program_asked_for_is_raw() {
+    let rig = Rig::start();
+    let mut wire = Wire::dial(&rig);
+    wire.attach("p1");
+    let release = b"\x1b[99;5:3u";
+    wire.send(1, Kind::Data, release);
+    assert_eq!(rig.received(1), [at("p1", chord::raw(release))]);
+    rig.act(r#"{"do":"report_keys","host":"h2","on":true}"#);
+    rig.wait_did("h2", "report_keys");
+    wire.send(1, Kind::Data, release);
+    // The app may not have read yet that the reports ended.
+    rig.act(r#"{"do":"report_keys","host":"h2","on":false}"#);
+    rig.wait_did("h2", "report_keys off");
+    wire.send(1, Kind::Data, release);
+    let key = || at("p1", key("ctrl-c", KeyPhase::Up));
+    assert_eq!(rig.received(3)[1..], [key(), key()]);
+    std::thread::sleep(Duration::from_millis(1100));
+    wire.send(1, Kind::Data, release);
+    assert_eq!(rig.received(4)[3], at("p1", chord::raw(release)));
 }
 
 /// The bare protocol, for what the client never sends.
@@ -538,7 +629,22 @@ fn nothing_that_arrives_is_left_unrecorded() {
     );
     let bad_kind = b"\x01\0\0\0\x09\0\0\0\0";
     let too_long = b"\x01\0\0\0\0\xff\xff\xff\xff";
-    for (count, junk) in [(6, bad_kind), (7, too_long)] {
+    let mut count = 5;
+    // Control frames the protocol does not have.
+    for (channel, kind, payload) in [
+        (0, Kind::Credit, &b"abc"[..]),
+        (1, Kind::Resize, b"ab"),
+        (1, Kind::Focus, b"\x02x"),
+        (9, Kind::Resize, b"abcd"),
+    ] {
+        let mut app = Wire::dial(&rig);
+        app.attach("p1");
+        app.send(channel, kind, payload);
+        count += 1;
+        assert_eq!(rig.received(count).last(), Some(&wire(payload)));
+    }
+    for junk in [bad_kind, too_long] {
+        count += 1;
         let mut stream = Wire::dial(&rig).stream;
         stream.write_all(junk).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(rig.received(count).last(), Some(&wire(junk)));
@@ -555,7 +661,7 @@ fn nothing_that_arrives_is_left_unrecorded() {
         modifiers: 0,
         lines: 1,
     });
-    let last = rig.received(8).pop();
+    let last = rig.received(count + 1).pop();
     assert_eq!(last, Some(at("p1", chord::raw(b"\x1b[<64;4;5M"))));
     let events = rig.events();
     assert!(
@@ -563,5 +669,5 @@ fn nothing_that_arrives_is_left_unrecorded() {
             .iter()
             .any(|event| matches!(event, Event::Lost { .. }))
     );
-    assert_eq!(inputs(&events).len(), 8);
+    assert_eq!(inputs(&events).len(), count + 1);
 }

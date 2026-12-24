@@ -318,6 +318,23 @@ fn a_dial_needs_running_hosts_of_that_herdr() {
     assert_eq!(error, Some(Error::NotRunning.to_string()));
 }
 
+/// The app accepts a photo of 48 million pixels, so it is an image here too.
+#[test]
+fn a_photo_counts_as_an_image() {
+    let photo = png(8064, 6048);
+    let bytes = photo.len() as u64;
+    let seen = orders::image(&photo);
+    let (width, height) = (8064, 6048);
+    assert_eq!(
+        seen,
+        Received::Image {
+            bytes,
+            width,
+            height
+        }
+    );
+}
+
 /// The hosts end with the last clone, and every connection and thread with
 /// them, though the app still holds its ends.
 #[test]

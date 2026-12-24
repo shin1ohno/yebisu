@@ -1,15 +1,18 @@
 //! Hosts inside the app that the session types into: a Herdr 1 and a Herdr 2
 //! server end on a socket pair, behind the same client crates as a real host.
 //!
-//! A practice host has a reserved address, so every path of the app (the host
-//! list, reconnect, host switch, launch restore) treats it as a saved host and
-//! only the last step, the dial, ends here.
+//! A practice host has a reserved address, so the app treats it as a saved
+//! host (the host list, reconnect, host switch, launch restore) and only the
+//! last step, the dial, ends here. What the app asks a host over SSH beside
+//! the dial (Herdr's key file, which spaces answer, open ports) has no answer
+//! here: the address never resolves, so it fails as on a host without SSH.
 //!
 //! # What a host records
 //!
 //! Input as it was decoded from the wire (`Event::Received`): text, keys,
-//! pastes and images; what has no name is `Raw`. `at` is `h1/p1`; a Herdr 1
-//! popup is `popup`, one that replaces another `popup2`.
+//! pastes and images; what has no name is `Raw`, also a key report that the
+//! program never asked for. `at` is `h1/p1`; a Herdr 1 popup is `popup`, one
+//! that replaces another `popup2`.
 //!
 //! Commands (`Event::Request`) by their wire names: on Herdr 1 `pane.split`,
 //! `tab.focus` and the like with the pane, tab or workspace as the target; on
@@ -23,8 +26,8 @@
 //! Acts (`Event::Host`) as they take effect: `focus_pane p2`, `popup`,
 //! `popup off`, `delay 800`, `refuse` and later `refused pane.split`, `drop`,
 //! `restore`, `restart`, `incompatible`, `incompatible off`, `report_keys`,
-//! `report_keys off`, `shell cat`, `print`. One that could not be done is
-//! `failed focus_pane p9`.
+//! `report_keys off`, `shell cat`, `print`. One that could not be done, also
+//! for want of a program in front, is `failed focus_pane p9`.
 use std::{
     collections::BTreeMap,
     io,

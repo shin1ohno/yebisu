@@ -25,7 +25,7 @@ fn down(chord: &str) -> Received {
     key(chord.to_owned(), KeyPhase::Down)
 }
 fn read(bytes: &[u8]) -> Vec<Received> {
-    Decoder::default().feed(bytes)
+    Decoder::default().feed(bytes, true)
 }
 
 /// Every key yebisu can send (`terminal::key_code`).
@@ -150,14 +150,41 @@ fn the_usual_keys_have_the_names_a_catalog_uses() {
     );
 }
 
+/// A program that asked for no reports would show their bytes, so none of
+/// them may count as a key; everything the app sends without them does.
+#[test]
+fn a_report_is_a_key_only_where_one_was_asked_for() {
+    let plain = |bytes: &[u8]| Decoder::default().feed(bytes, false);
+    for bytes in [
+        &b"\x1b[99;5u"[..],
+        b"\x1b[99;5:3u",
+        b"\x1b[13;2u",
+        b"\x1b[1;1:2A",
+        b"\x1b[3;1:3~",
+    ] {
+        assert_eq!(plain(bytes), [raw(bytes)], "{bytes:02x?}");
+        assert!(matches!(read(bytes)[..], [Received::Key { .. }]));
+    }
+    for code in codes() {
+        for modifiers in 0..8 {
+            let event = press(code.clone(), modifiers, ClientKeyKind::Press);
+            let bytes = encode(&event, &Modes::default());
+            assert_eq!(plain(&bytes), read(&bytes), "{event:?}");
+        }
+    }
+}
+
 #[test]
 fn one_frame_is_one_text_and_two_frames_are_two() {
     let mut decoder = Decoder::default();
-    assert_eq!(decoder.feed("かな漢字".as_bytes()), [text("かな漢字")]);
-    assert_eq!(decoder.feed(b"a"), [text("a")]);
-    assert_eq!(decoder.feed(b"a"), [text("a")]);
     assert_eq!(
-        decoder.feed("a👩\u{200d}💻\rb".as_bytes()),
+        decoder.feed("かな漢字".as_bytes(), true),
+        [text("かな漢字")]
+    );
+    assert_eq!(decoder.feed(b"a", true), [text("a")]);
+    assert_eq!(decoder.feed(b"a", true), [text("a")]);
+    assert_eq!(
+        decoder.feed("a👩\u{200d}💻\rb".as_bytes(), true),
         [text("a👩\u{200d}💻"), down("enter"), text("b")]
     );
     assert_eq!(decoder.finish(), None);
@@ -173,14 +200,14 @@ fn a_paste_is_one_input_whatever_it_holds_and_however_it_is_cut() {
     // Cut anywhere behind the opening sequence, which is never cut.
     for cut in PASTE_START.len()..all.len() - "after".len() {
         let mut decoder = Decoder::default();
-        let mut found = decoder.feed(&all[..cut]);
-        found.extend(decoder.feed(&all[cut..]));
+        let mut found = decoder.feed(&all[..cut], true);
+        found.extend(decoder.feed(&all[cut..], true));
         assert_eq!(found, whole, "cut at {cut}");
         assert_eq!(decoder.finish(), None);
     }
     // The end never came: the bytes still show.
     let mut decoder = Decoder::default();
-    assert!(decoder.feed(b"\x1b[200~ab").is_empty());
+    assert!(decoder.feed(b"\x1b[200~ab", true).is_empty());
     assert_eq!(decoder.finish(), Some(raw(b"\x1b[200~ab")));
 }
 
@@ -207,10 +234,10 @@ fn what_has_no_name_is_kept_as_bytes() {
 /// names it, and the steps cover the input.
 #[test]
 fn no_byte_is_ever_left_out() {
-    let covered = |bytes: &[u8]| {
+    let covers = |bytes: &[u8], reports: bool| {
         let mut rest = bytes;
         while !rest.is_empty() {
-            let (what, used) = next(rest);
+            let (what, used) = next(rest, reports);
             assert!((1..=rest.len()).contains(&used), "{bytes:02x?}");
             match &what {
                 Received::Text(text) => assert_eq!(text.as_bytes(), &rest[..used]),
@@ -220,6 +247,10 @@ fn no_byte_is_ever_left_out() {
             }
             rest = &rest[used..];
         }
+    };
+    let covered = |bytes: &[u8]| {
+        covers(bytes, true);
+        covers(bytes, false);
     };
     for one in 0..=255 {
         covered(&[one]);
@@ -242,7 +273,7 @@ fn no_byte_is_ever_left_out() {
         covered(&bytes);
         // And through `feed`: input is always some event, now or at the end.
         let mut decoder = Decoder::default();
-        let found = decoder.feed(&bytes).len() + usize::from(decoder.finish().is_some());
+        let found = decoder.feed(&bytes, true).len() + usize::from(decoder.finish().is_some());
         assert!(found > 0, "{bytes:02x?}");
     }
 }

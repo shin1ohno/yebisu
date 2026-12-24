@@ -3,7 +3,10 @@ use super::super::tests::{
     Rig, Viewer, commit, hosts_acts, inputs, key, phase, png, press, requests, rows, text,
 };
 use super::*;
-use crate::terminal_input::destination;
+use crate::{
+    device_check::tap::{Tape, tests::turn},
+    terminal_input::destination,
+};
 use sheprd_client::{
     Method, VersionMismatch,
     protocol::{
@@ -475,6 +478,8 @@ fn the_app_is_told_when_a_program_wants_every_key() {
     app.wait("report-all again", |live| live.keyboard_report_all);
     app.input("p1", commit("q"));
     app.wait("the end of keys", |live| !live.keyboard_report_all);
+    // A gesture that is done again asks again; once off is off.
+    rig.act(r#"{"do":"report_keys","host":"h1","on":true}"#);
     rig.act(r#"{"do":"report_keys","host":"h1","on":true}"#);
     app.wait("the act", |live| live.keyboard_report_all);
     rig.act(r#"{"do":"report_keys","host":"h1","on":false}"#);
@@ -614,10 +619,76 @@ fn a_program_that_exits_closes_its_pane() {
         live.surface.as_ref().is_some_and(|s| s.panes.is_empty())
     });
     assert!(app.live.connected && destination(&app.live, 1).is_none());
+    // An act that found no program must not look done.
+    for (act, did) in [
+        (r#"{"do":"shell","host":"h1","line":"cat"}"#, "shell cat"),
+        (r#"{"do":"print","host":"h1","text":"x"}"#, "print"),
+        (
+            r#"{"do":"report_keys","host":"h1","on":true}"#,
+            "report_keys",
+        ),
+    ] {
+        rig.act(act);
+        rig.wait_did("h1", &format!("failed {did}"));
+        assert!(!hosts_acts(&rig.events(), "h1").contains(&did));
+    }
     // Restart brings the two panes back for the next gesture.
     rig.act(r#"{"do":"restart","host":"h1"}"#);
     app.wait("the end", |live| !live.connected);
     assert_eq!(focused(&Viewer::dial("h1")).as_deref(), Some("p1"));
+}
+
+/// A message can still be on its way when the host breaks the link. It was
+/// sent, so it shows; it must not reach the programs that come next.
+#[test]
+fn what_a_broken_link_still_brings_is_recorded_and_not_done() {
+    let _turn = turn();
+    let tape = Tape::start();
+    let mut daemon = Herdr1::new("h1");
+    let (_app, end) = UnixStream::pair().unwrap_or_else(|e| panic!("{e}"));
+    assert!(daemon.dialed(Link::new(1, end)));
+    let hello = json!({"generation": ENDPOINT_PROTOCOL_GENERATION,
+        "cell_width_px": 8, "cell_height_px": 16,
+        "surface_size": {"cols": 80, "rows": 24}, "pixel_mouse": false,
+        "direct_graphics": false, "endpoint_keybindings": false,
+        "mouse_capture": false});
+    let send = |daemon: &mut Herdr1, message| {
+        daemon.message(1, Mail::Message(Box::new(message)));
+        daemon.tick(Instant::now());
+    };
+    let request = |id: u32, pane: &str| ClientMessage::ClientShellEndpointRequest {
+        boot_id: "h1-boot-1".into(),
+        request: json!({"id": id.to_string(), "method": "pane.close",
+            "params": {"pane_id": pane}})
+        .to_string(),
+    };
+    send(
+        &mut daemon,
+        ClientMessage::EndpointControl {
+            kind: ENDPOINT_HELLO_KIND.into(),
+            data: hello.to_string(),
+        },
+    );
+    send(&mut daemon, request(1, "p2"));
+    assert!(!daemon.panes.contains_key("p2"), "a live link's command");
+    daemon.act(&Act::Restart { host: "h1".into() });
+    send(&mut daemon, request(2, "p1"));
+    send(
+        &mut daemon,
+        ClientMessage::ClientShellPaneInput {
+            pane_id: "p1".into(),
+            events: vec![commit("late")],
+        },
+    );
+    let shown = daemon.panes.get("p1").map(|pane| pane.screen.text());
+    let shown = shown.unwrap_or_else(|| panic!("p1 was closed"));
+    assert!(!shown.concat().contains("late"), "{shown:?}");
+    let events: Vec<Event> = tape.take().into_iter().map(|(_, event)| event).collect();
+    assert_eq!(
+        requests(&events, "h1")[1..],
+        [("pane.close", "p2"), ("pane.close", "p1")]
+    );
+    assert_eq!(inputs(&events), [("h1/p1".to_owned(), text("late"))]);
 }
 
 /// Whatever the wire can carry leaves a mark in the record, also what this
@@ -648,10 +719,43 @@ fn nothing_that_arrives_is_left_unrecorded() {
             extension: "png".into(),
             data: vec![1, 2, 3],
         },
+        ClientMessage::Resize {
+            cols: 80,
+            rows: 24,
+            cell_width_px: 0,
+            cell_height_px: 0,
+            pixel_mouse: false,
+        },
         ClientMessage::Detach,
         ClientMessage::AttachTerminal {
             terminal_id: "p1".into(),
             takeover: false,
+        },
+        ClientMessage::ObserveTerminal {
+            target: "p1".into(),
+        },
+        ClientMessage::ControlTerminal {
+            target: "p1".into(),
+            takeover: false,
+        },
+        ClientMessage::GraphicsTransmissionStarted {
+            transfer_id: 1,
+            image_id: 1,
+        },
+        ClientMessage::GraphicsTransmissionResult {
+            transfer_id: 1,
+            image_id: 1,
+            success: false,
+        },
+        ClientMessage::ClientShellHello {
+            version: 1,
+            cell_width_px: 0,
+            cell_height_px: 0,
+            surface_size: size,
+            pixel_mouse: false,
+            direct_graphics: false,
+            endpoint_keybindings: false,
+            mouse_capture: false,
         },
         ClientMessage::AttachScroll {
             source: sheprd_client::protocol::AttachScrollSource::Wheel,
@@ -707,8 +811,15 @@ fn nothing_that_arrives_is_left_unrecorded() {
     for message in &messages {
         let written = write_message(&mut stream, message, MAX_CLIPBOARD_IMAGE_FRAME_SIZE);
         written.unwrap_or_else(|e| panic!("{e}"));
-        let events = rig.wait(&name(message), |events| count(events) > before);
-        before = count(&events);
+        // One mark for each input a message carries.
+        let marks = match message {
+            ClientMessage::Input { .. } => 2,
+            ClientMessage::ClientShellPaneInput { events, .. } => events.len(),
+            _ => 1,
+        };
+        let events = rig.wait(&name(message), |events| count(events) >= before + marks);
+        before += marks;
+        assert_eq!(count(&events), before, "{message:?}: {events:#?}");
     }
     // Bytes that are no message: recorded, and the host hangs up.
     use std::io::Write as _;

@@ -10,7 +10,7 @@ use crate::{
     terminal::InputTarget,
 };
 use gpui::{Context, Entity, EntityInputHandler, TestAppContext, VisualTestContext, Window};
-use yebisu_check::event::KeyPhase::Down;
+use yebisu_check::event::{Event, KeyPhase::Down};
 
 type View = Entity<Smoke>;
 
@@ -167,5 +167,52 @@ fn the_app_draws_herdr2s_document_and_opens_a_tab_in_it(cx: &mut TestAppContext)
         ("doc.set", "herdr-app"),
     ] {
         assert!(asked.contains(&request), "{request:?} in {asked:?}");
+    }
+}
+
+/// What the host does not offer, the app greys out, and a gesture about it
+/// could never pass here.
+#[gpui::test]
+fn herdr1_offers_every_command_the_app_has(cx: &mut TestAppContext) {
+    use crate::actions::catalog;
+    use sheprd_commands::Command as Run;
+    let rig = Rig::start();
+    let (view, cx) = herdr1(cx);
+    let missing = view.update(cx, |this, _| {
+        let rows = catalog(&this.terminal).into_iter().filter_map(|a| a.reason);
+        rows.filter(|reason| reason.contains("does not advertise"))
+            .count()
+    });
+    assert_eq!(missing, 0);
+    let mut wanted = vec![("attach", "")];
+    for (command, method, on, then) in [
+        (Run::SplitRight, "pane.split", "p1", "p3"),
+        (Run::SplitDown, "pane.split", "p3", "p4"),
+        (Run::FocusLeft, "pane.focus_direction", "p4", "p1"),
+        (Run::ResizeRight, "pane.resize", "p1", "p1"),
+        (Run::NextPane, "pane.focus", "p3", "p3"),
+        (Run::Zoom, "pane.zoom", "p3", "p3"),
+        (Run::Zoom, "pane.zoom", "p3", "p3"),
+        (Run::ClosePane, "pane.close", "p3", "p1"),
+        (Run::Tab, "tab.create", "w1", "p5"),
+        (Run::NextTab, "tab.focus", "t1", "p1"),
+        (Run::TabNumber(2), "tab.focus", "t3", "p5"),
+        (Run::CloseTab, "tab.close", "t3", "p1"),
+        (Run::Workspace, "workspace.create", "", "p6"),
+    ] {
+        let ran = view.update(cx, |this, _| this.run_action(command));
+        ran.unwrap_or_else(|e| panic!("{command:?}: {e}"));
+        wanted.push((method, on));
+        let asked = |events: &[Event]| {
+            let mut all = requests(events, "h1");
+            all.retain(|(method, _)| *method != "resize");
+            all == wanted
+        };
+        rig.wait(method, asked);
+        wait_frame(&view, cx, |this| {
+            has_destination(this)
+                && this.terminal.navigating.is_none()
+                && target(this).as_deref() == Some(then)
+        });
     }
 }

@@ -8,6 +8,9 @@
 //! byte in the legacy encoding; then the name is the terminal's usual one:
 //! Ctrl-I is `tab`, Ctrl-M `enter`, Ctrl-[ `escape`, Ctrl-Backspace `ctrl-h`,
 //! Ctrl-/ `ctrl-_`, Ctrl-2 `ctrl-space`.
+//!
+//! A key report of the kitty protocol has a name only where a program asked
+//! for reports. Any other program would print its bytes, so there it is raw.
 use super::chord::{ALT, CONTROL, HYPER, META, SHIFT, SUPER, character, chord, key, raw};
 use yebisu_check::event::{KeyPhase, Received};
 
@@ -25,8 +28,9 @@ pub(super) struct Decoder {
 
 impl Decoder {
     /// Everything `bytes` holds, in order; what an open paste still lacks is
-    /// kept for the next frame or `finish`.
-    pub(super) fn feed(&mut self, bytes: &[u8]) -> Vec<Received> {
+    /// kept for the next frame or `finish`. `reports`: the program reads key
+    /// reports.
+    pub(super) fn feed(&mut self, bytes: &[u8], reports: bool) -> Vec<Received> {
         let mut found = Vec::new();
         let mut rest = bytes;
         while !rest.is_empty() || self.paste.is_some() {
@@ -45,7 +49,7 @@ impl Decoder {
                 self.paste = Some(Vec::new());
                 rest = after;
             } else {
-                let (what, used) = next(rest);
+                let (what, used) = next(rest, reports);
                 found.push(what);
                 rest = &rest[used..];
             }
@@ -73,7 +77,7 @@ fn pasted(bytes: &[u8]) -> Received {
 
 /// The first input in `bytes` (never empty) and the bytes it took: at least
 /// one, so nothing is skipped and the caller always moves on.
-pub(super) fn next(bytes: &[u8]) -> (Received, usize) {
+pub(super) fn next(bytes: &[u8], reports: bool) -> (Received, usize) {
     let valid = match std::str::from_utf8(bytes) {
         Ok(text) => text,
         Err(error) => {
@@ -90,7 +94,7 @@ pub(super) fn next(bytes: &[u8]) -> (Received, usize) {
         return (Received::Text(text.to_owned()), text.len());
     }
     if bytes[0] == ESC {
-        return escape(bytes);
+        return escape(bytes, reports);
     }
     (key(control(bytes[0], 0), KeyPhase::Down), 1)
 }
@@ -113,10 +117,10 @@ fn control(byte: u8, modifiers: u8) -> String {
 }
 
 /// Input that starts with ESC: a key sequence, or Alt with what follows.
-fn escape(bytes: &[u8]) -> (Received, usize) {
+fn escape(bytes: &[u8], reports: bool) -> (Received, usize) {
     match bytes.get(1) {
         None => (key(control(ESC, 0), KeyPhase::Down), 1),
-        Some(b'[') if bytes.len() > 2 => sequence(bytes),
+        Some(b'[') if bytes.len() > 2 => sequence(bytes, reports),
         Some(b'O') if bytes.len() > 2 && letter(bytes[2]).is_some() => {
             let name = letter(bytes[2]).unwrap_or_default();
             (key(name.to_owned(), KeyPhase::Down), 3)
@@ -134,7 +138,7 @@ fn escape(bytes: &[u8]) -> (Received, usize) {
 }
 
 /// A CSI sequence: a key, or the whole sequence as raw bytes.
-fn sequence(bytes: &[u8]) -> (Received, usize) {
+fn sequence(bytes: &[u8], reports: bool) -> (Received, usize) {
     let body = &bytes[2..];
     let Some(end) = body.iter().position(|byte| !(0x20..=0x3f).contains(byte)) else {
         return (raw(bytes), bytes.len());
@@ -151,12 +155,12 @@ fn sequence(bytes: &[u8]) -> (Received, usize) {
     }
     let what = std::str::from_utf8(&body[..end])
         .ok()
-        .and_then(|parameters| named(parameters, body[end]));
+        .and_then(|parameters| named(parameters, body[end], reports));
     (what.unwrap_or_else(|| raw(&bytes[..used])), used)
 }
 
 /// The key of a CSI sequence: `code;modifiers:event` and its final byte.
-fn named(parameters: &str, last: u8) -> Option<Received> {
+fn named(parameters: &str, last: u8, reports: bool) -> Option<Received> {
     let mut fields = parameters.split(';');
     let number = fields.next()?.split(':').next()?;
     let mut second = fields.next().unwrap_or_default().split(':');
@@ -164,7 +168,11 @@ fn named(parameters: &str, last: u8) -> Option<Received> {
         "" => 0,
         value => modifiers(value.parse().ok()?)?,
     };
-    let phase = match second.next().unwrap_or("1") {
+    let event = second.next();
+    if !reports && (last == b'u' || event.is_some()) {
+        return None;
+    }
+    let phase = match event.unwrap_or("1") {
         "1" => KeyPhase::Down,
         "2" => KeyPhase::Repeat,
         "3" => KeyPhase::Up,

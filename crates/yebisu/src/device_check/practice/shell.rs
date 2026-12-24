@@ -32,6 +32,8 @@ const HELP: &str = "使えるコマンド: echo printf cat edit keys glyphs link
 /// Turns on and off the kitty flags 1, 2 and 8: every key, with releases.
 pub(super) const REPORT_KEYS: &str = "\x1b[>11u";
 pub(super) const REPORT_KEYS_OFF: &str = "\x1b[<u";
+/// Turns them off however often they were turned on.
+pub(super) const REPORT_NO_KEYS: &str = "\x1b[<255u";
 
 enum Program {
     Prompt,

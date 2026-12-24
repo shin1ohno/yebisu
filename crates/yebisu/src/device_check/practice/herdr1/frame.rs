@@ -247,7 +247,7 @@ impl Picture {
         {
             return None;
         }
-        let width = usize::from(self.size.cols);
+        let width = usize::from(self.size.cols).max(1);
         let pairs = self.cells.chunks(width).zip(old.cells.chunks(width));
         Some(
             (0..)

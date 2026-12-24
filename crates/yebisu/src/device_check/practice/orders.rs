@@ -6,8 +6,9 @@ use std::{
 };
 use yebisu_check::event::{At, Event, Received};
 
-/// How often a refusal or a wait applies: to commands, never to input or to
-/// what the app only reads.
+/// A refusal applies to commands, never to input or to what the app only
+/// reads. A delay holds commands, and on Herdr 1 also what the app reads: its
+/// client waits for one answer before it sends the next request.
 pub(super) struct Orders<C> {
     pub(super) host: &'static str,
     /// New connections succeed.
@@ -92,9 +93,9 @@ impl<C> Orders<C> {
 pub(super) fn image(data: &[u8]) -> Received {
     let mut reader = image::ImageReader::new(std::io::Cursor::new(data));
     let mut limits = image::Limits::default();
-    limits.max_image_width = Some(16_384);
-    limits.max_image_height = Some(16_384);
-    limits.max_alloc = Some(128 << 20);
+    // What the app itself decodes before it sends an image (`handoff`): a
+    // photo it accepts must not count as none here.
+    limits.max_alloc = Some(256 << 20);
     reader.limits(limits);
     let decoded = reader
         .with_guessed_format()

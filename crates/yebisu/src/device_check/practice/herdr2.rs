@@ -7,7 +7,7 @@ use super::{
     host::{Daemon, Link, LinkId},
     orders::{Orders, image},
     pane::Pane,
-    shell::{IMAGE_PATH, REPORT_KEYS, REPORT_KEYS_OFF},
+    shell::{IMAGE_PATH, REPORT_KEYS, REPORT_NO_KEYS},
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
@@ -64,6 +64,9 @@ struct Seat {
     subscriptions: BTreeSet<u32>,
     next: u32,
     broken: bool,
+    /// The host hung up. The seat stays until its reader ends, so input that
+    /// was on its way is still recorded under its terminal's name.
+    dropped: bool,
 }
 
 struct Command {
@@ -106,6 +109,15 @@ impl Seat {
             // The reader ends with the socket, and `gone` takes the seat.
             self.link.close();
         }
+    }
+
+    fn hang_up(&mut self) {
+        (self.broken, self.dropped) = (true, true);
+        for channel in self.channels.values_mut() {
+            channel.open = false;
+            channel.queued.clear();
+        }
+        self.link.close();
     }
 
     /// Sends what the viewer has credit for.
@@ -345,6 +357,13 @@ impl Herdr2 {
         }
     }
 
+    /// Whether the connection still stands. What arrives after its end was
+    /// sent before: it is recorded, and nothing comes of it.
+    fn connected(&self, link: LinkId) -> bool {
+        let mut seats = self.seats.iter();
+        seats.any(|seat| seat.link.id == link && !seat.dropped)
+    }
+
     fn request(&mut self, link: LinkId, payload: &[u8]) {
         let Ok(request) = serde_json::from_slice::<Value>(payload) else {
             return self.unreadable(link, payload);
@@ -373,21 +392,29 @@ impl Herdr2 {
             let target = terminal.or_else(|| params["name"].as_str().map(str::to_owned));
             self.orders.requested(method, target);
         }
-        self.orders.queue(Command { link, request });
+        if self.connected(link) {
+            self.orders.queue(Command { link, request });
+        }
     }
 
     /// herdr-core hangs up on what it cannot read.
     fn unreadable(&mut self, link: LinkId, bytes: &[u8]) {
         self.orders.received("wire", chord::raw(bytes));
-        self.seats.retain(|seat| seat.link.id != link);
+        if let Some(seat) = self.seat(link) {
+            seat.hang_up();
+        }
+        self.orders.forget(|command| command.link != link);
     }
 
     fn typed(&mut self, link: LinkId, number: u32, bytes: &[u8]) {
-        let channel = self.seat(link).and_then(|s| s.channels.get_mut(&number));
-        let Some(channel) = channel else {
+        let Self {
+            seats, terminals, ..
+        } = self;
+        let seat = seats.iter_mut().find(|seat| seat.link.id == link);
+        let Some(channel) = seat.and_then(|seat| seat.channels.get_mut(&number)) else {
             // No such terminal: recorded under the channel's number.
             let mut decoder = Decoder::default();
-            let found = decoder.feed(bytes);
+            let found = decoder.feed(bytes, false);
             for what in found.into_iter().chain(decoder.finish()) {
                 self.orders.received(&format!("channel-{number}"), what);
             }
@@ -395,7 +422,9 @@ impl Herdr2 {
         };
         let address = channel.terminal.clone();
         let runs = channel.open && !channel.observe;
-        for what in channel.decoder.feed(bytes) {
+        let terminal = terminals.iter().find(|t| t.address == address);
+        let reports = terminal.is_some_and(|t| t.pane.screen.reads_reports());
+        for what in channel.decoder.feed(bytes, reports) {
             self.orders.received(&address, what.clone());
             if runs && let Ok(terminal) = self.live(&address) {
                 let printed = terminal.pane.input(&what);
@@ -451,20 +480,22 @@ impl Herdr2 {
         open.next().unwrap_or(&self.front).clone()
     }
 
-    fn on_front(&mut self, act: impl FnOnce(&mut Pane) -> Vec<u8>) {
+    /// Does `act` to the terminal in front, or records that it has ended.
+    fn on_front(&mut self, did: &str, act: impl FnOnce(&mut Pane) -> Vec<u8>) {
         let front = self.shown();
+        if self.live(&front).is_err() {
+            return self.orders.did(&format!("failed {did}"));
+        }
+        self.orders.did(did);
         if let Ok(terminal) = self.live(&front) {
             let printed = act(&mut terminal.pane);
             self.output(&front, &printed);
         }
     }
 
+    /// Breaks every connection, with the commands that wait on them.
     fn hang_up(&mut self) {
-        for mut seat in std::mem::take(&mut self.seats) {
-            for channel in seat.channels.values_mut() {
-                self.finish_input(channel);
-            }
-        }
+        self.seats.iter_mut().for_each(Seat::hang_up);
         self.orders.forget(|_| false);
     }
 
@@ -539,6 +570,7 @@ impl Daemon for Herdr2 {
                 subscriptions: BTreeSet::new(),
                 next: 1,
                 broken: false,
+                dropped: false,
             });
         }
         self.orders.up
@@ -554,14 +586,10 @@ impl Daemon for Herdr2 {
                 payload,
             } => (channel, kind, payload),
         };
-        if number == 0 {
-            if kind == Kind::Data {
-                self.request(link, &payload);
-            }
-            return;
-        }
-        if kind == Kind::Data {
-            return self.typed(link, number, &payload);
+        match (number, kind) {
+            (0, Kind::Data) => return self.request(link, &payload),
+            (_, Kind::Data) => return self.typed(link, number, &payload),
+            _ => {}
         }
         let Some(seat) = self.seat(link) else {
             return;
@@ -570,6 +598,10 @@ impl Daemon for Herdr2 {
             seat.subscriptions.remove(&number);
         }
         let Some(channel) = seat.channels.get_mut(&number) else {
+            // An event stream has credit and an end, and no size or focus.
+            if !matches!(kind, Kind::Credit | Kind::Close) || number == 0 {
+                self.unreadable(link, &payload);
+            }
             return;
         };
         let address = channel.terminal.clone();
@@ -579,7 +611,9 @@ impl Daemon for Herdr2 {
                 channel.credit += u32::from_le_bytes([*a, *b, *c, *d]) as usize;
                 seat.pump();
             }
-            (Kind::Close, _) if open => {
+            // The app's answer to an end that the host sent.
+            (Kind::Close, _) if !open => {}
+            (Kind::Close, _) => {
                 channel.open = false;
                 let rest = channel.decoder.finish();
                 seat.write(number, Kind::Close, &[]);
@@ -606,11 +640,13 @@ impl Daemon for Herdr2 {
                 } else {
                     self.orders
                         .requested("terminal.focus", Some(address.clone()));
-                    self.front = address;
+                    if open {
+                        self.front = address;
+                    }
                 }
             }
             (Kind::Facts, _) => self.orders.requested("terminal.facts", Some(address)),
-            _ => {}
+            _ => self.unreadable(link, &payload),
         }
     }
 
@@ -621,7 +657,9 @@ impl Daemon for Herdr2 {
             for channel in seat.channels.values_mut() {
                 self.finish_input(channel);
             }
-            self.orders.requested("detach", None);
+            if !seat.dropped {
+                self.orders.requested("detach", None);
+            }
         }
         self.orders.forget(|command| command.link != link);
     }
@@ -629,17 +667,14 @@ impl Daemon for Herdr2 {
     fn act(&mut self, act: &Act) {
         match act {
             Act::Shell { line, .. } => {
-                self.orders.did(&format!("shell {line}"));
-                self.on_front(|pane| pane.run_from_host(line));
+                self.on_front(&format!("shell {line}"), |pane| pane.run_from_host(line));
             }
             Act::Print { text, .. } => {
-                self.orders.did("print");
-                self.on_front(|pane| pane.print(text));
+                self.on_front("print", |pane| pane.print(text));
             }
             Act::ReportKeys { on, .. } => {
-                self.orders.did(&super::switched("report_keys", *on));
-                self.on_front(|pane| {
-                    pane.set_mode(if *on { REPORT_KEYS } else { REPORT_KEYS_OFF })
+                self.on_front(&super::switched("report_keys", *on), |pane| {
+                    pane.set_mode(if *on { REPORT_KEYS } else { REPORT_NO_KEYS })
                 });
             }
             Act::Delay { ms, .. } => {
@@ -663,8 +698,10 @@ impl Daemon for Herdr2 {
                 self.orders.did("restart");
                 self.hang_up();
                 let (up, incompatible) = (self.orders.up, self.orders.incompatible);
+                let seats = std::mem::take(&mut self.seats);
                 *self = Self::new(self.orders.host);
                 (self.orders.up, self.orders.incompatible) = (up, incompatible);
+                self.seats = seats;
             }
             Act::Incompatible { on, .. } => {
                 self.orders.did(&super::switched("incompatible", *on));
