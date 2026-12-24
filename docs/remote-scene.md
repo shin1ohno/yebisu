@@ -102,7 +102,8 @@ step moved nothing, so momentum ends), `open_url`, `open_file`, `clipboard_write
 
 ## Flow and time
 
-- At most two unacknowledged frames. After that the host keeps only the newest scene.
+- At most two unacknowledged frames, over all windows. After that the host keeps only the newest scene. The client
+  acknowledges a frame when it has painted it or a newer one took its place.
 - Nothing is painted for a window that no client shows, and `is_active` follows the client, so a terminal shared
   with a desktop is not resized by an iPad that is asleep.
 - `ping` every 5 s; a link without an answer for 15 s is closed and dialled again.
@@ -131,6 +132,9 @@ message cannot be found.
 
 The host shrinks a picture above the tile limit and sends a path above its limits as a tile. The numbers live in
 `yebisu-scene-wire/src/limits.rs`; `tests/limits.rs` steps over each of them.
+
+For tools, `scene-json` (an example of the crate) prints a recorded stream as the JSON lines the prototype's painter
+reads.
 
 ## Measured
 

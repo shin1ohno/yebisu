@@ -9,7 +9,7 @@ use crate::{
     error::at_most,
     frame_body::{FrameHead, List, Segment, put_frame},
     limits::{
-        MAX_LIVE_PATH_SEGMENTS, MAX_OPERATIONS, MAX_PATHS, MAX_TILE_BYTES, MAX_TILES,
+        MAX_LIVE_PATH_SEGMENTS, MAX_MASKS, MAX_OPERATIONS, MAX_PATHS, MAX_TILE_BYTES, MAX_TILES,
         MAX_UNACKNOWLEDGED, MAX_WINDOWS,
     },
     message::Dropped,
@@ -226,8 +226,10 @@ impl FrameEncoder {
             .checked_add(1)
             .ok_or_else(|| Error::limit("frames", usize::MAX, u32::MAX as usize))?;
         // Before anything changes: a table that cannot be built stops here.
-        let whole = [Segment::Literal { count: ops.len() }];
-        assign_masks(None, &whole, &ops)?;
+        if ops.len() > MAX_MASKS {
+            let whole = [Segment::Literal { count: ops.len() }];
+            assign_masks(None, &whole, &ops)?;
+        }
         let (tiles, paths) = self.place(scene, &mut ops, frame)?;
         let keys: Vec<u64> = ops.iter().map(key).collect();
 

@@ -321,6 +321,69 @@ fn old_tiles_leave_when_the_budget_is_used_up() -> Outcome {
 }
 
 #[test]
+fn tiles_that_any_window_shows_stay() -> Outcome {
+    let viewport = Viewport {
+        width: WIDTH,
+        height: HEIGHT,
+        scale: 1.0,
+    };
+    let budget = Budget {
+        tiles: 8,
+        ..Budget::default()
+    };
+    let scene_of = |window: u32, ids: std::ops::Range<u32>| -> Outcome<Scene> {
+        let mut scene = Scene {
+            window,
+            ..empty(WIDTH, HEIGHT)
+        };
+        for id in ids {
+            let format = yebisu_scene_wire::TileFormat::Coverage;
+            let bytes: Vec<u8> = id.to_le_bytes().to_vec();
+            let tile = Tile::new(format, 2, 2, bytes)?;
+            scene.tiles.insert(id, Arc::new(tile));
+            scene.ops.push(Op {
+                clip: Area::window(WIDTH, HEIGHT),
+                group: false,
+                paint: Paint::Mask {
+                    tile: id,
+                    rect: Rect {
+                        x: 9,
+                        y: 9,
+                        w: 2,
+                        h: 2,
+                    },
+                    color: Rgba::new(9, 9, 9, 255),
+                    matrix: None,
+                },
+            });
+        }
+        Ok(scene)
+    };
+    let mut decoder = FrameDecoder::new(viewport)?;
+    support::open(&mut decoder, 1)?;
+    support::open(&mut decoder, 2)?;
+    let mut encoder = FrameEncoder::with_budget(1, viewport, budget)?;
+    let mut send = |encoder: &mut FrameEncoder, scene: &Scene| -> Outcome {
+        let encoded = encoder.encode(scene, &Notes::default())?.ok_or("frame")?;
+        // Dropping a tile that a window shows would be refused here.
+        let frame = receive(&mut decoder, &encoded.bytes)?.ok_or("frame")?;
+        Ok(encoder.acknowledge(1, frame.id)?)
+    };
+    let still = scene_of(2, 1000..1003)?;
+    send(&mut encoder, &still)?;
+    for step in 0..30 {
+        send(&mut encoder, &scene_of(1, step * 2..step * 2 + 2)?)?;
+    }
+    // Long unused, but never sent again: the other window kept them alive.
+    assert_eq!(encoder.encode(&still, &Notes::default())?, None);
+    // Five more would need the place of the three.
+    let failed = encoder.encode(&scene_of(1, 500..506)?, &Notes::default());
+    assert!(matches!(failed, Err(Error::Limit { what: "tiles", .. })));
+    send(&mut encoder, &scene_of(1, 500..503)?)?;
+    Ok(())
+}
+
+#[test]
 fn a_scene_above_the_budget_fails_and_changes_nothing() -> Outcome {
     let viewport = Viewport {
         width: WIDTH,
@@ -412,6 +475,15 @@ fn a_new_epoch_starts_empty_on_both_sides() -> Outcome {
     let (_, frame) = pair.show(&scene, &notes)?.ok_or("frame")?;
     assert_eq!((frame.scene.width, frame.scene.height), (100, 80));
     Ok(())
+}
+
+#[test]
+fn both_sides_work_on_their_own_threads() {
+    fn moves<T: Send>() {}
+    fn is_shared<T: Send + Sync>() {}
+    moves::<FrameEncoder>();
+    moves::<FrameDecoder>();
+    is_shared::<Frame>();
 }
 
 #[test]
