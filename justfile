@@ -20,8 +20,13 @@ lint-ios:
     # P13's opt-in Simulator query probe, so its QA code compiles at the exact head.
     python3 scripts/guarded.py bash -c 'source scripts/ios/lib.sh && ios_export_deployment_target && cargo clippy --locked --package yebisu --all-targets --target aarch64-apple-ios-sim --features p13-native-probe -- -D warnings'
 
+# The same clippy on Linux with a stub SDK (scripts/ios/stub-sdk); no Xcode, no linking.
+lint-ios-linux:
+    python3 scripts/guarded.py bash scripts/ios/lint-linux.sh
+
 test:
     python3 scripts/guarded.py cargo test --locked --workspace
+    python3 scripts/guarded.py cargo check --locked --package yebisu-parity --target wasm32-unknown-unknown
     # The same unittest discovery, one process per test module in parallel.
     python3 -I -B scripts/run-python-tests.py scripts/tests scripts/ios
 
