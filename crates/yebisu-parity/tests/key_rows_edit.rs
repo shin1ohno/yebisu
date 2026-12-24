@@ -207,7 +207,7 @@ fn what_cannot_be_placed_is_refused() -> Result<()> {
 #[test]
 fn available_keys_are_those_not_on_the_surface() -> Result<()> {
     let mut rows = KeyRows::default();
-    let extra: Vec<_> = (100..=119).map(B).collect();
+    let extra: Vec<_> = (100..=120).map(B).collect();
     assert_eq!(rows.available(Surface::Compact), extra);
     // The row's arrow key is one key; its four arrows can be added alone.
     let arrows = [B(11), B(12), B(13), B(14)];
@@ -531,7 +531,7 @@ fn any_order_of_edits_keeps_the_rules() -> Result<()> {
             on.sort_unstable();
             on.dedup();
             assert_eq!(on.len(), count);
-            let shared = if surface == Surface::Compact { 43 } else { 45 };
+            let shared = if surface == Surface::Compact { 44 } else { 46 };
             assert_eq!(count, shared + rows.custom_keys().count());
         }
         let file = yebisu_parity::key_rows::encode(&rows)?;

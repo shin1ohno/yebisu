@@ -235,7 +235,7 @@ fn a_press_of_a_key_that_is_gone_does_nothing() -> Result<()> {
         name: String::new(),
         sends: snippet("other", true),
     }))?;
-    for id in [1000, 23, 99, 120, 999, 1002, MORE_ID] {
+    for id in [1000, 23, 99, 121, 999, 1002, MORE_ID] {
         assert_eq!(press(&rows, id, CTRL, false), nothing(CTRL), "{id}");
     }
     Ok(())
