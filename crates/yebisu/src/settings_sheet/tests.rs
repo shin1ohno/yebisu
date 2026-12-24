@@ -16,7 +16,7 @@ fn modal_rejects_native_commits_composition_actions_and_clipboard(cx: &mut TestA
             };
             this.begin_settings_modal(window, cx);
             assert!(this.settings_modal);
-            assert!(this.terminal.input.composition.text.is_empty());
+            assert!(this.composed().is_empty());
             assert!(!this.accepts_text_input(window, cx));
             let mut actual = Some(0..1);
             assert!(this.text_for_range(0..1, &mut actual, window, cx).is_none());
@@ -36,7 +36,7 @@ fn modal_rejects_native_commits_composition_actions_and_clipboard(cx: &mut TestA
                 this.run_action(sheprd_commands::Command::ToggleSidebar)
                     .is_err()
             );
-            assert!(this.terminal.input.composition.text.is_empty());
+            assert!(this.composed().is_empty());
             assert!(this.terminal.input.next().is_none());
             // A disappeared connection must restore the safe setup focus, not old terminal focus.
             this.terminal.open = false;
@@ -76,7 +76,6 @@ fn modal_native_input_has_zero_wire_events_between_positive_controls(cx: &mut Te
             this.input_port.focus.focus(window, cx);
             this.terminal.size = None;
             this.sync_input(None, cx);
-            this.terminal.input.fresh_gesture();
             this.replace_text_in_range(None, "before", window, cx);
             this.begin_settings_modal(window, cx);
             // Keep terminal focus deliberately: the modal flag must fence late UIKit callbacks.
@@ -84,7 +83,6 @@ fn modal_native_input_has_zero_wire_events_between_positive_controls(cx: &mut Te
             this.replace_text_in_range(None, "leak", window, cx);
             this.replace_and_mark_text_in_range(None, "漏れ", Some(0..1), window, cx);
             this.start_paste(false, cx);
-            this.flush_terminal();
             let closing_key = Keystroke {
                 key: "enter".into(),
                 key_char: None,
@@ -120,9 +118,7 @@ fn modal_native_input_has_zero_wire_events_between_positive_controls(cx: &mut Te
             );
             this.terminal.size = None;
             this.sync_input(None, cx);
-            this.terminal.input.fresh_gesture();
             this.replace_text_in_range(None, "after", window, cx);
-            this.flush_terminal();
             this.terminal
                 .link
                 .handle
@@ -188,7 +184,6 @@ fn f19_pending_paste_is_cancelled_before_modal_receiving_barrier(cx: &mut TestAp
             this.input_port.focus.focus(window, cx);
             this.terminal.size = None;
             this.sync_input(None, cx);
-            this.terminal.input.fresh_gesture();
             this.start_paste(false, cx);
             assert!(this.handoff.preparing);
             this.begin_settings_modal(window, cx);
@@ -271,8 +266,7 @@ fn f22_current_destination_rechecked_after_host_generation_boot_and_pane_change(
                 this.sync_input(None, cx);
                 let old = this
                     .terminal
-                    .input
-                    .destination
+                    .destination()
                     .clone()
                     .unwrap_or_else(|| panic!("destination"));
                 this.start_paste(false, cx);
@@ -367,8 +361,8 @@ fn f22_current_destination_rechecked_after_host_generation_boot_and_pane_change(
                 this.input_key_up(&KeyUpEvent { keystroke: key }, window, cx);
                 assert_eq!(this.input_port.pastes.clipboard_reads, 1);
                 assert_eq!(this.handoff.clipboard_writes, 0);
-                assert!(this.terminal.input.composition.text.is_empty());
-                assert_ne!(this.terminal.input.destination.as_ref(), Some(&old));
+                assert!(this.composed().is_empty());
+                assert_ne!(this.terminal.destination().as_ref(), Some(&old));
                 assert!(
                     !this
                         .terminal
@@ -386,7 +380,6 @@ fn f22_current_destination_rechecked_after_host_generation_boot_and_pane_change(
                 if change != "host" {
                     this.terminal.size = None;
                     this.sync_input(None, cx);
-                    this.terminal.input.fresh_gesture();
                     this.replace_text_in_range(None, "fresh", window, cx);
                 }
             })
@@ -451,7 +444,6 @@ fn f22_current_destination_rechecked_after_host_generation_boot_and_pane_change(
                     this.terminal.size = None;
                     this.input_port.focus.focus(window, cx);
                     this.sync_input(None, cx);
-                    this.terminal.input.fresh_gesture();
                     this.replace_text_in_range(None, "new-host-fresh", window, cx);
                     this.terminal
                         .link

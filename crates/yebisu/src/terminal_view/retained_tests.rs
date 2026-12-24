@@ -68,7 +68,6 @@ fn reconnect_takes_no_input(cx: &mut TestAppContext) -> Row {
         this.terminal
             .input
             .sync(&this.terminal.live, generation, size);
-        this.terminal.input.fresh_gesture();
         if this
             .terminal
             .input

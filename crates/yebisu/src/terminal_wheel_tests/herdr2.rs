@@ -312,7 +312,6 @@ fn herdr2_returns_to_the_bottom_unless_the_program_reads_the_mouse(cx: &mut Test
         view.update(cx, |this, cx| {
             this.input_port.focus.focus(window, cx);
             this.sync_input(None, cx);
-            this.terminal.input.fresh_gesture();
             gpui::EntityInputHandler::replace_and_mark_text_in_range(
                 this, None, "k", None, window, cx,
             );

@@ -75,7 +75,6 @@ fn releasing_the_last_modifier_submits_the_pending_retirement(cx: &mut TestAppCo
         view.update(cx, |this, _| this.retirement.reason)
     };
     view.update(cx, |this, _| {
-        this.terminal.input.fresh_gesture();
         this.retirement.reason = None;
     });
     cx.simulate_modifiers_change(Modifiers::control());

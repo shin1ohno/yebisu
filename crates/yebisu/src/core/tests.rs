@@ -145,7 +145,6 @@ fn core_wire_receives_uikit_callbacks_for_all_input_options(cx: &mut TestAppCont
                 this.terminal.input.options.caret_anchor = bits & 4 != 0;
                 this.actions.terminal_priority = bits & 8 != 0;
                 this.sync_input(None, cx);
-                this.terminal.input.fresh_gesture();
                 this.replace_and_mark_text_in_range(None, "日本語", Some(1..2), window, cx);
                 assert_eq!(this.terminal.input.composition.selected, 1..2);
                 this.terminal.geometry = crate::input_geometry::InputGeometry {
@@ -388,7 +387,6 @@ fn split_focus_and_reattach_preserve_ids_and_keep_input_with_its_pane(cx: &mut T
                 this.input_port.focus.focus(window, cx);
                 this.terminal.size = None;
                 this.sync_input(None, cx);
-                this.terminal.input.fresh_gesture();
                 this.replace_text_in_range(None, "PANE2", window, cx);
             })
         });

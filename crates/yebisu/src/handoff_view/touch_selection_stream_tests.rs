@@ -253,7 +253,6 @@ fn letter(view: &Entity<Smoke>, cx: &mut VisualTestContext, key: &'static str) {
             this.terminal.size = None;
             this.sync_input(None, cx);
             this.replace_text_in_range(None, key, window, cx);
-            this.flush_terminal();
             this.input_key_up(&KeyUpEvent { keystroke }, window, cx);
         })
     });
@@ -307,7 +306,9 @@ fn selecting_sends_nothing_and_cancel_restores_typing(cx: &mut TestAppContext) {
         })
     });
     // Select mode refuses the mark (input.rs, `is_selecting`).
-    let marked = view.read_with(cx, |this, _| this.terminal.input.composition.marked.clone());
+    let marked = view.read_with(cx, |this, _| {
+        this.input_port.core.composition().marked().clone()
+    });
     assert_eq!(marked, None, "Select mode took a composition");
     let start = cell(&view, cx, 1, 3);
     let path: Vec<_> = (4..=12).map(|row| cell(&view, cx, 2, row)).collect();

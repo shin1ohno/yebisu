@@ -1,4 +1,3 @@
-#![cfg(any())] // PORTING: not adapted to the input port yet
 //! Against a real herdr-core (Herdr 2) in a private home, state and socket,
 //! reached the way the iPad reaches it: `hc connect` speaking the protocol
 //! over its standard input and output. Opt in with
@@ -249,7 +248,6 @@ pub(super) fn type_text(view: &Entity<Smoke>, cx: &mut gpui::VisualTestContext, 
         view.update(cx, |this, cx| {
             this.input_port.focus.focus(window, cx);
             this.sync_input(None, cx);
-            this.terminal.input.fresh_gesture();
             gpui::EntityInputHandler::replace_text_in_range(this, None, text, window, cx);
         })
     });
@@ -261,7 +259,6 @@ pub(super) fn control_d(view: &Entity<Smoke>, cx: &mut gpui::VisualTestContext) 
         view.update(cx, |this, cx| {
             this.input_port.focus.focus(window, cx);
             this.sync_input(None, cx);
-            this.terminal.input.fresh_gesture();
             let keystroke = Keystroke {
                 key: "d".into(),
                 key_char: Some("d".into()),

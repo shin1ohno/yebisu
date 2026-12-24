@@ -62,7 +62,7 @@ fn observe_ready_target(this: &mut Smoke) {
     assert!(
         this.terminal.at_size() && this.handoff.stamp.is_some(),
         "no ready target before the gesture: destination={:?}",
-        this.terminal.input.destination
+        this.terminal.destination()
     );
 }
 
@@ -118,7 +118,7 @@ fn input_sent_while_the_reader_publishes_stays_ahead_of_a_later_request(cx: &mut
         // The reader holds the mailbox while it applies an event, as it did
         // with the scroll surface for the previous barrier on the Mac mini.
         let publishing = inbox.lock().unwrap();
-        let destination = this.terminal.input.destination.clone().unwrap();
+        let destination = this.terminal.destination().clone().unwrap();
         this.send_terminal(GeneratedInput {
             destination: destination.clone(),
             event: ClientPaneInputEvent::TextCommit("typed".into()),
@@ -147,7 +147,7 @@ fn a_target_change_published_during_contention_still_discards_input(cx: &mut Tes
         observe_ready_target(this);
         let inbox = this.terminal.link.inbox.clone();
         let mut publishing = inbox.lock().unwrap();
-        let destination = this.terminal.input.destination.clone().unwrap();
+        let destination = this.terminal.destination().clone().unwrap();
         // The reader completes a publication that ends this destination and
         // keeps the mailbox; the UI has not observed the change.
         publishing.apply(ClientEvent::Disconnected {

@@ -384,7 +384,6 @@ fn new_space_keeps_focus_keys_and_paste_off_the_terminal_wire(cx: &mut gpui::Tes
     let receipts = open_herdr1(&view, cx);
     choose(&view, cx, HerdrKind::Herdr1);
     view.update(cx, |this, cx| {
-        this.terminal.input.fresh_gesture();
         cx.notify();
     });
     cx.run_until_parked();
@@ -459,7 +458,6 @@ fn new_space_owns_keys_and_direct_paste_after_forced_terminal_focus(cx: &mut gpu
             this.input_port.focus.focus(window, cx);
             assert!(this.terminal_has_keys());
             this.terminal.size = None;
-            this.terminal.input.fresh_gesture();
             this.input_key_down(
                 &gpui::KeyDownEvent {
                     keystroke: gpui::Keystroke::parse("up")
@@ -473,7 +471,6 @@ fn new_space_owns_keys_and_direct_paste_after_forced_terminal_focus(cx: &mut gpu
             cx.write_to_clipboard(gpui::ClipboardItem::new_string("must stay local".into()));
             let before = this.input_port.pastes.clipboard_reads;
             this.start_paste(false, cx);
-            this.flush_terminal();
             this.terminal
                 .link
                 .handle
@@ -530,7 +527,6 @@ fn new_space_blocks_direct_core_paste_before_the_peer_fence(cx: &mut gpui::TestA
             .unwrap_or_else(|| panic!("coherent peer destination"));
         // A stale UI callback may still carry the previously displayed address.
         cx.write_to_clipboard(gpui::ClipboardItem::new_string("must stay local".into()));
-        this.terminal.input.fresh_gesture();
         this.sync_input(None, cx);
         this.paste_core(destination.clone(), false, cx);
         let core = this

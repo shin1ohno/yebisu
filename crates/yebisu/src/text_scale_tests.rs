@@ -283,13 +283,13 @@ fn a_composition_takes_the_key_but_keeps_the_size(cx: &mut TestAppContext) {
     let (view, cx, wire) = connected(cx, false);
     received(&view, cx, &wire);
     view.update(cx, |this, _| {
-        this.terminal.input.composition.text = "か".into();
-        this.terminal.input.composition.marked = Some(0..1);
+        this.composed() = "か".into();
+        this.input_port.core.composition().marked() = Some(0..1);
     });
     press(cx, "cmd-=");
     assert_eq!(shown(&view, cx), 100);
     view.update(cx, |this, _| {
-        assert_eq!(this.terminal.input.composition.text, "か");
+        assert_eq!(this.composed(), "か");
         this.terminal.input.composition = Default::default();
     });
     assert_eq!(received(&view, cx, &wire), "");

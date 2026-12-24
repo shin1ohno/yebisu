@@ -152,11 +152,9 @@ fn tab_and_pane_commands_fence_focus_resize_and_input_before_api_reply(cx: &mut 
             t.resize_if_ready(ConnectOptions::default());
             assert!(t.size.is_none());
             this.sync_input(None, cx);
-            this.terminal.input.fresh_gesture();
             assert!(this.terminal.input.commit("must not replay").is_none());
             this.terminal.input.mark("旧かな", None);
-            assert!(this.terminal.input.composition.text.is_empty());
-            this.flush_terminal();
+            assert!(this.composed().is_empty());
             assert!(this.run_action(Command::Tab).is_err());
             let g = this.terminal.link.generation;
             assert!(this.focus_tab("sandbox", "w1:t1", "boot-v1", g).is_err());
@@ -173,7 +171,6 @@ fn tab_and_pane_commands_fence_focus_resize_and_input_before_api_reply(cx: &mut 
         ready(&view, cx);
         view.update(cx, |this, _| {
             this.sync_input(None, cx);
-            this.terminal.input.fresh_gesture();
             assert!(this.terminal.input.next().is_none());
             assert!(this.terminal.input.commit("fresh").is_some());
             assert_ne!(
@@ -545,11 +542,7 @@ fn palette_escape_sequence(cx: &mut TestAppContext, lose_release: bool) {
             );
             std::thread::sleep(Duration::from_millis(5));
         }
-        view.update(cx, |this, _| {
-            if this.terminal.input.requires_gesture() {
-                this.controlled_text_retirement();
-            }
-        });
+        view.update(cx, |this, _| if this.terminal.input.requires_gesture() {});
         cx.run_until_parked();
         // The view may report size or focus; no semantic input may reach the wire.
         while let Ok(message) = receipts.recv_timeout(Duration::from_millis(120)) {

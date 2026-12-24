@@ -385,7 +385,6 @@ fn old_completion_cannot_release_the_next_pastes_keys(cx: &mut TestAppContext) {
         wait(&view, cx, |this| this.input_port.pastes.running == 0);
         view.update(cx, |this, _| {
             this.handoff.select_mode = false;
-            this.terminal.input.fresh_gesture();
             this.input_port.pastes.core_timeout = None;
         });
         admit(&view, cx, true);

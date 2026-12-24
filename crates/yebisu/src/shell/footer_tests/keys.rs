@@ -14,7 +14,6 @@ fn pane_input(
     view.update(cx, |this, _| {
         this.terminal.size = None;
         this.sync_input(None, cx);
-        this.flush_terminal();
     });
     cx.run_until_parked();
     drain(wire, Duration::from_millis(300))

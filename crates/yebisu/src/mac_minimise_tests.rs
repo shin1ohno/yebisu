@@ -219,9 +219,8 @@ fn a_minimised_mac_window_keeps_every_link_and_the_typed_text(cx: &mut TestAppCo
         let before = update(window, cx, |this, cx| {
             this.redial.enabled = true;
             this.sync_input(None, cx);
-            this.terminal.input.fresh_gesture();
             this.terminal.input.mark("かな", None);
-            assert_eq!(this.terminal.input.composition.text, "かな");
+            assert_eq!(this.composed(), "かな");
             let before = links(this);
             send(this, MINIMISE, cx);
             before
@@ -233,7 +232,7 @@ fn a_minimised_mac_window_keeps_every_link_and_the_typed_text(cx: &mut TestAppCo
             send(this, RESTORE, cx);
             assert_eq!(links(this), before, "back");
             assert!(!this.terminal.needs_focus, "the return took the focus");
-            assert_eq!(this.terminal.input.composition.text, "かな");
+            assert_eq!(this.composed(), "かな");
             for terminal in this.board.terminals(&this.terminal) {
                 assert!(!terminal.reconnect.suspended);
                 assert!(terminal.live.connected);

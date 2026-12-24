@@ -266,7 +266,6 @@ fn host_switch_drops_queued_input_and_late_composition(cx: &mut gpui::TestAppCon
         let mut state = live();
         state.apply(ClientEvent::Surface(Arc::new(crate::mock_peer::surface(7))));
         this.terminal.input.sync(&state, 1, None);
-        this.terminal.input.fresh_gesture();
         let event = this
             .terminal
             .input
@@ -278,9 +277,8 @@ fn host_switch_drops_queued_input_and_late_composition(cx: &mut gpui::TestAppCon
         this.select_host("A");
         this.terminal.input.sync(&state, 1, None);
         assert!(this.terminal.input.next().is_none());
-        assert!(this.terminal.input.composition.text.is_empty());
+        assert!(this.composed().is_empty());
         assert!(this.terminal.input.commit("late IME").is_none());
-        this.terminal.input.fresh_gesture();
         assert!(this.terminal.input.commit("fresh").is_some());
     });
 }
@@ -334,7 +332,6 @@ fn navigation_barrier_discards_input_before_daemon_ack(cx: &mut gpui::TestAppCon
             .lock()
             .unwrap_or_else(|e| panic!("lock: {e}")) = state.clone();
         this.terminal.input.sync(&state, 0, None);
-        this.terminal.input.fresh_gesture();
         let queued = this
             .terminal
             .input
@@ -348,7 +345,6 @@ fn navigation_barrier_discards_input_before_daemon_ack(cx: &mut gpui::TestAppCon
             request: "request-1".into(),
         });
         this.sync_input(None, cx);
-        this.terminal.input.fresh_gesture();
         assert!(this.terminal.input.commit("while pending").is_none());
         this.terminal.navigating = None;
         this.sync_input(None, cx);
@@ -475,7 +471,6 @@ fn successful_move_then_other_focus_before_single_poll_releases_input() {
     finish_navigation(&mut terminal);
     assert!(terminal.navigating.is_none());
     terminal.input.sync(&terminal.live, 0, None);
-    terminal.input.fresh_gesture();
     assert!(terminal.input.commit("resumed").is_some());
 }
 

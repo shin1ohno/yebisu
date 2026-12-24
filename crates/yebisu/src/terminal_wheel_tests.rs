@@ -550,7 +550,7 @@ fn find_composition_and_unready_input_keep_the_wheel(cx: &mut TestAppContext) {
     let cases: [(&str, Set); 4] = [
         ("find", |this, on| this.find_handoff.paused = on),
         ("composition", |this, on| {
-            this.terminal.input.composition.marked = on.then_some(0..1);
+            this.input_port.core.composition().marked() = on.then_some(0..1);
         }),
         ("size hold", |this, on| {
             this.terminal.input.hold_for_size(on)
@@ -597,7 +597,6 @@ fn mark(view: &Entity<Smoke>, cx: &mut VisualTestContext, text: &str) {
             this.input_port.focus.focus(window, cx);
             this.terminal.size = None;
             this.sync_input(None, cx);
-            this.terminal.input.fresh_gesture();
             gpui::EntityInputHandler::replace_and_mark_text_in_range(
                 this, None, text, None, window, cx,
             );

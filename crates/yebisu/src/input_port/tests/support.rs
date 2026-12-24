@@ -4,7 +4,10 @@ use gpui::{
     Entity, EntityInputHandler, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton,
     PlatformInput, TestAppContext, VisualTestContext, point, px, size,
 };
-use sheprd_client::protocol::{ClientKeyCode, ClientKeyKind, ClientMessage, ClientPaneInputEvent};
+use sheprd_client::{
+    Client,
+    protocol::{ClientKeyCode, ClientKeyKind, ClientMessage, ClientPaneInputEvent},
+};
 use std::{
     sync::mpsc::Receiver,
     time::{Duration, Instant},
@@ -13,40 +16,101 @@ use std::{
 pub(crate) struct Desk<'a> {
     pub(crate) view: Entity<Smoke>,
     pub(crate) cx: &'a mut VisualTestContext,
-    wire: Receiver<ClientMessage>,
+    pub(crate) wire: Receiver<ClientMessage>,
 }
 
 /// A window with the peer's terminal in it, drawn at its size.
 pub(crate) fn terminal(cx: &mut TestAppContext) -> Desk<'_> {
+    let (client, wire) = mock_peer::connect_recorded(1).unwrap_or_else(|e| panic!("peer: {e}"));
+    terminal_on(cx, client, wire)
+}
+
+/// As `terminal`, with a connection the test made.
+pub(crate) fn terminal_on(
+    cx: &mut TestAppContext,
+    client: Client,
+    wire: Receiver<ClientMessage>,
+) -> Desk<'_> {
     let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
     cx.simulate_resize(size(px(1200.), px(1000.)));
-    let (client, wire) = mock_peer::connect_recorded(1).unwrap_or_else(|e| panic!("peer: {e}"));
-    view.update(cx, |this, _| {
+    cx.update(|window, _| window.activate_window());
+    let mut desk = Desk { view, cx, wire };
+    desk.view.update(desk.cx, |this, _| {
         this.select_host("sandbox");
-        let generation = this.terminal.link.reset();
-        this.terminal.link.install(generation, Ok(client));
         this.terminal.open = true;
     });
-    let mut desk = Desk { view, cx, wire };
-    desk.until("the first frame", |this| {
-        matches!(
-            this.input_port.core.world().dest,
-            yebisu_input::Dest::Live(_)
-        )
-    });
+    desk.install(client);
+    desk.fit();
     desk
 }
 
 impl Desk<'_> {
+    /// Gives the shown view this connection and waits for its first frame.
+    pub(crate) fn install(&mut self, client: Client) {
+        self.view.update(self.cx, |this, _| {
+            let generation = this.terminal.link.reset();
+            this.terminal.link.install(generation, Ok(client));
+        });
+        self.until("the first frame", |this| {
+            this.terminal.destination().is_some()
+        });
+    }
+    /// Gives the window the size in which the terminal has the peer's 80 by 24
+    /// cells: the peer keeps its size whatever it is asked for.
+    pub(crate) fn fit(&mut self) {
+        let mut window = size(px(1200.), px(1000.));
+        for _ in 0..4 {
+            self.frames();
+            let (asked, g) = self.view.update(self.cx, |this, _| {
+                (this.terminal.size, this.terminal.geometry)
+            });
+            let Some(asked) = asked.map(|options| options.surface_size) else {
+                panic!("the window asked for no size");
+            };
+            if (asked.cols, asked.rows) == (80, 24) {
+                self.until("the terminal at its size", |this| this.typing_is_live());
+                return;
+            }
+            window.width += px((80. - f32::from(asked.cols)) * g.cell_width);
+            window.height += px((24. - f32::from(asked.rows)) * g.cell_height);
+            self.cx.simulate_resize(window);
+        }
+        panic!("no window of {window:?} fits the peer's terminal");
+    }
+    /// The peer the shown view dials next; its wire is read from then on.
+    pub(crate) fn next_peer(&mut self) -> Client {
+        self.next_peer_keeping_the_old().0
+    }
+    /// As `next_peer`, with the wire that was read before.
+    pub(crate) fn next_peer_keeping_the_old(&mut self) -> (Client, Receiver<ClientMessage>) {
+        let (client, wire) = mock_peer::connect_recorded(1).unwrap_or_else(|e| panic!("peer: {e}"));
+        (client, std::mem::replace(&mut self.wire, wire))
+    }
+    /// A sheet comes and goes: the place of a composition is gone meanwhile.
+    pub(crate) fn settings_and_back(&mut self) {
+        self.update(|this, window, cx| this.begin_settings_modal(window, cx));
+        self.update(|this, window, cx| this.end_settings_modal(window, cx));
+    }
+    /// Another pane, as a tap on its row asks for it.
+    pub(crate) fn switch_to(&mut self, pane: &str) {
+        self.update(|this, _, _| {
+            let generation = this.terminal.link.generation;
+            this.navigate_board(
+                "sandbox",
+                crate::board::Target::Agent(pane.into()),
+                "boot-v1",
+                generation,
+            )
+            .unwrap_or_else(|e| panic!("switch: {e}"));
+        });
+    }
+
     /// Polls as the app does until `ready`.
     pub(crate) fn until(&mut self, what: &str, mut ready: impl FnMut(&Smoke) -> bool) {
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
             self.cx.run_until_parked();
             let done = self.view.update(self.cx, |this, cx| {
-                // The peer keeps its size, so no frame ever has the one this
-                // window asks for.
-                this.terminal.size = None;
                 this.poll_terminal(cx);
                 ready(this)
             });
@@ -99,7 +163,9 @@ impl Desk<'_> {
                 prefer_character_input: false,
             };
             let result = window.dispatch_event(PlatformInput::KeyDown(event), cx);
+            let composing = !self.view.read(cx).composed().is_empty();
             if result.propagate
+                && !composing // the input source has the key
                 && let Some(text) = &keystroke.key_char
                 && !keystroke.modifiers.platform
                 && !keystroke.modifiers.control

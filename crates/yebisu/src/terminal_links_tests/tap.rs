@@ -118,7 +118,6 @@ pub(super) fn received(
     view.update(cx, |this, _| {
         this.terminal.size = None;
         this.sync_input(None, cx);
-        this.flush_terminal();
         this.terminal
             .link
             .handle

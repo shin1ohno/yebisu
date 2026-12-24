@@ -34,7 +34,6 @@ fn f19_h1_modal_cancels_after_validation_before_actual_publication(cx: &mut Test
             this.terminal.size = None;
             this.input_port.focus.focus(window, cx);
             this.sync_input(None, cx);
-            this.terminal.input.fresh_gesture();
             this.replace_text_in_range(None, "before", window, cx);
             this.input_port.pastes.publication_gate = Some(gate);
             this.start_paste(false, cx);
@@ -134,18 +133,16 @@ fn a_queued_core_paste_arrives_once_though_a_modal_opened(cx: &mut TestAppContex
             this.terminal.size = None;
             this.input_port.focus.focus(window, cx);
             this.sync_input(None, cx);
-            this.terminal.input.fresh_gesture();
             this.start_paste(false, cx);
             assert_eq!(this.input_port.pastes.clipboard_reads, 1);
             this.replace_and_mark_text_in_range(None, "old composition", Some(0..1), window, cx);
             this.begin_settings_modal(window, cx);
-            assert!(this.terminal.input.composition.text.is_empty());
+            assert!(this.composed().is_empty());
             this.replace_text_in_range(None, "modal leak", window, cx);
             this.end_settings_modal(window, cx);
             this.terminal.size = None;
             this.sync_input(None, cx);
             this.input_port.focus.focus(window, cx);
-            this.terminal.input.fresh_gesture();
             this.replace_text_in_range(None, "after-barrier", window, cx);
         })
     });
