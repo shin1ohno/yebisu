@@ -46,12 +46,18 @@ pub struct Stage {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "do", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Act {
-    /// Shows the terminal of a practice host (`h1`, `h1b`, `h2`, `h2b`).
+    /// Shows the terminal of a practice host (`h1`, `h1b`, `h2`, `h2b`) as
+    /// every gesture starts: an empty prompt in pane `p1`, which has the
+    /// focus, no key reports, no popup and no fault left from before. A
+    /// repeated gesture opens it again.
     Open { host: String },
     /// Types a line into the practice shell from the host's side.
     Shell { host: String, line: String },
     /// Prints text on a pane without a shell.
     Print { host: String, text: String },
+    /// Moves the prompt right until `left` columns remain before the edge of
+    /// the pane, so a short text reaches the edge on every iPad.
+    Indent { host: String, left: u16 },
     /// Sets one of yebisu's own options for this gesture.
     Set {
         option: String,
@@ -221,6 +227,12 @@ impl Catalog {
 
     fn validate(&self) -> Result<()> {
         let refuse = |why: String| Err(Error::Catalog(why));
+        let mut stages = BTreeSet::new();
+        for stage in &self.stages {
+            if !stages.insert(&stage.id) {
+                return refuse(format!("stage {} appears twice", stage.id));
+            }
+        }
         let mut ids = BTreeSet::new();
         let mut last_stage = 0;
         for gesture in &self.gestures {
@@ -238,6 +250,7 @@ impl Catalog {
             if gesture.claims.is_empty() || gesture.steps.is_empty() || gesture.seconds == 0 {
                 return refuse(format!("{id}: needs steps, claims and a planned time"));
             }
+            gesture.validate_questions()?;
             for claim in &gesture.claims {
                 gesture.validate_claim(claim)?;
             }
@@ -247,6 +260,35 @@ impl Catalog {
 }
 
 impl Gesture {
+    fn validate_questions(&self) -> Result<()> {
+        let mut ids = BTreeSet::new();
+        for question in &self.questions {
+            let refuse = |why: &str| {
+                Err(Error::Catalog(format!(
+                    "{}: question {} {why}",
+                    self.id, question.id
+                )))
+            };
+            if !ids.insert(&question.id) {
+                return refuse("appears twice");
+            }
+            let choices: BTreeSet<&str> = question.choices.iter().map(|c| c.id.as_str()).collect();
+            if choices.len() != question.choices.len() {
+                return refuse("offers a choice twice");
+            }
+            if choices.len() < 2 {
+                return refuse("offers no choice");
+            }
+            let read = self.claims.iter().flat_map(|claim| &claim.checks).any(
+                |check| matches!(check, Check::Answer { question: id, .. } if *id == question.id),
+            );
+            if !read {
+                return refuse("is asked for no claim");
+            }
+        }
+        Ok(())
+    }
+
     fn validate_claim(&self, claim: &Claim) -> Result<()> {
         let refuse = |why: &str| {
             Err(Error::Catalog(format!(
@@ -260,6 +302,9 @@ impl Gesture {
         if claim.checks.is_empty() {
             return refuse("has no check");
         }
+        if claim.checks.iter().any(Check::asks_nothing) {
+            return refuse("counts to zero, which nothing can show");
+        }
         let answers = claim
             .checks
             .iter()
@@ -271,20 +316,43 @@ impl Gesture {
         if claim.source != Source::Eye && answers > 0 {
             return refuse("reads an answer, so its source is the eye");
         }
+        if answers == claim.checks.len() {
+            // Rule 2: an answer can be given without having done anything.
+            return refuse("reads an answer but not whether the gesture was done");
+        }
+        if claim.source == Source::Hand
+            && claim
+                .checks
+                .iter()
+                .all(|check| matches!(check, Check::Auto { .. }))
+        {
+            return refuse("needs the hand but only runs by itself");
+        }
         for check in &claim.checks {
-            if let Check::Answer { question, is } = check {
-                let Some(question) = self.questions.iter().find(|q| q.id == *question) else {
-                    return refuse("reads a question the gesture does not ask");
-                };
-                if !is
-                    .iter()
-                    .all(|choice| question.choices.iter().any(|c| c.id == *choice))
-                {
-                    return refuse("accepts a choice the question does not offer");
-                }
-                if is.len() >= question.choices.len() {
-                    return refuse("accepts every choice, so it cannot fail");
-                }
+            let Check::Answer {
+                question,
+                is,
+                unsure,
+            } = check
+            else {
+                continue;
+            };
+            let Some(question) = self.questions.iter().find(|q| q.id == *question) else {
+                return refuse("reads a question the gesture does not ask");
+            };
+            let offered = |choice: &String| question.choices.iter().any(|c| c.id == *choice);
+            if !is.iter().chain(unsure).all(offered) {
+                return refuse("accepts a choice the question does not offer");
+            }
+            if is.is_empty() {
+                return refuse("accepts no choice, so it cannot pass");
+            }
+            let settled: BTreeSet<&String> = is.iter().chain(unsure).collect();
+            if settled.len() < is.len() + unsure.len() {
+                return refuse("reads one choice in two ways");
+            }
+            if settled.len() >= question.choices.len() {
+                return refuse("accepts every choice, so it cannot fail");
             }
         }
         Ok(())

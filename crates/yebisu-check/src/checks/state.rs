@@ -1,18 +1,18 @@
 //! Checks about how often, in which order and around what something happened.
 use super::{Fact, Pattern, Seen, Times, Verdict};
-use crate::event::{Event, KeyPhase, Stamped};
+use crate::event::{Event, Stamped};
 use serde_json::{Value, json};
 
 pub(super) fn seen(seen: &Seen<'_>, what: &Pattern, times: Times) -> Verdict {
     let hits = seen.hits(what);
     match times {
+        // Nothing would be needed to pass: use `never`, which has a stimulus.
+        Times::Exactly(0) | Times::AtLeast(0) => Verdict::Pending,
         Times::Exactly(n) if hits.len() > n => Verdict::fail(
             format!("happened {} times, wanted {n}", hits.len()),
             hits.iter().map(|hit| seen.seq(*hit)),
         ),
         Times::Exactly(n) | Times::AtLeast(n) if hits.len() < n => Verdict::Pending,
-        // "Exactly 0" needs a stimulus: use `never`.
-        Times::Exactly(0) => Verdict::Pending,
         _ => Verdict::Pass,
     }
 }
@@ -51,7 +51,14 @@ pub(super) fn follows(
             next += 1;
         }
         let Some(effect) = effects.get(next) else {
-            return Verdict::Pending;
+            let waited = seen.now.saturating_sub(seen.events[cause].ms);
+            return match ms {
+                Some(ms) if waited > ms => Verdict::fail(
+                    format!("nothing followed within {ms} ms"),
+                    [seen.seq(cause)],
+                ),
+                _ => Verdict::Pending,
+            };
         };
         let took = seen.events[*effect].ms - seen.events[cause].ms;
         if ms.is_some_and(|ms| took > ms) {
@@ -65,41 +72,44 @@ pub(super) fn follows(
     Verdict::Pass
 }
 
-/// The last value of a fact in `events`, as JSON; `None` when never recorded.
+/// The value of a fact that `event` carries, as JSON.
+fn carried(fact: &Fact, event: &Event) -> Option<Value> {
+    match (fact, event) {
+        (Fact::Rows, Event::Geometry { rows, .. }) => Some(json!(rows)),
+        (Fact::Columns, Event::Geometry { columns, .. }) => Some(json!(columns)),
+        (
+            Fact::Composition,
+            Event::Mark {
+                text,
+                selected,
+                accepted: true,
+                ..
+            },
+        ) if !text.is_empty() => Some(json!([text, selected])),
+        (Fact::Composition, Event::Mark { .. } | Event::Commit { .. } | Event::Discard { .. }) => {
+            Some(json!(["", null]))
+        }
+        (Fact::Focus, Event::Focus { field, takes_text }) => Some(json!([field, takes_text])),
+        (Fact::Selection, Event::Selection { text, .. }) => Some(json!(text)),
+        (
+            Fact::Generation(host),
+            Event::Link {
+                host: at,
+                generation,
+                ..
+            },
+        ) if host == at => Some(json!(generation)),
+        (Fact::Screen(key), Event::Screen { key: at, value }) if key == at => Some(value.clone()),
+        _ => None,
+    }
+}
+
+/// The last value of a fact in `events`; `None` when never recorded.
 fn value(fact: &Fact, events: &[Stamped]) -> Option<Value> {
     events
         .iter()
         .rev()
-        .find_map(|event| match (fact, &event.event) {
-            (Fact::Rows, Event::Geometry { rows, .. }) => Some(json!(rows)),
-            (Fact::Columns, Event::Geometry { columns, .. }) => Some(json!(columns)),
-            (
-                Fact::Composition,
-                Event::Mark {
-                    text,
-                    selected,
-                    accepted: true,
-                    ..
-                },
-            ) => Some(json!([text, selected])),
-            (Fact::Composition, Event::Commit { .. } | Event::Discard { .. }) => {
-                Some(json!(["", null]))
-            }
-            (Fact::Focus, Event::Focus { field, takes_text }) => Some(json!([field, takes_text])),
-            (Fact::Selection, Event::Selection { text, .. }) => Some(json!(text)),
-            (
-                Fact::Generation(host),
-                Event::Link {
-                    host: at,
-                    generation,
-                    ..
-                },
-            ) if host == at => Some(json!(generation)),
-            (Fact::Screen(key), Event::Screen { key: at, value }) if key == at => {
-                Some(value.clone())
-            }
-            _ => None,
-        })
+        .find_map(|event| carried(fact, &event.event))
 }
 
 /// The fact before the event at `index` of the gesture.
@@ -107,23 +117,50 @@ fn before(seen: &Seen<'_>, fact: &Fact, index: usize) -> Option<Value> {
     value(fact, &seen.events[..index]).or_else(|| value(fact, seen.before))
 }
 
-pub(super) fn kept(seen: &Seen<'_>, fact: &Fact, across: &Pattern) -> Verdict {
+pub(super) fn kept(
+    seen: &Seen<'_>,
+    fact: &Fact,
+    across: &Pattern,
+    until: Option<&Pattern>,
+) -> Verdict {
     let hits = seen.hits(across);
     if hits.is_empty() {
         return Verdict::Pending;
     }
-    for hit in hits {
+    let ends = until.map(|until| seen.hits(until));
+    let mut open = false;
+    for (index, hit) in hits.iter().copied().enumerate() {
         let Some(old) = before(seen, fact, hit) else {
             return Verdict::Pending;
         };
-        // The event itself may carry the fact (a geometry with its rows).
-        if let Some(new) = value(fact, &seen.events[hit..])
-            && new != old
-        {
-            return Verdict::fail(format!("was {old}, became {new}"), [seen.seq(hit)]);
+        let end = ends
+            .iter()
+            .flatten()
+            .copied()
+            .find(|end| *end > hit)
+            .into_iter()
+            .chain(hits.get(index + 1).copied())
+            .min();
+        open = ends.is_some() && end.is_none();
+        // Every value counts, not only the last: a terminal that shrinks and
+        // grows again was not kept. The event itself may carry the fact (a
+        // geometry with its rows).
+        for event in &seen.events[hit..end.unwrap_or(seen.events.len())] {
+            if let Some(new) = carried(fact, &event.event)
+                && new != old
+            {
+                return Verdict::fail(
+                    format!("was {old}, became {new}"),
+                    [seen.seq(hit), event.seq],
+                );
+            }
         }
     }
-    Verdict::Pass
+    if open {
+        Verdict::Pending
+    } else {
+        Verdict::Pass
+    }
 }
 
 pub(super) fn changed(seen: &Seen<'_>, fact: &Fact, across: &Pattern) -> Verdict {
@@ -167,41 +204,12 @@ pub(super) fn moved(seen: &Seen<'_>, fact: &Fact, fewer: bool, across: &Pattern)
     }
 }
 
-pub(super) fn repeats(seen: &Seen<'_>, chord: &str, min: usize) -> Verdict {
-    let mut held = false;
-    let mut count = 0;
-    let mut done = false;
-    for event in seen.events {
-        let Event::Key {
-            phase, chord: key, ..
-        } = &event.event
-        else {
-            continue;
-        };
-        if key != chord {
-            continue;
-        }
-        match phase {
-            KeyPhase::Down => {
-                held = true;
-                count = 0;
-            }
-            KeyPhase::Repeat if held => count += 1,
-            KeyPhase::Repeat => return Verdict::fail("repeated after the release", [event.seq]),
-            KeyPhase::Up => {
-                done |= held && count >= min;
-                held = false;
-            }
-        }
-    }
-    if done && !held {
-        Verdict::Pass
-    } else {
-        Verdict::Pending
-    }
-}
-
-pub(super) fn answer(seen: &Seen<'_>, question: &str, wanted: &[String]) -> Verdict {
+pub(super) fn answer(
+    seen: &Seen<'_>,
+    question: &str,
+    wanted: &[String],
+    unsure: &[String],
+) -> Verdict {
     let last = seen
         .events
         .iter()
@@ -216,6 +224,7 @@ pub(super) fn answer(seen: &Seen<'_>, question: &str, wanted: &[String]) -> Verd
     match last {
         None => Verdict::Pending,
         Some((_, choice)) if wanted.contains(choice) => Verdict::Pass,
+        Some((_, choice)) if unsure.contains(choice) => Verdict::Pending,
         Some((seq, choice)) => Verdict::fail(format!("the owner saw: {choice}"), [seq]),
     }
 }

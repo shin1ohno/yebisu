@@ -1,9 +1,17 @@
 //! Patterns name an event in the catalog.
 use super::Seen;
 use crate::event::{
-    Event, Field, KeyPhase, LinkState, Origin, Phase, Placement, Pointer, TouchPhase,
+    Event, Field, KeyPhase, LinkState, Origin, Phase, Placement, Pointer, TouchPhase, base, chord,
 };
 use serde::{Deserialize, Serialize};
+
+/// Which side of the window is the longer one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Orientation {
+    Portrait,
+    Landscape,
+}
 
 /// An event to look for. Fields left out match anything.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -37,9 +45,12 @@ pub enum Pattern {
         #[serde(default)]
         command: Option<String>,
     },
-    /// Any key press from this origin.
+    /// Any key from this origin: a press, or `phase`. While marked text is
+    /// open only the `up` shows (see [`Event::Key`]).
     AnyKey {
         origin: Origin,
+        #[serde(default)]
+        phase: Option<KeyPhase>,
     },
     /// A practice host received input (text, key, paste, image).
     AnyInput,
@@ -76,6 +87,10 @@ pub enum Pattern {
     },
     /// The window changed between portrait and landscape.
     Rotated,
+    /// The window turned to this orientation from the other one.
+    Turned {
+        to: Orientation,
+    },
     /// The window's size changed at all.
     Resized,
     /// The window became narrower than this many points.
@@ -117,6 +132,12 @@ pub enum Pattern {
     },
 }
 
+/// A key-up is the key's, whatever modifiers are still held.
+fn same_key(wanted: &str, found: &str, phase: KeyPhase) -> bool {
+    let (wanted, found) = (chord(wanted), chord(found));
+    wanted == found || (phase == KeyPhase::Up && base(&wanted) == base(&found))
+}
+
 fn is<T: PartialEq>(wanted: Option<&T>, found: &T) -> bool {
     wanted.is_none_or(|wanted| wanted == found)
 }
@@ -147,12 +168,19 @@ pub(super) fn hits(seen: &Seen<'_>, pattern: &Pattern) -> Vec<usize> {
         let event = &stamped.event;
         let hit = match (pattern, event) {
             (
-                Pattern::Rotated | Pattern::Resized | Pattern::NarrowerThan { .. },
+                Pattern::Rotated
+                | Pattern::Turned { .. }
+                | Pattern::Resized
+                | Pattern::NarrowerThan { .. },
                 Event::Geometry { width, height, .. },
             ) => {
                 let old = size.replace((*width, *height));
                 old.is_some_and(|(w, h)| match pattern {
                     Pattern::Rotated => (w > h) != (width > height),
+                    Pattern::Turned { to } => {
+                        (w > h) != (width > height)
+                            && (width > height) == (*to == Orientation::Landscape)
+                    }
                     Pattern::NarrowerThan { points } => w >= *points && width < points,
                     _ => (w, h) != (*width, *height),
                 })
@@ -189,14 +217,12 @@ fn plain(pattern: &Pattern, event: &Event) -> bool {
             Pattern::Committed { field },
             Event::Commit {
                 field: at,
+                text,
                 composing: true,
                 accepted: true,
-                ..
             },
-        )
-        | (Pattern::Discarded { field }, Event::Discard { field: at, .. }) => {
-            is(field.as_ref(), at)
-        }
+        ) => !text.is_empty() && is(field.as_ref(), at),
+        (Pattern::Discarded { field }, Event::Discard { field: at, .. }) => is(field.as_ref(), at),
         (
             Pattern::Key {
                 chord,
@@ -211,7 +237,7 @@ fn plain(pattern: &Pattern, event: &Event) -> bool {
                 outcome,
             },
         ) => {
-            chord == pressed
+            same_key(chord, pressed, *now)
                 && is(phase.as_ref(), now)
                 && is(origin.as_ref(), from)
                 && command.as_ref().is_none_or(
@@ -219,13 +245,13 @@ fn plain(pattern: &Pattern, event: &Event) -> bool {
                 )
         }
         (
-            Pattern::AnyKey { origin },
+            Pattern::AnyKey { origin, phase },
             Event::Key {
-                phase: KeyPhase::Down,
+                phase: now,
                 origin: from,
                 ..
             },
-        ) => origin == from,
+        ) => origin == from && phase.unwrap_or(KeyPhase::Down) == *now,
         (Pattern::Pasted { text }, Event::Received { what, .. }) => {
             matches!(what, crate::event::Received::Paste(got) if is(text.as_ref(), got))
         }

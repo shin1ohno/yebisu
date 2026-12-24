@@ -1,22 +1,117 @@
 //! Checks about marked text: its clause, where the candidate window was told
 //! to go, and what became of it.
-use super::{Pattern, Seen, Verdict};
-use crate::event::{Event, Field, Received};
+use super::{LOST_MS, Pattern, Seen, Verdict, keys::causal, stream};
+use crate::event::{Event, Field, KeyPhase, Origin, Outcome, Received, Rect, Stamped, base, chord};
+
+/// A clause that stood this long was looked at, so UIKit had to be told where
+/// it is; the hand may pass over others faster than UIKit asks.
+const STOOD_MS: u64 = 500;
+/// A press that both cancels a composition and reaches the terminal does so in
+/// one go; the next press of a hand comes later than this.
+const SAME_PRESS_MS: u64 = 60;
+/// While marked text is open only the release of a key shows, within this time
+/// of what its press did.
+const TAP_MS: u64 = 1000;
+
+type Clause = Option<(usize, usize)>;
 
 fn utf16(text: &str) -> usize {
     text.encode_utf16().count()
 }
 
+/// The part of `text` between two UTF-16 positions; `None` when one of them is
+/// not between two characters.
+fn slice(text: &str, start: usize, end: usize) -> Option<&str> {
+    let byte = |wanted: usize| {
+        let mut units = 0;
+        for (index, char) in text.char_indices() {
+            if units == wanted {
+                return Some(index);
+            }
+            units += char.len_utf16();
+        }
+        (units == wanted).then_some(text.len())
+    };
+    text.get(byte(start)?..byte(end)?)
+}
+
 /// A clause that is neither the whole text nor touching its end.
-fn is_middle(text: &str, clause: Option<(usize, usize)>) -> bool {
+fn is_middle(text: &str, clause: Clause) -> bool {
     clause.is_some_and(|(start, end)| start > 0 && start < end && end < utf16(text))
 }
 
-pub(super) fn middle_clause(seen: &Seen<'_>, wanted: Field) -> Verdict {
-    let found = seen.events.iter().any(|event| {
-        matches!(&event.event, Event::Mark { field, text, selected, accepted: true }
-            if *field == wanted && is_middle(text, *selected))
-    });
+/// What happened to the marked text of a field, however UIKit reported it.
+enum Step<'a> {
+    /// The marked text is now this.
+    Shown { text: &'a str, clause: Clause },
+    /// It was confirmed as this and left for its field.
+    Confirmed(&'a str),
+    /// The input method ended it without a text.
+    Cancelled,
+    /// yebisu threw it away.
+    Discarded(&'a str),
+    /// yebisu refused marked text or a confirmation.
+    Refused,
+    /// Text without marked text: typed, or handed over a second time.
+    Plain(&'a str),
+}
+
+fn step(event: &Event, wanted: Field) -> Option<Step<'_>> {
+    Some(match event {
+        Event::Mark {
+            field,
+            text,
+            selected,
+            accepted,
+        } if *field == wanted => match (text.as_str(), accepted) {
+            ("", _) => Step::Cancelled,
+            (text, true) => Step::Shown {
+                text,
+                clause: *selected,
+            },
+            (_, false) => Step::Refused,
+        },
+        Event::Commit {
+            field,
+            text,
+            composing,
+            accepted,
+        } if *field == wanted => match (text.as_str(), composing, accepted) {
+            ("", true, _) => Step::Cancelled,
+            ("", false, _) => return None,
+            (_, _, false) => Step::Refused,
+            (text, true, true) => Step::Confirmed(text),
+            (text, false, true) => Step::Plain(text),
+        },
+        Event::Discard { field, why } if *field == wanted => Step::Discarded(why),
+        _ => return None,
+    })
+}
+
+/// The steps of one field's marked text with the events that brought them.
+fn steps<'a>(seen: &Seen<'a>, field: Field) -> impl Iterator<Item = (&'a Stamped, Step<'a>)> {
+    seen.events
+        .iter()
+        .filter_map(move |event| Some((event, step(&event.event, field)?)))
+}
+
+/// The text a host received with this event.
+fn text_in(event: &Event) -> Option<String> {
+    let Event::Received { what, .. } = event else {
+        return None;
+    };
+    match what {
+        Received::Text(text) => Some(text.clone()),
+        Received::Key { chord: name, phase } if *phase != KeyPhase::Up => {
+            stream::typed(&chord(name)).map(String::from)
+        }
+        _ => None,
+    }
+}
+
+pub(super) fn middle_clause(seen: &Seen<'_>, field: Field) -> Verdict {
+    let found = steps(seen, field)
+        .any(|(_, step)| matches!(step, Step::Shown { text, clause } if is_middle(text, clause)));
     if found {
         Verdict::Pass
     } else {
@@ -24,141 +119,292 @@ pub(super) fn middle_clause(seen: &Seen<'_>, wanted: Field) -> Verdict {
     }
 }
 
-/// The offered place must be the painted place of the same range. A place that
-/// is right only because the clause is at the end of the text proves nothing,
-/// so a middle clause must have been asked for.
-pub(super) fn candidate_on_clause(seen: &Seen<'_>, slack: f32) -> Verdict {
-    let mut clause = None;
-    let mut proved = false;
-    for event in seen.events {
-        match &event.event {
-            Event::Mark {
-                text,
-                selected,
-                accepted: true,
-                ..
-            } => {
-                clause = selected.filter(|_| is_middle(text, *selected));
+/// A middle clause on the screen, while nothing about it changed.
+struct Stood {
+    range: (usize, usize),
+    since: u64,
+    until: Option<u64>,
+    proved: bool,
+    /// Its drawn place was near the right edge.
+    near: bool,
+}
+
+impl Stood {
+    fn new(range: (usize, usize), since: u64) -> Self {
+        Self {
+            range,
+            since,
+            until: None,
+            proved: false,
+            near: false,
+        }
+    }
+}
+
+/// The offered place must be the drawn place of the same range, every time. A
+/// place that is right only because the clause is at the end of the text, or
+/// because UIKit asked about something else, proves nothing: each middle
+/// clause that stood for a moment must have been asked for, and after each
+/// `after` again, because the grid is another one.
+pub(super) fn candidate_on_clause(
+    seen: &Seen<'_>,
+    slack: f32,
+    after: Option<&Pattern>,
+    edge: Option<f32>,
+) -> Verdict {
+    let turns = after.map(|after| seen.hits(after)).unwrap_or_default();
+    let mut stood: Vec<Stood> = Vec::new();
+    for (index, event) in seen.events.iter().enumerate() {
+        let close = |stood: &mut Vec<Stood>| {
+            if let Some(last) = stood.last_mut() {
+                last.until.get_or_insert(event.ms);
             }
-            Event::Commit { .. } | Event::Discard { .. } => clause = None,
+        };
+        if turns.contains(&index)
+            && let Some(range) = stood
+                .last()
+                .filter(|last| last.until.is_none())
+                .map(|last| last.range)
+        {
+            close(&mut stood);
+            stood.push(Stood::new(range, event.ms));
+        }
+        match &event.event {
+            Event::Mark { text, selected, .. } => {
+                let same = stood
+                    .last()
+                    .is_some_and(|last| last.until.is_none() && Some(last.range) == *selected);
+                if same && is_middle(text, *selected) {
+                    continue;
+                }
+                close(&mut stood);
+                if let Some(range) = selected.filter(|_| is_middle(text, *selected)) {
+                    stood.push(Stood::new(range, event.ms));
+                }
+            }
+            Event::Commit { .. } | Event::Discard { .. } => close(&mut stood),
             Event::Candidate {
                 range,
                 offered,
                 painted,
                 area,
             } => {
-                if !area.holds(offered, slack) {
-                    return Verdict::fail(
-                        "the offered place is outside the drawing area",
-                        [event.seq],
-                    );
+                if let Some(wrong) = misplaced(offered, painted.as_ref(), area, slack) {
+                    return Verdict::fail(wrong, [event.seq]);
                 }
                 let Some(painted) = painted else { continue };
-                if !offered.near(painted, slack) {
-                    return Verdict::fail(
-                        format!(
-                            "offered x {:.1} y {:.1}, drawn at x {:.1} y {:.1}",
-                            offered.x, offered.y, painted.x, painted.y
-                        ),
-                        [event.seq],
-                    );
+                let near = edge.is_none_or(|edge| area.right() - painted.right() <= edge);
+                if let Some(last) = stood.last_mut()
+                    && last.until.is_none()
+                    && last.range.0 == range.0
+                    && painted.h > 0.0
+                {
+                    last.proved = true;
+                    last.near |= near;
                 }
-                proved |= clause.is_some_and(|clause| clause.0 == range.0);
             }
             _ => {}
         }
     }
-    if proved {
+    let shown = |stood: &Stood| stood.until.unwrap_or(seen.now).saturating_sub(stood.since);
+    let passed_over = stood
+        .iter()
+        .any(|stood| !stood.proved && shown(stood) >= STOOD_MS);
+    let asked_again = turns.iter().enumerate().all(|(turn, at)| {
+        let from = seen.events[*at].ms;
+        let to = turns.get(turn + 1).map(|next| seen.events[*next].ms);
+        stood.iter().any(|stood| {
+            stood.proved && stood.since >= from && to.is_none_or(|to| stood.since < to)
+        })
+    });
+    if passed_over
+        || !asked_again
+        || (after.is_some() && turns.is_empty())
+        || !stood.iter().any(|stood| stood.proved && stood.near)
+    {
+        Verdict::Pending
+    } else {
+        Verdict::Pass
+    }
+}
+
+/// Why an offered place is wrong, whatever range it is for.
+fn misplaced(offered: &Rect, painted: Option<&Rect>, area: &Rect, slack: f32) -> Option<String> {
+    if !area.holds(offered, slack) {
+        return Some("the offered place is outside the drawing area".into());
+    }
+    let painted = painted?;
+    (!offered.near(painted, slack)).then(|| {
+        format!(
+            "offered x {:.1} y {:.1}, drawn at x {:.1} y {:.1}",
+            offered.x, offered.y, painted.x, painted.y
+        )
+    })
+}
+
+/// The marked text was not thrown away or refused before it was confirmed. The
+/// input method may empty it: a hand that deletes everything starts again.
+pub(super) fn stays_marked(seen: &Seen<'_>, field: Field) -> Verdict {
+    let mut open = false;
+    let mut confirmed = false;
+    for (event, step) in steps(seen, field) {
+        match step {
+            Step::Shown { .. } => open = true,
+            Step::Cancelled => open = false,
+            Step::Confirmed(_) => {
+                confirmed |= open;
+                open = false;
+            }
+            Step::Discarded(why) if open => {
+                return Verdict::fail(format!("the marked text was dropped: {why}"), [event.seq]);
+            }
+            Step::Refused => {
+                return Verdict::fail("marked text or its confirmation was refused", [event.seq]);
+            }
+            Step::Discarded(_) | Step::Plain(_) => {}
+        }
+    }
+    if confirmed && !open {
         Verdict::Pass
     } else {
         Verdict::Pending
     }
 }
 
-pub(super) fn survives(seen: &Seen<'_>, across: &Pattern) -> Verdict {
+/// `across` happened `times` times over open marked text, which came out of it
+/// with the same text and clause and was confirmed afterwards.
+pub(super) fn survives(seen: &Seen<'_>, across: &Pattern, times: usize) -> Verdict {
     let hits = seen.hits(across);
-    let mut open: Option<(String, Option<(usize, usize)>)> = None;
-    let mut crossed = false;
+    let mut open: Option<(&str, Clause)> = None;
+    let mut crossed = 0;
     let mut confirmed = false;
     for (index, event) in seen.events.iter().enumerate() {
         if hits.contains(&index) && open.is_some() {
-            crossed = true;
+            crossed += 1;
         }
-        match &event.event {
-            Event::Mark {
-                text,
-                selected,
-                accepted,
-                ..
-            } => {
-                if crossed && !confirmed && (text.is_empty() || !accepted) {
-                    return Verdict::fail("the marked text was lost", [event.seq]);
-                }
-                open = (!text.is_empty() && *accepted).then(|| (text.clone(), *selected));
-            }
-            Event::Discard { why, .. } => {
-                if crossed && !confirmed {
+        let Some(step) = step(&event.event, Field::Terminal) else {
+            continue;
+        };
+        if crossed == 0 {
+            open = match step {
+                Step::Shown { text, clause } => Some((text, clause)),
+                _ => None,
+            };
+            continue;
+        }
+        let lost = match step {
+            Step::Shown { text, clause } => {
+                if open.is_some_and(|open| open != (text, clause)) && !by_hand(seen, event.ms) {
+                    if seen.now < event.ms + TAP_MS {
+                        return Verdict::Pending;
+                    }
                     return Verdict::fail(
-                        format!("the marked text was dropped: {why}"),
+                        format!("the marked text became {text:?} {clause:?} by itself"),
                         [event.seq],
                     );
                 }
-                open = None;
+                open = Some((text, clause));
+                continue;
             }
-            Event::Commit {
-                composing,
-                accepted,
-                ..
-            } => {
-                if crossed && !confirmed && !(*composing && *accepted) {
-                    return Verdict::fail("the confirmation was refused", [event.seq]);
-                }
-                confirmed |= crossed;
-                open = None;
+            Step::Confirmed(_) => {
+                confirmed = true;
+                break;
             }
-            _ => {}
-        }
+            Step::Discarded(why) => format!("the marked text was dropped: {why}"),
+            Step::Cancelled => "the marked text was lost".to_owned(),
+            Step::Refused => "the marked text was refused".to_owned(),
+            Step::Plain(_) => "the confirmation found no marked text".to_owned(),
+        };
+        return Verdict::fail(lost, [event.seq]);
     }
-    if crossed && confirmed {
+    if times > 0 && crossed >= times && confirmed {
         Verdict::Pass
     } else {
         Verdict::Pending
+    }
+}
+
+/// Whether the hand did something around `ms`.
+fn by_hand(seen: &Seen<'_>, ms: u64) -> bool {
+    seen.events.iter().any(|event| {
+        event.ms.abs_diff(ms) <= TAP_MS
+            && matches!(
+                event.event,
+                Event::Key {
+                    origin: Origin::Hardware,
+                    ..
+                } | Event::Touch { .. }
+            )
+    })
+}
+
+/// Every text yebisu threw away while it was marked, as it grew.
+#[derive(Default)]
+struct Dropped<'a> {
+    seq: u64,
+    texts: Vec<&'a str>,
+    /// Text the hosts received since then.
+    received: String,
+    /// The hand began something new, so text may arrive again.
+    fresh: bool,
+}
+
+impl Dropped<'_> {
+    /// Whether what arrived since is, or holds, some of the dropped text. One
+    /// character alone may be a new one.
+    fn came_back(&self) -> bool {
+        let last = self.texts.last().copied().unwrap_or_default();
+        self.texts
+            .iter()
+            .any(|text| text.chars().count() > 1 && self.received.contains(text))
+            || (self.received.chars().count() > 1 && last.starts_with(self.received.as_str()))
     }
 }
 
 pub(super) fn discarded(seen: &Seen<'_>, wanted: Field) -> Verdict {
-    let mut open: Option<String> = None;
-    let mut dropped: Option<(u64, String)> = None;
+    let mut marked: Vec<&str> = Vec::new();
+    let mut dropped: Option<Dropped<'_>> = None;
     for event in seen.events {
-        match &event.event {
-            Event::Mark {
-                field,
-                text,
-                accepted: true,
-                ..
-            } if *field == wanted => {
-                open = (!text.is_empty()).then(|| text.clone());
+        if let Some(text) = text_in(&event.event)
+            && let Some(dropped) = &mut dropped
+        {
+            dropped.received.push_str(&text);
+            if !dropped.fresh || dropped.came_back() {
+                return Verdict::fail(
+                    format!(
+                        "{:?} arrived after {:?} was dropped",
+                        dropped.received,
+                        dropped.texts.last().copied().unwrap_or_default()
+                    ),
+                    [dropped.seq, event.seq],
+                );
             }
-            Event::Discard { field, .. } if *field == wanted => {
-                if let Some(text) = open.take() {
-                    dropped = Some((event.seq, text));
-                }
+        }
+        if let (Some(dropped), true) = (&mut dropped, begins_input(&event.event)) {
+            dropped.fresh = true;
+        }
+        match step(&event.event, wanted) {
+            Some(Step::Shown { text, .. }) => marked.push(text),
+            Some(Step::Discarded(_)) if !marked.is_empty() => {
+                dropped = Some(Dropped {
+                    seq: event.seq,
+                    texts: std::mem::take(&mut marked),
+                    ..Dropped::default()
+                });
             }
-            Event::Commit { .. } => open = None,
-            Event::Received {
-                what: Received::Text(text),
-                ..
-            } => {
-                if let Some((seq, old)) = &dropped
-                    && (text.contains(old.as_str()) || old.contains(text.as_str()))
+            Some(Step::Confirmed(text) | Step::Plain(text)) => {
+                if let Some(dropped) = &dropped
+                    && (!dropped.fresh || dropped.texts.contains(&text))
                 {
                     return Verdict::fail(
-                        format!("the dropped text {old:?} arrived as {text:?}"),
-                        [*seq, event.seq],
+                        format!("the late confirmation {text:?} was accepted"),
+                        [dropped.seq, event.seq],
                     );
                 }
+                marked.clear();
             }
-            _ => {}
+            Some(Step::Cancelled) => marked.clear(),
+            Some(Step::Discarded(_) | Step::Refused) | None => {}
         }
     }
     if dropped.is_some() {
@@ -168,53 +414,261 @@ pub(super) fn discarded(seen: &Seen<'_>, wanted: Field) -> Verdict {
     }
 }
 
-pub(super) fn commits_once(seen: &Seen<'_>, times: usize) -> Verdict {
-    let commits: Vec<(u64, &str)> = seen
-        .events
-        .iter()
-        .filter_map(|event| match &event.event {
-            Event::Commit {
-                text,
-                composing: true,
-                accepted: true,
-                field: Field::Terminal,
-            } => Some((event.seq, text.as_str())),
-            _ => None,
-        })
-        .collect();
-    let mut texts: Vec<(u64, &str)> = seen
-        .events
-        .iter()
-        .filter_map(|event| match &event.event {
-            Event::Received {
-                what: Received::Text(text),
+/// Something only a hand that starts anew does.
+fn begins_input(event: &Event) -> bool {
+    match event {
+        Event::Mark { text, accepted, .. } => *accepted && !text.is_empty(),
+        Event::Key {
+            phase: KeyPhase::Down,
+            ..
+        }
+        | Event::Touch { .. } => true,
+        _ => false,
+    }
+}
+
+/// The key ended the marked text without a text, and neither reached a host:
+/// not while the text was marked and not before the key was pressed again.
+pub(super) fn cancelled_by(seen: &Seen<'_>, wanted: Field, name: &str) -> Verdict {
+    let name = chord(name);
+    let mut open = false;
+    let mut cancelled: Option<u64> = None;
+    let mut key_up: Option<u64> = None;
+    for event in causal(seen) {
+        match step(&event.event, wanted) {
+            Some(Step::Shown { .. }) => {
+                open = true;
+                (cancelled, key_up) = (None, None);
+            }
+            Some(Step::Cancelled) if open => {
+                open = false;
+                cancelled = Some(event.ms);
+                // The input method may answer after a quick tap ended.
+                key_up = key_up.filter(|up| event.ms <= up + TAP_MS);
+            }
+            Some(Step::Discarded(why)) if open => {
+                // Whoever empties it, the text is gone; but not by this key.
+                return Verdict::fail(
+                    format!("yebisu dropped the marked text: {why}"),
+                    [event.seq],
+                );
+            }
+            Some(Step::Confirmed(_)) => open = false,
+            _ => {}
+        }
+        match &event.event {
+            Event::Key {
+                phase,
+                chord: pressed,
+                outcome,
                 ..
-            } => Some((event.seq, text.as_str())),
-            _ => None,
-        })
-        .collect();
-    let mut waiting = commits.len() < times;
-    for (seq, commit) in &commits {
-        let Some(at) = texts.iter().position(|(_, text)| text == commit) else {
-            waiting = true;
-            continue;
-        };
-        texts.remove(at);
-        if let Some((again, _)) = texts.iter().find(|(_, text)| text == commit)
-            && commits.iter().filter(|(_, other)| other == commit).count() == 1
-        {
-            return Verdict::fail(format!("{commit:?} arrived twice"), [*seq, *again]);
+            } if base(&chord(pressed)) == base(&name) => {
+                let to_terminal = *outcome == Outcome::Terminal && *phase != KeyPhase::Up;
+                let same_press =
+                    cancelled.is_some_and(|ms| key_up.is_none() && event.ms <= ms + SAME_PRESS_MS);
+                if to_terminal && (open || same_press) {
+                    return Verdict::fail(
+                        format!("the {name} that cancelled also went to the terminal"),
+                        [event.seq],
+                    );
+                }
+                if to_terminal && cancelled.is_some() {
+                    // The next press; what it gives is not this check's.
+                    break;
+                }
+                if *phase == KeyPhase::Up {
+                    key_up = Some(event.ms);
+                }
+            }
+            Event::Received { .. } if open || cancelled.is_some() => {
+                return Verdict::fail(
+                    format!(
+                        "a host received {:?}",
+                        stream::line(std::slice::from_ref(event), true)
+                    ),
+                    [event.seq],
+                );
+            }
+            _ => {}
         }
     }
-    if commits.len() > times {
+    if cancelled.is_some() && key_up.is_some() {
+        Verdict::Pass
+    } else {
+        Verdict::Pending
+    }
+}
+
+/// What a host received is what was confirmed: each confirmation whole, once
+/// and in order, however the wire split it.
+pub(super) fn commits_once(seen: &Seen<'_>, times: usize) -> Verdict {
+    let mut confirmed: Vec<(&Stamped, &str)> = Vec::new();
+    let mut wanted = String::new();
+    for (event, step) in steps(seen, Field::Terminal) {
+        match step {
+            Step::Confirmed(text) => {
+                confirmed.push((event, text));
+                wanted.push_str(text);
+            }
+            Step::Plain(text) => {
+                if let Some((first, _)) = confirmed.iter().find(|(_, earlier)| *earlier == text) {
+                    return Verdict::fail(
+                        format!("{text:?} was handed over twice"),
+                        [first.seq, event.seq],
+                    );
+                }
+                wanted.push_str(text);
+            }
+            _ => {}
+        }
+    }
+    if confirmed.len() > times {
         return Verdict::fail(
-            format!("{} confirmations, wanted {times}", commits.len()),
-            commits.iter().map(|(seq, _)| *seq),
+            format!("{} confirmations, wanted {times}", confirmed.len()),
+            confirmed.iter().map(|(event, _)| event.seq),
         );
     }
-    if waiting {
-        Verdict::Pending
-    } else {
+    let mut got = String::new();
+    let mut last = 0;
+    for event in seen.events {
+        if let Some(text) = text_in(&event.event) {
+            got.push_str(&text);
+            last = event.ms;
+        }
+    }
+    if got.len() > wanted.len() && got.starts_with(&wanted) && seen.now < last + 100 {
+        // A host may note its input a moment before the app does.
+        return Verdict::Pending;
+    }
+    let lost = confirmed
+        .last()
+        .is_some_and(|(event, _)| seen.now > event.ms.max(last) + LOST_MS);
+    if got != wanted && (!wanted.starts_with(&got) || lost) {
+        return Verdict::fail(
+            format!("received {got:?}, confirmed {wanted:?}"),
+            confirmed.iter().map(|(event, _)| event.seq),
+        );
+    }
+    if got == wanted && times > 0 && confirmed.len() == times {
         Verdict::Pass
+    } else {
+        Verdict::Pending
+    }
+}
+
+/// What was confirmed is what was marked at that moment, so the owner read
+/// what the host got.
+pub(super) fn confirmed_as_marked(seen: &Seen<'_>, field: Field) -> Verdict {
+    let mut marked: Option<&str> = None;
+    let mut confirmed = false;
+    for (event, step) in steps(seen, field) {
+        match step {
+            Step::Shown { text, .. } => marked = Some(text),
+            Step::Confirmed(text) => {
+                if marked.take() != Some(text) {
+                    return Verdict::fail(
+                        format!("{text:?} was confirmed, but it was not the marked text"),
+                        [event.seq],
+                    );
+                }
+                confirmed = true;
+            }
+            _ => marked = None,
+        }
+    }
+    if confirmed {
+        Verdict::Pass
+    } else {
+        Verdict::Pending
+    }
+}
+
+/// An emoji, which UTF-16 splits in two.
+fn is_emoji(text: &str) -> bool {
+    !text.is_empty()
+        && text.chars().all(|char| {
+            char.len_utf16() == 2
+                || matches!(char, '\u{200d}' | '\u{fe0f}' | '\u{2600}'..='\u{27bf}')
+        })
+}
+
+/// An emoji clause in the middle was selected and deleted: the rest is still
+/// marked, with the caret where the clause was. The input method may first
+/// turn the clause back into its reading, so states in between do not count.
+pub(super) fn clause_deleted(
+    seen: &Seen<'_>,
+    wanted: Field,
+    caret: bool,
+    then_edited: bool,
+) -> Verdict {
+    // The text without the clause, and where the clause began.
+    let mut target: Option<(String, usize)> = None;
+    let mut deleted = false;
+    let mut edited = false;
+    // The clause is still selected: the next thing that happens is the delete.
+    let mut selected = false;
+    for (event, step) in steps(seen, wanted) {
+        match step {
+            Step::Shown { text, clause } => {
+                selected = false;
+                if text.contains('\u{fffd}') {
+                    return Verdict::fail(
+                        format!("half an emoji is left in {text:?}"),
+                        [event.seq],
+                    );
+                }
+                if deleted {
+                    edited |= target.as_ref().is_some_and(|(rest, _)| rest != text);
+                    continue;
+                }
+                if let Some((rest, start)) = &target
+                    && rest == text
+                {
+                    if caret && clause.is_some_and(|clause| clause != (*start, *start)) {
+                        return Verdict::fail(
+                            format!("the caret is at {clause:?}, the clause was at {start}"),
+                            [event.seq],
+                        );
+                    }
+                    if caret && clause.is_none() {
+                        return Verdict::Pending;
+                    }
+                    deleted = true;
+                    continue;
+                }
+                if is_middle(text, clause)
+                    && let Some((start, end)) = clause
+                    && slice(text, start, end).is_some_and(is_emoji)
+                    && let (Some(head), Some(tail)) =
+                        (slice(text, 0, start), slice(text, end, utf16(text)))
+                {
+                    target = Some((format!("{head}{tail}"), start));
+                    selected = true;
+                }
+            }
+            Step::Confirmed(_) if deleted => break,
+            Step::Confirmed(text) | Step::Plain(text) if !deleted => {
+                if target.as_ref().is_some_and(|(rest, _)| rest == text) {
+                    return Verdict::fail(
+                        "the rest was confirmed instead of staying marked",
+                        [event.seq],
+                    );
+                }
+                target = None;
+            }
+            Step::Discarded(_) | Step::Refused if target.is_some() => {
+                return Verdict::fail("the whole composition was lost", [event.seq]);
+            }
+            Step::Cancelled if selected => {
+                return Verdict::fail("the whole composition was lost", [event.seq]);
+            }
+            Step::Cancelled if !deleted => target = None,
+            _ => {}
+        }
+    }
+    if deleted && (edited || !then_edited) {
+        Verdict::Pass
+    } else {
+        Verdict::Pending
     }
 }

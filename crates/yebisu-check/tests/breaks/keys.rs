@@ -1,0 +1,289 @@
+//! The hand on a hardware keyboard.
+use crate::support::{Table, Tape, Want::*, table, tape};
+use serde_json::json;
+use yebisu_check::event::{Event, KeyPhase, Origin, Outcome, Received};
+
+/// The same keys as if the software keyboard or a test had sent them.
+fn from(origin: Origin, mut tape: Tape) -> Tape {
+    for event in &mut tape.events {
+        if let Event::Key { origin: at, .. } = &mut event.event {
+            *at = origin;
+        }
+    }
+    tape
+}
+
+pub fn tables() -> Vec<Table> {
+    let start = || tape().wait(300);
+    let received = |event: &Event| matches!(event, Event::Received { .. });
+    let key_in = |phase| move |event: &Event| matches!(event, Event::Received { what: Received::Key { phase: at, .. }, .. } if *at == phase);
+    vec![
+        table(
+            json!({"check":"each_press_once", "min":4}),
+            vec![
+                ("each once", Pass, start().types("Ab, c")),
+                (
+                    "a mistyped letter and its Backspace",
+                    Pass,
+                    start()
+                        .types("abx")
+                        .presses("backspace")
+                        .types("c")
+                        .presses("enter"),
+                ),
+                (
+                    "an emoji from the picker in between",
+                    Pass,
+                    start()
+                        .types("ab")
+                        .commit("🍊", false, true)
+                        .got_text("🍊")
+                        .types("cd"),
+                ),
+                (
+                    "a letter held until iPadOS repeats it",
+                    Pass,
+                    start()
+                        .types("abc")
+                        .letter_down('d')
+                        .got_text("d")
+                        .wait(500)
+                        .got_text("d")
+                        .got_text("d")
+                        .up("d"),
+                ),
+                (
+                    "the letters come as keys",
+                    Pass,
+                    start()
+                        .presses("a")
+                        .presses("shift-b")
+                        .presses("space")
+                        .presses("left"),
+                ),
+                (
+                    "a letter twice for one press",
+                    Fail,
+                    start().types("abc").letter_down('d').got_text("dd"),
+                ),
+                (
+                    "a letter twice, the second after its release",
+                    Fail,
+                    start().types("abcd").wait(400).got_text("d"),
+                ),
+                (
+                    "an arrow twice for one press",
+                    Fail,
+                    start()
+                        .types("abcd")
+                        .presses("left")
+                        .got_key("left", KeyPhase::Down),
+                ),
+                (
+                    "a letter lost in the middle",
+                    Fail,
+                    start().types("ab").letter_down('c').up("c").types("de"),
+                ),
+                (
+                    "the last letter lost",
+                    Fail,
+                    start().types("abcd").letter_down('e').up("e").wait(2000),
+                ),
+                (
+                    "the last letter lost and typed again",
+                    Fail,
+                    start()
+                        .types("abcd")
+                        .letter_down('e')
+                        .up("e")
+                        .wait(2000)
+                        .types("e"),
+                ),
+                (
+                    "a key the app refused",
+                    Fail,
+                    start().types("abcd").key_event(
+                        "ctrl-c",
+                        KeyPhase::Down,
+                        Outcome::Dropped("held-for-tap".into()),
+                    ),
+                ),
+                (
+                    "two letters in the wrong order",
+                    Fail,
+                    start()
+                        .types("abc")
+                        .letter_down('d')
+                        .letter_down('e')
+                        .got_text("e")
+                        .got_text("d"),
+                ),
+                (
+                    "the last letter is on its way",
+                    Pending,
+                    start().types("abcd").letter_down('e'),
+                ),
+                ("too few", Pending, start().types("abc")),
+                (
+                    "not a hardware keyboard",
+                    Pending,
+                    start().commit("abcd", false, true).wait(100),
+                ),
+                (
+                    "a composition",
+                    Pending,
+                    start().reading("かなかな").confirm("かなかな"),
+                ),
+            ],
+        ),
+        table(
+            json!({"check":"repeats_until_release", "chord":"up", "min":10}),
+            vec![
+                ("held two seconds", Pass, start().holds("up", 45)),
+                (
+                    "the last repeat arrives just after the release",
+                    Pass,
+                    start()
+                        .holds("up", 20)
+                        .without(|event| {
+                            matches!(
+                                event,
+                                Event::Key {
+                                    phase: KeyPhase::Up,
+                                    ..
+                                }
+                            )
+                        })
+                        .repeat("up")
+                        .up("up")
+                        .got_key("up", KeyPhase::Repeat),
+                ),
+                (
+                    "repeats after the release",
+                    Fail,
+                    start().holds("up", 45).repeat("up"),
+                ),
+                (
+                    "the host goes on after the release",
+                    Fail,
+                    start()
+                        .holds("up", 45)
+                        .wait(600)
+                        .got_key("up", KeyPhase::Repeat),
+                ),
+                (
+                    "an extra press",
+                    Fail,
+                    start()
+                        .down("up")
+                        .got_key("up", KeyPhase::Down)
+                        .got_key("up", KeyPhase::Down),
+                ),
+                (
+                    "a repeat arrives twice",
+                    Fail,
+                    start().holds("up", 20).got_key("up", KeyPhase::Repeat),
+                ),
+                (
+                    "only the app saw the repeats",
+                    Fail,
+                    start()
+                        .holds("up", 45)
+                        .without(key_in(KeyPhase::Repeat))
+                        .wait(2000),
+                ),
+                (
+                    "the host got nothing",
+                    Fail,
+                    start().holds("up", 45).without(received).wait(2000),
+                ),
+                ("a short press", Pending, start().presses("up")),
+                (
+                    "still held",
+                    Pending,
+                    start().holds("up", 45).without(|event| {
+                        matches!(
+                            event,
+                            Event::Key {
+                                phase: KeyPhase::Up,
+                                ..
+                            }
+                        )
+                    }),
+                ),
+                ("another key", Pending, start().holds("down", 45)),
+                (
+                    "a test held it",
+                    Pending,
+                    from(Origin::Synthetic, start().holds("up", 45)).without(received),
+                ),
+            ],
+        ),
+        table(
+            json!({"check":"repeats_until_release", "chord":"ctrl-g", "min":5}),
+            vec![
+                (
+                    "Control let go first",
+                    Pass,
+                    start()
+                        .down("ctrl-g")
+                        .got_key("ctrl-g", KeyPhase::Down)
+                        .wait(500)
+                        .repeat("ctrl-g")
+                        .got_key("ctrl-g", KeyPhase::Repeat)
+                        .repeat("ctrl-g")
+                        .got_key("ctrl-g", KeyPhase::Repeat)
+                        .repeat("ctrl-g")
+                        .got_key("ctrl-g", KeyPhase::Repeat)
+                        .repeat("ctrl-g")
+                        .got_key("ctrl-g", KeyPhase::Repeat)
+                        .repeat("ctrl-g")
+                        .got_key("ctrl-g", KeyPhase::Repeat)
+                        .modifiers(false)
+                        .up("g")
+                        .got_key("g", KeyPhase::Up),
+                ),
+                (
+                    "stuck after the release",
+                    Fail,
+                    start().holds("ctrl-g", 9).repeat("ctrl-g"),
+                ),
+                ("nothing was held", Pending, start().types("g")),
+            ],
+        ),
+        table(
+            json!({"check":"modifier_first", "chord":"ctrl-g"}),
+            vec![
+                (
+                    "Control, then G",
+                    Pass,
+                    start()
+                        .modifiers(true)
+                        .down("ctrl-g")
+                        .modifiers(false)
+                        .up("ctrl-g"),
+                ),
+                (
+                    "the release has no Control any more",
+                    Pass,
+                    start().down("ctrl-g").up("g"),
+                ),
+                (
+                    "G, then Control",
+                    Pending,
+                    start()
+                        .modifiers(true)
+                        .down("ctrl-g")
+                        .up("ctrl-g")
+                        .modifiers(false),
+                ),
+                ("no Control at all", Pending, start().types("g")),
+                (
+                    "still held",
+                    Pending,
+                    start().modifiers(true).down("ctrl-g").modifiers(false),
+                ),
+            ],
+        ),
+    ]
+}

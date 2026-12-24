@@ -1,0 +1,342 @@
+//! What the hosts received.
+use crate::support::{Table, Want::*, table, tape};
+use serde_json::json;
+use yebisu_check::event::{KeyPhase, Received};
+
+pub fn tables() -> Vec<Table> {
+    let start = || tape().wait(300);
+    vec![
+        table(
+            json!({"check":"receives", "stream":"ab <enter>", "at":"h1/p1"}),
+            vec![
+                ("typed once", Pass, start().types("ab ").presses("enter")),
+                (
+                    "a host that asked for keys gets the letters as keys",
+                    Pass,
+                    start()
+                        .presses("a")
+                        .presses("b")
+                        .presses("space")
+                        .presses("return"),
+                ),
+                ("the beginning of it", Pending, start().types("ab")),
+                (
+                    "a doubled letter",
+                    Fail,
+                    start()
+                        .types("a")
+                        .got_text("a")
+                        .types("b ")
+                        .presses("enter"),
+                ),
+                (
+                    "a letter as text and as a key",
+                    Fail,
+                    start().types("a").got_key("a", KeyPhase::Down).types("b "),
+                ),
+                (
+                    "a dropped letter",
+                    Fail,
+                    start().types("a ").presses("enter"),
+                ),
+                ("another order", Fail, start().types("ba ").presses("enter")),
+                (
+                    "a second Return a while later",
+                    Fail,
+                    start()
+                        .types("ab ")
+                        .presses("enter")
+                        .wait(800)
+                        .got_key("enter", KeyPhase::Down),
+                ),
+                (
+                    "all of it in another pane",
+                    Fail,
+                    start().into_pane("h1/p2").types("ab ").presses("enter"),
+                ),
+                (
+                    "the last key in another pane",
+                    Fail,
+                    start().types("ab ").into_pane("h1/p2").presses("enter"),
+                ),
+                (
+                    "a key with a modifier that nobody held",
+                    Fail,
+                    start().types("ab ").got_key("ctrl-enter", KeyPhase::Down),
+                ),
+                (
+                    "a paste of the same text",
+                    Fail,
+                    start().got(Received::Paste("ab ".into())).presses("enter"),
+                ),
+            ],
+        ),
+        table(
+            json!({"check":"receives", "stream":"x"}),
+            vec![
+                ("any one pane", Pass, start().into_pane("h2/p7").types("x")),
+                (
+                    "two panes at once",
+                    Fail,
+                    start().types("x").into_pane("h1/p2").got_text("x"),
+                ),
+                ("nothing arrived", Pending, start().letter_down('x')),
+            ],
+        ),
+        table(
+            json!({"check":"receives", "stream":"{commit}<enter>", "at":"h1/p1"}),
+            vec![
+                (
+                    "the confirmed text",
+                    Pass,
+                    start()
+                        .mark("今日は", (0, 3))
+                        .confirm("今日は")
+                        .presses("enter"),
+                ),
+                (
+                    "in two pieces",
+                    Pass,
+                    start()
+                        .mark("今日は", (0, 3))
+                        .commit("今日は", true, true)
+                        .got_text("今")
+                        .got_text("日は")
+                        .presses("enter"),
+                ),
+                (
+                    "its reading instead",
+                    Fail,
+                    start()
+                        .mark("今日は", (0, 3))
+                        .commit("今日は", true, true)
+                        .got_text("きょうは")
+                        .presses("enter"),
+                ),
+                (
+                    "a character less",
+                    Fail,
+                    start()
+                        .mark("今日は", (0, 3))
+                        .commit("今日は", true, true)
+                        .got_text("今は")
+                        .presses("enter"),
+                ),
+                (
+                    "twice, in pieces the second time",
+                    Fail,
+                    start()
+                        .mark("今日は", (0, 3))
+                        .confirm("今日は")
+                        .got_text("今")
+                        .got_text("日は")
+                        .presses("enter"),
+                ),
+                (
+                    "marked text that nobody confirmed",
+                    Fail,
+                    start().mark("今日は", (0, 3)).got_text("今日は").wait(200),
+                ),
+                (
+                    "a refused confirmation",
+                    Pending,
+                    start().mark("今日は", (0, 3)).commit("今日は", true, false),
+                ),
+                (
+                    "the host was a moment faster than the app",
+                    Pending,
+                    start().mark("今日は", (0, 3)).got_text("今日は").wait(10),
+                ),
+            ],
+        ),
+        table(
+            json!({"check":"receives", "stream":"{commits}", "at":"h1/p1"}),
+            vec![
+                (
+                    "confirmed in two parts",
+                    Pass,
+                    start()
+                        .mark("今日", (0, 2))
+                        .confirm("今日")
+                        .mark("は", (0, 1))
+                        .confirm("は"),
+                ),
+                (
+                    "the second part twice",
+                    Fail,
+                    start()
+                        .mark("今日", (0, 2))
+                        .confirm("今日")
+                        .mark("は", (0, 1))
+                        .confirm("は")
+                        .got_text("は"),
+                ),
+                (
+                    "nothing was confirmed",
+                    Pending,
+                    start().mark("今日", (0, 2)),
+                ),
+            ],
+        ),
+        table(
+            json!({"check":"receives", "stream":"<up>{repeats}<up:up>k", "at":"h1/p1", "releases":true}),
+            vec![
+                (
+                    "held and released",
+                    Pass,
+                    start().holds("up", 40).types("k"),
+                ),
+                ("not repeated", Fail, start().holds("up", 0).types("k")),
+                (
+                    "still held",
+                    Pending,
+                    start().down("up").got_key("up", KeyPhase::Down),
+                ),
+                (
+                    "released twice",
+                    Fail,
+                    start()
+                        .holds("up", 9)
+                        .got_key("up", KeyPhase::Up)
+                        .types("k"),
+                ),
+                (
+                    "pressed again instead of repeated",
+                    Fail,
+                    start()
+                        .down("up")
+                        .got_key("up", KeyPhase::Down)
+                        .got_key("up", KeyPhase::Down)
+                        .up("up")
+                        .got_key("up", KeyPhase::Up)
+                        .types("k"),
+                ),
+                (
+                    "a repeat after the release",
+                    Fail,
+                    start()
+                        .holds("up", 9)
+                        .got_key("up", KeyPhase::Repeat)
+                        .types("k"),
+                ),
+                (
+                    "never released",
+                    Fail,
+                    start()
+                        .holds("up", 9)
+                        .without(|event| {
+                            matches!(
+                                event,
+                                yebisu_check::event::Event::Received {
+                                    what: Received::Key {
+                                        phase: KeyPhase::Up,
+                                        ..
+                                    },
+                                    ..
+                                }
+                            )
+                        })
+                        .types("k"),
+                ),
+            ],
+        ),
+        table(
+            json!({"check":"receives", "stream":"{maybe:<enter>}k", "at":"h1/p2"}),
+            vec![
+                ("without it", Pass, start().into_pane("h1/p2").types("k")),
+                (
+                    "with it",
+                    Pass,
+                    start().into_pane("h1/p2").presses("enter").types("k"),
+                ),
+                (
+                    "twice",
+                    Fail,
+                    start()
+                        .into_pane("h1/p2")
+                        .presses("enter")
+                        .presses("enter")
+                        .types("k"),
+                ),
+                (
+                    "only it",
+                    Pending,
+                    start().into_pane("h1/p2").presses("enter"),
+                ),
+            ],
+        ),
+        table(
+            json!({"check":"receives_nothing",
+                "given":{"is":"marked"}, "until":{"is":"committed"}}),
+            vec![
+                (
+                    "silent while marked",
+                    Pass,
+                    start().types("a").reading("かな").confirm("かな"),
+                ),
+                (
+                    "unconfirmed text got out",
+                    Fail,
+                    start().reading("かな").got_text("か").confirm("かな"),
+                ),
+                (
+                    "a key got out",
+                    Fail,
+                    start()
+                        .reading("かな")
+                        .got_key("backspace", KeyPhase::Down)
+                        .confirm("かな"),
+                ),
+                ("never marked", Pending, start().types("abc")),
+                ("not confirmed yet", Pending, start().reading("かな")),
+            ],
+        ),
+        table(
+            json!({"check":"text_once", "text":"🍊"}),
+            vec![
+                (
+                    "picked once",
+                    Pass,
+                    start().types("ab").commit("🍊", false, true).got_text("🍊"),
+                ),
+                (
+                    "arrived twice",
+                    Fail,
+                    start()
+                        .commit("🍊", false, true)
+                        .got_text("🍊")
+                        .wait(700)
+                        .got_text("🍊"),
+                ),
+                (
+                    "arrived twice in one piece",
+                    Fail,
+                    start().commit("🍊", false, true).got_text("🍊🍊"),
+                ),
+                (
+                    "lost, then picked again",
+                    Fail,
+                    start()
+                        .commit("🍊", false, true)
+                        .wait(2000)
+                        .commit("🍊", false, true)
+                        .got_text("🍊"),
+                ),
+                (
+                    "half of it",
+                    Fail,
+                    start()
+                        .commit("🍊", false, true)
+                        .got_text("\u{fffd}")
+                        .wait(2000),
+                ),
+                (
+                    "on its way",
+                    Pending,
+                    start().commit("🍊", false, true).wait(100),
+                ),
+                ("only letters", Pending, start().types("ab")),
+            ],
+        ),
+    ]
+}

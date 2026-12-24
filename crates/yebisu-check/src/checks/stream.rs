@@ -2,71 +2,237 @@
 //!
 //! Notation: committed text stands for itself; a key is `<ctrl-c>`, a repeat
 //! `<up:repeat>`, a release `<ctrl-c:up>`; a paste is `<paste:TEXT>`, an image
-//! `<image>`, anything else `<raw:HEX>`. A literal `<` is written `<lt>`.
-//! In an expected stream, `{commit}` stands for the next text that the input
-//! method confirmed, because the owner may pick another spelling than ours.
-use super::{Pattern, Seen, Verdict};
-use crate::event::{At, Event, KeyPhase, Received, Stamped};
+//! `<image>`, anything else `<raw:HEX>`. A literal `<` is written `<lt>`, and
+//! inside a paste a `>` is `<gt>`. A key that only types a character is that
+//! character, because a host that asked for every key gets letters as keys and
+//! any other host gets them as text; it has no release here.
+//!
+//! An expected line may also hold
+//! - `{commit}`: the next text that the input method confirmed, because the
+//!   owner may pick another spelling than ours; `{commits}`: all of them;
+//! - `{repeats}`: one or more repeats of the key right before it;
+//! - `{maybe:LINE}`: LINE or nothing.
+use super::{LOST_MS, Pattern, Seen, Verdict};
+use crate::event::{At, Event, Field, KeyPhase, Received, Stamped, base, chord};
+use std::collections::BTreeSet;
 
-const COMMIT: &str = "{commit}";
-
-fn literal(text: &str) -> String {
-    text.replace('<', "<lt>")
+/// The character a key types by itself, without Control, Option or Command.
+/// Shift with a symbol key types what the layout says, which its name does not.
+pub(super) fn typed(chord: &str) -> Option<char> {
+    let key = base(chord);
+    let shift = match chord.strip_suffix(key)? {
+        "" => false,
+        "shift-" => true,
+        _ => return None,
+    };
+    if key == "space" {
+        return Some(' ');
+    }
+    let mut chars = key.chars();
+    let (Some(char), None) = (chars.next(), chars.next()) else {
+        return None;
+    };
+    match (shift, char.is_alphabetic()) {
+        (false, _) => Some(char),
+        (true, true) => char.to_uppercase().next(),
+        (true, false) => None,
+    }
 }
 
-/// One received input in the notation; releases are left out unless asked for.
-pub fn token(what: &Received, releases: bool) -> Option<String> {
-    Some(match what {
-        Received::Text(text) => literal(text),
-        Received::Paste(text) => format!("<paste:{}>", literal(text)),
-        Received::Image { .. } => "<image>".to_owned(),
-        Received::Raw(hex) => format!("<raw:{hex}>"),
-        Received::Key { chord, phase } => match phase {
-            KeyPhase::Down => format!("<{chord}>"),
-            KeyPhase::Repeat => format!("<{chord}:repeat>"),
-            KeyPhase::Up if releases => format!("<{chord}:up>"),
-            KeyPhase::Up => return None,
+/// Whether a received key only typed a character.
+pub(super) fn types(what: &Received) -> bool {
+    matches!(what, Received::Key { chord: name, .. } if typed(&chord(name)).is_some())
+}
+
+fn character(char: char) -> String {
+    match char {
+        '<' => "<lt>".to_owned(),
+        char => char.to_string(),
+    }
+}
+
+fn key_token(name: &str, phase: KeyPhase) -> String {
+    let name = chord(name);
+    match phase {
+        KeyPhase::Down => format!("<{name}>"),
+        KeyPhase::Repeat => format!("<{name}:repeat>"),
+        // Its modifiers may be up already.
+        KeyPhase::Up => format!("<{}:up>", base(&name)),
+    }
+}
+
+/// One received input as its characters and tokens; releases are left out
+/// unless asked for.
+pub(crate) fn units(what: &Received, releases: bool) -> Vec<String> {
+    match what {
+        Received::Text(text) => text.chars().map(character).collect(),
+        Received::Paste(text) => {
+            let text = text
+                .replace('<', "\u{0}")
+                .replace('>', "<gt>")
+                .replace('\u{0}', "<lt>");
+            vec![format!("<paste:{text}>")]
+        }
+        Received::Image { .. } => vec!["<image>".to_owned()],
+        Received::Raw(hex) => vec![format!("<raw:{hex}>")],
+        Received::Key { chord: name, phase } => match (typed(&chord(name)), phase) {
+            (Some(_), KeyPhase::Up) => Vec::new(),
+            (Some(char), _) => vec![character(char)],
+            (None, KeyPhase::Up) if !releases => Vec::new(),
+            (None, phase) => vec![key_token(name, *phase)],
         },
-    })
+    }
 }
 
 /// What the practice hosts received, as one line.
 pub fn line(events: &[Stamped], releases: bool) -> String {
     received(events)
-        .filter_map(|(_, _, what)| token(what, releases))
+        .flat_map(|(_, _, what)| units(what, releases))
         .collect()
 }
 
-fn received(events: &[Stamped]) -> impl Iterator<Item = (u64, &At, &Received)> {
+pub(super) fn received(events: &[Stamped]) -> impl Iterator<Item = (&Stamped, &At, &Received)> {
     events.iter().filter_map(|event| match &event.event {
-        Event::Received { at, what } => Some((event.seq, at, what)),
+        Event::Received { at, what } => Some((event, at, what)),
         _ => None,
     })
 }
 
-/// `expected` with each `{commit}` replaced by the confirmed texts in order.
-/// `None` while a confirmation is still missing.
-fn fill(expected: &str, seen: &Seen<'_>) -> (String, bool) {
-    let mut commits = seen.events.iter().filter_map(|event| match &event.event {
-        Event::Commit {
-            text,
-            composing: true,
-            accepted: true,
-            ..
-        } => Some(literal(text)),
-        _ => None,
-    });
-    let mut filled = String::new();
-    let mut parts = expected.split(COMMIT);
-    filled.push_str(parts.next().unwrap_or_default());
-    for part in parts {
-        let Some(text) = commits.next() else {
-            return (filled, false);
-        };
-        filled.push_str(&text);
-        filled.push_str(part);
+fn received_seqs(events: &[Stamped]) -> Vec<u64> {
+    received(events).map(|(event, _, _)| event.seq).collect()
+}
+
+/// A step of an expected line.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Want {
+    /// Exactly this character or token.
+    Unit(String),
+    /// Any number of these.
+    Any(String),
+    /// What follows may be left out, this many steps.
+    Optional(usize),
+    /// A confirmation that did not come yet; nothing can stand here.
+    Missing,
+}
+
+/// The token at the start of `text`, which begins with `<`, and what follows.
+fn token_of(text: &str) -> (&str, &str) {
+    let mut depth = 0_usize;
+    for (index, char) in text.char_indices() {
+        match char {
+            '<' => depth += 1,
+            '>' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        if depth == 0 {
+            return text.split_at(index + char.len_utf8());
+        }
     }
-    (filled, true)
+    (text, "")
+}
+
+/// A token of an expected line, spelled as a received one is.
+fn spelled(token: &str) -> String {
+    let inner = token
+        .strip_prefix('<')
+        .and_then(|token| token.strip_suffix('>'))
+        .unwrap_or(token);
+    if matches!(inner, "lt" | "gt" | "image")
+        || inner.starts_with("paste:")
+        || inner.starts_with("raw:")
+    {
+        return token.to_owned();
+    }
+    match inner.rsplit_once(':') {
+        Some((name, "repeat")) => key_token(name, KeyPhase::Repeat),
+        Some((name, "up")) => key_token(name, KeyPhase::Up),
+        _ => key_token(inner, KeyPhase::Down),
+    }
+}
+
+/// The steps of `expected`, with the confirmed texts filled in as `commits`
+/// brings them.
+fn steps(expected: &str, commits: &mut std::vec::IntoIter<&str>) -> Vec<Want> {
+    let text = |text: &str| -> Vec<Want> {
+        text.chars()
+            .map(|char| Want::Unit(character(char)))
+            .collect()
+    };
+    let mut wanted = Vec::new();
+    let mut rest = expected;
+    while let Some(first) = rest.chars().next() {
+        if first == '<' {
+            let (token, after) = token_of(rest);
+            wanted.push(Want::Unit(spelled(token)));
+            rest = after;
+        } else if let Some(after) = rest.strip_prefix("{commit}") {
+            match commits.next() {
+                Some(commit) => wanted.extend(text(commit)),
+                None => wanted.push(Want::Missing),
+            }
+            rest = after;
+        } else if let Some(after) = rest.strip_prefix("{commits}") {
+            let all: Vec<&str> = commits.by_ref().collect();
+            if all.is_empty() {
+                wanted.push(Want::Missing);
+            }
+            wanted.extend(all.into_iter().flat_map(text));
+            rest = after;
+        } else if let Some(after) = rest.strip_prefix("{repeats}")
+            && let Some(Want::Unit(key)) = wanted.last()
+        {
+            let repeat = spelled(&key.replace('>', ":repeat>"));
+            wanted.push(Want::Unit(repeat.clone()));
+            wanted.push(Want::Any(repeat));
+            rest = after;
+        } else if let Some((inside, after)) = rest
+            .strip_prefix("{maybe:")
+            .and_then(|rest| rest.split_once('}'))
+        {
+            let inside = steps(inside, &mut Vec::new().into_iter());
+            wanted.push(Want::Optional(inside.len()));
+            wanted.extend(inside);
+            rest = after;
+        } else {
+            wanted.push(Want::Unit(character(first)));
+            rest = &rest[first.len_utf8()..];
+        }
+    }
+    wanted
+}
+
+/// Adds the step `at` and those reached from it without input.
+fn reach(wanted: &[Want], at: usize, places: &mut BTreeSet<usize>) {
+    if !places.insert(at) {
+        return;
+    }
+    match wanted.get(at) {
+        Some(Want::Any(_)) => reach(wanted, at + 1, places),
+        Some(Want::Optional(steps)) => {
+            reach(wanted, at + 1, places);
+            reach(wanted, at + 1 + steps, places);
+        }
+        _ => {}
+    }
+}
+
+/// The places in `wanted` that `got` may have led to: empty when it is
+/// neither the whole line nor the beginning of it.
+fn follow(wanted: &[Want], got: &[String]) -> BTreeSet<usize> {
+    let mut places = BTreeSet::new();
+    reach(wanted, 0, &mut places);
+    for unit in got {
+        let mut next = BTreeSet::new();
+        for place in places {
+            match wanted.get(place) {
+                Some(Want::Unit(want)) if want == unit => reach(wanted, place + 1, &mut next),
+                Some(Want::Any(want)) if want == unit => reach(wanted, place, &mut next),
+                _ => {}
+            }
+        }
+        places = next;
+    }
+    places
 }
 
 pub(super) fn receives(
@@ -76,36 +242,58 @@ pub(super) fn receives(
     releases: bool,
 ) -> Verdict {
     let mut pane: Option<&At> = None;
-    for (seq, place, _) in received(seen.events) {
+    for (event, place, _) in received(seen.events) {
         if at.is_some_and(|at| place.to_string() != at) {
-            return Verdict::fail(format!("{place} received input"), [seq]);
+            return Verdict::fail(format!("{place} received input"), [event.seq]);
         }
         if let Some(first) = pane
             && first != place
         {
-            return Verdict::fail(format!("both {first} and {place} received input"), [seq]);
+            return Verdict::fail(
+                format!("both {first} and {place} received input"),
+                [event.seq],
+            );
         }
         pane = Some(place);
     }
-    let got = line(seen.events, releases);
-    let (wanted, complete) = fill(expected, seen);
-    if got == wanted && complete && !got.is_empty() {
-        return Verdict::Pass;
-    }
-    if wanted.starts_with(&got) {
+    let got: Vec<String> = received(seen.events)
+        .flat_map(|(_, _, what)| units(what, releases))
+        .collect();
+    if got.is_empty() {
         return Verdict::Pending;
     }
-    if !complete && got.starts_with(&wanted) {
-        // Input arrived for a confirmation the input path never reported.
-        return Verdict::fail(
-            format!("received {got:?} before the input method confirmed it"),
-            received(seen.events).map(|(seq, _, _)| seq),
-        );
+    let commits: Vec<&str> = seen
+        .events
+        .iter()
+        .filter_map(|event| match &event.event {
+            Event::Commit {
+                text,
+                composing: true,
+                accepted: true,
+                ..
+            } if !text.is_empty() => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    let wanted = steps(expected, &mut commits.clone().into_iter());
+    let places = follow(&wanted, &got);
+    if places.contains(&wanted.len()) {
+        return Verdict::Pass;
     }
-    Verdict::fail(
-        format!("received {got:?}, wanted {wanted:?}"),
-        received(seen.events).map(|(seq, _, _)| seq),
-    )
+    // A host may note its input a moment before the app notes the confirmation.
+    let just_now = received(seen.events)
+        .last()
+        .is_some_and(|(event, _, _)| seen.now < event.ms + 100);
+    if !places.is_empty() || (wanted.contains(&Want::Missing) && just_now) {
+        return Verdict::Pending;
+    }
+    let mut why = format!("received {:?}, wanted {expected:?}", got.concat());
+    if !commits.is_empty() {
+        why.push_str(&format!(", confirmed {commits:?}"));
+    } else if wanted.contains(&Want::Missing) {
+        why.push_str(", and the input method confirmed nothing");
+    }
+    Verdict::fail(why, received_seqs(seen.events))
 }
 
 pub(super) fn receives_nothing(
@@ -118,7 +306,7 @@ pub(super) fn receives_nothing(
     };
     let end = until.and_then(|until| seen.hits(until).into_iter().find(|index| *index > from));
     let events = &seen.events[from..end.unwrap_or(seen.events.len())];
-    let leaked: Vec<u64> = received(events).map(|(seq, _, _)| seq).collect();
+    let leaked = received_seqs(events);
     if !leaked.is_empty() {
         return Verdict::fail(format!("received {:?}", line(events, true)), leaked);
     }
@@ -126,4 +314,45 @@ pub(super) fn receives_nothing(
         return Verdict::Pending;
     }
     Verdict::Pass
+}
+
+/// A text that no key types (an emoji from the picker) reached one pane once,
+/// however the wire split it, and as often as the input method handed it over.
+pub(super) fn text_once(seen: &Seen<'_>, text: &str) -> Verdict {
+    let mut arrived = String::new();
+    let mut handed = String::new();
+    let mut last = None;
+    for event in seen.events {
+        match &event.event {
+            Event::Received {
+                what: Received::Text(text),
+                ..
+            } => arrived.push_str(text),
+            Event::Commit {
+                field: Field::Terminal,
+                text,
+                accepted: true,
+                ..
+            } => handed.push_str(text),
+            _ => continue,
+        }
+        last = Some(event);
+    }
+    let count = |all: &str| all.matches(text).count();
+    let (arrived, handed) = (count(&arrived), count(&handed));
+    let Some(last) = last else {
+        return Verdict::Pending;
+    };
+    let lost = arrived < handed && seen.now > last.ms + LOST_MS;
+    if arrived > 1 || handed > 1 || lost {
+        return Verdict::fail(
+            format!("{text:?} was handed over {handed} times and arrived {arrived} times"),
+            [last.seq],
+        );
+    }
+    if arrived == 1 && !text.is_empty() {
+        Verdict::Pass
+    } else {
+        Verdict::Pending
+    }
 }
