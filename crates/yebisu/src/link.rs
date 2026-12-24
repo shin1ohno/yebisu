@@ -252,6 +252,9 @@ pub(crate) struct HeldInput {
     pub boot: String,
     pub target: crate::terminal::InputTarget,
     fifo: std::collections::VecDeque<sheprd_client::protocol::ClientPaneInputEvent>,
+    /// Something was refused, so nothing more is taken until what waits has
+    /// left: a Return after a hole in the text would run another command.
+    refused: bool,
 }
 #[allow(dead_code)]
 impl HeldInput {
@@ -260,9 +263,14 @@ impl HeldInput {
             boot,
             target,
             fifo: Default::default(),
+            refused: false,
         }
     }
     pub fn push(&mut self, event: sheprd_client::protocol::ClientPaneInputEvent) -> bool {
+        self.refused = (self.refused && !self.fifo.is_empty()) || !self.hold(event);
+        !self.refused
+    }
+    fn hold(&mut self, event: sheprd_client::protocol::ClientPaneInputEvent) -> bool {
         use sheprd_client::protocol::ClientPaneInputEvent::TextCommit;
         if let TextCommit(text) = &event {
             let held: usize = self

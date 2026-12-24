@@ -72,3 +72,20 @@ fn issue_555_text_held_for_a_tap_asks_for_nothing(cx: &mut TestAppContext) {
         assert!(this.terminal.input.held_until_tap().is_some());
     });
 }
+
+/// UIKit clears its marked text as a client retires. Nothing is typed then,
+/// and a request for it would retire the next client too.
+#[gpui::test]
+fn issue_555_an_empty_mark_in_the_fence_asks_for_nothing(cx: &mut TestAppContext) {
+    let (view, cx, _wire) = connected(cx, false);
+    view.update_in(cx, |this, window, cx| {
+        adapter::prepare_ready(this, window, cx);
+        this.replace_and_mark_text_in_range(None, "old", None, window, cx);
+        this.unmark_text(window, cx);
+        assert!(this.terminal.input.requires_gesture(), "fixture: fenced");
+        let before = requests(this);
+        this.replace_and_mark_text_in_range(None, "", None, window, cx);
+        this.replace_text_in_range(None, "", window, cx);
+        assert_eq!(requests(this), before);
+    });
+}

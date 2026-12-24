@@ -273,7 +273,11 @@ impl EntityInputHandler for Smoke {
             self.refresh_terminal_input();
             let starting = self.terminal.input.composition.marked.is_none();
             self.terminal.input.mark(text, selected);
-            self.retire_after_dropped_text();
+            // An empty mark (UIKit clearing one, also as a client retires)
+            // drops nothing, so it asks for nothing.
+            if !text.is_empty() {
+                self.retire_after_dropped_text();
+            }
             if starting && self.terminal.input.composition.marked.is_some() {
                 self.compose_started_at_bottom(window);
             }

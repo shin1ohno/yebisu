@@ -70,6 +70,30 @@ fn issue_310_held_text_never_moves_past_a_key_or_a_control_character() {
     );
 }
 
+/// More text than the terminal keeps: what is kept is a prefix. A Return or
+/// a shorter piece after the refused one would run a command with a hole.
+#[test]
+fn issue_310_nothing_follows_text_that_was_refused() {
+    let long = "x".repeat(crate::link::HELD_TEXT);
+    let mut input = waiting_for_resize();
+    assert!(queue_text(&mut input, &long[1..]));
+    assert!(!queue_text(&mut input, "日本"), "over the bound");
+    assert!(!queue_text(&mut input, "y"), "a shorter piece");
+    let enter = input
+        .key_down(&key("enter", false), false)
+        .unwrap_or_else(|| panic!("enter"));
+    assert!(!input.queue(enter), "Return");
+    assert_eq!(
+        drain(&mut input),
+        [ClientPaneInputEvent::TextCommit(long[1..].into())]
+    );
+    assert!(queue_text(&mut input, "y"), "typing works again");
+    assert_eq!(
+        drain(&mut input),
+        [ClientPaneInputEvent::TextCommit("y".into())]
+    );
+}
+
 /// The Herdr 2 worker is busy while more characters arrive than its command
 /// queue holds. The rest waits its turn, and the Return stays last.
 #[gpui::test]
