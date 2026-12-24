@@ -84,4 +84,4 @@ pub(crate) fn record(event: impl FnOnce() -> Event) {
 
 #[cfg(test)]
 #[path = "tap_tests.rs"]
-mod tests;
+pub(super) mod tests;

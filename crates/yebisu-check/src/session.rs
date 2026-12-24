@@ -259,6 +259,13 @@ impl Session {
         self.begin();
     }
 
+    /// Begins the running gesture once more under the same attempt. What the
+    /// app arranged or the owner connected before the hand's turn becomes the
+    /// state the gesture starts from, never evidence of it.
+    pub fn rebegin(&mut self) {
+        self.begin();
+    }
+
     fn settle(&mut self, impossible: Option<&str>) {
         let progress = self.progress();
         let Some(gesture) = self.catalog.gestures.get(self.index) else {

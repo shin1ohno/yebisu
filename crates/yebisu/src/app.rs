@@ -100,6 +100,9 @@ pub(crate) struct Smoke {
     pub(crate) launch: crate::launch_restore::LaunchRestore,
     /// Whether ended Herdr 2 links are dialed again on their own.
     pub(crate) redial: crate::core_redial::Policy,
+    /// The guided device session (docs/device-session.md).
+    #[cfg(any(test, feature = "device-check"))]
+    pub(crate) device_check: crate::device_check::runner::DeviceCheck,
     /// `follow_lifecycle`; ends with the view.
     _lifecycle_events: Option<gpui::Subscription>,
 }
@@ -179,6 +182,10 @@ impl Smoke {
                         if this.p12_qa.deadline.is_some() {
                             cx.notify();
                         }
+                        // First, so a practice host is in the list before
+                        // the launch restore below looks for it.
+                        #[cfg(any(test, feature = "device-check"))]
+                        this.poll_device_check(cx);
                         this.poll_settings(cx);
                         this.poll_find(cx);
                         #[cfg(any(target_os = "ios", test))]
@@ -275,6 +282,8 @@ impl Smoke {
             history_qa: None,
             launch: Default::default(),
             redial: Default::default(),
+            #[cfg(any(test, feature = "device-check"))]
+            device_check: Default::default(),
             _lifecycle_events: None,
         }
     }
@@ -307,6 +316,16 @@ impl Smoke {
 
 impl Render for Smoke {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let screen = self.render_app(window, cx);
+        // The device session's card lies over every sheet.
+        #[cfg(any(test, feature = "device-check"))]
+        let screen = crate::device_check::view::over(self, screen, window, cx);
+        screen
+    }
+}
+
+impl Smoke {
+    fn render_app(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         // Simulator QA (palette idle probe): renders per second after a palette close.
         #[cfg(all(target_os = "ios", target_abi = "sim"))]
         crate::animation_qa::count_render();
@@ -670,6 +689,8 @@ fn open_main_window(cx: &mut App) {
                 return;
             }
             this.start_settings(cx);
+            #[cfg(feature = "device-check")]
+            this.start_device_check(cx);
             this.query_notification_permission();
             this.start_job(crate::setup::Job::Load, cx);
             #[cfg(target_abi = "sim")]

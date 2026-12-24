@@ -219,6 +219,13 @@ fn allowed(value: &str) -> Option<&'static str> {
         .find(|code| *code == value)
 }
 
+/// Whether the log may hold `code`, for the device session's check of the
+/// file (`device_check/auto.rs`).
+#[cfg(any(test, feature = "device-check"))]
+pub(crate) fn is_code(code: &str) -> bool {
+    allowed(code).is_some()
+}
+
 /// Callers may supply only program-owned static codes. The subscriber checks
 /// the allowlist again and ignores all other fields, messages and span data.
 pub(crate) fn record(code: &'static str) {
