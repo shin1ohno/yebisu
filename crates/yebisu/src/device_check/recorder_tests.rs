@@ -421,3 +421,27 @@ fn a_key_taken_by_an_observer_still_repeats(cx: &mut TestAppContext) {
         ]
     );
 }
+
+/// The late commit of a composition on a practice host can reach the real host
+/// that was selected before a frame showed it.
+#[gpui::test]
+fn a_host_selected_since_the_last_frame_is_already_real(cx: &mut TestAppContext) {
+    let mut rig = Rig::new(cx, &h1());
+    rig.mark("にほん", 0..3);
+    rig.events();
+    let view = rig.view.clone();
+    rig.cx.update(|window, cx| {
+        view.update(cx, |this, cx| {
+            this.select_host("me@harbor.example");
+            this.terminal_focus.focus(window, cx);
+            this.replace_text_in_range(None, "日本", window, cx);
+            this.replace_and_mark_text_in_range(None, "ひみつ", None, window, cx);
+        });
+        let keystroke = gpui::Keystroke::parse("p").unwrap_or_default();
+        window.dispatch_keystroke(keystroke, cx);
+    });
+    let record = format!("{:?}", rig.acts());
+    for text in ["日本", "ひみつ", "\"p\""] {
+        assert!(!record.contains(text), "{text} in {record}");
+    }
+}

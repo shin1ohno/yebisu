@@ -124,7 +124,7 @@ impl EntityInputHandler for Smoke {
             sheet_ready: self.smoke_mode || !self.setup.busy,
         });
         self.text_gate.note(gate);
-        check_tap!(@gate(crate::device_check::recorder::smoke_field(self), gate));
+        check_tap!(@gate(crate::device_check::recorder::whose(self), gate));
         gate.takes_text()
     }
 
@@ -192,7 +192,7 @@ impl EntityInputHandler for Smoke {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        check_tap!(@typing(crate::device_check::recorder::smoke_field(self), text, self.active_input()));
+        check_tap!(@typing(crate::device_check::recorder::whose(self), text, self.active_input()));
         self.commit_text(range, text, window, cx);
         check_tap!(@typed(self.active_input()));
     }
@@ -205,7 +205,7 @@ impl EntityInputHandler for Smoke {
         cx: &mut Context<Self>,
     ) {
         check_tap!(@marking(
-            crate::device_check::recorder::smoke_field(self),
+            crate::device_check::recorder::whose(self),
             text,
             selected.as_ref(),
             self.active_input()
@@ -227,7 +227,7 @@ impl EntityInputHandler for Smoke {
             let field = self.host_field()?;
             let offered = field.bounds_for_range(&self.setup_input, range.clone());
             check_tap!(@asked_line(
-                yebisu_check::event::Field::HostForm,
+                crate::device_check::recorder::whose(self),
                 &self.setup_input,
                 &range,
                 offered,
@@ -252,7 +252,7 @@ impl EntityInputHandler for Smoke {
             window,
         );
         check_tap!(@asked(
-            yebisu_check::event::Field::Terminal,
+            crate::device_check::recorder::whose(self),
             &t.input.composition,
             &range,
             offered,

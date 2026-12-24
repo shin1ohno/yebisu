@@ -1,7 +1,7 @@
 //! Facts that last: recorded when they change, and once in full when a tape
 //! begins. [`snapshot`] compares the app with what was recorded last; what
 //! changes between two frames has a tap of its own where it changes.
-use super::{State, may_record, place, privacy, with};
+use super::{State, may_record, place, privacy, privacy::Whose, tap, with};
 use crate::{
     app::Smoke, device_check::practice, edit_menu::Availability,
     shell::key_band::bar::Placement as Keyboard, terminal_view::TerminalView, text_gate::Gate,
@@ -110,19 +110,31 @@ struct Frame {
     menus: BTreeMap<&'static str, Vec<String>>,
 }
 
+/// A static code of the diagnostics log (docs/logging.md), as the fact
+/// `diagnostic`: among others which view UIKit gives the keys to and why the
+/// software keyboard went. Any thread; codes come from inside other taps too.
+pub(crate) fn diagnostic(code: &'static str) {
+    if tap::running().is_some() {
+        tap::record(|| Event::Screen {
+            key: "diagnostic".into(),
+            value: code.into(),
+        });
+    }
+}
+
 /// The element that has the text input answered GPUI.
 pub(crate) fn accepts(field: Field, takes: bool) {
     with(|state| state.last.frame.accepts = Some((field, takes)));
 }
 
 /// The terminal's answer, with its reason.
-pub(crate) fn gate(field: Field, gate: Gate) {
+pub(crate) fn gate(whose: Whose<'_>, gate: Gate) {
     with(|state| {
-        if field == Field::Terminal {
+        if whose.field == Field::Terminal {
             state.last.gate = Some(gate);
         }
         // While it holds, the keyboard stays but every text is refused.
-        state.last.frame.accepts = Some((field, gate == Gate::Accepts));
+        state.last.frame.accepts = Some((whose.field, gate == Gate::Accepts));
     });
 }
 
@@ -199,32 +211,50 @@ fn owner(app: &Smoke, window: &Window) -> Field {
     }
 }
 
-/// Which field a text callback of `Smoke` itself is for: the terminal, or the
-/// host field of the Add host sheet.
-pub(crate) fn smoke_field(app: &Smoke) -> Field {
-    if app.terminal_owns_text_input() {
+/// Whose a text callback of `Smoke` itself is: the terminal's, or the host
+/// field's of the Add host sheet.
+pub(crate) fn whose(app: &Smoke) -> Whose<'_> {
+    let field = if app.terminal_owns_text_input() {
         Field::Terminal
     } else if app.smoke_mode {
         Field::Nowhere
     } else {
         Field::HostForm
+    };
+    Whose {
+        field,
+        target: Some(target(app)),
     }
+}
+
+/// The address the terminal on the screen is connected to; empty without one.
+fn target(app: &Smoke) -> &str {
+    if app.terminal.open {
+        &app.terminal.reconnect.target
+    } else {
+        ""
+    }
+}
+
+/// A key comes to `app` now, which may have changed since its last frame.
+pub(super) fn aim(app: &Smoke, window: &Window) {
+    let whose = Whose {
+        field: owner(app, window),
+        target: Some(target(app)),
+    };
+    with(|state| {
+        state.aim(&whose);
+        state.field = whose.field;
+    });
 }
 
 /// Compares the app with the record and records what changed. The session's
 /// runner calls it every frame; so does the app's own render.
 pub(crate) fn snapshot(app: &Smoke, window: &Window) {
     let scale = app.text_scale.in_force;
-    let target = if app.terminal.open {
-        app.terminal.reconnect.target.as_str()
-    } else {
-        ""
-    };
     // Read before the state is borrowed: the app's functions may have taps.
     let Some(first) = with(|state| {
-        if state.target != target {
-            state.target = target.to_owned();
-        }
+        state.aim(&whose(app));
         state.scale = scale;
         state.last.window = Some(window.window_handle());
         !std::mem::replace(&mut state.last.begun, true)

@@ -520,7 +520,10 @@ impl Smoke {
                     if app.terminal.input.composition.marked.is_none()
                         && let Some(input) = app.terminal.input.commit(text)
                     {
-                        check_tap!(@band_key(&stroke(text, Modifiers::default()).keystroke));
+                        check_tap!(@band_key(
+                            crate::device_check::recorder::whose(app),
+                            &stroke(text, Modifiers::default()).keystroke
+                        ));
                         app.handoff.resume_typing();
                         if !app.route_typed(&input, true, window, cx) {
                             let events = apply_latch(
@@ -547,7 +550,7 @@ impl Smoke {
                         cx.notify();
                         return;
                     }
-                    check_tap!(@band_key(&keystroke));
+                    check_tap!(@band_key(crate::device_check::recorder::whose(app), &keystroke));
                     let routed =
                         (modifiers.control || modifiers.alt || app.actions.host_keys.armed())
                             && app.route_generated_key(keystroke, window, cx);

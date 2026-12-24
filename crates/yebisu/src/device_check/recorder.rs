@@ -56,7 +56,7 @@ pub(crate) use place::{Drawn, asked, asked_line, painted};
 )]
 pub(crate) use state::snapshot;
 pub(crate) use state::{
-    accepts, edit_menu, edits, gate, geometry, lifecycle, menu_row, pulse, smoke_field,
+    accepts, diagnostic, edit_menu, edits, gate, geometry, lifecycle, menu_row, pulse, whose,
 };
 pub(crate) use text::{
     because, copying, destination_change, discarded, dropped, marked, marking, typed, typing,

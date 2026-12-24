@@ -167,6 +167,7 @@ const ROMAJI: &str = "kyouhanihongowo";
 const TOURED: &[&str] = &[
     // keep-sorted start
     "app.rs",
+    "diagnostics.rs",
     "edit_menu.rs",
     "find/field.rs",
     "handoff_view.rs",
@@ -343,7 +344,10 @@ fn the_taps_around_keys_and_menus_are_missed(cx: &mut TestAppContext) {
         rig.ui(|this, window, _| this.dismiss_edit_menu(window));
         rig.ui(|this, window, cx| {
             // UIKit's Copy arrives as a key.
-            super::band_key(&gpui::Keystroke::parse("cmd-c").unwrap_or_default());
+            super::band_key(
+                super::whose(this),
+                &gpui::Keystroke::parse("cmd-c").unwrap_or_default(),
+            );
             this.native_menu_action(EditAction::Copy, None, window, cx);
         });
         rig.ui(|this, _, cx| {
@@ -367,7 +371,10 @@ fn the_taps_around_keys_and_menus_are_missed(cx: &mut TestAppContext) {
         // Input made while a selection holds typing.
         rig.ui(|this, _, _| {
             let destination = this.terminal.input.destination.clone();
-            super::band_key(&gpui::Keystroke::parse("ctrl-e").unwrap_or_default());
+            super::band_key(
+                super::whose(this),
+                &gpui::Keystroke::parse("ctrl-e").unwrap_or_default(),
+            );
             this.send_terminal(GeneratedInput {
                 destination: destination.unwrap_or_else(|| panic!("destination")),
                 event: ClientPaneInputEvent::TextCommit("held".into()),

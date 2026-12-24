@@ -1,4 +1,5 @@
 //! Whose text may be written down (docs/device-session.md, rule 5).
+use super::State;
 use crate::device_check::practice;
 use yebisu_check::event::Field;
 
@@ -29,6 +30,34 @@ pub(crate) fn may_record(
         Field::HostForm | Field::SettingsFile => {
             !content.chars().any(|c| c.is_ascii_alphanumeric())
                 || shown.iter().any(|shown| shown.starts_with(content))
+        }
+    }
+}
+
+/// Whose text a tap brings: the field, and the host the terminal is connected
+/// to right now. A host switch is drawn a frame later, and a text of the new
+/// host must not pass as one of the old. A field that cannot know its host
+/// leaves it out; the last known one stands.
+pub(crate) struct Whose<'a> {
+    pub(super) field: Field,
+    pub(super) target: Option<&'a str>,
+}
+
+impl From<Field> for Whose<'_> {
+    fn from(field: Field) -> Self {
+        Self {
+            field,
+            target: None,
+        }
+    }
+}
+
+impl State {
+    pub(super) fn aim(&mut self, whose: &Whose<'_>) {
+        if let Some(target) = whose.target
+            && self.target != target
+        {
+            self.target = target.to_owned();
         }
     }
 }

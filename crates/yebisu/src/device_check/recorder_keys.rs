@@ -4,7 +4,8 @@
 //! causes: `with` keeps later events waiting while [`State::key`] is set. The
 //! fate comes from the place that decided it ([`queued`], [`command`],
 //! [`declined`]); a key nobody claimed is settled when GPUI is done with it.
-use super::{State, may_record, with};
+use super::{State, may_record, privacy::Whose, state as facts, with};
+use crate::app::Smoke;
 use gpui::{App, KeyDownEvent, KeyUpEvent, Keystroke, KeystrokeEvent, OperatingSystem, Window};
 use sheprd_client::protocol::{ClientKeyCode, ClientKeyKind, ClientPaneInputEvent};
 use std::collections::BTreeMap;
@@ -193,12 +194,20 @@ impl State {
     }
 }
 
+/// Whose the key is now: the app may have changed since its last frame.
+fn aim(window: &Window, cx: &App) {
+    if let Some(Some(app)) = window.root::<Smoke>() {
+        facts::aim(app.read(cx), window);
+    }
+}
+
 /// GPUI starts to dispatch a `KeyDown`, before any binding or handler.
 pub(super) fn intercepted(event: &KeystrokeEvent, window: &Window, cx: &mut App) {
     let keystroke = &event.keystroke;
     if keystroke.is_modifier_key() {
         return; // GPUI's report of a modifier released alone, not a KeyDown.
     }
+    aim(window, cx);
     let window = window.window_handle();
     let press = sdk::press(window);
     let serial = with(|state| {
@@ -257,6 +266,7 @@ pub(super) fn down(event: &KeyDownEvent) {
 /// A `KeyUp` on its way to the focused element. Its chord is the one that was
 /// pressed: a hand may let go of Control before the letter.
 pub(super) fn up(event: &KeyUpEvent, window: &Window, cx: &mut App) {
+    aim(window, cx);
     let window = window.window_handle();
     let press = sdk::press(window);
     let serial = with(|state| {
@@ -426,8 +436,11 @@ pub(crate) fn menu_command(name: &str) {
 
 /// A tap on one of yebisu's own keys. One nothing came of is settled when the
 /// next frame begins.
-pub(crate) fn band_key(keystroke: &Keystroke) {
-    with(|state| state.press(KeyPhase::Down, keystroke, Origin::KeyBar));
+pub(crate) fn band_key(whose: Whose<'_>, keystroke: &Keystroke) {
+    with(|state| {
+        state.aim(&whose);
+        state.press(KeyPhase::Down, keystroke, Origin::KeyBar);
+    });
 }
 
 /// The bar's Command latch turns the text into a chord, which GPUI dispatches

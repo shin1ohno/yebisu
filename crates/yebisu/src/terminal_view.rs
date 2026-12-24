@@ -295,7 +295,7 @@ impl Smoke {
         }
         if let Some(mut live) = self.terminal.link.take_update() {
             for text in live.clipboard.drain(..) {
-                check_tap!(@copying(yebisu_check::event::Field::Terminal, &text));
+                check_tap!(@copying(crate::device_check::recorder::whose(self), &text));
                 cx.write_to_clipboard(ClipboardItem::new_string(text));
             }
             self.terminal

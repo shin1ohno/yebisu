@@ -8,7 +8,7 @@
 //! Only a range that is not empty comes from UIKit's `firstRectForRange:`,
 //! which places the candidate window; an empty one is a caret, which GPUI asks
 //! for itself on many frames. Carets are not recorded.
-use super::{State, may_record, with};
+use super::{State, may_record, privacy::Whose, with};
 use crate::input::Input;
 use gpui::{Bounds, Pixels, Point, ShapedLine, point, px, size};
 use std::{
@@ -150,10 +150,10 @@ impl Ask {
     }
 }
 
-/// UIKit asked where `range` of `field` is and gets `offered`. `drawn` is what
+/// UIKit asked where `range` of a field is and gets `offered`. `drawn` is what
 /// the field painted last, `area` where it may paint.
-pub(crate) fn asked(
-    field: Field,
+pub(crate) fn asked<'a>(
+    whose: impl Into<Whose<'a>>,
     input: &Input,
     range: &Range<usize>,
     offered: Bounds<Pixels>,
@@ -161,11 +161,14 @@ pub(crate) fn asked(
     drawn: Option<&Drawn>,
     caret: bool,
 ) {
+    let whose = whose.into();
+    let field = whose.field;
     let Some(marked) = &input.marked else { return };
     if range.start >= range.end || range.start < marked.start || range.end > marked.end {
         return;
     }
     with(|state| {
+        state.aim(&whose);
         if !may_record(
             field,
             &state.target,
@@ -203,8 +206,8 @@ pub(crate) fn asked(
 
 /// [`asked`] for a one-line field of a sheet, which answers from the line it
 /// painted last.
-pub(crate) fn asked_line(
-    field: Field,
+pub(crate) fn asked_line<'a>(
+    whose: impl Into<Whose<'a>>,
     input: &Input,
     range: &Range<usize>,
     offered: Option<Bounds<Pixels>>,
@@ -213,7 +216,7 @@ pub(crate) fn asked_line(
     if let (Some(offered), Some(drawn)) = (offered, drawn)
         && let Some(area) = drawn.clip
     {
-        asked(field, input, range, offered, area, Some(&drawn), false);
+        asked(whose, input, range, offered, area, Some(&drawn), false);
     }
 }
 

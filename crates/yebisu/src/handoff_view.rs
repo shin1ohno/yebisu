@@ -79,7 +79,7 @@ impl Smoke {
             {
                 self.handoff.clipboard_writes += 1;
             }
-            check_tap!(@copying(yebisu_check::event::Field::Terminal, &text));
+            check_tap!(@copying(crate::device_check::recorder::whose(self), &text));
             cx.write_to_clipboard(ClipboardItem::new_string(text));
             #[cfg(any(
                 test,

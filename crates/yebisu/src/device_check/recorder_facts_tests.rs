@@ -14,10 +14,10 @@ use yebisu_check::{
 #[test]
 fn only_a_practice_host_and_yebisus_own_fields_may_be_recorded() {
     use super::privacy::may_record;
-    let saved = ["me@studio.example".to_owned(), "studio".to_owned()];
+    let saved = ["me@harbor.example".to_owned(), "harbor".to_owned()];
     let shown = ["test@practice.invalid".to_owned()];
     let may = |field, target: &str, text: &str| may_record(field, target, text, &shown, &saved);
-    let (practice, real) = (h1(), "me@studio.example");
+    let (practice, real) = (h1(), "me@harbor.example");
     for field in [Field::Terminal, Field::Find, Field::Rename, Field::Nowhere] {
         assert!(may(field, &practice, "text"), "{field:?}");
         assert!(!may(field, real, "text"), "{field:?}");
@@ -26,7 +26,7 @@ fn only_a_practice_host_and_yebisus_own_fields_may_be_recorded() {
     assert!(!may(Field::Terminal, "h1@practice.invalid.example", "x"));
     for field in [Field::Palette, Field::Search, Field::Settings] {
         assert!(may(field, real, "split"), "{field:?}");
-        assert!(!may(field, real, "open studio"), "{field:?} names a host");
+        assert!(!may(field, real, "open harbor"), "{field:?} names a host");
     }
     for field in [Field::HostForm, Field::SettingsFile] {
         assert!(may(field, &practice, "にほん"), "{field:?}");
@@ -43,16 +43,16 @@ fn only_a_practice_host_and_yebisus_own_fields_may_be_recorded() {
 fn a_saved_host_is_known_by_every_name_it_has() {
     use super::privacy::{names_saved, saved_names};
     let hosts = [
-        ("me@studio.home.example", "Atelier"),
+        ("me@harbor.home.example", "Atelier"),
         ("h1@practice.invalid", "h1"),
     ];
     let names = saved_names(hosts.map(|(at, name)| (at, name.to_owned())).into_iter());
     assert_eq!(
         names,
         [
-            "me@studio.home.example",
-            "studio.home.example",
-            "studio",
+            "me@harbor.home.example",
+            "harbor.home.example",
+            "harbor",
             "Atelier"
         ]
     );

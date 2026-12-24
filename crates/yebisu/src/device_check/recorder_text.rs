@@ -2,7 +2,7 @@
 //!
 //! Taps sit on both sides of the callback UIKit makes, so `accepted` is what
 //! the field or the terminal's queue really kept, not what the callback asked.
-use super::{State, may_record, with};
+use super::{State, may_record, privacy::Whose, with};
 use crate::{
     input::Input,
     terminal::InputTarget,
@@ -94,10 +94,11 @@ impl State {
     }
 }
 
-fn begin(field: Field, text: &str, marking: Option<Option<Range<usize>>>, input: &Input) {
+fn begin(whose: &Whose<'_>, text: &str, marking: Option<Option<Range<usize>>>, input: &Input) {
     with(|state| {
+        state.aim(whose);
         state.edit = Some(Edit {
-            field,
+            field: whose.field,
             text: text.to_owned(),
             marking,
             before: state_of(input),
@@ -106,14 +107,19 @@ fn begin(field: Field, text: &str, marking: Option<Option<Range<usize>>>, input:
     });
 }
 
-/// UIKit is about to commit `text` into `field`, which holds `input`.
-pub(crate) fn typing(field: Field, text: &str, input: &Input) {
-    begin(field, text, None, input);
+/// UIKit is about to commit `text` into a field, which holds `input`.
+pub(crate) fn typing<'a>(whose: impl Into<Whose<'a>>, text: &str, input: &Input) {
+    begin(&whose.into(), text, None, input);
 }
 
 /// UIKit is about to set marked text with `clause` selected.
-pub(crate) fn marking(field: Field, text: &str, clause: Option<&Range<usize>>, input: &Input) {
-    begin(field, text, Some(clause.cloned()), input);
+pub(crate) fn marking<'a>(
+    whose: impl Into<Whose<'a>>,
+    text: &str,
+    clause: Option<&Range<usize>>,
+    input: &Input,
+) {
+    begin(&whose.into(), text, Some(clause.cloned()), input);
 }
 
 /// The commit of [`typing`] is over; `input` is what the field holds now.
@@ -247,10 +253,13 @@ pub(crate) fn destination_change(
     }
 }
 
-/// yebisu is about to put `text`, taken from `field`, on the pasteboard. The
+/// yebisu is about to put `text`, taken from a field, on the pasteboard. The
 /// next snapshot sees the pasteboard's count change and records both.
-pub(crate) fn copying(field: Field, text: &str) {
+pub(crate) fn copying<'a>(whose: impl Into<Whose<'a>>, text: &str) {
+    let whose = whose.into();
     with(|state| {
+        state.aim(&whose);
+        let field = whose.field;
         let own = state.shown.iter().any(|shown| shown == text);
         let kept = own
             || (field == Field::Terminal
