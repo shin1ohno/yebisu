@@ -8,6 +8,7 @@
 //! dirty so the UI draws again, and the UI reads the list from the session.
 //! The poll stops when its guard drops (the worker returned) or the session
 //! is dropped, and the guard joins it within `JOIN_BOUND`.
+use super::kin::Facts;
 use crate::{live::Live, shell::herdr2_frame::CoreStatus};
 use sheprd_core_client::wire::Terminal;
 use std::{
@@ -86,11 +87,12 @@ impl PollPlan {
             StatusSource::Core => {
                 let backend = backend.clone();
                 let mailbox = mailbox.clone();
+                let own = own_names(&backend);
                 Some(Box::new(move || {
                     // A failed list only skips this poll; the worker's own
                     // reads end the connection when the link is gone.
                     let list = backend.core().list(false).ok()?;
-                    Some(mailbox.note(&list.terminals))
+                    Some(mailbox.note(&list.terminals, (&own.0, &own.1)))
                 }))
             }
             #[cfg(test)]
@@ -100,10 +102,19 @@ impl PollPlan {
             #[cfg(test)]
             StatusSource::Terminals(mut list) => {
                 let mailbox = mailbox.clone();
-                Some(Box::new(move || Some(mailbox.note(&list()?))))
+                let own = own_names(backend);
+                Some(Box::new(move || {
+                    Some(mailbox.note(&list()?, (&own.0, &own.1)))
+                }))
             }
         }
     }
+}
+
+/// The id and name of the backend's own core: a parent may name either.
+fn own_names(backend: &sheprd_core_client::CoreBackend) -> (String, String) {
+    let core = &backend.core().hello().core;
+    (core.id.clone(), core.name.clone())
 }
 
 /// The latest statuses a session listed. `None` until the first list
@@ -116,6 +127,9 @@ pub(crate) struct StatusMailbox {
     busy: Arc<Mutex<Option<Vec<String>>>>,
     /// The processes and views of the same list, kept and cleared together.
     listing: Arc<Mutex<Listing>>,
+    /// The last list described a terminal in a new way (`kin::Facts`), which
+    /// the next `publish` reports as a change even with the same statuses.
+    described: Arc<AtomicBool>,
 }
 
 /// What one list says about its terminals beside their statuses.
@@ -127,6 +141,8 @@ struct Listing {
     /// Each terminal that only shows another (`hc attach`), and the address
     /// of the one it shows (`attach::views`).
     views: BTreeMap<String, String>,
+    /// The parent, names, folder and size of each terminal (`kin::facts`).
+    facts: Arc<Facts>,
 }
 
 impl StatusMailbox {
@@ -162,20 +178,38 @@ impl StatusMailbox {
             .clone()
     }
 
-    /// Keeps what `terminals`, one list, says beside the statuses: which
-    /// live terminals run a program or an agent (Close Space, #249), the
-    /// process of each and the terminal each viewer shows. Returns their
+    /// What the last list says of each terminal beside its status.
+    pub(crate) fn facts(&self) -> Arc<Facts> {
+        self.listing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .facts
+            .clone()
+    }
+
+    /// Keeps what `terminals`, one list of the core whose id and name are
+    /// `own`, says beside the statuses: which live terminals run a program
+    /// or an agent (Close Space, #249), the process of each, the terminal
+    /// each viewer shows and what each one is (`kin.rs`). Returns their
     /// statuses.
-    fn note(&self, terminals: &[Terminal]) -> Vec<CoreStatus> {
+    fn note(&self, terminals: &[Terminal], own: (&str, &str)) -> Vec<CoreStatus> {
         *self.busy.lock().unwrap_or_else(PoisonError::into_inner) =
             Some(super::running::busy(terminals));
-        *self.listing.lock().unwrap_or_else(PoisonError::into_inner) = Listing {
+        let facts = super::kin::facts(terminals, own);
+        let next = Listing {
             pids: terminals
                 .iter()
                 .filter_map(|terminal| Some((terminal.address.clone(), terminal.pid?)))
                 .collect(),
             views: super::attach::views(terminals),
+            facts: Arc::new(facts),
         };
+        let mut listing = self.listing.lock().unwrap_or_else(PoisonError::into_inner);
+        if listing.facts != next.facts {
+            self.described.store(true, Ordering::Release);
+        }
+        *listing = next;
+        drop(listing);
         terminals.iter().map(CoreStatus::from).collect()
     }
 
@@ -188,6 +222,14 @@ impl StatusMailbox {
             .iter()
             .map(|(address, pid)| ((*address).to_owned(), *pid))
             .collect();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn publish_facts(&self, facts: Facts) {
+        self.listing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .facts = Arc::new(facts);
     }
 
     #[cfg(test)]
@@ -220,11 +262,13 @@ impl StatusMailbox {
             .is_some()
     }
 
-    /// Stores `next`; true when it differs from what was there.
+    /// Stores `next`; true when it, or what its list says of a terminal,
+    /// differs from what was there.
     pub(crate) fn publish(&self, next: Vec<CoreStatus>) -> bool {
+        let described = self.described.swap(false, Ordering::AcqRel);
         let mut slot = self.statuses.lock().unwrap_or_else(PoisonError::into_inner);
         if slot.as_ref() == Some(&next) {
-            return false;
+            return described;
         }
         *slot = Some(next);
         true

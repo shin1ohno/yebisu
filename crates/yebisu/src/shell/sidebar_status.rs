@@ -2,6 +2,7 @@
 //! (design fidelity plan, Wave 0a). Owner: stream A.
 use super::style::{color, weight};
 use sheprd_client::protocol::AgentStatus;
+use yebisu_parity::map::Mark;
 
 /// Seven states an AGENTS row or a space dot can show. Herdr 1 supplies five
 /// of them; Error and NoStatus come from Herdr 2 (F1 and L8).
@@ -27,6 +28,31 @@ impl SidebarStatus {
         Self::Unknown,
         Self::NoStatus,
     ];
+
+    /// The same status for the shared rules of `yebisu_parity`.
+    pub(crate) const fn mark(self) -> Mark {
+        match self {
+            Self::NeedsYou => Mark::NeedsYou,
+            Self::Error => Mark::Error,
+            Self::Working => Mark::Working,
+            Self::Done => Mark::Done,
+            Self::Idle => Mark::Idle,
+            Self::Unknown => Mark::Unknown,
+            Self::NoStatus => Mark::NoStatus,
+        }
+    }
+
+    pub(crate) const fn of(mark: Mark) -> Self {
+        match mark {
+            Mark::NeedsYou => Self::NeedsYou,
+            Mark::Error => Self::Error,
+            Mark::Working => Self::Working,
+            Mark::Done => Self::Done,
+            Mark::Idle => Self::Idle,
+            Mark::Unknown => Self::Unknown,
+            Mark::NoStatus => Self::NoStatus,
+        }
+    }
 
     /// AGENTS order (Q5): Needs you, Error, Working, Done, Idle, Unknown.
     /// NoStatus is never an agent (Q4); it sorts last for space dots only.

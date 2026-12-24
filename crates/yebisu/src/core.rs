@@ -53,6 +53,7 @@ mod history_tests;
 mod history_transport;
 #[cfg(test)]
 mod image_tests;
+pub(crate) mod kin;
 #[cfg(test)]
 mod leftover_space_tests;
 #[cfg(all(test, unix))]
@@ -382,6 +383,8 @@ pub(crate) struct Discovery {
     unanswered: std::collections::BTreeSet<String>,
     /// The answering `space-<ms>` spaces, for Close Space (#249 B).
     listed: std::collections::BTreeMap<String, Listed>,
+    /// What the last list of each answering space says of its terminals.
+    facts: kin::SessionFacts,
 }
 
 pub(crate) struct Session {
