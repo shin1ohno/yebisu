@@ -21,13 +21,25 @@ use crate::{
         },
         sidebar_list::ListRow,
         style::{color, text},
-        text_size::TextPoints as _,
+        text_size::{TextPoints as _, line as line_height},
     },
 };
 use gpui::{AnyElement, Context, Role, div, prelude::*, px, rgb};
 
 /// Rows the sidebar shows under one host; the search lists every one.
 const SHOWN: usize = 6;
+
+/// The line below them that says how many more there are, at 100%.
+const MORE_LINE: f32 = 19.;
+
+/// How tall the row draws that line; none without more.
+pub(crate) fn more_height(more: usize) -> f32 {
+    if more > 0 {
+        line_height(MORE_LINE).into()
+    } else {
+        0.
+    }
+}
 
 /// A terminal of another machine, on the connection its row was drawn from.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -178,10 +190,12 @@ impl Smoke {
                 cx.notify();
             }));
         div()
+            .flex_none()
             .child(line)
             .when(more > 0, |rows| {
                 rows.child(
                     div()
+                        .h(line_height(MORE_LINE))
                         .pl(px(PADDING_LEFT))
                         .text_points(text::SECONDARY)
                         .text_color(rgb(color::MUTED))

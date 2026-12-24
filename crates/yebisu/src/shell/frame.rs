@@ -6,6 +6,7 @@
 //! bar). L0 `layout::compute` decides every size; the frame only places the
 //! slots in that order. The legacy toolbar and bands stay inside the
 //! terminal body until L2b retires them (plan v2 5.1 rule 1).
+use super::list_window::ListView;
 use super::{ChromeState, HerdrKind, fit, key_band, rail::SidebarMode, style::color};
 use crate::{
     app::Smoke,
@@ -511,7 +512,8 @@ impl Smoke {
             .indicators
             .sidebar
             .share(&self.shell.rename.sidebar_scroll);
-        let list = self.render_sidebar_list(cx);
+        let list = ListView::new(&self.shell.rename.sidebar_scroll, layout.sidebar.height);
+        let list = self.render_sidebar_list(list, cx);
         Some(
             div()
                 .id("shell-sidebar")

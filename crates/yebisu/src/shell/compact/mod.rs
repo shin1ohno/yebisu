@@ -200,7 +200,9 @@ impl Smoke {
         );
         let status = self.render_compact_status(geometry.width, window, cx);
         let panel = match self.shell.single_pane.compact.panel {
-            Some(Panel::Sidebar) => Some(self.render_compact_sidebar(geometry.width, cx)),
+            Some(Panel::Sidebar) => {
+                Some(self.render_compact_sidebar((geometry.width, geometry.height), cx))
+            }
             Some(Panel::Tabs) => {
                 let menu = self.render_tab_menu(false, cx);
                 Some(

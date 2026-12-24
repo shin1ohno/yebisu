@@ -365,6 +365,7 @@ fn issue_48_an_icon_no_font_has_is_drawn_once_and_the_painter_returns(cx: &mut T
                         &|_| false,
                         &|_| false,
                         window,
+                        cx,
                     );
                     assert_eq!(errors, 0, "pass {pass}");
                 }
