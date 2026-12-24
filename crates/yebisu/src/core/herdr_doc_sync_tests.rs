@@ -208,6 +208,115 @@ fn mailbox_hands_each_change_once() {
     assert!(mailbox.since(&mut seen).is_none());
 }
 
+/// How a counting namer was called.
+#[derive(Default)]
+struct Asks {
+    folders: Mutex<Vec<Vec<String>>>,
+    running: std::sync::atomic::AtomicUsize,
+    overlapped: AtomicBool,
+}
+
+/// A person with 26 unnamed spaces comes back to yebisu: the host is asked
+/// for all of their names in one command, once per connection, whatever else
+/// changes in the document.
+#[test]
+fn issue_2147_a_return_asks_the_host_once_for_all_folders() {
+    let folders = (0..26)
+        .map(|n| format!("/src/project-{n:02}"))
+        .collect::<Vec<_>>();
+    // One live terminal in each, so that no space counts as ended.
+    let terminals = (0..27).map(|n| format!("t{n}")).collect::<Vec<_>>();
+    let space = |n: usize, name: &str, folder: &str| {
+        let tab = format!("tb{n}");
+        let block = json!({
+            "id": format!("p{n}"), "type": "block", "content": {"terminal": terminals[n]}
+        });
+        json!({"id": format!("sp{n}"), "name": name, "folder": folder, "tabs": [
+            {"id": tab, "name": "", "root": {"id": tab, "type": "row", "children": [block]}}
+        ]})
+    };
+    // The last space has a name; only that changes.
+    let document = |named: &str| {
+        let unnamed = folders.iter().enumerate();
+        let mut spaces = unnamed
+            .map(|(n, folder)| space(n, "", folder))
+            .collect::<Vec<_>>();
+        spaces.push(space(26, named, "/src/named"));
+        json!({"spaces": spaces})
+    };
+    let host = Host::default();
+    host.set_live(&terminals.iter().map(String::as_str).collect::<Vec<_>>());
+    host.doc().set_silent(document("first"));
+    let asks = Arc::new(Asks::default());
+    for connection in 1..=2_usize {
+        let counted = asks.clone();
+        let namer: names::Namer = Box::new(move |_, folders, _| {
+            if counted.running.fetch_add(1, Ordering::AcqRel) > 0 {
+                counted.overlapped.store(true, Ordering::Release);
+            }
+            counted
+                .folders
+                .lock()
+                .unwrap_or_else(|e| panic!("asks: {e}"))
+                .push(folders.to_vec());
+            std::thread::sleep(Duration::from_millis(50));
+            counted.running.fetch_sub(1, Ordering::AcqRel);
+            Some(
+                folders
+                    .iter()
+                    .map(|folder| (folder.clone(), format!("top of {folder}")))
+                    .collect(),
+            )
+        });
+        let (backend, _) = host
+            .recorded(false)
+            .unwrap_or_else(|e| panic!("mock core: {e}"));
+        let mailbox = DocMailbox::default();
+        let reader = DocSync::start_naming(
+            DocPlan {
+                source: DocSource::Core,
+                // Short, so that only the unchanged folders hold a second
+                // question back, not the wait between two questions.
+                period: Duration::from_millis(20),
+            },
+            (&backend, "pro-dev"),
+            mailbox.clone(),
+            Arc::new(Mutex::new(Live::default())),
+            Arc::new(AtomicBool::new(false)),
+            Some(namer),
+        )
+        .unwrap_or_else(|e| panic!("reader: {e}"))
+        .unwrap_or_else(|| panic!("a Core plan reads"));
+        let mut running = Running {
+            host: host.clone(),
+            mailbox,
+            seen: 0,
+            _reader: reader,
+        };
+        let first = running
+            .next(BOUND, |snapshot| snapshot.names.len() == 26)
+            .unwrap_or_else(|| panic!("no names on connection {connection}"));
+        for change in 1..=3_u64 {
+            running
+                .host
+                .doc()
+                .set_external(document(&format!("change {connection}.{change}")));
+            running
+                .next(BOUND, version(first.version + change))
+                .unwrap_or_else(|| panic!("change {change} was not read"));
+        }
+        drop(running);
+        let asked = asks
+            .folders
+            .lock()
+            .unwrap_or_else(|e| panic!("asks: {e}"))
+            .clone();
+        assert_eq!(asked.len(), connection, "one question per connection");
+        assert!(asked.iter().all(|asked| *asked == folders));
+    }
+    assert!(!asks.overlapped.load(Ordering::Acquire));
+}
+
 #[test]
 fn dropping_the_reader_ends_it_within_the_bound() {
     let running = start(Host::default(), Duration::from_millis(200));
