@@ -61,7 +61,11 @@ pub enum DictateFailure {
 /// The words of one dictation.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Transcript {
+    /// The segments before the last one that ended.
     settled: String,
+    /// The last segment that ended.
+    last: String,
+    /// The segment that the recognizer listens to.
     live: String,
 }
 
@@ -69,27 +73,68 @@ impl Transcript {
     /// Takes the recognizer's text of the segment it listens to.
     ///
     /// `segment_end` says that the next result starts from nothing, so this
-    /// text must stay.
+    /// text must stay; an empty one keeps the last result.
     pub fn partial(&mut self, text: &str, segment_end: bool) -> Result<()> {
-        if text.len().saturating_add(self.settled.len()) >= MAX_TEXT_BYTES {
+        let text = self.admit(text)?;
+        if !segment_end || !text.is_empty() {
+            self.live = text;
+        }
+        if segment_end && !self.live.is_empty() {
+            self.settled = joined(&self.settled, &self.last);
+            self.last = std::mem::take(&mut self.live);
+        }
+        Ok(())
+    }
+
+    /// Takes the last text of the dictation; an empty one keeps the last
+    /// result. The text of a segment that already ended is not added again.
+    pub fn finish(&mut self, text: &str) -> Result<()> {
+        let text = self.admit(text)?;
+        if self.live.is_empty() && !text.is_empty() && same_words(&self.last, &text) {
+            self.last = text;
+            return Ok(());
+        }
+        self.partial(&text, true)
+    }
+
+    /// All words heard so far.
+    pub fn text(&self) -> String {
+        joined(&joined(&self.settled, &self.last), &self.live)
+    }
+
+    /// Cleans a result, and refuses it when all words together get too long.
+    fn admit(&self, text: &str) -> Result<String> {
+        let held = self.settled.len() + self.last.len();
+        if text.len().saturating_add(held) >= MAX_TEXT_BYTES {
             return Err(Error::TooLarge {
                 what: "the text",
                 limit: MAX_TEXT_BYTES,
             });
         }
-        self.live = clean(text).trim().to_owned();
-        if segment_end {
-            self.settled = self.text();
-            self.live.clear();
-        }
-        Ok(())
+        Ok(clean(text).trim().to_owned())
     }
+}
 
-    /// All words heard so far.
-    pub fn text(&self) -> String {
-        let join = joiner(self.settled.chars().next_back(), self.live.chars().next());
-        format!("{}{join}{}", self.settled, self.live)
+/// Two pieces of dictated text as one.
+fn joined(before: &str, after: &str) -> String {
+    let join = joiner(before.chars().next_back(), after.chars().next());
+    format!("{before}{join}{after}")
+}
+
+/// True when two results differ only in capitals, spaces and punctuation,
+/// which a recognizer adds at the end.
+fn same_words(one: &str, other: &str) -> bool {
+    fn letters(text: &str) -> impl Iterator<Item = char> {
+        text.chars()
+            .filter(|c| {
+                !c.is_whitespace()
+                    && !c.is_control()
+                    && !c.is_ascii_punctuation()
+                    && !"、。，．！？…،؟".contains(*c)
+            })
+            .flat_map(char::to_lowercase)
     }
+    letters(one).eq(letters(other))
 }
 
 /// What goes between dictated text and the characters beside it: one space
@@ -190,7 +235,6 @@ impl Tag {
     /// The same language and region. A script counts only if both have one.
     fn same(&self, other: &Self) -> bool {
         self.language == other.language
-            && self.region.is_some()
             && self.region == other.region
             && (self.script.is_none() || other.script.is_none() || self.script == other.script)
     }

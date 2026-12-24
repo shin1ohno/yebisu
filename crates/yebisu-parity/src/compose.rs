@@ -273,9 +273,9 @@ impl Composer {
         &self.editor
     }
 
-    /// True while the sheet has this photo.
+    /// True while the sheet needs the bytes of this photo.
     pub fn uses(&self, id: AttachmentId) -> bool {
-        self.photos.iter().any(|photo| photo.id == id)
+        attach::uses(&self.photos, id)
     }
 
     /// Everything the person made, as a draft.
@@ -326,8 +326,10 @@ impl Composer {
         let quiet = matches!(
             msg,
             Msg::AttachReady { .. }
+                | Msg::AttachFailed(..)
                 | Msg::DictatePartial { .. }
                 | Msg::DictateDone { .. }
+                | Msg::DictateFailed { .. }
                 | Msg::Select { .. }
                 | Msg::Unmark
         );
@@ -336,6 +338,16 @@ impl Composer {
         }
         if let Err(error) = self.apply(msg, &mut effects) {
             self.notice = Some(Notice::Refused(error));
+        }
+        // Send was refused for something that is there now.
+        let waited = matches!(
+            &self.notice,
+            Some(Notice::Refused(
+                Error::Missing("a message") | Error::NotReady("a photo")
+            ))
+        );
+        if waited && self.complete().is_ok() {
+            self.notice = None;
         }
         // With the old message gone, a new one was never sent.
         if self.editor.text().is_empty() && self.photos.is_empty() {
@@ -372,8 +384,10 @@ impl Composer {
                 }
             }
             Msg::Paste(text) => {
-                self.editor.paste(&text)?;
-                self.end_dictation(effects);
+                if clean::keeps_some(&text) {
+                    self.editor.paste(&text)?;
+                    self.end_dictation(effects);
+                }
             }
             Msg::PickPhotos => effects.push(self.pick(false)?),
             Msg::PickScreenshot => effects.push(self.pick(true)?),
@@ -401,10 +415,10 @@ impl Composer {
             } => self.heard(session, &text, segment_end, effects)?,
             Msg::DictateDone { session, text } => {
                 if self.dictating.session() == Some(session) {
-                    if !text.trim().is_empty() {
-                        self.heard(session, &text, true, effects)?;
-                    }
+                    let ended = self.transcript.finish(&text);
+                    let shown = ended.and_then(|()| self.show_words());
                     self.settle_dictation();
+                    shown?;
                 }
             }
             Msg::DictateFailed { session, failure } => {
@@ -464,9 +478,9 @@ impl Composer {
         self.failure == Some(SendFailure::MaybeSent)
     }
 
+    /// The marked text stays marked: the IME goes on if the desk refuses.
     fn accept(&mut self, effects: &mut Vec<Effect>) {
         let composed = self.editor.marked().is_some();
-        self.editor.unmark();
         self.end_dictation(effects);
         self.stage = Stage::Accepted { composed };
         effects.push(Effect::Send);
@@ -517,11 +531,15 @@ impl Composer {
         let shown = self
             .transcript
             .partial(text, segment_end)
-            .and_then(|()| self.editor.set_provisional(&self.transcript.text()));
+            .and_then(|()| self.show_words());
         if shown.is_err() {
             self.end_dictation(effects);
         }
         shown
+    }
+
+    fn show_words(&mut self) -> Result<()> {
+        self.editor.set_provisional(&self.transcript.text())
     }
 
     /// Keeps the words heard so far and drops what comes later.
@@ -535,6 +553,11 @@ impl Composer {
     fn settle_dictation(&mut self) {
         self.editor.settle_provisional();
         self.dictating = Dictating::Off;
+    }
+
+    /// For the desk: the bytes that the photos of this sheet can use.
+    fn set_image_room(&mut self, bytes: usize) {
+        self.image_room = bytes;
     }
 
     /// For the desk: was Send accepted, and did the IME compose then?
