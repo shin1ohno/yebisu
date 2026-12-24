@@ -27,6 +27,9 @@ pub(crate) struct TerminalView {
     pub test_client: Option<sheprd_client::Client>,
     pub reconnect: crate::reconnect::Reconnect,
     pub live: Live,
+    /// What the lists drew last while this terminal was not on screen; `None`
+    /// once it was drawn itself.
+    pub(crate) drawn: Option<crate::board::Drawn>,
     pub painter: TerminalPainter,
     pub open: bool,
     pub font: crate::settings::font::TerminalFont,
@@ -292,13 +295,11 @@ impl Smoke {
             // The Hosts list does not disconnect the current host. Keep draining its
             // reader exactly as a hidden host is, so a notification that arrives
             // while the terminal is closed is delivered now instead of aging out.
-            if let Some(mut live) = self.terminal.link.take_update() {
-                live.clipboard.clear();
-                self.terminal.live = live;
-                self.terminal.note_listed();
-                crate::board::finish_navigation(&mut self.terminal);
+            if let Some(changed) = self.terminal.take_undrawn_update() {
                 self.record_board(&self.terminal.reconnect.target, &self.terminal.live);
-                cx.notify();
+                if changed {
+                    cx.notify();
+                }
             }
             return;
         }
@@ -310,6 +311,7 @@ impl Smoke {
                 .input
                 .sync(&live, self.terminal.link.generation, self.terminal.size);
             self.terminal.live = live;
+            self.terminal.drawn = None;
             self.terminal.note_listed();
             crate::board::finish_navigation(&mut self.terminal);
             self.record_board(&self.terminal.reconnect.target, &self.terminal.live);
