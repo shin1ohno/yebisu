@@ -317,7 +317,12 @@ fn t6_a_preview_replaced_in_the_mailbox_is_refused(cx: &mut TestAppContext) {
             crate::terminal_links::resolve::Purpose::CommandOpen,
         ));
     });
-    view.update(cx, |this, cx| this.poll_terminal(cx));
+    // A poll skips the mailbox while the connection's reader has its lock.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while card(&view, cx).is_some_and(|card| card.proof == Proof::Resolving) {
+        assert!(Instant::now() < deadline, "the card still waits");
+        view.update(cx, |this, cx| this.poll_terminal(cx));
+    }
     assert_eq!(
         card(&view, cx).map(|card| card.proof),
         Some(Proof::Refused(Refusal::Unanswered))
