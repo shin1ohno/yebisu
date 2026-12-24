@@ -297,11 +297,8 @@ fn leaving_the_demo_shows_the_host_that_was_open(cx: &mut TestAppContext) {
     view.update_in(cx, |this, window, cx| this.start_demo(window, cx));
     wait(&view, cx, "the demo did not open", connected);
     view.update(cx, |this, cx| {
-        assert_eq!(
-            this.launch_snapshot().selected,
-            None,
-            "the demo is recorded"
-        );
+        let recorded = this.launch_snapshot().selected.map(|entry| entry.host);
+        assert_eq!(recorded.as_deref(), Some("A"), "the demo is recorded");
         this.open_hosts(cx);
     });
     cx.run_until_parked();
@@ -404,3 +401,6 @@ fn the_demo_has_no_way_to_the_network_or_to_qa_code() {
     }
     assert!(read > 100);
 }
+
+#[path = "demo_tests/hosts.rs"]
+mod hosts;

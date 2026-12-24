@@ -126,7 +126,12 @@ impl Smoke {
             self.select_host(&target);
         }
         self.reset_redials();
+        let demo = crate::shell::demo::is(&target);
         self.start_host_connection(target, cx);
+        // Nothing done in the demo reaches for the network.
+        if demo {
+            return;
+        }
         for host in self.setup.hosts.clone() {
             if host != self.terminal.reconnect.target
                 && !self.board.hidden.contains_key(&host)

@@ -220,7 +220,8 @@ fn choosing_another_machine_takes_the_first_ones_route_away(cx: &mut TestAppCont
     cx.run_until_parked();
     tap(cx, "nearby-device-1");
     let (host, options) = fields(&view, cx);
-    assert_eq!((host.as_str(), options.as_str()), ("sam@plain.example", ""));
+    // Neither the route nor the account of the first machine moves over.
+    assert_eq!((host.as_str(), options.as_str()), ("plain.example", ""));
 }
 
 #[gpui::test]
@@ -245,4 +246,75 @@ fn a_machine_that_cannot_be_reached_is_offered_through_its_computer(cx: &mut Tes
     // It is tried once: the same way is not offered again.
     cx.run_until_parked();
     assert!(cx.debug_bounds("host-reach-through").is_none());
+}
+
+#[gpui::test]
+fn an_account_typed_by_hand_is_kept_and_no_key_is_read(cx: &mut TestAppContext) {
+    let (view, _, cx) = sheet(cx, 1376., &["me@studio.example"], serde_json::json!({}));
+    view.update(cx, |this, cx| {
+        this.setup_input.set_text("kim@".into());
+        cx.notify();
+    });
+    paste(cx, CONFIG);
+    tap(cx, "nearby-device-1");
+    assert_eq!(fields(&view, cx).0, "kim@plain.example");
+    assert!(!scanning(&view, cx));
+}
+
+#[gpui::test]
+fn two_machines_at_one_private_address_are_told_apart(cx: &mut TestAppContext) {
+    let saved = ["me@j1.example", "me@j2.example"];
+    let (view, _, cx) = sheet(cx, 1376., &saved, serde_json::json!({}));
+    paste(
+        cx,
+        "Host a\n  HostName 10.0.0.5\n  ProxyJump me@j1.example\n\
+         Host b\n  HostName 10.0.0.5\n  ProxyJump me@j2.example\n",
+    );
+    for (row, jump) in [("nearby-device-1", "j2"), ("nearby-device-0", "j1")] {
+        tap(cx, row);
+        let expected = ("10.0.0.5".into(), format!("-J me@{jump}.example"));
+        assert_eq!(fields(&view, cx), expected);
+    }
+}
+
+#[gpui::test]
+fn the_last_paste_wins(cx: &mut TestAppContext) {
+    let (view, _, cx) = sheet(cx, 1376., &[], serde_json::json!({}));
+    cx.write_to_clipboard(ClipboardItem::new_string(CONFIG.into()));
+    view.update(cx, |this, cx| this.paste_ssh_config(cx));
+    let long = "x".repeat(MAX_CONFIG_BYTES + 1);
+    cx.write_to_clipboard(ClipboardItem::new_string(long));
+    view.update(cx, |this, cx| this.paste_ssh_config(cx));
+    cx.run_until_parked();
+    assert!(rows(&view, cx).is_empty());
+}
+
+#[gpui::test]
+fn a_row_or_a_host_that_is_gone_does_nothing(cx: &mut TestAppContext) {
+    let (view, asked, cx) = sheet(cx, 1376., &["me@studio.example"], serde_json::json!({}));
+    paste(cx, CONFIG);
+    view.update(cx, |this, cx| {
+        let row = this.suggested_machines().rows[0].clone();
+        this.setup.hosts.push("sam@db.example".into());
+        this.choose_nearby(&row, cx);
+        assert_eq!(this.setup_input.text, "");
+        this.look_on("me@deleted.example", cx);
+    });
+    cx.run_until_parked();
+    let asked = asked.lock().unwrap_or_else(PoisonError::into_inner);
+    assert!(asked.is_empty(), "{asked:?}");
+}
+
+#[gpui::test]
+fn a_second_look_on_a_host_replaces_its_first(cx: &mut TestAppContext) {
+    let (view, asked, cx) = sheet(cx, 1376., &["me@studio.example"], serde_json::json!({}));
+    for _ in 0..2 {
+        tap(cx, "suggest-look");
+        tap(cx, "suggest-look-0");
+    }
+    let asked = asked.lock().unwrap_or_else(PoisonError::into_inner);
+    assert_eq!(asked.len(), 2);
+    view.read_with(cx, |this, _| {
+        assert_eq!(this.shell.hosts_sheet.sources.notes().count(), 1);
+    });
 }

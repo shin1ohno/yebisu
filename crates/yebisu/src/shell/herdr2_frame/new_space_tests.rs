@@ -554,3 +554,12 @@ fn new_space_blocks_direct_core_paste_before_the_peer_fence(cx: &mut gpui::TestA
         "input leaked before the core FIFO fence"
     );
 }
+
+impl Smoke {
+    /// As the iOS-only probe of a tapped host starts (shell/demo_tests).
+    pub(crate) fn new_space_probe_started(&mut self) {
+        if let Some(chooser) = self.shell.herdr2.new_space.as_mut() {
+            chooser.checking = true;
+        }
+    }
+}

@@ -216,7 +216,11 @@ impl Smoke {
             && crate::shell::demo::is(host.name.destination())
         {
             host.kinds = vec![HerdrKind::Herdr2];
+            // Another host's probe may still run; it is over for this choice.
+            chooser.checking = false;
             chooser.select_host(index);
+            #[cfg(all(target_os = "ios", not(test)))]
+            self.shell.herdr2.host_probe.take();
         }
         #[cfg(all(target_os = "ios", not(test)))]
         {
