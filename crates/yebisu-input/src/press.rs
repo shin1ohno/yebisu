@@ -88,7 +88,7 @@ impl<T: Clone + PartialEq> Core<T> {
             self.release(&stroke.key, &mut out);
             // UIKit keeps its own order: an accent and its letter go there at
             // once.
-            let to_uikit = self.late.is_empty() && self.accents(stroke);
+            let to_uikit = may_pass && self.late.is_empty() && self.accents(stroke);
             if !to_uikit && self.must_wait(stroke.mods.has(Mods::CONTROL)) {
                 self.late.push_back(Late {
                     place: self.place.clone(),

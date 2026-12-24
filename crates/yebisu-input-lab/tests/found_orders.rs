@@ -47,6 +47,11 @@ const FOUND: &[(Timing, &str)] = &[
         Timing::AtOnce,
         "switch-source soft-letter soft-letter band-control accept-part",
     ),
+    (
+        Timing::AtOnce,
+        "switch-source open:find press:letter lift:letter turn close press:letter lift:letter turn \
+         told:forgets band-control accept-part",
+    ),
     // Repeats of a key whose place was left, and the press after them.
     (
         Timing::Announced,

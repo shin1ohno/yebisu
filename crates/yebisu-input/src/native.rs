@@ -34,13 +34,24 @@ impl<T: Clone + PartialEq> Core<T> {
             self.awaited.pop_front();
             // Without a range the text is the input source's own; with one it
             // was read back from here.
-            let text = if range.is_none() {
+            let own = if range.is_none() {
                 self.without_prefix(text)
             } else {
                 text.into()
             };
-            let over = range.is_none() || text.is_empty();
-            self.end_composition(range, &text, over, &mut out);
+            // Only the part that was typed for a place left before: what is
+            // marked here comes again.
+            let rest = (own.is_empty() && !text.is_empty())
+                .then(|| {
+                    self.document()
+                        .map(|document| document.marked_text().to_owned())
+                })
+                .flatten();
+            let over = range.is_none() || own.is_empty();
+            self.end_composition(range, &own, over, &mut out);
+            if let Some(rest) = rest {
+                self.rest = rest;
+            }
         } else if self.takes_muted() || self.is_old(text, &mut out) || self.is_muted(text) {
             // It is over, or repeats a key whose place was left.
         } else {
