@@ -212,6 +212,8 @@ fn paint_glyphs(
     color: Rgba,
     window: &mut Window,
 ) -> Result<()> {
+    #[cfg(test)]
+    crate::theme_picker::legibility::glyphs_painted(origin, color);
     let baseline = origin
         + point(
             px(0.),

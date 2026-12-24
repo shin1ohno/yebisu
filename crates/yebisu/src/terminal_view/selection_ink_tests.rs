@@ -211,6 +211,11 @@ fn issue_357_the_selected_glyph_and_its_underline_are_painted_readable(cx: &mut 
     let theme = Theme::default();
     let (own, readable) = (rgb(theme.palette[8]), rgb(theme.foreground));
     assert_eq!(painter.borrow().painted_text, [(0, own), (1, readable)]);
+    for (x, ink) in [(0., own), (10., readable)] {
+        let cell = Bounds::new(point(px(x), px(0.)), size(px(10.), px(20.)));
+        let given = crate::theme_picker::legibility::glyph_ink(cell);
+        assert_eq!(given, Some(ink), "the glyph at {x}");
+    }
     cx.update(|window, _| {
         let lines: Vec<_> = window
             .painted_quads()

@@ -139,6 +139,12 @@ fn issue_339_a_slow_mod_does_not_hold_the_terminal(cx: &mut TestAppContext) {
     // The text left before any background task ran.
     assert_eq!(received(&receipts, 1), "a");
     assert!(view.update(cx, |this, _| this.shell.mod_view.scene.is_none()));
+    // The adoption waits for a background thread. A task of the UI thread
+    // would hold the terminal just as much, only a moment later.
+    assert!(
+        cx.dispatcher.tick(true),
+        "no background task adopts the publication"
+    );
     cx.run_until_parked();
     let (region, scene) = view.update(cx, |this, _| {
         (

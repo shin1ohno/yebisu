@@ -4,6 +4,7 @@ use super::*;
 use crate::{
     diagnostics::tests::recorded,
     mod_view::{Error, Scene},
+    shell::style::text,
 };
 use yebisu_mod_wire::Component;
 
@@ -30,6 +31,16 @@ fn notice(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> Option<String> {
             (20.0..44.0).contains(&f32::from(line.size.height)),
             "{line:?}"
         );
+        // The words on the line are the notice's own: the test platform's
+        // glyphs are all 0.6 em wide.
+        let drawn = cx
+            .debug_bounds("shell-mod-error-words")
+            .unwrap_or_else(|| panic!("a notice without words"));
+        let count = words.as_deref().unwrap_or_default().chars().count();
+        let expected = count as f32 * 0.6 * text::SECONDARY;
+        let width = f32::from(drawn.size.width);
+        assert!((width - expected).abs() < 1., "{words:?} is {width} wide");
+        assert_eq!(drawn, drawn.intersect(&line));
     }
     words
 }

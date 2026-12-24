@@ -7,7 +7,7 @@ use gpui::{
     div, prelude::*, px, size,
 };
 use std::rc::Rc;
-use yebisu_mod_wire::{Component, Node};
+use yebisu_mod_wire::{Argument, Component, Node, Op};
 
 pub(super) const SLOT_X: f32 = 100.;
 pub(super) const SLOT_Y: f32 = 50.;
@@ -287,4 +287,53 @@ fn issue_929_a_growing_child_fills_what_its_siblings_leave(cx: &mut TestAppConte
     assert_eq!(frame(cx, 2), rest);
     assert_eq!(frame(cx, 3), rest);
     assert_eq!(frame(cx, 4), (0., SLOT_H - 40., SLOT_W, 40.));
+}
+
+/// The colours the window painted at the region's whole rectangle.
+fn region_fills(cx: &mut VisualTestContext) -> Vec<gpui::Background> {
+    let region = bounds(cx, 0);
+    cx.update(|window, _| {
+        let region = region.scale(window.scale_factor());
+        let quads = window.painted_quads().into_iter();
+        quads
+            .filter(|quad| quad.bounds == region)
+            .map(|quad| quad.background)
+            .collect()
+    })
+}
+
+#[gpui::test]
+fn issue_1840_a_translucent_colour_reaches_the_window(cx: &mut TestAppContext) {
+    for (value, painted) in [("#ffffff80", 0xFFFF_FF80), ("#22aa33", 0x22AA_33FF)] {
+        let bg = Op::ParamStyle {
+            name: "bg".into(),
+            args: vec![Argument::Text(value.into())],
+        };
+        let ops = vec![ok(style("size_full")), bg];
+        let (_view, cx) = host_nodes(cx, vec![with(Component::Div, None, &[], ops)]);
+        assert_eq!(region_fills(cx), [gpui::rgba(painted).into()], "{value}");
+    }
+}
+
+#[gpui::test]
+fn issue_1643_a_refused_mods_last_view_is_dimmed(cx: &mut TestAppContext) {
+    let bg = Op::ParamStyle {
+        name: "bg".into(),
+        args: vec![Argument::Text("#ffffff".into())],
+    };
+    let ops = vec![ok(style("size_full")), bg];
+    let (view, cx) = host_nodes(cx, vec![with(Component::Div, None, &[], ops)]);
+    let alpha = |cx: &mut VisualTestContext| {
+        let fills = region_fills(cx);
+        assert_eq!(fills.len(), 1, "{fills:?}");
+        fills[0].as_solid().map_or(0., |color| color.a)
+    };
+    assert_eq!(alpha(cx), 1.);
+    view.update(cx, |host, cx| {
+        host.state.install(Err(Error::NoView));
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let dimmed = alpha(cx);
+    assert!((0.2..0.7).contains(&dimmed), "{dimmed}");
 }

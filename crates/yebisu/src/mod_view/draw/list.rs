@@ -55,10 +55,14 @@ fn unsent(index: usize, count: usize) -> Option<Div> {
     };
     Some(
         div()
-            .debug_selector(move || format!("mod-list-unsent-{index}"))
             .flex_none()
+            .flex()
             .p(px(metric::SMALL_INSET))
             .text_color(rgb(color::MUTED))
-            .child(words),
+            .child(
+                div()
+                    .debug_selector(move || format!("mod-list-unsent-{index}"))
+                    .child(words),
+            ),
     )
 }

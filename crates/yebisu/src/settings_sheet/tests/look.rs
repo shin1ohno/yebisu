@@ -76,8 +76,9 @@ fn issue_496_every_corner_of_settings_is_round(cx: &mut TestAppContext) {
                 ] {
                     assert_eq!(drawn, round, "{case}: {radii:?}");
                 }
-                // One point in from each corner is outside the 18 pt curve.
-                let inset = px(1.).scale(scale);
+                // Three points in from each corner is outside the 18 pt curve
+                // and inside the panel's border, where its children end.
+                let inset = px(3.).scale(scale);
                 let (near, far) = (panel.origin, panel.bottom_right());
                 for corner in [
                     point(near.x + inset, near.y + inset),

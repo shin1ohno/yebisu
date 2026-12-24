@@ -1,5 +1,5 @@
 //! #930: a list draws its rows at a definite height wherever a mod puts it.
-use super::draw_tests::{Host, SLOT_H, SLOT_W, SLOT_X, SLOT_Y, frame, host_scene, ok};
+use super::draw_tests::{Host, SLOT_H, SLOT_W, SLOT_X, SLOT_Y, bounds, frame, host_scene, ok};
 use super::fixtures::{Session, callback, dim, publication, style, with, with_list};
 use gpui::{
     Entity, Modifiers, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point, px,
@@ -129,7 +129,13 @@ fn issue_930_rows_the_runner_did_not_send_are_said(cx: &mut TestAppContext) {
     let said = cx
         .debug_bounds("mod-list-unsent-0")
         .unwrap_or_else(|| panic!("a blank list says nothing"));
-    assert!(said.size.height > px(0.));
+    // "30 rows not loaded" in 16 pt text, 0.6 em a glyph on the test platform,
+    // inside the list.
+    let words = "30 rows not loaded".len() as f32 * 0.6 * 16.;
+    let width = f32::from(said.size.width);
+    assert!((width - words).abs() < 1., "{width} is not {words}");
+    let list = bounds(cx, 0);
+    assert_eq!(said, said.intersect(&list));
     let unsent = view.update(cx, |host, _| {
         let scene = host.state.scene.clone()?;
         Some(scene.node(0)?.list.as_ref()?.unsent)

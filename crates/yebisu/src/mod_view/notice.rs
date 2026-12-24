@@ -91,7 +91,13 @@ pub(super) fn line(words: String, over_scene: bool) -> AnyElement {
         .bg(rgb(color::SURFACE))
         .text_color(rgb(color::MUTED))
         .text_points(text::SECONDARY)
-        .truncate()
-        .child(words)
+        .flex()
+        .child(
+            div()
+                .debug_selector(|| "shell-mod-error-words".into())
+                .min_w_0()
+                .truncate()
+                .child(words),
+        )
         .into_any_element()
 }

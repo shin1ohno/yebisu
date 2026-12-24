@@ -371,7 +371,10 @@ fn issue_678_a_finger_tap_works_like_a_click(cx: &mut gpui::TestAppContext) {
 
     cx.update(|window, cx| view.update(cx, |this, cx| this.focus.focus(window, cx)));
     let at = center(cx, "terminal-input");
+    crate::terminal_controls::keyboard_requests::take();
     tap(cx, at);
+    let made = crate::terminal_controls::keyboard_requests::take();
+    assert_eq!(made, 1, "the keyboard was not asked for");
     let focused = cx.update(|window, cx| view.read(cx).terminal_focus.is_focused(window));
     assert!(focused, "the tap did not reach the terminal");
     let asked = recorded

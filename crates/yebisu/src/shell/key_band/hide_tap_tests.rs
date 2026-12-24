@@ -4,7 +4,7 @@ use super::tests::{
     assert_dismissals, float_keyboard, install, press_row_key, received, record_dismissals,
     set_insets, wait_for_terminal,
 };
-use crate::{app::Smoke, mock_peer};
+use crate::{app::Smoke, mock_peer, terminal_controls::keyboard_requests};
 use gpui::{TestAppContext, TouchEvent, TouchId, TouchPhase, point, px, size};
 use sheprd_client::protocol::ClientPaneInputEvent;
 use std::sync::mpsc;
@@ -45,6 +45,7 @@ fn review_1377443808_a_tap_after_hide_brings_the_keyboard_back(cx: &mut TestAppC
         set_insets(&view, cx, 0., false);
         wait_for_terminal(&view, cx);
         assert!(requests().is_empty(), "Hide asked for the keyboard again");
+        keyboard_requests::take();
 
         let g = view.read_with(cx, |app, _| app.terminal.geometry);
         let position = g.grid.origin + point(px(3.5 * g.cell_width), px(2.5 * g.cell_height));
@@ -59,6 +60,7 @@ fn review_1377443808_a_tap_after_hide_brings_the_keyboard_back(cx: &mut TestAppC
         }
         cx.run_until_parked();
         assert_eq!(requests(), ["terminal-tap"], "drag_select={drag_select}");
+        assert_eq!(keyboard_requests::take(), 1, "only the record was made");
         assert_dismissals(cx, &[window]);
 
         wait_for_terminal(&view, cx);
