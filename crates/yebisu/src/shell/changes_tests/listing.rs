@@ -75,9 +75,10 @@ fn the_folder_itself_and_the_checkout_around_it_are_named() {
     assert_eq!(name(WORK, "/home/u/workshop"), Ok("workshop".into()));
 }
 
+/// A copy's old name, here `A  x`, is no entry of its own.
 #[test]
 fn every_status_and_a_renamed_file_are_read() {
-    let data = b"M  a\0 D b\0R  new\0old\0UU c\0AA d\0A  e\0 T f\0!! ignored\0C  g\0a\0?? h/\0";
+    let data = b"M  a\0 D b\0R  new\0old\0UU c\0AA d\0A  e\0 T f\0!! ignored\0C  g\0A  x\0?? h/\0";
     let listing = parse(&list_output(WORK, &[(WORK, "", data)], false))
         .unwrap_or_else(|error| panic!("{error}"));
     let repo = &listing.repos[0];

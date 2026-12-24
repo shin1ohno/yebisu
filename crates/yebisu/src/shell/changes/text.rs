@@ -23,7 +23,10 @@ pub(super) fn code(bytes: &[u8]) -> String {
             out.extend(std::iter::repeat_n(' ', width));
             column += width;
         } else {
-            out.push(visible(c));
+            // A joiner builds emoji and Indic text; after ASCII it only makes
+            // two different names look alike.
+            let joins = c == '\u{200d}' && !out.ends_with(|before: char| before.is_ascii());
+            out.push(if joins { c } else { visible(c) });
             column += 1;
         }
     }
@@ -44,15 +47,25 @@ fn visible(c: char) -> char {
     match c {
         '\0'..='\x1f' => char::from_u32(0x2400 + u32::from(c)).unwrap_or('\u{fffd}'),
         '\x7f' => '\u{2421}',
+        // Also the blank Hangul letters, which are valid in names, and the
+        // tags and variation selectors that can carry a whole hidden text;
+        // the last two selectors choose an emoji's look and stay.
         '\u{80}'..='\u{9f}'
+        | '\u{ad}'
+        | '\u{34f}'
         | '\u{61c}'
-        | '\u{200b}'
-        | '\u{200c}'
-        | '\u{200e}'
-        | '\u{200f}'
+        | '\u{115f}'
+        | '\u{1160}'
+        | '\u{180e}'
+        | '\u{200b}'..='\u{200f}'
         | '\u{2028}'..='\u{202e}'
         | '\u{2060}'..='\u{206f}'
-        | '\u{feff}' => '\u{fffd}',
+        | '\u{3164}'
+        | '\u{fe00}'..='\u{fe0d}'
+        | '\u{feff}'
+        | '\u{ffa0}'
+        | '\u{fff9}'..='\u{fffb}'
+        | '\u{e0000}'..='\u{e0fff}' => '\u{fffd}',
         _ => c,
     }
 }

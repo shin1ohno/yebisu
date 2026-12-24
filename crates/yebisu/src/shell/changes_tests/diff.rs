@@ -25,7 +25,7 @@ fn shown(diff: &Diff) -> Vec<(Kind, Option<u32>, &str)> {
 fn hunk_lines_keep_their_marks_and_numbers() {
     let data = b"diff --git a/q.sql b/q.sql\nindex 1..2 100644\n--- a/q.sql\n+++ b/q.sql\n\
         @@ -3,3 +3,3 @@ fn x\n keep\n--- old\n+++ new\n\n\
-        @@ -9 +9 @@\n-a\n\\ No newline at end of file\n+b\n\\ No newline at end of file\n";
+        @@ -9 +12 @@\n-a\n\\ No newline at end of file\n+b\n\\ No newline at end of file\n";
     let diff = read("diff", false, data, "q.sql");
     const NO_BREAK: &str = "No line break at the end of the file";
     assert_eq!(
@@ -36,10 +36,10 @@ fn hunk_lines_keep_their_marks_and_numbers() {
             (Kind::Removed, Some(4), "-- old"),
             (Kind::Added, Some(4), "++ new"),
             (Kind::Context, Some(5), ""),
-            (Kind::Hunk, None, "Line 9"),
+            (Kind::Hunk, None, "Line 12"),
             (Kind::Removed, Some(9), "a"),
             (Kind::Note, None, NO_BREAK),
-            (Kind::Added, Some(9), "b"),
+            (Kind::Added, Some(12), "b"),
             (Kind::Note, None, NO_BREAK),
         ]
     );
@@ -93,6 +93,29 @@ fn control_characters_are_never_drawn() {
     assert!(text.ends_with('…'));
 }
 
+/// Characters nobody sees, but a compiler or an agent reads (Trojan Source,
+/// blank names, hidden tags), are marked; emoji and joined scripts stay.
+#[test]
+fn invisible_characters_are_marked() {
+    let hidden = [
+        0xad, 0x34f, 0x61c, 0x115f, 0x1160, 0x180e, 0x200b, 0x200c, 0x200d, 0x200e, 0x202a, 0x2028,
+        0x2060, 0x2066, 0x2069, 0x3164, 0xfe00, 0xfeff, 0xffa0, 0xfff9, 0xe0041, 0xe0100,
+    ];
+    for code in hidden {
+        let c = char::from_u32(code).unwrap_or_else(|| panic!("{code:x}"));
+        let diff = read("new", false, format!("a{c}b\n").as_bytes(), "x");
+        assert_eq!(diff.lines[0].text, "a\u{fffd}b", "{code:x}");
+    }
+    for text in [
+        "\u{1f469}\u{200d}\u{1f4bb}",
+        "\u{2764}\u{fe0f}",
+        "한글 क्\u{200d}ष",
+    ] {
+        let diff = read("new", false, text.as_bytes(), "x");
+        assert_eq!(diff.lines[0].text, text);
+    }
+}
+
 fn tokens<'a>(path: &str, line: &'a str) -> Vec<(&'a str, Token)> {
     Language::of(path.as_bytes())
         .tokens(line)
@@ -140,6 +163,8 @@ fn code_is_coloured_by_the_file_name() {
         [("SELECT", Keyword), ("'é'", String), ("-- x", Comment)]
     );
     assert_eq!(tokens("a.rs", "   * let x"), [("   * let x", Comment)]);
+    // A URL outside a string is no comment.
+    assert_eq!(tokens("a.ts", "http://x let"), [("let", Keyword)]);
     assert_eq!(tokens("notes.txt", "let a = 1; // x"), []);
     assert_eq!(tokens("a.rs", "日本語 let"), [("let", Keyword)]);
 }

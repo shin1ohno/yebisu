@@ -165,6 +165,9 @@ fn issue_1600_the_host_script_finds_repositories_below_the_folder() {
     // A name every shell would read as more than a name.
     let odd = "it's $(touch hit) \"x\" 日本.ts";
     folder.write(&format!("group/deep/web/{odd}"), "one\ntwo\n");
+    // A linked worktree's `.git` is a file.
+    folder.git("api", &["worktree", "add", "-q", "--detach", "../tree"]);
+    folder.write("tree/new.rs", "x");
     folder.repo("a/b/c/too-deep");
     folder.repo("node_modules/pkg");
     folder.write("plain/readme", "x");
@@ -173,6 +176,7 @@ fn issue_1600_the_host_script_finds_repositories_below_the_folder() {
         files(&listing),
         [
             ("api".to_owned(), list(&[("src/a.rs", Status::Modified)])),
+            ("tree".to_owned(), list(&[("new.rs", Status::Untracked)])),
             (
                 "group/deep/web".to_owned(),
                 list(&[(odd, Status::Untracked)])
@@ -279,6 +283,40 @@ fn looking_runs_no_configured_program_and_writes_nothing() {
     );
     folder.diff("r", "b.txt", false);
     folder.diff("r", ".gitattributes", true);
+    assert!(!ran.exists(), "a configured program ran");
+    assert_eq!(before, folder.state(), "looking changed a file");
+}
+
+/// A partial clone lacks old file texts, and git would fetch them through
+/// whatever program its settings name. The difference is refused instead.
+#[test]
+fn a_partial_clone_fetches_nothing() {
+    let Some(folder) = Folder::new() else { return };
+    folder.repo("full");
+    folder.write("full/a.txt", "one\n");
+    folder.commit("full");
+    folder.git("full", &["config", "uploadpack.allowFilter", "true"]);
+    folder.git("full", &["config", "uploadpack.allowAnySHA1InWant", "true"]);
+    let url = format!("file://{}/full", folder.text());
+    let clone = ["clone", "-q", "--no-checkout", "--filter=blob:none", &url];
+    folder.git("", &[&clone[..], &["part"]].concat());
+    folder.git("part", &["read-tree", "HEAD"]);
+    folder.write("part/a.txt", "two\n");
+    let ran = folder.0.join("ran");
+    let evil = format!("touch '{}'; git-upload-pack", ran.display());
+    folder.git("part", &["config", "remote.origin.uploadpack", &evil]);
+    let before = folder.state();
+    assert_eq!(folder.list().repos.len(), 2);
+    let wanted = Wanted {
+        top: folder.0.join("part").to_string_lossy().into_owned().into(),
+        path: b"a.txt".to_vec(),
+        old: None,
+        untracked: false,
+    };
+    assert_eq!(
+        diff::parse(&run(&diff_command(&wanted)), b"a.txt"),
+        Err(super::super::Error::Unreadable)
+    );
     assert!(!ran.exists(), "a configured program ran");
     assert_eq!(before, folder.state(), "looking changed a file");
 }

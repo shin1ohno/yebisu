@@ -216,6 +216,26 @@ fn a_late_answer_of_another_boot_or_space_is_refused(cx: &mut TestAppContext) {
     }
 }
 
+/// The same for one file's difference, asked before the host restarted.
+#[gpui::test]
+fn a_late_difference_of_another_boot_is_refused(cx: &mut TestAppContext) {
+    let fake = host();
+    let (view, cx) = window(cx, &fake);
+    open(&view, cx, "w1");
+    settle(&view, cx);
+    fake.state().hold = true;
+    tap(cx, "changes-file-3");
+    fake.wait_asked(2);
+    view.update(cx, |this, _| connect(this, "boot-2"));
+    fake.state().hold = false;
+    settle(&view, cx);
+    view.update(cx, |this, _| {
+        let state = &this.shell.changes;
+        assert_eq!(state.file_error, Some(Error::Stale));
+        assert!(state.shown().is_some_and(|kept| kept.diff.is_none()));
+    });
+}
+
 /// Closing stops the command; its answer, if any, changes nothing.
 #[gpui::test]
 fn closing_and_stop_cancel_the_command(cx: &mut TestAppContext) {
