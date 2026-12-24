@@ -7394,6 +7394,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "yebisu-bell"
+version = "0.1.1"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "yebisu-bell-core",
+]
+
+[[package]]
+name = "yebisu-bell-core"
+version = "0.1.1"
+dependencies = [
+ "aes-gcm",
+ "base64 0.23.1",
+ "hkdf 0.13.0",
+ "p256",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "yebisu-et"
 version = "0.1.1"
 dependencies = [

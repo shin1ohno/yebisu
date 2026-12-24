@@ -1,0 +1,319 @@
+//! The card: a question as every device shows it, and the digest that an
+//! answer must repeat.
+
+use crate::{
+    Error, Result,
+    framed::{CARD, Framed},
+    id::{Digest, EvidenceHash, HostId, QuestionId},
+    text,
+    trust::Level,
+};
+use serde::{Deserialize, Serialize};
+
+pub const MAX_PARTS: usize = 4;
+pub const MAX_CHOICES: usize = 8;
+pub const MAX_TITLE: usize = 96;
+pub const MAX_BODY: usize = 900;
+pub const MAX_TEXT: usize = 360;
+pub const MAX_LABEL: usize = 96;
+pub const MAX_HEADER: usize = 48;
+pub const MAX_NAME: usize = 64;
+const MAX_CHOICE_ID: usize = 8;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Kind {
+    /// A tool call that waits for permission.
+    Approval,
+    /// The agent's own question with options.
+    Choice,
+    /// A plan that waits for approval.
+    Plan,
+    /// The agent waits for free text.
+    Text,
+}
+
+impl Kind {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Approval => "approval",
+            Self::Choice => "choice",
+            Self::Plan => "plan",
+            Self::Text => "text",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Effect {
+    Allow,
+    /// Also writes a permission that outlives this question.
+    AllowMore,
+    Deny,
+    Pick,
+}
+
+impl Effect {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Allow => "allow",
+            Self::AllowMore => "allow_more",
+            Self::Deny => "deny",
+            Self::Pick => "pick",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Choice {
+    pub id: String,
+    pub label: String,
+    pub effect: Effect,
+    pub need: Level,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Part {
+    pub header: String,
+    pub text: String,
+    /// Several choices may be picked.
+    pub multi: bool,
+    /// The person may answer in their own words.
+    pub custom: bool,
+    pub choices: Vec<Choice>,
+}
+
+/// Whether the question as a whole takes free text, and what that needs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Reply {
+    None,
+    Locked,
+    Unlocked,
+    Presence,
+}
+
+impl Reply {
+    pub const fn need(self) -> Option<Level> {
+        match self {
+            Self::None => None,
+            Self::Locked => Some(Level::Locked),
+            Self::Unlocked => Some(Level::Unlocked),
+            Self::Presence => Some(Level::Presence),
+        }
+    }
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Locked => "locked",
+            Self::Unlocked => "unlocked",
+            Self::Presence => "presence",
+        }
+    }
+}
+
+/// What the origin knows before the card is sealed by its digest.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Draft {
+    pub question: QuestionId,
+    pub host: HostId,
+    pub host_name: String,
+    pub agent: String,
+    pub place: String,
+    pub kind: Kind,
+    pub title: String,
+    pub body: String,
+    pub parts: Vec<Part>,
+    pub reply: Reply,
+    pub evidence: EvidenceHash,
+    pub asked_ms: u64,
+    pub expires_ms: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Card {
+    pub v: u8,
+    pub question: QuestionId,
+    pub host: HostId,
+    pub host_name: String,
+    pub agent: String,
+    pub place: String,
+    pub kind: Kind,
+    pub title: String,
+    pub body: String,
+    pub body_cut: bool,
+    pub parts: Vec<Part>,
+    pub reply: Reply,
+    pub evidence: EvidenceHash,
+    pub asked_ms: u64,
+    pub expires_ms: u64,
+    pub digest: Digest,
+}
+
+impl Draft {
+    /// Cleans and cuts every text, checks the shape and fixes the digest.
+    ///
+    /// A choice that would allow something whose text was cut needs presence:
+    /// only the app, which loads the complete evidence, may then allow it.
+    pub fn finish(self) -> Result<Card> {
+        let (body, body_cut) = text::cut(&text::clean(&self.body), MAX_BODY);
+        let line = |value: &str, limit| text::cut(&text::clean_line(value), limit);
+        let mut parts = self.parts;
+        let mut cut_question = body_cut;
+        for part in &mut parts {
+            part.header = line(&part.header, MAX_HEADER).0;
+            let (shown, cut) = text::cut(&text::clean(&part.text), MAX_TEXT);
+            part.text = shown;
+            cut_question |= cut;
+            for choice in &mut part.choices {
+                let (label, cut) = line(&choice.label, MAX_LABEL);
+                choice.label = label;
+                cut_question |= cut;
+            }
+        }
+        if cut_question {
+            for choice in parts.iter_mut().flat_map(|part| &mut part.choices) {
+                if matches!(choice.effect, Effect::Allow) {
+                    choice.need = Level::Presence;
+                }
+            }
+        }
+        for choice in parts.iter_mut().flat_map(|part| &mut part.choices) {
+            if matches!(choice.effect, Effect::AllowMore) {
+                choice.need = Level::Presence;
+            }
+        }
+        let mut card = Card {
+            v: 1,
+            question: self.question,
+            host: self.host,
+            host_name: line(&self.host_name, MAX_NAME).0,
+            agent: line(&self.agent, MAX_NAME).0,
+            place: line(&self.place, MAX_NAME).0,
+            kind: self.kind,
+            title: line(&self.title, MAX_TITLE).0,
+            body,
+            body_cut,
+            parts,
+            reply: self.reply,
+            evidence: self.evidence,
+            asked_ms: self.asked_ms,
+            expires_ms: self.expires_ms,
+            digest: Digest::from_bytes([0; 32]),
+        };
+        card.digest = card.compute_digest();
+        card.check()?;
+        Ok(card)
+    }
+}
+
+impl Card {
+    /// The digest over everything a person sees or presses.
+    pub fn compute_digest(&self) -> Digest {
+        let mut framed = Framed::new(CARD)
+            .bytes(self.question.as_bytes())
+            .bytes(self.host.as_bytes())
+            .text(&self.host_name)
+            .text(&self.agent)
+            .text(&self.place)
+            .text(self.kind.name())
+            .text(&self.title)
+            .text(&self.body)
+            .flag(self.body_cut)
+            .count(self.parts.len());
+        for part in &self.parts {
+            framed = framed
+                .text(&part.header)
+                .text(&part.text)
+                .flag(part.multi)
+                .flag(part.custom)
+                .count(part.choices.len());
+            for choice in &part.choices {
+                framed = framed
+                    .text(&choice.id)
+                    .text(&choice.label)
+                    .text(choice.effect.name())
+                    .text(choice.need.name());
+            }
+        }
+        Digest::from_bytes(
+            framed
+                .text(self.reply.name())
+                .bytes(self.evidence.as_bytes())
+                .u64(self.asked_ms)
+                .u64(self.expires_ms)
+                .sha256(),
+        )
+    }
+
+    /// Refuses a card that breaks the contract, whoever made it.
+    pub fn check(&self) -> Result<()> {
+        if self.v != 1 {
+            return Err(Error::Version);
+        }
+        let named = [
+            ("host_name", &self.host_name, MAX_NAME),
+            ("agent", &self.agent, MAX_NAME),
+            ("place", &self.place, MAX_NAME),
+            ("title", &self.title, MAX_TITLE),
+            ("body", &self.body, MAX_BODY),
+        ];
+        for (name, value, limit) in named {
+            shown(name, value, limit)?;
+        }
+        if self.parts.len() > MAX_PARTS {
+            return Err(Error::Size("parts"));
+        }
+        let one_part = matches!(self.kind, Kind::Approval | Kind::Plan);
+        if one_part && self.parts.len() != 1 {
+            return Err(Error::Shape("parts"));
+        }
+        let mut seen: Vec<&str> = Vec::new();
+        for part in &self.parts {
+            shown("header", &part.header, MAX_HEADER)?;
+            shown("text", &part.text, MAX_TEXT)?;
+            if part.choices.len() > MAX_CHOICES {
+                return Err(Error::Size("choices"));
+            }
+            for choice in &part.choices {
+                shown("label", &choice.label, MAX_LABEL)?;
+                let id = choice.id.as_str();
+                let plain = !id.is_empty()
+                    && id.len() <= MAX_CHOICE_ID
+                    && id.bytes().all(|byte| byte.is_ascii_alphanumeric());
+                if !plain || seen.contains(&id) || choice.label.is_empty() {
+                    return Err(Error::Shape("choice"));
+                }
+                seen.push(id);
+            }
+        }
+        if self.expires_ms <= self.asked_ms {
+            return Err(Error::Shape("expiry"));
+        }
+        if self.digest != self.compute_digest() {
+            return Err(Error::Digest);
+        }
+        Ok(())
+    }
+
+    pub fn from_json(json: &[u8]) -> Result<Self> {
+        let card: Self = serde_json::from_slice(json).map_err(|_| Error::Json)?;
+        card.check()?;
+        Ok(card)
+    }
+}
+
+fn shown(name: &'static str, value: &str, limit: usize) -> Result<()> {
+    if value.len() > limit {
+        return Err(Error::Size(name));
+    }
+    if value
+        .chars()
+        .any(|character| character != '\n' && !text::is_plain(character))
+    {
+        return Err(Error::Characters(name));
+    }
+    Ok(())
+}

@@ -1,0 +1,34 @@
+//! The crate root error. Messages name files, commands and addresses, never
+//! question text, answers, tokens or keys.
+
+use std::path::PathBuf;
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error(transparent)]
+    Core(#[from] yebisu_bell_core::Error),
+    /// A file of the state directory could not be used.
+    #[error("{action} {path}: {source}")]
+    File {
+        action: &'static str,
+        path: PathBuf,
+        source: std::io::Error,
+    },
+    /// The operating system gave no random bytes.
+    #[error("no random bytes from the system")]
+    Random,
+    /// A task of this process is gone, so the request cannot be decided.
+    #[error("{0} has stopped")]
+    Stopped(&'static str),
+    /// Asked for something this host does not have (any more).
+    #[error("no such {0}")]
+    NotFound(&'static str),
+    /// The other host cannot be reached now.
+    #[error("the host cannot be reached")]
+    HostUnreachable,
+    /// The host has it, but cannot do this with it.
+    #[error("{0}")]
+    Unsupported(&'static str),
+}
+
+pub type Result<T, E = Error> = std::result::Result<T, E>;

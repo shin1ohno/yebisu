@@ -133,3 +133,11 @@ src/base/SocketHandler.hpp, src/base/BackedReader.cpp and BackedWriter.cpp, and
 the packet crypto and proofs of src/base/CryptoHandler.cpp. No code is copied;
 PROVENANCE.tsv records the sources. No upstream NOTICE file was present at that
 revision.
+
+yebisu-bell (crates/yebisu-bell, crates/yebisu-bell-core and the phone app under
+phone/) contains code copied and adapted from Sheprd
+(https://github.com/shin1ohno/herdr-gpui, revision
+23a1c60596547623b9cd06d712ae5790bb50fd8a, Apache-2.0, Copyright 2026 Fabien
+Penso): push sealing and sending, device pairing, the private certificate
+authority, and the iOS notification, widget and watch parts. PROVENANCE.tsv
+lists every copied or modeled file and whether it was changed.

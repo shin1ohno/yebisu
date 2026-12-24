@@ -1,0 +1,23 @@
+[package]
+name = "yebisu-bell-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+description = "Questions, signed answers and sealed notices of yebisu-bell, without any IO (docs/bell-contract.md)"
+
+[lints]
+workspace = true
+
+[dependencies]
+# All of these are already locked through herdr-ssh and russh. None may draw
+# from the OS here: the caller passes every random byte.
+aes-gcm = { version = "0.11.1", default-features = false, features = ["aes", "alloc"] }
+base64.workspace = true
+hkdf = "0.13.0"
+p256 = { version = "0.14.0", default-features = false, features = ["alloc", "ecdh", "ecdsa"] }
+serde = { version = "1", features = ["derive"] }
+serde_json.workspace = true
+sha2 = "0.11.1"
+thiserror.workspace = true

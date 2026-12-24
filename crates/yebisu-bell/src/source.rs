@@ -1,0 +1,106 @@
+//! What finds waiting agents. A source knows one kind of agent interface. It
+//! reports to the origin with [`SourceEvent`], in order, and it alone hands an
+//! accepted answer to the agent.
+
+use tokio::sync::oneshot;
+use yebisu_bell_core::{
+    ask::Ask,
+    desk::{Closed, Commit, HandOver},
+    fleet::AgentState,
+};
+
+/// A source's own name for one waiting episode; never shown and never reused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Episode(pub u64);
+
+/// Which source reports, so a gap in one does not expire another's questions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SourceName {
+    /// Waiting `yebisu-bell hook claude` processes.
+    ClaudeHook,
+    /// The Codex app server.
+    Codex,
+    /// Agent states and screens of the local Herdr servers.
+    Herdr,
+}
+
+/// An accepted answer for the source that asked. The source drops `done`
+/// unanswered only when it cannot know the end, which counts as unknown.
+#[derive(Debug)]
+pub struct HandOff {
+    pub commit: Commit,
+    pub done: oneshot::Sender<HandOver>,
+}
+
+/// How a device may answer an episode.
+#[derive(Debug)]
+pub enum Channel {
+    /// Takes one answer. The receiver being gone means the agent went on.
+    Once(oneshot::Sender<HandOff>),
+    /// Shown on the devices, answered only at a terminal.
+    TerminalOnly,
+}
+
+/// One agent as a source sees it. `key` joins what several sources say about
+/// the same terminal; it is a Herdr pane or terminal when there is one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Observed {
+    pub key: AgentKey,
+    pub name: String,
+    pub place: String,
+    pub state: AgentState,
+    pub terminal: bool,
+}
+
+/// Names one agent's terminal on this host.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum AgentKey {
+    /// A Herdr 1 pane: session, daemon boot, pane.
+    Herdr {
+        session: String,
+        boot: String,
+        pane: String,
+    },
+    /// A Herdr 2 terminal: session, core, server process, address.
+    Core {
+        session: String,
+        core: String,
+        server: String,
+        address: String,
+    },
+    /// An agent outside Herdr, by its own session identifier.
+    Session(String),
+}
+
+#[derive(Debug)]
+pub enum SourceEvent {
+    /// An agent started waiting.
+    Asked {
+        source: SourceName,
+        episode: Episode,
+        agent: Option<AgentKey>,
+        ask: Box<Ask>,
+        channel: Channel,
+        /// When the source first saw it, on the monotonic clock.
+        seen_mono_ms: u64,
+        lifetime_ms: u64,
+    },
+    /// The episode ended without a device.
+    Ended {
+        source: SourceName,
+        episode: Episode,
+        how: Closed,
+    },
+    /// An agent whose question was answered was seen working again.
+    Resumed {
+        source: SourceName,
+        episode: Episode,
+    },
+    /// The complete list of this source's agents; replaces the last one.
+    Agents {
+        source: SourceName,
+        agents: Vec<Observed>,
+    },
+    /// Changes may have been missed: every open question of this source ends.
+    Gap { source: SourceName },
+}
