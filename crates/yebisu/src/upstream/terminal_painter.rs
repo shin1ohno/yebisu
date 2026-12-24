@@ -722,6 +722,7 @@ impl TerminalPainter {
             failed += u64::from(painted.is_err());
             #[cfg(test)]
             {
+                tests::painted::image(texture);
                 self.painted_images.push((*_z, geometry.visible));
                 self.painted_steps.push(tests::Step::Image(*_z));
             }

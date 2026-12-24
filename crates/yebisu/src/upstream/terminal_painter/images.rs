@@ -37,6 +37,9 @@ const MAX_DECODES: usize = 2;
 /// A texture no paint used for this long is released.
 const IDLE: Duration = Duration::from_secs(60);
 
+#[path = "../../terminal_view/image_slots.rs"]
+mod slots;
+
 /// Kitty draws `z < 0` below text and anything else above it.
 pub(crate) fn below_text(z: i32) -> bool {
     z < 0
@@ -90,11 +93,10 @@ pub(crate) struct PlacedImages<'a> {
 }
 
 impl<'a> PlacedImages<'a> {
-    fn resolved(self) -> impl Iterator<Item = (&'a SurfaceGraphicsPlacement, &'a SurfaceImage)> {
+    fn placed(self) -> impl Iterator<Item = &'a SurfaceGraphicsPlacement> {
         self.placements
             .iter()
             .filter(move |placement| self.target.places(&placement.asset.source))
-            .filter_map(move |placement| Some((placement, self.images.get(&placement.asset)?)))
     }
 }
 
@@ -246,6 +248,8 @@ pub(crate) struct ImageCache {
     /// Window frames so far; each paints every pane, one `tick` a pane.
     frame: u64,
     finished: Finished,
+    /// What each placement showed last.
+    slots: slots::Slots,
     /// Textures `has_room` gave up, released by the next paint; at most
     /// `MAX_DECODES` of them for each paint.
     replaced: Vec<Arc<RenderImage>>,
@@ -401,37 +405,6 @@ impl ImageCache {
         for texture in self.begin(Instant::now()) {
             let _ = window.drop_image(texture);
         }
-    }
-
-    /// Resolves the textures and geometry for one frame's placements,
-    /// starting background decodes for images not yet decoded. Placements
-    /// whose texture is not ready are skipped this paint; a finished decode
-    /// refreshes the window.
-    pub(crate) fn prepare(
-        &mut self,
-        images: PlacedImages<'_>,
-        origin: gpui::Point<Pixels>,
-        cell: (f32, f32),
-        grid: Bounds<Pixels>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Vec<(i32, ImageGeometry, Arc<RenderImage>)> {
-        self.release_idle(window);
-        let now = Instant::now();
-        let mut placed = Vec::new();
-        for (placement, image) in images.resolved() {
-            let Some(geometry) = geometry(placement, origin, cell, grid) else {
-                continue;
-            };
-            match self.lookup(image.serial(), now) {
-                Lookup::Ready(texture) => placed.push((placement.z, geometry, texture)),
-                Lookup::Decode => self.spawn(image, &placement.asset, window, cx),
-                Lookup::Wait => {}
-            }
-        }
-        // Lower z paints first; equal z keeps the scene's order.
-        placed.sort_by_key(|(z, ..)| *z);
-        placed
     }
 
     fn spawn(

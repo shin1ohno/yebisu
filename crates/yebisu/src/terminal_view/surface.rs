@@ -206,6 +206,7 @@ impl TerminalView {
         let painter = &mut self.painter;
         let names = &mut self.name_bounds;
         names.clear();
+        painter.set_boot(&surface.boot_id);
         window.with_content_mask(Some(ContentMask { bounds }), |window| {
             if panes.is_empty()
                 && let Some(slide) = slide.as_ref().filter(|slide| {
