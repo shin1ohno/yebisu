@@ -1133,6 +1133,10 @@ the device, iPadOS version, SHA and each result.
 | RK3 (#1356) | Press Control-Command-Space on the iPad and on the Mac Designed for iPad, with Command key on Local, then on Ctrl; pick an emoji | The system's emoji picker opens each time; the emoji is typed once and the program gets no Control-Space |
 | RK4 (#4, #69) | Option: Native, German hardware layout: type `@`, `\`, `{`, `}` with Option, then the dead key ´ and e | `@\{}é`, each once, no Escape byte (`cat -v`) |
 | RK5 (#76) | Rest the pointer on a sidebar row and press Back, then Forward, on a five-button mouse | Nothing under the pointer is clicked. Expected to fail until herdr-uikit maps the two buttons |
+| RK6 (#2099, #1758) | In a pane that runs Claude Code, on Herdr 1 and on Herdr 2, copy text on the iPad and press Control-V; do the same with a screenshot copied; then press Control-V in Vim | The text, then the image's path, once each; Vim starts block selection |
+| RK7 (#104) | Copy one image in Files, one in Safari and one on a Mac through Universal Clipboard, and press Command-V after each | The image is uploaded and its path on the host is typed, not the name or address it was copied with. Note any copy that still types text |
+| RK8 (review 10018315133) | Hide the software keyboard with the row's Hide key, then tap the terminal, with Start: Drag and with Start: Select | The keyboard comes back at the first tap |
+| RK9 (review 14725627305) | Tap the terminal so that the software keyboard comes up, and paste at once from the edit menu | The text arrives; "Paste refused" does not show |
 
 ## SSH options: jumps and HostKeyAlias (U1; owner, iPad Pro 13-inch M5 first, then the Mac Designed for iPad)
 
