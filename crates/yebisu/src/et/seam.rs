@@ -80,7 +80,7 @@ pub(crate) trait Link: Send + Sync {
     /// - `Core::disconnect` and the drop of a `Core`, which only set a flag.
     ///
     /// Until the first nudge the core's reads return every 10 ms; from then
-    /// on whatever is not nudged waits up to 1 s (`Timing::idle`). The
+    /// on whatever is not nudged waits up to 2 s (`client.rs`, `IDLE`). The
     /// default does nothing: a fake has no read to return.
     fn nudge(&self) {}
     /// Until the guard is dropped, the core's reads return every 10 ms: for

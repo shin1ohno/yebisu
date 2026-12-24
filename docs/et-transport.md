@@ -154,9 +154,12 @@ and this crate owns that read, so it now ends when there is a reason:
 - **After `Timing::poll`, still 10 ms**, while the caller has never nudged, or
   while a guard of `EtHandle::lively()` lives. `Core::call` queues its request
   and waits for the answer inside one function, so its caller cannot nudge in
-  between and holds a guard instead. Guards count.
-- **After `Timing::idle`, 1 s**, in every other case. Whatever is queued
-  without a nudge or a guard waits up to that long.
+  between and holds a guard instead. Guards count. yebisu drops it when the
+  request's frame is out (Y:core/stream.rs, `Calls`), so that the wait for the
+  answer, a round trip, is a sleep.
+- **After `Timing::idle`**, 1 s here and 2 s in yebisu (Y:et/client.rs), in
+  every other case. Whatever is queued without a nudge or a guard waits up to
+  that long.
 
 A caller that nudges therefore nudges after everything Core's thread is to
 act on, which the app's seam lists (Y:et/seam.rs, `Link::nudge`). A caller

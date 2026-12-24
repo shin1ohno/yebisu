@@ -136,6 +136,7 @@ use std::sync::{
     atomic::{AtomicBool, AtomicU64, Ordering},
     mpsc::{self, SyncSender},
 };
+pub(crate) use stream::IDLE as STREAM_IDLE;
 
 pub(crate) enum Command {
     Input(Destination, ClientPaneInputEvent),
