@@ -145,10 +145,22 @@ pub enum Pattern {
     },
 }
 
-/// A key-up is the key's, whatever modifiers are still held.
-fn same_key(wanted: &str, found: &str, phase: KeyPhase) -> bool {
+impl Pattern {
+    /// Whether it is there as soon as the gesture is on the screen, so it
+    /// shows nothing that anybody did.
+    pub(crate) fn is_start(&self) -> bool {
+        match self {
+            Self::Start => true,
+            Self::AnyOf { of } => of.iter().any(Self::is_start),
+            _ => false,
+        }
+    }
+}
+
+/// A pattern about a key-up means the key, whatever modifiers are still held.
+fn same_key(wanted: &str, phase: Option<KeyPhase>, found: &str) -> bool {
     let (wanted, found) = (chord(wanted), chord(found));
-    wanted == found || (phase == KeyPhase::Up && base(&wanted) == base(&found))
+    wanted == found || (phase == Some(KeyPhase::Up) && base(&wanted) == base(&found))
 }
 
 fn is<T: PartialEq>(wanted: Option<&T>, found: &T) -> bool {
@@ -272,7 +284,7 @@ fn plain(pattern: &Pattern, event: &Event) -> bool {
                 outcome,
             },
         ) => {
-            same_key(chord, pressed, *now)
+            same_key(chord, *phase, pressed)
                 && is(phase.as_ref(), now)
                 && is(origin.as_ref(), from)
                 && command.as_ref().is_none_or(
@@ -300,7 +312,7 @@ fn plain(pattern: &Pattern, event: &Event) -> bool {
         ) => {
             chord
                 .as_ref()
-                .is_none_or(|chord| same_key(chord, pressed, *now))
+                .is_none_or(|chord| same_key(chord, *phase, pressed))
                 && is(phase.as_ref(), now)
         }
         (Pattern::Pasted { text }, Event::Received { what, .. }) => {

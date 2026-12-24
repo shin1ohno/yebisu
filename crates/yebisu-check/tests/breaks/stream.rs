@@ -266,6 +266,41 @@ pub fn tables() -> Vec<Table> {
             ],
         ),
         table(
+            json!({"check":"receives", "stream":"<paste:a<lt>b<gt>\u{304b}><image><raw:1b5b>", "at":"h1/p1"}),
+            vec![
+                (
+                    "a paste, an image and other bytes",
+                    Pass,
+                    start()
+                        .got(Received::Paste("a<b>か".into()))
+                        .got(Received::Image {
+                            bytes: 9,
+                            width: 2,
+                            height: 2,
+                        })
+                        .got(Received::Raw("1b5b".into())),
+                ),
+                (
+                    "the text typed instead of pasted",
+                    Fail,
+                    start().got_text("a<b>か"),
+                ),
+                (
+                    "other bytes",
+                    Fail,
+                    start()
+                        .got(Received::Paste("a<b>か".into()))
+                        .got(Received::Image {
+                            bytes: 9,
+                            width: 2,
+                            height: 2,
+                        })
+                        .got(Received::Raw("1b".into())),
+                ),
+                ("nothing yet", Pending, start()),
+            ],
+        ),
+        table(
             json!({"check":"receives_nothing",
                 "given":{"is":"marked"}, "until":{"is":"committed"}}),
             vec![
@@ -362,6 +397,15 @@ pub fn tables() -> Vec<Table> {
                         .got_text("🍊")
                         .commit("🍊", false, true)
                         .got_text("🍊"),
+                ),
+                (
+                    "two different ones",
+                    Fail,
+                    start()
+                        .commit("🍊", false, true)
+                        .got_text("🍊")
+                        .commit("🍎", false, true)
+                        .got_text("🍎"),
                 ),
                 (
                     "only its first part",

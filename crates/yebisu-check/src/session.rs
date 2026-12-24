@@ -169,6 +169,15 @@ impl Session {
             .sum()
     }
 
+    /// The event the running gesture began with. `new`, `again`, `close` and a
+    /// `tick` that closed one record it themselves, so the caller writes it to
+    /// the file after each of them: the file has no gaps (`parse_record`).
+    pub fn began(&self) -> Option<&Stamped> {
+        self.record
+            .get(self.start)
+            .filter(|event| matches!(event.event, Event::Gesture { .. }))
+    }
+
     /// Records what happened and returns it with its place in the record, for
     /// the file.
     ///

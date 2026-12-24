@@ -298,6 +298,22 @@ impl Check {
         )
     }
 
+    /// Whether it can pass although nobody did anything: an answer can be given
+    /// at once, and the start of the gesture is no stimulus.
+    pub(crate) fn needs_no_stimulus(&self) -> bool {
+        match self {
+            Self::Answer { .. } => true,
+            Self::Never { given, .. }
+            | Self::ReceivesNothing { given, .. }
+            | Self::Is { given, .. }
+            | Self::NoStall { given, .. } => given.is_start(),
+            Self::Kept { across, .. } | Self::Changed { across, .. } => across.is_start(),
+            Self::Moved { across, .. } => across.is_start(),
+            Self::Seen { what, .. } => what.is_start(),
+            _ => false,
+        }
+    }
+
     /// Whether this check compares what the hosts received.
     pub(crate) fn reads_input(&self) -> bool {
         matches!(

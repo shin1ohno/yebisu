@@ -14,7 +14,9 @@ fn a_key_has_one_name() {
         ("A", "shift-a"),
         ("shift-A", "shift-a"),
         ("ctrl-c", "ctrl-c"),
-        ("Control-C", "ctrl-shift-c"),
+        ("Control-C", "ctrl-c"),
+        ("ctrl-shift-C", "ctrl-shift-c"),
+        ("alt-X", "alt-shift-x"),
         ("shift-ctrl-up", "ctrl-shift-up"),
         ("Esc", "escape"),
         ("return", "enter"),
@@ -277,7 +279,20 @@ fn a_catalog_that_could_prove_nothing_is_refused() {
             "its source is the eye",
             ("/gestures/0/claims/0/source", json!("hand")),
         ),
-        ("not whether the gesture was done", checks(json!([answer]))),
+        ("before anybody did anything", checks(json!([answer]))),
+        (
+            "before anybody did anything",
+            checks(json!([answer, {"check": "never",
+                "what": {"is": "any_input"}, "given": {"is": "start"}}])),
+        ),
+        (
+            "before anybody did anything",
+            (
+                "/gestures/1/claims/0/checks",
+                json!([{"check": "receives_nothing", "given": {"is": "any_of",
+                    "of": [{"is": "marked"}, {"is": "start"}]}}]),
+            ),
+        ),
         (
             "does not ask",
             checks(json!([input, answer, {"check": "answer", "question": "z", "is": ["a"]}])),

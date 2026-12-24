@@ -53,6 +53,53 @@ pub fn tables() -> Vec<Table> {
                         .up("d"),
                 ),
                 (
+                    "Option with a letter types another character",
+                    Pass,
+                    start()
+                        .types("ab")
+                        .key_event("alt-p", KeyPhase::Down, Outcome::InputMethod)
+                        .commit("π", false, true)
+                        .got_text("π")
+                        .up("alt-p")
+                        .types("cd"),
+                ),
+                ("a key of another layout", Pass, start().types("ab¥cd")),
+                (
+                    "a shifted symbol named by its key",
+                    Pass,
+                    start()
+                        .types("abc")
+                        .key_event("shift-2", KeyPhase::Down, Outcome::InputMethod)
+                        .got_text("\"")
+                        .up("shift-2"),
+                ),
+                (
+                    "an arrow held in between",
+                    Pass,
+                    start().holds("left", 5).types("abc"),
+                ),
+                (
+                    "a shifted symbol key that gives a letter",
+                    Fail,
+                    start()
+                        .types("abc")
+                        .key_event("shift-2", KeyPhase::Down, Outcome::InputMethod)
+                        .got_text("w"),
+                ),
+                (
+                    "a shifted arrow that gives a symbol",
+                    Fail,
+                    start().types("abc").down("shift-up").got_text("!"),
+                ),
+                (
+                    "a press that arrives as a repeat",
+                    Fail,
+                    start()
+                        .types("abc")
+                        .down("left")
+                        .got_key("left", KeyPhase::Repeat),
+                ),
+                (
                     "the letters come as keys",
                     Pass,
                     start()
@@ -230,6 +277,11 @@ pub fn tables() -> Vec<Table> {
                     Fail,
                     start().holds("up", 45).without(received).wait(2000),
                 ),
+                (
+                    "held again, and that one is on its way",
+                    Pending,
+                    start().holds("up", 45).wait(500).down("up").up("up"),
+                ),
                 ("a short press", Pending, start().presses("up")),
                 (
                     "still held",
@@ -326,6 +378,11 @@ pub fn tables() -> Vec<Table> {
                         .down("ctrl-g")
                         .up("ctrl-g")
                         .modifiers(false),
+                ),
+                (
+                    "another modifier changed",
+                    Pending,
+                    start().down("ctrl-g").modifiers(true).up("ctrl-g"),
                 ),
                 ("no Control at all", Pending, start().types("g")),
                 (

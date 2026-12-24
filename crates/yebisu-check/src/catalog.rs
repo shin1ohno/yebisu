@@ -313,9 +313,9 @@ impl Gesture {
         if claim.source != Source::Eye && answers > 0 {
             return refuse("reads an answer, so its source is the eye");
         }
-        if answers == claim.checks.len() {
-            // Rule 2: an answer can be given without having done anything.
-            return refuse("reads an answer but not whether the gesture was done");
+        if claim.checks.iter().all(Check::needs_no_stimulus) {
+            // Rule 2.
+            return refuse("could pass before anybody did anything");
         }
         if claim.source == Source::Hand
             && claim

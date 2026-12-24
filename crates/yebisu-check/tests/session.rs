@@ -7,7 +7,7 @@ use yebisu_check::{
     Error,
     catalog::{Act, Catalog},
     checks::Verdict,
-    event::{Event, Field, KeyPhase, Origin, Outcome, Received},
+    event::{Event, Field, KeyPhase, Origin, Outcome, Received, Stamped},
     result::Status,
     session::{Saved, Session, Standing},
 };
@@ -150,6 +150,41 @@ fn input_after_the_end_fails_the_gesture_it_belongs_to() {
     assert_eq!(statuses(&session).last(), Some(&("two", 1, Status::Pass)));
 }
 
+/// A late receipt says nothing about what the owner saw or pressed.
+#[test]
+fn late_input_fails_only_the_claims_about_input() {
+    let mut one = types("one", "neko");
+    let Some(claims) = one["claims"].as_array_mut() else {
+        panic!("no claims")
+    };
+    claims.push(json!({"items": ["i/key"], "say": "key", "source": "hand", "checks": [
+        {"check": "seen", "what": {"is": "any_key", "origin": "hardware"}, "times": {"at_least": 4}}]}));
+    claims.push(
+        json!({"items": ["i/not"], "say": "not", "source": "hand", "checks": [
+        {"check": "receives", "stream": "neko", "at": "h1/p1"},
+        {"check": "seen", "what": {"is": "relaunched"}, "times": {"at_least": 1}}]}),
+    );
+    let mut session = Session::new(catalog(json!([one, types("two", "inu")])), 0);
+    let end = type_word(&mut session, "neko", 0);
+    session.close(None);
+    session.push(got("o"), end + 1400);
+    session.push(got("k"), end + 1500);
+    let results: Vec<(&str, Status)> = session
+        .results()
+        .iter()
+        .map(|result| (result.say.as_str(), result.status))
+        .collect();
+    assert_eq!(
+        results,
+        [
+            ("one", Status::Pass),
+            ("key", Status::Pass),
+            ("not", Status::NotObserved),
+            ("one", Status::Fail)
+        ]
+    );
+}
+
 #[test]
 fn input_nobody_can_place_fails_the_running_gesture() {
     let mut session = words();
@@ -276,6 +311,59 @@ fn stray_input_next_to_a_check_that_reads_other_input_is_found() {
         },
         400,
     );
+    assert_eq!(session.standing(), Standing::Failed);
+}
+
+/// A host that asked for every key gets letters as keys: they count as the
+/// text that the checks compare, and other keys do not.
+#[test]
+fn letters_that_come_as_keys_are_judged_like_text() {
+    let key = |chord: &str| Event::Received {
+        at: at("h1/p1"),
+        what: Received::Key {
+            chord: chord.into(),
+            phase: KeyPhase::Down,
+        },
+    };
+    let confirmed = json!([{"check": "commits_arrive_once", "times": 1}]);
+    let held = json!([{"check": "repeats_until_release", "chord": "Ctrl-G", "min": 1}]);
+    let gestures = json!([gesture("commit", confirmed), gesture("hold", held)]);
+    let mut session = Session::new(catalog(gestures), 0);
+    session.push(mark("a"), 100);
+    session.push(
+        Event::Commit {
+            field: Field::Terminal,
+            text: "a".into(),
+            composing: true,
+            accepted: true,
+        },
+        200,
+    );
+    session.push(key("a"), 210);
+    assert_eq!(session.standing(), Standing::Settled);
+    session.close(None);
+    let hold = |phase| Event::Key {
+        phase,
+        chord: "ctrl-g".into(),
+        origin: Origin::Hardware,
+        outcome: Outcome::Terminal,
+    };
+    session.push(hold(KeyPhase::Down), 1000);
+    session.push(key("ctrl-g"), 1005);
+    session.push(hold(KeyPhase::Repeat), 1500);
+    session.push(
+        Event::Received {
+            at: at("h1/p1"),
+            what: Received::Key {
+                chord: "ctrl-g".into(),
+                phase: KeyPhase::Repeat,
+            },
+        },
+        1505,
+    );
+    session.push(hold(KeyPhase::Up), 1600);
+    assert_eq!(session.standing(), Standing::Settled);
+    session.push(key("ctrl-h"), 1700);
     assert_eq!(session.standing(), Standing::Failed);
 }
 
@@ -444,6 +532,36 @@ fn lost_events_leave_a_gesture_open_and_its_state_unknown() {
     assert_eq!(session.standing(), Standing::Open);
     session.push(window(40), end + 9200);
     assert_eq!(session.standing(), Standing::Open);
+}
+
+/// What the app writes to `events.jsonl` reads back without a gap, late input
+/// and the session's own events included.
+#[test]
+fn the_written_record_has_no_gap() {
+    let mut session = words();
+    let mut file: Vec<Stamped> = session.began().cloned().into_iter().collect();
+    file.push(session.push(press("n"), 10));
+    file.push(session.push(got("n"), 14));
+    session.again();
+    file.extend(session.began().cloned());
+    for letter in ["n", "e", "k", "o"] {
+        file.push(session.push(press(letter), 100));
+        file.push(session.push(got(letter), 104));
+    }
+    assert!(session.tick(2000));
+    file.extend(session.began().cloned());
+    file.push(session.push(got("o"), 2100));
+    session.close(None);
+    file.extend(session.began().cloned());
+    session.close(None);
+    assert_eq!(session.began(), None);
+    let lines: Vec<String> = file.iter().map(|event| json!(event).to_string()).collect();
+    let read = ok(yebisu_check::event::parse_record(&lines.join("\n")));
+    assert_eq!(read, file);
+    let gestures = read
+        .iter()
+        .filter(|event| matches!(event.event, Event::Gesture { .. }));
+    assert_eq!(gestures.count(), 4);
 }
 
 #[test]

@@ -84,9 +84,9 @@ pub fn chord(name: &str) -> String {
         "return" => "enter".to_owned(),
         "back" => "backspace".to_owned(),
         " " => "space".to_owned(),
-        // `A` is the key `a` with Shift.
+        // `A` is the key `a` with Shift, but `Ctrl-C` is written so without it.
         lower if rest.len() == 1 && lower != rest => {
-            held[2] = true;
+            held[2] |= !held[0] && !held[3];
             lower.to_owned()
         }
         lower if rest.is_ascii() => lower.to_owned(),
@@ -280,7 +280,8 @@ pub enum Event {
     /// window there. `painted` is where the same range of the same text was
     /// last drawn, taken from the drawing and not computed again for the
     /// answer; `None` while that text was not drawn yet, or not since the
-    /// terminal changed its size.
+    /// terminal changed its size. UIKit often asks just before the drawing, so
+    /// the recorder repeats the event with `painted` once that is done.
     Candidate {
         range: (usize, usize),
         offered: Rect,

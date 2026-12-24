@@ -98,6 +98,24 @@ pub fn tables() -> Vec<Table> {
                 ),
             ],
         ),
+        table(
+            json!({"check":"seen", "times":{"exactly":1},
+                "what":{"is":"key","chord":"ctrl-c","phase":"up"}}),
+            vec![
+                ("Control let go first", Pass, start().down("ctrl-c").up("c")),
+                ("twice", Fail, start().presses("ctrl-c").presses("ctrl-c")),
+                ("still held", Pending, start().down("ctrl-c")),
+            ],
+        ),
+        table(
+            json!({"check":"never", "what":{"is":"key","chord":"ctrl-c"},
+                "given":{"is":"any_key","origin":"hardware"}}),
+            vec![
+                ("a plain C is another key", Pass, start().types("ac")),
+                ("the chord", Fail, start().types("a").presses("ctrl-c")),
+                ("no key", Pending, start().wait(500)),
+            ],
+        ),
         // Asking for nothing is no question, so it is never answered.
         table(
             json!({"check":"seen", "what":{"is":"any_request"}, "times":{"at_least":0}}),

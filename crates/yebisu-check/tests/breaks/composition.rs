@@ -123,6 +123,30 @@ pub fn tables() -> Vec<Table> {
                         .confirm(TEXT),
                 ),
                 (
+                    "wrong, and another range is right afterwards",
+                    Fail,
+                    converted()
+                        .asks_and_gets(3, 7, cursor())
+                        .asks(0, 3)
+                        .wait(500),
+                ),
+                (
+                    "drawn without any height",
+                    Pending,
+                    start().mark(TEXT, MIDDLE).add(Event::Candidate {
+                        range: MIDDLE,
+                        offered: Rect {
+                            h: 0.0,
+                            ..drawn(3, 7)
+                        },
+                        painted: Some(Rect {
+                            h: 0.0,
+                            ..drawn(3, 7)
+                        }),
+                        area: AREA,
+                    }),
+                ),
+                (
                     "wrong just now",
                     Pending,
                     converted().asks_and_gets(3, 7, cursor()),
@@ -205,6 +229,20 @@ pub fn tables() -> Vec<Table> {
                         .landscape()
                         .asks_and_gets(3, 7, drawn(20, 24))
                         .wait(500),
+                ),
+                (
+                    "turned back before UIKit asked",
+                    Pending,
+                    from_portrait()
+                        .window(1376.0, 1032.0, 42)
+                        .window(1032.0, 1376.0, 60)
+                        .asks(3, 7)
+                        .confirm(TEXT),
+                ),
+                (
+                    "confirmed after the turn before UIKit asked",
+                    Pending,
+                    from_portrait().landscape().confirm(TEXT),
                 ),
                 (
                     "asked in landscape only",
@@ -434,6 +472,19 @@ pub fn tables() -> Vec<Table> {
                         .confirm("新しい"),
                 ),
                 (
+                    "new text that begins like the old one, in pieces",
+                    Pass,
+                    start()
+                        .mark("古", (0, 1))
+                        .mark("古い文", (0, 3))
+                        .discard()
+                        .tap()
+                        .mark("古風だ", (0, 3))
+                        .commit("古風だ", true, true)
+                        .got_text("古")
+                        .got_text("風だ"),
+                ),
+                (
                     "the old text arrives late",
                     Fail,
                     start()
@@ -478,6 +529,20 @@ pub fn tables() -> Vec<Table> {
                         .mark("古い文", (0, 3))
                         .discard()
                         .commit("旧い文", false, true),
+                ),
+                (
+                    "refused marked text is no new beginning",
+                    Fail,
+                    start()
+                        .mark("古い文", (0, 3))
+                        .discard()
+                        .add(Event::Mark {
+                            field: Field::Terminal,
+                            text: "古い文".into(),
+                            selected: None,
+                            accepted: false,
+                        })
+                        .got_text("x"),
                 ),
                 (
                     "some other text without the hand",
@@ -569,6 +634,16 @@ pub fn tables() -> Vec<Table> {
                     start().reading("けす").mark("", (0, 0)).up("backspace"),
                 ),
                 (
+                    "deleted with Backspace, and Escape afterwards",
+                    Pending,
+                    start()
+                        .reading("けす")
+                        .mark("", (0, 0))
+                        .up("backspace")
+                        .wait(500)
+                        .presses("escape"),
+                ),
+                (
                     "Escape without a composition",
                     Pending,
                     start().presses("escape"),
@@ -655,6 +730,16 @@ pub fn tables() -> Vec<Table> {
                         .confirm(TEXT)
                         .mark("二回目", (0, 3))
                         .confirm("二回目"),
+                ),
+                (
+                    "the first of two parts handed over again",
+                    Fail,
+                    converted()
+                        .confirm(TEXT)
+                        .mark("二回目", (0, 3))
+                        .confirm("二回目")
+                        .commit(TEXT, false, true)
+                        .got_text(TEXT),
                 ),
                 ("on its way", Pending, converted().commit(TEXT, true, true)),
                 (
@@ -757,6 +842,22 @@ fn clause_deleted() -> Vec<(&'static str, crate::support::Want, Tape)> {
                 .mark("かな笑顔変換", (2, 4))
                 .mark("かな変換", (2, 2))
                 .mark("かなも変換", (3, 3)),
+        ),
+        (
+            "a clause that is more than the emoji",
+            Pending,
+            tape()
+                .mark("かな😀な変換", (2, 5))
+                .mark("かな変換", (2, 2))
+                .mark("かなも変換", (3, 3)),
+        ),
+        (
+            "yebisu clears its state after the confirmation",
+            Pass,
+            deleted()
+                .mark("かなも変換", (3, 3))
+                .confirm("かなも変換")
+                .discard(),
         ),
         (
             "the emoji at the end",
