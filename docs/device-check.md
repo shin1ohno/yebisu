@@ -1189,6 +1189,36 @@ probe L6.
     Fails if the routed host exceeds the baseline + 1.5 s, or if any of 10
     discovery polls (~50 s) loses "connected" with the 3 s + 2 s budget.
 
+## Typing from the issue list (owner, physical iPad)
+
+Host tests cover what yebisu does with each callback. Only an iPad shows which
+callbacks iPadOS sends. For each row run `cat` in a terminal and compare what it
+shows. Use a hardware keyboard unless the row says otherwise.
+
+- [ ] #1940: with a Chinese or Japanese IME type `1. 測試`, press Shift+Return,
+      type `2`. No space may stand before the `2`. Repeat with Return and Tab.
+- [ ] #93, #231: with Vietnamese Telex type `tieengs Vieetj`, on the hardware and
+      on the software keyboard. Expect `tiếng Việt`.
+- [ ] #392: with the Korean keyboard type `한글`, on the hardware and on the
+      software keyboard, and switch languages with the keyboard's own key.
+      Expect each syllable once and no lone jamo.
+- [ ] #1461: convert `いま` to `今` and type `どういう` without confirming first.
+      Expect `今どういう`. In Korean type `안녕`.
+- [ ] #766: with a Japanese hardware keyboard press Control-J with and without
+      marked text. With marked text no line break may reach `cat`.
+- [ ] #562: type Japanese or Korean for 30 minutes over busy output, switching
+      with Control-Space now and then. Composition must never stop working.
+- [ ] #556: switch to Japanese, then open and close Settings, switch to another
+      pane and back, and press Home and return. Type `ka` after each step without
+      touching the input source. Expect a marked `か` every time.
+- [ ] #555: compose text, discard it by switching the pane, then type on the
+      software keyboard without a tap. At most the first characters may be lost.
+- [ ] #1692: dictate several lines, with "new line" between them. The preview
+      stays on one row and the app does not quit.
+- [ ] #2078: in a compact window with the software keyboard up, open the menu and
+      tap another agent. The menu closes, the keyboard stays, and typing reaches
+      the new agent.
+
 ## Known limit: stretched window on the iPad mini (A20 Pro) with a beta iPadOS
 
 A TestFlight build looks stretched on this iPad when its window has another
