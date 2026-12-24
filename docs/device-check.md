@@ -1120,6 +1120,20 @@ Known limits (herdr-uikit pull request 49):
 - Holding Shift+Return past a composition it confirmed makes the repeat arrive
   as a new press, so Shift+Return is sent where plain Return was sent before.
 
+## Reported keyboard failures (owner, physical iPad with a hardware keyboard)
+
+The Linux tests send the events UIKit is expected to send. Only a device shows
+what UIKit really sends. The numbers are the records in `docs/parity`; record
+the device, iPadOS version, SHA and each result.
+
+| Step | Do | Expected |
+|---|---|---|
+| RK1 (review 14771703970) | Run `cat` on Herdr 1 and on Herdr 2. Type 한글 with the Korean software keyboard, then with the hardware keyboard, and press Return | `한글` once in the echo and in cat's line; no loose jamo, nothing doubled |
+| RK2 (#1403) | In a shell type `abcdefgh`, then hold Backspace on the hardware keyboard for two seconds, then lift | The characters go one after another until the lift; nothing is deleted after it |
+| RK3 (#1356) | Press Control-Command-Space on the iPad and on the Mac Designed for iPad, with Command key on Local, then on Ctrl; pick an emoji | The system's emoji picker opens each time; the emoji is typed once and the program gets no Control-Space |
+| RK4 (#4, #69) | Option: Native, German hardware layout: type `@`, `\`, `{`, `}` with Option, then the dead key ´ and e | `@\{}é`, each once, no Escape byte (`cat -v`) |
+| RK5 (#76) | Rest the pointer on a sidebar row and press Back, then Forward, on a five-button mouse | Nothing under the pointer is clicked. Expected to fail until herdr-uikit maps the two buttons |
+
 ## SSH options: jumps and HostKeyAlias (U1; owner, iPad Pro 13-inch M5 first, then the Mac Designed for iPad)
 
 `docs/ssh-options.md` states the behaviour (C1.1-C1.8). Hosts named here are
