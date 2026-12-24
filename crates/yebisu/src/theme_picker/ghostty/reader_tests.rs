@@ -77,12 +77,42 @@ fn body(output: &Output) -> Vec<String> {
 }
 
 #[test]
-fn the_command_is_fixed_text_that_every_login_shell_passes_on() {
+fn the_command_is_fixed_text_that_every_login_shell_passes_on() -> io::Result<()> {
     for text in [READER, FILTER] {
         assert!(!text.contains('\''), "ends the quoted argument");
-        assert!(!text.contains("\\\\"), "fish joins a double backslash");
     }
-    assert!(command().len() < 16 * 1024);
+    let command = command();
+    assert!(command.len() < 16 * 1024);
+    assert!(command.bytes().all(|byte| matches!(byte, b' '..=b'~')));
+    assert!(!command.contains("\\\\"), "fish joins a double backslash");
+    assert!(!command.contains('!'), "csh recalls an earlier command");
+    let host = Host::new("login-shells");
+    host.config("theme = A\nforeground = \"red\"\npalette = 1=#fff\n")
+        .write(".config/ghostty/themes/A", "background = blue\r\n");
+    let mut ran = 0;
+    for shell in ["sh", "bash", "zsh", "fish", "tcsh", "csh", "mksh"] {
+        let output = match Command::new(shell)
+            .args(["-c", &command])
+            .current_dir(&host.0)
+            .env("HOME", &host.0)
+            .env_remove("XDG_CONFIG_HOME")
+            .env_remove("GHOSTTY_RESOURCES_DIR")
+            .output()
+        {
+            Ok(output) => output,
+            // Not on this machine.
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error),
+        };
+        assert_eq!(
+            body(&output),
+            ["background = blue", "foreground = red", "palette = 1=#fff"],
+            "{shell}"
+        );
+        ran += 1;
+    }
+    assert!(ran > 0, "no shell ran it");
+    Ok(())
 }
 
 #[test]

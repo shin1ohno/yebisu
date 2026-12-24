@@ -250,11 +250,26 @@ impl Smoke {
     }
 }
 
-/// The whole command. Both texts are literals without a single quote, so
-/// they pass every login shell unchanged; no other data is part of it.
+/// The whole command: only compiled-in text, on one line. A login shell of
+/// the csh family ends a quoted text at a line break and would run the rest
+/// of the script line by line as its own commands.
 #[cfg(any(target_os = "ios", test))]
 pub(super) fn command() -> String {
-    format!("exec /bin/sh -c '{READER}' yebisu-ghostty '{FILTER}'")
+    format!(
+        "exec /bin/sh -c 'eval \"$(printf \"$1\")\"' yebisu-ghostty '{}' '{}'",
+        printf_format(READER),
+        printf_format(FILTER)
+    )
+}
+
+/// `text` as a `printf` format that prints it, without what a login shell may
+/// change inside single quotes: line breaks, csh's `!` and fish's `\\`.
+#[cfg(any(target_os = "ios", test))]
+fn printf_format(text: &str) -> String {
+    text.replace('\\', "\\134")
+        .replace('%', "%%")
+        .replace('!', "\\041")
+        .replace('\n', "\\n")
 }
 
 /// The reader's fixed exit table (reader.sh).
