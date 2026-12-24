@@ -292,6 +292,63 @@ fn a_shell_after_the_editor_is_not_typed_into() {
     }
 }
 
+#[test]
+fn a_caret_that_shows_the_partner_is_no_new_place() {
+    // vim's `showmatch`: the caret stands on the opening bracket for half a
+    // second, then it comes back; escape leaves it on the closing one.
+    let row = |text: &'static str| [text, "~", "~", "~", "~", "~", "~", INSERT];
+    let mut desk = Desk::new("vim", &["", "~", "~", "~", "~", "~", "~", ""], 0, 0);
+    desk.wait(300).text("if(a");
+    desk.wait(50).show(&row("f(a"), 3, 0);
+    desk.wait(300).text(")");
+    desk.wait(50).show(&row("f(a)"), 1, 0);
+    assert!(desk.silent());
+    desk.wait(500).show(&row("f(a)"), 4, 0);
+    desk.press(Named::Esc).wait(50);
+    desk.show(&["f(a)", "~", "~", "~", "~", "~", "~", ""], 3, 0);
+    desk.wait(300);
+    assert!(desk.silent());
+    assert_eq!(desk.engine.counters().repaired, 0);
+}
+
+#[test]
+fn an_o_behind_an_escape_waits_for_the_next_key() {
+    let mut desk = typing();
+    desk.wait(300).text("a").wait(50);
+    let row = |text: &'static str| [text, "two", "three", "~", "~", "~", "~", INSERT];
+    desk.show(&row("aone"), 1, 0);
+    desk.wait(300).press(Named::Esc).text("O");
+    assert!(desk.silent(), "it may be the start of an arrow key");
+    desk.text("b");
+    assert_eq!(desk.row(0), "b");
+    assert_eq!(desk.row(1), "aone");
+    // vim shows it as a letter until it knows better.
+    desk.wait(50).show(&row("aOone"), 2, 0);
+    assert_eq!(desk.row(0), "b");
+}
+
+#[test]
+fn brackets_that_come_in_pairs_are_learned() {
+    let row = |text: &'static str| [text, "~", "~", "~", "~", "~", "~", INSERT];
+    let mut desk = Desk::new("vim", &["", "~", "~", "~", "~", "~", "~", ""], 0, 0);
+    desk.wait(300).text("i(").wait(50).show(&row("()"), 1, 0);
+    desk.wait(300).text("[");
+    assert_eq!(desk.row(0), " [])");
+    assert_eq!(desk.caret(), Some((2, 0)));
+}
+
+#[test]
+fn a_window_that_does_not_wrap_slides() {
+    let full = "123456789012345678901234567890";
+    let rows = [full, "", "~", "~", "~", "~", "~", INSERT];
+    let mut desk = Desk::new("vim", &[full, "", "~", "~", "~", "~", "~", ""], 0, 1);
+    // Nothing goes on in the empty line, so the long one does not wrap.
+    desk.wait(300).text("i").wait(50).show(&rows, 0, 1);
+    desk.wait(300).text("x").press(Named::Enter);
+    assert_eq!(desk.row(1), "x");
+    assert_eq!(desk.caret(), Some((0, 2)));
+}
+
 fn line(text: &str) -> Text {
     Text::of(
         text.chars()

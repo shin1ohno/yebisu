@@ -12,7 +12,11 @@
 //!
 //! Safety: nothing is drawn where echo has not been proven, so a password
 //! prompt shows nothing. The engine keeps no text beyond the pending keys and
-//! the input line they edit, logs nothing, and counts without content.
+//! the input line they edit (in an editor: the rows of its window, as they
+//! are and before the last changes), logs nothing, and counts without content.
+//!
+//! `editor` models vim, Neovim, nano and less, whose keys change a window;
+//! everything else is one line (`engine`) or a box (`boxed`).
 //!
 //! Time is a `Duration` since any fixed origin the caller picks; the engine
 //! has no clock, no thread and no I/O.

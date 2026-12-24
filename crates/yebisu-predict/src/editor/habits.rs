@@ -166,6 +166,8 @@ pub(crate) struct Habits {
     pub(crate) margin: (u8, u8),
     /// The sign shown for a blank at the end of a line.
     pub(crate) trail: Option<char>,
+    /// The caret jumps to the partner of a closing bracket for a moment.
+    pub(crate) glances: bool,
     /// Arrow keys leave the insert mode and are read as `O` and a letter.
     pub(crate) raw_arrows: bool,
     records: HashMap<Act, Record>,
@@ -195,6 +197,7 @@ impl Habits {
             starts: !matches!(kind, Kind::Nvim),
             margin: (0, u8::try_from(MARGINS).unwrap_or(u8::MAX)),
             trail: None,
+            glances: false,
             raw_arrows: false,
             records: HashMap::new(),
         }
@@ -248,6 +251,10 @@ impl Habits {
 
     /// Whether a guess that rests on `act` may be drawn.
     pub(crate) fn trusted(&self, act: Act) -> bool {
+        if matches!(act, Act::Line(Above::Open) | Act::OpenLine(Above::Open)) {
+            // It depends on the language how a statement goes on.
+            return false;
+        }
         match self.records.get(&act) {
             None => self.usual(act),
             Some(record) => record.bad == 0,

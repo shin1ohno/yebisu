@@ -2,7 +2,7 @@
 
 use super::{
     habits::Above,
-    text::{After, Page, Text},
+    text::{After, Page, Place, Text},
 };
 
 /// Whether a line passed on the way `down` may have more rows than it is
@@ -57,6 +57,41 @@ pub(crate) fn block_indent(page: &Page, close: char) -> Option<usize> {
             match line.first_char(at) {
                 Some(c) if c == close => depth += 1,
                 Some(c) if c == open && depth == 0 => return Some(line.indent()),
+                Some(c) if c == open => depth -= 1,
+                _ => {}
+            }
+        }
+    }
+    None
+}
+
+/// The opening bracket that the closing one right before the caret belongs to.
+pub(crate) fn partner_place(page: &Page) -> Option<Place> {
+    let before = page.caret.at.checked_sub(1)?;
+    let close = page.line()?.first_char(before)?;
+    let open = match close {
+        ')' => '(',
+        ']' => '[',
+        '}' => '{',
+        _ => return None,
+    };
+    let mut depth = 0;
+    for (index, line) in page
+        .lines
+        .iter()
+        .enumerate()
+        .take(page.caret.line + 1)
+        .rev()
+    {
+        let end = if index == page.caret.line {
+            before
+        } else {
+            line.len()
+        };
+        for at in (0..end).rev() {
+            match line.first_char(at) {
+                Some(c) if c == close => depth += 1,
+                Some(c) if c == open && depth == 0 => return Some(Place { line: index, at }),
                 Some(c) if c == open => depth -= 1,
                 _ => {}
             }

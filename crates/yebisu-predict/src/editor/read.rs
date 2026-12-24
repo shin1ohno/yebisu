@@ -89,7 +89,7 @@ pub(crate) fn kind(grid: &Grid, hint: Hint<'_>, before: Option<Kind>) -> Option<
     };
     let filled = (0..last).rev().take(4).filter(|&y| fills(y)).count() >= 2;
     // The mode line alone is not enough: an agent's input box has one too.
-    let hides = name.is_none_or(hides_editor);
+    let hides = name.is_some_and(hides_editor);
     if filled || hides && banner(grid) == Banner::Insert {
         // Neovim asks for a cursor shape as it starts, vim does not.
         let shaped = grid.caret.is_some_and(|caret| caret.shape != 0);
@@ -455,6 +455,10 @@ pub(crate) fn page(grid: &Grid, area: &Area, habits: &Habits, from: u16) -> Opti
     let mut number = None;
     let mut open = false;
     let width = usize::from(area.width());
+    // A window that slides has done so when the caret is at its edge: what
+    // stands further left was not seen.
+    let slid = known == Some(Wrap::Side) && caret.x + 1 >= area.right;
+    let shift = if slid { width } else { 0 };
     for y in from..bottom {
         let first = grid.slot(area.left, y).map(|slot| slot.sym.as_str());
         let dangling = |x: u16| grid.slot(x, y).is_some_and(|slot| slot.sym.as_str() == "@");
@@ -527,7 +531,9 @@ pub(crate) fn page(grid: &Grid, area: &Area, habits: &Habits, from: u16) -> Opti
         let next = if numbered || filled || !kind.vi() || y + 1 >= bottom {
             Vec::new()
         } else {
-            glyphs(grid, y + 1, start, area.right)
+            let mut next = glyphs(grid, y + 1, start, area.right);
+            trim(&mut next);
+            next
         };
         let goes = next.first().is_some_and(|glyph| !glyph.sym.blank());
         let tight = goes
@@ -584,7 +590,7 @@ pub(crate) fn page(grid: &Grid, area: &Area, habits: &Habits, from: u16) -> Opti
             let mut text = Text::of(row);
             text.cut = cut;
             text.doubt = doubt;
-            text.lead = lead;
+            text.lead = lead.max(shift);
             lines.push(text);
         }
         if y == caret.y {
@@ -622,7 +628,7 @@ pub(crate) fn page(grid: &Grid, area: &Area, habits: &Habits, from: u16) -> Opti
             after,
             caret: place.unwrap_or_default(),
             stale: 0,
-            shift: 0,
+            shift,
             follow: false,
         },
         wrap,

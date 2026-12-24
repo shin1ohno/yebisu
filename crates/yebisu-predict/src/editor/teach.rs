@@ -6,7 +6,6 @@ use super::{
     others::{others, trailing},
     read::{self, Sign},
     resolve::differing,
-    trace,
     view::{Mode, View},
 };
 use crate::grid::Grid;
@@ -73,7 +72,9 @@ impl Editor {
             start.trail = Some(sign);
             starts.push(start);
         }
-        let mut found = None;
+        // The explanation that needs the fewest keys: with more of them many
+        // a wrong one fits too.
+        let mut found: Option<(usize, Habits, Act, View)> = None;
         'acts: for (index, sent) in self.pending.iter().take(newest).enumerate() {
             if !sent.view.clear() {
                 break;
@@ -99,18 +100,22 @@ impl Editor {
                         let views = self.trial(&other, base, newest);
                         let views: Vec<&View> = views.iter().collect();
                         let fit = self.fit(&other, base, &views, grid, mode, index + 1);
-                        if let Some((_, true)) = fit {
-                            found = Some((other, *act, base.clone()));
+                        let Some((count, true)) = fit else {
+                            continue;
+                        };
+                        if found.as_ref().is_none_or(|(least, ..)| count < *least) {
+                            found = Some((count, other.clone(), *act, base.clone()));
+                        }
+                        if count == index + 1 {
                             break 'acts;
                         }
                     }
                 }
             }
         }
-        let Some((other, act, base)) = found else {
+        let Some((_, other, act, base)) = found else {
             return false;
         };
-        trace!("  learned {act:?}");
         self.base = Some(base);
         if let Some(habits) = self.habits_mut() {
             *habits = other;

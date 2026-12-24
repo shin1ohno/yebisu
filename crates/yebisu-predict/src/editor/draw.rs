@@ -1,8 +1,8 @@
 //! Turns the last view that may be shown into cells over the confirmed
 //! screen.
 
-use super::{Editor, lay::Laid, resolve::same_symbol, view::Mode};
-use crate::{Overlay, OverlayCell, Style, grid::Grid, line::Line};
+use super::{Editor, lay::Laid, look::partner_place, resolve::same_symbol, view::Mode};
+use crate::{Key, Overlay, OverlayCell, Style, grid::Grid, line::Line};
 
 impl Editor {
     pub(super) fn draw(&mut self, grid: &Grid) {
@@ -69,7 +69,17 @@ impl Editor {
                 let y = self.entry_row(grid);
                 Some(entry_cells(&mut overlay, entry, y, grid))
             }
-            _ => after.map(|after| after.caret),
+            _ => after.map(|after| {
+                let typed = self.pending.get(last).map(|sent| &sent.key);
+                let glances = habits.glances
+                    && view.mode == Mode::Insert
+                    && matches!(typed, Some(Key::Text(text)) if matches!(text.as_str(), ")" | "]" | "}"));
+                view.page
+                    .as_ref()
+                    .filter(|_| glances)
+                    .and_then(|page| after.place(page, partner_place(page)?))
+                    .unwrap_or(after.caret)
+            }),
         };
         self.overlay = Some(overlay);
     }

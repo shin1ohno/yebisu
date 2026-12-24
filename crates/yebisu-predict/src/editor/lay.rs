@@ -1,6 +1,6 @@
 //! Places the lines of a page on the rows of its window.
 
-use super::text::{After, Page, Text};
+use super::text::{After, Page, Place, Text};
 use crate::{Style, line::Glyph, sym::Sym};
 
 /// What a vi breaks a row after with `linebreak`.
@@ -111,11 +111,27 @@ pub(crate) struct Laid {
     pub(crate) area: Area,
     pub(crate) cells: Vec<Option<Spot>>,
     pub(crate) caret: (u16, u16),
+    wrap: Wrap,
     /// The screen row each line of the page starts on, as far as it fits.
     pub(crate) starts: Vec<u16>,
 }
 
 impl Laid {
+    /// Where a place of `page`, which this shows, stands on the screen.
+    pub(crate) fn place(&self, page: &Page, at: Place) -> Option<(u16, u16)> {
+        let line = page.lines.get(at.line)?;
+        let width = self.area.width();
+        let (x, row) = place(
+            line,
+            &spans(line, width, self.wrap),
+            at.at,
+            width,
+            page.shift,
+        );
+        let y = self.starts.get(at.line)? + row;
+        Some((self.area.left + self.area.gutter + x, y))
+    }
+
     /// The cells of screen row `y`.
     pub(crate) fn row(&self, y: u16) -> &[Option<Spot>] {
         let width = usize::from(self.area.right - self.area.left);
@@ -373,6 +389,7 @@ pub(crate) fn lay(page: &Page, area: &Area, wrap: Wrap, looks: &Looks) -> Laid {
         area: *area,
         cells: canvas.cells,
         caret,
+        wrap,
         starts,
     }
 }

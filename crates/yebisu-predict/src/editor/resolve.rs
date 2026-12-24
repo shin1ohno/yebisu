@@ -5,9 +5,9 @@ use super::{
     Editor, HALF_DRAWN, Sent, agree,
     habits::{Act, Habits, Kind},
     lay::{Laid, Looks, Wrap, lay},
+    look::partner_place,
     read::{self, Banner, Sign},
     text::{Page, Place},
-    trace,
     view::{Mode, View},
 };
 use crate::{
@@ -112,7 +112,13 @@ impl Editor {
         let off = differing(&laid, grid);
         if laid.caret != (caret.x, caret.y) {
             // The caret may show the partner of a bracket for a moment.
-            let glances = off.is_empty() && glances(view, grid, caret);
+            let glances = off.is_empty()
+                && view
+                    .page
+                    .as_ref()
+                    .and_then(partner_place)
+                    .and_then(|place| laid.place(view.page.as_ref()?, place))
+                    == Some((caret.x, caret.y));
             return if glances { Fit::Whole } else { Fit::No };
         }
         if off.is_empty() {
@@ -205,36 +211,24 @@ impl Editor {
                     .then(|| self.shown(all, grid, None, 0))
                     .flatten()
             });
-        trace!(
-            "FRAME {now:?} caret {:?} keys {oldest}..={newest} of {} sign {mode:?} fit {found:?} base {:?}",
-            grid.caret.map(|caret| (caret.x, caret.y)),
-            self.pending.len(),
-            self.base
-                .as_ref()
-                .map(|base| (base.mode, base.page.is_some()))
-        );
         if let Some((count, whole)) = found {
             self.confirm(now, true, count, whole, grid, Some(sign));
             return;
         }
         if let Some((base, count)) = self.shown_mode(grid) {
-            trace!("  mode {:?} shown by {count} keys", base.mode);
             self.base = Some(base);
             self.replay();
             self.confirm(now, true, count, true, grid, Some(sign));
             return;
         }
         if let Some(count) = self.waits_for_more(grid) {
-            trace!("  an escape waits");
             if count > 0 {
                 self.confirm(now, true, count, true, grid, None);
             }
             self.missed = None;
             return;
         }
-        self.explain(newest, grid);
         if self.taught(now, newest, grid, mode, Some(sign)) {
-            trace!("  taught");
             return;
         }
         if self.pending.is_empty() {
@@ -242,7 +236,6 @@ impl Editor {
             return;
         }
         if self.resolved(oldest, newest, grid, mode) {
-            trace!("  resolved, {} left", self.pending.len());
             return;
         }
         self.stuck = false;
@@ -358,11 +351,29 @@ impl Editor {
         }
         self.missed = None;
         self.stuck = false;
+        if self.glanced(&view, grid)
+            && let Some(habits) = self.habits_mut()
+        {
+            habits.glances = true;
+        }
         if !matches!(view.mode, Mode::Entry(_)) {
             self.refresh(&mut view, whole, grid);
         }
         self.base = Some(view);
         self.replay();
+    }
+
+    /// The caret stands on the partner of the bracket before it.
+    fn glanced(&self, view: &View, grid: &Grid) -> bool {
+        let laid = self
+            .habits()
+            .zip(view.page.as_ref().filter(|_| view.mode == Mode::Insert))
+            .and_then(|(habits, page)| Some((self.laid(habits, page)?, page)));
+        laid.zip(grid.caret).is_some_and(|((laid, page), caret)| {
+            laid.caret != (caret.x, caret.y)
+                && partner_place(page).and_then(|place| laid.place(page, place))
+                    == Some((caret.x, caret.y))
+        })
     }
 
     /// Takes the server's looks, and rows that were not known, into a view
@@ -436,45 +447,6 @@ impl Editor {
         restyle(page, &laid, grid);
     }
 
-    /// Temporary: where the views differ from the screen.
-    fn explain(&self, newest: usize, grid: &Grid) {
-        if std::env::var_os("YP_TRACE").is_none() {
-            return;
-        }
-        for count in 0..=newest {
-            let Some(view) = self.view(count) else {
-                continue;
-            };
-            let key = count
-                .checked_sub(1)
-                .and_then(|at| self.pending.get(at))
-                .map(|sent| (sent.key.clone(), sent.acts.clone()));
-            let laid = view
-                .page
-                .as_ref()
-                .filter(|_| view.clear())
-                .zip(self.habits())
-                .and_then(|(page, habits)| self.laid(habits, page));
-            let off = laid.as_ref().map(|laid| {
-                let rows = differing(laid, grid);
-                let text = rows.first().map(|y| {
-                    let mine: String = laid
-                        .row(*y)
-                        .iter()
-                        .map(|spot| {
-                            spot.as_ref()
-                                .map_or("?", |spot| spot.sym.as_str())
-                                .to_owned()
-                        })
-                        .collect();
-                    (mine.trim_end().to_owned(), grid.row_text(*y))
-                });
-                (laid.caret, rows, text)
-            });
-            trace!("  view {count} after {key:?}: {:?} {off:?}", view.mode);
-        }
-    }
-
     /// Finds the caret's line again on a screen that shows no view: behind a
     /// command only the program knows, or after a wrong guess. The typed
     /// text itself tells how many keys the screen contains.
@@ -518,7 +490,11 @@ impl Editor {
             if run.is_empty() {
                 // The screen names the mode that this key began, and nothing
                 // typed after it is there yet.
+                let inside = self
+                    .area
+                    .is_some_and(|area| area.contains(caret.x, caret.y));
                 let began = sign == Some(Mode::Insert)
+                    && inside
                     && self
                         .view(count - 1)
                         .is_some_and(|before| !before.mode.types() && before.mode != Mode::Unknown);
@@ -680,6 +656,7 @@ impl Editor {
             glyphs,
             caret: at,
             floor: at.saturating_sub(run.len()),
+            ..Line::default()
         });
         self.base = Some(view);
         self.pending.drain(..count);
@@ -697,7 +674,6 @@ impl Editor {
 
     /// Takes the screen as it is, with the first `count` keys in it.
     fn adopt(&mut self, count: usize, mut view: View, grid: &Grid) {
-        trace!("  adopt {count} {:?}", view.mode);
         self.count_repair(count);
         self.blame(count);
         if count > 0 {
@@ -776,7 +752,6 @@ impl Editor {
     /// The screen contains `count` keys whatever it shows, and may contain
     /// up to `newest`.
     fn force(&mut self, count: usize, newest: usize, grid: &Grid, sign: Option<Sign>) {
-        trace!("  force {count} (up to {newest}) of {}", self.pending.len());
         let Some(mut view) = self.view(count).cloned() else {
             return;
         };
@@ -869,18 +844,11 @@ impl Editor {
         let (oldest, newest) = self.contained(now);
         let sign = self.sign_now;
         let mode = sign.and_then(|sign| self.mode_of(sign));
-        trace!(
-            "DUE {now:?} keys {oldest}..={newest} of {} sign {mode:?} missed {:?}",
-            self.pending.len(),
-            self.missed
-        );
         if oldest > 0 {
             let left = self.pending.len();
             if let Some((count, whole)) = self.shown(newest, grid, mode, oldest) {
-                trace!("  fit {count}");
                 self.confirm(now, false, count, whole, grid, sign);
             } else {
-                self.explain(newest, grid);
                 if !self.taught(now, newest, grid, mode, sign) {
                     self.resolved(oldest, newest, grid, mode);
                 }
@@ -898,24 +866,6 @@ impl Editor {
             self.stuck = true;
         }
     }
-}
-
-/// Whether the caret stands on the partner of the bracket typed last.
-fn glances(view: &View, grid: &Grid, caret: Caret) -> bool {
-    let typed = view.page.as_ref().and_then(|page| {
-        let at = page.caret.at.checked_sub(1)?;
-        page.line()?.first_char(at)
-    });
-    let open = match typed {
-        Some(')') => "(",
-        Some(']') => "[",
-        Some('}') => "{",
-        _ => return false,
-    };
-    view.mode == Mode::Insert
-        && grid
-            .slot(caret.x, caret.y)
-            .is_some_and(|slot| slot.sym.as_str() == open)
 }
 
 /// Where `run` begins when it stands right before the caret.

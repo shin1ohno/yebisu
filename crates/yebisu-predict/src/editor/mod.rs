@@ -45,16 +45,6 @@ const MAX_PENDING: usize = 512;
 /// Signs remembered.
 const MAX_SIGNS: usize = 64;
 
-/// Temporary: what the engine makes of each screen.
-macro_rules! trace {
-    ($($part:tt)*) => {
-        if std::env::var_os("YP_TRACE").is_some() {
-            eprintln!($($part)*);
-        }
-    };
-}
-pub(crate) use trace;
-
 /// What became of a key, for the counters.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Outcome {
@@ -378,9 +368,9 @@ impl Editor {
     /// When the pending key `index` can no longer be on its way.
     fn settled(&self, index: usize) -> Option<Duration> {
         let sent = self.pending.get(index)?;
-        if matches!(sent.key, Key::Named(Named::Esc, _)) {
-            // It may begin the sequence of another key: a vi waits for the
-            // next one up to a second.
+        if matches!(sent.key, Key::Named(Named::Esc, _)) || self.begins_sequence(index) {
+            // It may begin the sequence of another key, or go on with it: a
+            // vi waits for the next one up to a second.
             return match self.pending.get(index + 1) {
                 Some(_) => self.settled(index + 1),
                 None => self.arrived(sent).map(|at| at + ESCAPE),

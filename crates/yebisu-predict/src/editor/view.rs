@@ -484,15 +484,17 @@ impl Stepper<'_> {
     ) -> Vec<Glyph> {
         let indent = line.indent().min(at);
         let columns = line.column(indent);
-        // Taking over an indent also drops the blanks that would move down.
-        let trims = line.glyphs.get(at).is_some_and(|glyph| glyph.sym.blank());
-        if columns > 0 || trims && self.habits.kind.vi() {
-            self.acts.push(Act::Indent);
-        }
         let above = match above(line, at) {
             Above::Plain if self.code.braces && !ends_statement(line, at) => Above::Open,
             above => above,
         };
+        // Taking over an indent also drops the blanks that would move down.
+        // Under a closing bracket the bracket decides, not the line above.
+        let trims = line.glyphs.get(at).is_some_and(|glyph| glyph.sym.blank());
+        let closes = matches!(above, Above::Closes | Above::Between);
+        if !closes && (columns > 0 || trims && self.habits.kind.vi()) {
+            self.acts.push(Act::Indent);
+        }
         let settled = self.habits.seen(Act::Indent) && !self.habits.indents;
         // The window itself shows how deep a block is here.
         let example = match above {

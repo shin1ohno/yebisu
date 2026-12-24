@@ -253,10 +253,12 @@ fn words_back(page: &Page, count: usize, big: bool) -> Option<Place> {
     Some(place)
 }
 
+/// Where a text object begins and ends, if there is one.
+type Object = Option<(Place, Place, Reach)>;
+
 /// `iw`, `i"`, `a(` and the like on the caret's line. The outer `None` means
 /// that this is no such object.
-#[allow(clippy::type_complexity)]
-pub(super) fn object(page: &Page, motion: &[char]) -> Option<Option<(Place, Place, Reach)>> {
+pub(super) fn object(page: &Page, motion: &[char]) -> Option<Object> {
     let [kind @ ('i' | 'a'), what] = motion else {
         return None;
     };
@@ -298,12 +300,11 @@ pub(super) fn object(page: &Page, motion: &[char]) -> Option<Option<(Place, Plac
             let marks: Vec<usize> = (0..line.len())
                 .filter(|&at| glyph(at) == Some(*what))
                 .collect();
-            marks
-                .chunks_exact(2)
-                .find_map(|pair| match pair {
-                    [open, close] if *close >= from.at => Some((*open + 1, *close)),
-                    _ => None,
-                })
+            let (pairs, _) = marks.as_chunks::<2>();
+            pairs
+                .iter()
+                .find(|[_, close]| *close >= from.at)
+                .map(|[open, close]| (*open + 1, *close))
                 .filter(|_| !around)
         }
         '(' | ')' | 'b' | '[' | ']' | '{' | '}' | 'B' => {

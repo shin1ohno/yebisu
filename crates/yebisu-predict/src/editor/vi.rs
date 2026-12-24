@@ -177,7 +177,7 @@ impl Stepper<'_> {
                 self.go(view, &['g', 'g'], *count);
             }
             'g' if matches!(rest.first(), Some('i' | 'I')) => self.lose(view, Mode::Insert),
-            'Z' if rest.first().is_some() => self.lose(view, Mode::Unknown),
+            'Z' if !rest.is_empty() => self.lose(view, Mode::Unknown),
             '"' => {
                 // A named register: the command itself follows.
                 let Some((_, command)) = rest.split_first() else {
