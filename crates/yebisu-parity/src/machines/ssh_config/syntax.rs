@@ -1,6 +1,14 @@
 //! The words of an SSH config line, and its patterns.
 use crate::{Error, Result};
 
+/// The lines of a file or a paste. Notes writes a soft return as U+2028, and
+/// some editors end a line with a carriage return only.
+pub(super) fn lines(text: &str) -> impl Iterator<Item = &str> {
+    text.strip_prefix('\u{feff}')
+        .unwrap_or(text)
+        .split(['\n', '\r', '\u{2028}', '\u{2029}'])
+}
+
 /// One line as a lower-case keyword and its arguments. `None` when it has no
 /// keyword; `Some(Err)` when a quote is not closed.
 pub(super) fn line(text: &str) -> Option<(String, Result<Vec<String>>)> {
