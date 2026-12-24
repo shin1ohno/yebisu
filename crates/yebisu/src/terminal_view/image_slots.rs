@@ -11,7 +11,11 @@ use gpui::{App, Bounds, Pixels, RenderImage, Window};
 use sheprd_client::protocol::{
     SurfaceGraphicsPlacement, SurfaceGraphicsSource, SurfaceGraphicsTarget,
 };
-use std::{collections::HashMap, sync::Arc, time::Instant};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+    time::Instant,
+};
 
 /// The bytes of one picture and how the scene placed it.
 struct Picture {
@@ -85,6 +89,17 @@ impl Same {
 }
 
 impl Slots {
+    /// The pictures some placement of window frame `frame`, or of the one
+    /// before for panes it has yet to come to, shows or waits for.
+    pub(super) fn held(&self, frame: u64) -> HashSet<u64> {
+        self.slots
+            .iter()
+            .filter(|slot| slot.frame + 1 >= frame)
+            .flat_map(|slot| slot.shown.iter().chain(&slot.waiting))
+            .map(|picture| picture.serial)
+            .collect()
+    }
+
     /// Forgets the placements of panes and popups that are no longer drawn,
     /// when their textures have gone too.
     pub(super) fn forget_idle(&mut self, now: Instant, frame: u64) {
@@ -177,10 +192,23 @@ impl ImageCache {
             });
             slot.placement.clone_from(placement);
             (slot.used, slot.frame) = (now, self.frame);
-            if let Some(at) = geometry(placement, origin, cell, grid) {
+            // On the device's pixels, as the backgrounds beside it.
+            let on_grid = |placement: &SurfaceGraphicsPlacement| {
+                geometry(placement, origin, cell, grid, |at| {
+                    window.pixel_snap_point(at)
+                })
+            };
+            if let Some(at) = on_grid(placement) {
                 let image = images.images.get(&placement.asset);
-                let lookup = image.map(|image| self.lookup(image.serial(), now));
+                let replaces = slot
+                    .shown
+                    .as_ref()
+                    .is_some_and(|old| self.ready(old.serial).is_some());
+                let lookup = image.map(|image| self.lookup_for(image.serial(), now, replaces));
                 if let (Some(image), Some(Lookup::Decode)) = (image, &lookup) {
+                    if let Some(entry) = self.entries.get_mut(&image.serial()) {
+                        entry.key = Some(placement.asset.clone());
+                    }
                     self.spawn(image, &placement.asset, window, cx);
                 }
                 let serial = image.map(sheprd_client::SurfaceImage::serial);
@@ -192,12 +220,15 @@ impl ImageCache {
                     });
                     placed.push((placement.z, at, texture));
                 } else if let Some((old, texture)) = self.last(&mut slot, serial, now)
-                    && let Some(at) = geometry(&old, origin, cell, grid)
+                    && let Some(at) = on_grid(&old)
                 {
                     placed.push((placement.z, at, texture));
                 }
             }
             self.slots.slots.push(slot);
+        }
+        for texture in self.release_left(images.images) {
+            let _ = window.drop_image(texture);
         }
         // Lower z paints first; equal z keeps the scene's order.
         placed.sort_by_key(|(z, ..)| *z);
@@ -252,6 +283,7 @@ impl ImageCache {
         });
         let shown = slot.shown.as_ref()?;
         if given_up && !updates(&slot.placement, &shown.placement) {
+            slot.shown = None;
             return None;
         }
         let texture = self.ready(shown.serial)?;

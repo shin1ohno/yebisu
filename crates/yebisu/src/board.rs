@@ -389,6 +389,7 @@ impl Smoke {
     pub(crate) fn poll_hidden(&mut self, cx: &mut Context<Self>) {
         let mut updates = Vec::new();
         let mut changed = false;
+        self.release_hidden_images(std::time::Instant::now(), cx);
         for (host, terminal) in self
             .board
             .hidden

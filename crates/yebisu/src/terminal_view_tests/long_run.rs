@@ -141,8 +141,9 @@ fn issue_560_a_day_of_busy_output_keeps_bounded_memory(cx: &mut TestAppContext) 
         most_images = most_images.max(entries);
         most_lines = most_lines.max(lines);
     }
-    // The run did reach the bounds it checks.
-    assert_eq!((most_images, most_lines), (128, 4_096));
+    // The run did reach the bound of the text it checks. Of the images only the
+    // one shown and the one that replaces it are ever kept (#22).
+    assert_eq!((most_images, most_lines), (2, 4_096));
     assert!(painted_images >= 4_000, "{painted_images} images painted");
     // The images are gone and nobody looks at them for a minute.
     let mut painter = painter.borrow_mut();

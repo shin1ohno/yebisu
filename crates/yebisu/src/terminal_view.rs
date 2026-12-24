@@ -451,6 +451,8 @@ impl Smoke {
                         this.sh1_152_advance_e1_text(window, cx);
                     } else if let Some(frame) = retained.as_ref() {
                         terminal.paint_retained(frame, ground, &face, bounds, window, cx);
+                    } else {
+                        terminal.painter.release_images(window);
                     }
                     (true, moved)
                 });

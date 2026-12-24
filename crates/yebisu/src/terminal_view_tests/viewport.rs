@@ -12,6 +12,8 @@ use std::{
 
 #[path = "cell_width.rs"]
 mod cell_width;
+#[path = "images.rs"]
+mod images;
 #[path = "reclaim.rs"]
 mod reclaim;
 

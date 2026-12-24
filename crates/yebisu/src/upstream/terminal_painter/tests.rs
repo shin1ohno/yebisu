@@ -20,6 +20,9 @@ mod grid_edges;
 // yebisu's own file, so not under `upstream`.
 #[path = "../../terminal_painter_tests/image_frames.rs"]
 mod image_frames;
+#[path = "../../terminal_painter_tests/image_replaced.rs"]
+mod image_replaced;
+pub(crate) use image_replaced::{picture, placed};
 #[path = "../../terminal_view/selection_ink_tests.rs"]
 mod ink;
 #[path = "../../terminal_view_tests/long_run.rs"]

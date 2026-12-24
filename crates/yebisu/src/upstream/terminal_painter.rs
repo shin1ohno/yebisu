@@ -356,12 +356,6 @@ impl TerminalPainter {
         });
     }
 
-    /// Releases the textures of images no paint has placed for a while, for
-    /// frames that paint without placing any.
-    pub(crate) fn release_idle_images(&mut self, window: &mut Window) {
-        self.images.release_idle(window);
-    }
-
     /// Paints one layer of the cells of one frame that `part` covers, or
     /// every layer of all of them, tinting the cells `highlights` name in that frame's own grid. Rows
     /// outside the frame are ignored: a selection or search was made against
@@ -723,7 +717,8 @@ impl TerminalPainter {
             #[cfg(test)]
             {
                 tests::painted::image(texture);
-                self.painted_images.push((*_z, geometry.visible));
+                self.painted_images
+                    .push((*_z, geometry.visible.intersect(&geometry.image)));
                 self.painted_steps.push(tests::Step::Image(*_z));
             }
         }
@@ -934,3 +929,5 @@ impl TerminalPainter {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(crate) use tests::{picture, placed};

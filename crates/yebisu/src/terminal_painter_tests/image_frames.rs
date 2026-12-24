@@ -373,7 +373,7 @@ fn issue_1689_a_picture_that_keeps_changing_keeps_showing(cx: &mut TestAppContex
     for _ in 0..3 {
         painter.images.begin_frame();
     }
-    assert!(painter.images.begin(later).len() > 1);
+    assert!(!painter.images.begin(later).is_empty());
     assert_eq!(painter.images.kept(), (0, 0));
 }
 
