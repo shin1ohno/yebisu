@@ -297,8 +297,7 @@ class P12SelectionTests(unittest.TestCase):
                     if "palette/controller.rs" in (filename, *extra)]
         primary = [name for name, filename, _ in p12_cases() if filename == "palette/controller.rs"]
         self.assertEqual(len(primary), 16, "positive control: palette/controller.rs holds 16 cases")
-        # M-F12-settings-close mutates palette/view.rs and also edits palette/controller.rs (EXTRA_EDITS).
-        self.assertEqual(sorted(set(expected) - set(primary)), ["M-F12-settings-close"])
+        self.assertEqual(expected, primary)
         selected, cases = p12_selection("pull_request", ["crates/yebisu/src/palette/controller.rs"])
         self.assertEqual((selected, cases.split()), ("true", expected))
 
@@ -324,8 +323,8 @@ class P12SelectionTests(unittest.TestCase):
         """Review B1 of PR #319: a diff of only the file that defines a case's named test runs the case."""
         for path, p12, layout in (
             ("crates/yebisu/src/palette/tests/input.rs",
-             "M-CLOSE-focus M-F5-escape M-F5-terminal-focus M-F3-navigate M-F4-duplicate M-F4-open "
-             "M-F12-settings-close M-F3-scroll M-F10-return", None),
+             "M-F5-escape M-F5-terminal-focus M-F5-close-press M-F3-navigate M-F4-duplicate M-F4-open "
+             "M-F12-settings-close M-F3-scroll", None),
             ("scripts/ios/test_p12_oracle.py", "M-P12-geometry-window", None),
             ("crates/yebisu/src/layout/tests/minimum.rs", None, "minimum-206"),
             ("crates/yebisu/src/palette/tests/model.rs",
