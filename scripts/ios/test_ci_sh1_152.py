@@ -286,6 +286,8 @@ UNRELATED = {
                          "reads and changes nothing that the edit menu uses",
     "terminal_links": "L66 Command + press on a link; it returns at once unless Command is held, which no edit-menu "
                       "check does. Its hook is in terminal_view.rs, which the pattern matches",
+    "terminal_tap": "presses a program's button; it sends nothing unless the pane reports the mouse, which no "
+                    "edit-menu fixture's pane does",
     "tunnel_end": "ends a tunnel with the SDK teardown receipt: called from core.rs when a link is dropped and from host_settings",
     "upstream": "referenced only by settings_pages/INTEGRATION.md",
     "window_title": "the window's name for the app switcher and the text-entry element's label; decides no selection, edit or menu",
