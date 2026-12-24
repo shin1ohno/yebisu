@@ -7,7 +7,6 @@ pub(super) mod icons;
 pub(crate) mod menu;
 
 use super::{
-    pane_map::mini,
     rename::RenameObject,
     sidebar_status::from_agent_status,
     style::{color, metric, radius, shadow, tint, weight},
@@ -40,7 +39,7 @@ pub(crate) const MAX_TAB_WIDTH: f32 = 240.0;
 /// The refusal while the host is suspended or speaks another version.
 pub(crate) const HOST_UNAVAILABLE: &str = "Host unavailable or command pending";
 /// Left padding before a tab's label.
-const TAB_PADDING: f32 = metric::INSET;
+pub(super) const TAB_PADDING: f32 = metric::INSET;
 // Rail.dc.html:64 and :66.
 const SPACE_SWITCHER_WIDTH: f32 = 180.0;
 const SPACE_PICKER_MAX_HEIGHT: f32 = 288.0;
@@ -445,7 +444,9 @@ impl Smoke {
                     .gap(px(metric::INLINE_GAP))
                     .min_w_0()
                     .pl(px(TAB_PADDING))
-                    .children(map.map(|map| mini::tab_map(index, &map, focused)))
+                    .children(
+                        map.map(|map| self.tab_map_button(index, map, press.clone(), focused, cx)),
+                    )
                     .when(focused && show_status_dot, |body| {
                         body.child(
                             status_dot(dot)

@@ -190,10 +190,9 @@ fn every_tab_and_space_row_draws_its_map(cx: &mut TestAppContext) {
     let tab = cx
         .debug_bounds("shell-tab-0")
         .unwrap_or_else(|| panic!("the tab"));
-    assert_eq!(
-        (map.size.width, map.size.height),
-        (px(MapSpec::MINI.width), px(MapSpec::MINI.height))
-    );
+    // The target is the tab's height, its own padding included.
+    assert_eq!(map.size.width, px(MapSpec::MINI.width + 12.));
+    assert_eq!(map.size.height, tab.size.height);
     assert!(tab.contains(&map.center()) && map.center().x < tab.center().x);
     assert!(cx.debug_bounds("sidebar-space-maps").is_some());
     let maps = view.read_with(cx, |this, _| this.space_maps());

@@ -75,6 +75,7 @@ mod paste_path;
 pub(crate) mod paste_test_support;
 #[cfg(any(target_os = "ios", test))]
 mod poll;
+pub(crate) mod preview;
 #[cfg(test)]
 pub(crate) mod publication_probe;
 #[cfg(test)]
@@ -333,6 +334,8 @@ struct SessionLists {
     /// A failed stop, shown until the space is removed or the user acts: the
     /// worker puts it over every screen it publishes (`worker.rs`).
     notice: Option<String>,
+    /// The live screens of the pane map and the peek (`preview.rs`).
+    previews: preview::PreviewMailbox,
 }
 
 impl SessionLists {
@@ -526,11 +529,13 @@ impl Session {
     ) -> crate::Result<Self> {
         let host = target.host.clone();
         let name = target.name.clone();
+        let screens = preview::PreviewMailbox::default();
         let sessions = Arc::new(Mutex::new(SessionLists {
             published: Default::default(),
             discovery,
             current: name.clone(),
             notice: None,
+            previews: screens.clone(),
         }));
         let worker_sessions = sessions.clone();
         let removal = Arc::new(Mutex::new(None));
@@ -597,6 +602,14 @@ impl Session {
                         .inspect_err(|error| tracing::warn!(%error, "Herdr 2 status poll"))
                         .ok()
                     });
+                    let _previews = preview::PreviewThread::start(
+                        &backend,
+                        screens.clone(),
+                        shared.clone(),
+                        stopped.clone(),
+                    )
+                    .inspect_err(|error| tracing::warn!(%error, "Herdr 2 previews"))
+                    .ok();
                     // The official app's document is the `default` core's
                     // (#144 Design A); its reader is dropped with the worker.
                     let use_doc = target.name == "default";

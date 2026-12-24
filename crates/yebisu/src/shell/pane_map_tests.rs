@@ -16,3 +16,5 @@ use yebisu_parity::map::{Drawn, MapSpec, Mark, spoken};
 
 #[path = "pane_map_tests/maps.rs"]
 mod maps;
+#[path = "pane_map_tests/sheet.rs"]
+mod sheet_tests;

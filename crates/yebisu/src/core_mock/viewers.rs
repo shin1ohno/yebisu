@@ -2,7 +2,7 @@
 //! and detach it received, and (once a test asks for it) the size each
 //! terminal has, which its active viewers set and another client can set too.
 // The Simulator build compiles this peer but only the tests read the record.
-#![allow(dead_code)]
+#![cfg_attr(not(test), allow(dead_code))]
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},

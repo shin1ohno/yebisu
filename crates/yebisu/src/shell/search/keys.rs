@@ -1,8 +1,10 @@
-//! The hardware keys of search: ⌘P opens it, as the official app's Go to.
+//! The hardware keys that find a terminal: ⌘P opens search, as the official
+//! app's Go to, and ⇧⌘M the pane map.
 use crate::app::Smoke;
 use gpui::{Context, KeyDownEvent, Keystroke, Window};
 
 const SEARCH: &str = "cmd-p";
+const PANE_MAP: &str = "cmd-shift-m";
 
 /// Whether `event` is the key `shortcut` names.
 pub(in crate::shell) fn is(event: &KeyDownEvent, shortcut: &'static str) -> bool {
@@ -31,11 +33,14 @@ impl Smoke {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if !is(event, SEARCH) || !self.app_keys_free(window) {
+        let map = is(event, PANE_MAP);
+        if !(map || is(event, SEARCH)) || !self.app_keys_free(window) {
             return false;
         }
         self.actions.consumed.insert(event.keystroke.key.clone());
-        if !event.is_held {
+        if map && !event.is_held {
+            self.open_pane_map(None, window, cx);
+        } else if !event.is_held {
             let corner = gpui::point(gpui::px(0.), gpui::px(0.));
             let anchor = self.search_anchor(corner);
             self.open_sidebar_search(anchor, window, cx);

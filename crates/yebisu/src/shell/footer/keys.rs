@@ -23,6 +23,7 @@ pub(crate) enum KeyOwner {
     NewSpaceSheet,
     SettingsSheet,
     ForwardSheet,
+    PaneMap,
 }
 
 impl Smoke {
@@ -35,6 +36,8 @@ impl Smoke {
             KeyOwner::ForwardSheet
         } else if self.new_space_open() {
             KeyOwner::NewSpaceSheet
+        } else if self.pane_map_open() {
+            KeyOwner::PaneMap
         } else {
             KeyOwner::Terminal
         }
@@ -53,6 +56,7 @@ impl Smoke {
             && !self.hosts_sheet_modal()
             && !self.forward_sheet_open()
             && !self.new_space_open()
+            && !self.pane_map_open()
     }
 
     /// Footer Hosts opened the sheet: give it the window focus and take the
@@ -79,6 +83,17 @@ impl Smoke {
         }
         self.take_terminal_input();
         field.focus(window, cx);
+        window.notify_text_input_changed(&self.terminal_focus);
+    }
+
+    /// The pane map opened: it takes the keys as the Hosts sheet does, so
+    /// that nothing typed while looking reaches a terminal.
+    pub(crate) fn hand_keys_to_pane_map(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.key_owner() != KeyOwner::PaneMap || self.terminal_owns_text_input() {
+            return;
+        }
+        self.take_terminal_input();
+        self.focus.focus(window, cx);
         window.notify_text_input_changed(&self.terminal_focus);
     }
 

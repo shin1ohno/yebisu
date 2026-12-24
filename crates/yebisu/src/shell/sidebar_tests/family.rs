@@ -94,8 +94,12 @@ fn a_helper_is_drawn_under_its_agent_and_folds_away(cx: &mut TestAppContext) {
     settle(&view, cx);
     assert!(cx.debug_bounds(HELPER).is_some(), "shown again");
 
-    // It opens as any agent row does.
+    // It is in no tab: a tap looks at it, and only the button opens it.
     tap(cx, HELPER);
+    settle(&view, cx);
+    assert!(view.read_with(cx, |this, _| this.pane_map_open()));
+    assert_eq!(view.read_with(cx, |this, _| focused(this)), before);
+    tap(cx, "pane-map-open-tab");
     wait_for(&view, cx, "the helper opened", |this| {
         focused(this).as_deref() == Some("t2")
     });

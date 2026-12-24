@@ -8,6 +8,7 @@ use crate::{
         sidebar::{
             SidebarState, display_name,
             model::{HostEntry, HostLink, host_link, order_hosts},
+            terminals,
         },
     },
     terminal_view::TerminalView,
@@ -340,9 +341,29 @@ impl Smoke {
             && session == super::HERDR2_SESSION
             && (space.is_some() || documented))
             .then(|| crate::core::Command::SelectDocSpace(space.map(str::to_owned)));
+        // A helper that is in no tab is looked at first: opening it would save
+        // a tab for it and give it this iPad's size.
+        let helper = session == core.name()
+            && address.is_some_and(|address| {
+                let facts = core.facts();
+                let started = facts
+                    .get(session)
+                    .and_then(|facts| facts.get(address))
+                    .is_some_and(|fact| fact.parent.is_some());
+                let sessions = core.sessions(view.live.input_epoch);
+                started
+                    && sessions
+                        .iter()
+                        .find(|row| row.name == session)
+                        .is_some_and(|row| !terminals::places(row).contains_key(address))
+            });
         if session == core.name() {
             self.select_host_kind(host, HerdrKind::Herdr2);
             self.shell.sidebar.reveal_host(host);
+            if let Some(address) = address.filter(|_| helper) {
+                self.peek_soon(address);
+                return Ok(());
+            }
             if let Some(address) = address {
                 self.try_core_command(crate::core::Command::FocusAddress(address.to_owned()))?;
             }

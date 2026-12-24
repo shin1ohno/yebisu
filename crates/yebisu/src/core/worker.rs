@@ -52,6 +52,7 @@ pub(super) fn run(
         initial_doc_selection,
     } = target;
     let (inbox, session_list, removal) = outputs;
+    let previews = super::preview::mailbox(session_list);
     #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
     let qa = crate::history_device::current();
     #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
@@ -760,6 +761,12 @@ pub(super) fn run(
             && let Ok(mut inbox) = inbox.lock()
         {
             inbox.status = error;
+            inbox.dirty = true;
+        }
+        if let Some(saved) = active_layout(&workspace)
+            && previews.offer(&saved.ids, &active.screens)
+            && let Ok(mut inbox) = inbox.lock()
+        {
             inbox.dirty = true;
         }
         // New rows for the epoch already published (see `rows_changed`).

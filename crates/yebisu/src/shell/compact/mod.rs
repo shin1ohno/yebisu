@@ -14,7 +14,6 @@ use crate::{
         ChromeState,
         fit::{docked_keyboard_height, ime_keyboard},
         key_band::ROW_HEIGHT,
-        pane_map::mini::mini,
         sidebar::icons::Icon,
         status_bar::status_line,
         style::{color, metric, radius, text, weight},
@@ -316,7 +315,7 @@ impl Smoke {
                     .px(px(HEADER_SPACING))
                     .rounded(px(radius::CONTROL))
                     .child(dot(status))
-                    .children(map.map(|map| mini(&map, true)))
+                    .children(map.map(|map| self.compact_map_button(&map, cx)))
                     .child(
                         div()
                             .min_w_0()

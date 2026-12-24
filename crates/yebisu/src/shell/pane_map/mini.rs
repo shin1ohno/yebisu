@@ -3,9 +3,8 @@
 use super::model::SpaceMaps;
 use crate::shell::style::{color, metric, text};
 use gpui::{AnyElement, Bounds, Hsla, Pixels, canvas, div, fill, point, prelude::*, px, rgb, size};
-use yebisu_parity::map::{Drawn, MapPane, MapSpec, Mark, TabMap, spoken};
+use yebisu_parity::map::{Drawn, MapPane, MapSpec, Mark, TabMap};
 
-const SPEC: MapSpec = MapSpec::MINI;
 /// How much of its ink a pane that a zoomed one covers keeps.
 const COVERED: f32 = 0.45;
 
@@ -28,12 +27,17 @@ pub(super) fn count_ink(mark: Mark) -> u32 {
     }
 }
 
-/// Draws `map`; `current` is the tab on the screen.
-pub(crate) fn mini(map: &TabMap, current: bool) -> AnyElement {
+/// Draws `map` at its 24 x 16 points; `current` is the tab on the screen.
+pub(crate) fn mini(tab: &TabMap, current: bool) -> AnyElement {
+    map(tab, MapSpec::MINI, current)
+}
+
+/// Draws a map that was made at `spec`.
+pub(super) fn map(map: &TabMap, spec: MapSpec, current: bool) -> AnyElement {
     let frame = div()
         .flex_none()
-        .w(px(SPEC.width))
-        .h(px(SPEC.height))
+        .w(px(spec.width))
+        .h(px(spec.height))
         .debug_selector(|| "shell-mini-map".into());
     let (count, mark) = match &map.drawn {
         Drawn::Panes(panes) => {
@@ -73,7 +77,7 @@ pub(crate) fn mini(map: &TabMap, current: bool) -> AnyElement {
         .border_1()
         .border_color(rgb(ink))
         .text_size(px(text::SMALL))
-        .line_height(px(SPEC.height - 2. * metric::LINE))
+        .line_height(px(spec.height - 2. * metric::LINE))
         .text_color(rgb(ink))
         .child(count.to_string())
         .into_any_element()
@@ -97,16 +101,5 @@ pub(crate) fn space_maps(space: &SpaceMaps) -> AnyElement {
                     .child(format!("+{}", space.more)),
             )
         })
-        .into_any_element()
-}
-
-/// The map before a tab's name in the tab row.
-pub(crate) fn tab_map(index: usize, map: &TabMap, current: bool) -> AnyElement {
-    div()
-        .id(("shell-tab-map", index))
-        .debug_selector(move || format!("shell-tab-map-{index}"))
-        .flex_none()
-        .aria_label(spoken(map))
-        .child(mini(map, current))
         .into_any_element()
 }

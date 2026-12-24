@@ -49,6 +49,8 @@ pub(crate) enum OverflowItem {
     ZoomPane,
     ClosePane,
     ResizePanes,
+    /// Every pane of the tab, live (`pane_map/sheet.rs`).
+    PaneMap,
 }
 
 impl OverflowItem {
@@ -72,6 +74,7 @@ impl OverflowItem {
             Self::ZoomPane => "Zoom pane",
             Self::ClosePane => "Close pane…",
             Self::ResizePanes => "Resize panes",
+            Self::PaneMap => "Show all panes",
         }
     }
 }
@@ -100,6 +103,7 @@ impl OverflowItem {
             Self::ZoomPane => crate::qa_ax::mark(ids::MENU_ZOOM_PANE, label),
             Self::ClosePane => crate::qa_ax::mark(ids::MENU_CLOSE_PANE, label),
             Self::ResizePanes => crate::qa_ax::mark(ids::MENU_RESIZE_PANES, label),
+            Self::PaneMap => crate::qa_ax::mark(ids::MENU_PANE_MAP, label),
         }
     }
 }
@@ -225,7 +229,9 @@ impl Smoke {
             .flatten();
         let split = current.as_ref().is_some_and(|tab| tab.panes.len() > 1);
         let mut rows = Vec::new();
-        for mut menu_entry in menu_entries_for_frame(&state, compact_top.is_some()) {
+        let map = entry(OverflowItem::PaneMap, state.connected, NOT_CONNECTED);
+        let entries = menu_entries_for_frame(&state, compact_top.is_some());
+        for mut menu_entry in std::iter::once(map).chain(entries) {
             let item = menu_entry.item;
             if item == OverflowItem::CommandPalette {
                 menu_entry.enabled = !self.input_modal()
@@ -306,7 +312,8 @@ impl Smoke {
             } else {
                 item.label()
             };
-            rows.push(overflow_row(rows.len(), menu_entry, label, None, None, cx));
+            let keys = (item == OverflowItem::PaneMap).then(|| "⇧⌘M".to_owned());
+            rows.push(overflow_row(rows.len(), menu_entry, label, None, keys, cx));
         }
         Some(
             div()
@@ -433,6 +440,10 @@ impl Smoke {
             OverflowItem::ZoomPane => self.run_action(Command::Zoom),
             OverflowItem::ClosePane => self.run_action(Command::ClosePane),
             OverflowItem::ResizePanes => self.run_action(Command::ResizeMode),
+            OverflowItem::PaneMap => {
+                self.open_pane_map(None, window, cx);
+                Ok(())
+            }
         };
         if let Err(e) = result {
             self.terminal.live.status = e.to_string();
