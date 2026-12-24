@@ -478,11 +478,24 @@ impl Smoke {
             self.actions.palette.last_activation = Some(row.info.name);
             self.actions.palette.activations = self.actions.palette.activations.saturating_add(1);
             self.actions.palette.last_close = Some("command");
+        } else if let Some(ran) = self.run_agent_command(command, window, cx) {
+            let palette = &mut self.actions.palette;
+            match (ran, palette.session.as_mut()) {
+                (Err(error), Some(session)) => {
+                    session.notice = Some(format!("{}: {error}", row.label));
+                }
+                (Err(_), None) => {}
+                (Ok(()), open) => {
+                    let open = open.is_some();
+                    palette.last_activation = Some(row.info.name);
+                    palette.activations = palette.activations.saturating_add(1);
+                    if open {
+                        self.close_palette_for(window, cx, "agent");
+                    }
+                }
+            }
         } else {
-            let ran = self
-                .run_agent_command(command, window, cx)
-                .unwrap_or_else(|| self.run_command(command, cx));
-            match ran {
+            match self.run_command(command, cx) {
                 Ok(()) => {
                     self.actions.palette.last_activation = Some(row.info.name);
                     self.actions.palette.activations =
