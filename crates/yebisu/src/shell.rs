@@ -8,6 +8,8 @@
 
 // keep-sorted start
 pub(crate) mod add_host;
+pub(crate) mod compose_sheet;
+pub(crate) mod demo;
 pub(crate) mod disconnect;
 pub(crate) mod edit_bar;
 pub(crate) mod entry_move;
@@ -20,12 +22,14 @@ pub(crate) mod frame;
 pub(crate) mod herdr2_frame;
 pub(crate) mod host_menus;
 pub(crate) mod hosts_sheet;
+pub(crate) mod inbox;
 pub(crate) mod key_band;
 pub(crate) mod mod_dock;
 pub(crate) mod mods;
 pub(crate) mod overflow_menu;
 pub(crate) mod overlay;
 pub(crate) mod pane_controls;
+pub(crate) mod pane_map;
 pub(crate) mod qa_strip;
 pub(crate) mod rail;
 pub(crate) mod rail_badges;
@@ -42,6 +46,7 @@ pub(crate) mod single_pane;
 pub(crate) mod space_close;
 pub(crate) mod status_bar;
 pub(crate) mod style;
+pub(crate) mod swipe;
 pub(crate) mod tab_row;
 pub(crate) mod text_size;
 pub(crate) mod toast;
@@ -165,4 +170,10 @@ pub(crate) struct ShellState {
     pub(crate) indicators: scroll_indicator::Indicators,
     /// #238 E-1 spike: the mod scene drawn in M2.
     pub(crate) mod_view: crate::mod_view::ModViewState,
+    // The official app's features (docs/parity.md), one field per stream.
+    pub(crate) inbox: inbox::InboxState,
+    pub(crate) swipe: swipe::SwipeState,
+    pub(crate) compose: compose_sheet::ComposeState,
+    pub(crate) pane_map: pane_map::PaneMapState,
+    pub(crate) demo: demo::DemoState,
 }

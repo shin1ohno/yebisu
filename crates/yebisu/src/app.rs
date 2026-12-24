@@ -186,6 +186,9 @@ impl Smoke {
                         this.poll_terminal(cx);
                         this.poll_forwards(cx);
                         this.collect_notifications(cx);
+                        this.poll_inbox(cx);
+                        this.poll_compose(cx);
+                        this.poll_pane_map(cx);
                         // After the polls, so it sees each host's latest status.
                         this.sync_keep_awake(cx);
                     })
@@ -358,6 +361,8 @@ impl Render for Smoke {
             .children(self.render_forward_sheet(window, cx))
             .children(self.render_mods_overlay(window, cx))
             .children(self.render_new_space(cx))
+            .children(self.render_pane_map(window, cx))
+            .children(self.render_compose(window, cx))
             .into_any_element();
         #[cfg(all(target_os = "ios", target_abi = "sim"))]
         let screen = div()
