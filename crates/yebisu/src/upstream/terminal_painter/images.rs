@@ -219,6 +219,8 @@ struct Entry {
     bytes: usize,
     used: Instant,
     tick: u64,
+    /// The window frame that placed it last.
+    frame: u64,
 }
 
 /// What a paint should do about one image.
@@ -241,6 +243,8 @@ pub(crate) struct ImageCache {
     bytes: usize,
     decoding: usize,
     tick: u64,
+    /// Window frames so far; each paints every pane, one `tick` a pane.
+    frame: u64,
     finished: Finished,
     /// Textures `has_room` gave up, released by the next paint; at most
     /// `MAX_DECODES` of them for each paint.
@@ -248,6 +252,11 @@ pub(crate) struct ImageCache {
 }
 
 impl ImageCache {
+    /// Starts a window frame, before the paints of its panes.
+    pub(crate) fn begin_frame(&mut self) {
+        self.frame += 1;
+    }
+
     /// Starts a paint: applies finished decodes and returns textures to
     /// release from the atlas.
     pub(crate) fn begin(&mut self, now: Instant) -> Vec<Arc<RenderImage>> {
@@ -264,6 +273,7 @@ impl ImageCache {
         if let Some(entry) = self.entries.get_mut(&serial) {
             entry.used = now;
             entry.tick = self.tick;
+            entry.frame = self.frame;
             return match &entry.state {
                 State::Ready(texture) => Lookup::Ready(texture.clone()),
                 State::Decoding | State::Failed => Lookup::Wait,
@@ -280,6 +290,7 @@ impl ImageCache {
                 bytes: 0,
                 used: now,
                 tick: self.tick,
+                frame: self.frame,
             },
         );
         Lookup::Decode
@@ -287,8 +298,9 @@ impl ImageCache {
 
     /// Whether one more image fits. A program that draws a new picture several
     /// times a second fills the set long before any is idle, so a full set
-    /// gives up the entry unused for longest. Entries of the paint before this
-    /// one stay: this paint may come to them yet.
+    /// gives up the entry unused for longest. Entries of this window frame and
+    /// the one before stay: another pane shows them, or this frame may come to
+    /// them yet, and giving them up would decode them again without end.
     fn has_room(&mut self) -> bool {
         if self.entries.len() < MAX_ENTRIES {
             return true;
@@ -297,7 +309,7 @@ impl ImageCache {
             .entries
             .iter()
             .filter(|(_, entry)| {
-                !matches!(entry.state, State::Decoding) && entry.tick + 1 < self.tick
+                !matches!(entry.state, State::Decoding) && entry.frame + 1 < self.frame
             })
             .min_by_key(|(_, entry)| entry.tick)
             .map(|(serial, _)| *serial);

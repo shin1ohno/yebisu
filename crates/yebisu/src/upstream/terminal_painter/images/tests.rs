@@ -235,9 +235,11 @@ fn issue_560_a_full_set_still_shows_a_new_image() {
     let now = Instant::now();
     let full = MAX_ENTRIES as u64;
     for serial in 0..full {
+        cache.begin_frame();
         cache.begin(now);
         ready(&mut cache, serial, 1, now);
     }
+    cache.begin_frame();
     cache.begin(now);
     assert!(matches!(cache.lookup(full, now), Lookup::Decode));
     assert_eq!(cache.entries.len(), MAX_ENTRIES);
@@ -245,13 +247,41 @@ fn issue_560_a_full_set_still_shows_a_new_image() {
     assert_eq!(cache.bytes, (MAX_ENTRIES - 1) * 4);
     assert_eq!(cache.begin(now).len(), 1, "its texture is released");
 
-    // Everything kept was on screen a paint ago: the new image waits.
+    // Everything kept was on screen a frame ago: the new image waits.
     let mut cache = ImageCache::default();
+    cache.begin_frame();
     cache.begin(now);
     for serial in 0..full {
         ready(&mut cache, serial, 1, now);
     }
+    cache.begin_frame();
     cache.begin(now);
     assert!(matches!(cache.lookup(full, now), Lookup::Wait));
     assert_eq!(cache.entries.len(), MAX_ENTRIES);
+}
+
+/// Three panes show more pictures than the set holds. Each pane is a paint of
+/// its own; what one shows is not given up for the next, or every frame would
+/// decode them again and ask for another.
+#[test]
+fn issue_560_panes_that_share_a_full_set_do_not_take_turns_decoding() {
+    let mut cache = ImageCache::default();
+    let now = Instant::now();
+    let mut decodes = Vec::new();
+    for _ in 0..4 {
+        cache.begin_frame();
+        let mut started = 0;
+        for pane in 0..3_u64 {
+            assert!(cache.begin(now).is_empty(), "a picture on screen is gone");
+            for serial in pane * 50..(pane + 1) * 50 {
+                if matches!(cache.lookup(serial, now), Lookup::Decode) {
+                    started += 1;
+                    let picture = texture(RgbaImage::new(1, 1));
+                    cache.finish(serial, Ok(Arc::new(picture)));
+                }
+            }
+        }
+        decodes.push(started);
+    }
+    assert_eq!(decodes, [MAX_ENTRIES, 0, 0, 0]);
 }

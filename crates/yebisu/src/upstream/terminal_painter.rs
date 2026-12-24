@@ -278,7 +278,9 @@ fn byte_index(text: &str, utf16: usize) -> usize {
 }
 
 impl TerminalPainter {
+    /// Called once for each window frame, before its panes are painted.
     pub fn set_appearance(&mut self, font_size: f32, cell_height: f32, theme: Theme) {
+        self.images.begin_frame();
         if self.font_size != font_size || self.cell_height != cell_height || self.theme != theme {
             self.font_size = font_size;
             self.cell_height = cell_height;
