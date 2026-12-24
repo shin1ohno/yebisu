@@ -1,0 +1,30 @@
+<!doctype html><html lang="ja"><meta charset="utf-8"><title>yebisu</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<style>html,body{margin:0;height:100%;overflow:hidden;background:#101419;touch-action:none;overscroll-behavior:none}</style>
+<body><script type="module">
+// The complete yebisu app in this frame. The page above sends a design and a
+// fleet; this frame reports progress, touches and what reached the agents.
+const tell = message => parent.postMessage({ yebisu: true, ...message }, '*');
+addEventListener('error', e => tell({ type: 'error', message: String(e.message || e) }));
+addEventListener('unhandledrejection', e => tell({ type: 'error', message: String(e.reason?.message || e.reason) }));
+let down = null;
+addEventListener('pointerdown', e => { if (e.isPrimary) down = [e.clientX, e.clientY]; }, true);
+addEventListener('pointerup', e => {
+  if (!e.isPrimary || !down) return;
+  const far = Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 10;
+  tell({ type: 'touch', kind: far ? 'scroll' : 'tap' }); down = null;
+}, true);
+addEventListener('wheel', () => tell({ type: 'touch', kind: 'scroll' }), { capture: true, passive: true });
+addEventListener('keydown', e => { if (!e.repeat && !['Shift', 'Control', 'Alt', 'Meta', 'CapsLock'].includes(e.key)) tell({ type: 'touch', kind: 'key' }); }, true);
+addEventListener('message', async ({ data }) => {
+  if (!data?.yebisuStart) return;
+  const { design, fleet, fonts, code } = data;
+  globalThis.lab = {
+    font: i => fonts[i] && new Uint8Array(fonts[i]), design: () => design ? JSON.stringify(design) : undefined, fleet: () => JSON.stringify(fleet),
+    webgl: () => false, note: () => {}, ready: () => tell({ type: 'ready' }), connected: () => tell({ type: 'connected' }), log: s => tell({ type: 'log', entries: JSON.parse(s) }),
+  };
+  const { default: init } = await import('./app/yebisu.js');
+  await init({ module_or_path: code });
+}, { once: true });
+tell({ type: 'hello' });
+</script>
