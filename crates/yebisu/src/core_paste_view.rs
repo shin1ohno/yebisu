@@ -108,7 +108,7 @@ impl Smoke {
                         .as_ref()
                         .ok_or("Paste failed: connection lost")?
                         .send(Command::PutImage {
-                            destination: stamp.destination,
+                            destination: stamp.destination.into(),
                             ticket: ticket.clone(),
                             bytes,
                             reply,

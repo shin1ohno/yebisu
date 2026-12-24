@@ -94,7 +94,7 @@ fn f19_h1_modal_cancels_after_validation_before_actual_publication(cx: &mut Test
 }
 
 #[gpui::test]
-fn f19_core_queued_paste_cancelled_by_modal_before_worker_dispatch(cx: &mut TestAppContext) {
+fn a_queued_core_paste_arrives_once_though_a_modal_opened(cx: &mut TestAppContext) {
     let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
     let (backend, wire) = crate::core_mock::recorded(false).unwrap_or_else(|e| panic!("{e}"));
     view.update(cx, |this, cx| {
@@ -127,7 +127,7 @@ fn f19_core_queued_paste_cancelled_by_modal_before_worker_dispatch(cx: &mut Test
     arrived
         .recv_timeout(Duration::from_secs(3))
         .unwrap_or_else(|e| panic!("{e}"));
-    cx.write_to_clipboard(ClipboardItem::new_string("F19_CORE_FORBIDDEN".into()));
+    cx.write_to_clipboard(ClipboardItem::new_string("pasted before, ".into()));
     cx.update(|window, cx| {
         view.update(cx, |this, cx| {
             this.terminal.size = None;
@@ -156,7 +156,10 @@ fn f19_core_queued_paste_cancelled_by_modal_before_worker_dispatch(cx: &mut Test
             .unwrap_or_else(|e| panic!("{e}"));
         bytes.extend(payload);
     }
-    assert_eq!(bytes, b"after-barrier");
-    // This exercises the consumer queue. SDK transport already accepted before
-    // invalidation still needs a separate final-writer dependency test.
+    // Pasted into that terminal before the sheet opened, so it goes there;
+    // what the sheet got does not (docs/input-core.md).
+    assert_eq!(
+        String::from_utf8_lossy(&bytes),
+        "pasted before, after-barrier"
+    );
 }

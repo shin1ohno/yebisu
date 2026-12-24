@@ -159,7 +159,7 @@ impl Smoke {
         };
         for event in events {
             core.send(crate::core::Command::Wheel {
-                destination: destination.clone(),
+                destination: destination.into(),
                 pane: id.clone(),
                 event,
             })?;
@@ -222,7 +222,7 @@ impl Smoke {
             }
             // The emulator scrolls its own history; one event, any count.
             core.send(crate::core::Command::Wheel {
-                destination: destination.clone(),
+                destination: (&destination).into(),
                 pane: pane_id.to_owned(),
                 event: wheel(offset),
             })

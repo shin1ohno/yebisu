@@ -34,6 +34,7 @@ fn a_command_that_did_not_happen_is_no_answer() {
     ] {
         let (mut switch, _, now) = asked(Until::Command(4));
         let mut drawn = live();
+        drawn.core.published = true;
         drawn.core.answered = answered;
         drawn.core.refused = refused;
         switch.settle(&drawn, coming, now + after);

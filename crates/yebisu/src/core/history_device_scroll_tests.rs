@@ -310,7 +310,7 @@ fn worker_reattaches_retained_fixture_and_closes_after_reconnect_census() -> cra
     use sheprd_core_client::frame::{Kind, encode};
     use std::sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, Ordering},
     };
     use std::time::{Duration, Instant};
     let host = Host::default();
@@ -377,7 +377,7 @@ fn worker_reattaches_retained_fixture_and_closes_after_reconnect_census() -> cra
     commands
         .send(Queued {
             command: Command::Resize(Size::new(300, 40)?),
-            input_epoch: 0,
+            serial: 0,
         })
         .map_err(|_| crate::Error::HistoryObservation("worker resize failed"))?;
     let stop = Arc::new(AtomicBool::new(false));
@@ -391,7 +391,7 @@ fn worker_reattaches_retained_fixture_and_closes_after_reconnect_census() -> cra
         let live = Arc::new(Mutex::new(crate::live::Live::default()));
         let sessions = Arc::new(Mutex::new(SessionLists::default()));
         let removal = Mutex::<Option<Removal>>::new(None);
-        let epoch = AtomicU64::new(0);
+        let refused = Arc::new(crate::input_target::Refusals::default());
         let column = crate::shell::single_pane::Mailbox::detached();
         let ready = AtomicBool::new(false);
         let target = SessionTarget {
@@ -406,7 +406,7 @@ fn worker_reattaches_retained_fixture_and_closes_after_reconnect_census() -> cra
             target,
             8,
             (&live, &sessions, &removal),
-            (&stopped, &epoch, &column, &ready),
+            (&stopped, &refused, &column, &ready),
             (receive, None),
             None,
         );
