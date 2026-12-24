@@ -31,8 +31,8 @@ pub(crate) fn installed(host: &str) -> Result<bool> {
 }
 
 /// `remote_core::installed_script` for Herdr 1, in the places its bridge looks in most.
-pub(crate) const HERDR1_CHECK: &str = r#"
-for bin in "$(command -v herdr 2>/dev/null || true)" "$HOME/.local/bin/herdr" /opt/homebrew/bin/herdr /usr/local/bin/herdr /home/linuxbrew/.linuxbrew/bin/herdr "$HOME/.nix-profile/bin/herdr" /run/current-system/sw/bin/herdr; do
+pub(crate) const HERDR1_CHECK: &str = r#"mise=${MISE_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/mise}
+for bin in "$(command -v herdr 2>/dev/null || true)" "$HOME/.local/bin/herdr" /opt/homebrew/bin/herdr /usr/local/bin/herdr /home/linuxbrew/.linuxbrew/bin/herdr "$HOME/.nix-profile/bin/herdr" /run/current-system/sw/bin/herdr "$mise"/installs/*herdr*/latest/bin/herdr "$mise"/installs/*herdr*/latest/herdr; do
     [ -n "$bin" ] && [ -f "$bin" ] && [ -x "$bin" ] || continue
     printf 'installed\000'
     exit 0

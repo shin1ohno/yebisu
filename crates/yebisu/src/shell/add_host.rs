@@ -326,12 +326,15 @@ pub(crate) struct Probe {
     pub(crate) herdr2: bool,
     /// A Herdr is installed but too old for this client.
     pub(crate) outdated: bool,
+    /// A Herdr 1 program is there but did not answer.
+    pub(crate) silent: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum SignInOutcome {
     Open(HerdrKind),
     Outdated,
+    Silent,
     NoHerdr,
 }
 
@@ -343,6 +346,8 @@ pub(crate) fn sign_in_outcome(probe: Probe) -> SignInOutcome {
         SignInOutcome::Open(HerdrKind::Herdr2)
     } else if probe.outdated {
         SignInOutcome::Outdated
+    } else if probe.silent {
+        SignInOutcome::Silent
     } else {
         SignInOutcome::NoHerdr
     }
@@ -356,6 +361,7 @@ pub(crate) enum Notice {
     TrustFailed(String),
     SignInFailed(String),
     NoHerdr,
+    HerdrSilent,
     HerdrOutdated,
     Cancelled,
 }
@@ -374,7 +380,16 @@ impl Notice {
             ],
             Self::TrustFailed(reason) => vec![format!("Could not trust the host key: {reason}")],
             Self::SignInFailed(reason) => vec![format!("Sign-in failed: {reason}")],
-            Self::NoHerdr => vec!["SSH connected, but no Herdr answered on the host.".into()],
+            // The places the sign-in's probe looks in (sheprd-client).
+            Self::NoHerdr => vec![
+                "SSH connected, but no Herdr was found on the host.".into(),
+                "Looked in PATH, ~/.local/bin, /opt/homebrew/bin, /usr/local/bin and mise.".into(),
+                "Run `command -v herdr` on the host. Link the program it names into ~/.local/bin, or install Herdr, then retry.".into(),
+            ],
+            Self::HerdrSilent => vec![
+                "SSH connected and Herdr is installed, but it did not answer.".into(),
+                "Run `herdr status client --json` on the host to see why, then retry.".into(),
+            ],
             Self::HerdrOutdated => vec!["Herdr on the host needs an update.".into()],
             Self::Cancelled => vec!["Scan cancelled.".into()],
         }
@@ -469,6 +484,7 @@ impl AddHostSession {
             Ok(probe) => match sign_in_outcome(probe) {
                 SignInOutcome::Open(kind) => return Some(kind),
                 SignInOutcome::Outdated => self.notice = Some(Notice::HerdrOutdated),
+                SignInOutcome::Silent => self.notice = Some(Notice::HerdrSilent),
                 SignInOutcome::NoHerdr => self.notice = Some(Notice::NoHerdr),
             },
         }

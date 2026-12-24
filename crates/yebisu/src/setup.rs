@@ -145,6 +145,7 @@ fn probe_facts(probe: &ssh::HostProbe) -> Probe {
         herdr1,
         herdr2,
         outdated,
+        silent: false,
     }
 }
 
@@ -461,10 +462,14 @@ pub(crate) fn execute(job: Job) -> Result<Reply> {
                 Pending::Saved => None,
             };
             let hosts = store.save_host(&target, name.as_deref(), options, Some(&baseline))?;
-            // The client's probe does not know every place Herdr 2 can be
-            // (`core/remote_core.rs`). Asked now that the route is saved.
+            // The SDK's probe has one answer for no Herdr, a Herdr 1 that did
+            // not answer and a check for Herdr 2 that failed, and it does not know
+            // every place Herdr 2 can be (`core/remote_core.rs`). Saved by now, the
+            // host can be asked which it is; a failure leaves that answer.
             if !facts.herdr1 && !facts.herdr2 {
-                facts.herdr2 = crate::core::host_check::installed(&target).unwrap_or_default();
+                let there = crate::core::host_check::found(&target).unwrap_or_default();
+                facts.herdr2 = there.herdr2;
+                facts.silent = there.herdr1;
             }
             Ok(Reply::SignedIn(
                 hosts,
