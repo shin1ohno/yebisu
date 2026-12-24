@@ -234,5 +234,25 @@ fn issue_1064_output_of_a_hidden_herdr_2_host_draws_no_frame(cx: &mut TestAppCon
     });
     polls(cx, 2);
     assert!(frames(&view, cx) > quiet, "a hidden agent now asks");
+
+    // A terminal that turns into a viewer of an agent, or a process that
+    // tells two rows are one agent, takes a row from the list while every
+    // status stays the same.
+    for what in ["views", "pids"] {
+        settle(&view, cx);
+        let before = frames(&view, cx);
+        view.read_with(cx, |this, _| {
+            let core = this.board.hidden_core["A"].core.as_ref();
+            let mailbox = core.unwrap_or_else(|| panic!("core")).statuses_mailbox();
+            if what == "views" {
+                mailbox.publish_views(&[("viewer", &address)]);
+            } else {
+                mailbox.publish_pids(&[(&address, 7)]);
+            }
+        });
+        print(cx);
+        polls(cx, 1);
+        assert!(frames(&view, cx) > before, "the agents' {what} changed");
+    }
     view.update(cx, |this, _| this.board.hidden_core.clear());
 }

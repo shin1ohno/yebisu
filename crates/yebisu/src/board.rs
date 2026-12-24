@@ -51,6 +51,9 @@ pub(crate) struct Drawn {
     core: Option<(
         Vec<crate::core::SessionInfo>,
         Option<Vec<crate::shell::herdr2_frame::CoreStatus>>,
+        // Which agents have a row also depends on these two.
+        BTreeMap<String, i32>,
+        BTreeMap<String, String>,
     )>,
 }
 
@@ -66,10 +69,14 @@ impl Drawn {
             snapshot: latest.filter(|_| !terminal.core_mode).cloned(),
             navigating: terminal.navigating.as_ref().map(|n| n.request.clone()),
             rename: live.rename.clone(),
-            core: terminal
-                .core
-                .as_ref()
-                .map(|core| (core.sessions(live.input_epoch), core.statuses())),
+            core: terminal.core.as_ref().map(|core| {
+                (
+                    core.sessions(live.input_epoch),
+                    core.statuses(),
+                    core.pids(),
+                    core.views(),
+                )
+            }),
         }
     }
 }
