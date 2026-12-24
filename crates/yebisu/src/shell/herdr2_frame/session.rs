@@ -212,7 +212,10 @@ pub(crate) fn content(
             AgentRow {
                 received: state.received(&identity),
                 identity,
-                name: agent_name(entry, *fact, named),
+                // The name given to its own pane is all of it, as on the pane.
+                name: session
+                    .pane_title(&entry.address)
+                    .map_or_else(|| agent_name(entry, *fact, named), str::to_owned),
                 tab: own.map_or(0, |place| place.tab as u64 + 1),
                 status: *status,
                 icon: AgentIcon::from_app(entry.status.as_ref().map(|s| s.app.as_str())),
@@ -353,6 +356,7 @@ pub(super) fn bootstrap_catalog(name: &str, statuses: &[CoreStatus]) -> Vec<Sess
             tree: None,
             zoomed: false,
             protected: false,
+            blocks: Default::default(),
         }],
     }]
 }

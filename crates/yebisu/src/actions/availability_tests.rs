@@ -19,6 +19,7 @@ fn session() -> SessionInfo {
             tree: None,
             zoomed: false,
             protected: false,
+            blocks: Default::default(),
         }],
         confirmed: true,
         core_id: None,

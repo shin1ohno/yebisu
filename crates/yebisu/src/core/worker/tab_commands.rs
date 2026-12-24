@@ -274,6 +274,7 @@ pub(super) fn session_info(
                 tree: tab.layout.tree.clone(),
                 zoomed: tab.layout.zoomed,
                 protected: tab.layout.protected,
+                blocks: Default::default(),
             })
             .collect(),
     }

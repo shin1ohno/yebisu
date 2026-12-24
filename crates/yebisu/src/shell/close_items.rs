@@ -16,7 +16,7 @@ use super::{
     style::{color, metric, radius, shadow, text},
 };
 use crate::shell::text_size::TextPoints as _;
-use crate::{app::Smoke, board::snapshot, core::TabInfo};
+use crate::{actions::current_core_session, app::Smoke, board::snapshot, core::TabInfo};
 use gpui::{
     AnyElement, Context, Pixels, Point, Role, anchored, deferred, div, prelude::*, px, rgb,
 };
@@ -107,13 +107,17 @@ impl Smoke {
     }
 
     /// What a terminal is called where it is closed.
-    fn terminal_name(&self, kind: HerdrKind, id: &str) -> String {
+    pub(super) fn terminal_name(&self, kind: HerdrKind, id: &str) -> String {
+        // The name given to its pane first, as on its row and its frame.
+        let session = current_core_session(&self.terminal);
+        let given = session.and_then(|session| session.pane_title(id).map(str::to_owned));
         match kind {
             HerdrKind::Herdr1 => self.herdr1_terminal_name(id),
             HerdrKind::Herdr2 => self
                 .terminal
                 .core
                 .as_ref()
+                .filter(|_| given.is_none())
                 .and_then(|core| {
                     let status = core
                         .statuses()?
@@ -124,6 +128,7 @@ impl Smoke {
                     Some(agent_name(&status, fact, None))
                 })
                 .filter(|name| name != id)
+                .or(given)
                 .unwrap_or_default(),
         }
     }

@@ -30,6 +30,7 @@ pub(super) fn tab(id: &str, panes: &[&str]) -> TabInfo {
         tree: None,
         zoomed: false,
         protected: false,
+        blocks: Default::default(),
     }
 }
 

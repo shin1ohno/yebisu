@@ -808,3 +808,48 @@ fn issue_1606_a_tab_keeps_its_shown_terminal_through_another_space() {
     let layout = &workspace.tabs[0].layout;
     assert_eq!((layout.active, layout.zoomed), (0, false));
 }
+
+/// herdr-app #1210: a mod's pane is listed under its tab by name while it
+/// is open, a tab with nothing else is a tab too, and the iPad never starts
+/// on one it cannot draw.
+#[test]
+fn issue_1210_mod_panes_are_listed_while_they_are_open() {
+    let value = |ask: bool| {
+        let mut row = vec![
+            serde_json::json!({"id": "p1", "type": "block", "content": {"terminal": "t1"}}),
+            serde_json::json!({"id": "p2", "type": "block", "content": {"mod": "ask", "props": {}}}),
+        ];
+        row.truncate(if ask { 2 } else { 1 });
+        serde_json::json!({"spaces": [{"id": SP1, "tabs": [
+            {"id": "tb2", "root": {"id": "tb2", "type": "block", "content": {"mod": "notes\u{1b}]0;x"}}},
+            {"id": "tb1", "root": {"id": "tb1", "type": "row", "children": row}},
+        ]}]})
+    };
+    let listed = |doc: &DocTabs, workspace: &Workspace| {
+        let catalog = doc.catalog(workspace).unwrap_or_else(|| panic!("catalog"));
+        let DocRows::Readable(spaces) = catalog.state else {
+            panic!("readable");
+        };
+        let tabs = spaces[0].tabs.iter();
+        tabs.map(|tab| tab.blocks.others.iter().map(|pane| pane.name.clone()))
+            .map(Iterator::collect)
+            .collect::<Vec<Vec<_>>>()
+    };
+    let mut workspace = Workspace::default();
+    let mut doc = DocTabs::default();
+    doc.take(snapshot(&value(true), &["t1"]), &mut workspace);
+    let notes = vec!["notes ]0;x".to_owned()];
+    assert_eq!(
+        listed(&doc, &workspace),
+        [notes.clone(), vec!["ask".into()]]
+    );
+    assert_eq!(drawn(&workspace), [pair("1", &[]), pair("2", &["t1"])]);
+    assert_eq!(workspace.active, 1, "the first tab with a terminal");
+    assert!(workspace.tabs.iter().all(|tab| tab.layout.protected));
+    // Closed on the computer: gone here at the next read.
+    doc.take(snapshot(&value(false), &["t1"]), &mut workspace);
+    assert_eq!(listed(&doc, &workspace), [notes, Vec::new()]);
+    // A tab whose only terminal ended is no such tab.
+    doc.take(snapshot(&value(false), &[]), &mut workspace);
+    assert_eq!(drawn(&workspace), [pair("1", &[])]);
+}

@@ -11,7 +11,7 @@
 //! official app cannot read puts its layout out of use on the Mac (R1).
 //! Everything here is pure, apart from `new_id`'s random bytes.
 pub(crate) use super::pane_tree::Axis;
-use super::{herdr_doc_tree, herdr_doc_twins as twins, pane_tree::Node};
+use super::{herdr_doc_blocks::Blocks, herdr_doc_tree, herdr_doc_twins as twins, pane_tree::Node};
 use serde_json::{Map, Value, json};
 use std::{collections::BTreeSet, io::Read};
 
@@ -88,6 +88,7 @@ pub(crate) struct TabView {
     /// whose root is a container (a root block would have to move the
     /// tab's id to be split).
     pub(crate) writable: bool,
+    pub(crate) blocks: Blocks,
 }
 
 /// How yebisu can show the tree.
@@ -248,6 +249,7 @@ pub(crate) fn parse_view(value: &Value) -> Result<View, DocError> {
                 other: walk.other,
                 tree,
                 writable,
+                blocks: walk.blocks,
             });
         }
         spaces.push(SpaceView {
@@ -266,6 +268,7 @@ struct Walk {
     terminals: Vec<String>,
     /// A stack, floating block, non-terminal or unknown block or type.
     other: bool,
+    blocks: Blocks,
 }
 
 fn walk_node(value: &Value, at: &str, walk: &mut Walk) -> Result<(), DocError> {
@@ -289,11 +292,15 @@ fn walk_node(value: &Value, at: &str, walk: &mut Walk) -> Result<(), DocError> {
     }
     match kind {
         "block" => match present(object.get("content")).map(Value::as_object) {
-            Some(Some(content)) => match content.get("terminal").and_then(Value::as_str) {
-                Some(address) => walk.terminals.push(address.to_owned()),
-                // `mod`, `tab`, `agent` and contents newer than this build.
-                _ => walk.other = true,
-            },
+            Some(Some(content)) => {
+                let terminal = content.get("terminal").and_then(Value::as_str);
+                walk.blocks.read(object, terminal);
+                match terminal {
+                    Some(address) => walk.terminals.push(address.to_owned()),
+                    // `mod`, `tab`, `agent` and contents newer than this build.
+                    None => walk.other = true,
+                }
+            }
             Some(None) => return Err(unreadable(&format!("{at}.content"))),
             None => walk.other = true,
         },

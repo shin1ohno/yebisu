@@ -505,7 +505,10 @@ impl DocTabs {
         };
         if let Some(space) = spaces.iter().find(|space| space.id == *selected) {
             for tab in &mut info.tabs {
-                tab.auto_name = space.tabs.iter().any(|t| t.id == tab.id && t.auto_name);
+                if let Some(doc) = space.tabs.iter().find(|doc| doc.id == tab.id) {
+                    tab.auto_name = doc.auto_name;
+                    tab.blocks.clone_from(&doc.blocks);
+                }
             }
         }
     }
@@ -738,8 +741,11 @@ impl DocTabs {
         let built = space.as_deref().and_then(|id| self.space(id)).map(|view| {
             let tabs = self.space_tabs(view, workspace);
             let chosen = workspace.doc_view.tabs.get(&view.id);
+            // Nothing chosen yet: the first tab the iPad can draw.
+            let first = || tabs.iter().position(|tab| !tab.layout.ids.is_empty());
             let active = chosen
                 .map(|id| self.shown_for(id, &tabs, &workspace.tabs))
+                .or_else(first)
                 .unwrap_or(0);
             // A drawn tab that is gone: the one shown for it is chosen now.
             // A tab not drawn yet (a new one) stays chosen.
@@ -783,7 +789,8 @@ impl DocTabs {
             .unwrap_or(0)
     }
 
-    /// A tab per document tab with a live terminal: all its live terminals
+    /// A tab per document tab with a live terminal, or with panes only the
+    /// computer shows (no terminal then, #1210): all its live terminals
     /// in depth-first order, as its own tree when that is terminals in rows
     /// and columns (N panes); any other tree is drawn one terminal at a time
     /// and protected from changes (Design F). The focus stays on its
@@ -810,7 +817,8 @@ impl DocTabs {
                         .collect::<Vec<_>>(),
                     _ => alive.collect(),
                 };
-                if ids.is_empty() || doc.id.is_empty() {
+                // A tab of panes only the computer shows is still a tab.
+                if doc.id.is_empty() || (ids.is_empty() && doc.blocks.others.is_empty()) {
                     return None;
                 }
                 let drawn = workspace.tabs.iter().find(|tab| tab.id == doc.id);
@@ -852,7 +860,7 @@ fn drawn_layout(
         .and_then(|saved| saved.ids.get(saved.active))
         .and_then(|focused| ids.iter().position(|id| id == focused));
     // Its terminal left the tab: the pane now in its place.
-    let nearest = || kept.map_or(0, |saved| saved.active.min(ids.len() - 1));
+    let nearest = || kept.map_or(0, |saved| saved.active.min(ids.len().saturating_sub(1)));
     Saved {
         active: focused.unwrap_or_else(nearest),
         zoomed: kept.is_some_and(|saved| saved.zoomed) && focused.is_some() && ids.len() > 1,
@@ -985,6 +993,7 @@ fn doc_space(
                 tree: tab.tree.clone().filter(|_| tab.terminals.len() > 1),
                 zoomed: false,
                 protected: tab.drawable == Drawable::Not || !tab.writable,
+                blocks: tab.blocks.clone(),
             })
             .collect(),
         busy: space

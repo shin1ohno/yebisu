@@ -3,11 +3,12 @@
 use super::{
     ChromeState, HerdrKind,
     herdr2_frame::panes,
+    other_pane::ONLY_THERE,
     style::{color, metric, radius, shadow, text},
 };
 use crate::shell::menu_hover::MenuHover as _;
 use crate::shell::text_size::TextPoints as _;
-use crate::{actions, app::Smoke};
+use crate::{actions, app::Smoke, core::herdr_doc_blocks::OtherPane};
 use gpui::{AnyElement, Context, MouseButton, Window, div, prelude::*, px, rgb};
 use sheprd_commands::Command;
 
@@ -275,7 +276,32 @@ impl Smoke {
                         .any(|row| row.info.command == Command::Palette && row.available);
                 menu_entry.reason = (!menu_entry.enabled).then_some(COMMAND_UNAVAILABLE);
             }
+            // The panes only the computer shows, by name, before what
+            // follows the pane rows (#1210).
+            if item == OverflowItem::NextPane
+                && let Some(tab) = &current
+            {
+                let others = &tab.blocks.others;
+                rows.extend(
+                    others
+                        .iter()
+                        .enumerate()
+                        .map(|(n, pane)| other_row(n, pane)),
+                );
+            }
             if herdr2 && !split && pane_item(item) {
+                continue;
+            }
+            if let (Some(tab), Some(index)) = (&current, first_panes(item))
+                && let Some(name) = tab.blocks.name_of(tab.panes.get(index))
+            {
+                rows.push(pane_row(
+                    rows.len(),
+                    (index, name),
+                    index == tab.focused_pane,
+                    menu_entry.enabled,
+                    cx,
+                ));
                 continue;
             }
             // N panes: a row per pane past the second, after Pane 2.
@@ -285,7 +311,10 @@ impl Smoke {
                 for index in 2..tab.panes.len() {
                     rows.push(pane_row(
                         rows.len(),
-                        index,
+                        (
+                            index,
+                            tab.blocks.name_of(tab.panes.get(index)).unwrap_or_default(),
+                        ),
                         index == tab.focused_pane,
                         menu_entry.enabled,
                         cx,
@@ -561,15 +590,46 @@ fn pane_command(item: OverflowItem) -> Option<Command> {
     }
 }
 
-/// A row that focuses pane `index` (the third and later).
+/// The place of a pane whose row is an item of its own.
+fn first_panes(item: OverflowItem) -> Option<usize> {
+    match item {
+        OverflowItem::Pane1 => Some(0),
+        OverflowItem::Pane2 => Some(1),
+        _ => None,
+    }
+}
+
+/// A pane the iPad cannot draw: named, so it is known to be open.
+fn other_row(index: usize, pane: &OtherPane) -> AnyElement {
+    div()
+        .id(("shell-overflow-other", index))
+        .debug_selector(move || format!("shell-overflow-other-{index}"))
+        .min_h(px(metric::MENU_ITEM))
+        .px(px(metric::SIDE))
+        .flex()
+        .flex_none()
+        .flex_col()
+        .justify_center()
+        .text_color(rgb(color::DISABLED))
+        .child(div().truncate().child(pane.name.clone()))
+        .child(div().text_points(text::SECONDARY).child(ONLY_THERE))
+        .into_any_element()
+}
+
+/// A row that focuses pane `index`, with the name it was given.
 fn pane_row(
     position: usize,
-    index: usize,
+    (index, name): (usize, &str),
     focused: bool,
     enabled: bool,
     cx: &mut Context<Smoke>,
 ) -> AnyElement {
-    let label = format!("Pane {}{}", index + 1, if focused { " ·" } else { "" });
+    let number = index + 1;
+    let name = match name {
+        "" => String::new(),
+        name => format!(" · {name}"),
+    };
+    let label = format!("Pane {number}{name}{}", if focused { " ·" } else { "" });
     div()
         .id(("shell-overflow-item", position))
         .debug_selector(move || format!("shell-overflow-item-Pane {}", index + 1))
@@ -583,8 +643,10 @@ fn pane_row(
         } else {
             color::DISABLED
         }))
-        .child(label)
+        .child(div().truncate().child(label))
         .children(match index {
+            0 => crate::qa_ax::mark(crate::qa_ax::ids::MENU_PANE_1, "Pane 1"),
+            1 => crate::qa_ax::mark(crate::qa_ax::ids::MENU_PANE_2, "Pane 2"),
             2 => crate::qa_ax::mark(crate::qa_ax::ids::MENU_PANE_3, "Pane 3"),
             3 => crate::qa_ax::mark(crate::qa_ax::ids::MENU_PANE_4, "Pane 4"),
             4 => crate::qa_ax::mark(crate::qa_ax::ids::MENU_PANE_5, "Pane 5"),

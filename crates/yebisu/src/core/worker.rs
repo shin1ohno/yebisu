@@ -858,7 +858,12 @@ pub(super) fn run(
                     let mut live = Live::default();
                     live.connected = true;
                     live.dirty = true;
-                    live.status = "Herdr 2 · No tabs".into();
+                    live.status = if workspace.tabs.is_empty() {
+                        "Herdr 2 · No tabs"
+                    } else {
+                        "Herdr 2 · Shown on the computer"
+                    }
+                    .into();
                     live.input_epoch = epoch;
                     live
                 },
@@ -945,8 +950,10 @@ fn refresh(sessions: &mut [SessionInfo], name: &str, workspace: &Workspace, doc:
     }
 }
 
+/// The tab in use, when it has a terminal: a document tab may have none.
 fn active_layout(workspace: &Workspace) -> Option<&Saved> {
-    workspace.tabs.get(workspace.active).map(|tab| &tab.layout)
+    let tab = workspace.tabs.get(workspace.active)?;
+    Some(&tab.layout).filter(|layout| !layout.ids.is_empty())
 }
 
 /// The terminal of the pane in use.
@@ -960,6 +967,7 @@ fn active_layout_mut(workspace: &mut Workspace) -> Option<&mut Saved> {
         .tabs
         .get_mut(workspace.active)
         .map(|tab| &mut tab.layout)
+        .filter(|layout| !layout.ids.is_empty())
 }
 
 fn publish_sessions(list: &SessionList, epoch: u64, sessions: &[SessionInfo]) {

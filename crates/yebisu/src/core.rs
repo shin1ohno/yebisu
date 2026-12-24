@@ -46,6 +46,7 @@ mod start_selection;
 mod folder;
 #[cfg_attr(not(test), allow(dead_code))]
 mod herdr_doc;
+pub(crate) mod herdr_doc_blocks;
 #[cfg(test)]
 mod herdr_doc_close_tests;
 mod herdr_doc_prune;
@@ -95,6 +96,7 @@ mod openers;
 mod pane_faults_tests;
 #[cfg(test)]
 mod pane_store_tests;
+mod pane_titles;
 pub(crate) mod pane_tree;
 #[cfg(test)]
 mod pane_tree_tests;
@@ -285,6 +287,8 @@ pub(crate) struct TabInfo {
     pub(crate) zoomed: bool,
     /// A document layout yebisu cannot edit: no split, close or resize.
     pub(crate) protected: bool,
+    /// The names given to its panes, and its panes without a terminal.
+    pub(crate) blocks: herdr_doc_blocks::Blocks,
 }
 
 impl TabInfo {

@@ -33,6 +33,7 @@ pub(crate) mod key_band;
 pub(crate) mod menu_hover;
 pub(crate) mod mod_dock;
 pub(crate) mod mods;
+pub(crate) mod other_pane;
 pub(crate) mod overflow_menu;
 pub(crate) mod overlay;
 pub(crate) mod pane_controls;
@@ -58,6 +59,9 @@ pub(crate) mod tab_row;
 pub(crate) mod text_size;
 pub(crate) mod toast;
 // keep-sorted end
+
+#[cfg(test)]
+pub(crate) mod shared_doc_rig;
 
 #[cfg(test)]
 #[path = "shell/tests.rs"]

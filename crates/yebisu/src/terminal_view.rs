@@ -698,6 +698,7 @@ impl Smoke {
                     // Behind the wheel: it gets what the terminal leaves.
                     .child(crate::shell::swipe::coast_stop("terminal-coast"))
                     .child(self.terminal_wheel_canvas(cx))
+                    .children(self.render_other_panes())
                     .children(self.jump_to_bottom_buttons(cx))
                     .children(self.loading_notice(cx))
                     .children(self.render_terminal_empty_state(cx))

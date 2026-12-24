@@ -89,6 +89,7 @@ fn issue_2125_the_tabs_own_name_comes_first() {
             tree: None,
             zoomed: false,
             protected: false,
+            blocks: Default::default(),
         };
         let space = DocSpace {
             id: "sp1".into(),

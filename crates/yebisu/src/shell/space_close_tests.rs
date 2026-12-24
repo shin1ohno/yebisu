@@ -183,6 +183,7 @@ fn doc_space(tabs: usize, busy: &[&str]) -> DocSpace {
                 tree: None,
                 zoomed: false,
                 protected: false,
+                blocks: Default::default(),
             })
             .collect(),
         busy: busy.iter().map(|t| (*t).to_owned()).collect(),

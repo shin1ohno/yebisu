@@ -393,6 +393,10 @@ pub(super) fn close_tab(
     };
     let was_active = index == workspace.active;
     let saved = &mut workspace.tabs[index].layout;
+    if saved.ids.is_empty() {
+        // Only its mods' panes: nothing the iPad could end.
+        *error = Some(PROTECTED.into());
+    }
     let count = saved.ids.len();
     let focused = saved.ids.get(saved.active).cloned();
     saved.retain(|pane| match backend.kill(pane) {
