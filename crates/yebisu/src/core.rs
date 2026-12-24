@@ -615,7 +615,6 @@ impl Session {
     pub(crate) fn ended(&self) -> Option<&'static str> {
         self.finished().then(|| self.ended.get().copied()).flatten()
     }
-    // replaced by input port
     /// The statuses the poll listed last; `None` before the first list.
     pub(crate) fn statuses(&self) -> Option<Vec<crate::shell::herdr2_frame::CoreStatus>> {
         self.statuses.latest()
