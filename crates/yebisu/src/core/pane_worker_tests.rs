@@ -374,3 +374,46 @@ fn a_narrow_column_draws_one_pane_and_the_tree_comes_back(cx: &mut TestAppContex
     rig.stop(cx);
     let _ = std::fs::remove_dir_all(&rig.root);
 }
+
+/// yebisu's connect command may start the core, and a new terminal takes the
+/// core's environment: neither may bring one of yebisu's own, such as the
+/// NO_COLOR that turned every program's colours off.
+#[gpui::test]
+fn issue_514_new_terminals_and_the_core_get_no_environment_of_yebisus(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    let rig = Rig {
+        view: view.clone(),
+        root: root("environment"),
+        host: crate::core_mock::Host::default(),
+        column: Mailbox::detached(),
+    };
+    let _receipts = Rig::start(cx, view, &rig);
+    rig.send(
+        cx,
+        Command::Resize(Size::new(200, 60).unwrap_or_else(|e| panic!("{e}"))),
+    );
+    rig.until(cx, "first pane", |live| live.status.contains("1 pane(s)"));
+    rig.send(cx, Command::SplitInDirection(false));
+    rig.until(cx, "split", |live| live.status.contains("2 pane(s)"));
+    rig.send(cx, Command::NewTab);
+    rig.until(cx, "new tab", |live| live.status.contains("1 pane(s)"));
+    rig.stop(cx);
+    let _ = std::fs::remove_dir_all(&rig.root);
+    let runs = rig.host.asked("terminal.run");
+    assert!(runs.len() >= 2, "a split and a tab: {runs:?}");
+    for run in &runs {
+        let env = &run["env"];
+        assert!(
+            env.is_null() || env.as_object().is_some_and(serde_json::Map::is_empty),
+            "{run}"
+        );
+    }
+    for (name, script) in crate::core::remote_scripts() {
+        for word in ["NO_COLOR", "TERM=", "env ", "export "] {
+            assert!(
+                !script.contains(word) || name != "connect",
+                "{name}: {word}"
+            );
+        }
+    }
+}

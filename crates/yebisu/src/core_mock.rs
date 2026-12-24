@@ -120,6 +120,17 @@ pub(crate) fn recorded(report_all: bool) -> crate::Result<(CoreBackend, Receipts
     Host::default().recorded(report_all)
 }
 impl Host {
+    /// The parameters of each `method` request any connection sent.
+    #[cfg(test)]
+    pub(crate) fn asked(&self, method: &str) -> Vec<Value> {
+        self.doc
+            .requests()
+            .iter()
+            .filter_map(|body| serde_json::from_str::<Value>(body).ok())
+            .filter(|request| request["method"] == method)
+            .map(|request| request["params"].clone())
+            .collect()
+    }
     pub(crate) fn recorded(&self, report_all: bool) -> crate::Result<(CoreBackend, Receipts)> {
         self.with_paste(report_all, paste::Probe::default())
     }

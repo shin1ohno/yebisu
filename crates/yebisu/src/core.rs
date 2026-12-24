@@ -89,6 +89,8 @@ mod poll;
 #[cfg(test)]
 pub(crate) mod publication_probe;
 #[cfg(test)]
+mod quit_tests;
+#[cfg(test)]
 mod regression_tests;
 pub(crate) mod remote_core;
 mod running;
