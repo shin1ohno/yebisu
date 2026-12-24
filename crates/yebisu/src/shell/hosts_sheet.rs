@@ -22,6 +22,7 @@ mod escape;
 mod field_paint;
 mod field_selection;
 pub(crate) mod first_run;
+mod install_guide;
 mod job_focus;
 mod jump_lines_view;
 pub(crate) mod jump_rows;

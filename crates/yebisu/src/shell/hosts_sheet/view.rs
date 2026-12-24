@@ -788,6 +788,7 @@ impl Smoke {
                 );
             }
             sign_in = sign_in.child(self.notice_block(notice.lines(), "notice-sign-in"));
+            sign_in = sign_in.children(self.install_guide());
         }
         let cancel = header_text_button("hosts-add-cancel", "Cancel", true).on_click(cx.listener(
             |this, _, window, cx| {
