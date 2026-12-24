@@ -250,6 +250,8 @@ UNRELATED = {
     "history_device": "physical-iPad history capture only; no Simulator edit-menu check drives it",
     "host_settings": "P15 read-only settings file read: the Appearance page (p15_settings_view) and the core dial call it; "
                      "no edit-menu check opens that page or reads a host file",
+    "host_text": "outside the checks: what a remote command printed, as one line of an SSH failure text; the edit-menu "
+                 "checks run on in-process mock peers, which start no remote command",
     "hosts": "outside the checks: host list, called from terminal_view.rs",
     "input_indicator": "#139: tells the SDK the cursor cell moved (invalidate_character_coordinates); decides no "
                        "selection, edit or menu. Its call site is in terminal_view.rs, which the pattern matches",
@@ -273,6 +275,7 @@ UNRELATED = {
     "p11_observer": "outside the checks: P11 responder observer, called from app.rs and terminal_controls.rs callbacks",
     "p15_settings_view": "unreferenced",
     "reconnect": "outside the checks: reconnect policy, called from terminal_view.rs",
+    "remote_sh": "outside the checks: wraps the scripts sent to a host over SSH (same decision as host_text)",
     "settings_spike": "referenced only by settings_pages/INTEGRATION.md",
     "setup": "outside the checks: pairing setup, called from app.rs",
     "split_keyboard_qa": "#277 Simulator QA, called from app.rs: splits the keyboard only with YEBISU_QA_SPLIT_INSET, "
