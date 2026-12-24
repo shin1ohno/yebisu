@@ -5,7 +5,7 @@ use yebisu_input::{Answer, Item, Mods, Stroke};
 use crate::{
     app::{App, Link, Name, Open, Spot, Surface},
     ghost::{Fault, Ghost, State, What},
-    machine::{Machine, Out},
+    machine::{Machine, Out, Replaced},
     step::{Key, Reset, Source, Step},
     uikit::{Down, Job, Route, Timing, UiKit},
 };
@@ -97,6 +97,8 @@ impl<M: Machine> Sim<M> {
         }
         self.observe(&mut events, &mut faults);
         self.act(step, &mut deleted, &mut events, &mut faults);
+        let out = self.input.drawn(&self.app);
+        self.take(out, &mut events, &mut faults);
         if self.input.accepts(&self.app) {
             if !self.uikit.responder && !self.uikit.hidden && !matches!(step, Step::Resign) {
                 self.uikit.wanted = true;
@@ -389,7 +391,35 @@ impl<M: Machine> Sim<M> {
                     }
                 }
                 Out::Refused(why) => events.push(Event::Refused(why)),
+                Out::Gone(surface) => {
+                    let open = &mut self.app.open;
+                    if let Some(at) = open.iter().rposition(|open| open.surface == surface) {
+                        open.remove(at);
+                    }
+                }
+                Out::Replace { held_keys } => {
+                    let went = self.replace_view(held_keys);
+                    let out = self.input.replaced(&self.app, went);
+                    self.take(out, events, faults);
+                }
             }
+        }
+    }
+
+    /// herdr-uikit's retirement of the text view: the old view's callbacks
+    /// reach nobody any more, and the new one is first responder if the old
+    /// one was or was about to be.
+    fn replace_view(&mut self, held_keys: bool) -> Replaced {
+        let uikit = &mut self.uikit;
+        if !held_keys && !uikit.down.is_empty() {
+            return Replaced::KeyHeld;
+        }
+        uikit.marked.clear();
+        uikit.accent = None;
+        uikit.queue.retain(|job| *job == Job::Marker);
+        uikit.responder |= std::mem::take(&mut uikit.wanted);
+        Replaced::Done {
+            first_responder: uikit.responder,
         }
     }
 
@@ -538,6 +568,9 @@ impl<M: Machine> Sim<M> {
         let job = match key {
             Key::Letter => Job::Letter(char),
             Key::Accent => Job::Accent(char),
+            // A key the app declined comes back as text only to end a
+            // composition; it is not offered twice (herdr-uikit editing.rs).
+            Key::Return | Key::Delete if !self.uikit.accepts_control() => return,
             Key::Return => Job::Return,
             Key::Escape => Job::Escape,
             Key::Delete => Job::Delete,

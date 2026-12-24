@@ -1,4 +1,4 @@
-//! `cargo run --release -p yebisu-input-lab --bin sweep surfaces size limit ipad|mac [seconds] [out.json]`
+//! `cargo run --release -p yebisu-input-lab --bin sweep surfaces size limit ipad|mac [seconds] [out.json] [old]`
 //!
 //! Searches every surface with every combination of `size` groups of events,
 //! and reports each fault once with a shortest path to it. The JSON file has
@@ -14,6 +14,7 @@ use yebisu_input_lab::{
     app::{App, Surface},
     explore::{Found, Group, Scope, explore},
     fresh::Fresh,
+    legacy::Legacy,
     machine::Machine,
     sim::Sim,
     step::Step,
@@ -39,6 +40,14 @@ fn combinations(size: usize) -> Vec<Vec<Group>> {
 }
 
 fn main() {
+    if std::env::args().nth(7).is_some_and(|word| word == "old") {
+        run::<Legacy>();
+    } else {
+        run::<Fresh>();
+    }
+}
+
+fn run<M: Machine + Sync>() {
     let args: Vec<_> = std::env::args().skip(1).collect();
     let word = |at: usize| args.get(at).map(String::as_str).unwrap_or_default();
     let size = word(1).parse().unwrap_or(3);
@@ -85,7 +94,7 @@ fn main() {
                     if Instant::now() > deadline {
                         return;
                     }
-                    let found = explore::<Fresh>(&scope, 1);
+                    let found = explore::<M>(&scope, 1);
                     if let Ok(mut results) = results.lock() {
                         results.0 += 1;
                         results.1 += usize::from(found.closed);
@@ -99,7 +108,7 @@ fn main() {
                         if let Ok(mut faults) = faults.lock() {
                             faults
                                 .entry((fault.name(), path.len(), format!("{path:?}")))
-                                .or_insert_with(|| show(&scope, path));
+                                .or_insert_with(|| show::<M>(&scope, path));
                         }
                     }
                 }
@@ -149,8 +158,8 @@ fn record(scope: &Scope, found: &Found) -> Value {
     })
 }
 
-fn show(scope: &Scope, path: &[Step]) -> String {
-    let mut sim = Sim::<Fresh>::new(scope.app.clone(), scope.timing);
+fn show<M: Machine>(scope: &Scope, path: &[Step]) -> String {
+    let mut sim = Sim::<M>::new(scope.app.clone(), scope.timing);
     let mut text = format!("  in {}\n", scope.name);
     for step in path {
         let events = sim.apply(*step);

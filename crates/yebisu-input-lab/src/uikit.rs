@@ -1,7 +1,7 @@
 //! UIKit's half: the input source, the first responder and the main queue.
-//! It is drawn from the recordings in scripts/ios/uikit-probe and from the
-//! routing rules of herdr-uikit; where they leave an order open, the
-//! explorer tries every one.
+//! It follows the routing rules of herdr-uikit and the assumptions listed in
+//! docs/input-core.md. scripts/ios/uikit-probe is to record the real thing;
+//! until it has run, the assumptions are only that.
 use std::collections::VecDeque;
 
 use crate::{
@@ -12,7 +12,7 @@ use crate::{
 /// How far a press is from its text.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Timing {
-    /// The text comes inside the press, as recorded on iPadOS.
+    /// The text comes inside the press: assumed of an iPad, not recorded.
     #[default]
     AtOnce,
     /// The text comes from a block on the main queue, as in an iPad app on
@@ -92,6 +92,11 @@ impl UiKit {
             down: Vec::new(),
             repeating: None,
         }
+    }
+    /// Whether Return or Delete ends or shortens a composition, now or once
+    /// the letters before it are typed.
+    pub fn accepts_control(&self) -> bool {
+        !self.marked.is_empty() || (self.source == Source::Composing && self.types())
     }
     /// Whether a key waits on the main queue.
     pub fn types(&self) -> bool {
