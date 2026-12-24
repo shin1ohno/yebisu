@@ -265,7 +265,7 @@ fn edit_bar_surface() -> gpui::Stateful<gpui::Div> {
         .debug_selector(|| "edit-bar".into())
         .flex()
         .bg(rgb(color::RAISED))
-        .rounded(px(radius::EDIT_BAR))
+        .rounded(radius::of(radius::EDIT_BAR))
         .shadow(vec![shadow::EDIT_BAR.box_shadow()])
         .font_weight(weight::MEDIUM)
         .overflow_x_scroll()

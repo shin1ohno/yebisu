@@ -258,7 +258,7 @@ impl Smoke {
                     .items_center()
                     .gap(px(metric::INLINE_GAP))
                     .px(px(metric::INLINE_GAP))
-                    .rounded(px(radius::CONTROL))
+                    .rounded(radius::of(radius::CONTROL))
                     .when(selected, |row| row.bg::<Rgba>(tint::SELECTED.into()))
                     .when(editable, |row| {
                         row.cursor_pointer().hover(|row| row.bg(rgb(color::RAISED)))

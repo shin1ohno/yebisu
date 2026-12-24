@@ -160,7 +160,7 @@ fn group(app: &Smoke, keys: impl Iterator<Item = &'static Key>, cx: &mut Context
         .items_center()
         .gap(px(2.0))
         .p(px(4.0))
-        .rounded(px(GROUP_RADIUS))
+        .rounded(crate::shell::style::radius::of(GROUP_RADIUS))
         .bg(rgb(color::RAISED))
         .children(keys.map(|key| button(app, key, cx)))
 }
@@ -177,7 +177,7 @@ fn button(app: &Smoke, key: &'static Key, cx: &mut Context<Smoke>) -> AnyElement
         .flex_none()
         .w(px(width(key)))
         .h(px(KEY_HEIGHT))
-        .rounded(px(KEY_RADIUS))
+        .rounded(crate::shell::style::radius::of(KEY_RADIUS))
         .items_center()
         .justify_center()
         .text_points(KEY_TEXT)

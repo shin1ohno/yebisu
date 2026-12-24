@@ -627,7 +627,7 @@ impl Smoke {
             .max_h(px(SPACE_PICKER_MAX_HEIGHT))
             .overflow_y_scroll()
             .occlude()
-            .rounded(px(radius::POPOVER))
+            .rounded(radius::of(radius::POPOVER))
             .bg(rgb(color::RAISED))
             .shadow(vec![shadow::POPOVER.box_shadow()])
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())

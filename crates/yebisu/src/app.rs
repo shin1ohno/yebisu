@@ -65,6 +65,7 @@ pub(crate) struct Smoke {
     pub(crate) key_ticket: Option<crate::settings::key_ops::Ticket>,
     pub(crate) local_theme: crate::theme_picker::Palette,
     pub(crate) text_scale: crate::text_scale::TextScaleState,
+    pub(crate) look: crate::settings::look::Look,
     pub(crate) window_title: crate::window_title::WindowTitle,
     pub(crate) settings_error: Option<String>,
     pub(crate) focus: FocusHandle,
@@ -248,6 +249,7 @@ impl Smoke {
             settings_error: None,
             local_theme: crate::theme_picker::Palette::default(),
             text_scale: Default::default(),
+            look: Default::default(),
             window_title: Default::default(),
             focus,
             terminal_focus: cx.focus_handle(),
@@ -320,6 +322,7 @@ impl Render for Smoke {
         #[cfg(any(target_os = "ios", test))]
         self.reconcile_host_entry(cx);
         self.sync_text_scale(window);
+        self.look.apply_to_frame();
         self.sync_window_title(window);
         self.install_text_scale_keys(window, cx);
         self.install_settings_shortcut(window, cx);

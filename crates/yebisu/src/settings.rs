@@ -2,6 +2,7 @@
 pub(crate) mod font;
 pub(crate) mod input_options;
 pub(crate) mod key_ops;
+pub(crate) mod look;
 pub(crate) mod sidebar_density;
 mod store;
 mod text_scale;
@@ -35,6 +36,7 @@ pub(crate) struct Values {
     // Design fidelity plan Wave 0a: Settings › Sidebar, see sidebar_density.rs.
     pub sidebar_density: sidebar_density::SidebarDensity,
     pub text_scale: crate::text_scale::TextScale,
+    pub look: look::Look,
 }
 
 impl Default for Values {
@@ -56,6 +58,7 @@ impl Default for Values {
             reconnect_automatic: true,
             sidebar_density: sidebar_density::SidebarDensity::default(),
             text_scale: Default::default(),
+            look: Default::default(),
         }
     }
 }
@@ -72,6 +75,7 @@ struct Edited {
     drag_select: bool,
     copy_on_select: bool,
     text_scale: bool,
+    look: look::Edits,
     // One flag per input_options::FIELDS entry, in that order.
     choices: [bool; input_options::FIELDS.len()],
 }
@@ -82,6 +86,7 @@ enum EditIntent {
     Font(font::Key),
     SidebarDensity,
     TextScale,
+    Look(look::Key),
 }
 
 /// What the settings sheet shows next to its title.
@@ -177,6 +182,11 @@ impl SettingsHost {
         self.edit_values(values, EditIntent::TextScale);
     }
 
+    // The same for how the app looks: the value shown can be the choice.
+    pub(crate) fn edit_look(&mut self, values: Values, key: look::Key) {
+        self.edit_values(values, EditIntent::Look(key));
+    }
+
     fn edit_values(&mut self, values: Values, intent: EditIntent) {
         if let Err(error) = values.font.validate() {
             self.error = Some(error.to_string());
@@ -191,6 +201,7 @@ impl SettingsHost {
                 }
                 EditIntent::Font(key) => self.edited_before_load.font.mark(key),
                 EditIntent::TextScale => self.edited_before_load.text_scale = true,
+                EditIntent::Look(key) => self.edited_before_load.look.choose(key),
                 EditIntent::Snapshot | EditIntent::SidebarDensity => {}
             }
         }
@@ -210,6 +221,8 @@ impl SettingsHost {
                     self.draft.board_hidden != values.board_hidden;
             }
             if !self.loaded {
+                let look = &mut self.edited_before_load.look;
+                look.track(&self.draft.look, &values.look);
                 self.edited_before_load.drag_select |= self.draft.drag_select != values.drag_select;
                 self.edited_before_load.copy_on_select |=
                     self.draft.copy_on_select != values.copy_on_select;
@@ -277,6 +290,8 @@ impl SettingsHost {
                             if !self.edited_before_load.text_scale {
                                 self.draft.text_scale = values.text_scale;
                             }
+                            let look = &self.edited_before_load.look;
+                            look.merge(&mut self.draft.look, &values.look);
                             applied = true;
                         }
                         Err(error) => {

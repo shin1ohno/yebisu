@@ -17,6 +17,7 @@ use crate::{
 use gpui::{prelude::*, *};
 
 pub(super) mod family;
+mod look;
 mod shortcut_style;
 mod terminal_font;
 mod zoom;
@@ -54,7 +55,7 @@ pub(crate) fn button(
         .flex_shrink_0()
         .border_1()
         .border_color(rgb(color::RAISED))
-        .rounded(px(radius::CONTROL))
+        .rounded(radius::of(radius::CONTROL))
         .bg(rgb(color::SURFACE))
         .text_color(rgb(if enabled { color::TEXT } else { color::MUTED }))
         .child(label)
@@ -198,7 +199,9 @@ impl Smoke {
                                     .id("settings-page-title")
                                     .role(Role::Heading)
                                     .text_points(text::PAGE_TITLE)
-                                    .line_height(px(text::PAGE_TITLE_LINE))
+                                    .line_height(crate::shell::text_size::line(
+                                        text::PAGE_TITLE_LINE,
+                                    ))
                                     .font_weight(weight::SEMIBOLD)
                                     .child(section.title()),
                             )
@@ -238,7 +241,7 @@ impl Smoke {
                 if this.family_list_key(&event.keystroke.key, cx) {
                     return;
                 }
-                if event.keystroke.key == "escape" && !event.is_held {
+                if closes(event) {
                     this.settings_escape(window, cx);
                 }
             }))
@@ -266,7 +269,7 @@ impl Smoke {
                     .text_color(rgb(color::TEXT))
                     .border_1()
                     .border_color(rgb(color::RAISED))
-                    .rounded(px(radius::SHEET))
+                    .rounded(radius::of(radius::SHEET))
                     .shadow(vec![shadow::SHEET.box_shadow()])
                     .overflow_hidden()
                     .occlude()
@@ -476,6 +479,7 @@ impl Smoke {
             })),
         );
         view.child(self.settings_terminal_face(values, enabled, window, cx))
+            .child(self.settings_interface_look(values, enabled, cx))
             .into_any_element()
     }
     /// The Shortcuts section: the read-only shortcut list. Its priority
@@ -565,7 +569,10 @@ impl Smoke {
                 })),
             );
         }
-        choice_row("Board", None, options).into_any_element()
+        div()
+            .child(choice_row("Board", None, options))
+            .child(self.settings_sidebar_side(values, enabled, cx))
+            .into_any_element()
     }
 
     /// The build, zoom and window sizes at the top of About. Read each time
@@ -686,6 +693,18 @@ impl Smoke {
     }
 }
 
+/// Escape, and the keys that would close what is behind the sheet: ⌘W and ⇧⌘W.
+fn closes(event: &KeyDownEvent) -> bool {
+    let key = &event.keystroke;
+    let modifiers = key.modifiers;
+    let close_key = key.key.eq_ignore_ascii_case("w")
+        && modifiers.platform
+        && !modifiers.control
+        && !modifiers.alt
+        && !modifiers.function;
+    !event.is_held && (key.key == "escape" || close_key)
+}
+
 fn group_heading(title: &'static str) -> Div {
     div()
         .text_points(text::SMALL)
@@ -702,7 +721,7 @@ fn segments(label: &'static str) -> Stateful<Div> {
         .flex()
         .flex_shrink_0()
         .bg(rgb(color::BACKGROUND))
-        .rounded(px(radius::CONTROL))
+        .rounded(radius::of(radius::CONTROL))
         .p(px(metric::SEGMENT_INSET))
 }
 
@@ -724,7 +743,7 @@ fn segment(id: String, label: &'static str, selected: bool, enabled: bool) -> St
         .px(px(SEGMENT_SIDE_PADDING))
         .flex()
         .items_center()
-        .rounded(px(radius::RAIL_ITEM))
+        .rounded(radius::of(radius::RAIL_ITEM))
         .text_color(rgb(if selected { color::TEXT } else { color::MUTED }))
         .when(selected, |option| option.bg(rgb(color::RAISED)))
         .child(label)

@@ -329,7 +329,7 @@ impl Smoke {
                             .px(px(metric::INSET))
                             .py(px(metric::SMALL_INSET))
                             .bg(rgb(color::RAISED))
-                            .rounded(px(radius::CONTROL))
+                            .rounded(radius::of(radius::CONTROL))
                             .shadow(vec![shadow::POPOVER.box_shadow()])
                             .child(detail),
                     ))
@@ -389,7 +389,7 @@ impl Smoke {
                             .h(px(SHORTCUTS_HEIGHT))
                             .justify_center()
                             .px_0()
-                            .rounded(px(radius::CONTROL))
+                            .rounded(radius::of(radius::CONTROL))
                             .when(shortcuts_selected, |chip| {
                                 chip.bg(gpui::Rgba::from(tint::SELECTED))
                             })

@@ -3,7 +3,7 @@ use crate::shell::text_size::TextPoints as _;
 use crate::{
     app::Smoke,
     board::{Target, snapshot},
-    layout::RAIL_WIDTH,
+    layout::{RAIL_WIDTH, SidebarSide},
     shell::{
         HerdrKind,
         herdr2_frame::sidebar::CoreRow,
@@ -180,7 +180,7 @@ impl Smoke {
             .debug_selector(|| "rail-row-menu".to_owned())
             .role(Role::Menu)
             .w(px(MENU_WIDTH))
-            .rounded(px(radius::POPOVER))
+            .rounded(radius::of(radius::POPOVER))
             .py(px(metric::MENU_PADDING))
             .bg(rgb(color::RAISED))
             .shadow(vec![shadow::POPOVER.box_shadow()])
@@ -548,7 +548,15 @@ pub(super) fn long_press_layer(item: RailItem, cx: &mut Context<Smoke>) -> impl 
                 let _ = entity.update(cx, |this, cx| {
                     if !this.input_modal() {
                         this.dismiss_rail_menu();
-                        let at = point(px(RAIL_WIDTH + ITEM_GAP), event.start_position.y);
+                        let x = match this.look.sidebar_side {
+                            SidebarSide::Left => px(RAIL_WIDTH + ITEM_GAP),
+                            // Beside the rail; snapping alone would cover it.
+                            SidebarSide::Right => {
+                                window.viewport_size().width
+                                    - px(RAIL_WIDTH + ITEM_GAP + MENU_WIDTH)
+                            }
+                        };
+                        let at = point(x, event.start_position.y);
                         this.shell.rail.menu = Some(this.new_rail_menu(&item, at));
                         cx.notify();
                     }

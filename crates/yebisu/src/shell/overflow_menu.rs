@@ -333,7 +333,7 @@ impl Smoke {
                         .py(px(metric::MENU_PADDING))
                         .flex()
                         .flex_col()
-                        .rounded(px(radius::POPOVER))
+                        .rounded(radius::of(radius::POPOVER))
                         .shadow(vec![shadow::POPOVER.box_shadow()])
                         .bg(rgb(color::RAISED))
                         .text_color(rgb(color::TEXT))

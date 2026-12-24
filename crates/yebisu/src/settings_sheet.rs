@@ -180,3 +180,11 @@ mod key_on_open_tests;
 #[cfg(test)]
 #[path = "settings_sheet/tests/window_controls.rs"]
 mod window_controls_tests;
+
+#[cfg(test)]
+#[path = "settings_sheet/tests/close_keys.rs"]
+mod close_keys_tests;
+
+#[cfg(test)]
+#[path = "settings_sheet/tests/look_choices.rs"]
+mod look_choices_tests;

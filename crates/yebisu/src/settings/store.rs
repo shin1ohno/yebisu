@@ -44,6 +44,7 @@ pub(super) fn load(root: &Path) -> Result<Values> {
         drag_select: optional_boolean("drag_select", true)?,
         copy_on_select: optional_boolean("copy_on_select", false)?,
         text_scale: super::text_scale::load(&value),
+        look: super::look::load(&value),
         ..Values::default()
     };
     super::input_options::load(&value, &mut values);
@@ -84,6 +85,7 @@ pub(super) fn save(root: &Path, values: &Values) -> Result<()> {
             super::input_options::save(document, values);
             super::text_scale::save(document, values.text_scale);
             values.font.save(document);
+            super::look::save(document, &values.look);
         }
         let bytes = serde_json::to_vec(&document)
             .map_err(|_| Error::Settings("invalid local settings".into()))?;
