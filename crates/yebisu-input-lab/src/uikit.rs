@@ -50,6 +50,8 @@ pub struct Down {
     pub route: Route,
     /// Where it went down, while that place still shows the cursor.
     pub spot: Option<Spot>,
+    /// It used up a latched Control.
+    pub control: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]

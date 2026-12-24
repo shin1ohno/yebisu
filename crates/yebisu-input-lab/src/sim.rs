@@ -182,17 +182,21 @@ impl<M: Machine> Sim<M> {
                 let Some(char) = self.letter() else {
                     return;
                 };
+                // No key types an accented letter, so it ends the latch.
+                let accent = self.uikit.accent.is_some();
+                let composing = !self.input.marked(&self.app).is_empty();
+                let control = self.latched && !composing && !accent;
                 self.typed_accent(cursor);
-                self.ghost.typed(What::Char(char), cursor);
-                self.latched &= !self.uikit.marked.is_empty();
+                self.ghost.typed_with(What::Char(char), cursor, control);
+                self.latched &= composing;
                 self.run(Job::Letter(char), deleted, events, faults);
             }
             Step::Dictate => {
                 let Some(char) = self.letter() else {
                     return;
                 };
-                self.ghost.typed(What::Char(char), cursor);
-                self.latched = false;
+                let control = std::mem::take(&mut self.latched);
+                self.ghost.typed_with(What::Char(char), cursor, control);
                 let out = self.input.insert(&self.app, false, &char.to_string());
                 self.take(out, events, faults);
             }
@@ -496,11 +500,15 @@ impl<M: Machine> Sim<M> {
         let stroke = stroke(key, char);
         let app_marked = !self.input.marked(&self.app).is_empty();
         let chord = stroke.mods.has(Mods::COMMAND) || stroke.mods.has(Mods::CONTROL);
+        let control = self.latched && !app_marked;
         match key {
-            Key::Letter | Key::Second => self.ghost.typed(What::Char(char), cursor),
+            Key::Letter | Key::Second => {
+                self.ghost.typed_with(What::Char(char), cursor, control);
+            }
             // With a latched modifier it is a key like any other.
             Key::Accent if self.latched || !self.uikit.responder => {
-                self.ghost.typed(What::Char(char), takes_accent(cursor));
+                self.ghost
+                    .typed_with(What::Char(char), takes_accent(cursor), control);
             }
             // It types nothing before its letter.
             Key::Accent => {}
@@ -547,6 +555,7 @@ impl<M: Machine> Sim<M> {
             char,
             route,
             spot: cursor,
+            control,
         });
         self.observe(events, faults);
         let waits =
@@ -634,7 +643,8 @@ impl<M: Machine> Sim<M> {
                 // A repeat may not pass text that is still being composed.
                 let expected = expected && self.input.marked(&self.app).is_empty();
                 if expected && down.key.is_letter() {
-                    self.ghost.typed(What::Char(down.char), cursor);
+                    self.ghost
+                        .typed_with(What::Char(down.char), cursor, down.control);
                 } else if expected && self.key_repeats(down.key) {
                     self.expect_key(crate::ghost::name(&stroke.key), cursor);
                 }
