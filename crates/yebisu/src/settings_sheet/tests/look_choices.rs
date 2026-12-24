@@ -14,8 +14,8 @@ use crate::{
     },
 };
 use gpui::{
-    Bounds, Entity, Pixels, ScrollDelta, ScrollWheelEvent, TestAppContext, VisualTestContext,
-    point, px, rgb, size,
+    Bounds, Entity, Pixels, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point, px,
+    rgb, size,
 };
 use std::{
     path::{Path, PathBuf},
@@ -66,7 +66,7 @@ fn reveal(cx: &mut VisualTestContext, selector: &'static str) {
         } else {
             return;
         };
-        cx.simulate_event(ScrollWheelEvent {
+        cx.simulate_event(ScrollEvent {
             position: point(control.center().x, panel.center().y),
             delta: ScrollDelta::Pixels(point(px(0.), step)),
             ..Default::default()
