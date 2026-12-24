@@ -1,6 +1,7 @@
 //! One list from every source: a row for each machine that is not saved.
 use super::{Address, Candidate, Source, SshTarget};
 use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
+use std::net::IpAddr;
 
 /// Rows shown at most.
 pub const MAX_SUGGESTIONS: usize = 64;
@@ -8,16 +9,16 @@ pub const MAX_SUGGESTIONS: usize = 64;
 /// One machine that is not saved yet.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Suggestion {
-    /// Its name, from the preferred source.
+    /// Its name, from the preferred source that has more than an address.
     pub name: String,
-    /// Where it answers, from the preferred source. The account may come from
-    /// another one.
+    /// Where it answers, from the preferred source. The account, and a full
+    /// name for a bare one, may come from another source.
     pub address: Address,
     /// The route to it, first contacted first.
     pub jumps: Vec<Address>,
     /// The name its key is pinned under, when that is not its own.
     pub key_alias: Option<String>,
-    /// The saved computer that named it.
+    /// The saved computer that named it, from the first source with one.
     pub seen_on: Option<SshTarget>,
     /// Everyone who reported it, most preferred first.
     pub sources: Vec<Source>,
@@ -36,7 +37,8 @@ impl Suggestion {
 pub struct Suggestions {
     /// The machines, sorted by name.
     pub rows: Vec<Suggestion>,
-    /// Machines over [`MAX_SUGGESTIONS`].
+    /// Machines over [`MAX_SUGGESTIONS`]. Sources take turns for the room,
+    /// so a large tailnet leaves some for a config and this network.
     pub left_out: usize,
 }
 
@@ -65,8 +67,29 @@ pub fn suggest(candidates: &[Candidate], saved: &[String]) -> Suggestions {
         .collect();
     rows.sort_by_cached_key(|row| (row.name.to_lowercase(), row.address.text()));
     let left_out = rows.len().saturating_sub(MAX_SUGGESTIONS);
-    rows.truncate(MAX_SUGGESTIONS);
+    keep_a_share(&mut rows);
     Suggestions { rows, left_out }
+}
+
+/// Cuts the sorted rows to [`MAX_SUGGESTIONS`]. Each source keeps its first
+/// row before any keeps a second one, and so on.
+fn keep_a_share(rows: &mut Vec<Suggestion>) {
+    let mut taken: BTreeMap<Option<Source>, usize> = BTreeMap::new();
+    let turns: Vec<_> = rows
+        .iter()
+        .map(|row| {
+            let source = row.sources.first().copied();
+            let turn = taken.entry(source).or_default();
+            *turn += 1;
+            (*turn, source)
+        })
+        .collect();
+    let mut order = turns.clone();
+    order.sort_unstable();
+    if let Some(last) = order.get(MAX_SUGGESTIONS - 1) {
+        let mut turns = turns.iter();
+        rows.retain(|_| turns.next().is_some_and(|turn| turn <= last));
+    }
 }
 
 /// Every host name and address of a candidate, with its port.
@@ -79,26 +102,68 @@ fn places(candidate: &Candidate) -> impl Iterator<Item = (&str, u16)> {
 /// The row for one machine. Its candidates are in order of preference.
 fn row(group: &[&Candidate]) -> Option<Suggestion> {
     let best = group.first()?;
-    let user = group.iter().find_map(|candidate| candidate.address.user());
+    let place = place(best, group);
+    let user = account(best, group).map(str::to_owned);
     let mut sources: Vec<Source> = group.iter().map(|candidate| candidate.source).collect();
     sources.dedup();
     Some(Suggestion {
-        name: best.name.clone(),
-        address: user
-            .and_then(|user| best.address.with_user(user).ok())
-            .unwrap_or_else(|| best.address.clone()),
+        name: group
+            .iter()
+            .map(|candidate| &candidate.name)
+            .find(|name| name.parse::<IpAddr>().is_err())
+            .unwrap_or(&best.name)
+            .clone(),
+        address: Address::from_parts(user, place.host(), place.port()).ok()?,
         jumps: best.jumps.clone(),
         key_alias: best.key_alias.clone(),
-        seen_on: best.seen_on.clone(),
+        seen_on: group.iter().find_map(|candidate| candidate.seen_on.clone()),
         sources,
     })
+}
+
+/// Where the machine of `group` answers. A bare name only resolves on some
+/// networks, so a full name or an address on the same port replaces it. Behind
+/// a jump, the jump resolves the name.
+fn place<'a>(best: &'a Candidate, group: &[&'a Candidate]) -> &'a Address {
+    let full = |address: &Address| address.host().contains(['.', ':']);
+    if full(&best.address) || !best.jumps.is_empty() {
+        return &best.address;
+    }
+    group
+        .iter()
+        .filter(|candidate| candidate.jumps.is_empty())
+        .map(|candidate| &candidate.address)
+        .find(|address| full(address) && address.port() == best.address.port())
+        .unwrap_or(&best.address)
+}
+
+/// The account for the machine of `group`. A config entry without `User` only
+/// assumes the account of its computer, so one that Herdr uses comes first.
+/// Another entry's account stays out: `vps` is not `root` because `vps-root`
+/// is.
+fn account<'a>(best: &'a Candidate, group: &[&'a Candidate]) -> Option<&'a str> {
+    let own = best.address.user();
+    let assumed =
+        best.source == Source::SshConfig && own == best.seen_on.as_ref().map(SshTarget::user);
+    if own.is_some() && !assumed {
+        return own;
+    }
+    let from = |wanted: &dyn Fn(&Candidate) -> bool| {
+        group
+            .iter()
+            .filter(|candidate| wanted(candidate))
+            .find_map(|candidate| candidate.address.user())
+    };
+    // `best` itself is the first with its alias.
+    from(&|candidate| candidate.source != Source::SshConfig)
+        .or_else(|| from(&|candidate| candidate.alias == best.alias))
 }
 
 /// Something two reports of one machine have in common.
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
 enum Key<'a> {
     /// A host and port, seen from the end of a route.
-    Place(Option<&'a Address>, &'a str, u16),
+    Place(Option<(&'a str, u16)>, &'a str, u16),
     /// The machine's own name in a local namespace, and its port.
     Label(&'a str, u16),
     /// A name in the SSH config of one computer, or of pasted text.
@@ -182,7 +247,11 @@ impl<'a> Unsure<'a> {
         let (host, port) = (candidate.address.host(), candidate.address.port());
         let mut keys: Vec<Key<'_>> = places(candidate)
             .map(|(host, port)| {
-                let from = candidate.jumps.last().filter(|_| is_local(host));
+                let from = candidate
+                    .jumps
+                    .last()
+                    .filter(|_| is_local(host))
+                    .map(|jump| (jump.host(), jump.port()));
                 Key::Place(from, host, port)
             })
             .collect();
@@ -228,7 +297,6 @@ fn label(candidate: &Candidate) -> Option<&str> {
 
 /// Whether `host` names different machines on different networks.
 fn is_local(host: &str) -> bool {
-    use std::net::IpAddr;
     match host.parse::<IpAddr>().map(|address| address.to_canonical()) {
         Ok(IpAddr::V4(address)) => {
             address.is_private() || address.is_loopback() || address.is_link_local()

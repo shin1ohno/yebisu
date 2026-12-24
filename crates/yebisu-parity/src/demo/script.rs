@@ -108,13 +108,18 @@ pub(super) fn retry(now_ms: u64) -> Work {
     )
 }
 
+/// Whether `prompt` has a word about tests; "latest" is none.
+fn about_tests(prompt: &str) -> bool {
+    let test = |word: &str| word.to_lowercase().starts_with("test");
+    prompt.contains("テスト") || prompt.split(|c: char| !c.is_ascii_alphanumeric()).any(test)
+}
+
 /// The answer to what a person wrote. A prompt about tests leads to a
 /// permission question, so the question can be seen again at any time.
 pub(super) fn answer(prompt: &str, now_ms: u64) -> Work {
     let quote = headline(prompt, 60);
     let read = says(Tone::Good, "Read(src/cart.rs)");
-    let tests = prompt.contains("テスト") || prompt.to_lowercase().contains("test");
-    if tests {
+    if about_tests(prompt) {
         let acts = [(1_000, Act::Say(vec![read])), (2_000, Act::Ask(TEST))];
         return steps(now_ms, acts);
     }

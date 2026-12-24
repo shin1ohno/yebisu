@@ -29,15 +29,15 @@ pub(super) fn movement(delta: f32) -> f32 {
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Track {
     pub(super) source: Source,
+    /// When the movement became clear.
     pub(super) began: Millis,
+    /// Distance that makes the movement clear.
+    slop: f32,
     /// Total movement to the right.
     pub(super) x: f32,
     y: f32,
     /// `None` until the movement is clear.
     pub(super) heading: Option<Heading>,
-    /// Sideways movement since the last change of direction, without the
-    /// lift's own step: GPUI takes back its prediction there.
-    pub(super) run: f32,
     /// The latest (time, `x`), newest last; only `known` are real.
     samples: [(Millis, f32); SAMPLES],
     known: usize,
@@ -45,13 +45,18 @@ pub(super) struct Track {
 
 impl Track {
     pub(super) fn begin(step: Step) -> Self {
+        // GPUI starts a finger's pan past the slop and has locked its axis. But
+        // a touch that caught a coast starts with no movement, and then even a
+        // roll of one point is a step; a trackpad's steps are always like that.
+        let clear =
+            step.source == Source::Finger && (movement(step.dx) != 0.0 || movement(step.dy) != 0.0);
         let mut track = Self {
             source: step.source,
             began: step.at,
+            slop: if clear { 0.0 } else { TOUCH_SLOP },
             x: 0.0,
             y: 0.0,
             heading: None,
-            run: 0.0,
             samples: [(step.at, 0.0); SAMPLES],
             known: 0,
         };
@@ -61,14 +66,6 @@ impl Track {
 
     pub(super) fn moved(&mut self, step: Step) {
         self.add(step);
-        let dx = movement(step.dx);
-        if dx != 0.0 {
-            self.run = if self.run * dx < 0.0 {
-                dx
-            } else {
-                self.run + dx
-            };
-        }
         self.samples.rotate_left(1);
         if let Some(newest) = self.samples.last_mut() {
             *newest = (step.at, self.x);
@@ -84,12 +81,8 @@ impl Track {
     fn add(&mut self, step: Step) {
         self.x += movement(step.dx);
         self.y += movement(step.dy);
-        // GPUI has already locked a finger's axis; a trackpad's is free.
-        let slop = match self.source {
-            Source::Finger => 0.0,
-            Source::Trackpad | Source::Wheel => TOUCH_SLOP,
-        };
-        if self.heading.is_none() && self.x.hypot(self.y) > slop {
+        if self.heading.is_none() && self.x.hypot(self.y) > self.slop {
+            self.began = step.at;
             self.heading = Some(if self.x.abs() <= self.y.abs() {
                 Heading::Vertical
             } else if self.x < 0.0 {

@@ -30,7 +30,7 @@ fn only_the_newest_are_kept() -> Test {
     for n in 0..500 {
         recents.note("mac", "default", &format!("t{n}"), n)?;
     }
-    assert_eq!(recents.iter().count(), RECENT);
+    assert_eq!((RECENT, recents.iter().count()), (64, 64));
     assert_eq!(addresses(&recents)[0], "t499");
     assert_eq!(recents.last_used("mac", "default", "t0"), 0);
     Ok(())
@@ -46,6 +46,8 @@ fn a_clock_set_back_does_not_change_the_order() -> Test {
     recents.note("mac", "default", "t3", u64::MAX)?;
     recents.note("mac", "default", "t4", u64::MAX)?;
     assert_eq!(addresses(&recents)[0], "t4");
+    let used = |address| recents.last_used("mac", "default", address);
+    assert!(used("t4") > used("t3"));
     Ok(())
 }
 
@@ -85,7 +87,9 @@ fn empty_and_very_long_names_are_refused() {
     }
     // Herdr 1 has no session name: an empty one is fine.
     assert_eq!(recents.note("mac", "", "p1", 1), Ok(()));
-    assert_eq!(recents.iter().count(), 1);
+    let longest = "x".repeat(512);
+    assert_eq!(recents.note(&longest, &longest, &longest, 2), Ok(()));
+    assert_eq!(recents.iter().count(), 2);
 }
 
 #[test]
@@ -110,7 +114,8 @@ fn a_damaged_file_gives_what_can_be_read_or_a_clear_error() -> Test {
     ]});
     let recents = Recents::from_json(&file)?;
     assert_eq!(addresses(&recents), ["new", "old"]);
-    assert_eq!(recents.last_used("mac", "", "old"), 5);
+    // Of two entries for one terminal the newest counts.
+    assert_eq!(recents.last_used("mac", "", "old"), 8);
 
     let invalid = Err(Error::Invalid("recent terminals"));
     for bad in [
@@ -128,5 +133,30 @@ fn a_damaged_file_gives_what_can_be_read_or_a_clear_error() -> Test {
     let many: Vec<_> = (0..10_000).map(|n| good(&format!("t{n}"), n)).collect();
     let recents = Recents::from_json(&json!({"version": 1, "terminals": many}))?;
     assert_eq!(recents.iter().count(), RECENT);
+    // Only the start of a huge file is read: four times what is kept.
+    assert_eq!(addresses(&recents)[0], "t255");
+    Ok(())
+}
+
+#[test]
+fn a_time_from_a_damaged_file_does_not_end_the_order_of_later_ones() -> Test {
+    let entry = |address: &str| json!({"host": "mac", "session": "", "address": address, "at_ms": u64::MAX});
+    let file = json!({"version": 1, "terminals": [entry("t2"), entry("t1")]});
+    let mut recents = Recents::from_json(&file)?;
+    recents.note("mac", "", "t3", 1_000)?;
+    recents.note("mac", "", "t4", 2_000)?;
+    assert_eq!(addresses(&recents), ["t4", "t3", "t2", "t1"]);
+    // The search only sees the times, so they must tell the order too.
+    let used: Vec<u64> = recents.iter().map(|item| item.at_ms).collect();
+    assert!(used.is_sorted_by(|newer, older| newer > older), "{used:?}");
+    assert_eq!(Recents::from_json(&recents.to_json())?, recents);
+    Ok(())
+}
+
+#[test]
+fn a_terminal_opened_at_time_zero_was_opened() -> Test {
+    let mut recents = Recents::default();
+    recents.note("demo", "", "t1", 0)?;
+    assert!(recents.last_used("demo", "", "t1") > recents.last_used("demo", "", "t2"));
     Ok(())
 }

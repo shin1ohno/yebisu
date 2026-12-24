@@ -294,10 +294,17 @@ fn a_full_desk_refuses_a_new_draft_and_drops_none() -> Result<()> {
     desk.discard(&key("%3"))?;
     assert!(desk.open(&key("%new"), false).is_ok());
     assert_eq!(desk.drafts().len(), MAX_DRAFTS - 1);
-    assert!(matches!(
-        desk.open(&key(&"x".repeat(5_000)), false),
-        Err(Error::TooLarge { .. })
-    ));
+    let long = "x".repeat(5_000);
+    let host = DraftKey {
+        host: long.clone(),
+        ..key("%0")
+    };
+    for key in [key(&long), host] {
+        assert!(matches!(
+            desk.open(&key, false),
+            Err(Error::TooLarge { .. })
+        ));
+    }
     Ok(())
 }
 
@@ -367,5 +374,167 @@ fn return_starts_on_for_an_agent_and_remembers_each_kind() -> Result<()> {
         shell: Some(true),
     });
     assert!(next.open(&key("%1"), false)?.view().press_return);
+    Ok(())
+}
+
+#[test]
+fn a_composition_goes_on_after_the_desk_refused_the_message() -> Result<()> {
+    let mark = |text: &str| Msg::Mark {
+        range: None,
+        text: text.into(),
+        selected: None,
+    };
+    let mut desk = Desk::default();
+    send(&mut desk, "first")?;
+    let mut sheet = desk.open(&key("%2"), true)?;
+    write(&mut sheet, "次は");
+    sheet.update(mark("にほん"));
+    sheet.update(Msg::Send);
+    assert!(desk.send(&mut sheet, front("%2"), 1).is_err());
+    // The IME still composes: its next text takes the place of the old one.
+    assert_eq!(sheet.view().marked, Some(2..5));
+    sheet.update(mark("日本"));
+    assert_eq!(sheet.view().text, "次は日本");
+    desk.cancel();
+    desk.step(2, None);
+    sheet.update(Msg::Send);
+    let going = desk.send(&mut sheet, front("%2"), 3)?;
+    assert!(going.composed);
+    assert_eq!(going.template.render(&[])?, "次は日本");
+    Ok(())
+}
+
+#[test]
+fn photos_that_load_in_closed_drafts_leave_less_room_for_the_open_sheet() -> Result<()> {
+    let mut desk = Desk::default();
+    let count = MAX_ALL_IMAGE_BYTES / MAX_IMAGE_BYTES;
+    let ids: Vec<_> = (0..count).map(|_| desk.new_photo()).collect();
+    let mut sheet = desk.open(&key("%1"), true)?;
+    for id in &ids {
+        sheet.update(Msg::AttachLoading(*id, "p".into()));
+    }
+    sheet.update(Msg::Close);
+    desk.keep(&sheet)?;
+    let id = desk.new_photo();
+    let mut open = desk.open(&key("%2"), true)?;
+    open.update(Msg::AttachLoading(id, "p".into()));
+    for id in ids {
+        assert!(desk.photo_ready(id, MAX_IMAGE_BYTES, 1, 1));
+    }
+    desk.share_room(&mut open);
+    open.update(Msg::AttachReady {
+        id,
+        bytes: 1,
+        width: 1,
+        height: 1,
+    });
+    assert_eq!(
+        open.view().photos[0].state,
+        AttachmentState::Failed(AttachFailure::NoRoom)
+    );
+    Ok(())
+}
+
+#[test]
+fn a_draft_frees_the_bytes_of_a_photo_that_cannot_go() -> Result<()> {
+    let mut desk = Desk::default();
+    let mut sheet = desk.open(&key("%1"), true)?;
+    let id = desk.new_photo();
+    sheet.update(Msg::AttachLoading(id, "p".into()));
+    sheet.update(Msg::Close);
+    desk.keep(&sheet)?;
+    assert!(desk.uses(id));
+    assert!(desk.photo_ready(id, MAX_IMAGE_BYTES + 1, 1, 1));
+    assert!(!desk.uses(id));
+    Ok(())
+}
+
+#[test]
+fn a_sheet_with_only_blank_lines_takes_no_place() -> Result<()> {
+    let mut desk = Desk::default();
+    let mut sheet = desk.open(&key("%1"), true)?;
+    write(&mut sheet, "\n 　\n");
+    sheet.update(Msg::Close);
+    desk.keep(&sheet)?;
+    assert!(desk.drafts().is_empty());
+    // A photo that loads is something to keep.
+    let id = desk.new_photo();
+    let mut sheet = desk.open(&key("%1"), true)?;
+    write(&mut sheet, "\n");
+    sheet.update(Msg::AttachLoading(id, "p".into()));
+    sheet.update(Msg::Close);
+    desk.keep(&sheet)?;
+    assert_eq!(desk.drafts().len(), 1);
+    Ok(())
+}
+
+#[test]
+fn a_photo_that_may_be_sent_needs_a_second_answer_without_its_text() -> Result<()> {
+    let mut desk = Desk::default();
+    let mut sheet = desk.open(&key("%1"), true)?;
+    write(&mut sheet, "see");
+    let load = |desk: &mut Desk, sheet: &mut Composer| {
+        let id = desk.new_photo();
+        sheet.update(Msg::AttachLoading(id, "p".into()));
+        id
+    };
+    let ready = |id| Msg::AttachReady {
+        id,
+        bytes: 5,
+        width: 1,
+        height: 1,
+    };
+    let first = load(&mut desk, &mut sheet);
+    sheet.update(ready(first));
+    sheet.update(Msg::Send);
+    let id = desk.send(&mut sheet, front("%1"), 0)?.id;
+    desk.step(1, Some(&front("%1")));
+    desk.report(id, 2, Report::Failed(SendFailure::MaybeSent));
+    desk.step(3, None);
+    let mut sheet = desk.open(&key("%1"), true)?;
+    sheet.update(Msg::SelectAll);
+    write(&mut sheet, "");
+    assert_eq!(sheet.update(Msg::Send), []);
+    assert!(sheet.view().send_again);
+    // Send again waits for a new photo too.
+    let second = load(&mut desk, &mut sheet);
+    assert!(!sheet.view().send_again);
+    assert_eq!(sheet.update(Msg::SendAgain), []);
+    sheet.update(ready(second));
+    assert_eq!(sheet.update(Msg::SendAgain), [Effect::Send]);
+    Ok(())
+}
+
+#[test]
+fn the_room_for_photos_counts_each_photo_once() -> Result<()> {
+    let mut desk = Desk::default();
+    let count = MAX_ALL_IMAGE_BYTES / MAX_IMAGE_BYTES;
+    let add = |desk: &mut Desk, sheet: &mut Composer| {
+        let id = desk.new_photo();
+        sheet.update(Msg::AttachLoading(id, "p".into()));
+        desk.share_room(sheet);
+        sheet.update(Msg::AttachReady {
+            id,
+            bytes: MAX_IMAGE_BYTES,
+            width: 1,
+            height: 1,
+        });
+        sheet.view().photos.last().map(|photo| photo.bytes())
+    };
+    let mut sheet = desk.open(&key("%1"), true)?;
+    for _ in 0..count - 2 {
+        assert_eq!(add(&mut desk, &mut sheet), Some(MAX_IMAGE_BYTES));
+    }
+    sheet.update(Msg::Close);
+    desk.keep(&sheet)?;
+    // The photos of the sheet's own draft are not counted twice.
+    let mut sheet = desk.open(&key("%1"), true)?;
+    assert_eq!(add(&mut desk, &mut sheet), Some(MAX_IMAGE_BYTES));
+    sheet.update(Msg::Close);
+    desk.keep(&sheet)?;
+    // One place is left, and the photos of one sheet count together.
+    let mut sheet = desk.open(&key("%2"), true)?;
+    assert_eq!(add(&mut desk, &mut sheet), Some(MAX_IMAGE_BYTES));
+    assert_eq!(add(&mut desk, &mut sheet), Some(0));
     Ok(())
 }

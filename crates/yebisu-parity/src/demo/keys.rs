@@ -126,6 +126,8 @@ impl Keys {
 
     fn escape<'a>(&mut self, data: &'a [u8], keys: &mut Vec<Key>) -> &'a [u8] {
         let (key, used) = match &data[1..] {
+            // The oldest mouse report: the button and the place follow.
+            [b'[', b'M', _, _, _, ..] => (None, 6),
             [b'[', sequence @ ..] => {
                 let most = &sequence[..sequence.len().min(MAX_PARAMS)];
                 let Some(len) = most.iter().position(|byte| !(0x20..0x40).contains(byte)) else {
@@ -138,12 +140,17 @@ impl Keys {
                 }
                 (control(&sequence[..len], sequence[len]), len + 3)
             }
+            [b'O', b'M', ..] => (Some(Key::Enter), 3),
             [b'O', last, ..] => (control(b"", *last), 3),
             [b'\r', b'\n', ..] => (Some(Key::Newline), 3),
             [b'\r' | b'\n', ..] => (Some(Key::Newline), 2),
-            // Option with another key does nothing here.
-            [b' '..=b'~', ..] => (None, 2),
-            _ => (Some(Key::Esc), 1),
+            // Option with Backspace deletes a word.
+            [0x7f | 0x08, ..] => (Some(Key::Ctrl('w')), 2),
+            [] | [0x1b, ..] => (Some(Key::Esc), 1),
+            // Option with another key does nothing here, but a letter that
+            // Option made is text.
+            [0x00..=b'~', ..] => (None, 2),
+            _ => (None, 1),
         };
         keys.extend(key);
         &data[used..]
@@ -164,7 +171,6 @@ fn control(params: &[u8], last: u8) -> Option<Key> {
         (b'H', _) | (b'~', b"1" | b"7") => Key::Home,
         (b'F', _) | (b'~', b"4" | b"8") => Key::End,
         (b'~', b"3") => Key::Delete,
-        (b'M', b"") => Key::Enter,
         (b'u', b"13") if modified => Key::Newline,
         (b'u', b"13") => Key::Enter,
         (b'u', b"27") => Key::Esc,

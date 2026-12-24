@@ -60,7 +60,8 @@ pub struct KnownMachine<'a> {
 
 /// A parent as the host sent it, made equal to the address in its terminal
 /// list. `own` is the host's own id and name. `None` for text that cannot be
-/// an address; a prefix that is not known or fits two machines stays.
+/// an address. A name that addresses use wins over an id, and an id over a
+/// host; a prefix that is not known or is the host of two machines stays.
 pub fn normalise_parent(
     parent: &str,
     own: (&str, &str),
@@ -81,10 +82,9 @@ pub fn normalise_parent(
     if prefix == own.0 || prefix == own.1 {
         return Some(id.to_owned());
     }
-    let named = machines
-        .iter()
-        .find(|machine| machine.name == prefix || machine.id == prefix);
-    let machine = named.or_else(|| {
+    let named = machines.iter().find(|machine| machine.name == prefix);
+    let known = named.or_else(|| machines.iter().find(|machine| machine.id == prefix));
+    let machine = known.or_else(|| {
         let mut hosts = machines.iter().filter(|machine| machine.host == prefix);
         match (hosts.next(), hosts.next()) {
             (Some(only), None) => Some(only),
@@ -110,25 +110,43 @@ fn reported(helper: Mark) -> Mark {
     }
 }
 
-/// The places of the parents of member `index`, the nearest first: at most
-/// `MAX_DEPTH`, and none for a member whose parents run in a circle.
-pub fn ancestors(members: &[Member], index: usize) -> Vec<usize> {
-    let links = links(members);
-    let mut above = Vec::new();
-    let mut at = index;
-    while let Some(parent) = links.get(at).copied().flatten() {
-        if above.len() == MAX_DEPTH {
-            break;
-        }
-        above.push(parent);
-        at = parent;
-    }
-    above
+/// Each member's parent, found once for a whole list. A caller that asks for
+/// many members keeps one of these: `ancestors` and `root` read all members on
+/// every call.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Parents {
+    links: Vec<Option<usize>>,
 }
 
-/// The place of the first ancestor of member `index`, or `index` itself.
+impl Parents {
+    /// Finds the parents of all `members`. Links that make a circle are cut.
+    pub fn of(members: &[Member]) -> Self {
+        Self {
+            links: links(members),
+        }
+    }
+
+    /// The places of the parents of member `index`, the nearest first: at most
+    /// `MAX_DEPTH`, and none for a member whose parents run in a circle.
+    pub fn above(&self, index: usize) -> impl Iterator<Item = usize> + '_ {
+        let parent = |at: usize| self.links.get(at).copied().flatten();
+        std::iter::successors(parent(index), move |&at| parent(at)).take(MAX_DEPTH)
+    }
+
+    /// The place of the last of `above`, or `index` itself.
+    pub fn root(&self, index: usize) -> usize {
+        self.above(index).last().unwrap_or(index)
+    }
+}
+
+/// `Parents::above` for one member.
+pub fn ancestors(members: &[Member], index: usize) -> Vec<usize> {
+    Parents::of(members).above(index).collect()
+}
+
+/// `Parents::root` for one member.
 pub fn root(members: &[Member], index: usize) -> usize {
-    ancestors(members, index).last().copied().unwrap_or(index)
+    Parents::of(members).root(index)
 }
 
 /// Each member's parent. Links that make a circle are cut.

@@ -93,8 +93,9 @@ fn dragging_back_cancels_but_a_finger_that_rolls_at_the_lift_does_not() {
         ]
     );
     assert_eq!(
-        swipe(&PLAIN, &[(-120.0, 0), (2.0, 20), (1.0, 40)], 50).last(),
-        Some(&EscapeEffect::Fire)
+        swipe(&PLAIN, &[(-120.0, 0), (2.0, 20), (2.0, 40)], 50).last(),
+        Some(&EscapeEffect::Fire),
+        "4 points are still a roll"
     );
     // Back, then left again: the swipe is on again.
     assert_eq!(
@@ -396,4 +397,61 @@ fn bad_numbers_and_a_clock_that_goes_back_never_send_escape() {
         swipe(&PLAIN, &[(-100.0, 1_000)], 10).last(),
         Some(&EscapeEffect::Clear)
     );
+}
+
+#[test]
+fn a_finger_that_shakes_on_the_way_back_still_cancels() {
+    // Back by 20 points, then the lift rolls half a point to the left.
+    assert_eq!(
+        swipe(&PLAIN, &[(-120.0, 0), (20.0, 100), (-0.5, 120)], 125).last(),
+        Some(&EscapeEffect::Clear)
+    );
+    // Back by 30 points in small steps with a shake between them.
+    let mut moves = vec![(-120.0, 0)];
+    for index in 1..11 {
+        moves.push((3.0, index * 20));
+        moves.push((-0.1, index * 20 + 10));
+    }
+    assert_eq!(
+        swipe(&PLAIN, &moves, 230).last(),
+        Some(&EscapeEffect::Clear)
+    );
+    // Going left with the same shake is still a swipe.
+    let moves = moves.iter().map(|(dx, at)| (-dx.abs(), *at));
+    assert_eq!(
+        swipe(&PLAIN, &moves.collect::<Vec<_>>(), 230).last(),
+        Some(&EscapeEffect::Fire)
+    );
+}
+
+#[test]
+fn a_reset_after_escape_does_not_let_the_coast_through() {
+    // The caller resets for a popup, which Esc itself may open or close.
+    let mut escape = EscapeSwipe::default();
+    let _ = escape.step(&MOUSE, finger(Phase::Started, -80.0, 0));
+    assert_eq!(
+        escape.step(&MOUSE, finger(Phase::Ended, 0.0, 40)),
+        EscapeEffect::Fire
+    );
+    escape.reset();
+    assert_eq!(
+        escape.step(&MOUSE, finger(Phase::Moved, -60.0, 56)),
+        EscapeEffect::Hold
+    );
+    assert_eq!(
+        escape.step(&MOUSE, finger(Phase::Started, -80.0, 200)),
+        EscapeEffect::Hint(1.0),
+        "the next swipe is its own"
+    );
+}
+
+#[test]
+fn a_full_hint_always_means_that_a_lift_sends_escape() {
+    let slanted = Step {
+        dy: 90.0,
+        ..finger(Phase::Moved, -50.0, 20)
+    };
+    let mut escape = EscapeSwipe::default();
+    let _ = escape.step(&PLAIN, finger(Phase::Started, -30.0, 0));
+    assert_eq!(escape.step(&PLAIN, slanted), EscapeEffect::Hold);
 }

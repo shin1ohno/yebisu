@@ -208,19 +208,20 @@ impl<'a> Resolver<'a> {
             let mut next = None;
             for hop in hops {
                 let leg = self.place(hop)?;
+                // `Host *` with one route for everything names its jumps
+                // too. The way to a jump ends at the jump before it, and the
+                // first jump can only be reached directly.
+                if leg.address.same_place(&owner) {
+                    break;
+                }
                 if legs.is_empty() {
                     next = leg.proxy;
                 }
                 legs.push(leg.address);
             }
-            // `Host *` with one jump for everything names the jump itself
-            // too. `ssh` stops there; the jump can only be reached directly.
             let Some(first) = legs.first().cloned() else {
                 return Ok(found);
             };
-            if legs.iter().any(|leg| leg.same_place(&owner)) {
-                return Ok(found);
-            }
             legs.append(&mut found);
             found = legs;
             if found.len() > MAX_JUMPS {

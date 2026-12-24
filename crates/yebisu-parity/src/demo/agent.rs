@@ -1,7 +1,7 @@
 //! A made-up coding agent: it works through its script, asks before it runs
 //! a command, and takes what a person writes.
 use super::{
-    draft::Draft,
+    draft::{CUT, Draft},
     keys::Key,
     line::{Line, Tone, headline, line, span},
     record::{AgentState, Status},
@@ -43,9 +43,15 @@ enum Choice {
 impl Choice {
     const ALL: [Self; 3] = [Self::Yes, Self::Always, Self::No];
 
-    /// The answer that `text` is, if it is one.
+    /// The answer that `text` is, if it is one, also in the full-width
+    /// letters of a Japanese keyboard.
     fn read(text: &str) -> Option<Self> {
-        match text.trim().to_lowercase().as_str() {
+        let narrow = |c: char| match c {
+            '\u{ff01}'..='\u{ff5e}' => char::from_u32(u32::from(c) - 0xfee0).unwrap_or(c),
+            c => c,
+        };
+        let text: String = text.trim().chars().take(4).map(narrow).collect();
+        match text.to_lowercase().as_str() {
             "1" | "y" | "yes" => Some(Self::Yes),
             "2" => Some(Self::Always),
             "3" | "n" | "no" => Some(Self::No),
@@ -151,10 +157,14 @@ impl Agent {
             Act::Ask(command) => {
                 self.status.state = AgentState::Blocked;
                 self.status.msg = format!("Run {command}?");
-                self.question = Some(Question {
-                    command,
-                    selected: Choice::Yes,
-                });
+                // Whoever is writing now did not see the question: the keys
+                // and the Return on their way belong to the draft.
+                let selected = if self.draft.is_empty() {
+                    Choice::Yes
+                } else {
+                    Choice::No
+                };
+                self.question = Some(Question { command, selected });
             }
             Act::Finish(msg) => {
                 self.stop(AgentState::Done, &msg);
@@ -194,24 +204,26 @@ impl Agent {
         self.work = script::run_tests(now_ms);
     }
 
-    /// Does not run the command, and does what was written instead.
-    fn refuse(&mut self, now_ms: u64, reply: &mut Reply) {
+    /// Does not run the command.
+    fn refuse(&mut self, reply: &mut Reply) {
         self.question = None;
-        let instead = self.draft.take();
         self.rest(AgentState::Idle, "Not run");
         reply.say(line(Tone::Warn, "  Not run. Say what to do instead."));
-        if !instead.trim().is_empty() {
-            self.start(instead.trim(), now_ms, reply);
-        }
     }
 
-    /// Stops the work. Prompts that waited go back into the draft.
+    /// Stops the work.
     fn interrupt(&mut self, reply: &mut Reply) {
         self.stop(AgentState::Idle, "Interrupted");
         reply.say(line(
             Tone::Warn,
             "  Interrupted. What should happen instead?",
         ));
+        self.unqueue();
+    }
+
+    /// Puts the prompts that waited in front of the draft: nothing runs them
+    /// after a person stopped the agent.
+    fn unqueue(&mut self) {
         if !self.waiting.is_empty() {
             let mut texts: Vec<String> = self.waiting.drain(..).collect();
             texts.push(self.draft.take());
@@ -277,9 +289,8 @@ impl Agent {
         let choice = match &key {
             Key::Esc | Key::Ctrl('c') => {
                 // What was written stays, for the next prompt.
-                let draft = std::mem::take(&mut self.draft);
-                self.refuse(now_ms, reply);
-                self.draft = draft;
+                self.refuse(reply);
+                self.unqueue();
                 return;
             }
             Key::Up => {
@@ -325,7 +336,15 @@ impl Agent {
                 self.trusted = true;
                 self.allow(command, now_ms);
             }
-            Choice::No => self.refuse(now_ms, reply),
+            Choice::No => {
+                self.refuse(reply);
+                let instead = self.draft.take();
+                if instead.trim().is_empty() {
+                    self.unqueue();
+                } else {
+                    self.start(instead.trim(), now_ms, reply);
+                }
+            }
         }
     }
 
@@ -354,6 +373,9 @@ impl Agent {
                 let active = question.selected == Choice::No;
                 region.draft(&self.draft, (&lead, &lead), cols, active);
             }
+            if self.draft.cut {
+                region.push(line(Tone::Dim, format!("  {CUT}")));
+            }
             return region;
         }
         match self.status.state {
@@ -381,7 +403,7 @@ impl Agent {
 
     fn hint(&self) -> String {
         if self.draft.cut {
-            "  The demo takes 64 KiB; the rest was cut".to_owned()
+            format!("  {CUT}")
         } else if self.leaving {
             "  Press Ctrl-C again to leave".to_owned()
         } else if !self.waiting.is_empty() {
@@ -394,11 +416,12 @@ impl Agent {
     }
 }
 
-/// `text` with the path of each sent photo as a short mark. A later file's
-/// path can begin with an earlier one's, so the later ones go first.
+/// `text` with the path of each sent photo as a short mark. One path can
+/// begin with another, so the longer ones go first.
 fn images(text: String, files: &[String]) -> String {
-    let numbered = files.iter().enumerate().rev();
-    numbered.fold(text, |text, (at, path)| {
+    let mut numbered: Vec<_> = files.iter().enumerate().collect();
+    numbered.sort_by_key(|(_, path)| std::cmp::Reverse(path.len()));
+    numbered.into_iter().fold(text, |text, (at, path)| {
         text.replace(path.as_str(), &format!("[Image #{}]", at + 1))
     })
 }
@@ -414,6 +437,7 @@ pub(super) fn edit(draft: &mut Draft, key: &Key) {
         Key::Right | Key::Ctrl('f') => draft.right(),
         Key::Home | Key::Ctrl('a') => draft.home(),
         Key::End | Key::Ctrl('e') => draft.end(),
+        Key::Ctrl('k') => draft.delete_rest(),
         Key::Ctrl('u') => draft.delete_line(),
         Key::Ctrl('w') => draft.delete_word(),
         Key::Enter | Key::Up | Key::Down | Key::Esc | Key::Ctrl(_) => {}

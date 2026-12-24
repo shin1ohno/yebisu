@@ -108,3 +108,74 @@ fn the_language_follows_the_last_choice_then_the_ipads_order() {
         );
     }
 }
+
+#[test]
+fn an_empty_end_of_a_segment_keeps_its_words() -> Result<()> {
+    let mut words = Transcript::default();
+    words.partial("fix this bug", false)?;
+    words.partial(" ", true)?;
+    assert_eq!(words.text(), "fix this bug");
+    words.partial("now", false)?;
+    assert_eq!(words.text(), "fix this bug now");
+    // The recognizer can still take back words before their segment ends.
+    words.partial("", false)?;
+    assert_eq!(words.text(), "fix this bug");
+    Ok(())
+}
+
+#[test]
+fn a_language_without_a_region_is_a_choice_too() {
+    let supported = tags(&["de", "en", "zh-Hans", "zh-Hant"]);
+    for (preferred, last, chosen) in [
+        (&["de"][..], Some("en"), "en"),
+        (&["zh-Hant", "de"], None, "zh-Hant"),
+        (&["en-GB"], None, "en"),
+    ] {
+        assert_eq!(
+            choose_locale(&tags(preferred), &supported, last).as_deref(),
+            Some(chosen)
+        );
+    }
+}
+
+#[test]
+fn the_end_adds_only_words_that_are_new() -> Result<()> {
+    let mut words = Transcript::default();
+    words.partial("直して", true)?;
+    words.partial("", true)?;
+    words.finish("直して。")?;
+    assert_eq!(words.text(), "直して。");
+    // The person said the same word twice, and the recognizer heard both.
+    let mut words = Transcript::default();
+    words.partial("yes", true)?;
+    words.partial("ye", false)?;
+    words.finish("Yes")?;
+    assert_eq!(words.text(), "yes Yes");
+    // An empty end keeps everything.
+    let mut words = Transcript::default();
+    words.partial("！", true)?;
+    words.finish("")?;
+    assert_eq!(words.text(), "！");
+    words.partial("live", false)?;
+    words.finish("\u{7}")?;
+    assert_eq!(words.text(), "！live");
+    Ok(())
+}
+
+#[test]
+fn all_segments_share_one_limit() -> Result<()> {
+    let part = "x".repeat(MAX_TEXT_BYTES / 3);
+    let mut words = Transcript::default();
+    words.partial(&part, true)?;
+    words.partial(&part, true)?;
+    let before = words.clone();
+    for end in [false, true] {
+        assert!(matches!(
+            words.partial(&format!("{part}xx"), end),
+            Err(Error::TooLarge { .. })
+        ));
+    }
+    assert!(words.finish(&format!("y{part}xx")).is_err());
+    assert_eq!(words, before);
+    Ok(())
+}

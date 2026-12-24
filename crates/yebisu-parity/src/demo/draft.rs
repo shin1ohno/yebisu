@@ -5,6 +5,8 @@ use unicode_segmentation::UnicodeSegmentation;
 
 /// The most text a draft holds, in bytes.
 pub(super) const MAX_DRAFT: usize = 64 << 10;
+/// What a person is told when more was pasted.
+pub(super) const CUT: &str = "The demo takes 64 KiB; the rest was cut";
 
 /// Text and the place in it where the next character goes.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -90,6 +92,11 @@ impl Draft {
     /// Ctrl-U: deletes to the start of the line.
     pub(super) fn delete_line(&mut self) {
         self.remove(self.line_start(), self.cursor);
+    }
+
+    /// Ctrl-K: deletes to the end of the line.
+    pub(super) fn delete_rest(&mut self) {
+        self.remove(self.cursor, self.line_end());
     }
 
     /// Ctrl-W: deletes the word before the cursor.
