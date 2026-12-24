@@ -8,6 +8,7 @@ use crate::{
 };
 use gpui::{KeyDownEvent, Keystroke};
 use sheprd_client::{ConnectOptions, protocol::ClientPaneInputEvent};
+use std::time::{Duration, Instant};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Destination {
@@ -171,7 +172,19 @@ pub(crate) struct TerminalInput {
     /// gesture (`fresh_gesture`). Unlike a discard fence, native retirement
     /// never ends it, and a detach, a sync or a reconnect keeps it.
     tap_hold: Option<&'static str>,
+    /// Herdr 1: another pane the daemon focuses while the user types holds
+    /// the rest of the typing (`taken`). Set before each `sync`.
+    pub guards_focus: bool,
+    /// The last key or text for the terminal, and the last time this iPad
+    /// chose where typing goes (a command, a switch, a tap).
+    typed_at: Option<Instant>,
+    chosen_at: Option<Instant>,
 }
+
+/// How long after a key the user still counts as typing (herdr-app #883).
+const TYPING: Duration = Duration::from_secs(3);
+/// Why typing waits after another client moved the focus.
+const FOCUS_TAKEN: &str = "Another pane opened";
 
 impl TerminalInput {
     pub fn sync(&mut self, live: &Live, generation: u64, size: Option<ConnectOptions>) {
@@ -182,6 +195,9 @@ impl TerminalInput {
             self.reported.set(None);
         }
         if self.destination != next {
+            if self.guards_focus && self.taken(live, next.as_ref()) {
+                self.tap_hold = Some(FOCUS_TAKEN);
+            }
             self.discard();
             self.held = HeldKeys::default();
             self.pending = None;
@@ -198,6 +214,25 @@ impl TerminalInput {
         self.stalled &= sized && self.pending.is_some();
         self.ready = sized && !self.stalled;
     }
+    /// Whether `next` is a pane that another client focused while the user
+    /// types into one that is still there. A closed pane's neighbour takes
+    /// the typing as always, and so does a pane this iPad chose.
+    fn taken(&self, live: &Live, next: Option<&Destination>) -> bool {
+        let recent = |at: Option<Instant>| at.is_some_and(|at| at.elapsed() < TYPING);
+        let (Some(old), Some(next)) = (&self.destination, next) else {
+            return false;
+        };
+        let (InputTarget::Pane(old_pane), InputTarget::Pane(pane)) = (&old.target, &next.target)
+        else {
+            return false;
+        };
+        let snapshot = live.snapshot.as_ref();
+        old_pane != pane
+            && (old.generation, &old.boot) == (next.generation, &next.boot)
+            && recent(self.typed_at)
+            && !recent(self.chosen_at)
+            && snapshot.is_some_and(|s| s.panes.iter().any(|known| known.pane_id == *old_pane))
+    }
     pub fn accepts(&self, focused: bool, setup: bool) -> bool {
         focused && !setup && self.destination.is_some()
     }
@@ -211,6 +246,7 @@ impl TerminalInput {
         let key_resumes = self.key_resumes;
         let size_hold = self.size_hold;
         let tap_hold = self.tap_hold;
+        let typed_at = self.typed_at;
         let options = std::mem::take(&mut self.options);
         *self = Self::default();
         self.options = options;
@@ -219,6 +255,8 @@ impl TerminalInput {
         self.retirement_revision = revision;
         self.size_hold = size_hold;
         self.tap_hold = tap_hold;
+        self.typed_at = typed_at;
+        self.chosen_at = Some(Instant::now());
     }
     /// L9: while `hold` is true the window is too small for one pane (Q1,
     /// D2), so no input reaches the terminal. Entering the hold drops what
@@ -375,6 +413,7 @@ impl TerminalInput {
         self.cancelled = false;
         self.key_resumes = false;
         self.tap_hold = None;
+        self.chosen_at = Some(Instant::now());
     }
     /// A key was pressed, on a keyboard or on the key bar: a person types
     /// here again, so a fence without a composition (`fence`) ends.
@@ -389,6 +428,7 @@ impl TerminalInput {
             self.reject_mark(text);
             return;
         }
+        self.typed_at = Some(Instant::now());
         self.composition = Input::default();
         self.composition.replace(None, text, true, selected);
     }
@@ -489,6 +529,9 @@ impl TerminalInput {
         };
         if target != &input.destination {
             return false;
+        }
+        if !matches!(input.event, ClientPaneInputEvent::Mouse { .. }) {
+            self.typed_at = Some(Instant::now());
         }
         self.pending
             .get_or_insert_with(|| HeldInput::new(target.boot.clone(), target.target.clone()))

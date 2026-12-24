@@ -428,6 +428,7 @@ impl Smoke {
                             terminal.update_surface_focus(window.is_window_active(), resized, options, snapshot, surface);
                         }
                     }
+                    terminal.input.guards_focus = !terminal.core_mode;
                     terminal.input.sync(&terminal.live, generation, terminal.size);
                     // A move while bounds_for_range cannot answer is not recorded, so
                     // the next frame that can answer reports it.

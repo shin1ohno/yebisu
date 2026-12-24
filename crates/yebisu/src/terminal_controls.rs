@@ -216,6 +216,7 @@ impl Smoke {
         // input unready here held it behind later requests (P13 D5) and made
         // start_paste refuse a paste during a publication (L14).
         if let Ok(live) = terminal.link.inbox.try_lock() {
+            terminal.input.guards_focus = !terminal.core_mode;
             terminal
                 .input
                 .sync(&live, terminal.link.generation, terminal.size);
