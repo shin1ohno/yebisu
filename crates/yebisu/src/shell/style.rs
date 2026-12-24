@@ -315,6 +315,8 @@ pub(crate) mod metric {
     /// The pane name sits this far above the border's top and in from its
     /// left (Main.dc.html:161: `top: -10px; left: 10px`).
     pub(crate) const PANE_NAME_INSET: f32 = 10.;
+    /// How far the flat shadow of a split's pane lies to the right and down.
+    pub(crate) const PANE_SHADOW: f32 = 2.;
     /// The ... menu's width, item height and top and bottom padding
     /// (Herdr2.dc.html:123, :129).
     pub(crate) const MENU_WIDTH: f32 = 260.;

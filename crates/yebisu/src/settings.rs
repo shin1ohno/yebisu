@@ -50,6 +50,8 @@ pub(crate) struct Values {
     pub ask_idle_shell: bool,
     pub text_scale: crate::text_scale::TextScale,
     pub look: look::Look,
+    /// A flat shadow under each pane of a split (herdr-app #1517).
+    pub pane_shadow: bool,
 }
 
 impl Default for Values {
@@ -78,6 +80,7 @@ impl Default for Values {
             ask_idle_shell: true,
             text_scale: Default::default(),
             look: Default::default(),
+            pane_shadow: false,
         }
     }
 }

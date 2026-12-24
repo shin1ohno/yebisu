@@ -6,9 +6,11 @@ mod input_mode_qa;
 mod loading;
 mod own_size;
 mod pane_names;
+mod pane_status;
 mod pointer_selection;
 pub(crate) mod retained;
 mod surface;
+pub(crate) use pane_status::PaneFrames;
 
 use crate::{
     app::Smoke, link::Link, live::Live, settings_pages::toolbar_sync::ToolbarSetting,
@@ -380,8 +382,10 @@ impl Smoke {
                     let cursor_active = window.is_window_active() && this.terminal_focus.is_focused(window);
                     let theme = this.terminal_theme();
                     let ground = theme.background;
+                    let shadow = this.shell.panes.shadow;
                     let terminal = &mut this.terminal;
                     let (font_size, line_height) = terminal.drawn_font(bounds, (font_size, line_height), &face, window);
+                    terminal.painter.frames.shadow = shadow;
                     terminal.painter.set_appearance(font_size,line_height,theme);
                     terminal.painter.set_face_options(terminal.font.options());
                     terminal.painter.keys_elsewhere = keys_elsewhere;

@@ -13,6 +13,7 @@ pub(crate) enum Choice {
     Copy,
     Return,
     IdleShell,
+    PaneShadow,
 }
 
 /// The Input page's rows, in canvas order.
@@ -34,6 +35,9 @@ pub(crate) const CONNECTION: [Choice; 1] = [Choice::Return];
 /// The Sidebar page's rows under the board's density.
 pub(crate) const CLOSING: [Choice; 1] = [Choice::IdleShell];
 
+/// The Display page's rows about the panes of a split.
+pub(crate) const PANES: [Choice; 1] = [Choice::PaneShadow];
+
 impl Choice {
     pub(crate) const fn id(self) -> &'static str {
         match self {
@@ -45,6 +49,7 @@ impl Choice {
             Self::Copy => "copy",
             Self::Return => "return",
             Self::IdleShell => "idle-shell",
+            Self::PaneShadow => "pane-shadow",
         }
     }
 
@@ -58,6 +63,7 @@ impl Choice {
             Self::Copy => "Copy",
             Self::Return => "Return",
             Self::IdleShell => "Close an idle shell",
+            Self::PaneShadow => "Pane shadow",
         }
     }
 
@@ -73,6 +79,7 @@ impl Choice {
             Self::Copy => "Default: copy with the edit bar or ⌘C.",
             Self::Return => "When the app returns, reconnect automatically or wait for a tap.",
             Self::IdleShell => "Closing anything that runs always asks first.",
+            Self::PaneShadow => "A flat edge under each pane of a split.",
         }
     }
 
@@ -88,6 +95,7 @@ impl Choice {
             Self::Copy => ["Manual", "On selection"],
             Self::Return => ["Tap", "Automatic"],
             Self::IdleShell => ["At once", "Ask first"],
+            Self::PaneShadow => ["Off", "On"],
         }
     }
 
@@ -109,6 +117,7 @@ impl Choice {
             Self::Copy => values.copy_on_select,
             Self::Return => values.reconnect_automatic,
             Self::IdleShell => values.ask_idle_shell,
+            Self::PaneShadow => values.pane_shadow,
         }
     }
 
@@ -124,6 +133,7 @@ impl Choice {
             Self::Copy => values.copy_on_select = value,
             Self::Return => values.reconnect_automatic = value,
             Self::IdleShell => values.ask_idle_shell = value,
+            Self::PaneShadow => values.pane_shadow = value,
         }
     }
 }

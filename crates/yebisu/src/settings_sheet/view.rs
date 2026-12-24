@@ -137,7 +137,13 @@ impl Smoke {
             _ => None,
         };
         let content = match self.settings_page {
-            Page::Fonts => self.settings_fonts(&values, can_edit, window, cx),
+            Page::Fonts => div()
+                .flex()
+                .flex_col()
+                .gap(px(CONTENT_GAP))
+                .child(self.settings_fonts(&values, can_edit, window, cx))
+                .child(self.settings_choices(&[(None, &choices::PANES)], &values, can_edit, cx))
+                .into_any_element(),
             Page::Appearance => self.render_p15_settings(cx),
             Page::Sidebar => self.settings_sidebar(&values, can_edit, cx),
             Page::Keyboard => gestures::above(self.settings_keyboard(cx)),

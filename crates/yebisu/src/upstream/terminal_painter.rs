@@ -158,6 +158,8 @@ pub(crate) struct TerminalPainter {
     /// Typing goes to something other than the terminal: no pane is drawn
     /// as focused (`Smoke::keys_elsewhere`).
     pub(crate) keys_elsewhere: bool,
+    /// How the frames of a split look now (`terminal_view/pane_status.rs`).
+    pub(crate) frames: crate::terminal_view::PaneFrames,
     /// Each image painted, with its z, in paint order.
     #[cfg(test)]
     painted_images: Vec<(i32, Bounds<Pixels>)>,
@@ -183,6 +185,7 @@ impl Default for TerminalPainter {
             config: None,
             glyphs: GlyphCache::default(),
             keys_elsewhere: false,
+            frames: Default::default(),
             cell_width: None,
             options: FaceOptions::default(),
             cursor_active: true,

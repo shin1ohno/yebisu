@@ -33,8 +33,14 @@ impl TerminalPainter {
         let edge = if focused {
             style::color::ACCENT
         } else {
-            style::color::SLATE
+            let attention = self.frames.inks.get(&pane.pane_id);
+            attention.copied().unwrap_or(style::color::SLATE)
         };
+        if self.frames.shadow {
+            let offset = px(style::metric::PANE_SHADOW);
+            let under = Bounds::new(outline.origin + point(offset, offset), outline.size);
+            window.paint_quad(fill(under, rgb(style::color::RAISED)));
+        }
         window.paint_quad(quad(
             outline,
             px(0.),

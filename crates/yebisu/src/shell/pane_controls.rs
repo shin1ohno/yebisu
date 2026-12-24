@@ -64,6 +64,8 @@ pub(crate) struct PaneControlsState {
     pub(crate) close: Option<CloseAsk>,
     pub(crate) resize: Option<Owner>,
     pub(crate) drag: Option<Drag>,
+    /// Settings › Display: a flat shadow under each pane of a split.
+    pub(crate) shadow: bool,
 }
 
 impl Smoke {

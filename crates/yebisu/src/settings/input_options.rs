@@ -119,6 +119,15 @@ pub(crate) const TERMINAL_MARGIN: Field = Field {
     },
 };
 
+const PANE_SHADOW: Field = Field {
+    key: "pane_shadow",
+    off: "none",
+    on: "flat",
+    default: false,
+    get: |v| v.pane_shadow,
+    set: |v, on| v.pane_shadow = on,
+};
+
 /// Every two-way choice the settings file stores, in edit-tracking order
 /// (`Edited::choices` has one flag per entry).
 pub(crate) const FIELDS: &[&Field] = &[
@@ -133,6 +142,7 @@ pub(crate) const FIELDS: &[&Field] = &[
     &super::sidebar_view::HOSTS_SECTION,
     &CLOSE_IDLE_SHELL,
     &TERMINAL_MARGIN,
+    &PANE_SHADOW,
 ];
 
 /// Reads every field of `document` into `values`.
