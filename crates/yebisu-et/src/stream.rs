@@ -1,12 +1,19 @@
 //! `EtStream`, the byte stream Herdr 2's `Core::over` reads and writes
 //! (F:sheprd-core-client/src/connection.rs:136-147), and `EtHandle`, its
-//! liveness and kill controls. One worker thread owns the socket: it dials,
-//! moves bytes between the socket and the [`Session`], and dials again after a
-//! loss, so neither the reader nor the UI thread ever blocks on the network
-//! (R:AGENTS.md:9).
+//! liveness, nudge and kill controls. One worker thread owns the socket: it
+//! dials, moves bytes between the socket and the [`Session`], and dials again
+//! after a loss, so neither the reader nor the UI thread ever blocks on the
+//! network (R:AGENTS.md:9).
 //!
-//! - A read returns `TimedOut` about every `Timing::poll` while no output
-//!   waits, also while disconnected; Core treats that kind as waiting
+//! Neither side looks for work on a clock. The worker sleeps until its socket
+//! has something, the session's next deadline or redial is due, or a caller
+//! gave it work (`wake`); the reader sleeps until there is output or a nudge
+//! (`bell`).
+//!
+//! - A read without output returns `TimedOut` at once after a nudge, a write
+//!   or a dial that failed, and otherwise after `Timing::poll`, or
+//!   `Timing::idle` once its caller has nudged, also while disconnected; Core
+//!   treats that kind as waiting
 //!   (F:sheprd-core-client/src/connection.rs:378-383). It returns EOF only
 //!   once the session has ended and its output is drained.
 //! - A write goes into the session's bounded input. When it is full, the
@@ -24,7 +31,9 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread;
 use std::time::Instant;
 
+use crate::bell::{Bell, Rung};
 use crate::session::{Session, Status, Timing};
+use crate::wake::Wake;
 use crate::{Error, Result};
 
 /// Bytes read from the socket at a time.
@@ -41,7 +50,24 @@ struct State {
 
 struct Shared {
     state: Mutex<State>,
+    /// The session changed: for a write that waits for room, and for
+    /// `check_now()` and `kill()`.
     changed: Condvar,
+    /// What the reader waits on.
+    bell: Bell,
+    /// What the worker waits on.
+    wake: Wake,
+}
+
+impl Shared {
+    /// Tells every waiter what the worker did to `session`; the reader only
+    /// when there is something to read, so an idle link does not wake it.
+    fn announce(&self, session: &Session) {
+        if session.output_len() > 0 || session.status() == Status::Ended {
+            self.bell.ready();
+        }
+        self.changed.notify_all();
+    }
 }
 
 /// The session's byte stream. No Debug: its session holds the passkey.
@@ -50,11 +76,17 @@ pub struct EtStream {
     timing: Timing,
 }
 
-/// Liveness, kill and diagnostics of a running stream.
+/// Liveness, nudge, kill and diagnostics of a running stream.
 #[derive(Clone)]
 pub struct EtHandle {
     shared: Arc<Shared>,
     timing: Timing,
+}
+
+/// Keeps a stream's reads short until it is dropped ([`EtHandle::lively`]).
+#[must_use = "the stream is lively only while this lives"]
+pub struct Lively {
+    shared: Arc<Shared>,
 }
 
 /// Starts the worker for `session`, which dials with `dial` at once.
@@ -65,6 +97,8 @@ pub fn spawn(session: Session, dial: Dial, timing: Timing) -> Result<(EtStream, 
             closing: false,
         }),
         changed: Condvar::new(),
+        bell: Bell::new(timing.poll, timing.idle),
+        wake: Wake::new()?,
     });
     let worker = Arc::clone(&shared);
     thread::Builder::new()
@@ -84,19 +118,28 @@ impl Read for EtStream {
         if buf.is_empty() {
             return Ok(0);
         }
-        let deadline = Instant::now() + self.timing.poll;
-        let mut state = lock(&self.shared)?;
+        let since = Instant::now();
         loop {
+            self.shared.bell.looking();
+            let mut state = lock(&self.shared)?;
             let count = state.session.read_output(buf);
+            let drained = state.session.drained();
+            let ended = state.session.status() == Status::Ended;
+            drop(state);
+            if drained {
+                // The worker left the socket alone while the output was full.
+                self.shared.wake.ring();
+            }
             if count > 0 {
-                self.shared.changed.notify_all();
+                self.shared.bell.answered();
                 return Ok(count);
             }
-            if state.session.status() == Status::Ended {
+            if ended {
                 return Ok(0);
             }
-            state = wait_until(&self.shared, state, deadline)?
-                .ok_or_else(|| io::Error::from(io::ErrorKind::TimedOut))?;
+            if self.shared.bell.wait(since) == Rung::Quiet {
+                return Err(io::Error::from(io::ErrorKind::TimedOut));
+            }
         }
     }
 }
@@ -114,7 +157,13 @@ impl Write for EtStream {
             }
             let count = state.session.write_input(buf);
             if count > 0 {
-                self.shared.changed.notify_all();
+                drop(state);
+                self.shared.wake.ring();
+                // Core reads after at most 64 queued frames
+                // (F:sheprd-core-client/src/connection.rs:47-48), with one
+                // nudge for them all: the next read returns, so that the rest
+                // is not left for the one after.
+                self.shared.bell.return_once();
                 return Ok(count);
             }
             state = wait_until(&self.shared, state, deadline)?.ok_or_else(|| {
@@ -133,11 +182,41 @@ impl Drop for EtStream {
         if let Ok(mut state) = self.shared.state.lock() {
             state.closing = true;
         }
-        self.shared.changed.notify_all();
+        self.shared.wake.ring();
+    }
+}
+
+impl Drop for Lively {
+    fn drop(&mut self) {
+        self.shared.bell.release();
     }
 }
 
 impl EtHandle {
+    /// Returns the stream's current read, or its next one, with `TimedOut`
+    /// at once, so that its thread writes what the caller has just queued for
+    /// it. Queue first, then nudge. Nudges before the read returns count
+    /// once.
+    ///
+    /// The first nudge also tells the stream that its caller nudges: from
+    /// then on a read without output waits `Timing::idle`, no longer
+    /// `Timing::poll`, and whatever is queued without a nudge waits as long.
+    /// Never waits for the session or the network, so any thread may call it.
+    pub fn nudge(&self) {
+        self.shared.bell.nudge();
+    }
+
+    /// While the guard lives, a read without output waits at most
+    /// `Timing::poll`: for a call that queues and then blocks on the answer,
+    /// all inside one function, so that its caller cannot nudge in between.
+    /// Guards count: the stream is lively until the last one is dropped.
+    pub fn lively(&self) -> Lively {
+        self.shared.bell.hold();
+        Lively {
+            shared: Arc::clone(&self.shared),
+        }
+    }
+
     /// Where the session stands; `Ended` if its lock was poisoned.
     pub fn status(&self) -> Status {
         self.shared
@@ -160,7 +239,7 @@ impl EtHandle {
         }
         let mark = state.session.confirmed();
         state.session.probe();
-        self.shared.changed.notify_all();
+        self.shared.wake.ring();
         let deadline = Instant::now() + self.timing.check;
         loop {
             if state.session.confirmed() > mark {
@@ -184,7 +263,7 @@ impl EtHandle {
             return false;
         };
         state.session.kill();
-        self.shared.changed.notify_all();
+        self.shared.wake.ring();
         let deadline = Instant::now() + self.timing.check;
         loop {
             if state.session.killed() {
@@ -207,6 +286,14 @@ impl EtHandle {
             .lock()
             .map(|state| state.session.stderr_tail())
             .unwrap_or_default()
+    }
+
+    /// Bytes of output waiting for the reader.
+    pub fn output_len(&self) -> usize {
+        self.shared
+            .state
+            .lock()
+            .map_or(0, |state| state.session.output_len())
     }
 
     /// Connections lost so far.
@@ -261,12 +348,22 @@ fn wait_until<'a>(
     Ok(Some(state))
 }
 
-/// What the worker does next with the socket.
+/// What the worker does next.
 enum Step {
     Dial,
-    Wait,
-    Exchange { outgoing: Vec<u8>, read: bool },
+    /// Wait for the next dial.
+    Rest,
+    Exchange(Turn),
     Stop,
+}
+
+/// One turn of the worker at its socket.
+struct Turn {
+    outgoing: Vec<u8>,
+    /// Whether the session takes more bytes now.
+    read: bool,
+    /// When the session's clocks need the next turn.
+    until: Option<Instant>,
 }
 
 fn run(shared: &Shared, mut dial: Dial, timing: Timing) {
@@ -276,7 +373,11 @@ fn run(shared: &Shared, mut dial: Dial, timing: Timing) {
     loop {
         match plan(shared, &mut socket, &mut next_dial, &timing) {
             Step::Stop => break,
-            Step::Wait => thread::sleep(timing.poll),
+            Step::Rest => {
+                if shared.wake.wait(None, Some(next_dial)).is_err() {
+                    thread::sleep(timing.poll);
+                }
+            }
             Step::Dial => {
                 let dialed = dial().and_then(|stream| configure(stream, &timing));
                 let Ok(mut state) = shared.state.lock() else {
@@ -291,22 +392,25 @@ fn run(shared: &Shared, mut dial: Dial, timing: Timing) {
                     Err(error) => {
                         state.session.fail(Error::Io(error));
                         next_dial = Instant::now() + timing.retry;
+                        // The dial may have refused for good: its reader asks
+                        // between reads (Y:et/transport.rs, `Carrying`).
+                        shared.bell.return_once();
                     }
                 }
-                shared.changed.notify_all();
+                shared.announce(&state.session);
             }
-            Step::Exchange { outgoing, read } => {
+            Step::Exchange(turn) => {
                 let Some(stream) = socket.as_mut() else {
                     continue;
                 };
-                if let Err(error) = exchange(shared, stream, &outgoing, read, &mut chunk, &timing) {
+                if let Err(error) = exchange(shared, stream, &turn, &mut chunk) {
                     socket = None;
                     next_dial = Instant::now() + timing.retry;
                     let Ok(mut state) = shared.state.lock() else {
                         break;
                     };
                     state.session.fail(error);
-                    shared.changed.notify_all();
+                    shared.announce(&state.session);
                 }
             }
         }
@@ -316,6 +420,8 @@ fn run(shared: &Shared, mut dial: Dial, timing: Timing) {
         // The worker is gone: the session cannot go on.
         state.session.fail(Error::Ended);
     }
+    // Also with a poisoned lock, which the waiters then report.
+    shared.bell.ready();
     shared.changed.notify_all();
 }
 
@@ -331,9 +437,9 @@ fn plan(
     };
     let now = Instant::now();
     state.session.poll(now);
+    shared.announce(&state.session);
     let status = state.session.status();
     if state.closing || status == Status::Ended {
-        shared.changed.notify_all();
         return Step::Stop;
     }
     if status == Status::Disconnected && socket.is_some() {
@@ -342,35 +448,30 @@ fn plan(
         *socket = None;
         *next_dial = now + timing.retry;
     }
-    let step = if socket.is_some() {
-        Step::Exchange {
+    if socket.is_some() {
+        Step::Exchange(Turn {
             outgoing: state.session.take_transmit(),
             read: state.session.wants_bytes(),
-        }
+            until: state.session.next_deadline(),
+        })
     } else if now >= *next_dial {
         Step::Dial
     } else {
-        Step::Wait
-    };
-    shared.changed.notify_all();
-    step
+        Step::Rest
+    }
 }
 
-/// Writes the session's bytes, then reads once if the session wants more.
-fn exchange(
-    shared: &Shared,
-    stream: &mut TcpStream,
-    outgoing: &[u8],
-    read: bool,
-    chunk: &mut [u8],
-    timing: &Timing,
-) -> Result<()> {
-    if !outgoing.is_empty() {
-        stream.write_all(outgoing)?;
+/// Writes the session's bytes, then waits for the socket, a ring or the
+/// session's deadline, and reads once if the socket has something.
+fn exchange(shared: &Shared, stream: &mut TcpStream, turn: &Turn, chunk: &mut [u8]) -> Result<()> {
+    if !turn.outgoing.is_empty() {
+        stream.write_all(&turn.outgoing)?;
     }
-    if !read {
-        // The output waits for its reader: leave the socket to TCP's window.
-        thread::sleep(timing.poll);
+    // While the output waits for its reader, the socket is left to TCP's
+    // window and out of the wait: poll(2) reports a closed peer whatever it
+    // is asked for, so with the socket in it the wait would never last.
+    let waited = turn.read.then_some(&*stream);
+    if !shared.wake.wait(waited, turn.until)? {
         return Ok(());
     }
     let count = match stream.read(chunk) {
@@ -385,7 +486,7 @@ fn exchange(
     state
         .session
         .receive(Instant::now(), chunk.get(..count).unwrap_or_default());
-    shared.changed.notify_all();
+    shared.announce(&state.session);
     Ok(())
 }
 
@@ -396,6 +497,8 @@ fn waiting(error: &io::Error) -> bool {
     )
 }
 
+/// The socket stays blocking: the worker reads it only once it has something,
+/// and the read timeout bounds a read whose bytes were gone by then.
 fn configure(stream: TcpStream, timing: &Timing) -> io::Result<TcpStream> {
     stream.set_read_timeout(Some(timing.poll))?;
     stream.set_write_timeout(Some(timing.write_wait))?;
