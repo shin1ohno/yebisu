@@ -4,7 +4,6 @@
 //! It is an ignored test of the ordinary test binary, started by
 //! `scripts/ux-lab/lab.py` with the virtual clock loaded. Ordinary tests
 //! never enter it: `on()` stays false for them.
-mod describe;
 mod fleet;
 mod fonts;
 #[allow(dead_code)]
@@ -55,4 +54,5 @@ fn choose(design: &serde_json::Value) -> Result<serde_json::Value, serde_json::E
     }
 }
 
+mod describe;
 mod tests;
