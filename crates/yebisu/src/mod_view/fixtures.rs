@@ -16,6 +16,9 @@ pub(crate) enum Fixture {
     Form,
     /// A button inside a tappable padded box inside a padded box.
     Nested,
+    /// 600 rows of a label and a value (issue 1024); not in `ALL`.
+    #[cfg(test)]
+    Large,
 }
 
 impl Fixture {
@@ -32,10 +35,16 @@ impl Fixture {
             Fixture::Status => "status",
             Fixture::Form => "form",
             Fixture::Nested => "nested",
+            #[cfg(test)]
+            Fixture::Large => "large",
         }
     }
 
     pub(crate) fn from_name(name: &str) -> Result<Self> {
+        #[cfg(test)]
+        if name == Fixture::Large.name() {
+            return Ok(Fixture::Large);
+        }
         Self::ALL
             .into_iter()
             .find(|f| f.name() == name)
@@ -120,6 +129,19 @@ impl Fixture {
                 ),
                 button("Deep", 64., 32., 21),
             ],
+            #[cfg(test)]
+            Fixture::Large => {
+                let rows = (0..600).map(|row| 1 + row * 3).collect::<Vec<_>>();
+                let column = vec![style("size_full")?];
+                let mut nodes = vec![with(Component::VFlex, None, &rows, column)];
+                for row in rows {
+                    let line = vec![dim("h", 28.)];
+                    nodes.push(with(Component::HFlex, None, &[row + 1, row + 2], line));
+                    nodes.push(cell("label"));
+                    nodes.push(cell("value"));
+                }
+                nodes
+            }
         })
     }
 

@@ -4,6 +4,31 @@ pub(crate) use view::button;
 use crate::app::Smoke;
 use gpui::{Context, Window};
 
+#[cfg(test)]
+thread_local! {
+    /// How often `installed_families` ran on this thread.
+    static FAMILY_LISTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The families the Fonts page offers. It reads every installed font, so it
+/// never runs at launch or on the UI thread (issue 1304).
+fn installed_families(text_system: &gpui::TextSystem) -> Vec<String> {
+    #[cfg(test)]
+    FAMILY_LISTS.with(|lists| lists.set(lists.get() + 1));
+    let mut fonts = text_system.all_font_names();
+    fonts.retain(|family| {
+        crate::settings::font::TerminalFont {
+            size: None,
+            family: family.clone(),
+        }
+        .validate()
+        .is_ok()
+    });
+    fonts.sort();
+    fonts.dedup();
+    fonts
+}
+
 impl Smoke {
     pub(crate) fn install_settings_shortcut(&mut self, window: &Window, cx: &mut Context<Self>) {
         if self.settings_shortcut.is_some() {
@@ -56,20 +81,9 @@ impl Smoke {
         if self.settings_fonts.is_empty() && !self.settings_fonts_loading {
             self.settings_fonts_loading = true;
             let text_system = cx.text_system().clone();
-            let work = cx.background_executor().spawn(async move {
-                let mut fonts = text_system.all_font_names();
-                fonts.retain(|family| {
-                    crate::settings::font::TerminalFont {
-                        size: None,
-                        family: family.clone(),
-                    }
-                    .validate()
-                    .is_ok()
-                });
-                fonts.sort();
-                fonts.dedup();
-                fonts
-            });
+            let work = cx
+                .background_executor()
+                .spawn(async move { installed_families(&text_system) });
             cx.spawn(async move |weak, cx| {
                 let fonts = work.await;
                 let _ = weak.update(cx, |this, cx| {

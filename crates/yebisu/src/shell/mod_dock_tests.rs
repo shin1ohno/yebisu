@@ -136,3 +136,32 @@ fn r8_a_dropped_line_dims_m2_and_stops_its_input(cx: &mut TestAppContext) {
         0
     );
 }
+
+/// A view of 1,801 nodes is decoded once, after the call that asked for
+/// it, and never again to draw it.
+#[gpui::test]
+fn issue_1024_a_large_mod_view_is_decoded_once_and_off_the_ui_thread(cx: &mut TestAppContext) {
+    let decoded = || crate::mod_view::DECODED.with(std::cell::Cell::get);
+    let (view, cx) = terminal(cx);
+    let before = decoded();
+    view.update(cx, |this, cx| {
+        this.load_mod_fixture("large".into(), cx);
+        assert!(this.shell.mod_view.scene.is_none());
+        assert_eq!(decoded(), before, "the UI thread decoded the view");
+    });
+    cx.run_until_parked();
+    let nodes = view.read_with(cx, |this, _| {
+        let state = &this.shell.mod_view;
+        assert_eq!(state.error, None);
+        state.scene.as_ref().map_or(0, |scene| scene.nodes.len())
+    });
+    assert_eq!(nodes, 1 + 600 * 3);
+    let frames = view.read_with(cx, |this, _| this.find_handoff.frames);
+    for _ in 0..10 {
+        redraw(&view, cx);
+    }
+    let drawn = view.read_with(cx, |this, _| this.find_handoff.frames) - frames;
+    assert!(drawn >= 10, "only {drawn} redraws");
+    assert!(cx.debug_bounds("mod-node-1").is_some(), "the view is drawn");
+    assert_eq!(decoded(), before + 1);
+}

@@ -44,6 +44,12 @@ pub(crate) struct SceneNode {
     pub(crate) children: Vec<usize>,
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many publications this thread turned into a scene.
+    pub(crate) static DECODED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// One drawable root view. Node indices are the wire's, so an event target
 /// names the same node the runner published.
 #[derive(Clone, Debug, PartialEq)]
@@ -59,6 +65,8 @@ impl Scene {
     /// ChildView). `publish` must already be adopted by `CopyReceiver`, which
     /// checked indices, cycles and limits.
     pub(crate) fn from_publish(publish: &wire::Publish) -> Result<Self> {
+        #[cfg(test)]
+        DECODED.with(|decoded| decoded.set(decoded.get() + 1));
         let view = publish.views_full.first().ok_or(Error::NoView)?;
         let nodes = view.nodes.iter().map(node).collect::<Result<Vec<_>>>()?;
         Ok(Self {
