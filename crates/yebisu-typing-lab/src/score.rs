@@ -6,7 +6,7 @@ use crate::{
     replay::Schedule,
     screens::{BLANK, State, Timeline},
     session::Session,
-    shown::{Drawn, Shown, WrongCell, beside_server, wrapped},
+    shown::{Drawn, Shown, WrongCell, beside_server, trimmed, wrapped},
     truth::Truths,
 };
 use rustc_hash::FxHashSet;
@@ -433,11 +433,7 @@ impl<'a> Scorer<'a> {
         let cells = self.shown.wrong_cells_at(base, 0);
         Ending {
             guessed: cells + usize::from(moved),
-            server: self.beside_server().map(|rows| {
-                rows.iter()
-                    .map(|(shown, server)| differing(shown, server))
-                    .sum()
-            }),
+            server: self.beside_server().map(|rows| differing_cells(&rows)),
         }
     }
 
@@ -451,11 +447,17 @@ impl<'a> Scorer<'a> {
         };
         let state = self.timeline.state(self.shown.base);
         let cols = state.rows.first().map_or(1, |row| row.cells.len());
-        Some(beside_server(
-            &plain.text(self.timeline),
-            &wrapped(lines, cols),
-        ))
+        // The two emulators need not agree on what wrapped, and only that is
+        // no difference: compare rows, or lines if those are closer.
+        let rows = beside_server(&plain.text(self.timeline), &wrapped(lines, cols));
+        let lines = beside_server(&plain.joined(self.timeline), &trimmed(lines));
+        let closer = differing_cells(&lines) < differing_cells(&rows);
+        Some(if closer { lines } else { rows })
     }
+}
+
+fn differing_cells(rows: &[(String, String)]) -> usize {
+    rows.iter().map(|(a, b)| differing(a, b)).sum()
 }
 
 fn differing(a: &str, b: &str) -> usize {
