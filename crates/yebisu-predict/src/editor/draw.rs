@@ -1,0 +1,131 @@
+//! Turns the last view that may be shown into cells over the confirmed
+//! screen.
+
+use super::{Editor, lay::Laid, resolve::same_symbol, view::Mode};
+use crate::{Overlay, OverlayCell, Style, grid::Grid, line::Line};
+
+impl Editor {
+    pub(super) fn draw(&mut self, grid: &Grid) {
+        self.overlay = None;
+        if self.on.is_none() || self.missed.is_some() {
+            return;
+        }
+        let Some(habits) = self.habits() else { return };
+        let count = self
+            .pending
+            .iter()
+            .take_while(|sent| {
+                sent.view.clear() && sent.acts.iter().all(|act| habits.trusted(*act))
+            })
+            .count();
+        for sent in self.pending.iter_mut().take(count) {
+            sent.drawn = true;
+        }
+        let (Some(last), Some(base)) = (count.checked_sub(1), &self.base) else {
+            return;
+        };
+        let Some(view) = self.pending.get(last).map(|sent| &sent.view) else {
+            return;
+        };
+        let Some(habits) = self.habits() else { return };
+        let laid = |view: &super::View| {
+            view.page
+                .as_ref()
+                .filter(|page| page.sure())
+                .and_then(|page| self.laid(habits, page))
+        };
+        let mut overlay = Overlay::default();
+        let after = laid(view);
+        if let Some(after) = &after {
+            // What a pattern being typed moved is the server's alone.
+            if let Some(before) = laid(base) {
+                page_cells(&mut overlay, &before, after, grid);
+            }
+        }
+        overlay.caret = match (&view.entry, view.mode) {
+            (Some(entry), Mode::Entry(_)) => {
+                let y = self.entry_row(grid);
+                Some(entry_cells(&mut overlay, entry, y, grid))
+            }
+            _ => after.map(|after| after.caret),
+        };
+        self.overlay = Some(overlay);
+    }
+
+    /// The row on which commands are typed.
+    fn entry_row(&self, grid: &Grid) -> u16 {
+        let typing = self
+            .base
+            .as_ref()
+            .is_some_and(|base| matches!(base.mode, Mode::Entry(_)));
+        match grid.caret {
+            Some(caret) if typing => caret.y,
+            _ => grid.rows.saturating_sub(1),
+        }
+    }
+}
+
+fn page_cells(overlay: &mut Overlay, before: &Laid, after: &Laid, grid: &Grid) {
+    let area = after.area;
+    for y in area.top..area.bottom {
+        let rows = after.row(y).iter().zip(before.row(y));
+        for ((now, was), x) in rows.zip(area.left..) {
+            let Some(now) = now.as_ref().filter(|spot| spot.width > 0) else {
+                continue;
+            };
+            let kept = was
+                .as_ref()
+                .is_some_and(|was| was.sym == now.sym && was.width == now.width);
+            if kept && !now.guess {
+                continue;
+            }
+            let shown = grid.slot(x, y).is_some_and(|slot| {
+                !slot.spacer && same_symbol(slot.sym.as_str(), now.sym.as_str())
+            });
+            if shown && !now.guess {
+                continue;
+            }
+            overlay.cells.push(OverlayCell {
+                x,
+                y,
+                symbol: now.sym.as_str().to_owned(),
+                style: now.style,
+                width: now.width,
+                unconfirmed: now.guess,
+            });
+        }
+    }
+}
+
+/// Draws the row for commands and returns the caret's place.
+fn entry_cells(overlay: &mut Overlay, entry: &Line, y: u16, grid: &Grid) -> (u16, u16) {
+    let mut x = 0;
+    let mut caret = None;
+    let mut put = |x: u16, symbol: &str, style: Style, width: u8, unconfirmed: bool| {
+        let shown = grid
+            .slot(x, y)
+            .is_some_and(|slot| !slot.spacer && same_symbol(slot.sym.as_str(), symbol));
+        if !shown || unconfirmed {
+            overlay.cells.push(OverlayCell {
+                x,
+                y,
+                symbol: symbol.to_owned(),
+                style,
+                width,
+                unconfirmed,
+            });
+        }
+    };
+    for (index, glyph) in entry.glyphs.iter().enumerate() {
+        if index == entry.caret {
+            caret = Some(x);
+        }
+        put(x, glyph.sym.as_str(), glyph.style, glyph.width, glyph.guess);
+        x += u16::from(glyph.width);
+    }
+    let end = x;
+    for x in end..grid.cols {
+        put(x, " ", Style::default(), 1, false);
+    }
+    (caret.unwrap_or(end), y)
+}

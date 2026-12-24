@@ -5,6 +5,7 @@ use crate::{
     Counters, Hint, Key, Overlay, Result, Screen, Style,
     apply::{State, apply},
     draw,
+    editor::{Editor, Outcome},
     field::{Field, Wrap, find},
     grid::{Caret, Grid},
     learn::{Edit, Learned, Prompt, leaves_line, prompt},
@@ -59,6 +60,8 @@ pub(crate) struct Lock {
 #[derive(Debug, Default)]
 pub struct Engine {
     counters: Counters,
+    /// Takes over while a full-screen editor is on the screen.
+    editor: Editor,
     grid: Grid,
     learned: Learned,
     lock: Option<Lock>,
@@ -85,6 +88,17 @@ impl Engine {
         self.numbered += 1;
         self.counters.keys = self.counters.keys.saturating_add(1);
         let pieces = pieces(key);
+        let outcome = self.editor.key(now, &pieces, &self.grid);
+        if self.editor.is_on() {
+            self.follow_editor();
+            let count = match outcome {
+                Outcome::Drawn => &mut self.counters.drawn,
+                Outcome::Withheld => &mut self.counters.withheld,
+                Outcome::Silent => &mut self.counters.silent,
+            };
+            *count = count.saturating_add(1);
+            return;
+        }
         if self.pending.len() + pieces.len() > MAX_PENDING {
             self.unlock();
             self.pending.clear();
@@ -130,6 +144,7 @@ impl Engine {
     /// counts them) by `now`, whether or not the screen shows them. Optional:
     /// it lets the engine tell a slow network from a key that was ignored.
     pub fn received(&mut self, now: Duration, keys: u64) {
+        self.editor.received(now, keys);
         if keys > self.received.0 {
             self.received = (keys, now);
         }
@@ -150,6 +165,20 @@ impl Engine {
             self.program = hint.program.map(str::to_owned);
         }
         self.modes = (hint.bracketed_paste, hint.alternate_screen);
+        let edited = self.editor.is_on();
+        if self.editor.frame(now, &self.grid, hint) {
+            self.unlock();
+            self.pending.clear();
+            self.follow_editor();
+            return Ok(());
+        }
+        if edited {
+            // What was typed for whatever comes after the editor.
+            for (at, number, key, whole) in self.editor.unanswered() {
+                self.numbered = number;
+                self.push(at, key, whole);
+            }
+        }
         match self.fit() {
             Some(count) if !self.submitted() => self.confirm(now, count),
             _ => self.miss(now),
@@ -163,6 +192,11 @@ impl Engine {
     pub fn tick(&mut self, now: Duration) -> bool {
         if self.deadline().is_none_or(|deadline| now < deadline) {
             return false;
+        }
+        if self.editor.is_on() {
+            let changed = self.editor.tick(now, &self.grid);
+            self.follow_editor();
+            return changed;
         }
         let before = self.overlay.clone();
         if self.expired(now) {
@@ -189,6 +223,9 @@ impl Engine {
 
     /// When `tick` next has something to do, if it does.
     pub fn deadline(&self) -> Option<Duration> {
+        if self.editor.is_on() {
+            return self.editor.deadline();
+        }
         [self.missed_since(), self.expiry()]
             .into_iter()
             .flatten()
@@ -202,12 +239,26 @@ impl Engine {
 
     /// Since when the oldest key that is still unanswered waits.
     pub fn waiting_since(&self) -> Option<Duration> {
+        if self.editor.is_on() {
+            return self.editor.waiting_since();
+        }
         self.pending.front().map(|pending| pending.at)
+    }
+
+    /// The editor's guess is the engine's while an editor is on the screen.
+    fn follow_editor(&mut self) {
+        self.overlay.clone_from(&self.editor.overlay);
+        for took in self.editor.confirmed.drain(..) {
+            self.counters.confirm(took);
+        }
+        let repaired = std::mem::take(&mut self.editor.repaired);
+        self.counters.repaired = self.counters.repaired.saturating_add(repaired);
     }
 
     /// Forgets every pending key and guess, keeping what was learned about
     /// prompts only when `same_program`.
     pub fn reset(&mut self, same_program: bool) {
+        self.editor.reset(same_program);
         self.unlock();
         self.pending.clear();
         self.overlay = None;

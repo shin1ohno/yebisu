@@ -20,6 +20,7 @@
 mod apply;
 mod counters;
 mod draw;
+mod editor;
 mod engine;
 mod error;
 mod field;
