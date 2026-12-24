@@ -181,7 +181,7 @@ impl Engine {
                     .find(|sym| !sym.trim().is_empty());
                 last.is_some_and(|sym| trust::sigil(sym).is_some())
             };
-            lock.prompt.trust >= Some(Trust::Memory)
+            (lock.prompt.trust >= Some(Trust::Memory) || self.front.editing() && signed())
                 && last.is_some()
                 && (self.front.submitted.is_some() || signed())
         })
@@ -211,6 +211,7 @@ impl Engine {
         let shown = self.lock.as_ref().is_some_and(|lock| self.trusted(lock));
         if let Some(lock) = &mut self.lock {
             lock.shown |= shown;
+            lock.was = lock.was.or(lock.prompt.trust);
             lock.gone = true;
             lock.proven = false;
             lock.prompt.trust = lock.prompt.trust.and(Some(Trust::Never));
@@ -382,25 +383,27 @@ impl Engine {
     /// too, did nothing. Letters that a completion adds may be the same by
     /// chance, so it takes several.
     fn went_on(&self, newest: usize, line: &Line) -> Option<usize> {
-        const SURE: usize = 3;
+        (1..newest).find_map(|start| self.adds(start, newest, line, 3))
+    }
+
+    /// How many of the keys up to `until` make `line` of the locked one when
+    /// those before `start` do nothing, with at least `letters` typed.
+    fn adds(&self, start: usize, until: usize, line: &Line, letters: usize) -> Option<usize> {
         let editor = self.editor()?;
-        let base = &self.lock.as_ref()?.base;
-        (1..newest).find_map(|start| {
-            let mut state = base.clone();
-            let mut typed = 0;
-            for count in start + 1..=newest {
-                let key = &self.pending.get(count - 1)?.key;
-                state = shell::press(editor, &state, key, Style::default(), true).1?;
-                typed += usize::from(telling(key));
-                if typed >= SURE
-                    && state.line.caret == line.caret
-                    && same_text(&state.line.glyphs, &line.glyphs)
-                {
-                    return Some(count);
-                }
+        let mut state = self.lock.as_ref()?.base.clone();
+        let mut typed = 0;
+        for count in start + 1..=until {
+            let key = &self.pending.get(count - 1)?.key;
+            state = shell::press(editor, &state, key, Style::default(), true).1?;
+            typed += usize::from(matches!(key, Key::Text(_)));
+            if typed >= letters
+                && state.line.caret == line.caret
+                && same_text(&state.line.glyphs, &line.glyphs)
+            {
+                return Some(count);
             }
-            None
-        })
+        }
+        None
     }
 
     /// Whether nobody can say what becomes of `pending`: what is typed while
@@ -438,10 +441,17 @@ impl Engine {
         let showed =
             |lock: &&Lock| lock.proven && text.as_ref().is_some_and(|text| !text.trim().is_empty());
         self.front.candidate = self.lock.as_ref().filter(showed).map(|lock| lock.prompt.id);
-        self.front.wary = text.as_ref().is_none_or(|text| {
+        // What a command was given is not a command: what the shell started
+        // may go on asking.
+        let own = self.lock.as_ref().is_some_and(|lock| {
+            lock.was.or(lock.prompt.trust) > Some(Trust::Never)
+                || lock.proven && self.learned.echoes(lock.prompt.id)
+        });
+        let reads = text.as_ref().map_or(own, |text| {
             text.split(|c: char| !c.is_alphanumeric())
                 .any(|word| matches!(word, "read" | "vared"))
         });
+        self.front.wary = reads || self.front.wary && !own;
         self.front.open = match text.filter(|_| entered && shell && trusted) {
             Some(text) => self.front.open.then(&text),
             None => Open::default(),
@@ -669,6 +679,11 @@ impl Engine {
         if !changed {
             return;
         }
+        // A key that did nothing, and the letters after it.
+        if let Some(count) = self.adds(odd + 1, own, &found.line, 1) {
+            self.same_place(now, found, caret, floor, count);
+            return;
+        }
         match self.typed_since(odd + 1, own, &found.line, false) {
             Some((count, _)) => self.same_place(now, found, caret, floor, count),
             None if !fresh || self.at_once(odd) => {
@@ -781,6 +796,7 @@ impl Engine {
             missed: None,
             born,
             shown: false,
+            was: None,
             gone: false,
             folds: self.editor() == Some(Editor::Fish),
             odd: false,

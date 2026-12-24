@@ -217,6 +217,32 @@ fn what_was_typed_ahead_waits_for_the_server() {
     }
 }
 
+/// Where nothing shows, a letter and its Backspace leave the line as it is:
+/// that is not the letter's echo.
+#[test]
+fn a_letter_that_was_erased_is_no_proof() {
+    let mut stage = Stage::at("ask", "Enter it: ", true);
+    stage.typed("ab").press(&named(Named::Backspace));
+    stage
+        .press(&named(Named::Backspace))
+        .wait(100)
+        .received()
+        .wait(400);
+    assert_eq!(stage.typed("c").drawn(), "");
+}
+
+/// `read` asks twice, the second time with the shell's own prompt.
+#[test]
+fn a_command_that_reads_may_ask_again() {
+    for told in [true, false] {
+        let mut stage = Stage::at("bash", "$ ", true);
+        stage.told = told;
+        stage.echoed("ls").enter().runs("", "$ ");
+        stage.echoed("read -es a b").enter().asks("Code: ");
+        stage.silent("one").enter().runs("", "$ ").silent("two");
+    }
+}
+
 #[test]
 fn a_mask_or_a_blank_is_no_proof() {
     for (typed, shown) in [("*", "*"), ("●", "●"), (" ", " "), ("a", "*")] {
@@ -499,4 +525,45 @@ fn an_editor_that_leaves_before_it_shows_the_line_left_for_another() {
     stage.shot.bracketed = true;
     stage.print("$ ");
     assert_eq!(stage.typed("secret").drawn(), "");
+}
+
+/// After a short loss of the connection the line stands as it stood, and the
+/// user sees it before typing on.
+#[test]
+fn a_line_that_is_still_there_after_a_detach_goes_on() {
+    let mut stage = Stage::at("bash", "$ ", true);
+    stage.echoed("ls").typed("x");
+    stage.engine.reset(true);
+    assert_eq!(stage.drawn(), "");
+    assert_eq!(stage.typed("y").drawn(), "", "no screen has come yet");
+    stage.engine.reset(true);
+    stage.print("").wait(200);
+    assert_eq!(stage.typed("a").drawn(), "a");
+    // Another program reads there now.
+    stage.engine.reset(true);
+    stage.shot.bracketed = false;
+    stage.print("\r\nCode: ").silent("bc");
+}
+
+/// Keys that were sent before the first screen stand for nothing on it.
+#[test]
+fn a_key_from_before_the_first_screen_is_no_proof() {
+    for typed in [" ", "d", "ord"] {
+        let mut engine = Engine::new();
+        let now = Duration::from_secs(1);
+        for c in typed.chars() {
+            engine.key(now, &text(c));
+        }
+        let mut shot = Shot::empty();
+        format!("Password{typed}").chars().for_each(|c| shot.put(c));
+        for (at, hint) in [Hint::default(), world::hint(true, "vim", &shot)]
+            .iter()
+            .enumerate()
+        {
+            let at = now + Duration::from_millis(100 * (at as u64 + 1));
+            assert!(engine.frame(at, &shot, *hint).is_ok());
+            engine.key(at, &text('x'));
+            assert!(engine.overlay().is_none(), "{typed}");
+        }
+    }
 }

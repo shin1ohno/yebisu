@@ -161,6 +161,8 @@ pub(crate) struct Echo {
     pub(crate) count: usize,
     /// Characters of them that stand before the caret.
     pub(crate) glyphs: usize,
+    /// One of them is neither a blank nor a mask: it was not there by chance.
+    pub(crate) telling: bool,
 }
 
 /// The most pending keys whose typed characters stand right before the caret
@@ -191,16 +193,19 @@ pub(crate) fn echoed(
             first => keys.get(first).and_then(|(_, sent)| *sent),
         };
         let whole = run.whole
-            && sent.is_none_or(|sent| {
+            && sent.is_some_and(|sent| {
                 // On its own row the caret went as far as the letters are
                 // wide: a key that never showed leaves them too short.
                 submitted.is_some() || sent.y != caret.y || sent.x + run.width == caret.x
             });
-        let fits = taken && run.glyphs > 0 && (whole || run.glyphs >= SURE);
+        // Where the caret was is not known for a key sent before the first
+        // screen: then nothing tells that its letter was put there since.
+        let fits = taken && sent.is_some() && run.glyphs > 0 && (whole || run.glyphs >= SURE);
         if fits && best.as_ref().is_none_or(|best| run.glyphs > best.glyphs) {
             best = Some(Echo {
                 count,
                 glyphs: run.glyphs,
+                telling: run.telling,
             });
         }
     }
@@ -216,6 +221,7 @@ struct Run {
     width: u16,
     /// Every letter typed since the last other key stands there.
     whole: bool,
+    telling: bool,
 }
 
 fn run(keys: &[(&Key, Option<Caret>)], line: &Line, count: usize) -> Run {
@@ -224,6 +230,7 @@ fn run(keys: &[(&Key, Option<Caret>)], line: &Line, count: usize) -> Run {
         glyphs: 0,
         width: 0,
         whole: true,
+        telling: false,
     };
     let mut at = line.caret.min(line.glyphs.len());
     while let Some(before) = run.first.checked_sub(1)
@@ -235,6 +242,7 @@ fn run(keys: &[(&Key, Option<Caret>)], line: &Line, count: usize) -> Run {
             match shown {
                 Some(shown) if shown.sym.as_str() == &*c.encode_utf8(&mut buffer) => {
                     run.glyphs += 1;
+                    run.telling |= !c.is_whitespace() && !crate::trust::mask(c);
                     run.width += u16::from(shown.width);
                     at -= 1;
                 }

@@ -70,6 +70,8 @@ pub(crate) struct Lock {
     born: Duration,
     /// It was trusted when another program began to read.
     shown: bool,
+    /// What its prompt allowed then.
+    was: Option<Trust>,
     /// The line is no longer on the screen; it is kept to tell when its
     /// submit was taken.
     gone: bool,
@@ -312,9 +314,15 @@ impl Engine {
     /// Forgets every pending key and guess, keeping what was learned about
     /// prompts only when `same_program`.
     pub fn reset(&mut self, same_program: bool) {
-        self.unlock();
         self.pending.clear();
         self.overlay = None;
+        if same_program && self.on_line() && self.front.editing() {
+            // The next screen tells whether the line is still there; nothing
+            // is drawn on it before.
+            self.withdraw();
+        } else {
+            self.unlock();
+        }
         if !same_program {
             self.learned = Learned::default();
             self.rtt = Rtt::default();
@@ -451,11 +459,13 @@ impl Engine {
         lock.gone = false;
         lock.base = draw::confirmed(&self.grid, lock.field, state);
         let id = lock.prompt.id;
-        let proof = self.pending.iter().take(count).any(|pending| {
-            matches!(pending.key, Key::Text(_))
-                && pending.edit.is_some()
-                && self.proves(now, pending)
-        });
+        // A letter that was erased again, or a screen that never changed,
+        // shows nothing.
+        let letters = self.pending.iter().take(count).rev();
+        let proof = (timely || !self.on_line())
+            && letters
+                .take_while(|pending| matches!(pending.key, Key::Text(_)))
+                .any(|pending| pending.edit.is_some() && self.proves(now, pending));
         if let Some(lock) = self.lock.as_mut().filter(|_| proof) {
             lock.proven = true;
             if lock.prompt.trust != Some(Trust::Never) {
@@ -516,6 +526,7 @@ impl Engine {
             &found.line,
             oldest..=newest,
         );
+        let telling = echo.as_ref().is_some_and(|echo| echo.telling);
         let (count, echoed) = match echo {
             _ if let Some(count) = self.emptied(&found, newest) => (count, 0),
             Some(echo) => (echo.count, echo.glyphs),
@@ -556,8 +567,9 @@ impl Engine {
             self.blame(count);
         }
         self.pending.drain(..count);
-        let proven = echoed > 0 || by_nature || known.is_some_and(|known| known.1);
-        if echoed > 0 {
+        let telling = telling && echoed > 0;
+        let proven = telling || by_nature || known.is_some_and(|known| known.1);
+        if telling {
             self.learned.echoed(prompt.id);
         }
         self.lock = Some(Lock {
@@ -572,6 +584,7 @@ impl Engine {
             missed: None,
             born: now,
             shown: false,
+            was: None,
             gone: false,
             folds: false,
             odd: false,
