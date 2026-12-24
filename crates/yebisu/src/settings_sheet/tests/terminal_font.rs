@@ -37,7 +37,9 @@ impl PlatformTextSystem for TwoFaces {
     }
     fn advance(&self, id: FontId, glyph: GlyphId) -> gpui::Result<Size<f32>> {
         let width = if id.0 >= PROPORTIONAL {
-            glyph.0 as f32
+            // A sans can have digits as wide as its M.
+            let zero = glyph.0 == u32::from('0');
+            if zero { 77. } else { glyph.0 as f32 }
         } else {
             600.
         };
