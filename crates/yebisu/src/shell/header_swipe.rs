@@ -23,8 +23,6 @@ pub(crate) struct HeaderSwipe {
     /// The tab as it was when the swipe began. Another one at the lift (the
     /// host moved the focus, a reconnect) makes the swipe do nothing.
     shown: Option<Pager>,
-    /// The tab strip's scroll, kept from frame to frame.
-    pub(in crate::shell) strip: ScrollHandle,
 }
 
 /// Whether a swipe that starts at `at` scrolls the tab strip.

@@ -214,3 +214,30 @@ fn input_shortcut_style_writes_both_controls_to_the_settings_store(cx: &mut Test
     drop(view);
     std::fs::remove_dir_all(root).unwrap_or_else(|error| panic!("{error}"));
 }
+
+/// herdr-app 964: the choice is saved and split AGENTS uses it.
+#[gpui::test]
+fn issue_964_group_agents_is_a_saved_choice(cx: &mut TestAppContext) {
+    use crate::settings::agent_groups::AgentGroups;
+    let root = store("agent-groups");
+    let host = SettingsHost::open(root.clone()).unwrap_or_else(|error| panic!("{error}"));
+    let (view, cx) = open_sheet(cx, Some(host));
+    wait_for_save(&view, cx);
+    press(cx, "settings-page-sidebar");
+    press(cx, "settings-agent-groups-Host");
+    wait_for_save(&view, cx);
+    assert_eq!(document(&root)["agent_groups"], "machine");
+    let again = SettingsHost::open(root.clone()).unwrap_or_else(|error| panic!("{error}"));
+    view.update(cx, |this, _| {
+        this.settings = Some(again);
+        this.shell.sidebar.agent_groups = AgentGroups::None;
+    });
+    wait_for_save(&view, cx);
+    view.read_with(cx, |this, _| {
+        assert_eq!(this.shell.sidebar.agent_groups, AgentGroups::Machine);
+    });
+    press(cx, "settings-agent-groups-None");
+    wait_for_save(&view, cx);
+    assert_eq!(document(&root).get("agent_groups"), None);
+    let _ = std::fs::remove_dir_all(root);
+}

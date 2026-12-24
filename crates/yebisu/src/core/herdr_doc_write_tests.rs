@@ -10,6 +10,9 @@ use crate::{
 };
 use serde_json::{Value, json};
 
+#[path = "herdr_doc_shared_tests.rs"]
+mod shared;
+
 /// Generous for a loaded shared host; the waits below are far shorter.
 const BOUND: Duration = Duration::from_secs(10);
 /// The two spaces of `two-spaces.json`, and the first one's first tab.
@@ -608,3 +611,7 @@ fn close_space_is_refused_where_nothing_can_be_written() {
     assert!(worker.host.doc().sets().is_empty());
     assert_eq!(listed(&worker.host, &["t1", "t2"]), [true, true]);
 }
+
+/// Reports about where a tab's terminal starts and which tab is drawn.
+#[path = "herdr_doc_write_tests/reports.rs"]
+mod reports;

@@ -7,10 +7,13 @@
 //! here. The iPad file keeps the iPad-only tabs and the iPad's own choice of
 //! space and tab (`doc_view`, decision 11), never document tabs.
 use super::{
-    DocCatalog, DocRows, DocSpace, SessionInfo, TabInfo,
+    DocCatalog, DocRows, DocSpace, SessionInfo, TabInfo, folder,
     herdr_doc::{Axis, Drawable, Intent, MigratedTab, SpaceView, TabView, View, new_id},
     herdr_doc_sync::{DocSnapshot, DocWriter, Read, WriteStats},
+    herdr_doc_twins,
+    openers::Openers,
     pane_tree::Node,
+    status::StatusMailbox,
     store::{Saved, Tab, Workspace},
 };
 use crate::shell::herdr2_frame::{names, session::one_line};
@@ -60,6 +63,8 @@ pub(super) struct DocTabs {
     /// The migration in flight: its new space, and the intents finished
     /// when it was queued (Design G).
     migrating: Option<(String, u64)>,
+    /// Which tab each new tab was opened from.
+    openers: Openers,
     /// A migration failed on this connection; the next one tries again.
     tried: bool,
 }
@@ -70,7 +75,7 @@ impl DocTabs {
     pub(super) fn take(&mut self, snapshot: DocSnapshot, workspace: &mut Workspace) -> bool {
         self.taken = match snapshot.read {
             Read::Readable(view) => Some(Taken::Readable {
-                view,
+                view: herdr_doc_twins::merged(view),
                 live: snapshot.live.into_iter().collect(),
                 busy: snapshot.busy.into_iter().collect(),
                 names: snapshot.names,
@@ -206,7 +211,8 @@ impl DocTabs {
             .ok_or(crate::Error::CoreState)?;
         let writer = writer.ok_or(crate::Error::CoreQueue)?;
         let (tab, pane) = (id("tb")?, id("p")?);
-        let terminal = run(backend, &space, &tab)?;
+        let folder = self.folder(backend, workspace);
+        let terminal = run(backend, (&space, &tab), folder.as_deref())?;
         workspace.keep.started(&terminal.address);
         writer.send(Intent::NewTab {
             space: space.clone(),
@@ -214,8 +220,59 @@ impl DocTabs {
             pane_id: pane,
             terminal: terminal.address,
         })?;
+        self.opened(&tab, workspace);
         workspace.doc_view.tabs.insert(space, tab);
         Ok(())
+    }
+
+    /// `tab` is opened from the drawn tab.
+    pub(super) fn opened(&mut self, tab: &str, workspace: &Workspace) {
+        let from = workspace.tabs.get(workspace.active);
+        self.openers.note(tab, from.map(|from| from.id.as_str()));
+    }
+
+    /// The drawn tab `closed`, once at `index`, is gone from `workspace`:
+    /// picks the tab in use, which the next read of the document keeps.
+    pub(super) fn closed(&mut self, closed: &str, index: usize, workspace: &mut Workspace) {
+        workspace.active = self.openers.after(closed, index, &workspace.tabs);
+        let Some(space) = workspace.doc_view.space.as_ref() else {
+            return;
+        };
+        if let (Some(chosen), Some(next)) = (
+            workspace.doc_view.tabs.get_mut(space),
+            workspace.tabs.get(workspace.active),
+        ) && chosen == closed
+        {
+            chosen.clone_from(&next.id);
+        }
+    }
+
+    /// The folder a terminal opened from the drawn tab starts in.
+    pub(super) fn folder(&self, backend: &CoreBackend, workspace: &Workspace) -> Option<String> {
+        let space = workspace.doc_view.space.as_deref();
+        let space = space.filter(|_| self.local.is_some());
+        let folder = space
+            .and_then(|id| self.space(id))
+            .map(|space| space.folder.as_str());
+        folder::in_use(backend, workspace, folder)
+    }
+
+    /// Names the iPad-only tabs as `statuses` last listed their terminals;
+    /// true when a name changed.
+    pub(super) fn label(&mut self, statuses: &StatusMailbox, workspace: &mut Workspace) -> bool {
+        match &mut self.local {
+            Some((tabs, _)) => statuses.label(tabs),
+            None => statuses.label(&mut workspace.tabs),
+        }
+    }
+
+    /// Whether a tab of a document space, or an iPad-only one, holds
+    /// `address`, and it ran when the document was last read.
+    pub(super) fn holds(&self, address: &str) -> bool {
+        let Some(Taken::Readable { live, .. }) = &self.taken else {
+            return false;
+        };
+        live.contains(address) && (self.is_local(address) || self.blocks().contains(address))
     }
 
     /// Herdr 2's New space (decision 10): a document space whose folder is
@@ -230,7 +287,7 @@ impl DocTabs {
             .filter(|_| self.view().is_some())
             .ok_or_else(|| crate::Error::Ssh(NO_DOCUMENT.into()))?;
         let (space, tab, pane) = (id("sp")?, id("tb")?, id("p")?);
-        let terminal = run(backend, &space, &tab)?;
+        let terminal = run(backend, (&space, &tab), None)?;
         workspace.keep.started(&terminal.address);
         writer.send(Intent::NewSpace {
             space_id: space.clone(),
@@ -627,12 +684,22 @@ impl DocTabs {
             let tabs = self.space_tabs(view, workspace);
             let chosen = workspace.doc_view.tabs.get(&view.id);
             let active = chosen
-                .and_then(|id| tabs.iter().position(|tab| tab.id == *id))
+                .map(|id| self.shown_for(id, &tabs, &workspace.tabs))
                 .unwrap_or(0);
-            (tabs, active)
+            // A drawn tab that is gone: the one shown for it is chosen now.
+            // A tab not drawn yet (a new one) stays chosen.
+            let gone = chosen.is_some_and(|id| {
+                workspace.tabs.iter().any(|tab| tab.id == *id)
+                    && !tabs.iter().any(|tab| tab.id == *id)
+            });
+            (tabs, active, gone)
         });
         match built {
-            Some((tabs, active)) => {
+            Some((tabs, active, gone)) => {
+                if gone && let (Some(space), Some(tab)) = (&space, tabs.get(active)) {
+                    let chosen = &mut workspace.doc_view.tabs;
+                    chosen.insert(space.clone(), tab.id.clone());
+                }
                 if self.local.is_none() {
                     self.local = Some((std::mem::take(&mut workspace.tabs), workspace.active));
                 }
@@ -650,11 +717,23 @@ impl DocTabs {
         }
     }
 
+    /// The place in `tabs` of the chosen tab `id`, or of the tab to show
+    /// for it: when it was drawn (in `before`) and is gone, as after a
+    /// close; when it is not drawn yet, the tab it was opened from.
+    fn shown_for(&self, id: &str, tabs: &[Tab], before: &[Tab]) -> usize {
+        let place = |tabs: &[Tab]| tabs.iter().position(|tab| tab.id == id);
+        place(tabs)
+            .or_else(|| place(before).map(|index| self.openers.after(id, index, tabs)))
+            .or_else(|| self.openers.place(id, tabs))
+            .unwrap_or(0)
+    }
+
     /// A tab per document tab with a live terminal: all its live terminals
     /// in depth-first order, as its own tree when that is terminals in rows
     /// and columns (N panes); any other tree is drawn one terminal at a time
-    /// and protected from changes (Design F). The pane focus and Zoom are
-    /// kept, and so is the direction of a tree yebisu cannot draw.
+    /// and protected from changes (Design F). The focus stays on its
+    /// terminal when panes come or go around it (herdr-app #1392), and Zoom
+    /// with it; so does the direction of a tree yebisu cannot draw.
     fn space_tabs(&self, view: &SpaceView, workspace: &Workspace) -> Vec<Tab> {
         let Some(Taken::Readable { live, .. }) = &self.taken else {
             return Vec::new();
@@ -678,10 +757,7 @@ impl DocTabs {
                 if ids.is_empty() || doc.id.is_empty() {
                     return None;
                 }
-                let kept = workspace
-                    .tabs
-                    .iter()
-                    .find(|tab| tab.id == doc.id && tab.layout.ids == ids);
+                let kept = workspace.tabs.iter().find(|tab| tab.id == doc.id);
                 Some(Tab {
                     id: doc.id.clone(),
                     label: tab_name(&doc.name, index),
@@ -714,9 +790,14 @@ fn drawn_layout(
         _ => kept.is_some_and(|saved| saved.vertical),
     };
     let protected = doc.drawable == Drawable::Not || !doc.writable;
+    let focused = kept
+        .and_then(|saved| saved.ids.get(saved.active))
+        .and_then(|focused| ids.iter().position(|id| id == focused));
+    // Its terminal left the tab: the pane now in its place.
+    let nearest = || kept.map_or(0, |saved| saved.active.min(ids.len() - 1));
     Saved {
-        active: kept.map_or(0, |saved| saved.active.min(ids.len() - 1)),
-        zoomed: kept.is_some_and(|saved| saved.zoomed) && ids.len() > 1,
+        active: focused.unwrap_or_else(nearest),
+        zoomed: kept.is_some_and(|saved| saved.zoomed) && focused.is_some() && ids.len() > 1,
         tree: tree.filter(|_| !protected && ids.len() > 1),
         protected,
         ids,
@@ -775,14 +856,16 @@ fn labels<'a>(space: &'a str, tab: &'a str) -> BTreeMap<&'static str, &'a str> {
 
 fn run(
     backend: &CoreBackend,
-    space: &str,
-    tab: &str,
+    (space, tab): (&str, &str),
+    folder: Option<&str>,
 ) -> crate::Result<sheprd_core_client::wire::Terminal> {
-    Ok(backend.core().run(&Run {
+    let run = Run {
+        cwd: folder,
         keep: true,
         labels: labels(space, tab),
         ..Run::default()
-    })?)
+    };
+    folder::run(backend, &run)
 }
 
 /// The drawn tab's id and panes, to tell whether it must attach again.
@@ -790,6 +873,14 @@ pub(super) fn drawn(workspace: &Workspace) -> Option<(String, Vec<String>)> {
     let tab = workspace.tabs.get(workspace.active)?;
     let ids = tab.layout.ids.iter().map(|id| id.as_str().to_owned());
     Some((tab.id.clone(), ids.collect()))
+}
+
+/// How the drawn tab's panes share the frame: its tree, or one pane alone.
+/// Panes that stay in the same order can still be given other sizes by
+/// another app (herdr-app #1696).
+pub(super) fn arranged(workspace: &Workspace) -> Option<(Option<Node>, bool, bool)> {
+    let layout = &workspace.tabs.get(workspace.active)?.layout;
+    Some((layout.layout(), layout.zoomed, layout.protected))
 }
 
 /// Design E: a named tab shows its name, an unnamed one its position.

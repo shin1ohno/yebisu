@@ -732,3 +732,15 @@ fn hint_native_menu_refreshes_after_read_and_omits_unbound_and_disconnected_keys
 
 #[path = "native_menus_palette_tests.rs"]
 mod palette_parity;
+
+#[test]
+fn the_menu_bar_offers_leave_demo_and_names_the_demo() {
+    let scope = MenuScope {
+        host: yebisu_parity::demo::HOST.into(),
+        space: None,
+    };
+    let menus = host_menu_rows(&scope, "", &ChromeState::default(), true);
+    let rows = format!("{menus:?}");
+    assert!(rows.contains("\"Leave demo\""), "{rows}");
+    assert!(rows.contains("Reconnect — Demo herd"), "{rows}");
+}

@@ -12,6 +12,8 @@ mod layout;
 #[allow(dead_code)]
 mod mod_view;
 #[cfg(any(target_os = "ios", test))]
+mod persist;
+#[cfg(any(target_os = "ios", test))]
 mod setup;
 pub use error::{Error, Result};
 #[cfg(any(target_os = "ios", test))]

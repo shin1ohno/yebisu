@@ -2,7 +2,7 @@
 use crate::shell::text_size::TextPoints as _;
 use crate::{
     app::Smoke,
-    settings::{SaveStatus, Values, sidebar_density::SidebarDensity},
+    settings::{SaveStatus, Values, agent_groups::AgentGroups, sidebar_density::SidebarDensity},
     settings_pages::{
         Page,
         choices::{self, Choice},
@@ -582,7 +582,26 @@ impl Smoke {
                 })),
             );
         }
-        choice_row("Board", None, options).into_any_element()
+        let mut groups = segments("Group agents");
+        for by in AgentGroups::ALL {
+            groups = groups.child(
+                segment(
+                    format!("settings-agent-groups-{}", by.label()),
+                    by.label(),
+                    values.agent_groups == by,
+                    enabled,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let mut values = this.settings_values();
+                    values.agent_groups = by;
+                    this.apply_settings(values, cx);
+                })),
+            );
+        }
+        div()
+            .child(choice_row("Board", None, options))
+            .child(choice_row("Group agents", None, groups))
+            .into_any_element()
     }
 
     /// The build, zoom and window sizes at the top of About. Read each time

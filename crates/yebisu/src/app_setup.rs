@@ -45,6 +45,10 @@ impl Smoke {
         if let Ok(Reply::Deleted(hosts, deleted)) = &result {
             self.hosts_after_delete(hosts, deleted);
         }
+        let failed = self.setup.load_failed;
         self.setup.apply(result);
+        if failed && !self.setup.load_failed {
+            self.shell.hosts_sheet.hosts_known_again();
+        }
     }
 }

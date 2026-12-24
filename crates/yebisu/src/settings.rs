@@ -1,9 +1,11 @@
 //! Container-local draft ownership. Disk work is serialized off the UI thread.
+pub(crate) mod agent_groups;
 pub(crate) mod font;
 pub(crate) mod input_options;
 pub(crate) mod key_ops;
 pub(crate) mod key_rows;
 pub(crate) mod sidebar_density;
+pub(crate) mod sidebar_view;
 mod store;
 mod text_scale;
 mod worker;
@@ -35,6 +37,10 @@ pub(crate) struct Values {
     pub reconnect_automatic: bool,
     // Design fidelity plan Wave 0a: Settings › Sidebar, see sidebar_density.rs.
     pub sidebar_density: sidebar_density::SidebarDensity,
+    // The Hosts / Inbox switch, see sidebar_view.rs.
+    pub sidebar_view: sidebar_view::SidebarView,
+    pub agent_groups: agent_groups::AgentGroups,
+    pub hosts_folded: bool,
     pub text_scale: crate::text_scale::TextScale,
 }
 
@@ -56,6 +62,9 @@ impl Default for Values {
             caret_anchor: false,
             reconnect_automatic: true,
             sidebar_density: sidebar_density::SidebarDensity::default(),
+            sidebar_view: sidebar_view::SidebarView::default(),
+            agent_groups: Default::default(),
+            hosts_folded: false,
             text_scale: Default::default(),
         }
     }
@@ -73,6 +82,7 @@ struct Edited {
     board_hidden: bool,
     drag_select: bool,
     copy_on_select: bool,
+    agent_groups: bool,
     text_scale: bool,
     // One flag per input_options::FIELDS entry, in that order.
     choices: [bool; input_options::FIELDS.len()],
@@ -215,6 +225,8 @@ impl SettingsHost {
             }
             if !self.loaded {
                 self.edited_before_load.drag_select |= self.draft.drag_select != values.drag_select;
+                self.edited_before_load.agent_groups |=
+                    self.draft.agent_groups != values.agent_groups;
                 self.edited_before_load.copy_on_select |=
                     self.draft.copy_on_select != values.copy_on_select;
                 for (edited, field) in self
@@ -280,6 +292,9 @@ impl SettingsHost {
                             }
                             if !self.edited_before_load.copy_on_select {
                                 self.draft.copy_on_select = values.copy_on_select;
+                            }
+                            if !self.edited_before_load.agent_groups {
+                                self.draft.agent_groups = values.agent_groups;
                             }
                             if !self.edited_before_load.text_scale {
                                 self.draft.text_scale = values.text_scale;

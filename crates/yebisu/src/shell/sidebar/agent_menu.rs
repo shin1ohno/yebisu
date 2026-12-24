@@ -1,10 +1,10 @@
 //! The AGENTS row's menu (SH1-347): a long press, a secondary click (a
 //! trackpad's two-finger tap) and a Control-click open the same menu.
 //!
-//! The items depend on the row's Herdr: Herdr 1 lists Open, Pin and
-//! Rename; Herdr 2 lists Open only, run through the row's own
-//! `open_herdr2_row` (Herdr 2 pins are not implemented and its panes are
-//! not renamed, `shell/rename/herdr2.rs`).
+//! Both Herdrs list Open, Pin, the read mark and Send Esc: every action of a
+//! row's swipe is here too (docs/parity.md). Rename is Herdr 1's only; Herdr
+//! 2's panes are not renamed (`shell/rename/herdr2.rs`), and its Open runs
+//! through the row's own `open_herdr2_row`.
 use super::{AgentIdentity, long_press::AGENT_MENU_WIDTH, view::SidebarTap};
 use crate::shell::text_size::TextPoints as _;
 use crate::{
@@ -12,11 +12,13 @@ use crate::{
     shell::{
         HerdrKind,
         herdr2_frame::sidebar::CoreRow,
+        inbox::actions::AgentTarget,
         rename::{RenameAnchor, RenameObject},
         style::{color, metric, radius, shadow, text},
     },
 };
 use gpui::{AnyElement, Context, Pixels, Point, anchored, deferred, div, prelude::*, px, rgb};
+use yebisu_parity::inbox::Action;
 
 /// An open agent menu: the row's identity and tap as drawn, and where the
 /// press was (window coordinates).
@@ -25,6 +27,8 @@ pub(crate) struct AgentMenu {
     pub(crate) id: AgentIdentity,
     pub(crate) tap: SidebarTap,
     pub(crate) at: Point<Pixels>,
+    /// `AgentTarget::epoch` of the drawn row.
+    pub(crate) epoch: String,
 }
 
 /// One item of an agent menu.
@@ -34,6 +38,17 @@ pub(crate) enum AgentMenuItem {
     Pin,
     Unpin,
     Rename,
+    MarkRead,
+    MarkUnread,
+    SendEsc,
+}
+
+/// The read mark's item for a row: none when nothing has finished yet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ReadItem {
+    Read,
+    Unread,
+    None,
 }
 
 impl AgentMenuItem {
@@ -44,25 +59,35 @@ impl AgentMenuItem {
             Self::Pin => "pin",
             Self::Unpin => "unpin",
             Self::Rename => "rename",
+            Self::MarkRead => "mark-read",
+            Self::MarkUnread => "mark-unread",
+            Self::SendEsc => "send-esc",
         }
     }
 }
 
-/// The items an agent row of `kind` lists, in order. Herdr 2 carries out
-/// Open only (SH1-347 Q1).
-pub(crate) fn agent_menu_items(kind: HerdrKind, pinned: bool) -> Vec<AgentMenuItem> {
-    match kind {
-        HerdrKind::Herdr1 => vec![
-            AgentMenuItem::Open,
-            if pinned {
-                AgentMenuItem::Unpin
-            } else {
-                AgentMenuItem::Pin
-            },
-            AgentMenuItem::Rename,
-        ],
-        HerdrKind::Herdr2 => vec![AgentMenuItem::Open],
-    }
+/// The items an agent row of `kind` lists, in order.
+pub(crate) fn agent_menu_items(
+    kind: HerdrKind,
+    pinned: bool,
+    read: ReadItem,
+) -> Vec<AgentMenuItem> {
+    let pin = if pinned {
+        AgentMenuItem::Unpin
+    } else {
+        AgentMenuItem::Pin
+    };
+    let read = match read {
+        ReadItem::Read => Some(AgentMenuItem::MarkRead),
+        ReadItem::Unread => Some(AgentMenuItem::MarkUnread),
+        ReadItem::None => None,
+    };
+    [AgentMenuItem::Open, pin]
+        .into_iter()
+        .chain((kind == HerdrKind::Herdr1).then_some(AgentMenuItem::Rename))
+        .chain(read)
+        .chain([AgentMenuItem::SendEsc])
+        .collect()
 }
 
 fn button(id: &'static str, label: &'static str) -> gpui::Stateful<gpui::Div> {
@@ -122,7 +147,7 @@ impl Smoke {
             SidebarTap::Agent { boot, .. } => boot.as_str(),
             _ => "",
         };
-        let pinned = self.shell.sidebar.is_agent_pinned(&menu.id, boot);
+        let items = self.agent_items(&menu.id, boot);
         serde_json::json!({
             "kind": match menu.id.kind {
                 HerdrKind::Herdr1 => "herdr1",
@@ -130,19 +155,28 @@ impl Smoke {
             },
             "host": menu.id.host,
             "pane": menu.id.pane,
-            "items": agent_menu_items(menu.id.kind, pinned)
+            "items": items
                 .into_iter()
                 .map(AgentMenuItem::name)
                 .collect::<Vec<_>>(),
         })
     }
 
+    fn agent_items(&self, id: &AgentIdentity, boot: &str) -> Vec<AgentMenuItem> {
+        let read = if self.inbox_row(id).is_some_and(|row| row.unread) {
+            ReadItem::Read
+        } else if self.can_mark_unread(id) {
+            ReadItem::Unread
+        } else {
+            ReadItem::None
+        };
+        let pinned = self.shell.sidebar.is_agent_pinned(id, boot);
+        agent_menu_items(id.kind, pinned, read)
+    }
+
     pub(super) fn render_agent_menu(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let menu = self.shell.sidebar.agent_menu.clone()?;
-        let list = match menu.id.kind {
-            HerdrKind::Herdr2 => self.core_agent_menu(&menu, cx),
-            HerdrKind::Herdr1 => self.herdr1_agent_menu(&menu, cx)?,
-        };
+        let list = self.agent_menu_panel(&menu, cx)?;
         Some(
             deferred(anchored().position(menu.at).snap_to_window().child(list))
                 .with_priority(1)
@@ -176,121 +210,66 @@ impl Smoke {
             ))
     }
 
-    /// Herdr 2's menu: Open only.
-    fn core_agent_menu(&mut self, menu: &AgentMenu, cx: &mut Context<Self>) -> AnyElement {
-        let tap = menu.tap.clone();
-        let mut list = Self::agent_menu_list(cx);
-        for item in agent_menu_items(HerdrKind::Herdr2, false) {
-            if item == AgentMenuItem::Open {
-                let tap = tap.clone();
-                list = list.child(Self::open_button().on_click(cx.listener(
-                    move |this, _, window, cx| {
-                        this.shell.sidebar.agent_menu = None;
-                        crate::qa_ax::count("agent_menu_open");
-                        window.dismiss_virtual_keyboard();
-                        if let Err(error) = this.open_core_agent(&tap, cx) {
-                            this.terminal.live.status = error.to_string();
-                        }
-                        cx.notify();
-                    },
-                )));
-            }
-        }
-        list.into_any_element()
-    }
-
-    /// Herdr 1's menu: Open, Pin or Unpin, Rename…, as before SH1-347.
-    fn herdr1_agent_menu(
-        &mut self,
-        menu: &AgentMenu,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+    fn agent_menu_panel(&mut self, menu: &AgentMenu, cx: &mut Context<Self>) -> Option<AnyElement> {
         let SidebarTap::Agent {
             boot, generation, ..
         } = &menu.tap
         else {
             return None;
         };
-        let pinned = self.shell.sidebar.is_agent_pinned(&menu.id, boot);
-        let rename = self.rename_target(RenameObject::Pane(menu.id.pane.clone()));
-        let unavailable = rename
-            .as_ref()
-            .map_or(Some(crate::shell::rename::NOT_CONNECTED), |target| {
-                self.rename_unavailable(target)
-            });
-        let tap = menu.tap.clone();
-        let boot = boot.clone();
-        let generation = *generation;
-        let id = menu.id.clone();
+        let items = self.agent_items(&menu.id, boot);
+        let rename = (menu.id.kind == HerdrKind::Herdr1)
+            .then(|| self.rename_target(RenameObject::Pane(menu.id.pane.clone())))
+            .flatten();
+        let unavailable = items.contains(&AgentMenuItem::Rename).then(|| {
+            rename
+                .as_ref()
+                .map_or(Some(crate::shell::rename::NOT_CONNECTED), |target| {
+                    self.rename_unavailable(target)
+                })
+        });
+        let unavailable = unavailable.flatten();
+        let target = AgentTarget {
+            id: menu.id.clone(),
+            boot: boot.clone(),
+            generation: *generation,
+            epoch: menu.epoch.clone(),
+        };
         let mut list = Self::agent_menu_list(cx);
-        for item in agent_menu_items(HerdrKind::Herdr1, pinned) {
-            list = match item {
-                AgentMenuItem::Open => {
-                    let tap = tap.clone();
-                    list.child(Self::open_button().on_click(cx.listener(
-                        move |this, _, window, cx| {
-                            this.shell.sidebar.agent_menu = None;
-                            crate::qa_ax::count("agent_menu_open");
-                            this.tap_row(tap.clone(), window, cx);
-                        },
-                    )))
-                }
-                AgentMenuItem::Pin | AgentMenuItem::Unpin => {
-                    let (id, boot) = (id.clone(), boot.clone());
-                    list.child(
-                        button(
-                            "sidebar-agent-pin",
-                            if item == AgentMenuItem::Unpin {
-                                "Unpin Agent"
-                            } else {
-                                "Pin Agent"
-                            },
-                        )
-                        .relative()
+        for item in items {
+            let mut act = |action| Self::action_button(item, target.clone(), action, cx);
+            list = list.child(match item {
+                AgentMenuItem::Open => Self::agent_open_button(menu, cx),
+                AgentMenuItem::Pin => act(Some(Action::Pin)),
+                AgentMenuItem::Unpin => act(Some(Action::Unpin)),
+                AgentMenuItem::MarkRead => act(Some(Action::MarkRead)),
+                AgentMenuItem::MarkUnread => act(None),
+                AgentMenuItem::SendEsc => act(Some(Action::SendEsc)),
+                AgentMenuItem::Rename => {
+                    let rename = rename.clone();
+                    button("sidebar-agent-rename", "Rename…")
+                        .text_color(rgb(if unavailable.is_some() {
+                            color::DISABLED
+                        } else {
+                            color::TEXT
+                        }))
                         .children(crate::qa_ax::mark(
-                            crate::qa_ax::ids::SIDEBAR_AGENT_PIN,
-                            "Pin agent",
+                            crate::qa_ax::ids::SIDEBAR_AGENT_RENAME,
+                            "Rename agent",
                         ))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.shell.sidebar.agent_menu = None;
-                            if let Err(error) =
-                                this.toggle_sidebar_agent_pin(id.clone(), &boot, generation, cx)
-                            {
-                                this.terminal.live.status = error.to_string();
+                            match rename.clone() {
+                                Some(target) => this.begin_rename(target, RenameAnchor::AgentRow),
+                                None => {
+                                    this.terminal.live.status =
+                                        crate::shell::rename::NOT_CONNECTED.into();
+                                }
                             }
                             cx.notify();
-                        })),
-                    )
+                        }))
                 }
-                AgentMenuItem::Rename => {
-                    let rename = rename.clone();
-                    list.child(
-                        button("sidebar-agent-rename", "Rename…")
-                            .text_color(rgb(if unavailable.is_some() {
-                                color::DISABLED
-                            } else {
-                                color::TEXT
-                            }))
-                            .children(crate::qa_ax::mark(
-                                crate::qa_ax::ids::SIDEBAR_AGENT_RENAME,
-                                "Rename agent",
-                            ))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.shell.sidebar.agent_menu = None;
-                                match rename.clone() {
-                                    Some(target) => {
-                                        this.begin_rename(target, RenameAnchor::AgentRow)
-                                    }
-                                    None => {
-                                        this.terminal.live.status =
-                                            crate::shell::rename::NOT_CONNECTED.into();
-                                    }
-                                }
-                                cx.notify();
-                            })),
-                    )
-                }
-            };
+            });
         }
         let list = list.children(unavailable.map(|why| {
             div()
@@ -301,5 +280,81 @@ impl Smoke {
                 .child(why)
         }));
         Some(list.into_any_element())
+    }
+
+    fn agent_open_button(menu: &AgentMenu, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+        let (tap, kind) = (menu.tap.clone(), menu.id.kind);
+        Self::open_button().on_click(cx.listener(move |this, _, window, cx| {
+            this.shell.sidebar.agent_menu = None;
+            crate::qa_ax::count("agent_menu_open");
+            match kind {
+                HerdrKind::Herdr1 => {
+                    this.tap_row(tap.clone(), window, cx);
+                    if this.terminal.navigating.is_some() {
+                        this.close_list_over_terminal();
+                    }
+                }
+                HerdrKind::Herdr2 => {
+                    window.dismiss_virtual_keyboard();
+                    match this.open_core_agent(&tap, cx) {
+                        Ok(()) => this.close_list_over_terminal(),
+                        Err(error) => this.terminal.live.status = error.to_string(),
+                    }
+                    cx.notify();
+                }
+            }
+        }))
+    }
+
+    /// An item that does what a swipe of the row does; `None` marks unread,
+    /// which no swipe does.
+    fn action_button(
+        item: AgentMenuItem,
+        target: AgentTarget,
+        action: Option<Action>,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        use crate::qa_ax::ids;
+        let (id, label, qa) = match item {
+            AgentMenuItem::Unpin => (
+                "sidebar-agent-pin",
+                "Unpin Agent",
+                crate::qa_ax::mark(ids::SIDEBAR_AGENT_PIN, "Unpin Agent"),
+            ),
+            AgentMenuItem::MarkRead => (
+                "sidebar-agent-read",
+                "Mark Read",
+                crate::qa_ax::mark(ids::SIDEBAR_AGENT_READ, "Mark Read"),
+            ),
+            AgentMenuItem::MarkUnread => (
+                "sidebar-agent-read",
+                "Mark Unread",
+                crate::qa_ax::mark(ids::SIDEBAR_AGENT_READ, "Mark Unread"),
+            ),
+            AgentMenuItem::SendEsc => (
+                "sidebar-agent-esc",
+                "Send Esc",
+                crate::qa_ax::mark(ids::SIDEBAR_AGENT_ESC, "Send Esc"),
+            ),
+            _ => (
+                "sidebar-agent-pin",
+                "Pin Agent",
+                crate::qa_ax::mark(ids::SIDEBAR_AGENT_PIN, "Pin Agent"),
+            ),
+        };
+        button(id, label)
+            .relative()
+            .children(qa)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.shell.sidebar.agent_menu = None;
+                let done = match action {
+                    Some(action) => this.run_agent_action(&target, action, cx),
+                    None => this.mark_agent_unread(&target, cx),
+                };
+                if let Err(error) = done {
+                    this.terminal.live.status = error.to_string();
+                }
+                cx.notify();
+            }))
     }
 }

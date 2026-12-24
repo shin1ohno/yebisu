@@ -9,7 +9,7 @@
 use super::{active::Active, active_layout_mut};
 use crate::core::{
     doc_tabs::DocTabs,
-    ended,
+    ended, folder,
     herdr_doc::Intent,
     herdr_doc_sync::DocWriter,
     pane_tree::{self, Axis, Direction, Node},
@@ -64,7 +64,7 @@ impl Panes<'_> {
         direction: Option<bool>,
     ) -> crate::Result<Done> {
         // A document tab splits with its labels, or not at all.
-        let spawn = match self.doc.split_spawn(workspace) {
+        let mut spawn = match self.doc.split_spawn(workspace) {
             Ok(spawn) => spawn,
             Err(error) => return Ok(Done::Refused(error.to_string())),
         };
@@ -80,6 +80,7 @@ impl Panes<'_> {
         if !self.doc.drawing_space() && !self.room_for_one_more(workspace) {
             return Ok(Done::Refused(FULL.into()));
         }
+        spawn.cwd = self.doc.folder(self.backend, workspace).map(Into::into);
         let Some(saved) = active_layout_mut(workspace) else {
             return Ok(Done::Nothing);
         };
@@ -90,7 +91,7 @@ impl Panes<'_> {
                 .and_then(|tree| tree.parent_axis(target.as_str()))
                 .unwrap_or(Axis::from_vertical(saved.vertical)),
         };
-        let info = self.backend.spawn(&spawn)?;
+        let info = folder::spawn(self.backend, &spawn)?;
         let mut next = saved.clone();
         if !next.split(info.id.clone(), axis) {
             return Ok(Done::Refused("Herdr 2 could not place the new pane".into()));
@@ -285,6 +286,7 @@ impl Panes<'_> {
 pub(super) fn close_tab(
     backend: &CoreBackend,
     workspace: &mut Workspace,
+    doc: &mut DocTabs,
     active: &mut Active,
     (id, size, column): (&str, Size, Option<ColumnMetrics>),
     error: &mut Option<String>,
@@ -311,7 +313,7 @@ pub(super) fn close_tab(
         if index < workspace.active {
             workspace.active -= 1;
         } else if index == workspace.active {
-            workspace.active = index.min(workspace.tabs.len().saturating_sub(1));
+            doc.closed(id, index, workspace);
         }
     } else {
         saved.active = saved

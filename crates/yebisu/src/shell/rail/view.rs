@@ -2,7 +2,7 @@
 //! `rail.rs` and `rail_badges.rs`; this file only draws them.
 use super::{
     DIVIDER_WIDTH, EDGE_PAD, FOOTER_BUTTON_HEIGHT, HOST_DIVIDER_MARGIN, ITEM_GAP,
-    RAIL_FOOTER_HEIGHT, RailHost, RailItem, RailItemKind, RailMetrics, RailSpace,
+    RAIL_FOOTER_HEIGHT, RailHost, RailItem, RailItemKind, RailMetrics, RailSpace, RailTarget,
     icons::{RailIcon, icon},
     menu::long_press_layer,
     rail_items, rail_metrics,
@@ -14,17 +14,21 @@ use crate::{
     layout::RAIL_WIDTH,
     shell::{
         HerdrKind,
+        inbox::view::dot,
         rail_badges::{
             BADGE_MIN_WIDTH, BUTTON_WIDTH, BadgeTexts, DOT_SIZE, RailBadges, badge_spans,
             badge_texts, rail_badges,
         },
-        sidebar::{agent_icon, icons::Icon as SidebarIcon},
+        sidebar::{agent_icon, icons::Icon as SidebarIcon, long_press::control_click},
         sidebar_status::from_agent_status,
         style::{color, metric, radius, weight},
     },
     terminal_view::TerminalView,
 };
-use gpui::{AnyElement, Context, Div, Role, Stateful, div, font, prelude::*, px, rgb};
+use gpui::{
+    AnyElement, Context, Div, MouseButton, MouseDownEvent, Role, Stateful, div, font, prelude::*,
+    px, rgb,
+};
 
 // Rail.dc.html:30, :41.
 const ROW_CONTENT_GAP: f32 = 4.0;
@@ -157,6 +161,7 @@ impl Smoke {
         self.rail_names(&mut agents);
         let measure = badge_measure(cx, metrics.badge_pt);
         self.record_rail_badges(&items, &measure);
+        let unread_agents = self.unread_agents();
         let list = div()
             .id("rail-list")
             .flex()
@@ -182,7 +187,17 @@ impl Smoke {
             .when(!agents.is_empty(), |list| {
                 list.child(divider())
                     .children(agents.iter().enumerate().map(|(index, item)| {
-                        rail_item(items.len() + index + 1, item, &metrics, &measure, cx)
+                        let index = items.len() + index + 1;
+                        let row = rail_item(index, item, &metrics, &measure, cx);
+                        let new = matches!(&item.target, RailTarget::Agent { id, .. } if unread_agents.contains(id));
+                        div().relative().child(row).when(new, |row| {
+                            row.child(
+                                dot(metric::SMALL_DOT)
+                                    .debug_selector(move || format!("rail-item-{index}-unread"))
+                                    .top(px(BADGE_TOP))
+                                    .left(px(EDGE_PAD)),
+                            )
+                        })
                     }))
             })
             .child(self.shell.indicators.rail.thumb());
@@ -192,6 +207,23 @@ impl Smoke {
             // The window-controls regression observes the first interactive rail item.
             .debug_selector(|| "rail-item-0".to_owned())
             .on_click(cx.listener(|this, _, _, cx| this.open_new_space(cx)));
+        let unread = crate::shell::inbox::view::count(self.inbox_unread());
+        let inbox_control = rail_button("rail-inbox", "Inbox", RailIcon::Inbox, true)
+            .relative()
+            .aria_label(match &unread {
+                Some(count) => format!("Inbox, {count} unread"),
+                None => "Inbox".to_owned(),
+            })
+            .children(unread.map(|count| {
+                let width = measure(&count) + 2. * ROW_CONTENT_GAP;
+                let left = BUTTON_WIDTH - width.max(BADGE_MIN_WIDTH) - ROW_CONTENT_GAP;
+                let span = (left, BUTTON_WIDTH - ROW_CONTENT_GAP);
+                div()
+                    .debug_selector(|| "rail-inbox-count".to_owned())
+                    .child(badge(&count, span, color::UNREAD, &metrics))
+            }))
+            .children(crate::qa_ax::mark(crate::qa_ax::ids::RAIL_INBOX, "Inbox"))
+            .on_click(cx.listener(|this, _, _, cx| this.open_inbox_from_rail(cx)));
         div()
             .id("rail")
             .role(Role::Group)
@@ -214,6 +246,7 @@ impl Smoke {
                     .items_center()
                     .gap(px(ITEM_GAP))
                     .child(header_control)
+                    .child(inbox_control)
                     .child(divider().debug_selector(|| "rail-header-rule".to_owned())),
             )
             .child(list)
@@ -391,6 +424,7 @@ fn rail_item(
         None => div().border_2().border_color(rgb(color::MUTED)),
     };
     let target = item.target.clone();
+    let pressed = item.clone();
     div()
         .id(("rail-item", index))
         .debug_selector(move || format!("rail-item-{index}"))
@@ -473,7 +507,21 @@ fn rail_item(
                 ))
             },
         )
-        .on_click(cx.listener(move |this, _, window, cx| {
+        .on_mouse_down(
+            MouseButton::Right,
+            cx.listener({
+                let item = item.clone();
+                move |this, event: &MouseDownEvent, _, cx| {
+                    this.open_rail_menu(&item, event.position, cx);
+                    cx.stop_propagation();
+                }
+            }),
+        )
+        .on_click(cx.listener(move |this, event, window, cx| {
+            if let Some(at) = control_click(event) {
+                this.open_rail_menu(&pressed, at, cx);
+                return;
+            }
             this.open_rail_target(&target, window, cx);
             cx.notify();
         }))

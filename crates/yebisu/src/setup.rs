@@ -56,6 +56,9 @@ pub(crate) struct Setup {
     pub(crate) loading: bool,
     /// The startup Load answered (with hosts or with an error).
     pub(crate) loaded: bool,
+    /// The saved hosts could not be read: `hosts` is empty because they are
+    /// unknown, not because there are none. Until any later read succeeds.
+    pub(crate) load_failed: bool,
 }
 
 #[cfg(any(target_os = "ios", test))]
@@ -425,7 +428,8 @@ impl Setup {
 
     #[cfg(any(target_os = "ios", test))]
     pub(crate) fn host_name(&self, target: &str) -> HostName {
-        HostName::with_saved(target, self.saved_name(target))
+        let demo = crate::shell::demo::name(target);
+        HostName::with_saved(target, self.saved_name(target).or(demo))
     }
 
     /// The saved options of `target`, if it has any.
@@ -435,6 +439,7 @@ impl Setup {
     }
 
     fn set_hosts(&mut self, hosts: SavedHosts) {
+        self.load_failed = false;
         self.target = hosts.selected;
         self.hosts = hosts.targets;
         self.host_names = hosts.names;
@@ -445,6 +450,7 @@ impl Setup {
         self.busy = false;
         if std::mem::take(&mut self.loading) {
             self.loaded = true;
+            self.load_failed = reply.is_err();
         }
         match reply {
             Err(e) => {

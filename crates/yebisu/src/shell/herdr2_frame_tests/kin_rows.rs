@@ -55,8 +55,8 @@ fn named(lines: &[AgentLine]) -> Vec<(&str, &str)> {
         .collect()
 }
 
-/// A tab the person named is called so, as on the desktop; one that only
-/// has a number is called by its agent's own title.
+/// The name a person gave the tab comes first, as on the desktop, then what
+/// the agent does; a tab that only has a number adds nothing.
 #[test]
 fn issue_1542_an_agent_alone_in_a_named_tab_shows_the_tabs_name() {
     let doc = readable(
@@ -77,7 +77,10 @@ fn issue_1542_an_agent_alone_in_a_named_tab_shows_the_tabs_name() {
     let catalog = [session("default", Vec::new(), Some(doc))];
     let statuses = [raw("t1", Some("working")), raw("t2", Some("working"))];
     let (_, lines) = content(&catalog, &statuses, &SessionFacts::default());
-    assert_eq!(named(&lines), [("t1", "VM switch"), ("t2", "agent t2")]);
+    assert_eq!(
+        named(&lines),
+        [("t1", "VM switch · agent t1"), ("t2", "agent t2")]
+    );
 }
 
 /// Two agents in one tab keep their own titles, named tab or not, on both

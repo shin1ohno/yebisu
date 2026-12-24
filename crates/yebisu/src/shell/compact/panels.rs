@@ -57,11 +57,14 @@ impl Smoke {
                         .blur_radius(px(SIDEBAR_SHADOW_BLUR)),
                     ])
                     .child(self.compact_sidebar_header(cx))
+                    .child(self.render_sidebar_switch(cx))
                     .child(
                         div()
                             .id("shell-compact-sidebar-list")
                             .flex_1()
                             .min_h_0()
+                            // A sideways swipe on a row must not scroll the list.
+                            .restrict_scroll_to_axis()
                             .overflow_y_scroll()
                             .track_scroll(self.shell.indicators.compact_sidebar.handle())
                             // A sideways swipe on a row is the row's own.
@@ -124,6 +127,11 @@ impl Smoke {
     }
 
     pub(super) fn render_compact_tabs(&self, cx: &mut Context<Self>) -> AnyElement {
+        self.shell
+            .single_pane
+            .compact
+            .reveal
+            .apply(self.shell.indicators.compact_tabs.handle(), cx);
         let host = self.terminal.reconnect.target.clone();
         let generation = self.terminal.link.generation;
         let core = self.terminal.core_mode;

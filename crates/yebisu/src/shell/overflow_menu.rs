@@ -244,18 +244,18 @@ impl Smoke {
         let mut rows = Vec::new();
         let map = entry(OverflowItem::PaneMap, state.connected, NOT_CONNECTED);
         let entries = menu_entries_for_frame(&state, compact_top.is_some());
-        let sizes = herdr2.then(|| {
-            let fit = self
-                .terminal
-                .live
-                .watching
-                .then(|| entry(OverflowItem::FitTab, state.connected, NOT_CONNECTED));
-            let keep = entry(OverflowItem::KeepSize, state.connected, NOT_CONNECTED);
-            fit.into_iter().chain([keep])
-        });
-        let entries = std::iter::once(map)
-            .chain(sizes.into_iter().flatten())
-            .chain(entries);
+        let own = |item| entry(item, state.connected, NOT_CONNECTED);
+        let fit = (herdr2 && self.terminal.live.watching).then(|| own(OverflowItem::FitTab));
+        // Rarely used, so it moves no other row.
+        let keep = herdr2.then(|| own(OverflowItem::KeepSize));
+        // Beside Next pane, with the other pane controls.
+        let at = entries
+            .iter()
+            .position(|row| row.item == OverflowItem::NextPane)
+            .map_or(0, |next| next + 1);
+        let mut entries = entries;
+        entries.insert(at, map);
+        let entries = fit.into_iter().chain(entries).chain(keep);
         for mut menu_entry in entries {
             let item = menu_entry.item;
             if item == OverflowItem::CommandPalette {

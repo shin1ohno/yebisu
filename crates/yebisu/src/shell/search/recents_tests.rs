@@ -1,6 +1,7 @@
 //! The recent terminals and folded agents survive a restart, and a file that
 //! cannot be read costs neither.
 use super::*;
+use std::fs;
 
 fn root(test: &str) -> PathBuf {
     std::env::temp_dir().join(format!("yebisu-recents-{test}-{}", std::process::id()))

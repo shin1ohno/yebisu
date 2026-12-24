@@ -126,7 +126,8 @@ pub(crate) const FOOTER_BUTTON_HEIGHT: f32 = metric::TOUCH;
 pub(crate) const FOOTER_BUTTONS: usize = 3;
 const DIVIDER_WIDTH: f32 = 40.0;
 const HOST_DIVIDER_MARGIN: f32 = 4.0;
-const HEADER_CONTROLS_HEIGHT: f32 = FOOTER_BUTTON_HEIGHT + 2.0 * ITEM_GAP + metric::LINE;
+/// New space, Inbox and the line under them.
+const HEADER_CONTROLS_HEIGHT: f32 = 2.0 * FOOTER_BUTTON_HEIGHT + 3.0 * ITEM_GAP + metric::LINE;
 
 pub(crate) fn rail_metrics(text_scale: f32) -> RailMetrics {
     let scale = if text_scale.is_finite() {

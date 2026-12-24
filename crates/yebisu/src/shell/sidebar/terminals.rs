@@ -101,8 +101,9 @@ pub(crate) fn places(session: &SessionInfo) -> HashMap<&str, Place> {
                         space_id: space_identity(&space.id),
                         space: space.name.clone(),
                         tab: index,
-                        // A label that is only the tab's id is no name.
-                        named: (!tab.auto_name && tab.label != tab.id).then(|| tab.label.clone()),
+                        named: (!tab.auto_name)
+                            .then(|| one_line(&tab.label))
+                            .filter(|name| !name.is_empty()),
                     });
                 }
             }
