@@ -1,7 +1,7 @@
 //! Command chords that are not the program's: a Copy with nothing selected
 //! (#866) and the system's Control-Command chords (#1356).
 use super::*;
-use window::{bytes, commit, events, herdr1, herdr2, keystroke, lift, press, text};
+use window::{bytes, commit, events, herdr1, herdr2, keystroke, lift, press};
 
 fn keep(cx: &mut gpui::VisualTestContext) {
     cx.write_to_clipboard(gpui::ClipboardItem::new_string("keep".into()));

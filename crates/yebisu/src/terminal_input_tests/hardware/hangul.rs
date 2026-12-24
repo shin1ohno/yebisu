@@ -1,7 +1,7 @@
 //! App Store review 14771703970: Hangul arrives as whole syllables. UIKit
 //! can deliver it as marked text, or by deleting and retyping a syllable.
 use super::*;
-use window::{bytes, commit, events, herdr1, herdr2, keystroke, lift, mark, press, text};
+use window::{bytes, commit, events, herdr1, herdr2, keystroke, lift, mark, press};
 
 /// The line a program shows after these events.
 fn line(events: &[ClientPaneInputEvent]) -> String {
