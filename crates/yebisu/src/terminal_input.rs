@@ -116,6 +116,17 @@ fn ends_composition(keystroke: &Keystroke) -> bool {
         && matches!(keystroke.key.as_str(), "c" | "d")
 }
 
+/// Control-Command-Space (the emoji picker) and Control-Command-F (full
+/// screen on a Mac) are the system's: Command as Ctrl must not turn them
+/// into the program's Control-Space and Control-F.
+fn is_system_chord(keystroke: &Keystroke) -> bool {
+    let modifiers = keystroke.modifiers;
+    modifiers.control
+        && modifiers.platform
+        && modifiers.number_of_modifiers() == 2
+        && matches!(keystroke.key.as_str(), "space" | "f")
+}
+
 /// A semantic event keeps the identity observed when it was generated.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct GeneratedInput {
@@ -416,7 +427,10 @@ impl TerminalInput {
             self.discard();
         }
         let mut mapped = event.clone();
-        if self.options.command_control && mapped.keystroke.modifiers.platform {
+        if self.options.command_control
+            && mapped.keystroke.modifiers.platform
+            && !is_system_chord(&mapped.keystroke)
+        {
             mapped.keystroke.modifiers.platform = false;
             mapped.keystroke.modifiers.control = true;
         }
