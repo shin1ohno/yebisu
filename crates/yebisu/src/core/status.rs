@@ -129,8 +129,10 @@ struct Listing {
     views: BTreeMap<String, String>,
     /// The live terminals of the last list.
     live: BTreeSet<String>,
-    /// Terminals an earlier list of this connection had live and a later one
-    /// had not: they ended, so closing them loses nothing.
+    /// Terminals that ended, so closing them loses nothing: listed as ended,
+    /// or of this machine, live in an earlier list of this connection and
+    /// left out of a later one. Another machine's (`box/t7`) can be left out
+    /// only because that machine does not answer.
     ended: BTreeSet<String>,
 }
 
@@ -148,9 +150,23 @@ impl Listing {
             .filter(|terminal| terminal.state == sheprd_core_client::wire::TerminalState::Live)
             .map(|terminal| terminal.address.clone())
             .collect::<BTreeSet<_>>();
+        let listed = terminals
+            .iter()
+            .map(|terminal| terminal.address.as_str())
+            .collect::<BTreeSet<_>>();
         let mut ended = std::mem::take(&mut self.ended);
-        ended.append(&mut self.live);
-        ended.retain(|address| !live.contains(address));
+        ended.extend(
+            std::mem::take(&mut self.live)
+                .into_iter()
+                .filter(|address| super::other_machine(address).is_none()),
+        );
+        ended.retain(|address| !listed.contains(address.as_str()));
+        ended.extend(
+            terminals
+                .iter()
+                .filter(|terminal| super::ended_spaces::closed(terminal))
+                .map(|terminal| terminal.address.clone()),
+        );
         while ended.len() > ENDED_BOUND {
             ended.pop_first();
         }

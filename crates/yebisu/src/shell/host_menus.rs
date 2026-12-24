@@ -361,12 +361,17 @@ pub(crate) fn long_press_label(item: MenuItemId, target: &str) -> String {
     }
 }
 
-/// `name` cut to [`MENU_NAME_MAX`] characters, ending in "…" when cut.
+/// `name` cut to [`MENU_NAME_MAX`] characters, ending in "…" when cut,
+/// without the characters that could reorder the text around it.
 pub(crate) fn menu_name(name: &str) -> String {
-    if name.chars().count() <= MENU_NAME_MAX {
-        return name.to_owned();
+    let safe = || {
+        name.chars()
+            .filter(|c| !sheprd_client::text::unsafe_char(*c))
+    };
+    if safe().count() <= MENU_NAME_MAX {
+        return safe().collect();
     }
-    let mut cut: String = name.chars().take(MENU_NAME_MAX - 1).collect();
+    let mut cut: String = safe().take(MENU_NAME_MAX - 1).collect();
     cut.push('…');
     cut
 }

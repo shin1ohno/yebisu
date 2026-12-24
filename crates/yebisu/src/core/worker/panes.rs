@@ -185,7 +185,7 @@ impl Panes<'_> {
             .tabs
             .iter()
             .any(|tab| tab.layout.protected && tab.layout.ids.contains(&id));
-        if protected {
+        if protected || self.doc.protects(address) {
             return Done::Refused(PROTECTED.into());
         }
         if let Err(error) = self.backend.kill(&id) {

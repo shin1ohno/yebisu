@@ -16,6 +16,7 @@
 //! cancels, every other key does nothing.
 use super::{
     HerdrKind,
+    footer::keys::KeyOwner as Owner,
     host_menus::menu_name,
     style::{color, metric, radius, shadow, text},
 };
@@ -525,12 +526,20 @@ impl Smoke {
             .is_some_and(|confirm| {
                 confirm.target.host != self.terminal.reconnect.target
                     || confirm.target.generation != self.terminal.link.generation
+                    || confirm.target.kind != self.terminal.herdr_kind()
             });
         if space_stale {
             self.shell.sidebar.close_confirm = None;
         }
-        if !self.terminal.open {
-            // Nothing draws a question without a terminal on screen.
+        if self.shell.panes.close.is_some() {
+            self.settle_pane_controls();
+        }
+        if !self.terminal.open
+            || !matches!(self.key_owner(), Owner::CloseQuestion | Owner::Terminal)
+        {
+            // Nothing draws a question without a terminal on screen, and one
+            // under a sheet opened since (Settings, from the keyboard) would
+            // keep that sheet's keys.
             self.cancel_close_question();
         }
         if self.close_question_open() {
@@ -554,17 +563,24 @@ impl Smoke {
             self.shell.close.holds_keys = false;
             // Another sheet may own the keys now; the restore waits for it,
             // for a close still on its way and for the terminal's next frame.
-            if self.terminal.open && !self.input_modal() {
-                self.terminal_focus.focus(window, cx);
-                self.terminal.restore_keys = true;
-                self.refresh_terminal_input();
+            if !self.input_modal() {
+                if let Some(bar) = &self.find {
+                    // Find stayed open under the question, and the terminal
+                    // takes no key while it does.
+                    bar.focus_handle().focus(window, cx);
+                    window.request_virtual_keyboard();
+                } else if self.terminal.open {
+                    self.terminal_focus.focus(window, cx);
+                    self.terminal.restore_keys = true;
+                    self.refresh_terminal_input();
+                }
             }
         }
     }
 
-    /// The keys of an open question, and the tab's or terminal's question
-    /// itself. The space's is drawn here too, so that it stays on screen
-    /// when the sidebar or the compact drawer closes.
+    /// The keys of an open question, and the question itself. The space's and
+    /// the pane's are drawn here too, so that they stay on screen when the
+    /// sidebar or the compact drawer closes, or no terminal fits the window.
     pub(crate) fn render_close_question(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !self.close_question_open() {
             return None;
@@ -572,6 +588,7 @@ impl Smoke {
         let focus = self.shell.close.focus.clone()?;
         let card = self.render_close_ask_card(cx);
         let space = self.render_space_close_confirm(cx);
+        let pane = self.render_pane_close_ask(cx);
         Some(
             div()
                 .id("close-question")
@@ -592,6 +609,7 @@ impl Smoke {
                 }))
                 .children(card)
                 .children(space)
+                .children(pane)
                 .into_any_element(),
         )
     }
@@ -689,3 +707,7 @@ fn button(id: &'static str, label: &'static str, ink: u32) -> gpui::Stateful<gpu
 #[cfg(test)]
 #[path = "close_ask_tests.rs"]
 pub(crate) mod tests;
+
+#[cfg(test)]
+#[path = "close_edges_tests.rs"]
+mod edges_tests;

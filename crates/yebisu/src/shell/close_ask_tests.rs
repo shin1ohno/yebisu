@@ -126,7 +126,12 @@ pub(crate) fn list(view: &Entity<Smoke>, cx: &mut VisualTestContext, terminals: 
         .map(|(address, state)| {
             serde_json::from_value(serde_json::json!({
                 "address": address,
-                "state": if *state == "ended" { "finished" } else { "live" },
+                "state": if matches!(*state, "ended" | "lost") { "finished" } else { "live" },
+                "reason": match *state {
+                    "ended" => Some("exited"),
+                    "lost" => Some("holder_lost"),
+                    _ => None,
+                },
                 "argv": [if *state == "program" { "vim" } else { "zsh" }],
                 "status": (*state == "agent").then(|| serde_json::json!({
                     "app": "claude", "state": "working", "title": format!("agent {address}"),

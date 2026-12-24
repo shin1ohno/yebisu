@@ -183,7 +183,7 @@ impl Smoke {
 
     /// The tabs of the connected core's space row `space`: a document
     /// space's, or the connected `space-<ms>` session's own.
-    fn core_space_tabs(&self, space: &str) -> Vec<TabInfo> {
+    pub(in crate::shell) fn core_space_tabs(&self, space: &str) -> Vec<TabInfo> {
         if let Some(doc) = self.doc_space(space) {
             return doc.tabs;
         }
@@ -282,8 +282,10 @@ impl Smoke {
                         cx.notify();
                     }))
             }));
+        let layer =
+            crate::front_layer::front_layer(list.into_any_element(), self.front_layers.clone());
         Some(
-            deferred(anchored().position(at).snap_to_window().child(list))
+            deferred(anchored().position(at).snap_to_window().child(layer))
                 .with_priority(1)
                 .into_any_element(),
         )

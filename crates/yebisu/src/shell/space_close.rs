@@ -74,6 +74,7 @@ impl Question {
     /// "Close 2 tabs of this space?"
     pub(crate) fn title(&self) -> String {
         match self.tabs {
+            0 => "Close this space?".to_owned(),
             1 => "Close 1 tab of this space?".to_owned(),
             n => format!("Close {n} tabs of this space?"),
         }
@@ -178,6 +179,8 @@ pub(crate) struct CloseTarget {
     /// The row's id: Herdr 1's workspace id, Herdr 2's `default\0<space>`.
     pub(crate) space: String,
     pub(crate) name: String,
+    /// The terminals the space had when Close was chosen.
+    pub(crate) terminals: Vec<String>,
     /// A `space-<ms>` close: the busy terminals the question named, which
     /// the worker may end (`Command::CloseNamedSpace`).
     pub(crate) asked: Vec<String>,
@@ -286,6 +289,7 @@ impl Smoke {
             generation: self.terminal.link.generation,
             space: space.clone(),
             name: name.to_owned(),
+            terminals: self.space_close_terminals(kind, &space),
             asked: Vec::new(),
             listed: None,
         };
@@ -304,10 +308,12 @@ impl Smoke {
                         NamedClose::Connected => {
                             let session = crate::actions::current_core_session(&self.terminal);
                             let tabs = session.map_or_else(Vec::new, |row| row.tabs);
-                            let terminals = tabs
-                                .iter()
-                                .flat_map(|tab| tab.panes.clone())
-                                .collect::<Vec<_>>();
+                            let mut terminals = target.terminals.clone();
+                            // Its tabs can be unknown for a moment, but its
+                            // server's live terminals end with it.
+                            if let Some(core) = &self.terminal.core {
+                                terminals.extend(core.lives().0);
+                            }
                             (
                                 tabs.len(),
                                 self.terminal
@@ -364,12 +370,29 @@ impl Smoke {
         self.close_space_now(&confirm.target)
     }
 
+    /// The terminals of the space `space` of the connected host, as far as
+    /// this connection lists them (a listed `space-<ms>` server's are in
+    /// `CloseTarget::listed`).
+    fn space_close_terminals(&self, kind: HerdrKind, space: &str) -> Vec<String> {
+        match kind {
+            HerdrKind::Herdr1 => snapshot(&self.terminal.live).map_or_else(Vec::new, |shown| {
+                let panes = shown.panes.iter().filter(|pane| pane.workspace_id == space);
+                panes.map(|pane| pane.pane_id.clone()).collect()
+            }),
+            HerdrKind::Herdr2 => {
+                let tabs = self.core_space_tabs(space);
+                tabs.into_iter().flat_map(|tab| tab.panes).collect()
+            }
+        }
+    }
+
     /// Closes `target` if it is still the selected host's, on the same
-    /// connection, and still there.
+    /// connection, still there and with the same terminals.
     pub(crate) fn close_space_now(&mut self, target: &CloseTarget) -> crate::Result<()> {
         if self.terminal.reconnect.target != target.host
             || self.terminal.link.generation != target.generation
             || self.terminal.herdr_kind() != target.kind
+            || self.space_close_terminals(target.kind, &target.space) != target.terminals
         {
             return Err(crate::Error::Ssh(CLOSE_TARGET_CHANGED.into()));
         }
@@ -514,6 +537,8 @@ impl Smoke {
         let card = div()
             .id("sidebar-space-close")
             .debug_selector(|| "sidebar-space-close".into())
+            .role(Role::Dialog)
+            .aria_label(confirm.question.title())
             .w(px(CONFIRM_WIDTH))
             .py(px(metric::MENU_PADDING))
             .rounded(px(radius::POPOVER))
@@ -565,10 +590,18 @@ impl Smoke {
                         cx.notify();
                     })),
             );
+        // In a compact window it is over the terminal, whose touches it takes.
+        let layer =
+            crate::front_layer::front_layer(card.into_any_element(), self.front_layers.clone());
         Some(
-            deferred(anchored().position(confirm.at).snap_to_window().child(card))
-                .with_priority(1)
-                .into_any_element(),
+            deferred(
+                anchored()
+                    .position(confirm.at)
+                    .snap_to_window()
+                    .child(layer),
+            )
+            .with_priority(2)
+            .into_any_element(),
         )
     }
 }
