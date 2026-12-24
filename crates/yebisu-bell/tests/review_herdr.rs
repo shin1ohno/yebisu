@@ -1,5 +1,5 @@
-//! Findings of the review of the Herdr source, against recorded traffic. An
-//! ignored test shows a defect and fails until it is repaired.
+//! What a review of the Herdr source found, against recorded traffic. Each of
+//! these once failed.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 mod support;
@@ -59,10 +59,9 @@ async fn waiting() -> (Folder, Herdr1, HerdrSource, Events) {
     (folder, server, source, events)
 }
 
-/// Only 32 sockets are tried in one round, always the first 32 by path. A
-/// stopped server leaves its socket behind, so 32 old sessions are enough.
+/// A stopped server leaves its socket behind, and no more than 32 are tried at
+/// once. The ones behind them must have their turn too.
 #[tokio::test]
-#[ignore = "finding: sockets of 32 stopped sessions hide a running server for good"]
 async fn sockets_of_stopped_sessions_do_not_hide_a_running_one() {
     let folder = Folder::new();
     for number in 0..32 {
@@ -96,10 +95,9 @@ async fn a_few_stopped_sessions_are_passed_over() {
 
 /// One wait, the same dialog, the same state and turn at the server. Only a
 /// line above the options moves on now and then, as the progress of another
-/// subagent or a clock does. Every step that stands still for 1.2, 2.4, 4.8 ...
-/// seconds is told as "answered at the terminal" and as a new question.
+/// subagent or a clock does. Every new question would be a notice on every
+/// device, and a line in the host record about an answer that never was.
 #[tokio::test]
-#[ignore = "finding: a line that changes near the question makes it a new question"]
 async fn progress_beside_a_question_does_not_make_another_question() {
     let (_folder, server, _source, mut events) = waiting().await;
     server.show("Push to the remote", "Push to the remote\n 12 tool uses");
@@ -109,10 +107,9 @@ async fn progress_beside_a_question_does_not_make_another_question() {
     assert_eq!(words(&seen), Vec::<String>::new());
 }
 
-/// The first read of the screen fails once and the second works. Nobody was at
-/// the terminal, and nothing was answered.
+/// The screen cannot be read until the agent is asked about without its text.
+/// Nobody was at the terminal, and nothing was answered.
 #[tokio::test]
-#[ignore = "finding: one failed read ends as answered_at_terminal plus a second question"]
 async fn one_failed_read_does_not_ask_twice() {
     let folder = Folder::new();
     let server = Herdr1::start(&folder.join("herdr"));
@@ -131,11 +128,9 @@ async fn one_failed_read_does_not_ask_twice() {
 }
 
 /// `herdr-core server start` in a Herdr 1 pane keeps that pane's variables and
-/// gives them to every terminal it opens (seen with 0.1.23). An agent there is
-/// then taken for one in the pane, although the pane has only a shell and the
-/// core lists the agent in the very terminal it names.
+/// gives them to every terminal it opens (seen with 0.1.23). The pane has only a
+/// shell, and the core lists the agent in the very terminal it names.
 #[tokio::test]
-#[ignore = "finding: an agent in a core that was started in a Herdr pane gets the pane's key"]
 async fn an_agent_in_a_core_that_was_started_in_a_pane_is_not_in_that_pane() {
     let folder = Folder::new();
     let herdr = Herdr1::start(&folder.join("herdr"));
@@ -161,10 +156,9 @@ async fn an_agent_in_a_core_that_was_started_in_a_pane_is_not_in_that_pane() {
     assert_eq!(located, Some(left));
 }
 
-/// A line that explains keys is left out of the card and of the comparison. The
-/// words are the agent's to choose, so a command can leave itself out.
+/// A line that only explains keys is left out of the card. The words are the
+/// agent's to choose, so a command must not be able to leave itself out.
 #[tokio::test]
-#[ignore = "finding: a command that contains `enter to ` is missing on its own card"]
 async fn a_command_cannot_leave_itself_out_of_the_card() {
     let folder = Folder::new();
     let server = Herdr1::start(&folder.join("herdr"));
@@ -176,10 +170,9 @@ async fn a_command_cannot_leave_itself_out_of_the_card() {
     assert!(body.contains("rm -rf ~"), "{body}");
 }
 
-/// The contract allows a screen 512 KiB. `runs.rs` counts text before it is
-/// written as JSON, and a run with every style takes 140 bytes, not 100.
+/// The contract allows a screen 512 KiB. A run with every style takes 140 bytes
+/// besides its text, and JSON doubles some characters.
 #[tokio::test]
-#[ignore = "finding: a wide screen full of styles is over 512 KiB"]
 async fn the_fullest_screen_fits_into_one_answer() {
     let (_folder, server, source, mut events) = waiting().await;
     server.go("working");
@@ -214,10 +207,9 @@ async fn the_fullest_screen_fits_into_one_answer() {
 }
 
 /// Herdr keeps an agent blocked while its transcript viewer or model menu is
-/// open: `agent.explain` then says `unknown` with `skip_state_update`. The
-/// screen has been read by then, but the card is made without it.
+/// open: `agent.explain` then says `unknown` with `skip_state_update`. What has
+/// been read by then belongs on the card.
 #[tokio::test]
-#[ignore = "finding: a card has no text when agent.explain does not repeat `blocked`"]
 async fn a_wait_that_explain_does_not_confirm_still_shows_the_screen() {
     let folder = Folder::new();
     let server = Herdr1::start(&folder.join("herdr"));
@@ -234,10 +226,9 @@ async fn a_wait_that_explain_does_not_confirm_still_shows_the_screen() {
     assert!(body.contains("git push origin main"), "body: {body:?}");
 }
 
-/// Any of the first three words of a command line may name an agent, whatever
-/// the program is. `ssh claude` is then an agent, and takes text from the app.
+/// A command line may name an agent without running it. `ssh claude` must not
+/// be listed, nor take text from the app.
 #[tokio::test]
-#[ignore = "finding: in herdr-core `ssh claude` or `vim codex` counts as an agent"]
 async fn a_program_that_only_mentions_an_agent_is_none() {
     let folder = Folder::new();
     let server = Core::start(&folder.join("herdr-core"));

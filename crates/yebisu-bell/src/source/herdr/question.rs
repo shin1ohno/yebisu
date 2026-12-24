@@ -21,8 +21,9 @@ const MAX_SCREEN: usize = 64 * 1024;
 pub(super) enum Seen {
     /// The question that was already shown.
     Same,
-    /// The agent does not wait any more; its server will say so soon.
-    NotWaiting,
+    /// The server does not confirm that the agent waits. It will say soon that
+    /// it does not, or the text is all there is to show.
+    Doubtful(Question),
     Question(Question),
     /// The screen could not be read.
     Nothing,
@@ -33,7 +34,8 @@ pub(super) struct Question {
     title: String,
     body: String,
     evidence: String,
-    pub(super) mark: Mark,
+    /// Nothing for a question whose screen could not be read.
+    pub(super) mark: Option<Mark>,
 }
 
 /// Reads the screen, and asks the server why it takes the agent for blocked
@@ -46,24 +48,23 @@ pub(super) async fn look(terminals: Terminals, look: Look) -> Seen {
     if look.known.as_ref().is_some_and(|known| known.same(&mark)) {
         return Seen::Same;
     }
+    let question = |blocked: &Blocked| Question::new(&screen, blocked, mark);
     // Asked after the screen was read: blocked now means that the text above
     // was the question, or that the next look will find a new one.
     match terminals.blocked(&look.key).await {
-        Ok(Some(blocked)) => Seen::Question(Question::new(&screen, &blocked, mark)),
-        Ok(None) => Seen::NotWaiting,
+        // Behind what covers it waits the question that was asked.
+        Ok(Some(Blocked::Covered)) if look.known.is_some() => Seen::Same,
+        Ok(Some(blocked)) => Seen::Question(question(&blocked)),
+        Ok(None) => Seen::Doubtful(question(&Blocked::Covered)),
         // The text is worth showing without the reason, once.
-        Err(_) if look.known.is_none() => {
-            let unknown = Blocked::Rule(String::new());
-            Seen::Question(Question::new(&screen, &unknown, mark))
-        }
+        Err(_) if look.known.is_none() => Seen::Question(question(&Blocked::Covered)),
         Err(_) => Seen::Nothing,
     }
 }
 
 impl Question {
-    fn new(screen: &str, blocked: &Blocked, mark: Mark) -> Self {
-        let lines = lines(screen);
-        let evidence: Vec<&str> = lines.iter().map(String::as_str).collect();
+    pub(super) fn new(screen: &str, blocked: &Blocked, mark: Mark) -> Self {
+        let lines = Lines::of(screen);
         let mut body = String::new();
         if let Blocked::Said(status) = blocked {
             for said in [&status.title, &status.msg] {
@@ -74,13 +75,12 @@ impl Question {
                 }
             }
         }
-        let shown = body_lines(&lines, BODY_BYTES - body.len());
-        body.push_str(&shown.join("\n"));
+        body.push_str(&lines.body(BODY_BYTES - body.len()).join("\n"));
         Self {
             title: reason(blocked).to_owned(),
             body,
-            evidence: text::cut(&evidence.join("\n"), MAX_SCREEN).0,
-            mark,
+            evidence: text::cut(&lines.all.join("\n"), MAX_SCREEN).0,
+            mark: Some(mark),
         }
     }
 
@@ -90,7 +90,7 @@ impl Question {
             title: OTHER.to_owned(),
             body: String::new(),
             evidence: String::new(),
-            mark: Mark::default(),
+            mark: None,
         }
     }
 
@@ -122,6 +122,7 @@ fn reason(blocked: &Blocked) -> &'static str {
     let word = match blocked {
         Blocked::Rule(rule) => rule.as_str(),
         Blocked::Said(status) => status.kind.as_deref().unwrap_or_default(),
+        Blocked::Covered => "",
     };
     let words = [
         ("permission", "許可を待っています"),
@@ -144,90 +145,211 @@ fn draws(character: char) -> bool {
     matches!(character, '\u{2500}'..='\u{259f}' | '\u{23bd}' | '\u{23bc}')
 }
 
-/// The lines with words, cleaned and without the frames around them.
-fn lines(screen: &str) -> Vec<String> {
-    let mut start = screen.len().saturating_sub(MAX_SCREEN);
-    while !screen.is_char_boundary(start) {
-        start += 1;
-    }
-    text::clean(&screen[start..])
-        .lines()
-        .map(|line| {
+/// Characters of the lines between an agent's output and its question. Dashed
+/// ones are not among them: they part a question from its command or diff.
+fn rules(character: char) -> bool {
+    matches!(
+        character,
+        '─' | '━' | '═' | '▔' | '▁' | '╭' | '╮' | '┌' | '┐'
+    )
+}
+
+/// The shortest line of them that counts, in characters.
+const RULE: usize = 12;
+
+/// A screen's lines with words, cleaned and without the frames around them.
+struct Lines {
+    all: Vec<String>,
+    /// The first one below a rule.
+    ruled: Option<usize>,
+}
+
+impl Lines {
+    fn of(screen: &str) -> Self {
+        let mut start = screen.len().saturating_sub(MAX_SCREEN);
+        while !screen.is_char_boundary(start) {
+            start += 1;
+        }
+        let mut lines = Self {
+            all: Vec::new(),
+            ruled: None,
+        };
+        for line in text::clean(&screen[start..]).lines() {
+            let line = line.trim();
+            // One may have a name in it, which is not part of the question.
+            if line.chars().take_while(|part| rules(*part)).count() >= RULE {
+                lines.ruled.get_or_insert(lines.all.len());
+                continue;
+            }
             let framed = |character: char| draws(character) || character == ' ';
-            line.trim_matches(framed).to_owned()
-        })
-        .filter(|line| {
-            let word = |character: char| character != '-' && character != '=' && character != '_';
-            line.chars().any(word)
-        })
-        .collect()
-}
-
-/// The last lines, without the ones that only explain keys.
-fn body_lines(lines: &[String], room: usize) -> Vec<&str> {
-    let mut left = room;
-    let mut shown: Vec<&str> = lines
-        .iter()
-        .rev()
-        .filter(|line| !explains_keys(line))
-        .take(BODY_LINES)
-        .map_while(|line| {
-            left = left.checked_sub(line.len() + 1)?;
-            Some(line.as_str())
-        })
-        .collect();
-    shown.reverse();
-    if shown.is_empty() {
-        // One line longer than a card: the origin cuts it in the middle.
-        shown.extend(lines.last().map(String::as_str));
+            let line = line.trim_matches(framed);
+            let word = |character: char| !matches!(character, '-' | '=' | '_');
+            if line.chars().any(word) {
+                lines.all.push(line.to_owned());
+            }
+        }
+        lines
     }
-    shown
+
+    /// Without the last lines if they only explain keys: one, and what may be
+    /// below it. Anywhere else such words belong to what is asked.
+    fn without_hints(&self) -> impl DoubleEndedIterator<Item = &str> {
+        let last = self.all.len().saturating_sub(HINTS);
+        let kept = move |(at, line): &(usize, &String)| *at < last || !explains_keys(line);
+        self.all
+            .iter()
+            .enumerate()
+            .filter(kept)
+            .map(|(_, line)| line.as_str())
+    }
+
+    /// The end of the screen, for the card.
+    fn body(&self, room: usize) -> Vec<&str> {
+        let mut left = room;
+        let mut shown: Vec<&str> = self
+            .without_hints()
+            .rev()
+            .take(BODY_LINES)
+            .map_while(|line| {
+                left = left.checked_sub(line.len() + 1)?;
+                Some(line)
+            })
+            .collect();
+        shown.reverse();
+        if shown.is_empty() {
+            // One line longer than a card: the origin cuts it in the middle.
+            shown.extend(self.all.last().map(String::as_str));
+        }
+        shown
+    }
 }
 
+/// Last lines that may be hints.
+const HINTS: usize = 2;
+
+/// Whether a line consists of key hints alone, such as
+/// `↑/↓ to navigate · enter to select · esc to cancel`.
 fn explains_keys(line: &str) -> bool {
-    let line = line.to_lowercase();
-    ["esc to ", "enter to ", "for shortcuts"]
-        .iter()
-        .any(|part| line.contains(part))
+    let names = [
+        "?", "alt", "arrow", "ctrl", "enter", "esc", "shift", "space", "tab", "←", "↑", "→", "↓",
+    ];
+    let combines = |keys: &str| {
+        let mut parts = keys.split(['+', '-', '/']);
+        parts.clone().any(|part| names.contains(&part))
+            && parts.all(|part| names.contains(&part) || part.chars().count() == 1)
+    };
+    line.to_lowercase().split(['·', '•', '|']).all(|hint| {
+        let hint = hint.trim();
+        let hint = hint.strip_prefix("press ").unwrap_or(hint);
+        let keys = [" to ", " for "]
+            .iter()
+            .find_map(|word| Some(hint.split_once(word)?.0));
+        keys.is_some_and(|keys| combines(keys.trim_end_matches(" keys")))
+    })
 }
 
-/// Recognises the same question on a later screen, although a person may have
-/// moved the selection or begun to type at the terminal.
+/// Recognises a question on a later screen, although a person may have moved
+/// the selection or begun to type at the terminal, and although something
+/// beside the question goes on: a clock, or the progress of another agent.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Mark {
-    /// Lines that belong to the question.
-    fixed: BTreeSet<String>,
-    /// Lines with a selection mark or a cursor in front.
-    chosen: BTreeSet<String>,
+    /// Lines of the question, except the selected one.
+    asked: BTreeSet<String>,
+    /// Every line on the screen.
+    shown: BTreeSet<String>,
 }
 
 impl Mark {
     pub(super) fn of(screen: &str) -> Self {
-        let mut mark = Self::default();
-        let lines = lines(screen);
-        for line in body_lines(&lines, usize::MAX) {
-            let rest = line.trim_start_matches(pointer).trim_start();
-            let rest = rest.trim_start_matches(ticked).trim_start();
-            if line.starts_with(pointer) {
-                mark.chosen.insert(rest.to_owned());
-            } else {
-                mark.fixed.insert(rest.to_owned());
-            }
+        let lines = Lines::of(screen);
+        let question: Vec<&str> = lines.without_hints().collect();
+        // What is below the last option is not the question's.
+        let end = question
+            .iter()
+            .rposition(|line| offers(line) || asks(line))
+            .map_or(question.len(), |last| last + 1);
+        // Without a rule above it, as much as the card shows.
+        let start = lines
+            .ruled
+            .filter(|start| *start < end)
+            .unwrap_or_else(|| end.saturating_sub(BODY_LINES));
+        Self {
+            asked: question
+                .iter()
+                .take(end)
+                .skip(start)
+                .filter(|line| !line.starts_with(pointer))
+                .map(|line| steady(line))
+                .collect(),
+            shown: lines.all.iter().map(|line| steady(line)).collect(),
         }
-        mark
     }
 
-    /// Whether every fixed line of one is still on the other: a line that is
-    /// selected in one of them, or typed into, does not count.
-    pub(super) fn same(&self, other: &Self) -> bool {
-        let kept = |from: &Self, to: &Self| {
-            from.fixed
-                .iter()
-                .all(|line| to.fixed.contains(line) || to.chosen.contains(line))
-        };
-        kept(self, other) && kept(other, self)
+    /// Whether `later` still shows this question. Another one takes the place
+    /// of a line, or adds one that asks. A line that only came or only went is
+    /// not enough.
+    pub(super) fn same(&self, later: &Self) -> bool {
+        let lost = self.asked.iter().any(|line| !later.shown.contains(line));
+        let mut new = later
+            .asked
+            .iter()
+            .filter(|line| !self.shown.contains(*line));
+        !new.any(|line| lost || asks(line))
     }
 }
+
+/// Whether a line is an option: `1. Yes`, `2) No`, `◯ Lint`, `❯ Submit`.
+fn offers(line: &str) -> bool {
+    let choice = line.trim_start_matches(pointer).trim_start();
+    let after = choice.trim_start_matches(|character: char| character.is_ascii_digit());
+    line.starts_with(pointer)
+        || (matches!(choice.len() - after.len(), 1 | 2) && after.starts_with(['.', ')']))
+        || choice.starts_with(ticked)
+        || BOXES.iter().any(|tick| choice.starts_with(tick))
+}
+
+/// Whether a line asks something. A `?` alone is the name of a key.
+fn asks(line: &str) -> bool {
+    let question = |word: &str| word.len() > 1 && word.ends_with('?');
+    line.contains('？') || line.split_whitespace().any(question)
+}
+
+/// A line without what may change while it stays the same: the selection,
+/// ticks, and numbers that count something.
+fn steady(line: &str) -> String {
+    let line = line.trim_start_matches(pointer).trim_start();
+    let line = BOXES
+        .iter()
+        .fold(line.to_owned(), |line, tick| line.replacen(tick, "", 1));
+    let words = line.split_whitespace().map(|word| {
+        if counts(word) {
+            "#"
+        } else {
+            word.trim_start_matches(ticked)
+        }
+    });
+    words
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Whether a word is a number, a time or a share: `12`, `(1m3s`, `1.2k`,
+/// `45%`, `10:41:22`. A name with a number in it, such as `file2`, is not.
+fn counts(word: &str) -> bool {
+    let word = word.trim_matches(['(', ')', ',', ';', '…']);
+    let part = |character: char| {
+        character.is_ascii_digit()
+            || matches!(
+                character,
+                '%' | ',' | '.' | '/' | ':' | 'M' | 'h' | 'k' | 'm' | 's'
+            )
+    };
+    word.starts_with(|character: char| character.is_ascii_digit()) && word.chars().all(part)
+}
+
+/// Boxes made of letters, empty and picked.
+const BOXES: [&str; 5] = ["[ ]", "[x]", "[X]", "[✓]", "[✔]"];
 
 /// In front of the selected option, or of the line a person types into.
 fn pointer(character: char) -> bool {

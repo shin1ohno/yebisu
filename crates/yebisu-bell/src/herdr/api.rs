@@ -21,6 +21,7 @@ pub enum Method {
     AgentSendKeys,
     EventsSubscribe,
     PaneGet,
+    PaneProcessInfo,
     PaneRead,
     PaneSendInput,
     SessionSnapshot,
@@ -35,6 +36,7 @@ impl Method {
             Self::AgentSendKeys => "agent.send_keys",
             Self::EventsSubscribe => "events.subscribe",
             Self::PaneGet => "pane.get",
+            Self::PaneProcessInfo => "pane.process_info",
             Self::PaneRead => "pane.read",
             Self::PaneSendInput => "pane.send_input",
             Self::SessionSnapshot => "session.snapshot",
@@ -123,6 +125,10 @@ pub struct Scroll {
 pub struct Explain {
     #[serde(default)]
     pub state: String,
+    /// The screen shows something else, such as a transcript or a menu, and
+    /// Herdr keeps the state it had.
+    #[serde(default)]
+    pub skip_state_update: bool,
     #[serde(default)]
     pub matched_rule: Option<Rule>,
 }
@@ -186,6 +192,19 @@ impl Api<'_> {
     pub async fn pane(&self, pane: &str) -> Result<Pane> {
         self.part(Method::PaneGet, json!({"pane_id": pane}), "pane")
             .await
+    }
+
+    /// The first process of a pane, which is its shell.
+    pub async fn root(&self, pane: &str) -> Result<i32> {
+        #[derive(Deserialize)]
+        struct Info {
+            shell_pid: i32,
+        }
+        let params = json!({"pane_id": pane});
+        let info: Info = self
+            .part(Method::PaneProcessInfo, params, "process_info")
+            .await?;
+        Ok(info.shell_pid)
     }
 
     pub async fn explain(&self, pane: &str) -> Result<Explain> {

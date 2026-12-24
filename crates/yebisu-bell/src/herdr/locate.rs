@@ -7,12 +7,14 @@ use super::{
     Result,
     api::Api,
     boot,
-    core::{endpoint, link::Link},
+    core::{endpoint, link::Link, wire::Terminal},
     directory::{Directory, Kind, key},
     discover::{MAX_EXTRA, Place, Speaks, session_of},
+    process,
 };
 use crate::source::AgentKey;
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use std::{collections::BTreeMap, ffi::OsString, path::PathBuf, sync::Arc};
 use tokio::sync::watch;
 
@@ -47,6 +49,15 @@ impl Whereabouts {
     }
 }
 
+/// A terminal that a program may be in.
+struct Found {
+    key: AgentKey,
+    /// Whether an agent runs there.
+    agent: bool,
+    /// The first process of the terminal, an ancestor of all others in it.
+    root: Option<i32>,
+}
+
 /// Asks the servers which of their terminals a program runs in.
 #[derive(Clone, Debug)]
 pub struct Locator {
@@ -62,26 +73,58 @@ impl Locator {
     }
 
     /// The terminal at `whereabouts`, or nothing when it is in no server that
-    /// answers. A server found this way is followed from now on.
+    /// answers or could be in either. A server found this way is followed from
+    /// now on.
     pub async fn locate(&self, whereabouts: &Whereabouts) -> Option<AgentKey> {
-        // A Herdr pane may run inside a herdr-core terminal and inherit its
-        // variables; herdr-core terminals started in a pane inherit the pane's
-        // too. The outer one cannot be told from here, and Herdr 1 is the one
-        // that finds agents by itself, so it is asked first.
-        if let (Some(socket), Some(pane)) = (&whereabouts.herdr_socket, &whereabouts.herdr_pane)
-            && let Ok(key) = self.herdr(socket.clone(), pane).await
-        {
-            return Some(key);
-        }
-        if let (Some(socket), Some(terminal)) =
-            (&whereabouts.core_socket, &whereabouts.core_terminal)
-        {
-            return self.core(socket.clone(), terminal).await.ok();
-        }
-        None
+        self.find(whereabouts, None).await
     }
 
-    async fn herdr(&self, socket: PathBuf, pane: &str) -> Result<AgentKey> {
+    /// The same for a program whose process is known: `pid` is the agent, or
+    /// anything it started. Its ancestors settle what variables leave open.
+    pub async fn locate_process(&self, whereabouts: &Whereabouts, pid: u32) -> Option<AgentKey> {
+        self.find(whereabouts, i32::try_from(pid).ok()).await
+    }
+
+    /// Variables are inherited: a herdr-core that was started in a pane gives
+    /// that pane's name to all its terminals, and a Herdr started in a terminal
+    /// of herdr-core does the same. So with both names, one of them is wrong,
+    /// and a wrong name would silence an agent that waits in that terminal.
+    async fn find(&self, whereabouts: &Whereabouts, pid: Option<i32>) -> Option<AgentKey> {
+        let herdr = async {
+            let (socket, pane) = (&whereabouts.herdr_socket, &whereabouts.herdr_pane);
+            // Only two names need an ancestor to decide between them.
+            let decide = pid.is_some() && whereabouts.core_terminal.is_some();
+            self.herdr(socket.clone()?, pane.as_ref()?, decide)
+                .await
+                .ok()
+        };
+        let core = async {
+            let (socket, terminal) = (&whereabouts.core_socket, &whereabouts.core_terminal);
+            self.core(socket.clone()?, terminal.as_ref()?).await.ok()
+        };
+        let (herdr, core) = match tokio::join!(herdr, core) {
+            (Some(herdr), Some(core)) => (herdr, core),
+            (one, other) => return Some(one.or(other)?.key),
+        };
+        if let Some(pid) = pid {
+            let ancestors = process::ancestors(pid).await;
+            // How far above the program the terminal's first process is.
+            let above = |found: &Found| ancestors.iter().position(|pid| found.root == Some(*pid));
+            match (above(&herdr), above(&core)) {
+                (Some(near), Some(far)) if near < far => return Some(herdr.key),
+                (Some(_), None) => return Some(herdr.key),
+                (_, Some(_)) => return Some(core.key),
+                (None, None) => {}
+            }
+        }
+        match (herdr.agent, core.agent) {
+            (true, false) => Some(herdr.key),
+            (false, true) => Some(core.key),
+            _ => None,
+        }
+    }
+
+    async fn herdr(&self, socket: PathBuf, pane: &str, root: bool) -> Result<Found> {
         let socket = tokio::fs::canonicalize(socket).await?;
         let session = self
             .directory
@@ -92,29 +135,47 @@ impl Locator {
             socket: &socket,
             pid: boot.pid,
         };
-        // A pane that moved keeps its old name as an alias; the current one is
-        // what the server lists.
-        let pane = api.pane(pane).await?.pane_id;
-        self.follow(Speaks::Herdr, &session, socket);
-        Ok(key(&Kind::Herdr, &session, &boot, &pane))
+        let found = api.pane(pane).await?;
+        let root = if root {
+            api.root(pane).await.ok()
+        } else {
+            None
+        };
+        self.follow(Speaks::Herdr, &session, socket.clone());
+        Ok(Found {
+            // A pane that moved keeps its old name as an alias; the current
+            // one is what the server lists.
+            key: key(&Kind::Herdr, &session, &boot, &found.pane_id),
+            agent: found.agent.is_some(),
+            root,
+        })
     }
 
-    async fn core(&self, socket: PathBuf, terminal: &str) -> Result<AgentKey> {
+    async fn core(&self, socket: PathBuf, terminal: &str) -> Result<Found> {
         let socket = tokio::fs::canonicalize(socket).await?;
         let boot = boot::of(&socket).await?;
-        if let Some(server) = self.directory.at(&socket)
-            && server.boot == boot
-        {
-            return Ok(server.key(terminal));
-        }
         let link = Link {
             socket: &socket,
             pid: boot.pid,
         };
-        let kind = Kind::Core(link.hello().await?.core.id);
-        let session = endpoint::session_of(&socket);
-        self.follow(Speaks::Core, &session, socket);
-        Ok(key(&kind, &session, &boot, terminal))
+        let known = self.directory.at(&socket);
+        let key = match known.filter(|server| server.boot == boot) {
+            Some(server) => server.key(terminal),
+            None => {
+                let kind = Kind::Core(link.hello().await?.core.id);
+                let session = endpoint::session_of(&socket);
+                self.follow(Speaks::Core, &session, socket.clone());
+                key(&kind, &session, &boot, terminal)
+            }
+        };
+        let found: Terminal = link
+            .call("terminal.get", json!({"terminal": terminal}))
+            .await?;
+        Ok(Found {
+            key,
+            agent: found.agent().is_some(),
+            root: found.pid,
+        })
     }
 
     fn follow(&self, speaks: Speaks, session: &str, socket: PathBuf) {

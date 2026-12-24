@@ -86,6 +86,22 @@ fn a_hostile_screen_stays_below_the_size_of_an_answer() {
 }
 
 #[test]
+fn styles_go_before_text_and_the_bottom_stays_longest() {
+    // 40 rows of 40 KiB with all styles, and 1 KiB without.
+    let row = (0..300).map(|number| format!("\x1b[{};1;3m{:>3}", 31 + number % 2, number % 1_000));
+    let row: String = row.collect();
+    let shown = screen(&vec![row; 40].join("\n"));
+    let styled: Vec<bool> = shown.rows.iter().map(|row| row.len() > 1).collect();
+    let first = styled.iter().position(|styled| *styled).unwrap();
+    assert!(first > 0 && styled[first..].iter().all(|styled| *styled));
+    let text = |row: &[Run]| row.iter().map(|run| run.text.as_str()).collect::<String>();
+    assert_eq!(shown.rows.len(), 40);
+    assert_eq!(text(&shown.rows[0]), text(&shown.rows[39]));
+    let size = serde_json::to_vec(&shown).unwrap().len();
+    assert!((400 * 1024..512 * 1024).contains(&size), "{size}");
+}
+
+#[test]
 fn keys_are_named_as_herdr_names_them() {
     for key in [
         "enter",

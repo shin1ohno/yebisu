@@ -19,10 +19,13 @@ const SOURCE: SourceName = SourceName::Herdr;
 /// A changed screen counts as a new question once it stood still this long. A
 /// clock on the screen changes sooner.
 const STILL_MS: u64 = 1_200;
-/// Looks that say "not waiting" against the server's word before it is asked
-/// about anyway.
-const DOUBTS: u8 = 3;
-const DOUBT_MS: u64 = 300;
+/// Questions that may follow another within one wait of the server's. Each is a
+/// notice on every device, and a screen that changes by itself must end this.
+const FOLLOWING: u32 = 3;
+/// First looks repeated when they find no screen, or an agent that does not
+/// wait although the list says so. After that it is asked about anyway.
+const REPEATS: u8 = 3;
+const REPEAT_MS: u64 = 300;
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Timing {
@@ -46,7 +49,7 @@ impl Timing {
 #[derive(Clone, Debug)]
 pub(super) struct Look {
     pub(super) key: AgentKey,
-    /// The question already shown.
+    /// The question already asked, when its text is known.
     pub(super) known: Option<Mark>,
     /// Tells a result for a wait that has ended meanwhile.
     ticket: u64,
@@ -70,7 +73,8 @@ enum Phase {
 #[derive(Debug)]
 struct Asked {
     episode: Episode,
-    mark: Mark,
+    /// Nothing while its text could not be read.
+    mark: Option<Mark>,
     next: u64,
     ticket: Option<u64>,
     /// Another question on the screen, and since when.
@@ -84,7 +88,7 @@ struct Wait {
     turn: u64,
     reports: u64,
     seen_ms: u64,
-    doubts: u8,
+    repeats: u8,
     /// Questions that followed another without the server noticing.
     followed: u32,
     phase: Phase,
@@ -154,7 +158,7 @@ impl Waits {
                     turn: agent.turn,
                     reports: agent.reports,
                     seen_ms: now,
-                    doubts: 0,
+                    repeats: 0,
                     followed: 0,
                     phase: Phase::Grace { until },
                 });
@@ -234,7 +238,7 @@ impl Waits {
                 }
                 Phase::Asked(asked) if asked.ticket.is_none() && asked.next <= now => {
                     asked.ticket = Some(ticket);
-                    Some(asked.mark.clone())
+                    asked.mark.clone()
                 }
                 _ => continue,
             };
@@ -256,17 +260,18 @@ impl Waits {
         let followed = wait.followed;
         match &mut wait.phase {
             Phase::Reading { ticket } if *ticket == look.ticket => {
+                let poor = matches!(seen, Seen::Doubtful(_) | Seen::Nothing);
+                if poor && wait.repeats < REPEATS {
+                    wait.repeats += 1;
+                    wait.phase = Phase::Grace {
+                        until: now + REPEAT_MS,
+                    };
+                    return Vec::new();
+                }
                 let question = match seen {
-                    Seen::Question(question) => question,
-                    Seen::NotWaiting if wait.doubts < DOUBTS => {
-                        wait.doubts += 1;
-                        wait.phase = Phase::Grace {
-                            until: now + DOUBT_MS,
-                        };
-                        return Vec::new();
-                    }
+                    Seen::Question(question) | Seen::Doubtful(question) => question,
                     // The person must hear of it even without the text.
-                    Seen::NotWaiting | Seen::Nothing | Seen::Same => Question::unread(),
+                    Seen::Nothing | Seen::Same => Question::unread(),
                 };
                 let since = wait.seen_ms;
                 self.ask(&look.key, question, since, now)
@@ -276,24 +281,30 @@ impl Waits {
             Phase::Asked(asked) if asked.ticket == Some(look.ticket) => {
                 asked.ticket = None;
                 asked.next = now + self.timing.look_ms;
-                let Seen::Question(question) = seen else {
+                let (Seen::Question(question), true) = (seen, followed < FOLLOWING) else {
                     asked.other = None;
                     return Vec::new();
                 };
-                let since = match &asked.other {
-                    Some((mark, since)) if mark.same(&question.mark) => *since,
-                    _ => {
-                        asked.other = Some((question.mark.clone(), now));
+                if asked.mark.is_none() {
+                    // It was asked without its text. The devices know that the
+                    // agent waits, and a second notice would say no more.
+                    asked.mark = question.mark;
+                    return Vec::new();
+                }
+                let since = match (&asked.other, &question.mark) {
+                    (Some((other, since)), Some(mark)) if other.same(mark) => *since,
+                    (_, mark) => {
+                        asked.other = mark.clone().map(|mark| (mark, now));
                         now
                     }
                 };
                 // Every question that followed unnoticed doubles the patience,
                 // so a screen that changes by itself soon stops asking.
-                let still = STILL_MS << followed.min(16);
-                if now - since < still {
+                if now - since < STILL_MS << followed {
                     return Vec::new();
                 }
-                let first = ended(asked.episode, Closed::AnsweredAtTerminal);
+                // Nobody saw an answer, only that something else is shown.
+                let first = ended(asked.episode, Closed::Withdrawn);
                 wait.followed += 1;
                 std::iter::once(first)
                     .chain(self.ask(&look.key, question, since, now))

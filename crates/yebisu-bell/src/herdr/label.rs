@@ -63,7 +63,79 @@ pub(super) fn known(name: &str) -> Option<&'static str> {
     KNOWN.iter().find(|label| **label == name).copied()
 }
 
+/// Programs whose arguments name the program that matters.
+const INTERPRETERS: &[&str] = &[
+    "bash", "bun", "dash", "deno", "fish", "ksh", "node", "nodejs", "python", "ruby", "sh", "zsh",
+];
+const SHELLS: &[&str] = &[
+    "bash", "dash", "fish", "ksh", "nu", "pwsh", "sh", "tcsh", "zsh",
+];
+/// Options of interpreters that are followed by a value.
+const VALUED: &[&str] = &[
+    "--experimental-loader",
+    "--import",
+    "--loader",
+    "--require",
+    "-W",
+    "-X",
+    "-o",
+    "-r",
+];
+
 /// The agent a command line runs: `claude`, `node /x/codex.js`, `sh -l pi`.
+/// Other arguments say nothing: `ssh claude` and `vim codex` run no agent.
 pub(super) fn of_command(name: &str, argv: &[String]) -> Option<&'static str> {
-    known(name).or_else(|| argv.iter().take(3).find_map(|word| known(word)))
+    let program = argv.first().map_or("", String::as_str);
+    if let Some(agent) = known(name).or_else(|| known(program)) {
+        return Some(agent);
+    }
+    let interprets = [name, program]
+        .iter()
+        .any(|name| INTERPRETERS.contains(&plain(name)));
+    known(script(argv).filter(|_| interprets)?)
 }
+
+/// What an interpreter runs: the first argument that is no option.
+fn script(argv: &[String]) -> Option<&str> {
+    let mut arguments = argv.iter().skip(1).map(String::as_str);
+    while let Some(argument) = arguments.next() {
+        match argument {
+            "--" => return arguments.next(),
+            valued if VALUED.contains(&valued) => drop(arguments.next()),
+            option if option.starts_with('-') => {}
+            file => return Some(file),
+        }
+    }
+    None
+}
+
+/// Whether a command line is a shell at its prompt, which runs what is typed.
+/// herdr-core decides it in the same way.
+pub(super) fn waits_for_commands(name: &str, argv: &[String]) -> bool {
+    let program = argv.first().map_or("", String::as_str);
+    let shell = [name, program]
+        .iter()
+        .find(|name| !name.is_empty())
+        .is_some_and(|name| SHELLS.contains(&plain(name)));
+    let has_work = |argument: &String| match argument.strip_prefix("--") {
+        Some(long) => {
+            let long = long.split('=').next();
+            matches!(long, Some("command" | "commands"))
+        }
+        None if argument.starts_with('-') => argument.contains('c'),
+        None => !argument.starts_with('+'),
+    };
+    shell && !argv.iter().skip(1).any(has_work)
+}
+
+/// A program without its folder, the dash of a login shell and its version:
+/// `python` for `/usr/bin/python3.12`.
+fn plain(program: &str) -> &str {
+    let name = program.rsplit('/').next().unwrap_or_default();
+    name.trim_start_matches('-')
+        .trim_end_matches(|character: char| character.is_ascii_digit() || character == '.')
+}
+
+#[cfg(test)]
+#[path = "label_tests.rs"]
+mod tests;

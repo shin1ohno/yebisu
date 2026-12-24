@@ -1,6 +1,9 @@
 //! Key names, in the syntax of Herdr 1: `enter`, `ctrl+c`, `f5`, or one
 //! character.
 
+use crate::herdr::core::attach::Modes;
+use std::time::Duration;
+
 /// Named keys besides single characters.
 const NAMED: &[&str] = &[
     // keep-sorted start
@@ -41,6 +44,10 @@ pub(super) fn valid(key: &str) -> bool {
     modifiers_ok && (single || function || NAMED.contains(&last))
 }
 
+/// Between two keys: some programs read an escape sequence and a key that
+/// follows at once as one key. herdr-core uses the same time.
+pub(super) const GAP: Duration = Duration::from_millis(30);
+
 /// One valid key as herdr-core takes it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Stroke {
@@ -51,14 +58,67 @@ pub(super) enum Stroke {
 }
 
 impl Stroke {
-    pub(super) const fn is_text(&self) -> bool {
-        matches!(self, Self::Text(_))
+    /// What herdr-core sends for this key, where that is known here: the keys
+    /// of a phone, in the modes programs use. Others are left to the core.
+    pub(super) fn bytes(&self, modes: Modes) -> Option<Vec<u8>> {
+        let name = match self {
+            Self::Text(text) => return Some(text.clone().into_bytes()),
+            Self::Key(name) => name.as_str(),
+        };
+        // Every key as an escape code, or keys that carry their text.
+        if modes.kitty > 7 || modes.other_keys {
+            return None;
+        }
+        let kitty = modes.kitty != 0;
+        let single = |name: &str| {
+            let mut characters = name.chars();
+            characters.next().filter(|_| characters.next().is_none())
+        };
+        let text = match name {
+            "enter" => "\r".to_owned(),
+            "tab" => "\t".to_owned(),
+            "backspace" => "\x7f".to_owned(),
+            "space" => " ".to_owned(),
+            "esc" if kitty => "\x1b[27u".to_owned(),
+            "esc" => "\x1b".to_owned(),
+            "shift+tab" if kitty => "\x1b[9;2u".to_owned(),
+            "shift+tab" => "\x1b[Z".to_owned(),
+            "up" => cursor('A', modes),
+            "down" => cursor('B', modes),
+            "right" => cursor('C', modes),
+            "left" => cursor('D', modes),
+            _ => match (name.strip_prefix("ctrl+").and_then(single), single(name)) {
+                (Some(letter @ 'a'..='z'), _) if kitty => {
+                    format!("\x1b[{};5u", u32::from(letter))
+                }
+                // Tab and Enter, which are other keys.
+                (Some('i' | 'm'), _) => return None,
+                (Some(letter @ 'a'..='z'), _) => {
+                    return Some(vec![u8::try_from(letter).ok()? & 0x1f]);
+                }
+                (_, Some(character)) => character.to_string(),
+                _ => return None,
+            },
+        };
+        Some(text.into_bytes())
     }
 
-    pub(super) fn word(&self) -> &str {
+    /// The name for `terminal.keys`.
+    pub(super) fn name(&self) -> &str {
         match self {
-            Self::Key(word) | Self::Text(word) => word,
+            Self::Key(name) | Self::Text(name) => name,
         }
+    }
+}
+
+fn cursor(letter: char, modes: Modes) -> String {
+    // Flag 2 also reports releases, and a press then says that it is one.
+    if modes.kitty & 2 != 0 {
+        format!("\x1b[1;1:1{letter}")
+    } else if modes.application && modes.kitty == 0 {
+        format!("\x1bO{letter}")
+    } else {
+        format!("\x1b[{letter}")
     }
 }
 

@@ -13,162 +13,18 @@
 mod support;
 
 use serde_json::{Value, json};
-use std::{
-    io::{BufRead as _, BufReader, Write as _},
-    os::unix::{fs::PermissionsExt as _, net::UnixStream},
-    path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
-    time::{Duration, Instant},
+use std::time::{Duration, Instant};
+use support::{
+    Events,
+    live::{Host, answers, core, herdr},
+    start,
 };
-use support::{Events, Folder, start};
 use yebisu_bell::{
     Error,
-    herdr::discover::Places,
     origin::Input,
-    source::{
-        AgentKey, Episode, Observed, SourceEvent,
-        herdr::{HerdrSource, Settings},
-    },
+    source::{AgentKey, Episode, Observed, SourceEvent, herdr::HerdrSource},
 };
 use yebisu_bell_core::{ask::Ask, desk::Closed, fleet::AgentState};
-
-/// An isolated installation: every path below one directory.
-struct Host {
-    folder: Folder,
-    program: PathBuf,
-    server: Option<Child>,
-}
-
-impl Host {
-    fn new(variable: &str) -> Option<Self> {
-        let Some(program) = std::env::var_os(variable) else {
-            eprintln!("skipped: {variable} is not set");
-            return None;
-        };
-        let folder = Folder::new();
-        for name in ["config/herdr", "state", "run", "work", "agent"] {
-            std::fs::create_dir_all(folder.join(name)).unwrap();
-        }
-        let private = std::fs::Permissions::from_mode(0o700);
-        std::fs::set_permissions(folder.join("run"), private.clone()).unwrap();
-        std::fs::write(
-            folder.join("config/herdr/config.toml"),
-            "onboarding = false\n[update]\nversion_check = false\nmanifest_check = false\n",
-        )
-        .unwrap();
-        std::fs::copy(
-            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/claude.sh"),
-            folder.join("agent/claude"),
-        )
-        .unwrap();
-        std::fs::set_permissions(folder.join("agent/claude"), private).unwrap();
-        let made = Command::new("mkfifo")
-            .arg(folder.join("agent/control"))
-            .status();
-        assert!(made.unwrap().success());
-        Some(Self {
-            folder,
-            program: program.into(),
-            server: None,
-        })
-    }
-
-    fn command(&self) -> Command {
-        let mut command = Command::new(&self.program);
-        command
-            .env_clear()
-            .env("PATH", "/usr/bin:/bin")
-            .env("HOME", &self.folder.0)
-            .env("SHELL", "/bin/sh")
-            .env("LANG", "C.UTF-8")
-            .env("XDG_CONFIG_HOME", self.folder.join("config"))
-            .env("XDG_STATE_HOME", self.folder.join("state"))
-            .env("XDG_DATA_HOME", self.folder.join("state"))
-            .env("XDG_CACHE_HOME", self.folder.join("state"))
-            .env("XDG_RUNTIME_DIR", self.folder.join("run"))
-            .current_dir(self.folder.join("work"))
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        command
-    }
-
-    fn settings(&self) -> Settings {
-        let folder = self.folder.0.clone();
-        Settings {
-            places: Places::from_env(move |name| {
-                let below = |path: &str| Some(folder.join(path).into_os_string());
-                match name {
-                    "HOME" => below("."),
-                    "XDG_CONFIG_HOME" => below("config"),
-                    "XDG_STATE_HOME" => below("state"),
-                    "XDG_RUNTIME_DIR" => below("run"),
-                    _ => None,
-                }
-            }),
-            ..Settings::default()
-        }
-    }
-
-    /// Tells the agent what to draw.
-    fn agent(&self, command: &str) {
-        let mut control = std::fs::OpenOptions::new()
-            .write(true)
-            .open(self.folder.join("agent/control"))
-            .unwrap();
-        writeln!(control, "{command}").unwrap();
-    }
-
-    /// What the agent read from its terminal so far.
-    async fn keys(&self, wanted: &str) -> String {
-        let file = self.folder.join("agent/keys");
-        let end = Instant::now() + Duration::from_secs(3);
-        loop {
-            let keys = std::fs::read_to_string(&file).unwrap_or_default();
-            if keys.contains(wanted) || Instant::now() > end {
-                return keys;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    }
-}
-
-impl Drop for Host {
-    fn drop(&mut self) {
-        for stop in [["server", "stop"], ["server", "stop"]] {
-            let _ = self.command().args(stop).status();
-        }
-        if let Some(mut server) = self.server.take() {
-            let _ = server.kill();
-            let _ = server.wait();
-        }
-    }
-}
-
-/// One JSON line to a socket and back.
-fn call(socket: &Path, request: &Value) -> Value {
-    let mut stream = UnixStream::connect(socket).unwrap();
-    writeln!(stream, "{request}").unwrap();
-    let mut line = String::new();
-    BufReader::new(stream).read_line(&mut line).unwrap();
-    serde_json::from_str(&line).unwrap()
-}
-
-fn herdr(socket: &Path, method: &str, params: Value) -> Value {
-    call(
-        socket,
-        &json!({"id": "test", "method": method, "params": params}),
-    )["result"]
-        .clone()
-}
-
-async fn answers(socket: &Path) {
-    let end = Instant::now() + Duration::from_secs(20);
-    while UnixStream::connect(socket).is_err() {
-        assert!(Instant::now() < end, "the server did not start");
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-}
 
 fn state(event: &SourceEvent, wanted: AgentState) -> Option<Observed> {
     match event {
@@ -288,6 +144,8 @@ async fn herdr_1() {
     );
     let times = measure(&host, &mut events, 12).await;
     println!("herdr 1, drawn to event, ms: {times:?}");
+    // Two of 24 may be late on a machine that is busy with something else.
+    assert!(times[21] < 500, "{times:?}");
     assert!(*times.last().unwrap() < 1_500, "{times:?}");
 
     // Another run of the server has a pane of the same name.
@@ -354,27 +212,17 @@ async fn herdr_core() {
     );
     answers(&socket).await;
     let agent = host.folder.join("agent/claude");
-    let run = call(
-        &socket,
-        &json!({"jsonrpc": "2.0", "id": 1, "method": "terminal.run",
-            "params": {"argv": [agent], "cwd": host.folder.join("work")}}),
-    );
+    let params = json!({"argv": [agent], "cwd": host.folder.join("work")});
+    let run = core(&socket, "terminal.run", params);
     let size = |answer: &Value| (answer["cols"].clone(), answer["rows"].clone());
-    let address = run["result"]["address"].clone();
+    let address = run["address"].clone();
     events.find(|event| state(event, AgentState::Idle)).await;
     let key = answer_in_the_app(&host, &source, &mut events).await;
     assert!(matches!(&key, AgentKey::Core { address: found, .. } if *found == address));
-    let after = call(
-        &socket,
-        &json!({"jsonrpc": "2.0", "id": 1, "method": "terminal.get",
-            "params": {"terminal": address}}),
-    );
-    assert_eq!(
-        size(&run["result"]),
-        size(&after["result"]),
-        "the terminal was resized"
-    );
+    let after = core(&socket, "terminal.get", json!({"terminal": address}));
+    assert_eq!(size(&run), size(&after), "the terminal was resized");
     let times = measure(&host, &mut events, 12).await;
     println!("herdr-core, drawn to event, ms: {times:?}");
+    assert!(times[21] < 200, "{times:?}");
     assert!(*times.last().unwrap() < 1_000, "{times:?}");
 }

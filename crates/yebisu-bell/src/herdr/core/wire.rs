@@ -39,6 +39,9 @@ pub struct Terminal {
     pub foreground: Option<Foreground>,
     #[serde(default)]
     pub name: Option<String>,
+    /// The process this terminal was started with.
+    #[serde(default)]
+    pub pid: Option<i32>,
     /// The program's other reports by their own names.
     #[serde(default)]
     pub records: BTreeMap<String, Status>,
@@ -69,6 +72,12 @@ impl Terminal {
     pub fn agent(&self) -> Option<String> {
         let status = self.effective();
         let foreground = self.foreground.as_ref();
+        // The core forgets a report when the terminal's first program is a
+        // shell and gets its turn again, but not for a shell inside that one.
+        if foreground.is_some_and(|program| label::waits_for_commands(&program.name, &program.argv))
+        {
+            return None;
+        }
         let running = foreground.map_or_else(
             || label::of_command("", &self.argv),
             |program| label::of_command(&program.name, &program.argv),
@@ -96,6 +105,9 @@ pub struct Foreground {
     pub cwd: String,
     #[serde(default)]
     pub name: String,
+    /// The process that leads the group in front.
+    #[serde(default)]
+    pub pid: i32,
 }
 
 /// One OSC 7501 report, in the program's own words.

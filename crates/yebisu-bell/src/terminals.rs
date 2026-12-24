@@ -17,9 +17,10 @@ use crate::{
         api::{Api, Method, Pane},
         core::{
             link::Link,
-            wire::{Status, Terminal},
+            wire::{Foreground, Status, Terminal},
         },
         directory::{Directory, Kind, Server},
+        process,
     },
     origin::{Input, Screen},
     source::AgentKey,
@@ -178,7 +179,11 @@ impl Terminals {
             (AgentKey::Herdr { pane, .. }, Kind::Herdr) => {
                 let explained = api(&server).explain(pane).await.map_err(outward)?;
                 let rule = explained.matched_rule.map(|rule| rule.id);
-                Ok((explained.state == "blocked").then(|| Blocked::Rule(rule.unwrap_or_default())))
+                Ok(if explained.state == "blocked" {
+                    Some(Blocked::Rule(rule.unwrap_or_default()))
+                } else {
+                    explained.skip_state_update.then_some(Blocked::Covered)
+                })
             }
             (AgentKey::Core { address, .. }, Kind::Core(_)) => {
                 let terminal = live(&link(&server), address).await?;
@@ -200,6 +205,9 @@ pub(crate) enum Blocked {
     Rule(String),
     /// The agent's own report.
     Said(Status),
+    /// Something else is on the screen now, such as a transcript or a menu,
+    /// and Herdr keeps the state from before.
+    Covered,
 }
 
 fn api(server: &Server) -> Api<'_> {
@@ -263,35 +271,63 @@ async fn herdr_input(server: &Server, pane: &str, input: &Input) -> Result<()> {
 }
 
 async fn core_input(server: &Server, address: &str, input: &Input) -> Result<()> {
+    let strokes = match input {
+        Input::Text(_) => Vec::new(),
+        // Every name is understood before the first key is pressed.
+        Input::Keys(names) => names
+            .iter()
+            .map(|name| keys::stroke(name))
+            .collect::<Option<_>>()
+            .ok_or(Error::Unsupported("those keys cannot be sent"))?,
+    };
     let link = link(server);
     let terminal = live(&link, address).await?;
-    let write = async |text: &str, paste: bool| {
-        link.write(address, (terminal.cols, terminal.rows), text, paste)
-            .await
-            .map_err(outward)
-    };
-    let names = match input {
-        Input::Text(text) => return write(text, true).await,
-        Input::Keys(names) => names,
-    };
-    // Every name is understood before the first key is pressed.
-    let strokes = names
-        .iter()
-        .map(|name| keys::stroke(name))
-        .collect::<Option<Vec<_>>>()
-        .ok_or(Error::Unsupported("those keys cannot be sent"))?;
-    for run in strokes.chunk_by(|a, b| a.is_text() == b.is_text()) {
-        let words = run.iter().map(keys::Stroke::word);
-        if run.first().is_some_and(keys::Stroke::is_text) {
-            write(&words.collect::<String>(), false).await?;
+    let size = (terminal.cols, terminal.rows);
+    let mut typist = link.typist(address, size).await.map_err(outward)?;
+    if let Input::Text(text) = input {
+        still_live(&terminal).await?;
+        typist.paste(text).await.map_err(outward)?;
+        return typist.close().await.map_err(outward);
+    }
+    let modes = typist.modes();
+    for (number, stroke) in strokes.iter().enumerate() {
+        if number > 0 {
+            tokio::time::sleep(keys::GAP).await;
+        }
+        still_live(&terminal).await?;
+        if let Some(bytes) = stroke.bytes(modes) {
+            typist.send(&bytes).await.map_err(outward)?;
         } else {
-            let params = json!({"terminal": address, "keys": words.collect::<Vec<_>>()});
-            link.call::<Value>("terminal.keys", params)
-                .await
-                .map_err(outward)?;
+            let params = json!({"terminal": address, "keys": [stroke.name()]});
+            let pressed = link.call::<Value>("terminal.keys", params).await;
+            pressed.map_err(outward)?;
         }
     }
-    Ok(())
+    typist.close().await.map_err(outward)
+}
+
+/// Whether the agent that [`live`] found is there at this moment. The core
+/// looks only twice a second and believes until then that an agent still runs
+/// which has ended, so the last look before each key is our own. What is typed
+/// for an agent must not reach the shell underneath.
+async fn still_live(terminal: &Terminal) -> Result<()> {
+    // Nothing looked yet at a terminal that has just started; its first
+    // program is in front, or none that is known.
+    let said = terminal.foreground.clone().or_else(|| {
+        Some(Foreground {
+            argv: terminal.argv.clone(),
+            cwd: terminal.cwd.clone(),
+            name: String::new(),
+            pid: terminal.pid?,
+        })
+    });
+    let foreground = process::in_front(&said.ok_or(GONE)?).await;
+    let foreground = Some(foreground.ok_or(GONE)?);
+    let now = Terminal {
+        foreground,
+        ..terminal.clone()
+    };
+    now.agent().map(drop).ok_or(GONE)
 }
 
 /// A server that says it has no such terminal, and one that is no longer the

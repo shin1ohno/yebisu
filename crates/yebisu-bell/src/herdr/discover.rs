@@ -8,7 +8,7 @@ use super::{
     follow,
 };
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, VecDeque},
     convert::Infallible,
     ffi::OsString,
     path::{Path, PathBuf},
@@ -28,7 +28,7 @@ const REFUSED: Duration = Duration::from_secs(60);
 const PATIENCE: Duration = Duration::from_secs(3);
 const FIRST_RETRY: Duration = Duration::from_millis(50);
 const LAST_RETRY: Duration = Duration::from_millis(800);
-/// Servers followed at once.
+/// Servers followed, or tried, at once.
 const MAX_SERVERS: usize = 32;
 /// Names read from one directory; herdr-core keeps a socket per terminal there.
 const MAX_ENTRIES: usize = 4_096;
@@ -206,6 +206,9 @@ pub(crate) async fn run(
     let mut sockets = HashMap::new();
     // Followed sockets, and when a socket without a follower is tried again.
     let mut known: HashMap<PathBuf, Option<Instant>> = HashMap::new();
+    // Not yet tried, the longest waiting first. A socket without a server gives
+    // its place back at once, so the ones behind it have their turn too.
+    let mut waiting: VecDeque<Place> = VecDeque::new();
     let mut named = true;
     loop {
         let mut candidates = {
@@ -214,20 +217,30 @@ pub(crate) async fn run(
                 .await
                 .unwrap_or_default()
         };
-        candidates.extend(extra.borrow_and_update().values().cloned());
+        for (socket, place) in &*extra.borrow_and_update() {
+            candidates
+                .entry(socket.clone())
+                .or_insert_with(|| place.clone());
+        }
         let now = Instant::now();
         known.retain(|_, again| again.is_none_or(|again| again > now));
-        for place in candidates {
-            if followers.len() < MAX_SERVERS && !known.contains_key(&place.socket) {
+        waiting.retain(|place| candidates.remove(&place.socket).is_some());
+        waiting.extend(
+            candidates
+                .into_values()
+                .filter(|place| !known.contains_key(&place.socket)),
+        );
+        let scan = tokio::time::sleep(SCAN);
+        tokio::pin!(scan);
+        loop {
+            while followers.len() < MAX_SERVERS
+                && let Some(place) = waiting.pop_front()
+            {
                 known.insert(place.socket.clone(), None);
                 let socket = place.socket.clone();
                 let task = followers.spawn(follow(place, directory.clone()));
                 sockets.insert(task.id(), socket);
             }
-        }
-        let scan = tokio::time::sleep(SCAN);
-        tokio::pin!(scan);
-        loop {
             tokio::select! {
                 () = &mut scan => break,
                 changed = extra.changed(), if named => {
@@ -250,7 +263,7 @@ pub(crate) async fn run(
 }
 
 /// Real paths, each once: two ways to one socket are one server.
-fn resolved(places: Vec<Place>) -> Vec<Place> {
+fn resolved(places: Vec<Place>) -> BTreeMap<PathBuf, Place> {
     let mut seen = BTreeMap::new();
     for mut place in places {
         if let Ok(real) = std::fs::canonicalize(&place.socket) {
@@ -258,7 +271,7 @@ fn resolved(places: Vec<Place>) -> Vec<Place> {
             seen.entry(real).or_insert(place);
         }
     }
-    seen.into_values().collect()
+    seen
 }
 
 /// Follows one server until it is gone for good. Returns how long to leave its

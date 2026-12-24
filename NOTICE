@@ -42,6 +42,14 @@ and to an agent in crates/yebisu-bell/src/herdr/label.rs are adapted from Herdr 
 revision e8d7d9705a7a2c89cef4dd42079379f05685af87: src/detect/mod.rs
 (lookup_agent, normalized_agent_lookup_name, path_basename).
 
+Which argument of an interpreter names its script, and how a shell at its
+prompt is recognised, in crates/yebisu-bell/src/herdr/label.rs, are adapted
+from Herdr v0.9.5, revision 2ecf19a92fc3a7fff75b6ce3655ef04f4625ec01:
+src/detect/mod.rs (script_arg_agent_name), and from herdr-core
+(https://github.com/herdrdev/herdr-core), Apache-2.0, revision
+b7a5ad18f4c96ed49d1242d7aa43dc07abfde70e: crates/herdr-core/src/foreground.rs
+(shell_root). No NOTICE file was present in herdr-core at that revision.
+
 The notification policy and bundled audio assets adapted or copied from Herdr
 are attributed in crates/sheprd-gpui/SOUND-NOTICE.md (Apache-2.0).
 Specifically, assets/sounds/done.mp3 and assets/sounds/request.mp3 are unmodified

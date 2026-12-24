@@ -7,6 +7,7 @@ use super::{
 use crate::{
     herdr::directory,
     source::{AgentKey, Episode, SourceEvent},
+    terminals::Blocked,
 };
 use yebisu_bell_core::fleet::{AgentState, MAX_AGENTS};
 
@@ -65,15 +66,25 @@ fn words(events: Vec<SourceEvent>) -> Vec<String> {
 
 fn question(text: &str) -> Seen {
     let mut question = Question::unread();
-    question.mark = super::super::question::Mark::of(text);
+    question.mark = Some(super::super::question::Mark::of(text));
     Seen::Question(question)
 }
 
-/// One look now, which finds `seen`.
+/// A look that found `text` although the agent seems not to wait.
+fn doubtful() -> Seen {
+    let mark = super::super::question::Mark::of("text");
+    Seen::Doubtful(Question::new("text", &Blocked::Covered, mark))
+}
+
+/// One look now, which finds `seen`, or that it is what was asked.
 fn look(waits: &mut Waits, now: u64, seen: Seen) -> Vec<String> {
     let looks = waits.start_looks(now);
     let [look] = &*looks else {
         panic!("{} looks at {now}", looks.len())
+    };
+    let seen = match (&look.known, seen) {
+        (Some(known), Seen::Question(new)) if known.same(new.mark.as_ref().unwrap()) => Seen::Same,
+        (_, seen) => seen,
     };
     words(waits.looked(look, seen, now))
 }
@@ -163,29 +174,58 @@ fn a_claim_holds_the_question_back_and_takes_it_back() {
     assert_eq!(ends, ["ended 3 Withdrawn"]);
 }
 
+/// Looks that find `text` until something is reported, and what that is.
+fn until_told(waits: &mut Waits, now: &mut u64, text: &str) -> (usize, Vec<String>) {
+    for looks in 1..100 {
+        *now += 700;
+        let events = look(waits, *now, question(text));
+        if !events.is_empty() {
+            return (looks, events);
+        }
+    }
+    (100, Vec::new())
+}
+
 #[test]
 fn another_question_on_the_screen_must_stand_still_first() {
     let mut waits = asked();
-    // A clock: every look finds other words.
+    // Something that changes by itself: every look finds another line.
     for (step, now) in (1..=20_u64).map(|step| (step, 1_500 + step * 700)) {
-        let seen = question(&format!("{step} s"));
+        let seen = question(&format!("step-{step}"));
         assert!(look(&mut waits, now, seen).is_empty(), "{now}");
     }
-    assert!(look(&mut waits, 16_200, question("two")).is_empty());
-    assert!(look(&mut waits, 16_900, question("two")).is_empty());
-    let events = look(&mut waits, 17_600, question("two"));
-    assert_eq!(events, ["ended 2 AnsweredAtTerminal", "asked 26 at 16200"]);
-    // The next one needs twice the time.
-    let mut now = 17_600;
-    let mut looks = 0;
-    loop {
-        now += 700;
-        looks += 1;
-        if !look(&mut waits, now, question("three")).is_empty() {
-            break;
-        }
+    let mut now = 15_500;
+    let (looks, events) = until_told(&mut waits, &mut now, "two");
+    assert_eq!(looks, 3);
+    // Nobody saw an answer.
+    assert_eq!(events, ["ended 2 Withdrawn", "asked 26 at 16200"]);
+    // Each one that follows needs twice the time, and there are few of them.
+    assert_eq!(until_told(&mut waits, &mut now, "three").0, 5);
+    assert_eq!(until_told(&mut waits, &mut now, "four").0, 8);
+    assert_eq!(until_told(&mut waits, &mut now, "five"), (100, Vec::new()));
+}
+
+#[test]
+fn a_screen_that_cannot_be_read_is_tried_again_and_asked_about_once() {
+    let mut waits = waits();
+    waits.update(&[agent("a", AgentState::Waiting, 1)], NOBODY, 0);
+    assert!(look(&mut waits, 1_500, Seen::Nothing).is_empty());
+    // The second try worked: the question has its text.
+    let events = look(&mut waits, 1_800, question("one"));
+    assert_eq!(events, ["asked 3 at 0"]);
+
+    let mut waits = self::waits();
+    waits.update(&[agent("a", AgentState::Waiting, 1)], NOBODY, 0);
+    for now in [1_500, 1_800, 2_100] {
+        assert!(look(&mut waits, now, Seen::Nothing).is_empty());
     }
-    assert_eq!(looks, 5);
+    assert_eq!(look(&mut waits, 2_400, Seen::Nothing), ["asked 5 at 0"]);
+    // Read at last: the same question, not a second notice ...
+    let mut now = 2_400;
+    assert_eq!(until_told(&mut waits, &mut now, "one"), (100, Vec::new()));
+    // ... and a later one is told from it.
+    let (_, events) = until_told(&mut waits, &mut now, "two");
+    assert_eq!(events[0], "ended 5 Withdrawn");
 }
 
 #[test]
@@ -202,9 +242,14 @@ fn a_doubtful_state_is_asked_about_in_the_end() {
     let mut waits = waits();
     waits.update(&[agent("a", AgentState::Waiting, 1)], NOBODY, 0);
     for now in [1_500, 1_800, 2_100] {
-        assert!(look(&mut waits, now, Seen::NotWaiting).is_empty());
+        assert!(look(&mut waits, now, doubtful()).is_empty());
     }
-    assert_eq!(look(&mut waits, 2_400, Seen::NotWaiting).len(), 1);
+    let [last] = &*waits.start_looks(2_400) else {
+        panic!()
+    };
+    let events = waits.looked(last, doubtful(), 2_400);
+    // With what was on the screen, not empty.
+    assert!(matches!(&*events, [SourceEvent::Asked { ask, .. }] if ask.body == "text"));
 }
 
 #[test]

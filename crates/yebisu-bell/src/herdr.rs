@@ -11,7 +11,8 @@
 //! - [`discover`]: finds the servers and follows each;
 //! - [`locate`]: names the terminal a program runs in, for the other sources;
 //! - [`api`], `follow`: Herdr 1; [`core`]: herdr-core;
-//! - `boot`: tells one run of a server from the next.
+//! - `boot`: tells one run of a server from the next; `process`: what the
+//!   system says about a process.
 //!
 //! Everything a server sends is untrusted and bounded before it is parsed.
 
@@ -25,5 +26,6 @@ mod follow;
 mod label;
 mod lines;
 pub mod locate;
+pub(crate) mod process;
 
 pub use error::{Error, Result};

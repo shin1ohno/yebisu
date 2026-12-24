@@ -21,6 +21,8 @@ pub struct State {
     pub ansi: Value,
     pub explain: Value,
     pub pane: Value,
+    /// The first process of the pane.
+    pub shell: u32,
     /// Requests in order: method and parameters.
     pub asked: Vec<(String, Value)>,
     /// Sent instead of the next answers.
@@ -47,6 +49,7 @@ impl Herdr1 {
             ansi: recorded("herdr1", "read_visible_ansi"),
             explain: recorded("herdr1", "explain_blocked"),
             pane: recorded("herdr1", "pane_blocked"),
+            shell: 1,
             asked: Vec::new(),
             garbage: None,
         }));
@@ -210,6 +213,8 @@ fn answer(state: &State, method: &str, params: &Value) -> Value {
         "pane.read" => state.read.clone(),
         "pane.get" if agents[0].is_null() => recorded("herdr1", "pane_shell"),
         "pane.get" => state.pane.clone(),
+        "pane.process_info" => json!({"result": {"type": "pane_process_info",
+            "process_info": {"pane_id": PANE, "shell_pid": state.shell}}}),
         "agent.explain" => state.explain.clone(),
         "agent.send_keys" if agents[0].is_null() => recorded("herdr1", "send_keys_no_agent"),
         "agent.send_keys" | "pane.send_input" => recorded("herdr1", "send_keys"),

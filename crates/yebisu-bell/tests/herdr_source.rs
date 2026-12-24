@@ -170,9 +170,10 @@ async fn a_question_that_follows_unnoticed_is_a_new_question() {
 
     // Answered, and asked again, faster than Herdr looks.
     server.show("git push origin main", "rm -rf build");
+    // Nobody saw the answer, so none is claimed.
     assert_eq!(
         ended(&events.next().await),
-        Some((first, Closed::AnsweredAtTerminal))
+        Some((first, Closed::Withdrawn))
     );
     let (second, _, ask) = asked(&events.next().await).unwrap();
     assert_ne!(first, second);

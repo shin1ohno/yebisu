@@ -6,11 +6,9 @@ use yebisu_bell_core::framed;
 
 /// Rows sent at most, from the bottom.
 const MAX_ROWS: usize = 500;
-/// Runs sent at most. A run costs up to about 100 bytes besides its text, and
-/// a screen may be at most 512 KiB; rows above the budget lose their styles.
-const MAX_RUNS: usize = 3_000;
-/// Text sent at most, from the bottom.
-const MAX_TEXT: usize = 160 * 1024;
+/// Bytes of the rows as JSON; an answer may have 512 KiB with what is around
+/// them. Text goes before styles, and the bottom before the top.
+const MAX_BYTES: usize = 500 * 1024;
 
 /// The 16 palette colors by name, normal then bright.
 const COLOR_NAMES: [&str; 8] = [
@@ -50,21 +48,37 @@ fn run((style, text): (Style, String)) -> Run {
 /// The screen that `text` describes. Its revision is a hash of what is shown.
 pub(super) fn screen(text: &str) -> Screen {
     let ansi::Screen { lines, columns } = ansi::parse(text);
-    let mut runs = 0;
-    let mut bytes = 0;
-    let mut rows: Vec<Vec<Run>> = Vec::new();
     // From the bottom, which is what a person opens a terminal for.
-    for line in lines.into_iter().rev().take(MAX_ROWS) {
-        bytes += line.iter().map(|(_, text)| text.len()).sum::<usize>();
-        if bytes > MAX_TEXT {
-            break;
+    let mut room = MAX_BYTES;
+    let plain: Vec<(Vec<Run>, usize)> = lines
+        .iter()
+        .rev()
+        .take(MAX_ROWS)
+        .map_while(|line| {
+            let text = line.iter().map(|(_, text)| text.as_str()).collect();
+            let row = match line.len() {
+                0 => Vec::new(),
+                _ => vec![run((Style::default(), text))],
+            };
+            let size = size(&row);
+            room = room.checked_sub(size)?;
+            Some((row, size))
+        })
+        .collect();
+    let mut rows: Vec<Vec<Run>> = Vec::with_capacity(plain.len());
+    for (line, (plain, size_of_plain)) in lines.into_iter().rev().zip(plain) {
+        // `{"text":""},` for each: a hopeless row is not even built.
+        if line.len() * 12 > room + size_of_plain {
+            rows.push(plain);
+            continue;
         }
-        runs += line.len();
-        if runs <= MAX_RUNS {
-            rows.push(line.into_iter().map(run).collect());
-        } else {
-            let text: String = line.into_iter().map(|(_, text)| text).collect();
-            rows.push(vec![run((Style::default(), text))]);
+        let styled: Vec<Run> = line.into_iter().map(run).collect();
+        match (room + size_of_plain).checked_sub(size(&styled)) {
+            Some(left) => {
+                room = left;
+                rows.push(styled);
+            }
+            None => rows.push(plain),
         }
     }
     rows.reverse();
@@ -74,6 +88,11 @@ pub(super) fn screen(text: &str) -> Screen {
         columns,
         rows,
     }
+}
+
+/// Bytes of a row inside the JSON of a screen.
+fn size(row: &[Run]) -> usize {
+    serde_json::to_vec(row).map_or(usize::MAX, |bytes| bytes.len() + 1)
 }
 
 /// Equal screens have equal revisions, also after a restart. It stays below

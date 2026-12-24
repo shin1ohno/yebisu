@@ -1,4 +1,4 @@
-use super::recorded;
+use super::{front::Front, recorded};
 use serde_json::{Value, json};
 use std::{
     path::{Path, PathBuf},
@@ -29,6 +29,8 @@ pub struct Core {
     state: Arc<Mutex<State>>,
     events: broadcast::Sender<String>,
     task: JoinHandle<()>,
+    /// What really runs where the recording has the agent.
+    pub front: Front,
 }
 
 impl Core {
@@ -38,9 +40,12 @@ impl Core {
         let listener = UnixListener::bind(&socket).unwrap();
         // Holder sockets lie beside it and must be left alone.
         std::fs::write(folder.join("default.holder.sock"), "").unwrap();
+        let front = Front::start();
+        let mut get = recorded("core", "get_blocked");
+        get["result"]["foreground"]["pid"] = json!(front.pid);
         let state = Arc::new(Mutex::new(State {
             list: recorded("core", "list_idle"),
-            get: recorded("core", "get_blocked"),
+            get,
             read: recorded("core", "read_blocked"),
             paint: recorded("core", "paint").as_str().unwrap().to_owned(),
             asked: Vec::new(),
@@ -53,6 +58,7 @@ impl Core {
             state,
             events,
             task,
+            front,
         }
     }
 
