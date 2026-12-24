@@ -82,6 +82,8 @@ impl Actions {
             .labels(terminal, self.use_server_keybindings, command)
     }
 
+    /// The key to show beside `command`, or `None` when no key runs it: no
+    /// Herdr binding, or a ⌘ key that terminal priority gives to the program.
     pub(crate) fn first_shortcut(
         &self,
         terminal: &TerminalView,
@@ -93,7 +95,7 @@ impl Actions {
                 .into_iter()
                 .next()
         } else {
-            Some(ipad.into())
+            (!command_priority_masked(terminal, self)).then(|| ipad.into())
         }
     }
 }

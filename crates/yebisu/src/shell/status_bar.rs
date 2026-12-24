@@ -437,3 +437,7 @@ mod tests;
 #[cfg(test)]
 #[path = "status_bar_connecting_tests.rs"]
 mod connecting_tests;
+
+#[cfg(test)]
+#[path = "status_bar_masked_key_tests.rs"]
+mod masked_key_tests;
