@@ -454,3 +454,30 @@ fn a_document_tab_of_any_terminal_tree_splits_and_a_protected_one_does_not() {
         assert!(doc.split_spawn(&workspace).is_err(), "{value}");
     }
 }
+
+/// A new tab the document does not have yet: reads until then keep drawing
+/// the tab it was opened from, and the new tab once it is there.
+#[test]
+fn issue_1536_a_new_tab_on_its_way_leaves_its_opener_drawn() {
+    let live = ["t1", "t2"];
+    let value = fixture!("two-spaces");
+    let mut workspace = Workspace::default();
+    let mut doc = DocTabs::default();
+    doc.take(snapshot(&value, &live), &mut workspace);
+    workspace.active = 1;
+    doc.opened("tbnew", &workspace);
+    workspace.doc_view.tabs.insert(B1.into(), "tbnew".into());
+    doc.take(snapshot(&value, &live), &mut workspace);
+    assert_eq!(workspace.active, 1, "the opener stays");
+    let mut added = value;
+    let mut tab = added["spaces"][0]["tabs"][1].clone();
+    tab["id"] = "tbnew".into();
+    tab["root"]["id"] = "tbnew".into();
+    tab["root"]["children"][0]["id"] = "pnew".into();
+    tab["root"]["children"][0]["content"]["terminal"] = "t3".into();
+    if let Some(tabs) = added["spaces"][0]["tabs"].as_array_mut() {
+        tabs.push(tab);
+    }
+    doc.take(snapshot(&added, &["t1", "t2", "t3"]), &mut workspace);
+    assert_eq!(workspace.active, 2, "the new tab once it is there");
+}

@@ -241,10 +241,116 @@ fn issue_1872_tabs_keep_their_places_when_selection_or_status_changes(cx: &mut T
         });
         assert_eq!(edges(cx), first, "tab 1 is {status:?}");
     }
-    // The label itself keeps its width: bold and regular differ.
-    let selected = bounds(cx, "shell-tab-body-1").size.width;
-    focus(&view, cx, 2);
-    assert_eq!(bounds(cx, "shell-tab-body-1").size.width, selected);
+}
+
+/// The host tests' font, with a semibold wider than the regular as on iPad.
+struct WideBold;
+
+impl WideBold {
+    const BOLD: gpui::FontId = gpui::FontId(2);
+}
+
+impl gpui::PlatformTextSystem for WideBold {
+    fn add_fonts(&self, fonts: Vec<std::borrow::Cow<'static, [u8]>>) -> gpui::Result<()> {
+        gpui::NoopTextSystem.add_fonts(fonts)
+    }
+    fn all_font_names(&self) -> Vec<String> {
+        gpui::NoopTextSystem.all_font_names()
+    }
+    fn font_id(&self, font: &gpui::Font) -> gpui::Result<gpui::FontId> {
+        if font.weight.0 >= crate::shell::style::weight::SEMIBOLD.0 {
+            return Ok(Self::BOLD);
+        }
+        gpui::NoopTextSystem.font_id(font)
+    }
+    fn font_metrics(&self, font: gpui::FontId) -> gpui::FontMetrics {
+        gpui::NoopTextSystem.font_metrics(font)
+    }
+    fn typographic_bounds(
+        &self,
+        font: gpui::FontId,
+        glyph: gpui::GlyphId,
+    ) -> gpui::Result<Bounds<f32>> {
+        gpui::NoopTextSystem.typographic_bounds(font, glyph)
+    }
+    fn advance(&self, font: gpui::FontId, glyph: gpui::GlyphId) -> gpui::Result<gpui::Size<f32>> {
+        gpui::NoopTextSystem.advance(font, glyph)
+    }
+    fn glyph_for_char(&self, font: gpui::FontId, ch: char) -> Option<gpui::GlyphId> {
+        gpui::NoopTextSystem.glyph_for_char(font, ch)
+    }
+    fn glyph_raster_bounds(
+        &self,
+        params: &gpui::RenderGlyphParams,
+    ) -> gpui::Result<Bounds<gpui::DevicePixels>> {
+        gpui::NoopTextSystem.glyph_raster_bounds(params)
+    }
+    fn rasterize_glyph(
+        &self,
+        params: &gpui::RenderGlyphParams,
+        bounds: Bounds<gpui::DevicePixels>,
+    ) -> gpui::Result<(gpui::Size<gpui::DevicePixels>, Vec<u8>)> {
+        gpui::NoopTextSystem.rasterize_glyph(params, bounds)
+    }
+    fn layout_line(&self, text: &str, size: Pixels, runs: &[gpui::FontRun]) -> gpui::LineLayout {
+        let mut line = gpui::NoopTextSystem.layout_line(text, size, runs);
+        if runs.iter().any(|run| run.font_id == Self::BOLD) {
+            line.width *= 1.25;
+        }
+        line
+    }
+    fn recommended_rendering_mode(
+        &self,
+        font: gpui::FontId,
+        size: Pixels,
+    ) -> gpui::TextRenderingMode {
+        gpui::NoopTextSystem.recommended_rendering_mode(font, size)
+    }
+}
+
+/// A name takes its semibold room whether its tab is selected or not.
+#[test]
+fn issue_1872_a_bold_name_is_no_wider_than_its_tab() {
+    let mut app = gpui::TestApp::with_text_system(Arc::new(WideBold));
+    let mut window = app.open_window(|_, cx| Smoke::new(cx));
+    let mut select = |selected: usize| {
+        window.update(|this, _, cx| {
+            let mut snapshot: ClientShellSnapshot =
+                serde_json::from_str(crate::mock_peer::SNAPSHOT)
+                    .unwrap_or_else(|error| panic!("snapshot: {error}"));
+            let first = snapshot.tabs[0].clone();
+            snapshot.tabs = ["build", "deploy", "logs"]
+                .into_iter()
+                .enumerate()
+                .map(|(n, label)| {
+                    let mut tab = first.clone();
+                    tab.tab_id = format!("tab-{n}");
+                    tab.custom_label = true;
+                    tab.label = label.into();
+                    tab.focused = n == selected;
+                    tab
+                })
+                .collect();
+            this.select_host("bold");
+            this.terminal.open = true;
+            this.terminal.live.connected = true;
+            this.terminal.live.snapshot = Some(Arc::new(snapshot));
+            cx.notify();
+        });
+        window.draw();
+        window.read(|this, _| {
+            let strip = this.shell.tab_strip.handle();
+            [0, 1, 2].map(|n| {
+                strip
+                    .bounds_for_item(n)
+                    .unwrap_or_else(|| panic!("tab {n} is not laid out"))
+            })
+        })
+    };
+    let first = select(0);
+    assert!(first[2].right() > first[0].left());
+    assert_eq!(select(1), first);
+    assert_eq!(select(2), first);
 }
 
 /// The selected tab is on screen, however many tabs come before it, when it
