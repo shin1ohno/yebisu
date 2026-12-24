@@ -278,8 +278,11 @@ fn issue_864_sign_in_asks_for_no_password(cx: &mut TestAppContext) {
     // in a host test is dropped with its epoch.)
     view.update(cx, |this, cx| {
         this.setup.epoch = this.setup.epoch.wrapping_add(1);
-        this.apply_setup_result(Err(crate::Error::Ssh(
-            "authentication refused: Auth".into(),
+        let refused = sheprd_client::ssh::Error::Refused(sheprd_client::ssh::SshFailure::Auth);
+        this.apply_setup_result(Err(crate::shell::hosts_sheet::connect_error(
+            refused.into(),
+            &[],
+            HOST,
         )));
         this.read_device_key(cx);
         cx.notify();
@@ -298,7 +301,7 @@ fn issue_864_sign_in_asks_for_no_password(cx: &mut TestAppContext) {
     assert!(
         lines
             .iter()
-            .any(|line| line.contains("authentication refused")),
+            .any(|line| line.contains("refused this iPad's key")),
         "{lines:?}"
     );
     assert!(cx.debug_bounds("notice-sign-in").is_some(), "it is drawn");
