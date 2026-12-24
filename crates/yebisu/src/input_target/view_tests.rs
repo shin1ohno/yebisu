@@ -164,6 +164,46 @@ fn an_unanswered_command_ends(cx: &mut TestAppContext) {
     });
 }
 
+/// A command that was acknowledged and whose result is not shown: what is
+/// drawn may still be the old pane, so it is no answer. A host that cannot
+/// name the projection is taken at its word.
+#[gpui::test]
+fn an_acknowledged_command_without_a_projection_is_no_answer(cx: &mut TestAppContext) {
+    for named in [true, false] {
+        let view = cx.new(Smoke::new);
+        let (client, _wire, _release) =
+            mock_peer::connect_controlled().unwrap_or_else(|e| panic!("peer: {e}"));
+        let generation = herdr1(&view, cx, "sandbox", client);
+        view.update(cx, |this, _| {
+            this.run_action(sheprd_commands::Command::SplitRight)
+                .unwrap_or_else(|e| panic!("split: {e}"));
+            let Dest::Expected(asked) = this.shown_terminal().dest else {
+                panic!("{:?}", this.shown_terminal());
+            };
+            let live = &mut this.terminal.live;
+            live.barrier = this
+                .terminal
+                .link
+                .inbox
+                .lock()
+                .unwrap_or_else(|e| panic!("lock: {e}"))
+                .barrier
+                .clone()
+                .filter(|_| named);
+            assert_eq!(live.barrier.is_some(), named);
+            live.completed_request = this
+                .terminal
+                .navigating
+                .as_ref()
+                .map(|navigation| navigation.request.clone());
+            this.poll_input_transport(Instant::now() + Duration::from_secs(6));
+            let after = this.shown_terminal();
+            assert_eq!(after.dest, Dest::Live(pane(generation, "w1:p1")));
+            assert_eq!(after.answers == Some(asked), !named);
+        });
+    }
+}
+
 /// The host left stays connected: what was typed for it goes there, and
 /// what is typed now waits for the new one.
 #[gpui::test]

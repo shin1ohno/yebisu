@@ -240,8 +240,10 @@ pub(crate) fn finish_navigation(terminal: &mut TerminalView) {
     }
 }
 
-/// A host that does not show the result in time ends the navigation too. If
-/// it had acknowledged the request, what is drawn is the result.
+/// A host that does not show the result in time ends the navigation too, and
+/// what was typed for it is refused: what is drawn may be the old terminal.
+/// Only a host that cannot name the projection is taken at its word, since a
+/// command that changed nothing has none.
 pub(crate) fn expire_navigation(terminal: &mut TerminalView, now: Instant) {
     let Some(nav) = &terminal.navigating else {
         // Its request ended with the connection.
@@ -251,9 +253,15 @@ pub(crate) fn expire_navigation(terminal: &mut TerminalView, now: Instant) {
         return;
     };
     if terminal.switch.awaits_projection() && terminal.switch.expired(now) {
-        let acknowledged = terminal.live.completed_request.as_ref() == Some(&nav.request)
-            && nav.target == Target::Command;
-        end_navigation(terminal, acknowledged);
+        let named = terminal
+            .live
+            .barrier
+            .as_ref()
+            .is_some_and(|barrier| barrier.projection != Some(None));
+        let unchanged = !named
+            && nav.target == Target::Command
+            && terminal.live.completed_request.as_ref() == Some(&nav.request);
+        end_navigation(terminal, unchanged);
     }
 }
 
