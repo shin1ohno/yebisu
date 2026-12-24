@@ -4,7 +4,9 @@
 //! no texture. Each placement therefore remembers the last picture it showed
 //! and goes on showing that until the new one is ready, or for good when the
 //! new one never will be. A placement that leaves the scene is forgotten.
-use super::{Entry, ImageCache, ImageGeometry, ImageTarget, Lookup, PlacedImages, State, geometry};
+use super::{
+    Entry, ImageCache, ImageGeometry, ImageTarget, Lookup, PlacedImages, State, geometry, idle,
+};
 use gpui::{App, Bounds, Pixels, RenderImage, Window};
 use sheprd_client::protocol::{
     SurfaceGraphicsPlacement, SurfaceGraphicsSource, SurfaceGraphicsTarget,
@@ -25,6 +27,9 @@ struct Slot {
     /// as many as may run at once. A program can replace each before it is
     /// ready, so they are shown as they land rather than only the newest.
     waiting: Vec<Picture>,
+    /// The paint and the window frame that placed it last.
+    used: Instant,
+    frame: u64,
 }
 
 #[derive(Default)]
@@ -80,6 +85,13 @@ impl Same {
 }
 
 impl Slots {
+    /// Forgets the placements of panes and popups that are no longer drawn,
+    /// when their textures have gone too.
+    pub(super) fn forget_idle(&mut self, now: Instant, frame: u64) {
+        self.slots
+            .retain(|slot| !idle(slot.used, slot.frame, now, frame));
+    }
+
     /// Takes the slots of `target`, each paired with its placement in
     /// `scene`. Those of placements no longer there are dropped.
     fn pair(
@@ -120,11 +132,12 @@ impl Slots {
 }
 
 /// Whether `new` stands for the picture `old` showed even if it never comes.
+/// Another image in the same cells does not: a viewer would go on showing the
+/// picture before the one it names.
 fn updates(new: &SurfaceGraphicsPlacement, old: &SurfaceGraphicsPlacement) -> bool {
     let place = |p: &SurfaceGraphicsPlacement| (p.x, p.y, p.cols, p.rows);
-    place(new) == place(old)
-        || (new.asset.source == old.asset.source
-            && new.logical_placement_id == old.logical_placement_id)
+    new.asset.source == old.asset.source
+        && (new.logical_placement_id == old.logical_placement_id || place(new) == place(old))
 }
 
 impl ImageCache {
@@ -159,8 +172,11 @@ impl ImageCache {
                 placement: placement.clone(),
                 shown: None,
                 waiting: Vec::new(),
+                used: now,
+                frame: self.frame,
             });
             slot.placement.clone_from(placement);
+            (slot.used, slot.frame) = (now, self.frame);
             if let Some(at) = geometry(placement, origin, cell, grid) {
                 let image = images.images.get(&placement.asset);
                 let lookup = image.map(|image| self.lookup(image.serial(), now));
@@ -239,10 +255,13 @@ impl ImageCache {
             return None;
         }
         let texture = self.ready(shown.serial)?;
-        let tick = self.tick;
+        let (tick, frame) = (self.tick, self.frame);
         if let Some(entry) = self.entries.get_mut(&shown.serial) {
             entry.used = now;
             entry.tick = tick;
+            // A frame behind what the scene places: when both do not fit, the
+            // old picture makes room for its replacement and for its neighbours.
+            entry.frame = frame.saturating_sub(1);
         }
         let mut old = shown.placement.clone();
         (old.x, old.y) = (slot.placement.x, slot.placement.y);
@@ -263,3 +282,7 @@ impl super::super::TerminalPainter {
         self.images.set_boot(boot);
     }
 }
+
+#[cfg(test)]
+#[path = "image_slots_tests.rs"]
+mod tests;

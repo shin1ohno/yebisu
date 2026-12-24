@@ -40,6 +40,12 @@ const IDLE: Duration = Duration::from_secs(60);
 #[path = "../../terminal_view/image_slots.rs"]
 mod slots;
 
+/// Whether nothing has shown a thing for `IDLE`. A screen nobody touches is
+/// not painted either, so time alone would drop a picture that is still on it.
+fn idle(used: Instant, painted: u64, now: Instant, frame: u64) -> bool {
+    now.saturating_duration_since(used) >= IDLE && (frame == 0 || painted + 2 < frame)
+}
+
 /// Kitty draws `z < 0` below text and anything else above it.
 pub(crate) fn below_text(z: i32) -> bool {
     z < 0
@@ -221,7 +227,8 @@ struct Entry {
     bytes: usize,
     used: Instant,
     tick: u64,
-    /// The window frame that placed it last.
+    /// The window frame that placed it last, or the one before the last that
+    /// showed it for want of its replacement.
     frame: u64,
 }
 
@@ -355,6 +362,7 @@ impl ImageCache {
     /// Drops idle entries, then the least recently used ones while over
     /// budget. Decodes in flight and anything this paint used stay.
     fn evict(&mut self, now: Instant) -> Vec<Arc<RenderImage>> {
+        self.slots.forget_idle(now, self.frame);
         let mut released = std::mem::take(&mut self.replaced);
         let mut remove = |entries: &mut HashMap<u64, Entry>, bytes: &mut usize, serial| {
             if let Some(entry) = entries.remove(&serial) {
@@ -368,7 +376,8 @@ impl ImageCache {
             .entries
             .iter()
             .filter(|(_, entry)| {
-                !matches!(entry.state, State::Decoding) && now.duration_since(entry.used) >= IDLE
+                !matches!(entry.state, State::Decoding)
+                    && idle(entry.used, entry.frame, now, self.frame)
             })
             .map(|(serial, _)| *serial)
             .collect();
@@ -382,7 +391,7 @@ impl ImageCache {
                 .filter(|(_, entry)| {
                     !matches!(entry.state, State::Decoding) && entry.tick < self.tick
                 })
-                .min_by_key(|(_, entry)| entry.tick)
+                .min_by_key(|(_, entry)| (entry.frame, entry.tick))
                 .map(|(serial, _)| *serial)
             else {
                 break;

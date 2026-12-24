@@ -328,6 +328,12 @@ fn issue_1830_a_broken_update_leaves_the_picture_in_place(cx: &mut TestAppContex
     frame(&good, cx);
     cx.run_until_parked();
     assert_eq!(frame(&good, cx), [(5, cells(0, 1), [4, 5, 6, 255])]);
+    // Another picture that is broken, in the very same cells: a viewer that
+    // moved on must not go on showing the one before.
+    let next = version(&good, 2, SurfaceGraphicsFormat::Png, b"next");
+    assert_eq!(frame(&next, cx).len(), 1, "while it decodes");
+    cx.run_until_parked();
+    assert_eq!(frame(&next, cx), []);
     // A broken picture of another shape is not a version of this one.
     let mut other = version(&good, 2, SurfaceGraphicsFormat::Png, b"nah!");
     other.placement.cols = 2;
@@ -364,6 +370,9 @@ fn issue_1689_a_picture_that_keeps_changing_keeps_showing(cx: &mut TestAppContex
     // The pictures it replaced are not kept for ever.
     let mut painter = newest.painter.borrow_mut();
     let later = Instant::now() + Duration::from_secs(60);
+    for _ in 0..3 {
+        painter.images.begin_frame();
+    }
     assert!(painter.images.begin(later).len() > 1);
     assert_eq!(painter.images.kept(), (0, 0));
 }
