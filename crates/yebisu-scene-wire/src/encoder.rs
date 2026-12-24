@@ -168,6 +168,12 @@ impl FrameEncoder {
         self.waiting.len() < MAX_UNACKNOWLEDGED
     }
 
+    /// Whether the client has taken every frame. Then only the lists it holds
+    /// as a base still keep content alive.
+    pub fn is_idle(&self) -> bool {
+        self.waiting.is_empty()
+    }
+
     /// The client has taken `frame` and every earlier one. An `ACK` of an
     /// older epoch is ignored.
     pub fn acknowledge(&mut self, epoch: u32, frame: u32) -> Result<()> {

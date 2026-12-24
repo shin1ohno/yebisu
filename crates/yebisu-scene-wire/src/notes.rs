@@ -56,6 +56,14 @@ impl Kinds {
     pub const SCROLL: Self = Self(128);
     /// Takes the keyboard when pressed.
     pub const FOCUS: Self = Self(256);
+    /// A scroll container with content above what it shows. Where a container
+    /// has none of these four bits, a scroll step moves nothing.
+    pub const MORE_ABOVE: Self = Self(512);
+    pub const MORE_BELOW: Self = Self(1024);
+    pub const MORE_LEFT: Self = Self(2048);
+    pub const MORE_RIGHT: Self = Self(4096);
+    /// Handles the right button, so a long press opens a menu, most likely.
+    pub const MENU: Self = Self(8192);
 
     pub fn has_any(self, kinds: Self) -> bool {
         self.0 & kinds.0 != 0

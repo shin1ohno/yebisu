@@ -126,6 +126,29 @@ pub enum ClientControl {
         id: u32,
         text: Option<String>,
     },
+    /// The person pasted. The text also becomes the host's clipboard.
+    Paste {
+        win: u32,
+        text: String,
+    },
+    /// Asks for a part of a folder while the picker `id` is open. An empty
+    /// path is the folder the picker starts in.
+    Browse {
+        /// Of the `pick`.
+        id: u32,
+        path: String,
+        #[serde(default)]
+        offset: u32,
+    },
+    /// Answers `pick`; no paths when the person cancelled.
+    Picked {
+        id: u32,
+        paths: Option<Vec<String>>,
+    },
+    /// The person opened the notification with this tag.
+    NotifyOpen {
+        tag: String,
+    },
     Visible {
         win: u32,
         on: bool,
@@ -194,8 +217,26 @@ pub enum HostControl {
         #[serde(default)]
         body: String,
     },
+    /// The notification with this tag is no longer true.
+    NotifyEnd {
+        tag: String,
+    },
+    /// `done`, `blocked`, or the path of a sound file of the host.
     Sound {
         name: String,
+    },
+    /// Asks for files or folders of the host, or for a new file's place. Sent
+    /// again on every new link until it is answered.
+    Pick {
+        id: u32,
+        #[serde(flatten)]
+        pick: Pick,
+    },
+    /// Answers `browse`.
+    Folder {
+        id: u32,
+        #[serde(flatten)]
+        page: FolderPage,
     },
     Pong {
         n: u32,
@@ -214,6 +255,46 @@ pub enum HostControl {
 
 fn one() -> u8 {
     1
+}
+
+/// What the client's file picker offers.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Pick {
+    /// The word on the button; empty for the client's own.
+    pub prompt: String,
+    pub files: bool,
+    pub folders: bool,
+    pub multiple: bool,
+    /// Asks for the place of a new file, with a proposed name that may be
+    /// empty. The rest does not count then.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub new_name: Option<String>,
+}
+
+/// A part of a folder: folders first, then by name.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FolderPage {
+    /// Absolute.
+    pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
+    /// Place of the first entry, and how many there are in all.
+    pub offset: u32,
+    pub total: u32,
+    pub entries: Vec<FolderEntry>,
+    /// Why there are none, when the folder cannot be read.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub error: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FolderEntry {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub folder: bool,
+    #[serde(default)]
+    pub bytes: u64,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

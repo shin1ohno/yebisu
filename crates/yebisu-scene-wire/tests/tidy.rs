@@ -416,6 +416,11 @@ fn large_pictures_shrink_to_a_tile() -> Outcome {
     let small = vec![7; 12];
     let (tile, by) = Tile::shrunk(TileFormat::Coverage, 4, 3, &small)?;
     assert_eq!((tile.bytes(), by), (small.as_slice(), 1));
+    // Smaller than it has to be, never smaller than one pixel.
+    let (tile, by) = Tile::divided(TileFormat::Coverage, 4, 3, &small, 2)?;
+    assert_eq!((tile.width(), tile.height(), by), (2, 2, 2));
+    let (tile, by) = Tile::divided(TileFormat::Coverage, 4, 3, &small, u32::MAX)?;
+    assert_eq!((tile.bytes(), by), ([7].as_slice(), 4));
     let side = 2048;
     assert_eq!(side * side, MAX_TILE_PIXELS);
     let most = vec![9; MAX_TILE_PIXELS];

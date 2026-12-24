@@ -34,8 +34,8 @@ mod tidy;
 mod tile;
 
 pub use control::{
-    Button, ClientControl, GalleryAnswer, GalleryAsk, GalleryItem, GalleryKind, HostControl, Mods,
-    Phase,
+    Button, ClientControl, FolderEntry, FolderPage, GalleryAnswer, GalleryAsk, GalleryItem,
+    GalleryKind, HostControl, Mods, Phase, Pick,
 };
 pub use decoder::{FrameDecoder, Update};
 pub use encoder::{Budget, Encoded, FrameEncoder};

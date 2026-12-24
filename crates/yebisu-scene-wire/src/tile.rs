@@ -63,6 +63,18 @@ impl Tile {
         height: u32,
         bytes: &[u8],
     ) -> Result<(Self, u32)> {
+        Self::divided(format, width, height, bytes, 1)
+    }
+
+    /// [`shrunk`](Self::shrunk) by at least `least`: a picture shown much
+    /// smaller than it is need not cross the link whole.
+    pub fn divided(
+        format: TileFormat,
+        width: u32,
+        height: u32,
+        bytes: &[u8],
+        least: u32,
+    ) -> Result<(Self, u32)> {
         let side = |side: u32| usize::try_from(side).map_err(|_| Error::Range("tile side"));
         let (width, height) = (side(width)?, side(height)?);
         let count = width.checked_mul(height).and_then(|pixels| {
@@ -75,7 +87,9 @@ impl Tile {
             w.max(h) <= MAX_TILE_SIDE.into() && w * h <= MAX_TILE_PIXELS
         };
         // Ends at the longer side, which makes one pixel.
-        let by = (1..=width.max(height)).find(|by| fits(*by)).unwrap_or(1);
+        let longer = width.max(height);
+        let least = usize::try_from(least).map_or(longer, |least| least.clamp(1, longer));
+        let by = (least..=longer).find(|by| fits(*by)).unwrap_or(1);
         let side =
             |side: usize| u16::try_from(side.div_ceil(by)).map_err(|_| Error::Range("tile side"));
         let (w, h) = (side(width)?, side(height)?);
