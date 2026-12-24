@@ -162,6 +162,7 @@ impl Smoke {
     /// Every poll (`poll_terminal`): restore once both the saved hosts and the
     /// Return setting are known, then keep the record current.
     pub(crate) fn poll_launch_restore(&mut self, cx: &mut Context<Self>) {
+        self.note_before_demo();
         if self.terminal.reconnect.suspended {
             return;
         }
@@ -212,11 +213,11 @@ impl Smoke {
         self.launch.written = Some(record);
     }
 
-    /// What is open now, limited to saved hosts.
-    pub(crate) fn launch_snapshot(&self) -> Record {
-        let saved = |host: &str| self.setup.hosts.iter().any(|saved| saved == host);
+    /// The terminal on screen, when its host is saved.
+    pub(crate) fn shown_entry(&self) -> Option<Entry> {
         let target = self.terminal.reconnect.target.as_str();
-        let selected = (self.terminal.open && saved(target)).then(|| {
+        let saved = self.setup.hosts.iter().any(|saved| saved == target);
+        (self.terminal.open && saved).then(|| {
             let kind = self.terminal.herdr_kind();
             Entry {
                 host: target.to_owned(),
@@ -228,7 +229,18 @@ impl Smoke {
                     )
                 }),
             }
-        });
+        })
+    }
+
+    /// What is open now, limited to saved hosts.
+    pub(crate) fn launch_snapshot(&self) -> Record {
+        let saved = |host: &str| self.setup.hosts.iter().any(|saved| saved == host);
+        let selected = if crate::shell::demo::is(&self.terminal.reconnect.target) {
+            // The demo is no part of the record: the host under it stays.
+            self.shell.demo.before().filter(|entry| saved(&entry.host))
+        } else {
+            self.shown_entry()
+        };
         let herdr1 = self.board.hidden.keys().map(|host| Entry {
             host: host.clone(),
             kind: HerdrKind::Herdr1,

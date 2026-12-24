@@ -9,7 +9,7 @@
 mod link;
 
 use super::{HerdrKind, hosts_sheet::sheet_button};
-use crate::app::Smoke;
+use crate::{app::Smoke, launch_restore::Entry};
 use gpui::{AnyElement, Context, Div, Stateful, Window, div, prelude::*, px, rgb};
 
 use super::style::{color, metric, text};
@@ -28,6 +28,9 @@ pub(crate) const NO_NETWORK: &str = "The demo has no network";
 #[derive(Debug, Default)]
 pub(crate) struct DemoState {
     herd: Option<link::Herd>,
+    /// The saved host that was on screen last. Leaving the demo shows it
+    /// again, and the launch record keeps it while the demo is shown.
+    before: Option<Entry>,
 }
 
 /// Whether `host` is the demo's, which no SSH connection may be tried for.
@@ -43,6 +46,10 @@ pub(crate) fn name(host: &str) -> Option<&'static str> {
 impl DemoState {
     pub(crate) fn running(&self) -> bool {
         self.herd.is_some()
+    }
+
+    pub(crate) fn before(&self) -> Option<Entry> {
+        self.before.clone()
     }
 
     /// The dial of a Herdr 2 connection: the demo's host reaches the herd in
@@ -70,6 +77,7 @@ impl Smoke {
             return;
         }
         self.hosts_close(cx);
+        self.note_before_demo();
         let host = yebisu_parity::demo::HOST;
         let started = self.shell.demo.running();
         if !started {
@@ -92,9 +100,9 @@ impl Smoke {
         let host = yebisu_parity::demo::HOST;
         self.hosts_close(cx);
         if self.terminal.reconnect.target == host
-            && let Some(next) = self.host_after_demo()
+            && let Some((next, kind)) = self.host_after_demo()
         {
-            self.select_host(&next);
+            self.select_host_kind(&next, kind);
         }
         self.forget_host_connections(host, cx);
         self.shell.demo.herd = None;
@@ -102,12 +110,27 @@ impl Smoke {
         cx.notify();
     }
 
-    /// The first host, in Hosts order, that has a view behind the demo.
-    fn host_after_demo(&self) -> Option<String> {
-        let open = |host: &&String| {
-            self.board.hidden.contains_key(*host) || self.board.hidden_core.contains_key(*host)
+    /// Keeps the saved host on screen; called on every poll, so it is still
+    /// known once the demo has taken its place.
+    pub(crate) fn note_before_demo(&mut self) {
+        if !is(&self.terminal.reconnect.target) {
+            self.shell.demo.before = self.shown_entry();
+        }
+    }
+
+    /// The host that was shown before the demo, else the first in Hosts
+    /// order that has a view behind it.
+    fn host_after_demo(&self) -> Option<(String, HerdrKind)> {
+        let view = |host: &String, kind| match kind {
+            HerdrKind::Herdr1 => self.board.hidden.contains_key(host),
+            HerdrKind::Herdr2 => self.board.hidden_core.contains_key(host),
         };
-        self.setup.hosts.iter().find(open).cloned()
+        let before = self.shell.demo.before.iter();
+        let before = before.map(|entry| (&entry.host, entry.kind));
+        let hosts = self.setup.hosts.iter();
+        let hosts = hosts.flat_map(|h| [HerdrKind::Herdr1, HerdrKind::Herdr2].map(|k| (h, k)));
+        let mut open = before.chain(hosts).filter(|(host, kind)| view(host, *kind));
+        open.next().map(|(host, kind)| (host.clone(), kind))
     }
 
     fn demo_button(&self, id: &'static str, cx: &mut Context<Self>) -> Stateful<Div> {

@@ -99,6 +99,8 @@ impl Smoke {
         }
         let text = cx.read_from_clipboard().and_then(|item| item.text());
         let sources = &mut self.shell.hosts_sheet.sources;
+        // The last paste wins over one that is still read.
+        sources.reading = None;
         let text = match text {
             Some(text) if text.len() <= MAX_CONFIG_BYTES => text,
             Some(_) => {
@@ -161,9 +163,19 @@ impl Smoke {
         cx.notify();
     }
 
+    /// The Host field as the person typed it: a row's account is that
+    /// machine's and must not move to the next one.
+    pub(super) fn typed_by_hand(&self) -> &str {
+        let now = self.setup_input.text.as_str();
+        match &self.shell.hosts_sheet.nearby.filled {
+            Some((written, typed)) if written == now => typed,
+            _ => now,
+        }
+    }
+
     /// The form a tap on `suggestion` writes, with the user typed so far.
     pub(super) fn filled(&self, suggestion: &Suggestion) -> Filled {
-        fill(suggestion, &self.setup_input.text, &self.setup.hosts)
+        fill(suggestion, self.typed_by_hand(), &self.setup.hosts)
     }
 
     /// The form that reaches the chosen machine through the computer that

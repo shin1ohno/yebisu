@@ -66,7 +66,7 @@ fn targets(found: &Found) -> Vec<String> {
         .collect()
 }
 
-const CONFIG: &str = "Include conf.d/*\nHost web\n  HostName web.example\n  Port 2222\n  \
+const CONFIG: &str = "Include conf.d/* # hunter2\nHost web # hunter2\n  HostName web.example # hunter2\n  Port 2222\n  \
     IdentityFile ~/.ssh/secret-name\n  SetEnv TOKEN=hunter2\n\
     Host old\n  ProxyCommand secret-tool --token hunter2 %h\n\
     Match exec \"touch ran-hunter2\"\n  User nobody\n";
@@ -113,24 +113,39 @@ fn a_look_lists_the_machines_of_a_running_herdr() {
     std::fs::create_dir_all(&folder).unwrap_or_else(|e| panic!("{e}"));
     let socket = std::os::unix::net::UnixListener::bind(folder.join("default.sock"))
         .unwrap_or_else(|e| panic!("{e}"));
+    socket
+        .set_nonblocking(true)
+        .unwrap_or_else(|e| panic!("{e}"));
     let core = std::thread::spawn(move || {
         use std::io::{BufRead, BufReader, Write};
-        let (stream, _) = socket.accept().unwrap_or_else(|e| panic!("{e}"));
-        let mut line = String::new();
-        BufReader::new(&stream)
-            .read_line(&mut line)
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        let stream = loop {
+            match socket.accept() {
+                Ok((stream, _)) => break stream,
+                Err(_) => assert!(std::time::Instant::now() < deadline, "nobody asked"),
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        stream
+            .set_nonblocking(false)
             .unwrap_or_else(|e| panic!("{e}"));
-        let answer = r#"{"jsonrpc":"2.0","id":1,"result":{"machines":[
-            {"id":"m1","name":"lab","host":"sam@lab.example"},{"id":"m2","host":"bad host"},7]}}"#;
-        let answer = answer.replace('\n', "") + "\n";
-        (&stream)
-            .write_all(answer.as_bytes())
-            .unwrap_or_else(|e| panic!("{e}"));
-        line
+        let mut asked = Vec::new();
+        for line in BufReader::new(&stream).lines().map_while(Result::ok) {
+            let request: Value = serde_json::from_str(&line).unwrap_or_default();
+            let machines = serde_json::json!([
+                {"id": "m1", "name": "lab", "host": "sam@lab.example"},
+                {"id": "m2", "host": "secret-tool --token hunter2"}, 7]);
+            let result = serde_json::json!({"machines": machines, "core": {"id": "c"}});
+            let answer = serde_json::json!({"id": request["id"], "result": result});
+            let _ = (&stream).write_all(format!("{answer}\n").as_bytes());
+            asked.push(request["method"].as_str().unwrap_or_default().to_owned());
+        }
+        asked
     });
     let output = home.look();
     let asked = core.join().unwrap_or_else(|_| panic!("the peer died"));
-    assert!(asked.contains("machine.list"), "{asked}");
+    assert_eq!(asked, ["hello", "machine.list"]);
+    assert!(!String::from_utf8_lossy(&output).contains("hunter2"));
     let found = answered("me@studio.example", "studio", &output);
     assert_eq!(targets(&found), ["Herdr lab.example sam@lab.example"]);
 }
@@ -191,6 +206,18 @@ fn a_clipboard_without_a_config_says_so() {
     for text in ["", "hello there", "https://example.com"] {
         let found = pasted(text);
         assert!(found.candidates.is_empty());
-        assert_eq!(found.notes.len(), 1, "{text}");
+        let says = "The clipboard has no SSH config with Host entries.";
+        assert_eq!(found.notes, [says], "{text}");
     }
+}
+
+#[test]
+fn a_computer_without_python_is_named_as_such() {
+    let status = Command::new("/bin/sh")
+        .args(["-c", COMMAND])
+        .env_clear()
+        .env("PATH", "/nonexistent")
+        .status()
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(status.code(), Some(NO_PYTHON));
 }

@@ -16,8 +16,8 @@ const BUSY: Duration = Duration::from_millis(5);
 /// The timeouts of the client's end, as for the SSH stream.
 const CLIENT_READ: Duration = Duration::from_millis(10);
 const CLIENT_WRITE: Duration = Duration::from_secs(5);
-/// The most output taken from the session at once.
-const PIECE: usize = 32 << 10;
+/// The most bytes read, or taken from the session, at once.
+const PIECE: usize = 64 << 10;
 
 /// The herd and its clock. Only connection threads take the lock.
 #[derive(Clone, Debug)]
@@ -40,6 +40,14 @@ impl Herd {
 
     /// Connects to the herd. Waits for its hello, so call it from a worker.
     pub(super) fn connect(&self) -> crate::Result<sheprd_core_client::CoreBackend> {
+        let client = self.open()?;
+        Ok(crate::core::history::backend(
+            sheprd_core_client::Core::over(client)?,
+        ))
+    }
+
+    /// The client's end of a new connection, with its thread running.
+    fn open(&self) -> io::Result<UnixStream> {
         let (client, server) = UnixStream::pair()?;
         client.set_read_timeout(Some(CLIENT_READ))?;
         client.set_write_timeout(Some(CLIENT_WRITE))?;
@@ -52,16 +60,14 @@ impl Herd {
                     tracing::warn!(%error, "demo connection ended");
                 }
             })?;
-        Ok(crate::core::history::backend(
-            sheprd_core_client::Core::over(client)?,
-        ))
+        Ok(client)
     }
 
     /// Serves one client until it closes its end. A write never waits long,
     /// so a client that is writing too is still read.
     fn serve(&self, mut stream: UnixStream) -> io::Result<()> {
         let mut session = Session::new();
-        let mut buffer = [0; 8 << 10];
+        let mut buffer = vec![0; PIECE];
         let mut output = Vec::new();
         loop {
             let wait = {

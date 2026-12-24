@@ -6,6 +6,7 @@ what a ProxyCommand or a Match runs stays here."""
 import glob
 import json
 import os
+import re
 import shlex
 import socket
 import subprocess
@@ -15,6 +16,8 @@ BUDGET = 60000
 MAX_FILE = 262144
 MAX_FILES = 64
 KEPT = {"host", "hostname", "user", "port", "proxyjump", "hostkeyalias", "include"}
+# What an SSH target may look like. A machine reached by a command is left out.
+TARGET = re.compile(r"([\w.-]{1,64}@)?([A-Za-z0-9.-]{1,253}|\[[0-9A-Fa-f:.]{2,45}\])(:[0-9]{1,5})?")
 home = os.path.expanduser("~")
 folder = os.path.join(home, ".ssh")
 report = {"config": None, "includes": [], "tailscale": None, "machines": [], "cut": False}
@@ -24,7 +27,28 @@ def fits():
     return len(json.dumps(report)) <= BUDGET
 
 
+def uncommented(line):
+    """`line` up to a comment, as ssh reads it; None when a quote stays open."""
+    quote, before, skip = None, " ", False
+    for at, char in enumerate(line):
+        if skip:
+            skip = False
+        elif char == "\\" and line[at + 1:at + 2] in ("\\", '"', "'"):
+            skip = True
+        elif quote:
+            quote = None if char == quote else quote
+        elif char in "\"'":
+            quote = char
+        elif char == "#" and before in " \t=":
+            return line[:at]
+        before = char
+    return None if quote else line
+
+
 def keep(line):
+    line = uncommented(line.strip())
+    if line is None:
+        return None
     words = line.strip().replace("=", " ", 1).split(None, 1)
     if not words or words[0].startswith("#"):
         return None
@@ -126,16 +150,17 @@ def machines():
             with socket.socket(socket.AF_UNIX) as connection:
                 connection.settimeout(1)
                 connection.connect(place)
-                request = {"jsonrpc": "2.0", "id": 1, "method": "machine.list", "params": {}}
-                connection.sendall(json.dumps(request).encode("ascii") + b"\n")
                 with connection.makefile("rb") as replies:
-                    result = json.loads(replies.readline(MAX_FILE)).get("result")
+                    for number, method in enumerate(("hello", "machine.list"), 1):
+                        request = {"jsonrpc": "2.0", "id": number, "method": method, "params": {}}
+                        connection.sendall(json.dumps(request).encode("ascii") + b"\n")
+                        result = json.loads(replies.readline(MAX_FILE)).get("result")
         except (OSError, ValueError, AttributeError):
             continue
         listed = result.get("machines") if isinstance(result, dict) else result
         for machine in listed if isinstance(listed, list) else []:
             host = machine.get("host") if isinstance(machine, dict) else None
-            if isinstance(host, str):
+            if isinstance(host, str) and TARGET.fullmatch(host):
                 report["machines"].append(host)
                 if not fits():
                     report["machines"].pop()

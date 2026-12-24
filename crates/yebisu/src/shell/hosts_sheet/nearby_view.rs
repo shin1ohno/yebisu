@@ -25,6 +25,8 @@ pub(super) struct NearbySheet {
     chosen: Option<Suggestion>,
     /// The SSH options a suggestion wrote; other text is the person's own.
     pub(super) wrote: Option<String>,
+    /// The Host field a suggestion wrote, and what was typed before it.
+    pub(super) filled: Option<(String, String)>,
 }
 
 impl std::fmt::Debug for NearbySheet {
@@ -147,7 +149,7 @@ impl Smoke {
     /// Fills the form with a suggested machine. One that names its account
     /// and route needs nothing else, so its host key is read at once; the
     /// person still compares and trusts it.
-    fn choose_nearby(&mut self, chosen: &Suggestion, cx: &mut Context<Self>) {
+    pub(super) fn choose_nearby(&mut self, chosen: &Suggestion, cx: &mut Context<Self>) {
         if !self.nearby_editable() {
             return;
         }
@@ -157,6 +159,8 @@ impl Smoke {
             return;
         }
         let filled = self.filled(chosen);
+        let typed = self.typed_by_hand().to_owned();
+        self.shell.hosts_sheet.nearby.filled = Some((filled.host.clone(), typed));
         if filled.host != self.setup_input.text {
             self.setup_input.set_text(filled.host.clone());
             if Target::parse(&self.setup_input.text).is_err() {
@@ -269,14 +273,20 @@ impl Smoke {
                     .enumerate()
                     .map(|(index, machine)| {
                         let current = nearby.current_choice(self.setup_input.text.trim());
-                        let selected =
-                            current.is_some_and(|chosen| place(chosen) == place(&machine));
+                        let selected = current.is_some_and(|chosen| {
+                            chosen.jumps == machine.jumps && place(chosen) == place(&machine)
+                        });
                         let address = place(&machine);
+                        // One private address can lie behind two routes.
+                        let route: Vec<_> = machine.jumps.iter().map(|jump| jump.text()).collect();
+                        let route = route.join(",");
                         let target = self.filled(&machine).host;
                         let sources = machine.sources_text();
                         let name = machine.name.clone();
                         div()
-                            .id(gpui::SharedString::from(format!("nearby-device-{address}")))
+                            .id(gpui::SharedString::from(format!(
+                                "nearby-device-{address}-{route}"
+                            )))
                             .debug_selector(move || format!("nearby-device-{index}"))
                             .role(Role::Button)
                             .aria_label(format!("{name}, {target}, {sources}"))

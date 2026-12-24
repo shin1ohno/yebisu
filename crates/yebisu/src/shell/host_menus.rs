@@ -521,6 +521,9 @@ impl Smoke {
             return self.run_forward_port(shown, window, cx);
         }
         if super::demo::is(&shown.host) {
+            if self.menu_chrome_state().sheet_open {
+                return Err(crate::Error::NativeMenu("menu item unavailable"));
+            }
             match item {
                 MenuItemId::Host(HostMenuItem::LeaveDemo) if self.shell.demo.running() => {
                     self.leave_demo(window, cx);
