@@ -376,7 +376,13 @@ impl Smoke {
         if s.boot_id != boot || terminal.link.generation != generation {
             return Err(crate::Error::Ssh("Stale board row; tap again".into()));
         }
-        if !rows(&live).iter().any(|row| row.target == target) {
+        // Any pane can be opened, not only one that runs an agent.
+        let known = match &target {
+            Target::Space(id) => s.workspaces.iter().any(|space| &space.workspace_id == id),
+            Target::Agent(id) => s.panes.iter().any(|pane| &pane.pane_id == id),
+            Target::Command => false,
+        };
+        if !known && !rows(&live).iter().any(|row| row.target == target) {
             return Err(crate::Error::Ssh("Target no longer exists".into()));
         }
         let handle = terminal

@@ -390,6 +390,7 @@ impl Smoke {
                         .children(body.take())
                         .children(self.render_edit_bar(cx))
                         .children(self.render_pane_controls(window, cx))
+                        .children(self.render_size_chip(cx))
                         .children(self.render_url_card(window, cx)),
                 ),
                 ColumnSlot::EditBar => column,
@@ -507,6 +508,10 @@ impl Smoke {
                         .track_scroll(&self.shell.rename.sidebar_scroll)
                         // A sideways swipe on a row is the row's own.
                         .restrict_scroll_to_axis()
+                        .on_scroll(cx.listener(|this, event, window, cx| {
+                            this.pull_sidebar(event, false, window, cx);
+                        }))
+                        .children(self.render_pull_hint())
                         .child(list)
                         .child(self.shell.indicators.sidebar.thumb()),
                 )

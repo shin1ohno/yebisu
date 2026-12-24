@@ -179,8 +179,8 @@ CASES = [
      "    SpaceMenuItem::Detach,\n    SpaceMenuItem::Close,\n];",
      "shell::host_menus::tests::long_press::menu_items_match_long_press"),
     # L8 (plan v2 7.14): a status-less Herdr 2 terminal listed in AGENTS (Q4).
-    ("l8-status-less", "shell/herdr2_frame/session.rs", ".filter(|(_, status)| status.is_agent())",
-     ".filter(|_| true)", "shell::herdr2_frame::tests::session::herdr2_status_less_not_in_agents"),
+    ("l8-status-less", "shell/herdr2_frame/session.rs", "            if status.is_agent() {",
+     "            if true {", "shell::herdr2_frame::tests::session::herdr2_status_less_not_in_agents"),
     # L8: herdr-core's error folded into Needs you, so Error loses its place after it (Q5).
     ("l8-error-order", "shell/herdr2_frame.rs", "Some(StatusState::Error) => SidebarStatus::Error,",
      "Some(StatusState::Error) => SidebarStatus::NeedsYou,",

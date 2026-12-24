@@ -23,6 +23,7 @@ use sheprd_client::{
     protocol::{ClientShellSnapshot, ClientShellTab},
 };
 use sheprd_commands::Command;
+use yebisu_parity::map::TabMap;
 
 /// Width of a tab's × button.
 pub(crate) const CLOSE_WIDTH: f32 = 32.0;
@@ -38,7 +39,7 @@ pub(crate) const MAX_TAB_WIDTH: f32 = 240.0;
 /// The refusal while the host is suspended or speaks another version.
 pub(crate) const HOST_UNAVAILABLE: &str = "Host unavailable or command pending";
 /// Left padding before a tab's label.
-const TAB_PADDING: f32 = metric::INSET;
+pub(super) const TAB_PADDING: f32 = metric::INSET;
 // Rail.dc.html:64 and :66.
 const SPACE_SWITCHER_WIDTH: f32 = 180.0;
 const SPACE_PICKER_MAX_HEIGHT: f32 = 288.0;
@@ -295,6 +296,7 @@ impl Smoke {
             None
         };
         let show_status_dot = herdr1 && switcher.is_none();
+        let mut maps = self.tab_maps().into_iter();
         let catalog = (!herdr1).then(|| crate::actions::catalog(&self.terminal));
         let enabled = |command| {
             catalog.as_ref().is_none_or(|rows| {
@@ -314,13 +316,9 @@ impl Smoke {
             // this strip as sideways motion.
             .restrict_scroll_to_axis()
             .track_scroll(&self.shell.swipe.header.strip)
-            .children(
-                tabs.into_iter()
-                    .enumerate()
-                    .map(|(index, (id, label, focused))| {
-                        self.tab_element(index, (id, label, focused), show_status_dot, cx)
-                    }),
-            );
+            .children(tabs.into_iter().enumerate().map(|(index, tab)| {
+                self.tab_element(index, tab, maps.next(), show_status_dot, cx)
+            }));
         let new_tab = self.pinned_button(
             "shell-new-tab",
             "New tab",
@@ -382,6 +380,7 @@ impl Smoke {
         &self,
         index: usize,
         (id, label, focused): TabEntry,
+        map: Option<TabMap>,
         show_status_dot: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -447,6 +446,9 @@ impl Smoke {
                     .gap(px(metric::INLINE_GAP))
                     .min_w_0()
                     .pl(px(TAB_PADDING))
+                    .children(
+                        map.map(|map| self.tab_map_button(index, map, press.clone(), focused, cx)),
+                    )
                     .when(focused && show_status_dot, |body| {
                         body.child(
                             status_dot(dot)

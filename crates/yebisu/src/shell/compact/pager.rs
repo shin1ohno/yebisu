@@ -111,7 +111,10 @@ impl Smoke {
     }
 
     pub(in crate::shell) fn pager(&self) -> Option<Pager> {
-        if !self.terminal.live.connected || self.input_modal() {
+        // The pane map only looks: the pager's row stays under it, or the
+        // terminal would grow and be resized.
+        let modal = self.input_modal() && !self.pane_map_open();
+        if !self.terminal.live.connected || modal {
             return None;
         }
         let (snapshot, surface) = self.terminal.coherent_frame()?;

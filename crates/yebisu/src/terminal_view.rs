@@ -1,5 +1,6 @@
 #[cfg(all(target_os = "ios", target_abi = "sim"))]
 mod input_mode_qa;
+mod own_size;
 mod pane_names;
 pub(crate) mod retained;
 mod surface;
@@ -38,6 +39,8 @@ pub(crate) struct TerminalView {
     pub(crate) retained: Option<retained::RetainedFrame>,
     pub input: crate::terminal_input::TerminalInput,
     pub geometry: crate::input_geometry::InputGeometry,
+    /// The cell at the font's own size, while the tab is drawn smaller.
+    pub(crate) own_size: own_size::OwnSize,
     pub(crate) canvas_bounds: Option<gpui::Bounds<gpui::Pixels>>,
     /// Where each pane's name was painted last, on its border and above it.
     pub(crate) name_bounds: Vec<(String, gpui::Bounds<gpui::Pixels>)>,
@@ -334,6 +337,7 @@ impl Smoke {
                     // #139: GPUI can report the caret only when bounds_for_range answers.
                     let owns_text = !this.settings_modal && this.terminal_owns_text_input();
                     let terminal = &mut this.terminal;
+                    let (font_size, line_height) = terminal.drawn_font(bounds, (font_size, line_height), &face, window);
                     terminal.painter.set_appearance(font_size,line_height,Theme::from_palette(this.local_theme));
                     let cell_width = terminal.painter.cell_width(&face,window,cx);
                     terminal.geometry = crate::input_geometry::InputGeometry::from_canvas(bounds, cell_width, line_height);
@@ -345,13 +349,16 @@ impl Smoke {
                         terminal.geometry.framed_panes(surface)
                     });
                     let viewport = terminal.viewport_size(&panes);
+                    // The size this iPad asks for is its own, however small
+                    // the computer's tab is drawn now.
+                    let (viewport, (own_width, own_height)) = terminal.own_room(bounds, viewport);
                     let options = ConnectOptions {
-                        surface_size: crate::terminal::viewport(f32::from(viewport.width),f32::from(viewport.height),cell_width,line_height),
-                        cell_width_px: (cell_width*window.scale_factor()).round() as u32,
-                        cell_height_px: (line_height*window.scale_factor()).round() as u32,
+                        surface_size: crate::terminal::viewport(f32::from(viewport.width),f32::from(viewport.height),own_width,own_height),
+                        cell_width_px: (own_width*window.scale_factor()).round() as u32,
+                        cell_height_px: (own_height*window.scale_factor()).round() as u32,
                     };
-                    if viewport.width >= gpui::px(cell_width)
-                        && viewport.height >= gpui::px(line_height)
+                    if viewport.width >= gpui::px(own_width)
+                        && viewport.height >= gpui::px(own_height)
                     {
                         let resized = terminal.size != Some(options);
                         // A step of the app zoom sends one size, once the last step settled.

@@ -436,6 +436,9 @@ impl Smoke {
             cx.notify();
             return;
         }
+        if self.search_key(event, window, cx) {
+            return;
+        }
         let prefix_context = self.herdr_prefix_context();
         if prefix_context {
             self.poll_host_keys(cx);

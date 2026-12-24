@@ -3,12 +3,14 @@ use super::{
     AGENT_ROW_HEIGHT, HOST_ROW_HEIGHT, SPACE_ROW_HEIGHT, SidebarState, accessibility_name,
     agent_icon,
     agent_menu::AgentMenu,
+    family_rows::{self, FamilyRow},
     icons::{self, Icon},
     long_press::{PressedRow, agent_press_layer, long_press_layer},
     model::{
         AgentLine, HostEntry, HostLink, OfflineReason, agents_list_with_pins, host_link,
         order_hosts, record_live, snapshot_content,
     },
+    terminals,
 };
 use crate::shell::text_size::{TextPoints as _, drawn};
 use crate::{
@@ -18,6 +20,7 @@ use crate::{
     shell::{
         HerdrKind, filter,
         herdr2_frame::sidebar::{CoreRow, herdr2_hosts},
+        pane_map::{mini::space_maps, model::SpaceMaps},
         rename::{RenameAnchor, RenameObject},
         sidebar_list::{ListHost, ListRow, ListSpace, merge, sources, with_forwards},
         style::{color, metric, radius, text, tint, weight},
@@ -63,7 +66,10 @@ pub(crate) enum SidebarTap {
 pub(in crate::shell) struct SidebarRows {
     pub(in crate::shell) hosts: Vec<HostEntry>,
     pub(in crate::shell) rows: Vec<ListRow>,
+    /// The agents the query names, in AGENTS order.
     pub(in crate::shell) agents: Vec<AgentLine>,
+    /// AGENTS as drawn: helpers under the agent that started them.
+    pub(in crate::shell) families: Vec<FamilyRow>,
 }
 
 /// Host rows for every reader this app holds, in the saved Hosts order.
@@ -100,6 +106,7 @@ pub(crate) fn host_entries<'a>(
                 space.current &= entry.selected;
             }
             entry = entry.with_content(spaces, agents);
+            entry.terminals = terminals::herdr1(snap);
         }
         hosts.push(entry);
     }
@@ -381,10 +388,11 @@ impl Smoke {
         } else {
             order_hosts(&mut hosts, &state.host_order);
         }
-        let agents = agents_list_with_pins(&hosts, &|id, boot| {
+        let all = agents_list_with_pins(&hosts, &|id, boot| {
             self.shell.sidebar.pins.borrow().index(id, boot)
         });
-        let agents = filter::filter_lines(agents, query);
+        let agents = filter::filter_lines(all.clone(), &hosts, query);
+        let families = family_rows::families(&hosts, all, query, &self.shell.sidebar);
         let rows: Vec<ListRow> = with_forwards(merge(&hosts, &self.setup), &self.forwards)
             .into_iter()
             .filter(|row| match row {
@@ -407,6 +415,7 @@ impl Smoke {
             hosts,
             rows,
             agents,
+            families,
         }
     }
 
@@ -417,7 +426,8 @@ impl Smoke {
         let SidebarRows {
             hosts,
             rows,
-            agents,
+            families,
+            ..
         } = self.sidebar_rows(&query);
         let mut list = div()
             .id("sidebar-list")
@@ -434,6 +444,7 @@ impl Smoke {
         // offers to clear it, in the normal and the compact layout.
         list = list.children(self.render_filter_banner(cx));
         let mut first_forward = true;
+        let maps = self.space_maps();
         for row in rows {
             match row {
                 ListRow::Host(host) => list = list.child(self.host_row(&host, cx)),
@@ -441,17 +452,21 @@ impl Smoke {
                     list = list.child(self.forward_row(&forward, first_forward, cx));
                     first_forward = false;
                 }
-                ListRow::Space(space) => list = list.child(self.space_row(&space, cx)),
+                ListRow::Space(space) => {
+                    let key = (space.host.clone(), space.kind, space.entry.id.clone());
+                    list = list.child(self.space_row(&space, maps.get(&key), cx));
+                }
             }
         }
-        if !agents.is_empty() {
+        if !families.is_empty() {
             list = list.child(heading(AGENTS_HEADING));
-            for line in &agents {
+            for family in &families {
+                let id = &family.line.row.identity;
                 if let Some(host) = hosts
                     .iter()
-                    .find(|h| h.host == line.row.identity.host && h.kind == line.row.identity.kind)
+                    .find(|h| h.host == id.host && h.kind == id.kind)
                 {
-                    list = list.child(self.agent_row(line, host, cx));
+                    list = list.child(self.family_row(family, host, cx));
                 }
             }
         }
@@ -547,7 +562,12 @@ impl Smoke {
             .into_any_element()
     }
 
-    fn space_row(&self, row: &ListSpace, cx: &mut Context<Self>) -> AnyElement {
+    fn space_row(
+        &self,
+        row: &ListSpace,
+        maps: Option<&SpaceMaps>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let tap = row.tap();
         let (host, kind, boot, generation) =
             (row.host.clone(), row.kind, row.boot.clone(), row.generation);
@@ -640,7 +660,9 @@ impl Smoke {
                     .items_center()
                     .min_w_0()
                     .pl(px(metric::DETAIL_INDENT))
-                    .child(second_line(space.detail.clone()).debug_selector(move || detail_id)),
+                    .child(second_line(space.detail.clone()).debug_selector(move || detail_id))
+                    .child(div().flex_1().min_w(px(metric::TIGHT_GAP)))
+                    .children(maps.map(space_maps)),
             )
             .when(
                 cfg!(all(
@@ -700,7 +722,12 @@ impl Smoke {
             .into_any_element()
     }
 
-    fn agent_row(&self, line: &AgentLine, host: &HostEntry, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn agent_row(
+        &self,
+        line: &AgentLine,
+        host: &HostEntry,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let id = line.row.identity.clone();
         let tap = SidebarTap::Agent {
             host: id.host.clone(),

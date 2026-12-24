@@ -109,6 +109,15 @@ pub(crate) const MENU_NEXT_PANE: &str = "qa.menu.next-pane";
 pub(crate) const MENU_ZOOM_PANE: &str = "qa.menu.zoom-pane";
 pub(crate) const MENU_CLOSE_PANE: &str = "qa.menu.close-pane";
 pub(crate) const MENU_RESIZE_PANES: &str = "qa.menu.resize-panes";
+/// The pane map sheet: the menu's row, Done, and a peek's Open as tab.
+pub(crate) const MENU_PANE_MAP: &str = "qa.menu.pane-map";
+pub(crate) const PANE_MAP_CLOSE: &str = "qa.pane-map.close";
+pub(crate) const PANE_MAP_OPEN_TAB: &str = "qa.pane-map.open-tab";
+/// The size of a tab that is open on the computer too: the menu's rows and
+/// the button over the terminal.
+pub(crate) const MENU_FIT_TAB: &str = "qa.menu.fit-tab";
+pub(crate) const MENU_KEEP_SIZE: &str = "qa.menu.keep-size";
+pub(crate) const FIT_TAB: &str = "qa.terminal.fit-tab";
 /// N panes: the compact pager's dots for panes 3 to 6.
 pub(crate) const PAGER_PANE_3: &str = "qa.pager.pane.3";
 pub(crate) const PAGER_PANE_4: &str = "qa.pager.pane.4";

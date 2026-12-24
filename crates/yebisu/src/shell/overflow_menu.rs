@@ -49,6 +49,12 @@ pub(crate) enum OverflowItem {
     ZoomPane,
     ClosePane,
     ResizePanes,
+    /// Every pane of the tab, live (`pane_map/sheet.rs`).
+    PaneMap,
+    /// The tab takes this iPad's size now.
+    FitTab,
+    /// Whether this host's tabs keep the computer's size until a key.
+    KeepSize,
 }
 
 impl OverflowItem {
@@ -72,6 +78,9 @@ impl OverflowItem {
             Self::ZoomPane => "Zoom pane",
             Self::ClosePane => "Close pane…",
             Self::ResizePanes => "Resize panes",
+            Self::PaneMap => "Show all panes",
+            Self::FitTab => "Fit to iPad",
+            Self::KeepSize => "Keep the computer's size",
         }
     }
 }
@@ -100,6 +109,9 @@ impl OverflowItem {
             Self::ZoomPane => crate::qa_ax::mark(ids::MENU_ZOOM_PANE, label),
             Self::ClosePane => crate::qa_ax::mark(ids::MENU_CLOSE_PANE, label),
             Self::ResizePanes => crate::qa_ax::mark(ids::MENU_RESIZE_PANES, label),
+            Self::PaneMap => crate::qa_ax::mark(ids::MENU_PANE_MAP, label),
+            Self::FitTab => crate::qa_ax::mark(ids::MENU_FIT_TAB, label),
+            Self::KeepSize => crate::qa_ax::mark(ids::MENU_KEEP_SIZE, label),
         }
     }
 }
@@ -225,7 +237,21 @@ impl Smoke {
             .flatten();
         let split = current.as_ref().is_some_and(|tab| tab.panes.len() > 1);
         let mut rows = Vec::new();
-        for mut menu_entry in menu_entries_for_frame(&state, compact_top.is_some()) {
+        let map = entry(OverflowItem::PaneMap, state.connected, NOT_CONNECTED);
+        let entries = menu_entries_for_frame(&state, compact_top.is_some());
+        let sizes = herdr2.then(|| {
+            let fit = self
+                .terminal
+                .live
+                .watching
+                .then(|| entry(OverflowItem::FitTab, state.connected, NOT_CONNECTED));
+            let keep = entry(OverflowItem::KeepSize, state.connected, NOT_CONNECTED);
+            fit.into_iter().chain([keep])
+        });
+        let entries = std::iter::once(map)
+            .chain(sizes.into_iter().flatten())
+            .chain(entries);
+        for mut menu_entry in entries {
             let item = menu_entry.item;
             if item == OverflowItem::CommandPalette {
                 menu_entry.enabled = !self.input_modal()
@@ -303,10 +329,13 @@ impl Smoke {
                 DETACH_LABEL
             } else if item == OverflowItem::ZoomPane && current.as_ref().is_some_and(|t| t.zoomed) {
                 "Unzoom pane"
+            } else if item == OverflowItem::KeepSize && self.keeps_computer_size() {
+                "Always fit to iPad"
             } else {
                 item.label()
             };
-            rows.push(overflow_row(rows.len(), menu_entry, label, None, None, cx));
+            let keys = (item == OverflowItem::PaneMap).then(|| "⇧⌘M".to_owned());
+            rows.push(overflow_row(rows.len(), menu_entry, label, None, keys, cx));
         }
         Some(
             div()
@@ -433,6 +462,15 @@ impl Smoke {
             OverflowItem::ZoomPane => self.run_action(Command::Zoom),
             OverflowItem::ClosePane => self.run_action(Command::ClosePane),
             OverflowItem::ResizePanes => self.run_action(Command::ResizeMode),
+            OverflowItem::PaneMap => {
+                self.open_pane_map(None, window, cx);
+                Ok(())
+            }
+            OverflowItem::FitTab => self.try_core_command(crate::core::Command::TakeSize),
+            OverflowItem::KeepSize => {
+                self.set_keeps_computer_size(!self.keeps_computer_size(), cx);
+                Ok(())
+            }
         };
         if let Err(e) = result {
             self.terminal.live.status = e.to_string();

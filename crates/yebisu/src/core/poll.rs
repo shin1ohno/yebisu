@@ -10,6 +10,7 @@ use sheprd_core_client::wire::Terminal;
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,
+    sync::Arc,
     time::Instant,
 };
 
@@ -81,6 +82,14 @@ pub(super) fn record_discovery_at(
             ))
         })
         .collect::<Vec<_>>();
+    let facts = observed
+        .iter()
+        .filter_map(|(name, row)| {
+            let row = row.as_ref()?;
+            let facts = super::kin::facts(&row.terminals, (&row.core_id, ""));
+            Some((name.clone(), Arc::new(facts)))
+        })
+        .collect::<super::kin::SessionFacts>();
     let listed = observed
         .keys()
         .cloned()
@@ -165,9 +174,10 @@ pub(super) fn record_discovery_at(
         })
         .collect();
     discovery.vacancies.observe(now, vacant);
-    let changed = discovery.rows.as_ref() != Some(&rows);
+    let changed = discovery.rows.as_ref() != Some(&rows) || discovery.facts != facts;
     if changed {
         discovery.rows = Some(rows);
+        discovery.facts = facts;
     }
     drop(guard);
     if !gone.is_empty() {
