@@ -119,6 +119,8 @@ pub(crate) enum Happened {
     Prompted {
         text: String,
     },
+    /// The app shows this agent's terminal, at a size a person reads.
+    Opened,
 }
 
 pub(crate) struct Agent {

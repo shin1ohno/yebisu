@@ -426,6 +426,11 @@ impl Link {
         };
         let channel = self.next;
         self.next += 1;
+        if params["observe"] != true {
+            let opened = vec![Happened::Opened];
+            self.world
+                .with(&self.host, |_, _, log| log.add(&address, opened));
+        }
         self.channels.insert(channel, address);
         Ok((
             json!({"channel": channel, "terminal": terminal}),
