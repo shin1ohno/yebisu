@@ -40,7 +40,7 @@ fn agent_name(status: &CoreStatus) -> String {
 
 /// A pane address is local to a core daemon, so named sessions namespace
 /// their pane identities. Preserve identities already stored for default.
-fn pane_identity(session: &str, address: &str) -> String {
+pub(in crate::shell) fn pane_identity(session: &str, address: &str) -> String {
     if session == HERDR2_SESSION {
         address.to_owned()
     } else {

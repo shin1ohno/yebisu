@@ -444,7 +444,10 @@ impl Smoke {
             self.actions.palette.activations = self.actions.palette.activations.saturating_add(1);
             self.actions.palette.last_close = Some("command");
         } else {
-            match self.run_command(command, cx) {
+            let ran = self
+                .run_agent_command(command, window, cx)
+                .unwrap_or_else(|| self.run_command(command, cx));
+            match ran {
                 Ok(()) => {
                     self.actions.palette.last_activation = Some(row.info.name);
                     self.actions.palette.activations =

@@ -16,6 +16,9 @@ pub enum Error {
     SettingsFileStale,
     #[error("invalid settings file path")]
     SettingsFilePath,
+    /// An answer to an agent that was not typed.
+    #[error("{0}")]
+    Answer(&'static str),
     #[error("native menu refused: {0}")]
     NativeMenu(&'static str),
     #[error("invalid settings: {0}")]
