@@ -67,9 +67,13 @@ of key listeners, all at the root of the window.
   main queue. `Effect::AskTold` is answered with `Core::told` after the next
   frame and one more turn of the main queue: by then herdr-uikit has told
   UIKit that the text changed.
-- `accepts_text_input` is true while the place takes text, and always while a
-  hardware keyboard is attached, so the text view stays first responder and no
-  press meets a gap between two responders. If the view should have first
+- `accepts_text_input` is true while the place takes text, while a live
+  terminal is only hidden because the window is too small, and always while a
+  hardware keyboard is attached. A window that is too small because of the
+  keyboard would otherwise close it, fit again and open it again without end
+  (F52, 6bae5a8). What is typed there is refused aloud and never sent later.
+  With a hardware keyboard the text view stays first responder, so no press
+  meets a gap between two responders. If the view should have first
   responder and does not, the app asks for it with the next frame.
 - A field is drawn by one element, `InputField`, from `Core::field(id)`. It
   records its geometry so that candidate bounds and drawing share coordinates.
