@@ -319,7 +319,17 @@ impl Smoke {
             this.terminal.input.detach();
             this.handoff.cancel();
             this.handoff.selection = None;
+            let closes = matches!(
+                command,
+                Command::CloseTab(_)
+                    | Command::ClosePane(_)
+                    | Command::CloseDocSpace(_)
+                    | Command::CloseNamedSpace { .. }
+            );
             let sent = core.send(command);
+            if closes && sent.is_ok() {
+                this.shell.inbox.unasked_after_close();
+            }
             // A Herdr 2 switch has no navigation to finish; restore now.
             if sent.is_ok() {
                 this.terminal.restore_keys = true;

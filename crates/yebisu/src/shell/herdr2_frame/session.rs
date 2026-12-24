@@ -27,7 +27,16 @@ pub(crate) fn one_line(text: &str) -> String {
         .to_owned()
 }
 
-fn agent_name(status: &CoreStatus) -> String {
+/// The tab's own name first: it is what the person called this work, and the
+/// agent's title may be missing or say only which program it is.
+fn agent_name(status: &CoreStatus, tab: Option<&str>) -> String {
+    let title = status.status.as_ref().map(|s| one_line(&s.title));
+    let title = title.filter(|title| !title.is_empty());
+    match (tab, title) {
+        (Some(tab), Some(title)) if title != tab => return format!("{tab} · {title}"),
+        (Some(tab), _) => return tab.to_owned(),
+        (None, _) => {}
+    }
     status
         .status
         .as_ref()
@@ -80,6 +89,8 @@ struct Place {
     space_id: String,
     space: String,
     tab: usize,
+    /// The name a person gave the tab.
+    named: Option<String>,
 }
 
 /// The tab of `address` in `session`: in a document space, else among the
@@ -97,10 +108,14 @@ fn place(session: &SessionInfo, address: &str) -> Option<Place> {
                     .iter()
                     .find_map(|space| Some((space, in_tabs(&space.tabs)?)))
             {
+                let named = space.tabs.get(tab).filter(|tab| !tab.auto_name);
                 return Some(Place {
                     space_id: space_identity(&space.id),
                     space: space.name.clone(),
                     tab,
+                    named: named
+                        .map(|tab| one_line(&tab.label))
+                        .filter(|name| !name.is_empty()),
                 });
             }
             doc.local.iter().position(|panes| holds(panes))
@@ -110,6 +125,7 @@ fn place(session: &SessionInfo, address: &str) -> Option<Place> {
         space_id: session.name.clone(),
         space: one_line(&session.name),
         tab,
+        named: None,
     })
 }
 
@@ -176,7 +192,7 @@ pub(crate) fn catalog_content(
             AgentRow {
                 received: state.received(&identity),
                 identity,
-                name: agent_name(entry),
+                name: agent_name(entry, place.as_ref().and_then(|p| p.named.as_deref())),
                 tab: place.as_ref().map_or(0, |place| place.tab as u64 + 1),
                 status,
                 icon: AgentIcon::from_app(entry.status.as_ref().map(|s| s.app.as_str())),
@@ -187,6 +203,7 @@ pub(crate) fn catalog_content(
         .iter()
         .zip(places)
         .map(|(row, place)| {
+            let tab_name = place.as_ref().and_then(|place| place.named.clone());
             let (space_id, space) = match place {
                 Some(place) => (Some(place.space_id), Some(place.space)),
                 None => {
@@ -201,6 +218,7 @@ pub(crate) fn catalog_content(
                 shown: crate::shell::sidebar::display_name(row, &rows),
                 space,
                 space_id,
+                tab_name,
                 row: row.clone(),
             }
         })

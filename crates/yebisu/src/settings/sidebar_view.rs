@@ -27,3 +27,14 @@ pub(crate) const SIDEBAR_VIEW: Field = Field {
         }
     },
 };
+
+/// The HOSTS section folded by its heading; open, the default, is not
+/// written.
+pub(crate) const HOSTS_SECTION: Field = Field {
+    key: "hosts_section",
+    off: "open",
+    on: "folded",
+    default: false,
+    get: |values| values.hosts_folded,
+    set: |values, folded| values.hosts_folded = folded,
+};

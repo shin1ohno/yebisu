@@ -257,7 +257,7 @@ fn agents_follow_the_document_tabs() {
         .iter()
         .find(|s| s.id == format!("default\0{A}"))
         .unwrap_or_else(|| panic!("alpha row"));
-    assert!(alpha.detail.starts_with("agent t2"), "{}", alpha.detail);
+    assert!(alpha.detail.contains("agent t2"), "{}", alpha.detail);
     let local = spaces
         .iter()
         .find(|s| s.id == "default")

@@ -18,10 +18,12 @@ use std::{
 pub(crate) mod agent_icon;
 pub(crate) mod agent_menu;
 pub(crate) mod forward_row;
+pub(crate) mod grouping;
 pub(crate) mod icons;
 pub(crate) mod long_press;
 pub(crate) mod model;
 pub(crate) mod pins;
+mod section;
 pub(crate) mod target;
 pub(crate) mod view;
 
@@ -47,6 +49,10 @@ pub(crate) struct SidebarState {
     pub(crate) density: crate::settings::sidebar_density::SidebarDensity,
     /// The Hosts / Inbox switch as stored (docs/parity.md).
     pub(crate) view: crate::settings::sidebar_view::SidebarView,
+    /// The headings of AGENTS, and HOSTS folded by its own, as stored.
+    pub(crate) agent_groups: crate::settings::agent_groups::AgentGroups,
+    pub(crate) hosts_folded: bool,
+    revealed: Option<section::Shown>,
     /// Saved Hosts order (L7's Hosts list); hosts not in it follow by name.
     pub(crate) host_order: Vec<String>,
     /// The open long-press menu of a host or space row (L6, Q8).

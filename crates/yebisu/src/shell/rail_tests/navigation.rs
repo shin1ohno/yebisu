@@ -225,7 +225,7 @@ fn rail_navigation_unpinned_agent_label_reads_the_space(cx: &mut TestAppContext)
         assert!(!agent.pinned);
         assert_eq!(
             agent.accessibility_label(),
-            format!("{}, repo, Needs you", agent.name)
+            format!("{}, repo, Needs you, current", agent.name)
         );
     });
 }

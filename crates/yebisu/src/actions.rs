@@ -539,6 +539,9 @@ impl Smoke {
                 "terminal action blocked by settings".into(),
             ));
         }
+        if matches!(command, Command::CloseTab | Command::ClosePane) {
+            self.note_close();
+        }
         self.handoff.cancel();
         self.handoff.selection = None;
         if !catalog(&self.terminal)
@@ -548,6 +551,7 @@ impl Smoke {
             return Err(crate::Error::Ssh("Action unavailable".into()));
         }
         match command {
+            Command::ToggleSidebar if self.toggle_compact_sidebar() => return Ok(()),
             Command::ToggleSidebar => {
                 // Command-B and the palette row would change nothing while
                 // the width forces the rail: say why (L4 review F1).

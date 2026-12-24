@@ -1,12 +1,14 @@
 //! Draws the Hosts / Inbox switch, the Inbox's groups and the unread dots.
 //! The rows are the sidebar's own agent rows (`sidebar/view.rs`), so a tap,
 //! a long press, a pin and a rename work in both views.
+use super::tabs::{self, Entry, TabRow};
 use crate::{
     app::Smoke,
     settings::sidebar_view::SidebarView,
     shell::{
         sidebar::{
             AgentIdentity,
+            icons::Icon,
             model::{AgentLine, HostEntry},
         },
         style::{color, metric, radius, text, tint, weight},
@@ -181,27 +183,35 @@ impl Smoke {
         agents: &[AgentLine],
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
+        let line_of = |row: &Row| {
+            let id = super::feed::identity(&row.key);
+            agents.iter().find(|line| line.row.identity == id)
+        };
+        let mut sections = self.inbox_sections();
+        for (_, rows) in &mut sections {
+            rows.retain(|row| line_of(row).is_some());
+        }
+        let tab = |row: &Row| {
+            let line = line_of(row).filter(|line| line.row.tab > 0)?;
+            Some((row.key.host.clone(), line.space_id.clone()?, line.row.tab))
+        };
         let mut drawn = Vec::new();
-        for (group, rows) in self.inbox_sections() {
-            let rows = rows
-                .iter()
-                .filter_map(|row| {
-                    let id = super::feed::identity(&row.key);
-                    let line = agents.iter().find(|line| line.row.identity == id)?;
-                    let host = hosts
-                        .iter()
-                        .find(|host| host.host == id.host && host.kind == id.kind)?;
-                    let mark = RowMark {
-                        unread: row.unread,
-                        inbox: Some(row),
-                        says: self.shell.inbox.escapes.says(&id),
-                    };
-                    Some(self.agent_row(line, host, mark, cx))
-                })
-                .collect::<Vec<_>>();
-            if !rows.is_empty() {
-                drawn.push(group_heading(group, rows.len()));
-                drawn.extend(rows);
+        for (group, entries) in tabs::entries(&sections, tab, &self.shell.inbox.open_tabs) {
+            drawn.push(group_heading(group, entries.len()));
+            for entry in entries {
+                match entry {
+                    Entry::Agent(row) => {
+                        drawn.extend(self.inbox_row_element(row, hosts, agents, cx))
+                    }
+                    Entry::Tab(folded) => {
+                        let line = agents.iter().find(|line| {
+                            line.row.tab == folded.key.2
+                                && line.space_id.as_deref() == Some(folded.key.1.as_str())
+                                && line.row.identity.host == super::feed::saved_host(&folded.key.0)
+                        });
+                        drawn.extend(line.map(|line| self.tab_row_element(folded, line, cx)));
+                    }
+                }
             }
         }
         if drawn.is_empty() {
@@ -220,6 +230,95 @@ impl Smoke {
             );
         }
         drawn
+    }
+}
+
+impl Smoke {
+    fn inbox_row_element(
+        &self,
+        row: &Row,
+        hosts: &[HostEntry],
+        agents: &[AgentLine],
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let id = super::feed::identity(&row.key);
+        let line = agents.iter().find(|line| line.row.identity == id)?;
+        let host = hosts
+            .iter()
+            .find(|host| host.host == id.host && host.kind == id.kind)?;
+        let mark = RowMark {
+            unread: row.unread,
+            inbox: Some(row),
+            says: self.shell.inbox.escapes.says(&id),
+        };
+        Some(self.agent_row(line, host, mark, cx))
+    }
+
+    /// One row for a tab's agents that need nothing; a tap shows them.
+    fn tab_row_element(&self, tab: TabRow, line: &AgentLine, cx: &mut Context<Self>) -> AnyElement {
+        let TabRow {
+            key,
+            working,
+            agents,
+            open,
+        } = tab;
+        let name = line
+            .tab_name
+            .clone()
+            .unwrap_or_else(|| format!("Tab {}", key.2));
+        let count = format!("{working}/{agents} working");
+        let place = line.place(&self.setup.host_name(&line.row.identity.host));
+        let id = format!("inbox-tab-{}-{}", key.1.escape_default(), key.2);
+        let height = self
+            .shell
+            .sidebar
+            .sidebar_row_height(crate::shell::sidebar::AGENT_ROW_HEIGHT);
+        let icon = if open { Icon::Down } else { Icon::Right };
+        div()
+            .id(gpui::ElementId::Name(id.clone().into()))
+            .debug_selector(move || id)
+            .role(Role::Button)
+            .aria_label(format!("{name}, {count}, {place}"))
+            .aria_expanded(open)
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(metric::TIGHT_GAP))
+            .h(px(height))
+            .pl(px(metric::INSET))
+            .pr(px(metric::SIDE))
+            .child(icon.draw(color::MUTED))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .line_height(px(text::AGENT_LINE))
+                    .child(div().truncate().child(name))
+                    .child(
+                        div()
+                            .truncate()
+                            .text_points(text::SECONDARY)
+                            .text_color(rgb(color::MUTED))
+                            .child(place),
+                    ),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .text_points(text::SECONDARY)
+                    .text_color(rgb(color::MUTED))
+                    .child(count),
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                let open = &mut this.shell.inbox.open_tabs;
+                if !open.remove(&key) {
+                    open.insert(key.clone());
+                }
+                cx.notify();
+            }))
+            .into_any_element()
     }
 }
 
