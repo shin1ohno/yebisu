@@ -15,8 +15,9 @@ use yebisu_check::{
 fn only_a_practice_host_and_yebisus_own_fields_may_be_recorded() {
     use super::privacy::may_record;
     let saved = ["me@harbor.example".to_owned(), "harbor".to_owned()];
-    let shown = ["test@practice.invalid".to_owned()];
-    let may = |field, target: &str, text: &str| may_record(field, target, text, &shown, &saved);
+    let shown = ["test@practice.invalid".to_owned(), "harness".to_owned()];
+    let may =
+        |field, target: &str, text: &str| may_record(field, target, text, &shown, Some(&saved));
     let (practice, real) = (h1(), "me@harbor.example");
     for field in [Field::Terminal, Field::Find, Field::Rename, Field::Nowhere] {
         assert!(may(field, &practice, "text"), "{field:?}");
@@ -27,6 +28,14 @@ fn only_a_practice_host_and_yebisus_own_fields_may_be_recorded() {
     for field in [Field::Palette, Field::Search, Field::Settings] {
         assert!(may(field, real, "split"), "{field:?}");
         assert!(!may(field, real, "open harbor"), "{field:?} names a host");
+        assert!(!may(field, real, "Open HARBOR"), "{field:?} in capitals");
+        assert!(!may(field, real, "open harb"), "{field:?} begins a name");
+        assert!(may(field, real, "ha"), "{field:?} two letters say nothing");
+        assert!(may(field, real, "charb"), "{field:?} inside a word");
+        assert!(may(field, real, "harness"), "{field:?} as asked");
+        assert!(may(field, real, "harn"), "{field:?} as far as it is typed");
+        let unknown = may_record(field, real, "split", &shown, None);
+        assert!(!unknown, "{field:?} before the names are known");
     }
     for field in [Field::HostForm, Field::SettingsFile] {
         assert!(may(field, &practice, "にほん"), "{field:?}");
@@ -36,6 +45,11 @@ fn only_a_practice_host_and_yebisus_own_fields_may_be_recorded() {
             "{field:?} not its start"
         );
         assert!(!may(field, &practice, "me@other"), "{field:?}");
+        let home = ["自宅のサーバー".to_owned()];
+        for text in ["自宅のサーバー", "わが自宅の"] {
+            let named = may_record(field, &practice, text, &[], Some(&home));
+            assert!(!named, "{field:?} {text}");
+        }
     }
 }
 
@@ -53,7 +67,7 @@ fn a_saved_host_is_known_by_every_name_it_has() {
             "me@harbor.home.example",
             "harbor.home.example",
             "harbor",
-            "Atelier"
+            "atelier"
         ]
     );
     assert!(names_saved("{\"title\":\"Close Atelier\"}", &names));

@@ -27,11 +27,13 @@
 //!
 //! # Whose text
 //!
-//! [`may_record`] decides for every event that carries text (rule 5).
+//! [`privacy::may_record`] decides for every event that carries text (rule 5).
 use super::tap;
 use std::cell::RefCell;
 use yebisu_check::event::{Event, Field};
 
+#[path = "recorder_core.rs"]
+pub(crate) mod core;
 #[path = "recorder_keys.rs"]
 mod keys;
 #[path = "recorder_place.rs"]
@@ -63,20 +65,21 @@ pub(crate) use text::{
 };
 pub(crate) use watch::{frame_begins, watch};
 
-use privacy::may_record;
-
 /// What the recorder remembers between two taps. GPUI and its input callbacks
 /// run on one thread, so the state is that thread's; a new tape starts it anew.
 struct State {
     tape: u64,
     /// The address the terminal on the screen is connected to; empty without one.
     target: String,
-    /// Names of the saved hosts, which no event may carry.
-    saved: Vec<String>,
+    /// Names of the saved hosts, which no event may carry; unknown until the
+    /// first [`snapshot`].
+    saved: Option<Vec<String>>,
     /// Texts the session itself put on the screen or the pasteboard.
     shown: Vec<String>,
     /// Who takes text, as of the last frame.
     field: Field,
+    /// What that field holds, when it is one of yebisu's own.
+    held: String,
     /// Window points per GPUI point (the app zoom).
     scale: f32,
     /// A key whose fate is not known yet.
@@ -87,8 +90,8 @@ struct State {
     edit: Option<text::Edit>,
     /// Why the next discard happens.
     why: Option<&'static str>,
-    /// A text yebisu is putting on the pasteboard.
-    copying: Option<String>,
+    /// yebisu put something on the pasteboard: the text, if it may be recorded.
+    copying: Option<Option<String>>,
     ask: Option<place::Ask>,
     last_place: Option<&'static str>,
     contact: watch::Contact,
@@ -100,9 +103,10 @@ impl State {
         Self {
             tape,
             target: String::new(),
-            saved: Vec::new(),
+            saved: None,
             shown: Vec::new(),
             field: Field::Nowhere,
+            held: String::new(),
             scale: 1.0,
             key: None,
             waiting: Vec::new(),
@@ -182,6 +186,9 @@ pub(crate) use tours::works;
 #[cfg(test)]
 #[path = "recorder_facts_tests.rs"]
 mod facts_tests;
+#[cfg(test)]
+#[path = "recorder_honesty_tests.rs"]
+mod honesty_tests;
 #[cfg(test)]
 #[path = "recorder_rig_tests.rs"]
 pub(crate) mod rig;

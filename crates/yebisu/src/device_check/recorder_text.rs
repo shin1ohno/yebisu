@@ -2,7 +2,7 @@
 //!
 //! Taps sit on both sides of the callback UIKit makes, so `accepted` is what
 //! the field or the terminal's queue really kept, not what the callback asked.
-use super::{State, may_record, privacy::Whose, with};
+use super::{State, privacy::Whose, with};
 use crate::{
     input::Input,
     terminal::InputTarget,
@@ -61,7 +61,7 @@ impl State {
 
     fn mark(&mut self, field: Field, content: &str, event: Event) {
         self.forget_place(field);
-        if may_record(field, &self.target, content, &self.shown, &self.saved) {
+        if self.may(field, content) {
             self.emit(event);
         }
     }
@@ -159,8 +159,13 @@ pub(crate) fn typed(input: &Input) {
             ),
             marked => {
                 // The terminal's queue says when it kept a commit
-                // (`commit_sent`); every other field shows it.
-                let kept = changed && marked.is_none() && edit.field != Field::Terminal;
+                // (`commit_sent`); every other field shows it, whole and
+                // before the caret.
+                let before = input.text.get(..input.byte(input.selected.end));
+                let kept = changed
+                    && marked.is_none()
+                    && edit.field != Field::Terminal
+                    && before.is_some_and(|before| before.ends_with(&edit.text));
                 let content = if kept { &input.text } else { &edit.text };
                 state.commit(edit.field, content, edit.text.clone(), composing, kept);
             }
@@ -175,13 +180,19 @@ pub(crate) fn marked(input: &Input) {
             return;
         };
         let Some(asked) = edit.marking else { return };
+        let asked = asked.map(|clause| (clause.start, clause.end));
         let kept = marked_part(input).filter(|(text, _)| *text == edit.text);
-        let accepted = kept.is_some();
-        let selected = match kept {
-            Some((_, clause)) => Some(clause),
-            None => asked.map(|clause| (clause.start, clause.end)),
+        let content = if kept.is_some() {
+            &input.text
+        } else {
+            &edit.text
         };
-        let content = if accepted { &input.text } else { &edit.text };
+        // yebisu kept what UIKit set only if it kept the clause too: another
+        // one would send the candidate window and the conversion elsewhere.
+        let accepted = kept
+            .as_ref()
+            .is_some_and(|(_, clause)| asked.is_none_or(|asked| asked == *clause));
+        let selected = kept.map(|(_, clause)| clause).or(asked);
         state.mark(
             edit.field,
             content,
@@ -261,10 +272,8 @@ pub(crate) fn copying<'a>(whose: impl Into<Whose<'a>>, text: &str) {
         state.aim(&whose);
         let field = whose.field;
         let own = state.shown.iter().any(|shown| shown == text);
-        let kept = own
-            || (field == Field::Terminal
-                && may_record(field, &state.target, text, &state.shown, &state.saved));
-        state.copying = kept.then(|| text.to_owned());
+        let kept = own || (field == Field::Terminal && state.may(field, text));
+        state.copying = Some(kept.then(|| text.to_owned()));
     });
     #[cfg(test)]
     super::rig::wrote_pasteboard();

@@ -41,10 +41,11 @@ pub(crate) fn count(key: &'static str) {
     }
 }
 
-/// Whether anyone reads the worker's slots: the layer, or a device session.
+/// Whether anyone reads what the worker publishes: the layer from the slots
+/// here, or a device session from its own (`device_check/recorder_core.rs`).
 fn published() -> bool {
     #[cfg(any(test, feature = "device-check"))]
-    if crate::device_check::tap::running().is_some() {
+    if crate::device_check::tap::recording() {
         return true;
     }
     super::enabled()
@@ -68,9 +69,13 @@ pub(crate) fn layout(
     }
     let ids: Vec<&str> = ids.iter().map(|id| id.as_str()).collect();
     let value = layout_value(panes, active, vertical, &ids);
-    *LAYOUT
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(value);
+    #[cfg(any(test, feature = "device-check"))]
+    crate::device_check::recorder::core::layout(&value);
+    if super::enabled() {
+        *LAYOUT
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(value);
+    }
 }
 
 /// Called with `layout`: the tab's tree, its drawn rects, and whether it is
@@ -80,6 +85,11 @@ pub(crate) fn tree(value: impl FnOnce() -> Value) {
         return;
     }
     let value = value();
+    #[cfg(any(test, feature = "device-check"))]
+    crate::device_check::recorder::core::tree(&value);
+    if !super::enabled() {
+        return;
+    }
     let mut layout = LAYOUT
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -108,8 +118,13 @@ pub(crate) fn doc(value: impl FnOnce() -> Value) {
     if !published() {
         return;
     }
-    *DOC.lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(value());
+    let value = value();
+    #[cfg(any(test, feature = "device-check"))]
+    crate::device_check::recorder::core::document(&value);
+    if super::enabled() {
+        *DOC.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(value);
+    }
     super::request_frame();
 }
 

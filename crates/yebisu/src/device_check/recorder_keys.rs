@@ -4,7 +4,11 @@
 //! causes: `with` keeps later events waiting while [`State::key`] is set. The
 //! fate comes from the place that decided it ([`queued`], [`command`],
 //! [`declined`]); a key nobody claimed is settled when GPUI is done with it.
-use super::{State, may_record, privacy::Whose, state as facts, with};
+use super::{
+    State,
+    privacy::{Whose, may_record},
+    state as facts, with,
+};
 use crate::app::Smoke;
 use gpui::{App, KeyDownEvent, KeyUpEvent, Keystroke, KeystrokeEvent, OperatingSystem, Window};
 use sheprd_client::protocol::{ClientKeyCode, ClientKeyKind, ClientPaneInputEvent};
@@ -88,7 +92,10 @@ pub(super) struct Pressed {
 }
 
 enum Wire {
-    Key { phase: KeyPhase, chord: String },
+    Key {
+        phase: KeyPhase,
+        keystroke: Keystroke,
+    },
     Text,
     Other,
 }
@@ -116,22 +123,37 @@ fn reason(why: &str) -> Outcome {
 }
 
 impl State {
+    /// Whether the record may name a key: always when it types nothing.
+    fn may_type(&self, keystroke: &Keystroke) -> bool {
+        let Some(text) = typed_text(keystroke) else {
+            return true;
+        };
+        let saved = self.saved.as_deref();
+        match self.field {
+            // One letter of an address cannot be told from one the session
+            // asked for, so only a key that names no host is recorded.
+            field @ (Field::HostForm | Field::SettingsFile) => {
+                may_record(field, &self.target, text, &[], saved)
+            }
+            // The field holds the letter already when its release comes.
+            field => {
+                self.may(field, &self.held) && self.may(field, &format!("{}{text}", self.held))
+            }
+        }
+    }
+
     fn press(&mut self, phase: KeyPhase, keystroke: &Keystroke, origin: Origin) -> u64 {
         // A key inside a key (a replayed chord) ends the wait of the outer one.
         self.settle_key(None);
         self.keys.serial = self.keys.serial.wrapping_add(1);
         let text = typed_text(keystroke);
-        // One letter of an address cannot be told from one the session asked
-        // for, so a form's keys are recorded only when they name no host.
-        let recorded =
-            text.is_none_or(|text| may_record(self.field, &self.target, text, &[], &self.saved));
         let own_field = !matches!(self.field, Field::Terminal | Field::Nowhere);
         self.key = Some(Pressed {
             phase,
             name: keystroke.key.clone(),
             chord: chord(keystroke),
             origin,
-            recorded,
+            recorded: self.may_type(keystroke),
             types: text.is_some(),
             unclaimed: if own_field {
                 Outcome::Field
@@ -157,6 +179,10 @@ impl State {
             key.phase = KeyPhase::Repeat;
             key.origin = began;
         }
+        if key.origin == Origin::KeyBar {
+            // The latch of the bar's own key is spent with it.
+            self.keys.next = None;
+        }
         if key.dispatched {
             self.keys.down.insert(
                 key.name,
@@ -176,6 +202,11 @@ impl State {
                 outcome,
             });
         }
+        self.release_waiting();
+    }
+
+    /// The running key is known, or was none: what waited for it follows.
+    fn release_waiting(&mut self) {
         for event in std::mem::take(&mut self.waiting) {
             self.emit(event);
         }
@@ -211,6 +242,9 @@ pub(super) fn intercepted(event: &KeystrokeEvent, window: &Window, cx: &mut App)
     let window = window.window_handle();
     let press = sdk::press(window);
     let serial = with(|state| {
+        // Only a press adds to the ledger, a repeat never does: a key still
+        // down here is then one whose release was lost.
+        let anew = press.is_some_and(|press| press.keyed > state.keys.presses);
         let origin = match (state.keys.next.take(), press) {
             (Some(origin), _) => origin,
             (None, Some(press)) => origin(Press {
@@ -221,7 +255,8 @@ pub(super) fn intercepted(event: &KeystrokeEvent, window: &Window, cx: &mut App)
             (None, None) => Origin::Synthetic,
         };
         let early = state.keys.early.take();
-        let began = state.keys.down.get(&keystroke.key).map(|down| down.origin);
+        let down = state.keys.down.get(&keystroke.key).filter(|_| !anew);
+        let began = down.map(|down| down.origin);
         let serial = state.press(KeyPhase::Down, keystroke, origin);
         if let Some(key) = &mut state.key {
             key.dispatched = true;
@@ -449,6 +484,7 @@ pub(crate) fn commit_became_key() {
     with(|state| {
         state.edit_became_key();
         state.key = None;
+        state.release_waiting();
     });
 }
 
@@ -491,7 +527,7 @@ pub(crate) fn sending(event: &ClientPaneInputEvent) {
                     ClientKeyKind::Repeat => KeyPhase::Repeat,
                     ClientKeyKind::Release => KeyPhase::Up,
                 },
-                chord: wire_chord(code, *modifiers),
+                keystroke: wire_keystroke(code, *modifiers),
             },
             ClientPaneInputEvent::TextCommit(_) => Wire::Text,
             ClientPaneInputEvent::Mouse { .. } | ClientPaneInputEvent::Paste(_) => Wire::Other,
@@ -508,14 +544,16 @@ pub(crate) fn queued(refused: Option<&str>) {
         match state.keys.wire.take() {
             Some(Wire::Key { .. }) if state.key.is_some() => state.settle_key(Some(outcome)),
             // The band's latch turned the committed letter into this key.
-            Some(Wire::Key { phase, chord }) if state.editing() => {
+            Some(Wire::Key { phase, keystroke }) if state.editing() => {
                 state.edit_became_key();
-                state.emit(Event::Key {
-                    phase,
-                    chord,
-                    origin: Origin::KeyBar,
-                    outcome,
-                });
+                if state.may_type(&keystroke) {
+                    state.emit(Event::Key {
+                        phase,
+                        chord: chord(&keystroke),
+                        origin: Origin::KeyBar,
+                        outcome,
+                    });
+                }
             }
             Some(Wire::Text) if state.key.is_some() => state.settle_key(Some(outcome)),
             Some(Wire::Text) => state.commit_sent(refused.is_none()),
@@ -524,8 +562,8 @@ pub(crate) fn queued(refused: Option<&str>) {
     });
 }
 
-/// The chord of a wire key, as [`chord`] names it.
-fn wire_chord(code: &ClientKeyCode, modifiers: u8) -> String {
+/// A wire key as GPUI would have pressed it.
+fn wire_keystroke(code: &ClientKeyCode, modifiers: u8) -> Keystroke {
     use ClientKeyCode as Code;
     let key = match code {
         Code::Backspace => "backspace".into(),
@@ -546,7 +584,7 @@ fn wire_chord(code: &ClientKeyCode, modifiers: u8) -> String {
         Code::Char(c) => c.to_string(),
         Code::F(n) => format!("f{n}"),
     };
-    chord(&Keystroke {
+    Keystroke {
         key,
         modifiers: gpui::Modifiers {
             shift: modifiers & 1 != 0,
@@ -555,7 +593,7 @@ fn wire_chord(code: &ClientKeyCode, modifiers: u8) -> String {
             ..gpui::Modifiers::default()
         },
         key_char: None,
-    })
+    }
 }
 
 /// The SDK's press ledger; `None` off iOS, where a test makes the keys.

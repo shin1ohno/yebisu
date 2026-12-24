@@ -8,7 +8,7 @@
 //! Only a range that is not empty comes from UIKit's `firstRectForRange:`,
 //! which places the candidate window; an empty one is a caret, which GPUI asks
 //! for itself on many frames. Carets are not recorded.
-use super::{State, may_record, privacy::Whose, with};
+use super::{State, privacy::Whose, with};
 use crate::input::Input;
 use gpui::{Bounds, Pixels, Point, ShapedLine, point, px, size};
 use std::{
@@ -169,13 +169,7 @@ pub(crate) fn asked<'a>(
     }
     with(|state| {
         state.aim(&whose);
-        if !may_record(
-            field,
-            &state.target,
-            &input.text,
-            &state.shown,
-            &state.saved,
-        ) {
+        if !state.may(field, &input.text) {
             return;
         }
         let last = state.ask.take();

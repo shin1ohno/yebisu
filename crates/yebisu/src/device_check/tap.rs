@@ -87,6 +87,11 @@ pub(crate) fn running() -> Option<u64> {
     Some(open.id)
 }
 
+/// Whether a session records now, asked from any thread.
+pub(crate) fn recording() -> bool {
+    open().is_some()
+}
+
 /// Records what `event` returns while a session runs. Any thread; never blocks
 /// on a full queue.
 pub(crate) fn record(event: impl FnOnce() -> Event) {
