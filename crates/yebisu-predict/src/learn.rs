@@ -17,6 +17,7 @@ pub(crate) enum Edit {
     // keep-sorted start
     Backspace,
     BackspaceInside,
+    Choose,
     Delete,
     End,
     Escape,
@@ -39,6 +40,7 @@ pub(crate) enum Edit {
     RowEnd,
     RowStart,
     RowUp,
+    Submit,
     Wide,
     WordLeft,
     WordRight,

@@ -186,7 +186,7 @@ class Session:
             self.pump(time.monotonic() + 0.5)
             self.log("s")
             return
-        self.log("k", token)
+        self.log("k", token.replace("\n", "\\n"))
         self.send(self.channel, 0, encode(token, self.kitty))
         # Older Claude Code reads a paste in the background.
         self.settle(0.3 if token.startswith("paste:") else quiet, 0.35, 1.5)
@@ -234,7 +234,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--core", required=True, help="herdr-core binary")
     parser.add_argument("--programs", type=Path, default=HERE.parent / "programs")
-    parser.add_argument("--program", required=True, choices=("claude", "codex"))
+    parser.add_argument("--program", required=True, help="a directory of --programs")
     parser.add_argument("--version", default="")
     parser.add_argument("--variant", default="default")
     parser.add_argument("--cols", type=int, default=100)

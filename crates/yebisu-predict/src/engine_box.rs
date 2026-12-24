@@ -53,28 +53,82 @@ fn shows_by_nature(field: &Field) -> bool {
 }
 
 impl Engine {
-    /// The locked box, if the confirmed screen still shows it.
+    /// The locked box, if the confirmed screen still shows it and it takes
+    /// text (not in vim's normal mode).
     pub(super) fn box_in_sight(&self) -> Option<u64> {
         let lock = self.lock.as_ref()?;
         let prompt = prompt(&lock.field)?;
-        let seen = lock.missed.is_none()
-            || self
-                .grid
-                .caret
-                .is_some_and(|caret| !matches!(boxfind::find(&self.grid, caret), Sight::None));
+        let open = |caret| matches!(boxfind::find(&self.grid, caret), Sight::Open(_));
+        let seen = lock.missed.is_none() || self.grid.caret.is_some_and(open);
         seen.then_some(prompt.id)
     }
 
-    /// How long a program that has this key may take to show it.
+    /// How long after its receipt a key's result may take to come. Behind a
+    /// lost packet it comes a whole retransmission later than the receipt.
     pub(super) fn redraw(&self, pending: &Pending) -> Duration {
         let boxed = |lock: &Lock| shape(&lock.field).is_some();
-        // Of a key whose effect is not known nothing is on the screen that
-        // could turn out wrong.
-        if pending.state.is_some() && self.lock.as_ref().is_some_and(boxed) {
-            BOX_REDRAW
-        } else {
+        if !self.lock.as_ref().is_some_and(boxed) {
             super::REDRAW
+        } else if pending.state.is_some() {
+            BOX_REDRAW + self.rtt.overdue()
+        } else {
+            // Nothing is drawn meanwhile; most such keys change the text and
+            // are recognised by that.
+            super::REDRAW + self.rtt.overdue() / 2
         }
+    }
+
+    /// A text read off the screen that is one of those known here is that
+    /// one: its row ends are certain, and it is not from the history.
+    pub(super) fn recognise(&self, caret: Caret, found: &mut Found) {
+        let (Some(lock), Some(shape)) = (&self.lock, shape(&found.field)) else {
+            return;
+        };
+        if prompt(&lock.field) != prompt(&found.field) {
+            return;
+        }
+        let at = (
+            caret.x.saturating_sub(shape.left),
+            caret.y.saturating_sub(shape.top),
+        );
+        let states = self
+            .pending
+            .iter()
+            .filter_map(|pending| pending.state.as_ref());
+        let known = states
+            .chain(std::iter::once(&lock.base))
+            .find_map(|state| shape.holds(&self.grid, &state.line, at));
+        if let Some(mut line) = known {
+            for glyph in &mut line.glyphs {
+                glyph.guess = false;
+            }
+            found.line = line;
+        }
+    }
+
+    /// Enter sends a plain text and leaves the box empty. Not known: what it
+    /// does with a command, in a list, after a backslash, to a text that was
+    /// not typed here, and in Codex right after keys in a burst, where it
+    /// may type a newline. `before`: how many pending keys come before it.
+    fn sends(&self, now: Duration, before: usize, shape: &Shape, state: &State) -> bool {
+        const BURST: Duration = Duration::from_millis(40);
+        let line = &state.line;
+        let first = line.glyphs.first().map_or("", |glyph| glyph.sym.as_str());
+        let last = line.glyphs.last().map_or("", |glyph| glyph.sym.as_str());
+        let lists = |glyph: &crate::line::Glyph| matches!(glyph.sym.as_str(), "@" | "$");
+        let burst = shape.edge == Edge::Band
+            && before
+                .checked_sub(2)
+                .and_then(|second| self.pending.get(second))
+                .is_some_and(|second| second.at + BURST > now);
+        !line.glyphs.is_empty()
+            && line.mode.is_none()
+            && !line.foreign
+            && !self.grid.outside.modal
+            && first != "/"
+            && last != "\\"
+            && !line.glyphs.iter().any(lists)
+            && !burst
     }
 
     /// The oldest key did something only the program knows (a completion, a
@@ -112,6 +166,7 @@ impl Engine {
     /// What `key` does to `state` in the locked field.
     pub(super) fn pressed(
         &self,
+        (now, before): (Duration, usize),
         field: &Field,
         state: &State,
         key: &Key,
@@ -127,6 +182,24 @@ impl Engine {
             let mut next = state.clone();
             next.line.escaped = true;
             return (Some(Edit::Escape), once.then_some(next));
+        }
+        if matches!(key, Key::Named(Named::Enter, mods) if mods.is_none()) {
+            let sends = self.sends(now, before, &shape, state);
+            let mut empty = State::default();
+            empty.line.sent = true;
+            return (Some(Edit::Submit), sends.then_some(empty));
+        }
+        // While a command is being chosen these keys go through the list.
+        let name = |glyph: &crate::line::Glyph| !glyph.sym.blank();
+        let glyphs = &state.line.glyphs;
+        if matches!(key, Key::Named(Named::Up | Named::Down, mods) if mods.is_none())
+            && glyphs
+                .first()
+                .is_some_and(|glyph| glyph.sym.as_str() == "/")
+            && glyphs.iter().all(name)
+            && boxfind::lists_commands(&self.grid, &shape)
+        {
+            return (Some(Edit::Choose), Some(state.clone()));
         }
         let style = match self.grid.outside.letters {
             Some(letters) if style == Style::default() => letters,

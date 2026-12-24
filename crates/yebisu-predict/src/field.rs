@@ -139,7 +139,10 @@ pub(crate) fn find(grid: &Grid, caret: Caret) -> Option<Found> {
     while last + 1 < grid.rows && wrapped(last) {
         last += 1;
     }
-    let right = border(grid, caret).unwrap_or(grid.cols);
+    let right = border(grid, caret)
+        .or_else(|| shade(grid, caret))
+        .or_else(|| fenced(grid, caret))
+        .unwrap_or(grid.cols);
     let field = Field {
         top,
         left: 0,
@@ -189,6 +192,33 @@ pub(crate) fn find(grid: &Grid, caret: Caret) -> Option<Found> {
     line.caret = at_caret.unwrap_or(line.glyphs.len());
     line.floor = line.caret;
     Some(Found { field, line, ghost })
+}
+
+/// Columns a box keeps free at the right end of its shaded area.
+const PAD: u16 = 2;
+
+/// Where text has to end in a box that shows its right edge only by shading:
+/// a run of one background from the text on that stops before the screen
+/// does.
+fn shade(grid: &Grid, caret: Caret) -> Option<u16> {
+    let ground = |x: u16| grid.slot(x, caret.y).map(|slot| slot.style.bg);
+    let own = ground(caret.x.checked_sub(1)?)?;
+    let end = (caret.x + 1..grid.cols).find(|&x| ground(x) != Some(own))?;
+    (own != 0).then(|| end.saturating_sub(PAD))
+}
+
+/// The same for a box over the whole width that shows only its upper and
+/// lower edge.
+fn fenced(grid: &Grid, caret: Caret) -> Option<u16> {
+    const ROWS: u16 = 12;
+    let edge = |y: u16| {
+        let text = grid.row_text(y);
+        let line = |c: &char| matches!(c, '▀' | '▄' | '─' | '━' | '▁' | '▔');
+        text.chars().filter(line).count() * 5 >= usize::from(grid.cols) * 4
+    };
+    let above = (caret.y.saturating_sub(ROWS)..caret.y).any(edge);
+    let below = (caret.y + 1..grid.rows.min(caret.y + ROWS)).any(edge);
+    (above && below).then(|| grid.cols.saturating_sub(2 * PAD))
 }
 
 /// The column of a box's right edge on the caret's row.
