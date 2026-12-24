@@ -19,9 +19,6 @@ pub(crate) enum Editor {
     Fish,
     /// Node's `readline`.
     Node,
-    /// less: letters are commands but for `/` and `?`, which open a line to
-    /// type in on the last row.
-    Pager,
     /// Python 3.13's own prompt.
     Pyrepl,
     /// Python's other prompt. It may be GNU readline or libedit, which take
@@ -60,9 +57,6 @@ pub(crate) fn press(
     style: Style,
     whole: bool,
 ) -> (Option<Edit>, Option<State>) {
-    if editor == Editor::Pager {
-        return paged(state, key, style);
-    }
     if let Key::Text(text) = key
         && editor == Editor::Fish
     {
@@ -108,49 +102,6 @@ pub(crate) fn press(
     };
     let edit = kind(key, line.at_end());
     (Some(edit), (whole || !idle).then_some(next))
-}
-
-/// less: `/` and what is typed behind it.
-fn paged(state: &State, key: &Key, style: Style) -> (Option<Edit>, Option<State>) {
-    let line = &state.line;
-    let searching = line.floor == 1
-        && line
-            .glyphs
-            .first()
-            .is_some_and(|glyph| matches!(glyph.sym.as_str(), "/" | "?"));
-    match key {
-        Key::Text(_) if searching => apply(state, key, style),
-        Key::Named(Named::Backspace, mods) if searching && mods.is_none() => {
-            let next = (line.caret > 1 && line.at_end()).then(|| {
-                let mut next = state.clone();
-                next.line.backspace();
-                next
-            });
-            (Some(Edit::Backspace), next)
-        }
-        Key::Text(text) if !searching && waits(line) && matches!(text.as_str(), "/" | "?") => {
-            let glyph = Glyph::new(text, Style::default(), true);
-            let next = State {
-                line: Line {
-                    glyphs: vec![glyph],
-                    caret: 1,
-                    floor: 1,
-                    ..Line::default()
-                },
-                ghost: Vec::new(),
-            };
-            (Some(Edit::Insert), Some(next))
-        }
-        _ => (None, None),
-    }
-}
-
-/// less waits for a command: its prompt is `:` or stands in reverse video.
-/// An empty line is one that was not seen yet.
-fn waits(line: &Line) -> bool {
-    let mut signs = line.glyphs.iter().filter(|glyph| !glyph.sym.blank());
-    signs.clone().all(|glyph| glyph.style.reversed())
-        || signs.next().is_some_and(|glyph| glyph.sym.as_str() == ":") && signs.next().is_none()
 }
 
 /// fish suggests without regard to case, and then shows the whole word as it
@@ -251,7 +202,6 @@ impl Editor {
         Some(match base_name(program) {
             "bash" => Self::Bash,
             "fish" => Self::Fish,
-            "less" | "man" | "more" => Self::Pager,
             "node" => Self::Node,
             name if name.starts_with("python") => {
                 if bracketed? {
@@ -271,9 +221,6 @@ impl Editor {
         let (Key::Named(..) | Key::Chord(..)) = key else {
             return true;
         };
-        if self == Self::Pager {
-            return matches!(key, Key::Named(Named::Backspace, _));
-        }
         let letter = || Glyph::new("a", Style::default(), false);
         let line = Line {
             glyphs: vec![letter(), letter()],
@@ -362,7 +309,7 @@ impl Editor {
         let bound = match self {
             Self::Bash | Self::Fish => true,
             Self::Node => !alt,
-            Self::Pager | Self::Pyrepl | Self::Readline | Self::Tty | Self::Zsh => false,
+            Self::Pyrepl | Self::Readline | Self::Tty | Self::Zsh => false,
         };
         match name {
             Named::Backspace if alt && !matches!(self, Self::Readline | Self::Tty) => {

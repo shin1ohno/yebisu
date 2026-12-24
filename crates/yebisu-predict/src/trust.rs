@@ -113,7 +113,7 @@ impl Front {
         self.name.as_deref().map(base_name)
     }
 
-    fn is_shell(&self) -> bool {
+    pub(crate) fn is_shell(&self) -> bool {
         matches!(
             self.name(),
             Some("bash" | "dash" | "fish" | "ksh" | "sh" | "zsh")
@@ -125,32 +125,32 @@ impl Front {
         self.named || self.answered >= self.since + NAME_LAGS
     }
 
-    /// Multiplexers and pagers use the other screen, but what is typed in
+    /// Multiplexers use the other screen, but what is typed in
     /// them goes to a prompt like any other.
     fn nested(&self) -> bool {
-        self.name().is_some_and(|name| {
-            matches!(name, "less" | "man" | "more" | "screen" | "zellij")
-                || name.starts_with("tmux")
-        })
+        self.name()
+            .is_some_and(|name| matches!(name, "screen" | "zellij") || name.starts_with("tmux"))
+    }
+
+    /// An editor, which draws its own window.
+    fn is_editor(&self) -> bool {
+        const EDITORS: [&str; 11] = [
+            // keep-sorted start
+            "emacs", "hx", "kak", "micro", "nano", "nvim", "pico", "vi", "view", "vim",
+            "vimdiff",
+            // keep-sorted end
+        ];
+        self.name().is_some_and(|name| EDITORS.contains(&name))
     }
 
     /// Whether the rules here decide about a line that is not in an agent's
     /// box. Full-screen programs and editors have their own.
     pub(crate) fn governs(&self) -> bool {
-        const OTHERS: [&str; 13] = [
-            // keep-sorted start
-            "claude", "codex", "emacs", "hx", "kak", "micro", "nano", "nvim", "pico", "vi", "view",
-            "vim", "vimdiff",
-            // keep-sorted end
-        ];
-        let editor = self.name().is_some_and(|name| OTHERS.contains(&name));
-        !editor && (self.alternate != Some(true) || self.nested())
-    }
-
-    /// less shows text on the whole screen, and reads what to look for on
-    /// the last row.
-    pub(crate) fn pages(&self) -> bool {
-        self.alternate == Some(true) && matches!(self.name(), Some("less" | "man" | "more"))
+        // Without the other screen it is an editor's no more: the name of
+        // the one before it lasts for a moment.
+        let editor = self.is_editor() && self.alternate != Some(false);
+        let agent = matches!(self.name(), Some("claude" | "codex"));
+        !editor && !agent && (self.alternate != Some(true) || self.nested())
     }
 
     /// Bracketed paste, where it tells about the program that reads: a
@@ -205,6 +205,7 @@ pub(crate) fn judge(front: &mut Front, grid: &Grid, line: &Line, y: u16, hardwar
     let shell = shellish(&text);
     front.greeted |= matches!(text.as_str(), "> ") && greets(grid, y);
     let trust = match front.reading() {
+        Some(true) if front.is_editor() => Trust::Echo,
         // The line before is not finished: the shell reads on, whatever its
         // name is by now.
         Some(true) if front.open.is_open() && goes_on(&text) => Trust::Known,
@@ -220,13 +221,6 @@ pub(crate) fn judge(front: &mut Front, grid: &Grid, line: &Line, y: u16, hardwar
             run.hash(&mut id);
             Trust::Memory
         }
-        None if front.pages() => {
-            if y + 1 == grid.rows {
-                Trust::Known
-            } else {
-                Trust::Never
-            }
-        }
         None if shell && !common(&text) && !front.wary => Trust::Memory,
         _ => Trust::Never,
     };
@@ -234,7 +228,7 @@ pub(crate) fn judge(front: &mut Front, grid: &Grid, line: &Line, y: u16, hardwar
 }
 
 /// A question rather than a prompt.
-fn asks(text: &str) -> bool {
+pub(crate) fn asks(text: &str) -> bool {
     text.trim_end().ends_with([':', '?', '：', '？'])
 }
 
@@ -296,7 +290,7 @@ fn common(text: &str) -> bool {
 }
 
 /// Whether the prompt names something that must not be seen.
-fn secret(text: &str) -> bool {
+pub(crate) fn secret(text: &str) -> bool {
     const WORDS: &[&str] = &[
         // keep-sorted start
         "[sudo",

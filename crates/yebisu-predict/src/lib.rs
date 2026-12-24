@@ -13,9 +13,13 @@
 //! Safety: a guess is drawn only on a line that was on the screen when its key
 //! was pressed, and only where typing is known to show: `trust.rs` lists these
 //! places, and a password prompt is none of them. The engine keeps no text
-//! beyond the pending keys, the input line they edit and the rows on the
+//! beyond the pending keys, the input line they edit (in an editor: the rows
+//! of its window, as they are and before the last changes) and the rows on the
 //! screen. It logs nothing, counts without content, and neither `Debug` nor
 //! an error prints a character.
+//!
+//! `editor` models vim, Neovim, nano and less, whose keys change a window;
+//! everything else is one line (`engine`) or a box (`boxed`).
 //!
 //! Time is a `Duration` since any fixed origin the caller picks; the engine
 //! has no clock, no thread and no I/O.
@@ -26,6 +30,7 @@ mod boxfind;
 mod boxkeys;
 mod counters;
 mod draw;
+mod editor;
 mod engine;
 mod error;
 mod field;

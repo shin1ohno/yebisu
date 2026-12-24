@@ -71,6 +71,9 @@ impl Engine {
             self.left,
             self.front.open.is_open()
         );
+        if self.editor.is_on() {
+            let _ = write!(told, " {}", self.editor.trace());
+        }
         for pending in &self.pending {
             let kind = match &pending.key {
                 Key::Text(_) => "text".to_owned(),
@@ -221,9 +224,6 @@ impl Engine {
     /// The first of the pending keys that may not be drawn now. Behind a
     /// submit nothing of the line begins to show that did not before.
     pub(super) fn drawable(&self, shown: bool) -> usize {
-        if self.pages() {
-            return self.pending.len();
-        }
         let submit = self.pending.iter().position(submits);
         self.pending
             .iter()
@@ -322,8 +322,14 @@ impl Engine {
         let reads = self.front.editing();
         let Some(floor) = floor else {
             // An editor that still reads says so when it stops; if that was
-            // missed, it has asked again.
-            return !reads || self.asks_again(found);
+            // missed, it has asked again. On an empty row nobody has asked
+            // yet: that may be the end of the submit before this one.
+            let empty = found.line.glyphs.iter().all(|glyph| glyph.sym.blank());
+            return if reads {
+                self.asks_again(found)
+            } else {
+                !empty
+            };
         };
         let rest = found.line.glyphs.get(floor..).unwrap_or_default();
         let empty = |glyphs: &[Glyph]| glyphs.iter().all(|glyph| glyph.sym.blank());
@@ -418,7 +424,7 @@ impl Engine {
     }
 
     /// Follows whether the submitted line leaves the shell's syntax open.
-    fn leave_line(&mut self, at: usize) {
+    pub(super) fn leave_line(&mut self, at: usize) {
         let entered = self
             .pending
             .get(at)
@@ -816,10 +822,6 @@ impl Engine {
     /// showed. Leaves none of them, or the first one marked as kept.
     pub(super) fn swallowed_line(&mut self, now: Duration) {
         while self.expired(now) {
-            if self.pages() {
-                self.skip_command();
-                continue;
-            }
             let count = self.surely_contained(now).max(1);
             if let Some(shown) = self.shows_already(count) {
                 self.confirm(now, shown, false);

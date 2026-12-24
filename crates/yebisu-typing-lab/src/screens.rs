@@ -12,7 +12,7 @@ use yebisu_predict::{Cursor, Screen, Style};
 /// The look of an empty cell. Spaces, no-break spaces and a wide
 /// character's second column all look like it.
 pub const BLANK: u32 = 0;
-/// The look of a symbol the session never showed.
+/// The look of a symbol the session neither showed nor typed.
 pub const UNKNOWN: u32 = u32::MAX;
 
 /// Symbols by number; the number is also how a cell looks.
@@ -83,7 +83,7 @@ pub struct Row {
 }
 
 impl Row {
-    fn new(cells: Vec<Cell>) -> Self {
+    pub fn new(cells: Vec<Cell>) -> Self {
         let reversed = caret::lone_reversed(&cells);
         Self {
             cells: cells.into(),
@@ -124,8 +124,6 @@ impl State {
 /// The server's screens in time order; there is always one.
 #[derive(Debug)]
 pub struct Timeline {
-    pub cols: u16,
-    pub rows: u16,
     pub symbols: Symbols,
     pub states: Vec<State>,
 }
@@ -141,8 +139,6 @@ impl Timeline {
         };
         let row = Arc::new(Row::new(vec![blank; usize::from(cols)]));
         Self {
-            cols,
-            rows,
             symbols: Symbols::default(),
             states: vec![State {
                 t: 0,
@@ -164,6 +160,12 @@ impl Timeline {
         let cursor = match damage {
             Damage::Full(frame) => {
                 let width = usize::from(frame.width).max(1);
+                let height = usize::from(frame.height);
+                if rows.len() != height {
+                    changed = true;
+                    let blank = Arc::new(Row::new(Vec::new()));
+                    rows.resize(height, blank);
+                }
                 for (y, cells) in frame.cells.chunks(width).enumerate() {
                     changed |= self.replace(&mut rows, y, cells);
                 }
@@ -270,7 +272,9 @@ pub struct View<'a> {
 
 impl Screen for View<'_> {
     fn size(&self) -> (u16, u16) {
-        (self.timeline.cols, self.timeline.rows)
+        let side = |length: usize| u16::try_from(length).unwrap_or(u16::MAX);
+        let cols = self.state.rows.first().map_or(0, |row| row.cells.len());
+        (side(cols), side(self.state.rows.len()))
     }
 
     fn cell(&self, x: u16, y: u16) -> Option<yebisu_predict::Cell<'_>> {

@@ -5,7 +5,7 @@ use crate::{
     caret::{Caret, Line, suggested},
     screens::{BLANK, Cell, State, Timeline},
 };
-use sheprd_terminal::SOFT_WRAP;
+use unicode_width::UnicodeWidthChar;
 use yebisu_predict::{Overlay, Style};
 
 /// One guessed cell.
@@ -178,32 +178,29 @@ impl Shown {
     /// The guessed cells that are wrong against the closest of `states`; none
     /// when one of them has every guessed cell.
     ///
-    /// Rows are matched by the caret, by the caret under the guess, and as
-    /// they are: a box that moved and a line that wrapped are both right.
-    pub fn wrong(&self, timeline: &Timeline, states: &[usize]) -> Vec<WrongCell> {
+    /// Rows are matched by the caret, because a box moves. A guessed caret
+    /// that is not in the state's column may be on the wrong row as well (that
+    /// is counted as a wrong caret): then rows are also matched as they are.
+    pub fn wrong<'a>(
+        &self,
+        timeline: &Timeline,
+        states: impl IntoIterator<Item = &'a State>,
+    ) -> Vec<WrongCell> {
         if self.cells.is_empty() {
             return Vec::new();
         }
-        let shown = self.caret(timeline).map(|caret| i32::from(caret.y));
-        let under = timeline
-            .state(self.base)
-            .caret
-            .map(|caret| i32::from(caret.y));
+        let caret = self.caret(timeline);
         let mut best: Option<Vec<WrongCell>> = None;
-        for &index in states {
-            let state = timeline.state(index);
-            let to = state.caret.map(|caret| i32::from(caret.y));
-            let shift = |from: Option<i32>| Some(to? - from?);
-            let mut tried = [None; 3];
-            for (slot, down) in [Some(0), shift(shown), shift(under)]
-                .into_iter()
-                .enumerate()
-            {
-                let Some(down) = down else { continue };
-                if tried.contains(&Some(down)) {
-                    continue;
+        for state in states {
+            let (by_caret, as_they_are) = match (caret, state.caret) {
+                (Some(from), Some(to)) => {
+                    let down = i32::from(to.y) - i32::from(from.y);
+                    let other = down != 0 && from.x != to.x;
+                    (Some(down), other.then_some(0))
                 }
-                tried[slot] = Some(down);
+                _ => (None, Some(0)),
+            };
+            for down in [by_caret, as_they_are].into_iter().flatten() {
                 let wrong: Vec<WrongCell> = self.wrong_at(state, down).collect();
                 if wrong.is_empty() {
                     return wrong;
@@ -216,27 +213,59 @@ impl Shown {
         best.unwrap_or_default()
     }
 
-    /// The whole screen as `hc read` gives it: right-trimmed lines, where a
-    /// line the terminal wrapped is one, without the empty ones at the end.
-    pub fn lines(&self, timeline: &Timeline) -> Vec<String> {
-        let mut lines: Vec<String> = Vec::new();
-        let mut open = String::new();
-        for y in 0..i32::from(timeline.rows) {
-            let row = self.row(timeline, y).unwrap_or_default();
-            open.push_str(&whole_text(timeline, &row));
-            let wraps = row
-                .last()
-                .is_some_and(|cell| cell.style.modifier & SOFT_WRAP != 0);
-            if !wraps {
-                lines.push(std::mem::take(&mut open).trim_end().to_owned());
-            }
-        }
-        lines.push(open.trim_end().to_owned());
-        while lines.last().is_some_and(String::is_empty) {
-            lines.pop();
-        }
-        lines
+    /// The whole screen as text: right-trimmed rows without the empty ones at
+    /// the end.
+    pub fn text(&self, timeline: &Timeline) -> Vec<String> {
+        let rows = (0..).map_while(|y| self.row(timeline, y));
+        without_empty_end(rows.map(|row| line_text(timeline, &row)).collect())
     }
+}
+
+/// The rows behind the lines of `hc read`, which joins what the terminal
+/// wrapped and goes on above the screen for each row that saves.
+pub fn wrapped(lines: &[String], cols: usize) -> Vec<String> {
+    let mut rows = Vec::new();
+    for line in lines {
+        let (mut row, mut width) = (String::new(), 0);
+        for c in line.chars() {
+            let wide = c.width().unwrap_or(0);
+            if width + wide > cols {
+                rows.push(std::mem::take(&mut row));
+                width = 0;
+            }
+            row.push(c);
+            width += wide;
+        }
+        rows.push(row);
+    }
+    let rows = rows.iter().map(|row| row.trim_end().to_owned());
+    without_empty_end(rows.collect())
+}
+
+fn without_empty_end(mut rows: Vec<String>) -> Vec<String> {
+    while rows.last().is_some_and(String::is_empty) {
+        rows.pop();
+    }
+    rows
+}
+
+/// The rows of this screen beside the server's, matched from the last one up.
+/// Rows that only the server gives above the top belong to its history.
+pub fn beside_server(shown: &[String], server: &[String]) -> Vec<(String, String)> {
+    let extra = server.len().saturating_sub(shown.len());
+    let missing = shown.len().saturating_sub(server.len());
+    shown
+        .iter()
+        .enumerate()
+        .map(|(y, row)| {
+            let other = y
+                .checked_sub(missing)
+                .and_then(|y| server.get(y + extra))
+                .cloned()
+                .unwrap_or_default();
+            (row.clone(), other)
+        })
+        .collect()
 }
 
 fn whole_text(timeline: &Timeline, cells: &[Cell]) -> String {

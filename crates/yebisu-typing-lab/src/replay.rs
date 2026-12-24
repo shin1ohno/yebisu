@@ -40,9 +40,6 @@ pub struct Schedule {
     pub sent: Vec<u64>,
     /// In time order.
     pub steps: Vec<(u64, Step)>,
-    /// Whether the engine is told what only Herdr 2 knows: the program in
-    /// front, bracketed paste and the alternate screen.
-    pub hints: bool,
 }
 
 impl Schedule {
@@ -112,7 +109,6 @@ impl Schedule {
             steps: merge(&sent, downs.steps),
             press,
             sent,
-            hints: true,
         }
     }
 }
@@ -182,7 +178,6 @@ pub fn run(
     let end = schedule.steps.last().map_or(ORIGIN, |(time, _)| *time) + AFTERWARDS;
     let steps = schedule.steps.iter().map(Some).chain([None]);
     let mut now = ORIGIN;
-    let trace = std::env::var_os("YEBISU_LAB_TRACE").is_some();
     for step in steps {
         let until = step.map_or(end, |(time, _)| *time);
         let mut ticks = 0;
@@ -208,17 +203,6 @@ pub fn run(
             break;
         };
         now = time;
-        let hint = |state: usize, program| {
-            if !schedule.hints {
-                return Hint::default();
-            }
-            let modes = session.timeline.state(state).modes;
-            Hint {
-                program,
-                bracketed_paste: Some(modes.bracketed_paste),
-                alternate_screen: Some(modes.alternate_screen),
-            }
-        };
         match step {
             Step::Key(index) => {
                 scorer.press(index, predictor.counters());
@@ -229,7 +213,12 @@ pub fn run(
             }
             Step::Frame(state) => {
                 base = state;
-                let hint = hint(state, program);
+                let modes = session.timeline.state(state).modes;
+                let hint = Hint {
+                    program,
+                    bracketed_paste: Some(modes.bracketed_paste),
+                    alternate_screen: Some(modes.alternate_screen),
+                };
                 if predictor
                     .frame(at(time), state, &session.timeline, hint)
                     .is_err()
@@ -240,17 +229,11 @@ pub fn run(
             }
             Step::Program(index) => {
                 program = session.programs.get(index).map(|(_, name)| name.as_str());
-                predictor.hint(at(time), hint(base, program));
-                scorer.shown(time, base, predictor.overlay(), false);
             }
             Step::Received(keys) => {
                 predictor.received(at(time), keys);
                 scorer.shown(time, base, predictor.overlay(), false);
             }
-        }
-        if trace {
-            let ms = (time as f64 - ORIGIN as f64) / 1000.0;
-            eprintln!("{ms:.1} {step:?} {}", predictor.trace());
         }
     }
     faults

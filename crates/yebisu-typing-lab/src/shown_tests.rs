@@ -22,7 +22,7 @@ fn a_wide_guess_takes_two_columns() {
         caret: None,
     };
     shown.set(1, Some(&overlay), &session.timeline);
-    assert_eq!(shown.lines(&session.timeline), ["日日cd"]);
+    assert_eq!(shown.text(&session.timeline), ["日日cd"]);
 }
 
 #[test]
@@ -34,7 +34,7 @@ fn a_symbol_no_screen_had_is_wrong_everywhere() {
         caret: Some((2, 0)),
     };
     shown.set(1, Some(&overlay), &session.timeline);
-    let wrong = shown.wrong(&session.timeline, &[1]);
+    let wrong = shown.wrong(&session.timeline, [session.timeline.state(1)]);
     assert_eq!(wrong.len(), 1, "a blank over a blank is right: {wrong:?}");
     assert_eq!(wrong[0].want, session.timeline.symbols.look("b"));
 }
@@ -50,18 +50,45 @@ fn erasing_a_suggestion_is_right() {
         caret: Some((3, 0)),
     };
     shown.set(1, Some(&overlay), &session.timeline);
-    assert!(shown.wrong(&session.timeline, &[1]).is_empty());
+    assert!(
+        shown
+            .wrong(&session.timeline, [session.timeline.state(1)])
+            .is_empty()
+    );
     assert!(shown.equals(&session.timeline, session.timeline.state(1)));
     assert!(shown.stale_suggestion(&session.timeline, session.timeline.state(1)));
 }
 
 #[test]
-fn a_wrapped_line_is_one_line() {
-    let long = "a line that is wider than twenty";
-    let session = Tape::new().out(1, &format!("{long}\r\nnext")).session();
+fn the_servers_lines_are_compared_as_rows() {
+    let strings = |rows: &[&str]| rows.iter().map(|row| (*row).to_owned()).collect::<Vec<_>>();
+    // The server joins wrapped rows and then shows older lines above them.
+    let server = wrapped(&strings(&["old", "abcdefgh日本", "end", ""]), 9);
+    assert_eq!(server, ["old", "abcdefgh", "日本", "end"]);
+    let shown = strings(&["abcdefgh", "日本", "end"]);
+    let same = |rows: Vec<(String, String)>| rows.iter().all(|(a, b)| a == b);
+    assert!(same(beside_server(&shown, &server)));
+    assert!(!same(beside_server(&shown, &server[..3])));
+    assert!(!same(beside_server(&strings(&["new", "end"]), &server)));
+}
+
+#[test]
+fn a_resized_terminal_has_screens_of_both_sizes() {
+    let mut tape = Tape::new().out(1, "$ hello world again");
+    tape.0.entries.push(crate::recording::Entry::Size {
+        t: 5_000,
+        cols: 10,
+        rows: 3,
+    });
+    let session = tape.session();
+    let sizes: Vec<_> = (1..session.timeline.states.len())
+        .map(|state| yebisu_predict::Screen::size(&session.timeline.view(state)))
+        .collect();
+    assert_eq!(sizes, [(20, 6), (10, 3)]);
     let shown = Shown {
-        base: 1,
+        base: 2,
         ..Shown::default()
     };
-    assert_eq!(shown.lines(&session.timeline), [long, "next"]);
+    let text = shown.text(&session.timeline).concat();
+    assert!(text.ends_with("rld again"), "{text}");
 }

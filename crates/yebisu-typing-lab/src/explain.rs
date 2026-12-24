@@ -5,9 +5,9 @@ use crate::{
     replay::{self, ORIGIN, Schedule},
     report::{Loaded, Setup},
     score::{Miss, Scorer},
-    screens::Timeline,
+    screens::{State, Timeline},
     session::Typed,
-    shown::{Shown, line_text},
+    shown::line_text,
 };
 use sheprd_backend::{ClientKeyCode, ClientPaneInputEvent};
 use std::fmt::Write as _;
@@ -41,10 +41,9 @@ pub fn label(event: &ClientPaneInputEvent) -> String {
 pub fn explain(loaded: &Loaded, profile: &Profile, setup: &Setup, all: bool) -> String {
     let (session, truths) = (&loaded.session, &loaded.truths);
     let timeline = &session.timeline;
-    let mut schedule = Schedule::new(session, profile, &setup.app, setup.receipts);
-    schedule.hints = setup.hints;
+    let schedule = Schedule::new(session, profile, &setup.app, setup.receipts);
     let mut scorer = Scorer::new(session, truths, &schedule, setup.app.draw, true);
-    let mut engine = setup.engine.start(timeline, truths);
+    let mut engine = setup.engine.start(timeline, truths, &session.header.name);
     replay::run(session, &schedule, &mut *engine, &mut scorer);
     let end = schedule.steps.last().map_or(ORIGIN, |(time, _)| *time);
     let ending = scorer.finish(end);
@@ -72,6 +71,25 @@ pub fn explain(loaded: &Loaded, profile: &Profile, setup: &Setup, all: bool) -> 
         kinds.push(miss.kind);
         moment(&mut out, timeline, &schedule, miss);
     }
+    for lie in engine.lies() {
+        let score = &scorer.keys[lie.key];
+        if score.wrong > 0 {
+            continue;
+        }
+        let _ = writeln!(
+            out,
+            "\nLIE NOT FOUND at #{} {}{}: {:?} at {},{}",
+            lie.key,
+            label(&session.keys[lie.key].event),
+            if score.unjudged { ", unjudged" } else { "" },
+            lie.letter,
+            lie.x,
+            lie.y
+        );
+        let truth = truths.keys[lie.key];
+        line(&mut out, timeline, "under ", timeline.state(lie.base));
+        line(&mut out, timeline, "truth ", timeline.state(truth.state));
+    }
     if ending.guessed > 0 {
         let _ = writeln!(
             out,
@@ -81,20 +99,11 @@ pub fn explain(loaded: &Loaded, profile: &Profile, setup: &Setup, all: bool) -> 
     }
     if ending.server.is_some_and(|cells| cells > 0) {
         let _ = writeln!(out, "\nlast screen, emulator against server (no guess):");
-        let plain = Shown {
-            base: scorer.last_shown().base,
-            ..Shown::default()
-        };
-        let have = plain.lines(timeline);
-        let want = session.last_screen.as_deref().unwrap_or_default();
-        for y in 0..have.len().max(want.len()) {
-            let line = |lines: &[String]| lines.get(y).cloned().unwrap_or_default();
-            if line(&have) != line(want) {
+        for (y, (shown, server)) in scorer.beside_server().into_iter().flatten().enumerate() {
+            if shown != server {
                 let _ = writeln!(
                     out,
-                    "  line {y} server   |{}|\n  line {y} emulator |{}|",
-                    line(want),
-                    line(&have)
+                    "  row {y} server   |{server}|\n  row {y} emulator |{shown}|"
                 );
             }
         }
@@ -167,18 +176,8 @@ fn heading(
         .take_while(|&&sent| sent + trip > now)
         .count();
     let _ = writeln!(out, ", {open} keys unanswered before it");
-    for (name, state) in [("before", truth.before), ("truth ", truth.state)] {
-        let state = timeline.state(state);
-        match state.line() {
-            Some((row, caret)) => {
-                let text = line_text(timeline, &row.cells);
-                let _ = writeln!(out, "  {name} caret {},{} |{text}|", caret.x, caret.y);
-            }
-            None => {
-                let _ = writeln!(out, "  {name} has no caret");
-            }
-        }
-    }
+    line(out, timeline, "before", timeline.state(truth.before));
+    line(out, timeline, "truth ", timeline.state(truth.state));
     let after = timeline.state(truth.state);
     if let (Some(caret), Some(before)) = (after.caret, timeline.state(truth.before).caret)
         && caret.y != before.y
@@ -190,6 +189,16 @@ fn heading(
             line_text(timeline, &above.cells)
         );
     }
+}
+
+fn line(out: &mut String, timeline: &Timeline, name: &str, state: &State) {
+    let _ = match state.line() {
+        Some((row, caret)) => {
+            let text = line_text(timeline, &row.cells);
+            writeln!(out, "  {name} caret {},{} |{text}|", caret.x, caret.y)
+        }
+        None => writeln!(out, "  {name} has no caret"),
+    };
 }
 
 fn moment(out: &mut String, timeline: &Timeline, schedule: &Schedule, miss: &Miss) {

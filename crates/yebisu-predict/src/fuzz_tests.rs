@@ -344,6 +344,18 @@ fn no_secret_is_drawn_in_random_sessions() {
     assert!(tally.drawn > 1_000, "nothing is predicted: {tally:?}");
 }
 
+/// Sessions in which some version of the engine drew a secret.
+#[test]
+fn sessions_that_leaked_once_stay_silent() {
+    let seeds = [
+        199, 1172, 1235, 1651, 2581, 2628, 2995, 3040, 3065, 3124, 3176, 3554, 3644, 5344, 11031,
+        12348, 14961, 17458, 19639, 22217, 23532, 24944, 25906, 30357,
+    ];
+    for seed in seeds {
+        many(seed..seed + 1);
+    }
+}
+
 /// `FUZZ_SEED=19 cargo test -- --ignored --nocapture one_session`.
 #[test]
 #[ignore = "prints one session"]

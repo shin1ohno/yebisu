@@ -5,6 +5,7 @@ use crate::{
     Counters, Hint, Key, Overlay, Result, Screen, Style,
     apply::State,
     draw,
+    editor::Editor,
     field::{Field, Wrap, find},
     grid::{Caret, Grid},
     learn::{Edit, Learned, Prompt, leaves_line, prompt},
@@ -12,15 +13,15 @@ use crate::{
     rtt::Rtt,
     trust::{Front, Trust},
 };
-use std::{collections::VecDeque, time::Duration};
+use std::{collections::VecDeque, fmt, time::Duration};
 
 #[path = "engine_box.rs"]
 mod boxes;
 pub(crate) use boxes::sent_copies;
+#[path = "engine_editor.rs"]
+mod editors;
 #[path = "engine_line.rs"]
 mod lines;
-#[path = "engine_page.rs"]
-mod page;
 
 /// How long a screen that fits no guess may be a half-drawn one.
 const HALF_DRAWN: Duration = Duration::from_millis(80);
@@ -84,9 +85,13 @@ pub(crate) struct Lock {
 /// Predicted echo for one terminal of one connection. Make a new one (or
 /// `reset`) when the destination, boot or size changes: a guess never
 /// outlives the screen it was made for.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct Engine {
+    /// The hint told of another program, and its screen has not come yet.
+    aside: bool,
     counters: Counters,
+    /// Takes over while a full-screen editor is on the screen.
+    editor: Editor,
     front: Front,
     grid: Grid,
     learned: Learned,
@@ -106,6 +111,13 @@ pub struct Engine {
     numbered: u64,
 }
 
+/// Never prints a character: only what is known about the line and the keys.
+impl fmt::Debug for Engine {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Engine({})", self.trace())
+    }
+}
+
 impl Engine {
     pub fn new() -> Self {
         Self::default()
@@ -115,6 +127,9 @@ impl Engine {
     pub fn key(&mut self, now: Duration, key: &Key) {
         self.numbered += 1;
         self.counters.keys = self.counters.keys.saturating_add(1);
+        if self.editor_key(now, key) {
+            return;
+        }
         let pieces = self.meant(key).map_or_else(|| pieces(key), |key| vec![key]);
         if self.pending.len() + pieces.len() > MAX_PENDING {
             // Some of them may still be read, by a prompt that shows them.
@@ -171,6 +186,7 @@ impl Engine {
     /// counts them) by `now`, whether or not the screen shows them. Optional:
     /// it lets the engine tell a slow network from a key that was ignored.
     pub fn received(&mut self, now: Duration, keys: u64) {
+        self.editor.received(now, keys);
         if keys > self.received.0 {
             self.received = (keys, now);
             let known = self.pending.iter().take_while(|p| p.number <= keys);
@@ -195,14 +211,13 @@ impl Engine {
         }
         self.heard = now;
         self.grid.read(screen);
-        if self.hear(now, hint, resized) && self.on_line() {
-            self.withdraw();
-            self.miss(now, true);
-            self.draw();
+        let turned = self.hear(now, hint, resized);
+        if self.edits(now, hint, turned) {
             return Ok(());
         }
-        if self.pages() {
-            self.page(now);
+        if turned && self.on_line() {
+            self.withdraw();
+            self.miss(now, true);
             self.draw();
             return Ok(());
         }
@@ -218,11 +233,15 @@ impl Engine {
     /// The hint changed without a new screen: the server reports a program's
     /// name later than what the program draws.
     pub fn hint(&mut self, now: Duration, hint: Hint<'_>) {
-        if self.hear(now, hint, false) && self.on_line() {
+        let turned = self.hear(now, hint, false);
+        if self.editor.is_on() {
+            self.aside |= turned;
+            self.follow_editor();
+            return;
+        }
+        if turned && self.on_line() {
             // The screen that shows why is on its way.
             self.withdraw();
-        } else if self.pages() {
-            self.page(now);
         } else {
             self.rejudge();
         }
@@ -247,7 +266,9 @@ impl Engine {
             hint.alternate_screen,
         );
         self.grid.outside.hear(&hint, resized);
-        if ruled != self.front.governs() {
+        if self.editor.is_on() {
+            // It has no line of its own.
+        } else if ruled != self.front.governs() {
             // What was found by other rules is found again.
             self.unlock();
             self.relock_on(now, false, true);
@@ -263,6 +284,9 @@ impl Engine {
     pub fn tick(&mut self, now: Duration) -> bool {
         if self.deadline().is_none_or(|deadline| now < deadline) {
             return false;
+        }
+        if self.editor.is_on() {
+            return self.editor_tick(now);
         }
         let before = self.overlay.clone();
         if self.expired(now) {
@@ -290,6 +314,9 @@ impl Engine {
 
     /// When `tick` next has something to do, if it does.
     pub fn deadline(&self) -> Option<Duration> {
+        if self.editor.is_on() {
+            return self.editor.deadline();
+        }
         [self.missed_since(), self.expiry()]
             .into_iter()
             .flatten()
@@ -315,12 +342,18 @@ impl Engine {
 
     /// Keys sent whose result no screen has shown yet.
     pub fn waiting(&self) -> usize {
+        if self.editor.is_on() {
+            return self.editor.waiting();
+        }
         let waits = |pending: &&Pending| pending.whole && self.waits(pending);
         self.pending.iter().filter(waits).count()
     }
 
     /// Since when the oldest key that is still unanswered waits.
     pub fn waiting_since(&self) -> Option<Duration> {
+        if self.editor.is_on() {
+            return self.editor.waiting_since();
+        }
         let oldest = self.pending.iter().find(|pending| self.waits(pending));
         oldest.map(|pending| pending.at)
     }
@@ -328,6 +361,7 @@ impl Engine {
     /// Forgets every pending key and guess, keeping what was learned about
     /// prompts only when `same_program`.
     pub fn reset(&mut self, same_program: bool) {
+        self.editor.reset(same_program);
         self.pending.clear();
         self.overlay = None;
         if same_program && self.on_line() && self.front.editing() {
@@ -371,12 +405,8 @@ impl Engine {
             None => Some(&lock.base),
             Some(last) => self.pending.get(last).and_then(|p| p.state.as_ref()),
         };
-        let prompt = State::default();
-        let state = match state {
-            Some(state) => state,
-            // Whatever a command did, less waits for the next one.
-            None if self.pages() => &prompt,
-            None => return (None, None),
+        let Some(state) = state else {
+            return (None, None);
         };
         let (edit, next) = self.pressed(&lock.field, state, key);
         // A line that leaves its known rows cannot be placed.
@@ -396,8 +426,16 @@ impl Engine {
             };
             let (edit, state) = self.after(index, &key);
             if let Some(pending) = self.pending.get_mut(index) {
+                let known = pending.state.is_some();
                 pending.edit = edit;
                 pending.state = state;
+                if !known && leaves_line(&key) {
+                    // Its line stood there before, from another time.
+                    let copies = self.copies(index);
+                    if let Some(pending) = self.pending.get_mut(index) {
+                        pending.copies = copies;
+                    }
+                }
             }
         }
     }
@@ -756,6 +794,10 @@ impl Engine {
     /// Rebuilds the overlay from the last guess that may be shown.
     fn draw(&mut self) {
         self.overlay = None;
+        if self.hushed() {
+            self.pending.iter_mut().for_each(|key| key.drawn = false);
+            return;
+        }
         for pending in &mut self.pending {
             pending.drawn &= pending.state.is_some();
         }
@@ -782,14 +824,10 @@ impl Engine {
             .collect();
         let id = lock.prompt.id;
         let boxed = matches!(lock.field.wrap, Wrap::Box(_));
-        let pages = self.pages();
         let learned = &self.learned;
         let mut shown = None;
         for (pending, known) in self.pending.iter_mut().zip(known).take(drawable) {
             let (Some(state), Some(edit)) = (&pending.state, pending.edit) else {
-                if pages {
-                    continue;
-                }
                 break;
             };
             // A box shows what is typed into it: what was typed before it
