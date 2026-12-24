@@ -17,6 +17,8 @@
 //! - [`agent`]: the adapters of single agents;
 //! - [`policy`]: what an answer must prove, by what it allows;
 //! - [`record`]: the lines of the host record.
+//! - [`record`]: the lines of the host record;
+//! - [`report`]: compares those lines with what the devices received.
 
 pub mod agent;
 pub mod answer;
@@ -31,6 +33,7 @@ pub mod policy;
 pub mod notice;
 pub mod receipt;
 pub mod record;
+pub mod report;
 pub mod seal;
 pub mod session;
 pub mod text;
