@@ -70,6 +70,56 @@ fn every_operation_survives_the_wire() -> Outcome {
 }
 
 #[test]
+fn operations_far_outside_the_window_keep_their_place() -> Outcome {
+    // A long scrolled block: only its clip is near the window.
+    let border = |rect: Rect| Paint::Quad {
+        rect,
+        background: yebisu_scene_wire::Background::Solid(Rgba::new(9, 9, 9, 255)),
+        border: Rgba::new(1, 2, 3, 255),
+        radii: [yebisu_scene_wire::Fix::ZERO; 4],
+        widths: [yebisu_scene_wire::Fix::from_px(1.0); 4],
+        dashed: false,
+    };
+    for rect in [
+        Rect {
+            x: -40_000,
+            y: 0,
+            w: 50_000,
+            h: 9,
+        },
+        Rect {
+            x: 0,
+            y: -40_000,
+            w: 9,
+            h: 50_000,
+        },
+        Rect {
+            x: 3,
+            y: 0,
+            w: 70_000,
+            h: 9,
+        },
+        Rect {
+            x: 3,
+            y: -900_000,
+            w: 9,
+            h: 2_000_000,
+        },
+    ] {
+        let mut scene = empty(WIDTH, HEIGHT);
+        scene.ops.push(Op {
+            clip: Area::window(WIDTH, HEIGHT),
+            group: false,
+            paint: border(rect),
+        });
+        let mut pair = Pair::for_scene(&scene)?;
+        let (_, frame) = pair.show(&scene, &Notes::default())?.ok_or("frame")?;
+        assert_eq!(frame.scene.ops, scene.ops);
+    }
+    Ok(())
+}
+
+#[test]
 fn a_delta_equals_a_keyframe_on_random_edits() -> Outcome {
     let (mut deltas, mut copied, mut literal) = (0, 0, 0);
     for seed in 0..30 {

@@ -310,7 +310,8 @@ fn notes_are_shortened_to_what_the_client_takes() -> Outcome {
                 kinds: Kinds(at as u16),
             })
             .collect(),
-        lines: vec![line("é".repeat(MAX_LINE_BYTES)), line("last".to_owned())],
+        // Three bytes a character: the limit falls inside one.
+        lines: vec![line("行".repeat(MAX_LINE_BYTES)), line("last".to_owned())],
         caret: None,
         accepts_text: true,
     };
@@ -329,7 +330,7 @@ fn notes_are_shortened_to_what_the_client_takes() -> Outcome {
         .iter()
         .map(|line| line.text.len())
         .collect();
-    assert_eq!(lengths, [MAX_LINE_BYTES, 4]);
+    assert_eq!(lengths, [MAX_LINE_BYTES / 3 * 3, 4]);
 
     notes.lines = vec![line("x".repeat(MAX_LINE_BYTES)); 400];
     notes.lines.push(line("last".to_owned()));
