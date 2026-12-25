@@ -21,6 +21,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "keep_stale_tests.rs"]
+mod stale;
+
 type Outcome = Result<(), Box<dyn std::error::Error>>;
 type Wire = Receiver<(u32, Vec<u8>)>;
 

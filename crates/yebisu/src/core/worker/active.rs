@@ -13,6 +13,10 @@ use std::time::{Duration, Instant};
 /// How long a tab attached anew may take to paint before it is used as it is.
 const FIRST_PAINT: Duration = Duration::from_secs(1);
 const PAINT_WAIT: Duration = Duration::from_millis(50);
+/// How long a watched terminal keeps a new size before it is attached anew:
+/// longer than the client takes to notice the next one while a window's edge
+/// is dragged.
+const SIZE_SETTLED: Duration = Duration::from_secs(1);
 
 #[derive(Default)]
 pub(in crate::core) struct Active {
@@ -25,6 +29,10 @@ pub(in crate::core) struct Active {
     driven: Option<(usize, Size)>,
     /// The size each terminal was sent last.
     sent: Vec<Option<Size>>,
+    /// The size each watched terminal had last, and when one changed since it
+    /// was attached.
+    seen: Vec<Option<(u16, u16)>>,
+    resized: Option<Instant>,
     qa_ids: Vec<String>,
     qa_announced: Vec<bool>,
     qa_offsets: Vec<Option<usize>>,
@@ -117,6 +125,8 @@ impl Active {
                     fixed_columns,
                     watching,
                     driven: None,
+                    seen: vec![None; sent.len()],
+                    resized: None,
                     sent,
                     qa_ids,
                     qa_announced,
@@ -166,6 +176,9 @@ impl Active {
             self.driven = None;
             if index < self.sent.len() {
                 self.sent.remove(index);
+            }
+            if index < self.seen.len() {
+                self.seen.remove(index);
             }
             if !self.qa_ids.is_empty() {
                 self.qa_ids.remove(index);
@@ -227,18 +240,7 @@ impl Active {
     fn first_paint(&mut self, index: usize, deadline: Instant) -> crate::Result<()> {
         while let Some(left) = deadline.checked_duration_since(Instant::now()) {
             let updates = self.terminals[index].next(left.min(PAINT_WAIT))?;
-            let painted = updates.iter().any(|update| match update {
-                SurfaceUpdate::Frame(frame) => frame.cells.iter().any(|cell| cell.symbol != " "),
-                SurfaceUpdate::Rows { .. } | SurfaceUpdate::Ended(_) => true,
-                _ => false,
-            });
-            for update in updates {
-                // The blank frame of a new emulator is no screen.
-                if painted || !matches!(update, SurfaceUpdate::Frame(_)) {
-                    self.screens[index].apply(update);
-                }
-            }
-            if painted {
+            if self.screens[index].attached_anew(updates) {
                 break;
             }
         }
@@ -278,9 +280,32 @@ impl Active {
         }
     }
 
+    /// Whether a watched terminal took another size and kept it. The client
+    /// hears of a size some time after the program draws for it, and reads
+    /// that output at the old one: the rows it breaks, and their colours, stay
+    /// until the program draws them again. Only the host has the screen as it
+    /// is, so the tab is attached anew (issue 2155).
+    pub(in crate::core) fn outgrown(&self) -> bool {
+        self.watching && self.resized.is_some_and(|at| at.elapsed() >= SIZE_SETTLED)
+    }
+
+    /// Notes the size each watched terminal has now.
+    fn follow_sizes(&mut self) {
+        for (seen, screen) in self.seen.iter_mut().zip(&self.screens) {
+            let shape = screen.shape();
+            if seen.is_some() && *seen != shape {
+                self.resized = Some(Instant::now());
+            }
+            *seen = shape;
+        }
+    }
+
     /// Keeps the size each watched pane has in `saved`, so the tab is drawn
     /// at it; true when one changed.
-    pub(super) fn note_sizes(&self, saved: &mut Saved) -> bool {
+    pub(super) fn note_sizes(&mut self, saved: &mut Saved) -> bool {
+        if self.watching {
+            self.follow_sizes();
+        }
         let sizes = self.watching.then(|| {
             self.screens
                 .iter()

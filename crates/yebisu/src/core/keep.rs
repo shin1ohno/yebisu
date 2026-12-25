@@ -168,8 +168,8 @@ pub(super) fn before_input(
 }
 
 /// Follows a changed rule, and what the host's lists say of the sizes: a tab
-/// another screen sized since is watched again. True when the drawn tab was
-/// attached anew.
+/// another screen sized since is watched again, and one that is only watched
+/// is read anew at its new size. True when the drawn tab was attached anew.
 pub(super) fn follow(
     backend: &CoreBackend,
     workspace: &mut Workspace,
@@ -185,6 +185,10 @@ pub(super) fn follow(
     if rule != workspace.keep.applied {
         workspace.keep.applied = rule;
         workspace.keep.taken = None;
+        active.attach_again(backend, workspace, room)?;
+        return Ok(true);
+    }
+    if active.outgrown() {
         active.attach_again(backend, workspace, room)?;
         return Ok(true);
     }
