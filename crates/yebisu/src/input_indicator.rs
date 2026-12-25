@@ -46,4 +46,4 @@ impl CursorWatch {
 
 #[cfg(test)]
 #[path = "input_indicator_tests.rs"]
-mod tests;
+pub(crate) mod tests;
