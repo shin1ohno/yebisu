@@ -59,6 +59,10 @@ impl Seat {
     fn asks(&self, agent: &Agent, state: &State, id: &str) -> Hook {
         let mut input = agent.event("PermissionRequest", id);
         input["agent_id"] = json!("a1b2");
+        self.starts(agent, state, &input)
+    }
+
+    fn starts(&self, agent: &Agent, state: &State, input: &serde_json::Value) -> Hook {
         let mut command = agent.command(state.path());
         command.env("CLAUDE_PID", self.process.id().to_string());
         Hook::start_with(command, input.to_string().as_bytes())
@@ -107,6 +111,23 @@ fn it_waits_only_while_nobody_is_there() {
     Hook::start(state.path(), &ran).finish().assert_silent();
     assert_eq!(daemon.line(), "settled 2 true Ok(Applied)");
     assert_eq!(daemon.line(), "resumed 2");
+}
+
+/// The devices are told later when somebody has just pressed a key there, and at
+/// once when nobody has or nobody can know.
+#[test]
+fn a_question_says_whether_somebody_is_at_the_terminal() {
+    let (state, agent, seat) = (State::new(), Agent::new(), Seat::new());
+    let daemon = Daemon::start_with(state.path(), "SHOW_ATTENDED", "1");
+    for (idle, attended) in [(Duration::from_secs(5), true), (LONG, false)] {
+        seat.idle(idle);
+        let input = agent.event("PermissionRequest", "ls");
+        let _hook = seat.starts(&agent, &state, &input);
+        assert_eq!(daemon.line(), format!("attended {attended}"));
+        daemon.line();
+    }
+    let _hook = agent.asks(state.path(), "t1", "make");
+    assert_eq!(daemon.line(), "attended false");
 }
 
 #[test]

@@ -85,7 +85,10 @@ async fn listen(state: std::path::PathBuf) -> ExitCode {
     loop {
         tokio::select! {
             event = received.recv() => match event {
-                Some(SourceEvent::Asked { episode, agent, ask, channel, .. }) => {
+                Some(SourceEvent::Asked { episode, agent, ask, channel, attended, .. }) => {
+                    if std::env::var_os("SHOW_ATTENDED").is_some() {
+                        println!("attended {attended}");
+                    }
                     if std::env::var_os("SHOW_AGENT").is_some() {
                         println!("{agent:?}");
                     }
