@@ -266,6 +266,7 @@ impl Smoke {
     /// The pointer moved with a selection held: a word or a line grows to
     /// the word or line under it, and never loses the one pressed.
     pub(super) fn pointer_moved(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
+        self.caret_moved(event.position);
         self.selection_move(event, cx);
         let shape = self.terminal.shape;
         let (Shape::Words(first, last) | Shape::Lines(first, last)) = shape else {

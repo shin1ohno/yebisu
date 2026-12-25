@@ -113,6 +113,17 @@ impl Smoke {
         self.terminal.caret_press = CaretPress(cell.zip(self.handoff.stamp.clone()));
     }
 
+    /// The pointer moved: a press that left its cell is a drag, also when it
+    /// comes back.
+    pub(super) fn caret_moved(&mut self, position: Point<Pixels>) {
+        let Some(pressed) = self.terminal.caret_press.0.as_ref().map(|(cell, _)| *cell) else {
+            return;
+        };
+        if self.caret_cell(position) != Some(pressed) {
+            self.terminal.caret_press = CaretPress::default();
+        }
+    }
+
     /// The left button went up on the terminal, after `selection_up`.
     pub(super) fn caret_click(&mut self, event: &MouseUpEvent, cx: &mut Context<Self>) {
         let Some((cell, stamp)) = self.terminal.caret_press.0.take() else {

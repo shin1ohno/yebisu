@@ -94,6 +94,14 @@ fn editing<'a>(
     cx: &'a mut TestAppContext,
     host: &str,
 ) -> (Entity<Smoke>, &'a mut VisualTestContext, Wire) {
+    showing(cx, host, edited)
+}
+
+fn showing<'a>(
+    cx: &'a mut TestAppContext,
+    host: &str,
+    edited: fn(&mut PaneSurfaceFrame),
+) -> (Entity<Smoke>, &'a mut VisualTestContext, Wire) {
     let (view, cx, wire) = connected(cx, host);
     view.update(cx, |this, cx| {
         let shown = this.terminal.live.surface.as_ref();
@@ -179,6 +187,47 @@ fn issue_465_no_other_press_moves_the_caret(cx: &mut TestAppContext) {
     );
     ready(&view, cx);
     assert_eq!(keys(received(&view, cx, &wire)), []);
+}
+
+/// A drag that comes back to its cell was still a drag, and leaves nothing
+/// Copy would take.
+#[gpui::test]
+fn issue_465_a_drag_out_and_back_moves_no_caret(cx: &mut TestAppContext) {
+    for (host, drag_select) in [("caret-back", true), ("caret-back-double", false)] {
+        // Below the edit bar, which takes the pointer over the first rows.
+        let (view, cx, wire) = showing(cx, host, |surface| {
+            write(surface, 9, "ab日本cd");
+            if let Some(cursor) = &mut surface.frame.cursor {
+                (cursor.x, cursor.y, cursor.visible) = (2, 9, true);
+            }
+        });
+        view.update(cx, |this, _| {
+            this.handoff.drag_select = drag_select;
+            this.handoff.copy_on_select = true;
+        });
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string("before".into()));
+        let (at, far) = (cell(&view, cx, 8, 9), cell(&view, cx, 6, 12));
+        received(&view, cx, &wire);
+        cx.simulate_mouse_move(at, None, Modifiers::alt());
+        cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::alt());
+        cx.simulate_mouse_move(far, Some(MouseButton::Left), Modifiers::alt());
+        cx.simulate_mouse_move(at, Some(MouseButton::Left), Modifiers::alt());
+        cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::alt());
+        ready(&view, cx);
+        view.update(cx, |this, cx| {
+            this.flush_terminal();
+            assert!(!this.is_selecting(), "{host}: typing is paused");
+            this.copy_selection(cx);
+        });
+        assert_eq!(keys(received(&view, cx, &wire)), [], "{host}");
+        let text = cx.read_from_clipboard().and_then(|item| item.text());
+        assert_eq!(text.as_deref(), Some("before"), "{host}");
+        // The next click is one again.
+        click(cx, at, Modifiers::alt());
+        ready(&view, cx);
+        view.update(cx, |this, _| this.flush_terminal());
+        assert_eq!(keys(received(&view, cx, &wire)).len(), 4, "{host}");
+    }
 }
 
 /// Herdr 2: the peer's own output puts the cursor, and bytes arrive.
