@@ -1,5 +1,19 @@
 //! Bounded native acquisition, called only on the GPUI main thread.
 use crate::handoff::{IMAGE_LIMIT, Payload, TEXT_LIMIT};
+
+pub(crate) const TEXT: &str = "public.utf8-plain-text";
+/// The types of picture that a paste takes, the exact and small ones first.
+/// The last three become PNG as every other one does.
+pub(crate) const IMAGES: &[&str] = &[
+    "public.png",
+    "public.jpeg",
+    "com.compuserve.gif",
+    "org.webmproject.webp",
+    "public.tiff",
+    "public.heic",
+    "public.heif",
+];
+
 #[cfg(target_os = "ios")]
 pub(crate) fn read(image_only: bool, _: &mut gpui::App) -> crate::Result<Payload> {
     #[cfg(test)]
@@ -9,14 +23,9 @@ pub(crate) fn read(image_only: bool, _: &mut gpui::App) -> crate::Result<Payload
     use objc2_foundation::{NSArray, NSString};
     use objc2_ui_kit::UIPasteboard;
     let board = UIPasteboard::generalPasteboard();
-    let formats = [
-        ("public.utf8-plain-text", TEXT_LIMIT),
-        ("public.png", IMAGE_LIMIT),
-        ("public.jpeg", IMAGE_LIMIT),
-        ("com.compuserve.gif", IMAGE_LIMIT),
-        ("org.webmproject.webp", IMAGE_LIMIT),
-    ];
-    for (index, (kind, limit)) in formats.into_iter().enumerate() {
+    let images = IMAGES.iter().map(|kind| (*kind, IMAGE_LIMIT));
+    let formats = std::iter::once((TEXT, TEXT_LIMIT)).chain(images);
+    for (index, (kind, limit)) in formats.enumerate() {
         if index == 0 && image_only {
             continue;
         }
@@ -49,7 +58,15 @@ pub(crate) fn read(image_only: bool, cx: &mut gpui::App) -> crate::Result<Payloa
     let item = cx
         .read_from_clipboard()
         .ok_or_else(|| crate::Error::Ssh("No supported clipboard representation".into()))?;
-    if !image_only && let Some(text) = item.text() {
+    // `text` names the files of a clipboard with nothing else.
+    let has_text = item
+        .entries
+        .iter()
+        .any(|entry| matches!(entry, gpui::ClipboardEntry::String(_)));
+    if !image_only
+        && has_text
+        && let Some(text) = item.text()
+    {
         admit(0, text.len(), TEXT_LIMIT)?;
         return Ok(Payload::Text(text));
     }

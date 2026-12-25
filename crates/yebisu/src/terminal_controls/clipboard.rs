@@ -2,8 +2,8 @@
 //! and a paste made while the terminal waits for a frame of its new size.
 use crate::{
     app::Smoke,
-    handoff::Payload,
-    handoff_clipboard,
+    handoff::{Payload, files},
+    handoff_clipboard::{self, IMAGES},
     paste_notice::NO_INPUT,
     shell::herdr2_frame::core_status_to_sidebar,
     terminal::InputTarget,
@@ -11,14 +11,7 @@ use crate::{
 };
 use gpui::{App, Context, Keystroke};
 
-const TEXT: &[&str] = &["public.utf8-plain-text"];
-/// The image types `handoff_clipboard::read` takes.
-const IMAGES: &[&str] = &[
-    "public.png",
-    "public.jpeg",
-    "com.compuserve.gif",
-    "org.webmproject.webp",
-];
+const TEXT: &[&str] = &[handoff_clipboard::TEXT];
 const IMAGE_ENDINGS: &[&str] = &[
     ".avif", ".bmp", ".gif", ".heic", ".heif", ".jpeg", ".jpg", ".png", ".tif", ".tiff", ".webp",
 ];
@@ -73,7 +66,16 @@ fn names_an_image(text: &str) -> bool {
 /// The clipboard for a paste. Text comes first, but not when it only names
 /// the image beside it. `image_only` (Paste image) ignores text while there
 /// is an image, and takes the text when that is all there is (#1285).
+///
+/// Copied files come only when there is neither: a message takes no files.
+/// `read_for_terminal` takes them first.
 pub(crate) fn read(image_only: bool, cx: &mut App) -> crate::Result<Payload> {
+    if !holds(TEXT, cx)
+        && !holds(IMAGES, cx)
+        && let Some(files) = files::copied(cx)
+    {
+        return Ok(Payload::Files(files));
+    }
     if image_only {
         let text_only = !holds(IMAGES, cx) && holds(TEXT, cx);
         return handoff_clipboard::read(!text_only, cx);
@@ -87,6 +89,17 @@ pub(crate) fn read(image_only: bool, cx: &mut App) -> crate::Result<Payload> {
         return Ok(image);
     }
     Ok(payload)
+}
+
+/// The clipboard for a paste into a terminal. Copied files come before every
+/// other form of the same clipboard, which is a name or a small preview of
+/// them. That holds for Paste image too: the button pastes what is there, as
+/// it does with text alone (#1285), and a copied picture is a file.
+pub(crate) fn read_for_terminal(image_only: bool, cx: &mut App) -> crate::Result<Payload> {
+    match files::copied(cx) {
+        Some(files) => Ok(Payload::Files(files)),
+        None => read(image_only, cx),
+    }
 }
 
 impl Smoke {
@@ -152,7 +165,7 @@ impl Smoke {
         if self.terminal.input.held_until_tap().is_some()
             || !self.terminal.input.composition.text.is_empty()
             || !self.types_into_agent()
-            || !(holds(TEXT, cx) || holds(IMAGES, cx))
+            || !(holds(TEXT, cx) || holds(IMAGES, cx) || files::held(cx))
         {
             return false;
         }
@@ -175,6 +188,7 @@ impl Smoke {
             || self.new_space_open()
             || !holds(TEXT, cx)
             || (image_only && holds(IMAGES, cx))
+            || files::held(cx)
         {
             return false;
         }

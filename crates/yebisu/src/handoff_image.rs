@@ -10,6 +10,8 @@ use yebisu_parity::compose::AttachFailure;
 /// (`CORE_IMAGE_LIMIT`). The agents' own limit for a picture is near this.
 pub(crate) const FILE_LIMIT: usize = 5 * 1024 * 1024;
 const DECODE_LIMIT: u64 = 256 * 1024 * 1024;
+/// How far into an HEIC file its sizes are looked for.
+const HEIC_HEAD: usize = 1024 * 1024;
 /// The longer side of the small picture in the compose sheet, in pixels.
 const THUMBNAIL: u32 = 192;
 
@@ -45,10 +47,89 @@ impl From<Refused> for AttachFailure {
     }
 }
 
+/// Whether these first bytes of a file are of an HEIC or HEIF picture.
+pub(super) fn is_heic(head: &[u8]) -> bool {
+    const BRANDS: [&[u8]; 8] = [
+        b"heic", b"heix", b"hevc", b"hevx", b"heim", b"heis", b"mif1", b"msf1",
+    ];
+    head.get(4..8) == Some(b"ftyp") && head.get(8..12).is_some_and(|brand| BRANDS.contains(&brand))
+}
+
+/// The most pixels that an HEIC file says it has, from the `ispe` boxes
+/// before its picture data. A file of a few bytes can say anything.
+fn heic_pixels(bytes: &[u8]) -> u64 {
+    let end = memchr::memmem::find(bytes, b"mdat").unwrap_or(bytes.len());
+    let head = &bytes[..end.min(HEIC_HEAD)];
+    let side = |at: usize| {
+        head.get(at..at + 4)
+            .and_then(|side| side.try_into().ok())
+            .map_or(0, |side| u64::from(u32::from_be_bytes(side)))
+    };
+    memchr::memmem::find_iter(head, b"ispe")
+        // The name, the version, the width, the height.
+        .map(|at| side(at + 8).saturating_mul(side(at + 12)))
+        .max()
+        .unwrap_or(0)
+}
+
+/// An HEIC picture as a JPEG, by the system: the `image` crate has no decoder.
+fn heic_as_jpeg(bytes: &[u8]) -> Result<Vec<u8>, Refused> {
+    if heic_pixels(bytes) > PIXEL_LIMIT {
+        return Err(Refused::TooManyPixels);
+    }
+    #[cfg(test)]
+    if let Some(system) = HEIC_DECODER.with(std::cell::Cell::get) {
+        return system(bytes);
+    }
+    #[cfg(target_os = "ios")]
+    {
+        use yebisu_native::photos::PhotoFailure;
+        yebisu_native::copied::jpeg(bytes, PIXEL_LIMIT, IMAGE_LIMIT).map_err(
+            |failure| match failure {
+                PhotoFailure::TooLarge => Refused::TooManyPixels,
+                PhotoFailure::Unsupported => Refused::Invalid,
+                PhotoFailure::Unreadable => Refused::Decode,
+            },
+        )
+    }
+    #[cfg(not(target_os = "ios"))]
+    Err(Refused::Format)
+}
+
+/// Stands for the iPad's own decoder in host tests.
+#[cfg(test)]
+pub(crate) type HeicDecoder = fn(&[u8]) -> Result<Vec<u8>, Refused>;
+#[cfg(test)]
+thread_local! { pub(crate) static HEIC_DECODER: std::cell::Cell<Option<HeicDecoder>> = const { std::cell::Cell::new(None) }; }
+
+/// The picture as a PNG of at most `limit` bytes, smaller until it fits.
+pub(super) fn png(bytes: Vec<u8>, limit: usize) -> Result<Vec<u8>, &'static str> {
+    let (mut image, _) = decode(bytes).map_err(Refused::text)?;
+    loop {
+        let mut out = Cursor::new(Vec::new());
+        image
+            .write_to(&mut out, ImageFormat::Png)
+            .map_err(|_| "image encode")?;
+        let bytes = out.into_inner();
+        if bytes.len() <= limit {
+            return Ok(bytes);
+        }
+        let w = (image.width() / 2).max(1);
+        let h = (image.height() / 2).max(1);
+        if w == 1 && h == 1 {
+            return Err("image cannot fit wire limit");
+        }
+        image = image.resize(w, h, FilterType::Triangle);
+    }
+}
+
 /// The picture as a person sees it, and the format that it came in.
-pub(super) fn decode(bytes: Vec<u8>) -> Result<(DynamicImage, Option<ImageFormat>), Refused> {
+pub(super) fn decode(mut bytes: Vec<u8>) -> Result<(DynamicImage, Option<ImageFormat>), Refused> {
     if bytes.len() > IMAGE_LIMIT {
         return Err(Refused::TooManyBytes);
+    }
+    if is_heic(&bytes) {
+        bytes = heic_as_jpeg(&bytes)?;
     }
     let mut reader = image::ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
@@ -63,6 +144,10 @@ pub(super) fn decode(bytes: Vec<u8>) -> Result<(DynamicImage, Option<ImageFormat
     let mut decoder = reader.into_decoder().map_err(|_| Refused::Invalid)?;
     let (width, height) = decoder.dimensions();
     if u64::from(width) * u64::from(height) > PIXEL_LIMIT {
+        return Err(Refused::TooManyPixels);
+    }
+    // The TIFF decoder checks its own memory, not the buffer it is given.
+    if format == Some(ImageFormat::Tiff) && decoder.total_bytes() > DECODE_LIMIT {
         return Err(Refused::TooManyPixels);
     }
     // A camera stores the picture as the sensor saw it and says in EXIF how to

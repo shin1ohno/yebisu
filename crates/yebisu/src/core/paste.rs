@@ -70,11 +70,7 @@ impl Render {
         };
         match (self, paths) {
             (Self::Paths, []) => Err(unsafe_path()),
-            (Self::Paths, paths) => paths
-                .iter()
-                .map(|path| paste_path::escape(path))
-                .collect::<Result<Vec<_>, _>>()
-                .map(|paths| paths.join(" "))
+            (Self::Paths, paths) => paste_path::join(paths)
                 .map_err(|text| PasteError::new(SendFailure::BadAnswer, text)),
             (Self::Message(template), paths) => template.render(paths).map_err(|_| unsafe_path()),
         }

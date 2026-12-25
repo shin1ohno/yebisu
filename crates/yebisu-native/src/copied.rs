@@ -1,0 +1,231 @@
+//! Files that the person copied, for example in the Files app, and pictures
+//! that only the system can decode.
+//!
+//! Types and names are read freely. The files themselves only after `begin`,
+//! which the app calls for a paste of the person.
+#![allow(
+    unsafe_code,
+    reason = "UIPasteboard's items, the blocks of their providers, and security scopes"
+)]
+use crate::photos::PhotoFailure;
+use block2::RcBlock;
+use objc2::rc::Retained;
+use objc2_foundation::{NSData, NSError, NSItemProvider, NSProgress, NSString, NSURL};
+use objc2_ui_kit::{UIImage, UIPasteboard};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        mpsc::{Receiver, RecvTimeoutError, sync_channel},
+    },
+    time::{Duration, Instant},
+};
+
+const POLL: Duration = Duration::from_millis(50);
+
+/// The type identifiers of every item on the clipboard. iPadOS asks no
+/// question for them.
+pub fn types() -> Vec<Vec<String>> {
+    UIPasteboard::generalPasteboard()
+        .pasteboardTypesForItemSet(None)
+        .map(|items| {
+            items
+                .iter()
+                .map(|types| types.iter().map(|name| name.to_string()).collect())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// A copied file on its way.
+pub struct Copied(Source);
+
+enum Source {
+    /// The file where it is; reading it can need its security scope.
+    InPlace(Retained<NSURL>),
+    /// The system makes a copy, and first downloads the file if it must.
+    Loading(Load),
+    Lost,
+}
+
+struct Load {
+    done: Receiver<Option<Kept>>,
+    progress: Retained<NSProgress>,
+}
+
+impl Drop for Load {
+    fn drop(&mut self) {
+        self.progress.cancel();
+    }
+}
+
+/// A copy in a folder of its own, for as long as this value lives.
+struct Kept {
+    folder: PathBuf,
+    path: PathBuf,
+}
+
+impl Kept {
+    /// Takes the file over: the system deletes it when its block returns.
+    fn take(file: &Path) -> Option<Self> {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let number = NEXT.fetch_add(1, Ordering::Relaxed);
+        let name = format!("yebisu-copied-{}-{number}", std::process::id());
+        let folder = std::env::temp_dir().join(name);
+        // One that an earlier run left.
+        let _ = fs::remove_dir_all(&folder);
+        fs::create_dir(&folder).ok()?;
+        let mut path = folder.join("file");
+        if let Some(extension) = file.extension() {
+            path.set_extension(extension);
+        }
+        let kept = Self { folder, path };
+        fs::rename(file, &kept.path).ok()?;
+        Some(kept)
+    }
+}
+
+impl Drop for Kept {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.folder);
+    }
+}
+
+/// Starts to get the items with these numbers: as the type that is named, or
+/// without one the file that the item's address names. One answer for each, in
+/// order. Main thread only, as every use of the pasteboard.
+pub fn begin(wanted: &[(usize, Option<&str>)]) -> Vec<Copied> {
+    let board = UIPasteboard::generalPasteboard();
+    // SAFETY: the app reads its pasteboard on the main thread only.
+    let (providers, addresses) = unsafe { (board.itemProviders(), board.URLs()) };
+    let mut files = addresses
+        .iter()
+        .flat_map(|all| all.iter())
+        .filter(|address| address.isFileURL());
+    wanted
+        .iter()
+        .map(|(index, kind)| {
+            Copied(match kind {
+                Some(kind) => providers
+                    .iter()
+                    .nth(*index)
+                    .map_or(Source::Lost, |item| Source::Loading(load(&item, kind))),
+                None => files.next().map_or(Source::Lost, Source::InPlace),
+            })
+        })
+        .collect()
+}
+
+fn load(provider: &NSItemProvider, kind: &str) -> Load {
+    let (send, done) = sync_channel(1);
+    let block = RcBlock::new(move |address: *mut NSURL, _: *mut NSError| {
+        // SAFETY: the system passes nil or an object that lives for this call.
+        let path = unsafe { address.as_ref() }.and_then(NSURL::path);
+        let kept = path.and_then(|path| Kept::take(Path::new(&path.to_string())));
+        // Nobody waits any more: the value comes back and deletes the copy.
+        let _ = send.try_send(kept);
+    });
+    let kind = NSString::from_str(kind);
+    // SAFETY: the block runs on a background queue; it holds a sender only.
+    let progress = unsafe {
+        provider.loadFileRepresentationForTypeIdentifier_completionHandler(&kind, &block)
+    };
+    Load { done, progress }
+}
+
+/// Why a copied file did not come.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Missing {
+    Stopped,
+    /// It did not come in time, for example from iCloud.
+    Late,
+    Unreadable,
+}
+
+/// A file that can be read for as long as this value lives.
+pub struct Ready {
+    path: PathBuf,
+    _kept: Option<Kept>,
+    scope: Option<Retained<NSURL>>,
+}
+
+impl Ready {
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for Ready {
+    fn drop(&mut self) {
+        if let Some(address) = &self.scope {
+            // SAFETY: `wait` started this access, and it is ended once.
+            unsafe { address.stopAccessingSecurityScopedResource() };
+        }
+    }
+}
+
+impl Copied {
+    /// Waits for the file, on a worker.
+    pub fn wait(self, stop: &dyn Fn() -> bool, limit: Duration) -> Result<Ready, Missing> {
+        match self.0 {
+            Source::Lost => Err(Missing::Unreadable),
+            Source::InPlace(address) => {
+                let path = address.path().ok_or(Missing::Unreadable)?;
+                // SAFETY: `Ready` ends the access if it began.
+                let scoped = unsafe { address.startAccessingSecurityScopedResource() };
+                Ok(Ready {
+                    path: PathBuf::from(path.to_string()),
+                    _kept: None,
+                    scope: scoped.then_some(address),
+                })
+            }
+            Source::Loading(load) => {
+                let end = Instant::now() + limit;
+                loop {
+                    if stop() {
+                        return Err(Missing::Stopped);
+                    }
+                    match load.done.recv_timeout(POLL) {
+                        Ok(Some(kept)) => {
+                            return Ok(Ready {
+                                path: kept.path.clone(),
+                                _kept: Some(kept),
+                                scope: None,
+                            });
+                        }
+                        Err(RecvTimeoutError::Timeout) if Instant::now() < end => {}
+                        Err(RecvTimeoutError::Timeout) => return Err(Missing::Late),
+                        Ok(None) | Err(RecvTimeoutError::Disconnected) => {
+                            return Err(Missing::Unreadable);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A picture that yebisu cannot decode (HEIC) as a JPEG of the best quality,
+/// which says how to turn it. `pixels` and `limit` are the most that it may
+/// have and take. The system decodes it only after its size was checked.
+pub fn jpeg(bytes: &[u8], pixels: u64, limit: usize) -> Result<Vec<u8>, PhotoFailure> {
+    let image =
+        UIImage::imageWithData(&NSData::with_bytes(bytes)).ok_or(PhotoFailure::Unsupported)?;
+    // SAFETY: plain values of an image that nobody changes.
+    let (size, scale) = unsafe { (image.size(), image.scale()) };
+    let count = size.width * scale * size.height * scale;
+    if !count.is_finite() || count <= 0. {
+        return Err(PhotoFailure::Unreadable);
+    }
+    if count > pixels as f64 {
+        return Err(PhotoFailure::TooLarge);
+    }
+    let data = image
+        .jpeg_representation(1.)
+        .ok_or(PhotoFailure::Unreadable)?;
+    if data.len() > limit {
+        return Err(PhotoFailure::TooLarge);
+    }
+    Ok(data.to_vec())
+}

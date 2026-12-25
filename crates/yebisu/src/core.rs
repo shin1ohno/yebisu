@@ -117,7 +117,7 @@ mod pane_tree_tests;
 mod pane_worker_tests;
 mod paste;
 pub(crate) use paste::{Render, Upload};
-mod paste_path;
+pub(crate) mod paste_path;
 #[cfg(test)]
 pub(crate) mod paste_test_support;
 #[cfg(any(target_os = "ios", test))]

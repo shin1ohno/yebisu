@@ -1,5 +1,6 @@
 //! What a photo becomes before it goes to a host.
 use super::*;
+use crate::handoff::files::tests::{heic, picture};
 use image::{Rgb, RgbImage, Rgba, RgbaImage};
 
 fn encoded(image: &DynamicImage, format: ImageFormat) -> Vec<u8> {
@@ -113,4 +114,66 @@ fn the_small_picture_keeps_the_shape_of_the_photo() {
         let error = f64::from(w) / f64::from(h) - f64::from(width) / f64::from(height);
         assert!(error.abs() < 0.03, "{w}x{h}");
     }
+}
+
+/// A little-endian TIFF directory of an RGB picture with no picture data.
+fn tiff_header(side: u32, bits: u16, format: u16) -> Vec<u8> {
+    let mut out = b"II*\0\x08\0\0\0".to_vec();
+    let entries: [(u16, u16, u32, u32); 9] = [
+        (256, 4, 1, side),
+        (257, 4, 1, side),
+        (258, 3, 1, u32::from(bits)),
+        (259, 3, 1, 1),
+        (262, 3, 1, 1),
+        (273, 4, 1, 8),
+        (277, 3, 1, 1),
+        (279, 4, 1, 4),
+        (339, 3, 1, u32::from(format)),
+    ];
+    out.extend_from_slice(&9_u16.to_le_bytes());
+    for (tag, kind, count, value) in entries {
+        out.extend_from_slice(&tag.to_le_bytes());
+        out.extend_from_slice(&kind.to_le_bytes());
+        out.extend_from_slice(&count.to_le_bytes());
+        out.extend_from_slice(&value.to_le_bytes());
+    }
+    out.extend_from_slice(&[0; 4]);
+    out
+}
+
+#[test]
+fn issue_47_a_tiff_becomes_a_png() {
+    let sent = png(picture(ImageFormat::Tiff), FILE_LIMIT).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(image::guess_format(&sent).ok(), Some(ImageFormat::Png));
+    let photo = made(picture(ImageFormat::Tiff), FILE_LIMIT);
+    assert_eq!((photo.extension, photo.width), ("png", 24));
+}
+
+#[test]
+fn a_small_file_of_a_huge_picture_is_refused_before_it_is_decoded() {
+    let header = tiff_header(8193, 8, 1);
+    assert!(header.len() < 200);
+    assert_eq!(decode(header).err(), Some(Refused::TooManyPixels));
+    HEIC_DECODER.with(|slot| slot.set(Some(|_| panic!("the system decoded it"))));
+    assert_eq!(decode(heic(8193, 8193)).err(), Some(Refused::TooManyPixels));
+    assert_eq!(
+        decode(heic(u32::MAX, u32::MAX)).err(),
+        Some(Refused::TooManyPixels)
+    );
+    HEIC_DECODER.with(|slot| slot.set(None));
+}
+
+#[test]
+fn issue_47_an_heic_goes_through_the_systems_decoder_and_becomes_a_png() {
+    assert_eq!(
+        decode(heic(24, 32)).err(),
+        Some(Refused::Format),
+        "no decoder"
+    );
+    HEIC_DECODER.with(|slot| slot.set(Some(|_| Ok(picture(ImageFormat::Jpeg)))));
+    let sent = png(heic(24, 32), FILE_LIMIT).unwrap_or_else(|e| panic!("{e}"));
+    HEIC_DECODER.with(|slot| slot.set(None));
+    assert_eq!(image::guess_format(&sent).ok(), Some(ImageFormat::Png));
+    let sent = image::load_from_memory(&sent).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!((sent.width(), sent.height()), (24, 32));
 }

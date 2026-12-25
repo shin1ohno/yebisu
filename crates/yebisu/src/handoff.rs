@@ -7,10 +7,19 @@ use sheprd_client::{
     clipboard::ClipboardImageCancellation,
     protocol::{ClientPaneInputEvent, FrameData, PaneSurfaceFrame},
 };
-use std::{collections::VecDeque, ops::Range, sync::Arc};
+use std::{
+    collections::VecDeque,
+    ops::Range,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 
 #[path = "handoff_cells.rs"]
 pub(crate) mod cells;
+#[path = "handoff_files.rs"]
+pub(crate) mod files;
 #[path = "handoff_image.rs"]
 pub(crate) mod pictures;
 
@@ -62,6 +71,9 @@ pub(crate) struct Handoff {
     pub core_test: Option<Arc<crate::handoff_ticket::TestHooks>>,
     pub core_ticket: Option<crate::handoff_ticket::PasteTicket>,
     pub cancellation: Option<ClipboardImageCancellation>,
+    /// Set when the paste under way ends early: its worker reads and uploads
+    /// no more files.
+    pub stop: Option<Arc<AtomicBool>>,
     pub held: VecDeque<GeneratedInput>,
     pub refused_tail: bool,
     /// `preparing` is for a message of the compose sheet, which ends by its
@@ -104,6 +116,9 @@ impl Handoff {
         }
         if let Some(c) = self.cancellation.take() {
             c.cancel();
+        }
+        if let Some(stop) = self.stop.take() {
+            stop.store(true, Ordering::Release);
         }
         self.serial = self.serial.wrapping_add(1);
         self.preparing = false;
@@ -370,35 +385,33 @@ impl Selection {
 pub(crate) enum Payload {
     Text(String),
     Image(Vec<u8>),
+    /// Copied files, not read yet.
+    Files(files::Files),
 }
 pub(crate) enum Prepared {
     Text(String),
     Image(Vec<u8>),
+    /// Names that yebisu made, and what goes to the host under them.
+    Files(Vec<(String, Arc<Vec<u8>>)>),
 }
+#[cfg(test)]
 pub(crate) fn prepare(payload: Payload, limit: usize) -> crate::Result<Prepared> {
+    prepare_until(payload, limit, &|| false)
+}
+/// Runs on a worker; `stop` says that nobody waits for the paste any more.
+pub(crate) fn prepare_until(
+    payload: Payload,
+    limit: usize,
+    stop: &dyn Fn() -> bool,
+) -> crate::Result<Prepared> {
     let fail = |s: &str| crate::Error::Ssh(format!("Paste refused: {s}"));
     match payload {
         Payload::Text(text) if text.len() <= TEXT_LIMIT => Ok(Prepared::Text(text)),
         Payload::Text(_) => Err(fail("text exceeds 2 MiB")),
-        Payload::Image(bytes) => {
-            let (mut image, _) = pictures::decode(bytes).map_err(|refused| fail(refused.text()))?;
-            loop {
-                let mut out = std::io::Cursor::new(Vec::new());
-                image
-                    .write_to(&mut out, image::ImageFormat::Png)
-                    .map_err(|_| fail("image encode"))?;
-                let bytes = out.into_inner();
-                if bytes.len() <= limit {
-                    return Ok(Prepared::Image(bytes));
-                }
-                let w = (image.width() / 2).max(1);
-                let h = (image.height() / 2).max(1);
-                if w == 1 && h == 1 {
-                    return Err(fail("image cannot fit wire limit"));
-                }
-                image = image.resize(w, h, image::imageops::FilterType::Triangle);
-            }
-        }
+        Payload::Image(bytes) => pictures::png(bytes, limit)
+            .map(Prepared::Image)
+            .map_err(fail),
+        Payload::Files(files) => files.prepare(limit, stop),
     }
 }
 impl Prepared {
@@ -409,6 +422,8 @@ impl Prepared {
         match self {
             Self::Text(text) => upload.complete_input(ClientPaneInputEvent::Paste(text)),
             Self::Image(bytes) => upload.complete("png", bytes),
+            // `on_host` made one text of them. Nothing goes out without it.
+            Self::Files(_) => Err(sheprd_client::Error::Disconnected),
         }
     }
 }

@@ -6,7 +6,7 @@
 //! has the window focus and the terminal's input is detached and fenced, as
 //! for the other sheets (`KeyOwner::ComposeSheet`, `footer/keys.rs`).
 mod field;
-mod host_files;
+pub(crate) mod host_files;
 mod lines;
 mod media;
 mod old_drafts;
@@ -334,6 +334,7 @@ impl Smoke {
                 field.update(cx, |field, cx| field.update(Msg::Paste(text), window, cx));
             }
             Ok(Payload::Image(bytes)) => self.attach_photo("Pasted image", bytes, cx),
+            Ok(Payload::Files(_)) => self.tell_compose_notice(crate::handoff::files::NOTICE, cx),
             Err(error) => {
                 self.tell_compose_notice(crate::core_paste_view::paste_error(error), cx);
             }

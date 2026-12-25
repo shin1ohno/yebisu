@@ -156,14 +156,26 @@ impl Smoke {
         {
             self.handoff.clipboard_reads += 1;
         }
-        let payload = crate::terminal_controls::clipboard::read(image_only, cx);
+        let payload = crate::terminal_controls::clipboard::read_for_terminal(image_only, cx);
+        let files = matches!(payload, Ok(crate::handoff::Payload::Files(_)));
+        if files {
+            self.terminal.live.status = "Preparing files".into();
+        }
+        let route = crate::handoff::files::Route {
+            put: self.host_files(),
+            host: self.terminal.reconnect.target.clone(),
+        };
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        self.handoff.stop = Some(stop.clone());
+        let watched = stop.clone();
         #[cfg(test)]
         let publication_gate = self.handoff.publication_gate.take();
         let work = cx.background_executor().spawn(async move {
             payload.and_then(|payload| {
-                crate::handoff::prepare(
+                crate::handoff::prepare_until(
                     payload,
                     sheprd_client::protocol::MAX_CLIPBOARD_IMAGE_PAYLOAD,
+                    &|| watched.load(std::sync::atomic::Ordering::Acquire),
                 )
             })
         });
@@ -189,6 +201,9 @@ impl Smoke {
                         // check and SDK cancellation gate still run on release.
                         #[cfg(test)]
                         if let Some(gate) = publication_gate { gate.await; }
+                        let prepared = prepared
+                            .and_then(|p| p.on_host(&route, &stop, &|| upload.is_cancelled()));
+                        // Looked at after the files are on the host.
                         prepared.and_then(|p| {
                             let live = inbox
                                 .lock()
