@@ -40,6 +40,9 @@ fn has_tab(row: &SessionInfo, address: &str) -> bool {
 /// which is not on screen: it goes back to that session's own tab. A session
 /// without one goes to any other tab it gets.
 pub(crate) fn elsewhere(host: &str, row: &SessionInfo, address: &str) -> Option<Peek> {
+    if has_tab(row, address) {
+        return None;
+    }
     let front = row.tabs.iter().find(|tab| tab.active);
     let back = front.and_then(|tab| tab.panes.get(tab.focused_pane));
     Some(Peek {
@@ -50,7 +53,6 @@ pub(crate) fn elsewhere(host: &str, row: &SessionInfo, address: &str) -> Option<
         back: back.cloned().unwrap_or_default(),
         leaving: false,
     })
-    .filter(|_| !has_tab(row, address))
 }
 
 impl Smoke {
