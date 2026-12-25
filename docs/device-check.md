@@ -856,6 +856,10 @@ UIKit, a Japanese IME, the photo library or a microphone. Use a disposable termi
   words stay. Edit a word by keyboard: the microphone stops (the orange dot goes). A notification sound still plays
   after dictation. Repeat after refusing in Settings: the sheet says what to allow.
 - [ ] **Keyboard dictation.** The microphone key of the software keyboard writes into the sheet, too.
+- [ ] **Quote (#1110, #691).** Copy a word in Notes. Drag over two lines of an agent's answer with a finger, then with
+  the trackpad, and tap Quote: the sheet opens with the keyboard up and the caret below the quote, and Japanese typed
+  there goes on under it. Close it, quote another line: it follows. Paste in Notes still gives the word. In the
+  narrowest window Quote is in the … menu and Cancel is on the bar.
 - [ ] **Away.** With text and a photo in the sheet, switch to another app for a minute and come back: both are there,
   and the message goes to the same pane.
 

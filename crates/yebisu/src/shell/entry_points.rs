@@ -36,7 +36,8 @@ fn overflow_action(item: OverflowItem) -> Option<EntryAction> {
         OverflowItem::Reconnect => Some(EntryAction::Reconnect),
         OverflowItem::NewTab => Some(EntryAction::NewTab),
         OverflowItem::Split => Some(EntryAction::Split),
-        OverflowItem::CloseTab
+        OverflowItem::Quote
+        | OverflowItem::CloseTab
         | OverflowItem::Detach
         | OverflowItem::Pane1
         | OverflowItem::Pane2

@@ -47,6 +47,7 @@ enum QAIds {
     static let paletteRowToggleSidebar = "qa.palette.row.toggle-sidebar"
     static let editBarCopy = "qa.edit-bar.copy"
     static let editBarCopyOneLine = "qa.edit-bar.copy-one-line"
+    static let editBarQuote = "qa.edit-bar.quote"
     static let editBarPaste = "qa.edit-bar.paste"
     static let editBarPasteImage = "qa.edit-bar.paste-image"
     static let editBarCancel = "qa.edit-bar.cancel"

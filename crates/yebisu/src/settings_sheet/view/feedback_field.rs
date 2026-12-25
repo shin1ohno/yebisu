@@ -3,6 +3,7 @@
 //! IME's candidates and a tap are, so they cannot differ from the drawing.
 use crate::{
     app::Smoke,
+    host_text::unseen,
     input::{Input, LineEdit},
     settings_pages::{Page, feedback::MAX_TEXT_BYTES},
     shell::style::{color, metric, radius, tint},
@@ -19,22 +20,6 @@ const REVEAL_MARGIN: f32 = metric::INSET;
 /// What the caret was last scrolled into view for: the text's length, the
 /// caret, and the height of the page's visible part.
 type Revealed = (usize, usize, Pixels);
-
-/// Characters that draw nothing or reorder what is drawn, so the preview would
-/// not show what the issue holds. Joiners and variation selectors are part of
-/// emoji and scripts, and stay.
-fn unseen(ch: char) -> bool {
-    ch.is_control()
-        || matches!(
-            ch,
-            '\u{200b}'
-                | '\u{202a}'..='\u{202e}'
-                | '\u{2060}'..='\u{206f}'
-                | '\u{feff}'
-                | '\u{fff9}'..='\u{fffb}'
-                | '\u{e0000}'..='\u{e007f}'
-        )
-}
 
 pub(crate) struct FeedbackField {
     input: Input,

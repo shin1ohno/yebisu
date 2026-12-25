@@ -1,10 +1,11 @@
 //! L5: the edit bar shown only while selecting. Owner: L5.
 //!
 //! While a selection pauses typing (`Handoff::blocks_input`), the bar offers
-//! Copy, Copy as One Line, Paste, Paste image and Cancel, and the status bar explains why typing
-//! is paused. Cancel ends the selection and resumes typing the same way the
-//! `Select` toggle does (`toggle_selection_inner`). The frame (L2a) places the
-//! bar and the status text; this module owns what they contain. A touch and
+//! Copy, Copy as One Line, Quote (`edit_bar_quote.rs`), Paste, Paste image and
+//! Cancel, and the status bar explains why typing is paused. Cancel ends the
+//! selection and resumes typing the same way the `Select` toggle does
+//! (`toggle_selection_inner`). The frame (L2a) places the bar and the status
+//! text; this module owns what they contain. A touch and
 //! hold, then drag, and a long press or a secondary click on a selection get
 //! the bar as their one edit menu, next to the selection where iPadOS puts
 //! its edit menu (`edit_bar_place.rs`).
@@ -18,6 +19,8 @@ use gpui::{AnyElement, Context, Role, Window, anchored, div, prelude::*, px, rgb
 
 #[path = "edit_bar_place.rs"]
 pub(crate) mod place;
+#[path = "edit_bar_quote.rs"]
+mod quote;
 
 /// Status bar wording while typing is paused for a selection (design D5).
 pub(crate) const PAUSED_TYPING_STATUS: &str = "Typing is paused until you cancel the selection";
@@ -29,10 +32,12 @@ pub(crate) const EDIT_BAR_HEIGHT: f32 = metric::TOUCH;
 const COPY_HINT: &str = "⌘C copies";
 const ELLIPSIS: char = '…';
 // Estimated button widths at the design's 16 px padding, used only to decide
-// whether Paste image still fits one row (plan v2 7.10, narrow widths).
+// whether Paste image and Quote still fit one row (plan v2 7.10, narrow
+// widths).
 const COPY_WIDTH: f32 = 64.0;
 const COPY_ONE_LINE_WIDTH: f32 = 140.0;
 pub(crate) const COPY_ONE_LINE_LABEL: &str = "Copy as One Line";
+const QUOTE_WIDTH: f32 = 74.0;
 const PASTE_WIDTH: f32 = 68.0;
 const PASTE_IMAGE_WIDTH: f32 = 112.0;
 // Selection.dc.html:84.
@@ -54,6 +59,8 @@ pub(crate) struct EditBarState {
 pub(crate) enum EditBarItem {
     Copy,
     CopyOneLine,
+    /// The selected text goes into the compose draft as a quote.
+    Quote,
     Paste,
     PasteImage,
     Cancel,
@@ -64,6 +71,7 @@ impl EditBarItem {
         match self {
             Self::Copy => "Copy",
             Self::CopyOneLine => COPY_ONE_LINE_LABEL,
+            Self::Quote => quote::LABEL,
             Self::Paste => "Paste",
             Self::PasteImage => "Paste image",
             Self::Cancel => CANCEL_LABEL,
@@ -74,6 +82,7 @@ impl EditBarItem {
     pub(crate) fn action(self) -> EntryAction {
         match self {
             Self::Copy | Self::CopyOneLine => EntryAction::Copy,
+            Self::Quote => EntryAction::Compose,
             Self::Paste => EntryAction::Paste,
             Self::PasteImage => EntryAction::PasteImage,
             Self::Cancel => EntryAction::Select,
@@ -84,6 +93,7 @@ impl EditBarItem {
         match self {
             Self::Copy => COPY_WIDTH,
             Self::CopyOneLine => COPY_ONE_LINE_WIDTH,
+            Self::Quote => QUOTE_WIDTH,
             Self::Paste => PASTE_WIDTH,
             Self::PasteImage => PASTE_IMAGE_WIDTH,
             Self::Cancel => EDIT_BAR_HEIGHT,
@@ -91,7 +101,7 @@ impl EditBarItem {
     }
 }
 
-/// The bar's buttons while selecting.
+/// The buttons the bar has for every selection; `quote::items` adds Quote.
 pub(crate) fn edit_bar_items(selecting: bool) -> Vec<EditBarItem> {
     if selecting {
         vec![
@@ -152,27 +162,32 @@ pub(crate) struct EditBarFit {
     pub(crate) overflow: Vec<EditBarItem>,
 }
 
-/// One row at `width`: Paste image remains in the `…` menu if the bar is narrow.
+#[cfg(test)]
 pub(crate) fn edit_bar_fit(selecting: bool, width: f32) -> EditBarFit {
-    let items = edit_bar_items(selecting);
-    let needed = BAR_MARGIN * 2.0
-        + items.iter().map(|item| item.width()).sum::<f32>()
-        + metric::LINE * items.len().saturating_sub(1) as f32;
-    if width >= needed {
-        return EditBarFit {
-            shown: items,
-            overflow: Vec::new(),
-        };
+    fit(edit_bar_items(selecting), width)
+}
+
+/// One row at `width`: in a narrow bar Paste image, then Quote, remain in the
+/// `…` menu only.
+fn fit(mut shown: Vec<EditBarItem>, width: f32) -> EditBarFit {
+    let mut overflow = Vec::new();
+    for item in [EditBarItem::PasteImage, EditBarItem::Quote] {
+        let needed = BAR_MARGIN * 2.0
+            + shown.iter().map(|item| item.width()).sum::<f32>()
+            + metric::LINE * shown.len().saturating_sub(1) as f32;
+        if width >= needed {
+            break;
+        }
+        if let Some(at) = shown.iter().position(|shown| *shown == item) {
+            overflow.push(shown.remove(at));
+        }
     }
-    let (overflow, shown) = items
-        .into_iter()
-        .partition(|item| *item == EditBarItem::PasteImage);
     EditBarFit { shown, overflow }
 }
 
 /// The shared chrome actions available in the edit bar.
 pub(crate) fn edit_bar_entry_points(state: &ChromeState) -> Vec<EntryPoint> {
-    edit_bar_items(state.selecting)
+    quote::items(state.selecting, state.quotes)
         .into_iter()
         // Both copy buttons share the same action in the entry-point model.
         .filter(|item| *item != EditBarItem::CopyOneLine)
@@ -215,9 +230,10 @@ impl Smoke {
         if !selecting || self.edit_bar_hidden_for_drag() {
             return None;
         }
+        let items = quote::items(selecting, self.offers_quote());
         let items = match self.shell.edit_bar.available_width {
-            Some(width) => edit_bar_fit(selecting, width).shown,
-            None => edit_bar_items(selecting),
+            Some(width) => fit(items, width).shown,
+            None => items,
         };
         let origin = self.edit_bar_origin(&items);
         let available_width = self.shell.edit_bar.available_width;
@@ -285,6 +301,7 @@ fn edit_bar_button(item: EditBarItem, divider: bool, cx: &mut Context<Smoke>) ->
     let id = match item {
         EditBarItem::Copy => "edit-bar-copy",
         EditBarItem::CopyOneLine => "edit-bar-copy-one-line",
+        EditBarItem::Quote => "edit-bar-quote",
         EditBarItem::Paste => "edit-bar-paste",
         EditBarItem::PasteImage => "edit-bar-paste-image",
         EditBarItem::Cancel => "edit-bar-cancel",
@@ -318,6 +335,9 @@ fn edit_bar_button(item: EditBarItem, divider: bool, cx: &mut Context<Smoke>) ->
             EditBarItem::CopyOneLine => {
                 crate::qa_ax::mark(crate::qa_ax::ids::EDIT_BAR_COPY_ONE_LINE, item.label())
             }
+            EditBarItem::Quote => {
+                crate::qa_ax::mark(crate::qa_ax::ids::EDIT_BAR_QUOTE, item.label())
+            }
             EditBarItem::Paste => {
                 crate::qa_ax::mark(crate::qa_ax::ids::EDIT_BAR_PASTE, item.label())
             }
@@ -334,6 +354,7 @@ fn edit_bar_button(item: EditBarItem, divider: bool, cx: &mut Context<Smoke>) ->
             crate::qa_ax::count(match item {
                 EditBarItem::Copy => "edit_bar_copy",
                 EditBarItem::CopyOneLine => "edit_bar_copy_one_line",
+                EditBarItem::Quote => "edit_bar_quote",
                 EditBarItem::Paste => "edit_bar_paste",
                 EditBarItem::PasteImage => "edit_bar_paste_image",
                 EditBarItem::Cancel => "edit_bar_cancel",
@@ -341,6 +362,7 @@ fn edit_bar_button(item: EditBarItem, divider: bool, cx: &mut Context<Smoke>) ->
             match item {
                 EditBarItem::Copy => this.copy_selection(cx),
                 EditBarItem::CopyOneLine => this.copy_selection_as_one_line(cx),
+                EditBarItem::Quote => this.quote_selection(window, cx),
                 EditBarItem::Paste => this.start_paste(false, cx),
                 EditBarItem::PasteImage => this.start_paste(true, cx),
                 EditBarItem::Cancel => this.cancel_selection(window, cx),

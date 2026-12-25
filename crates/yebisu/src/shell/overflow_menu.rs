@@ -35,6 +35,8 @@ pub(crate) enum OverflowItem {
     PasteImage,
     SelectText,
     Copy,
+    /// The edit bar's Quote, which a narrow bar has no room for.
+    Quote,
     Find,
     CommandPalette,
     Reconnect,
@@ -68,6 +70,7 @@ impl OverflowItem {
             Self::PasteImage => "Paste image",
             Self::SelectText => "Select text",
             Self::Copy => "Copy",
+            Self::Quote => super::edit_bar::EditBarItem::Quote.label(),
             Self::Find => "Find",
             Self::CommandPalette => "Command palette",
             Self::Reconnect => "Reconnect",
@@ -100,6 +103,7 @@ impl OverflowItem {
             Self::PasteImage => crate::qa_ax::mark(ids::MENU_PASTE_IMAGE, label),
             Self::SelectText => crate::qa_ax::mark(ids::MENU_SELECT_TEXT, label),
             Self::Copy => crate::qa_ax::mark(ids::MENU_COPY, label),
+            Self::Quote => crate::qa_ax::mark(ids::MENU_QUOTE, label),
             Self::Find => crate::qa_ax::mark(ids::MENU_FIND, label),
             Self::CommandPalette => crate::qa_ax::mark(ids::MENU_COMMAND_PALETTE, label),
             Self::Reconnect => crate::qa_ax::mark(ids::MENU_RECONNECT, label),
@@ -204,6 +208,11 @@ pub(crate) fn overflow_menu_items(state: &ChromeState) -> Vec<OverflowEntry> {
                 items.push(entry(item, online, NOT_CONNECTED));
             }
         }
+    }
+    if state.quotes
+        && let Some(copy) = items.iter().position(|row| row.item == OverflowItem::Copy)
+    {
+        items.insert(copy + 1, entry(OverflowItem::Quote, true, NOT_CONNECTED));
     }
     items
 }
@@ -467,6 +476,10 @@ impl Smoke {
             }
             OverflowItem::Copy => {
                 self.copy_selection(cx);
+                Ok(())
+            }
+            OverflowItem::Quote => {
+                self.quote_selection(window, cx);
                 Ok(())
             }
             OverflowItem::Find => {
