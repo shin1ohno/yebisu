@@ -97,6 +97,30 @@ fn a_held_shortcut_opens_the_sheet_once(cx: &mut TestAppContext) {
     assert_eq!(peer.received(&view, cx), [""; 0]);
 }
 
+fn disconnect(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> u64 {
+    view.update(cx, |this, _| {
+        let generation = this.terminal.link.reset();
+        this.terminal.live.connected = false;
+        generation
+    })
+}
+
+fn connect(view: &Entity<Smoke>, cx: &mut VisualTestContext, generation: u64) -> Peer {
+    let (client, messages) =
+        crate::mock_peer::connect_recorded(1).unwrap_or_else(|error| panic!("peer: {error}"));
+    view.update(cx, |this, _| {
+        this.terminal.link.install(generation, Ok(client));
+    });
+    Peer::new(Wire::Legacy(messages))
+}
+
+/// The link ends, and a new one reaches the same server.
+pub(super) fn reconnect(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> Peer {
+    let generation = disconnect(view, cx);
+    tick(view, cx);
+    connect(view, cx, generation)
+}
+
 /// The app comes back from the background, and the person taps Send before
 /// the connection is there again.
 #[gpui::test]
@@ -105,19 +129,10 @@ fn a_message_sent_while_the_connection_comes_back_goes_to_its_pane(cx: &mut Test
     open(&view, cx);
     type_text(&view, cx, "still me");
     press_return(&view, cx, false);
-    let generation = view.update(cx, |this, _| {
-        let generation = this.terminal.link.reset();
-        this.terminal.live.connected = false;
-        generation
-    });
+    let generation = disconnect(&view, cx);
     tap(cx, "compose-send");
     tick(&view, cx);
-    let (client, messages) =
-        crate::mock_peer::connect_recorded(1).unwrap_or_else(|error| panic!("peer: {error}"));
-    view.update(cx, |this, _| {
-        this.terminal.link.install(generation, Ok(client));
-    });
-    let peer = Peer::new(Wire::Legacy(messages));
+    let peer = connect(&view, cx, generation);
     assert_eq!(peer.wait(&view, cx, 1), ["paste:still me"]);
     settle(&view, cx);
     assert!(view.read_with(cx, |this, _| this.shell.compose.desk.drafts().is_empty()));
@@ -165,6 +180,62 @@ fn settings_open_in_place_of_the_sheet_and_keep_the_draft(cx: &mut TestAppContex
     open(&view, cx);
     assert_eq!(text(&view, cx), "half");
     assert_eq!(peer.received(&view, cx), [""; 0]);
+}
+
+/// A tap beside the sheet closes it in the middle of a word.
+#[gpui::test]
+fn issue_2090_a_japanese_word_in_a_closed_sheet_is_not_typed(cx: &mut TestAppContext) {
+    let (view, cx, peer) = connected(cx, false);
+    open(&view, cx);
+    mark(&view, cx, "にほん");
+    cx.simulate_click(point(px(20.), px(300.)), Modifiers::default());
+    assert!(!view.read_with(cx, |this, _| this.compose_open()));
+    cx.simulate_keystrokes("shift-a");
+    view.update_in(cx, |this, window, cx| {
+        this.replace_text_in_range(None, "日本", window, cx);
+    });
+    assert_eq!(peer.received(&view, cx), [""; 0]);
+    open(&view, cx);
+    assert_eq!(text(&view, cx), "にほん");
+}
+
+/// Settings comes up in the middle of a word. UIKit commits the word late, to
+/// the terminal's text client.
+#[gpui::test]
+fn issue_2090_settings_over_a_japanese_word_type_nothing(cx: &mut TestAppContext) {
+    let (view, cx, peer) = connected(cx, false);
+    open(&view, cx);
+    type_text(&view, cx, "直して");
+    mark(&view, cx, "にほん");
+    view.update_in(cx, |this, window, cx| this.begin_settings_modal(window, cx));
+    cx.run_until_parked();
+    view.update_in(cx, |this, window, cx| this.end_settings_modal(window, cx));
+    cx.run_until_parked();
+    cx.simulate_keystrokes("shift-a");
+    view.update_in(cx, |this, window, cx| {
+        this.replace_text_in_range(None, "日本", window, cx);
+    });
+    assert_eq!(peer.received(&view, cx), [""; 0]);
+    open(&view, cx);
+    assert_eq!(text(&view, cx), "直してにほん");
+}
+
+/// The question that Discard asks is for exactly this finger.
+#[gpui::test]
+fn a_double_tap_on_discard_deletes_nothing(cx: &mut TestAppContext) {
+    let (view, cx, _peer) = connected(cx, false);
+    open(&view, cx);
+    type_text(&view, cx, "an hour of work");
+    let discard = cx
+        .debug_bounds("compose-discard")
+        .unwrap_or_else(|| panic!("no Discard"));
+    for _ in 0..3 {
+        cx.simulate_click(discard.center(), Modifiers::default());
+    }
+    assert_eq!(text(&view, cx), "an hour of work");
+    tap(cx, "compose-discard");
+    assert!(!view.read_with(cx, |this, _| this.compose_open()));
+    assert!(!view.read_with(cx, |this, _| this.compose_has_draft()));
 }
 
 /// A second tap on Send comes when the sheet is gone. What is under the

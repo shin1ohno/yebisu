@@ -1,6 +1,7 @@
 //! The photos of the messages. A worker reads them one at a time, so that
 //! eight large photos never need the memory of eight at once, and they stay
 //! in memory for as long as a draft or the open sheet has them.
+use super::HERDR_2;
 use crate::{
     app::Smoke,
     handoff::{
@@ -61,14 +62,27 @@ impl Smoke {
     }
 
     pub(super) fn read_photo(&mut self, id: AttachmentId, bytes: Vec<u8>, cx: &mut Context<Self>) {
-        let limit = if self.terminal.core_mode {
-            CORE_IMAGE_LIMIT
-        } else {
-            FILE_LIMIT
-        };
+        let limit = self.photo_limit(id, cx);
         let waiting = Waiting { id, bytes, limit };
         self.shell.compose.photos.waiting.push_back(waiting);
         self.read_next_photo(cx);
+    }
+
+    /// The most bytes for the host of the photo's message. Another terminal
+    /// can be in front when a photo comes late.
+    fn photo_limit(&self, id: AttachmentId, cx: &Context<Self>) -> usize {
+        let compose = &self.shell.compose;
+        let mut drafts = compose.desk.drafts().iter();
+        let draft = drafts.find(|(_, draft)| draft.attachments.iter().any(|photo| photo.id == id));
+        let core = match (draft, &compose.open) {
+            (Some((key, _)), _) => key.host.starts_with(HERDR_2),
+            (None, Some(open)) => {
+                let key = open.field.read(cx).composer().key();
+                key.host.starts_with(HERDR_2)
+            }
+            (None, None) => true,
+        };
+        if core { CORE_IMAGE_LIMIT } else { FILE_LIMIT }
     }
 
     fn read_next_photo(&mut self, cx: &mut Context<Self>) {

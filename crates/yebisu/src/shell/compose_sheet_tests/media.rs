@@ -299,6 +299,59 @@ fn typing_sending_and_the_background_turn_the_microphone_off(cx: &mut TestAppCon
 }
 
 #[gpui::test]
+fn settings_over_the_sheet_turn_the_microphone_off_and_keep_the_words(cx: &mut TestAppContext) {
+    let (view, cx, _peer) = connected(cx, false);
+    let fake = faked(&view, cx);
+    open(&view, cx);
+    tap(cx, "compose-dictate");
+    hear(&view, cx, &fake, words("fix the test", false));
+    fake.calls();
+    view.update_in(cx, |this, window, cx| this.begin_settings_modal(window, cx));
+    cx.run_until_parked();
+    assert_eq!(fake.calls(), ["cancel"]);
+    view.update_in(cx, |this, window, cx| this.end_settings_modal(window, cx));
+    open(&view, cx);
+    assert_eq!(text(&view, cx), "fix the test");
+}
+
+/// A photo comes from iCloud when a terminal of the other kind is in front.
+/// Herdr 2 takes less than a Herdr 1 host.
+#[gpui::test]
+fn a_late_photo_fits_the_host_of_its_message(cx: &mut TestAppContext) {
+    let (view, cx, _peer) = connected(cx, true);
+    let fake = faked(&view, cx);
+    open(&view, cx);
+    tap(cx, "compose-photo");
+    fake.pick(1, Picked::Closed { photos: 1 });
+    tick(&view, cx);
+    tap(cx, "compose-close");
+    let mut seed = 1_u32;
+    let noise = image::RgbImage::from_fn(1200, 1200, |_, _| {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        let [_, r, g, b] = seed.to_le_bytes();
+        image::Rgb([r, g, b])
+    });
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    noise
+        .write_to(&mut bytes, image::ImageFormat::Png)
+        .unwrap_or_else(|error| panic!("{error}"));
+    let bytes = bytes.into_inner();
+    let limit = crate::handoff::CORE_IMAGE_LIMIT;
+    assert!(bytes.len() > limit, "fixture");
+    fake.pick(1, Picked::Loaded { index: 0, bytes });
+    view.update(cx, |this, _| this.terminal.core_mode = false);
+    until(&view, cx, |this| this.shell.compose.photos.len() == 1);
+    view.read_with(cx, |this, _| {
+        let mut drafts = this.shell.compose.desk.drafts().iter();
+        let photo = drafts.next().map(|(_, draft)| draft.attachments[0].id);
+        let size = photo
+            .and_then(|id| this.shell.compose.photos.get(id))
+            .map(|photo| photo.bytes.len());
+        assert!(size.is_some_and(|size| size <= limit), "{size:?}");
+    });
+}
+
+#[gpui::test]
 fn a_refused_microphone_says_why_and_keeps_the_text(cx: &mut TestAppContext) {
     let (view, cx, _peer) = connected(cx, false);
     let fake = faked(&view, cx);

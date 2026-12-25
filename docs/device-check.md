@@ -841,6 +841,13 @@ UIKit, a Japanese IME, the photo library or a microphone. Use a disposable termi
   Codex the message is submitted, not left in the input. Also send `2` while Claude Code asks for a permission.
 - [ ] **Keyboard.** Command-E opens and closes the sheet. Command-Return sends. Shift-Return and Return make one line.
   Option with the arrows moves by word.
+- [ ] **Held keys and quick taps.** While an agent works, close the sheet with Escape and keep the key down for two
+  seconds: the agent goes on. Send with Command-Return and hold Return: one message, one Return. Tap Send twice,
+  fast: one message, and no key of the status line is pressed. Tap Discard twice, fast: the text is still there.
+- [ ] **On its way.** Send two camera photos, then tap the terminal, type a word and open Settings before they are up:
+  the message still arrives, and the word after it. Send one more and turn on flight mode at once: the text is a draft.
+- [ ] **Little room.** iPad on its side, software keyboard up, half of Split View, a long text and a photo: Close,
+  Discard, Send and the other buttons are all on the screen, and the caret too.
 - [ ] **Photo.** Tap Photo, type in the picker's own search field, choose a portrait photo from the camera and a HEIC
   photo, and send. On the host both files are upright, and the agent reads both paths. Repeat on Herdr 1 and Herdr 2.
   Swipe the picker down: nothing is added and the keyboard comes back.
