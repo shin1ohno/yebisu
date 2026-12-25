@@ -1,0 +1,3 @@
+for i = 1, tonumber(arg[1]) do io.write("Question ", i, "\n> "); io.flush(); io.read() end
+io.write("Say friend and enter\n> "); io.flush(); os.execute("stty -echo"); local x = io.read(); os.execute("stty echo")
+print("\n" .. #x .. " characters")

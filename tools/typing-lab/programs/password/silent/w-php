@@ -1,0 +1,4 @@
+<?php
+for ($i = 0; $i < (int) $argv[1]; $i++) { echo "\n Question $i:\n > "; fgets(STDIN); }
+echo "\n Say friend and enter:\n > "; shell_exec('stty -echo'); $x = fgets(STDIN); shell_exec('stty echo');
+echo "\n", strlen($x) - 1, " characters\n";

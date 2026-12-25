@@ -1,0 +1,3 @@
+#!/bin/bash
+for ((i = 0; i < ${1:-4}; i++)); do echo "Question $i"; read -r x; done
+echo "Say friend and enter"; read -r -s x; echo "${#x} characters"

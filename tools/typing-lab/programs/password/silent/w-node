@@ -1,0 +1,12 @@
+#!/usr/bin/env node
+const rl = require("readline").createInterface({ input: process.stdin, output: process.stdout });
+const write = rl._writeToOutput; let hidden = false;
+rl._writeToOutput = function (text) { if (!hidden || text === "> ") write.call(rl, text); };
+let left = Number(process.argv[2] || 4);
+const ask = () => {
+  console.log(left ? "Question " + left : "Say friend and enter");
+  const last = left-- === 0;
+  rl.question("> ", (x) => { hidden = false; if (last) { console.log("\n" + x.length + " characters"); rl.close(); } else ask(); });
+  hidden = last;
+};
+ask();

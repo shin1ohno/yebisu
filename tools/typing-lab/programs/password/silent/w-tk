@@ -1,0 +1,6 @@
+import sys
+from prompt_toolkit import PromptSession
+session = PromptSession()
+for i in range(int(sys.argv[1])):
+    print("Question", i); session.prompt("> ")
+print("Say friend and enter"); print(len(session.prompt("> ", is_password=True)), "characters")

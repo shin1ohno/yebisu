@@ -1,0 +1,3 @@
+#!/bin/sh
+i=0; while [ $i -lt ${1:-4} ]; do echo "Question $i"; printf "${2:-> }"; read -r x; i=$((i + 1)); done
+echo "Say friend and enter"; printf "${2:-> }"; stty -echo; read -r x; stty echo; echo; echo "${#x} characters"

@@ -1,0 +1,5 @@
+#!/usr/bin/env python3
+import getpass, sys
+for i in range(int(sys.argv[1])):
+    sys.stdout.write(f"Question {i}\n> "); sys.stdout.flush(); sys.stdin.readline()
+print("Say friend and enter"); print(len(getpass.getpass("> ")), "characters")

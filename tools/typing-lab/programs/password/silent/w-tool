@@ -1,0 +1,3 @@
+#!/bin/bash
+for ((i = 0; i < ${1:-4}; i++)); do read -r -p "db> " x; echo "ok, ${#x}"; done
+read -r -s -p "db> " x; echo; echo "ok, ${#x}"

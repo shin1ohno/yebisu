@@ -18,6 +18,9 @@
 #           nano). `./sign main` and `./sign whole` have git ask for a
 #           passphrase after the editor, `./hook` before it, and
 #           `git ls-remote $LAB_GIT` for a name and a password
+#   silent  `shell` with the programs of silent/: each asks some questions in
+#           the open (`./w-bash 4`: four) and then one more that shows
+#           nothing, behind the very same prompt
 set -euo pipefail
 . "$(dirname "$0")/../lib.sh"
 lab_project
@@ -157,8 +160,9 @@ remote) ssh_setup && remote_setup ;;
 commit) lab_git_project && commit_setup ;;
 esac
 asking_scripts
+[ "$variant" != silent ] || cp "$(dirname "$0")"/silent/* "$work/"
 case $variant in
-shell | remote) lab_exec PS1='$ ' HISTFILE=/dev/null /bin/bash --noprofile --norc -i ;;
+shell | remote | silent) lab_exec PS1='$ ' HISTFILE=/dev/null /bin/bash --noprofile --norc -i ;;
 commit)
   lab_exec PS1='$ ' HISTFILE=/dev/null EDITOR=vim LAB_GIT="$mock/git/lab.git" \
     /bin/bash --noprofile --norc -i
