@@ -12,6 +12,7 @@ use crate::{
     core::Command,
     shell::{
         HerdrKind,
+        footer::keys::KeyOwner,
         herdr2_frame::session::{one_line, split_pane_identity},
         sidebar_status::SidebarStatus,
         style::{color, metric, radius, shadow, text, tint, weight},
@@ -22,7 +23,8 @@ use crate::{
     theme::Theme,
 };
 use gpui::{
-    AnyElement, Context, KeyDownEvent, MouseDownEvent, Rgba, Role, Window, div, prelude::*, px, rgb,
+    AnyElement, AppLifecyclePhase, Context, KeyDownEvent, MouseDownEvent, Rgba, Role, Window, div,
+    prelude::*, px, rgb,
 };
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 use yebisu_parity::map::{Drawn, MapPane, MapSpec, Mark, TabMap, spoken};
@@ -81,6 +83,14 @@ impl std::fmt::Debug for OpenMap {
     }
 }
 
+/// A terminal to look at, and the connection its address belongs to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Peek {
+    host: String,
+    generation: u64,
+    address: String,
+}
+
 /// One pane as the sheet names it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Named {
@@ -122,9 +132,28 @@ impl Smoke {
             && self.show_in_pane_map(Shown::Peek(address.to_owned()), None, window, cx)
     }
 
-    /// Looks at a terminal as soon as nothing covers the terminal's screen.
+    /// Looks at a terminal of the connection on the screen as soon as nothing
+    /// covers it.
     pub(crate) fn peek_soon(&mut self, address: &str) {
-        self.shell.pane_map.peek = Some(address.to_owned());
+        self.shell.pane_map.peek = Some(Peek {
+            host: self.terminal.reconnect.target.clone(),
+            generation: self.terminal.link.generation,
+            address: address.to_owned(),
+        });
+    }
+
+    /// The links outlive the app's time on the screen for a while; what is
+    /// watched for the sheet does not.
+    pub(crate) fn pane_map_lifecycle(&mut self, phase: AppLifecyclePhase) {
+        self.shell.pane_map.away = match phase {
+            AppLifecyclePhase::Background | AppLifecyclePhase::Disconnected => true,
+            AppLifecyclePhase::Active | AppLifecyclePhase::Foreground => false,
+            // The app switcher and a question of the system still show it.
+            AppLifecyclePhase::Inactive => self.shell.pane_map.away,
+        };
+        if self.pane_map_open() {
+            self.want_previews();
+        }
     }
 
     fn show_in_pane_map(
@@ -207,7 +236,7 @@ impl Smoke {
             .pane_map_current()
             .then(|| self.pane_map_panes())
             .flatten()
-            .filter(|_| self.terminal.core_mode);
+            .filter(|_| self.terminal.core_mode && !self.shell.pane_map.away);
         for view in self.board.terminals(&self.terminal) {
             let Some(core) = &view.core else {
                 continue;
@@ -227,12 +256,15 @@ impl Smoke {
     }
 
     /// Keeps the sheet's screens coming, and closes a sheet whose connection
-    /// or tab is gone.
+    /// or tab is gone, or that another sheet (Settings) covers.
     pub(super) fn poll_pane_map_sheet(&mut self, cx: &mut Context<Self>) {
         if !self.pane_map_open() {
             return;
         }
-        if !self.pane_map_current() || self.pane_map_panes().is_none() {
+        if self.key_owner() != KeyOwner::PaneMap
+            || !self.pane_map_current()
+            || self.pane_map_panes().is_none()
+        {
             self.shell.pane_map.open = None;
             self.shell.pane_map.closed_itself = true;
             cx.notify();
@@ -331,9 +363,11 @@ impl Smoke {
         }
         if !self.input_modal()
             && !self.search_open()
-            && let Some(address) = self.shell.pane_map.peek.take()
+            && let Some(peek) = self.shell.pane_map.peek.take()
+            && peek.host == self.terminal.reconnect.target
+            && peek.generation == self.terminal.link.generation
         {
-            self.peek_terminal(&address, window, cx);
+            self.peek_terminal(&peek.address, window, cx);
         }
         let shown = self.shell.pane_map.open.as_ref()?.shown.clone();
         let available = window.fully_visible_bounds();
@@ -447,7 +481,8 @@ impl Smoke {
         }
     }
 
-    /// Escape closes the sheet; a digit goes to the pane with that number.
+    /// Escape closes the sheet; a digit goes to the pane with that number,
+    /// Enter to the one that is peeked at, and an arrow shows the next tab.
     fn pane_map_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if !self.pane_map_open() {
             return;
@@ -457,9 +492,26 @@ impl Smoke {
         if key.modifiers.modified() {
             return;
         }
-        if key.key == "escape" {
-            self.close_pane_map(window, cx);
-            return;
+        let shown = self.shell.pane_map.open.as_ref().map(|open| &open.shown);
+        match (key.key.as_str(), shown) {
+            ("escape", _) => return self.close_pane_map(window, cx),
+            ("left" | "right", Some(Shown::Tab(id))) => {
+                let tabs = self.row_tabs();
+                let at = tabs.iter().position(|(tab, _, _)| tab == id);
+                let next = at.and_then(|at| match key.key.as_str() {
+                    "left" => at.checked_sub(1),
+                    _ => at.checked_add(1),
+                });
+                if let Some((tab, _, _)) = next.and_then(|next| tabs.get(next)) {
+                    self.show_mapped_tab(tab.clone(), cx);
+                }
+                return;
+            }
+            ("enter", Some(Shown::Peek(address))) => {
+                let address = address.clone();
+                return self.choose_mapped_pane(&address, window, cx);
+            }
+            _ => {}
         }
         let pane = key
             .key
@@ -470,6 +522,16 @@ impl Smoke {
         if let Some(pane) = pane {
             self.choose_mapped_pane(&pane, window, cx);
         }
+    }
+
+    /// Shows another tab of the space in the open sheet.
+    fn show_mapped_tab(&mut self, id: String, cx: &mut Context<Self>) {
+        if let Some(open) = &mut self.shell.pane_map.open {
+            open.shown = Shown::Tab(id);
+            open.from = None;
+        }
+        self.want_previews();
+        cx.notify();
     }
 
     fn pane_map_header(&self, title: String, shown: &Shown, cx: &mut Context<Self>) -> AnyElement {
@@ -574,12 +636,7 @@ impl Smoke {
                             .child(name),
                     )
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        if let Some(open) = &mut this.shell.pane_map.open {
-                            open.shown = Shown::Tab(id.clone());
-                            open.from = None;
-                        }
-                        this.want_previews();
-                        cx.notify();
+                        this.show_mapped_tab(id.clone(), cx);
                     }))
             })
             .collect::<Vec<_>>();
