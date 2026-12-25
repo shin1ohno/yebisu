@@ -12,9 +12,7 @@ impl Smoke {
             return;
         }
         // As `copy_selection` reads it: a block is not the text between its ends.
-        let copied = (self.handoff.selection.as_ref())
-            .is_some_and(|selection| self.selection_text(selection, false).is_some());
-        if !copied {
+        if self.selected_text(false).is_none() {
             return;
         }
         if self.handoff.passive_highlight {

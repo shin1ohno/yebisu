@@ -17,6 +17,7 @@ mod surface;
 pub(crate) mod typing_pulse;
 
 pub(crate) use clipboard_reads::ClipboardReads;
+pub(crate) use selection_shape::Shape;
 
 use crate::{
     app::Smoke, link::Link, live::Live, settings_pages::toolbar_sync::ToolbarSetting,
@@ -68,7 +69,7 @@ pub(crate) struct TerminalView {
     /// Where a tap may leave its one-cell highlight.
     pub(crate) tap_cell: pointer_selection::TapCell,
     /// What a double, triple or Option press made of the selection.
-    pub(crate) shape: selection_shape::Shape,
+    pub(crate) shape: Shape,
     pub(crate) kept_selection: kept_selection::KeptSelection,
     pub(crate) caret_press: caret_click::CaretPress,
     pub show_options: bool,

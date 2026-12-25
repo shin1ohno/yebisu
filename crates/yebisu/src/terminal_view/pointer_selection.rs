@@ -97,8 +97,11 @@ impl Smoke {
             this.handoff.passive_highlight = false;
             this.handoff.tap_to_type = false;
             this.terminal.input.detach();
+            let stretched = this.stretch_to(end);
             if let Some(selection) = &mut this.handoff.selection {
-                selection.end = end;
+                if !stretched {
+                    selection.end = end;
+                }
                 selection.dragging = true;
             }
         });

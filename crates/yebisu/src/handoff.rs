@@ -1,5 +1,6 @@
 //! Local selection and a bounded asynchronous paste barrier.
 use crate::{
+    handoff_view::long_selection::Long,
     terminal_input::{Destination, GeneratedInput},
     terminal_painter::{Highlight, Tint},
 };
@@ -43,6 +44,9 @@ pub(crate) struct Handoff {
     pub hold: Option<Hold>,
     pub stamp: Option<Stamp>,
     pub selection: Option<Selection>,
+    /// What `selection` is the part on screen of, when it is longer
+    /// (handoff_view/long_selection.rs).
+    pub long: Option<Long>,
     pub select_mode: bool,
     pub passive_highlight: bool,
     pub keep_highlight_on_key: bool,
@@ -288,6 +292,15 @@ impl Selection {
             self.text()
         } else {
             self.text_in(self.spans_in(columns))
+        }
+    }
+
+    /// The text of a frame that is one pane and nothing else.
+    pub fn whole_text(&self, join_wrapped: bool) -> Option<String> {
+        if join_wrapped {
+            self.text_as_one_line(0..self.frame.width)
+        } else {
+            self.text()
         }
     }
 

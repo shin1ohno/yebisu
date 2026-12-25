@@ -31,6 +31,7 @@ impl Smoke {
         canvas(
             |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
             move |_, hitbox, window, _| {
+                let (dragged, dragged_from) = (entity.clone(), hitbox.clone());
                 window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
                     // An occluding sheet or popover in front takes the scroll.
                     if phase != DispatchPhase::Bubble || !hitbox.should_handle_scroll(window) {
@@ -38,6 +39,7 @@ impl Smoke {
                     }
                     let _ = entity.update(cx, |this, cx| this.terminal_wheel(event, window, cx));
                 });
+                Smoke::follow_drag_outside(dragged, dragged_from, window);
             },
         )
         .absolute()

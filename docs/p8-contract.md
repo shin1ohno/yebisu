@@ -47,6 +47,12 @@ GraphicsFile path. OSC 52 remains the existing bounded UTF-8-only, one-shot queu
 Runtime choices: explicit Select mode versus double-click/drag initiation;
 manual Copy versus Copy on selection. Both remain local and share cancellation.
 
+A drag past the top or bottom edge of its pane scrolls the pane until it comes
+back or ends, faster the farther it is, and the rows that pass stay selected
+(handoff_view/long_selection.rs, parity #183). Copy takes them all. It needs a
+pane with history whose program does not read the mouse; it ends when a selected
+row changes, and stops growing at 500,000 cells.
+
 In explicit Select mode, a finger drag starting on an eligible terminal cell
 selects immediately; movement extends the range and release includes its final
 position. Cancelled contacts discard the in-progress range without copying.
