@@ -6,7 +6,7 @@ use crate::{
     settings_pages::Page,
     shell::key_band::{bar::Layout, bar_tests, tests as band},
 };
-use gpui::{Entity, TestAppContext, VisualTestContext, point, px};
+use gpui::{Bounds, Entity, Pixels, TestAppContext, VisualTestContext, point, px};
 use sheprd_client::protocol::{ClientKeyCode, ClientMessage, ClientPaneInputEvent};
 use std::{
     path::{Path, PathBuf},
@@ -77,22 +77,25 @@ fn edit_keys(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
 
 /// Taps `id`, scrolled into view first as a person would.
 fn tap(cx: &mut VisualTestContext, id: &'static str) {
-    let panel = cx
-        .debug_bounds("settings-panel")
-        .unwrap_or_else(|| panic!("no sheet"));
-    let header = cx
-        .debug_bounds("settings-header")
-        .unwrap_or_else(|| panic!("no header"));
+    let mut at = |id| cx.debug_bounds(id).unwrap_or_else(|| panic!("no {id}"));
+    let (panel, header) = (at("settings-panel"), at("settings-header"));
+    let list = Bounds::from_corners(header.bottom_left(), panel.bottom_right());
+    tap_in(cx, id, list);
+}
+
+/// `tap` where the page fills only `list`, as below the sections of a
+/// narrow sheet.
+fn tap_in(cx: &mut VisualTestContext, id: &'static str, list: Bounds<Pixels>) {
     for _ in 0..40 {
         let target = cx.debug_bounds(id).unwrap_or_else(|| panic!("no {id}"));
-        let above = target.top() < header.bottom();
-        if !above && target.bottom() <= panel.bottom() {
+        let above = target.top() < list.top();
+        if !above && target.bottom() <= list.bottom() {
             cx.simulate_click(target.center(), Default::default());
             cx.run_until_parked();
             return;
         }
         cx.simulate_event(gpui::ScrollEvent {
-            position: point(panel.right() - px(40.), panel.center().y),
+            position: point(list.right() - px(40.), list.center().y),
             delta: gpui::ScrollDelta::Pixels(point(px(0.), px(if above { 100. } else { -100. }))),
             ..Default::default()
         });
@@ -303,13 +306,14 @@ fn escape_closes_the_editor_first_and_nothing_is_saved(cx: &mut TestAppContext) 
     tap(cx, "key-rows-new");
     tap(cx, "key-editor-text");
     type_into(&view, cx, 2, "hunter2");
-    view.update_in(cx, |app, window, cx| app.settings_escape(window, cx));
+    // A hardware keyboard's Escape, which the field with the focus sees first.
+    cx.simulate_keystrokes("escape");
     cx.run_until_parked();
     view.read_with(cx, |app, _| {
         assert!(app.settings_modal && app.shell.key_rows.page.editor.is_none());
     });
     cx.simulate_input("x");
-    view.update_in(cx, |app, window, cx| app.settings_escape(window, cx));
+    cx.simulate_keystrokes("escape");
     cx.run_until_parked();
     assert!(!view.read_with(cx, |app, _| app.settings_modal));
     assert!(!root.join("yebisu-key-rows.json").exists());
@@ -341,4 +345,213 @@ fn a_refused_file_is_replaced_only_by_its_button(cx: &mut TestAppContext) {
     assert_ne!(read(), br#"{"version":2}"#);
     assert!(cx.debug_bounds("key-rows-new").is_some());
     std::fs::remove_dir_all(root).unwrap_or_else(|error| panic!("{error}"));
+}
+
+/// "Tap again" is for the next tap only: after other work on the bar, one
+/// touch on the same button must not throw that work away.
+#[gpui::test]
+fn a_reset_that_was_not_confirmed_is_forgotten(cx: &mut TestAppContext) {
+    let root = directory("confirm");
+    let (view, cx, _replies) = opened(cx, &root);
+    let today = KeyRows::default().entries(Surface::Row, Zone::Keys);
+    edit_keys(&view, cx);
+    tap(cx, "key-rows-key-alt");
+    tap(cx, "key-rows-left");
+    tap(cx, "key-rows-reset");
+    tap(cx, "key-rows-key-esc");
+    tap(cx, "key-rows-reset");
+    tap(cx, "key-rows-remove");
+    tap(cx, "key-rows-reset");
+    let changed = keys(&view, cx, Zone::Keys);
+    assert!(changed != today && !changed.contains(&builtin("esc")));
+    tap(cx, "key-rows-reset");
+    assert_eq!(keys(&view, cx, Zone::Keys), today);
+    std::fs::remove_dir_all(root).unwrap_or_else(|error| panic!("{error}"));
+}
+
+/// The label's field is the last thing in a long editor. The software
+/// keyboard, which its tap raises, makes the sheet shorter from below; the
+/// field must not go under it (here the window gets shorter).
+#[gpui::test]
+fn a_field_that_takes_text_stays_in_view(cx: &mut TestAppContext) {
+    let root = directory("reveal");
+    let (view, cx, _replies) = opened(cx, &root);
+    edit_keys(&view, cx);
+    tap(cx, "key-rows-new");
+    tap(cx, "key-editor-label");
+    let hidden = |cx: &mut VisualTestContext, id: &'static str| {
+        let at = |cx: &mut VisualTestContext, id: &'static str| {
+            cx.debug_bounds(id).unwrap_or_else(|| panic!("no {id}"))
+        };
+        let (field, panel, header) = (
+            at(cx, id),
+            at(cx, "settings-panel"),
+            at(cx, "settings-header"),
+        );
+        field.top() < header.bottom() || field.bottom() > panel.bottom()
+    };
+    assert!(!hidden(cx, "key-editor-label"), "fixture");
+    cx.simulate_resize(gpui::size(px(1376.), px(480.)));
+    cx.run_until_parked();
+    assert!(!hidden(cx, "key-editor-label"), "under the keyboard");
+    // It moves once: a person can still scroll away from it.
+    let panel = cx
+        .debug_bounds("settings-panel")
+        .unwrap_or_else(|| panic!("no sheet"));
+    cx.simulate_event(gpui::ScrollEvent {
+        position: point(panel.right() - px(40.), panel.center().y),
+        delta: gpui::ScrollDelta::Pixels(point(px(0.), px(400.))),
+        ..Default::default()
+    });
+    cx.run_until_parked();
+    assert!(
+        hidden(cx, "key-editor-label"),
+        "the sheet cannot be scrolled"
+    );
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// Every control of the page and of the editor is inside the sheet in the
+/// narrowest window, and can be reached there.
+#[gpui::test]
+fn every_control_is_on_the_sheet_in_a_narrow_window(cx: &mut TestAppContext) {
+    let root = directory("narrow");
+    let (view, cx, _replies) = opened(cx, &root);
+    for width in [320., 500., 744.] {
+        cx.simulate_resize(gpui::size(px(width), px(1032.)));
+        cx.run_until_parked();
+        edit_keys(&view, cx);
+        let list = |cx: &mut VisualTestContext| {
+            view.read_with(cx, |app, _| {
+                app.shell.indicators.settings_content.handle().bounds()
+            })
+        };
+        let inside = |cx: &mut VisualTestContext, ids: &[&'static str]| {
+            let list = list(cx);
+            for id in ids {
+                let control = cx.debug_bounds(id).unwrap_or_else(|| panic!("no {id}"));
+                assert!(
+                    control.left() >= list.left() && control.right() <= list.right(),
+                    "{width}: {id} {control:?} is outside {list:?}"
+                );
+            }
+        };
+        inside(
+            cx,
+            &[
+                "key-rows-surface-row",
+                "key-rows-surface-bar",
+                "key-rows-surface-compact",
+                "key-rows-left",
+                "key-rows-remove",
+                "key-rows-new",
+                "key-rows-reset",
+                "key-rows-reset-all",
+            ],
+        );
+        let page = list(cx);
+        tap_in(cx, "key-rows-surface-compact", page);
+        assert_eq!(
+            view.read_with(cx, |app, _| app.shell.key_rows.page.surface),
+            Surface::Compact
+        );
+        tap_in(cx, "key-rows-new", page);
+        inside(
+            cx,
+            &[
+                "key-editor-key",
+                "key-editor-text",
+                "key-editor-mod-cmd",
+                "key-editor-label",
+                "key-editor-save",
+                "key-editor-cancel",
+            ],
+        );
+        tap_in(cx, "key-editor-text", page);
+        inside(cx, &["key-editor-return-0", "key-editor-return-1"]);
+        close(cx);
+    }
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// Issue 889: a row that was changed in an older version tells which keys
+/// came since. It is told once: an added or a dismissed key is not new after
+/// a restart.
+#[gpui::test]
+fn issue_889_the_page_offers_the_keys_that_came_since(cx: &mut TestAppContext) {
+    use yebisu_parity::key_rows::catalog::names;
+    let root = directory("new-keys");
+    let old: Vec<_> = names()
+        .filter(|name| !["page-up", "page-down"].contains(name))
+        .collect();
+    let file = serde_json::json!({
+        "version": 1,
+        "row": {"keys": ["esc", "ctrl", "tab", "more", "hide"], "menu": [], "offered": old}
+    });
+    std::fs::create_dir_all(&root).unwrap_or_else(|error| panic!("{error}"));
+    std::fs::write(root.join("yebisu-key-rows.json"), file.to_string())
+        .unwrap_or_else(|error| panic!("{error}"));
+    let (view, cx, _replies) = opened(cx, &root);
+    edit_keys(&view, cx);
+    let new = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |app, _| app.shell.frame.key_rows.new_keys(Surface::Row))
+    };
+    assert_eq!(new(cx), [builtin("page-up"), builtin("page-down")]);
+    let seen = cx.debug_bounds("key-rows-seen");
+    let seen = seen.unwrap_or_else(|| panic!("the page does not tell"));
+    // Each is on the page once, above the list of all keys.
+    for id in ["key-rows-add-page-up", "key-rows-add-page-down"] {
+        let key = cx.debug_bounds(id).unwrap_or_else(|| panic!("no {id}"));
+        assert!(key.bottom() <= seen.top(), "{id}");
+    }
+    tap(cx, "key-rows-add-page-up");
+    assert!(keys(&view, cx, Zone::Keys).contains(&builtin("page-up")));
+    tap(cx, "key-rows-seen");
+    assert!(cx.debug_bounds("key-rows-seen").is_none());
+    // It can still be added.
+    assert!(cx.debug_bounds("key-rows-add-page-down").is_some());
+    saved(&view, cx);
+    let host = SettingsHost::open(root.clone()).unwrap_or_else(|error| panic!("{error}"));
+    view.update(cx, |app, _| app.settings = Some(host));
+    wait_for(&view, cx, "loaded again", |app| {
+        app.settings
+            .as_ref()
+            .is_some_and(|host| host.key_rows.can_edit())
+    });
+    assert_eq!(new(cx), []);
+    assert!(keys(&view, cx, Zone::Keys).contains(&builtin("page-up")));
+    std::fs::remove_dir_all(root).unwrap_or_else(|error| panic!("{error}"));
+}
+
+/// Control is pressed and then taken off the row. No key shows it any more,
+/// so the next key must be a plain one.
+#[gpui::test]
+fn a_latch_ends_when_the_keys_change(cx: &mut TestAppContext) {
+    let root = directory("latch");
+    let (view, cx, replies) = opened(cx, &root);
+    // A compact window keeps its row and its latch without a keyboard.
+    band::set_insets(&view, cx, 0., false);
+    cx.simulate_resize(gpui::size(px(340.), px(1032.)));
+    cx.run_until_parked();
+    let latched = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |app, _| app.shell.frame.key_band.is_armed())
+    };
+    let tap_key = |cx: &mut VisualTestContext, id: &'static str| {
+        let key = cx.debug_bounds(id).unwrap_or_else(|| panic!("no {id}"));
+        cx.simulate_click(key.center(), Default::default());
+        cx.run_until_parked();
+    };
+    tap_key(cx, "key-band-ctrl");
+    assert!(latched(cx), "fixture");
+    edit_keys(&view, cx);
+    let list = view.read_with(cx, |app, _| {
+        app.shell.indicators.settings_content.handle().bounds()
+    });
+    tap_in(cx, "key-rows-surface-compact", list);
+    tap_in(cx, "key-rows-key-ctrl", list);
+    tap_in(cx, "key-rows-remove", list);
+    close(cx);
+    assert!(cx.debug_bounds("key-band-ctrl").is_none(), "fixture");
+    assert!(!latched(cx));
+    let _ = (replies, std::fs::remove_dir_all(root));
 }

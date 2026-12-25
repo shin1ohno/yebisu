@@ -16,7 +16,9 @@ pub(crate) struct PaneMapState {
     pub(crate) layouts: model::Layouts,
     pub(crate) open: Option<sheet::OpenMap>,
     /// The terminal to look at once no panel or sheet is in the way.
-    pub(crate) peek: Option<String>,
+    peek: Option<sheet::Peek>,
+    /// The app is not on the screen: nothing is watched for the sheet.
+    away: bool,
     /// The sheet closed without a tap; the terminal gets its keys back with
     /// the next frame.
     closed_itself: bool,

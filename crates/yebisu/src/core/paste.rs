@@ -101,6 +101,11 @@ impl Default for Uploads {
     }
 }
 impl Uploads {
+    /// Whether a paste still waits for its files.
+    pub fn waiting(&self) -> bool {
+        !self.pending.is_empty()
+    }
+
     pub fn start(
         &mut self,
         backend: &CoreBackend,
@@ -192,7 +197,7 @@ impl Uploads {
         &mut self,
         current: Option<&Destination>,
         address: &str,
-        terminal: &mut CoreTerminal,
+        mut terminal: Option<&mut CoreTerminal>,
         stopped: bool,
     ) {
         for (serial, result) in self.receive.try_iter() {
@@ -214,6 +219,10 @@ impl Uploads {
                 if stopped || !here || address != pending.address {
                     return Err(PasteError::changed("Paste cancelled: target changed"));
                 }
+                // A tab that is only watched types nothing.
+                let Some(terminal) = terminal.as_mut() else {
+                    return Err(PasteError::changed("Paste cancelled: target changed"));
+                };
                 #[cfg(test)]
                 pending.ticket.test.before_input.pass();
                 pending.ticket.queue(|| {

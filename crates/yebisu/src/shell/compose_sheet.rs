@@ -441,7 +441,7 @@ impl Smoke {
     }
 
     /// The program that reads the message, when it is sent.
-    fn compose_reader(&self) -> Reader {
+    pub(super) fn compose_reader(&self) -> Reader {
         let Some(destination) = self.compose_destination() else {
             return Reader::default();
         };

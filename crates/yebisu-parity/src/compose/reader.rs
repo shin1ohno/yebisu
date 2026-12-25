@@ -21,6 +21,11 @@ impl Reader {
         }
     }
 
+    /// Whether another key goes between a text and the Return after it.
+    pub fn key_first(&self) -> bool {
+        self.key_first
+    }
+
     /// The key that answers the program's question, when the whole message is
     /// that key. Longer text goes as a paste: typed into a menu, a digit in
     /// the middle of a sentence would choose an option.

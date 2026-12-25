@@ -18,6 +18,8 @@ pub(super) const CUSTOM_KEYS: usize = 64;
 pub(super) const CUSTOM_LIST: &str = "the list of custom keys";
 /// The most entries in one list of a surface, hidden ones included.
 pub(super) const LIST: usize = 128;
+/// The most names of keys that a surface remembers.
+pub(super) const OFFERED: usize = 1024;
 
 /// One of the three places that draw the keys.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -108,6 +110,10 @@ impl fmt::Debug for Stored {
 pub(super) struct SurfaceRows {
     pub(super) keys: Vec<Stored>,
     pub(super) menu: Vec<Stored>,
+    /// The names of the built-in keys that there were when a person last
+    /// changed the surface, a later build's included. `None` if that is not
+    /// known: a file can lack it.
+    pub(super) offered: Option<Vec<String>>,
     pub(super) extra: Extra,
 }
 
@@ -143,7 +149,18 @@ impl SurfaceRows {
         Self {
             keys,
             menu,
+            offered: None,
             extra: Extra::default(),
+        }
+    }
+
+    /// Remembers that a person can know `names`, up to what `decode` takes.
+    pub(super) fn offer(&mut self, names: impl Iterator<Item = &'static str>) {
+        let offered = self.offered.get_or_insert_default();
+        for name in names {
+            if offered.len() < OFFERED && !offered.iter().any(|known| known == name) {
+                offered.push(name.to_owned());
+            }
         }
     }
 
@@ -225,6 +242,25 @@ impl KeyRows {
             .collect()
     }
 
+    /// The built-in keys that came after a person changed `surface`, which is
+    /// a copy since then and does not follow the default. Each is named until
+    /// it is added or `Edit::SeenNewKeys`.
+    pub fn new_keys(&self, surface: Surface) -> Vec<Entry> {
+        let Some(rows) = self.stored(surface) else {
+            return Vec::new();
+        };
+        let Some(offered) = &rows.offered else {
+            return Vec::new();
+        };
+        catalog::ids()
+            .filter(|&id| {
+                catalog::by_id(id).is_some_and(|key| !offered.iter().any(|name| name == key.name))
+            })
+            .map(Entry::Builtin)
+            .filter(|entry| !rows.known().any(|on| on == *entry))
+            .collect()
+    }
+
     /// The custom keys that this build can use, in the order they were added.
     pub fn custom_keys(&self) -> impl Iterator<Item = &CustomKey> {
         self.custom.iter().filter(|key| key.is_usable())
@@ -302,7 +338,11 @@ impl KeyRows {
     pub(super) fn forget_defaults(&mut self) {
         for surface in Surface::ALL {
             let rows = self.stored_mut(surface);
-            if *rows == Some(SurfaceRows::default_of(surface)) {
+            let today = rows.as_ref().map(|rows| SurfaceRows {
+                offered: rows.offered.clone(),
+                ..SurfaceRows::default_of(surface)
+            });
+            if *rows == today {
                 *rows = None;
             }
         }
