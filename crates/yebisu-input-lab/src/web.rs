@@ -454,7 +454,13 @@ impl<M: Machine> Side<M> {
         // Behind a shortcut that waits it is the place that leads to.
         let cursor = spot(sim.place_to_be());
         let accent = uikit.dead || uikit.accent.is_some() || sim.accent_open();
+        // Deletes on their way take the last of the composition: a key behind
+        // them is no longer for it.
+        let emptied = uikit.source == Source::Composing
+            && !uikit.marked.is_empty()
+            && sim.composition_left(sim.place_to_be()).is_empty();
         let composing = !sim.accent_open()
+            && !emptied
             && (!uikit.marked.is_empty()
                 || !sim.input.marked(&sim.app).is_empty()
                 || (uikit.source == Source::Composing && uikit.types()));

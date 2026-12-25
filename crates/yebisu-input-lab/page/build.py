@@ -265,7 +265,7 @@ def against_old(records):
 
 
 LAYERS = {'core': '入力コア', 'app': 'アプリのつなぎ目', 'none': '製品の不具合ではない'}
-STATUS = {'to be put back': '検査を準備中', 'waits for the port': '移植のあとで検査'}
+STATUS = {'to be put back': '検査を準備中', 'waits for the port': '移植のあとで検査', 'pinned': '部品の側で直り、その版に固定'}
 
 
 NONE = '対象外(製品の不具合ではない)'
@@ -282,7 +282,7 @@ def fix(record):
     elif done:
         now = '戻すと検査が気づく'
     elif caught:
-        now = 'コアの分は戻すと検査が気づく。アプリの分は移植のあと'
+        now = 'コアの分は戻すと検査が気づく。アプリの分は' + STATUS.get(next(part['status'] for part in parts if part not in caught), '検査を準備中')
     else:
         now = STATUS.get(next(part['status'] for part in parts if not part['status'].startswith('caught')), '検査を準備中')
     row = {'id': record['id'], 'sha': record['sha'], 'title': record['ja'], 'symptom': record['symptom'], 'done': done,
@@ -364,8 +364,9 @@ def page(new, old, mac=None):
         **compared(COMPARED.read_text()),
         **table['rows'][-1],
         'commit': unseen['commit'],
-        'core_caught': sum(part['status'].startswith('caught') for part in parts),
-        'app_waiting': sum(part['status'] == 'waits for the port' for part in parts),
+        'put_back': sum(part['status'] != 'pinned' for part in parts),
+        'caught': sum(part['status'].startswith('caught') for part in parts),
+        'pinned': sum(part['status'] == 'pinned' for part in parts),
     }
     status = json.loads((HERE / 'status.json').read_text())
     if 'new_stall' in facts and 'old_stall' in facts:

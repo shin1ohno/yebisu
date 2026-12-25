@@ -103,15 +103,19 @@ const arrive = (side, event, faults) => {
     if (match) {
       match.state = same(match.spot, {terminal: at}) ? 'ok' : 'wrong';
       match.at = at;
-    } else if (faults.has('misrouted') || faults.has('doubled')) {
+      continue;
+    }
+    side.extra = true;
+    if (faults.has('misrouted') || faults.has('doubled')) {
       const state = again || faults.has('misrouted') ? 'wrong' : 'twice';
       side.typed.push({label: item.paste ? '⌘V' : KEYS[item.key] ?? label(item.char ?? item.key), state, at});
     }
   }
 };
 
-/** Compares the letters in the open fields with the list. */
-const fields = (side) => {
+/** Compares the letters in the open fields with the list. `faults` are those of
+    the side so far. */
+const fields = (side, faults) => {
   const {state} = side;
   for (const one of side.typed) one.shown = false;
   for (const open of state.open) {
@@ -128,12 +132,13 @@ const fields = (side) => {
         const right = same(one.spot, here);
         one.shown = true;
         if (right && count(state.marked, one.char)) continue;
-        one.state = right || !side.faults.size ? 'field' : 'wrong';
+        one.state = right || !faults.size ? 'field' : 'wrong';
         one.in = here;
         one.at = open.surface;
       }
-      if (!side.faults.has('misrouted') && !side.faults.has('doubled')) return;
+      if (!faults.has('misrouted') && !faults.has('doubled')) return;
       for (const [char, more] of left) {
+        if (more) side.extra = true;
         for (let at = 0; at < more; at++) side.typed.push({label: label(char), char, state: 'wrong', in: here, at: open.surface});
       }
     });
@@ -166,28 +171,28 @@ const follow = (side, step, char, answer) => {
   if (step === 'press:letter' && entry?.accent) side.accents.add(char);
   if (one) side.typed.push(one);
   const events = answer.log.flatMap((entry) => entry.events);
-  // The lab wants a key for Return, and for a program a character is as good.
-  const returned = events.some((event) => event.kind === 'text' && event.text.includes('\r'));
-  const faults = new Set(events.map((event) => event.fault).filter((fault) => fault && !(returned && fault === 'doubled')));
+  const faults = new Set(events.map((event) => event.fault).filter(Boolean));
   side.back = [];
+  side.extra = false;
   for (const {events: arrived, word: made} of answer.log) {
     for (const event of arrived) if (event.arrived && event.kind !== 'release') arrive(side, event, faults);
     for (const syllable of made) if (syllable) side.syllables.set(syllable.at(-1), syllable.length);
   }
-  for (const fault of faults) {
-    // To take a syllable back and give a longer one is how 2c5fd08 types Korean
-    // (src/legacy/README.md). A Backspace without that is a fault.
-    if (fault === 'doubled' && side.back.length && !side.back.join('')) continue;
-    // A field for digits says no to a letter, and that is right.
-    if (fault !== 'lost' || !side.typed.some(({state}) => state === 'refused')) side.faults.add(fault);
-  }
-  for (const event of events) {
-    if (event.refused) side.notes++;
-  }
+  for (const event of events) if (event.refused) side.notes++;
   side.state = answer.state;
   const {state} = side;
   if (side.down && !same(side.down.spot, state.cursor)) side.down.here = false;
-  fields(side);
+  fields(side, new Set([...side.faults, ...faults]));
+  for (const fault of faults) {
+    // The record of the lab calls doubled what it does not expect: a syllable
+    // that 2c5fd08 takes back and gives again, longer (src/legacy/README.md),
+    // Return as a character, a key behind a Delete that emptied the
+    // composition. The list knows what was pressed once and came once.
+    if (fault === 'doubled' && !side.extra && !side.back.join('')) continue;
+    // A field for digits says no to a letter, and that is right.
+    if (fault === 'lost' && side.typed.some(({state: how}) => how === 'refused')) continue;
+    side.faults.add(fault);
+  }
   const holds = state.held + shown(state) + state.uikit.marked + state.uikit.holds;
   for (const one of side.typed) {
     if (one.state !== 'wait') continue;
@@ -598,6 +603,8 @@ const play = (preset, from) => {
   tell(preset.story, from);
   $('soft').checked = !!preset.soft;
   timing = preset.timing ?? (preset.mac ? 'mac' : 'ipad');
+  // What is not the usual has to be in sight.
+  if (timing !== 'ipad') $('fine').open = true;
   flows = !preset.exact;
   filled = !!preset.filled;
   start('en');

@@ -1,7 +1,7 @@
 // The owner's session on a real iPad: steps to tick off, kept in memory only.
 {
 const $ = (id) => document.getElementById(id);
-const {title, state, before, steps, open, minutes} = DATA.session;
+const {title, state, before, steps, open} = DATA.session;
 const VERDICTS = {right: '合っている', wrong: '違う'};
 const results = steps.map(() => ({verdict: null, note: ''}));
 const element = (name, className, text) => {
@@ -11,7 +11,7 @@ const element = (name, className, text) => {
   return made;
 };
 
-$('session-title').textContent = `${title}(${steps.length} 手順、${minutes} 分)`;
+$('session-title').textContent = `${title}(${steps.length} 手順)`;
 $('session-state').textContent = state;
 $('session').classList.toggle('not-yet', !open);
 $('session-form').disabled = !open;

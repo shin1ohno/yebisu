@@ -11,7 +11,7 @@
 <body>
 <header>
   <h1>打った文字は、どこへ行ったか</h1>
-  <p>yebisu は iPad 用の端末アプリです。速く打ったときや、打ちながら画面を切り替えたときに、文字が消えたり、別の場所に入ったりします。そこでキー入力の処理を作り直しています。このページでは、今の版と新しい版に同じ操作を与えて、文字の行き先を見比べられます。新しい版は作っている途中で、まだ配っていません。</p>
+  <p>yebisu は iPad 用の端末アプリです。速く打ったり、打ちながら画面を切り替えたりすると、文字が消えたり、別の場所に入ったりすることがあります。これを直した新しい版を作っています。このページでは、今の版と新しい版に同じ操作を与えて、文字の行き先を見比べられます。</p>
   <ol class="how">
     <li>下の「よくある順番」から 1 つ選ぶと、両方の画面で同じ操作が動きます。</li>
     <li>左が今の版、右が新しい版です。赤は、消えた文字と、別の場所に入った文字です。</li>
@@ -55,16 +55,18 @@
       <div class="keyboard" id="keyboard"></div>
     </div>
     <div class="group">
-      <h3>キーから文字までの時間</h3>
-      <div class="row" id="timings" role="group" aria-label="キーから文字までの時間"></div>
-      <p class="note" id="timing-note"></p>
       <h3>画面を開く・閉じる</h3>
       <div class="row" id="surfaces"></div>
       <h3>端末と接続</h3>
       <div class="row" id="host"></div>
-      <h3>ホストの応答と描画</h3>
-      <label class="switch"><input type="checkbox" id="slow"> 自動で進めない</label>
-      <div class="row" id="time"></div>
+      <details id="fine"><summary>くわしい設定</summary>
+        <h3>キーから文字までの時間</h3>
+        <div class="row" id="timings" role="group" aria-label="キーから文字までの時間"></div>
+        <p class="note" id="timing-note"></p>
+        <h3>ホストの応答と描画</h3>
+        <label class="switch"><input type="checkbox" id="slow"> 自動で進めない</label>
+        <div class="row" id="time"></div>
+      </details>
     </div>
   </div>
   <div class="row foot"><button id="reset" type="button">最初に戻す</button><button id="undo" type="button">1 つ戻す</button><button id="copy" type="button">この順番をコピー</button><span id="copied" role="status"></span></div>
