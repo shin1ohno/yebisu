@@ -39,17 +39,30 @@ pub(crate) enum Outcome {
 
 /// Where the text arrives. Dropping it ends the read.
 #[derive(Debug, Default)]
-pub(crate) struct Reading(Mutex<Option<Outcome>>);
+pub(crate) struct Reading {
+    slot: Mutex<Option<Outcome>>,
+    /// How the text of Herdr 1 has to begin and end (`Span::ends`): rows are
+    /// asked for by number, and output may have moved them.
+    ends: Option<(String, String)>,
+}
 
 impl Reading {
     pub(crate) fn put(&self, outcome: Outcome) {
-        if let Ok(mut slot) = self.0.lock() {
+        if let Ok(mut slot) = self.slot.lock() {
             slot.get_or_insert(outcome);
         }
     }
 
+    fn is_whole(&self, text: &str) -> bool {
+        let letters = |text: &str| text.split_whitespace().collect::<String>();
+        self.ends.as_ref().is_none_or(|(first, last)| {
+            let text = letters(text);
+            text.starts_with(&letters(first)) && text.ends_with(&letters(last))
+        })
+    }
+
     fn take(&self) -> Option<Outcome> {
-        self.0.try_lock().ok()?.take()
+        self.slot.try_lock().ok()?.take()
     }
 }
 
@@ -65,6 +78,9 @@ pub(crate) fn receive(live: &mut Live, id: &str, response: &serde_json::Value) {
         reading.put(match decode_response(response) {
             Ok(ScrollbackResponse::PaneSelection(result)) if result.text.len() > TEXT_LIMIT => {
                 Outcome::TooLong
+            }
+            Ok(ScrollbackResponse::PaneSelection(result)) if !reading.is_whole(&result.text) => {
+                Outcome::Failed
             }
             Ok(ScrollbackResponse::PaneSelection(result)) => Outcome::Text {
                 text: result.text.trim_end_matches('\n').to_owned(),
@@ -97,7 +113,7 @@ impl Smoke {
         };
         self.terminal.shape = Shape::Cells;
         self.input_transition(|this| {
-            this.handoff.cancel();
+            this.handoff.yield_to_touch();
             this.handoff.passive_highlight = false;
             this.terminal.input.detach();
             this.handoff.selection = Some(selection);
@@ -119,34 +135,42 @@ impl Smoke {
     }
 
     /// Copies a selection only the host has whole: everything, when Select
-    /// All chose it, or rows that copy mode jumped over. False when the
-    /// selection is another one.
-    pub(super) fn copy_unseen(&mut self, join_wrapped: bool, cx: &mut Context<Self>) -> bool {
-        let Some(unseen) = self.unseen_selected() else {
-            return false;
-        };
-        let Some(stamp) = self.handoff.stamp.clone() else {
-            return false;
-        };
-        let reading = Arc::new(Reading::default());
+    /// All chose it, or rows that copy mode jumped over. `None` when the
+    /// selection is another one, else whether the host was asked.
+    pub(super) fn copy_unseen(
+        &mut self,
+        join_wrapped: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<bool> {
+        // An older read would come after this copy.
+        self.handoff.reading = None;
+        let unseen = self.unseen_selected()?;
+        let stamp = self.handoff.stamp.clone()?;
+        let ends = unseen.span.as_ref().map(|span| span.ends.clone());
+        let reading = Arc::new(Reading {
+            ends,
+            ..Reading::default()
+        });
         if let Err(error) = self.ask_host(&stamp, unseen, join_wrapped, &reading) {
             self.terminal.live.status = error.to_string();
-            return true;
+            return Some(false);
         }
         self.terminal.live.status = "Copying…".into();
-        self.handoff.reading = Some(reading);
+        self.handoff.reading = Some(reading.clone());
         let until = Instant::now() + PATIENCE;
         cx.spawn(async move |weak, cx| {
             loop {
                 cx.background_executor().timer(LOOK).await;
-                let goes_on = weak.update(cx, |this, cx| this.poll_copy_all(&stamp, until, cx));
+                let goes_on = weak.update(cx, |this, cx| {
+                    this.poll_copy_all(&reading, &stamp, until, cx)
+                });
                 if !goes_on.unwrap_or(false) {
                     return;
                 }
             }
         })
         .detach();
-        true
+        Some(true)
     }
 
     fn unseen_selected(&self) -> Option<Unseen> {
@@ -208,11 +232,18 @@ impl Smoke {
     }
 
     /// Writes the text once it is here. False when the wait is over.
-    fn poll_copy_all(&mut self, stamp: &Stamp, until: Instant, cx: &mut Context<Self>) -> bool {
+    fn poll_copy_all(
+        &mut self,
+        reading: &Arc<Reading>,
+        stamp: &Stamp,
+        until: Instant,
+        cx: &mut Context<Self>,
+    ) -> bool {
         self.sync_handoff();
-        let Some(reading) = &self.handoff.reading else {
+        let current = self.handoff.reading.as_ref();
+        if !current.is_some_and(|now| Arc::ptr_eq(now, reading)) {
             return false;
-        };
+        }
         let outcome = if self.handoff.stamp.as_ref() == Some(stamp) {
             reading.take()
         } else {

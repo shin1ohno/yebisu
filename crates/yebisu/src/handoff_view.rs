@@ -85,9 +85,9 @@ impl Smoke {
         cx: &mut Context<Self>,
     ) -> bool {
         self.sync_handoff();
-        if self.copy_unseen(join_wrapped, cx) {
+        if let Some(asked) = self.copy_unseen(join_wrapped, cx) {
             cx.notify();
-            return true;
+            return asked;
         }
         let text = self.selected_text(join_wrapped);
         let copied = text.is_some();
@@ -336,6 +336,7 @@ impl Smoke {
                 dragging: true,
             });
         } else {
+            self.handoff.copy_mode = None;
             self.handoff.selection = None;
             if !self.find_handoff.paused {
                 self.terminal.input.fresh_gesture();

@@ -146,12 +146,15 @@ fn issue_871_a_history_longer_than_the_replay_says_what_was_copied(cx: &mut Test
         let stamp = this.handoff.stamp.clone();
         let stamp = stamp.unwrap_or_else(|| panic!("no destination"));
         let until = Instant::now() + PATIENCE;
-        assert!(this.poll_copy_all(&stamp, until, cx), "nothing is here yet");
+        assert!(
+            this.poll_copy_all(&reading, &stamp, until, cx),
+            "nothing is here yet"
+        );
         reading.put(Outcome::Text {
             text: "tail".into(),
             newest: Some(10_000),
         });
-        assert!(!this.poll_copy_all(&stamp, until, cx));
+        assert!(!this.poll_copy_all(&reading, &stamp, until, cx));
         assert_eq!(this.terminal.live.status, "Copied the newest 10000 rows");
         // Too much, too late, or another terminal: the clipboard stays.
         for (outcome, late, moved, says) in [
@@ -180,7 +183,7 @@ fn issue_871_a_history_longer_than_the_replay_says_what_was_copied(cx: &mut Test
             let mut asked = stamp.clone();
             asked.selection += u64::from(moved);
             let until = if late { Instant::now() } else { until };
-            assert!(!this.poll_copy_all(&asked, until, cx));
+            assert!(!this.poll_copy_all(&reading, &asked, until, cx));
             assert_eq!(this.terminal.live.status, says);
         }
     });
@@ -272,4 +275,112 @@ fn issue_871_herdr_1_is_asked_for_every_row(cx: &mut TestAppContext) {
         reject(&mut live, Some("r1"));
     });
     assert_eq!(reading.take(), Some(Outcome::Failed));
+}
+
+/// Everything `host` has, by Command-A and Command-C, and what the status said.
+fn copied_all(cx: &mut TestAppContext, host: &Host, lines: u64, says: &str) -> String {
+    let (view, _wire, cx) = printed(cx, host, lines);
+    // The pause between the parts of the read's own paint.
+    host.history().pace(Duration::from_millis(3));
+    cx.simulate_keystrokes("cmd-a cmd-c");
+    wait_status(&view, cx, says);
+    clipboard(cx).unwrap_or_default()
+}
+
+/// A core sends the screen after it scrolled the history out. A slow link
+/// brings that late, and it is not left out.
+#[gpui::test]
+fn issue_871_a_slow_link_loses_no_end(cx: &mut TestAppContext) {
+    let host = Host::default();
+    host.history().paint_as_a_core();
+    let text = copied_all(cx, &host, 200, "Selection copied");
+    assert_eq!(text, lines(0..200));
+}
+
+#[gpui::test]
+fn issue_871_a_slow_link_and_a_history_past_the_replay(cx: &mut TestAppContext) {
+    let host = Host::default();
+    host.history().paint_as_a_core();
+    let (view, _wire, cx) = printed(cx, &host, 200);
+    host.history().print("t1", 11_800);
+    let last = Store::marker("t1", 11_999);
+    wait(&view, cx, "the last line", |this| {
+        crate::find::core_find::tests::shown(this).contains(&last)
+    });
+    host.history().pace(Duration::from_millis(1));
+    cx.simulate_keystrokes("cmd-a cmd-c");
+    let until = Instant::now() + Duration::from_secs(30);
+    while view.read_with(cx, |this, _| this.handoff.clipboard_writes) == 0 {
+        assert!(Instant::now() < until, "nothing copied");
+        cx.executor().advance_clock(LOOK);
+        cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let status = view.read_with(cx, |this, _| this.terminal.live.status.clone());
+    let text = clipboard(cx).unwrap_or_default();
+    let rows = text.lines().count() as u64;
+    assert_eq!(text, lines(12_000 - rows..12_000));
+    assert!((10_000..12_000).contains(&rows), "{rows}");
+    assert_eq!(status, format!("Copied the newest {rows} rows"));
+}
+
+/// The text of an older Copy does not come after a newer one.
+#[gpui::test]
+fn issue_871_a_newer_copy_ends_the_wait_for_everything(cx: &mut TestAppContext) {
+    let host = Host::default();
+    let (view, _wire, cx) = printed(cx, &host, 200);
+    cx.simulate_keystrokes("cmd-a cmd-c");
+    let old = view.read_with(cx, |this, _| this.handoff.reading.clone());
+    let old = old.unwrap_or_else(|| panic!("nothing is read"));
+    view.update(cx, |this, cx| {
+        this.select_shown(cx);
+        this.copy_selection(cx);
+    });
+    let word = clipboard(cx);
+    old.put(Outcome::Text {
+        text: "older".into(),
+        newest: None,
+    });
+    for _ in 0..5 {
+        cx.executor().advance_clock(LOOK);
+        cx.run_until_parked();
+    }
+    assert_eq!(clipboard(cx), word);
+}
+
+/// A message on its way, and the keys behind it, are not lost.
+#[gpui::test]
+fn issue_871_select_all_ends_no_message(cx: &mut TestAppContext) {
+    let host = Host::default();
+    let (view, _wire, cx) = printed(cx, &host, 200);
+    view.update(cx, |this, _| {
+        (this.handoff.message, this.handoff.preparing) = (true, true);
+    });
+    cx.simulate_keystrokes("cmd-a");
+    view.read_with(cx, |this, _| assert!(this.handoff.preparing));
+}
+
+/// Rows are asked of Herdr 1 by number: an answer that begins or ends
+/// otherwise than what is marked is about other rows.
+#[test]
+fn issue_1287_herdr_1_answers_for_the_marked_rows_only() {
+    let asked = |text: &str| {
+        let reading = Arc::new(Reading {
+            ends: Some(("ne".into(), "  日本 e".into())),
+            ..Reading::default()
+        });
+        let mut live = Live::default();
+        live.read_all = Some(("r".into(), Arc::downgrade(&reading)));
+        let answer = json!({"result": {"type": "pane_selection", "pane_id": PANE, "text": text}});
+        receive(&mut live, "r", &answer);
+        reading.take()
+    };
+    let text = "ne\ntwo  \n  日本 e\n";
+    let whole = Outcome::Text {
+        text: text.trim_end().into(),
+        newest: None,
+    };
+    assert_eq!(asked(text), Some(whole));
+    assert_eq!(asked("two\n  日本 e"), Some(Outcome::Failed));
+    assert_eq!(asked("ne\ntwo"), Some(Outcome::Failed));
 }

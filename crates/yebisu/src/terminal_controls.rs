@@ -439,7 +439,9 @@ impl Smoke {
         }
         // Only repeats belong to the previous UI-owned press. A new press
         // recovers if its release was lost while another screen had focus.
-        if !event.is_held {
+        // Copy mode's own keys repeat (`copy_mode_key`).
+        let repeats = self.handoff.copy_mode.is_some() && !event.keystroke.modifiers.platform;
+        if !event.is_held || repeats {
             self.actions.consumed.remove(&event.keystroke.key);
         }
         if event.is_held && self.actions.consumed.contains(&event.keystroke.key) {

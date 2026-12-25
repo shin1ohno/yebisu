@@ -43,6 +43,7 @@ fn issue_1287_a_part_is_found_by_the_rows_that_were_seen() {
             to: (to.0, 2),
             head: seen(from),
             tail: seen(to),
+            ends: Default::default(),
         };
         place(&rows, &span, drawn).map(|(from, to)| (from.0, to.0))
     };
@@ -64,6 +65,7 @@ fn issue_1287_a_part_is_found_by_the_rows_that_were_seen() {
         to: (5, 2),
         head: Vec::new(),
         tail: seen((5, "end")),
+        ends: Default::default(),
     };
     assert_eq!(place(&rows, &nothing, 7), None);
 }

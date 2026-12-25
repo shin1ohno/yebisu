@@ -2,7 +2,7 @@
 //! #871): read once by a second view that types nothing (`find::observe`),
 //! on a thread of its own.
 use super::{
-    find::{TICK, arrived, observe, rows},
+    find::{FIRST_READ, QUIET, TICK, observe, rows},
     history::{CORE_ATTACH_HISTORY_LINES, CORE_SCROLLBACK_LINES},
 };
 use crate::{
@@ -14,7 +14,10 @@ use crate::{
 use sheprd_backend::Size;
 use sheprd_core_client::CoreBackend;
 use sheprd_terminal::{Emulator, Scroll};
-use std::{sync::Weak, time::Instant};
+use std::{
+    sync::Weak,
+    time::{Duration, Instant},
+};
 
 /// A part of the pane by cells: the row, from the top as the pane is drawn,
 /// and the column of the first and of the last one.
@@ -26,6 +29,9 @@ pub(crate) struct Span {
     /// view may keep another number of rows, so these say which is which.
     pub(crate) head: Vec<(u32, String)>,
     pub(crate) tail: Vec<(u32, String)>,
+    /// What the first row has from the first cell on, and the last row up to
+    /// the last one.
+    pub(crate) ends: (String, String),
 }
 
 #[derive(Debug)]
@@ -63,10 +69,9 @@ pub(super) fn start(backend: &CoreBackend, ask: Ask) {
 
 /// `None` when nobody waits any more.
 fn read(backend: &CoreBackend, ask: &Ask) -> crate::Result<Option<Outcome>> {
-    let (attachment, replay) = observe(backend, &ask.pane, ask.size, CORE_ATTACH_HISTORY_LINES)?;
+    let (attachment, _) = observe(backend, &ask.pane, ask.size, CORE_ATTACH_HISTORY_LINES)?;
     let mut emulator = Emulator::new(ask.size, CORE_SCROLLBACK_LINES);
     let mut replayed = Replay::new(ask.size.rows());
-    let whole = ask.rows.min(u64::from(replay) + u64::from(ask.size.rows()));
     let started = Instant::now();
     let mut heard: Option<Instant> = None;
     loop {
@@ -79,8 +84,19 @@ fn read(backend: &CoreBackend, ask: &Ask) -> crate::Result<Option<Outcome>> {
             drop(emulator.take_events());
             heard = Some(Instant::now());
         }
-        let quiet = heard.map(|at| at.elapsed());
-        if chunk.end.is_some() || arrived(rows(&emulator), whole, quiet, started.elapsed()) {
+        // The number of rows says nothing: the history is scrolled out before
+        // the screen is painted, so the last rows are there and still empty.
+        let painting = replayed.seam.is_some() && ask.rows > u64::from(ask.size.rows());
+        let pause = if painting { STALL } else { QUIET };
+        if chunk.end.is_some() || heard.is_some_and(|at| at.elapsed() >= pause) {
+            break;
+        }
+        // A terminal that prints on is never quiet; its screen came long ago.
+        let patience = if painting { LONGEST } else { FIRST_READ };
+        if started.elapsed() >= patience {
+            if painting {
+                return Ok(Some(Outcome::Failed));
+            }
             break;
         }
     }
@@ -100,7 +116,7 @@ fn read(backend: &CoreBackend, ask: &Ask) -> crate::Result<Option<Outcome>> {
         match text_of(&mut emulator, cells, ask.join_wrapped) {
             Some(text) => Outcome::Text {
                 text,
-                newest: (cells.is_none() && read < ask.rows).then_some(read),
+                newest: (cells.is_none() && read + OWN_ROWS < ask.rows).then_some(read),
             },
             None => Outcome::TooLong,
         },
@@ -118,6 +134,8 @@ struct Replay {
     held: Vec<u8>,
 }
 
+/// The rows `Replay` leaves out, which the drawn pane may have.
+const OWN_ROWS: u64 = 2;
 const CLEAR: &[u8] = b"\x1b[H\x1b[2J";
 
 impl Replay {
@@ -178,6 +196,11 @@ fn find(bytes: &[u8], pattern: &[u8]) -> Option<usize> {
         .windows(pattern.len())
         .position(|window| window == pattern)
 }
+
+/// How long the link may pause before the screen is painted.
+const STALL: Duration = Duration::from_secs(2);
+/// The longest wait for the screen; `select_all.rs` waits a little more.
+const LONGEST: Duration = Duration::from_secs(18);
 
 type Cells = ((u32, u16), (u32, u16));
 

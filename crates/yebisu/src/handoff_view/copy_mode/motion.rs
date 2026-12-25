@@ -80,6 +80,14 @@ impl Key {
         })
     }
 
+    /// Whether a held key goes on doing it.
+    pub(super) fn repeats(self) -> bool {
+        !matches!(
+            self,
+            Self::Mark(_) | Self::OtherEnd | Self::Copy | Self::Cancel | Self::Leave
+        )
+    }
+
     /// The key a typed character stands for.
     pub(super) fn typed(c: char) -> Option<Self> {
         if c == ' ' {

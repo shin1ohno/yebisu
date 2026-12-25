@@ -564,7 +564,10 @@ impl Smoke {
         if matches!(command, Command::CloseTab | Command::ClosePane) {
             self.note_close();
         }
-        self.handoff.cancel();
+        // Copy mode types nothing, so a message on its way goes on.
+        if command != Command::CopyMode {
+            self.handoff.cancel();
+        }
         self.handoff.selection = None;
         if !catalog(&self.terminal)
             .iter()

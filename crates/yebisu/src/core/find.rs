@@ -28,7 +28,7 @@ pub(super) const TICK: Duration = Duration::from_millis(20);
 /// A history that stopped arriving for this long is all there is.
 pub(super) const QUIET: Duration = Duration::from_millis(300);
 /// The longest wait for a history that keeps arriving, or never does.
-const FIRST_READ: Duration = Duration::from_secs(8);
+pub(super) const FIRST_READ: Duration = Duration::from_secs(8);
 
 /// Where the find bar takes its answers from. Dropping it ends the reader.
 #[derive(Debug, Default)]

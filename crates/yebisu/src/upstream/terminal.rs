@@ -348,7 +348,7 @@ pub(crate) fn scrollbar_track(pane: &PaneSurfacePane) -> Option<SurfaceRect> {
     pane.scrollbar_rect.or_else(|| {
         let rect = pane.inner_rect;
         (rect.width > 0).then(|| SurfaceRect {
-            x: rect.x + rect.width - 1,
+            x: rect.x.saturating_add(rect.width - 1),
             width: 1,
             ..rect
         })

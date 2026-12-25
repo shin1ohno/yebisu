@@ -83,7 +83,21 @@ pub(crate) struct Long {
 
 pub(super) fn pane_of<'a>(surface: &'a PaneSurfaceFrame, id: &str) -> Option<&'a PaneSurfacePane> {
     let panes = surface.popup.is_none().then_some(&surface.panes)?;
-    panes.iter().find(|pane| pane.pane_id == id)
+    let pane = panes.iter().find(|pane| pane.pane_id == id)?;
+    sensible(surface, pane).then_some(pane)
+}
+
+/// Whether the pane is in the frame and its rows can be counted: what a host
+/// sends is not checked before, and the arithmetic here relies on it.
+fn sensible(surface: &PaneSurfaceFrame, pane: &PaneSurfacePane) -> bool {
+    let (rect, frame) = (pane.inner_rect, &surface.frame);
+    let within = |start: u16, length: u16, all: u16| {
+        length > 0 && start.checked_add(length).is_some_and(|end| end <= all)
+    };
+    let history = pane.scroll.map_or(0, |s| s.max_offset_from_bottom);
+    within(rect.x, rect.width, frame.width)
+        && within(rect.y, rect.height, frame.height)
+        && history < u64::from(u32::MAX / 2)
 }
 
 impl Long {
@@ -95,7 +109,8 @@ impl Long {
                 && in_rect(pane.inner_rect, selection.end.0, selection.end.1)
         })?;
         // A program that reads the wheel would take the turns.
-        if surface.popup.is_some()
+        if !sensible(surface, pane)
+            || surface.popup.is_some()
             || pane.scroll.is_none()
             || pane.mouse_reporting
             || pane.alternate_screen_active
@@ -183,12 +198,21 @@ impl Long {
                 Mark::Block => return None,
             };
             let kept = self.rows.range(first.0..=last.0);
-            let text = |(row, cells): (&u32, &Vec<CellData>)| (*row, text(cells));
+            let line = |(row, cells): (&u32, &Vec<CellData>)| (*row, text(cells));
+            let cut = |row: u32, columns: Range<u16>| {
+                let columns = usize::from(columns.start)..usize::from(columns.end);
+                Some(text(self.rows.get(&row)?.get(columns)?))
+            };
+            let ends = (
+                cut(first.0, from..self.rect.width)?,
+                cut(last.0, 0..to.saturating_add(1))?,
+            );
             Some(Span {
+                ends,
                 from: (first.0, from),
                 to: (last.0, to),
-                head: kept.clone().take(SEEN).map(text).collect(),
-                tail: kept.rev().take(SEEN).map(text).collect(),
+                head: kept.clone().take(SEEN).map(line).collect(),
+                tail: kept.rev().take(SEEN).map(line).collect(),
             })
         };
         Some(Unseen { pane, rows, span })

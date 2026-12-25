@@ -5,7 +5,9 @@ use crate::{
     find::core_find::tests::{printed, settle, shown},
     handoff_view::touch_selection_fixture::{Wire, clipboard, connected, ready, received},
 };
-use gpui::{Entity, TestAppContext, VisualTestContext};
+use gpui::{
+    Entity, KeyDownEvent, Keystroke, Modifiers, MouseButton, TestAppContext, VisualTestContext,
+};
 use sheprd_commands::Command;
 use std::sync::Arc;
 
@@ -228,4 +230,140 @@ fn issue_1287_the_history_is_in_reach(cx: &mut TestAppContext) {
     assert!(on(&view, cx));
     cx.simulate_keystrokes("q");
     assert!(wire.try_iter().next().is_none(), "the terminal got input");
+}
+
+/// A link that stalls, or a pane that does not scroll, holds nobody in it.
+#[gpui::test]
+fn issue_1287_it_ends_while_the_pane_does_not_scroll(cx: &mut TestAppContext) {
+    for (keys, marked) in [
+        ("q", false),
+        ("ctrl-c", false),
+        ("escape escape", false),
+        ("escape", true),
+    ] {
+        let (view, cx, _wire) = opened(cx, "copy-mode-stalled", &["one", "two"]);
+        // The peer has a history and never scrolls to it.
+        view.update(cx, |this, _| scrollable(this, 100));
+        cx.simulate_keystrokes("v g l l");
+        view.read_with(cx, |this, _| {
+            let mode = this.handoff.copy_mode.as_ref();
+            assert!(mode.is_some_and(|mode| !mode.waiting.is_empty()), "fixture");
+        });
+        cx.simulate_keystrokes(keys);
+        assert_eq!(on(&view, cx), marked, "{keys}");
+        if marked {
+            let mode_waits = view.read_with(cx, |this, _| {
+                this.handoff
+                    .copy_mode
+                    .as_ref()
+                    .map(|mode| mode.waiting.len())
+            });
+            assert_eq!(mode_waits, Some(0));
+            assert!(cursor(&view, cx).is_some(), "the cursor is out of sight");
+        }
+    }
+}
+
+fn scrollable(this: &mut Smoke, history: u64) {
+    let shown = this.terminal.live.surface.as_ref();
+    let mut surface = (**shown.unwrap_or_else(|| panic!("surface"))).clone();
+    surface.panes[0].scroll = Some(sheprd_client::protocol::PaneSurfaceScrollMetrics {
+        offset_from_bottom: 0,
+        max_offset_from_bottom: history,
+        viewport_rows: u64::from(surface.panes[0].inner_rect.height),
+    });
+    let surface = Some(Arc::new(surface));
+    this.terminal.live.surface = surface.clone();
+    match this.terminal.link.inbox.lock() {
+        Ok(mut live) => live.surface = surface,
+        Err(_) => panic!("inbox"),
+    }
+    this.sync_handoff();
+}
+
+#[gpui::test]
+fn issue_1287_a_held_key_goes_on_and_a_held_mark_does_not(cx: &mut TestAppContext) {
+    let (view, cx, _wire) = opened(cx, "copy-mode-held", &["one two three"]);
+    let mut hold = |key: &'static str, times: usize| {
+        for turn in 0..times {
+            cx.simulate_event(KeyDownEvent {
+                keystroke: Keystroke::parse(key).unwrap_or_else(|e| panic!("{e}")),
+                is_held: turn > 0,
+                prefer_character_input: false,
+            });
+        }
+    };
+    hold("l", 4);
+    hold("v", 2);
+    hold("right", 3);
+    assert_eq!(cursor(&view, cx), Some((0, 7)));
+    view.read_with(cx, |this, _| assert!(this.handoff.selection.is_some()));
+}
+
+/// Neither a message on its way nor a tap is lost to it.
+#[gpui::test]
+fn issue_1287_messages_and_taps(cx: &mut TestAppContext) {
+    let (view, cx, _wire) = connected(cx, "copy-mode-message");
+    show(&view, cx, &["one"]);
+    focus(&view, cx);
+    view.update(cx, |this, _| {
+        (this.handoff.message, this.handoff.preparing) = (true, true);
+    });
+    start(&view, cx);
+    view.update(cx, |this, _| {
+        assert!(this.handoff.preparing, "the message ended");
+        (this.handoff.message, this.handoff.preparing) = (false, false);
+    });
+    for drag_select in [true, false] {
+        view.update(cx, |this, _| this.handoff.drag_select = drag_select);
+        ready(&view, cx);
+        start(&view, cx);
+        let at = crate::handoff_view::touch_selection_fixture::cell(&view, cx, 4, 4);
+        cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+        assert!(!on(&view, cx), "drag_select {drag_select}");
+    }
+}
+
+/// A host's frames are its own: sizes and counts that make no sense end it.
+#[gpui::test]
+fn issue_1287_senseless_frames_end_it(cx: &mut TestAppContext) {
+    type Edit = fn(&mut PaneSurfacePane);
+    let edits: [Edit; 5] = [
+        |pane| pane.inner_rect.height = 0,
+        |pane| pane.inner_rect.width = 0,
+        |pane| pane.inner_rect.width = u16::MAX,
+        |pane| (pane.inner_rect.x, pane.inner_rect.y) = (u16::MAX, u16::MAX),
+        |pane| {
+            if let Some(scroll) = &mut pane.scroll {
+                scroll.max_offset_from_bottom = u64::MAX;
+            }
+        },
+    ];
+    for (case, edit) in edits.into_iter().enumerate() {
+        for before in [true, false] {
+            let (view, cx, _wire) = opened(cx, "copy-mode-senseless", &["one"]);
+            view.update(cx, |this, _| scrollable(this, 100));
+            cx.simulate_keystrokes("v");
+            if !before {
+                cx.simulate_keystrokes("q");
+            }
+            view.update(cx, |this, cx| {
+                let shown = this.terminal.live.surface.as_ref();
+                let mut surface = (**shown.unwrap_or_else(|| panic!("surface"))).clone();
+                edit(&mut surface.panes[0]);
+                let surface = Some(Arc::new(surface));
+                this.terminal.live.surface = surface.clone();
+                match this.terminal.link.inbox.lock() {
+                    Ok(mut live) => live.surface = surface,
+                    Err(_) => panic!("inbox"),
+                }
+                this.start_copy_mode();
+                for key in [Key::Down, Key::Mark(Mark::Block), Key::Bottom, Key::Right] {
+                    this.copy_mode_step(key, cx);
+                }
+                assert!(this.handoff.copy_mode.is_none(), "{case} {before}");
+            });
+        }
+    }
 }

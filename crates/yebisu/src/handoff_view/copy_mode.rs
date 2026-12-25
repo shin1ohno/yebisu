@@ -41,8 +41,9 @@ pub(crate) struct CopyMode {
     want: u16,
     mark: Option<(Place, Mark)>,
     waiting: VecDeque<Key>,
-    /// The offset last asked for.
+    /// Where the pane was when it was asked to scroll to the cursor.
     sent: Option<(u64, Instant)>,
+    scrolled: bool,
     /// How far up the pane was when the mode began.
     entry: Option<u64>,
     /// A task looks after the keys that wait.
@@ -76,7 +77,15 @@ impl CopyMode {
         loop {
             self.at.0 = (self.at.0).clamp(screen.rows.start, screen.rows.end.saturating_sub(1));
             if !screen.draws(self.at.0) {
-                return None;
+                if !self.waiting.contains(&Key::Cancel) {
+                    return None;
+                }
+                // Escape gives the way there up, and what it was for.
+                self.waiting.clear();
+                self.mark = None;
+                let last = screen.top + u32::from(self.rect.height.max(1) - 1);
+                self.at.0 = self.at.0.clamp(screen.top, last);
+                self.land = Some(Land::Column(self.want));
             }
             if let Some(land) = self.land.take() {
                 self.at.1 = screen.land(self.at.0, land);
@@ -84,6 +93,7 @@ impl CopyMode {
                     self.want = self.at.1;
                 }
             }
+            self.sent = None;
             let key = self.waiting.pop_front()?;
             match (key, self.mark) {
                 (Key::Copy | Key::Leave, _) | (Key::Cancel, None) => return Some(key),
@@ -118,8 +128,9 @@ impl CopyMode {
         Some(((from, to), mark))
     }
 
-    /// The offset from the bottom that shows the cursor's row.
-    fn wants_offset(&self, screen: &Screen) -> Option<u64> {
+    /// The offset from the bottom that shows the cursor's row, or goes `past`
+    /// it when the pane scrolled and it was still not there.
+    fn wants_offset(&self, screen: &Screen, past: bool) -> Option<u64> {
         let height = u32::from(self.rect.height);
         let top = if self.at.0 < screen.top {
             self.at.0
@@ -128,8 +139,16 @@ impl CopyMode {
         } else {
             return None;
         };
-        let bottom = screen.rows.end.saturating_sub(height);
-        Some(u64::from(bottom.saturating_sub(top)))
+        // Output on the way moves the rows: the next time aim past the row,
+        // which the host bounds.
+        let more = if past { height / 2 } else { 0 };
+        let offset = i64::from(screen.rows.end.saturating_sub(height)) - i64::from(top);
+        let offset = if self.at.0 < screen.top {
+            offset + i64::from(more)
+        } else {
+            offset - i64::from(more)
+        };
+        Some(u64::try_from(offset).unwrap_or(0))
     }
 
     /// The cursor, drawn over the glyph it is on.
@@ -187,6 +206,7 @@ impl Smoke {
             mark: None,
             waiting: VecDeque::new(),
             sent: None,
+            scrolled: false,
             entry: pane.scroll.map(|scroll| scroll.offset_from_bottom),
             ticking: false,
         })
@@ -200,7 +220,7 @@ impl Smoke {
                 self.terminal.copy_mode_asked = None;
             }
             if self.handoff.stamp.is_some() {
-                self.handoff.cancel();
+                self.handoff.yield_to_touch();
                 self.handoff.selection = None;
                 self.handoff.passive_highlight = false;
                 self.terminal.input.detach();
@@ -271,6 +291,7 @@ impl Smoke {
         if !modifiers.alt
             && !modifiers.function
             && let Some(key) = Key::read(&keystroke.key, modifiers.shift, modifiers.control)
+            && (!event.is_held || key.repeats())
         {
             self.copy_mode_step(key, cx);
         }
@@ -290,8 +311,10 @@ impl Smoke {
         let Some(mode) = &mut self.handoff.copy_mode else {
             return;
         };
-        if key == Key::Leave || (key == Key::Cancel && !mode.waiting.is_empty()) {
-            mode.waiting.clear();
+        // The ways out wait for no scroll, which may never come.
+        if key == Key::Leave {
+            self.leave_copy_mode();
+            return cx.notify();
         }
         if mode.waiting.len() < MAX_WAITING {
             mode.waiting.push_back(key);
@@ -313,7 +336,7 @@ impl Smoke {
             return;
         };
         let done = mode.advance(&screen);
-        let offset = mode.wants_offset(&screen);
+        let offset = mode.wants_offset(&screen, false);
         self.show_marked(surface, pane);
         match done {
             Some(Key::Copy) => {
@@ -328,9 +351,13 @@ impl Smoke {
         let (Some(offset), Some(mode)) = (offset, &mut self.handoff.copy_mode) else {
             return;
         };
-        let recent = |(sent, at): (u64, Instant)| sent == offset && at.elapsed() < ARRIVES;
+        let from = pane.scroll.map_or(0, |scroll| scroll.offset_from_bottom);
+        let recent = |(sent, at): (u64, Instant)| sent == from && at.elapsed() < ARRIVES;
         if !mode.sent.is_some_and(recent) {
-            mode.sent = Some((offset, Instant::now()));
+            let past = mode.sent.is_some_and(|(sent, _)| sent != from);
+            let offset = mode.wants_offset(&screen, past).unwrap_or(offset);
+            mode.sent = Some((from, Instant::now()));
+            mode.scrolled = true;
             self.scroll_history(&pane.pane_id, offset);
         }
         self.tick_copy_mode(cx);
@@ -361,7 +388,7 @@ impl Smoke {
     /// Back to typing, with the pane scrolled to where it was.
     fn leave_copy_mode(&mut self) {
         if let Some(mode) = self.handoff.copy_mode.take()
-            && let Some(offset) = mode.entry.filter(|_| mode.sent.is_some())
+            && let Some(offset) = mode.entry.filter(|_| mode.scrolled)
         {
             self.scroll_history(&mode.pane, offset);
         }
