@@ -190,8 +190,8 @@ struct Listing {
     pinned: super::agent_labels::Pinned,
     /// Those it muted.
     muted: super::agent_labels::Pinned,
-    /// The terminals whose shell waits at its prompt.
-    prompts: BTreeSet<String>,
+    /// The terminals whose shell waits at its prompt, and in which folder.
+    prompts: BTreeMap<String, String>,
     /// What a tab of each terminal is called (`worker::label`).
     labels: BTreeMap<String, String>,
     /// The live terminals of the last list.
@@ -347,24 +347,35 @@ impl StatusMailbox {
     }
 
     /// The agent that ended with its host in the terminal `address`, while
-    /// that waits at its prompt.
+    /// that waits at its prompt in the folder that the agent ran in: an agent
+    /// finds its sessions by their folder. The UI asks while it draws.
     pub(crate) fn lost_agent(&self, address: &str) -> Option<resume::Agent> {
         let listing = self.listing.lock().unwrap_or_else(PoisonError::into_inner);
-        if !listing.prompts.contains(address) {
-            return None;
-        }
+        let folder = listing.prompts.get(address)?.clone();
         drop(listing);
         self.memory
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .lost(address)
+            .filter(|agent| agent.folder == folder)
     }
 
     /// Remembers the agents of `host` in the store at `root`; called on the
-    /// worker's thread before the poll starts.
-    pub(super) fn remember(&self, root: Option<PathBuf>, host: &str, core: &str) {
+    /// worker's thread before the poll starts. Nothing is saved after `stop`.
+    pub(super) fn remember(
+        &self,
+        root: Option<PathBuf>,
+        host: &str,
+        core: &str,
+        stop: Arc<AtomicBool>,
+    ) {
         let (host, core) = (host.to_owned(), core.to_owned());
-        let place = resume::Place { root, host, core };
+        let place = resume::Place {
+            root,
+            host,
+            core,
+            stop,
+        };
         *self.memory.lock().unwrap_or_else(PoisonError::into_inner) = resume::Memory::load(place);
     }
 
@@ -427,7 +438,10 @@ impl StatusMailbox {
         listing.prompts = terminals
             .iter()
             .filter(|terminal| super::running::at_prompt(terminal))
-            .map(|terminal| terminal.address.clone())
+            .map(|terminal| {
+                let folder = resume::folder(terminal).to_owned();
+                (terminal.address.clone(), folder)
+            })
             .collect();
         listing.lives(terminals);
         listing.lost = terminals
@@ -444,10 +458,13 @@ impl StatusMailbox {
         listing.facts = facts;
         drop(listing);
         self.note_commands(terminals);
-        self.memory
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .note(terminals);
+        let mut memory = self.memory.lock().unwrap_or_else(PoisonError::into_inner);
+        let save = memory.note(terminals);
+        // The UI reads the memory: it never waits for the disk.
+        drop(memory);
+        if let Some(save) = save {
+            save.write();
+        }
         terminals.iter().map(agents::seen).collect()
     }
 

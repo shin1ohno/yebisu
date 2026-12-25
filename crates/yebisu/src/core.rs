@@ -574,7 +574,7 @@ impl Session {
                     // worker returns.
                     let listed = mailbox.clone();
                     let core_id = &backend.core().hello().core.id;
-                    mailbox.remember(root.clone(), &target.host, core_id);
+                    mailbox.remember(root.clone(), &target.host, core_id, stopped.clone());
                     let _statuses = poll
                         .start(&backend, mailbox, shared.clone(), stopped.clone())
                         // The sidebar loses its statuses, not the session.

@@ -443,8 +443,12 @@ fn a_tapped_herdr2_notification_waits_for_its_host(cx: &mut TestAppContext) {
             }
         });
         state(&view, cx, "blocked");
+        // Long enough for a tap that was not dropped to have moved it.
+        let since = Instant::now();
         wait_for(&view, cx, "the agent in front", |this| {
-            focused(this).as_deref() == Some(opened)
+            let there = focused(this).as_deref() == Some(opened);
+            assert!(there || !goes_on, "the person went on");
+            there && (!goes_on || since.elapsed() > Duration::from_millis(400))
         });
     }
     end_herdr2(&view, cx, &root);

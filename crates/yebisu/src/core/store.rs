@@ -5,6 +5,7 @@ use std::{
     collections::HashSet,
     io::{Read as _, Write as _},
     path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, Ordering},
 };
 
 pub(super) static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -573,13 +574,17 @@ fn agents_stem(host: &str) -> String {
     format!("{}agents", prefix(host))
 }
 
+pub(super) fn agents_path(root: &Path, host: &str) -> PathBuf {
+    root.join(format!("{}.json", agents_stem(host)))
+}
+
 /// `null` when nothing was saved.
 pub(super) fn load_agents(root: Option<&Path>, host: &str) -> crate::Result<serde_json::Value> {
     let Some(root) = root else {
         return Ok(serde_json::Value::Null);
     };
     let mut bytes = Vec::new();
-    match std::fs::File::open(root.join(format!("{}.json", agents_stem(host)))) {
+    match std::fs::File::open(agents_path(root, host)) {
         Ok(file) => file
             .take((MAX_STATE_BYTES + 1) as u64)
             .read_to_end(&mut bytes)?,
@@ -591,12 +596,14 @@ pub(super) fn load_agents(root: Option<&Path>, host: &str) -> crate::Result<serd
     serde_json::from_slice(&bytes).map_err(|_| crate::Error::CoreState)
 }
 
-/// Replaces what is remembered for `core` and keeps the host's other cores.
+/// Replaces what is remembered for `core` and keeps the host's other cores,
+/// without those saved longest ago when the file is full. Writes nothing
+/// after `stop`, which is set before a host is deleted (`forget_host`).
 pub(super) fn save_agents(
     root: Option<&Path>,
-    host: &str,
-    core: &str,
-    value: serde_json::Value,
+    (host, core): (&str, &str),
+    mut value: serde_json::Value,
+    stop: &AtomicBool,
 ) -> crate::Result<()> {
     let Some(root) = root else {
         return Ok(());
@@ -604,12 +611,24 @@ pub(super) fn save_agents(
     let _storage = LOCK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let mut all = load_agents(Some(root), host).unwrap_or_default();
-    if !all.is_object() {
-        all = serde_json::json!({});
+    if stop.load(Ordering::Acquire) {
+        return Ok(());
     }
-    all[core] = value;
-    write_value(root, &agents_stem(host), &all)
+    let mut all = match load_agents(Some(root), host) {
+        Ok(serde_json::Value::Object(all)) => all,
+        _ => serde_json::Map::new(),
+    };
+    value["saved"] = milliseconds(std::time::SystemTime::now()).into();
+    all.insert(core.to_owned(), value);
+    while serde_json::to_vec(&all).is_ok_and(|bytes| bytes.len() > MAX_STATE_BYTES) {
+        let others = all.iter().filter(|(id, _)| *id != core);
+        let oldest = others.min_by_key(|(_, saved)| saved["saved"].as_u64());
+        let Some(oldest) = oldest.map(|(id, _)| id.clone()) else {
+            break;
+        };
+        all.remove(&oldest);
+    }
+    write_value(root, &agents_stem(host), &all.into())
 }
 
 fn save_value(

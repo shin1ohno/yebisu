@@ -14,8 +14,8 @@ impl Told {
         Self(records.filter_map(named).collect())
     }
 
-    /// The event lines that lead to `now`. The status of an `unheard`
-    /// terminal is said by its own event, or lost.
+    /// The event lines that lead to `now`. The start and the status of an
+    /// `unheard` terminal are said by events of their own, or lost.
     pub(super) fn step(&mut self, now: Self, unheard: impl Fn(&str) -> bool) -> Vec<Vec<u8>> {
         let mut lines = Vec::new();
         let mut say = |address: &str, kind: &str, data: Value| {
@@ -28,7 +28,9 @@ impl Told {
         }
         for (address, record) in &now.0 {
             let Some(before) = self.0.get(address) else {
-                say(address, "created", record.clone());
+                if !unheard(address) {
+                    say(address, "created", record.clone());
+                }
                 continue;
             };
             let changed = |field: &str| before[field] != record[field];

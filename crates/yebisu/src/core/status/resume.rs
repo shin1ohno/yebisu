@@ -8,12 +8,19 @@ use super::super::{running::agents, store};
 use crate::shell::sidebar::agent_icon::AgentIcon;
 use serde_json::{Value, json};
 use sheprd_core_client::wire::{Terminal, TerminalState};
-use std::{collections::BTreeMap, path::PathBuf};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::PathBuf,
+    sync::{Arc, atomic::AtomicBool},
+};
 
 /// Most terminals remembered in one session.
 const MOST: usize = 256;
 /// The longest folder and session id kept, in bytes.
 const LONGEST: usize = 1024;
+/// The most bytes one core's agents take on disk, so that they always fit
+/// the host's file (`store::save_agents`).
+const MOST_BYTES: usize = 32 * 1024;
 
 /// An agent as it ran in a terminal.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -30,7 +37,7 @@ impl Agent {
         let (kind, argv) = agents::running(terminal)?;
         Some(Self {
             kind,
-            folder: terminal.cwd.clone(),
+            folder: folder(terminal).to_owned(),
             session: session(kind, &argv),
             pid: terminal.pid?,
         })
@@ -69,7 +76,16 @@ impl Agent {
     }
 }
 
-/// The session that the command line `argv` of `kind` names.
+/// The folder that the program in front works in, else the terminal's.
+pub(super) fn folder(terminal: &Terminal) -> &str {
+    let foreground = terminal.foreground.as_ref().map(|fg| fg.cwd.as_str());
+    foreground
+        .filter(|cwd| !cwd.is_empty())
+        .unwrap_or(&terminal.cwd)
+}
+
+/// The session that the command line `argv` of `kind` names. One that was
+/// only the start of a copy (`--fork-session`) is not the one that ran.
 fn session(kind: AgentIcon, argv: &[String]) -> Option<String> {
     let options: &[&str] = match kind {
         AgentIcon::Claude => &["--resume", "-r", "--session-id"],
@@ -77,7 +93,11 @@ fn session(kind: AgentIcon, argv: &[String]) -> Option<String> {
         AgentIcon::Pi => &["--session"],
         _ => return None,
     };
-    let mut args = argv.iter().skip(1).map(String::as_str);
+    let own = agents::arguments(argv);
+    if own.iter().any(|arg| arg == "--fork-session") {
+        return None;
+    }
+    let mut args = own.iter().map(String::as_str);
     while let Some(arg) = args.next() {
         let inline = arg.split_once('=');
         let id = match inline {
@@ -108,6 +128,27 @@ pub(super) struct Place {
     pub(super) root: Option<PathBuf>,
     pub(super) host: String,
     pub(super) core: String,
+    /// Set when the session is retired: its host may be deleted then.
+    pub(super) stop: Arc<AtomicBool>,
+}
+
+/// What `Memory::note` changed, for the disk.
+#[must_use]
+pub(super) struct Save {
+    place: Place,
+    value: Value,
+}
+
+impl Save {
+    /// Blocking: never while the UI may wait for the memory.
+    pub(super) fn write(self) {
+        let place = &self.place;
+        let core = (place.host.as_str(), place.core.as_str());
+        let saved = store::save_agents(place.root.as_deref(), core, self.value, &place.stop);
+        if let Err(error) = saved {
+            tracing::warn!(%error, "Remember the agents of a host");
+        }
+    }
 }
 
 #[derive(Debug, Default)]
@@ -140,38 +181,62 @@ impl Memory {
     }
 
     /// Takes one list. A terminal that is missing from it may be on its way
-    /// back, so nothing is forgotten for that. Blocking when it changed.
-    pub(super) fn note(&mut self, terminals: &[Terminal]) {
-        let mut changed = false;
+    /// back, so it is only forgotten when there is no room. Returns what to
+    /// save when something changed.
+    pub(super) fn note(&mut self, terminals: &[Terminal]) -> Option<Save> {
+        let before = (self.running.clone(), self.lost.clone());
         for terminal in terminals {
             if terminal.state != TerminalState::Live {
                 continue;
             }
             let address = &terminal.address;
             if let Some(agent) = Agent::of(terminal) {
-                changed |= self.lost.remove(address).is_some();
-                if self.running.get(address) != Some(&agent) {
-                    self.running.insert(address.clone(), agent);
-                    changed = true;
-                }
+                self.lost.remove(address);
+                self.running.insert(address.clone(), agent);
             } else if terminal.foreground.is_some()
                 && let Some(agent) = self.running.remove(address)
             {
-                changed = true;
                 // The same process: the person ended the agent, not the host.
-                if terminal.pid.is_some_and(|pid| pid != agent.pid) && terminal.cwd == agent.folder
-                {
+                if terminal.pid.is_some_and(|pid| pid != agent.pid) {
                     self.lost.insert(address.clone(), agent);
                 }
             }
         }
-        for part in [&mut self.running, &mut self.lost] {
-            while part.len() > MOST {
-                part.pop_first();
-            }
+        let changed = |memory: &Self| (&before.0, &before.1) != (&memory.running, &memory.lost);
+        if !changed(self) {
+            return None;
         }
-        if changed {
-            self.save();
+        self.make_room(terminals);
+        // One that found no room is no change either.
+        if changed(self) { self.saved() } else { None }
+    }
+
+    /// Forgets the agents over the bounds: first those whose terminal is not
+    /// in the list `terminals`.
+    fn make_room(&mut self, terminals: &[Terminal]) {
+        let size = |(address, agent): (&String, &Agent)| {
+            address.len() + agent.write().to_string().len() + 8
+        };
+        let agents = || self.running.iter().chain(&self.lost);
+        let mut count = agents().count();
+        let mut bytes = agents().map(size).sum::<usize>();
+        if count <= MOST && bytes <= MOST_BYTES {
+            return;
+        }
+        let listed = terminals.iter().map(|terminal| terminal.address.as_str());
+        let listed = listed.collect::<BTreeSet<_>>();
+        for gone in [true, false] {
+            for part in [&mut self.lost, &mut self.running] {
+                part.retain(|address, agent| {
+                    let full = count > MOST || bytes > MOST_BYTES;
+                    if !full || listed.contains(address.as_str()) == gone {
+                        return true;
+                    }
+                    count -= 1;
+                    bytes -= size((address, agent));
+                    false
+                });
+            }
         }
     }
 
@@ -180,19 +245,18 @@ impl Memory {
         self.lost.get(address).cloned()
     }
 
-    fn save(&self) {
-        let Some(place) = &self.place else {
-            return;
-        };
+    fn saved(&self) -> Option<Save> {
+        let place = self.place.clone()?;
         let part = |agents: &BTreeMap<String, Agent>| {
             let agents = agents.iter();
             let agents = agents.map(|(address, agent)| (address.clone(), agent.write()));
             Value::Object(agents.collect())
         };
         let value = json!({"running": part(&self.running), "lost": part(&self.lost)});
-        let saved = store::save_agents(place.root.as_deref(), &place.host, &place.core, value);
-        if let Err(error) = saved {
-            tracing::warn!(%error, "Remember the agents of a host");
-        }
+        Some(Save { place, value })
     }
 }
+
+#[cfg(test)]
+#[path = "resume_tests.rs"]
+mod tests;

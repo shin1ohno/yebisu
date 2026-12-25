@@ -69,6 +69,14 @@ pub(crate) fn running(terminal: &Terminal) -> Option<(AgentIcon, Vec<String>)> {
         .then(|| (agent, command(terminal)))
 }
 
+/// The arguments of the agent itself in `argv`, without those of the
+/// interpreter that runs it; none when nothing names the agent.
+pub(crate) fn arguments(argv: &[String]) -> &[String] {
+    let names = |arg: &String| named(arg).or_else(|| package(arg)).is_some();
+    let at = argv.iter().position(names);
+    at.and_then(|at| argv.get(at + 1..)).unwrap_or_default()
+}
+
 /// The known agent that runs in `terminal` now, by the word it would report.
 fn known(terminal: &Terminal) -> Option<String> {
     let process = terminal.foreground.as_ref().map(|fg| fg.name.as_str());

@@ -48,3 +48,19 @@ fn issue_1981_a_pane_that_closes_after_a_failure_says_so() -> crate::Result<()> 
     assert!(!running.status.contains("ended"));
     Ok(())
 }
+
+/// Two panes that end in one pass: one closes, the last keeps its screen,
+/// and its status says how it ended.
+#[test]
+fn a_notice_names_only_the_panes_that_close() {
+    let end = |codes: [Option<i32>; 2]| {
+        let mut screens = [screen("a", 90, 26), screen("b", 90, 26)];
+        for (screen, code) in screens.iter_mut().zip(codes) {
+            screen.apply(SurfaceUpdate::Ended(Exit { code }));
+        }
+        failures(&screens)
+    };
+    let first = "Pane 1 closed: exit code 1";
+    assert_eq!(end([Some(1), Some(2)]).as_deref(), Some(first));
+    assert_eq!(end([Some(0), Some(2)]), None);
+}

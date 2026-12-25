@@ -428,6 +428,23 @@ fn issue_1597_an_idle_host_is_not_asked_again_and_again() {
     wait_until("lists again", || followed.lists() > 5);
 }
 
+/// The event that brought a terminal was lost: the next word of it asks for
+/// the list, at once instead of a minute later, and only once.
+#[test]
+fn an_event_of_an_unlisted_terminal_asks_for_the_list() {
+    let followed = Followed::start(Duration::from_millis(10));
+    let doc = followed.host.doc();
+    doc.report_unheard("t9", report("idle"));
+    followed.host.set_live(&["t1", "t9"]);
+    doc.report("t9", report("working"));
+    wait_until("t9 is listed", || {
+        let latest = followed.mailbox.latest().unwrap_or_default();
+        latest.iter().any(|entry| entry.address == "t9")
+    });
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(followed.lists(), 2);
+}
+
 /// A list of `t3`, whose own process is `pid`: with `agent` it runs that,
 /// without one its shell waits.
 fn t3(pid: i32, agent: Option<&[&str]>) -> Vec<Terminal> {
@@ -505,7 +522,7 @@ fn remembered_agents_outlive_the_app() -> crate::Result<()> {
     let root = std::env::temp_dir().join(format!("yebisu-agents-{}", std::process::id()));
     let open = |core: &str| {
         let mailbox = StatusMailbox::default();
-        mailbox.remember(Some(root.clone()), "mac", core);
+        mailbox.remember(Some(root.clone()), "mac", core, Arc::default());
         mailbox
     };
     let _ = open("core-a").note_now(&t3(100, Some(&["pi", "--session", "abc"])));

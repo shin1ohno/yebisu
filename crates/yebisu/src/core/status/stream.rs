@@ -8,7 +8,7 @@ use super::{STALE_AFTER, STOP_CHECK, StatusMailbox, own_names};
 use crate::core::other_machine;
 use sheprd_core_client::{
     CoreBackend, Subscription,
-    event::{Notice, TerminalChange},
+    event::{Event, Notice, TerminalChange},
     wire::Terminal,
 };
 use std::{
@@ -41,9 +41,11 @@ pub(super) fn follow(
     // Titles that changed are looked at together: a spinner turns often.
     let mut titled = false;
     let mut noted = asked;
+    // An event was lost: one came of a terminal that is not listed.
+    let mut unsure = false;
     let mut failures = 0;
     while !stopped() {
-        let wanted = mailbox.wanted.load(Ordering::Acquire);
+        let wanted = unsure || mailbox.wanted.load(Ordering::Acquire);
         // Nothing says that a core tells all that happens on another machine.
         let far = |record: &Terminal| other_machine(&record.address).is_some();
         let every = if events.is_some() && !wanted && !records.iter().any(far) {
@@ -63,6 +65,7 @@ pub(super) fn follow(
             let list = backend.core().list(false).ok();
             listed = Some(Instant::now());
             (titled, noted) = (false, asked);
+            unsure = false;
             let update = match list {
                 Some(list) => {
                     failures = 0;
@@ -92,6 +95,7 @@ pub(super) fn follow(
                     match notice {
                         Notice::Missed { .. } => listed = None,
                         Notice::Event(event) => {
+                            unsure |= is_unlisted(&records, &event);
                             titled |= matches!(event.change, TerminalChange::Title(_));
                             update |= apply(&mut records, event.terminal, event.change);
                         }
@@ -109,6 +113,19 @@ pub(super) fn follow(
             Err(_) => events = None,
         }
     }
+}
+
+/// Whether `event` says something of a terminal that should be listed, and
+/// is not. The next list tells, at most one each period.
+fn is_unlisted(records: &[Terminal], event: &Event) -> bool {
+    matches!(
+        event.change,
+        TerminalChange::Status { .. }
+            | TerminalChange::Foreground(_)
+            | TerminalChange::Labels { record: None, .. }
+    ) && !records
+        .iter()
+        .any(|record| record.address == event.terminal)
 }
 
 /// Applies one event as herdr-core's API documents it; false when it changes

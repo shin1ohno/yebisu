@@ -606,13 +606,15 @@ fn ending(exit: Exit) -> String {
 }
 
 /// What to say of the panes of a split that close because their program
-/// failed: nothing else would tell that it did.
+/// failed: nothing else would tell that it did. When every pane ended, the
+/// last one stays (`Active::close_ended`) and its status says it.
 pub(super) fn failures(screens: &[Screen]) -> Option<String> {
     let failed = |screen: &Screen| screen.exit.filter(|exit| exit.code.is_some_and(|c| c != 0));
+    let all = screens.iter().all(|screen| screen.ended);
     let said = screens
         .iter()
         .enumerate()
-        .filter(|_| screens.len() > 1)
+        .filter(|(index, _)| index + 1 < screens.len() || !all)
         .filter_map(|(index, screen)| Some((index, failed(screen)?)))
         .map(|(index, exit)| format!("Pane {} closed: {}", index + 1, ending(exit)))
         .collect::<Vec<_>>();
