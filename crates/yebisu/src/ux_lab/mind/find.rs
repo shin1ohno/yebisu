@@ -260,10 +260,12 @@ impl Mind<'_> {
     fn go_back(&mut self, home: &Home) -> Go {
         self.think("back")?;
         // The space the person knows to be in when the list does not show it.
-        let mut inside = false;
-        for _ in 0..5 {
+        let (mut inside, mut tries) = (false, 0);
+        for _ in 0..6 {
             self.look()?;
-            if let Some(back) = self.pic.first(Does::Back) {
+            // A button that does nothing twice is left for another way.
+            if let Some(back) = self.pic.first(Does::Back).filter(|_| tries < 2) {
+                tries += 1;
                 self.search(&back)?;
                 if self.open(&back)? {
                     return Ok(());

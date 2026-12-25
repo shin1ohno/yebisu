@@ -537,19 +537,14 @@ impl Mind<'_> {
         self.list_of(&[Does::Agent, Does::Space, Does::Host, Does::Fold, Does::Card])
     }
 
-    /// The list that holds things of the first of these kinds in sight.
+    /// The list that holds things of the first of these kinds in sight. One
+    /// host alone, above its spaces, does not say how wide its list is.
     fn list_of(&self, kinds: &[Does]) -> Option<Rect> {
-        let rows = |does: &Does| self.pic.doing(*does).map(|t| t.at).collect::<Vec<_>>();
-        let found = kinds.iter().map(rows).find(|rows| !rows.is_empty())?;
-        let widest = found.iter().copied().max_by(|a, b| a.w.total_cmp(&b.w))?;
-        let mut area = Rect::new(widest.x, f32::MAX, widest.w, 0.0);
-        let inside = |t: &&Thing| t.at.x >= area.x - 2.0 && t.at.right() <= area.right() + 2.0;
-        let all: Vec<Rect> = self
-            .pic
-            .things
-            .iter()
-            .filter(|t| {
-                matches!(
+        kinds.iter().find_map(|does| {
+            let rows = self.pic.doing(*does).map(|t| t.at);
+            let widest = rows.max_by(|a, b| a.w.total_cmp(&b.w))?;
+            let inside = |t: &&Thing| {
+                let kind = matches!(
                     t.does,
                     Does::Card
                         | Does::Agent
@@ -557,16 +552,15 @@ impl Mind<'_> {
                         | Does::Host
                         | Does::Fold
                         | Does::AnswerCard
-                )
-            })
-            .filter(inside)
-            .map(|t| t.at)
-            .collect();
-        let top = all.iter().map(|r| r.y).fold(f32::MAX, f32::min);
-        let bottom = all.iter().map(Rect::bottom).fold(0.0, f32::max);
-        area.y = top;
-        area.h = bottom - top;
-        (area.h > 80.0).then_some(area)
+                );
+                kind && t.at.x >= widest.x - 2.0 && t.at.right() <= widest.right() + 2.0
+            };
+            let all = || self.pic.things.iter().filter(inside).map(|t| t.at);
+            let top = all().map(|r| r.y).fold(f32::MAX, f32::min);
+            let bottom = all().map(|r| r.bottom()).fold(0.0, f32::max);
+            let height = bottom - top;
+            (height > 80.0).then(|| Rect::new(widest.x, top, widest.w, height))
+        })
     }
 }
 
