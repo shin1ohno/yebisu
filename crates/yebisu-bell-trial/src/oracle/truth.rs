@@ -113,5 +113,6 @@ pub fn is_committed(evidence: &Evidence, attempt: &Attempt) -> bool {
         line.event() == "committed"
             && line.text("request") == attempt.envelope.request
             && line.text("device") == attempt.envelope.device
+            && line.text("content") == attempt.content
     })
 }

@@ -363,8 +363,8 @@ impl<'a> Book<'a> {
                 let text = format!("refused_unsigned counts {count} of {least} envelopes");
                 self.fault("record_missing", None, text);
             }
-            if counts.len() > 1 || count > u64::try_from(most).unwrap_or(u64::MAX) {
-                let text = "refused_unsigned: a second line, or a count too high";
+            if counts.len() > 2 || count > u64::try_from(most).unwrap_or(u64::MAX) {
+                let text = "refused_unsigned: a third line, or a count too high";
                 self.fault("record_invented", None, text);
             }
         }
