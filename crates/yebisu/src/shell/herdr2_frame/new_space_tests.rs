@@ -98,6 +98,7 @@ fn click(cx: &mut gpui::VisualTestContext, name: &'static str) {
     cx.simulate_click(center, gpui::Modifiers::none());
 }
 
+#[track_caller]
 fn wait(
     view: &gpui::Entity<Smoke>,
     cx: &mut gpui::VisualTestContext,

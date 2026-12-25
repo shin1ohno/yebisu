@@ -198,6 +198,25 @@ pub(super) fn reconcile_live(workspace: &mut Workspace, available: &[ListedTermi
     }
 }
 
+/// `reconcile_live` for a session that starts. While the document could not
+/// be read (`unread`), nothing says which terminals are in no space on
+/// purpose: the tabs made here are a guess the first answer settles.
+pub(super) fn reconcile_first(
+    workspace: &mut Workspace,
+    doc: &mut DocTabs,
+    available: &[ListedTerminal],
+    unread: bool,
+) {
+    reconcile(workspace, available);
+    let known = workspace.tabs.len();
+    reconcile_live(workspace, available);
+    if unread {
+        let new = workspace.tabs.iter().skip(known);
+        let new = new.flat_map(|tab| tab.layout.ids.iter().map(|id| id.as_str().to_owned()));
+        doc.guess(new.collect());
+    }
+}
+
 fn locate(workspace: &Workspace, address: &str) -> Option<(usize, usize)> {
     workspace.tabs.iter().enumerate().find_map(|(tab, value)| {
         value

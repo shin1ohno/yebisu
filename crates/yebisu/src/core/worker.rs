@@ -147,7 +147,8 @@ pub(super) fn run(
     // A terminal in no space may be parked there: only where no document
     // says so does each live one get a tab of its own.
     if !qa_active && expected_core_id.is_some() && !first.as_ref().is_some_and(|f| f.has_spaces()) {
-        tab_commands::reconcile_live(&mut workspace, &available);
+        let unread = doc_mailbox.is_some() && !first.as_ref().is_some_and(|f| f.answered());
+        tab_commands::reconcile_first(&mut workspace, &mut doc, &available, unread);
     }
     if let Some(snapshot) = first {
         doc.take(snapshot, &mut workspace);
@@ -495,7 +496,7 @@ pub(super) fn run(
                     };
                     let writer = doc_writer.as_ref();
                     if let Err(error) = doc.new_space(&backend, writer, &mut workspace, folder) {
-                        listing.refuse_space(&error.to_string());
+                        listing.refuse_space(doc.asks, &error.to_string());
                         command_error = Some(error.to_string());
                     }
                 }

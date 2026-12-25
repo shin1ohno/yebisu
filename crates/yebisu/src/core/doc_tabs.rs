@@ -95,6 +95,11 @@ pub(super) struct DocTabs {
     unread: bool,
     /// The last terminal given a tab beside its parent, and that tab.
     adopted: Option<(String, String)>,
+    /// New spaces asked for so far, and the last one's id with its number.
+    pub(super) asks: u64,
+    asked: Option<(String, u64)>,
+    /// Terminals given a tab here only because the document was not read.
+    guessed: HashSet<String>,
     /// The terminals in no space, as one (`unplaced.rs`).
     unplaced: Option<SpaceView>,
     /// What the terminals of the last read say, with newer titles.
@@ -125,11 +130,15 @@ impl DocTabs {
         self.stats = snapshot.stats;
         self.seen = snapshot.seen;
         self.seen.take_titles(&self.polled.1);
+        let drawn = self.drop_guesses(workspace);
         self.prune(workspace);
         self.settle_migration(workspace);
         self.recover(&snapshot.stranded, workspace);
         self.set_unplaced(snapshot.unlabelled, workspace);
-        self.follow_placed(workspace);
+        self.follow_placed(drawn, workspace);
+        // Its tab is in the document: asked again later, it is a new tab.
+        let blocks = self.blocks();
+        self.adopted.take_if(|(known, _)| blocks.contains(known));
         let pending = self.pending.take();
         let space = match pending.clone().filter(|id| self.space(id).is_some()) {
             Some(created) => Some(created),
@@ -259,11 +268,13 @@ impl DocTabs {
             return None;
         }
         self.told = self.stats.finished;
-        let notice = self.stats.notice.clone()?;
-        if self.pending.take().is_some() {
-            statuses.refuse_space(&notice);
+        if let Some((space, reason)) = &self.stats.refused_space
+            && let Some((_, ask)) = self.asked.take_if(|(asked, _)| asked == space)
+        {
+            self.pending.take_if(|pending| pending == space);
+            statuses.refuse_space(ask, reason);
         }
-        Some(notice)
+        self.stats.notice.clone()
     }
 
     /// New tab in the drawn document space (Design C, `NewTab`), or in the
@@ -349,6 +360,7 @@ impl DocTabs {
         workspace: &mut Workspace,
         folder: Option<&str>,
     ) -> crate::Result<()> {
+        self.asks += 1;
         let writer = writer
             .filter(|_| self.view().is_some())
             .ok_or_else(|| crate::Error::Ssh(NO_DOCUMENT.into()))?;
@@ -368,6 +380,7 @@ impl DocTabs {
         };
         adopt::place(backend, writer, &terminal.address, intent)?;
         workspace.doc_view.tabs.insert(space.clone(), tab);
+        self.asked = Some((space.clone(), self.asks));
         self.pending = Some(space);
         Ok(())
     }
@@ -626,6 +639,7 @@ impl DocTabs {
             Some((tabs, active)) => (tabs.clone(), *active),
             None => (workspace.tabs.clone(), workspace.active),
         };
+        let tabs = self.without_guesses(tabs);
         let mut doc_panes = workspace.doc_panes.clone();
         if self.local.is_some() {
             doc_panes.note(&workspace.tabs);

@@ -426,10 +426,20 @@ fn issue_1446_a_tab_is_named_after_what_runs_now(cx: &mut TestAppContext) {
                     .map(|tab| tab.label)
                     .collect::<Vec<_>>()
             });
-            if shown == want {
+            // Each tab has one pane, which is called the same.
+            let panes = view.read_with(cx, |this, _| {
+                let core = this.terminal.core.as_ref();
+                let core = core.unwrap_or_else(|| panic!("core"));
+                let names = core.given_names(this.terminal.live.input_epoch);
+                ["t1", "t2"].map(|id| names.get(id).cloned().unwrap_or_default())
+            });
+            if shown == want && panes == want {
                 return;
             }
-            assert!(Instant::now() < deadline, "{shown:?}, not {want:?}");
+            assert!(
+                Instant::now() < deadline,
+                "{shown:?} and {panes:?}, not {want:?}"
+            );
             std::thread::sleep(Duration::from_millis(5));
         }
     };

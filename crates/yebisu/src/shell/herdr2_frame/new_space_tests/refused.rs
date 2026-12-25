@@ -116,3 +116,90 @@ fn issue_1960_a_space_that_was_not_saved_brings_the_sheet_back(cx: &mut gpui::Te
     let error = shown_error(&view, cx);
     assert!(error.contains("Changed elsewhere"), "{error}");
 }
+
+fn spaces(host: &crate::core_mock::Host) -> usize {
+    let (value, _) = host.doc().doc();
+    value["spaces"].as_array().map_or(0, Vec::len)
+}
+
+/// Draws for `time`; the sheet must not come.
+fn no_sheet(view: &gpui::Entity<Smoke>, cx: &mut gpui::VisualTestContext, time: u64) {
+    let until = std::time::Instant::now() + std::time::Duration::from_millis(time);
+    while std::time::Instant::now() < until {
+        view.update(cx, |this, cx| {
+            this.poll_terminal(cx);
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert!(!view.read_with(cx, |this, _| this.new_space_open()));
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+/// Another change, or a space asked for before, was not saved while the
+/// last space was: its sheet does not come back.
+#[gpui::test]
+fn issue_981_only_the_space_asked_for_last_brings_its_sheet_back(cx: &mut gpui::TestAppContext) {
+    for rename in [true, false] {
+        let host = crate::core_mock::Host::default();
+        let (view, mut cx) = connected(cx, &host);
+        let cx = &mut cx;
+        host.doc().hold_sets();
+        if rename {
+            let tab = view.read_with(cx, |this, _| this.core_tabs()[0].id.clone());
+            view.update(cx, |this, _| {
+                let name = "lost".to_owned();
+                this.try_core_command(crate::core::Command::RenameTab { id: tab, name })
+                    .unwrap_or_else(|e| panic!("rename: {e}"));
+            });
+        } else {
+            choose(&view, cx, HerdrKind::Herdr2);
+            click(cx, "new-space-create-0");
+        }
+        wait(&view, cx, |_| host.doc().waiting_sets() == 1);
+        choose(&view, cx, HerdrKind::Herdr2);
+        click(cx, "new-space-create-0");
+        // The mock answers in order: the space's terminal starts after the
+        // first of these sends, before the others.
+        // The first change loses all its sends; the space does not.
+        host.doc()
+            .conflict_next(crate::core::herdr_doc_sync::MAX_SENDS);
+        host.doc().release_sets();
+        wait(&view, cx, |_| spaces(&host) == 3);
+        no_sheet(&view, cx, 600);
+        view.update(cx, |this, _| drop(this.terminal.core.take()));
+    }
+}
+
+/// The user went on typing: the sheet waits until they stop, then comes.
+#[gpui::test]
+fn issue_981_the_sheet_does_not_come_over_typing(cx: &mut gpui::TestAppContext) {
+    let host = crate::core_mock::Host::default();
+    let (view, mut cx) = connected(cx, &host);
+    let cx = &mut cx;
+    host.doc().refuse_runs(Some("cannot start \"/bin/fish\""));
+    choose(&view, cx, HerdrKind::Herdr2);
+    // One update: the refusal cannot be seen before the typing.
+    cx.update(|window, cx| {
+        view.update(cx, |this, cx| {
+            this.create_space(window, cx);
+            this.terminal.input.fresh_gesture();
+            this.refresh_terminal_input();
+            this.terminal.input.mark("かな", None);
+        });
+    });
+    no_sheet(&view, cx, 500);
+    // The composition ends; three seconds later nobody types.
+    view.update(cx, |this, _| {
+        let typed = this.terminal.input.commit("仮名");
+        let typed = typed.unwrap_or_else(|| panic!("no destination"));
+        this.send_terminal(typed);
+    });
+    no_sheet(&view, cx, 500);
+    std::thread::sleep(std::time::Duration::from_secs(3));
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(3));
+    cx.run_until_parked();
+    let shown = view.read_with(cx, |this, _| error(this));
+    assert!(shown.is_some_and(|text| text.contains("/bin/fish")));
+}

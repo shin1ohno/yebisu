@@ -95,6 +95,11 @@ pub(crate) struct DocSnapshot {
 }
 
 impl DocSnapshot {
+    /// Whether the read says what the document holds.
+    pub(super) fn answered(&self) -> bool {
+        matches!(&self.read, Read::Readable(_))
+    }
+
     /// Whether the official app keeps its spaces here: a terminal in none of
     /// them is then out of sight on purpose.
     pub(super) fn has_spaces(&self) -> bool {
@@ -114,6 +119,9 @@ pub(crate) struct WriteStats {
     pub(crate) last: Option<String>,
     /// What the user is told about the last intent, when it was not saved.
     pub(crate) notice: Option<String>,
+    /// The last new space that was not saved, and why. It stays when later
+    /// intents finish, so the session takes it whatever came in between.
+    pub(crate) refused_space: Option<(String, String)>,
     /// Intents finished, so a notice shows again for the next one.
     pub(crate) finished: u64,
     /// Spaces whose ended panes (and tabs, or the whole space) were taken
@@ -654,6 +662,11 @@ impl Reader {
             Outcome::Lost | Outcome::Refused(_) | Outcome::NotReadable => started(&intent),
             _ => Vec::new(),
         };
+        if let (false, Some(notice), Intent::NewSpace { space_id, .. }) =
+            (started.is_empty(), notice, &intent)
+        {
+            self.stats.refused_space = Some((space_id.clone(), notice.to_owned()));
+        }
         if let Outcome::Unknown = outcome {
             unsent().insert(self.host.clone(), intent);
         }
@@ -670,20 +683,22 @@ impl Reader {
     /// Ends `terminal`, started for the new tab `tab` that was not saved, so
     /// it does not run on unseen. One that another app took into the
     /// document meanwhile stays, and so does one that ran before its tab was
-    /// asked for: it has another tab's label, or none.
+    /// asked for: it has another tab's label, or none. The document is read
+    /// once more for it; while it cannot be read, nobody can say that the
+    /// terminal is in no tab, and `stranded` brings it back later.
     fn end_unplaced(&self, terminal: &str, tab: &str) {
-        let view = self.doc.as_ref();
-        let view = view.and_then(|(value, _)| herdr_doc::parse_view(value).ok());
-        let mut tabs = view.iter().flat_map(|view| &view.spaces);
-        let held = tabs.any(|space| {
-            let mut tabs = space.tabs.iter();
-            tabs.any(|tab| tab.terminals.iter().any(|known| known == terminal))
-        });
         let core = self.backend.core();
         let own = |known: &sheprd_core_client::wire::Terminal| {
             known.labels.get("herdr.tab").map(String::as_str) == Some(tab)
         };
-        if held || !core.get(terminal).is_ok_and(|known| own(&known)) {
+        if !core.get(terminal).is_ok_and(|known| own(&known)) {
+            return;
+        }
+        let doc = core.doc_get(herdr_doc::NAME).ok();
+        let view = doc.and_then(|doc| herdr_doc::parse_view(&doc.value).ok());
+        let Some(view) = view else { return };
+        let mut tabs = view.spaces.iter().flat_map(|space| &space.tabs);
+        if tabs.any(|tab| tab.terminals.iter().any(|known| known == terminal)) {
             return;
         }
         if let Err(error) = core.kill(terminal) {

@@ -105,6 +105,13 @@ fn rename(name: &str) -> Intent {
 fn seeded(name: &str) -> Host {
     let host = Host::default();
     host.doc().set_silent(fixture(name));
+    // A read later than one period takes ended terminals out of the document
+    // (`ended_spaces`): one write more, when a loaded machine is that slow.
+    let mut live = vec!["t1".to_owned(), "t2".to_owned()];
+    live.extend(host.doc().named_terminals());
+    let mut known = std::collections::BTreeSet::new();
+    live.retain(|address| known.insert(address.clone()));
+    host.set_live(&live.iter().map(String::as_str).collect::<Vec<_>>());
     host
 }
 

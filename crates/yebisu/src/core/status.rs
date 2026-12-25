@@ -141,8 +141,9 @@ pub(crate) struct StatusMailbox {
     agents: Arc<Mutex<Remembered>>,
     /// The titles listed last, and how often they changed.
     titles: Arc<Mutex<(u64, super::seen::Seen)>>,
-    /// Why the last New space was refused, until the sheet takes it.
-    space_refusal: Arc<Mutex<Option<String>>>,
+    /// How many new spaces were asked for, and which one was refused last
+    /// and why, until the sheet takes it.
+    spaces: Arc<Mutex<(u64, Option<(u64, String)>)>>,
 }
 
 #[derive(Default)]
@@ -304,14 +305,28 @@ impl StatusMailbox {
         })
     }
 
-    pub(super) fn refuse_space(&self, reason: &str) {
-        let slot = self.space_refusal.lock();
-        *slot.unwrap_or_else(PoisonError::into_inner) = Some(reason.to_owned());
+    /// A New space command was queued.
+    pub(crate) fn ask_space(&self) {
+        self.spaces.lock().unwrap_or_else(PoisonError::into_inner).0 += 1;
     }
 
-    pub(crate) fn take_space_refusal(&self) -> Option<String> {
-        let slot = self.space_refusal.lock();
-        slot.unwrap_or_else(PoisonError::into_inner).take()
+    /// The number of the New space asked for last.
+    pub(crate) fn asked_space(&self) -> u64 {
+        self.spaces.lock().unwrap_or_else(PoisonError::into_inner).0
+    }
+
+    /// The New space of number `ask` was refused: the worker counts them in
+    /// the order they were queued.
+    pub(super) fn refuse_space(&self, ask: u64, reason: &str) {
+        self.spaces.lock().unwrap_or_else(PoisonError::into_inner).1 =
+            Some((ask, reason.to_owned()));
+    }
+
+    /// Why New space `ask` was refused, once; another's reason is not told.
+    pub(crate) fn take_space_refusal(&self, ask: u64) -> Option<String> {
+        let mut spaces = self.spaces.lock().unwrap_or_else(PoisonError::into_inner);
+        let (_, reason) = spaces.1.take_if(|(refused, _)| *refused == ask)?;
+        Some(reason)
     }
 
     /// Puts the titles listed last into `known` with their count; true when
@@ -361,6 +376,15 @@ impl StatusMailbox {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .views
+            .clone()
+    }
+
+    /// What each terminal of the last list is called (`seen`).
+    pub(super) fn labels(&self) -> BTreeMap<String, String> {
+        self.listing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .labels
             .clone()
     }
 
@@ -437,6 +461,7 @@ impl StatusMailbox {
             .collect();
         listing.views = super::attach::views(terminals);
         listing.pinned = super::agent_labels::pinned(terminals);
+        let relabelled = listing.labels != labels;
         listing.labels = labels;
         listing.lives(terminals);
         listing.lost = terminals
@@ -447,7 +472,7 @@ impl StatusMailbox {
             .collect();
         listing.asked = Some(asked);
         listing.serial += 1;
-        if offered || listing.facts != facts {
+        if offered || relabelled || listing.facts != facts {
             self.described.store(true, Ordering::Release);
         }
         listing.facts = facts;

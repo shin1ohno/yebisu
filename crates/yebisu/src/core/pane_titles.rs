@@ -1,6 +1,7 @@
 //! What a session's lists say about one pane beyond its status: an agent
 //! that can go on after a restart, and the names people gave it, the pane's
-//! own in the shared document first, then the terminal's in the core.
+//! own in the shared document first, then the terminal's in the core. A pane
+//! without either is called what a tab of it would be (`seen`).
 use super::{DocRows, Session, SessionInfo};
 use std::collections::BTreeMap;
 
@@ -26,9 +27,10 @@ impl Session {
         self.statuses.forget_offer(address);
     }
 
-    /// The name each pane was given, by its terminal, as of the drawn epoch.
+    /// What each pane is called, by its terminal, as of the drawn epoch.
     pub(crate) fn given_names(&self, viewed_epoch: u64) -> BTreeMap<String, String> {
-        let mut names = self.names();
+        let mut names = self.statuses.labels();
+        names.extend(self.names());
         let mut lists = self
             .sessions
             .lock()

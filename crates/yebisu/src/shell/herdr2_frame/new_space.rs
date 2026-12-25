@@ -414,16 +414,15 @@ impl Smoke {
                         .connect_named_core(host, super::HERDR2_SESSION.into(), None, cx)
                         .is_ok();
                 if started {
-                    if let Some(core) = &self.terminal.core {
-                        // A refusal nobody took is not about this space.
-                        core.statuses_mailbox().take_space_refusal();
-                    }
                     let command = command.unwrap_or(crate::core::Command::NewDocSpace);
                     let sent = self.try_core_command(command);
                     let generation = self.terminal.link.generation;
+                    let core = self.terminal.core.as_ref();
+                    let ask = core.map(|core| core.statuses_mailbox().asked_space());
                     self.shell.herdr2.asked_space = asked
                         .filter(|_| sent.is_ok())
-                        .map(|chooser| (chooser, generation));
+                        .zip(ask)
+                        .map(|(chooser, ask)| (chooser, generation, ask));
                     if let Err(error) = sent {
                         self.terminal.live.status = error.to_string();
                     }
@@ -527,24 +526,32 @@ impl Smoke {
     }
 
     /// Brings the sheet back with the reason when the host refused the space
-    /// asked for last, as long as its connection is the one drawn.
-    fn show_refused_space(&mut self, cx: &mut Context<Self>) {
+    /// asked for last, as long as its connection is the one drawn. It takes
+    /// the keyboard, so it waits while the user types.
+    fn show_refused_space(&mut self, window: &Window, cx: &mut Context<Self>) {
         let asked = self.shell.herdr2.asked_space.as_ref();
-        let Some(generation) = asked.map(|(_, generation)| *generation) else {
+        let Some((generation, ask)) = asked.map(|(_, generation, ask)| (*generation, *ask)) else {
             return;
         };
         if generation != self.terminal.link.generation || !self.terminal.core_mode {
             self.shell.herdr2.asked_space = None;
             return;
         }
-        // It waits behind another sheet.
-        if self.input_modal() || self.new_space_open() {
+        // It waits behind another sheet or field.
+        if self.keys_elsewhere(window, cx) || self.actions.palette.is_open() {
+            return;
+        }
+        if let Some(left) = self.terminal.input.typing_for() {
+            self.shell.herdr2.refusal_wait = Some(cx.spawn(async move |weak, cx| {
+                cx.background_executor().timer(left).await;
+                let _ = weak.update(cx, |_, cx| cx.notify());
+            }));
             return;
         }
         let core = self.terminal.core.as_ref();
-        let refused = core.and_then(|core| core.statuses_mailbox().take_space_refusal());
+        let refused = core.and_then(|core| core.statuses_mailbox().take_space_refusal(ask));
         if let Some(reason) = refused
-            && let Some((mut chooser, _)) = self.shell.herdr2.asked_space.take()
+            && let Some((mut chooser, ..)) = self.shell.herdr2.asked_space.take()
         {
             chooser.error = Some(refusal_text(&reason));
             self.show_new_space(chooser, cx);
@@ -555,7 +562,7 @@ impl Smoke {
         #[cfg(all(target_os = "ios", target_abi = "sim", not(test)))]
         self.advance_wave1_fixture(window, cx);
         self.remember_connected_core();
-        self.show_refused_space(cx);
+        self.show_refused_space(window, cx);
         let Some(focus) = self
             .shell
             .herdr2

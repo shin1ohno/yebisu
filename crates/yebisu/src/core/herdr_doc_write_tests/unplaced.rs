@@ -297,3 +297,125 @@ fn issue_1251_closing_a_tab_ends_the_panes_it_hides() {
         left.collect::<Vec<_>>() == ["t2", "t30"]
     });
 }
+
+/// The layout cannot be read when the write of the new tab ends: nobody can
+/// say that its terminal is in no tab. It runs on, and has a tab once the
+/// layout is back.
+#[test]
+fn issue_1960_a_terminal_survives_a_layout_that_cannot_be_read() {
+    let worker = worker(seeded("two-spaces"));
+    worker.host.doc().hold_sets();
+    worker.send(Command::NewTab);
+    wait_until("its write", || worker.host.doc().waiting_sets() == 1);
+    worker.host.doc().set_silent(fixture("unreadable-root"));
+    worker.host.doc().release_sets();
+    wait_until("the notice", || {
+        worker
+            .live()
+            .status
+            .contains("the iPad change was not sent")
+    });
+    std::thread::sleep(Duration::from_millis(500));
+    let new = running(&worker.host).into_iter().map(|(t, _)| t);
+    let new = new.filter(|t| !["t1", "t2", "t30"].contains(&t.as_str()));
+    let new = new.collect::<Vec<_>>();
+    assert_eq!(new.len(), 1, "still running");
+    worker.host.doc().set_external(fixture("two-spaces"));
+    // Its space is there again, so it gets its own tab there (`adopt`).
+    wait_until("a tab of its own", || {
+        let tabs = worker.space_tabs(0);
+        let tab = tabs.last().map(|tab| &tab["root"]["children"][0]);
+        tab.is_some_and(|pane| pane["content"]["terminal"] == json!(new[0]))
+    });
+    assert_eq!(local(&worker), Some(Vec::new()), "and only there");
+}
+
+/// The official app takes the new terminal into the layout by its labels
+/// before the iPad's own write lands: it is theirs now.
+#[test]
+fn issue_1960_a_terminal_another_app_placed_meanwhile_is_not_ended() {
+    let worker = worker(seeded("two-spaces"));
+    worker.host.doc().hold_sets();
+    worker.send(Command::NewTab);
+    wait_until("its write", || worker.host.doc().waiting_sets() == 1);
+    let live = running(&worker.host).into_iter().map(|(t, _)| t);
+    let new = live
+        .into_iter()
+        .find(|t| !["t1", "t2", "t30"].contains(&t.as_str()));
+    let new = new.unwrap_or_else(|| panic!("no new terminal"));
+    let mut value = fixture("two-spaces");
+    let mut tab = value["spaces"][1]["tabs"][0].clone();
+    tab["id"] = json!("tbtheirs");
+    tab["root"] = json!({"id": "tbtheirs", "type": "row", "children": [
+        {"id": "ptheirs", "type": "block", "content": {"terminal": new}}]});
+    if let Some(tabs) = value["spaces"][1]["tabs"].as_array_mut() {
+        tabs.push(tab);
+    }
+    worker.host.doc().set_silent(value.clone());
+    worker.host.doc().release_sets();
+    std::thread::sleep(Duration::from_millis(700));
+    assert!(running(&worker.host).iter().any(|(t, _)| *t == new));
+    assert_eq!(worker.host.doc().doc().0, value, "placed once");
+}
+
+/// The official app labels a terminal with the tab the iPad made for it.
+/// Out of its tab and opened again, it still is one that ran before.
+#[test]
+fn issue_1960_a_terminal_opened_again_is_never_ended() {
+    let host = seeded("two-spaces");
+    host.set_live(&["t1", "t2", "t30", "t9"]);
+    host.doc().describe("t9", json!({"parent": "t1"}));
+    let worker = worker(host);
+    worker.send(Command::FocusAddress("t9".into()));
+    wait_until("t9 drawn", || {
+        tab_in_use(&worker).is_some_and(|panes| panes == ["t9"])
+    });
+    let tab = worker.space_tabs(0)[2]["id"].clone();
+    let labels = json!({"labels": {"herdr.tab": tab}});
+    worker.host.doc().describe("t9", labels);
+    worker.host.doc().set_external(fixture("two-spaces"));
+    wait_until("t9 in no space", || {
+        row(&worker).is_some_and(|row| row.doc.is_some_and(|doc| doc.unplaced.is_some()))
+    });
+    worker.host.doc().conflict_next(5);
+    worker.send(Command::FocusAddress("t9".into()));
+    wait_until("the notice", || {
+        worker.live().status.contains(CHANGED_ELSEWHERE)
+    });
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(running(&worker.host).len(), 4);
+}
+
+/// The layout cannot be read when the session starts, so every terminal has
+/// a tab. That was a guess: once the layout answers, the parked terminal is
+/// in no space again, stays on screen, and is not moved into the document.
+#[test]
+fn issue_1976_a_layout_read_late_moves_no_parked_terminal() {
+    let host = seeded("unreadable-root");
+    host.set_live(&["t1", "t2", "t30", "t9"]);
+    let worker = listed(host);
+    wait_until("a tab for each", || {
+        row(&worker).is_some_and(|row| row.tabs.len() == 4)
+    });
+    worker.send(Command::FocusAddress("t9".into()));
+    wait_until("t9 drawn", || {
+        tab_in_use(&worker).is_some_and(|panes| panes == ["t9"])
+    });
+    worker.host.doc().set_external(fixture("two-spaces"));
+    wait_until("the spaces", || selected(&worker).is_some());
+    std::thread::sleep(Duration::from_millis(700));
+    assert_eq!(local(&worker), Some(Vec::new()));
+    assert_eq!(selected(&worker).as_deref(), Some(crate::core::UNPLACED));
+    assert_eq!(tab_in_use(&worker), Some(vec!["t9".to_owned()]));
+    assert!(worker.host.doc().sets().is_empty(), "written");
+}
+
+/// The hosts of these tests stay as they are, however long a test takes:
+/// every terminal their document names is live (`ended_spaces`).
+#[test]
+fn a_seeded_document_is_not_written_by_itself() {
+    let worker = worker(seeded("two-spaces"));
+    std::thread::sleep(Duration::from_millis(900));
+    let sets = worker.host.doc().sets();
+    assert!(sets.is_empty(), "{sets:?}");
+}
