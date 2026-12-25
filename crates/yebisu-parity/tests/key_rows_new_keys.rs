@@ -96,6 +96,16 @@ fn issue_889_a_key_that_was_added_is_not_new_again() -> Result<()> {
     Ok(())
 }
 
+/// The file can have a key that its list does not name, from another build or
+/// by hand. A person who has the key needs no news of it.
+#[test]
+fn issue_889_a_key_on_the_row_is_not_new() -> Result<()> {
+    let mut file = old_file();
+    file["row"]["menu"] = json!(["page-up"]);
+    assert_eq!(read(&file)?.new_keys(ROW), [key("page-down")]);
+    Ok(())
+}
+
 /// A surface that is changed now has seen every key of this build.
 #[test]
 fn issue_889_a_change_now_remembers_todays_keys() -> Result<()> {
@@ -158,6 +168,12 @@ fn issue_889_a_later_builds_keys_stay_in_the_list() -> Result<()> {
         file["row"]["offered"] = damaged;
         assert_eq!(read(&file), Err(Error::Invalid("the key row")));
     }
+    // A full list takes no more names, or this build would refuse its own file.
+    file["row"]["offered"] = json!(vec!["x"; 1024]);
+    let mut full = read(&file)?;
+    full.apply(Edit::SeenNewKeys(ROW))?;
+    full.apply(insert(key("page-up")))?;
+    assert_eq!(decode(&encode(&full)?)?, full);
     file["row"]["offered"] = json!(vec!["x"; 1025]);
     assert_eq!(
         read(&file),

@@ -223,7 +223,9 @@ fn a_snippet_is_typed_and_then_return_is_a_key(cx: &mut TestAppContext) {
     press_row_key(&view, cx, "ctrl");
     press(&view, cx, ids[3]);
     assert_eq!(received(&replies), down(ClientKeyCode::Char('|'), CTRL));
+    assert_eq!(selected(&view, cx), Vec::<&str>::new());
     press_row_key(&view, cx, "ctrl");
+    assert_eq!(selected(&view, cx), ["ctrl"]);
     press(&view, cx, ids[1]);
     assert_eq!(received(&replies), typed("git log"));
     assert_eq!(selected(&view, cx), Vec::<&str>::new());

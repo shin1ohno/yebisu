@@ -358,6 +358,7 @@ fn a_reset_that_was_not_confirmed_is_forgotten(cx: &mut TestAppContext) {
     tap(cx, "key-rows-left");
     tap(cx, "key-rows-reset");
     tap(cx, "key-rows-key-esc");
+    tap(cx, "key-rows-reset");
     tap(cx, "key-rows-remove");
     tap(cx, "key-rows-reset");
     let changed = keys(&view, cx, Zone::Keys);
