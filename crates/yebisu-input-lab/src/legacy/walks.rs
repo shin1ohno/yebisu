@@ -95,7 +95,7 @@ fn topic(step: Step) -> usize {
         | Step::AcceptTwice
         | Step::AcceptPart
         | Step::Abandon
-        | Step::SwitchSource
+        | Step::Remark
         | Step::Told(_) => 3,
         Step::TapOpen(_) | Step::Menu | Step::MenuGone => 4,
         Step::TapClose | Step::TapField(_) | Step::TapTerminal => 5,
@@ -148,10 +148,11 @@ pub fn random(count: usize, seed: u64, longest: usize) -> Vec<String> {
     let mut random = Random(seed | 1);
     (0..count)
         .map(|index| {
+            let hardware = random.below(3) != 0;
             let start = Start {
                 report_all: random.below(4) == 0,
-                hardware: random.below(8) != 0,
-                tight: random.below(4) == 0,
+                hardware,
+                tight: !hardware && random.below(4) == 0,
                 timing: match random.below(6) {
                     0 => Timing::Queued,
                     1 => Timing::AtOnce,
@@ -208,13 +209,21 @@ pub fn calm_lines(limit: usize) -> Vec<String> {
 /// A shortest run to every combination of the last step's kind, its faults
 /// and the state in words, among the first `limit` states.
 pub fn outcomes(limit: usize) -> Vec<String> {
+    let glass = Start {
+        hardware: false,
+        ..DEFAULT
+    };
+    [DEFAULT, glass]
+        .into_iter()
+        .flat_map(|start| outcomes_from(start, limit))
+        .collect()
+}
+
+fn outcomes_from(start: Start, limit: usize) -> Vec<String> {
     let mut seen = HashSet::new();
     let mut known = HashSet::new();
     let mut lines = Vec::new();
-    let mut layer = vec![(
-        Sim::<Legacy>::new(DEFAULT.app(), DEFAULT.timing),
-        Vec::new(),
-    )];
+    let mut layer = vec![(Sim::<Legacy>::new(start.app(), start.timing), Vec::new())];
     while !layer.is_empty() && seen.len() < limit {
         let mut next = Vec::new();
         for (sim, path) in layer {
@@ -229,7 +238,11 @@ pub fn outcomes(limit: usize) -> Vec<String> {
                 let mut path: Vec<Step> = path.clone();
                 path.push(step);
                 if known.insert(format!("{} {faults:?} {words:?}", step.kind())) {
-                    lines.push(line(&format!("outcome-{}", lines.len()), DEFAULT, &path));
+                    lines.push(line(
+                        &format!("outcome-{}-{}", start.hardware, lines.len()),
+                        start,
+                        &path,
+                    ));
                 }
                 if faults.is_empty() && seen.insert(sim.clone()) {
                     next.push((sim, path));

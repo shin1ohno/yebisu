@@ -91,6 +91,9 @@ struct View {
     dirty: bool,
     /// `size`: whether a frame asked for the window's size since the dial.
     sized: bool,
+    /// A frame asked for the size the window has now. One that does not draw
+    /// the terminal asks for none.
+    asked: bool,
     needs_focus: bool,
     restore_keys: bool,
     /// `navigating`: a Herdr 1 command waits for its answer.
@@ -106,6 +109,7 @@ impl View {
             published: None,
             dirty: true,
             sized: false,
+            asked: true,
             needs_focus: false,
             restore_keys: false,
             navigating: false,

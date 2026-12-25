@@ -155,7 +155,10 @@ impl Legacy {
                 }
             }
             Handler::Port => {
-                if self.focus == Focus::Port
+                // forward_sheet/field.rs:82-85: a typed line break submits.
+                if self.focus == Focus::Port && text.contains(['\n', '\r']) {
+                    self.submit_forward(w);
+                } else if self.focus == Focus::Port
                     && let Some(port) = &mut self.forward
                 {
                     port.edit_port(range, text);
@@ -180,7 +183,9 @@ impl Legacy {
             }
             Handler::Palette => {
                 if let Some(session) = &mut self.palette.session {
-                    if session.native_ready && self.focus == Focus::Palette {
+                    // palette/field.rs:117-121: a line break refuses it all.
+                    let one_line = !text.contains(['\r', '\n']);
+                    if session.native_ready && self.focus == Focus::Palette && one_line {
                         session.field.edit_query(range, text, false, None);
                     }
                 } else if self.inherits_retired_palette(w.app) {

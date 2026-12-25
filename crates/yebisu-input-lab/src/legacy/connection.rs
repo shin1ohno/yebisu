@@ -85,6 +85,7 @@ impl Legacy {
             Step::Redial => self.start_connection(w),
             Step::Background => self.leave_front(w),
             Step::Return => self.return_front(w),
+            Step::Resize => self.view_mut().asked = false,
             // No menu of 2c5fd08 owns the keyboard (menus take no focus).
             Step::Menu | Step::MenuGone => {}
             _ => {}
@@ -112,7 +113,7 @@ impl Legacy {
     /// terminal_input.rs:173-179: whether the frame has the size asked for.
     fn sync_view(&mut self, app: &App) {
         let next = self.destination(app);
-        let sized = !(self.view().sized && app.waiting);
+        let sized = !(self.view().sized && self.view().asked && app.waiting);
         // Live::keyboard_report_all, cleared by a disconnect (live.rs:151).
         let report_all = app.report_all && app.link == Link::Up;
         self.input_mut().sync(next, sized, report_all);
@@ -126,6 +127,7 @@ impl Legacy {
         }
         if app.link != Link::Down && !self.view().navigating {
             self.view_mut().sized = true;
+            self.view_mut().asked = true;
         }
         self.sync_view(app);
     }
