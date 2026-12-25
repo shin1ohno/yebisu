@@ -126,13 +126,13 @@ final class HostTests: PageTestCase {
         return Seen(status: first.identifier)
     }
 
-    /// Types the code, as a person without a camera pastes it.
+    /// Hands the code to the app as it starts, in place of the camera. Typing it
+    /// took this Simulator longer than the minute for which a code is good: its
+    /// first keyboard alone needs a quarter of that.
     @MainActor
     private func pair(with link: String, in app: XCUIApplication) -> Seen {
-        let field = reach(QA.code, in: app)
-        field.tap()
-        field.typeText(link)
-        reach(QA.pair, in: app).tap()
+        app.launchArguments += ["-pairLink", link]
+        app.launch()
         let label = see(QA.digits, in: app).label
         keepScreenshot("host-digits")
         return Seen(digits: label)

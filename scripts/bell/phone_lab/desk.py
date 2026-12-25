@@ -47,7 +47,7 @@ def take(path: Path, patience: float, is_alive: Callable[[], bool]) -> Json:
 class Desk:
     """The script's side. One order at a time."""
 
-    def __init__(self, folder: Path, patience: float = 120):
+    def __init__(self, folder: Path, patience: float = 240):
         self.folder, self.patience = folder, patience
         self.number = 0
         self.is_alive: Callable[[], bool] = lambda: True
