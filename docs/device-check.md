@@ -1263,6 +1263,19 @@ shows. Use a hardware keyboard unless the row says otherwise.
 - [ ] #269: note the public key in Settings > Hosts and keys, tap Erase keys and
       hosts and confirm, delete and reinstall yebisu. The key shown is a new one.
       Do this on an iPad whose hosts you can add again.
+- [ ] #1140, #275, #700: type `おはよう` in the middle of a shell line. The
+      marked text stands on the cells it keeps after Return, the caret moves in
+      it with the arrow keys, the text after it moves aside, and the candidate
+      window stays under the clause.
+- [ ] #239: with the 2-Set Korean keyboard, on the hardware and on the software
+      keyboard, type `F12` in ABC, switch to Korean and type `가`. Expect
+      `F12가`, not `F12ㄱㅏ` or `F12ㄱ가`; note the callbacks if it fails.
+- [ ] #1252: with Zhuyin type Control-comma, and again with Pinyin and
+      Japanese. Note whether iPadOS types `，` in a text field of another app,
+      and what `cat -v` shows in yebisu.
+- [ ] #1217: press Globe-F and Globe-Control-Left with the terminal focused and
+      `cat -v` running. The window goes full screen and tiles; `cat -v` shows
+      nothing.
 
 ## Pointer selection from the issue list (owner, physical iPad)
 
