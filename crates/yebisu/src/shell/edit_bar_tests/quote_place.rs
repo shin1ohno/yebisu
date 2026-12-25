@@ -5,6 +5,7 @@ use crate::{
     app::Smoke,
     handoff::Payload,
     handoff_view::touch_selection_fixture::{clipboard, range, ready, received, touch},
+    settings::look::InterfaceText,
 };
 use gpui::{
     Entity, Modifiers, MouseButton, TestAppContext, TouchPhase, VisualTestContext, px, size,
@@ -314,4 +315,51 @@ fn issue_1110_a_selection_that_is_too_long_says_so(cx: &mut TestAppContext) {
             "The selection is too long to quote"
         );
     });
+}
+
+/// Every width a window can give the bar, with the design's text and the
+/// largest: Quote and Paste image never push Cancel out of the bar.
+#[gpui::test]
+fn issue_1110_cancel_is_in_view_at_every_width_and_text_size(cx: &mut TestAppContext) {
+    let (view, cx, _wire) = showing(cx, "quote-widths", &[(5, "done")]);
+    let mut wrong = Vec::new();
+    for points in [None, Some(18.)] {
+        let mut quoted = false;
+        for width in (340..1200).step_by(10) {
+            cx.simulate_resize(size(px(width as f32), px(1000.)));
+            cx.run_until_parked();
+            view.update(cx, |this, cx| {
+                this.look.interface_text = points
+                    .and_then(InterfaceText::from_points)
+                    .unwrap_or_default();
+                cx.notify();
+            });
+            ready(&view, cx);
+            view.update(cx, |this, cx| this.select_shown(cx));
+            cx.run_until_parked();
+            let bar = cx.debug_bounds("edit-bar");
+            let cancel = cx.debug_bounds("edit-bar-cancel");
+            let quote = cx.debug_bounds("edit-bar-quote");
+            let given = view.read_with(cx, |this, _| this.shell.edit_bar.available_width);
+            let (Some(bar), Some(cancel)) = (bar, cancel) else {
+                panic!("no bar at {width}");
+            };
+            let optional = quote.is_some() || cx.debug_bounds("edit-bar-paste-image").is_some();
+            // Without the two, a very narrow bar scrolls.
+            if optional && cancel.right() > bar.right() {
+                wrong.push((points, width, given, cancel.right() - bar.right()));
+            }
+            if quote.is_none() {
+                // Quote's label, its padding and its rule did not fit.
+                let room = px(given.unwrap_or_default() - 20.) - (cancel.right() - bar.left());
+                assert!(
+                    room < px(110.),
+                    "{points:?} {width}: room for Quote, {room}"
+                );
+            }
+            quoted |= quote.is_some();
+        }
+        assert!(quoted, "{points:?}: Quote is never on the bar");
+    }
+    assert_eq!(wrong, []);
 }

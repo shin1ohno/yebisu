@@ -13,6 +13,7 @@ use super::{
     ChromeState, EntryAction, EntryPoint, Place,
     style::{color, metric, radius, shadow, weight},
     tab_row::icons::Icon,
+    text_size::text_width,
 };
 use crate::app::Smoke;
 use gpui::{AnyElement, Context, Role, Window, anchored, div, prelude::*, px, rgb};
@@ -31,9 +32,9 @@ pub(crate) const EDIT_BAR_HEIGHT: f32 = metric::TOUCH;
 
 const COPY_HINT: &str = "⌘C copies";
 const ELLIPSIS: char = '…';
-// Estimated button widths at the design's 16 px padding, used only to decide
-// whether Paste image and Quote still fit one row (plan v2 7.10, narrow
-// widths).
+// Estimated button widths at the design's 16 px padding, until a frame has
+// measured them (`measure`). They decide whether Paste image and Quote still
+// fit one row (plan v2 7.10, narrow widths).
 const COPY_WIDTH: f32 = 64.0;
 const COPY_ONE_LINE_WIDTH: f32 = 140.0;
 pub(crate) const COPY_ONE_LINE_LABEL: &str = "Copy as One Line";
@@ -48,6 +49,8 @@ const BAR_TOP: f32 = 4.0;
 pub(crate) struct EditBarState {
     /// Width the frame offers the bar; `None` until the frame reports it.
     available_width: Option<f32>,
+    /// How wide each button draws; empty until a frame measured them.
+    widths: Vec<(EditBarItem, f32)>,
     /// The touch range the bar was placed next to (`place`).
     held: Option<place::HeldRange>,
     /// Every button whose click handler ran, in order (tests only).
@@ -98,6 +101,32 @@ impl EditBarItem {
             Self::PasteImage => PASTE_IMAGE_WIDTH,
             Self::Cancel => EDIT_BAR_HEIGHT,
         }
+    }
+}
+
+/// How wide each button draws now: the interface text size is a setting, and
+/// the font is the device's.
+fn measure(window: &Window) -> Vec<(EditBarItem, f32)> {
+    [
+        EditBarItem::Copy,
+        EditBarItem::CopyOneLine,
+        EditBarItem::Quote,
+        EditBarItem::Paste,
+        EditBarItem::PasteImage,
+    ]
+    .into_iter()
+    .map(|item| {
+        let label = text_width(item.label(), weight::MEDIUM, window);
+        (item, label + 2. * metric::SIDE)
+    })
+    .collect()
+}
+
+impl EditBarState {
+    /// The measured width of a button; Cancel is an icon, always as wide.
+    fn width_of(&self, item: EditBarItem) -> f32 {
+        let measured = self.widths.iter().find(|(measured, _)| *measured == item);
+        measured.map_or_else(|| item.width(), |(_, width)| *width)
     }
 }
 
@@ -164,16 +193,20 @@ pub(crate) struct EditBarFit {
 
 #[cfg(test)]
 pub(crate) fn edit_bar_fit(selecting: bool, width: f32) -> EditBarFit {
-    fit(edit_bar_items(selecting), width)
+    fit(edit_bar_items(selecting), width, EditBarItem::width)
 }
 
 /// One row at `width`: in a narrow bar Paste image, then Quote, remain in the
 /// `…` menu only.
-fn fit(mut shown: Vec<EditBarItem>, width: f32) -> EditBarFit {
+fn fit(
+    mut shown: Vec<EditBarItem>,
+    width: f32,
+    width_of: impl Fn(EditBarItem) -> f32,
+) -> EditBarFit {
     let mut overflow = Vec::new();
     for item in [EditBarItem::PasteImage, EditBarItem::Quote] {
         let needed = BAR_MARGIN * 2.0
-            + shown.iter().map(|item| item.width()).sum::<f32>()
+            + shown.iter().map(|item| width_of(*item)).sum::<f32>()
             + metric::LINE * shown.len().saturating_sub(1) as f32;
         if width >= needed {
             break;
@@ -208,8 +241,11 @@ impl Smoke {
     }
 
     /// The frame reports the width it can give the bar (`None` clears it).
-    pub(crate) fn set_edit_bar_width(&mut self, width: Option<f32>) {
+    pub(crate) fn set_edit_bar_width(&mut self, width: Option<f32>, window: &Window) {
         self.shell.edit_bar.available_width = width;
+        if self.is_selecting() {
+            self.shell.edit_bar.widths = measure(window);
+        }
     }
 
     /// The status line for the selection, or `None` when typing is not paused.
@@ -232,7 +268,10 @@ impl Smoke {
         }
         let items = quote::items(selecting, self.offers_quote());
         let items = match self.shell.edit_bar.available_width {
-            Some(width) => fit(items, width).shown,
+            Some(width) => {
+                let bar = &self.shell.edit_bar;
+                fit(items, width, |item| bar.width_of(item)).shown
+            }
             None => items,
         };
         let origin = self.edit_bar_origin(&items);
