@@ -9,7 +9,7 @@
 )]
 use crate::photos::PhotoFailure;
 use block2::RcBlock;
-use objc2::rc::Retained;
+use objc2::rc::{Retained, autoreleasepool};
 use objc2_foundation::{NSData, NSError, NSItemProvider, NSProgress, NSString, NSURL};
 use objc2_ui_kit::{UIImage, UIPasteboard};
 use std::{
@@ -266,7 +266,14 @@ impl Copied {
 /// A picture that yebisu cannot decode (HEIC) as a JPEG of the best quality,
 /// which says how to turn it. `pixels` and `limit` are the most that it may
 /// have and take. The system decodes it only after its size was checked.
+///
+/// A worker has no run loop that empties its autorelease pool, and UIKit puts
+/// the decoded pixels there: hundreds of megabytes that would stay.
 pub fn jpeg(bytes: &[u8], pixels: u64, limit: usize) -> Result<Vec<u8>, PhotoFailure> {
+    autoreleasepool(|_| decoded(bytes, pixels, limit))
+}
+
+fn decoded(bytes: &[u8], pixels: u64, limit: usize) -> Result<Vec<u8>, PhotoFailure> {
     let image =
         UIImage::imageWithData(&NSData::with_bytes(bytes)).ok_or(PhotoFailure::Unsupported)?;
     // SAFETY: plain values of an image that nobody changes.
