@@ -80,6 +80,7 @@ impl Smoke {
         if phase != AppLifecyclePhase::Active && phase != AppLifecyclePhase::Foreground {
             self.end_unfinished_presses(cx);
         }
+        self.actions.away_at = Some(cx.background_executor().now());
         self.input_transition(|this| this.lifecycle_inner(phase, connections, cx));
         if phase == AppLifecyclePhase::Active {
             self.terminal.session_returned();

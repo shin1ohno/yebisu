@@ -54,14 +54,13 @@ impl Smoke {
         }
         self.release_arrow_key(cx);
         self.actions.held_key.leave();
-        self.actions.left_at = Some(cx.background_executor().now());
     }
 
-    /// Whether the app left the front after `began`: a press from then is over
+    /// Whether the app was away after `began`: a press from then is over
     /// although nobody saw its end (the narrow window's arrows,
     /// `shell/key_band/hold.rs`).
     pub(crate) fn left_since(&self, began: Instant) -> bool {
-        self.actions.left_at.is_some_and(|left| left > began)
+        self.actions.away_at.is_some_and(|away| away > began)
     }
 }
 

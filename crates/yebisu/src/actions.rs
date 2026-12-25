@@ -23,8 +23,9 @@ pub(crate) struct Actions {
     pub terminal_priority: bool,
     pub consumed: BTreeSet<String>,
     pub held_key: crate::terminal_controls::unfinished::HeldKey,
-    /// When the app left the front last: every press from before is over.
-    pub left_at: Option<std::time::Instant>,
+    /// When the app was away from the front last, its return included: every
+    /// press from before is over.
+    pub away_at: Option<std::time::Instant>,
     pub herdr_prefix: bool,
     pub use_server_keybindings: bool,
     pub host_keys: herdr_keys::HostKeys,
@@ -66,7 +67,7 @@ impl Default for Actions {
             terminal_priority: false,
             consumed: BTreeSet::new(),
             held_key: crate::terminal_controls::unfinished::HeldKey::default(),
-            left_at: None,
+            away_at: None,
             herdr_prefix: false,
             use_server_keybindings: true,
             host_keys: herdr_keys::HostKeys::default(),
