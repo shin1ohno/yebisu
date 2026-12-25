@@ -123,7 +123,7 @@ python3 scripts/ux-lab/web/build.py --name web [--commit REV] [--quick] --out $W
 python3 scripts/ux-lab/web/site.py --app $W/app --out $W/site
 node scripts/ux-lab/web/tools/posters.js $W/site        # the page's two pictures
 node scripts/ux-lab/web/tools/tour.js $W/site $W/tour chromium new
-node scripts/ux-lab/web/tools/stacks.js $W/site $W/link  # after a --quick build
+node scripts/ux-lab/web/tools/stacks.js $W/site $W/link  # is link.py's list right?
 ```
 
 - `tree.py` turns a copy of the app into the browser tree. `cfg(ux_web)` joins
