@@ -296,6 +296,11 @@ pub fn ids() -> impl Iterator<Item = u32> {
     (0..id(ALL.len())).chain(EXTRA_FIRST..EXTRA_FIRST + id(EXTRA.len()))
 }
 
+/// The names of every built-in key, in the order of `ids`.
+pub fn names() -> impl Iterator<Item = &'static str> {
+    ids().filter_map(|id| by_id(id).map(|key| key.name))
+}
+
 /// The id of the built-in key that has `name`.
 pub fn id_of(name: &str) -> Option<u32> {
     ids().find(|&id| by_id(id).is_some_and(|key| key.name == name))
