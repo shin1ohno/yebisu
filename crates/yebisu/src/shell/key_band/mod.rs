@@ -20,6 +20,7 @@ pub(crate) mod bar;
 mod custom;
 #[cfg(not(test))]
 mod hardware;
+mod hold;
 pub(crate) mod keys;
 pub(crate) mod quick;
 pub(crate) mod sync;
@@ -172,7 +173,7 @@ fn group(app: &Smoke, keys: Vec<bar::Item>, cx: &mut Context<Smoke>) -> Div {
         .items_center()
         .gap(px(2.0))
         .p(px(4.0))
-        .rounded(px(GROUP_RADIUS))
+        .rounded(crate::shell::style::radius::of(GROUP_RADIUS))
         .bg(rgb(color::RAISED))
         .children(keys.into_iter().filter_map(|key| match key {
             bar::Item::Key(key) => Some(button(app, key, cx)),
@@ -188,7 +189,7 @@ fn button(app: &Smoke, key: bar::Button, cx: &mut Context<Smoke>) -> AnyElement 
         .flex_none()
         .w(px(key.width()))
         .h(px(KEY_HEIGHT))
-        .rounded(px(KEY_RADIUS))
+        .rounded(crate::shell::style::radius::of(KEY_RADIUS))
         .items_center()
         .justify_center()
         .text_points(KEY_TEXT)
@@ -238,6 +239,9 @@ fn bind_button(button: Div, key: &bar::Button, cx: &mut Context<Smoke>) -> State
             cx.stop_propagation();
             app.press_compact_key(action, window, cx);
         }))
+        .when(hold::repeats(action), |key| {
+            key.child(hold::layer(action, cx))
+        })
 }
 
 fn hide_above_sheet(target: Stateful<Div>) -> impl IntoElement {
@@ -592,6 +596,10 @@ impl Smoke {
 pub(crate) mod bar_tests;
 #[cfg(test)]
 mod custom_tests;
+#[cfg(test)]
+mod hide_tap_tests;
+#[cfg(test)]
+mod hold_tests;
 #[cfg(test)]
 mod pager_room_tests;
 #[cfg(test)]

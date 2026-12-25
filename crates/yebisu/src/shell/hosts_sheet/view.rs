@@ -10,7 +10,7 @@ use super::{
 use crate::shell::text_size::TextPoints as _;
 use crate::{
     app::Smoke,
-    layout::SIDEBAR_WIDTH,
+    layout::{SIDEBAR_WIDTH, SidebarSide},
     settings::key_ops::State,
     setup::Job,
     shell::{
@@ -69,7 +69,7 @@ pub(crate) fn button(
         .items_center()
         .justify_center()
         .flex_shrink_0()
-        .rounded(px(radius::CONTROL))
+        .rounded(radius::of(radius::CONTROL))
         .bg(rgb(if primary && enabled {
             color::ACCENT
         } else {
@@ -202,14 +202,19 @@ impl Smoke {
                 })),
             );
         }
+        let side = self.look.sidebar_side;
         let sidebar = div()
+            .debug_selector(|| "first-run-sidebar".into())
             .w(px(sidebar_width))
             .h_full()
             .flex_shrink_0()
             .flex()
             .flex_col()
             .bg(rgb(color::SURFACE))
-            .border_r_1()
+            .map(|sidebar| match side {
+                SidebarSide::Left => sidebar.border_r_1(),
+                SidebarSide::Right => sidebar.border_l_1(),
+            })
             .border_color(rgb(color::RAISED))
             .child(
                 div()
@@ -257,6 +262,7 @@ impl Smoke {
                 .id("first-run")
                 .size_full()
                 .flex()
+                .when(side == SidebarSide::Right, |row| row.flex_row_reverse())
                 .bg(rgb(color::BACKGROUND))
                 .text_color(rgb(color::TEXT))
                 .track_focus(&self.focus)
@@ -332,7 +338,7 @@ impl Smoke {
                     .text_color(rgb(color::TEXT))
                     .border_1()
                     .border_color(rgb(color::RAISED))
-                    .rounded(px(radius::SHEET))
+                    .rounded(radius::of(radius::SHEET))
                     .shadow(vec![shadow::SHEET.box_shadow()])
                     .overflow_hidden()
                     .child(body),
@@ -404,7 +410,7 @@ impl Smoke {
                     .truncate()
                     .px(px(KEY_PADDING_X))
                     .py(px(KEY_PADDING_Y))
-                    .rounded(px(radius::CONTROL))
+                    .rounded(radius::of(radius::CONTROL))
                     .border_1()
                     .border_color(rgb(color::RAISED))
                     .bg(rgb(color::BACKGROUND))
@@ -617,7 +623,7 @@ impl Smoke {
             .h(px(HOST_CONTROL_HEIGHT))
             .px(px(metric::INSET))
             .overflow_hidden()
-            .rounded(px(radius::CONTROL))
+            .rounded(radius::of(radius::CONTROL))
             .border_1()
             .border_color(rgb(border(self.host_field_active(window))))
             .bg(rgb(color::BACKGROUND))
@@ -726,7 +732,7 @@ impl Smoke {
                     .flex()
                     .flex_col()
                     .gap(px(metric::INLINE_GAP))
-                    .rounded(px(radius::CARD))
+                    .rounded(radius::of(radius::CARD))
                     .border_1()
                     .border_color(rgb(color::RAISED))
                     .child(
@@ -882,7 +888,7 @@ impl Smoke {
             .flex_col()
             .gap_1()
             .p(px(metric::INSET))
-            .rounded(px(radius::CONTROL))
+            .rounded(radius::of(radius::CONTROL))
             .border_1()
             .border_color(rgb(color::RED))
             .children(lines.into_iter().map(|line| div().child(line)))

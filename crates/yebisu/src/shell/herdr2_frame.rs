@@ -35,6 +35,12 @@ impl Herdr2State {
             .map_or(HERDR2_SESSION, String::as_str)
     }
 
+    /// The machine chosen in an open New space.
+    #[cfg(test)]
+    pub(crate) fn new_space_host(&self) -> Option<&str> {
+        self.new_space.as_ref()?.chosen_host()
+    }
+
     /// The space was removed: a reconnect must not select it again.
     pub(crate) fn forget_session(&mut self, host: &str, session: &str) {
         if self

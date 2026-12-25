@@ -37,7 +37,7 @@ impl Smoke {
                 .flex()
                 .items_center()
                 .gap(px(metric::INLINE_GAP))
-                .rounded(px(radius::EDIT_BAR))
+                .rounded(radius::of(radius::EDIT_BAR))
                 .bg(rgb(color::RAISED))
                 .shadow(vec![shadow::EDIT_BAR.box_shadow()])
                 .role(Role::Button)

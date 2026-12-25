@@ -43,6 +43,15 @@ fn run_action(view: &Entity<Smoke>, cx: &mut VisualTestContext, command: Command
     });
 }
 
+/// Close Tab, and Close in the question it asks (F25).
+fn close_tab(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
+    run_action(view, cx, Command::CloseTab);
+    view.update(cx, |this, _| {
+        this.confirm_close()
+            .unwrap_or_else(|error| panic!("confirm: {error}"));
+    });
+}
+
 fn open_session(
     view: &Entity<Smoke>,
     cx: &mut VisualTestContext,
@@ -189,7 +198,7 @@ fn herdr2_tab_row_matches_herdr1(cx: &mut TestAppContext) {
             .iter()
             .any(|tab| tab.id == before && tab.active)
     });
-    run_action(&view, cx, Command::CloseTab);
+    close_tab(&view, cx);
     wait_for(&view, cx, "first tab closed", |this| {
         let tabs = this.core_tabs();
         tabs.len() == 1 && tabs[0].id != before
@@ -443,7 +452,7 @@ fn issue_1536_closing_a_new_tab_shows_the_tab_it_was_opened_from(cx: &mut TestAp
     select(cx, &tabs[0]);
     run_action(&view, cx, Command::Tab);
     wait_for(&view, cx, "D", |this| this.core_tabs().len() == 4);
-    run_action(&view, cx, Command::CloseTab);
+    close_tab(&view, cx);
     wait_for(&view, cx, "D closed", |this| this.core_tabs().len() == 3);
     assert_eq!(
         view.read_with(cx, |this, _| active(this)),
@@ -455,7 +464,7 @@ fn issue_1536_closing_a_new_tab_shows_the_tab_it_was_opened_from(cx: &mut TestAp
     let d = view.read_with(cx, |this, _| active(this));
     run_action(&view, cx, Command::Tab);
     wait_for(&view, cx, "E", |this| this.core_tabs().len() == 5);
-    run_action(&view, cx, Command::CloseTab);
+    close_tab(&view, cx);
     wait_for(&view, cx, "E closed", |this| this.core_tabs().len() == 4);
     assert_eq!(view.read_with(cx, |this, _| active(this)), d);
     // B is in use when D closes: B stays.
@@ -481,7 +490,7 @@ fn issue_1536_closing_a_new_tab_shows_the_tab_it_was_opened_from(cx: &mut TestAp
             .unwrap_or_else(|error| panic!("close A: {error}"));
     });
     wait_for(&view, cx, "A closed", |this| this.core_tabs().len() == 3);
-    run_action(&view, cx, Command::CloseTab);
+    close_tab(&view, cx);
     wait_for(&view, cx, "F closed", |this| this.core_tabs().len() == 2);
     assert_eq!(
         view.read_with(cx, |this, _| active(this)),

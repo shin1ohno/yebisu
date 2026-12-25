@@ -1,8 +1,13 @@
-//! A scene as GPUI elements filling the reserved region. Each node carries the
-//! debug selector `mod-node-{index}`; nodes with a callback take taps, and the
-//! region takes keys for the node the last tap focused.
-use super::{Kind, Scene, Style};
-use gpui::{AnyElement, App, Div, FocusHandle, Role, Stateful, Window, div, prelude::*, px, rgb};
+//! A mod region as GPUI elements. Each node carries the debug selector
+//! `mod-node-{index}`; nodes with a callback take taps, and the region takes
+//! keys for the node the last tap focused.
+mod list;
+
+use super::{Kind, ModViewState, Scene, SceneNode, Style, notice};
+use gpui::{
+    AnyElement, App, Div, FocusHandle, Keystroke, OperatingSystem, Role, Stateful, Window, div,
+    prelude::*, px, rgba,
+};
 use std::rc::Rc;
 
 /// What the drawn region reports to its owner.
@@ -10,20 +15,34 @@ use std::rc::Rc;
 pub(crate) enum Hit {
     /// A tap on node `index`, the innermost node with a callback under it.
     Tap(usize),
-    /// A key while the region has focus (`Keystroke::key`).
+    /// A key while the region has focus, with its modifiers (`cmd-f`).
     Key(String),
 }
 
 /// The owner's handler; it decides whether a hit becomes an event.
 pub(crate) type Route = Rc<dyn Fn(Hit, &mut Window, &mut App)>;
 
-/// The dimmed region while the line is down (design decision 7).
+/// The dimmed scene while the line is down (design decision 7) or the latest
+/// publication was refused.
 const FADED_OPACITY: f32 = 0.4;
 
-/// The region `mod-slot`, sized by its parent, with the scene's root inside.
-pub(crate) fn slot(scene: &Scene, faded: bool, focus: &FocusHandle, route: Route) -> AnyElement {
-    let root = node_element(scene, scene.root, faded, focus, &route);
-    let keys = route;
+/// The region `mod-slot`, sized by its parent: the scene's root, and one
+/// line when the latest publication was refused.
+pub(crate) fn slot(state: &ModViewState, focus: &FocusHandle, route: Route) -> AnyElement {
+    let inert = state.inert();
+    let scene = state.scene.as_deref();
+    let root = scene.and_then(|scene| {
+        let painter = Painter {
+            scene,
+            inert,
+            focus,
+            route: &route,
+        };
+        painter.node(scene.root, Room::REGION)
+    });
+    let notice = state
+        .notice()
+        .map(|words| notice::line(words, scene.is_some()));
     div()
         .id("mod-slot")
         .debug_selector(|| "mod-slot".into())
@@ -31,56 +50,116 @@ pub(crate) fn slot(scene: &Scene, faded: bool, focus: &FocusHandle, route: Route
         .size_full()
         .overflow_hidden()
         .track_focus(focus)
-        .when(faded, |region| region.opacity(FADED_OPACITY))
-        .when(!faded, |region| {
+        // A press never takes focus from the terminal by itself: only a tap
+        // on a node with a key callback moves it (`Painter::node`).
+        .on_any_mouse_down(|_, window, _| window.prevent_default())
+        .when(!inert, |region| {
             region.on_key_down(move |event, window, cx| {
-                keys(Hit::Key(event.keystroke.key.clone()), window, cx);
+                route(Hit::Key(key_name(&event.keystroke)), window, cx);
             })
         })
-        .children(root)
+        .child(
+            div()
+                .size_full()
+                .when(inert, |scene| scene.opacity(FADED_OPACITY))
+                .children(root),
+        )
+        .children(notice)
         .into_any_element()
 }
 
-fn node_element(
-    scene: &Scene,
-    index: usize,
-    faded: bool,
-    focus: &FocusHandle,
-    route: &Route,
-) -> Option<AnyElement> {
-    let node = scene.node(index)?;
-    let mut element = div()
-        .id(("mod-node", index))
-        .debug_selector(move || format!("mod-node-{index}"));
-    element = match node.kind {
-        Kind::Row => element.flex().flex_row(),
-        Kind::Column => element.flex().flex_col(),
-        Kind::Button => element
-            .role(Role::Button)
-            .aria_label(node.text.clone().unwrap_or_default()),
-        Kind::Div | Kind::Text => element,
+/// The keystroke in GPUI's spelling, the same on every host of this client.
+fn key_name(keystroke: &Keystroke) -> String {
+    keystroke.unparse(OperatingSystem::Ios)
+}
+
+/// What a node's parent gives it to size itself in.
+#[derive(Clone, Copy)]
+struct Room {
+    /// The parent has a height of its own, not its content's.
+    definite: bool,
+    kind: Kind,
+    /// The parent centres its children instead of stretching them.
+    center: bool,
+}
+
+impl Room {
+    const REGION: Self = Self {
+        definite: true,
+        kind: Kind::Div,
+        center: false,
     };
-    element = styled(element, &node.style);
-    if let Some(text) = &node.text {
-        element = element.child(text.clone());
+
+    /// Whether `style` gives a node here a height that is not its content's.
+    fn gives_height(self, style: &Style) -> bool {
+        style.height.is_some()
+            || self.definite
+                && (style.fill
+                    || match self.kind {
+                        Kind::Column => style.grow,
+                        Kind::Row => !self.center,
+                        _ => false,
+                    })
     }
-    for &child in &node.children {
-        element = element.children(node_element(scene, child, faded, focus, route));
+
+    fn inside(self, node: &SceneNode) -> Self {
+        Self {
+            // A list's content is as high as its rows.
+            definite: node.kind != Kind::List && self.gives_height(&node.style),
+            kind: node.kind,
+            center: node.style.center,
+        }
     }
-    if !faded && (node.click.is_some() || node.key.is_some()) {
-        let route = route.clone();
-        let focus = focus.clone();
-        let takes_keys = node.key.is_some();
-        element = element.on_click(move |_, window, cx| {
-            // The innermost node with a callback is the target (R5).
-            cx.stop_propagation();
-            if takes_keys {
-                focus.focus(window, cx);
-            }
-            route(Hit::Tap(index), window, cx);
-        });
+}
+
+struct Painter<'a> {
+    scene: &'a Scene,
+    inert: bool,
+    focus: &'a FocusHandle,
+    route: &'a Route,
+}
+
+impl Painter<'_> {
+    fn node(&self, index: usize, room: Room) -> Option<AnyElement> {
+        let node = self.scene.node(index)?;
+        let mut element = div()
+            .id(("mod-node", index))
+            .debug_selector(move || format!("mod-node-{index}"));
+        element = match node.kind {
+            Kind::Row => element.flex().flex_row(),
+            Kind::Column => element.flex().flex_col(),
+            Kind::Button => element
+                .role(Role::Button)
+                .aria_label(node.text.clone().unwrap_or_default()),
+            Kind::Div | Kind::Text | Kind::List => element,
+        };
+        element = styled(element, &node.style);
+        if let Some(text) = &node.text {
+            element = element.child(text.clone());
+        }
+        let children = node
+            .children
+            .iter()
+            .map(|&child| self.node(child, room.inside(node)));
+        element = match &node.list {
+            Some(list) => list::rows(element, index, list, &node.style, room, children),
+            None => element.children(children.flatten()),
+        };
+        if !self.inert && (node.click.is_some() || node.key.is_some()) {
+            let route = self.route.clone();
+            let focus = self.focus.clone();
+            let takes_keys = node.key.is_some();
+            element = element.on_click(move |_, window, cx| {
+                // The innermost node with a callback is the target (R5).
+                cx.stop_propagation();
+                if takes_keys {
+                    focus.focus(window, cx);
+                }
+                route(Hit::Tap(index), window, cx);
+            });
+        }
+        Some(element.into_any_element())
     }
-    Some(element.into_any_element())
 }
 
 fn styled(mut element: Stateful<Div>, style: &Style) -> Stateful<Div> {
@@ -109,10 +188,10 @@ fn styled(mut element: Stateful<Div>, style: &Style) -> Stateful<Div> {
         element = element.gap(px(style.gap));
     }
     if let Some(background) = style.background {
-        element = element.bg(rgb(background));
+        element = element.bg(rgba(background));
     }
     if let Some(color) = style.color {
-        element = element.text_color(rgb(color));
+        element = element.text_color(rgba(color));
     }
     element
 }

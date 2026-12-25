@@ -7372,6 +7372,7 @@ dependencies = [
  "herdr-uikit",
  "image",
  "libc",
+ "memchr",
  "objc2",
  "objc2-foundation",
  "objc2-ui-kit",

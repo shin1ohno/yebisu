@@ -1,0 +1,216 @@
+//! A held arrow of the compact row (review 9912453374), through GPUI's real
+//! recognizer for a finger and its mouse dispatch for a pointer.
+use super::tests::{float_keyboard, install, wait_for_terminal};
+use crate::{app::Smoke, mock_peer};
+use gpui::{
+    Entity, Modifiers, MouseButton, Pixels, Point, TestAppContext, TouchEvent, TouchId, TouchPhase,
+    VisualTestContext, point, px, size,
+};
+use sheprd_client::protocol::{ClientKeyCode, ClientKeyKind, ClientMessage, ClientPaneInputEvent};
+use std::{sync::mpsc::Receiver, time::Duration};
+
+const LEFT: &str = "key-band-left";
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum By {
+    Finger,
+    Pointer,
+}
+
+fn compact(
+    cx: &mut TestAppContext,
+) -> (
+    Entity<Smoke>,
+    &mut VisualTestContext,
+    Receiver<ClientMessage>,
+) {
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    cx.simulate_resize(size(px(340.), px(900.)));
+    let (client, replies) =
+        mock_peer::connect_recorded(1).unwrap_or_else(|error| panic!("{error}"));
+    view.update(cx, |app, _| install(app, client));
+    wait_for_terminal(&view, cx);
+    float_keyboard(&view, cx);
+    wait_for_terminal(&view, cx);
+    cx.update(|window, cx| {
+        view.update(cx, |app, cx| app.terminal_focus.focus(window, cx));
+    });
+    // The arrows are past the right edge of the scrolling row.
+    let away = center(cx).x - px(170.);
+    let position = cx
+        .debug_bounds("key-band-esc")
+        .unwrap_or_else(|| panic!("the compact row is absent"))
+        .center();
+    cx.simulate_event(gpui::ScrollEvent {
+        position,
+        delta: gpui::ScrollDelta::Pixels(point(-away, px(0.))),
+        modifiers: Modifiers::none(),
+        touch_phase: TouchPhase::Started,
+        source: gpui::ScrollSource::Touch,
+    });
+    cx.run_until_parked();
+    let shown = center(cx).x;
+    assert!(shown > px(24.) && shown < px(316.), "{LEFT} is at {shown}");
+    lefts(&replies);
+    (view, cx, replies)
+}
+
+fn center(cx: &mut VisualTestContext) -> Point<Pixels> {
+    cx.debug_bounds(LEFT)
+        .unwrap_or_else(|| panic!("{LEFT} is absent"))
+        .center()
+}
+
+fn touch(cx: &mut VisualTestContext, phase: TouchPhase, position: Point<Pixels>) {
+    cx.simulate_event(TouchEvent {
+        id: TouchId(9),
+        phase,
+        position,
+        predicted_position: None,
+        force: None,
+    });
+    cx.run_until_parked();
+}
+
+fn down(cx: &mut VisualTestContext, by: By, at: Point<Pixels>) {
+    match by {
+        By::Finger => touch(cx, TouchPhase::Started, at),
+        By::Pointer => {
+            cx.simulate_mouse_move(at, None, Modifiers::default());
+            cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
+        }
+    }
+}
+
+fn drag(cx: &mut VisualTestContext, by: By, at: Point<Pixels>) {
+    match by {
+        By::Finger => touch(cx, TouchPhase::Moved, at),
+        By::Pointer => cx.simulate_mouse_move(at, Some(MouseButton::Left), Modifiers::default()),
+    }
+}
+
+fn up(cx: &mut VisualTestContext, by: By, at: Point<Pixels>) {
+    match by {
+        By::Finger => touch(cx, TouchPhase::Ended, at),
+        By::Pointer => cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::default()),
+    }
+}
+
+fn pass(cx: &mut VisualTestContext, ms: u64) {
+    cx.executor().advance_clock(Duration::from_millis(ms));
+    cx.run_until_parked();
+}
+
+/// The Left presses the peer got since the last call; any other input fails.
+fn lefts(replies: &Receiver<ClientMessage>) -> usize {
+    let mut count = 0;
+    while let Ok(message) = replies.recv_timeout(Duration::from_millis(150)) {
+        if let ClientMessage::ClientShellPaneInput { events, .. } = message {
+            for event in events {
+                assert!(
+                    matches!(
+                        event,
+                        ClientPaneInputEvent::Key {
+                            code: ClientKeyCode::Left,
+                            kind: ClientKeyKind::Press,
+                            modifiers: 0,
+                            ..
+                        }
+                    ),
+                    "{event:?}"
+                );
+                count += 1;
+            }
+        }
+    }
+    count
+}
+
+#[gpui::test]
+fn review_9912453374_a_held_arrow_repeats_until_it_is_let_go(cx: &mut TestAppContext) {
+    let (_view, cx, replies) = compact(cx);
+    let at = center(cx);
+    for by in [By::Finger, By::Pointer] {
+        down(cx, by, at);
+        pass(cx, 490);
+        assert_eq!(lefts(&replies), 0, "{by:?}: before half a second");
+        pass(cx, 11);
+        assert_eq!(lefts(&replies), 1, "{by:?}: at half a second");
+        for _ in 0..3 {
+            pass(cx, 100);
+        }
+        assert_eq!(lefts(&replies), 3, "{by:?}: every tenth of a second");
+        up(cx, by, at);
+        pass(cx, 1000);
+        assert_eq!(lefts(&replies), 0, "{by:?}: after the release");
+    }
+}
+
+#[gpui::test]
+fn review_9912453374_a_tap_sends_one_arrow_and_a_swipe_none(cx: &mut TestAppContext) {
+    let (_view, cx, replies) = compact(cx);
+    let at = center(cx);
+    for by in [By::Finger, By::Pointer] {
+        down(cx, by, at);
+        pass(cx, 100);
+        up(cx, by, at);
+        pass(cx, 1000);
+        assert_eq!(lefts(&replies), 1, "{by:?}: a quick tap");
+    }
+    down(cx, By::Finger, at);
+    for step in 1..=4 {
+        drag(cx, By::Finger, at - point(px(10. * step as f32), px(0.)));
+    }
+    pass(cx, 1000);
+    up(cx, By::Finger, at - point(px(40.), px(0.)));
+    pass(cx, 1000);
+    assert_eq!(lefts(&replies), 0, "a sideways swipe");
+}
+
+#[gpui::test]
+fn review_9912453374_leaving_the_key_ends_the_repeat(cx: &mut TestAppContext) {
+    let (_view, cx, replies) = compact(cx);
+    let at = center(cx);
+    let away = at - point(px(0.), px(200.));
+    for by in [By::Finger, By::Pointer] {
+        down(cx, by, at);
+        pass(cx, 501);
+        assert_eq!(lefts(&replies), 1, "{by:?}: held");
+        drag(cx, by, away);
+        pass(cx, 1000);
+        up(cx, by, away);
+        pass(cx, 1000);
+        assert_eq!(lefts(&replies), 0, "{by:?}: after leaving the key");
+    }
+}
+
+#[gpui::test]
+fn review_9912453374_the_repeat_never_follows_the_input_elsewhere(cx: &mut TestAppContext) {
+    let (view, cx, replies) = compact(cx);
+    let at = center(cx);
+    down(cx, By::Finger, at);
+    pass(cx, 501);
+    assert_eq!(lefts(&replies), 1, "held");
+    // The input moves on (a switch, a new connection) under a held finger.
+    view.update(cx, |app, _| {
+        let Some(destination) = app.terminal.input.destination.as_mut() else {
+            panic!("no input destination");
+        };
+        destination.epoch += 1;
+    });
+    pass(cx, 100);
+    pass(cx, 1000);
+    assert_eq!(lefts(&replies), 0, "after the destination changed");
+    up(cx, By::Finger, at);
+
+    wait_for_terminal(&view, cx);
+    down(cx, By::Finger, at);
+    pass(cx, 501);
+    assert_eq!(lefts(&replies), 1, "held again");
+    // A wider window has no compact row: the key is gone, not let go.
+    cx.simulate_resize(size(px(1200.), px(900.)));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds(LEFT).is_none(), "fixture: the row is gone");
+    pass(cx, 1000);
+    assert_eq!(lefts(&replies), 0, "after the key went away");
+}

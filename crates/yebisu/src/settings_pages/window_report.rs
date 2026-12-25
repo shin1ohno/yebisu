@@ -111,16 +111,25 @@ pub(crate) fn read_sizes(_: &gpui::Window) -> Option<Sizes> {
 }
 
 /// The bundle's build number (`CFBundleVersion`); `None` off iOS.
-#[cfg(target_os = "ios")]
 pub(crate) fn build_number() -> Option<String> {
+    bundle_value("CFBundleVersion")
+}
+
+/// The bundle's version, or this crate's off iOS.
+pub(crate) fn version() -> String {
+    bundle_value("CFBundleShortVersionString")
+        .unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_owned())
+}
+
+#[cfg(target_os = "ios")]
+fn bundle_value(key: &str) -> Option<String> {
     use objc2_foundation::{NSBundle, NSString};
-    let value = NSBundle::mainBundle()
-        .objectForInfoDictionaryKey(&NSString::from_str("CFBundleVersion"))?;
+    let value = NSBundle::mainBundle().objectForInfoDictionaryKey(&NSString::from_str(key))?;
     value.downcast_ref::<NSString>().map(ToString::to_string)
 }
 
 #[cfg(not(target_os = "ios"))]
-pub(crate) fn build_number() -> Option<String> {
+fn bundle_value(_: &str) -> Option<String> {
     None
 }
 

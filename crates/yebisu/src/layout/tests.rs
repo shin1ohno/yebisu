@@ -12,6 +12,7 @@ mod minimum;
 mod panes;
 mod rail;
 mod regions;
+mod side;
 mod withdrawal;
 
 /// Sidebar list content of both artboards (SplitHalf.dc.html: 564).

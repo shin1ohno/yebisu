@@ -11,8 +11,14 @@ use gpui::{
 use sheprd_client::{ClientEvent, protocol::*};
 use std::sync::Arc;
 
+#[path = "terminal_input_tests/hardware.rs"]
+mod hardware;
 #[path = "terminal_input_tests/key_drop.rs"]
 mod key_drop;
+#[path = "terminal_input_tests/w0i1_burst.rs"]
+mod w0i1_burst;
+#[path = "terminal_input_tests/w0i1_typing.rs"]
+mod w0i1_typing;
 
 fn live() -> Live {
     let mut live = Live::default();
@@ -280,13 +286,11 @@ fn keyboard_resize_keeps_composition_and_fifo_only_for_same_target() {
     input.sync(&live, 1, None);
     assert_eq!(
         input.next(),
-        Some(ClientPaneInputEvent::TextCommit("first".into()))
+        Some(ClientPaneInputEvent::TextCommit("firstsecond".into())),
+        "held text leaves in order as one event"
     );
-    assert_eq!(
-        input.next(),
-        Some(ClientPaneInputEvent::TextCommit("second".into()))
-    );
-    for _ in 0..64 {
+    assert!(input.next().is_none());
+    for _ in 0..crate::link::HELD_TEXT {
         assert!(queue_text(&mut input, "x"));
     }
     assert!(!queue_text(&mut input, "overflow"));

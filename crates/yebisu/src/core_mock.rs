@@ -13,7 +13,7 @@ pub(crate) mod viewers;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
 use sheprd_core_client::{
-    Core, CoreBackend, Method,
+    CoreBackend, Method,
     frame::{Decoder, Frame, Kind, encode},
 };
 use std::{
@@ -543,7 +543,7 @@ impl Host {
         });
         #[cfg(test)]
         let client = transport::Guarded::new(client, gate.unwrap_or_default());
-        Ok((crate::core::history::backend(Core::over(client)?), receive))
+        Ok((crate::core::clipboard::over(client)?, receive))
     }
 }
 #[cfg(all(target_os = "ios", target_abi = "sim"))]

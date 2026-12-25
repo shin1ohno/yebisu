@@ -887,7 +887,7 @@ fn chip(id: String, label: String, selected: bool, enabled: bool) -> Stateful<Di
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(radius::CONTROL))
+        .rounded(radius::of(radius::CONTROL))
         .border_1()
         .border_color(rgb(if selected {
             color::ACCENT
