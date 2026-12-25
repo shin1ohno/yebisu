@@ -1,25 +1,47 @@
-//! Text from UIKit: typed by the software keyboard, an input source, a dead
-//! key or dictation. A callback names neither the key nor the composition it
-//! comes from, so the core tells them apart by what it knows was pressed.
+//! Text from UIKit: typed by the software keyboard, an input source or
+//! dictation. All of it is for the document UIKit works on, the one of the
+//! front (rule 3 of `core`), whatever the person sees by now.
 use std::ops::Range;
 
 use crate::{
-    core::{Age, Awaited, Core, Leaving, Out, Typed},
+    core::{Coming, Core, Out},
     document::Document,
-    effect::{Effect, Item, Keymap, Phase, Why},
+    effect::{Effect, Item, Keymap, Route, Why},
     key::{Mods, Stroke},
     outbox::refuse,
     syllable::ends_in_syllable,
-    world::{Arrival, Place, Slot},
+    world::{FieldId, Place, Slot},
 };
 
 impl<T: Clone + PartialEq> Core<T> {
     /// The place shown now has marked text, or a syllable that waits.
     pub fn composing(&self) -> bool {
-        self.has_open_word()
-            || self
-                .document()
-                .is_some_and(|document| document.marked().is_some())
+        self.front == self.place && self.front_composing()
+    }
+
+    /// The same where UIKit works.
+    pub(crate) fn front_composing(&self) -> bool {
+        self.has_open_word() || self.is_marked()
+    }
+
+    /// UIKit has marked text there.
+    pub(crate) fn is_marked(&self) -> bool {
+        self.front_document()
+            .is_some_and(|document| document.marked().is_some())
+    }
+
+    fn front_document(&self) -> Option<&Document> {
+        match &self.front {
+            Place::Field(id) => self.field(*id),
+            _ => Some(&self.scratch),
+        }
+    }
+
+    fn front_document_mut(&mut self) -> Option<&mut Document> {
+        match self.front {
+            Place::Field(id) => self.document_mut(id),
+            _ => Some(&mut self.scratch),
+        }
     }
 
     /// `insertText:`, `replaceRange:withText:`, the end of a composition, or
@@ -30,128 +52,69 @@ impl<T: Clone + PartialEq> Core<T> {
         text: &str,
         keys: &mut M,
     ) -> Out<T, M::Command> {
+        let mut out = Vec::new();
+        if self.deaf {
+            self.ask(&mut out);
+            return out;
+        }
         if range.is_none()
             && let Some(typed) = text.strip_suffix('\r')
             && !typed.is_empty()
         {
             // Return after a dead key: UIKit inserts both as one string.
-            // It is for the place the accent was typed in.
-            let left = self.leaving.as_ref().map(|leaving| &leaving.owner);
-            let place = left.or(self.left.as_ref()).unwrap_or(&self.place);
-            let place = place.clone();
             let mut out = self.insert(None, typed, keys);
             let enter = Stroke::new("enter", Mods::NONE);
-            if place == self.place {
-                out.extend(self.tap(&enter, keys));
-            } else {
-                self.settle(None, &mut out);
-                self.press_elsewhere(place, enter, keys, &mut out);
-                self.outbox.flush(&self.world, &mut out);
-            }
+            self.press_elsewhere(self.front.clone(), &enter, Mods::NONE, keys, &mut out);
+            self.outbox.flush(&self.world, &mut out);
             return out;
         }
-        let mut out = Vec::new();
-        self.dead = false;
-        let text = if text.is_empty() {
-            text
-        } else if let Some(text) = self.beside_accent(text, &mut out) {
-            text
-        } else {
-            self.said = true;
-            self.ask(&mut out);
-            return out;
-        };
         self.busy = true;
-        self.said = true;
-        self.repeats |= self.has_own_key();
+        self.end_ended(&mut out);
         let again = self.follows_delete(range.as_ref(), text, keys, &mut out);
-        if let (Some(range), Place::Field(id), true, false) = (
-            &range,
-            self.place.clone(),
-            text.is_empty(),
-            self.composing(),
-        ) {
-            // A deletion in the text it reads here. It types nothing, so it
-            // is not what a press waits for.
-            self.insert_in_field(id, Some(range.clone()), "", &mut out);
-            self.ask(&mut out);
-            return out;
-        }
-        self.syllable = ends_in_syllable(text);
-        self.part_ways(&mut out);
-        if self.has_open_word() {
-            self.note_typing(text);
-            if !text.is_empty() && !again {
-                self.awaited.pop_front();
+        let text = if range.is_none() {
+            let text = self.part_from_accent(self.without_old(text), &mut out);
+            if text.is_empty() {
+                self.outbox.flush(&self.world, &mut out);
+                self.ask(&mut out);
+                return out;
             }
-            self.edit_word(range, text, &mut out);
-        } else if self.composing() {
-            self.note_typing(text);
-            if !text.is_empty() {
-                self.awaited.pop_front_if(|one| !one.delete);
-            }
-            // Without a range the text is the input source's own; with one it
-            // was read back from here.
-            let own = if range.is_none() {
-                self.without_prefix(text)
-            } else {
-                text.into()
-            };
-            // Only the part that was typed for a place left before: what is
-            // marked here comes again.
-            let rest = (own.is_empty() && !text.is_empty())
-                .then(|| {
-                    self.document()
-                        .map(|document| document.marked_text().to_owned())
-                })
-                .flatten();
-            let over = range.is_none() || own.is_empty();
-            self.end_composition(range, &own, over, &mut out);
-            if let Some(rest) = rest {
-                self.rest = rest;
-            }
-        } else if self.takes_muted() || self.is_old(text, &mut out) || self.is_muted(text) {
-            // It is over, or repeats a key whose place was left.
+            text
         } else {
-            self.note_typing(text);
-            let place = if again {
-                self.taken_from()
-            } else {
-                self.typed_at(text)
-            };
-            self.mute_elsewhere(&place);
-            let text = self.without_old(text);
-            match place {
-                Place::Terminal(_) if place == self.place => {
-                    if self.opens_syllable(&text) && !keys.armed() {
-                        self.edit_word(None, &text, &mut out);
-                    } else {
-                        self.type_text(&text, keys, &mut out);
-                        // A jamo that was used as a key is no syllable to go
-                        // on with.
-                        self.edited_syllable();
+            text.to_owned()
+        };
+        if !text.is_empty() && !again {
+            self.coming.pop_front_if(|one| *one != Coming::Delete);
+        }
+        self.syllable = ends_in_syllable(&text);
+        if self.has_open_word() {
+            self.edit_word(range, &text, &mut out);
+        } else if self.is_marked() {
+            self.end_composition(range, &text, &mut out);
+        } else {
+            match self.front.clone() {
+                Place::Terminal(_) if ends_in_syllable(&text) && !self.takes_keys(keys) => {
+                    self.edit_word(None, &text, &mut out);
+                }
+                Place::Terminal(to) => {
+                    self.type_text(to, &text, keys, &mut out);
+                    // A jamo that was used as a key is no syllable to go on
+                    // with.
+                    self.edited();
+                }
+                Place::Field(id) => {
+                    let before = self.field(id).cloned();
+                    self.insert_in_field(id, range, &text, &mut out);
+                    if self.field(id) == before.as_ref() {
+                        // It was refused, and UIKit thinks it is there.
+                        self.edited();
                     }
                 }
-                Place::Terminal(_) if ends_in_syllable(&text) => {
-                    // The next key can take it back.
-                    self.settle(None, &mut out);
-                    self.leaving = Some(Leaving {
-                        owner: place,
-                        text,
-                        rest: String::new(),
-                        age: Age::Fresh,
-                    });
-                }
-                Place::Terminal(to) => self.send(to, Item::Text(text), true, &mut out),
-                Place::Field(id) => self.insert_in_field(id, range, &text, &mut out),
                 Place::Nowhere => {
-                    if !text.is_empty() {
-                        refuse(Why::NoCursor, &mut out);
-                    }
+                    self.scratch.insert(range, &text);
+                    self.refuse_gone(&text, &mut out);
                 }
             }
         }
-        self.run_late(keys, &mut out);
         self.outbox.flush(&self.world, &mut out);
         self.ask(&mut out);
         out
@@ -166,147 +129,100 @@ impl<T: Clone + PartialEq> Core<T> {
         keys: &mut M,
     ) -> Out<T, M::Command> {
         let mut out = Vec::new();
-        if self.opens_accent(text, &mut out) {
-            self.said = true;
+        if self.deaf {
             self.ask(&mut out);
             return out;
         }
         self.busy = true;
-        self.said = true;
-        self.repeats |= self.has_own_key();
-        let shorter = self.composing()
-            && self
-                .document()
-                .is_some_and(|document| is_shorter(text, document.marked_text()));
-        self.took.clear();
-        if shorter {
+        self.end_ended(&mut out);
+        let text = self.without_old(text);
+        let marked = self.is_marked();
+        if marked && is_shorter(text, self.front_text()) {
             self.pop_delete();
         } else {
             self.idle_deletes(keys, &mut out);
+            if !text.is_empty() {
+                self.coming.pop_front_if(|one| *one == Coming::Text);
+            }
         }
-        self.part_ways(&mut out);
-        if self.has_open_word() {
+        self.took.clear();
+        if self.has_open_word() && !text.is_empty() {
             // Another input source.
             self.finish(&mut out);
         }
-        let only_old = self.composing()
-            && !text.is_empty()
-            && !self.prefix.is_empty()
-            && self.prefix.starts_with(text);
-        if only_old {
-            // The person deleted what is marked here, or UIKit commits what
-            // was typed for the place before and marks the rest again.
-            let rest = self.document().map(Document::marked_text);
-            let rest = rest.unwrap_or_default().to_owned();
-            self.prefix = text.into();
-            self.end_composition(range, "", false, &mut out);
-            self.rest = rest;
-            self.ask(&mut out);
-            return out;
-        }
-        let text = if self.composing() {
-            self.without_prefix(text)
-        } else if self.takes_muted() {
-            self.prefix.clear();
-            self.remember(text);
-            self.ask(&mut out);
-            return out;
-        } else {
-            // A Korean syllable is no part of it.
-            let owner = self
-                .leaving
-                .as_ref()
-                .filter(|leaving| !ends_in_syllable(&leaving.text))
-                .map(|leaving| &leaving.owner);
-            if owner.is_some() && self.awaited.front().map(|one| &one.place) == owner {
-                // Another letter for the composition that left. It can have
-                // changed the ones before it.
-                self.awaited.pop_front();
-                let text = self.without_prefix(text);
-                self.note_typing(&text);
-                self.muted = self.typing.take().or(self.muted.take());
-                if let Some(leaving) = &mut self.leaving {
-                    leaving.text = text;
-                }
-                self.ask(&mut out);
-                return out;
-            }
-            if self.awaits_text() {
-                // A new press: the composition that left is over.
-                self.settle(None, &mut out);
-            } else if text.is_empty() || self.is_late_mark(text, &mut out) {
-                return out;
-            }
-            let new = self.without_old(text);
-            if self.is_muted(&new) {
-                // UIKit has it all as one composition from here on.
-                self.prefix.clear();
-                self.remember(text);
-                self.ask(&mut out);
-                return out;
-            }
-            new
-        };
-        if self.composing() {
-            self.note_typing(&text);
-            if !shorter {
-                self.awaited.pop_front_if(|one| !one.delete);
-            }
-            if text.is_empty() {
-                self.end_composition(range, "", false, &mut out);
-            } else {
-                self.set_marked(range, &text, selected);
-            }
+        if marked && text.is_empty() {
+            self.end_composition(range, "", &mut out);
+        } else if marked {
+            self.set_marked(range, text, selected);
         } else if !text.is_empty() {
             let goes_on = std::mem::take(&mut self.rest) == text;
-            self.note_typing(&text);
-            let place = self.typed_at(&text);
-            self.mute_elsewhere(&place);
-            if place == Place::Nowhere {
-                refuse(Why::NoCursor, &mut out);
-                self.remember(&text);
-            } else if place != self.place {
-                // The first letter of a composition for a place that is gone
-                // from view: it stays with that place.
-                self.settle(None, &mut out);
-                self.leaving = Some(Leaving {
-                    owner: place,
-                    text,
-                    rest: String::new(),
-                    age: Age::Fresh,
-                });
-            } else {
-                if goes_on || !self.takes_as_key(&text, keys, &mut out) {
-                    self.start_composition(range, &text, selected, &mut out);
-                }
+            if goes_on || !self.takes_as_key(text, keys, &mut out) {
+                self.start_composition(range, text, selected, &mut out);
             }
         }
-        self.run_late(keys, &mut out);
         self.outbox.flush(&self.world, &mut out);
         self.ask(&mut out);
         out
     }
 
-    /// The composition ends with the text it has.
-    pub fn unmark<M: Keymap>(&mut self, keys: &mut M) -> Out<T, M::Command> {
+    /// The composition ends with the text it has: UIKit says so itself.
+    pub fn unmark<M: Keymap>(&mut self, _: &mut M) -> Out<T, M::Command> {
         let mut out = Vec::new();
-        self.finish(&mut out);
-        self.run_late(keys, &mut out);
+        if self.is_marked() {
+            let text = self.front_text().to_owned();
+            self.end_composition(None, &text, &mut out);
+        } else {
+            self.finish(&mut out);
+        }
         self.outbox.flush(&self.world, &mut out);
         self.ask(&mut out);
         out
     }
 
+    /// UIKit moves the caret in the document it works on.
     pub fn select(&mut self, range: Range<usize>) {
-        match &self.place {
-            Place::Terminal(_) => self.terminal.select(range),
-            Place::Field(id) => {
-                let id = *id;
-                if let Some(document) = self.document_mut(id) {
-                    document.select(range);
-                }
+        if let Some(document) = self.front_document_mut() {
+            document.select(range);
+        }
+    }
+
+    /// The app moves the caret in a field, as for a tap or a name to replace.
+    /// UIKit is told if it works on a syllable there. A composition keeps its
+    /// caret.
+    pub fn select_in<C>(&mut self, id: FieldId, range: Range<usize>) -> Out<T, C> {
+        let mut out = Vec::new();
+        if self.front == Place::Field(id) {
+            if self.is_marked() {
+                return out;
             }
-            Place::Nowhere => {}
+            self.edited();
+        }
+        if let Some(document) = self.document_mut(id) {
+            document.select(range);
+        }
+        self.ask(&mut out);
+        out
+    }
+
+    /// `text` without what UIKit still has marked and is over here.
+    fn without_old<'t>(&self, text: &'t str) -> &'t str {
+        text.strip_prefix(self.over.as_str()).unwrap_or(text)
+    }
+
+    /// UIKit ended a composition, and more of its text comes: it did not do so
+    /// for the key that waits.
+    fn end_ended<C>(&mut self, out: &mut Out<T, C>) {
+        if std::mem::take(&mut self.ended) {
+            let stale = self.stale;
+            self.finish(out);
+            self.stale = stale;
+        }
+    }
+
+    /// Text for a place that is gone.
+    fn refuse_gone<C>(&mut self, text: &str, out: &mut Out<T, C>) {
+        if !text.is_empty() && !std::mem::replace(&mut self.told_gone, true) {
+            refuse(Why::NoCursor, out);
         }
     }
 
@@ -318,15 +234,15 @@ impl<T: Clone + PartialEq> Core<T> {
         keys: &mut M,
         out: &mut Out<T, M::Command>,
     ) -> bool {
-        if !matches!(self.place, Place::Terminal(_)) || !(keys.armed() || !self.latch.is_empty()) {
-            return false;
-        }
-        let Some(stroke) = Stroke::from_text(text) else {
+        let Place::Terminal(to) = self.front.clone() else {
             return false;
         };
-        self.muted = self.typing.take().or(self.muted.take());
-        self.remember(text);
-        self.tap_text(stroke, keys, out);
+        let Some(stroke) = Stroke::from_text(text).filter(|_| self.takes_keys(keys)) else {
+            return false;
+        };
+        self.over = text.into();
+        self.stale = true;
+        self.tap_text(to, stroke, keys, out);
         true
     }
 
@@ -337,17 +253,18 @@ impl<T: Clone + PartialEq> Core<T> {
         selected: Option<Range<usize>>,
         out: &mut Out<T, C>,
     ) {
-        match self.place {
-            Place::Nowhere => {
-                refuse(Why::NoCursor, out);
-                self.remember(text);
-                return;
+        match self.front {
+            Place::Nowhere => self.refuse_gone(text, out),
+            Place::Terminal(_) => {
+                if self.front == self.place {
+                    out.push(Effect::EndSelection);
+                }
             }
-            Place::Terminal(_) => out.push(Effect::EndSelection),
             Place::Field(id) => {
                 if !self.takes(id, &self.as_taken(id, text)) {
                     refuse(Why::FieldRefused, out);
-                    self.remember(text);
+                    self.over = text.into();
+                    self.stale = true;
                     return;
                 }
             }
@@ -362,15 +279,7 @@ impl<T: Clone + PartialEq> Core<T> {
         selected: Option<Range<usize>>,
     ) {
         let mut rest = None;
-        let document = match &self.place {
-            Place::Terminal(_) => Some(&mut self.terminal),
-            Place::Field(id) => {
-                let id = *id;
-                self.document_mut(id)
-            }
-            Place::Nowhere => None,
-        };
-        if let Some(document) = document {
+        if let Some(document) = self.front_document_mut() {
             // A commit in parts marks its first part alone, and then the rest.
             let old = document.marked_text();
             if old != text {
@@ -385,322 +294,136 @@ impl<T: Clone + PartialEq> Core<T> {
         }
     }
 
-    /// UIKit replaces the marked text, or a part of it, with `text`. `over`:
-    /// it then has no composition left either.
-    fn end_composition<C>(
-        &mut self,
-        range: Option<Range<usize>>,
-        text: &str,
-        over: bool,
-        out: &mut Out<T, C>,
-    ) {
-        let place = self.place.clone();
-        let document = match &place {
-            Place::Terminal(_) => &mut self.terminal,
-            Place::Field(id) => match self.document_mut(*id) {
-                Some(document) => document,
-                None => return,
-            },
-            Place::Nowhere => return,
+    /// UIKit replaces the marked text, or a part of it, with `text`. Unless it
+    /// is a part, the composition is over, for UIKit as well.
+    fn end_composition<C>(&mut self, range: Option<Range<usize>>, text: &str, out: &mut Out<T, C>) {
+        let Some(document) = self.front_document_mut() else {
+            return;
         };
-        let marked = document.marked_text();
-        let rest = (marked != text).then(|| {
-            let rest = marked.strip_prefix(text).filter(|_| !text.is_empty());
-            rest.unwrap_or_default().to_owned()
-        });
+        let marked = document.marked_text().to_owned();
         if let Some(range) = &range
             && document.edit_marked(range, text)
         {
             return;
         }
-        let whole = range.is_some() && range == document.marked();
-        match place {
-            Place::Terminal(to) => {
-                self.terminal = Document::default();
-                if !text.is_empty() {
-                    self.send(to, Item::Text(text.into()), true, out);
-                }
-            }
-            Place::Field(id) => self.commit_in_field(id, text, out),
-            Place::Nowhere => {}
-        }
-        if over {
-            self.prefix.clear();
-        }
-        if let Some(rest) = rest {
-            self.rest = rest;
-        }
-        // An unmark is followed by an insertion of the same text at times.
-        self.remember(if whole { text } else { "" });
-        if let Some(settled) = &mut self.settled {
-            settled.echo = settled.text == text;
-        }
-    }
-
-    /// Text for the terminal shown now, that no KeyDown brought.
-    pub(crate) fn type_text<M: Keymap>(
-        &mut self,
-        text: &str,
-        keys: &mut M,
-        out: &mut Out<T, M::Command>,
-    ) {
-        let Place::Terminal(to) = self.place.clone() else {
-            if let Place::Field(id) = self.place {
-                self.insert_in_field(id, None, text, out);
-            }
-            return;
-        };
-        if text.is_empty() {
+        if marked == text && !self.late.is_empty() {
+            // A key waits that can be meant for this composition.
+            self.ended = true;
             return;
         }
-        if keys.armed() || !self.latch.is_empty() {
-            if let Some(stroke) = Stroke::from_text(text) {
-                self.tap_text(stroke, keys, out);
-                return;
-            }
-            // No key types this: the chord is over and the text is typed.
-            keys.disarm();
-            self.latch = Mods::NONE;
+        self.over.clear();
+        if marked != text {
+            let rest = marked.strip_prefix(text).filter(|_| !text.is_empty());
+            self.rest = rest.unwrap_or_default().into();
         }
-        out.push(Effect::EndSelection);
-        self.send(to, Item::Text(text.into()), true, out);
+        self.commit(text, out);
     }
 
-    /// A key that arrived as text goes down and up at once.
-    fn tap_text<M: Keymap>(
-        &mut self,
-        mut stroke: Stroke,
-        keys: &mut M,
-        out: &mut Out<T, M::Command>,
-    ) {
-        let Place::Terminal(to) = self.place.clone() else {
-            return;
-        };
-        stroke.mods = stroke.mods.with(std::mem::take(&mut self.latch));
-        match keys.route(self.place.kind(), &stroke) {
-            crate::Route::Run(command) => out.push(Effect::Run(command, self.place.kind())),
-            crate::Route::Swallow => {}
-            crate::Route::Type => self.tap_terminal(to, stroke, out),
+    /// The front gets `text` in place of what is marked there.
+    fn commit<C>(&mut self, text: &str, out: &mut Out<T, C>) {
+        let front = self.front.clone();
+        match front {
+            // A field takes it out of its own text.
+            Place::Field(_) => {}
+            _ => self.scratch = Document::default(),
         }
+        self.hand_over(&front, text, out);
     }
 
-    pub(crate) fn tap_terminal<C>(&mut self, to: Slot<T>, mut stroke: Stroke, out: &mut Out<T, C>) {
-        let options = self.world.options;
-        if stroke.mods.has(Mods::COMMAND) && options.command_is_control {
-            stroke.mods = stroke.mods.without(Mods::COMMAND).with(Mods::CONTROL);
-        }
-        out.push(Effect::EndSelection);
-        let alone = stroke.mods.without(Mods::SHIFT).is_empty() || stroke.mods.has(Mods::COMMAND);
-        if alone && let Some(text) = stroke.text.clone() {
-            self.send(to, Item::Text(text), true, out);
-            return;
-        }
-        self.send(
-            to.clone(),
-            Item::Key(stroke.clone(), Phase::Press),
-            true,
-            out,
-        );
-        if options.report_all {
-            self.send(to, Item::Key(stroke, Phase::Release), true, out);
-        }
-    }
-
-    /// UIKit goes on with the composition here for a press that was made in
-    /// another place: the composition ends with what was typed here.
-    fn part_ways<C>(&mut self, out: &mut Out<T, C>) {
-        let elsewhere =
-            |awaited: &Awaited<T>| !awaited.muted && !awaited.delete && awaited.place != self.place;
-        if self.composing() && self.awaited.front().is_some_and(elsewhere) {
-            self.finish(out);
+    /// The core ends the composition with the text it has. UIKit is told.
+    pub(crate) fn finish<C>(&mut self, out: &mut Out<T, C>) {
+        self.ended = false;
+        if self.has_open_word() {
+            self.give_word(out);
+            self.edited();
+        } else if self.is_marked() {
+            let text = self.front_text().to_owned();
+            self.commit(&text, out);
+            self.stale = true;
         }
     }
 
     /// The core ends the composition and its text goes nowhere: Escape, or a
     /// key that means "stop" to the program.
     pub(crate) fn drop_composition(&mut self) {
-        let place = self.place.clone();
-        let text = match &place {
-            Place::Terminal(_) => std::mem::take(&mut self.terminal).text().to_owned(),
-            Place::Field(id) => match self.document_mut(*id) {
-                Some(document) => {
-                    let text = document.marked_text().to_owned();
-                    document.cancel();
-                    text
-                }
-                None => return,
-            },
-            Place::Nowhere => return,
-        };
-        // A key still down repeats into a composition that is over.
-        self.muted = self.typing.take().or(self.muted.take());
-        self.remember(&text);
+        self.ended = false;
+        if let Some(document) = self.front_document_mut() {
+            document.cancel();
+            self.stale = true;
+        }
     }
 
-    /// Remembers what a held hardware key types, to know its repeats.
-    fn note_typing(&mut self, text: &str) {
-        if !self.has_own_key() {
-            self.typing = None;
-            return;
-        }
+    /// A Delete that UIKit can no longer be given takes the last character of
+    /// the composition, which ends with that.
+    pub(crate) fn shorten<C>(&mut self, out: &mut Out<T, C>) {
+        let mut text = self.front_text().to_owned();
+        text.pop();
         if text.is_empty() {
-            if let Some(typing) = &mut self.typing {
-                typing.emptied = true;
+            self.drop_composition();
+        } else {
+            self.commit(&text, out);
+            self.stale = true;
+        }
+    }
+
+    /// The app lets nobody change a field while a job reads it. The job has
+    /// what is composed there, so the composition ends with it.
+    pub(crate) fn end_in_a_busy_field<C>(&mut self, out: &mut Out<T, C>) {
+        if let Place::Field(id) = self.front
+            && self.world.field(id).is_some_and(|field| !field.enabled)
+            && self.is_marked()
+        {
+            self.over = self.front_text().to_owned();
+            self.stale = true;
+            if let Some(document) = self.document_mut(id) {
+                document.unmark();
             }
+            out.push(Effect::Field(id, crate::effect::FieldEvent::Changed));
+        }
+    }
+
+    /// Text for a terminal, that no KeyDown brought.
+    fn type_text<M: Keymap>(
+        &mut self,
+        to: Slot<T>,
+        text: &str,
+        keys: &mut M,
+        out: &mut Out<T, M::Command>,
+    ) {
+        if text.is_empty() {
             return;
         }
-        self.typing = text.chars().next_back().map(Typed::from);
-        self.muted = None;
-    }
-
-    /// The text that comes is known to repeat a key whose place was left.
-    fn takes_muted(&mut self) -> bool {
-        self.awaited.pop_front_if(|awaited| awaited.muted).is_some()
-    }
-
-    /// Text came for another place: the key that typed it, if it is still
-    /// down, has nothing to repeat here.
-    fn mute_elsewhere(&mut self, place: &Place<T>) {
-        if *place != self.place {
-            self.muted = self.typing.take().or(self.muted.take());
-        }
-    }
-
-    /// Whether the text only repeats a key whose place was left: no press
-    /// that could have typed it is known. What a key repeats is not always
-    /// what it typed first.
-    fn is_muted(&self, text: &str) -> bool {
-        !self.awaits_text()
-            && self.leaving.is_none()
-            && !text.is_empty()
-            && self.muted.as_ref().is_some_and(|muted| {
-                // Before UIKit was quiet it can be for the place that was left.
-                (self.left.is_none() || muted.before)
-                    && (!muted.emptied || text.ends_with(&muted.text))
-            })
-    }
-
-    /// Where the text that comes now was typed: where the oldest press was
-    /// made whose text is still to come, else here.
-    pub(crate) fn typed_at(&mut self, text: &str) -> Place<T> {
-        while let Some(awaited) = self.awaited.pop_front() {
-            // An accent the layout held back comes with the next letter, and
-            // belongs to that press.
-            let with_next = awaited.dead
-                && !self.awaited.is_empty()
-                && self.world.options.arrival != Arrival::AnyTime;
-            if !with_next && awaited.accent.is_none_or(|accent| text.ends_with(&accent)) {
-                return awaited.place;
+        if self.takes_keys(keys) {
+            if let Some(stroke) = Stroke::from_text(text) {
+                self.tap_text(to, stroke, keys, out);
+                return;
             }
+            // No key types this: the chord is over and the text is typed.
+            keys.disarm();
+            self.latch = Mods::NONE;
         }
-        self.left.clone().unwrap_or_else(|| self.place.clone())
+        if self.front == self.place {
+            out.push(Effect::EndSelection);
+        }
+        self.send(to, Item::Text(text.into()), true, out);
     }
 
-    /// Whether an insertion is the end of a composition that is over here.
-    fn is_old<C>(&mut self, text: &str, out: &mut Out<T, C>) -> bool {
-        let pressed = self.awaits_text();
-        if let Some(leaving) = &self.leaving
-            && (leaving.text == text || !pressed)
-        {
-            if !text.is_empty()
-                && let Some(prefix) = self.prefix.strip_prefix(text)
-            {
-                // Only the part that came before it.
-                self.prefix = prefix.into();
-                return true;
-            }
-            let text = self.without_prefix(text);
-            self.settle(Some(&text), out);
-            // It has said its last word.
-            self.settled = None;
-            return true;
+    /// A key that arrived as text goes down and up at once.
+    fn tap_text<M: Keymap>(
+        &mut self,
+        to: Slot<T>,
+        mut stroke: Stroke,
+        keys: &mut M,
+        out: &mut Out<T, M::Command>,
+    ) {
+        let latched = std::mem::take(&mut self.latch);
+        stroke.mods = stroke.mods.with(latched);
+        let at = self.front.kind();
+        match keys.route(at, &stroke) {
+            Route::Run(command) => out.push(Effect::Run(command, at)),
+            Route::Swallow => {}
+            Route::Type => self.tap_terminal(to, &stroke, latched, out),
         }
-        self.settle(None, out);
-        if pressed {
-            return false;
-        }
-        if let Some(settled) = &mut self.settled {
-            if settled.is(text) {
-                self.settled = None;
-                return true;
-            }
-            // The first part of it: the rest is still to come.
-            if !settled.echo
-                && !text.is_empty()
-                && let Some(rest) = settled.whole().strip_prefix(text)
-            {
-                settled.prefix.clear();
-                settled.text = rest.into();
-                return true;
-            }
-        }
-        false
-    }
-
-    /// Whether marked text continues a composition that left with its place,
-    /// or shortens one that ended here.
-    fn is_late_mark<C>(&mut self, text: &str, out: &mut Out<T, C>) -> bool {
-        if !self.awaits_text()
-            && let Some(settled) = &mut self.settled
-            && !settled.echo
-            && let whole = settled.whole()
-            && let Some(rest) = whole
-                .strip_prefix(text)
-                .or_else(|| (settled.rest == text).then_some(""))
-        {
-            // It is said again, or committed in parts: first a part of it
-            // alone, and then the rest.
-            settled.rest = rest.into();
-            settled.prefix.clear();
-            settled.text = text.into();
-            return true;
-        }
-        if !self.awaits_text() && self.leaving.is_some() {
-            let text = self.without_prefix(text);
-            if !text.is_empty() && self.prefix.starts_with(&text) {
-                return true;
-            }
-            let own_key = self.has_own_key();
-            let Some(leaving) = &mut self.leaving else {
-                return true;
-            };
-            let old = std::mem::replace(&mut leaving.text, text);
-            let text = &leaving.text;
-            if own_key
-                && text.chars().count() > old.chars().count()
-                && let Some(last) = text.chars().next_back()
-            {
-                // The key that typed it is down and repeats for nobody.
-                self.muted = Some(last.into());
-            }
-            if !text.is_empty() && leaving.rest == *text {
-                // The first part is committed, and this is the rest of it.
-                leaving.rest.clear();
-                self.prefix.clear();
-                let owner = leaving.owner.clone();
-                self.hand_over(&owner, &old, out);
-            } else if old != *text {
-                leaving.rest = old.strip_prefix(text.as_str()).unwrap_or_default().into();
-            }
-            return true;
-        }
-        false
-    }
-
-    /// `text` without the composition that ended here and that UIKit still
-    /// puts in front of what is new.
-    fn without_old(&mut self, text: &str) -> String {
-        self.prefix = self
-            .settled
-            .as_ref()
-            .map(|settled| settled.whole())
-            .filter(|old| text.len() > old.len() && text.starts_with(old))
-            .unwrap_or_default();
-        self.without_prefix(text)
-    }
-
-    fn without_prefix(&self, text: &str) -> String {
-        text.strip_prefix(&self.prefix).unwrap_or(text).into()
     }
 }
 
@@ -708,7 +431,7 @@ impl<T: Clone + PartialEq> Core<T> {
 /// it shorter as well, but then its end is another one (`sh` and `し`). Pinyin
 /// moves the gaps between its syllables.
 fn is_shorter(new: &str, old: &str) -> bool {
-    let bare = |text: &str| text.replace([' ', '\'', '\u{2006}'], "");
+    let bare = |text: &str| text.replace([' ', '\'', crate::core::GAP], "");
     let (new, old) = (bare(new), bare(old));
     new != old && old.starts_with(&new)
 }

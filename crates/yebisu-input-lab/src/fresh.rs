@@ -2,13 +2,13 @@
 //! around it.
 use yebisu_input::{
     Accept, Answer, Arrival, Core, Dest, Effect, Field, FieldEvent, FieldId, Keymap, Layer,
-    LayerId, Mods, Native, Options, Place, Quiet, Route, Stroke, Where, World,
+    LayerId, Mods, Native, Options, Place, Route, Stroke, Where, World,
 };
 
 use crate::{
     app::{App, Link, Name, Open, Surface, Term},
     ghost::PASTED,
-    machine::{Did, Machine, Out},
+    machine::{Did, Machine, Out, Quiet},
     step::Step,
     uikit::Timing,
 };
@@ -278,9 +278,6 @@ impl Machine for Fresh {
         let effects = self.core.key_up(key);
         self.outs(effects)
     }
-    fn control_down(&mut self) {
-        self.core.control_down();
-    }
     fn before_caret(&self, _: &App) -> String {
         self.core.document().map_or_else(String::new, |document| {
             let caret = document.byte(document.selected().start);
@@ -312,9 +309,16 @@ impl Machine for Fresh {
     fn drains(&mut self) -> bool {
         self.core.drains()
     }
-    fn forwarded_press(&mut self, repeat: bool) -> Vec<Out> {
-        let effects = self.core.forwarded_press(repeat);
-        self.outs(effects)
+    fn tells(&mut self) -> bool {
+        self.core.tells()
+    }
+    fn fill(&mut self, _: &App, of: Surface, field: u8, text: &str, selected: bool) -> bool {
+        let id = field_id(of, field);
+        self.core.set_text(id, text);
+        if selected {
+            self.core.select_in::<Command>(id, 0..usize::MAX);
+        }
+        true
     }
     fn ime_press(&mut self, app: &App, alt: bool) -> (bool, Vec<Out>) {
         let (first, effects) = self
@@ -355,8 +359,8 @@ impl Machine for Fresh {
         });
         self.outs(effects)
     }
-    fn quiet(&mut self, app: &App, did: Quiet) -> Vec<Out> {
-        let effects = self.core.quiet(did, &mut Self::keys(app, &mut self.armed));
+    fn quiet(&mut self, app: &App, _: Quiet) -> Vec<Out> {
+        let effects = self.core.quiet(&mut Self::keys(app, &mut self.armed));
         let outs = self.outs(effects);
         self.tabbed(app, outs)
     }

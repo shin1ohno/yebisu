@@ -2,7 +2,7 @@
 //! new core and the version at 2c5fd08 both implement it.
 use std::hash::Hash;
 
-use yebisu_input::{Answer, Item, Quiet, Stroke};
+use yebisu_input::{Answer, Item, Stroke};
 
 use crate::{
     app::{App, Surface, Term},
@@ -59,6 +59,16 @@ pub enum Did {
     Close,
     /// The letter after the prefix key.
     Chord,
+}
+
+/// What the app did in the block of `Out::AskQuiet` before it calls `quiet`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Quiet {
+    Ran,
+    /// It told UIKit that the text changed.
+    Told,
+    /// The same on an iPad, where UIKit delivers all it has as it is told.
+    Delivered,
 }
 
 /// What came of `Out::Replace`.

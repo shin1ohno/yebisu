@@ -1,7 +1,7 @@
 //! Editing keys of a field and keys without a press of their own.
 use yebisu_input::{
     Accept, Core, Dest, Document, Effect, Field, FieldEvent, FieldId, Item, Layer, LayerId, Mods,
-    Native, NoKeys, Phase, Quiet, Stroke, Why, World,
+    Native, NoKeys, Phase, Stroke, Why, World,
 };
 
 const FIELD: FieldId = FieldId(1);
@@ -125,10 +125,6 @@ fn a_field_for_digits_composes_nothing() {
     assert!(!core.ime_press(false, &mut NoKeys).0);
     core.mark(None, "\u{ff18}\u{ff10}", None, &mut NoKeys);
     core.unmark(&mut NoKeys);
-    for _ in 0..2 {
-        assert!(core.drains());
-        core.quiet(Quiet::Delivered, &mut NoKeys);
-    }
     let wide = core.insert(None, "\u{ff18}0", &mut NoKeys);
     assert_eq!(
         wide,

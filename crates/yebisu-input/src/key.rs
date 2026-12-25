@@ -105,9 +105,49 @@ impl Stroke {
         }
     }
 
-    /// Return, Escape and Delete are the input source's while it composes.
-    pub(crate) fn edits(&self) -> bool {
-        self.mods.is_empty() && matches!(self.key.as_str(), "enter" | "escape" | "backspace")
+    /// What the accent of this dead key looks like alone, if the key is named
+    /// for it or it is one of the US layout's. Empty if nobody can say.
+    pub(crate) fn accent(&self) -> String {
+        if self.mods.has(Mods::ALT) {
+            let known = match self.key.as_str() {
+                "e" => "\u{b4}",
+                "u" => "\u{a8}",
+                "i" => "\u{2c6}",
+                "n" => "\u{2dc}",
+                "`" => "`",
+                _ => "",
+            };
+            if !known.is_empty() {
+                return known.into();
+            }
+        }
+        if self.key.chars().any(char::is_alphanumeric) {
+            String::new()
+        } else {
+            self.key.clone()
+        }
+    }
+
+    /// Its text without the accent of a dead key pressed before it, which is
+    /// on the letter (`\u{ea}`) or in front of it (`^x`). Held down, the key
+    /// repeats this.
+    pub(crate) fn alone(&self) -> Option<String> {
+        let text = self.text.as_deref()?;
+        let Some(last) = text.chars().next_back() else {
+            return self.text.clone();
+        };
+        let letter = self.key.chars().all(char::is_alphabetic) && self.key.chars().count() == 1;
+        if text.chars().count() > 1 && !text.starts_with(char::is_alphanumeric) {
+            Some(last.into())
+        } else if letter && !self.mods.has(Mods::ALT) && text.to_lowercase() != self.key {
+            Some(if last.is_uppercase() {
+                self.key.to_uppercase()
+            } else {
+                self.key.clone()
+            })
+        } else {
+            self.text.clone()
+        }
     }
 
     /// Control-C and Control-D mean "interrupt" and "end of input" to the

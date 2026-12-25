@@ -3,20 +3,25 @@
 use std::{borrow::Cow, ops::Range};
 
 use crate::{
-    core::{Core, Out},
+    core::{Core, Late, Out},
     document::{Document, Step},
     effect::{Effect, FieldEvent, Why},
     key::{Mods, Stroke},
     outbox::refuse,
-    world::{Accept, FieldId},
+    world::{Accept, FieldId, Place},
 };
 
 impl<T: Clone + PartialEq> Core<T> {
     /// The clipboard's text, for the field that asked with `FieldEvent::Paste`.
     pub fn paste_text<C>(&mut self, id: FieldId, text: &str) -> Out<T, C> {
         let mut out = Vec::new();
-        self.edited_syllable();
-        self.insert_in_field(id, None, text, &mut out);
+        let waits = self.busy || self.front_composing();
+        if self.front == Place::Field(id) && waits && !self.drained {
+            self.late.push_back(Late::Insert(text.into()));
+        } else {
+            self.edited();
+            self.insert_in_field(id, None, text, &mut out);
+        }
         self.ask(&mut out);
         out
     }
@@ -172,7 +177,7 @@ impl<T: Clone + PartialEq> Core<T> {
             }
         };
         if self.field(id) != before.as_ref() {
-            self.edited_syllable();
+            self.edited();
         }
         if let Some(event) = event {
             out.push(Effect::Field(id, event));
@@ -199,7 +204,7 @@ impl<T: Clone + PartialEq> Core<T> {
         if next != id {
             self.focus.retain(|(open, _)| *open != layer);
             self.focus.push((layer, next));
-            self.settle_place(&mut crate::effect::NoKeys, &mut Vec::new());
+            self.settle_place(&mut crate::effect::NoKeys);
             if let Some(document) = self.document_mut(next) {
                 document.select_all();
             }

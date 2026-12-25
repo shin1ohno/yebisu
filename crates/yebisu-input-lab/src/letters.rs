@@ -5,11 +5,11 @@
 //! and what comes back is named again.
 use std::ops::Deref;
 
-use yebisu_input::{Answer, Item, Quiet, Stroke};
+use yebisu_input::{Answer, Item, Stroke};
 
 use crate::{
     app::{App, Surface},
-    machine::{Machine, Out, Replaced},
+    machine::{Machine, Out, Quiet, Replaced},
     step::Step,
     uikit::Timing,
 };

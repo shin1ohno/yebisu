@@ -1,13 +1,13 @@
 //! One run: the app, UIKit, the input code under test and the record of what
 //! was typed, moved by one step at a time.
 
-use yebisu_input::{Item, Mods, Quiet, Stroke};
+use yebisu_input::{Item, Mods, Stroke};
 
 use crate::{
     app::{App, Link, Name, Open, Spot, Surface},
     ghost::{FILLED, Fault, Ghost, State, Way, What},
     letters::{Letters, marked},
-    machine::{Did, Machine, Out, Replaced},
+    machine::{Did, Machine, Out, Quiet, Replaced},
     step::{Key, Reset, Source, Step},
     uikit::{Job, Timing, UiKit},
 };
