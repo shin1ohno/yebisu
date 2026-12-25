@@ -330,6 +330,7 @@ impl Agent {
             seconds: (self.now - self.entered).max(0.0) as u64,
             folder: &self.folder,
             cols: usize::from(self.size.0),
+            rows: usize::from(self.size.1),
         }
         .block()
     }

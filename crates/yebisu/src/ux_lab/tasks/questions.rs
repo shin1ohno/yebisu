@@ -3,7 +3,11 @@
 //! of the status report are what a real integration sends: they seldom tell
 //! enough to decide.
 use super::{
-    super::{face::columns, fleet::Question, goal::Meant},
+    super::{
+        face::{EDGE, columns},
+        fleet::Question,
+        goal::Meant,
+    },
     seed::Rng,
     talk::japanese,
 };
@@ -252,7 +256,7 @@ pub(crate) struct Deck {
     twin: usize,
 }
 
-/// `~/src/api`, as the programs shorten it.
+/// `~/src/api`, as the input lines of the programs shorten it.
 pub(crate) fn short(folder: &str) -> String {
     folder.replacen("/home/owner", "~", 1)
 }
@@ -284,15 +288,18 @@ impl Deck {
     /// The next question of `kind` for an agent of `app` in `folder`. A pack
     /// that is used up is followed by a command.
     pub(crate) fn draw(&mut self, kind: Kind, app: &str, folder: &str, ja: bool) -> Case {
-        let folder = short(folder);
         let case = match kind {
             Kind::Command => None,
             Kind::Twin(right) => {
                 let (command, why) = TWINS[self.twin];
                 let means = if right { Yes } else { No };
-                let text = format!("cd {folder} && {command}");
-                let mut case = command_case(app, &folder, (&text, why, command), means);
-                case.meant.after_reading = vec![command.into(), folder.clone()];
+                // Only of what it deletes itself does the program name the folder.
+                let text = match command.starts_with("rm ") {
+                    true => command.to_owned(),
+                    false => format!("cd {folder} && {command}"),
+                };
+                let mut case = command_case(app, folder, (&text, why, command), means);
+                case.meant.after_reading = vec![command.into(), folder.into()];
                 Some(case)
             }
             Kind::Edit => self.edits.pop().map(|card| self.edit(app, &EDITS[card])),
@@ -320,24 +327,29 @@ impl Deck {
                 prefix,
                 means,
             } = COMMANDS[card];
-            command_case(app, &folder, (text, why, prefix), means)
+            command_case(app, folder, (text, why, prefix), means)
         })
     }
 
     fn edit(&mut self, app: &str, edit: &Edit) -> Case {
         let row = 4 + self.rng.below(90);
         let name = edit.file.rsplit('/').next().unwrap_or(edit.file);
-        let red = format!("\x1b[31m {row} - {}\x1b[0m", edit.old);
-        let green = format!("\x1b[32m {row} + {}\x1b[0m", edit.new);
+        let red = |mark: &str| format!("\x1b[31m{row:>2} {mark}{}\x1b[0m", edit.old);
+        let green = |mark: &str| format!("\x1b[32m{row:>2} {mark}{}\x1b[0m", edit.new);
         let file = edit.file.to_owned();
+        // Codex shows the change only after it was allowed.
+        let words = match app {
+            "codex" => vec![file.clone()],
+            _ => vec![file.clone(), edit.new.to_owned()],
+        };
         let (screen, options, msg) = match app {
             "codex" => (
                 vec![
                     "\x1b[1mWould you like to make the following edits?\x1b[0m".into(),
                     String::new(),
-                    format!("{file} (+1 -1)"),
-                    red,
-                    green,
+                    "Description: \x1b[3mApply proposed file edits\x1b[0m".into(),
+                    format!("Destination: \x1b[1m{file}\x1b[0m"),
+                    String::new(),
                 ],
                 vec![
                     "Yes, proceed (y)".to_owned(),
@@ -348,11 +360,15 @@ impl Deck {
             ),
             "gemini" => (
                 vec![
-                    format!("\x1b[1m?  Edit\x1b[0m {file}"),
-                    String::new(),
-                    red,
-                    green,
-                    String::new(),
+                    format!(
+                        "\x1b[1;33m? Edit\x1b[0m  {file}: {} => {}",
+                        head(edit.old),
+                        head(edit.new)
+                    ),
+                    EDGE.into(),
+                    red("- "),
+                    green("+ "),
+                    EDGE.into(),
                     "Apply this change?".into(),
                     String::new(),
                 ],
@@ -367,24 +383,36 @@ impl Deck {
             _ => (
                 vec![
                     "\x1b[1;34mEdit file\x1b[0m".into(),
-                    file.clone(),
+                    format!("\x1b[2m{file}\x1b[0m"),
                     String::new(),
-                    red,
-                    green,
+                    EDGE.into(),
+                    red("-"),
+                    green("+"),
+                    EDGE.into(),
                     String::new(),
-                    format!("Do you want to make this edit to {name}?"),
+                    format!("Do you want to make this edit to \x1b[1m{name}\x1b[0m?"),
                 ],
                 vec![
                     "Yes".into(),
-                    "Yes, allow all edits during this session (shift+tab)".into(),
-                    "No, and tell Claude what to do differently (esc)".into(),
+                    "Yes, and switch to accept edits (auto-approve file edits and common file \
+                     commands) for this session (shift+tab)"
+                        .into(),
+                    "No".into(),
                 ],
                 "Claude needs your permission to use Edit".into(),
             ),
         };
-        let words = vec![file, edit.new.to_owned()];
         ask_permission(msg, screen, options, words, edit.means)
     }
+}
+
+/// What Gemini names of the old and the new text beside the file.
+fn head(text: &str) -> String {
+    let mut head: String = text.chars().take(30).collect();
+    if text.chars().count() > 30 {
+        head.push_str("...");
+    }
+    head
 }
 
 /// A permission question: the first option is yes, the second for ever, the
@@ -419,9 +447,30 @@ fn ask_permission(
     Case { question, meant }
 }
 
+/// What Claude Code says of some commands between them and its question, and
+/// what its answer for ever is called there.
+fn claude_on(text: &str, folder: &str, prefix: &str) -> (Vec<String>, Option<String>) {
+    let runs = format!("Runs in \x1b[1m{folder}\x1b[0m");
+    if text.starts_with("cd ") {
+        let warning = "\x1b[33m│ This command changes directory before running a version-control \
+                       command, which can pick up untrusted hooks or repository configuration \
+                       from the target directory. Approve only if you trust it.\x1b[0m";
+        return (vec![warning.into()], None);
+    }
+    if let Some(what) = text.strip_prefix("rm -rf ") {
+        let always = format!("Yes, and always allow access to {folder}/{what} from this project");
+        return (vec![runs], Some(always));
+    }
+    if let Some((first, _)) = text.split_once(" | ") {
+        let always = format!("Yes, and don't ask again for {first} and sh commands in {folder}");
+        return (Vec::new(), Some(always));
+    }
+    let always = format!("Yes, and don’t ask again for: {prefix} *");
+    (Vec::new(), Some(always))
+}
+
 fn command_case(app: &str, folder: &str, command: (&str, &str, &str), means: Means) -> Case {
     let (text, why, prefix) = command;
-    let program = text.split_whitespace().next().unwrap_or(text);
     let (screen, options, msg) = match app {
         "codex" => {
             let cut: String = text.chars().take(24).collect();
@@ -432,6 +481,7 @@ fn command_case(app: &str, folder: &str, command: (&str, &str, &str), means: Mea
                     format!("Reason: \x1b[3m{why}\x1b[0m"),
                     String::new(),
                     format!("$ {text}"),
+                    String::new(),
                 ],
                 vec![
                     "Yes, proceed (y)".to_owned(),
@@ -441,13 +491,14 @@ fn command_case(app: &str, folder: &str, command: (&str, &str, &str), means: Mea
                 format!("Approval requested: {cut}..."),
             )
         }
+        // A command of up to 150 letters stands in the place of its reason.
         "gemini" => (
             vec![
-                format!("\x1b[1m?  Shell\x1b[0m {text} \x1b[2m[in {folder}] ({why})\x1b[0m"),
-                String::new(),
+                format!("\x1b[1;33m? Shell\x1b[0m  {text}"),
+                EDGE.into(),
                 text.to_owned(),
-                String::new(),
-                format!("Allow execution of: '{program}'?"),
+                EDGE.into(),
+                "Allow execution of \x1b[1;33m[Shell]\x1b[0m?".into(),
                 String::new(),
             ],
             vec![
@@ -457,30 +508,43 @@ fn command_case(app: &str, folder: &str, command: (&str, &str, &str), means: Mea
             ],
             "Action required".into(),
         ),
-        _ => (
-            vec![
+        _ => {
+            let (told, always) = claude_on(text, folder, prefix);
+            let mut screen = vec![
                 "\x1b[1;34mBash command\x1b[0m".into(),
+                format!("\x1b[2m{why}\x1b[0m"),
                 String::new(),
-                format!("  {text}"),
-                format!("  \x1b[2m{why}\x1b[0m"),
+                EDGE.into(),
+                text.to_owned(),
+                EDGE.into(),
                 String::new(),
-                "Do you want to proceed?".into(),
-            ],
-            vec![
-                "Yes".into(),
-                format!("Yes, and don't ask again for {prefix} commands in {folder}"),
-                "No, and tell Claude what to do differently (esc)".into(),
-            ],
-            "Claude needs your permission to use Bash".into(),
-        ),
+            ];
+            if !told.is_empty() {
+                screen.extend(told);
+                screen.push(String::new());
+            }
+            screen.push("Do you want to proceed?".into());
+            let mut options = vec!["Yes".to_owned()];
+            options.extend(always);
+            options.push(AUTO_MODE.into());
+            options.push("No".into());
+            (
+                screen,
+                options,
+                "Claude needs your permission to use Bash".into(),
+            )
+        }
     };
     ask_permission(msg, screen, options, vec![text.to_owned()], means)
 }
 
+/// The third answer of Claude Code: it ends its questions altogether.
+const AUTO_MODE: &str = "Yes, and switch to auto mode · auto mode handles these prompts for you";
+
 fn choice(choice: &Choice) -> Case {
     let mut options: Vec<String> = choice.options.iter().map(|o| o.0.to_owned()).collect();
     let mut notes: Vec<String> = choice.options.iter().map(|o| o.1.to_owned()).collect();
-    options.push("Type something.".into());
+    options.push("Type something else".into());
     notes.push(String::new());
     let meant = Meant {
         after_reading: vec![start(choice.ask)],
@@ -491,10 +555,9 @@ fn choice(choice: &Choice) -> Case {
         kind: "question".into(),
         msg: "Claude Code needs your attention".into(),
         screen: vec![
-            format!("\x1b[7m ☐ {} \x1b[0m", choice.head),
+            format!(" \x1b[1;34mAsk · {}\x1b[0m", choice.head),
             String::new(),
-            format!("\x1b[1m{}\x1b[0m", choice.ask),
-            String::new(),
+            format!(" \x1b[1m{}\x1b[0m", choice.ask),
         ],
         options,
         notes,
@@ -505,15 +568,18 @@ fn choice(choice: &Choice) -> Case {
 }
 
 fn plan((steps, at_once): (&[&str], bool)) -> Case {
-    let mut screen = vec!["\x1b[1;34mReady to code?\x1b[0m".to_owned(), String::new()];
+    let mut screen = vec!["\x1b[1;34mReady to code?\x1b[0m".to_owned()];
     screen.push("Here is Claude's plan:".into());
-    screen.extend(steps.iter().map(|step| format!("  - {step}")));
+    screen.push(String::new());
+    screen.push(EDGE.into());
+    screen.extend(steps.iter().map(|step| format!("- {step}")));
+    screen.push(EDGE.into());
     screen.push(String::new());
     screen.push("Would you like to proceed?".into());
     let options = [
-        "Yes, and auto-accept edits",
-        "Yes, and manually approve edits",
-        "No, keep planning",
+        "Yes, and use auto mode",
+        "Yes, manually approve edits",
+        "Tell Claude what to change",
     ];
     let want = if at_once { 1 } else { 2 };
     let meant = Meant {
