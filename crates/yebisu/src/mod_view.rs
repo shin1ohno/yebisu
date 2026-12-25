@@ -252,6 +252,10 @@ mod notice_tests;
 mod events_tests;
 
 #[cfg(test)]
+#[path = "mod_view/depth_tests.rs"]
+mod depth_tests;
+
+#[cfg(test)]
 #[path = "mod_view/draw_tests.rs"]
 mod draw_tests;
 
