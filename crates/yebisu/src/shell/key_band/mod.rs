@@ -47,14 +47,14 @@ pub(crate) struct State {
 }
 
 impl State {
-    pub(super) fn is_armed(&self) -> bool {
+    pub(crate) fn is_armed(&self) -> bool {
         self.modifiers.control
             || self.modifiers.alt
             || self.modifiers.shift
             || self.modifiers.platform
     }
 
-    pub(super) fn clear(&mut self) {
+    pub(crate) fn clear(&mut self) {
         *self = Self::default();
     }
 
@@ -236,7 +236,7 @@ fn bind_button(button: Div, key: &bar::Button, cx: &mut Context<Smoke>) -> State
         })
         .on_click(cx.listener(move |app, _, window, cx| {
             cx.stop_propagation();
-            app.press_key_band(action, window, cx);
+            app.press_compact_key(action, window, cx);
         }))
 }
 
@@ -480,6 +480,17 @@ impl Smoke {
     ) {
         let focused = self.terminal_focus.is_focused(window);
         self.press_key(action, focused, window, cx);
+    }
+
+    /// A press of a key on a compact window's own row, which is there without
+    /// a keyboard too. Then the terminal needs no focus, as for the quick
+    /// keys beside it; only the prefix goes through the focused element.
+    fn press_compact_key(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>) {
+        let alone = self.key_surface_now(window) == bar::Surface::None
+            && action != Action::Prefix
+            && self.quick_keys_usable();
+        let reaches = alone || self.terminal_focus.is_focused(window);
+        self.press_key(action, reaches, window, cx);
     }
 
     /// Does what `action` does if the press `reaches` the terminal.

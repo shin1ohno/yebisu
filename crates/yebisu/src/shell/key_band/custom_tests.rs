@@ -3,7 +3,7 @@
 //! delivers to what the peer receives.
 use super::{
     bar_tests::{docked_terminal, down, selected},
-    tests::{float_keyboard, press_row_key, received},
+    tests::{float_keyboard, press_row_key, received, wait_for_terminal},
     *,
 };
 use crate::palette::tests::support::{Wire, connected};
@@ -125,6 +125,7 @@ fn issue_2077_the_bytes_reach_a_herdr_2_terminal(cx: &mut TestAppContext) {
     let (view, cx, wire) = connected(cx, true);
     // A latch lasts while a software keyboard shows the keys.
     float_keyboard(&view, cx);
+    wait_for_terminal(&view, cx);
     let (rows, ids) = custom([
         chord("shift+left"),
         chord("shift+right"),
@@ -144,6 +145,7 @@ fn issue_2077_the_bytes_reach_a_herdr_2_terminal(cx: &mut TestAppContext) {
     let deadline = Instant::now() + Duration::from_secs(10);
     let mut bytes = Vec::new();
     while bytes.len() < expected.len() && Instant::now() < deadline {
+        view.update(cx, |app, cx| app.poll_terminal(cx));
         cx.run_until_parked();
         for (_, sent) in wire.try_iter() {
             bytes.extend(sent);

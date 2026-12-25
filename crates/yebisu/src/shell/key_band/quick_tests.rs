@@ -47,12 +47,14 @@ fn tap(cx: &mut VisualTestContext, at: Point<Pixels>) {
     cx.run_until_parked();
 }
 
-/// Every pane input that has arrived when `esc` arrives after it.
+/// Every pane input that has arrived when `esc` arrives after it. Input waits
+/// for a frame of a new size, so that comes first.
 fn sent(
     view: &Entity<Smoke>,
     cx: &mut VisualTestContext,
     replies: &Replies,
 ) -> Vec<ClientPaneInputEvent> {
+    wait_for_terminal(view, cx);
     press_row_key(view, cx, "esc");
     let mut events = Vec::new();
     loop {
@@ -296,6 +298,40 @@ fn issue_2082_a_held_arrow_repeats_until_the_lift(cx: &mut TestAppContext) {
     }
 }
 
+/// The keys move under a held finger, as when the window gets narrower or
+/// another item comes into the status bar. The lift still ends the repeats.
+#[gpui::test]
+fn a_held_arrow_ends_with_the_lift_after_the_key_moved(cx: &mut TestAppContext) {
+    let (view, cx, replies) = bare(cx, 1376.);
+    let key = bounds(cx, "status-key-arrows");
+    let up = point(key.center().x, key.top() + px(4.));
+    let wait = |cx: &mut VisualTestContext, ms: u64| {
+        cx.executor().advance_clock(Duration::from_millis(ms));
+        cx.run_until_parked();
+    };
+    for lift in [TouchPhase::Ended, TouchPhase::Cancelled] {
+        touch(cx, 7, TouchPhase::Started, up);
+        wait(cx, 510);
+        cx.simulate_resize(size(px(1100.), px(1032.)));
+        cx.run_until_parked();
+        assert!(
+            !bounds(cx, "status-key-arrows").contains(&up),
+            "fixture: the key did not move"
+        );
+        // It is the same finger on the same arrow.
+        touch(cx, 7, TouchPhase::Moved, up + point(px(1.), px(0.)));
+        wait(cx, 100);
+        touch(cx, 7, lift, up);
+        let held = sent(&view, cx, &replies);
+        assert!(held.len() >= 2, "{lift:?}: {held:?}");
+        assert!(held.iter().all(|key| *key == arrow(ClientKeyCode::Up)));
+        wait(cx, 1000);
+        assert_eq!(sent(&view, cx, &replies), [], "{lift:?}");
+        cx.simulate_resize(size(px(1376.), px(1032.)));
+        cx.run_until_parked();
+    }
+}
+
 /// A finger that waits on the arrow key while another terminal comes under
 /// it: neither the hold nor the lift may press a key there.
 #[gpui::test]
@@ -362,6 +398,7 @@ fn issue_1168_enter_answers_on_herdr_2_too(cx: &mut TestAppContext) {
     use crate::palette::tests::support::{Wire, connected};
     let (view, cx, wire) = connected(cx, true);
     set_insets(&view, cx, 0., false);
+    wait_for_terminal(&view, cx);
     for id in ["status-key-up", "status-key-tab", "status-key-enter"] {
         let at = bounds(cx, id).center();
         tap(cx, at);
@@ -373,6 +410,7 @@ fn issue_1168_enter_answers_on_herdr_2_too(cx: &mut TestAppContext) {
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
     let mut bytes = Vec::new();
     while bytes.len() < expected.len() && std::time::Instant::now() < deadline {
+        view.update(cx, |app, cx| app.poll_terminal(cx));
         cx.run_until_parked();
         for (_, sent) in wire.try_iter() {
             bytes.extend(sent);
@@ -380,4 +418,33 @@ fn issue_1168_enter_answers_on_herdr_2_too(cx: &mut TestAppContext) {
         std::thread::sleep(Duration::from_millis(5));
     }
     assert_eq!(String::from_utf8_lossy(&bytes), expected);
+}
+
+/// A compact window has Escape and Tab only on its key row, so they must
+/// work there too while the terminal has no focus.
+#[gpui::test]
+fn the_compact_rows_keys_need_no_focus_without_a_keyboard(cx: &mut TestAppContext) {
+    let (view, cx, replies) = bare(cx, 340.);
+    let focused = |view: &Entity<Smoke>, cx: &mut VisualTestContext| {
+        cx.update(|window, app| view.read(app).terminal_focus.is_focused(window))
+    };
+    cx.update(|window, app| view.update(app, |app, cx| app.focus.focus(window, cx)));
+    cx.run_until_parked();
+    assert!(!focused(&view, cx), "fixture");
+    let press = |cx: &mut VisualTestContext, id: &'static str| {
+        let at = bounds(cx, id).center();
+        tap(cx, at);
+        assert!(!focused(&view, cx), "{id} raised the keyboard");
+    };
+    for (id, code) in [
+        ("key-band-esc", ClientKeyCode::Esc),
+        ("key-band-tab", ClientKeyCode::Tab),
+        ("status-key-enter", ClientKeyCode::Enter),
+    ] {
+        press(cx, id);
+        assert_eq!(received(&replies), down(code, 0), "{id}");
+    }
+    press(cx, "key-band-ctrl");
+    press(cx, "key-band-esc");
+    assert_eq!(received(&replies), down(ClientKeyCode::Esc, 2));
 }

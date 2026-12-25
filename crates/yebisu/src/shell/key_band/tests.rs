@@ -482,7 +482,7 @@ pub(crate) fn wait_for_terminal(view: &gpui::Entity<Smoke>, cx: &mut VisualTestC
 
 /// A software keyboard docked `height` points tall (none at 0), or a
 /// hardware keyboard's bar when `attached`.
-pub(super) fn set_insets(
+pub(crate) fn set_insets(
     view: &gpui::Entity<Smoke>,
     cx: &mut VisualTestContext,
     height: f32,
