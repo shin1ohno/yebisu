@@ -198,6 +198,8 @@ impl<M: Machine> Sim<M> {
         if !stays(before) {
             self.ghost.word = Word::Begins;
         }
+        let gone = |spot: &mut Spot| !self.app.exists(*spot);
+        self.uikit.accent_astray |= self.uikit.accent_spot.take_if(gone).is_some();
         if !stays(before) {
             self.maybe_armed = self.prefix_waits;
             self.armed = false;
@@ -596,6 +598,10 @@ impl<M: Machine> Sim<M> {
                 if let Some(name) = app.older.take().or_else(|| app.asked.take()) {
                     let term = app.term(name);
                     self.ghost.answered(term);
+                    let spot = &mut self.uikit.accent_spot;
+                    if *spot == Some(Spot::Switch(term)) {
+                        *spot = Some(Spot::Terminal(term));
+                    }
                     app.shown = name;
                     app.waiting = step == Step::AnswerEarly;
                 }

@@ -95,7 +95,7 @@ impl<M: Machine> Sim<M> {
                     self.ghost.moved.push(spot);
                 }
             }
-            (None, "escape") if self.app.top().is_some() => self.expect(Did::Close, cursor),
+            (None, "escape") if self.has_top() => self.expect(Did::Close, cursor),
             _ => {}
         }
     }
@@ -192,7 +192,13 @@ impl<M: Machine> Sim<M> {
     /// With no cursor on the screen the person has to be told. An open
     /// surface that waits for a tap on a field shows that by itself.
     pub(crate) fn typed_nowhere(&mut self, cursor: Option<Spot>) {
-        self.ghost.unsaid |= self.input.strict() && cursor.is_none() && self.app.top().is_none();
+        self.ghost.unsaid |= self.input.strict() && cursor.is_none() && !self.has_top();
+    }
+
+    /// A surface is open, or will be when the shortcuts that wait have run.
+    fn has_top(&self) -> bool {
+        let to_be = self.app_to_be();
+        to_be.as_ref().unwrap_or(&self.app).top().is_some()
     }
 
     pub(crate) fn expect(&mut self, did: Did, cursor: Option<Spot>) {

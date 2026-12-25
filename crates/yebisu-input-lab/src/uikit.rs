@@ -113,6 +113,8 @@ pub struct UiKit {
     pub accent: Option<char>,
     /// Where that accent was typed.
     pub accent_spot: Option<Spot>,
+    /// That place is gone. One that opens again is another.
+    pub accent_astray: bool,
     /// The key translation of an iPad holds an accent for the next key,
     /// whatever that is and wherever the cursor is then.
     pub dead: bool,
@@ -173,6 +175,7 @@ impl UiKit {
             read: String::new(),
             accent: None,
             accent_spot: None,
+            accent_astray: false,
             dead: false,
             accented: false,
             told_early: false,

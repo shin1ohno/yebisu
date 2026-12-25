@@ -25,7 +25,10 @@ impl<M: Machine> Sim<M> {
                 .iter()
                 .any(|job| matches!(job, Job::Accent(_)));
         if accent && self.uikit.source == Source::Plain && !self.accent_used() {
-            // It stands before its letter.
+            // It stands before its letter. For a place that is gone it is
+            // refused aloud.
+            let astray = std::mem::take(&mut self.uikit.accent_astray);
+            self.ghost.unsaid |= astray && self.input.strict();
             let at = self.ghost.tokens.len();
             self.ghost
                 .typed(What::Char('^'), self.uikit.accent_spot.take());
@@ -189,7 +192,10 @@ impl<M: Machine> Sim<M> {
                 self.ghost.loosen(ACCENT);
             }
             // UIKit has it on a Mac, and types it with its letter.
-            Key::Accent => self.uikit.accent_spot = takes_accent(cursor),
+            Key::Accent => {
+                self.uikit.accent_spot = takes_accent(cursor);
+                self.uikit.accent_astray = false;
+            }
             // With marked text these are the input source's; it uses them up.
             Key::Return if app_marked && self.accent_open() && !self.uikit.types() => {
                 self.expect_key("enter", cursor, control);
