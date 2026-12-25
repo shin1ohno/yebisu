@@ -151,6 +151,48 @@ fn issue_15_a_held_address_that_ended_goes_nowhere(cx: &mut TestAppContext) {
     });
 }
 
+/// A helper that is in no tab: its AGENTS row looks at it, since opening it
+/// would make a tab and give it this iPad's size. So does its address.
+#[gpui::test]
+fn issue_15_a_helper_in_no_tab_is_looked_at_and_gets_no_tab(cx: &mut TestAppContext) {
+    use crate::core::kin::{Fact, Facts};
+    let (view, cx, _wire) = connected(cx, true);
+    show(
+        &view,
+        cx,
+        "see t2 there",
+        &[("t1", "shell"), ("t2", "helper")],
+    );
+    let tabs = view.update(cx, |this, _| {
+        let helper = Fact {
+            parent: Some("t1".into()),
+            ..Fact::default()
+        };
+        let core = this.terminal.core.as_ref();
+        let mailbox = core.unwrap_or_else(|| panic!("no core")).statuses_mailbox();
+        mailbox.publish_facts(Facts::from([
+            ("t1".to_owned(), Fact::default()),
+            ("t2".to_owned(), helper),
+        ]));
+        this.core_tabs().len()
+    });
+    let point = at(&view, cx, (6, 2));
+    press(cx, point, command());
+    tap_button(cx, "url-card-go");
+    cx.run_until_parked();
+    let until = Instant::now() + Duration::from_millis(150);
+    while Instant::now() < until {
+        view.update(cx, |this, cx| this.poll_terminal(cx));
+        cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    view.read_with(cx, |this, _| {
+        assert!(this.pane_map_open(), "it is not shown");
+        assert_eq!(focused(this).as_deref(), Some("t1"), "the view moved");
+        assert_eq!(this.core_tabs().len(), tabs, "it got a tab");
+    });
+}
+
 /// The end of a longer word that the terminal wrapped is no address.
 #[test]
 fn issue_15_the_wrapped_end_of_a_word_is_no_address() {
