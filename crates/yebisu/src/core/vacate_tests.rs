@@ -161,7 +161,7 @@ fn the_stop_command_asks_the_socket_and_never_starts_a_server() {
     // Python on the host, the script on stdin, the arguments after it.
     assert!(
         command.contains(
-            "exec python3 -I - space-1795252668300 0123abcd-ef 4242 900 - <<'YEBISU_CORE_STOP'"
+            "exec \"$yebisu_python\" -I - space-1795252668300 0123abcd-ef 4242 900 - <<'YEBISU_CORE_STOP'"
         ),
         "{command}"
     );
@@ -222,7 +222,7 @@ fn the_stop_command_names_the_seen_terminals() {
     let command = stop_command("space-17", &expect).unwrap_or_else(|e| panic!("command: {e}"));
     assert!(
         command.contains(
-            "exec python3 -I - space-17 0123abcd-ef 4242 - 't1=77,box/t7=-' <<'YEBISU_CORE_STOP'"
+            "exec \"$yebisu_python\" -I - space-17 0123abcd-ef 4242 - 't1=77,box/t7=-' <<'YEBISU_CORE_STOP'"
         ),
         "{command}"
     );

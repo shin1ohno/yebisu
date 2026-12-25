@@ -11,9 +11,10 @@ mod attach_tests;
 pub(crate) mod clipboard;
 #[cfg(target_os = "ios")]
 mod dial;
+#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
 mod discovery;
-#[cfg(test)]
-use discovery::DISCOVER;
+#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+mod discovery_feed;
 #[cfg(all(target_os = "ios", not(test)))]
 use discovery::start_discovery;
 #[cfg(target_os = "ios")]
@@ -118,6 +119,8 @@ mod regression_tests;
 #[cfg(any(target_os = "ios", test))]
 pub(crate) mod remote;
 pub(crate) mod remote_core;
+#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+mod remote_env;
 mod running;
 pub(crate) mod running_only;
 #[cfg(all(test, unix))]
@@ -901,7 +904,8 @@ pub(crate) fn remote_scripts() -> Vec<(&'static str, String)> {
         address: "t1".into(),
     };
     vec![
-        ("discovery", DISCOVER.to_owned()),
+        ("discovery", discovery::script(false)),
+        ("discovery feed", discovery::script(true)),
         ("Herdr 2 check", remote_core::installed_script()),
         ("Herdr 1 check", HERDR1_CHECK.to_owned()),
         (

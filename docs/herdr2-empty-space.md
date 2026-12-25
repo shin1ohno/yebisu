@@ -4,7 +4,11 @@ Each Herdr 2 space is its own herdr-core server: `hc connect --session
 space-<ms>` over SSH starts one (`new_space.rs` names the space, `core::connect`
 runs the connect command). The sidebar lists the union of the saved layouts in
 the store (`core-<hex host>-<hex space>.json`, `core/store.rs`) and the servers
-a discovery poll finds on the host (`core.rs` `DISCOVER`, `catalog_sessions`).
+a discovery poll finds on the host (`core/discovery.rs`, `catalog_sessions`).
+The sessions of one host share one connection for it (`core/discovery_feed.rs`).
+Every such script runs in the environment `core/remote_env.rs` builds: `PATH`
+and the places of Herdr's files as the login shell has them, without an agent's
+or the SSH link's own variables.
 Before 2026-11-24 a space whose last tab closed stayed listed at 0 tabs and its
 server kept running, and a saved layout whose server was gone stayed listed as
 `Session unconfirmed` for good.

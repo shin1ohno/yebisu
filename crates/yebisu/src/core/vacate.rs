@@ -131,14 +131,10 @@ fn ssh_stopper(host: &str) -> Stopper {
     let host = host.to_owned();
     Arc::new(move |session, expect| {
         let command = stop_command(session, expect)?;
-        let (exit, output) = crate::core::remote::run_ssh_command(
-            &host,
-            &command,
-            Duration::from_secs(10),
-            4096,
-            || false,
-        )
-        .map_err(|error| crate::Error::Ssh(error.to_string()))?;
+        let timeout = super::remote_env::with_shell(Duration::from_secs(10));
+        let (exit, output) =
+            super::remote::run_ssh_command(&host, &command, timeout, 4096, || false)
+                .map_err(|error| crate::Error::Ssh(error.to_string()))?;
         stop_result(exit.code(), &output)
     })
 }
@@ -219,12 +215,13 @@ pub(crate) fn stop_command(session: &str, expect: &Expect) -> crate::Result<Stri
             .collect::<Vec<_>>()
             .join(",")
     };
-    Ok(format!(
-        r#"if ! command -v python3 >/dev/null 2>&1; then
+    // The socket is where the login shell's variables put it (`remote_env.rs`).
+    Ok(super::remote_env::prepare(&format!(
+        r#"if [ -z "$yebisu_python" ]; then
     echo 'python3 is needed'
     exit {NO_PYTHON}
 fi
-exec python3 -I - {session} {id} {pid} {uptime} {end} <<'YEBISU_CORE_STOP'
+exec "$yebisu_python" -I - {session} {id} {pid} {uptime} {end} <<'YEBISU_CORE_STOP'
 {script}
 YEBISU_CORE_STOP
 "#,
@@ -234,7 +231,7 @@ YEBISU_CORE_STOP
         uptime = number(expect.min_uptime_ms),
         end = word(&end),
         script = include_str!("../shell/herdr2_frame/stop.py"),
-    ))
+    )))
 }
 
 /// `text` as one shell word: bare when it is plain, else single-quoted.

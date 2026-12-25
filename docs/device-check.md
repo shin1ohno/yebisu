@@ -1276,6 +1276,8 @@ reports for a trackpad with a hardware keyboard.
 | CF4 | In a pane run `while :; do date; sleep 1; done`; lock the iPad for 60 s and unlock | The clock moves within 1 s and a typed key echoes, without a relaunch | Pending |
 | CF5 | The same pane on an external monitor under Stage Manager: turn the monitor off and on | As CF4 | Pending |
 | CF6 | Add a host three times: with a name that does not exist, with a port nothing listens on, and with an address that is off | The notice names the name lookup, the port that accepts nothing, and the port that did not answer | Pending |
+| CF7 | On a Linux host with no Herdr 2 server running and `PATH="$HOME/.local/bin:$PATH"` in `~/.profile` only: open a new Herdr 2 space, then run `env` in a new tab | `~/.local/bin` is in `PATH`; no `SSH_CONNECTION`, `SSH_CLIENT`, `SSH_TTY` or `CLAUDE_CODE_*` is there; the other variables are those of a space opened with the earlier build | Pending |
+| CF8 | Keep two Herdr 2 spaces of one host open for 5 minutes; on the host count the sign-ins in the sshd log and create a space from another client | One sign-in per link and one for discovery, not one every 5 s; the new space comes to the sidebar within 6 s | Pending |
 
 ## Known limit: stretched window on the iPad mini (A20 Pro) with a beta iPadOS
 

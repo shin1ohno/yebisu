@@ -1,4 +1,4 @@
-use super::{DISCOVER, SessionInfo, SessionList, record_discovery};
+use super::{SessionInfo, SessionList, discovery::script, record_discovery};
 
 const LIVE: &[u8] = br#"["external",["c0ffee",[{"address":"t1","state":"live","name":"agent 1","status":{"state":"working","title":"First"}}]]]"#;
 
@@ -22,15 +22,17 @@ fn external(list: &SessionList) -> SessionInfo {
 
 #[test]
 fn discovery_launches_python_in_isolated_mode_with_the_script_on_stdin() {
-    assert_eq!(
-        DISCOVER.lines().nth(1),
-        Some("    exec python3 -I - <<'YEBISU_CORE_DISCOVERY'")
-    );
-    assert!(DISCOVER.contains(concat!(
-        "\n",
-        include_str!("../shell/herdr2_frame/discover.py"),
-        "\nYEBISU_CORE_DISCOVERY\n"
-    )));
+    for (follow, arguments) in [(false, ""), (true, " follow 3<&0")] {
+        let script = script(follow);
+        assert!(script.contains(&format!(
+            "\n    exec \"$yebisu_python\" -I -{arguments} <<'YEBISU_CORE_DISCOVERY'\n"
+        )));
+        assert!(script.contains(concat!(
+            "\n",
+            include_str!("../shell/herdr2_frame/discover.py"),
+            "\nYEBISU_CORE_DISCOVERY\n"
+        )));
+    }
 }
 
 /// A core lists the terminals of the machines it added too; only its own
@@ -148,7 +150,7 @@ fn issue_1618_a_host_with_too_many_spaces_loses_none_of_them() -> crate::Result<
         "s3499",
         &store::Workspace::default(),
     )?;
-    let output = on_host(DISCOVER, &home.0, "/usr/bin:/bin");
+    let output = on_host(&script(false), &home.0, "/usr/bin:/bin");
     assert!(output.status.success());
     assert!(output.stdout.len() <= 48_000, "over the client's own limit");
     assert!(
@@ -176,13 +178,13 @@ fn issue_1618_a_host_with_too_many_spaces_loses_none_of_them() -> crate::Result<
 fn issue_1618_a_whole_list_says_that_it_is_whole() -> crate::Result<()> {
     let home = Home::new("few")?;
     std::fs::create_dir_all(home.0.join(".local/state/herdr-core/one"))?;
-    let output = on_host(DISCOVER, &home.0, "/usr/bin:/bin");
+    let output = on_host(&script(false), &home.0, "/usr/bin:/bin");
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
         "\n\"begin\"\n[\"one\", null]\n\"end\"\n"
     );
     // The names-only list of a host without python3.
-    let output = on_host(DISCOVER, &home.0, "/nonexistent");
+    let output = on_host(&script(false), &home.0, "/nonexistent");
     assert_eq!(output.stdout, b"\0one\0\0");
     Ok(())
 }
@@ -197,4 +199,38 @@ fn issue_1618_a_cut_list_never_calls_the_space_to_reopen_gone() {
     assert!(find_spaces(b"", None).is_err());
     let whole = b"[\"a\",null]\n\"end\"\n";
     assert!(find_spaces(whole, Some("b")).is_ok_and(|names| !names.contains("b")));
+}
+
+/// The person's startup file moves Herdr's state: the list looks there too.
+#[test]
+fn issue_720_spaces_are_found_where_the_login_shell_keeps_them() -> crate::Result<()> {
+    let home = Home::new("xdg")?;
+    std::fs::create_dir_all(home.0.join("state/herdr-core/work"))?;
+    std::fs::write(
+        home.0.join(".profile"),
+        "echo hello\nexport XDG_STATE_HOME=\"$HOME/state\"\n",
+    )?;
+    // With python3, and the names-only list without it.
+    for (python, list) in [
+        (true, &b"\n\"begin\"\n[\"work\", null]\n\"end\"\n"[..]),
+        (false, b"\0work\0\0"),
+    ] {
+        let mut shell = std::process::Command::new("/bin/sh");
+        let mut program = script(false);
+        if !python {
+            program = program.replace("command -v python3", "false");
+        }
+        let output = shell
+            .args(["-c", &program])
+            .env_clear()
+            .env("HOME", &home.0)
+            .env("SHELL", "/bin/sh")
+            .env("PATH", "/usr/bin:/bin")
+            .output()?;
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(list)
+        );
+    }
+    Ok(())
 }

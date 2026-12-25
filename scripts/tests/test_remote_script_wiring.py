@@ -37,13 +37,19 @@ class RemoteScriptWiringTests(unittest.TestCase):
 
     def test_the_helper_wraps_its_script(self):
         helper = (SRC / HELPER).read_text(encoding="utf-8")
-        self.assertIn("let command = crate::remote_sh::command(script);", helper)
+        self.assertEqual(helper.count("let command = crate::remote_sh::command(script);"), 2)
         self.assertEqual(helper.count("sheprd_client::run_ssh_command("), 1)
         self.assertIn("sheprd_client::run_ssh_command(host, &command,", helper)
+        self.assertEqual(helper.count("sheprd_client::exec_ssh_stream("), 1)
+        self.assertIn("sheprd_client::exec_ssh_stream(host, &command)", helper)
+        # Neither reaches the network for the demo's host.
+        for call in ("run_ssh_command", "exec_ssh_stream"):
+            before = helper.split(f"sheprd_client::{call}(host")[0]
+            self.assertIn("refuse_demo(host)", before.rsplit("pub(", 1)[1])
 
-    def test_only_the_dial_opens_an_exec_and_it_wraps_its_script(self):
+    def test_only_these_open_an_exec_and_each_wraps_its_script(self):
         self.assertEqual(users(r"\bexec_via\("), DIALS)
-        self.assertEqual(users(r"\bexec_ssh_stream\("), [DIALS[0], UPLOAD])
+        self.assertEqual(users(r"\bexec_ssh_stream\("), [DIALS[0], HELPER, UPLOAD])
         upload = (SRC / UPLOAD).read_text(encoding="utf-8")
         self.assertIn("let command = crate::remote_sh::command(&command(", upload)
         self.assertEqual(upload.count("&command)"), 1)

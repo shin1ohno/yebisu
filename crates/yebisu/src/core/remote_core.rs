@@ -1,7 +1,7 @@
 //! Finding Herdr 2 (`hc`, `herdr-core`) on a host, for the check that it is
-//! installed and for the connection. An SSH command runs without the login
-//! shell's setup, so a mise install is not on `PATH`: its `latest` folder is
-//! searched too (issue 1628), as the pinned client does for Herdr 1. The
+//! installed and for the connection, both in the environment `remote_env`
+//! builds. The login shell may not say where mise installs: its `latest` folder
+//! is searched too (issue 1628), as the pinned client does for Herdr 1. The
 //! client's own list for Herdr 2 (sheprd-client ssh/core.rs) has no mise.
 //!
 //! PATH first, then the usual folders, then mise. A mise shim reads project
@@ -9,6 +9,7 @@
 //! the host itself put on PATH. Paths stay in variables and are never
 //! evaluated. Both are scripts for `/bin/sh`: `remote_sh` starts them from any
 //! login shell.
+use super::remote_env::prepare;
 use crate::{Error, Result};
 
 /// Runs `$path` through each candidate; the loop's body follows.
@@ -23,7 +24,9 @@ for path in "$(command -v hc 2>/dev/null || :)" "$(command -v herdr-core 2>/dev/
 /// Prints `installed` and a NUL when the host has Herdr 2. Starts nothing.
 #[cfg_attr(not(any(target_os = "ios", test)), allow(dead_code))]
 pub(crate) fn installed_script() -> String {
-    format!("{CANDIDATES}    printf 'installed\\000'\n    exit 0\ndone\nexit 0")
+    prepare(&format!(
+        "{CANDIDATES}    printf 'installed\\000'\n    exit 0\ndone\nexit 0"
+    ))
 }
 
 /// Runs Herdr 2's `connect` for `session`; 127 when the host has none.
@@ -31,10 +34,10 @@ pub(crate) fn installed_script() -> String {
 pub(super) fn connect_script(session: &str) -> Result<String> {
     // The pinned client's own check of a session name.
     sheprd_client::core_connect_command(session).map_err(|error| Error::Ssh(error.to_string()))?;
-    Ok(format!(
+    Ok(prepare(&format!(
         "{CANDIDATES}    exec \"$path\" connect --session {}\ndone\nexit 127",
         quoted(session)
-    ))
+    )))
 }
 
 /// Prints Herdr 2's machine list as JSON, `limit` bytes at most, from the

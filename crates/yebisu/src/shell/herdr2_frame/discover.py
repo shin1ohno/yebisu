@@ -1,25 +1,15 @@
 """Read terminal.list on existing POSIX herdr-core sockets (never starts one)."""
 import json
 import os
+import select
 import socket
 import sys
 
-env = os.environ
-home = env["HOME"]
-state = os.path.join(env.get("XDG_STATE_HOME") or os.path.join(home, ".local/state"), "herdr-core")
-config = os.path.join(env.get("XDG_CONFIG_HOME") or os.path.join(home, ".config"), "herdr-core/config.toml")
-runtime = env.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
-runtime = os.path.join(runtime, "herdr-core") if os.path.isdir(runtime) else None
-selected = (env.get("HC_SESSION") or "default").strip() or "default"
-override = env.get("HC_SOCKET")
-if not override and os.path.isfile(config):
-    try:
-        import tomllib
+# With "follow": how often the list is printed, and where yebisu's end of the
+# connection is (standard input is this program).
+PERIOD = 5
+CHANNEL = 3
 
-        with open(config, "rb") as stream:
-            override = tomllib.load(stream).get("socket")
-    except (ImportError, ValueError, OSError):
-        pass
 
 def rpc(connection, replies, method, params):
     request = dict(jsonrpc="2.0", id=1, method=method, params=params)
@@ -67,6 +57,22 @@ def list_terminals(endpoint):
 
 
 def sessions():
+    env = os.environ
+    home = env["HOME"]
+    state = os.path.join(env.get("XDG_STATE_HOME") or os.path.join(home, ".local/state"), "herdr-core")
+    config = os.path.join(env.get("XDG_CONFIG_HOME") or os.path.join(home, ".config"), "herdr-core/config.toml")
+    runtime = env.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
+    runtime = os.path.join(runtime, "herdr-core") if os.path.isdir(runtime) else None
+    selected = (env.get("HC_SESSION") or "default").strip() or "default"
+    override = env.get("HC_SOCKET")
+    if not override and os.path.isfile(config):
+        try:
+            import tomllib
+
+            with open(config, "rb") as stream:
+                override = tomllib.load(stream).get("socket")
+        except (ImportError, ValueError, OSError):
+            pass
     names = set()
     if os.path.isdir(state):
         with os.scandir(state) as entries:
@@ -92,19 +98,35 @@ def sessions():
         yield name, list_terminals(endpoint)
 
 
-# The list starts after the line "begin": a shell's startup file may print
-# before it. The last line says whether the list is whole ("end") or was cut to
-# the size yebisu reads ("cut"): a space missing from a cut list is not gone.
-sys.stdout.write('\n"begin"\n')
-last = "end"
-remaining = 48000 - len('\n"begin"\n"end"\n')
-for name, rows in sessions():
-    line = json.dumps([name, rows], ensure_ascii=True)
-    if len(line) + 1 > remaining:
-        line = json.dumps([name, "unknown"], ensure_ascii=True)
-    if len(line) + 1 > remaining:
-        last = "cut"
-        break
-    sys.stdout.write(line + "\n")
-    remaining -= len(line) + 1
-sys.stdout.write(json.dumps(last) + "\n")
+def snapshot():
+    """The list starts after the line "begin": a shell's startup file may print
+    before it. The last line says whether the list is whole ("end") or was cut to
+    the size yebisu reads ("cut"): a space missing from a cut list is not gone."""
+    sys.stdout.write('\n"begin"\n')
+    last = "end"
+    remaining = 48000 - len('\n"begin"\n"end"\n')
+    for name, rows in sessions():
+        line = json.dumps([name, rows], ensure_ascii=True)
+        if len(line) + 1 > remaining:
+            line = json.dumps([name, "unknown"], ensure_ascii=True)
+        if len(line) + 1 > remaining:
+            last = "cut"
+            break
+        sys.stdout.write(line + "\n")
+        remaining -= len(line) + 1
+    sys.stdout.write(json.dumps(last) + "\n")
+
+
+snapshot()
+# One connection carries every later list too. A byte from yebisu asks for one
+# now; the end of the connection ends this program.
+while sys.argv[1:] == ["follow"]:
+    try:
+        sys.stdout.write('"next"\n')
+        sys.stdout.flush()
+        if select.select([CHANNEL], [], [], PERIOD)[0] and not os.read(CHANNEL, 4096):
+            break
+        snapshot()
+    except OSError:
+        # Nothing reads any more: no message, and no second try at exit.
+        os._exit(0)
