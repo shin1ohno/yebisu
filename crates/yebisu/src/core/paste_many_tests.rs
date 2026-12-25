@@ -1,7 +1,7 @@
 //! Ten copied files on Herdr 2 of which one fails, a terminal that goes away
 //! between two of them, and names and paths that nobody can trust.
 use super::{cancellations::trigger, *};
-use crate::clipboard_file::tests::Folder;
+use crate::{clipboard_file::tests::Folder, clipboard_file::tests::picture};
 use gpui::{AppLifecyclePhase, VisualTestContext};
 use std::path::PathBuf;
 
@@ -82,6 +82,39 @@ fn one_of_ten_files_that_fails_keeps_all_from_the_terminal(cx: &mut TestAppConte
         assert_eq!(sent(&probe)[bad + 1..], names);
         assert_eq!(inputs(&probe), [pasted(bad + 1)]);
     }
+}
+
+/// Two copied files can have one name, and a TIFF becomes a PNG beside one of
+/// its name. When the host has them at one path, one of them is lost.
+#[gpui::test]
+fn two_files_at_one_path_of_the_host_are_not_pasted(cx: &mut TestAppContext) {
+    use image::ImageFormat::{Png, Tiff};
+    let folder = Folder::new();
+    let paths = [
+        folder.file("shot.tiff", &picture(Tiff)),
+        folder.file("shot.png", &picture(Png)),
+    ];
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    let probe = Probe::default();
+    connect(&view, cx, probe.clone(), Control::default(), "twin-host");
+    copy(cx, &paths);
+    paste(&view, cx);
+    wait(&view, cx, |_| !inputs(&probe).is_empty());
+    assert_eq!(sent(&probe), ["shot.png", "shot.png"]);
+    let mut sizes = Vec::new();
+    for put in &probe.lock().puts {
+        sizes.push(put["bytes"].as_array().map_or(0, Vec::len));
+    }
+    for size in sizes {
+        let reply = json!({"path":"/p/shot.png","bytes":size});
+        probe.lock().replies.push_back(Some(reply));
+    }
+    paste(&view, cx);
+    assert_eq!(inputs(&probe).len(), 1);
+    assert_eq!(
+        notice(&view, cx),
+        "Paste refused: the host stored two files as one"
+    );
 }
 
 /// What a host says about a file can be long; the name and the count stay.

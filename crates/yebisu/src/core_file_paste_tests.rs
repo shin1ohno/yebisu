@@ -158,6 +158,10 @@ fn a_hosts_answer_that_is_no_safe_path_is_not_pasted() {
         let refused = Err("Paste refused: unsafe path from host".to_owned());
         assert_eq!(join(&["/ok", bad]), refused, "{bad:?}");
     }
+    assert_eq!(
+        join(&["/a", "/b", "/a"]),
+        Err("Paste refused: the host stored two files as one".into())
+    );
     assert_eq!(join(&["/a b", "/$c"]), Ok("/a\\ b /\\$c".into()));
 }
 
