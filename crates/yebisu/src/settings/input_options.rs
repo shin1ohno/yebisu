@@ -85,6 +85,15 @@ pub(crate) const CLOSE_IDLE_SHELL: Field = Field {
     get: |v| v.ask_idle_shell,
     set: |v, on| v.ask_idle_shell = on,
 };
+/// Settings › Shortcuts: whether a tap shows its key (`shell/key_hint.rs`).
+pub(crate) const KEY_HINTS: Field = Field {
+    key: "key_hints",
+    off: "off",
+    on: "on",
+    default: true,
+    get: |v| v.key_hints,
+    set: |v, on| v.key_hints = on,
+};
 
 const SHORTCUT_STYLE: Field = Field {
     key: "shortcut_style",
@@ -133,6 +142,7 @@ pub(crate) const FIELDS: &[&Field] = &[
     &super::sidebar_view::HOSTS_SECTION,
     &CLOSE_IDLE_SHELL,
     &TERMINAL_MARGIN,
+    &KEY_HINTS,
 ];
 
 /// Reads every field of `document` into `values`.

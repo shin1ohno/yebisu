@@ -323,6 +323,7 @@ fn p11_sheet_smaller_keyboard_toggles_and_retry_press_their_own_fields(cx: &mut 
     for (page, rows) in [
         ("settings-page-input", &choices::INPUT[..]),
         ("settings-page-connection", &choices::CONNECTION[..]),
+        ("settings-page-keyboard", &choices::SHORTCUTS[..]),
     ] {
         press(cx, page);
         for &choice in rows {

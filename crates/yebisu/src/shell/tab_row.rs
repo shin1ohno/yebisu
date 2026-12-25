@@ -537,8 +537,14 @@ impl Smoke {
                             } else {
                                 this.focus_tab(&select_host, &select_id, &select_boot, generation)
                             };
-                            if let Err(error) = result {
-                                this.terminal.live.status = error.to_string();
+                            match (result, u8::try_from(index + 1)) {
+                                (Err(error), _) => {
+                                    this.terminal.live.status = error.to_string();
+                                }
+                                (Ok(()), Ok(number)) => {
+                                    this.hint_key(Command::TabNumber(number), cx);
+                                }
+                                (Ok(()), Err(_)) => {}
                             }
                             window.dismiss_virtual_keyboard();
                             cx.notify();
@@ -758,8 +764,9 @@ impl Smoke {
     }
 
     fn tab_row_command(&mut self, command: Command, cx: &mut Context<Self>) {
-        if let Err(e) = self.run_action(command) {
-            self.terminal.live.status = e.to_string();
+        match self.run_action(command) {
+            Ok(()) => self.hint_key(command, cx),
+            Err(e) => self.terminal.live.status = e.to_string(),
         }
         cx.notify();
     }

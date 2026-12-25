@@ -13,6 +13,7 @@ pub(crate) enum Choice {
     Copy,
     Return,
     IdleShell,
+    KeyHints,
 }
 
 /// The Input page's rows, in canvas order.
@@ -27,6 +28,9 @@ pub(crate) const INPUT: [Choice; 6] = [
 
 pub(crate) const HARDWARE_KEYBOARD: &[Choice] = INPUT.split_at(4).0;
 pub(crate) const SELECTION: &[Choice] = INPUT.split_at(4).1;
+
+/// The Shortcuts page's rows, over the list of keys.
+pub(crate) const SHORTCUTS: [Choice; 1] = [Choice::KeyHints];
 
 /// The Connection page's rows.
 pub(crate) const CONNECTION: [Choice; 1] = [Choice::Return];
@@ -45,6 +49,7 @@ impl Choice {
             Self::Copy => "copy",
             Self::Return => "return",
             Self::IdleShell => "idle-shell",
+            Self::KeyHints => "key-hints",
         }
     }
 
@@ -58,6 +63,7 @@ impl Choice {
             Self::Copy => "Copy",
             Self::Return => "Return",
             Self::IdleShell => "Close an idle shell",
+            Self::KeyHints => "Shortcut hints",
         }
     }
 
@@ -73,6 +79,7 @@ impl Choice {
             Self::Copy => "Default: copy with the edit bar or ⌘C.",
             Self::Return => "When the app returns, reconnect automatically or wait for a tap.",
             Self::IdleShell => "Closing anything that runs always asks first.",
+            Self::KeyHints => "After a tap, the status bar shows the key that does the same.",
         }
     }
 
@@ -88,6 +95,7 @@ impl Choice {
             Self::Copy => ["Manual", "On selection"],
             Self::Return => ["Tap", "Automatic"],
             Self::IdleShell => ["At once", "Ask first"],
+            Self::KeyHints => ["Off", "On"],
         }
     }
 
@@ -109,6 +117,7 @@ impl Choice {
             Self::Copy => values.copy_on_select,
             Self::Return => values.reconnect_automatic,
             Self::IdleShell => values.ask_idle_shell,
+            Self::KeyHints => values.key_hints,
         }
     }
 
@@ -124,6 +133,7 @@ impl Choice {
             Self::Copy => values.copy_on_select = value,
             Self::Return => values.reconnect_automatic = value,
             Self::IdleShell => values.ask_idle_shell = value,
+            Self::KeyHints => values.key_hints = value,
         }
     }
 }

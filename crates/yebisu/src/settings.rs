@@ -48,6 +48,8 @@ pub(crate) struct Values {
     pub hosts_folded: bool,
     /// Settings › Sidebar: closing a plain idle shell asks first (F25).
     pub ask_idle_shell: bool,
+    /// Settings › Shortcuts: a tap shows the key that does the same.
+    pub key_hints: bool,
     pub text_scale: crate::text_scale::TextScale,
     pub look: look::Look,
 }
@@ -76,6 +78,7 @@ impl Default for Values {
             agent_groups: Default::default(),
             hosts_folded: false,
             ask_idle_shell: true,
+            key_hints: true,
             text_scale: Default::default(),
             look: Default::default(),
         }

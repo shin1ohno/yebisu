@@ -117,6 +117,7 @@ impl Smoke {
             agent_groups: self.shell.sidebar.agent_groups,
             hosts_folded: self.shell.sidebar.hosts_folded,
             ask_idle_shell: !self.shell.close.shells_at_once,
+            key_hints: !self.shell.key_hint.off,
             text_scale: self.text_scale.chosen,
             look: self.look.clone(),
         }
@@ -129,6 +130,7 @@ impl Smoke {
         self.shell.sidebar.agent_groups = values.agent_groups;
         self.shell.sidebar.hosts_folded = values.hosts_folded;
         self.shell.close.shells_at_once = !values.ask_idle_shell;
+        self.shell.key_hint.off = !values.key_hints;
     }
     /// The Input options and Return read by the key encoder, the toolbar
     /// and reconnect (SH1-157 L1) in the selected view: the same fields the
