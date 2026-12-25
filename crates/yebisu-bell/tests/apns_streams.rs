@@ -92,19 +92,31 @@ async fn a_refused_stream_costs_neither_the_attempt_nor_the_connection() {
     assert_eq!((apple.seen().len(), apple.connections()), (4, 1));
 }
 
+/// The time can end while Apple still looks at the last try, and then nobody can
+/// know. In between two tries it is certain, and most of the time is in between.
 #[tokio::test]
 async fn a_push_that_is_always_refused_has_certainly_not_arrived() {
-    let apple = Apple::start(|_| Act::Refuse).await;
-    let sender = sender_to(apple.address, quick());
-    let began = Instant::now();
-    let reply = send_until(&sender, Duration::from_millis(600), pending()).await;
-    assert!(began.elapsed() < Duration::from_secs(3));
-    assert_eq!(reply.verdict, Verdict::Unreachable(Cause::Connect));
-    assert_eq!(reply.reason.as_deref(), Some("busy"));
-    assert!(reply.may_repeat() && !reply.may_have_arrived());
-    // Offered with a pause in between, and never on another connection.
-    assert!((2..=13).contains(&apple.seen().len()));
-    assert_eq!(apple.connections(), 1);
+    let mut certain = 0;
+    for _ in 0..5 {
+        let apple = Apple::start(|_| Act::Refuse).await;
+        let sender = sender_to(apple.address, quick());
+        let began = Instant::now();
+        let reply = send_until(&sender, Duration::from_millis(600), pending()).await;
+        assert!(began.elapsed() < Duration::from_secs(3));
+        assert!(reply.may_repeat());
+        if reply.verdict == Verdict::Unreachable(Cause::Connect) {
+            assert_eq!(reply.reason.as_deref(), Some("busy"));
+            assert!(!reply.may_have_arrived());
+            certain += 1;
+        } else {
+            assert_eq!(reply.verdict, Verdict::Unreachable(Cause::Silent));
+            assert!(reply.may_have_arrived());
+        }
+        // Offered with a pause in between, and never on another connection.
+        assert!((2..=13).contains(&apple.seen().len()));
+        assert_eq!(apple.connections(), 1);
+    }
+    assert!(certain > 0);
 }
 
 /// Apple closes a connection now and then, and names the last stream it looked
