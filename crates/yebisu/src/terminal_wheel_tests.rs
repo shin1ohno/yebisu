@@ -26,6 +26,8 @@ mod herdr2;
 mod jump;
 #[path = "terminal_wheel_tests/links.rs"]
 mod links;
+#[path = "terminal_wheel_tests/page_keys.rs"]
+mod page_keys;
 #[path = "terminal_wheel_tests/sheets.rs"]
 mod sheets;
 #[path = "terminal_wheel_tests/sideways.rs"]

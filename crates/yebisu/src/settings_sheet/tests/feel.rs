@@ -46,10 +46,12 @@ fn input_page_sets_the_scroll_speed_and_the_tap(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let before = view.read_with(cx, |this, _| this.settings_values());
     press(cx, "settings-scroll-speed-50");
+    press(cx, "settings-page-keys-1");
     press(cx, "settings-terminal-tap-1");
     settle(cx);
     let mut expected = before;
     expected.feel.tap_hides_keyboard = true;
+    expected.feel.page_keys_scroll = true;
     expected.feel.scroll_speed = crate::settings::feel::ScrollSpeed::OFFERED[0].0;
     view.read_with(cx, |this, _| assert_eq!(this.settings_values(), expected));
     let bytes =
@@ -57,6 +59,7 @@ fn input_page_sets_the_scroll_speed_and_the_tap(cx: &mut TestAppContext) {
     let stored: serde_json::Value =
         serde_json::from_slice(&bytes).unwrap_or_else(|error| panic!("{error}"));
     assert_eq!(stored["terminal_scroll_speed"], 0.5);
+    assert_eq!(stored["page_keys"], "scroll");
     assert_eq!(stored["terminal_tap"], "hide-keyboard");
     drop(view);
     std::fs::remove_dir_all(root).unwrap_or_else(|error| panic!("{error}"));

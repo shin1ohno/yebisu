@@ -14,6 +14,8 @@ use gpui::{
     Window, canvas, prelude::*, px,
 };
 
+#[path = "terminal_wheel/page_keys.rs"]
+mod page_keys;
 #[path = "terminal_wheel/scrollbar.rs"]
 pub(crate) mod scrollbar;
 
@@ -262,16 +264,34 @@ impl Smoke {
         let Some(destination) = self.terminal.input.destination.clone() else {
             return false;
         };
-        let Some(surface) = self.terminal.live.surface.clone() else {
-            return false;
-        };
-        let Some(pane) = surface.panes.iter().find(|pane| pane.pane_id == pane_id) else {
-            return false;
-        };
-        if !self.can_scroll(pane) {
+        let surface = self.terminal.live.surface.as_ref();
+        let pane = surface.and_then(|surface| surface.panes.iter().find(|p| p.pane_id == pane_id));
+        if !pane.is_some_and(|pane| self.can_scroll(pane)) {
             return false;
         }
-        let wheel = |from: u64, to: u64| ClientPaneInputEvent::Mouse {
+        let asks = self.terminal.core.is_none()
+            && Method::PaneScroll.advertised_in(&self.terminal.live.methods);
+        if !asks {
+            // Without the method, the wheel scrolls the scrollback.
+            return self.scroll_by_wheel(pane_id, from, to);
+        }
+        if self.terminal.link.handle.is_none() {
+            return false;
+        }
+        if let Err(error) = self.request_scroll(&destination, pane_id, to) {
+            self.terminal.live.status = error.to_string();
+        }
+        true
+    }
+
+    /// Scrolls `pane_id`, whose program must read neither the wheel nor the
+    /// alternate screen's arrow keys, from one offset to the other.
+    fn scroll_by_wheel(&mut self, pane_id: &str, from: u64, to: u64) -> bool {
+        let Some(destination) = self.terminal.input.destination.clone() else {
+            return false;
+        };
+        // The emulator scrolls its own history; one event, any count.
+        let event = ClientPaneInputEvent::Mouse {
             kind: if to > from {
                 ClientMouseKind::ScrollUp
             } else {
@@ -282,24 +302,8 @@ impl Smoke {
             modifiers: 0,
             lines: u16::try_from(to.abs_diff(from)).unwrap_or(u16::MAX),
         };
-        let result = if let Some(core) = &self.terminal.core {
-            // The emulator scrolls its own history; one event, any count.
-            core.send(crate::core::Command::Wheel {
-                destination: destination.clone(),
-                pane: pane_id.to_owned(),
-                event: wheel(from, to),
-            })
-        } else if Method::PaneScroll.advertised_in(&self.terminal.live.methods) {
-            self.request_scroll(&destination, pane_id, to).map(drop)
-        } else {
-            // Without the method, the wheel scrolls the scrollback.
-            self.terminal.link.send_wheel(
-                &destination,
-                &InputTarget::Pane(pane_id.to_owned()),
-                vec![wheel(from, to)],
-            )
-        };
-        if let Err(error) = result {
+        let pane = InputTarget::Pane(pane_id.to_owned());
+        if let Err(error) = self.send_wheel(&destination, &pane, vec![event]) {
             self.terminal.live.status = error.to_string();
         }
         true

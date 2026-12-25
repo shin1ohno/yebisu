@@ -4,7 +4,7 @@ use crate::settings::{SettingsHost, Values, store, tests::directory};
 use std::fs;
 
 /// The two-way choices that 2c5fd08 does not know.
-const NEW: &[&Field] = &[&super::TERMINAL_TAP];
+const NEW: &[&Field] = &[&super::PAGE_KEYS, &super::TERMINAL_TAP];
 
 /// Both choices come back as stored, one made before the file was read wins
 /// over the file, and defaults are not written.
@@ -16,6 +16,7 @@ fn the_feel_survives_a_restart_and_an_early_edit() {
         feel: Feel {
             scroll_speed: ScrollSpeed(75),
             tap_hides_keyboard: true,
+            page_keys_scroll: true,
         },
         ..Values::default()
     };
@@ -26,6 +27,7 @@ fn the_feel_survives_a_restart_and_an_early_edit() {
     };
     assert_eq!(read()["terminal_scroll_speed"], 0.75);
     assert_eq!(read()["terminal_tap"], "hide-keyboard");
+    assert_eq!(read()["page_keys"], "scroll");
     assert_eq!(load(), stored);
 
     let mut host = SettingsHost::open(root.clone()).unwrap_or_else(|e| panic!("{e}"));
@@ -39,7 +41,7 @@ fn the_feel_survives_a_restart_and_an_early_edit() {
     assert_eq!(load(), expected);
 
     store::save(&root, &Values::default()).unwrap_or_else(|e| panic!("{e}"));
-    for key in ["terminal_scroll_speed", "terminal_tap"] {
+    for key in ["page_keys", "terminal_scroll_speed", "terminal_tap"] {
         assert_eq!(read().get(key), None, "{key}");
     }
     // A number typed into the file counts; one that is no speed does not.

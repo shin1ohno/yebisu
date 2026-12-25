@@ -128,6 +128,7 @@ pub(crate) const FIELDS: &[&Field] = &[
     &COMMAND_KEY,
     &CANDIDATES,
     &RETURN_POLICY,
+    &super::feel::PAGE_KEYS,
     &super::feel::TERMINAL_TAP,
     &super::sidebar_density::SIDEBAR_DENSITY,
     &super::sidebar_view::SIDEBAR_VIEW,

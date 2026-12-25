@@ -549,6 +549,12 @@ impl Smoke {
             window.prevent_default();
             return;
         }
+        if self.page_key(&event.keystroke) {
+            cx.stop_propagation();
+            window.prevent_default();
+            cx.notify();
+            return;
+        }
         let input = self
             .terminal
             .input

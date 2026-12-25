@@ -527,3 +527,59 @@ fn issue_277_the_scroll_thumb_drags_a_herdr2_pane(cx: &mut TestAppContext) {
     let (_, writes) = typed(&view, cx, &wire, "after-thumb");
     assert_eq!(writes.len(), 1, "nothing for the program: {writes:?}");
 }
+
+/// herdr-app #160 on Herdr 2: a page up and down the emulator's own history,
+/// with nothing written for the program; on the alternate screen, which has
+/// no history, and for one that reads the mouse, the key is written.
+#[gpui::test]
+fn issue_160_page_keys_scroll_a_herdr2_pane(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    cx.simulate_resize(size(px(1200.), px(1000.)));
+    let wire = start(&view, cx, "issue-160-pages");
+    pump(&view, cx, |this| this.terminal.input.ready);
+    view.update(cx, |this, _| this.feel.page_keys_scroll = true);
+    typed(&view, cx, &wire, &"history\r\n".repeat(150));
+    pump(&view, cx, |this| {
+        offset(this) == Some(0) && lines(this).is_some_and(|lines| lines > 150)
+    });
+    cx.update(|window, cx| {
+        view.update(cx, |this, cx| {
+            this.terminal_focus.focus(window, cx);
+            this.refresh_terminal_input();
+            this.terminal.input.fresh_gesture();
+        })
+    });
+    let rows = view.read_with(cx, |this, _| {
+        let surface = this.terminal.live.surface.as_ref();
+        surface
+            .and_then(|surface| surface.panes.first()?.scroll)
+            .map(|scroll| scroll.viewport_rows)
+    });
+    cx.simulate_keystrokes("pageup");
+    pump(&view, cx, |this| offset(this) == rows);
+    cx.simulate_keystrokes("pagedown");
+    pump(&view, cx, |this| offset(this) == Some(0));
+    let (_, writes) = typed(&view, cx, &wire, "after-pages");
+    assert_eq!(writes.len(), 1, "nothing for the program: {writes:?}");
+    for (on, off) in [("\x1b[?1049h", "\x1b[?1049l"), (REPORT_MOUSE, "")] {
+        typed(&view, cx, &wire, on);
+        pump(&view, cx, |this| {
+            let surface = this.terminal.live.surface.as_ref();
+            surface
+                .and_then(|surface| surface.panes.first())
+                .is_some_and(|pane| {
+                    pane.mouse_reporting
+                        || pane.scroll.is_none_or(|s| s.max_offset_from_bottom == 0)
+                })
+        });
+        cx.simulate_keystrokes("pageup");
+        let (_, writes) = typed(&view, cx, &wire, "after-key");
+        assert_eq!(writes[0].1, b"\x1b[5~", "{on:?}: {writes:?}");
+        view.read_with(cx, |this, _| {
+            assert_eq!(offset(this).unwrap_or_default(), 0, "{on:?}")
+        });
+        if !off.is_empty() {
+            typed(&view, cx, &wire, off);
+        }
+    }
+}

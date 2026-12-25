@@ -15,6 +15,7 @@ pub(crate) enum Choice {
     IdleShell,
     CursorBlink,
     TerminalText,
+    PageKeys,
     TerminalTap,
 }
 
@@ -31,8 +32,8 @@ pub(crate) const INPUT: [Choice; 6] = [
 pub(crate) const HARDWARE_KEYBOARD: &[Choice] = INPUT.split_at(4).0;
 pub(crate) const SELECTION: &[Choice] = INPUT.split_at(4).1;
 
-/// The Input page's rows for a finger, after those.
-pub(crate) const TOUCH: [Choice; 1] = [Choice::TerminalTap];
+/// The Input page's rows for scrolling and touch, after those.
+pub(crate) const TOUCH: [Choice; 2] = [Choice::PageKeys, Choice::TerminalTap];
 
 /// The Connection page's rows.
 pub(crate) const CONNECTION: [Choice; 1] = [Choice::Return];
@@ -56,6 +57,7 @@ impl Choice {
             Self::IdleShell => "idle-shell",
             Self::CursorBlink => "cursor-blink",
             Self::TerminalText => "terminal-text",
+            Self::PageKeys => "page-keys",
             Self::TerminalTap => "terminal-tap",
         }
     }
@@ -72,6 +74,7 @@ impl Choice {
             Self::IdleShell => "Close an idle shell",
             Self::CursorBlink => "Cursor blinking",
             Self::TerminalText => "Terminal text",
+            Self::PageKeys => "Page Up and Page Down",
             Self::TerminalTap => "Tap with the keyboard open",
         }
     }
@@ -91,6 +94,9 @@ impl Choice {
             Self::CursorBlink => "A program that asks for a steady cursor still gets one.",
             Self::TerminalText => {
                 "Hidden keeps colors and the cursor, for sharing the screen while agents work."
+            }
+            Self::PageKeys => {
+                "Full-screen and mouse programs always get these keys. Shift sends them too."
             }
             Self::TerminalTap => {
                 "Hide gives the terminal the whole window; the next tap types again."
@@ -112,6 +118,7 @@ impl Choice {
             Self::IdleShell => ["At once", "Ask first"],
             Self::CursorBlink => ["Off", "On"],
             Self::TerminalText => ["Shown", "Hidden"],
+            Self::PageKeys => ["To the program", "Scroll history"],
             Self::TerminalTap => ["Keep keyboard", "Hide keyboard"],
         }
     }
@@ -136,6 +143,7 @@ impl Choice {
             Self::IdleShell => values.ask_idle_shell,
             Self::CursorBlink => values.terminal_look.cursor_blink,
             Self::TerminalText => values.terminal_look.text_hidden,
+            Self::PageKeys => values.feel.page_keys_scroll,
             Self::TerminalTap => values.feel.tap_hides_keyboard,
         }
     }
@@ -154,6 +162,7 @@ impl Choice {
             Self::IdleShell => values.ask_idle_shell = value,
             Self::CursorBlink => values.terminal_look.cursor_blink = value,
             Self::TerminalText => values.terminal_look.text_hidden = value,
+            Self::PageKeys => values.feel.page_keys_scroll = value,
             Self::TerminalTap => values.feel.tap_hides_keyboard = value,
         }
     }

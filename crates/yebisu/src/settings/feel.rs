@@ -1,5 +1,5 @@
 //! How a terminal answers a finger, a trackpad and a wheel: Settings › Input.
-//! The two-way choice is stored with the others (`input_options::FIELDS`),
+//! The two-way choices are stored with the others (`input_options::FIELDS`),
 //! the scroll speed as a number here. A missing or unusable value loads the
 //! default and never fails the file; the default is not written.
 use super::input_options::Field;
@@ -62,6 +62,8 @@ pub(crate) struct Feel {
     /// A tap on the terminal puts the software keyboard away, and the next
     /// one brings it back.
     pub tap_hides_keyboard: bool,
+    /// Page Up and Page Down move the history of a pane that has one.
+    pub page_keys_scroll: bool,
 }
 
 pub(super) const TERMINAL_TAP: Field = Field {
@@ -71,6 +73,15 @@ pub(super) const TERMINAL_TAP: Field = Field {
     default: false,
     get: |values| values.feel.tap_hides_keyboard,
     set: |values, on| values.feel.tap_hides_keyboard = on,
+};
+
+pub(super) const PAGE_KEYS: Field = Field {
+    key: "page_keys",
+    off: "program",
+    on: "scroll",
+    default: false,
+    get: |values| values.feel.page_keys_scroll,
+    set: |values, on| values.feel.page_keys_scroll = on,
 };
 
 const SCROLL_SPEED: &str = "terminal_scroll_speed";
