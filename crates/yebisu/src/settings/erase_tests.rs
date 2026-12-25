@@ -1,7 +1,13 @@
 //! #269: an erase takes every saved host with its records, then the key,
 //! and says what stays.
 use super::*;
-use crate::hosts::ssh_options::SshOptions;
+use crate::{
+    et::{
+        self,
+        destination::{HostEt, Limit},
+    },
+    hosts::ssh_options::SshOptions,
+};
 use std::{
     fs,
     sync::atomic::{AtomicUsize, Ordering},
@@ -68,6 +74,10 @@ fn fixture(name: &str) -> (Store, PathBuf, PathBuf) {
     must(fs::write(root.join("ssh/known_hosts"), pins));
     let hex: String = HOSTS[0].bytes().map(|b| format!("{b:02x}")).collect();
     let layout = layouts.join(format!("core-{hex}-default.json"));
+    for host in HOSTS {
+        let et = HostEt::new(None, Limit::Any).unwrap_or_else(|e| panic!("{e:?}"));
+        must(et::settings::change(&root, host, Some(et)));
+    }
     must(fs::write(&layout, "{}"));
     (store, layouts, layout)
 }
@@ -83,6 +93,9 @@ fn issue_269_an_erase_leaves_no_host_pin_layout_or_key() {
     let pins = must(fs::read_to_string(store.root.join("ssh/known_hosts")));
     assert_eq!(pins.trim(), "", "a pin is left");
     assert!(!layout.exists());
+    for host in HOSTS {
+        assert_eq!(et::settings::host_in(&store.root, host), None, "{host}");
+    }
     assert_eq!(report.kept, []);
     assert_eq!(report.key, Ok(()));
     let text = report.lines().join("\n");

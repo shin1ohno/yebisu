@@ -125,7 +125,7 @@ fn issue_950_resize_mode_lasts_until_another_key_which_arrives_once() {
 
 #[test]
 fn issue_745_a_direct_pane_key_goes_to_vim_and_elsewhere_moves() {
-    let config = "prefix = 'ctrl+b'\nfocus_pane_left = ['ctrl+h', 'prefix+h']\nnew_tab = 'alt+t'";
+    let config = "prefix = 'ctrl+b'\nfocus_pane_left = ['ctrl+h', 'prefix+h']\nnew_tab = 'alt+t'\nnext_tab = 'ctrl+l'";
     let mut keys = Keys::new(config, false);
     assert_eq!(keys.press("ctrl+h", 0), runs(Command::FocusLeft));
     keys.vim = true;
@@ -134,6 +134,8 @@ fn issue_745_a_direct_pane_key_goes_to_vim_and_elsewhere_moves() {
     keys.press("ctrl+b", 0);
     assert_eq!(keys.press("h", 0), runs(Command::FocusLeft));
     assert_eq!(keys.press("alt+t", 0), runs(Command::Tab));
+    // Vim has no tabs of Herdr's to go to.
+    assert_eq!(keys.press("ctrl+l", 0), runs(Command::NextTab));
 }
 
 #[test]

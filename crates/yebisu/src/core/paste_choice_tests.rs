@@ -212,15 +212,20 @@ fn issue_435_a_text_paste_on_an_ending_link_is_no_crash(cx: &mut TestAppContext)
     const DICTATED: &str = "日本語 dictation\nline two";
     let received =
         |probe: &Probe| String::from_utf8_lossy(&inputs(probe).concat()).replace('\r', "\n");
-    // The paste goes out before, or after, yebisu knows that the link ended.
-    for known in [false, true] {
+    // The paste goes out before the link ended, after it but before a poll
+    // saw that, and after yebisu knows.
+    for known in ["before", "unseen", "known"] {
         let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
         let probe = Probe::default();
         connect(&view, cx, probe.clone(), Control::default(), "ending");
         write(cx, Some(DICTATED), false);
         probe.close.store(true, Ordering::Release);
-        if known {
+        if known == "known" {
             wait(&view, cx, |this| !this.terminal.live.connected);
+        }
+        let ended = |this: &Smoke| this.terminal.core.as_ref().is_some_and(|c| c.finished());
+        while known == "unseen" && !view.read_with(cx, |this, _| ended(this)) {
+            std::thread::sleep(Duration::from_millis(5));
         }
         start(&view, cx, false);
         wait(&view, cx, |this| !this.terminal.live.connected);

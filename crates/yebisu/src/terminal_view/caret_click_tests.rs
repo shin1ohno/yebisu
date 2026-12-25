@@ -4,10 +4,15 @@ use super::arrows;
 use crate::{
     app::Smoke,
     handoff_view::touch_selection_fixture::{Wire, cell, connected, pump, range, ready, received},
+    terminal_input::GeneratedInput,
 };
-use gpui::{Entity, Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext};
+use gpui::{
+    Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, TestAppContext,
+    VisualTestContext,
+};
 use sheprd_client::protocol::{
-    ClientKeyCode, ClientKeyKind, ClientPaneInputEvent, CursorState, PaneSurfaceFrame,
+    ClientKeyCode, ClientKeyKind, ClientPaneInputEvent, ClientShellPopupSurface, CursorState,
+    PaneSurfaceFrame,
 };
 use std::{
     sync::Arc,
@@ -220,6 +225,76 @@ fn issue_465_option_click_sends_the_arrows_on_herdr2(cx: &mut TestAppContext) {
     assert_eq!(String::from_utf8_lossy(&typed), "\x1b[C".repeat(4));
 }
 
+/// A popup terminal has the keys while it shows: its cursor and its text
+/// count, not the pane's under it.
+#[test]
+fn issue_465_a_click_in_a_popup_moves_the_popups_caret() {
+    let mut surface = crate::mock_peer::surface(1);
+    edited(&mut surface);
+    let mut frame = surface.frame.clone();
+    (frame.width, frame.height) = (20, 2);
+    frame.cells.truncate(40);
+    for (at, cell) in frame.cells.iter_mut().enumerate() {
+        let text = "a note in a popup";
+        cell.symbol = text.get(at..at + 1).unwrap_or(" ").into();
+    }
+    frame.cursor = Some(CursorState {
+        x: 9,
+        y: 0,
+        visible: true,
+        shape: 1,
+    });
+    surface.popup = Some(Box::new(ClientShellPopupSurface {
+        terminal_id: "popup-1".into(),
+        title: "note".into(),
+        width: None,
+        height: None,
+        frame,
+        mouse_reporting: false,
+        sgr_pixel_mouse: false,
+        pixel_width: 0,
+        pixel_height: 0,
+    }));
+    for (to, expected) in [
+        ((3, 0), Some([("down", 0), ("left", 6)])),
+        ((19, 0), Some([("down", 0), ("right", 8)])),
+        // Outside the popup.
+        ((8, 5), None),
+    ] {
+        assert_eq!(arrows(&surface, to), expected, "{to:?}");
+    }
+}
+
+/// The second click of a double one selects, as without Option: before the
+/// program has answered the first, it would move the caret twice.
+#[gpui::test]
+fn issue_465_a_double_click_moves_the_caret_once(cx: &mut TestAppContext) {
+    let (view, cx, wire) = editing(cx, "caret-twice");
+    let at = cell(&view, cx, 8, 0);
+    received(&view, cx, &wire);
+    for click_count in [1, 2] {
+        cx.simulate_event(MouseDownEvent {
+            button: MouseButton::Left,
+            position: at,
+            modifiers: Modifiers::alt(),
+            click_count,
+            first_mouse: false,
+        });
+        cx.simulate_event(MouseUpEvent {
+            button: MouseButton::Left,
+            position: at,
+            modifiers: Modifiers::alt(),
+            click_count,
+        });
+        ready(&view, cx);
+        view.update(cx, |this, _| this.flush_terminal());
+    }
+    assert_eq!(
+        keys(received(&view, cx, &wire)),
+        vec![ClientKeyCode::Right; 4]
+    );
+}
+
 /// Eighty columns of text, more presses than the line of typed keys holds.
 fn long_line(surface: &mut PaneSurfaceFrame) {
     write(
@@ -287,6 +362,58 @@ fn issue_465_a_long_move_during_a_resize_is_sent_whole(cx: &mut TestAppContext) 
             "report all {report_all}"
         );
     }
+}
+
+/// Neither past a paste that is still on its way nor into a selection.
+#[gpui::test]
+fn issue_465_a_click_overtakes_no_paste_and_no_selection(cx: &mut TestAppContext) {
+    let (view, cx, wire) = editing(cx, "caret-paused");
+    type Pause = fn(&mut Smoke, bool);
+    let pauses: [Pause; 2] = [
+        |this, on| this.handoff.preparing = on,
+        |this, on| this.handoff.select_mode = on,
+    ];
+    for pause in pauses {
+        let at = cell(&view, cx, 8, 0);
+        received(&view, cx, &wire);
+        cx.simulate_mouse_move(at, None, Modifiers::alt());
+        cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::alt());
+        view.update(cx, |this, _| pause(this, true));
+        cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::alt());
+        view.update(cx, |this, _| pause(this, false));
+        ready(&view, cx);
+        view.update(cx, |this, _| this.flush_terminal());
+        assert_eq!(keys(received(&view, cx, &wire)), []);
+    }
+}
+
+/// Text typed before the click still waits: it will move the cursor, so the
+/// count from the drawn one would be wrong.
+#[gpui::test]
+fn issue_465_a_click_behind_waiting_text_sends_nothing(cx: &mut TestAppContext) {
+    let (view, cx, wire) = editing(cx, "caret-behind");
+    let at = cell(&view, cx, 8, 0);
+    received(&view, cx, &wire);
+    cx.simulate_mouse_move(at, None, Modifiers::alt());
+    cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::alt());
+    view.update(cx, |this, _| {
+        this.refresh_terminal_input();
+        let Some(destination) = this.terminal.input.destination.clone() else {
+            panic!("no destination");
+        };
+        // A commit that was on its way when the press landed.
+        assert!(this.terminal.input.queue(GeneratedInput {
+            destination,
+            event: ClientPaneInputEvent::TextCommit("w".into()),
+        }));
+    });
+    cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::alt());
+    ready(&view, cx);
+    view.update(cx, |this, _| this.flush_terminal());
+    assert_eq!(
+        received(&view, cx, &wire),
+        [ClientPaneInputEvent::TextCommit("w".into())]
+    );
 }
 
 /// Another pane took the keys between the press and the release: the click

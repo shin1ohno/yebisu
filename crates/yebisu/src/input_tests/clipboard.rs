@@ -36,6 +36,10 @@ fn use_clipboard(cx: &mut VisualTestContext, field: &str, typed: &str, pasted: &
     cx.write_to_clipboard(ClipboardItem::new_string("old".into()));
     cx.simulate_keystrokes("cmd-a cmd-x");
     assert_eq!(clipboard(cx), Some(whole), "{field}: cut");
+    // Nothing is left to copy.
+    cx.write_to_clipboard(ClipboardItem::new_string("old".into()));
+    cx.simulate_keystrokes("cmd-a cmd-c");
+    assert_eq!(clipboard(cx).as_deref(), Some("old"), "{field}: not cut");
     // What is left after the cut is only what is typed now.
     cx.simulate_input(first);
     cx.simulate_keystrokes("cmd-a cmd-c");

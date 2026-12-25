@@ -103,6 +103,33 @@ fn issue_890_typing_with_option_shows_no_numbers(cx: &mut TestAppContext) {
     assert_eq!(numbers(&view, cx), [0_usize; 0]);
 }
 
+/// Under a sheet, and while text is composed, the chord is not the agents'.
+#[gpui::test]
+fn issue_891_the_chord_waits_for_a_composition_and_a_sheet(cx: &mut TestAppContext) {
+    let (view, cx, _wire) = connected(cx, true);
+    list(&view, cx, &[("t1", "agent")]);
+    draw(&view, cx);
+    let answered = |cx: &mut VisualTestContext| {
+        view.update(cx, |this, _| this.actions.key_status = None);
+        cx.simulate_keystrokes("alt-cmd-2");
+        view.read_with(cx, |this, _| this.actions.key_status.is_some())
+    };
+    assert!(answered(cx), "No agent 2");
+    view.update(cx, |this, _| this.terminal.input.mark("あ", None));
+    assert!(!answered(cx), "composing");
+    let kept = view.read_with(cx, |this, _| this.terminal.input.composition.text.clone());
+    assert_eq!(kept, "あ");
+    view.update(cx, |this, _| this.terminal.input.mark("", None));
+    assert!(answered(cx));
+    cx.update(|window, cx| {
+        view.update(cx, |this, cx| {
+            this.actions.key_status = None;
+            this.begin_settings_modal(window, cx);
+        });
+    });
+    assert!(!answered(cx), "Settings is open");
+}
+
 #[gpui::test]
 fn issue_891_the_chord_goes_to_the_agent_and_types_nothing(cx: &mut TestAppContext) {
     let (view, cx, wire) = connected(cx, true);

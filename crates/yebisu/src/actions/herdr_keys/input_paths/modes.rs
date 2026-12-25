@@ -268,3 +268,77 @@ fn issue_950_a_mode_ends_with_the_window_and_the_host(cx: &mut TestAppContext) {
         assert_eq!(chip(&view, cx), None, "back on the first host");
     }
 }
+
+/// A tap on the terminal ends a prefix, so its chip goes at once; a resize
+/// mode goes on, as after each of its own commands.
+#[gpui::test]
+fn issue_1488_the_chip_goes_with_a_tap_that_ends_the_prefix(cx: &mut TestAppContext) {
+    let (view, cx, _receipts) = herdr1(cx, true);
+    for (keys, stays) in [(&["ctrl-a"][..], false), (&["ctrl-a", "r"], true)] {
+        for key in keys {
+            press(&view, cx, key);
+        }
+        assert!(chip(&view, cx).is_some());
+        view.update(cx, |this, cx| {
+            // What a press on the terminal does (`selection_down`).
+            this.terminal.input.detach();
+            this.refresh_terminal_input();
+            cx.notify();
+        });
+        assert_eq!(chip(&view, cx).is_some(), stays, "{keys:?}");
+    }
+}
+
+/// Whether a repeat's chip was painted and then went with the half second,
+/// with nothing else to draw it away; None when the machine was too slow.
+fn chip_goes(cx: &mut TestAppContext) -> Option<bool> {
+    let (view, cx, _wire) = herdr2(cx, "[keys]\nprefix = 'ctrl+a'\n");
+    view.update(cx, |this, _| this.actions.key_style.repeat = true);
+    let start = view.read_with(cx, |this, _| focused(this));
+    press(&view, cx, "ctrl-a");
+    press(&view, cx, if start == 0 { "l" } else { "h" });
+    wait_until(&view, cx, "the move", |this| {
+        focused(this) != start && this.terminal.input.ready
+    });
+    draw(&view, cx);
+    bounds(cx, "prefix-pending")?;
+    std::thread::sleep(super::super::REPEAT);
+    cx.executor().advance_clock(super::super::REPEAT);
+    cx.run_until_parked();
+    Some(bounds(cx, "prefix-pending").is_none())
+}
+
+#[gpui::test]
+fn issue_1488_the_chip_goes_when_the_repeat_is_over(cx: &mut TestAppContext) {
+    let gone = (0..5).find_map(|_| chip_goes(cx));
+    assert_eq!(gone, Some(true));
+}
+
+/// The host's own keys for the next agent and space do go there, by hardware
+/// and through the input method, and type nothing.
+#[gpui::test]
+fn issue_891_the_hosts_agent_and_space_keys_go_there(cx: &mut TestAppContext) {
+    let config = "[keys]\nprefix = 'ctrl+a'\nnext_agent = 'prefix+a'\nnext_workspace = 'alt+n'";
+    for (keys, last_is_typed, method) in [
+        (&["ctrl-a", "a"][..], false, "pane.focus"),
+        (&["ctrl-a", "a"], true, "pane.focus"),
+        (&["alt-n"], false, "workspace.focus"),
+    ] {
+        let (view, cx, receipts) = herdr1(cx, true);
+        view.update(cx, |this, _| {
+            this.actions
+                .host_keys
+                .set_test_config(&this.terminal, config);
+        });
+        for (at, key) in keys.iter().enumerate() {
+            if last_is_typed && at + 1 == keys.len() {
+                typed(&view, cx, key);
+            } else {
+                press(&view, cx, key);
+            }
+        }
+        let got = receive(&receipts, QUIET);
+        assert_eq!(got.rpc.as_deref(), Some(method), "{keys:?} {got:?}");
+        assert!(got.keys.is_empty() && got.text.is_empty(), "{got:?}");
+    }
+}

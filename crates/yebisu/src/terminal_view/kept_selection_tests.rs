@@ -51,7 +51,7 @@ fn act(
 fn issue_1521_a_selection_returns_when_what_covered_it_closes(cx: &mut TestAppContext) {
     let (view, cx, _wire, text) = dragged(cx, "kept-covers");
     type Step = fn(&mut Smoke, &mut Window, &mut gpui::Context<Smoke>);
-    let covers: [(&str, Step, Step); 3] = [
+    let covers: [(&str, Step, Step); 4] = [
         (
             "palette",
             |this, window, cx| {
@@ -81,8 +81,27 @@ fn issue_1521_a_selection_returns_when_what_covered_it_closes(cx: &mut TestAppCo
             },
             |this, window, cx| this.close_forward_sheet(window, cx),
         ),
+        (
+            "find",
+            |this, window, cx| {
+                this.open_find(window, cx);
+                assert!(this.find.is_some());
+            },
+            |this, window, cx| {
+                this.close_find(window, cx);
+                // UIKit's receipt, which only an iPad gives.
+                this.find_handoff = Default::default();
+            },
+        ),
     ];
     for (name, open, close) in covers {
+        view.update(cx, |this, _| {
+            let find = "pane.copy_search";
+            this.terminal.live.methods.push(find.into());
+            if let Ok(mut live) = this.terminal.link.inbox.lock() {
+                live.methods.push(find.into());
+            }
+        });
         ready(&view, cx);
         act(&view, cx, open);
         act(&view, cx, |this, _, _| {

@@ -50,3 +50,32 @@ fn every_stored_choice_is_in_force_after_a_restart(cx: &mut TestAppContext) {
         }
     });
 }
+
+/// A choice sets its own value and no other's: two of them crossed would
+/// still both be in force when all are chosen, as above.
+#[gpui::test]
+fn each_choice_sets_only_its_own_value(cx: &mut TestAppContext) {
+    let root = directory("each-choice");
+    let view = cx.new(Smoke::new);
+    let mut host = open(&root);
+    wait(&mut host, SettingsHost::ready);
+    view.update(cx, |this, _| this.settings = Some(host));
+    for chosen in FIELDS {
+        let mut values = Values::default();
+        (chosen.set)(&mut values, !chosen.default);
+        let live = view.update(cx, |this, cx| {
+            this.apply_settings(values, cx);
+            this.settings_values()
+        });
+        for field in FIELDS {
+            let expected = field.default != (field.key == chosen.key);
+            assert_eq!(
+                (field.get)(&live),
+                expected,
+                "{} by {}",
+                field.key,
+                chosen.key
+            );
+        }
+    }
+}

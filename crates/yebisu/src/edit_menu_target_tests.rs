@@ -1,6 +1,7 @@
 //! Paste chosen from a menu opened over a pane without the focus: a real
 //! secondary click, the menu's recorded presentation, and what each pane's
 //! program received.
+use super::{GONE, PendingPaste, WAIT};
 use crate::{
     app::Smoke,
     core::Command,
@@ -252,6 +253,42 @@ fn issue_6_paste_goes_to_the_herdr1_pane_the_menu_was_opened_on(cx: &mut TestApp
         got,
         [(pressed, ClientPaneInputEvent::Paste("to-pressed".into()))]
     );
+}
+
+/// A waiting Paste is dropped, not kept for later, once a third pane has the
+/// focus or the time is up.
+#[gpui::test]
+fn issue_6_a_paste_does_not_wait_past_another_pane_or_its_time(cx: &mut TestAppContext) {
+    let (view, probe, cx) = herdr2(cx);
+    let (other, _) = pane(&view, cx, false);
+    view.update(cx, |this, cx| {
+        this.refresh_terminal_input();
+        this.sync_handoff();
+        let Some(stamp) = this.handoff.stamp.clone() else {
+            panic!("no destination");
+        };
+        let later = Instant::now() + WAIT;
+        let third = crate::terminal::InputTarget::Pane("third".into());
+        for (from, until, waits) in [
+            (stamp.destination.target.clone(), later, true),
+            (stamp.destination.target.clone(), Instant::now(), false),
+            (third, later, false),
+        ] {
+            this.edit_menu.paste = Some(PendingPaste {
+                pane: other.clone(),
+                from: crate::terminal_input::Destination {
+                    target: from.clone(),
+                    ..stamp.destination.clone()
+                },
+                board: stamp.selection,
+                until,
+            });
+            this.poll_menu_paste(cx);
+            assert_eq!(this.edit_menu.paste.is_some(), waits, "{from:?}");
+            assert_eq!(this.terminal.live.status == GONE, !waits, "{from:?}");
+        }
+    });
+    assert_eq!(pasted(&probe), []);
 }
 
 /// The menu's middle point is a point of the pane, not of the frame.
