@@ -115,9 +115,11 @@ fn copy_as_one_line_follows_copy_in_the_edit_bar(cx: &mut TestAppContext) {
     redraw(&view, cx);
     let copy = bounds(cx, "edit-bar-copy");
     let one_line = bounds(cx, "edit-bar-copy-one-line");
+    let quote = bounds(cx, "edit-bar-quote");
     let paste = bounds(cx, "edit-bar-paste");
     assert_eq!(one_line.left(), copy.right());
-    assert_eq!(one_line.right(), paste.left());
+    assert_eq!(one_line.right(), quote.left());
+    assert_eq!(quote.right(), paste.left());
     tap(cx, "edit-bar-copy-one-line");
     assert_eq!(
         view.read_with(cx, |this, _| this.handoff.clipboard_writes),

@@ -333,6 +333,7 @@ impl Smoke {
                 command,
                 Command::CloseTab(_)
                     | Command::ClosePane(_)
+                    | Command::CloseTerminal(_)
                     | Command::CloseDocSpace(_)
                     | Command::CloseNamedSpace { .. }
             );

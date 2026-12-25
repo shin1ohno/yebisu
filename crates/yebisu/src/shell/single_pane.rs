@@ -7,7 +7,7 @@
 //! it the column's measurements through a latest-value mailbox.
 use crate::{
     app::Smoke,
-    input_geometry::InputGeometry,
+    input_geometry::{InputGeometry, TerminalMargin},
     layout::{PaneMode, TERMINAL_MIN_HEIGHT, TERMINAL_MIN_WIDTH, pane_mode},
     shell::herdr2_frame::panes::pane_rects,
 };
@@ -253,15 +253,22 @@ pub(crate) struct ColumnMetrics {
     pub(crate) cell_width: f32,
     pub(crate) cell_height: f32,
     pub(crate) focus_only: bool,
+    /// Settings › Fonts: the gap around the cells of a lone terminal.
+    pub(crate) margin: TerminalMargin,
 }
 
 impl ColumnMetrics {
-    pub(crate) fn equal_panes_fit(&self, count: usize, vertical: bool) -> bool {
-        let geometry = InputGeometry::from_canvas(
+    fn geometry(&self) -> InputGeometry {
+        InputGeometry::with_margin(
             Bounds::new(Point::default(), size(px(self.width), px(self.height))),
             self.cell_width,
             self.cell_height,
-        );
+            self.margin,
+        )
+    }
+
+    pub(crate) fn equal_panes_fit(&self, count: usize, vertical: bool) -> bool {
+        let geometry = self.geometry();
         let budget = geometry.equal_pane_viewport(count, vertical);
         let budget = crate::terminal::viewport(
             budget.width.into(),
@@ -308,11 +315,7 @@ impl ColumnMetrics {
         tree: &crate::core::pane_tree::Node,
     ) -> sheprd_client::protocol::ClientSurfaceSize {
         let (across_x, across_y) = crate::core::pane_tree::across(tree);
-        let geometry = InputGeometry::from_canvas(
-            Bounds::new(Point::default(), size(px(self.width), px(self.height))),
-            self.cell_width,
-            self.cell_height,
-        );
+        let geometry = self.geometry();
         crate::terminal::viewport(
             geometry.equal_pane_viewport(across_x, false).width.into(),
             geometry.equal_pane_viewport(across_y, true).height.into(),
@@ -337,13 +340,7 @@ impl ColumnMetrics {
         if self.cell_width <= 0. || self.cell_height <= 0. {
             return None;
         }
-        let grid = InputGeometry::from_canvas(
-            Bounds::new(Point::default(), size(px(self.width), px(self.height))),
-            self.cell_width,
-            self.cell_height,
-        )
-        .grid
-        .size;
+        let grid = self.geometry().grid.size;
         if grid.width < px(self.cell_width) || grid.height < px(self.cell_height) {
             return None;
         }
@@ -467,6 +464,7 @@ impl Smoke {
                 cell_width,
                 cell_height,
                 focus_only: self.pager_available_at(window),
+                margin: self.terminal.margin,
             });
             return;
         }
@@ -515,6 +513,7 @@ impl Smoke {
             cell_width: geometry.cell_width,
             cell_height: geometry.cell_height,
             focus_only: false,
+            margin: geometry.margin,
         };
         // A tab can list panes before the surface provides their rectangles.
         // Start with the two-pane budget and use actual widths for mixed splits.

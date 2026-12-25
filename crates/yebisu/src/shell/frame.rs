@@ -151,6 +151,7 @@ impl Smoke {
             connecting,
             herdr2_document: core && self.doc_names().is_some(),
             selecting: self.handoff.select_mode || self.handoff.selection.is_some(),
+            quotes: self.offers_quote(),
             sheet_open: self.settings_modal,
             find_available: crate::find_view::available(&self.terminal),
             // The rail is on screen when the user chose it or the width forces it.

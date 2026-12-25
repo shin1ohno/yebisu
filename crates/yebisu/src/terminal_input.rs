@@ -450,10 +450,11 @@ impl TerminalInput {
         self.generated(ClientPaneInputEvent::TextCommit(text.into()))
     }
     pub fn key_down(&mut self, event: &KeyDownEvent, report_all: bool) -> Option<GeneratedInput> {
-        self.key_down_as(event, report_all, self.options.option_alt)
+        self.key_down_as(event, report_all, false)
     }
     /// `key_down` for a key that names Alt itself, as a key of the key bar
-    /// does: Alt is Alt then, whatever the hardware Option key types.
+    /// does: Alt is Alt then, whatever the hardware Option key types, and
+    /// Control-J is Control-J, as no input method would get it.
     pub fn chord_down(&mut self, event: &KeyDownEvent, report_all: bool) -> Option<GeneratedInput> {
         self.key_down_as(event, report_all, true)
     }
@@ -461,7 +462,7 @@ impl TerminalInput {
         &mut self,
         event: &KeyDownEvent,
         report_all: bool,
-        alt_keys: bool,
+        named: bool,
     ) -> Option<GeneratedInput> {
         self.held.forget(&event.keystroke.key);
         // A key press cannot acknowledge native composition cancellation; it
@@ -470,7 +471,7 @@ impl TerminalInput {
             self.fresh_press();
         }
         self.destination.as_ref()?;
-        if self.tap_hold.is_some() || self.leaves_to_ime(event) {
+        if self.tap_hold.is_some() || (!named && self.leaves_to_ime(event)) {
             return None;
         }
         if !self.composition.text.is_empty() {
@@ -489,6 +490,7 @@ impl TerminalInput {
             mapped.keystroke.modifiers.platform = false;
             mapped.keystroke.modifiers.control = true;
         }
+        let alt_keys = named || self.options.option_alt;
         let event = crate::terminal::key_input(&mapped, alt_keys)?;
         let event = self.held.press(&mapped.keystroke.key, event, report_all);
         self.generated(event)

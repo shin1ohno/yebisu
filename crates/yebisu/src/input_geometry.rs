@@ -65,6 +65,7 @@ impl TerminalMargin {
 
 impl InputGeometry {
     /// The geometry with the standard margin.
+    #[cfg(test)]
     pub fn from_canvas(bounds: Bounds<Pixels>, cell_width: f32, cell_height: f32) -> Self {
         Self::with_margin(bounds, cell_width, cell_height, TerminalMargin::Standard)
     }

@@ -83,9 +83,11 @@ pub(crate) const MENU_PASTE: &str = "qa.menu.paste";
 pub(crate) const MENU_PASTE_IMAGE: &str = "qa.menu.paste-image";
 pub(crate) const MENU_SELECT_TEXT: &str = "qa.menu.select-text";
 pub(crate) const MENU_COPY: &str = "qa.menu.copy";
+pub(crate) const MENU_QUOTE: &str = "qa.menu.quote";
 /// The floating selection edit bar buttons.
 pub(crate) const EDIT_BAR_COPY: &str = "qa.edit-bar.copy";
 pub(crate) const EDIT_BAR_COPY_ONE_LINE: &str = "qa.edit-bar.copy-one-line";
+pub(crate) const EDIT_BAR_QUOTE: &str = "qa.edit-bar.quote";
 pub(crate) const EDIT_BAR_PASTE: &str = "qa.edit-bar.paste";
 pub(crate) const EDIT_BAR_PASTE_IMAGE: &str = "qa.edit-bar.paste-image";
 pub(crate) const EDIT_BAR_CANCEL: &str = "qa.edit-bar.cancel";

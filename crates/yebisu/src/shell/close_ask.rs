@@ -362,6 +362,7 @@ impl Smoke {
         {
             return Err(crate::Error::Ssh(super::tab_row::HOST_UNAVAILABLE.into()));
         }
+        self.note_close();
         self.handoff.cancel();
         self.handoff.selection = None;
         self.actions.palette.retire();

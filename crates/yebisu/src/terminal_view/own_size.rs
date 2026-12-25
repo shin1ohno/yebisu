@@ -83,7 +83,8 @@ impl TerminalView {
         // depends a little on the scale: once more with the first answer.
         let mut scale = 1_f32;
         for _ in 0..2 {
-            let geometry = InputGeometry::from_canvas(bounds, cell * scale, line * scale);
+            let geometry =
+                InputGeometry::with_margin(bounds, cell * scale, line * scale, self.margin);
             let panes = geometry.framed_panes(&surface);
             let room = self.room(geometry, &panes);
             let fit =
@@ -119,7 +120,7 @@ impl TerminalView {
         let Some((_, surface)) = self.coherent_frame() else {
             return (drawn, cell);
         };
-        let geometry = InputGeometry::from_canvas(bounds, cell.0, cell.1);
+        let geometry = InputGeometry::with_margin(bounds, cell.0, cell.1, self.margin);
         let panes = geometry.framed_panes(&surface);
         (self.room(geometry, &panes), cell)
     }

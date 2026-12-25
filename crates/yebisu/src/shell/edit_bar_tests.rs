@@ -9,6 +9,10 @@ mod fit;
 mod live_output;
 #[path = "edit_bar_tests/place.rs"]
 mod place;
+#[path = "edit_bar_tests/quote.rs"]
+mod quote;
+#[path = "edit_bar_tests/quote_draft.rs"]
+mod quote_draft;
 #[path = "edit_bar_tests/scroll.rs"]
 mod scroll;
 #[path = "edit_bar_tests/status.rs"]

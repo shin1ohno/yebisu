@@ -18,11 +18,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-type Wire = mpsc::Receiver<(u32, Vec<u8>)>;
+pub(super) type Wire = mpsc::Receiver<(u32, Vec<u8>)>;
 
-const ITEMS: [(EditBarItem, &str); 5] = [
+const ITEMS: [(EditBarItem, &str); 6] = [
     (EditBarItem::Copy, "edit-bar-copy"),
     (EditBarItem::CopyOneLine, "edit-bar-copy-one-line"),
+    (EditBarItem::Quote, "edit-bar-quote"),
     (EditBarItem::Paste, "edit-bar-paste"),
     (EditBarItem::PasteImage, "edit-bar-paste-image"),
     (EditBarItem::Cancel, "edit-bar-cancel"),
@@ -37,7 +38,7 @@ enum Input {
     Pointer,
 }
 
-fn pump(
+pub(super) fn pump(
     view: &Entity<Smoke>,
     cx: &mut VisualTestContext,
     what: &str,
@@ -111,7 +112,7 @@ fn program_writes(view: &Entity<Smoke>, cx: &mut VisualTestContext, wire: &Wire,
 }
 
 /// A Herdr 2 pane at `width` x 1000 with eight lines of output.
-fn session<'a>(
+pub(super) fn session<'a>(
     cx: &'a mut TestAppContext,
     host: &str,
     width: f32,
@@ -144,7 +145,7 @@ fn cell(view: &Entity<Smoke>, cx: &mut VisualTestContext, col: f32, row: f32) ->
 }
 
 /// A trackpad drag from row 3 to row 5, below the bar at the terminal's top.
-fn drag_select(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
+pub(super) fn drag_select(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
     let (from, to) = (cell(view, cx, 1., 3.), cell(view, cx, 6., 5.));
     cx.simulate_mouse_move(from, None, Modifiers::none());
     cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
@@ -272,6 +273,14 @@ fn every_edit_bar_button_acts_after_output_elsewhere(cx: &mut TestAppContext) {
                         );
                         assert!(selection, "{case}: Copy keeps the selection");
                     }
+                    EditBarItem::Quote => {
+                        let quoted = view.read_with(cx, |this, cx| {
+                            let field = this.compose_field()?;
+                            Some(field.read(cx).composer().view().text.lines().count())
+                        });
+                        assert_eq!(quoted, Some(4), "{case}: three rows, an empty line");
+                        assert!(writes == 0, "{case}: Quote copied");
+                    }
                     EditBarItem::Paste => {
                         let deadline = Instant::now() + Duration::from_secs(10);
                         while !wire
@@ -292,14 +301,10 @@ fn every_edit_bar_button_acts_after_output_elsewhere(cx: &mut TestAppContext) {
             }
         }
     }
-    // Only the compact bar moves Paste image to the ... menu (edit_bar_fit).
-    assert_eq!(
-        out_of_bar,
-        [
-            (EditBarItem::PasteImage, 340.),
-            (EditBarItem::PasteImage, 340.)
-        ]
-    );
+    // Only the compact bar moves Quote and Paste image to the ... menu
+    // (edit_bar_fit).
+    let moved = [(EditBarItem::Quote, 340.), (EditBarItem::PasteImage, 340.)];
+    assert_eq!(out_of_bar, [moved, moved].concat());
 }
 
 /// Output over the selected cells ends the selection; the same poll takes

@@ -713,7 +713,10 @@ impl Smoke {
                 self.run_key_command(command, true, false, window, cx);
                 true
             }
-            Route::Native | Route::Terminal => self.paste_for_control_v(&event.keystroke, cx),
+            Route::Native | Route::Terminal => {
+                self.copy_for_pc_chord(&event.keystroke, cx)
+                    || self.paste_for_control_v(&event.keystroke, cx)
+            }
             Route::Replay => false,
         }
     }

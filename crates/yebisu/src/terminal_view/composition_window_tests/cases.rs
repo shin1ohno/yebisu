@@ -66,6 +66,92 @@ fn every_kind_of_text_stands_on_its_cells_with_every_clause(cx: &mut TestAppCont
     });
 }
 
+/// Settings › Fonts: a cell wider or narrower than the font's own, and the
+/// narrow margin.
+#[gpui::test]
+fn a_composition_stands_on_cells_of_every_width_and_margin(cx: &mut TestAppContext) {
+    use crate::input_geometry::TerminalMargin;
+    for layout in [Layout::Single, Layout::Popup] {
+        for margin in [TerminalMargin::Standard, TerminalMargin::Narrow] {
+            Stage::both(cx, layout, |stage| {
+                for percent in [90, 120] {
+                    stage.view.update(stage.cx, |this, _| {
+                        this.terminal.font.cell_width = percent;
+                        this.terminal.font.bold_weight = Some(700);
+                        this.terminal.margin = margin;
+                    });
+                    for (x, y) in [(4, 1), (-3, 1)] {
+                        stage.show("ab 日本", x, y);
+                        for cells in [wide("にほんご"), wide("日本語とabc")] {
+                            for selected in selections(&cells) {
+                                stage.mark(&text(&cells), Some(selected));
+                                stage.check(&cells, x, y);
+                            }
+                        }
+                        stage.mark("", None);
+                    }
+                }
+            });
+        }
+    }
+}
+
+/// A Herdr 2 tab that keeps the computer's size is drawn smaller: everything
+/// follows the drawn cells, and the size asked for stays this iPad's own.
+#[gpui::test]
+fn a_composition_follows_a_tab_drawn_smaller_than_its_size(cx: &mut TestAppContext) {
+    use crate::input_geometry::TerminalMargin;
+    for margin in [TerminalMargin::Standard, TerminalMargin::Narrow] {
+        let mut stage = Stage::new(cx, true, Layout::Single);
+        stage.view.update(stage.cx, |this, _| {
+            this.terminal.margin = margin;
+            this.terminal.font.cell_width = 120;
+        });
+        stage.show("ab", 4, 1);
+        let own = |stage: &mut Stage<'_>| {
+            stage.view.read_with(stage.cx, |this, _| {
+                this.terminal.size.map(|s| s.surface_size)
+            })
+        };
+        let (asked, cell) = (own(&mut stage), stage.cell_size());
+        let whole = asked.unwrap_or_else(|| panic!("no size"));
+        let larger = SurfaceRect {
+            x: 0,
+            y: 0,
+            width: whole.cols * 2,
+            height: whole.rows * 2,
+        };
+        stage.view.update(stage.cx, |this, cx| {
+            let shown = this.terminal.live.surface.as_deref().cloned();
+            let mut surface = shown.unwrap_or_else(|| panic!("surface"));
+            surface.frame = blank(larger.width, larger.height);
+            surface.frame.cursor = Some(CursorState {
+                x: 4,
+                y: 1,
+                visible: true,
+                shape: 1,
+            });
+            for pane in &mut surface.panes {
+                (pane.rect, pane.inner_rect) = (larger, larger);
+            }
+            this.terminal.live.watching = true;
+            install(this, surface);
+            this.terminal.input.ready = true;
+            cx.notify();
+        });
+        stage.pane = larger;
+        stage.cx.run_until_parked();
+        assert!(stage.cell_size().0 < cell.0 * 0.6, "fixture: not smaller");
+        assert_eq!(own(&mut stage), asked, "{margin:?}: another size asked for");
+        for cells in [wide("にほんご"), wide("日本語とabc")] {
+            for selected in selections(&cells) {
+                stage.mark(&text(&cells), Some(selected));
+                stage.check(&cells, 4, 1);
+            }
+        }
+    }
+}
+
 /// The columns the text is drawn at are those Herdr 2's terminal then gives
 /// it. Emoji of several code points are the exception: that terminal keeps a
 /// skin tone, and each part of a joined emoji, in cells of its own.

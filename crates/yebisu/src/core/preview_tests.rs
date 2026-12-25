@@ -44,6 +44,7 @@ fn fixture() -> Result<Fixture, Box<dyn std::error::Error>> {
         cell_width: 8.,
         cell_height: 16.,
         focus_only: false,
+        margin: Default::default(),
     }));
     let session = Session::start_with(
         "preview-host".into(),

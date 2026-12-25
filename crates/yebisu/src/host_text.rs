@@ -52,6 +52,22 @@ fn reorders(ch: char) -> bool {
     matches!(ch, '\u{61c}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')
 }
 
+/// Characters that draw nothing or reorder what is drawn, so a person would
+/// not see all that a text holds. Joiners and variation selectors are part of
+/// emoji and scripts, and stay.
+pub(crate) fn unseen(ch: char) -> bool {
+    ch.is_control()
+        || matches!(
+            ch,
+            '\u{200b}'
+                | '\u{202a}'..='\u{202e}'
+                | '\u{2060}'..='\u{206f}'
+                | '\u{feff}'
+                | '\u{fff9}'..='\u{fffb}'
+                | '\u{e0000}'..='\u{e007f}'
+        )
+}
+
 #[cfg(test)]
 #[path = "host_text_tests.rs"]
 mod tests;

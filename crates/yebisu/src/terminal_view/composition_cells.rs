@@ -244,7 +244,7 @@ impl TerminalPainter {
     /// widths, committed or not.
     pub(super) fn compose(&self, text: &str, font: &Font, window: &Window) -> Composed {
         let drawn = composition::drawn(text);
-        let Some(cell_width) = self.cell_width else {
+        let Some(cell_width) = self.drawn_cell_width() else {
             let line = self.shape(font, 0, &drawn, window);
             return Composed {
                 len: text.len(),
@@ -347,7 +347,7 @@ impl TerminalPainter {
         }
         let composed = self.compose_input(input, font, window);
         let width = composed.width;
-        if let Some(cell_width) = self.cell_width
+        if let Some(cell_width) = self.drawn_cell_width()
             && composed.origin(cursor.origin, area) == cursor.origin
             && cursor.left() + width < area.right()
             && let Some(row) = after_cursor(surface)

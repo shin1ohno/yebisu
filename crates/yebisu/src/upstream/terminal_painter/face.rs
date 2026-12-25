@@ -94,12 +94,17 @@ impl TerminalPainter {
         }
     }
 
+    /// `cell_width`, once one was measured; a text field's painter never does.
+    pub(super) fn drawn_cell_width(&self) -> Option<f32> {
+        self.cell_width.map(|width| width * self.options.cell_width)
+    }
+
     /// The width of a drawn cell. Painting, hit testing, the caret's rectangle
     /// and the size sent to the host all take it from here.
     pub fn cell_width(&mut self, font: &Font, window: &Window, cx: &mut App) -> f32 {
         self.configure(font);
-        if let Some(width) = self.cell_width {
-            return width * self.options.cell_width;
+        if let Some(width) = self.drawn_cell_width() {
+            return width;
         }
         let width = window
             .text_system()

@@ -218,6 +218,44 @@ fn issue_373_only_a_pane_on_screen_with_nothing_over_it_is_answered(cx: &mut Tes
     answered(&view, cx, &peer, 1);
 }
 
+/// The Inbox opened from the rail lies over the terminal without a sheet's
+/// hold on the keys.
+#[gpui::test]
+fn issue_373_a_pane_under_the_inbox_is_not_answered(cx: &mut TestAppContext) {
+    let (view, peer, cx) = open(cx, true);
+    cx.simulate_resize(gpui::size(gpui::px(420.), gpui::px(900.)));
+    cx.run_until_parked();
+    view.update(cx, |this, cx| {
+        this.open_inbox_from_rail(cx);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(view.read_with(cx, |this, _| this.inbox_drawer_open()));
+    // A narrow window draws the focused pane alone.
+    let pane = view.read_with(cx, |this, _| {
+        let snapshot = this.terminal.live.snapshot.as_ref();
+        snapshot.and_then(|snapshot| snapshot.focused_pane_id.clone())
+    });
+    let pane = pane.unwrap_or_else(|| panic!("no pane"));
+    peer.print(&pane, &format!("{ASK}INBOX"));
+    poll_until(&view, cx, "the output under the Inbox", |live| {
+        shown(live).contains("INBOX")
+    });
+    settle(&view, cx);
+    assert_eq!(peer.received(), [], "under the Inbox");
+    view.update(cx, |this, cx| {
+        this.close_list_over_terminal();
+        cx.notify();
+    });
+    std::thread::sleep(super::APART);
+    peer.print(&pane, ASK);
+    until("the answer", || {
+        view.update(cx, |this, cx| this.poll_terminal(cx));
+        !peer.received().is_empty()
+    });
+    assert_eq!(peer.received(), [(pane, ANSWER.to_owned())]);
+}
+
 /// The app switcher over an iPad app, and another app before a Mac's window
 /// or that window minimised: what is copied there is not the program's.
 #[gpui::test]

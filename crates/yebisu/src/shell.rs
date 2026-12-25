@@ -94,6 +94,8 @@ pub(crate) struct ChromeState {
     /// readable, so its spaces can be renamed (#144 D3).
     pub(crate) herdr2_document: bool,
     pub(crate) selecting: bool,
+    /// The selection can go into the compose draft (`edit_bar_quote.rs`).
+    pub(crate) quotes: bool,
     pub(crate) sheet_open: bool,
     pub(crate) find_available: bool,
     pub(crate) sidebar_hidden: bool,
