@@ -17,6 +17,12 @@ pub struct Built {
     pub file: Option<(String, String)>,
 }
 
+impl Built {
+    pub fn is_same_call(&self, other: &Self) -> bool {
+        (&self.tool_name, &self.tool_input) == (&other.tool_name, &other.tool_input)
+    }
+}
+
 pub fn build(prompt: &Prompt, mark: &str, directory: &Path) -> Built {
     let put = |text: &str| text.replace("{mark}", mark);
     let at = |path: &str| directory.join(put(path)).to_string_lossy().into_owned();

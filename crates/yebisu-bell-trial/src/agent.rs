@@ -6,7 +6,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use serde_json::Value;
@@ -40,6 +40,9 @@ pub struct Place {
     pub session: String,
     pub transcript: Transcript,
     prompt: Mutex<String>,
+    /// Calls whose hook has left without a decision: their dialogs are still
+    /// open at the terminal.
+    left: Mutex<Vec<Weak<Pending>>>,
 }
 
 impl Place {
@@ -58,7 +61,29 @@ impl Place {
             directory,
             session,
             prompt: Mutex::new(uuid(&random()?)),
+            left: Mutex::default(),
         })
+    }
+
+    /// An agent asks for a call that it has already asked for only when somebody
+    /// has refused that one meanwhile. Two equal open calls cannot be told apart
+    /// by their hooks, and no program could say which of them is over.
+    async fn give_up(&self, next: &Built) -> Result<()> {
+        let left = locked(&self.left, std::mem::take);
+        let (equal, others): (Vec<_>, Vec<_>) = left
+            .iter()
+            .filter_map(Weak::upgrade)
+            .partition(|old| old.built.is_same_call(next));
+        locked(&self.left, |left| {
+            left.extend(others.iter().map(Arc::downgrade));
+        });
+        for old in equal {
+            if old.win(Winner::Terminal) {
+                self.transcript.person_refused(old.call()).await?;
+                old.written();
+            }
+        }
+        Ok(())
     }
 
     fn session<'a>(&'a self, prompt: &'a str) -> Session<'a> {
@@ -274,6 +299,7 @@ impl Agent {
             slow: named.slow.then(Arc::default),
             trap: Mutex::default(),
         });
+        place.give_up(&pending.built).await?;
         let session = place.session(&pending.prompt);
         place.transcript.wants(pending.call()).await?;
         let called = pending.book.now();

@@ -3,7 +3,7 @@
 use crate::evidence::{AskFacts, Attempt, Episode, Evidence, Micros, Span};
 use crate::schedule::Terminal;
 
-use super::facts::{ask, effects_on, result};
+use super::facts::{ask, effects_on, result, unanswered_on};
 
 /// Microseconds after its lifetime in which a question may still count as open.
 pub const EXPIRY_SLACK: Micros = 1_000_000;
@@ -98,6 +98,17 @@ pub fn closers<'a>(evidence: &'a Evidence, episode: &'a Episode) -> Vec<Closer<'
                     "unknown" => Cause::Unproven,
                     _ => Cause::Device,
                 },
+                by: Some(attempt),
+            });
+        }
+    }
+    // The program was killed while it handed this one over. Whatever else has
+    // happened by then, the next run only finds that nobody knows its end.
+    for attempt in unanswered_on(evidence, &episode.question) {
+        if attempt.envelope.question == episode.id {
+            found.push(Closer {
+                span: attempt.span,
+                cause: Cause::Unproven,
                 by: Some(attempt),
             });
         }

@@ -1,7 +1,7 @@
 //! A fake push service. It answers as Apple documents, is as strict as Apple
 //! where that is known, and keeps every request.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -62,7 +62,9 @@ struct Shared {
 /// new one, else Apple answers `TooManyProviderTokenUpdates`. No trial lasts
 /// that long.
 struct Signed {
-    current: String,
+    /// Every one it has seen. A push that was signed before a new token arrived
+    /// can come after it, and is no update.
+    known: BTreeSet<String>,
     /// New ones that are fine: one per start of the program, and one more each
     /// time Apple called the old one expired.
     allowed: u32,
@@ -90,7 +92,7 @@ impl Apple {
         let shared = Arc::new(Shared {
             tokens: Mutex::default(),
             signed: Mutex::new(Signed {
-                current: String::new(),
+                known: BTreeSet::new(),
                 allowed: 1,
             }),
             provider,
@@ -154,14 +156,14 @@ impl Shared {
     /// Whether Apple goes along with the provider token of this request.
     fn is_patient(&self, authorization: &str) -> bool {
         let mut signed = self.signed();
-        if signed.current == authorization {
+        if signed.known.contains(authorization) {
             return true;
         }
         if signed.allowed == 0 {
             return false;
         }
         signed.allowed -= 1;
-        signed.current = authorization.to_owned();
+        signed.known.insert(authorization.to_owned());
         true
     }
 

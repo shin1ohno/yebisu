@@ -74,8 +74,12 @@ impl Waiter {
             let _ = done.send(());
         }
         // A decision counts only now, when the process has ended.
-        if let Heard::Decision(decision) = heard
-            && self.pending.win(Winner::Hook)
+        let Heard::Decision(decision) = heard else {
+            let old = Arc::downgrade(&self.pending);
+            locked(&self.pending.place.left, |left| left.push(old));
+            return;
+        };
+        if self.pending.win(Winner::Hook)
             && let Err(error) = self.pending.take(decision).await
         {
             let text = format!("the pretended agent failed: {error}");
