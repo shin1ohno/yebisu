@@ -47,4 +47,52 @@ def pending(mode):
     return found
 
 
+def returns(mode):
+    """E27. Return behind letters that are pending: does a tell in Return's press, before `super`, save the text that
+    UIKit loses otherwise (F74)?"""
+    name, keys = SHORT[mode], WORDS[mode][:8]
+    end = "@wait:1500 a return"
+    found = []
+    for speed, before in (("stalled", "@stall:700 "), ("idle", "")):
+        for how, arms in (("none", ""), ("drain", "@arm:pressBegan.before#9:drain:inline "),
+                          ("two", "@arm:pressBegan.before#9:drain.two:inline "),
+                          ("selection", "@arm:pressBegan.before#9:drain.selection:inline ")):
+            found += [(f"E27.{name}.{speed}.{how}.{turn}", mode, f"@trace {arms}{before}@fast:{keys},return {end}")
+                      for turn in (1, 2)]
+        found += [(f"E27.{name}.{speed}.native.{turn}", mode, f"@native {before}@fast:{keys},return {end}")
+                  for turn in (1, 2)]
+    # A person who types quickly: 90, 60 and 40 ms from key to key, Return just as soon.
+    found += [(f"E27.{name}.paced-{pace}.{how}", mode, f"{first}@paced:{pace}:{keys},return {end}")
+              for pace in (90, 60, 40) for how, first in (("none", "@trace "), ("native", "@native "))]
+    return found
+
+
+def kept(mode):
+    """E28. The core's way (`@consume:ends`): the view keeps a Return behind pending letters, tells UIKit once, commits
+    what is marked then by itself and tells again. Is everything there, and does the next word start clean? And
+    Escape behind pending letters, given to UIKit: what is left?"""
+    name, found = SHORT[mode], []
+    word, following = {JA: ("kakikuke", "sasi"), PINYIN: ("nihao", "women")}[mode]
+    slowly = " ".join(following)
+    presses = len(word) + 1
+    for speed, before, typed in (
+            ("stalled", "@stall:700 ", "@fast"), ("idle", "", "@fast"), ("paced-60", "", "@paced:60"),
+            ("busy", each(presses, "pressBegan.before:stall.60:inline") + " ", "@fast")):
+        for turn in (1, 2):
+            found += [
+                (f"E28.{name}.{speed}.later.{turn}", mode,
+                 f"@trace @consume:ends {before}{typed}:{word},return @wait:1800 {slowly} return"),
+                # The next word follows without a pause as well.
+                (f"E28.{name}.{speed}.at-once.{turn}", mode,
+                 f"@trace @consume:ends {before}{typed}:{word},return,{following},return @wait:2500 {slowly} return"),
+                (f"E28.{name}.{speed}.escape.{turn}", mode,
+                 f"@trace {before}{typed}:{word},escape @wait:1800 {slowly} return"),
+                (f"E28.{name}.{speed}.escape-native.{turn}", mode,
+                 f"@native {before}{typed}:{word},escape @wait:1800 {slowly} return"),
+            ]
+    return found
+
+
+KEPT = [scenario for mode in (JA, PINYIN) for scenario in kept(mode)]
+RETURNS = [scenario for mode in (JA, PINYIN) for scenario in returns(mode)]
 PENDING = [scenario for mode in (JA, PINYIN) for scenario in pending(mode)]
