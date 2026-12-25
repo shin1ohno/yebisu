@@ -82,6 +82,9 @@ Question text is sealed to each device's key before it leaves the hub for Apple.
 
 ## Operating it
 
+How the program gets onto a host is in [bell-release.md](bell-release.md), how the
+app gets onto the devices in [testflight-phone.md](testflight-phone.md).
+
 Files, in `$YEBISU_BELL_STATE`, else `$XDG_STATE_HOME/yebisu-bell`, else
 `~/.local/state/yebisu-bell`. The directory is 0700, every file 0600:
 
