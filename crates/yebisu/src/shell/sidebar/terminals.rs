@@ -3,7 +3,7 @@
 //! started it. The AGENTS rows stay the ones the status rules make.
 use super::model::CAPTION_LIMIT;
 use crate::{
-    core::{DocRows, SessionInfo, kin, other_machine},
+    core::{DocRows, SessionInfo, UNPLACED, kin, other_machine},
     shell::{
         herdr2_frame::{
             CoreStatus, core_status_to_sidebar,
@@ -97,7 +97,9 @@ pub(crate) fn places(session: &SessionInfo) -> HashMap<&str, Place> {
     if let Some(doc) = &session.doc
         && let DocRows::Readable(spaces) = &doc.state
     {
-        for space in spaces {
+        // Those in no space: what their tabs are called is no name given.
+        for space in spaces.iter().chain(&doc.unplaced) {
+            let own = space.id != UNPLACED;
             for (index, tab) in space.tabs.iter().enumerate() {
                 for pane in &tab.panes {
                     pane_read();
@@ -105,7 +107,7 @@ pub(crate) fn places(session: &SessionInfo) -> HashMap<&str, Place> {
                         space_id: space_identity(&space.id),
                         space: space.name.clone(),
                         tab: index,
-                        named: (!tab.auto_name)
+                        named: (own && !tab.auto_name)
                             .then(|| one_line(&tab.label))
                             .filter(|name| !name.is_empty()),
                     });

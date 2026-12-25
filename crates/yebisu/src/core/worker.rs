@@ -26,6 +26,7 @@ use std::{
 pub(super) mod active;
 mod aim;
 mod failure;
+mod focus;
 mod moves;
 mod panes;
 #[cfg(test)]
@@ -127,8 +128,6 @@ pub(super) fn run(
     if qa_active {
         #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
         super::history_device::verify_fixture_list(&workspace, &available)?;
-    } else if expected_core_id.is_some() {
-        tab_commands::reconcile_live(&mut workspace, &available);
     } else {
         tab_commands::reconcile(&mut workspace, &available);
     }
@@ -144,6 +143,11 @@ pub(super) fn run(
     if stop.load(Ordering::Acquire) {
         return Ok(());
     }
+    // A terminal in no space may be parked there: only where no document
+    // says so does each live one get a tab of its own.
+    if !qa_active && expected_core_id.is_some() && !first.as_ref().is_some_and(|f| f.has_spaces()) {
+        tab_commands::reconcile_live(&mut workspace, &available);
+    }
     if let Some(snapshot) = first {
         doc.take(snapshot, &mut workspace);
     }
@@ -158,16 +162,11 @@ pub(super) fn run(
     }
     #[cfg(test)]
     crate::core_mock::doc::startup_probe::pause(&host, "before-attach");
-    if let Some(address) = &focus
-        && !qa_active
-    {
-        doc.focus(address, &mut workspace);
-    }
     if let Some(address) = focus
         && !qa_active
-        && !tab_commands::focus_existing_or_create(&mut workspace, &address, &available)
     {
-        return Err(crate::Error::Ssh(TERMINAL_GONE.into()));
+        let doc = (&mut doc, doc_writer.as_ref());
+        tab_commands::focus_first(&mut workspace, doc, &address, &available)?;
     }
     let size = match column.first_size() {
         Some(size) => size,
@@ -270,7 +269,7 @@ pub(super) fn run(
                 persist = view != workspace.doc_view || migrated != workspace.migrated;
                 refresh(&mut sessions, &name, &workspace, &doc);
                 rows_changed = true;
-                command_error = doc.notice();
+                command_error = doc.notice(&listing);
             }
         }
         // A tab without a name follows the program running in it.
@@ -290,6 +289,7 @@ pub(super) fn run(
             if stop.load(Ordering::Acquire) {
                 return Ok(());
             }
+            let command = focus::resolved(command, &workspace);
             if qa_active
                 && !matches!(
                     &command.command,
@@ -478,7 +478,10 @@ pub(super) fn run(
                 }
                 // #144 D4: a terminal with the official labels, then the
                 // intent; the tab is drawn once the document has it.
-                Command::Open(start) if start.space.is_some() || doc.drawing_space() => {
+                Command::Open(start)
+                    if start.space.is_some()
+                        || (doc.drawing_space() && !doc.drawing_unplaced(&workspace)) =>
+                {
                     let writer = doc_writer.as_ref();
                     if let Err(error) = doc.new_tab(&backend, writer, &mut workspace, &start) {
                         command_error = Some(error.to_string());
@@ -491,6 +494,7 @@ pub(super) fn run(
                     };
                     let writer = doc_writer.as_ref();
                     if let Err(error) = doc.new_space(&backend, writer, &mut workspace, folder) {
+                        listing.refuse_space(&error.to_string());
                         command_error = Some(error.to_string());
                     }
                 }
@@ -623,7 +627,7 @@ pub(super) fn run(
                     if !tab_commands::focus_address(
                         &backend,
                         &mut workspace,
-                        &mut doc,
+                        (&mut doc, doc_writer.as_ref()),
                         &mut active,
                         &address,
                         size,

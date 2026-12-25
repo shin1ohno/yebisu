@@ -24,6 +24,9 @@ pub(crate) const HERDR2_SESSION: &str = "default";
 pub(crate) struct Herdr2State {
     selected: BTreeMap<String, String>,
     new_space: Option<new_space::Chooser>,
+    /// The sheet of the last Herdr 2 space asked for, and its connection: it
+    /// comes back with the reason when the host refuses the space.
+    asked_space: Option<(new_space::Chooser, u64)>,
     host_probe: Option<gpui::Task<()>>,
     known_kinds: new_space::KnownKinds,
     #[cfg(test)]

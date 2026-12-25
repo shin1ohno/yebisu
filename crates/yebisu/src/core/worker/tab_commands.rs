@@ -1,6 +1,9 @@
 //! Existing tab commands kept separate from the worker loop.
 use super::{Active, DocTabs, ListedTerminal, Workspace, failure, label, new_tab, spawn_tab};
-use crate::core::{Observations, SessionInfo, TabInfo, folder, sort_sessions, start::Start, store};
+use crate::core::{
+    Observations, SessionInfo, TabInfo, herdr_doc_sync::DocWriter, sort_sessions, start::Start,
+    store,
+};
 use crate::shell::single_pane::ColumnMetrics;
 use sheprd_backend::Size;
 use sheprd_core_client::CoreBackend;
@@ -16,12 +19,17 @@ pub(super) fn create(
     (size, column): (Size, Option<ColumnMetrics>),
     start: &Start,
 ) -> crate::Result<Result<Active, String>> {
-    let folder = folder::in_use(backend, workspace, None);
+    let folder = doc.folder(backend, workspace);
     let tab = match spawn_tab(backend, folder.as_deref(), start, &doc.variables()) {
         Ok(tab) => tab,
         Err(error) if failure::one_request(&error) => return Ok(Err(failure::said(&error))),
         Err(error) => return Err(error),
     };
+    // Beside a terminal in no space, a new tab is one of the iPad's own.
+    let unplaced = doc.drawing_space();
+    if unplaced {
+        doc.select(None, workspace);
+    }
     let id = tab.id.clone();
     doc.opened(&id, workspace);
     workspace.tabs.push(tab);
@@ -34,6 +42,9 @@ pub(super) fn create(
     // It ended before it was drawn: back to the tab it was opened from.
     drop(active);
     doc.closed(&id, place, workspace);
+    if unplaced {
+        doc.select(Some(crate::core::UNPLACED.into()), workspace);
+    }
     Active::attach(backend, workspace, size, column).map(Ok)
 }
 
@@ -61,14 +72,15 @@ pub(super) fn select(
 pub(super) fn focus_address(
     backend: &CoreBackend,
     workspace: &mut Workspace,
-    doc: &mut DocTabs,
+    (doc, writer): (&mut DocTabs, Option<&DocWriter>),
     active: &mut Active,
     address: &str,
     size: Size,
     column: Option<ColumnMetrics>,
 ) -> crate::Result<bool> {
     // Asked before anything moves: what is drawn stays attached otherwise.
-    let available = if locate(workspace, address).is_some() || doc.holds(address) {
+    let placed = !doc.is_unplaced(address);
+    let available = if placed && (locate(workspace, address).is_some() || doc.holds(address)) {
         Vec::new()
     } else {
         let listed = backend.core().list(false)?.terminals;
@@ -77,6 +89,11 @@ pub(super) fn focus_address(
         }
         listed
     };
+    // In no tab: one beside the terminal that started it, when that has one.
+    if !available.is_empty() && doc.adopt(writer, address, &available, workspace) {
+        *active = Active::attach(backend, workspace, size, column)?;
+        return Ok(true);
+    }
     let switched = doc.focus(address, workspace);
     if let Some((tab, pane)) = locate(workspace, address) {
         if switched || tab != workspace.active {
@@ -96,6 +113,27 @@ pub(super) fn focus_address(
     }
     doc.note_tab(workspace);
     Ok(true)
+}
+
+/// `focus_address` for a session that starts on `address`, before anything
+/// is attached.
+pub(super) fn focus_first(
+    workspace: &mut Workspace,
+    (doc, writer): (&mut DocTabs, Option<&DocWriter>),
+    address: &str,
+    available: &[ListedTerminal],
+) -> crate::Result<()> {
+    if (doc.is_unplaced(address) || locate(workspace, address).is_none() && !doc.holds(address))
+        && available.iter().any(|info| runs(info, address))
+        && doc.adopt(writer, address, available, workspace)
+    {
+        return Ok(());
+    }
+    doc.focus(address, workspace);
+    if !focus_existing_or_create(workspace, address, available) {
+        return Err(crate::Error::Ssh(super::TERMINAL_GONE.into()));
+    }
+    Ok(())
 }
 
 fn runs(info: &ListedTerminal, address: &str) -> bool {

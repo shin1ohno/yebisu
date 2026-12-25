@@ -7,29 +7,31 @@
 //! here. The iPad file keeps the iPad-only tabs and the iPad's own choice of
 //! space and tab (`doc_view`, decision 11), never document tabs.
 use super::{
-    DocCatalog, DocRows, DocSpace, SessionInfo, TabInfo,
+    DocCatalog, DocRows, SessionInfo,
     doc_recent::Recent,
-    folder,
+    doc_rows, folder,
     herdr_doc::{Axis, Drawable, Intent, MigratedTab, SpaceView, TabView, View, new_id},
     herdr_doc_sync::{DocSnapshot, DocWriter, Read, WriteStats},
     herdr_doc_twins,
     openers::Openers,
     pane_tree::Node,
+    seen::Seen,
     start::Start,
     status::StatusMailbox,
-    store::{Saved, Tab, Workspace},
+    store::{DocView, Saved, Tab, Workspace},
 };
-use crate::{
-    host_env::Variables,
-    shell::herdr2_frame::{names, session::one_line},
-};
+use crate::host_env::Variables;
 use serde_json::{Value, json};
 use sheprd_backend::{Spawn, TerminalId};
 use sheprd_core_client::{CoreBackend, wire::Run};
 use std::collections::{BTreeMap, HashSet};
 
+mod adopt;
 mod migrated;
+mod names;
+mod unplaced;
 use migrated::migrated_tree;
+pub(crate) use unplaced::UNPLACED;
 
 /// Why New space is refused: the document cannot be written (Q6).
 const NO_DOCUMENT: &str = "Can't read the herdr-app layout; New space needs it";
@@ -85,6 +87,14 @@ pub(super) struct DocTabs {
     pub(super) host: String,
     /// They could not be read for a terminal started since the last notice.
     unread: bool,
+    /// The last terminal given a tab beside its parent, and that tab.
+    adopted: Option<(String, String)>,
+    /// The terminals in no space, as one (`unplaced.rs`).
+    unplaced: Option<SpaceView>,
+    /// What the terminals of the last read say, with newer titles.
+    seen: Seen,
+    /// The status poll's own titles, and its count when they were taken.
+    polled: (u64, Seen),
 }
 
 /// Why a terminal started without its host's variables.
@@ -107,8 +117,13 @@ impl DocTabs {
         };
         self.version = snapshot.version;
         self.stats = snapshot.stats;
+        self.seen = snapshot.seen;
+        self.seen.take_titles(&self.polled.1);
         self.prune(workspace);
         self.settle_migration(workspace);
+        self.recover(&snapshot.stranded, workspace);
+        self.set_unplaced(snapshot.unlabelled, workspace);
+        self.follow_placed(workspace);
         let pending = self.pending.take();
         let space = match pending.clone().filter(|id| self.space(id).is_some()) {
             Some(created) => Some(created),
@@ -227,12 +242,17 @@ impl DocTabs {
     }
 
     /// The notice of an intent that was not saved, once per intent.
-    pub(super) fn notice(&mut self) -> Option<String> {
+    /// The New space sheet hears of its own.
+    pub(super) fn notice(&mut self, statuses: &StatusMailbox) -> Option<String> {
         if self.stats.finished == self.told {
             return None;
         }
         self.told = self.stats.finished;
-        self.stats.notice.clone()
+        let notice = self.stats.notice.clone()?;
+        if self.pending.take().is_some() {
+            statuses.refuse_space(&notice);
+        }
+        Some(notice)
     }
 
     /// New tab in the drawn document space (Design C, `NewTab`), or in the
@@ -264,12 +284,13 @@ impl DocTabs {
         let env = self.variables();
         let terminal = run(backend, (&space, &tab), start.run(&env, folder.as_deref()))?;
         workspace.keep.started(&terminal.address);
-        writer.send(Intent::NewTab {
+        let intent = Intent::NewTab {
             space: space.clone(),
             tab_id: tab.clone(),
             pane_id: pane,
-            terminal: terminal.address,
-        })?;
+            terminal: terminal.address.clone(),
+        };
+        adopt::place(backend, writer, &terminal.address, intent)?;
         if here {
             self.opened(&tab, workspace);
             workspace.doc_view.tabs.insert(space, tab);
@@ -299,25 +320,6 @@ impl DocTabs {
         }
     }
 
-    /// The folder a terminal opened from the drawn tab starts in.
-    pub(super) fn folder(&self, backend: &CoreBackend, workspace: &Workspace) -> Option<String> {
-        let space = workspace.doc_view.space.as_deref();
-        let space = space.filter(|_| self.local.is_some());
-        let folder = space
-            .and_then(|id| self.space(id))
-            .map(|space| space.folder.as_str());
-        folder::in_use(backend, workspace, folder)
-    }
-
-    /// Names the iPad-only tabs as `statuses` last listed their terminals;
-    /// true when a name changed.
-    pub(super) fn label(&mut self, statuses: &StatusMailbox, workspace: &mut Workspace) -> bool {
-        match &mut self.local {
-            Some((tabs, _)) => statuses.label(tabs),
-            None => statuses.label(&mut workspace.tabs),
-        }
-    }
-
     /// Whether a tab of a document space, or an iPad-only one, holds
     /// `address`, and it ran when the document was last read.
     pub(super) fn holds(&self, address: &str) -> bool {
@@ -343,13 +345,14 @@ impl DocTabs {
         let (start, env) = (Start::default(), self.variables());
         let terminal = run(backend, (&space, &tab), start.run(&env, folder))?;
         workspace.keep.started(&terminal.address);
-        writer.send(Intent::NewSpace {
+        let intent = Intent::NewSpace {
             space_id: space.clone(),
             folder: terminal.cwd,
             tab_id: tab.clone(),
             pane_id: pane,
-            terminal: terminal.address,
-        })?;
+            terminal: terminal.address.clone(),
+        };
+        adopt::place(backend, writer, &terminal.address, intent)?;
         workspace.doc_view.tabs.insert(space.clone(), tab);
         self.pending = Some(space);
         Ok(())
@@ -535,12 +538,14 @@ impl DocTabs {
         let Some(DocCatalog {
             state: DocRows::Readable(spaces),
             selected: Some(selected),
+            unplaced,
             ..
         }) = &info.doc
         else {
             return;
         };
-        if let Some(space) = spaces.iter().find(|space| space.id == *selected) {
+        let mut spaces = spaces.iter().chain(unplaced);
+        if let Some(space) = spaces.find(|space| space.id == *selected) {
             for tab in &mut info.tabs {
                 if let Some(doc) = space.tabs.iter().find(|doc| doc.id == tab.id) {
                     tab.auto_name = doc.auto_name;
@@ -567,13 +572,14 @@ impl DocTabs {
         match found {
             Some((space, tab)) => {
                 workspace.doc_view.tabs.insert(space.clone(), tab.clone());
-                let hidden = workspace
-                    .tabs
-                    .iter()
-                    .find(|t| t.id == tab)
-                    .is_none_or(|t| !t.layout.ids.iter().any(|id| id.as_str() == address));
-                self.shown = hidden.then(|| (tab, address.to_owned()));
-                self.draw(Some(space), workspace);
+                self.shown = self.shown.take().filter(|(_, shown)| shown == address);
+                self.draw(Some(space.clone()), workspace);
+                let drawn = workspace.tabs.iter().find(|t| t.id == tab);
+                // A terminal its tab hides is drawn alone.
+                if drawn.is_none_or(|t| !t.layout.ids.iter().any(|id| id.as_str() == address)) {
+                    self.shown = Some((tab, address.to_owned()));
+                    self.draw(Some(space), workspace);
+                }
             }
             None if self.local.is_some() && self.is_local(address) => {
                 self.select(None, workspace);
@@ -616,7 +622,7 @@ impl DocTabs {
             active,
             doc_panes,
             agents: workspace.agents.clone(),
-            doc_view: workspace.doc_view.clone(),
+            doc_view: Self::saved_view(workspace),
             migrated: workspace.migrated,
             ..Workspace::default()
         }
@@ -651,7 +657,10 @@ impl DocTabs {
                 view.spaces
                     .iter()
                     .filter(|space| !space.id.is_empty())
-                    .map(|space| doc_space(space, names, busy))
+                    .map(|space| {
+                        let said = (names, busy, &self.seen);
+                        doc_rows::doc_space(space, said, |tab| self.lead(tab, workspace))
+                    })
                     .collect(),
             ),
         };
@@ -662,6 +671,10 @@ impl DocTabs {
                 .space
                 .clone()
                 .filter(|_| self.local.is_some()),
+            unplaced: self.unplaced.as_ref().map(|space| {
+                let said = (&BTreeMap::new(), &self.busy(), &self.seen);
+                doc_rows::doc_space(space, said, |tab| self.lead(tab, workspace))
+            }),
             local: self
                 .local(workspace)
                 .iter()
@@ -713,7 +726,9 @@ impl DocTabs {
     }
 
     fn space(&self, id: &str) -> Option<&SpaceView> {
-        self.view()?.spaces.iter().find(|space| space.id == id)
+        let own = self.unplaced.as_ref().filter(|space| space.id == id);
+        let mut spaces = self.view()?.spaces.iter();
+        spaces.find(|space| space.id == id).or(own)
     }
 
     /// Whether `address` is in a tab the iPad may not change, of any space.
@@ -842,18 +857,21 @@ impl DocTabs {
             .iter()
             .enumerate()
             .filter_map(|(index, doc)| {
-                let alive = doc
-                    .terminals
-                    .iter()
-                    .filter(|address| live.contains(*address))
-                    .filter(|address| !self.closed_here.contains(*address))
-                    .filter_map(|address| TerminalId::new(address.clone()).ok());
+                let alive = |terminals: Vec<&String>| {
+                    let ids = terminals.into_iter().cloned();
+                    ids.filter_map(|address| TerminalId::new(address).ok())
+                        .collect::<Vec<_>>()
+                };
                 let ids = match &self.shown {
-                    Some((tab, address)) if *tab == doc.id => alive
-                        .filter(|id| id.as_str() == address)
-                        .take(1)
-                        .collect::<Vec<_>>(),
-                    _ => alive.collect(),
+                    Some((tab, address))
+                        if *tab == doc.id
+                            && live.contains(address)
+                            && !self.closed_here.contains(address) =>
+                    {
+                        let mut own = doc.terminals.iter();
+                        alive(own.find(|own| *own == address).into_iter().collect())
+                    }
+                    _ => alive(self.shown_terminals(doc).collect()),
                 };
                 // A tab of panes only the computer shows is still a tab.
                 if doc.id.is_empty() || (ids.is_empty() && doc.blocks.others.is_empty()) {
@@ -862,10 +880,12 @@ impl DocTabs {
                 let drawn = workspace.tabs.iter().find(|tab| tab.id == doc.id);
                 let left = workspace.doc_panes.kept(&doc.id);
                 let kept = drawn.map(|tab| &tab.layout).or(left.as_ref());
+                let layout = drawn_layout(doc, ids, kept, live);
+                let lead = layout.ids.get(layout.active).map(TerminalId::as_str);
                 Some(Tab {
                     id: doc.id.clone(),
-                    label: tab_name(&doc.name, index),
-                    layout: drawn_layout(doc, ids, kept, live),
+                    label: doc_rows::tab_name(doc, index, lead, &self.seen).0,
+                    layout,
                 })
             })
             .collect()
@@ -952,58 +972,4 @@ pub(super) fn drawn(workspace: &Workspace) -> Option<(String, Vec<String>)> {
 pub(super) fn arranged(workspace: &Workspace) -> Option<(Option<Node>, bool, bool)> {
     let layout = &workspace.tabs.get(workspace.active)?.layout;
     Some((layout.layout(), layout.zoomed, layout.protected))
-}
-
-/// Design E: a named tab shows its name, an unnamed one its position.
-fn tab_name(name: &str, index: usize) -> String {
-    let name = one_line(name);
-    if name.is_empty() {
-        (index + 1).to_string()
-    } else {
-        name
-    }
-}
-
-fn doc_space(
-    space: &SpaceView,
-    names: &BTreeMap<String, String>,
-    busy: &HashSet<String>,
-) -> DocSpace {
-    let name = one_line(&space.name);
-    let auto_name = name.is_empty();
-    DocSpace {
-        id: space.id.clone(),
-        name: if auto_name {
-            names::display(&space.folder, names)
-        } else {
-            name
-        },
-        auto_name,
-        folder: space.folder.clone(),
-        tabs: space
-            .tabs
-            .iter()
-            .enumerate()
-            .map(|(index, tab)| TabInfo {
-                id: tab.id.clone(),
-                label: tab_name(&tab.name, index),
-                auto_name: one_line(&tab.name).is_empty(),
-                panes: tab.terminals.clone(),
-                active: false,
-                focused_pane: 0,
-                vertical: matches!(tab.drawable, Drawable::Two { vertical: true }),
-                tree: tab.tree.clone().filter(|_| tab.terminals.len() > 1),
-                zoomed: false,
-                protected: tab.drawable == Drawable::Not || !tab.writable,
-                blocks: tab.blocks.clone(),
-            })
-            .collect(),
-        busy: space
-            .tabs
-            .iter()
-            .flat_map(|tab| &tab.terminals)
-            .filter(|address| busy.contains(*address))
-            .cloned()
-            .collect(),
-    }
 }

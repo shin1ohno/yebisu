@@ -139,6 +139,10 @@ pub(crate) struct StatusMailbox {
     /// The agents remembered through a restart of the host; a failed list
     /// clears none.
     agents: Arc<Mutex<Remembered>>,
+    /// The titles listed last, and how often they changed.
+    titles: Arc<Mutex<(u64, super::seen::Seen)>>,
+    /// Why the last New space was refused, until the sheet takes it.
+    space_refusal: Arc<Mutex<Option<String>>>,
 }
 
 #[derive(Default)]
@@ -300,6 +304,27 @@ impl StatusMailbox {
         })
     }
 
+    pub(super) fn refuse_space(&self, reason: &str) {
+        let slot = self.space_refusal.lock();
+        *slot.unwrap_or_else(PoisonError::into_inner) = Some(reason.to_owned());
+    }
+
+    pub(crate) fn take_space_refusal(&self) -> Option<String> {
+        let slot = self.space_refusal.lock();
+        slot.unwrap_or_else(PoisonError::into_inner).take()
+    }
+
+    /// Puts the titles listed last into `known` with their count; true when
+    /// they changed since that count.
+    pub(super) fn titles_since(&self, known: &mut (u64, super::seen::Seen)) -> bool {
+        let titles = self.titles.lock().unwrap_or_else(PoisonError::into_inner);
+        let changed = titles.0 != known.0;
+        if changed {
+            known.clone_from(&titles);
+        }
+        changed
+    }
+
     pub(crate) fn latest(&self) -> Option<Vec<CoreStatus>> {
         self.statuses
             .lock()
@@ -417,6 +442,13 @@ impl StatusMailbox {
         }
         listing.facts = facts;
         drop(listing);
+        let mut titles = self.titles.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut seen = titles.1.clone();
+        seen.note(terminals);
+        if seen != titles.1 {
+            *titles = (titles.0 + 1, seen);
+        }
+        drop(titles);
         terminals.iter().map(CoreStatus::from).collect()
     }
 

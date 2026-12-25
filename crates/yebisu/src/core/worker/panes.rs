@@ -395,19 +395,14 @@ pub(super) fn close_tab(
         return Ok(false);
     };
     let was_active = index == workspace.active;
-    let saved = &mut workspace.tabs[index].layout;
-    if saved.ids.is_empty() {
-        // Only its mods' panes: nothing the iPad could end.
-        *error = Some(PROTECTED.into());
-    }
-    let count = saved.ids.len();
-    let focused = saved.ids.get(saved.active).cloned();
-    saved.retain(|pane| match backend.kill(pane) {
-        Ok(()) => false,
-        Err(refused) => match failure::unended(pane.as_str(), &refused) {
+    let undrawn = doc.undrawn(&workspace.tabs[index]);
+    // Ends one terminal; true when its pane stays.
+    let mut stays = |pane: &str| match backend.core().kill(pane) {
+        Ok(_) => false,
+        Err(refused) => match failure::unended(pane, &refused) {
             Unended::Gone => false,
             Unended::ClosedHere(text) => {
-                doc.closed_here(pane.as_str());
+                doc.closed_here(pane);
                 *error = Some(text);
                 false
             }
@@ -419,7 +414,19 @@ pub(super) fn close_tab(
                 true
             }
         },
-    });
+    };
+    // The panes the tab holds without drawing them end with it.
+    for pane in &undrawn {
+        stays(pane);
+    }
+    let saved = &mut workspace.tabs[index].layout;
+    let count = saved.ids.len();
+    let focused = saved.ids.get(saved.active).cloned();
+    saved.retain(|pane| stays(pane.as_str()));
+    if count == 0 {
+        // Only its mods' panes: nothing the iPad could end.
+        *error = Some(PROTECTED.into());
+    }
     if saved.ids.len() == count {
         return Ok(false);
     }

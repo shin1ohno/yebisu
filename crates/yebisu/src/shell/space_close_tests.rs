@@ -170,6 +170,7 @@ fn doc_space(tabs: usize, busy: &[&str]) -> DocSpace {
         id: "sp1".into(),
         name: "Build".into(),
         auto_name: false,
+        unconfirmed: false,
         folder: "/src".into(),
         tabs: (0..tabs)
             .map(|i| TabInfo {

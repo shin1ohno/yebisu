@@ -96,6 +96,9 @@ const IPAD_ONLY: &str = "iPad only";
 /// The `default` row of a document the official app could not read (Q1).
 const UNREADABLE: &str = "Can't read the herdr-app layout";
 
+/// Added for a space named after a folder its program does not tell now.
+const UNCONFIRMED: &str = " · Folder not confirmed";
+
 /// The agents of each space row, by its id.
 type SpaceAgents<'a> = HashMap<&'a str, Vec<AgentRow>>;
 
@@ -307,27 +310,30 @@ fn doc_rows<'a>(
     let DocRows::Readable(spaces) = &doc.state else {
         return vec![local(entry.tabs.len(), UNREADABLE)];
     };
-    let mut rows = spaces
-        .iter()
-        .map(|space| {
-            let id = space_identity(&space.id);
-            let agents = agents_in(&id);
-            space_entry(
-                HerdrKind::Herdr2,
-                SpaceInput {
-                    id,
-                    name: space.name.clone(),
-                    tabs: space.tabs.len(),
-                    branch: None,
-                    current: current && doc.selected.as_deref() == Some(space.id.as_str()),
-                },
-                agents,
-            )
-        })
-        .collect::<Vec<_>>();
+    let space_row = |space: &crate::core::DocSpace| {
+        let id = space_identity(&space.id);
+        let agents = agents_in(&id);
+        let mut row = space_entry(
+            HerdrKind::Herdr2,
+            SpaceInput {
+                id,
+                name: space.name.clone(),
+                tabs: space.tabs.len(),
+                branch: None,
+                current: current && doc.selected.as_deref() == Some(space.id.as_str()),
+            },
+            agents,
+        );
+        if space.unconfirmed {
+            row.detail.push_str(UNCONFIRMED);
+        }
+        row
+    };
+    let mut rows = spaces.iter().map(space_row).collect::<Vec<_>>();
     if !doc.local.is_empty() {
         rows.push(local(doc.local.len(), IPAD_ONLY));
     }
+    rows.extend(doc.unplaced.iter().map(space_row));
     rows
 }
 

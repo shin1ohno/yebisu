@@ -745,3 +745,7 @@ mod spawn_refused;
 /// A new terminal with a name, a program or a space of its own.
 #[path = "herdr_doc_write_tests/started.rs"]
 mod started;
+
+/// Terminals the document does not hold, or no longer.
+#[path = "herdr_doc_write_tests/unplaced.rs"]
+mod unplaced;

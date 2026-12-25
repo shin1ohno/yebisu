@@ -39,6 +39,9 @@ fn snapshot(value: &Value, live: &[&str]) -> DocSnapshot {
         busy: Vec::new(),
         names: BTreeMap::new(),
         stats: Default::default(),
+        seen: Default::default(),
+        stranded: Vec::new(),
+        unlabelled: Vec::new(),
     }
 }
 
@@ -853,3 +856,8 @@ fn issue_1210_mod_panes_are_listed_while_they_are_open() {
     doc.take(snapshot(&value(false), &[]), &mut workspace);
     assert_eq!(drawn(&workspace), [pair("1", &[])]);
 }
+
+/// The names of tabs and spaces, and what the document holds that yebisu
+/// does not draw.
+#[path = "doc_tabs_tests/names.rs"]
+mod names;

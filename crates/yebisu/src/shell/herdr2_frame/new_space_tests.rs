@@ -809,3 +809,7 @@ fn issue_1899_the_new_tab_button_starts_a_space_when_none_is_open(cx: &mut gpui:
     click(cx, "shell-new-tab");
     assert_eq!(requested(&receipts), ["workspace.create"]);
 }
+
+/// Refusals of a space that come after the sheet closed.
+#[path = "new_space_tests/refused.rs"]
+mod refused;

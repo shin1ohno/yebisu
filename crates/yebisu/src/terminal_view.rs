@@ -638,6 +638,7 @@ impl Smoke {
                 div()
                     .id("terminal-input")
                     .debug_selector(|| "terminal-input".into())
+                    .relative()
                     .flex_1()
                     .min_h_0()
                     .w_full()

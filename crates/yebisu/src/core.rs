@@ -22,6 +22,7 @@ pub(crate) use discovery::{probe_running_spaces, probe_spaces};
 mod discovery_tests;
 mod doc_panes;
 mod doc_recent;
+mod doc_rows;
 mod doc_tabs;
 #[cfg(test)]
 mod doc_tabs_tests;
@@ -127,6 +128,7 @@ pub(crate) mod running_only;
 #[cfg(all(test, unix))]
 mod saved_space_tests;
 mod screen;
+mod seen;
 #[cfg(all(test, unix))]
 mod space_fleet;
 #[cfg(target_os = "ios")]
@@ -135,6 +137,7 @@ pub(crate) mod status;
 #[cfg(all(test, unix))]
 mod stop_guard_tests;
 mod store;
+mod stranded;
 #[cfg(all(test, unix))]
 mod sync_update_tests;
 pub(crate) mod tab_program;
@@ -151,7 +154,7 @@ mod vacate_tests;
 mod worker;
 
 use crate::{live::Live, terminal_input::Destination};
-pub(crate) use doc_tabs::NO_CLOSE_DOCUMENT;
+pub(crate) use doc_tabs::{NO_CLOSE_DOCUMENT, UNPLACED};
 pub(crate) use herdr_doc_move::{Moved, Side};
 pub(crate) use named_close::{
     Listed, NOT_ANSWERING as NAMED_CLOSE_NOT_ANSWERING, PROTECTED as NAMED_CLOSE_PROTECTED,
@@ -237,6 +240,8 @@ pub(crate) enum Command {
         name: String,
     },
     Focus(usize),
+    /// Next, Previous or an arrow, from the pane focused when it runs.
+    FocusPane(pane_tree::PaneStep),
     Orientation,
     /// Zoom (N panes): the focused pane alone, or the tiled panes back.
     ToggleZoom,
@@ -331,6 +336,8 @@ pub(crate) struct DocCatalog {
     pub(crate) selected: Option<String>,
     /// The terminals of each iPad-only tab: they are in no document block.
     pub(crate) local: Vec<Vec<String>>,
+    /// The terminals in no space at all, one tab each (`UNPLACED`).
+    pub(crate) unplaced: Option<DocSpace>,
     /// The version of the document read: a rename's name counts as shown
     /// once a later version is read (#144 D3, the optimistic label).
     pub(crate) version: u64,
@@ -350,6 +357,8 @@ pub(crate) struct DocSpace {
     /// No name of its own: `name` is the folder's checkout (decision 9).
     pub(crate) auto_name: bool,
     pub(crate) folder: String,
+    /// The last list did not say where the terminal `name` comes from is.
+    pub(crate) unconfirmed: bool,
     /// Every tab of the space; `panes` are all its terminals in order.
     pub(crate) tabs: Vec<TabInfo>,
     /// Its live terminals that run a program or an agent: Close Space
@@ -796,7 +805,6 @@ impl Session {
     pub(crate) fn names(&self) -> std::collections::BTreeMap<String, String> {
         self.statuses.names()
     }
-    #[cfg(test)]
     pub(crate) fn statuses_mailbox(&self) -> status::StatusMailbox {
         self.statuses.clone()
     }

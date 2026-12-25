@@ -276,6 +276,8 @@ fn issue_1899_new_tab_with_no_space_open_starts_a_shared_space_on_herdr2() {
             state,
             selected: None,
             local: Vec::new(),
+
+            unplaced: None,
             version: 1,
         })
     };
@@ -310,6 +312,7 @@ fn issue_1899_new_tab_with_no_space_open_starts_a_shared_space_on_herdr2() {
         id: "sp1".into(),
         name: "Build".into(),
         auto_name: false,
+        unconfirmed: false,
         folder: String::new(),
         tabs: Vec::new(),
         busy: Vec::new(),

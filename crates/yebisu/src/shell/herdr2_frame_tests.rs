@@ -88,3 +88,5 @@ fn host_entry(
         state,
     )
 }
+#[path = "herdr2_frame_tests/unplaced_row.rs"]
+mod unplaced_row;

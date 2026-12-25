@@ -82,6 +82,8 @@ pub(crate) struct TabView {
     /// Terminal addresses in depth-first order: `children` order, then
     /// `floating`.
     pub(crate) terminals: Vec<String>,
+    /// Those of `terminals` in a node the official app hides.
+    pub(crate) hidden: Vec<String>,
     pub(crate) drawable: Drawable,
     /// The tree holds something other than terminal blocks and their
     /// rows and columns: a mod, an agent, a stack, a floating block.
@@ -240,11 +242,12 @@ pub(crate) fn parse_view(value: &Value) -> Result<View, DocError> {
                 walk_node(root, &format!("{at}.root"), &mut walk)?;
             }
             let root = present(tab.get("root"));
+            let shown = walk.shown();
             let tree = root
                 .filter(|_| !walk.other)
                 .and_then(herdr_doc_tree::project)
-                .filter(|tree| tree.valid() && tree.terminals() == walk.terminals);
-            let drawable = match (&tree, walk.terminals.len()) {
+                .filter(|tree| tree.valid() && tree.terminals() == shown);
+            let drawable = match (&tree, shown.len()) {
                 (None, _) => Drawable::Not,
                 (Some(_), 1) => Drawable::One,
                 (Some(_), 2) => root
@@ -259,6 +262,7 @@ pub(crate) fn parse_view(value: &Value) -> Result<View, DocError> {
                 id: text(tab, "id", &at)?,
                 name: text(tab, "name", &at)?,
                 terminals: walk.terminals,
+                hidden: walk.hidden,
                 drawable,
                 other: walk.other,
                 tree,
@@ -280,9 +284,25 @@ pub(crate) fn parse_view(value: &Value) -> Result<View, DocError> {
 #[derive(Default)]
 struct Walk {
     terminals: Vec<String>,
+    hidden: Vec<String>,
+    /// Hidden nodes around the one walked now.
+    under_hidden: usize,
     /// A stack, floating block, non-terminal or unknown block or type.
     other: bool,
     blocks: Blocks,
+}
+
+impl Walk {
+    /// The terminals that are not hidden.
+    fn shown(&self) -> Vec<&str> {
+        let shown = self.terminals.iter().filter(|t| !self.hidden.contains(t));
+        shown.map(String::as_str).collect()
+    }
+
+    /// Something yebisu cannot draw, unless the tab hides it.
+    fn meet_other(&mut self) {
+        self.other |= self.under_hidden == 0;
+    }
 }
 
 fn walk_node(value: &Value, at: &str, walk: &mut Walk) -> Result<(), DocError> {
@@ -304,23 +324,32 @@ fn walk_node(value: &Value, at: &str, walk: &mut Walk) -> Result<(), DocError> {
             }
         }
     }
+    let hides = herdr_doc_tree::hidden(value);
+    walk.under_hidden += usize::from(hides);
     match kind {
         "block" => match present(object.get("content")).map(Value::as_object) {
             Some(Some(content)) => {
                 let terminal = content.get("terminal").and_then(Value::as_str);
-                walk.blocks.read(object, terminal);
+                if terminal.is_some() || walk.under_hidden == 0 {
+                    walk.blocks.read(object, terminal);
+                }
                 match terminal {
-                    Some(address) => walk.terminals.push(address.to_owned()),
+                    Some(address) => {
+                        walk.terminals.push(address.to_owned());
+                        if walk.under_hidden > 0 {
+                            walk.hidden.push(address.to_owned());
+                        }
+                    }
                     // `mod`, `tab`, `agent` and contents newer than this build.
-                    None => walk.other = true,
+                    None => walk.meet_other(),
                 }
             }
             Some(None) => return Err(unreadable(&format!("{at}.content"))),
-            None => walk.other = true,
+            None => walk.meet_other(),
         },
         "row" | "column" => {}
         // A stack, or a type newer than this build: kept, not drawn (H-4).
-        _ => walk.other = true,
+        _ => walk.meet_other(),
     }
     for (k, child) in array(object.get("children"), &format!("{at}.children"))?
         .iter()
@@ -329,7 +358,7 @@ fn walk_node(value: &Value, at: &str, walk: &mut Walk) -> Result<(), DocError> {
         walk_node(child, &format!("{at}.children[{k}]"), walk)?;
     }
     if let Some(floating) = present(object.get("floating")) {
-        walk.other = true;
+        walk.meet_other();
         // Floating entries that are nodes add their terminals after the tree;
         // their exact shape is the official app's, so others are skipped.
         for (k, float) in floating.as_array().into_iter().flatten().enumerate() {
@@ -338,6 +367,7 @@ fn walk_node(value: &Value, at: &str, walk: &mut Walk) -> Result<(), DocError> {
             }
         }
     }
+    walk.under_hidden -= usize::from(hides);
     Ok(())
 }
 
@@ -348,7 +378,7 @@ fn pair(root: &Value) -> Option<&str> {
     if kind == "block" {
         return None;
     }
-    let both = children(root).find(|child| count(child) == 2);
+    let both = shown_children(root).find(|child| count(child) == 2);
     match both {
         Some(child) => pair(child).filter(|inner| *inner == kind),
         None => Some(kind),
@@ -361,7 +391,11 @@ pub(super) fn holds_terminal(node: &Value, terminal: &str) -> bool {
 
 fn count(node: &Value) -> usize {
     let own = usize::from(block_terminal(node).is_some());
-    own + children(node).map(count).sum::<usize>()
+    own + shown_children(node).map(count).sum::<usize>()
+}
+
+fn shown_children(node: &Value) -> impl Iterator<Item = &Value> {
+    children(node).filter(|child| herdr_doc_tree::shown(child))
 }
 
 fn children(node: &Value) -> impl Iterator<Item = &Value> {

@@ -167,6 +167,19 @@ fn make_host(name: HostName, kinds: Vec<HerdrKind>) -> HostChoice {
     }
 }
 
+/// The host's own words, and what to do about a shell it cannot start.
+fn refusal_text(reason: &str) -> String {
+    let reason = super::session::one_line(reason);
+    if reason.contains("cannot start") {
+        format!(
+            "{reason}. If this is the login shell, set shell = [\"/bin/zsh\", \"-l\"] in \
+             ~/.config/herdr-core/config.toml on that host."
+        )
+    } else {
+        reason
+    }
+}
+
 fn kind_label(kind: HerdrKind) -> &'static str {
     match kind {
         HerdrKind::Herdr1 => "Herdr 1",
@@ -206,6 +219,11 @@ impl Smoke {
             host.kinds.extend_from_slice(known);
             host.kinds = new_space_choices(&host.kinds);
         }
+        self.show_new_space(Chooser::new(hosts), cx);
+    }
+
+    fn show_new_space(&mut self, mut chooser: Chooser, cx: &mut Context<Self>) {
+        self.shell.herdr2.asked_space = None;
         self.input_transition(|this| {
             if let Some(core) = &this.terminal.core {
                 core.invalidate_input();
@@ -214,11 +232,14 @@ impl Smoke {
             this.terminal.input.fence();
             this.terminal.needs_focus = false;
             this.actions.palette.retire();
-            this.actions.consumed.clear();
+            // A sheet that comes back may do so before the Return that asked
+            // for the space is let go: its repeats stay consumed.
+            if chooser.error.is_none() {
+                this.actions.consumed.clear();
+            }
             this.handoff.sync(None);
             this.handoff.cancel();
             this.handoff.select_mode = false;
-            let mut chooser = Chooser::new(hosts);
             chooser.focus = Some(cx.focus_handle());
             this.shell.herdr2.new_space = Some(chooser);
         });
@@ -304,8 +325,9 @@ impl Smoke {
             cx.notify();
             return;
         }
+        let asked = self.shell.herdr2.new_space.take();
         self.close_new_space(window, cx);
-        self.start_space(host, kind, cx);
+        self.start_asked_space(asked, host, kind, cx);
         cx.notify();
     }
 
@@ -330,6 +352,18 @@ impl Smoke {
         kind: HerdrKind,
         cx: &mut Context<Self>,
     ) {
+        self.start_asked_space(None, host, kind, cx);
+    }
+
+    /// `start_space` for the sheet `asked`, which comes back when the host
+    /// refuses the space.
+    fn start_asked_space(
+        &mut self,
+        asked: Option<Chooser>,
+        host: String,
+        kind: HerdrKind,
+        cx: &mut Context<Self>,
+    ) {
         match kind {
             HerdrKind::Herdr1 => self.new_herdr1_space(&host, cx),
             HerdrKind::Herdr2 => {
@@ -347,10 +381,19 @@ impl Smoke {
                     || self
                         .connect_named_core(host, super::HERDR2_SESSION.into(), None, cx)
                         .is_ok();
-                if started
-                    && let Err(error) = self.try_core_command(crate::core::Command::NewDocSpace)
-                {
-                    self.terminal.live.status = error.to_string();
+                if started {
+                    if let Some(core) = &self.terminal.core {
+                        // A refusal nobody took is not about this space.
+                        core.statuses_mailbox().take_space_refusal();
+                    }
+                    let sent = self.try_core_command(crate::core::Command::NewDocSpace);
+                    let generation = self.terminal.link.generation;
+                    self.shell.herdr2.asked_space = asked
+                        .filter(|_| sent.is_ok())
+                        .map(|chooser| (chooser, generation));
+                    if let Err(error) = sent {
+                        self.terminal.live.status = error.to_string();
+                    }
                 }
             }
         }
@@ -450,10 +493,36 @@ impl Smoke {
         .detach();
     }
 
+    /// Brings the sheet back with the reason when the host refused the space
+    /// asked for last, as long as its connection is the one drawn.
+    fn show_refused_space(&mut self, cx: &mut Context<Self>) {
+        let asked = self.shell.herdr2.asked_space.as_ref();
+        let Some(generation) = asked.map(|(_, generation)| *generation) else {
+            return;
+        };
+        if generation != self.terminal.link.generation || !self.terminal.core_mode {
+            self.shell.herdr2.asked_space = None;
+            return;
+        }
+        // It waits behind another sheet.
+        if self.input_modal() || self.new_space_open() {
+            return;
+        }
+        let core = self.terminal.core.as_ref();
+        let refused = core.and_then(|core| core.statuses_mailbox().take_space_refusal());
+        if let Some(reason) = refused
+            && let Some((mut chooser, _)) = self.shell.herdr2.asked_space.take()
+        {
+            chooser.error = Some(refusal_text(&reason));
+            self.show_new_space(chooser, cx);
+        }
+    }
+
     pub(crate) fn prepare_new_space(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         #[cfg(all(target_os = "ios", target_abi = "sim", not(test)))]
         self.advance_wave1_fixture(window, cx);
         self.remember_connected_core();
+        self.show_refused_space(cx);
         let Some(focus) = self
             .shell
             .herdr2
