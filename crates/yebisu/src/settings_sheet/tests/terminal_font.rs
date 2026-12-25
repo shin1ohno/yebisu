@@ -98,9 +98,9 @@ fn issue_134_only_weights_the_family_has_are_offered() {
 
 #[test]
 fn issue_134_the_weight_rows_change_text_and_bold() {
-    let mut cx =
+    let mut app =
         TestAppContext::build_with_text_system(TestDispatcher::new(0), None, text_system());
-    let (sheet, cx) = open(&mut cx, "weights", size(px(1200.), px(1000.)), |_| ());
+    let (sheet, cx) = open(&mut app, "weights", size(px(1200.), px(1000.)), |_| ());
     assert!(cx.debug_bounds("settings-text-weight-300").is_none());
     let weights = |cx: &mut gpui::VisualTestContext| {
         sheet.view.read_with(cx, |this, _| {
@@ -123,7 +123,8 @@ fn issue_134_the_weight_rows_change_text_and_bold() {
     let file = sheet.file(cx);
     assert!(file.get("terminal_font_weight").is_none());
     assert!(file.get("terminal_bold_weight").is_none());
-    cx.cx.quit();
+    // Not through `cx`, the window's context: the quit frees that one.
+    app.quit();
 }
 
 #[gpui::test]
