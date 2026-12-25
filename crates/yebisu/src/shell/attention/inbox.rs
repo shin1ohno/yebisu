@@ -317,7 +317,12 @@ impl Smoke {
             Phase::Held(key) => Some(self.undo(card, key, &design, cx)),
             _ => None,
         });
-        let next = cards.iter().position(|card| card.phase == Phase::Open);
+        // The terminal above and the card below never ask two questions.
+        let asks = |card: &CardOf| card.phase == Phase::Open;
+        let shown = cards
+            .iter()
+            .position(|card| asks(card) && self.shows_agent(card.id()));
+        let next = shown.or_else(|| cards.iter().position(asks));
         let card = cards.get(next.unwrap_or(0))?;
         let gap = metric::INLINE_GAP;
         let id = card.id().clone();

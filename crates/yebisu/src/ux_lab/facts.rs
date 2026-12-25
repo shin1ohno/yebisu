@@ -139,6 +139,18 @@ fn allow_and_deny_keep_their_places() {
     assert_eq!(reached(&screen), ["t2 1", "t3 1", "t4 1"]);
 }
 
+#[test]
+#[ignore = "UX lab"]
+fn the_dock_asks_what_the_terminal_above_it_asks() {
+    let mut screen = at_work(dock(), three());
+    press(&mut screen, "sidebar-core-agent-studio-t4", 1.0);
+    assert!(says(&mut screen, "1. Yes"), "its terminal");
+    press(&mut screen, "attention-answer-studio-t4-1", 1.0);
+    // Then the others go on from the one that has waited longest.
+    press(&mut screen, "attention-answer-studio-t2-1", 1.0);
+    assert_eq!(reached(&screen), ["t4 1", "t2 1"]);
+}
+
 /// Simulated milliseconds until `done`, frame by frame.
 fn until(screen: &mut Screen, done: impl Fn(&mut Screen) -> bool) -> u128 {
     let start = std::time::Instant::now();
