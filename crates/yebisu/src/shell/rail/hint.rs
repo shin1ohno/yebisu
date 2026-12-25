@@ -85,7 +85,7 @@ impl Smoke {
         });
     }
 
-    pub(in crate::shell) fn drop_rail_hint(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn drop_rail_hint(&mut self, cx: &mut Context<Self>) {
         if self.shell.rail.hint.take().is_some() {
             cx.notify();
         }
