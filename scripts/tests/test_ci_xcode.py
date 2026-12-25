@@ -29,6 +29,7 @@ MACOS_JOBS = (
     (PHONE, "app"),
     (PHONE, "bell-mac"),
     (PAGES, "pages"),
+    (PAGES, "host"),
 )
 
 
@@ -54,7 +55,7 @@ def gate_script(body):
 class XcodeSelectionTests(unittest.TestCase):
     def test_every_runner_label_is_xcode_27_or_ubuntu(self):
         labels = re.findall(r"^    runs-on: (\S+)$", CI + TESTFLIGHT + PHONE + PAGES, re.M)
-        self.assertEqual(len(labels), 18, "positive control: nine ubuntu and nine macOS jobs")
+        self.assertEqual(len(labels), 19, "positive control: nine ubuntu and ten macOS jobs")
         self.assertEqual(sorted(set(labels)), ["ubuntu-24.04", "ubuntu-latest", "xcode-27"])
         self.assertEqual(labels.count("xcode-27"), len(MACOS_JOBS))
         self.assertNotIn("macos-", CI + TESTFLIGHT + PHONE + PAGES)
@@ -94,6 +95,28 @@ class XcodeSelectionTests(unittest.TestCase):
     def test_every_gate_runs_the_same_script(self):
         scripts = {name: gate_script(job(workflow, name)) for workflow, name in MACOS_JOBS}
         self.assertEqual(len(set(scripts.values())), 1, scripts)
+
+
+class HostJobTests(unittest.TestCase):
+    """The job that lets the phone app answer the real host program."""
+
+    BODY = job(PAGES, "host")
+
+    def test_it_has_an_hour_and_no_secrets(self):
+        self.assertIn("    timeout-minutes: 60\n", self.BODY)
+        self.assertNotIn("secrets.", self.BODY)
+
+    def test_the_host_half_is_rehearsed_before_the_simulator_runs(self):
+        runs = re.findall(r"^        run: (python3 scripts/bell/phone_e2e\.py .*)$", self.BODY, re.M)
+        self.assertEqual(["--pretend" in run for run in runs], [True, False])
+        for run in runs:
+            self.assertIn("--bell target/debug/yebisu-bell", run)
+        self.assertLess(self.BODY.index("cargo build --locked -p yebisu-bell"), self.BODY.index(runs[0]))
+
+    def test_a_push_that_changes_the_script_starts_it(self):
+        paths = PAGES.split("workflow_dispatch", 1)[0]
+        for path in ("phone/**", "scripts/bell/phone_e2e.py", "scripts/bell/phone_lab/**", "scripts/bell/e2e_lab/**"):
+            self.assertIn(f"      - '{path}'\n", paths)
 
 
 if __name__ == "__main__":

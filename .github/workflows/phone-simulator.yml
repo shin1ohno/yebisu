@@ -3,11 +3,15 @@ name: Phone simulator
 # picture of each. A pull request runs no Simulator job (owner decision
 # 2026-11-26), so this runs on pushes that touch the app, as et-interop.yml does
 # for its crate, and by hand. It proves the pages, not a push, a locked phone or a
-# paired watch.
+# paired watch. The job `host` lets the app answer the real host program; a change
+# of that program alone does not start it, so run it by hand then.
 on:
   push:
     paths:
       - 'phone/**'
+      - 'scripts/bell/e2e_lab/**'
+      - 'scripts/bell/phone_e2e.py'
+      - 'scripts/bell/phone_lab/**'
       - 'scripts/bell/phone_simulator.py'
       - '.github/workflows/phone-simulator.yml'
   workflow_dispatch:
@@ -53,4 +57,56 @@ jobs:
         with:
           name: phone-results
           path: ${{ runner.temp }}/phone/*.xcresult
+          retention-days: 7
+  # The app in a Simulator, paired with yebisu-bell on the same Mac, answers real
+  # hook processes. The hooks' output and the host record decide, not the app.
+  host:
+    runs-on: xcode-27
+    timeout-minutes: 60
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      # Xcode 27.2 and iOS SDK 27.2: the same step as edit-menu in ci.yml.
+      - name: Require Xcode 27.2 and iOS SDK 27.2
+        run: |
+          xcodebuild -version
+          sdk=$(xcrun --sdk iphoneos --show-sdk-version)
+          if [ "$sdk" != "27.2" ]; then
+            echo "::error::iphoneos SDK is $sdk, not 27.2; check DEVELOPER_DIR and the xcode-27 image"
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Install pinned Rust
+        run: rustup toolchain install && rustup show active-toolchain
+      - name: Build the host program
+        run: cargo build --locked -p yebisu-bell
+      # Some seconds that tell a fault of the host half from one of the app.
+      - name: Rehearse with a pretended app
+        run: python3 scripts/bell/phone_e2e.py --pretend --bell target/debug/yebisu-bell --work "$RUNNER_TEMP/rehearsal"
+      - name: Let the app answer the host program
+        run: python3 scripts/bell/phone_e2e.py --bell target/debug/yebisu-bell --work "$RUNNER_TEMP/host"
+      # All questions are made up. The builds beside these files are too large.
+      - name: Keep what happened
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: phone-host
+          path: |
+            ${{ runner.temp }}/host/results.json
+            ${{ runner.temp }}/host/screenshots
+            ${{ runner.temp }}/host/record
+            ${{ runner.temp }}/host/out
+            ${{ runner.temp }}/host/app.log
+            ${{ runner.temp }}/host/push-*.json
+          retention-days: 14
+      - name: Keep the results of a failure
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: phone-host-results
+          path: ${{ runner.temp }}/host/*.xcresult
           retention-days: 7
