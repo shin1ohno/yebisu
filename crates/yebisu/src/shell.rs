@@ -59,6 +59,7 @@ pub(crate) mod swipe;
 pub(crate) mod tab_row;
 pub(crate) mod text_size;
 pub(crate) mod toast;
+mod working_ring;
 // keep-sorted end
 
 #[cfg(test)]

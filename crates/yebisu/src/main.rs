@@ -14,6 +14,8 @@ mod layout;
 #[allow(dead_code)]
 mod mod_view;
 #[cfg(any(target_os = "ios", test))]
+mod motion;
+#[cfg(any(target_os = "ios", test))]
 mod persist;
 mod remote_sh;
 #[cfg(any(target_os = "ios", test))]

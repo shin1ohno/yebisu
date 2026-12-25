@@ -4,7 +4,11 @@ use crate::settings::{SettingsHost, Values, store, tests::directory};
 use std::fs;
 
 /// The two-way choices that 2c5fd08 does not know.
-const NEW: &[&Field] = &[&super::PAGE_KEYS, &super::TERMINAL_TAP];
+const NEW: &[&Field] = &[
+    &super::PAGE_KEYS,
+    &super::TERMINAL_TAP,
+    &crate::settings::sidebar_look::WORKING_AGENTS,
+];
 
 /// Both choices come back as stored, one made before the file was read wins
 /// over the file, and defaults are not written.

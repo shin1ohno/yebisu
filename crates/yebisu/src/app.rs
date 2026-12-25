@@ -85,6 +85,8 @@ pub(crate) struct Smoke {
     pub(crate) board: crate::board::Board,
     pub(crate) handoff: crate::handoff::Handoff,
     pub(crate) feel: crate::settings::feel::Feel,
+    pub(crate) sidebar_look: crate::settings::sidebar_look::SidebarLook,
+    pub(crate) motions: crate::motion::Motions,
     pub(crate) edit_menu: crate::edit_menu::EditMenu,
     #[cfg(all(target_os = "ios", target_abi = "sim"))]
     pub(crate) menu_qa: crate::edit_menu_qa_sh1_152::MenuQa,
@@ -286,6 +288,8 @@ impl Smoke {
                 ..Default::default()
             },
             feel: Default::default(),
+            sidebar_look: Default::default(),
+            motions: Default::default(),
             edit_menu: Default::default(),
             #[cfg(all(target_os = "ios", target_abi = "sim"))]
             menu_qa: Default::default(),
@@ -331,6 +335,7 @@ impl Smoke {
                 } else {
                     this.host_entry_suspended = false;
                 }
+                crate::motion::follow_system(cx);
                 this.lifecycle(phase, cx)
             });
         }));
@@ -360,6 +365,7 @@ impl Render for Smoke {
         #[cfg(all(target_os = "ios", target_abi = "sim"))]
         self.p12_tick(window, cx);
         self.front_layers.clear();
+        self.motions.clear();
         if self.edit_menu.activation.is_none() {
             self.edit_menu.activation =
                 Some(cx.observe_window_activation(window, |this, window, _| {
@@ -807,7 +813,8 @@ fn open_main_window(cx: &mut App) {
         }
         let focus = entity.read(cx).focus.clone();
         focus.focus(window, cx);
-        entity
+        crate::motion::follow_system(cx);
+        cx.new(|cx| crate::motion::MotionRoot::new(entity, cx))
     }) {
         Ok(_) => {
             crate::diagnostics::record("window_opened");

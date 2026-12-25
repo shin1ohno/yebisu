@@ -652,7 +652,12 @@ impl Smoke {
             .child(choice_row("Board", None, options))
             .child(choice_row("Group agents", None, groups))
             .child(self.settings_sidebar_side(values, enabled, cx))
-            .child(self.settings_choices(&[(None, &choices::CLOSING)], values, enabled, cx))
+            .child(self.settings_choices(
+                &[(None, &choices::SIDEBAR), (None, &choices::CLOSING)],
+                values,
+                enabled,
+                cx,
+            ))
             .into_any_element()
     }
 

@@ -37,6 +37,18 @@ pub(crate) const GESTURES: &[Gesture] = &[
     row(TERMINAL, "Swipe up or down", "Scrolls", "terminal_wheel.rs"),
     row(
         TERMINAL,
+        "Touch and hold the scroll bar, then drag",
+        "Moves through the history",
+        "terminal_wheel/scrollbar.rs",
+    ),
+    row(
+        TERMINAL,
+        "Tap a button that a program draws",
+        "Presses it",
+        "terminal_tap.rs",
+    ),
+    row(
+        TERMINAL,
         "Touch and hold",
         "Opens the edit menu",
         "edit_menu_gestures.rs",

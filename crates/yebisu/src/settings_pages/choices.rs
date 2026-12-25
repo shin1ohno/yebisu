@@ -17,6 +17,7 @@ pub(crate) enum Choice {
     TerminalText,
     PageKeys,
     TerminalTap,
+    WorkingAgents,
 }
 
 /// The Input page's rows, in canvas order.
@@ -34,6 +35,9 @@ pub(crate) const SELECTION: &[Choice] = INPUT.split_at(4).1;
 
 /// The Input page's rows for scrolling and touch, after those.
 pub(crate) const TOUCH: [Choice; 2] = [Choice::PageKeys, Choice::TerminalTap];
+
+/// The Sidebar page's rows, after its density.
+pub(crate) const SIDEBAR: [Choice; 1] = [Choice::WorkingAgents];
 
 /// The Connection page's rows.
 pub(crate) const CONNECTION: [Choice; 1] = [Choice::Return];
@@ -59,6 +63,7 @@ impl Choice {
             Self::TerminalText => "terminal-text",
             Self::PageKeys => "page-keys",
             Self::TerminalTap => "terminal-tap",
+            Self::WorkingAgents => "working-agents",
         }
     }
 
@@ -76,6 +81,7 @@ impl Choice {
             Self::TerminalText => "Terminal text",
             Self::PageKeys => "Page Up and Page Down",
             Self::TerminalTap => "Tap with the keyboard open",
+            Self::WorkingAgents => "Working agents",
         }
     }
 
@@ -95,6 +101,7 @@ impl Choice {
             Self::TerminalText => {
                 "Hidden keeps colors and the cursor, for sharing the screen while agents work."
             }
+            Self::WorkingAgents => "A turning ring stays still with Reduce Motion.",
             Self::PageKeys => {
                 "Full-screen and mouse programs always get these keys. Shift sends them too."
             }
@@ -118,6 +125,7 @@ impl Choice {
             Self::IdleShell => ["At once", "Ask first"],
             Self::CursorBlink => ["Off", "On"],
             Self::TerminalText => ["Shown", "Hidden"],
+            Self::WorkingAgents => ["Still dot", "Turning ring"],
             Self::PageKeys => ["To the program", "Scroll history"],
             Self::TerminalTap => ["Keep keyboard", "Hide keyboard"],
         }
@@ -144,6 +152,7 @@ impl Choice {
             Self::CursorBlink => values.terminal_look.cursor_blink,
             Self::TerminalText => values.terminal_look.text_hidden,
             Self::PageKeys => values.feel.page_keys_scroll,
+            Self::WorkingAgents => values.sidebar_look.working_turns,
             Self::TerminalTap => values.feel.tap_hides_keyboard,
         }
     }
@@ -163,6 +172,7 @@ impl Choice {
             Self::CursorBlink => values.terminal_look.cursor_blink = value,
             Self::TerminalText => values.terminal_look.text_hidden = value,
             Self::PageKeys => values.feel.page_keys_scroll = value,
+            Self::WorkingAgents => values.sidebar_look.working_turns = value,
             Self::TerminalTap => values.feel.tap_hides_keyboard = value,
         }
     }

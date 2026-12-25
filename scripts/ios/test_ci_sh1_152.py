@@ -264,6 +264,8 @@ UNRELATED = {
                 "Simulator launch with a YEBISU_ variable holds links, so no edit-menu check reaches it",
     "mod_view": "#238 E-1 spike: draws a mod scene in M2 only when YEBISU_MOD_FIXTURE is set (shell/mod_dock.rs), "
                 "which no edit-menu check sets",
+    "motion": "draws what moves over the app (a working agent's ring, a mod's loops); without a slot, as in every edit-menu "
+              "check, it only passes the app through",
     "native_menus_qa": "P12 native menu QA scene (YEBISU_P12_QA), called from app.rs",
     "network_path": "outside the checks: the route lookup of the auto-redial (core_redial.rs), whose policy is off on a "
                     "QA launch",
