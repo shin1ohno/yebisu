@@ -213,6 +213,33 @@ fn a_changed_list_marks_the_live_dirty_once() {
     );
 }
 
+/// herdr-core tells what `hc attach` shows up to 0.5 s after the status it
+/// copies: the sidebar has to draw again for that alone.
+#[test]
+fn a_changed_view_marks_the_live_dirty_without_a_new_status() {
+    let mailbox = StatusMailbox::default();
+    let kept = |views: &[(&str, &str)], pids: &[(&str, i32)]| {
+        mailbox.keep(Listing {
+            views: views
+                .iter()
+                .map(|(viewer, shown)| ((*viewer).to_owned(), (*shown).to_owned()))
+                .collect(),
+            pids: pids
+                .iter()
+                .map(|(address, pid)| ((*address).to_owned(), *pid))
+                .collect(),
+            ..Listing::default()
+        });
+        mailbox.publish(vec![raw("t2")])
+    };
+    assert!(kept(&[], &[]), "the first list");
+    assert!(!kept(&[], &[]), "the same list");
+    assert!(kept(&[("t2", "t1")], &[]), "t2 now shows t1");
+    assert!(!kept(&[("t2", "t1")], &[]), "told once");
+    assert!(kept(&[("t2", "t1")], &[("t2", 7)]), "another process");
+    assert!(!kept(&[("t2", "t1")], &[("t2", 7)]));
+}
+
 #[test]
 fn the_core_listing_fills_the_session_statuses() {
     let (backend, _wire) =

@@ -121,6 +121,9 @@ pub(crate) struct StatusMailbox {
     busy: Arc<Mutex<Option<Vec<String>>>>,
     /// The processes and views of the same list, kept and cleared together.
     listing: Arc<Mutex<Listing>>,
+    /// The processes or views changed since the last `publish`: the sidebar
+    /// leaves out a terminal that only shows another by them.
+    moved: Arc<AtomicBool>,
     /// Raised when a terminal's program changed (`program`).
     watcher: Arc<OnceLock<Signal>>,
 }
@@ -215,6 +218,9 @@ impl StatusMailbox {
     fn keep(&self, next: Listing) {
         let mut listing = self.listing.lock().unwrap_or_else(PoisonError::into_inner);
         let changed = listing.programs != next.programs;
+        if listing.views != next.views || listing.pids != next.pids {
+            self.moved.store(true, Ordering::Release);
+        }
         *listing = next;
         drop(listing);
         if changed && let Some(watcher) = self.watcher.get() {
@@ -263,11 +269,13 @@ impl StatusMailbox {
             .is_some()
     }
 
-    /// Stores `next`; true when it differs from what was there.
+    /// Stores `next`; true when it, or what `note` kept beside it, differs
+    /// from what was there.
     pub(crate) fn publish(&self, next: Vec<CoreStatus>) -> bool {
+        let moved = self.moved.swap(false, Ordering::AcqRel);
         let mut slot = self.statuses.lock().unwrap_or_else(PoisonError::into_inner);
         if slot.as_ref() == Some(&next) {
-            return false;
+            return moved;
         }
         *slot = Some(next);
         true
