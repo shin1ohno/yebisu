@@ -859,7 +859,8 @@ UIKit, a Japanese IME, the photo library or a microphone. Use a disposable termi
 - [ ] **Quote (#1110, #691).** Copy a word in Notes. Drag over two lines of an agent's answer with a finger, then with
   the trackpad, and tap Quote: the sheet opens with the keyboard up and the caret below the quote, and Japanese typed
   there goes on under it. Close it, quote another line: it follows. Paste in Notes still gives the word. In the
-  narrowest window Quote is in the … menu and Cancel is on the bar.
+  narrowest window Quote is in the … menu and Cancel is on the bar. Tap Quote twice fast: the sheet stays open with one
+  quote. With the largest interface text, in a window half as wide as the iPad, Cancel is still on the bar.
 - [ ] **Undo.** With a hardware keyboard write `fix it`, compose and confirm `漢字`, and press Command-Z three times:
   the converted word goes in one step, then `it`, then the rest; Shift-Command-Z brings them back. Press Command-Z while
   a word is still underlined: what iPadOS does then must not touch the text before it. Send, open the sheet again and
@@ -1340,6 +1341,11 @@ shows. Use a hardware keyboard unless the row says otherwise.
       Option-E, E: no number appears.
 - [ ] #196: in the palette and in Add host type two words, then Control-W and
       Control-U. Each deletes once, on the iPad and on the Mac.
+- [ ] #196: in Compose type two lines, then Control-A, Control-K, Control-B
+      and Control-H, on the iPad and on the Mac. Each acts once, on the line
+      with the caret. With a Japanese composition open, Control-H and
+      Control-K do what they do in Notes. Close the sheet: the terminal got
+      none of them.
 
 ## Pointer selection from the issue list (owner, physical iPad)
 

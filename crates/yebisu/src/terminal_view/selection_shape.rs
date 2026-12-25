@@ -134,6 +134,23 @@ fn line_at(surface: &PaneSurfaceFrame, cell: Cell, marked: bool) -> (Cell, Cell)
 }
 
 impl Shape {
+    /// What a double press (a word) or a triple one (a line) at `cell`
+    /// selects: its first and last cell. `None` for a single press.
+    pub(super) fn pressed(
+        surface: &PaneSurfaceFrame,
+        cell: Cell,
+        clicks: usize,
+        marked: bool,
+    ) -> Option<(Self, Cell, Cell)> {
+        let shape = match clicks {
+            0 | 1 => return None,
+            2 => Self::Words,
+            _ => Self::Lines,
+        };
+        let (start, end) = shape(cell, cell).unit(surface, cell, marked)?;
+        Some((shape(start, end), start, end))
+    }
+
     fn unit(self, surface: &PaneSurfaceFrame, cell: Cell, marked: bool) -> Option<(Cell, Cell)> {
         match self {
             Self::Words(..) => Some(word_at(surface, cell, marked)),
@@ -164,14 +181,19 @@ impl Shape {
     }
 
     /// The cells drawn as selected.
-    pub(super) fn highlights(
+    pub(crate) fn highlights(
         self,
         selection: &Selection,
         surface: &PaneSurfaceFrame,
     ) -> Vec<Highlight> {
-        if !self.is_block(selection) {
-            return selection.surface_highlights(surface);
+        if self.is_block(selection) {
+            Self::block_highlights(selection)
+        } else {
+            selection.surface_highlights(surface)
         }
+    }
+
+    pub(crate) fn block_highlights(selection: &Selection) -> Vec<Highlight> {
         block(selection)
             .into_iter()
             .map(|(row, columns)| Highlight {
@@ -258,24 +280,15 @@ impl Smoke {
             return;
         }
         let cell = selection.anchor;
-        let shape = match event.click_count {
-            0 | 1 if event.modifiers.alt && event.modifiers.number_of_modifiers() == 1 => {
+        self.terminal.shape = match Shape::pressed(surface, cell, event.click_count, marked) {
+            Some((shape, start, end)) => {
+                (selection.anchor, selection.end) = (start, end);
+                shape
+            }
+            None if event.modifiers.alt && event.modifiers.number_of_modifiers() == 1 => {
                 Shape::Block(cell)
             }
-            0 | 1 => Shape::Cells,
-            2 => Shape::Words(cell, cell),
-            _ => Shape::Lines(cell, cell),
-        };
-        self.terminal.shape = match (shape, shape.unit(surface, cell, marked)) {
-            (Shape::Words(..), Some((start, end))) => {
-                (selection.anchor, selection.end) = (start, end);
-                Shape::Words(start, end)
-            }
-            (Shape::Lines(..), Some((start, end))) => {
-                (selection.anchor, selection.end) = (start, end);
-                Shape::Lines(start, end)
-            }
-            (shape, _) => shape,
+            None => Shape::Cells,
         };
     }
 

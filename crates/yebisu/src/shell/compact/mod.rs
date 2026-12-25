@@ -186,7 +186,7 @@ impl Smoke {
         let reach = self.platform_window_controls(window);
         let controls = reach.clearance();
         self.record_window_controls(reach, controls);
-        self.set_edit_bar_width(Some(geometry.width));
+        self.set_edit_bar_width(Some(geometry.width), window);
 
         let pager = self.shell.single_pane.compact.pager.take();
         let bar = self.render_compact_header(

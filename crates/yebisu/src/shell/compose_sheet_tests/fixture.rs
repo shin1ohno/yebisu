@@ -39,6 +39,10 @@ impl Peer {
     }
 
     /// Waits for `count` inputs, then for a moment in which no more come.
+    ///
+    /// The app's clock does not run ahead of the real one here. The threads of
+    /// the upload and the connection live in real time: on a busy machine the
+    /// message would else be too late before they had their turn.
     pub(super) fn wait(
         &self,
         view: &Entity<Smoke>,
@@ -47,8 +51,15 @@ impl Peer {
     ) -> Vec<String> {
         let deadline = Instant::now() + Duration::from_secs(30);
         let mut received = Vec::new();
+        let began = Instant::now();
+        let mut clock = Duration::ZERO;
         while received.len() < count {
-            tick(view, cx);
+            if clock <= began.elapsed() {
+                clock += TICK;
+                tick(view, cx);
+            } else {
+                poll(view, cx);
+            }
             received.extend(self.drain());
             assert!(
                 Instant::now() < deadline,
@@ -115,8 +126,15 @@ fn core_input(bytes: &[u8]) -> String {
 }
 
 /// One turn of the app's timer, with time for the peer's threads.
+const TICK: Duration = Duration::from_millis(33);
+
 pub(super) fn tick(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
-    cx.executor().advance_clock(Duration::from_millis(33));
+    cx.executor().advance_clock(TICK);
+    poll(view, cx);
+}
+
+/// A `tick` in which no time passes for the app.
+fn poll(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
     view.update(cx, |this, cx| this.poll_terminal(cx));
     cx.run_until_parked();
     std::thread::sleep(Duration::from_millis(3));

@@ -181,3 +181,53 @@ fn the_map_can_be_used_with_the_keyboard_alone(cx: &mut TestAppContext) {
         focused(this).as_ref() == Some(&tabs[0].1[0])
     });
 }
+
+/// One thing at a time has the keys: nothing asks to close under the map, and
+/// no map opens over a question, whose Escape gives the terminal its keys.
+#[gpui::test]
+fn a_question_and_the_map_never_cover_each_other(cx: &mut TestAppContext) {
+    use crate::shell::footer::keys::KeyOwner;
+    use sheprd_commands::Command;
+    let host = Host::default();
+    let (view, second, cx) = herdr2(cx, &host, 1200.);
+    cx.update(|window, cx| {
+        view.update(cx, |this, cx| this.terminal_focus.focus(window, cx));
+    });
+    cx.simulate_keystrokes("cmd-shift-m");
+    draw(&view, cx);
+    let tabs = view.read_with(cx, |this, _| this.core_tabs().len());
+    view.update(cx, |this, _| {
+        assert_eq!(this.key_owner(), KeyOwner::PaneMap);
+        for command in [Command::CloseTab, Command::ClosePane] {
+            assert!(this.run_action(command).is_err(), "{command:?}");
+        }
+        let shown = this.close_shown();
+        assert!(this.ask_close_terminal(shown, &second, "x", None).is_err());
+        assert!(!this.close_question_open());
+    });
+    draw(&view, cx);
+    assert!(view.read_with(cx, |this, _| this.pane_map_open()));
+    cx.simulate_keystrokes("escape");
+    draw(&view, cx);
+    assert!(!view.read_with(cx, |this, _| this.input_modal()));
+
+    view.update(cx, |this, _| {
+        this.run_action(Command::CloseTab)
+            .unwrap_or_else(|error| panic!("{error}"));
+    });
+    draw(&view, cx);
+    cx.simulate_keystrokes("cmd-shift-m");
+    draw(&view, cx);
+    view.read_with(cx, |this, _| {
+        assert_eq!(this.key_owner(), KeyOwner::CloseQuestion);
+        assert!(!this.pane_map_open());
+    });
+    cx.simulate_keystrokes("escape");
+    draw(&view, cx);
+    assert_eq!(view.read_with(cx, |this, _| this.core_tabs().len()), tabs);
+    cx.update(|window, cx| {
+        let this = view.read(cx);
+        assert!(!this.input_modal());
+        assert!(this.terminal_focus.is_focused(window), "no keys");
+    });
+}

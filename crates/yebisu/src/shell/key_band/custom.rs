@@ -37,13 +37,15 @@ impl Smoke {
 
     /// The host's Herdr prefix, as a hardware press of it. A terminal without
     /// the focus hears no such press, so the key goes there by itself.
+    /// Neither does one with Control go through the focus: a Control-J there
+    /// can be the input method's.
     pub(super) fn press_prefix(
         &mut self,
         prefix: Keystroke,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.terminal_focus.is_focused(window) {
+        if self.terminal_focus.is_focused(window) && !prefix.modifiers.control {
             self.dispatch_chord(prefix, window, cx);
         } else if !self.route_generated_key(prefix.clone(), window, cx) {
             self.send_chord(&prefix.key, prefix.modifiers);
