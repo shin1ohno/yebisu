@@ -218,42 +218,116 @@ fn issue_373_only_a_pane_on_screen_with_nothing_over_it_is_answered(cx: &mut Tes
     answered(&view, cx, &peer, 1);
 }
 
-/// The Inbox opened from the rail lies over the terminal without a sheet's
-/// hold on the keys.
-#[gpui::test]
-fn issue_373_a_pane_under_the_inbox_is_not_answered(cx: &mut TestAppContext) {
+/// Asks from the focused pane while `cover` lies over the terminal in a
+/// window of `at` points, then again once `uncover` took it away.
+fn asked_under(
+    cx: &mut TestAppContext,
+    what: &str,
+    at: (f32, f32),
+    cover: impl FnOnce(&mut Smoke, &mut gpui::Context<Smoke>),
+    covered: impl Fn(&Smoke) -> bool,
+    uncover: impl FnOnce(&Entity<Smoke>, &mut VisualTestContext),
+) {
     let (view, peer, cx) = open(cx, true);
-    cx.simulate_resize(gpui::size(gpui::px(420.), gpui::px(900.)));
-    cx.run_until_parked();
+    let resize = |cx: &mut VisualTestContext, (width, height)| {
+        cx.simulate_resize(gpui::size(gpui::px(width), gpui::px(height)));
+        cx.run_until_parked();
+    };
+    resize(cx, at);
     view.update(cx, |this, cx| {
-        this.open_inbox_from_rail(cx);
+        cover(this, cx);
         cx.notify();
     });
     cx.run_until_parked();
-    assert!(view.read_with(cx, |this, _| this.inbox_drawer_open()));
+    assert!(
+        view.read_with(cx, |this, _| covered(this)),
+        "fixture: {what}"
+    );
     // A narrow window draws the focused pane alone.
     let pane = view.read_with(cx, |this, _| {
         let snapshot = this.terminal.live.snapshot.as_ref();
         snapshot.and_then(|snapshot| snapshot.focused_pane_id.clone())
     });
     let pane = pane.unwrap_or_else(|| panic!("no pane"));
-    peer.print(&pane, &format!("{ASK}INBOX"));
-    poll_until(&view, cx, "the output under the Inbox", |live| {
-        shown(live).contains("INBOX")
+    peer.print(&pane, &format!("{ASK}COVER"));
+    poll_until(&view, cx, "the output under the cover", |live| {
+        shown(live).contains("COVER")
     });
     settle(&view, cx);
-    assert_eq!(peer.received(), [], "under the Inbox");
-    view.update(cx, |this, cx| {
-        this.close_list_over_terminal();
-        cx.notify();
-    });
+    assert!(view.read_with(cx, |this, _| covered(this)), "{what} went");
+    assert_eq!(peer.received(), [], "under {what}");
+    uncover(&view, cx);
+    view.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    assert!(
+        !view.read_with(cx, |this, _| covered(this)),
+        "{what} stayed"
+    );
     std::thread::sleep(super::APART);
     peer.print(&pane, ASK);
     until("the answer", || {
         view.update(cx, |this, cx| this.poll_terminal(cx));
         !peer.received().is_empty()
     });
-    assert_eq!(peer.received(), [(pane, ANSWER.to_owned())]);
+    assert_eq!(peer.received(), [(pane, ANSWER.to_owned())], "after {what}");
+}
+
+fn close_lists(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
+    view.update(cx, |this, _| this.close_list_over_terminal());
+}
+
+/// The Inbox opened from the rail lies over the terminal without a sheet's
+/// hold on the keys, as the drawer of a compact window does.
+#[gpui::test]
+fn issue_373_a_pane_under_a_list_is_not_answered(cx: &mut TestAppContext) {
+    asked_under(
+        cx,
+        "the Inbox",
+        (420., 900.),
+        |this, cx| this.open_inbox_from_rail(cx),
+        Smoke::inbox_drawer_open,
+        close_lists,
+    );
+    asked_under(
+        cx,
+        "the compact drawer",
+        (320., 900.),
+        |this, _| assert!(this.toggle_compact_sidebar(), "not compact"),
+        Smoke::compact_panel_open,
+        close_lists,
+    );
+}
+
+/// The list of mods that do not fit covers the whole window.
+#[gpui::test]
+fn issue_373_a_pane_under_the_mods_is_not_answered(cx: &mut TestAppContext) {
+    asked_under(
+        cx,
+        "the mods",
+        (605., 834.),
+        |this, _| {
+            this.shell.fit.mod_regions = crate::layout::Regions::defaults();
+            this.toggle_mods_overlay();
+        },
+        |this| this.shell.fit.mods_open,
+        |view, cx| view.update(cx, |this, _| this.toggle_mods_overlay()),
+    );
+}
+
+/// A window too small for a terminal draws none of it.
+#[gpui::test]
+fn issue_373_a_window_too_small_for_the_terminal_answers_nothing(cx: &mut TestAppContext) {
+    asked_under(
+        cx,
+        "the too small screen",
+        (200., 150.),
+        |_, _| {},
+        |this| this.shell.fit.too_small.is_some(),
+        |_, cx| {
+            cx.simulate_resize(gpui::size(gpui::px(1200.), gpui::px(900.)));
+            cx.run_until_parked();
+        },
+    );
 }
 
 /// The app switcher over an iPad app, and another app before a Mac's window

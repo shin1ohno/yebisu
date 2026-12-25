@@ -11,7 +11,8 @@ mod own_size;
 mod pane_names;
 mod pointer_selection;
 pub(crate) mod retained;
-mod selection_shape;
+pub(crate) mod second_press;
+pub(crate) mod selection_shape;
 mod surface;
 pub(crate) mod typing_pulse;
 
@@ -371,6 +372,7 @@ impl Smoke {
         } else if self.terminal.input.stalled() {
             self.flush_terminal();
         }
+        self.poll_second_press(cx);
         self.poll_loading(std::time::Instant::now(), cx);
     }
     pub(crate) fn terminal_paint_callback(
@@ -708,6 +710,7 @@ impl Smoke {
                         cx.listener(|this, event, window, cx| {
                             if !this.url_card_outside_up() {
                                 this.selection_up(window, cx);
+                                this.second_press_released();
                                 this.caret_click(event, cx);
                             }
                         }),
@@ -717,6 +720,7 @@ impl Smoke {
                         cx.listener(|this, event, window, cx| {
                             if !this.url_card_outside_up() {
                                 this.selection_up(window, cx);
+                                this.second_press_released();
                                 // The edit bar may cover the first rows by now.
                                 this.caret_click(event, cx);
                             }

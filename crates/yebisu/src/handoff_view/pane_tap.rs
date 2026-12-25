@@ -37,6 +37,7 @@ impl Smoke {
         if !self.find_handoff.paused {
             self.terminal.input.fresh_gesture();
         }
+        self.handoff.second_press.tapped = Some(id.clone());
         if self.focus_drawn_pane(&id, cx) {
             window.request_virtual_keyboard();
         }
@@ -52,6 +53,7 @@ impl Smoke {
                 .find(|pane| crate::terminal::in_rect(pane.inner_rect, x, y))
                 .map(|pane| pane.pane_id.clone())
         });
+        self.handoff.second_press.tapped.clone_from(&pane);
         pane.is_some_and(|id| self.focus_drawn_pane(&id, cx))
     }
 

@@ -383,7 +383,7 @@ impl Smoke {
         // hit-tests only what the dock leaves (issue 1809).
         let beside_dock = geometry.find_bar.width;
         // The bar fits the terminal column it floats over (L5 N-3).
-        self.set_edit_bar_width(Some(beside_dock));
+        self.set_edit_bar_width(Some(beside_dock), window);
         let mut column = div()
             .relative()
             .flex()

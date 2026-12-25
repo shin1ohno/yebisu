@@ -95,6 +95,8 @@ impl Smoke {
             // Over the limit the draft stays, and the sheet says why.
             field.update(Msg::Paste(text), window, cx);
         });
+        // The bar can be where the sheet has its buttons now.
+        self.ignore_second_tap(cx);
     }
 }
 

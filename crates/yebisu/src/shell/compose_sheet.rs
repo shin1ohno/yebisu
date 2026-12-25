@@ -62,7 +62,7 @@ pub(crate) struct ComposeState {
     keys: Option<Subscription>,
     /// How high the sheet's parts were in the last frame.
     drawn: view::Drawn,
-    /// When a tap sent or closed the sheet.
+    /// When a tap sent or closed the sheet, or opened it with a quote.
     gone: Option<Instant>,
     /// The shortcut came, and nobody took it yet.
     shortcut: bool,
@@ -233,6 +233,7 @@ impl Smoke {
         self.find_open_retry = None;
         self.retire_find(cx);
         self.shell.compose.wanted = None;
+        self.shell.compose.gone = None;
         if self.terminal.open && self.terminal.navigating.is_some() {
             // The message is for the pane that comes, not for the one that goes.
             self.shell.compose.wanted = Some(self.compose_now(cx));
@@ -394,6 +395,12 @@ impl Smoke {
         if let Some(key) = field.read(cx).ended_by() {
             return self.hold_closing_key(key, window);
         }
+        self.ignore_second_tap(cx);
+    }
+
+    /// For a moment nothing takes a tap: it is the second one of a double tap,
+    /// and what it was for is not there any more.
+    pub(crate) fn ignore_second_tap(&mut self, cx: &mut Context<Self>) {
         self.shell.compose.gone = Some(cx.background_executor().now());
         cx.spawn(async |weak, cx| {
             cx.background_executor().timer(SECOND_TAP).await;
