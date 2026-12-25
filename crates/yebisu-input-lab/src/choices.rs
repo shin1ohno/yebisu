@@ -303,6 +303,10 @@ impl<M: Machine> Sim<M> {
             }
             steps.push(Step::HideKeyboard);
         }
+        // Recorded in Japanese only.
+        if self.uikit.marks_again() && self.app.tongue == Tongue::Japanese {
+            steps.push(Step::Refresh);
+        }
         if composing && !self.uikit.types() {
             if self.uikit.source == Source::Composing {
                 steps.extend([Step::Accept, Step::Abandon]);

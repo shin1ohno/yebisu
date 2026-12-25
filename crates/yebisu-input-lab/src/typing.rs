@@ -173,6 +173,7 @@ impl<M: Machine> Sim<M> {
                 if korean && free && shown && told {
                     self.ghost.joins();
                 }
+                self.uikit.by_key = self.uikit.source == Source::Composing;
                 if source && free && shown && told {
                     self.ghost.composes();
                 }
@@ -220,6 +221,14 @@ impl<M: Machine> Sim<M> {
             Key::Escape if zhuyin && composes && !left.is_empty() => {
                 accepts = true;
             }
+            // The whole word, with the letters that UIKit has not marked yet.
+            Key::Escape if !coming.is_empty() || (app_marked && self.uikit.has_letters()) => {
+                if self.may_not_be_here(&coming, cursor) {
+                    self.either(|sim| sim.expect_key("escape", cursor, control));
+                }
+                self.ghost.void(&left);
+                accepts = true;
+            }
             Key::Escape | Key::Arrow | Key::Tab | Key::Function if app_marked => {}
             // So they are when the letter before them is only on its way.
             Key::Return if !coming.is_empty() => {
@@ -227,13 +236,6 @@ impl<M: Machine> Sim<M> {
                     self.either(|sim| sim.expect_key("enter", cursor, control));
                 }
                 accepts = true;
-            }
-            Key::Escape if !coming.is_empty() => {
-                if self.may_not_be_here(&coming, cursor) {
-                    self.either(|sim| sim.expect_key("escape", cursor, control));
-                }
-                self.ghost.void(&coming);
-                self.uikit.ended.push_str(&coming);
             }
             Key::Return => self.expect_key("enter", cursor, control),
             Key::Escape => self.expect_key("escape", cursor, control),
@@ -430,6 +432,10 @@ impl<M: Machine> Sim<M> {
                 let late = self.uikit.has_letters();
                 self.drain(events, faults);
                 self.ghost.tokens.extend(token);
+                if job == Job::Escape && late && self.app.tongue != Tongue::Zhuyin {
+                    // It does nothing to the composition (F82, F83).
+                    return;
+                }
                 if job == Job::Return && late && !shown.is_empty() {
                     if self.app.tongue == Tongue::Pinyin {
                         // It accepts nothing, and the composition goes on (F75).
@@ -608,7 +614,12 @@ impl<M: Machine> Sim<M> {
                 Vec::new()
             }
             Job::Return | Job::TappedReturn if composing => {
+                let word = self.uikit.marked.clone();
                 self.accept(events, faults);
+                if job == Job::Return {
+                    self.uikit.marked = word;
+                    self.uikit.ends_word(true);
+                }
                 Vec::new()
             }
             Job::Return | Job::TappedReturn => {

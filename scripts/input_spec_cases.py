@@ -169,5 +169,5 @@ SPECS = (
          ((CORE, "        self.end_in_a_busy_field(&mut out);\n", ""),)),
     Spec("a-syllable-falls-apart", "find korean 20000 fast", ("raw",),
          ((CORE, "            || self.has_idle_delete()\n", "            || self.has_idle_delete()\n            || self.syllable\n"),
-          (CORE, "        if !self.marker && (self.must_deliver()", "        if !self.marker && (self.must_deliver() || self.syllable"))),
+          (CORE, "        !self.marker && (self.must_deliver()", "        !self.marker && (self.must_deliver() || self.syllable"))),
 )

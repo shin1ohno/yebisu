@@ -110,6 +110,8 @@ pub enum Step {
     Quiet,
     /// UIKit marks the same text again, as with new candidates.
     Remark,
+    /// Candidates come late, and UIKit marks a word again that is over.
+    Refresh,
     /// A frame was drawn and UIKit hears of the text the app changed.
     Told(Reset),
     /// UIKit makes the text view first responder, as asked.
@@ -201,6 +203,7 @@ impl Step {
             Self::Turn => "late-callback",
             Self::Quiet => "asked-for-quiet",
             Self::Remark => "compose-again",
+            Self::Refresh => "word-again",
             Self::Told(_) => "text-changed-told",
             Self::Acquire => "responder-gained",
             Self::Resign => "responder-lost",
@@ -242,6 +245,7 @@ impl Step {
                 | Self::Turn
                 | Self::Quiet
                 | Self::Remark
+                | Self::Refresh
                 | Self::Told(_)
                 | Self::Acquire
                 | Self::Resign
@@ -257,6 +261,7 @@ impl Step {
                 | Self::Turn
                 | Self::Quiet
                 | Self::Remark
+                | Self::Refresh
                 | Self::Told(_)
                 | Self::Acquire
                 | Self::Resign

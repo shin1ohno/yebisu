@@ -78,7 +78,7 @@ CASES = (
          "        }\n"
          "    }\n"
          "\n"
-         "    /// The composition `marked` is over",
+         "    /// The word that keys typed last",
          "            let text = self.front_text().to_owned();\n"
          "            self.ends(&text);\n"
          "            self.commit(&text, out);\n"
@@ -87,7 +87,7 @@ CASES = (
          "        }\n"
          "    }\n"
          "\n"
-         "    /// The composition `marked` is over"),
+         "    /// The word that keys typed last"),
         (CORE, "            self.syllable = false;\n"
          "            self.over.clear();\n"
          "        }\n"
@@ -179,8 +179,8 @@ CASES = (
     Case("F24", 0, ((CORE, "        if !std::mem::take(&mut self.marker) {\n", "        if !self.marker {\n"),)),
     Case("F25", 0, ((PRESS, LET_GO, LET_GO + "        self.held.clear();\n"), UNKNOWN_IS_NEW)),
     Case("F26", 0, (
-        (CORE, "        if !self.marker && (self.must_deliver()",
-         "        if !self.marker && self.native.keys_down == 0 && (self.must_deliver()"),
+        (CORE, "        !self.marker && (self.must_deliver()",
+         "        !self.marker && self.native.keys_down == 0 && (self.must_deliver()"),
         (CORE, ASKED_AGAIN, ASKED_AGAIN.replace("        self.ask(&mut out);\n", "")),
     )),
     Case("F27", 0, (

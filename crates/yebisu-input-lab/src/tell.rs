@@ -55,7 +55,7 @@ impl<M: Machine> Sim<M> {
         } else if !self.uikit.has_key() {
             // With nothing pending a composition ends without a callback (F9),
             // and a syllable if the text before the caret is another (F10).
-            self.uikit.marked.clear();
+            self.uikit.ends_word(self.uikit.whole);
             self.close_syllable();
         }
         // The repeats of a key that UIKit has stop until another key is

@@ -164,6 +164,7 @@ impl<M: Machine> Sim<M> {
         }
         if step.is_by_hand() && !matches!(step, Step::Lift(_)) {
             self.uikit.overdue = self.uikit.tell || self.untold();
+            self.uikit.forget_done();
         }
         self.observe(&mut events, &mut faults);
         self.act(step, &mut events, &mut faults);
@@ -366,6 +367,7 @@ impl<M: Machine> Sim<M> {
                 }
                 self.typed_nowhere(cursor);
                 self.latched &= composing;
+                self.uikit.by_key = false;
                 self.run(Job::Letter(char), events, faults);
             }
             Step::Dictate => {
@@ -473,6 +475,14 @@ impl<M: Machine> Sim<M> {
                 if marker.and_then(|at| queue.remove(at)).is_some() {
                     self.block(events, faults);
                 }
+            }
+            Step::Refresh => {
+                self.uikit.marked = std::mem::take(&mut self.uikit.done);
+                self.uikit.whole = self.uikit.done_whole;
+                self.uikit.forget_done();
+                self.uikit.by_key = false;
+                let out = self.input.mark(&self.app, &self.says());
+                self.take(out, events, faults);
             }
             Step::Remark => {
                 let out = self.input.mark(&self.app, &self.says());

@@ -69,6 +69,7 @@ pub fn step(name: &str) -> Option<Step> {
         "abandon" => Step::Abandon,
         "turn" => Step::Turn,
         "quiet" => Step::Quiet,
+        "refresh" => Step::Refresh,
         "remark" => Step::Remark,
         "told" => Step::Told(match object {
             "commits" => Reset::Commits,
@@ -150,6 +151,7 @@ pub fn step_name(step: Step) -> String {
         Step::Abandon => "abandon".into(),
         Step::Turn => "turn".into(),
         Step::Quiet => "quiet".into(),
+        Step::Refresh => "refresh".into(),
         Step::Remark => "remark".into(),
         Step::Told(Reset::Commits) => "told:commits".into(),
         Step::Told(_) => "told:forgets".into(),
@@ -389,6 +391,7 @@ impl<M: Machine> Side<M> {
             Step::AcceptPart => sim.uikit.marked.chars().nth(1).is_some(),
             Step::Turn => !sim.uikit.queue.is_empty(),
             Step::Quiet => sim.uikit.queue.contains(&Job::Marker),
+            Step::Refresh => sim.uikit.marks_again(),
             Step::Remark => !sim.uikit.marked.is_empty(),
             Step::Told(_) => sim.uikit.tell || sim.untold(),
             Step::Acquire => !sim.uikit.responder && sim.uikit.wanted,
