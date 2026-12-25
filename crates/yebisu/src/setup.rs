@@ -3,6 +3,7 @@
 use crate::hosts::commit::Baseline;
 use crate::hosts::{
     HostName, Store,
+    accounts::Accounts,
     mutants::{Mutant, mutated},
     reach, route_messages,
     routes::{self, RouteError},
@@ -47,6 +48,10 @@ impl Pending {
 pub(crate) struct Setup {
     pub(crate) busy: bool,
     pub(crate) hosts: Vec<String>,
+    /// Which saved hosts are one account, from their pins.
+    pub(crate) accounts: Accounts,
+    /// The last read of `accounts` that was started.
+    pub(crate) accounts_read: u64,
     host_names: BTreeMap<String, String>,
     /// The saved hosts' SSH options, for the Hosts sheet (U1).
     #[cfg_attr(not(test), allow(dead_code, reason = "the U1 Hosts sheet reads them"))]
@@ -170,6 +175,20 @@ pub(crate) fn store() -> Result<Store> {
     let root = sheprd_client::local_path::state_dir()
         .ok_or_else(|| Error::Ssh("missing application container".into()))?;
     Ok(Store { root })
+}
+
+/// The accounts of the hosts saved now. Reads files: a worker thread only.
+/// `None` keeps what is known; a list that cannot be read makes no two hosts
+/// one.
+pub(crate) fn read_accounts() -> Option<Accounts> {
+    #[cfg(target_os = "ios")]
+    return Some(
+        store()
+            .and_then(|store| Accounts::read(&store))
+            .unwrap_or_default(),
+    );
+    #[cfg(not(target_os = "ios"))]
+    None
 }
 
 /// The Load (C1.7, F-7): reads the hosts and publishes their routes while

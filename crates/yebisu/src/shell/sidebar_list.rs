@@ -10,6 +10,7 @@
 use super::{
     HerdrKind,
     herdr2_frame::machine_rows::MachineTerminal,
+    same_host::Folds,
     sidebar::{
         model::{HostEntry, HostLink, OfflineReason, SpaceEntry},
         view::SidebarTap,
@@ -150,26 +151,38 @@ pub(crate) struct ListForward {
 /// `rows` with each host's forwards right after its host row, in the
 /// order they were started. Forwards live beside the readers, outliving a
 /// connection and existing for an offline host, so they are not part of
-/// [`merge`]'s input.
+/// [`merge`]'s input. The forwards of a host without a row follow those of
+/// the host that stands for it.
 pub(crate) fn with_forwards(
     rows: Vec<ListRow>,
     forwards: &crate::forwards::Forwards,
+    folds: &Folds,
 ) -> Vec<ListRow> {
     let mut out = Vec::with_capacity(rows.len() + forwards.entries().len());
+    let drawn = rows
+        .iter()
+        .filter_map(|row| match row {
+            ListRow::Host(host) => Some(host.name.destination().to_owned()),
+            _ => None,
+        })
+        .collect::<std::collections::BTreeSet<_>>();
     for row in rows {
         let host = match &row {
             ListRow::Host(host) => Some(host.name.destination().to_owned()),
             _ => None,
         };
         out.push(row);
-        if let Some(host) = host {
-            out.extend(forwards.for_host(&host).map(|forward| {
-                ListRow::Forward(ListForward {
-                    host: host.clone(),
-                    remote: forward.remote.get(),
-                    state: forward.state,
-                })
-            }));
+        if let Some(lead) = host {
+            let behind = folds.behind(&lead, |host| drawn.contains(host));
+            for host in std::iter::once(lead.as_str()).chain(behind) {
+                out.extend(forwards.for_host(host).map(|forward| {
+                    ListRow::Forward(ListForward {
+                        host: host.to_owned(),
+                        remote: forward.remote.get(),
+                        state: forward.state,
+                    })
+                }));
+            }
         }
     }
     out

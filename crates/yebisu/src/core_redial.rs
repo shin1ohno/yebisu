@@ -103,6 +103,11 @@ impl Redial {
         true
     }
 
+    /// The link ended and was dialed again since it last stayed connected.
+    pub(crate) fn retried(&self) -> bool {
+        self.attempts > 0
+    }
+
     /// The view waits for Reconnect: every attempt was made.
     #[cfg(test)]
     pub(crate) fn gave_up(&self) -> bool {

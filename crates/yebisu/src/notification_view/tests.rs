@@ -717,3 +717,7 @@ fn issue_1137_a_row_menu_does_not_come_back_with_the_drawer(cx: &mut TestAppCont
     assert!(cx.debug_bounds("shell-compact-sidebar").is_some());
     assert!(cx.debug_bounds(EDIT).is_none(), "the old menu is back");
 }
+
+#[cfg(not(target_os = "ios"))]
+#[path = "repeats_tests.rs"]
+mod repeats;

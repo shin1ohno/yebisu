@@ -160,6 +160,38 @@ impl ReadMarks {
         self.marks.len() != before
     }
 
+    /// Gives the marks of the daemon `epoch` listed as `from` to the list
+    /// `to`, or only drops them when it is not `wanted`; true when one went.
+    pub(super) fn rename(
+        &mut self,
+        from: &str,
+        to: &str,
+        herdr: Herdr,
+        epoch: &str,
+        wanted: bool,
+    ) -> bool {
+        let ours = |mark: &ReadMark| {
+            mark.key.herdr == herdr && mark.key.host == from && mark.epoch == epoch
+        };
+        let (moved, rest) = std::mem::take(&mut self.marks)
+            .into_iter()
+            .partition::<BTreeMap<_, _>, _>(|(_, (mark, _))| ours(mark));
+        self.marks = rest;
+        let went = !moved.is_empty();
+        for (key, (mark, rest)) in moved.into_iter().filter(|_| wanted) {
+            let key = AgentKey {
+                host: to.to_owned(),
+                ..key
+            };
+            let mark = ReadMark {
+                key: key.clone(),
+                ..mark
+            };
+            self.marks.entry(key).or_insert((mark, rest));
+        }
+        went
+    }
+
     /// Adds the marks of `file` that `wanted` accepts, and its other fields.
     pub(super) fn add(&mut self, file: Self, wanted: impl Fn(&ReadMark) -> bool) {
         for (key, (mark, rest)) in file.marks {

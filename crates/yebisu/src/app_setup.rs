@@ -23,6 +23,8 @@ impl Smoke {
         cx.spawn(async move |weak, cx| {
             let result = work.await;
             let _ = weak.update(cx, |this, cx| {
+                // Whatever became of the reply, the job may have changed pins.
+                this.read_accounts(cx);
                 // Cancel bumps the epoch: a cancelled job's reply is dropped.
                 if this.setup.epoch != epoch {
                     return;
@@ -34,6 +36,29 @@ impl Smoke {
         })
         .detach();
         cx.notify();
+    }
+
+    /// Reads again which saved hosts are one account (`hosts/accounts.rs`);
+    /// the read started last counts.
+    fn read_accounts(&mut self, cx: &mut Context<Self>) {
+        self.setup.accounts_read += 1;
+        let started = self.setup.accounts_read;
+        let read = cx
+            .background_executor()
+            .spawn(async { crate::setup::read_accounts() });
+        cx.spawn(async move |weak, cx| {
+            let Some(accounts) = read.await else { return };
+            let _ = weak.update(cx, |this, cx| {
+                if this.setup.accounts_read == started {
+                    let accounts = accounts.after(&this.setup.accounts);
+                    if this.setup.accounts != accounts {
+                        this.setup.accounts = accounts;
+                        cx.notify();
+                    }
+                }
+            });
+        })
+        .detach();
     }
 
     pub(crate) fn apply_setup_result(&mut self, result: crate::Result<Reply>) {

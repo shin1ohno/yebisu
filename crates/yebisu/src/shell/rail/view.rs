@@ -149,6 +149,14 @@ impl Smoke {
                 rows.push(row(name, Some(terminal)));
             }
         }
+        // One machine under two addresses is one host, as in the sidebar.
+        let folds = self.same_host_folds();
+        rows.retain(|row| folds.shows(&row.name, row.kind, row.connected, !row.spaces.is_empty()));
+        for row in &mut rows {
+            if !folds.lists(&row.name, row.kind) {
+                row.spaces.clear();
+            }
+        }
         rows
     }
 
