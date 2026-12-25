@@ -1635,3 +1635,17 @@ prompt of a Herdr 1 and of a Herdr 2 host, unless it names one.
 | PF10 | Copy text, rich text from Notes, and a link in Safari, and paste each | As before: the text, the address; a link that has no text is refused, with the notice | Pending |
 | PF11 | Copy a PDF in Files, open a message and tap Paste | `A message takes text and pictures. Paste files into the terminal`; a file in iCloud is not downloaded | Pending |
 | PF12 | Copy and paste each: a contact, a calendar entry, a place in Maps, a password from a password manager, a picture in Safari, a photo and a video together in Photos, and a PDF whose name has a point before its last digits (`report v1.2`) | Text when the app gives text, one PNG for the picture, otherwise a file such as `.vcf` or `.ics` with its own name; a password is never a file on the host. Note the types when something else comes, and whether the video of the pair is left out without a word. The PDF ends in `report v1.2.pdf` | Pending |
+
+## Copy lines from Changes (herdr-app#62, physical iPad)
+
+Open Changes from a space's menu and choose a file with added and removed
+lines, one with tabs, and one longer than the screen.
+
+| # | Do | Expect | Result |
+|---|---|---|---|
+| CC1 | Hold a line with a finger for half a second, move down and lift | The line is marked while the finger is down, then every line up to the finger. After the lift a bar says how many lines there are; nothing of it shows before | Pending |
+| CC2 | Tap Copy and paste in Notes; then choose only removed, only added, and both kinds | The code without + and -, tabs as tabs; with both kinds each line has its sign, and the bar says `With + and -` | Pending |
+| CC3 | Hold a line and move to the lower and the upper edge, and stay there | The list goes on by itself, at a speed one can stop at a line with, and the marked lines follow | Pending |
+| CC4 | Flick and drag the list with a finger, also sideways on a long line | It scrolls as before and marks nothing | Pending |
+| CC5 | With a trackpad press and drag over lines, then ⌘C on the hardware keyboard; again, then Escape twice | ⌘C copies and the bar goes. The first Escape ends the marking, the second closes Changes. The terminal behind got nothing | Pending |
+| CC6 | The same in a narrow window (Split View), in portrait, and in a light theme | The bar fits, is not over the marked lines where there is room, and the marked lines read | Pending |

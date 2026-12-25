@@ -249,6 +249,8 @@ enum QAIds {
     static let hostMenuForward = "qa.host-menu.forward"
     static let sidebarSpaceChanges = "qa.sidebar.space-changes"
     static let changesClose = "qa.changes.close"
+    static let changesCopy = "qa.changes.copy"
+    static let changesDeselect = "qa.changes.deselect"
     // Option B: the touch-and-hold link card (SmokeQA+UrlTouch.swift).
     static let urlCard = "qa.url-card"
     static let urlCardFile = "qa.url-card.file"

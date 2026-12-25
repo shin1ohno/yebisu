@@ -39,7 +39,10 @@ pub(crate) struct Line {
     pub(crate) kind: Kind,
     /// Its number in the new file, or in the old one for a removed line.
     pub(crate) number: Option<u32>,
+    /// As it is drawn.
     pub(crate) text: String,
+    /// As the file has it, where that is not the same.
+    pub(crate) source: Option<text::Source>,
     pub(crate) tokens: Vec<(Range<usize>, Token)>,
 }
 
@@ -66,10 +69,22 @@ impl Builder {
     }
 
     fn code(&mut self, kind: Kind, number: u32, bytes: &[u8]) {
-        self.line(kind, Some(number), text::code(bytes));
+        let drawn = text::code(bytes);
+        let source = text::source(bytes, &drawn);
+        self.push(kind, Some(number), drawn, source);
     }
 
     fn line(&mut self, kind: Kind, number: Option<u32>, text: String) {
+        self.push(kind, number, text, None);
+    }
+
+    fn push(
+        &mut self,
+        kind: Kind,
+        number: Option<u32>,
+        text: String,
+        source: Option<text::Source>,
+    ) {
         let tokens = match number {
             Some(_) => self.language.tokens(&text),
             None => Vec::new(),
@@ -83,6 +98,7 @@ impl Builder {
             kind,
             number,
             text,
+            source,
             tokens,
         });
     }

@@ -114,3 +114,28 @@ fn issue_61_changed_rows_stand_out_and_their_code_reads_in_every_theme() {
         assert_ne!(row.token(*let_token), row.text, "{name}");
     }
 }
+
+/// Issue 62: a chosen row is seen as one, and its code still reads.
+#[test]
+fn issue_62_chosen_rows_stand_out_and_read_in_every_theme() {
+    for (name, theme) in themes() {
+        let colors = Colors::new(&theme);
+        let chosen = colors.selected(&theme);
+        for kind in [Kind::Added, Kind::Context, Kind::Removed] {
+            let row = chosen.row(kind);
+            let ratio = contrast(row.ground, colors.row(kind).ground);
+            assert!(ratio >= 1.5, "{name} {kind:?}: {ratio}");
+            for ink in [
+                row.text,
+                row.quiet,
+                row.token(Token::Comment),
+                row.token(Token::Keyword),
+                row.token(Token::Number),
+                row.token(Token::String),
+            ] {
+                let ratio = contrast(ink, row.ground);
+                assert!(ratio >= 4.5, "{name} {kind:?} {ink:06x}: {ratio}");
+            }
+        }
+    }
+}
