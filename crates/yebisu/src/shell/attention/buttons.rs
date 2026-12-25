@@ -121,6 +121,8 @@ impl Smoke {
             .text_points(text::SECONDARY)
             .text_color(rgb(color::ACCENT))
             .child(words)
+            .relative()
+            .children(design.dead_edges(metric::TOUCH))
             .on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
                 this.shell.attention.finger_up();

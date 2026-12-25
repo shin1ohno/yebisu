@@ -102,11 +102,11 @@ impl Smoke {
         let found = match (at, forward) {
             (Some(at), true) => ids().find(|id| position(id) > Some(at)).or(ids().next()),
             (Some(at), false) => {
-                let before = ids().filter(|id| position(id) < Some(at)).last();
-                before.or(ids().last())
+                let before = ids().rfind(|id| position(id) < Some(at));
+                before.or(ids().next_back())
             }
             (None, true) => ids().next(),
-            (None, false) => ids().last(),
+            (None, false) => ids().next_back(),
         };
         found.cloned()
     }
