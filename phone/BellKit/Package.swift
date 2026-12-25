@@ -9,12 +9,13 @@
 //   Answer    what can be pressed where, and how an answer is signed and reported
 //   Notice    sealed pushes, what a notice shows, and what a press on it means
 //   State     the hub's state, the list of questions, receipts, the Live Activity
-//   Network   addresses, calls and sessions, sending an answer, the watch's messages
+//   Network   addresses, calls and sessions, sending an answer, the watch's messages,
+//             and on Apple's systems the pinned connection
 //   Pairing   the scanned code, the six digits, proofs with the device's keys
 //   Terminal  a host's screen as styled runs, keys, selection and diffs
 //
-// The apps bring four things: keys (`AnswerSigner`, `SealKey`), a pinned
-// connection (`HubTransport`), folders in the App Group, and the screens.
+// The apps bring three things: keys (`AnswerSigner`, `SealKey`), folders in the
+// App Group, and the screens.
 
 import PackageDescription
 
@@ -39,6 +40,6 @@ let package = Package(
     dependencies: packages,
     targets: [
         .target(name: "BellKit", dependencies: products),
-        .testTarget(name: "BellKitTests", dependencies: ["BellKit"] + products, exclude: ["Fixtures"]),
+        .testTarget(name: "BellKitTests", dependencies: ["BellKit"] + products, exclude: ["Fixtures", "Support/tls_hubs.py"]),
     ]
 )

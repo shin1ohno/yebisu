@@ -1,4 +1,6 @@
-import BellKit
+// In BellKit, unlike the rest of what needs Apple's frameworks, so that `swift
+// test` on a Mac can try it against real servers.
+#if canImport(Security)
 import Foundation
 import Security
 import Synchronization
@@ -8,8 +10,8 @@ import Synchronization
 ///
 /// Every request runs off the main thread and ends soon after its task is
 /// cancelled.
-final class PinnedTransport: HubTransport {
-    enum Connections: Sendable {
+public final class PinnedTransport: HubTransport {
+    public enum Connections: Sendable {
         /// Connections are used again, for polls and the calls beside them.
         case kept
         /// A new connection for every request. An answer must not be written into
@@ -22,7 +24,7 @@ final class PinnedTransport: HubTransport {
     /// The session of kept connections.
     private let kept: Mutex<URLSession?>
 
-    init(_ fingerprint: Fingerprint, connections: Connections) {
+    public init(_ fingerprint: Fingerprint, connections: Connections) {
         trust = PinnedTrust(fingerprint)
         kept = Mutex(connections == .kept ? Self.session(trust) : nil)
     }
@@ -31,7 +33,7 @@ final class PinnedTransport: HubTransport {
 
     /// Forgets all connections, because the app was away or the network changed.
     /// Requests that run now are not harmed.
-    func dropConnections() {
+    public func dropConnections() {
         let next = Self.session(trust)
         let old = kept.withLock { session in
             // Nothing is kept: the new one is not needed either.
@@ -42,7 +44,7 @@ final class PinnedTransport: HubTransport {
         old.finishTasksAndInvalidate()
     }
 
-    func send(_ request: HubRequest, to address: String) async throws -> HubReply {
+    public func send(_ request: HubRequest, to address: String) async throws -> HubReply {
         guard let http = Self.http(request, address), let url = http.url else { throw TransportFailure.notConnected }
         if let session = kept.withLock({ $0 }) { return try await send(http, url, request.maxReply, over: session) }
         let session = Self.session(trust)
@@ -54,7 +56,11 @@ final class PinnedTransport: HubTransport {
         let bytes: URLSession.AsyncBytes
         let response: URLResponse
         do {
-            (bytes, response) = try await session.bytes(for: http)
+            // The delegate goes with every request as well. Such a call has a
+            // delegate of its own, which is asked before that of the session and
+            // without this one answers with the system's rules: then every hub's
+            // own authority is refused, and a redirect is followed.
+            (bytes, response) = try await session.bytes(for: http, delegate: trust)
         } catch {
             // The race for an address was won elsewhere, or the caller gave up.
             try Task.checkCancellation()
@@ -155,6 +161,17 @@ final class PinnedTrust: NSObject, URLSessionTaskDelegate, Sendable {
     func urlSession(
         _ session: URLSession, didReceive challenge: URLAuthenticationChallenge
     ) async -> (URLSession.AuthChallengeDisposition, URLCredential?) {
+        judge(challenge)
+    }
+
+    /// The same question, when it comes to the delegate of one request.
+    func urlSession(
+        _ session: URLSession, task: URLSessionTask, didReceive challenge: URLAuthenticationChallenge
+    ) async -> (URLSession.AuthChallengeDisposition, URLCredential?) {
+        judge(challenge)
+    }
+
+    private func judge(_ challenge: URLAuthenticationChallenge) -> (URLSession.AuthChallengeDisposition, URLCredential?) {
         let space = challenge.protectionSpace
         guard space.authenticationMethod == NSURLAuthenticationMethodServerTrust, let trust = space.serverTrust else {
             return (.performDefaultHandling, nil)
@@ -189,3 +206,4 @@ final class PinnedTrust: NSObject, URLSessionTaskDelegate, Sendable {
         "\(host.trimmingCharacters(in: CharacterSet(charactersIn: "[]")).lowercased()) \(port)"
     }
 }
+#endif

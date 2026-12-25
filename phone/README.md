@@ -16,7 +16,7 @@ python3 -I tools/app-icons.py --check                # icons still match assets/
 |---|---|---|
 | `BellKit` | all | every decision and every format, tested without a simulator |
 | `Shared/Keys` | all, the watch too | App Group, Keychain, keys, signer |
-| `Shared/Hub` | app, notifications, widgets | pinned transport, what an extension needs of the hub |
+| `Shared/Hub` | app, notifications, widgets | what an extension needs of the hub |
 | `Shared/Intents` | app, widgets | the button of the Live Activity |
 | `Shared/Answering` | app | `Bell` (the one session), `AnswerService`, `NoticeBoard`, `Ground` |
 | `App` | app | `AppDelegate`, `AppState`, screens |
