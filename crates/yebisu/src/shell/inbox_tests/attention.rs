@@ -253,7 +253,8 @@ fn issue_1780_a_ringing_agent_alerts_once_a_minute_until_it_is_opened(cx: &mut T
     end_herdr2(&view, cx, &root);
 }
 
-/// After the core started again `t2` is another agent, which has not rung yet.
+/// After the core started again `t2` is another agent, which has not rung yet;
+/// a deleted host leaves nothing behind.
 #[gpui::test]
 fn a_restarted_cores_agent_does_not_inherit_the_quiet_minute(cx: &mut TestAppContext) {
     use yebisu_parity::inbox::{Batch, Herdr, Report, Word};
@@ -263,9 +264,12 @@ fn a_restarted_cores_agent_does_not_inherit_the_quiet_minute(cx: &mut TestAppCon
     });
     lists(&view, cx, working("working", Value::Null));
     let told = view.update(cx, |this, cx| {
-        [None, Some("another core"), None].map(|core| {
+        [None, Some("another core"), None, Some("")].map(|core| {
             let key = crate::shell::inbox::feed::core_key("pro-dev", "yebisu", "t2");
-            if let Some(core) = core {
+            if core == Some("") {
+                // The host is deleted, and added again.
+                this.forget_banners("pro-dev");
+            } else if let Some(core) = core {
                 let batch = Batch {
                     host: key.host.clone(),
                     herdr: Herdr::Two,
@@ -284,7 +288,7 @@ fn a_restarted_cores_agent_does_not_inherit_the_quiet_minute(cx: &mut TestAppCon
             this.shell.inbox.banners.posted_to() != before
         })
     });
-    assert_eq!(told, [true, true, false]);
+    assert_eq!(told, [true, true, false, true]);
     end_herdr2(&view, cx, &root);
 }
 
