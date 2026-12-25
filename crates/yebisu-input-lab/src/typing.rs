@@ -72,11 +72,11 @@ impl<M: Machine> Sim<M> {
         let chord = stroke.mods.has(Mods::COMMAND) || stroke.mods.has(Mods::CONTROL);
         let composes = self.uikit.source == Source::Composing && self.uikit.responder;
         let coming = if self.uikit.source == Source::Composing {
-            self.coming(cursor, Vec::new()).concat()
+            self.coming(cursor, String::new())
         } else {
             String::new()
         };
-        let left = self.letters_left(cursor);
+        let left = self.composition_left(cursor);
         for char in self.uikit.holds().chars() {
             self.ghost.excuse(char, cursor);
         }
@@ -130,7 +130,9 @@ impl<M: Machine> Sim<M> {
                 // For a place that a shortcut is still to open it may come as
                 // it is typed: UIKit works on the old one.
                 let shown = cursor.is_some() && cursor == self.app.cursor();
-                if source && free && shown {
+                // After a stall it can come before UIKit was told.
+                let told = !self.uikit.queue.contains(&Job::Marker);
+                if source && free && shown && told {
                     self.ghost.composes();
                 }
             }
@@ -270,13 +272,9 @@ impl<M: Machine> Sim<M> {
             route = Route::App;
             self.uikit.queue.push_back(Job::Chord(key));
         } else if !uikit_first {
-            let before = self.input.before_caret(&self.app);
             let (answer, asks) = self.input.key_down(&self.app, &stroke, false);
             if answer == Answer::Taken {
                 route = Route::App;
-                if key == Key::Delete {
-                    self.takes_a_syllable(&before);
-                }
             }
             out.extend(asks);
         }
@@ -514,6 +512,8 @@ impl<M: Machine> Sim<M> {
                 Vec::new()
             }
             Job::Return | Job::TappedReturn => {
+                // It ends a Korean word (F27).
+                self.uikit.forget_word();
                 // A lone control character is a key (herdr-uikit editing.rs).
                 // Of a composing source it is expected since the press.
                 if job == Job::TappedReturn || self.uikit.source != Source::Composing {
@@ -537,7 +537,7 @@ impl<M: Machine> Sim<M> {
             Job::Delete | Job::Again | Job::Tapped | Job::Declined if composing => {
                 let gone: String = self.uikit.marked.pop().into_iter().collect();
                 if self.input.marked(&self.app).contains(&gone) {
-                    self.ghost.void(&gone);
+                    self.ghost.taken_back(&gone);
                 } else {
                     // herdr-uikit has nobody to tell.
                     self.ghost.loosen(&gone);
@@ -559,12 +559,7 @@ impl<M: Machine> Sim<M> {
                 self.shorten_syllable(job, events, faults);
                 Vec::new()
             }
-            Job::Delete | Job::Again | Job::Tapped | Job::Declined => {
-                let before = self.input.before_caret(&self.app);
-                let out = self.delete_before_caret(job);
-                self.takes_a_syllable(&before);
-                out
-            }
+            Job::Delete | Job::Again | Job::Tapped | Job::Declined => self.delete_before_caret(job),
         };
         self.take(out, events, faults);
     }

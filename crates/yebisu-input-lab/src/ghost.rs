@@ -92,8 +92,16 @@ pub struct Token {
     pub composes: bool,
     /// The program wanted releases when it was typed.
     pub release: bool,
-    /// A Delete took it back before it arrived.
-    pub undone: bool,
+    pub undone: Undone,
+}
+
+/// Whether a Delete took a character back before it arrived.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Undone {
+    No,
+    /// With the letter behind it, in one character.
+    With,
+    Last,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
@@ -218,7 +226,7 @@ impl Ghost {
             state,
             control,
             composes: false,
-            undone: false,
+            undone: Undone::No,
             // A character has no release.
             release: self.asks && (control || matches!(what, What::Key(_))),
         });
@@ -400,15 +408,50 @@ impl Ghost {
         }
     }
 
-    /// A Delete takes back a letter that is on its way to a terminal. Either
-    /// the letter never arrives, or the program gets the Delete after it.
-    pub fn undo(&mut self, char: char, spot: Option<Spot>) {
-        let it = |token: &&mut Token| {
-            token.what == What::Char(char) && token.spot == spot && token.state != State::Void
+    /// The character a Delete at `spot` takes: the last thing typed there,
+    /// unless it was taken already. `None`: that was a key, or has arrived.
+    pub fn last_typed(&self, spot: Option<Spot>) -> Option<(char, State)> {
+        let there = |token: &&Token| {
+            token.spot == spot && token.state != State::Void && token.undone == Undone::No
         };
-        if let Some(token) = self.tokens.iter_mut().rev().find(it) {
-            token.state = State::Loose;
-            token.undone = true;
+        let last = self.tokens.iter().rev().find(there)?;
+        match last.what {
+            What::Char(char) => Some((char, last.state)),
+            _ => None,
+        }
+    }
+
+    /// A Delete takes back what is on its way to a terminal: the letters
+    /// `text` of one character. Either it never arrives, or the program gets
+    /// the Delete after it.
+    pub fn undo(&mut self, text: &str, spot: Option<Spot>) {
+        let last = text.chars().next_back();
+        for char in text.chars() {
+            let it = |token: &&mut Token| {
+                token.what == What::Char(char) && token.spot == spot && token.state != State::Void
+            };
+            if let Some(token) = self.tokens.iter_mut().rev().find(it) {
+                token.state = State::Loose;
+                token.undone = if last == Some(char) {
+                    Undone::Last
+                } else {
+                    Undone::With
+                };
+            }
+        }
+    }
+
+    /// The input source took `text` out of its composition. In a field the
+    /// recorded Delete stands for that.
+    pub fn taken_back(&mut self, text: &str) {
+        for char in text.chars() {
+            let it = |token: &&mut Token| {
+                let field = matches!(token.spot, Some(Spot::Field(..)));
+                token.what == What::Char(char) && token.state != State::Void && !field
+            };
+            if let Some(token) = self.tokens.iter_mut().rev().find(it) {
+                token.state = State::Void;
+            }
         }
     }
 
@@ -432,7 +475,7 @@ impl Ghost {
                 state: State::Void,
                 control: false,
                 composes: false,
-                undone: false,
+                undone: Undone::No,
                 release: false,
             });
         }
@@ -477,7 +520,7 @@ impl Ghost {
             if token.composes {
                 faults.push(Fault::Raw);
             }
-            if token.undone {
+            if token.undone == Undone::Last {
                 // The letter went out all the same: so has its Delete to.
                 let what = What::Key("backspace");
                 self.tokens.insert(
@@ -486,7 +529,7 @@ impl Ghost {
                         what,
                         state: State::Open,
                         control: false,
-                        undone: false,
+                        undone: Undone::No,
                         release: self.asks,
                         ..token
                     },

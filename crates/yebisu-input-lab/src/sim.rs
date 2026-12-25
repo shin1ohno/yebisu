@@ -134,7 +134,9 @@ impl<M: Machine> Sim<M> {
             self.uikit.overdue = self.uikit.tell || self.untold();
         }
         self.observe(&mut events, &mut faults);
+        let shown = self.shown();
         self.act(step, &mut events, &mut faults);
+        self.took_whole(&shown);
         if self.uikit.queue.is_empty() {
             self.ghost.tokens.retain(|token| {
                 let key = matches!(token.what, What::Key(_));

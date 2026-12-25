@@ -152,15 +152,6 @@ impl<M: Machine> Sim<M> {
         out
     }
 
-    /// A Delete took what is gone from `before`. One character can stand for
-    /// two letters, and the Delete is recorded for the last of them.
-    pub(crate) fn takes_a_syllable(&mut self, before: &str) {
-        let after = self.input.before_caret(&self.app);
-        if let Some(gone) = before.strip_prefix(after.as_str()) {
-            self.ghost.loosen(but_last(gone));
-        }
-    }
-
     /// UIKit was told. It goes on with a syllable if the text before the caret
     /// is what its own calls made of it (docs/uikit-facts.md F10, F26).
     pub(crate) fn close_syllable(&mut self) {
