@@ -88,6 +88,8 @@ pub(crate) struct Typed {
     /// The composition was emptied since. Another key can have done that, so
     /// only the same text counts as a repeat.
     pub emptied: bool,
+    /// Its repeats were for nobody already when the last place was left.
+    pub before: bool,
 }
 
 impl From<char> for Typed {
@@ -95,6 +97,7 @@ impl From<char> for Typed {
         Self {
             text: char.into(),
             emptied: false,
+            before: false,
         }
     }
 }
@@ -383,6 +386,7 @@ impl<T: Clone + PartialEq> Core<T> {
         let old = std::mem::replace(&mut self.place, next);
         // The composition goes with its place, not with the press.
         self.ending = None;
+        let was_quiet = self.left.is_none();
         if self.busy && self.world.options.arrival == Arrival::AnyTime {
             self.left.get_or_insert_with(|| old.clone());
         }
@@ -409,7 +413,13 @@ impl<T: Clone + PartialEq> Core<T> {
                 self.settle(None, out);
             }
         }
-        self.muted = self.typing.take().or(self.muted.take());
+        self.muted = self.typing.take().or_else(|| {
+            let muted = self.muted.take()?;
+            Some(Typed {
+                before: muted.before || was_quiet,
+                ..muted
+            })
+        });
         self.latch = Mods::NONE;
         keys.disarm();
     }

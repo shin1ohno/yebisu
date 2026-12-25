@@ -103,9 +103,13 @@ impl<M: Machine> Sim<M> {
             // a person does.
             steps.retain(|step| !step.is_by_hand() || matches!(step, Step::Lift(_)));
         } else if !self.uikit.queue.is_empty() && self.uikit.timing != Timing::Pad {
-            // Presses can come in a burst; a touch gets a turn of its own.
-            steps.retain(|step| {
-                !step.is_by_hand() || matches!(step, Step::Press(_) | Step::Lift(_))
+            // Presses can come in a burst after a stall; a touch gets a turn
+            // of its own.
+            let burst = self.uikit.timing != Timing::Queued;
+            steps.retain(|step| match step {
+                Step::Press(_) => burst,
+                Step::Lift(_) => true,
+                step => !step.is_by_hand(),
             });
         }
         if self.uikit.overdue && (self.uikit.tell || self.untold()) {

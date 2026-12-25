@@ -16,7 +16,8 @@ pub enum Fault {
     Overtaken,
     /// The program was told of a press and never of its release.
     Stuck,
-    /// Typing does nothing until the terminal is tapped.
+    /// Typing does nothing until the terminal is tapped, or the software
+    /// keyboard closed although a cursor is shown.
     Dead,
 }
 

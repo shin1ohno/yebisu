@@ -84,6 +84,10 @@ class InputMutationsTests(unittest.TestCase):
             copy.write({two: "changed"})
             self.assertEqual((copy.tree / one).read_text(), "original")
             self.assertEqual((root / two).read_text(), "original")
+            # A change in the working tree meanwhile does not get into the copy.
+            (root / two).write_text("edited meanwhile")
+            copy.write({})
+            self.assertEqual((copy.tree / two).read_text(), "original")
 
     def test_a_new_copy_is_newer_than_the_build_of_the_last_one(self):
         # Cargo compares times: with the old ones, a build of a changed file would pass for the original's.

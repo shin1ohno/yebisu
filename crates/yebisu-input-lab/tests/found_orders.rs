@@ -59,7 +59,7 @@ const FOUND: &[(Timing, &str)] = &[
     ),
     // A key repeats while its press waits.
     (
-        Timing::Queued,
+        Timing::Announced,
         "switch-source open:settings tap-field:0 press:letter turn turn close press:second repeat",
     ),
     // A paste and a letter that both waited.
@@ -116,7 +116,13 @@ fn play(timing: Timing, order: &str, whole: bool) {
         };
         // The app's block and the frame come before the next thing a person
         // does.
-        for own in [Step::Quiet, Step::Quiet, Step::Told(Reset::Forgets)] {
+        for own in [
+            Step::Quiet,
+            Step::Quiet,
+            Step::Turn,
+            Step::Turn,
+            Step::Told(Reset::Forgets),
+        ] {
             let steps = sim.steps();
             if steps.contains(&step) || !steps.contains(&own) {
                 continue;
