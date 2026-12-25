@@ -7425,6 +7425,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "yebisu-scene-client"
+version = "0.1.1"
+dependencies = [
+ "base64 0.23.1",
+ "miniz_oxide 0.9.1",
+ "serde_json",
+ "thiserror 2.0.21",
+ "yebisu-scene-wire",
+]
+
+[[package]]
 name = "yebisu-scene-wire"
 version = "0.1.1"
 dependencies = [
