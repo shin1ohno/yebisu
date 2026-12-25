@@ -37,10 +37,11 @@ impl Mark {
         let mark = spawn_blocking(move || {
             let (path, home) = (path.canonicalize().ok()?, home.canonicalize().ok()?);
             let file = path.metadata().ok()?;
-            (path.starts_with(home) && file.is_file()).then(|| Self {
-                length: file.len(),
-                path,
-            })
+            if !path.starts_with(home) || !file.is_file() {
+                return None;
+            }
+            let length = file.len();
+            Some(Self { path, length })
         });
         mark.await.ok()?
     }

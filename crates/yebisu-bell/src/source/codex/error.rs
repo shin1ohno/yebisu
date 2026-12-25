@@ -2,6 +2,9 @@
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     // keep-sorted start
+    /// Whatever it was about is asked for again after the next connect.
+    #[error("a part of the Codex source broke")]
+    Broken,
     #[error("the Codex app server closed the connection")]
     Closed,
     #[error("the Codex app server belongs to another user")]

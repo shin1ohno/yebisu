@@ -124,7 +124,6 @@ const OTHER_COMMANDS: &[&str] = &[
 ];
 /// Options that are followed by a value, which is no command.
 const VALUED: &[&str] = &[
-    // keep-sorted start
     "--add-dir",
     "--ask-for-approval",
     "--cd",
@@ -142,7 +141,6 @@ const VALUED: &[&str] = &[
     "-m",
     "-p",
     "-s",
-    // keep-sorted end
 ];
 
 /// Whether a command line is Codex's own terminal client, which is the

@@ -4,13 +4,20 @@
 
 mod codex_support;
 
-use codex_support::*;
+use codex_support::{Host, THREAD, picks, question, result, seat};
 use serde_json::json;
-use std::{io::Write as _, time::Duration};
-use yebisu_bell::source::SourceEvent;
+use std::{io::Write as _, path::PathBuf, time::Duration};
+use yebisu_bell::{
+    herdr::{
+        boot::Boot,
+        directory::{Kind, Seen, Server},
+    },
+    source::{AgentKey, SourceEvent},
+};
 use yebisu_bell_core::{
     answer::PartAnswer,
     desk::{Closed, HandOver},
+    fleet::AgentState,
 };
 
 #[tokio::test]
@@ -353,4 +360,66 @@ async fn questions_end_with_their_thread_or_when_it_waits_no_more() {
     server.notice("thread/closed", closed).await;
     let ended = (asked.episode, Closed::Withdrawn);
     assert_eq!(host.ended().await, ended);
+}
+
+/// The app opens the terminal of a question, so a wrong one is worse than none.
+#[tokio::test]
+async fn a_terminal_of_herdr_is_named_only_when_there_is_one_that_fits() {
+    let key = |pane: &str| AgentKey::Herdr {
+        session: "default".to_owned(),
+        boot: "1-2".to_owned(),
+        pane: pane.to_owned(),
+    };
+    let folder = Host::new().work();
+    // Panes with an agent, its folder and thread; programs; the pane named.
+    let codex = |pane, thread| ("codex", pane, folder.clone(), thread);
+    let elsewhere = ("codex", "p9", PathBuf::from("/elsewhere"), None);
+    let claude = ("claude", "p8", folder.clone(), None);
+    let cases = [
+        (vec![], 1, None),
+        (vec![codex("p1", None), elsewhere, claude], 1, Some("p1")),
+        // One of the programs is outside Herdr.
+        (vec![codex("p1", None)], 2, None),
+        (vec![codex("p1", None), codex("p2", None)], 2, None),
+        (
+            vec![codex("p1", None), codex("p2", Some(THREAD))],
+            2,
+            Some("p2"),
+        ),
+    ];
+    for (panes, programs, expected) in cases {
+        let mut host = Host::new();
+        let seats = (0..programs).map(|pid| seat(pid, &folder)).collect();
+        host.seats.lock().unwrap().replace(seats);
+        let agents = panes.into_iter().map(|(name, pane, folder, thread)| Seen {
+            key: key(pane),
+            name: name.to_owned(),
+            place: "work".to_owned(),
+            state: AgentState::Working,
+            turn: 1,
+            reports: 1,
+            told: None,
+            folder: Some(folder),
+            session: thread.map(str::to_owned),
+        });
+        host.directory.publish(Server {
+            kind: Kind::Herdr,
+            session: "default".to_owned(),
+            boot: Boot {
+                name: "1-2".to_owned(),
+                pid: 1,
+            },
+            socket: "/tmp/herdr.sock".into(),
+            agents: agents.collect(),
+        });
+        let mut server = host.server().await;
+        server.waits(true).await;
+        let resume = server.call("thread/resume").await;
+        server.reply(&resume, json!({ "cwd": folder })).await;
+        server.command(json!(0), "a").await;
+        let SourceEvent::Asked { agent, .. } = host.event().await else {
+            panic!("no question");
+        };
+        assert_eq!(agent, expected.map(key));
+    }
 }
