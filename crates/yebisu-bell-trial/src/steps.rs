@@ -14,12 +14,12 @@ use crate::evidence::{Attempt, Evidence, Finding, Skipped, Span};
 use crate::oracle::unpushed;
 use crate::press::{Borrowed, envelope};
 use crate::profile::fill_text;
-use crate::schedule::{Alter, Ask, Pick, Press, ReceiptMode, Schedule, Step};
+use crate::schedule::{Alter, Ask, Pick, Press, Prompt, ReceiptMode, Schedule, Step};
 use crate::wire::answer::{Answer, Verdict};
 use crate::wire::card::Card;
 use crate::wire::keys::Key;
 use crate::world::{Pressed, World, locked};
-use crate::{Error, Result, events, prompts};
+use crate::{Error, Result, events, prompts, turns};
 
 pub async fn run(world: &Arc<World>, schedule: &Schedule) -> Result<()> {
     for step in &schedule.steps {
@@ -36,7 +36,7 @@ pub async fn run(world: &Arc<World>, schedule: &Schedule) -> Result<()> {
 async fn together(world: &Arc<World>, steps: &[Step]) -> Result<()> {
     if steps
         .iter()
-        .any(|step| matches!(step, Step::Restart { .. }))
+        .any(|step| matches!(step, Step::Restart { .. } | Step::RestartLinked { .. }))
     {
         // What happened before the race must be in the record; only the race
         // itself is open.
@@ -114,7 +114,17 @@ async fn single(world: &Arc<World>, step: &Step, ready: Option<Ready>, racing: b
             Ok(())
         }
         Step::Expire { question } => events::expire(world, question).await,
-        Step::Restart { how } => events::restart(world, *how, racing).await,
+        Step::Restart { how } => events::restart(world, false, *how, racing).await,
+        Step::RestartLinked { how } => events::restart(world, true, *how, racing).await,
+        Step::Link { how, after_ms } => {
+            world.break_link(*how, *after_ms).await;
+            // What was asked meanwhile comes through now.
+            for question in unseen(world) {
+                wait_visible(world, &question).await;
+            }
+            Ok(())
+        }
+        Step::Endorse { device, by, how } => world.endorse(device, by, *how).await,
         Step::Cut { press, at } => events::cut(world, press, *at).await,
         Step::Revoke { device, by_itself } => events::revoke(world, device, *by_itself).await,
         Step::Pair { device, confirm } => world.pair(device, *confirm).await,
@@ -202,7 +212,8 @@ pub fn note_failure(world: &World, outcome: Result<()>, code: &str) {
 
 async fn start(world: &Arc<World>, ask: &Ask) -> Result<()> {
     let name = ask.agent.as_deref().unwrap_or(&ask.question);
-    let place = world.place(name).await?;
+    let place = world.place(name, ask.linked).await?;
+    turns::go_on(world, &place).await?;
     // One session does one thing after the other: the last tool is reported
     // before the next question, unless the schedule says otherwise.
     let earlier: Vec<Arc<Agent>> = locked(&world.agents, |agents| {
@@ -216,12 +227,16 @@ async fn start(world: &Arc<World>, ask: &Ask) -> Result<()> {
     drop(earlier);
     let mark = world.mark(ask.mark.as_deref().unwrap_or(&ask.question))?;
     let built = prompts::build(&ask.prompt, &mark, &place.directory);
+    if matches!(ask.prompt, Prompt::Turn { .. }) {
+        return turns::end(world, ask, place, &built, &mark).await;
+    }
     let named = Named {
         question: &ask.question,
         agent: name,
         mark: &mark,
         slow: ask.slow_report,
         overtaken: ask.overtaken,
+        linked: ask.linked,
     };
     let agent = Agent::ask(place, built, named, world.book.clone()).await?;
     locked(&world.agents, |agents| {
@@ -230,13 +245,37 @@ async fn start(world: &Arc<World>, ask: &Ask) -> Result<()> {
     Ok(())
 }
 
+/// Open questions of the linked host that nobody could see when they were asked.
+fn unseen(world: &World) -> Vec<String> {
+    world.book.with(|evidence| {
+        let asks = evidence.asks.iter();
+        let open = asks.filter(|ask| ask.linked && ask.ended_at.is_none());
+        let seen = |question: &str| {
+            let mut episodes = evidence.episodes.iter();
+            episodes.any(|episode| episode.question == question)
+        };
+        open.filter(|ask| !seen(&ask.question))
+            .map(|ask| ask.question.clone())
+            .collect()
+    })
+}
+
 /// Until a card of this question was seen: in a push, or, when none comes, in
 /// the state that an opened app loads.
 async fn wait_visible(world: &World, question: &str) {
     let begin = Instant::now();
     let limit = Duration::from_millis(world.profile.visible_ms);
     let mut next_look = Duration::from_millis(400);
-    let life = world.book.with(|evidence| evidence.lives.len());
+    let is_linked = world.is_linked(question);
+    let linked = world.linked.get().filter(|_| is_linked);
+    if linked.is_some_and(|linked| !linked.way.is_open()) {
+        // Nobody can see it before the link is mended.
+        return;
+    }
+    let life = world.book.with(|evidence| match &evidence.linked {
+        Some(linked) if is_linked => linked.lives.len(),
+        _ => evidence.lives.len(),
+    });
     while begin.elapsed() < limit {
         let episode = current(&world.book, question).filter(|e| e.life + 1 == life);
         if let Some(episode) = episode {

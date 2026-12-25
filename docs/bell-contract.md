@@ -441,7 +441,7 @@ the fields of its event. `?`: may be `null`.
 | `answer_received` | `question`, `device`, `request`, `level`, `surface`, `sent_ms` | a press of a paired device arrived |
 | `committed` | `question`, `device`, `request`, `content` | the answer was accepted; on disk before the hand-over |
 | `handed_over` | `question`, `request`, `result` (`applied`, `started`, `lost`, `unknown`) | the hand-over ended |
-| `proved` | `question`, `request`, `result` (`applied`, `lost`) | the agent has said who had allowed a call whose hand-over ended as `started`. Missing when it never did, and after a restart in between. Only in the record of the agent's own host |
+| `proved` | `question`, `request`, `result` (`applied`, `lost`) | the agent has said who had allowed a call whose hand-over ended as `started`. Missing when it never did, and after a restart in between |
 | `answer_decided` | `question`, `device`, `request`, `content`, `outcome` | the result is known. `outcome` is a result as JSON; `content` is the SHA-256 of the signed bytes |
 | `resolved` | `question`, `by`, `reason` | the wait ended. `by` and `reason`: `device` `answered`, `terminal` `answered_at_terminal`, `expiry` `expired`, `agent_gone` `withdrawn`. The last also stands for a question that the program gave up: at a `gap`, a `stop`, a restart, or because 256 were open. The lines around it say which |
 | `resumed` | `question`, `seen_ms` | the agent was seen working again, at `seen_ms` on the wall clock of its host. The line can come later, after those about the result |
@@ -466,8 +466,8 @@ token that Apple calls bad is tried once in Apple's other environment, as one mo
 tablet without an alert token gets an `attempt` 0 with `no_token` for each question.
 
 Each origin writes the lines about its own questions and answers, and the hub those about pushes, receipts, devices,
-links and `refused_unsigned`. For a question of a satellite the hub also writes `wait`, `resolved` and `resumed` into
-its own record, with the same `question` and the satellite's `host`, and one `answer_received` and one `answer_decided`
+links and `refused_unsigned`. For a question of a satellite the hub also writes `wait`, `resolved`, `resumed` and
+`proved` into its own record, with the same `question` and the satellite's `host`, and one `answer_received` and one `answer_decided`
 for each press. It writes both for a press on one of its own questions, too, when the press never reached its origin.
 
 ## Hub and satellites
@@ -489,6 +489,8 @@ for each press. It writes both for a press on one of its own questions, too, whe
 - Envelopes are passed on unopened. `host_unreachable` is reported only when the envelope certainly did not leave. When
   the link breaks after that, the hub asks the satellite once more over a new connection while the person still waits;
   without one the result is `unknown`.
+- The hub remembers every result that a satellite gave to a press, `unauthorized` too: the same press gets it again, and
+  its number is used up. A device that was let in meanwhile answers with a new press.
 - While a link is down, its host is shown with `reachable: false` and its questions stay visible. Nothing is queued: an
   answer that cannot be decided now is refused now. When the owner unlinks a host, its questions end as `withdrawn`.
 

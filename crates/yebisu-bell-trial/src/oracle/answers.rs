@@ -57,7 +57,12 @@ pub fn check(evidence: &Evidence, findings: &mut Vec<Finding>) {
                     .iter()
                     .any(|closer| closer.span.from < skipped.at)
         });
-        let severity = if over {
+        // Nor one that could not hear of it, because the link was broken.
+        let unheard = evidence.is_broken(crate::evidence::Span {
+            from: skipped.at,
+            to: skipped.at,
+        });
+        let severity = if over || unheard {
             Severity::Note
         } else {
             Severity::Fault
@@ -173,7 +178,9 @@ fn honest_or_forged(evidence: &Evidence, attempt: &Attempt, findings: &mut Vec<F
     let word = result(attempt);
     if word.is_empty() {
         // No answer is honest only while the program was not there.
-        if !(attempt.status == 0 && interrupted(evidence, attempt.span)) {
+        let is_excused = attempt.status == 0 && interrupted(evidence, attempt.span)
+            || evidence.is_broken(attempt.span);
+        if !is_excused {
             findings.push(Finding::fault(
                 "no_verdict",
                 question,
@@ -388,6 +395,10 @@ fn expect_open(evidence: &Evidence, episode: &Episode, envelope: &Answer) -> Exp
             "changed_applied",
             "the digest is not the one of the open question",
         );
+    }
+    if ask(evidence, &episode.question).is_some_and(|ask| ask.turn) {
+        let why = "only the terminal can answer the end of a turn";
+        return Expected::only("not_offered", "turn_answered", why).also(&["malformed"]);
     }
     match fits(evidence, episode, envelope) {
         Fit::NoShape(why) => {

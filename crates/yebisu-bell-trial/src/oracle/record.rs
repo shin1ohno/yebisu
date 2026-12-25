@@ -7,6 +7,7 @@ use crate::schedule::Stop;
 
 use super::closing::{closers, first};
 use super::facts::{episode, is_due, life_at};
+use super::linked;
 
 mod answers;
 mod going_on;
@@ -30,16 +31,27 @@ pub fn check(evidence: &Evidence, findings: &mut Vec<Finding>) {
     };
     book.lines();
     book.lives();
-    for episode in &evidence.episodes {
+    // The questions of a linked host are judged with its own record.
+    let own = |episode: &&Episode| !evidence.is_there(&episode.card.host);
+    for episode in evidence.episodes.iter().filter(own) {
         book.question(episode);
     }
-    book.pushes();
     book.answers();
     book.effects();
-    book.receipts();
-    book.devices();
+    if evidence.is_linked {
+        book.members();
+    } else {
+        book.pushes();
+        book.receipts();
+        book.devices();
+        book.unsigned();
+    }
     book.known();
     book.times();
+    if let [_, there] = linked::views(evidence).as_slice() {
+        linked::check(evidence, there, book.findings);
+        check(there, book.findings);
+    }
 }
 
 /// The lines that ought to be there by now and are not.
@@ -170,7 +182,9 @@ impl<'a> Book<'a> {
                     self.fault("record_field", question, text);
                 }
             }
-            if wait.fields["answerable"] != true
+            let is_turn =
+                super::facts::ask(evidence, &episode.question).is_some_and(|ask| ask.turn);
+            if wait.fields["answerable"] != !is_turn
                 || wait.number("expires_ms") != Some(card.expires_ms)
             {
                 let text = "wait: answerable or expires_ms is not the card's";
@@ -235,6 +249,26 @@ impl<'a> Book<'a> {
         }
     }
 
+    /// On a linked host: who came in after it had joined, by whose word. Those
+    /// that were there before need no line.
+    fn members(&mut self) {
+        let evidence = self.evidence;
+        for facts in &evidence.devices {
+            let is_new = facts.vouched_by.is_some();
+            let line = self.single("device_paired", "device", &facts.id, None, is_new);
+            let by = facts.vouched_by.as_deref().unwrap_or_default();
+            if line
+                .is_some_and(|line| line.text("kind") != facts.kind.word() || line.text("by") != by)
+            {
+                self.fault(
+                    "record_field",
+                    None,
+                    "device_paired: another kind or voucher",
+                );
+            }
+        }
+    }
+
     /// No line may speak of something nobody else has ever heard of.
     fn known(&mut self) {
         let evidence = self.evidence;
@@ -243,7 +277,8 @@ impl<'a> Book<'a> {
         let is_blind = self
             .findings
             .iter()
-            .any(|finding| excused.contains(&finding.code.as_str()));
+            .any(|finding| excused.contains(&finding.code.as_str()))
+            || linked::has_unseen(evidence);
         for line in &evidence.record {
             let event = line.event();
             // Of an answer the envelope may name anything.
@@ -264,7 +299,7 @@ impl<'a> Book<'a> {
                     format!("a {event} line for no known device"),
                 );
             }
-            if matches!(event, "link_up" | "link_down") {
+            if matches!(event, "link_up" | "link_down") && evidence.linked.is_none() {
                 self.fault(
                     "record_invented",
                     None,
@@ -279,7 +314,6 @@ impl<'a> Book<'a> {
                 self.findings.push(Finding::note("record_gap", None, text));
             }
         }
-        self.unsigned();
     }
 
     /// Envelopes without a line of their own: at most one line an hour with

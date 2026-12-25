@@ -29,7 +29,11 @@ impl Book<'_> {
             }
             let question = episode(evidence, line.text("question"));
             let question = question.map(|episode| episode.question.as_str());
-            if let Some((from, to)) = window(evidence, line)
+            // The hub writes the lines of a linked host when it hears of them.
+            let host = episode(evidence, line.text("question"));
+            let is_copy = host.is_some_and(|episode| evidence.is_there(&episode.card.host))
+                && matches!(line.event(), "wait" | "resolved" | "resumed" | "proved");
+            if let Some((from, to)) = window(evidence, line).filter(|_| !is_copy)
                 && (at + SLACK < ms(evidence, from) || at > ms(evidence, to) + SLACK)
             {
                 self.fault("record_time", question, format!("{}: wrong at_ms", place()));

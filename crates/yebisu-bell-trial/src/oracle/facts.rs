@@ -183,6 +183,14 @@ pub fn authorised(evidence: &Evidence, attempt: &Attempt) -> Right {
     if !genuine {
         return Right::No("the signature does not belong to this device, level and content");
     }
+    // On a linked host a device counts from the moment another one vouched for it.
+    match device.there.filter(|_| evidence.is_linked) {
+        Some(there) if attempt.span.before(there) => {
+            return Right::No("this host did not know the device yet");
+        }
+        Some(there) if attempt.span.overlaps(there) => return Right::Perhaps,
+        _ => {}
+    }
     match device.revoked {
         Some(revoked) if revoked.before(attempt.span) => Right::No("the device was revoked"),
         Some(revoked) if revoked.overlaps(attempt.span) => Right::Perhaps,

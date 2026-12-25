@@ -12,6 +12,7 @@ mod cards;
 mod closing;
 mod facts;
 mod latency;
+mod linked;
 mod meaning;
 mod pushes;
 mod receipts;
@@ -86,7 +87,7 @@ fn breaks(code: &str) -> Breaks {
         "wrong_answer" | "misread" | "ineffective_answer" | "applied_unheard" | "agent_garbage" => {
             Breaks::Answer
         }
-        "two_applied" | "answered_twice" | "applied_again" => Breaks::Once,
+        "two_applied" | "answered_twice" | "applied_again" | "refused_but_applied" => Breaks::Once,
         "wrong_reason" | "refused_open" | "repeat_differs" | "no_verdict" | "http_status"
         | "echo" | "malformed_accepted" | "applied_unproven" | "denied_but_taken"
         | "lost_unproven" | "proof_ignored" => Breaks::Refusals,
@@ -101,10 +102,13 @@ pub fn judge(evidence: &Evidence) -> Judgement {
     let mut evidence = evidence.clone();
     prepare(&mut evidence);
     let evidence = &evidence;
+    let views = linked::views(evidence);
     let mut findings = evidence.findings.clone();
-    cards::check(evidence, &mut findings);
-    answers::check(evidence, &mut findings);
-    agents::check(evidence, &mut findings);
+    for view in &views {
+        cards::check(view, &mut findings);
+        answers::check(view, &mut findings);
+        agents::check(view, &mut findings);
+    }
     pushes::check(evidence, &mut findings);
     receipts::check(evidence, &mut findings);
     record::check(evidence, &mut findings);
@@ -121,9 +125,12 @@ pub fn judge(evidence: &Evidence) -> Judgement {
                 .collect();
             let keeps = |what| own.iter().all(|finding| breaks(&finding.code) != what);
             let attempts: Vec<_> = facts::attempts_on(evidence, &ask.question).collect();
+            let view = views
+                .iter()
+                .find(|view| facts::ask(view, &ask.question).is_some());
             QuestionVerdict {
                 question: ask.question.clone(),
-                ended: closing::ended(evidence, ask).to_owned(),
+                ended: closing::ended(view.unwrap_or(evidence), ask).to_owned(),
                 answers: attempts.len(),
                 refused: attempts
                     .iter()

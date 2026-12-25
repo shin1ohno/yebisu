@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use tokio::signal::unix::{SignalKind, signal};
-use yebisu_bell_trial::generate::schedule;
+use yebisu_bell_trial::generate::{schedule, wide};
 use yebisu_bell_trial::profile::Profile;
 use yebisu_bell_trial::report::{self, Counts};
 use yebisu_bell_trial::schedule::Schedule;
@@ -20,6 +20,8 @@ const USAGE: &str = "yebisu-bell-trial COMMAND
   generate --seed SEED --count N        random schedules, one JSON per line
       [--out DIR]                       one file each instead
       [--slow]                          also schedules that wait for an expiry
+      [--wide]                          with a linked host, ends of turns, and a
+                                        device that another one vouches for
       [--bell PROGRAM [options of run]] runs them instead of printing them
       [--sealed]                        prints counts and a commitment only
       [--seed-file FILE]                instead of --seed, out of sight of `ps`
@@ -80,6 +82,7 @@ struct Options {
     count: u64,
     out: Option<PathBuf>,
     slow: bool,
+    wide: bool,
     sealed: bool,
 }
 
@@ -109,6 +112,7 @@ impl Options {
                 "--count" => options.count = number(&value()?)?,
                 "--out" => options.out = Some(value()?.into()),
                 "--slow" => options.slow = true,
+                "--wide" => options.wide = true,
                 "--sealed" => options.sealed = true,
                 other => return Err(Error::Usage(format!("unknown option {other}"))),
             }
@@ -240,7 +244,10 @@ async fn generate(options: &Options) -> Result<ExitCode> {
         }
     }
     let schedules: Vec<Schedule> = (0..options.count)
-        .map(|number| schedule(seed, number, options.slow))
+        .map(|number| match options.wide {
+            true => wide::schedule(seed, number, options.slow),
+            false => schedule(seed, number, options.slow),
+        })
         .collect();
     if options.program.is_none() {
         for schedule in &schedules {

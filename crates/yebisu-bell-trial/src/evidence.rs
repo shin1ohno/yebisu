@@ -54,6 +54,29 @@ pub struct Evidence {
     pub marks: Vec<String>,
     /// Things that are wrong without any comparison.
     pub findings: Vec<Finding>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub linked: Option<LinkedFacts>,
+    /// In the view of the linked host (`oracle::linked`): when the hub could
+    /// not reach it. What the hub says of a press then is its own word.
+    #[serde(skip)]
+    pub breaks: Vec<Span>,
+    /// This is that view.
+    #[serde(skip)]
+    pub is_linked: bool,
+}
+
+/// The second host. Everything above that speaks of the program means the hub.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct LinkedFacts {
+    pub id: String,
+    pub name: String,
+    pub lives: Vec<Life>,
+    pub record: Vec<Line>,
+    /// From the moment something disturbed the link until both hosts said that
+    /// it stands again.
+    pub breaks: Vec<Span>,
+    /// Who vouched for whom, in this order: names, and when.
+    pub vouched: Vec<(String, String, Span)>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -69,6 +92,12 @@ pub struct DeviceFacts {
     pub push_since: Option<Micros>,
     pub paired: Span,
     pub revoked: Option<Span>,
+    /// Since when its answers count on the linked host.
+    #[serde(default)]
+    pub there: Option<Span>,
+    /// The identifier of the device that vouched for it there.
+    #[serde(default)]
+    pub vouched_by: Option<String>,
 }
 
 /// One hook process of a fake agent.
@@ -109,6 +138,11 @@ pub struct AskFacts {
     pub tool_ran: Option<Span>,
     /// When the trial ended this agent only to clean up.
     pub swept: Option<Micros>,
+    #[serde(default)]
+    pub linked: bool,
+    /// It is the end of a turn: only the terminal can answer it.
+    #[serde(default)]
+    pub turn: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

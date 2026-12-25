@@ -159,7 +159,8 @@ pub fn after_a_cut(
 }
 
 pub fn is_committed(evidence: &Evidence, attempt: &Attempt) -> bool {
-    evidence.record.iter().any(|line| {
+    let record = evidence.record_of(&attempt.envelope.host);
+    record.iter().any(|line| {
         line.event() == "committed"
             && line.text("request") == attempt.envelope.request
             && line.text("device") == attempt.envelope.device

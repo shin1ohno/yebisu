@@ -80,8 +80,10 @@ impl Closer<'_> {
     }
 }
 
-fn cause_of(how: Terminal) -> Option<Cause> {
+fn cause_of(how: Terminal, turn: bool) -> Option<Cause> {
     match how {
+        // The next message is the answer to the end of a turn.
+        Terminal::NewPrompt if turn => Some(Cause::Terminal),
         Terminal::ToolRan | Terminal::Started | Terminal::Refuse => Some(Cause::Terminal),
         // Claude Code ends a hook with SIGTERM, and the hook can say so. One that
         // is killed outright says nothing: whether somebody has answered at the
@@ -128,13 +130,14 @@ pub fn closers<'a>(evidence: &'a Evidence, episode: &'a Episode) -> Vec<Closer<'
         });
     };
     if let Some((how, span)) = ask.terminal
-        && let Some(cause) = cause_of(how)
+        && let Some(cause) = cause_of(how, ask.turn)
     {
         // An answer that comes before the program can know of it may still be
         // handed over. The agent does not take it, see `truth`.
         let to = span.to.max(ask.known_by);
         close(Span { to, ..span }, cause);
     }
+    let lives = evidence.lives_of(&episode.card.host);
     let lifetime = evidence.lifetime_ms * 1000;
     // The question was made between the hook's start and its first card. A
     // program may look for expired questions only every second.
@@ -147,9 +150,8 @@ pub fn closers<'a>(evidence: &'a Evidence, episode: &'a Episode) -> Vec<Closer<'
         },
         Cause::Expiry,
     );
-    if let Some((_, stop)) = evidence.lives.get(episode.life).and_then(|life| life.stop) {
-        let to = evidence
-            .lives
+    if let Some((_, stop)) = lives.get(episode.life).and_then(|life| life.stop) {
+        let to = lives
             .get(episode.life + 1)
             .map_or(u64::MAX, |next| next.start.to);
         close(

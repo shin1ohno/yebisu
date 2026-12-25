@@ -164,7 +164,8 @@ impl<'a> Book<'a> {
     /// such line without one.
     pub(super) fn effects(&mut self) {
         let evidence = self.evidence;
-        for episode in &evidence.episodes {
+        let own = evidence.episodes.iter();
+        for episode in own.filter(|episode| !evidence.is_there(&episode.card.host)) {
             let question = Some(episode.question.as_str());
             let on_this = |attempt: &&Attempt| attempt.envelope.question == episode.id;
             let effects: Vec<&'a Attempt> = effects_on(evidence, &episode.question)
@@ -210,6 +211,10 @@ impl<'a> Book<'a> {
                     };
                     self.fault(code, question, text);
                 }
+            }
+            if committed.is_empty() && !handed.is_empty() && !open.is_empty() {
+                let text = "handed_over without committed";
+                self.fault("record_missing", question, text);
             }
             if handed.iter().any(|line| !is_effect(line.text("result"))) {
                 self.fault(

@@ -64,6 +64,8 @@ pub fn build(prompt: &Prompt, mark: &str, directory: &Path) -> Built {
             let arguments = crate::profile::fill(arguments, &[("mark", mark)]);
             (format!("mcp__trial__{name}"), arguments, None)
         }
+        // Not a tool. The message is kept where the others keep their text.
+        Prompt::Turn { message } => (String::new(), json!({ "message": put(message) }), None),
     };
     Built {
         suggestions: suggestions(&name),
@@ -163,6 +165,19 @@ impl Session<'_> {
     pub fn interrupt(&self) -> Value {
         let more = json!({ "source": "user", "reason": "permission_denied", "via": "terminal" });
         self.event("Interrupt", more)
+    }
+
+    /// The turn is over, and the agent rests.
+    pub fn stop(&self, message: &str) -> Value {
+        let more = json!({
+            "stop_hook_active": false, "last_assistant_message": message,
+            "background_tasks": [], "session_crons": [],
+        });
+        self.event("Stop", more)
+    }
+
+    pub fn session_end(&self) -> Value {
+        self.event("SessionEnd", json!({ "reason": "other" }))
     }
 
     pub fn new_prompt(&self) -> Value {

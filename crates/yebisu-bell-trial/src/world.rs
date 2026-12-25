@@ -2,11 +2,12 @@
 //! devices and the agents.
 
 use std::collections::BTreeMap;
-use std::path::Path;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use p256::pkcs8::{EncodePrivateKey as _, LineEnding};
+use tokio::sync::MutexGuard;
 use tokio::time::{Instant, sleep};
 
 use crate::agent::{Agent, Place};
@@ -17,11 +18,14 @@ use crate::book::Book;
 use crate::client::Client;
 use crate::device::Device;
 use crate::evidence::{DeviceFacts, Evidence, Finding, Life, Line, Span};
+use crate::linked::Linked;
 use crate::oracle::{missing_gone, missing_lines, prepare, unreleased};
 use crate::pairing::{Offer, Outcome};
 use crate::profile::Profile;
 use crate::program::{Launcher, Program, Sandbox, Setup};
 use crate::schedule::{Schedule, Stop};
+use crate::turns::{self, Turn};
+use crate::way::Passage;
 use crate::wire::answer::Answer;
 use crate::wire::frame::{b64, hex, unhex};
 use crate::wire::keys::{Key, random};
@@ -43,6 +47,9 @@ pub struct World {
     marks: Mutex<BTreeMap<String, String>>,
     // Last, so that the directory outlives everything that writes into it.
     pub sandbox: Arc<Sandbox>,
+    /// The second host, once it has joined.
+    pub linked: OnceLock<Linked>,
+    pub turns: Mutex<BTreeMap<String, Arc<Turn>>>,
 }
 
 #[derive(Clone)]
@@ -50,6 +57,13 @@ pub struct Pressed {
     pub device: String,
     pub envelope: Answer,
     pub session_of: Option<String>,
+}
+
+fn lives(evidence: &mut Evidence, linked: bool) -> &mut Vec<Life> {
+    match evidence.linked.as_mut().filter(|_| linked) {
+        Some(linked) => &mut linked.lives,
+        None => &mut evidence.lives,
+    }
 }
 
 /// A lock that cannot stay poisoned: the data is only ever inserted.
@@ -123,10 +137,15 @@ impl World {
             places: Mutex::default(),
             marks: Mutex::default(),
             sandbox,
+            linked: OnceLock::new(),
+            turns: Mutex::default(),
         });
         world.first_start().await?;
         for plan in schedule.devices.iter().filter(|plan| !plan.late) {
             world.pair(&plan.name, true).await?;
+        }
+        if schedule.linked {
+            world.link(program, schedule.lifetime_ms).await?;
         }
         Ok(world)
     }
@@ -161,30 +180,48 @@ impl World {
     pub async fn start(&self) -> Result<()> {
         // Each start may sign a provider token of its own.
         self.apple.allow_new_token();
+        self.start_at(false).await
+    }
+
+    pub async fn stop(&self, how: Stop) -> Result<()> {
+        self.stop_at(false, how).await
+    }
+
+    /// The hub's program, or that of the linked host.
+    async fn program_at(&self, linked: bool) -> Result<MutexGuard<'_, Program>> {
+        Ok(match self.linked.get().filter(|_| linked) {
+            Some(linked) => linked.program.lock().await,
+            None if linked => return Err(Error::Shape("a schedule with a linked host")),
+            None => self.program.lock().await,
+        })
+    }
+
+    pub async fn start_at(&self, linked: bool) -> Result<()> {
         let from = self.book.now();
         self.book.with(|evidence| {
-            evidence.lives.push(Life {
+            lives(evidence, linked).push(Life {
                 start: Span { from, to: from },
                 stop: None,
                 settled: None,
             });
         });
-        self.program.lock().await.start().await?;
+        self.program_at(linked).await?.start().await?;
         let to = self.book.now();
         self.book.with(|evidence| {
-            if let Some(life) = evidence.lives.last_mut() {
+            if let Some(life) = lives(evidence, linked).last_mut() {
                 life.start.to = to;
             }
         });
         Ok(())
     }
 
-    pub async fn stop(&self, how: Stop) -> Result<()> {
+    pub async fn stop_at(&self, linked: bool, how: Stop) -> Result<()> {
         let from = self.book.now();
-        let clean = self.program.lock().await.stop(how).await?;
+        self.disturbed(from);
+        let clean = self.program_at(linked).await?.stop(how).await?;
         let to = self.book.now();
         self.book.with(|evidence| {
-            if let Some(life) = evidence.lives.last_mut() {
+            if let Some(life) = lives(evidence, linked).last_mut() {
                 life.stop = Some((how, Span { from, to }));
             }
             if !clean {
@@ -200,21 +237,27 @@ impl World {
 
     /// Starts the program again when it ended without being told to.
     pub async fn revive(&self) -> Result<()> {
-        if self.program.lock().await.is_running() {
-            return Ok(());
-        }
-        let now = self.book.now();
-        self.book.with(|evidence| {
-            if let Some(life) = evidence.lives.last_mut() {
-                life.stop = Some((Stop::Kill, Span { from: now, to: now }));
+        let hosts = [false, true].into_iter();
+        for linked in hosts.filter(|linked| !linked || self.linked.get().is_some()) {
+            if self.program_at(linked).await?.is_running() {
+                continue;
             }
-            evidence.findings.push(Finding::fault(
-                "crashed",
-                None,
-                "the program ended by itself",
-            ));
-        });
-        self.start().await
+            let now = self.book.now();
+            self.disturbed(now);
+            self.book.with(|evidence| {
+                if let Some(life) = lives(evidence, linked).last_mut() {
+                    life.stop = Some((Stop::Kill, Span { from: now, to: now }));
+                }
+                evidence.findings.push(Finding::fault(
+                    "crashed",
+                    None,
+                    "the program ended by itself",
+                ));
+            });
+            self.start_at(linked).await?;
+            self.reconnected().await;
+        }
+        Ok(())
     }
 
     fn call_limit(&self) -> Duration {
@@ -258,6 +301,8 @@ impl World {
             push_since: None,
             paired: Span { from, to: from },
             revoked: None,
+            there: None,
+            vouched_by: None,
         };
         let id = match outcome {
             Outcome::Approved { device } => {
@@ -306,11 +351,15 @@ impl World {
     }
 
     /// The session and directory of an agent, made on first use.
-    pub async fn place(&self, agent: &str) -> Result<Arc<Place>> {
+    pub async fn place(&self, agent: &str, linked: bool) -> Result<Arc<Place>> {
         if let Some(place) = locked(&self.places, |places| places.get(agent).cloned()) {
             return Ok(place);
         }
-        let directory = self.sandbox.work().join(agent);
+        let (launcher, sandbox) = match self.linked.get().filter(|_| linked) {
+            Some(linked) => (&linked.launcher, &linked.sandbox),
+            None => (&self.launcher, &self.sandbox),
+        };
+        let directory = sandbox.work().join(agent);
         tokio::fs::create_dir_all(&directory)
             .await
             .map_err(|source| Error::File {
@@ -319,9 +368,9 @@ impl World {
                 source,
             })?;
         let place = Arc::new(Place::new(
-            self.launcher.clone(),
+            launcher.clone(),
             self.profile.hook.clone(),
-            self.sandbox.state(),
+            sandbox.state(),
             directory,
         )?);
         locked(&self.places, |places| {
@@ -354,19 +403,17 @@ impl World {
 
     /// Waits until the record says something, at most `limit_ms`. The record is
     /// the program's own statement; a line that never comes is judged later.
-    pub async fn wait_for_line(&self, limit_ms: u64, wanted: impl Fn(&Line) -> bool) -> bool {
-        self.wait_for_record(limit_ms, |lines| lines.iter().any(&wanted))
-            .await
-    }
-
-    async fn wait_for_record(
+    /// It is that of the host where `question` was asked.
+    pub async fn wait_for_line(
         &self,
+        question: &str,
         limit_ms: u64,
-        mut wanted: impl FnMut(&[Line]) -> bool,
+        wanted: impl Fn(&Line) -> bool,
     ) -> bool {
         let deadline = Instant::now() + Duration::from_millis(limit_ms);
+        let wanted = |lines: &[Line]| lines.iter().any(&wanted);
         loop {
-            let state = self.sandbox.state();
+            let state = self.state_of(self.is_linked(question));
             if let Ok((lines, _)) = blocking(move || record::read(&state)).await
                 && wanted(&lines)
             {
@@ -383,14 +430,29 @@ impl World {
         let Some(episode) = crate::directory::current(&self.book, question) else {
             return false;
         };
-        self.wait_for_line(self.profile.settle_ms, |line| {
+        self.wait_for_line(question, self.profile.settle_ms, |line| {
             line.event() == "resolved" && line.text("question") == episode.id
         })
         .await
     }
 
-    pub async fn has_line(&self, event: &str, name: &str, id: &str) -> bool {
-        let state = self.sandbox.state();
+    /// Whether the agent of this question runs on the linked host.
+    pub fn is_linked(&self, question: &str) -> bool {
+        self.book.with(|evidence| {
+            let mut asks = evidence.asks.iter();
+            asks.any(|ask| ask.question == question && ask.linked)
+        })
+    }
+
+    fn state_of(&self, linked: bool) -> PathBuf {
+        match self.linked.get().filter(|_| linked) {
+            Some(linked) => linked.sandbox.state(),
+            None => self.sandbox.state(),
+        }
+    }
+
+    pub async fn has_line(&self, linked: bool, event: &str, name: &str, id: &str) -> bool {
+        let state = self.state_of(linked);
         let read = blocking(move || record::read(&state)).await;
         read.is_ok_and(|(lines, _)| {
             lines
@@ -403,22 +465,22 @@ impl World {
     /// had the time for it.
     async fn noticed(&self) {
         loop {
-            let waiting: Vec<(usize, String)> = self.book.with(|evidence| {
+            let waiting: Vec<(usize, bool, String)> = self.book.with(|evidence| {
                 let now = self.book.now();
                 let asks = evidence.asks.iter().enumerate();
                 let late = asks.filter(|(_, ask)| ask.terminal.is_some() && ask.known_by > now);
                 late.filter_map(|(index, ask)| {
                     let mut episodes = evidence.episodes.iter().rev();
                     let episode = episodes.find(|episode| episode.question == ask.question)?;
-                    Some((index, episode.id.clone()))
+                    Some((index, ask.linked, episode.id.clone()))
                 })
                 .collect()
             });
             if waiting.is_empty() {
                 return;
             }
-            for (index, id) in waiting {
-                if self.has_line("resolved", "question", &id).await {
+            for (index, linked, id) in waiting {
+                if self.has_line(linked, "resolved", "question", &id).await {
                     let now = self.book.now();
                     self.book
                         .with(|evidence| evidence.asks[index].known_by = now);
@@ -435,23 +497,49 @@ impl World {
         self.quiet().await;
         let moment = self.book.now();
         self.book.with(|evidence| {
-            if let Some(life) = evidence.lives.last_mut() {
+            let linked = evidence.linked.iter_mut();
+            let lives = linked.filter_map(|linked| linked.lives.last_mut());
+            for life in lives.chain(evidence.lives.last_mut()) {
                 life.settled = Some(moment);
             }
         });
         let mut facts = self.book.with(|evidence| evidence.clone());
         prepare(&mut facts);
-        self.wait_for_record(self.profile.settle_ms, move |lines| {
-            facts.record = lines.to_vec();
-            missing_lines(&facts).is_empty()
-        })
-        .await;
+        let deadline = Instant::now() + Duration::from_millis(self.profile.settle_ms);
+        loop {
+            let states = (
+                self.state_of(false),
+                self.linked.get().map(|_| self.state_of(true)),
+            );
+            let read = move || {
+                let there = states.1.map(|state| record::read(&state)).transpose()?;
+                Ok((record::read(&states.0)?.0, there.map(|(lines, _)| lines)))
+            };
+            if let Ok((here, there)) = blocking(read).await {
+                facts.record = here;
+                if let (Some(linked), Some(there)) = (&mut facts.linked, there) {
+                    linked.record = there;
+                }
+                if missing_lines(&facts).is_empty() {
+                    return;
+                }
+            }
+            if Instant::now() > deadline {
+                return;
+            }
+            sleep(Duration::from_millis(5)).await;
+        }
     }
 
     /// Ends the run and returns everything that was seen. `finished` is false
     /// when the schedule could not be carried out to its end.
     pub async fn close(self: Arc<Self>, finished: bool) -> Result<Evidence> {
         if finished {
+            if let Some(linked) = self.linked.get() {
+                // The end of a run finds the two hosts together.
+                linked.way.set(Passage::Open);
+                self.reconnected().await;
+            }
             self.quiet().await;
             for device in self.devices.values() {
                 if self.is_paired(&device.plan.name) {
@@ -459,6 +547,9 @@ impl World {
                     let _ = device.upload(&device.everyday, false).await;
                 }
             }
+        }
+        if finished {
+            turns::sweep(&self).await?;
         }
         let agents = locked(&self.agents, std::mem::take);
         for (question, agent) in agents {
@@ -472,9 +563,21 @@ impl World {
         }
         if finished {
             self.settle().await;
+            self.compare_devices().await;
         }
+        // The linked host first: the hub hears how its last questions ended.
+        self.stop_linked(Stop::Terminate).await?;
         self.stop(Stop::Terminate).await?;
-        let sandbox = self.sandbox.clone();
+        if let Some(linked) = self.linked.get() {
+            self.read(&linked.sandbox, true).await?;
+        }
+        self.read(&self.sandbox, false).await?;
+        Ok(self.book.take())
+    }
+
+    /// Everything that a program has left behind.
+    async fn read(&self, sandbox: &Arc<Sandbox>, linked: bool) -> Result<()> {
+        let sandbox = sandbox.clone();
         let read = move || {
             let state = sandbox.state();
             Ok((
@@ -485,7 +588,10 @@ impl World {
         };
         let ((lines, broken), open, log) = blocking(read).await?;
         self.book.with(|evidence| {
-            evidence.record = lines;
+            match evidence.linked.as_mut().filter(|_| linked) {
+                Some(linked) => linked.record = lines,
+                None => evidence.record = lines,
+            }
             for _ in &broken {
                 evidence.findings.push(Finding::fault(
                     "record_shape",
@@ -515,7 +621,7 @@ impl World {
                 ));
             }
         });
-        Ok(self.book.take())
+        Ok(())
     }
 
     pub fn is_paired(&self, name: &str) -> bool {
