@@ -22,6 +22,7 @@ pub(crate) struct ModEvent {
     pub(crate) target: usize,
     pub(crate) callback: u64,
     pub(crate) kind: EventKind,
+    /// The keystroke with its modifiers, as `Hit::Key` spells it.
     pub(crate) key: Option<String>,
 }
 

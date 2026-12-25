@@ -28,6 +28,9 @@ unicode-width.workspace = true
 tracing.workspace = true
 toml.workspace = true
 image.workspace = true
+# Skips to the next escape in terminal output (core/clipboard.rs); GPUI and the
+# emulator already build this version.
+memchr = "2"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 # The QA layer's pasteboard read-back digest (qa_ax_keys.rs); herdr-ssh already
 # builds this version for every target, so no new crate is compiled.
@@ -53,7 +56,7 @@ yebisu-native = { path = "../yebisu-native" }
 futures = { version = "0.3.34", default-features = false, features = ["std"] }
 rodio = { version = "0.22.2", default-features = false, features = ["playback", "symphonia-mp3", "tracing"] }
 objc2 = "0.6.4"
-objc2-foundation = { version = "0.3.2", default-features = false, features = ["NSArray", "NSBundle", "NSData", "NSString", "NSDictionary", "std"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["NSArray", "NSBundle", "NSData", "NSProcessInfo", "NSString", "NSDictionary", "std"] }
 objc2-ui-kit = { version = "0.3.2", default-features = false, features = ["UIApplication", "UICommand", "UIEditMenuInteraction", "UIMenu", "UIMenuElement", "UIPasteboard", "std"] }
 
 [target.'cfg(all(target_os = "ios", target_abi = "sim"))'.dependencies]

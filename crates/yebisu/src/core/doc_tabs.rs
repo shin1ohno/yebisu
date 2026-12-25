@@ -644,6 +644,15 @@ impl DocTabs {
         self.view()?.spaces.iter().find(|space| space.id == id)
     }
 
+    /// Whether `address` is in a tab the iPad may not change, of any space.
+    pub(super) fn protects(&self, address: &str) -> bool {
+        let spaces = self.view().map_or(&[][..], |view| &view.spaces);
+        spaces.iter().flat_map(|space| &space.tabs).any(|tab| {
+            (tab.drawable == Drawable::Not || !tab.writable)
+                && tab.terminals.iter().any(|id| id == address)
+        })
+    }
+
     /// Owner answer D2-1 (4): the iPad-only tabs when there are any,
     /// otherwise the first document space.
     fn first(&self, workspace: &Workspace) -> Option<String> {

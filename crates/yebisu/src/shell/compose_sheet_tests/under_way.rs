@@ -241,20 +241,50 @@ fn an_upload_goes_on_through_a_new_connection(cx: &mut TestAppContext) {
 
 /// A long upload, and a person who already types the next command.
 #[gpui::test]
-fn many_keys_behind_a_message_are_refused_and_none_is_dropped(cx: &mut TestAppContext) {
+fn everything_typed_behind_a_message_follows_it(cx: &mut TestAppContext) {
     let (view, cx, peer) = connected(cx, false);
     let finish = uploading_1(&view, cx);
-    let limit = crate::handoff::EVENT_LIMIT;
-    for _ in 0..limit + 20 {
-        cx.simulate_input("n");
+    let typed = "next ".repeat(100);
+    for letter in typed.split_inclusive(|_| true) {
+        cx.simulate_input(letter);
     }
-    view.read_with(cx, |this, _| {
-        assert_eq!(this.terminal.live.status, "Input refused behind paste");
-    });
     let _ = finish.send(());
-    let received = peer.wait(&view, cx, limit + 2);
+    let mut received = peer.wait(&view, cx, 3);
+    let text = |inputs: &[String]| inputs.concat().replace("text:", "");
+    let deadline = Instant::now() + WAIT;
+    while text(&received[2..]).len() < typed.len() && Instant::now() < deadline {
+        received.extend(peer.received(&view, cx));
+    }
     assert_eq!(received[..2], SENT);
-    assert_eq!(received[2..], vec!["text:n"; limit]);
+    assert_eq!(text(&received[2..]), typed);
+}
+
+/// Arrow keys do not join. When no more fit, the message and the first ones
+/// still go, and nothing overtakes them.
+#[test]
+fn a_full_queue_behind_a_message_drops_neither_it_nor_the_first_keys() {
+    let key = || crate::terminal_input::GeneratedInput {
+        destination: Destination {
+            generation: 1,
+            epoch: 1,
+            boot: "boot".into(),
+            target: InputTarget::Pane("p".into()),
+        },
+        event: ClientPaneInputEvent::TextCommit("\u{1b}[A".into()),
+    };
+    let mut handoff = crate::handoff::Handoff {
+        message: true,
+        preparing: true,
+        ..Default::default()
+    };
+    for _ in 0..crate::handoff::EVENT_LIMIT {
+        assert!(handoff.hold(key()));
+    }
+    for _ in 0..2 {
+        assert!(!handoff.hold(key()));
+        assert!(handoff.preparing, "a later key would overtake the message");
+        assert_eq!(handoff.held.len(), crate::handoff::EVENT_LIMIT);
+    }
 }
 
 /// Settings is a look at something else, not another terminal.

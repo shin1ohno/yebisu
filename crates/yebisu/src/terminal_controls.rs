@@ -12,6 +12,9 @@ pub(crate) fn is_settings_shortcut(key: &Keystroke) -> bool {
     key.key == "," && key.modifiers.platform && key.modifiers.number_of_modifiers() == 1
 }
 
+#[path = "terminal_controls/clipboard.rs"]
+pub(crate) mod clipboard;
+
 impl Smoke {
     pub(crate) fn publish_native_edits(&mut self, window: &Window) {
         let availability = self.native_edit_availability(window);
@@ -56,17 +59,17 @@ impl Smoke {
                 && self.handoff.stamp.is_some();
             let copy = focused
                 && self
-                    .handoff
-                    .selection
-                    .as_ref()
+                    .copyable_selection()
                     .and_then(crate::handoff::Selection::text)
                     .is_some();
             crate::edit_menu::Availability {
                 copy,
                 // Preserve D3: Cut copies terminal cells without deleting them.
                 cut: copy,
+                // A paste during a resize waits in line (`clipboard.rs`).
                 paste: focused
-                    && self.terminal.input.ready
+                    && self.terminal.input.destination.is_some()
+                    && !self.terminal.input.holds_size()
                     && self.handoff.workers == 0
                     && self
                         .handoff
@@ -83,7 +86,10 @@ impl Smoke {
     /// does; with a hardware keyboard no software keyboard appears. Recorded
     /// so host tests and the Simulator checks see the request.
     pub(crate) fn request_terminal_keyboard(&self, window: &Window, reason: &'static str) {
-        window.request_virtual_keyboard();
+        let request = Window::request_virtual_keyboard;
+        #[cfg(test)]
+        let request = keyboard_requests::observe(request);
+        request(window);
         self.observation
             .record(serde_json::json!({"kind": "keyboard-request", "reason": reason}));
     }
@@ -248,17 +254,6 @@ impl Smoke {
         // A writer that failed has detached the input.
         self.terminal.input.destination.is_some()
     }
-    /// Sends the keys that waited behind a message, in their order.
-    pub(crate) fn send_held(&mut self) {
-        self.refresh_terminal_input();
-        let mut held = std::mem::take(&mut self.handoff.held);
-        while !held.is_empty() {
-            for event in held.drain(..held.len().min(crate::link::HELD_LIMIT)) {
-                self.terminal.input.queue(event);
-            }
-            self.flush_terminal();
-        }
-    }
     pub(crate) fn flush_terminal(&mut self) {
         if self.find.is_some() || self.find_handoff.paused {
             return;
@@ -271,16 +266,20 @@ impl Smoke {
             return;
         }
         while let Some(event) = self.terminal.input.next() {
-            let Some(target) = self.terminal.input.destination.clone() else {
+            let Some(target) = &self.terminal.input.destination else {
                 break;
             };
             let result = if let Some(core) = &self.terminal.core {
-                core.send(crate::core::Command::Input(target, event))
+                core.send(crate::core::Command::Input(target.clone(), event.clone()))
             } else {
-                let more = std::iter::from_fn(|| self.terminal.input.next());
-                let events = std::iter::once(event).chain(more).collect();
-                self.terminal.link.send_all_verified(&target, events)
+                self.terminal.link.send_verified(target, event.clone())
             };
+            // A fast run (a text expander, dictation) filled the queue: keep
+            // the rest in order for the next poll instead of dropping it.
+            if matches!(result, Err(crate::Error::InputQueueFull)) {
+                self.terminal.input.stall(event);
+                break;
+            }
             if let Err(error) = result {
                 self.terminal.live.status = error.to_string();
                 self.terminal.input.detach(); // Preserve an actual discard on writer failure.
@@ -522,6 +521,15 @@ impl Smoke {
             window.prevent_default();
             return;
         }
+        if !event.is_held
+            && !matches!(route, Route::Replay)
+            && self.paste_for_control_v(&event.keystroke, cx)
+        {
+            self.actions.consumed.insert(event.keystroke.key.clone());
+            cx.stop_propagation();
+            window.prevent_default();
+            return;
+        }
         self.refresh_terminal_input();
         self.sync_handoff();
         // An old held key cannot end a new selection.
@@ -671,7 +679,8 @@ impl Smoke {
                 self.run_key_command(command, true, false, window, cx);
                 true
             }
-            Route::Native | Route::Terminal | Route::Replay => false,
+            Route::Native | Route::Terminal => self.paste_for_control_v(&event.keystroke, cx),
+            Route::Replay => false,
         }
     }
 
@@ -913,6 +922,10 @@ impl Smoke {
 #[cfg(test)]
 #[path = "terminal_controls_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "keyboard_requests_tests.rs"]
+pub(crate) mod keyboard_requests;
 
 fn command_name(command: sheprd_commands::Command) -> String {
     sheprd_commands::COMMANDS

@@ -4,25 +4,33 @@
  "asks": [
   {
    "title": "GitHub アプリの権限（最優先）",
-   "text": "Claude の GitHub App が shin1ohno/yebisu に入っていないため、ブランチの push が 403 で止まっています。リポジトリに App を入れるか、GitHub を接続し直してください。通ったら、作業ブランチを push し、下書きの PR と macOS の CI を動かします。",
+   "text": "Claude の GitHub App が shin1ohno/yebisu に入っていないため、push が 403 で止まっています。入れていただくと、作業ブランチの push、下書きの PR、macOS と Simulator の検査、TestFlight 版へ進めます。",
    "url": "https://github.com/apps/claude/installations/select_target",
    "link": "App を入れる"
   },
   {
-   "title": "公式アプリの画面収録（15 分）",
-   "text": "受信箱、スワイプ、地図、作成、キー列、検索、デモ、マシンの追加を、ふだんの手順で一度ずつ収録してください。今のタップ数は公開ページからの推定です。収録で置き換えます。"
+   "title": "herdr-gpui フォークの変更の可否",
+   "text": "パスワードで一度だけ入って鍵を設置する機能（F33）と、Tailscale SSH の承認リンクの表示（F31）には、yebisu が使う SSH クライアントの変更が必要です。ホスト鍵の確認は弱めず、パスワードは保存も記録もしません。変えることをおすすめします。"
+  },
+  {
+   "title": "知らせの帯の初期設定",
+   "text": "公式アプリは最初から帯を出します。yebisu は今までどおりオフにしてあります。新しく入れたときはオンにすることをおすすめします。"
+  },
+  {
+   "title": "画面の言語",
+   "text": "日本語などの表示を望む報告が複数あります。今は英語だけです。日本語を加えるか、訳が途中の版を出してよいかを決めてください。"
   },
   {
    "title": "実機の iPad での確認（約 30 分）",
-   "text": "外付けキーボードでの日本語入力、音声、写真、スワイプ。TestFlight の版ができたら、手順と期待する結果をこのページに載せます。"
+   "text": "外付けキーボードでの日本語入力、口述、写真の選択、スワイプ。手順は docs/device-check.md にあります。TestFlight 版ができたらお願いします。"
   },
   {
-   "title": "マイク、音声認識の許可文の確認",
-   "text": "マイク: 「yebisu listens only while you dictate a message in Compose.」 音声認識: 「yebisu turns your speech into text in Compose. If this iPad cannot do that by itself, Apple's servers do it.」 写真は選んだものだけを受け取る方式なので、許可文は要りません。"
+   "title": "公式アプリの画面収録（15 分）",
+   "text": "受信箱、スワイプ、地図、作成、キー列、検索、デモ、マシンの追加を、ふだんの手順で一度ずつ。今のタップ数は公開ページからの推定で、収録で置き換えます。"
   },
   {
-   "title": "PR のマージと TestFlight の承認",
-   "text": "main へのマージと、TestFlight の実行の承認は、これまでどおりあなたが行います。"
+   "title": "マイクと音声認識の許可文",
+   "text": "マイク: 「yebisu listens only while you dictate a message in Compose.」 音声認識: 「yebisu turns your speech into text in Compose. If this iPad cannot do that by itself, Apple's servers do it.」 直したければ教えてください。写真の許可文は要りません。"
   }
  ],
  "numbers": [

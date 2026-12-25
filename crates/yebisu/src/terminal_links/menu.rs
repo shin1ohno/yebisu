@@ -128,7 +128,7 @@ impl Smoke {
             .gap(px(metric::TIGHT_GAP))
             .bg(rgb(color::RAISED))
             .text_color(rgb(color::TEXT))
-            .rounded(px(radius::POPOVER))
+            .rounded(radius::of(radius::POPOVER))
             .shadow(vec![shadow::POPOVER.box_shadow()])
             .occlude()
             // A press on the card but off its buttons keeps it open and
@@ -219,7 +219,7 @@ fn card_button(kind: CardButton, token: u64, enabled: bool, cx: &mut Context<Smo
         .flex_1()
         .items_center()
         .justify_center()
-        .rounded(px(radius::CONTROL))
+        .rounded(radius::of(radius::CONTROL))
         .font_weight(weight::MEDIUM)
         .bg(rgb(if kind == CardButton::Open && enabled {
             color::SLATE

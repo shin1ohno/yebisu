@@ -310,7 +310,7 @@ impl Smoke {
         let Some(field) = self.compose_field() else {
             return;
         };
-        match crate::handoff_clipboard::read(false, cx) {
+        match crate::terminal_controls::clipboard::read(false, cx) {
             Ok(Payload::Text(text)) => {
                 field.update(cx, |field, cx| field.update(Msg::Paste(text), window, cx));
             }

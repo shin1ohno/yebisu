@@ -283,7 +283,7 @@ impl Render for PathField {
             .track_focus(&self.focus)
             .h(px(44.))
             .px(px(metric::INSET))
-            .rounded(px(radius::CONTROL))
+            .rounded(radius::of(radius::CONTROL))
             .border_1()
             .border_color(rgb(color::RAISED))
             .bg(rgb(color::BACKGROUND))

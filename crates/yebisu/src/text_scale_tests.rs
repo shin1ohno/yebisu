@@ -641,3 +641,6 @@ fn screen_lengths_are_compared_in_points() {
         assert_eq!(clear.status_icons, 0.0, "{scale}");
     }
 }
+
+#[path = "text_scale_rows_tests.rs"]
+mod rows;

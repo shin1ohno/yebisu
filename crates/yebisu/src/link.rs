@@ -184,6 +184,15 @@ impl Link {
         result.clipboard = clipboard;
         Some(result)
     }
+    /// Drops the copies nobody took yet; false while the reader holds the
+    /// mailbox.
+    pub fn drop_copies(&self) -> bool {
+        let Ok(mut live) = self.inbox.try_lock() else {
+            return false;
+        };
+        live.clipboard.clear();
+        true
+    }
     pub fn current(&self, generation: u64) -> bool {
         self.generation == generation
     }
@@ -210,10 +219,32 @@ impl Drop for Link {
     }
 }
 
-/// The most events that wait for a terminal.
-pub(crate) const HELD_LIMIT: usize = 64;
+/// Adds the typed text `next` to `last`, so that a fast run of letters waits as
+/// one event. A control character stays its own event: programs read a Return
+/// inside a run of text as a pasted line break.
+pub(crate) fn join_typed(
+    last: &mut sheprd_client::protocol::ClientPaneInputEvent,
+    next: &sheprd_client::protocol::ClientPaneInputEvent,
+) -> bool {
+    use sheprd_client::protocol::ClientPaneInputEvent::TextCommit;
+    let (TextCommit(last), TextCommit(next)) = (last, next) else {
+        return false;
+    };
+    let plain = |text: &str| !text.contains(char::is_control);
+    let joins = plain(last) && plain(next);
+    if joins {
+        last.push_str(next);
+    }
+    joins
+}
+
+/// The most events, and the most bytes of typed text, a `HeldInput` keeps.
+const HELD_EVENTS: usize = 64;
+pub(crate) const HELD_TEXT: usize = 16 * 1024;
 
 /// P4 input queue: a bounded FIFO tied to a boot and Pane/Popup, never replayed.
+/// Text typed in a row shares one slot, so a snippet that a text expander or
+/// dictation types one character at a time does not use up the slots.
 #[allow(dead_code)]
 pub(crate) struct HeldInput {
     pub boot: String,
@@ -230,11 +261,37 @@ impl HeldInput {
         }
     }
     pub fn push(&mut self, event: sheprd_client::protocol::ClientPaneInputEvent) -> bool {
-        if self.fifo.len() >= HELD_LIMIT {
+        use sheprd_client::protocol::ClientPaneInputEvent::TextCommit;
+        if let TextCommit(text) = &event {
+            let held: usize = self
+                .fifo
+                .iter()
+                .map(|event| match event {
+                    TextCommit(text) => text.len(),
+                    _ => 0,
+                })
+                .sum();
+            if held > 0 && held + text.len() > HELD_TEXT {
+                return false;
+            }
+        }
+        if self
+            .fifo
+            .back_mut()
+            .is_some_and(|last| join_typed(last, &event))
+        {
+            return true;
+        }
+        if self.fifo.len() >= HELD_EVENTS {
             return false;
         }
         self.fifo.push_back(event);
         true
+    }
+    /// Puts back the event `pop` just gave, which the connection had no room
+    /// for. It is still the oldest.
+    pub fn put_back(&mut self, event: sheprd_client::protocol::ClientPaneInputEvent) {
+        self.fifo.push_front(event);
     }
     pub fn is_empty(&self) -> bool {
         self.fifo.is_empty()
@@ -266,16 +323,6 @@ impl Link {
         &self,
         destination: &crate::terminal_input::Destination,
         event: sheprd_client::protocol::ClientPaneInputEvent,
-    ) -> crate::Result<()> {
-        self.send_all_verified(destination, vec![event])
-    }
-
-    /// `send_verified` for events that are ready together. They take one place
-    /// in the connection's queue, which has room for few commands.
-    pub(crate) fn send_all_verified(
-        &self,
-        destination: &crate::terminal_input::Destination,
-        events: Vec<sheprd_client::protocol::ClientPaneInputEvent>,
     ) -> crate::Result<()> {
         let changed = || {
             Err(crate::Error::Ssh(
@@ -311,13 +358,16 @@ impl Link {
             .ok_or_else(|| crate::Error::Ssh("Disconnected; input discarded".into()))?;
         match &destination.target {
             crate::terminal::InputTarget::Pane(id) => {
-                handle.send_input(&destination.boot, id, events)
+                handle.send_input(&destination.boot, id, [event])
             }
             crate::terminal::InputTarget::Popup(id) => {
-                handle.send_popup_input(&destination.boot, id, events)
+                handle.send_popup_input(&destination.boot, id, [event])
             }
         }
-        .map_err(|e| crate::Error::Ssh(e.to_string()))
+        .map_err(|error| match error {
+            sheprd_client::Error::Full => crate::Error::InputQueueFull,
+            error => crate::Error::Ssh(error.to_string()),
+        })
     }
 
     /// Wheel input for `pane`, which need not be the focused pane. The

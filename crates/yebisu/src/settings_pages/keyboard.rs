@@ -8,6 +8,9 @@ use crate::{
 };
 use sheprd_commands::Command;
 
+/// Why ⌘C and ⌘V do nothing in the app under terminal priority.
+const SENT_TO_PROGRAM: &str = "sent to the program";
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ShortcutRow {
     pub command_id: Option<&'static str>,
@@ -64,6 +67,8 @@ pub(crate) fn shortcut_rows_in_context(
         shortcut_eligible: actions::catalog_context_available(terminal)
             && !actions::command_priority_masked(terminal, state),
     });
+    // The clipboard keys reach the program then; the menus still copy and paste.
+    let to_program = actions::command_priority_masked(terminal, state);
     rows.extend([
         ShortcutRow {
             command_id: None,
@@ -77,17 +82,17 @@ pub(crate) fn shortcut_rows_in_context(
             command_id: None,
             label: "Copy".into(),
             shortcuts: vec!["⌘C".into()],
-            available: true,
-            reason: None,
-            shortcut_eligible: true,
+            available: !to_program,
+            reason: to_program.then(|| SENT_TO_PROGRAM.to_owned()),
+            shortcut_eligible: !to_program,
         },
         ShortcutRow {
             command_id: None,
             label: "Paste".into(),
             shortcuts: vec!["⌘V".into()],
-            available: true,
-            reason: None,
-            shortcut_eligible: true,
+            available: !to_program,
+            reason: to_program.then(|| SENT_TO_PROGRAM.to_owned()),
+            shortcut_eligible: !to_program,
         },
     ]);
     rows

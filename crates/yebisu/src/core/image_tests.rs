@@ -362,6 +362,8 @@ fn returned_paths_reject_controls_and_escape_shell_ascii() {
 
 #[path = "image_cancel_tests.rs"]
 mod cancellations;
+#[path = "paste_choice_tests.rs"]
+mod choice;
 #[path = "image_failure_tests.rs"]
 mod failures;
 

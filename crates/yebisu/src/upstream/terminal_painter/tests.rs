@@ -9,10 +9,16 @@ mod diagnostics;
 mod font_weight;
 mod glyph_cache;
 mod grid_edges;
+#[path = "../../terminal_view/selection_ink_tests.rs"]
+mod ink;
 // Paint counts are recorded only with the integration-test feature.
 mod link_underline;
 mod placed_images;
 mod prompt_geometry;
+#[path = "../../theme_picker/selection_color_tests.rs"]
+mod selection_color;
+#[path = "../../theme_picker/selection_paint_tests.rs"]
+mod selection_ink;
 
 fn cell(symbol: &str) -> CellData {
     CellData {

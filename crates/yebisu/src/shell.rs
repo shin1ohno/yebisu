@@ -8,6 +8,8 @@
 
 // keep-sorted start
 pub(crate) mod add_host;
+pub(crate) mod close_ask;
+pub(crate) mod close_items;
 pub(crate) mod compose_sheet;
 pub(crate) mod demo;
 pub(crate) mod disconnect;
@@ -21,6 +23,7 @@ pub(crate) mod forward_sheet;
 pub(crate) mod frame;
 pub(crate) mod header_swipe;
 pub(crate) mod herdr2_frame;
+pub(crate) mod host_add;
 pub(crate) mod host_menus;
 pub(crate) mod hosts_sheet;
 pub(crate) mod inbox;
@@ -168,6 +171,8 @@ pub(crate) struct ShellState {
     pub(crate) forward_sheet: forward_sheet::ForwardSheetState,
     /// Herdr 2's Close Pane question and Resize mode (N panes).
     pub(crate) panes: pane_controls::PaneControlsState,
+    /// The question before a tab or a terminal closes (F25, F26).
+    pub(crate) close: close_ask::CloseState,
     /// Issue #137 PR 5: the scroll thumb of each list.
     pub(crate) indicators: scroll_indicator::Indicators,
     /// The tab strip's place, and the tab it last brought into view.

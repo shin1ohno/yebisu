@@ -428,3 +428,65 @@ fn close_has_its_own_reason_on_rows_outside_the_document() {
     assert!(!find(&own, SpaceMenuItem::Rename).enabled);
     assert!(find(&own, SpaceMenuItem::Close).enabled);
 }
+
+/// F25: on Herdr 2 a space of plain shells asks before it closes; Return
+/// answers. Settings › Sidebar can skip the question, and a space whose
+/// terminals ended never asks.
+#[gpui::test]
+fn f25_a_space_of_shells_asks_on_herdr2(cx: &mut gpui::TestAppContext) {
+    use crate::shell::close_ask::tests::{bounds, closes, document, draw, hold, list, tap};
+    const BUILD: &str = "sidebar-core-space-pro-dev-default\0sp00000000000000000000000000000015";
+    const CLOSE: &str = "sidebar-long-press-space.close";
+    let (view, cx, wire, _host) = document(cx);
+    let shells = [("t1", "shell"), ("t2", "shell"), ("t30", "shell")];
+    list(&view, cx, &shells);
+    closes(&view, cx, &wire);
+    hold(&view, cx, BUILD);
+    tap(&view, cx, CLOSE);
+    let question = view.read_with(cx, |this, _| {
+        let confirm = this.shell.sidebar.close_confirm.as_ref();
+        confirm.map(|confirm| confirm.question)
+    });
+    assert_eq!(
+        question,
+        Some(Question {
+            tabs: 2,
+            running: Running::Shells
+        })
+    );
+    assert!(bounds(cx, "sidebar-space-close").is_some(), "on screen");
+    assert_eq!(closes(&view, cx, &wire), [""; 0], "asked only");
+    cx.simulate_keystrokes("escape");
+    draw(&view, cx);
+    assert!(bounds(cx, "sidebar-space-close").is_none());
+    hold(&view, cx, BUILD);
+    tap(&view, cx, CLOSE);
+    cx.simulate_keystrokes("enter");
+    let sent = closes(&view, cx, &wire);
+    assert_eq!(sent.len(), 2, "{sent:?}");
+    for id in ["\"t1\"", "\"t2\""] {
+        assert!(sent.iter().any(|kill| kill.contains(id)), "{sent:?}");
+    }
+}
+
+#[gpui::test]
+fn f25_the_setting_and_ended_terminals_skip_a_spaces_question(cx: &mut gpui::TestAppContext) {
+    use crate::shell::close_ask::tests::{closes, document, hold, list, tap};
+    const BUILD: &str = "sidebar-core-space-pro-dev-default\0sp00000000000000000000000000000015";
+    for ended in [false, true] {
+        let (view, cx, wire, _host) = document(cx);
+        list(&view, cx, &[("t1", "shell"), ("t2", "shell")]);
+        if ended {
+            list(&view, cx, &[("t1", "ended")]);
+        } else {
+            view.update(cx, |this, _| this.shell.close.shells_at_once = true);
+        }
+        closes(&view, cx, &wire);
+        hold(&view, cx, BUILD);
+        tap(&view, cx, "sidebar-long-press-space.close");
+        view.read_with(cx, |this, _| {
+            assert!(!this.close_question_open(), "ended {ended}");
+        });
+        assert_eq!(closes(&view, cx, &wire).len(), 2, "ended {ended}");
+    }
+}
