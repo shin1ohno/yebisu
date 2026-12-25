@@ -7,7 +7,7 @@
 //! here. The iPad file keeps the iPad-only tabs and the iPad's own choice of
 //! space and tab (`doc_view`, decision 11), never document tabs.
 use super::{
-    DocCatalog, DocRows, DocSpace, SessionInfo, TabInfo,
+    DocCatalog, DocRows, SessionInfo,
     doc_recent::Recent,
     folder,
     herdr_doc::{Axis, Drawable, Intent, MigratedTab, SpaceView, TabView, View, new_id},
@@ -19,7 +19,8 @@ use super::{
     store::{Saved, Tab, Workspace},
     tab_program::TabProgram,
 };
-use crate::shell::herdr2_frame::{names, session::one_line};
+mod rows;
+use rows::{doc_space, tab_name};
 use serde_json::{Value, json};
 use sheprd_backend::{Spawn, TerminalId};
 use sheprd_core_client::{CoreBackend, wire::Run};
@@ -934,70 +935,4 @@ pub(super) fn drawn(workspace: &Workspace) -> Option<(String, Vec<String>)> {
 pub(super) fn arranged(workspace: &Workspace) -> Option<(Option<Node>, bool, bool)> {
     let layout = &workspace.tabs.get(workspace.active)?.layout;
     Some((layout.layout(), layout.zoomed, layout.protected))
-}
-
-/// Whether nobody chose `name`: it is empty, or the `tab 5` that a client
-/// stored when it made the tab (herdr-app #2157). The tab then follows its
-/// program's title.
-fn generated(name: &str) -> bool {
-    let name = one_line(name);
-    name.is_empty()
-        || name.split_once(' ').is_some_and(|(word, number)| {
-            word.eq_ignore_ascii_case("tab")
-                && !number.is_empty()
-                && number.bytes().all(|b| b.is_ascii_digit())
-        })
-}
-
-/// Design E: a named tab shows its name, an unnamed one its position.
-fn tab_name(name: &str, index: usize) -> String {
-    let name = one_line(name);
-    if name.is_empty() {
-        (index + 1).to_string()
-    } else {
-        name
-    }
-}
-
-fn doc_space(
-    space: &SpaceView,
-    names: &BTreeMap<String, String>,
-    busy: &HashSet<String>,
-) -> DocSpace {
-    let name = one_line(&space.name);
-    let auto_name = name.is_empty();
-    DocSpace {
-        id: space.id.clone(),
-        name: if auto_name {
-            names::display(&space.folder, names)
-        } else {
-            name
-        },
-        auto_name,
-        folder: space.folder.clone(),
-        tabs: space
-            .tabs
-            .iter()
-            .enumerate()
-            .map(|(index, tab)| TabInfo {
-                id: tab.id.clone(),
-                label: tab_name(&tab.name, index),
-                auto_name: generated(&tab.name),
-                panes: tab.terminals.clone(),
-                active: false,
-                focused_pane: 0,
-                vertical: matches!(tab.drawable, Drawable::Two { vertical: true }),
-                tree: tab.tree.clone().filter(|_| tab.terminals.len() > 1),
-                zoomed: false,
-                protected: tab.drawable == Drawable::Not || !tab.writable,
-            })
-            .collect(),
-        busy: space
-            .tabs
-            .iter()
-            .flat_map(|tab| &tab.terminals)
-            .filter(|address| busy.contains(*address))
-            .cloned()
-            .collect(),
-    }
 }
