@@ -86,3 +86,27 @@ fn issue_1477_a_direction_right_after_a_split_counts_from_the_new_pane(cx: &mut 
     rig.stop(cx);
     let _ = std::fs::remove_dir_all(&rig.root);
 }
+
+/// Turning the split moves the panes too: an arrow given at once counts
+/// from where they are then.
+#[gpui::test]
+fn issue_1477_a_direction_right_after_a_turn_counts_from_the_new_places(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    let (rig, _receipts) = rig(cx, view, "quick-turn");
+    at_once(&rig, cx, &[Action::SplitRight]);
+    rig.until(cx, "two panes", |live| {
+        live.status.contains("2 pane(s) · active 2")
+    });
+    rig.view.update(cx, |this, _| {
+        assert!(this.run_action(Action::FocusUp).is_err(), "side by side");
+        this.try_core_command(Command::Orientation)
+            .unwrap_or_else(|e| panic!("turn: {e}"));
+        this.run_action(Action::FocusUp)
+            .unwrap_or_else(|e| panic!("up: {e}"));
+    });
+    rig.until(cx, "the first, above", |live| {
+        live.status.contains("2 pane(s) · active 1")
+    });
+    rig.stop(cx);
+    let _ = std::fs::remove_dir_all(&rig.root);
+}

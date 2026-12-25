@@ -22,7 +22,7 @@ pub(crate) fn step(command: Command) -> Option<PaneStep> {
     }
 }
 
-/// Whether `command` changes the panes or which one is focused.
+/// Whether `command` changes the panes, their places or which one is focused.
 pub(crate) fn changes_panes(command: &CoreCommand) -> bool {
     matches!(
         command,
@@ -30,6 +30,10 @@ pub(crate) fn changes_panes(command: &CoreCommand) -> bool {
             | CoreCommand::SplitInDirection(_)
             | CoreCommand::ClosePane(_)
             | CoreCommand::CloseTerminal(_)
+            | CoreCommand::CloseTab(_)
+            | CoreCommand::Move { .. }
+            | CoreCommand::Orientation
+            | CoreCommand::SelectDocSpace(_)
             | CoreCommand::Focus(_)
             | CoreCommand::FocusPane(_)
             | CoreCommand::FocusAddress(_)
