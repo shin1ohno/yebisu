@@ -1411,6 +1411,7 @@ in time and what a real swipe, update or memory kill does.
 |---|---|---|
 | R1 | Save one host that is on and one that is off; tap Hosts | `Checking…`, then `Reachable` with a green dot and, after the connect timeout, `No answer`; no terminal opens and the hosts' logs show no sign-in |
 | R2 | Return: Tap reconnect, force quit, open yebisu with no terminal | The list that opens by itself asks nobody; close it and tap Hosts, and it asks |
+| R3 | Save a host behind a jump; tap Hosts with no connection, then again with the jump connected | First its row says nothing and the jump's log shows no sign-in; then it says `Reachable` or `No answer` |
 
 ## Hide a space of an unreachable host (herdr-app#497, physical iPad)
 

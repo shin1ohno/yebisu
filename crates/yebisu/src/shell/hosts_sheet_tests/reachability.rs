@@ -1,26 +1,22 @@
 use super::{host_state::HostState, *};
+use crate::setup::{RoutedFound, ScanStop};
 use gpui::{px, size};
 use std::sync::{Arc, Mutex};
 
 const UP: &str = "a@up.invalid";
 const DOWN: &str = "b@down.invalid";
 
-fn failed(text: &str) -> crate::Result<Reply> {
-    Err(crate::Error::RouteFailed { text: text.into() })
-}
-
-/// The reply of the real scan path for a scan that ends in `found`.
-fn scanned(host: &str, found: crate::setup::RoutedFound) -> crate::Result<Reply> {
+/// What the row says of a scan that ends in `found`.
+fn scanned(host: &str, found: Result<RoutedFound, ScanStop>) -> Option<HostState> {
     let saved = crate::hosts::SavedHosts {
         targets: vec![host.into()],
         selected: host.into(),
         ..Default::default()
     };
-    let pending = crate::setup::Pending::Saved;
-    crate::setup::scan(&saved, host.into(), &pending, |_| Ok(found))
+    host_state::ask(&saved, host, |_| found)
 }
 
-/// Saved hosts `UP` and `DOWN`, and what was asked, in order.
+/// Saved hosts `UP` and `DOWN`, and what was asked.
 fn list(
     cx: &mut TestAppContext,
 ) -> (
@@ -37,7 +33,6 @@ fn list(
         this.setup.loaded = true;
         this.shell.hosts_sheet.auto_opened = true;
         this.shell.hosts_sheet.states.probe = Some(Arc::new(move |host| {
-            use crate::setup::RoutedFound;
             if let Ok(mut log) = log.lock() {
                 log.push(host.to_owned());
             }
@@ -46,7 +41,7 @@ fn list(
             } else {
                 RoutedFound::Refused(sheprd_client::ssh::SshFailure::Unreachable)
             };
-            host_state::state_of(&scanned(host, found))
+            scanned(host, Ok(found))
         }));
     });
     (view, asked, cx)
@@ -60,7 +55,10 @@ fn draw(cx: &mut VisualTestContext) {
 }
 
 fn asked(log: &Arc<Mutex<Vec<String>>>) -> Vec<String> {
-    log.lock().map(|log| log.clone()).unwrap_or_default()
+    let mut asked = log.lock().map(|log| log.clone()).unwrap_or_default();
+    // Asked at the same time, in no order.
+    asked.sort();
+    asked
 }
 
 #[gpui::test]
@@ -122,20 +120,85 @@ fn review_12581314086_a_list_that_opens_itself_asks_nobody_under_tap_reconnect(
 
 #[test]
 fn review_12581314086_a_changed_key_is_neither_up_nor_down() {
-    use crate::setup::RoutedFound;
     let changed = RoutedFound::Changed {
         pinned: Vec::new(),
         offered: Vec::new(),
     };
-    assert_eq!(
-        host_state::state_of(&scanned(UP, changed)),
-        Some(HostState::KeyChanged)
-    );
-    assert_eq!(
-        host_state::state_of(&failed("could not reach the jump")),
-        Some(HostState::NoAnswer)
-    );
+    assert_eq!(scanned(UP, Ok(changed)), Some(HostState::KeyChanged));
+    let jump = ScanStop::Jump {
+        leg: 0,
+        failure: herdr_ssh::JumpFailure::Session(herdr_ssh::Failure::Unreachable),
+    };
+    assert_eq!(scanned(UP, Err(jump)), Some(HostState::NoAnswer));
     // Not asked at all: the row says nothing.
-    let storage = Err(std::io::Error::other("no file").into());
-    assert_eq!(host_state::state_of(&storage), None);
+    let storage = ScanStop::Other(std::io::Error::other("no file").into());
+    assert_eq!(scanned(UP, Err(storage)), None);
+}
+
+/// Asking a host behind a jump signs in on the jump.
+#[gpui::test]
+fn review_12581314086_no_jump_sees_a_sign_in_nobody_asked_for(cx: &mut TestAppContext) {
+    let (view, log, cx) = list(cx);
+    let behind = "c@behind.invalid";
+    view.update(cx, |this, cx| {
+        let options = crate::hosts::ssh_options::SshOptions {
+            jumps: vec![UP.into()],
+            host_key_alias: None,
+        };
+        let saved = crate::hosts::SavedHosts {
+            targets: vec![UP.into(), DOWN.into(), behind.into()],
+            selected: UP.into(),
+            ssh_options: [(behind.to_owned(), options)].into(),
+            ..Default::default()
+        };
+        this.apply_setup_result(Ok(Reply::Hosts(saved, String::new())));
+        this.open_hosts(cx);
+    });
+    draw(cx);
+    assert_eq!(asked(&log), [UP, DOWN], "the jump was signed in on");
+    view.update(cx, |this, cx| {
+        assert_eq!(this.host_state(behind), None);
+        // A connection there says that the key is welcome.
+        this.terminal.reconnect.target = UP.into();
+        this.terminal.live.connected = true;
+        this.hosts_close(cx);
+        this.open_hosts(cx);
+    });
+    draw(cx);
+    assert_eq!(asked(&log), [UP, DOWN, behind]);
+}
+
+/// A dial that hangs outlives the list, so opening the list again and again
+/// adds none; and nothing starts while the app is away.
+#[gpui::test]
+fn review_12581314086_at_most_four_hosts_are_asked_at_once(cx: &mut TestAppContext) {
+    let (view, log, cx) = list(cx);
+    view.update(cx, |this, _| {
+        this.setup.hosts = (0..9).map(|n| format!("u@h{n}.invalid")).collect();
+        this.launch.away = true;
+    });
+    let paint = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+        });
+    };
+    let running = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |this, _| this.shell.hosts_sheet.states.running())
+    };
+    view.update(cx, |this, cx| this.open_hosts(cx));
+    paint(cx);
+    assert_eq!(running(cx), 0, "asked while the app was away");
+    view.update(cx, |this, _| this.launch.away = false);
+    for _ in 0..3 {
+        paint(cx);
+        assert_eq!(running(cx), 4);
+        view.update(cx, |this, cx| {
+            this.hosts_close(cx);
+            this.open_hosts(cx);
+        });
+    }
+    draw(cx);
+    assert_eq!(running(cx), 0);
+    let all: Vec<_> = (0..9).map(|n| format!("u@h{n}.invalid")).collect();
+    assert_eq!(asked(&log), all, "each once");
 }

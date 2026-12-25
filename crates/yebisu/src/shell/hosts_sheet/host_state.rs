@@ -1,23 +1,25 @@
 //! What each row of the Hosts list says about its host: it answers, it does
 //! not, or its key changed. A host with a live connection answers; any other
 //! is asked for its host key when the list opens, as Scan does. That signs in
-//! nowhere but on the jumps before it, saves nothing and trusts nothing.
+//! nowhere, saves nothing and trusts nothing. A host behind jumps can only be
+//! asked by signing in on them, so it is asked while each of them has a live
+//! connection, and else says nothing: no jump sees a sign-in nobody asked
+//! for, or one per host behind it that adds up to a lock-out.
 //!
 //! The user's tap on Hosts asks. A list that opens by itself at a launch asks
 //! only when that launch may dial (`launch_restore`).
 use crate::{
     app::Smoke,
-    setup::Reply,
+    hosts::{SavedHosts, routes},
+    setup::{Pending, Reply, RoutedFound, ScanStop},
     shell::style::{color, metric, text},
     shell::text_size::TextPoints as _,
 };
-use gpui::{AnyElement, Context, IntoElement as _, ParentElement as _, Styled as _, Task};
+use gpui::{AnyElement, Context, IntoElement as _, ParentElement as _, Styled as _};
 use gpui::{InteractiveElement as _, div, px, rgb};
-use sheprd_client::ssh::HostKeyScan;
+use sheprd_client::ssh::{HostKeyScan, RouteSpec};
 use std::{
-    cell::RefCell,
-    collections::{BTreeMap, VecDeque},
-    rc::Rc,
+    collections::{BTreeMap, BTreeSet, VecDeque},
     time::{Duration, Instant},
 };
 
@@ -56,7 +58,7 @@ impl HostState {
 /// What a scan of a saved host says. `None`: it was not asked, for example
 /// because its saved route is not valid.
 #[cfg_attr(not(any(target_os = "ios", test)), allow(dead_code))]
-pub(crate) fn state_of(reply: &crate::Result<Reply>) -> Option<HostState> {
+fn state_of(reply: &crate::Result<Reply>) -> Option<HostState> {
     match reply {
         Ok(Reply::Scanned(_, _, HostKeyScan::New(_) | HostKeyScan::Trusted, _)) => {
             Some(HostState::Reachable)
@@ -68,6 +70,22 @@ pub(crate) fn state_of(reply: &crate::Result<Reply>) -> Option<HostState> {
     }
 }
 
+/// Asks the saved host `host` once, through its saved route. Without the step
+/// that finds words for a failure (`setup::staged`), which dials again.
+#[cfg_attr(not(any(target_os = "ios", test)), allow(dead_code))]
+pub(super) fn ask(
+    saved: &SavedHosts,
+    host: &str,
+    scanner: impl FnOnce(&RouteSpec) -> Result<RoutedFound, ScanStop>,
+) -> Option<HostState> {
+    state_of(&crate::setup::scan(
+        saved,
+        host.to_owned(),
+        &Pending::Saved,
+        scanner,
+    ))
+}
+
 type Probe = dyn Fn(&str) -> Option<HostState> + Send + Sync;
 
 #[derive(Default)]
@@ -77,8 +95,11 @@ pub(crate) struct HostStates {
     due: bool,
     /// It opened by a tap.
     tapped: bool,
-    /// Dropped with the sheet: no further host is asked.
-    asking: Vec<Task<()>>,
+    /// Still to be asked; empty once the sheet closed.
+    queue: VecDeque<String>,
+    /// Asked now, at most [`PARALLEL`], also after the sheet closed: a dial
+    /// cannot be called back.
+    running: BTreeSet<String>,
     #[cfg(test)]
     pub(crate) probe: Option<std::sync::Arc<Probe>>,
 }
@@ -107,9 +128,16 @@ impl HostStates {
     pub(super) fn closed(&mut self) {
         self.due = false;
         self.tapped = false;
-        self.asking.clear();
+        self.queue.clear();
+        let running = &self.running;
         self.known
-            .retain(|_, (state, _)| *state != HostState::Checking);
+            .retain(|host, (state, _)| *state != HostState::Checking || running.contains(host));
+    }
+
+    /// How many hosts are asked now.
+    #[cfg(test)]
+    pub(super) fn running(&self) -> usize {
+        self.running.len()
     }
 
     #[cfg(test)]
@@ -120,8 +148,12 @@ impl HostStates {
     #[cfg(all(target_os = "ios", not(test)))]
     fn probe(&self) -> Option<std::sync::Arc<Probe>> {
         Some(std::sync::Arc::new(|host: &str| {
-            use crate::setup::{Job, Pending, execute};
-            state_of(&execute(Job::Scan(host.to_owned(), Pending::Saved)))
+            let saved = crate::setup::store().and_then(|store| store.load_hosts());
+            ask(&saved.ok()?, host, |spec| {
+                sheprd_client::ssh::scan_host_key_routed(spec)
+                    .map(RoutedFound::from)
+                    .map_err(ScanStop::from)
+            })
         }))
     }
 
@@ -149,63 +181,93 @@ impl Smoke {
         states.known.get(host).map(|(state, _)| *state)
     }
 
+    /// Whether asking `host` signs in nowhere: it has no jumps, or a
+    /// connection works on each, so this iPad's key is welcome there.
+    fn askable(&self, saved: &SavedHosts, host: &str) -> bool {
+        saved.targets.iter().any(|saved| saved == host)
+            && routes::chain(saved, host)
+                .is_ok_and(|jumps| jumps.iter().all(|jump| self.host_live(jump)))
+    }
+
     /// Every draw of the list: asks once for each time it opened.
     pub(super) fn ask_host_states(&mut self, cx: &mut Context<Self>) {
         let states = &self.shell.hosts_sheet.states;
-        if !states.due || !(states.tapped || self.launch_may_ask()) {
-            return;
+        if states.due && (states.tapped || self.launch_may_ask()) {
+            if crate::launch_restore::qa_launch() || states.probe().is_none() {
+                return;
+            }
+            self.shell.hosts_sheet.states.due = false;
+            self.queue_host_states();
         }
-        if crate::launch_restore::qa_launch() {
-            return;
-        }
-        let Some(probe) = states.probe() else {
-            return;
-        };
-        self.shell.hosts_sheet.states.due = false;
+        self.next_host_states(cx);
+    }
+
+    fn queue_host_states(&mut self) {
+        let saved = self.setup.saved();
         let now = Instant::now();
-        let mut queue = VecDeque::new();
-        for host in self.setup.hosts.clone() {
-            if self.host_live(&host) {
+        for host in &saved.targets {
+            if self.host_live(host) {
                 continue;
             }
-            let known = &mut self.shell.hosts_sheet.states.known;
+            let askable = self.askable(&saved, host);
+            let states = &mut self.shell.hosts_sheet.states;
+            if states.running.contains(host) {
+                continue;
+            }
+            if !askable {
+                states.known.remove(host);
+                continue;
+            }
             // An earlier answer stays on the row until the new one.
-            let (_, at) = known
-                .entry(host.clone())
-                .or_insert((HostState::Checking, now));
-            if *at == now || now.saturating_duration_since(*at) >= FRESH {
-                queue.push_back(host);
+            let known = states.known.get(host);
+            if known.is_none_or(|(_, at)| now.saturating_duration_since(*at) >= FRESH) {
+                states
+                    .known
+                    .entry(host.clone())
+                    .or_insert((HostState::Checking, now));
+                states.queue.push_back(host.clone());
             }
         }
-        let queue = Rc::new(RefCell::new(queue));
-        self.shell.hosts_sheet.states.asking = (0..PARALLEL)
-            .map(|_| {
-                let (queue, probe) = (queue.clone(), probe.clone());
-                cx.spawn(async move |weak, cx| {
-                    loop {
-                        let Some(host) = queue.borrow_mut().pop_front() else {
-                            return;
-                        };
-                        let (asked, probe) = (host.clone(), probe.clone());
-                        let state = cx
-                            .background_executor()
-                            .spawn(async move { probe(&asked) })
-                            .await;
-                        let updated = weak.update(cx, |this, cx| {
-                            let known = &mut this.shell.hosts_sheet.states.known;
-                            match state {
-                                Some(state) => known.insert(host, (state, Instant::now())),
-                                None => known.remove(&host),
-                            };
-                            cx.notify();
-                        });
-                        if updated.is_err() {
-                            return;
-                        }
-                    }
-                })
+    }
+
+    /// Asks the next hosts while fewer than [`PARALLEL`] are asked and the
+    /// app is in front; the rest wait for its return, which draws the list.
+    fn next_host_states(&mut self, cx: &mut Context<Self>) {
+        if self.launch.away {
+            return;
+        }
+        let Some(probe) = self.shell.hosts_sheet.states.probe() else {
+            return;
+        };
+        while self.shell.hosts_sheet.states.running.len() < PARALLEL {
+            let Some(host) = self.shell.hosts_sheet.states.queue.pop_front() else {
+                return;
+            };
+            let askable = self.askable(&self.setup.saved(), &host);
+            let states = &mut self.shell.hosts_sheet.states;
+            if !askable {
+                states.known.remove(&host);
+                continue;
+            }
+            states.running.insert(host.clone());
+            let (asked, probe) = (host.clone(), probe.clone());
+            let answer = cx.background_executor().spawn(async move { probe(&asked) });
+            cx.spawn(async move |weak, cx| {
+                let state = answer.await;
+                let _ = weak.update(cx, |this, cx| {
+                    let saved = this.setup.hosts.contains(&host);
+                    let states = &mut this.shell.hosts_sheet.states;
+                    states.running.remove(&host);
+                    match state.filter(|_| saved) {
+                        Some(state) => states.known.insert(host, (state, Instant::now())),
+                        None => states.known.remove(&host),
+                    };
+                    this.next_host_states(cx);
+                    cx.notify();
+                });
             })
-            .collect();
+            .detach();
+        }
     }
 
     /// The line under a row's name.
