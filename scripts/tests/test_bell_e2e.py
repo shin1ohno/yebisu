@@ -302,7 +302,7 @@ class ResultsTest(unittest.TestCase):
             "wrong": self.summary([self.row(1, right=False)], good),
             "unanswered": self.summary([self.row(1, resumed=None, right=False)], good),
             "not_applied": self.summary([self.row(1, verdict="unknown")], good),
-            "late_accepted": self.summary([self.row(1)], good, late=[{"fine": False}]),
+            "late_accepted": self.summary([self.row(1)], good, late=[{"fine": False, "said": "applied"}]),
             "failed_checks": self.summary([self.row(1)], good, checks=[{"fine": False}]),
             "missing_lines": self.summary([self.row(1)], good[:-1]),
         }
@@ -324,6 +324,7 @@ class ResultsTest(unittest.TestCase):
         self.assertIn("| Herdr | herdr 0.9.5 |", text)
         self.assertIn("| **wrong: the agent got something else than was answered to this question** | **0** |", text)
         self.assertIn("| Answer leaves the phone -> its result is at the model | 1 | 51 | 51 | 51 |", text)
+        self.assertIn("told about late answers: none.", text)
         self.assertTrue(text.endswith("\n") and not text.endswith("\n\n"))
 
 

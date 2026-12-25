@@ -103,6 +103,7 @@ def summary(rows: list[Json], late: list[Json], checks: list[Json], phone: Json,
         "unanswered": [row for row in rows if not row.get("resumed")],
         "not_applied": [row for row in answered if row.get("verdict") != "applied"],
         "late": len(late),
+        "late_said": dict(sorted(Counter(one["said"] for one in late).items())),
         "late_accepted": [one for one in late if not one["fine"]],
         "failed_checks": [check for check in checks if not check["fine"]],
         "checks": len(checks),
@@ -124,6 +125,10 @@ def is_good(result: Json) -> bool:
 
 def _cells(*cells: Any) -> str:
     return "| " + " | ".join(str(cell) for cell in cells) + " |"
+
+
+def _list(counts: dict[str, int]) -> str:
+    return "; ".join(f"{text}: {number}" for text, number in sorted(counts.items())) or "none"
 
 
 def _look(result: Json) -> str:
@@ -165,7 +170,7 @@ def page(about: Json, result: Json) -> str:
         _cells("the agent did not go on", count("unanswered")),
         _cells("phone answers that were not reported as applied (races apart)", count("not_applied")),
         _cells("late answers to a question that was over", result["late"]),
-        _cells("late answers that were not refused with the right reason", count("late_accepted")),
+        _cells("late answers that were taken, or refused with a wrong reason", count("late_accepted")),
         _cells(f"other checks that failed, of {result['checks']}", count("failed_checks")),
         _cells("lines missing in the host record", count("missing_lines")),
         _cells("pushes, and those that Apple would have refused", f"{phone['pushes']}, {len(phone['refused'])}"),
@@ -188,7 +193,8 @@ def page(about: Json, result: Json) -> str:
         _cells("Case", "Questions", "What happens"), _cells("---", "---:", "---"),
         *(_cells(case, number, CASES.get(case, "")) for case, number in result["cases"].items()), "",
         "Races, terminal and phone within 40 ms: "
-        + "; ".join(f"{number} times {text}" for text, number in sorted(result["race"].items())) + ".", "",
-        *about.get("notes", []),
+        + _list(result["race"]) + ".", "",
+        "What the phone was told about late answers: " + _list(result["late_said"]) + ". `lost` means that",
+        "yebisu-bell had not heard of the terminal's answer yet, but saw that the agent took that one.", "",
     ]
     return "\n".join(lines).rstrip() + "\n"

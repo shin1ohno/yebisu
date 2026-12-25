@@ -111,10 +111,12 @@ class Trial:
         agent.wait_finished(self.turn)
 
     def press_late(self, case: str, card: Json, pick: Pick, wanted: str) -> None:
-        """Answers a question that is over. It must be refused with the reason."""
+        """Answers a question that is over. It must be refused with the reason, or
+        called lost: then the program had not heard of the terminal's answer yet."""
         verdict = self.host.phone.press(card, pick)
-        self.late.append({"case": case, "result": verdict["result"], "detail": verdict["detail"], "wanted": wanted,
-                          "fine": verdict["result"] == "closed" and verdict["detail"] == wanted})
+        said = verdict["result"], verdict["detail"]
+        self.late.append({"case": case, "said": " ".join(filter(None, said)), "wanted": wanted,
+                          "fine": said == ("closed", wanted) or said[0] == "lost" and wanted == "answered_at_terminal"})
 
     # --- the cases ---------------------------------------------------------------------------------
     def kinds(self, agent: Claude) -> None:
