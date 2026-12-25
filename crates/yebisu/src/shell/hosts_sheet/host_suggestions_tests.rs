@@ -254,3 +254,105 @@ fn no_connected_host_no_button(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(cx.debug_bounds("host-suggestions-ask").is_none());
 }
+
+/// What the sheet shows of `answer`, without a trust, a pin or a scan.
+fn asked_sheet<'a>(
+    cx: &'a mut TestAppContext,
+    saved: &[&str],
+    answer: String,
+) -> (
+    Entity<Smoke>,
+    crate::core_mock::Host,
+    &'a mut VisualTestContext,
+) {
+    let (view, host, _log, cx) = sheet(cx);
+    view.update(cx, |this, _| {
+        let saved = saved.iter().map(|host| (*host).to_owned());
+        this.setup.hosts.extend(saved);
+        let answer = answer.into_bytes();
+        this.shell.hosts_sheet.suggestions.runner =
+            Some(Arc::new(move |_, _, _| Ok(answer.clone())));
+    });
+    tap(cx, "host-suggestions-ask");
+    (view, host, cx)
+}
+
+fn shown(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> Vec<(String, Option<bool>)> {
+    view.read_with(cx, |this, _| {
+        let answer = this.shell.hosts_sheet.suggestions.answer.as_ref();
+        let rows = answer.map_or(&[][..], |(rows, _)| rows);
+        rows.iter()
+            .map(|row| (row.found.name.clone(), row.found.online))
+            .collect()
+    })
+}
+
+#[gpui::test]
+fn review_12696203021_a_machine_herdr_knows_needs_no_typing_and_still_a_scan(
+    cx: &mut TestAppContext,
+) {
+    let machines = r#"{"machines":[{"name":"a","target":"me@a.invalid"},
+        {"name":"b","target":"me@b.invalid"},{"name":"build","target":"me@c.invalid:2222"}]}"#;
+    let answer = format!("\0yebisu-machines\0{machines}\0yebisu-end\0");
+    let (view, _host, cx) = asked_sheet(cx, &["me@a.invalid"], answer);
+    let rows = shown(&view, cx);
+    assert_eq!(rows, [("b".to_owned(), None), ("build".to_owned(), None)]);
+    tap(cx, "host-suggestion-1");
+    view.read_with(cx, |this, cx| {
+        assert_eq!(this.setup_input.text, "me@c.invalid:2222");
+        let sheet = &this.shell.hosts_sheet;
+        let name = sheet.name.as_ref().map(|name| name.read(cx));
+        let name = name.and_then(|name| name.name_to_save("me@c.invalid:2222"));
+        assert_eq!(name.as_deref(), Some("build"));
+        let flow = sheet.add.as_ref().map(|session| &session.flow);
+        let flow = flow.unwrap_or_else(|| panic!("no sheet"));
+        assert_eq!(flow.step, crate::shell::add_host::AddHostStep::Address);
+        assert!(!flow.can_trust() && flow.scanned_fingerprint.is_none());
+        assert!(this.setup.started.is_empty() && this.setup.pending.is_none());
+        assert_eq!(this.setup.hosts, [HOST, "me@a.invalid"], "nothing is saved");
+    });
+}
+
+#[gpui::test]
+fn review_14697612924_the_tailnets_machines_are_suggested(cx: &mut TestAppContext) {
+    let peer = |name: &str, ip: &str, online: bool| {
+        format!(
+            r#"{{"DNSName":"{name}.tail1234.ts.net.","TailscaleIPs":["{ip}"],"Online":{online},"OS":"macOS"}}"#
+        )
+    };
+    let tailnet = format!(
+        r#"{{"BackendState":"Running","Self":{},"Peer":{{"x":{},"y":{},"z":{}}}}}"#,
+        peer("win-pc", "100.64.0.1", true),
+        peer("old", "100.64.0.4", false),
+        peer("mini", "100.64.0.3", true),
+        peer("studio", "100.64.0.2", true),
+    );
+    let answer = |text: &str| format!("\0yebisu-tailscale\0{text}\0yebisu-end\0");
+    let saved = ["me@mini.tail1234.ts.net"];
+    let (view, _host, cx) = asked_sheet(cx, &saved, answer(&tailnet));
+    let rows = shown(&view, cx);
+    assert_eq!(
+        rows,
+        [
+            ("studio".to_owned(), Some(true)),
+            ("old".to_owned(), Some(false))
+        ]
+    );
+    tap(cx, "host-suggestion-0");
+    view.read_with(cx, |this, _| {
+        assert_eq!(this.setup_input.text, "100.64.0.2");
+        assert!(this.nearby_needs_username() && this.setup.started.is_empty());
+    });
+    // Anything else than the status suggests nothing, and is no error.
+    let cut = answer(&tailnet[..tailnet.len() / 2]).into_bytes();
+    view.update(cx, |this, _| {
+        this.shell.hosts_sheet.suggestions.runner = Some(Arc::new(move |_, _, _| Ok(cut.clone())));
+    });
+    tap(cx, "host-suggestions-ask");
+    assert!(shown(&view, cx).is_empty());
+    view.read_with(cx, |this, _| {
+        let answer = this.shell.hosts_sheet.suggestions.answer.as_ref();
+        let results = answer.map(|(_, results)| results.as_slice());
+        assert_eq!(results, Some(&["win-pc: no machines".to_owned()][..]));
+    });
+}

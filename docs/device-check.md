@@ -1429,3 +1429,10 @@ and every type below. Use a Herdr 2 terminal at a shell prompt.
 | P2 | The same with a `.txt`, a `.zip`, a file with a Japanese name and one that is only in iCloud | As P1; the app stays responsive while iCloud fetches the file |
 | P3 | The same with a 100 MB video | `… was not sent: a pasted file can have 2 MiB`; nothing is typed |
 | P4 | Copy text, a picture and a link in Safari, and paste each | As before: the text, the picture's path; a link that has no text is refused |
+
+## Machines of a connected host's SSH config (herdr-app#586, physical iPad)
+
+| # | Do | Expect |
+|---|---|---|
+| C1 | On a connected host write `Include config.d/*` first in `~/.ssh/config`, a `Host` there and one in the main file; in Add host tap Look on a saved host… and the host | Both are listed with `SSH config` and the address; `Host *` is not |
+| C2 | Tap a machine whose config has `ProxyJump` to a saved host | Host and SSH options are filled and the host key is read to compare; nothing is trusted |

@@ -138,3 +138,17 @@ fn review_10988304163_a_list_that_is_not_one_is_refused_whole() -> Result<()> {
     assert_eq!(SavedHosts::default().targets.len(), 0);
     Ok(())
 }
+
+#[test]
+fn review_10988304163_the_status_says_what_the_import_did() {
+    let text = added(2, 1, 1).text();
+    for words in [
+        "Added 2 hosts",
+        "compare its key",
+        "1 already here",
+        "Left out 1 host that",
+    ] {
+        assert!(text.contains(words), "no {words:?} in {text}");
+    }
+    assert_eq!(added(0, 0, 0).text(), "No new host.");
+}

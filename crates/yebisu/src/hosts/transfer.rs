@@ -23,6 +23,10 @@ pub(crate) struct Added {
 }
 
 impl Added {
+    #[cfg_attr(
+        not(any(target_os = "ios", test)),
+        allow(dead_code, reason = "only the iPad runs the import job")
+    )]
     pub(crate) fn text(self) -> String {
         let hosts = |count: usize| if count == 1 { "host" } else { "hosts" };
         let mut text = match self.added {
