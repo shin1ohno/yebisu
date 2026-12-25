@@ -25,8 +25,6 @@ pub(crate) enum Surface {
     Forward,
     NewSpace,
     Settings,
-    /// TEMPORARY, see `foreign`.
-    Foreign,
 }
 
 impl Surface {
@@ -48,11 +46,17 @@ pub(crate) mod field {
     pub(crate) const PORT: FieldId = FieldId(14);
     pub(crate) const SETTINGS_PATH: FieldId = FieldId(15);
     pub(crate) const RENAME: FieldId = FieldId(16);
+    pub(crate) const FIND: FieldId = FieldId(17);
+    pub(crate) const PALETTE: FieldId = FieldId(18);
+    pub(crate) const SEARCH: FieldId = FieldId(19);
 }
 
 /// `user@host:port` of a saved name; the flow parses it.
 const HOST_BYTES: usize = 1024;
 const SMOKE_BYTES: usize = 4096;
+/// What a host takes as one search; the palette and the sidebar's filter
+/// share it.
+const QUERY_BYTES: usize = sheprd_client::scrollback::MAX_SEARCH_QUERY_BYTES;
 
 impl Smoke {
     /// Every open surface, the top one last.
@@ -63,7 +67,7 @@ impl Smoke {
         let hosts = sheet.over_terminal || !self.terminal.open;
         [
             (Surface::Smoke, self.smoke_mode && !self.terminal.open),
-            (Surface::Find, self.find.is_some()),
+            (Surface::Find, self.find_asked()),
             (Surface::Search, self.search_open()),
             (Surface::Rename, self.rename_open()),
             (Surface::Palette, self.actions.palette.is_open()),
@@ -73,7 +77,6 @@ impl Smoke {
             (Surface::Forward, self.forward_sheet_open()),
             (Surface::NewSpace, self.new_space_open()),
             (Surface::Settings, self.settings_modal),
-            (Surface::Foreign, self.input_port.foreign),
         ]
         .into_iter()
         .filter_map(|(surface, open)| open.then_some(surface))
@@ -149,6 +152,9 @@ impl Smoke {
                     start: enabled.then_some(field::HOST),
                 }
             }
+            Surface::Find => Layer::with_field(id, Field::line(field::FIND, QUERY_BYTES)),
+            Surface::Palette => Layer::with_field(id, Field::line(field::PALETTE, QUERY_BYTES)),
+            Surface::Search => Layer::with_field(id, Field::line(field::SEARCH, QUERY_BYTES)),
             Surface::Forward => Layer::with_field(id, forward_sheet::PORT_FIELD),
             Surface::Rename => Layer::with_field(id, rename::NAME_FIELD),
             Surface::Settings => Layer {
@@ -170,6 +176,7 @@ impl Smoke {
     pub(super) fn field_opens_with(&self, id: FieldId) -> &str {
         match id {
             field::HOST => &self.setup_target,
+            field::SEARCH => self.sidebar_filter(),
             field::HOST_OPTIONS | field::HOST_ET | field::HOST_NAME => self.host_field_opens(id),
             field::SETTINGS_PATH => self.host_entry_path(),
             field::RENAME => self.rename_opens_with(),

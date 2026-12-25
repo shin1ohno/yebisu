@@ -1,9 +1,8 @@
-#![cfg(any())] // PORTING: not adapted to the input port yet
 //! Production field + reader + Link + controlled receiving socket, not a model.
 #![allow(clippy::unwrap_used)]
-use super::regression_tests::install;
-use crate::{app::Smoke, find::State, live::Live};
-use gpui::{EntityInputHandler, KeyDownEvent, Keystroke, TestAppContext};
+use super::regression_tests::{edit, install, key, on, open, settle, typed};
+use crate::{app::Smoke, find::State, input_port::world::field, live::Live};
+use gpui::{EntityInputHandler, TestAppContext};
 use sheprd_client::{
     protocol::{ClientMessage, ClientPaneInputEvent},
     scrollback::TextPoint,
@@ -12,13 +11,6 @@ use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
-fn key(name: &'static str) -> KeyDownEvent {
-    KeyDownEvent {
-        keystroke: Keystroke::parse(name).unwrap_or_else(|e| panic!("key: {e}")),
-        is_held: false,
-        prefer_character_input: false,
-    }
-}
 #[gpui::test]
 fn production_field_searches_utf8_paints_and_restores_one_fresh_terminal_commit(
     cx: &mut TestAppContext,
@@ -26,20 +18,10 @@ fn production_field_searches_utf8_paints_and_restores_one_fresh_terminal_commit(
     let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
     let (client, receipts) = crate::find::peer::connect_search_only().unwrap();
     install(&view, cx, "p13-peer", client);
-    let field = cx.update(|window, cx| {
-        view.update(cx, |this, cx| {
-            this.open_find(window, cx);
-            this.find.as_ref().unwrap().field.clone()
-        })
-    });
+    open(&view, cx);
     for query in ["needle", "日本語"] {
         let deadline = Instant::now() + Duration::from_secs(10);
-        cx.update(|window, cx| {
-            field.update(cx, |field, cx| {
-                field.input.selected = 0..field.input.text.encode_utf16().count();
-                field.replace_text_in_range(None, query, window, cx);
-            })
-        });
+        edit(&view, cx, query);
         loop {
             if view.update(cx, |this, cx| {
                 this.poll_find(cx);
@@ -80,7 +62,9 @@ fn production_field_searches_utf8_paints_and_restores_one_fresh_terminal_commit(
                 .unwrap()
                 .current
         });
-        cx.update(|window, cx| field.update(cx, |field, cx| field.key(&key("enter"), window, cx)));
+        on(&view, cx, |this, window, cx| {
+            this.input_key_down(&key("enter", false), window, cx);
+        });
         loop {
             if view.update(cx, |this, cx| {
                 this.poll_find(cx);
@@ -96,37 +80,25 @@ fn production_field_searches_utf8_paints_and_restores_one_fresh_terminal_commit(
     }
     // The last step result has passed through the connection reader and been
     // applied by poll_find. No other replies can follow it in this fixture.
-    cx.update(|window, cx| {
-        field.update(cx, |field, cx| {
-            field.replace_and_mark_text_in_range(None, "変換中", Some(0..1), window, cx);
-            assert!(field.input.marked.is_some());
-            field.key(&key("escape"), window, cx);
-            assert!(field.input.marked.is_none());
-        })
+    on(&view, cx, |this, window, cx| {
+        this.replace_and_mark_text_in_range(None, "変換中", Some(0..1), window, cx);
+        assert!(typed(this).marked().is_some());
+        // Escape goes to the input source, which gives the composition up.
+        this.input_key_down(&key("escape", false), window, cx);
+        this.replace_and_mark_text_in_range(None, "", None, window, cx);
+        assert!(typed(this).marked().is_none());
+        assert!(this.find.is_some(), "composing escape closed the search");
+        // Whatever comes while the search is open is the field's.
+        this.replace_text_in_range(None, "must-not-send", window, cx);
+        assert!(typed(this).text().ends_with("must-not-send"));
+        this.close_find(window, cx);
+        assert!(this.terminal_has_keys());
     });
-    view.update(cx, |this, _| {
-        assert!(this.find.is_some(), "composing escape closed field")
+    settle(&view, cx);
+    on(&view, cx, |this, window, cx| {
+        this.replace_text_in_range(None, "fresh-only", window, cx);
     });
-    // A stale terminal native callback is fenced even if focus was stolen.
-    cx.update(|window, cx| {
-        view.update(cx, |this, cx| {
-            this.input_port.focus.focus(window, cx);
-            this.replace_text_in_range(None, "must-not-send", window, cx);
-            this.input_key_down(&key("escape"), window, cx);
-            this.close_find(window, cx);
-            assert!(this.terminal_has_keys());
-            this.terminal.size = None;
-            // Explicit controlled boundary; this is not UIKit retirement proof.
-            this.controlled_find_retirement(window);
-            this.replace_text_in_range(None, "fresh-only", window, cx);
-        })
-    });
-    // A retained old native entity cannot accept callbacks after close.
-    cx.update(|window, cx| {
-        field.update(cx, |field, cx| {
-            field.replace_text_in_range(None, "retired", window, cx)
-        })
-    });
+    settle(&view, cx);
     let deadline = Instant::now() + Duration::from_secs(2);
     let mut queries = Vec::new();
     let mut terminal = Vec::new();
@@ -163,10 +135,11 @@ fn production_field_searches_utf8_paints_and_restores_one_fresh_terminal_commit(
     );
 }
 
+/// Every way the terminal of a search goes away. The person asked for
+/// another host: the search closes. Anything else leaves it open and says so,
+/// and no answer that comes then is shown.
 #[gpui::test]
-fn authoritative_target_and_connection_retire_before_a_colliding_reply_can_paint(
-    cx: &mut TestAppContext,
-) {
+fn a_colliding_reply_never_paints_on_another_terminal(cx: &mut TestAppContext) {
     use sheprd_client::{ClientEvent, protocol::ClientShellSnapshot};
     for fault in [
         "generation",
@@ -174,6 +147,7 @@ fn authoritative_target_and_connection_retire_before_a_colliding_reply_can_paint
         "pane",
         "epoch",
         "mailbox",
+        "host",
         "disconnect",
     ] {
         let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
@@ -189,51 +163,80 @@ fn authoritative_target_and_connection_retire_before_a_colliding_reply_can_paint
             this.terminal.live = live.clone();
             *this.terminal.link.inbox.lock().unwrap() = live;
         });
-        cx.update(|window, cx| {
-            view.update(cx, |this, cx| {
-                this.open_find(window, cx);
-                let bar = this.find.as_mut().unwrap();
-                bar.search.set_query("needle");
-                let params = bar.search.next(4, TextPoint::default()).unwrap();
-                bar.search.sent("collision".into(), &params, Instant::now());
-                let mut live = bar.inbox.lock().unwrap();
-                live.search.ticket = Some((bar.search.scope.clone(), "collision".into()));
-            })
+        on(&view, cx, |this, window, cx| {
+            this.open_find(window, cx);
+            this.input_port.core.set_text(field::FIND, "needle");
+            let bar = this.find.as_mut().unwrap();
+            bar.search.set_query("needle");
+            let params = bar.search.next(4, TextPoint::default()).unwrap();
+            bar.search.sent("collision".into(), &params, Instant::now());
+            let mut live = bar.inbox.lock().unwrap();
+            live.search.ticket = Some((bar.search.scope.clone(), "collision".into()));
         });
-        view.update(cx,|this,cx| {
-            let old=this.terminal.link.inbox.clone();
+        on(&view, cx, |this, window, cx| {
+            let old = this.terminal.link.inbox.clone();
             {
-                let mut live=old.lock().unwrap();
+                let mut live = old.lock().unwrap();
                 match fault {
-                    "generation"=>this.terminal.link.generation+=1,
-                    "boot"=> {
-                        let mut snapshot=live.snapshot.as_deref().unwrap().clone();
-                        let mut surface=live.surface.as_deref().unwrap().clone();
-                        snapshot.boot_id="new-boot".into();surface.boot_id="new-boot".into();
-                        live.snapshot=Some(Arc::new(snapshot));live.surface=Some(Arc::new(surface));
+                    "generation" => this.terminal.link.generation += 1,
+                    "boot" => {
+                        let mut snapshot = live.snapshot.as_deref().unwrap().clone();
+                        let mut surface = live.surface.as_deref().unwrap().clone();
+                        snapshot.boot_id = "new-boot".into();
+                        surface.boot_id = "new-boot".into();
+                        live.snapshot = Some(Arc::new(snapshot));
+                        live.surface = Some(Arc::new(surface));
                     }
-                    "pane"=> {
-                        let mut snapshot=live.snapshot.as_deref().unwrap().clone();
-                        snapshot.focused_pane_id=Some("other-pane".into());
-                        live.snapshot=Some(Arc::new(snapshot));
+                    "pane" => {
+                        let mut snapshot = live.snapshot.as_deref().unwrap().clone();
+                        snapshot.focused_pane_id = Some("other-pane".into());
+                        live.snapshot = Some(Arc::new(snapshot));
                     }
-                    "epoch"=>live.input_epoch+=1,
-                    "mailbox"=>{},
-                    "disconnect"=>live.apply(ClientEvent::Disconnected {reason:"after send".into(),ssh:None}),
-                    _=>unreachable!(),
+                    "epoch" => live.input_epoch += 1,
+                    "mailbox" | "host" => {}
+                    "disconnect" => live.apply(ClientEvent::Disconnected {
+                        reason: "after send".into(),
+                        ssh: None,
+                    }),
+                    _ => unreachable!(),
                 }
                 // This is the reader's real response dispatch, before UI focus updates.
-                live.apply(ClientEvent::Response {request_id:"collision".into(),response:serde_json::json!({"result":{"type":"pane_copy_search","pane_id":"w1:p1","content_revision":4,"matches":[],"total":0}})});
+                live.apply(ClientEvent::Response {
+                    request_id: "collision".into(),
+                    response: serde_json::json!({"result": {
+                        "type": "pane_copy_search", "pane_id": "w1:p1",
+                        "content_revision": 4, "matches": [], "total": 0
+                    }}),
+                });
             }
-            if fault=="mailbox" {
+            if matches!(fault, "mailbox" | "host") {
                 // A new host can reuse the same boot/pane/generation and request ID.
                 // The connection mailbox identity is still different.
-                this.terminal.link.inbox=Arc::new(Mutex::new(this.terminal.live.clone()));
-                this.terminal.reconnect.target="b".into();
+                this.terminal.link.inbox = Arc::new(Mutex::new(this.terminal.live.clone()));
+            }
+            if fault == "host" {
+                this.terminal.reconnect.target = "b".into();
             }
             this.poll_find(cx);
-            assert!(this.find.is_none(),"{fault} did not retire the production adapter");
-            assert!(this.find_highlights().is_empty());
+            assert!(this.find_highlights().is_empty(), "{fault}");
+            if fault == "host" {
+                assert!(this.find.is_none(), "the search followed the person");
+                return;
+            }
+            let search = &this.find.as_ref().unwrap().search;
+            assert!(search.result.is_none(), "{fault}");
+            if fault == "epoch" {
+                // Asked again, which this fixture has no connection for.
+                assert_eq!(search.state, State::SendFailed);
+                assert_eq!(search.query, "needle");
+                return;
+            }
+            assert_eq!(search.state, State::Closed, "{fault}");
+            // Typing goes on in the field, and the next Return closes it.
+            this.replace_text_in_range(None, "s", window, cx);
+            assert_eq!(typed(this).text(), "needles");
+            this.input_key_down(&key("enter", false), window, cx);
+            assert!(this.find.is_none(), "{fault}: Return did not close it");
         });
     }
 }

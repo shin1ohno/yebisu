@@ -30,8 +30,7 @@ impl Smoke {
     /// from a surface or after a switch the person asked for: the tap that
     /// did it may have put the keyboard away.
     pub(super) fn settle_keyboard(&mut self, window: &Window) {
-        // UIKit gives the view back itself after a field of its own.
-        if !window.is_window_active() || self.search_open() {
+        if !window.is_window_active() {
             return;
         }
         let switch = self.terminal.switch.newest();
@@ -97,6 +96,7 @@ const fn closed(surface: Surface) -> Option<&'static str> {
         | Surface::NewSpace => Some("hosts-close"),
         Surface::Palette => Some("palette-close"),
         Surface::Find => Some("find-close"),
-        Surface::Smoke | Surface::Search | Surface::Rename | Surface::Foreign => None,
+        Surface::Search => Some("search-close"),
+        Surface::Smoke | Surface::Rename => None,
     }
 }

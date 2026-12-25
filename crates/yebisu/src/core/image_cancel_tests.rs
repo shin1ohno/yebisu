@@ -48,8 +48,6 @@ fn meanwhile(view: &Entity<Smoke>, cx: &mut VisualTestContext, what: &str) {
             }
             "palette" => assert!(this.toggle_palette(window, cx).is_ok()),
             "search" => {
-                let fake = crate::shell::search::tests::fake::RecordedSearch::default();
-                this.shell.search.set_presenter(Box::new(fake));
                 let anchor = this.search_anchor(gpui::point(gpui::px(1.), gpui::px(1.)));
                 this.open_sidebar_search(anchor, window, cx);
                 assert!(this.search_open(), "fixture: the search panel opened");

@@ -113,6 +113,7 @@ impl Smoke {
     /// counted, never with what it was.
     pub(super) fn refuse_input(&mut self, why: Why) {
         self.show_refused(why);
+        self.note_refusal_in_palette();
         if why == Why::FieldRefused && self.field_takes_text(field::SETTINGS_PATH) {
             self.refuse_host_entry_input();
         }
@@ -133,6 +134,7 @@ impl Smoke {
             }
             AppCommand::CloseLinkCard => self.close_url_card(cx),
             AppCommand::CloseNewSpace => self.close_new_space(window, cx),
+            AppCommand::ClosePalette => self.close_palette_for(window, cx, "keyboard"),
             AppCommand::CloseSettings => self.settings_escape(window, cx),
             AppCommand::Copy { one_line: true } => self.copy_selection_as_one_line(cx),
             AppCommand::Copy { one_line: false } => self.copy_selection(cx),
@@ -161,6 +163,9 @@ impl Smoke {
             return self.paste_into_field(id, window, cx);
         }
         match (id, event) {
+            (field::FIND, _) => self.find_field_event(event, window, cx),
+            (field::PALETTE, _) => self.palette_field_event(event, window, cx),
+            (field::SEARCH, _) => self.search_field_event(event, window, cx),
             (field::HOST, FieldEvent::Changed) => self.host_field_changed(),
             (field::HOST_OPTIONS | field::HOST_ET | field::HOST_NAME, event) => {
                 self.host_field_event(id, event, window);

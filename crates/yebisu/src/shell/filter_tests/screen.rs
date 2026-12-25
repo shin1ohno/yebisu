@@ -1,12 +1,12 @@
-//! The magnifier on the real screen (owner decision 2026-11-19,
-//! `pr77-filter-no-input-decision.json`): it takes no keyboard focus, a tap
-//! on it opens the native search panel (issue #138) without moving focus,
-//! and it never changes what the terminal receives. On the host the panel's
-//! presenter is the recorded one, so a tap opens a session that stays up.
+//! The magnifier on the real screen. Keys typed into an earlier filter field
+//! reached the remote shell (owner decision 2026-11-19,
+//! `pr77-filter-no-input-decision.json`): a tap on the magnifier opens the
+//! search panel, which has the keys while it is up and gives all of them
+//! back.
 use crate::{app::Smoke, mock_peer};
 use gpui::{
-    Entity, EntityInputHandler, FocusHandle, Keystroke, Modifiers, TestAppContext,
-    VisualTestContext, point, px, size,
+    Entity, EntityInputHandler, KeyUpEvent, Keystroke, Modifiers, PlatformInput, TestAppContext,
+    VisualTestContext, px, size,
 };
 use sheprd_client::protocol::{ClientMessage, ClientPaneInputEvent};
 use std::{
@@ -71,29 +71,19 @@ fn sent(view: &Entity<Smoke>, receipts: &Receipts, cx: &mut VisualTestContext) -
     events
 }
 
-/// Whether the terminal has the keys (focus handles differ between
-/// windows, so two runs compare this, not the handle).
-fn terminal_focused(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> bool {
-    let view = view.clone();
-    cx.update(|window, cx| view.read(cx).terminal_has_keys())
-}
-
-fn focused(cx: &mut VisualTestContext) -> Option<FocusHandle> {
-    cx.update(|window, cx| window.focused(cx))
-}
-
-fn tap_field(cx: &mut VisualTestContext) {
+fn tap(cx: &mut VisualTestContext, selector: &'static str) {
     let at = cx
-        .debug_bounds("sidebar-search")
-        .unwrap_or_else(|| panic!("the filter field is not painted"));
-    cx.simulate_click(
-        point(
-            at.origin.x + at.size.width / 2.,
-            at.origin.y + at.size.height / 2.,
-        ),
-        Modifiers::none(),
-    );
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("{selector} is not painted"));
+    cx.simulate_click(at.center(), Modifiers::none());
     cx.run_until_parked();
+}
+
+fn searching(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> bool {
+    view.read_with(cx, |this, _| {
+        assert_ne!(this.search_open(), this.terminal_has_keys());
+        this.search_open()
+    })
 }
 
 /// One input: a hardware key press, or text from the software keyboard
@@ -154,7 +144,10 @@ fn inputs() -> Vec<Input> {
 fn send(input: &Input, view: &Entity<Smoke>, cx: &mut VisualTestContext) {
     match input.clone() {
         Input::Key(keystroke) => {
-            cx.update(|window, cx| window.dispatch_keystroke(keystroke, cx));
+            cx.update(|window, cx| {
+                window.dispatch_keystroke(keystroke.clone(), cx);
+                window.dispatch_event(PlatformInput::KeyUp(KeyUpEvent { keystroke }), cx);
+            });
         }
         Input::Text(text) => {
             let view = view.clone();
@@ -168,94 +161,62 @@ fn send(input: &Input, view: &Entity<Smoke>, cx: &mut VisualTestContext) {
     cx.run_until_parked();
 }
 
-/// What the terminal received for each input, and the focus after it;
-/// with `tap`, the field is tapped before every input.
-fn run(cx: &mut TestAppContext, hardware: bool, tap: bool) -> Vec<(Vec<String>, bool)> {
+/// What the terminal receives for each input. With `search`, the panel gets
+/// the same input first and is closed again.
+fn run(cx: &mut TestAppContext, hardware: bool, search: bool) -> Vec<Vec<String>> {
     let (view, receipts, cx) = terminal(cx, hardware);
-    let fake = crate::shell::search::tests::install_fake(&view, cx);
-    let start = focused(cx);
-    assert!(
-        terminal_focused(&view, cx),
-        "fixture: the terminal has the keys"
-    );
     let mut seen = Vec::new();
     for input in inputs() {
-        if tap {
-            tap_field(cx);
-            assert_eq!(focused(cx), start, "a tap on the filter field moved focus");
+        if search {
+            tap(cx, "sidebar-search");
+            assert!(searching(&view, cx), "the magnifier opened no panel");
+            send(&input, &view, cx);
+            assert_eq!(
+                sent(&view, &receipts, cx),
+                [""; 0],
+                "input for the panel reached the terminal"
+            );
+            if searching(&view, cx) {
+                tap(cx, "search-cancel");
+            }
         }
         send(&input, &view, cx);
-        seen.push((sent(&view, &receipts, cx), terminal_focused(&view, cx)));
+        seen.push(sent(&view, &receipts, cx));
     }
-    assert_eq!(
-        view.read_with(cx, |this, _| this.sidebar_filter().to_owned()),
-        "",
-        "a key reached the filter query"
-    );
-    assert_eq!(
-        fake.presents(),
-        usize::from(tap),
-        "fixture: the taps opened one panel"
-    );
     seen
 }
 
-/// A tap on the magnifier opens the panel and keeps focus where it was, in
-/// every state the earlier field changed with: no hardware keyboard, a
-/// hardware keyboard, and Herdr 2. No GPUI input field is drawn.
+/// In every state the earlier field changed with: no hardware keyboard, a
+/// hardware keyboard, and Herdr 2.
 #[gpui::test]
-fn the_magnifier_opens_search_and_keeps_focus(cx: &mut TestAppContext) {
+fn the_magnifier_opens_search_and_sends_nothing(cx: &mut TestAppContext) {
     for (hardware, core) in [(false, false), (true, false), (true, true)] {
         let (view, receipts, cx) = terminal(cx, hardware);
-        let fake = crate::shell::search::tests::install_fake(&view, cx);
         view.update(cx, |this, cx| {
             this.terminal.core_mode = core;
             cx.notify();
         });
         cx.run_until_parked();
-        let focus = terminal_focused(&view, cx);
-        tap_field(cx);
-        assert_eq!(
-            fake.presents(),
-            1,
-            "hardware={hardware} core={core}: the panel was not presented"
-        );
-        assert_eq!(
-            terminal_focused(&view, cx),
-            focus,
-            "hardware={hardware} core={core}: the tap moved focus"
+        tap(cx, "sidebar-search");
+        assert!(
+            searching(&view, cx) && cx.debug_bounds("search-field").is_some(),
+            "hardware={hardware} core={core}: no panel"
         );
         assert!(
             sent(&view, &receipts, cx).is_empty(),
             "hardware={hardware} core={core}: the tap sent input"
         );
-        assert!(
-            cx.debug_bounds("sidebar-filter").is_none(),
-            "hardware={hardware} core={core}: an input field was drawn"
-        );
     }
 }
 
-/// With a hardware keyboard known (the state in which the earlier field
-/// took the keys), tapping the field before every input changes neither
-/// what the terminal receives nor which element has focus.
 #[gpui::test]
-fn a_tap_on_the_field_changes_no_terminal_input_with_a_hardware_keyboard(cx: &mut TestAppContext) {
-    let untouched = run(cx, true, false);
-    let tapped = run(cx, true, true);
-    assert!(
-        untouched.iter().any(|(events, _)| !events.is_empty()),
-        "fixture: the terminal received none of the inputs"
-    );
-    assert_eq!(tapped, untouched);
-}
-
-/// The same without a hardware keyboard (the software keyboard is the input).
-#[gpui::test]
-fn a_tap_on_the_field_changes_no_terminal_input_without_a_hardware_keyboard(
-    cx: &mut TestAppContext,
-) {
-    let untouched = run(cx, false, false);
-    let tapped = run(cx, false, true);
-    assert_eq!(tapped, untouched);
+fn search_takes_its_own_input_and_changes_none_of_the_terminal(cx: &mut TestAppContext) {
+    for hardware in [true, false] {
+        let untouched = run(cx, hardware, false);
+        assert!(
+            untouched.iter().any(|events| !events.is_empty()),
+            "fixture: the terminal received none of the inputs"
+        );
+        assert_eq!(run(cx, hardware, true), untouched, "hardware={hardware}");
+    }
 }

@@ -1,7 +1,6 @@
 //! Connection-scoped terminal search. Modeled on the pinned fork's find.rs.
 //! The caller serializes send/registration with the connection reader mailbox.
 pub(crate) mod adapter;
-pub(crate) mod field;
 #[cfg(all(target_os = "ios", target_abi = "sim", feature = "p13-native-probe"))]
 mod native_probe;
 #[cfg(all(target_os = "ios", target_abi = "sim", feature = "p13-native-probe"))]
@@ -110,6 +109,18 @@ impl Search {
             if !query.is_empty() {
                 self.queued = Some(SearchDirection::Backward);
             }
+        }
+    }
+    /// The same terminal under another epoch: an answer on its way and the
+    /// ranges found may be about an older frame, so the query is asked again.
+    pub fn restart(&mut self, scope: Scope) {
+        self.scope = scope;
+        self.flight = None;
+        self.result = None;
+        self.queued = None;
+        if matches!(self.state, State::Waiting | State::Matches | State::NoMatch) {
+            self.queued = Some(SearchDirection::Backward);
+            self.state = State::Waiting;
         }
     }
     pub fn step(&mut self, direction: SearchDirection) {

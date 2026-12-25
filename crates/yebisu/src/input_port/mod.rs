@@ -13,7 +13,6 @@ mod effects;
 pub(crate) mod field;
 mod field_menu;
 mod field_paint;
-mod foreign;
 mod handler;
 mod keyboard;
 pub(crate) mod keymap;
@@ -51,10 +50,7 @@ pub(crate) struct InputPort {
     seen: Option<Native>,
     #[cfg(any(target_os = "ios", test))]
     keys_down: native::KeysDown,
-    /// TEMPORARY: a field that is not the core's yet has the focus.
-    foreign: bool,
-    /// TEMPORARY (`foreign`): draws begun, to know when an entity field that
-    /// closed is no longer GPUI's text input handler.
+    /// Draws begun; Simulator QA tells a painted frame by it.
     pub(crate) frames: u64,
     /// A host test that answers `Effect::AskQuiet` itself, and wants to see
     /// every effect.
@@ -66,10 +62,6 @@ pub(crate) struct InputPort {
 }
 
 impl InputPort {
-    /// TEMPORARY (`foreign`).
-    pub(crate) const fn is_foreign(&self) -> bool {
-        self.foreign
-    }
     pub(crate) fn new(cx: &mut Context<Smoke>) -> Self {
         Self {
             core: Core::default(),
@@ -84,7 +76,6 @@ impl InputPort {
             seen: None,
             #[cfg(any(target_os = "ios", test))]
             keys_down: native::KeysDown::default(),
-            foreign: false,
             frames: 0,
             #[cfg(test)]
             log: None,
@@ -101,7 +92,6 @@ impl Smoke {
             self.input_port.window = Some(window.window_handle());
             // In order: what waited comes before what is new.
             self.carry_out(effects::Effects::new(), Some(window), cx);
-            self.input_port.foreign = self.foreign_field().is_some();
         }
         // A host switch must not encode keys with the new view's defaults.
         self.sync_input_settings();
@@ -167,9 +157,7 @@ impl Smoke {
     pub(crate) fn settle_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.press_over(window, cx);
         self.sync_input(Some(window), cx);
-        let focus = self
-            .foreign_field()
-            .unwrap_or_else(|| self.input_port.focus.clone());
+        let focus = self.input_port.focus.clone();
         if !focus.is_focused(window) {
             focus.focus(window, cx);
         }
@@ -200,7 +188,7 @@ impl Smoke {
 
     /// Whether `id` shows the cursor.
     pub(crate) fn field_has_cursor(&self, id: FieldId) -> bool {
-        !self.input_port.foreign && *self.input_port.core.place() == Place::Field(id)
+        *self.input_port.core.place() == Place::Field(id)
     }
 
     /// Whether `id` shows the cursor and takes what is typed: no job reads

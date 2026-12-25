@@ -1,4 +1,3 @@
-#![cfg(any())] // PORTING: not adapted to the input port yet
 //! A Find request that meets the reader mailbox busy is kept, not dropped (#160).
 //!
 //! The reader thread locks the mailbox while it applies each publication
@@ -8,9 +7,9 @@
 //! after a resize reply. Here a helper thread holds the mailbox at the exact
 //! attempt, then lets go before the effects of that update run.
 #![allow(clippy::unwrap_used)]
-use super::regression_tests::install;
+use super::regression_tests::{barrier, install};
 use crate::app::Smoke;
-use gpui::{Entity, TestAppContext, VisualTestContext};
+use gpui::{Entity, EntityInputHandler, TestAppContext, VisualTestContext};
 use std::{
     sync::mpsc::{Sender, channel},
     thread::{JoinHandle, spawn},
@@ -98,4 +97,38 @@ fn a_waiting_find_never_opens_for_another_board_selection(cx: &mut TestAppContex
     holder.join().unwrap();
     cx.run_until_parked();
     assert!(view.read_with(cx, |this, _| this.find.is_none()));
+}
+
+/// What the person types while the mailbox is busy is for the search they
+/// asked for, never for the shell under it.
+#[gpui::test]
+fn text_typed_while_find_waits_is_its_query(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    let (client, receipts) = crate::find::peer::connect_quiet(false).unwrap();
+    install(&view, cx, "busy-type", client);
+    let (release, holder) = hold_mailbox(&view, cx);
+    cx.update(|window, app| {
+        view.update(app, |this, cx| {
+            this.open_find(window, cx);
+            assert!(this.find.is_none(), "fixture: the mailbox was free");
+            this.replace_text_in_range(None, "need", window, cx);
+        });
+        let _ = release.send(());
+    });
+    holder.join().unwrap();
+    cx.run_until_parked();
+    edit_end(&view, cx, "le");
+    view.read_with(cx, |this, _| {
+        let bar = this.find.as_ref().unwrap();
+        assert_eq!(bar.search.query, "needle");
+    });
+    assert!(barrier(&view, cx, &receipts, "busy-type").is_empty());
+}
+
+fn edit_end(view: &Entity<Smoke>, cx: &mut VisualTestContext, text: &str) {
+    cx.update(|window, app| {
+        view.update(app, |this, cx| {
+            this.replace_text_in_range(None, text, window, cx)
+        });
+    });
 }

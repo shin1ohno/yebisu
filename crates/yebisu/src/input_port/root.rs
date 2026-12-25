@@ -2,8 +2,8 @@
 //! listeners and the one text input handler for typing.
 //!
 //! A `div` that tracks a focus handle also takes the focus on every press
-//! inside it. The root must not: an entity field (`foreign`) would lose the
-//! focus to any press beside it.
+//! inside it. The root does not need that: `Smoke::settle_input` keeps the
+//! focus here with every frame.
 use super::handler::RootInputHandler;
 use crate::app::Smoke;
 use gpui::{

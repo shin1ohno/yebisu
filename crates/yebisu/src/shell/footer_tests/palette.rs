@@ -18,10 +18,9 @@ fn palette_open_always_draws_its_list(cx: &mut TestAppContext) {
     cx.run_until_parked();
     cx.update(|window, cx| {
         view.update(cx, |this, cx| {
-            this.input_port.focus.focus(window, cx);
             assert!(!this.legacy_bands().actions);
             let result = this.toggle_palette(window, cx);
-            assert!(result.is_ok(), "{result:?}: active={} focus={} modal={} find={} native={} open={} viewport={:?} context={}", window.is_window_active(), this.terminal_has_keys(), this.input_modal(), this.find.is_some(), this.native_field_open(), this.terminal.open, window.viewport_size(), crate::actions::catalog_context_available(&this.terminal));
+            assert!(result.is_ok(), "{result:?}");
             assert!(this.actions.palette.is_open());
             assert!(this.palette_list_shown());
             assert!(

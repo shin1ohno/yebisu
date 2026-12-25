@@ -24,16 +24,6 @@ impl Smoke {
             return;
         }
         self.before_input(window, cx);
-        if self.input_port.foreign {
-            // TEMPORARY (`foreign`): only the shortcuts of every surface.
-            if let Some(command) = self.shortcut_everywhere(&event.keystroke) {
-                if !event.is_held {
-                    self.run_shortcut_everywhere(command, window, cx);
-                }
-                take(window, cx);
-            }
-            return;
-        }
         if self.native_edit(event, window, cx) {
             return;
         }
@@ -99,9 +89,6 @@ impl Smoke {
     /// at once, where the cursor is.
     pub(crate) fn tap_key(&mut self, stroke: &Stroke, window: &mut Window, cx: &mut Context<Self>) {
         self.before_input(window, cx);
-        if self.input_port.foreign {
-            return;
-        }
         let effects = self.with_core(|core, keys| core.tap(stroke, keys));
         self.carry_out(effects, Some(window), cx);
         cx.notify();
@@ -125,20 +112,6 @@ impl Smoke {
         self.carry_out(effects, None, cx);
     }
 
-    fn run_shortcut_everywhere(
-        &mut self,
-        command: super::keymap::AppCommand,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let at = self.input_port.core.place().kind();
-        self.carry_out(
-            vec![yebisu_input::Effect::Run(command, at)],
-            Some(window),
-            cx,
-        );
-    }
-
     /// Copy, Cut, Paste or Select All from UIKit's own menu or menu bar: the
     /// SDK sends it as a key press. At the terminal it is a command of the
     /// selection; in a field it is the key it looks like.
@@ -156,10 +129,6 @@ impl Smoke {
         };
         #[cfg(target_abi = "sim")]
         self.observe_native_edit(action);
-        if !self.terminal_has_keys() {
-            return false;
-        }
-        self.close_url_card(cx);
         let token = herdr_uikit::native_edit_menu_token().map(MenuToken::Native);
         let action = match action {
             NativeEditAction::Copy => EditAction::Copy,
@@ -167,6 +136,14 @@ impl Smoke {
             NativeEditAction::Paste => EditAction::Paste,
             NativeEditAction::SelectAll => EditAction::SelectAll,
         };
+        if !self.terminal_has_keys() {
+            let edited = self.edit_composition(action, window, cx);
+            if edited {
+                take(window, cx);
+            }
+            return edited;
+        }
+        self.close_url_card(cx);
         self.native_menu_action(action, token, window, cx);
         true
     }

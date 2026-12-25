@@ -50,7 +50,7 @@ impl Smoke {
 
     /// Whether a text field has the cursor.
     fn place_is_field(&self) -> bool {
-        self.input_port.is_foreign() || matches!(self.input_port.core.place(), Place::Field(_))
+        matches!(self.input_port.core.place(), Place::Field(_))
     }
 
     /// The status sits in the toolbar's wrapping row (terminal_view.rs): a

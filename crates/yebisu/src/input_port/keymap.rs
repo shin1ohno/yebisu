@@ -20,6 +20,7 @@ pub(crate) enum AppCommand {
     },
     CloseLinkCard,
     CloseNewSpace,
+    ClosePalette,
     CloseSettings,
     Copy {
         one_line: bool,
@@ -39,6 +40,12 @@ static PALETTE: LazyLock<Vec<Keystroke>> = LazyLock::new(|| {
         .filter_map(|chord| Keystroke::parse(chord).ok())
         .collect()
 });
+
+fn is_palette_chord(key: &Keystroke) -> bool {
+    PALETTE
+        .iter()
+        .any(|chord| chord.key == key.key && chord.modifiers == key.modifiers)
+}
 
 pub(crate) fn is_settings_shortcut(key: &Keystroke) -> bool {
     key.key == "," && key.modifiers.platform && key.modifiers.number_of_modifiers() == 1
@@ -98,9 +105,7 @@ impl Keys<'_> {
         }
         if !self.masked
             && crate::actions::catalog_context_available(self.terminal)
-            && PALETTE
-                .iter()
-                .any(|chord| chord.key == key.key && chord.modifiers == key.modifiers)
+            && is_palette_chord(key)
         {
             return Route::Run(AppCommand::Palette);
         }
@@ -156,6 +161,9 @@ impl Keymap for Keys<'_> {
             (Where::Nowhere, Some(Surface::NewSpace)) if key.key == "escape" => {
                 Route::Run(AppCommand::CloseNewSpace)
             }
+            (_, Some(Surface::Palette)) if is_palette_chord(&key) => {
+                Route::Run(AppCommand::ClosePalette)
+            }
             (Where::Field(_) | Where::Nowhere, _) => Route::Type,
         }
     }
@@ -194,14 +202,5 @@ impl Smoke {
             && !self.actions.palette.is_open()
             && self.terminal.navigating.is_none()
             && crate::actions::catalog_context_available(&self.terminal)
-    }
-
-    /// TEMPORARY, with `foreign`: a shortcut of every surface, pressed in a
-    /// field that is not the core's yet.
-    pub(super) fn shortcut_everywhere(&mut self, key: &Keystroke) -> Option<AppCommand> {
-        self.with_core(|_, keys| match keys.everywhere(key) {
-            Some(Route::Run(command)) => Some(command),
-            _ => None,
-        })
     }
 }

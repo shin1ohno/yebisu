@@ -3,13 +3,18 @@ use super::model::{BrowseRow, Selection, browse, rank_matches};
 use crate::{
     actions::{self, Action},
     app::Smoke,
-    shell::style::{color, metric, radius, shadow, tint},
+    input_port::{InputField, field::Look, world::field},
+    shell::style::{color, metric, radius, shadow, text, tint},
 };
 use gpui::{prelude::*, *};
 use sheprd_commands::Command;
 
 /// The touch way to open a link, shown with or without a keyboard.
 pub(crate) const TOUCH_LINK_HINT: &str = "Touch and hold a link to open it";
+const HINT: &str = "↑ ↓ move · Return runs · Esc closes";
+/// The terminal under the palette is not the one it opened over.
+pub(super) const ENDED: &str = "The terminal changed · Return or Esc closes";
+const PLACEHOLDER: &str = "Search commands";
 
 impl Smoke {
     pub(crate) fn shortcuts_settings_line(&self) -> String {
@@ -52,7 +57,7 @@ impl Smoke {
         let width = (usable_width - 32.).min(680.);
         let max_height = (usable_height - 32.).min(780.);
         let rows = self.palette_catalog();
-        let query = session.field.read(cx).query().map(str::to_owned);
+        let query = self.palette_query().to_owned();
         let selection = session.selected;
         let mut list = div()
             .id("palette-results")
@@ -62,122 +67,117 @@ impl Smoke {
             .min_h_0()
             .track_scroll(&session.scroll)
             .overflow_y_scroll();
-        if let Some(query) = query {
-            if query.trim().is_empty() {
-                let mut last_group = None;
-                for (group, item) in browse(&rows) {
-                    if last_group != Some(group) {
-                        let label = match group {
-                            0 => "TABS",
-                            1 => "PANES",
-                            _ => "SPACE AND APP",
-                        };
-                        list = list.child(
-                            div()
-                                .px_4()
-                                .py_2()
-                                .text_color(rgb(color::MUTED))
-                                .child(label),
-                        );
-                        last_group = Some(group);
-                    }
-                    match item {
-                        BrowseRow::Command(index) => {
-                            list = list.child(self.palette_row(&rows[index], selection, cx))
-                        }
-                        BrowseRow::MissingTabs { members, count } => {
-                            if let Some(Command::TabNumber(number)) =
-                                members.first().map(|index| rows[*index].info.command)
-                            {
-                                let is_selected = selection == Some(Selection::MissingTabs(number));
-                                #[cfg(any(all(target_os = "ios", target_abi = "sim"), test))]
-                                let paint = session.qa.clone();
-                                list = list.child(
-                                    div()
-                                        .id("palette-missing-tabs")
-                                        .relative()
-                                        .px_4()
-                                        .min_h(px(metric::TOUCH))
-                                        .text_color(rgb(color::MUTED))
-                                        .when(is_selected, |row| row.bg(Rgba::from(tint::SELECTED)))
-                                        .children({
-                                            #[cfg(any(
-                                                all(target_os = "ios", target_abi = "sim"),
-                                                test
-                                            ))]
-                                            {
-                                                is_selected.then(|| {
-                                                    canvas(
-                                                        |_, _, _| (),
-                                                        move |bounds, _, _, _| {
-                                                            paint.borrow_mut().selected =
-                                                                Some(super::qa::rect(bounds));
-                                                        },
-                                                    )
-                                                    .absolute()
-                                                    .inset_0()
-                                                    .into_any_element()
-                                                })
-                                            }
-                                            #[cfg(not(any(
-                                                all(target_os = "ios", target_abi = "sim"),
-                                                test
-                                            )))]
-                                            {
-                                                None::<AnyElement>
-                                            }
-                                        })
-                                        .child(format!("Only {count} tabs here"))
-                                        .children(crate::qa_ax::mark(
-                                            crate::qa_ax::ids::PALETTE_MISSING_TABS,
-                                            format!("Only {count} tabs here"),
-                                        ))
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            if let Some(session) =
-                                                this.actions.palette.session.as_mut()
-                                            {
-                                                session.selected =
-                                                    Some(Selection::MissingTabs(number));
-                                                session.notice =
-                                                    Some(format!("Only {count} tabs here"));
-                                            }
-                                            cx.notify();
-                                        })),
-                                );
-                            }
-                        }
-                    }
-                }
-            } else {
-                let ranked = rank_matches(&rows, &query);
-                list = list.child(
-                    div()
-                        .px_4()
-                        .py_2()
-                        .text_color(rgb(color::MUTED))
-                        .child("RESULTS"),
-                );
-                if ranked.is_empty() {
+        if query.trim().is_empty() {
+            let mut last_group = None;
+            for (group, item) in browse(&rows) {
+                if last_group != Some(group) {
+                    let label = match group {
+                        0 => "TABS",
+                        1 => "PANES",
+                        _ => "SPACE AND APP",
+                    };
                     list = list.child(
                         div()
                             .px_4()
-                            .py_3()
-                            .child(format!("No command matches {query}")),
+                            .py_2()
+                            .text_color(rgb(color::MUTED))
+                            .child(label),
                     );
+                    last_group = Some(group);
                 }
-                for index in ranked {
-                    list = list.child(self.palette_row(&rows[index], selection, cx));
+                match item {
+                    BrowseRow::Command(index) => {
+                        list = list.child(self.palette_row(&rows[index], selection, cx))
+                    }
+                    BrowseRow::MissingTabs { members, count } => {
+                        if let Some(Command::TabNumber(number)) =
+                            members.first().map(|index| rows[*index].info.command)
+                        {
+                            let is_selected = selection == Some(Selection::MissingTabs(number));
+                            #[cfg(any(all(target_os = "ios", target_abi = "sim"), test))]
+                            let paint = session.qa.clone();
+                            list = list.child(
+                                div()
+                                    .id("palette-missing-tabs")
+                                    .relative()
+                                    .px_4()
+                                    .min_h(px(metric::TOUCH))
+                                    .text_color(rgb(color::MUTED))
+                                    .when(is_selected, |row| row.bg(Rgba::from(tint::SELECTED)))
+                                    .children({
+                                        #[cfg(any(
+                                            all(target_os = "ios", target_abi = "sim"),
+                                            test
+                                        ))]
+                                        {
+                                            is_selected.then(|| {
+                                                canvas(
+                                                    |_, _, _| (),
+                                                    move |bounds, _, _, _| {
+                                                        paint.borrow_mut().selected =
+                                                            Some(super::qa::rect(bounds));
+                                                    },
+                                                )
+                                                .absolute()
+                                                .inset_0()
+                                                .into_any_element()
+                                            })
+                                        }
+                                        #[cfg(not(any(
+                                            all(target_os = "ios", target_abi = "sim"),
+                                            test
+                                        )))]
+                                        {
+                                            None::<AnyElement>
+                                        }
+                                    })
+                                    .child(format!("Only {count} tabs here"))
+                                    .children(crate::qa_ax::mark(
+                                        crate::qa_ax::ids::PALETTE_MISSING_TABS,
+                                        format!("Only {count} tabs here"),
+                                    ))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        if let Some(session) = this.actions.palette.session.as_mut()
+                                        {
+                                            session.selected = Some(Selection::MissingTabs(number));
+                                            session.notice =
+                                                Some(format!("Only {count} tabs here"));
+                                        }
+                                        cx.notify();
+                                    })),
+                            );
+                        }
+                    }
                 }
             }
         } else {
-            list = list.child(div().px_4().py_3().child("Query is too long"));
+            let ranked = rank_matches(&rows, &query);
+            list = list.child(
+                div()
+                    .px_4()
+                    .py_2()
+                    .text_color(rgb(color::MUTED))
+                    .child("RESULTS"),
+            );
+            if ranked.is_empty() {
+                list = list.child(
+                    div()
+                        .px_4()
+                        .py_3()
+                        .child(format!("No command matches {query}")),
+                );
+            }
+            for index in ranked {
+                list = list.child(self.palette_row(&rows[index], selection, cx));
+            }
         }
         let (available, total) = super::model::counts(&rows);
-        let mut notice = session.notice.clone();
-        let notice = notice
-            .get_or_insert_with(|| "↑ ↓ move · Return runs · Esc closes".to_owned())
-            .clone();
-        let field = session.field.clone();
+        let notice = if session.ended {
+            ENDED.to_owned()
+        } else {
+            session.notice.clone().unwrap_or_else(|| HINT.to_owned())
+        };
+        let field = self.render_palette_field(session, cx);
         #[cfg(any(all(target_os = "ios", target_abi = "sim"), test))]
         let panel_paint = session.qa.clone();
         let host_kind = if self.terminal.core_mode {
@@ -306,7 +306,7 @@ impl Smoke {
                                 "Change in Settings › Input",
                             ))
                             .on_click(cx.listener(|this, _, window, cx| {
-                                this.retire_palette_in_window(cx);
+                                this.actions.palette.retire();
                                 this.actions.palette.last_close = Some("settings");
                                 this.settings_page = crate::settings_pages::Page::Input;
                                 this.begin_settings_modal(window, cx);
@@ -338,6 +338,47 @@ impl Smoke {
                 .child(panel)
                 .into_any_element(),
         )
+    }
+
+    fn render_palette_field(
+        &self,
+        session: &super::PaletteSession,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let look = Look {
+            placeholder: PLACEHOLDER,
+            size: text::NAME,
+            caret_inset: 12.,
+        };
+        let field = InputField::new(field::PALETTE, "palette-field", look)
+            .render(cx)
+            .relative()
+            .flex_none()
+            .h(px(metric::TOUCH))
+            .w_full()
+            .bg(rgb(0x3b4252))
+            .font_family("SauceCodePro Nerd Font Mono")
+            .children(crate::qa_ax::mark(
+                crate::qa_ax::ids::PALETTE_FIELD,
+                PLACEHOLDER,
+            ));
+        #[cfg(any(all(target_os = "ios", target_abi = "sim"), test))]
+        let field = {
+            let paint = session.qa.clone();
+            field.child(
+                canvas(
+                    |_, _, _| (),
+                    move |bounds, _, _, _| {
+                        paint.borrow_mut().field = Some(super::qa::rect(bounds));
+                    },
+                )
+                .absolute()
+                .inset_0(),
+            )
+        };
+        #[cfg(not(any(all(target_os = "ios", target_abi = "sim"), test)))]
+        let _ = session;
+        field.into_any_element()
     }
 
     fn palette_row(

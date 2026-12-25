@@ -327,7 +327,7 @@ jobs:
           #                       the mock peers' receipts (qa_ax_peer.rs)
           #   Added with #138 (sidebar search):
           #     search-check.py, test_search_check.py
-          #                       search-check.py drives the native search panel
+          #                       search-check.py drives the sidebar search panel
           #                       (just ios-search); shell/search*.rs is under shell/
           #   find and find_view (P13 search) stay out, as
           #   test_find_search_change_skips_it decides.

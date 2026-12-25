@@ -542,7 +542,7 @@ impl Smoke {
                     .on_mouse_down(
                         gpui::MouseButton::Left,
                         cx.listener(|this, event: &gpui::MouseDownEvent, window, cx| {
-                            if this.find.is_some() {
+                            if this.find.is_some() && !this.close_ended_find(window, cx) {
                                 return;
                             }
                             // A press outside an open link card only closes

@@ -759,12 +759,10 @@ fn the_key_band_ignores_vertical_swipes(cx: &mut TestAppContext) {
     );
 }
 
-/// While the native search panel is up (issue #138), a band press that began
-/// on the old layout changes nothing: Hide dismisses no keyboard, and a key
-/// sends no input.
+/// While the search panel is up (issue #138), its field has the keys: a band
+/// press that began on the old layout is one there, never at the terminal.
 #[gpui::test]
-fn band_presses_while_search_is_open_change_nothing(cx: &mut TestAppContext) {
-    use crate::shell::search::{SearchEvent, tests::fake::RecordedSearch};
+fn band_presses_while_search_is_open_are_the_panels(cx: &mut TestAppContext) {
     let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
     cx.simulate_resize(size(px(1376.), px(1032.)));
     let (client, replies) =
@@ -772,15 +770,6 @@ fn band_presses_while_search_is_open_change_nothing(cx: &mut TestAppContext) {
     view.update(cx, |app, _| install(app, client));
     wait_for_terminal(&view, cx);
     float_keyboard(&view, cx);
-    cx.update(|window, app| {
-        view.update(app, |view, cx| view.input_port.focus.focus(window, cx));
-    });
-    cx.run_until_parked();
-    let fake = RecordedSearch::default();
-    let presenter = fake.clone();
-    view.update(cx, |app, _| {
-        app.shell.search.set_presenter(Box::new(presenter))
-    });
     record_dismissals(cx);
     cx.update(|window, app| {
         view.update(app, |app, cx| {
@@ -788,7 +777,6 @@ fn band_presses_while_search_is_open_change_nothing(cx: &mut TestAppContext) {
             app.open_sidebar_search(anchor, window, cx);
         });
     });
-    fake.push(SearchEvent::Opened);
     cx.run_until_parked();
     assert!(
         view.update(cx, |app, _| app.search_open()),
@@ -796,8 +784,8 @@ fn band_presses_while_search_is_open_change_nothing(cx: &mut TestAppContext) {
     );
     cx.update(|window, app| {
         view.update(app, |app, cx| {
-            app.press_key_band(Action::Hide, window, cx);
             app.press_key_band(Action::Key("escape"), window, cx);
+            assert!(!app.search_open(), "Escape is not the panel's");
         });
     });
     cx.run_until_parked();

@@ -1,22 +1,27 @@
-#![cfg(any())] // PORTING: not adapted to the input port yet
-//! Opening the panel: the width rule, the refusals, the present error, and
-//! what the terminal gives up first (issue AC1, AC2, AC12, AC13, AC23).
+//! Opening the panel: how it is presented and where, the refusals, and what
+//! the terminal keeps of what was typed before (issue AC1, AC2, AC12, AC13).
 use super::*;
-use crate::shell::search::{PresentError, Presentation};
+use crate::shell::search::{Presentation, view::panel_bounds};
+use gpui::{Bounds, Pixels};
+
+fn presented(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> Presentation {
+    view.read_with(cx, |this, _| {
+        let session = this.shell.search.session.as_ref();
+        session.unwrap_or_else(|| panic!("no panel")).presentation
+    })
+}
 
 fn open_at(width: f32, cx: &mut TestAppContext) -> Presentation {
     let (view, _receipts, cx) = terminal_at(cx, "A", width);
-    let fake = install_fake(&view, cx);
     view.update_in(cx, |this, window, cx| {
         let anchor = this.search_anchor(point(px(10.), px(10.)));
         this.open_sidebar_search(anchor, window, cx);
     });
     cx.run_until_parked();
-    assert_eq!(fake.presents(), 1, "width {width}: nothing was presented");
-    fake.request().presentation
+    presented(&view, cx)
 }
 
-/// Below 352 pt of usable width the panel is a page sheet, at 352 pt and up a
+/// Below 352 pt of usable width the panel is a sheet, at 352 pt and up a
 /// popover (the host has no safe area).
 #[gpui::test]
 fn open_presentation_follows_the_compact_width(cx: &mut TestAppContext) {
@@ -25,68 +30,72 @@ fn open_presentation_follows_the_compact_width(cx: &mut TestAppContext) {
     assert_eq!(open_at(1200., cx), Presentation::Popover);
 }
 
+/// The kept filter is the field's text, with the caret behind it.
 #[gpui::test]
-fn open_request_carries_the_title_query_and_anchor(cx: &mut TestAppContext) {
+fn it_opens_with_the_kept_filter(cx: &mut TestAppContext) {
     let (view, _receipts, cx) = terminal(cx);
-    let fake = install_fake(&view, cx);
     view.update(cx, |this, cx| {
-        this.set_sidebar_filter("repo");
+        this.set_sidebar_filter("rep");
         cx.notify();
     });
     cx.run_until_parked();
-    opened(&view, &fake, cx);
-    let request = fake.request();
+    opened(&view, cx);
+    type_text(&view, cx, "o");
+    assert_eq!(filter(&view, cx), "repo");
+    for part in ["search-cancel", "search-field", "search-status"] {
+        assert!(cx.debug_bounds(part).is_some(), "{part} is not drawn");
+    }
+}
+
+fn anchor(x: f32, y: f32) -> Bounds<Pixels> {
+    Bounds::new(point(px(x), px(y)), size(px(44.), px(44.)))
+}
+
+/// Over the magnifier, inside the window and above the keyboard.
+#[gpui::test]
+fn the_popover_is_over_the_magnifier(cx: &mut TestAppContext) {
+    let (view, _receipts, cx) = terminal(cx);
+    opened(&view, cx);
     let magnifier = cx
         .debug_bounds("sidebar-search")
         .unwrap_or_else(|| panic!("magnifier"));
-    assert_eq!(
-        request.anchor, magnifier,
-        "the popover is not anchored at the magnifier"
-    );
-    assert_eq!(request.title, "Search spaces and agents");
-    assert_eq!(request.cancel_label, "Cancel");
-    assert_eq!(request.cancel_accessibility_label, "Cancel search");
-    assert_eq!(request.placeholder, "Name or host");
-    assert_eq!(request.query, "repo", "the kept filter is the field's text");
-    assert_eq!((request.width, request.height), (360., 560.));
-    assert_eq!(request.presentation, Presentation::Popover);
+    let panel = cx
+        .debug_bounds("search-panel")
+        .unwrap_or_else(|| panic!("panel"));
+    assert_eq!(panel.size, size(px(360.), px(560.)));
+    assert!(panel.contains(&magnifier.center()), "{panel:?}");
+
+    let usable = (0., 24., 1366., 502.);
+    let above_keyboard = panel_bounds(Presentation::Popover, anchor(800., 40.), usable);
+    assert_eq!(above_keyboard.center().x, px(822.));
+    assert!(above_keyboard.top() >= px(24.) && above_keyboard.bottom() <= px(526.));
+    let edge = panel_bounds(Presentation::Popover, anchor(1350., 900.), usable);
+    assert!(edge.right() <= px(1366.) && edge.bottom() <= px(526.));
+    let sheet = panel_bounds(Presentation::Sheet, anchor(0., 0.), (0., 24., 340., 500.));
+    assert_eq!((sheet.left(), sheet.right()), (px(0.), px(340.)));
+    assert_eq!(sheet.bottom(), px(524.));
 }
 
 /// The compact layout's panel header has the magnifier too.
 #[gpui::test]
 fn open_from_the_compact_header(cx: &mut TestAppContext) {
     let (view, _receipts, cx) = terminal_at(cx, "A", 340.);
-    let fake = install_fake(&view, cx);
-    let menu = cx
-        .debug_bounds("shell-compact-menu")
-        .unwrap_or_else(|| panic!("fixture: the compact menu button"));
-    cx.simulate_click(menu.center(), Modifiers::none());
-    cx.run_until_parked();
+    tap(cx, "shell-compact-menu");
     assert!(
         cx.debug_bounds("shell-compact-sidebar").is_some(),
         "fixture: the compact sidebar panel is open"
     );
-    opened(&view, &fake, cx);
-    assert_eq!(fake.request().presentation, Presentation::Sheet);
+    opened(&view, cx);
+    assert_eq!(presented(&view, cx), Presentation::Sheet);
 }
 
-fn refused(
-    view: &Entity<Smoke>,
-    fake: &RecordedSearch,
-    cx: &mut VisualTestContext,
-    name: &str,
-    reason: &str,
-) {
+fn refused(view: &Entity<Smoke>, cx: &mut VisualTestContext, name: &str, reason: &str) {
     view.update(cx, |this, _| this.terminal.live.status.clear());
     view.update_in(cx, |this, window, cx| {
         this.open_sidebar_search(this.search_anchor(point(px(1.), px(1.))), window, cx);
     });
     cx.run_until_parked();
-    assert_eq!(fake.presents(), 0, "{name}: the panel opened");
-    assert!(
-        phase(view, cx).is_none(),
-        "{name}: a session was registered"
-    );
+    assert!(!is_open(view, cx), "{name}: the panel opened");
     assert_eq!(
         status(view, cx),
         reason,
@@ -99,27 +108,27 @@ fn refused(
 #[gpui::test]
 fn open_refused_over_sheets(cx: &mut TestAppContext) {
     let (view, _receipts, cx) = terminal(cx);
-    let fake = install_fake(&view, cx);
     view.update(cx, |this, _| this.settings_modal = true);
-    refused(&view, &fake, cx, "settings", "Close the sheet first");
+    refused(&view, cx, "settings", "Close the sheet first");
     view.update(cx, |this, _| {
         this.settings_modal = false;
         this.shell.hosts_sheet.open_list();
+        this.shell.hosts_sheet.over_terminal = true;
         assert!(
             this.hosts_sheet_modal(),
             "fixture: Hosts covers the terminal"
         );
     });
-    refused(&view, &fake, cx, "hosts", "Close the sheet first");
+    refused(&view, cx, "hosts", "Close the sheet first");
     view.update(cx, |this, cx| {
         this.shell.hosts_sheet = Default::default();
         this.open_new_space(cx);
         assert!(this.new_space_open(), "fixture: New space is open");
     });
-    refused(&view, &fake, cx, "new space", "Close the sheet first");
+    refused(&view, cx, "new space", "Close the sheet first");
 }
 
-/// Find has its own GPUI field: the panel does not open over it.
+/// Find has its own field: the panel does not open over it.
 #[gpui::test]
 fn open_refused_over_find(cx: &mut TestAppContext) {
     let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
@@ -138,126 +147,59 @@ fn open_refused_over_find(cx: &mut TestAppContext) {
         "the Find-capable peer did not become ready",
         |this| crate::find_view::available(&this.terminal),
     );
-    let fake = install_fake(&view, cx);
     view.update_in(cx, |this, window, cx| this.open_find(window, cx));
     cx.run_until_parked();
     assert!(
         view.read_with(cx, |this, _| this.find.is_some()),
         "fixture: Find is open"
     );
-    refused(&view, &fake, cx, "find", "Close Find first");
+    refused(&view, cx, "find", "Close Find first");
 }
 
-/// A second tap while the panel is up presents nothing more.
+/// Opening it once more keeps the panel and what is typed in it.
 #[gpui::test]
-fn second_tap_does_not_present_again(cx: &mut TestAppContext) {
+fn a_second_opening_changes_nothing(cx: &mut TestAppContext) {
     let (view, _receipts, cx) = terminal(cx);
-    let fake = install_fake(&view, cx);
-    opened(&view, &fake, cx);
-    tap_magnifier(cx);
-    assert_eq!(fake.presents(), 1, "a second panel was presented");
-    assert_eq!(phase(&view, cx), Some(Phase::Open));
+    opened(&view, cx);
+    type_text(&view, cx, "rep");
+    view.update_in(cx, |this, window, cx| {
+        this.open_sidebar_search(this.search_anchor(point(px(1.), px(1.))), window, cx);
+    });
+    type_text(&view, cx, "o");
+    assert_eq!(filter(&view, cx), "repo");
 }
 
-/// The SDK refused the presentation: no session, the reason in the status
-/// line, and the terminal takes keys as before.
+/// A composition the terminal held when the panel opened is the terminal's:
+/// it arrives there once, and the panel starts without it.
 #[gpui::test]
-fn present_error_leaves_no_session(cx: &mut TestAppContext) {
+fn a_composition_stays_with_the_terminal(cx: &mut TestAppContext) {
     let (view, receipts, cx) = terminal(cx);
-    let fake = install_fake(&view, cx);
-    fake.0.borrow_mut().refuse = Some(PresentError::RetirementInProgress);
-    tap_magnifier(cx);
-    assert_eq!(fake.presents(), 1, "fixture: present was called");
-    assert!(
-        phase(&view, cx).is_none(),
-        "a refused present left a session"
-    );
-    assert_eq!(
-        status(&view, cx),
-        PresentError::RetirementInProgress.reason()
-    );
-    typed_once(&view, &receipts, cx, "w1:p1", "x");
-}
-
-/// A composition the terminal held when the panel opened is discarded, not
-/// sent; the next key after the panel closed reaches the terminal once.
-#[gpui::test]
-fn composition_discarded_at_open(cx: &mut TestAppContext) {
-    let (view, receipts, cx) = terminal(cx);
-    let fake = install_fake(&view, cx);
     mark_text(&view, cx, "にほ");
     assert!(
-        view.read_with(cx, |this, _| !this
-            .terminal
-            .input
-            .composition
-            .text
-            .is_empty()),
+        view.read_with(cx, |this, _| this.composing_at_terminal()),
         "fixture: the terminal holds a composition"
     );
-    opened(&view, &fake, cx);
-    assert!(
-        view.read_with(cx, |this, _| this
-            .terminal
-            .input
-            .composition
-            .text
-            .is_empty()),
-        "the composition survived the open"
-    );
-    assert!(
-        sent(&view, &receipts, cx).is_empty(),
-        "the composition was sent"
-    );
-    close(
-        &fake,
-        cx,
-        super::super::DismissReason::Return,
-        super::super::Restored::Text,
-    );
-    typed_once(&view, &receipts, cx, "w1:p1", "z");
-}
-
-type Gate = std::sync::Arc<std::sync::Mutex<(bool, Option<std::task::Waker>)>>;
-
-/// Holds a Paste's completion until `release`.
-fn completion_gate(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> Gate {
-    let gate: Gate = Default::default();
-    let waiting = gate.clone();
-    let task = cx
-        .background_executor
-        .spawn(std::future::poll_fn(move |cx| {
-            let mut g = waiting.lock().unwrap_or_else(|e| e.into_inner());
-            if g.0 {
-                std::task::Poll::Ready(())
-            } else {
-                g.1 = Some(cx.waker().clone());
-                std::task::Poll::Pending
-            }
-        }));
-    view.update(cx, |this, _| {
-        this.input_port.pastes.completion_gate = Some(task)
+    view.update_in(cx, |this, window, cx| {
+        let anchor = this.search_anchor(point(px(1.), px(1.)));
+        this.open_sidebar_search(anchor, window, cx);
+        // UIKit still says the end of it, before it hears of the change.
+        this.replace_text_in_range(None, "にほ", window, cx);
     });
-    gate
-}
-
-fn release(gate: &Gate) {
-    let mut g = gate.lock().unwrap_or_else(|e| e.into_inner());
-    g.0 = true;
-    if let Some(waker) = g.1.take() {
-        waker.wake();
-    }
+    cx.run_until_parked();
+    assert!(is_open(&view, cx), "fixture: the panel is open");
+    assert_eq!(filter(&view, cx), "", "it reached the panel's field");
+    assert_eq!(
+        sent(&view, &receipts, cx),
+        ["w1:p1: TextCommit(\"にほ\")"],
+        "the composition was lost, or came twice"
+    );
+    tap(cx, "search-cancel");
+    typed_once(&view, &receipts, cx, "w1:p1", "z");
 }
 
 fn start_paste(view: &Entity<Smoke>, cx: &mut VisualTestContext, text: &str) {
     cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.into()));
-    let view = view.clone();
-    cx.update(|window, cx| {
-        view.update(cx, |this, cx| {
-            this.input_port.focus.focus(window, cx);
-            this.start_paste(false, cx);
-        });
-    });
+    view.update_in(cx, |this, _, cx| this.start_paste(false, cx));
     cx.run_until_parked();
 }
 
@@ -265,44 +207,33 @@ fn pastes(events: &[String]) -> usize {
     events.iter().filter(|e| e.contains("Paste(")).count()
 }
 
-/// A Paste prepared before the panel opened is dropped at its completion
-/// (Herdr 1; Herdr 2 is a cancel source in `core::image_tests`).
+/// A Paste asked for at the terminal is the terminal's, whatever opened
+/// while it was prepared.
 #[gpui::test]
-fn paste_prepared_before_open_dropped(cx: &mut TestAppContext) {
+fn a_paste_prepared_before_the_open_arrives_once(cx: &mut TestAppContext) {
     let (view, receipts, cx) = terminal(cx);
-    let fake = install_fake(&view, cx);
-    let gate = completion_gate(&view, cx);
+    let (gate, publication) = crate::handoff::AsyncPublicationGate::new();
+    view.update(cx, |this, _| {
+        this.input_port.pastes.publication_gate = Some(gate);
+    });
     start_paste(&view, cx, "prepared-before-open");
-    assert_eq!(
-        view.read_with(cx, |this, _| this.input_port.pastes.running),
-        1,
-        "fixture: the Paste is being prepared"
-    );
-    let serial = view.read_with(cx, |this, _| this.handoff.serial);
-    opened(&view, &fake, cx);
-    assert_ne!(
-        view.read_with(cx, |this, _| this.handoff.serial),
-        serial,
-        "the open did not cancel the Paste"
-    );
-    assert!(view.read_with(cx, |this, _| this.handoff.stamp.is_none()));
-    release(&gate);
+    wait(&view, cx, "the Paste is being prepared", |this| {
+        this.input_port.pastes.running == 1
+    });
+    opened(&view, cx);
+    publication.release();
     wait(&view, cx, "the Paste worker did not finish", |this| {
         this.input_port.pastes.running == 0
     });
-    assert_eq!(
-        pastes(&sent(&view, &receipts, cx)),
-        0,
-        "the prepared Paste was sent"
-    );
+    assert_eq!(pastes(&sent(&view, &receipts, cx)), 1);
+    assert_eq!(filter(&view, cx), "");
 }
 
-/// A Paste started while the panel is up finds no stamp and sends nothing.
+/// A terminal Paste asked for while the panel is up has no terminal to go to.
 #[gpui::test]
 fn paste_started_while_open_sends_nothing(cx: &mut TestAppContext) {
     let (view, receipts, cx) = terminal(cx);
-    let fake = install_fake(&view, cx);
-    opened(&view, &fake, cx);
+    opened(&view, cx);
     start_paste(&view, cx, "while-open");
     assert_eq!(
         view.read_with(cx, |this, _| this.input_port.pastes.running),
@@ -315,12 +246,11 @@ fn paste_started_while_open_sends_nothing(cx: &mut TestAppContext) {
     );
 }
 
-/// A Paste that went out before the panel opened arrives once, and the open
-/// sends it again neither then nor after the restore.
+/// A Paste that went out before the panel opened arrives once, and neither
+/// the open nor the close sends it again.
 #[gpui::test]
 fn paste_sent_before_open_once(cx: &mut TestAppContext) {
     let (view, receipts, cx) = terminal(cx);
-    let fake = install_fake(&view, cx);
     start_paste(&view, cx, "sent-before-open");
     wait(&view, cx, "the Paste worker did not finish", |this| {
         this.input_port.pastes.running == 0
@@ -331,13 +261,8 @@ fn paste_sent_before_open_once(cx: &mut TestAppContext) {
         1,
         "fixture: the Paste was sent: {before:?}"
     );
-    opened(&view, &fake, cx);
-    close(
-        &fake,
-        cx,
-        super::super::DismissReason::Return,
-        super::super::Restored::Text,
-    );
+    opened(&view, cx);
+    tap(cx, "search-cancel");
     assert_eq!(
         pastes(&sent(&view, &receipts, cx)),
         0,
