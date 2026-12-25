@@ -16,12 +16,13 @@ use sheprd_client::protocol::{CellData, FrameData, PaneSurfaceFrame};
 use std::ops::{Range, RangeInclusive};
 
 mod copy;
+mod file;
 mod hover;
 mod list;
 pub(crate) mod localhost;
 pub(crate) mod menu;
 mod open;
-mod plain;
+pub(crate) mod plain;
 mod preview;
 #[cfg(any(test, all(target_os = "ios", target_abi = "sim")))]
 pub(crate) mod qa;

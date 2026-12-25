@@ -28,6 +28,8 @@ pub(crate) enum KeyOwner {
     ComposeSheet,
     PaneMap,
     Changes,
+    /// Files of the host (`files_sheet.rs`).
+    FilesSheet,
 }
 
 impl Smoke {
@@ -42,6 +44,8 @@ impl Smoke {
             KeyOwner::ComposeSheet
         } else if self.changes_open() {
             KeyOwner::Changes
+        } else if self.files_sheet_open() {
+            KeyOwner::FilesSheet
         } else if self.new_space_open() {
             KeyOwner::NewSpaceSheet
         } else if self.close_question_open() {
@@ -75,14 +79,15 @@ impl Smoke {
     }
 
     /// Whether typed text (IME, `insertText:`) belongs to the terminal: a
-    /// terminal is open and neither Hosts, the forward sheet, Compose, Changes nor New
-    /// space covers it.
+    /// terminal is open and neither Hosts, the forward sheet, Compose, Changes, a file
+    /// of the host nor New space covers it.
     pub(crate) fn terminal_owns_text_input(&self) -> bool {
         self.terminal.open
             && !self.hosts_sheet_modal()
             && !self.forward_sheet_open()
             && !self.compose_open()
             && !self.changes_open()
+            && !self.files_sheet_open()
             && !self.new_space_open()
             && !self.close_question_open()
             && !self.pane_map_open()
@@ -99,8 +104,9 @@ impl Smoke {
         window.notify_text_input_changed(&self.terminal_focus);
     }
 
-    /// The forward sheet opened (issue 140): its port field takes the
-    /// window focus and the terminal's input goes away, as for Hosts.
+    /// The forward sheet (issue 140) or the files sheet opened: its port
+    /// field, or the sheet itself, takes the window focus and the terminal's
+    /// input goes away, as for Hosts.
     pub(crate) fn hand_keys_to_forward_sheet(
         &mut self,
         field: &gpui::FocusHandle,
@@ -118,6 +124,16 @@ impl Smoke {
         cx: &mut Context<Self>,
     ) {
         self.hand_keys_to_field(KeyOwner::ComposeSheet, field, window, cx);
+    }
+
+    /// The files sheet opened: it takes the keys itself.
+    pub(crate) fn hand_keys_to_files_sheet(
+        &mut self,
+        sheet: &gpui::FocusHandle,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.hand_keys_to_field(KeyOwner::FilesSheet, sheet, window, cx);
     }
 
     fn hand_keys_to_field(

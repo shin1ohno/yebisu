@@ -170,7 +170,13 @@ impl Smoke {
                 );
                 let picked = selection == Some(Selection::Telnet);
                 let telnet = self.palette_telnet_row(&query, picked, cx);
-                if ranked.is_empty() && found.is_empty() && telnet.is_none() && links.is_empty() {
+                let files = super::host_files::found(&query);
+                if ranked.is_empty()
+                    && found.is_empty()
+                    && telnet.is_none()
+                    && links.is_empty()
+                    && !files
+                {
                     let none = super::telnet::usage(&query)
                         .map_or_else(|| format!("No command matches {query}"), str::to_owned);
                     list = list.child(div().px_4().py_3().child(none));
@@ -183,6 +189,10 @@ impl Smoke {
                     let row = panels.get(index);
                     list =
                         list.children(row.map(|row| self.palette_panel(index, row, selection, cx)));
+                }
+                if files {
+                    let picked = selection == Some(Selection::Files);
+                    list = list.child(self.palette_files_row(picked, cx));
                 }
                 list = list.children(links);
             }

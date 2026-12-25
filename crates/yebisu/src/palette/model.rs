@@ -18,6 +18,8 @@ pub(crate) enum Selection {
     Panel(usize),
     /// A link on the screen, by its place in the session's list.
     Link(u16),
+    /// The folder of the focused terminal (`host_files.rs`).
+    Files,
 }
 
 /// A mod's panel in the palette: it opens or closes like a command.

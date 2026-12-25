@@ -44,7 +44,7 @@ fn record(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> Rc<RefCell<Calls>
 }
 
 /// Edits the shown surface, in the drawn copy and the reader's mailbox.
-fn edit_surface(
+pub(super) fn edit_surface(
     view: &Entity<Smoke>,
     cx: &mut VisualTestContext,
     edit: impl FnOnce(&mut sheprd_client::protocol::PaneSurfaceFrame),
@@ -253,7 +253,12 @@ fn t5_disallowed_targets_never_open(cx: &mut TestAppContext) {
             Some(destination.as_str()),
             "{named}"
         );
-        tap_button(cx, "url-card-open");
+        // A path offers the file on its host instead (#958).
+        if card.names_path() {
+            assert!(cx.debug_bounds("url-card-open").is_none(), "{named}");
+        } else {
+            tap_button(cx, "url-card-open");
+        }
         assert_eq!(cx.opened_url(), None, "{named} opened");
         tap_button(cx, "url-card-cancel");
         edit_surface(&view, cx, |surface| {

@@ -4,7 +4,9 @@
 //! press, inside the terminal's bounds, and reserves no layout height. It is
 //! a front layer: presses and scrolls on it never reach the terminal.
 use super::{
+    Refusal,
     copy::Copies,
+    file::FILE_LABEL,
     terminal::GO_LABEL,
     touch::{Card, Phase, Proof},
 };
@@ -93,6 +95,13 @@ pub(crate) fn heading(card: &Card) -> String {
         (Proof::Terminal(_), Phase::Holding) => "Lift your finger, then tap Go to Terminal".into(),
         (Proof::Terminal(_), _) => "Go to this terminal?".into(),
         (Proof::Resolving, _) => "Checking where the address ends…".into(),
+        (Proof::Refused(Refusal::Path), Phase::Holding) => {
+            "Lift your finger, then tap Show File".into()
+        }
+        (Proof::Refused(Refusal::Path), _) => card
+            .file_problem()
+            .unwrap_or("Show this file of the host?")
+            .into(),
         (Proof::Refused(refusal), _) => refusal.reason(),
         (Proof::Proven(_), Phase::Holding) => "Lift your finger, then tap Open in Browser".into(),
         (Proof::Proven(_), _) => "Open this address in the browser?".into(),
@@ -130,6 +139,7 @@ impl Smoke {
         };
         let (act, ready) = match &card.proof {
             Proof::Terminal(_) => (CardButton::Go, card.ready_terminal().is_some()),
+            _ if card.names_path() => (CardButton::File, card.ready_file()),
             _ => (CardButton::Open, ready),
         };
         let copy = match card.copies() {
@@ -177,6 +187,17 @@ impl Smoke {
                     .text_points(text::SECONDARY)
                     .child(target.unwrap_or_default()),
             )
+            .children(card.machine.as_ref().map(|machine| {
+                div()
+                    .debug_selector(|| "url-card-machine".into())
+                    .text_points(text::SMALL)
+                    .text_color(rgb(color::YELLOW))
+                    .truncate()
+                    .child(format!(
+                        "The link names another machine: {}",
+                        drawn(machine)
+                    ))
+            }))
             .children(card.label.as_ref().map(|label| {
                 div()
                     .debug_selector(|| "url-card-label".into())
@@ -220,16 +241,25 @@ fn card_row() -> gpui::Div {
 enum CardButton {
     Open,
     Go,
+    File,
     CopyLink,
     CopyPath,
     CopyPaste,
     Cancel,
 }
 
+impl CardButton {
+    /// The card's main action.
+    fn acts(self) -> bool {
+        matches!(self, Self::Open | Self::Go | Self::File)
+    }
+}
+
 fn card_button(kind: CardButton, token: u64, enabled: bool, cx: &mut Context<Smoke>) -> AnyElement {
     let (id, label) = match kind {
         CardButton::Open => ("url-card-open", OPEN_LABEL),
         CardButton::Go => ("url-card-go", GO_LABEL),
+        CardButton::File => ("url-card-file", FILE_LABEL),
         CardButton::CopyLink => ("url-card-copy-link", COPY_LINK_LABEL),
         CardButton::CopyPath => ("url-card-copy-path", COPY_PATH_LABEL),
         CardButton::CopyPaste => ("url-card-copy-paste", COPY_PASTE_LABEL),
@@ -239,6 +269,7 @@ fn card_button(kind: CardButton, token: u64, enabled: bool, cx: &mut Context<Smo
     let mark = match kind {
         CardButton::Open => crate::qa_ax::mark(crate::qa_ax::ids::URL_CARD_OPEN, OPEN_LABEL),
         CardButton::Go => crate::qa_ax::mark(crate::qa_ax::ids::URL_CARD_GO, GO_LABEL),
+        CardButton::File => crate::qa_ax::mark(crate::qa_ax::ids::URL_CARD_FILE, FILE_LABEL),
         CardButton::CopyLink | CardButton::CopyPath => {
             crate::qa_ax::mark(crate::qa_ax::ids::URL_CARD_COPY, label)
         }
@@ -262,16 +293,14 @@ fn card_button(kind: CardButton, token: u64, enabled: bool, cx: &mut Context<Smo
         .justify_center()
         .rounded(radius::of(radius::CONTROL))
         .font_weight(weight::MEDIUM)
-        .bg(rgb(
-            if matches!(kind, CardButton::Open | CardButton::Go) && enabled {
-                color::SLATE
-            } else {
-                color::SURFACE
-            },
-        ))
+        .bg(rgb(if kind.acts() && enabled {
+            color::SLATE
+        } else {
+            color::SURFACE
+        }))
         .text_color(rgb(match (kind, enabled) {
             (_, false) => color::DISABLED,
-            (CardButton::Open | CardButton::Go, true) => color::ACCENT,
+            (kind, true) if kind.acts() => color::ACCENT,
             _ => color::TEXT,
         }))
         .child(label)
@@ -279,6 +308,7 @@ fn card_button(kind: CardButton, token: u64, enabled: bool, cx: &mut Context<Smo
             button.on_click(cx.listener(move |this, _, window, cx| match kind {
                 CardButton::Open => this.url_card_open(token, window, cx),
                 CardButton::Go => this.url_card_go(token, window, cx),
+                CardButton::File => this.url_card_file(token, window, cx),
                 CardButton::CopyLink | CardButton::CopyPath => {
                     this.url_card_copy(token, window, cx)
                 }

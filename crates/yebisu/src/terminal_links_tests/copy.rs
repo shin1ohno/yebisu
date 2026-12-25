@@ -231,6 +231,26 @@ fn issue_426_copy_path_goes_on_from_the_programs_folder(cx: &mut TestAppContext)
 }
 
 #[test]
+fn issue_452_the_line_after_a_path_is_read() {
+    use crate::terminal_links::copy::line;
+    for (text, want) in [
+        ("a.rs:12", Some(12)),
+        ("a.rs:12:3", Some(12)),
+        ("a.rs#L12", Some(12)),
+        ("a.rs#L12-L20", Some(12)),
+        ("a.rs#L12C3", Some(12)),
+        ("a.rs#L-", None),
+        ("file:///a.rs#L12", Some(12)),
+        ("file:///a.rs#12", Some(12)),
+        ("file:///a.rs:12", Some(12)),
+        ("a.rs", None),
+        ("a#b", None),
+    ] {
+        assert_eq!(line(text), want, "{text}");
+    }
+}
+
+#[test]
 fn issue_426_a_path_is_read_as_its_host_would() {
     let folder = Some("/home/me/project/");
     for (text, folder, want) in [
@@ -243,6 +263,10 @@ fn issue_426_a_path_is_read_as_its_host_would() {
         ("src/c.rs:12", None, Some("src/c.rs")),
         ("src/c.rs", Some("relative"), Some("src/c.rs")),
         ("file:///tmp/a%20b", None, Some("/tmp/a b")),
+        ("file:///src/a.rs#L12", None, Some("/src/a.rs")),
+        ("file:///src/a.rs:12", None, Some("/src/a.rs")),
+        ("/src/a.rs#L12", None, Some("/src/a.rs")),
+        ("/src/notes#12", None, Some("/src/notes#12")),
         ("file://devbox/tmp/a", folder, Some("/tmp/a")),
         // A line break would run in a shell once pasted.
         ("file:///tmp/a%0Areboot", folder, None),

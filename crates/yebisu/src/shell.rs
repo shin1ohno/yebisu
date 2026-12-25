@@ -20,6 +20,7 @@ pub(crate) mod entry_move;
 pub(crate) mod entry_points;
 #[cfg(test)]
 pub(crate) mod field_mark_tests;
+pub(crate) mod files_sheet;
 pub(crate) mod filter;
 pub(crate) mod fit;
 pub(crate) mod footer;
@@ -189,6 +190,7 @@ pub(crate) struct ShellState {
     pub(crate) forward_sheet: forward_sheet::ForwardSheetState,
     pub(crate) changes: changes::ChangesState,
     pub(crate) resume_offer: resume_offer::ResumeOfferState,
+    pub(crate) files_sheet: files_sheet::FilesSheetState,
     /// Herdr 2's Close Pane question and Resize mode (N panes).
     pub(crate) panes: pane_controls::PaneControlsState,
     /// The question before a tab or a terminal closes (F25, F26).

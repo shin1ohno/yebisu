@@ -148,7 +148,8 @@ No new feel variant was found. Native Copy is enabled only for a nonempty termin
 selection; Paste is enabled for a focused, ready destination when no paste worker
 is active, regardless of software/hardware keyboard mode. This is correctness
 state, not a new preference. Cut keeps D3 copy-only semantics. Select All was
-unavailable; since issue 2100 an open edit menu offers it.
+unavailable; since issue 2100 an open edit menu offers it, and since issue 871 it
+takes the history too, as Command-A does.
 
 ## SH1-152
 

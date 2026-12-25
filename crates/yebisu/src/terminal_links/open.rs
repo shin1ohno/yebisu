@@ -24,7 +24,7 @@ impl Smoke {
     pub(crate) fn command_press(
         &mut self,
         event: &MouseDownEvent,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
         // The window's Command counts only while the keyboard has spoken
@@ -71,6 +71,9 @@ impl Smoke {
             }) => {
                 let whole = (!continued.is_empty()).then_some(url.as_str());
                 self.open_web_link(&url, whole, cx)
+            }
+            Some(ref link) if super::file::names_path(link) => {
+                self.command_path(event.position, window, cx);
             }
             Some(Link {
                 target: Target::Refused(refusal),
@@ -170,12 +173,15 @@ impl Smoke {
     }
 
     pub(super) fn refuse_link(&mut self, refusal: &Refusal) {
-        let reason = refusal.reason();
+        self.refuse_link_as(&refusal.reason());
+    }
+
+    pub(super) fn refuse_link_as(&mut self, reason: &str) {
         crate::qa_ax::count("url_refused");
         crate::qa_ax::report("url_refused_last", || serde_json::json!(reason));
         self.observation
             .record(serde_json::json!({"kind": "url-refused", "reason": reason}));
-        self.link_status(reason);
+        self.link_status(reason.into());
     }
 }
 
