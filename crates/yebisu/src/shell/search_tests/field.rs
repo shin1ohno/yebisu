@@ -13,8 +13,8 @@ fn every_way_to_type_reaches_the_field_once(cx: &mut TestAppContext) {
     type_text(&view, cx, "b");
     mark_text(&view, cx, "か");
     type_text(&view, cx, "蚊");
-    cx.simulate_keystrokes("cmd-v backspace cmd-v cmd-b cmd-f tab up");
-    cx.run_until_parked();
+    let keys = "cmd-v backspace cmd-v cmd-b cmd-f tab up";
+    crate::input_port::tests::support::press_keys(&view, cx, keys);
     assert_eq!(filter(&view, cx), "ab蚊d");
     view.read_with(cx, |this, _| {
         assert_eq!(this.sidebar_user_mode(), sidebar);

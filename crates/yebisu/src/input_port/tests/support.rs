@@ -213,40 +213,23 @@ impl Desk<'_> {
     /// asked, UIKit marks the accent inside the press, and the app hears of
     /// the release.
     pub(crate) fn accent(&mut self, key: &str, accent: &str) {
-        self.view.update(self.cx, |this, _| {
-            this.shell.fit.hardware_keyboard_attached = true;
-        });
-        self.keys_down(1);
+        keys_down(&self.view, self.cx, 1);
         self.dead_key(key);
         self.mark(accent);
         self.release(key);
     }
-    /// How many keys UIKit's view knows to be down.
-    fn keys_down(&mut self, keyed: usize) {
-        self.view.update(self.cx, |this, _| {
-            this.input_port.view = Some(View {
-                responder: true,
-                keyed,
-                complete: true,
-            });
-        });
-    }
     fn release(&mut self, key: &str) {
-        self.keys_down(0);
         let keystroke = Keystroke {
             key: key.into(),
             key_char: None,
             modifiers: Modifiers::default(),
         };
-        self.cx.update(|window, cx| {
-            window.dispatch_event(PlatformInput::KeyUp(KeyUpEvent { keystroke }), cx);
-        });
-        self.cx.run_until_parked();
+        release(&self.view, self.cx, keystroke);
     }
     /// A press whose text is not what the key types alone, as after a dead
     /// key, when UIKit puts the accent on the letter.
     pub(crate) fn press_with_text(&mut self, key: &str, text: &str) {
-        self.keys_down(1);
+        keys_down(&self.view, self.cx, 1);
         let event = KeyDownEvent {
             keystroke: Keystroke {
                 key: key.into(),
@@ -417,6 +400,40 @@ pub(crate) fn popup(live: &mut Live, id: Option<&str>) {
             pixel_height: 0,
         })
     });
+}
+
+/// How many keys of a hardware keyboard UIKit's view knows to be down.
+fn keys_down(view: &Entity<Smoke>, cx: &mut VisualTestContext, keyed: usize) {
+    view.update(cx, |this, _| {
+        this.shell.fit.hardware_keyboard_attached = true;
+        this.input_port.view = Some(View {
+            responder: true,
+            keyed,
+            complete: true,
+        });
+    });
+}
+
+fn release(view: &Entity<Smoke>, cx: &mut VisualTestContext, keystroke: Keystroke) {
+    keys_down(view, cx, 0);
+    cx.update(|window, cx| {
+        window.dispatch_event(PlatformInput::KeyUp(KeyUpEvent { keystroke }), cx);
+    });
+    cx.run_until_parked();
+}
+
+/// Keys of a hardware keyboard, one after the other, each with its release.
+/// `simulate_keystrokes` has none, and to the app its keys are UIKit's own.
+pub(crate) fn press_keys(view: &Entity<Smoke>, cx: &mut VisualTestContext, keys: &'static str) {
+    for key in keys.split(' ') {
+        let keystroke = Keystroke::parse(key)
+            .unwrap_or_else(|e| panic!("key {key}: {e}"))
+            .with_simulated_ime();
+        keys_down(view, cx, 1);
+        cx.update(|window, cx| window.dispatch_keystroke(keystroke.clone(), cx));
+        cx.run_until_parked();
+        release(view, cx, keystroke);
+    }
 }
 
 /// Taps `element`, as a finger does.

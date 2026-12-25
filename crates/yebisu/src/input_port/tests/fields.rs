@@ -1,5 +1,5 @@
 //! The one text field, in the sheet that has it first: Add host.
-use super::support::{Desk, terminal};
+use super::support::{Desk, press_keys, terminal};
 use crate::{
     app::Smoke,
     input_port::world::field::{HOST, SMOKE},
@@ -171,7 +171,7 @@ fn an_accent_is_drawn_at_the_caret_of_its_field(cx: &mut TestAppContext) {
     assert_eq!(host(&mut desk), "cafés");
     assert_eq!(drawn(&mut desk).as_deref(), Some("cafés"));
     desk.accent("'", "´");
-    desk.press("cmd-,"); // the field keeps it when it loses the cursor
-    desk.press("escape");
+    // The field keeps it when it loses the cursor to a key.
+    press_keys(&desk.view, desk.cx, "cmd-, escape");
     assert_eq!(host(&mut desk), "café´s");
 }

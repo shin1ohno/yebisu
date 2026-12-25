@@ -682,9 +682,8 @@ impl Smoke {
 
     /// Closes the tab `id` without focusing it first (S-9: × closes and does
     /// not select). It takes the same path as `run_action`'s Close tab: the
-    /// input transition (native text retirement), the Settings fence, the
-    /// handoff cleanup, and the suspended / version-mismatch refusals.
-
+    /// Settings fence, the handoff cleanup, and the suspended /
+    /// version-mismatch refusals.
     pub(crate) fn close_tab_by_id(
         &mut self,
         host: &str,

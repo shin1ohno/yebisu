@@ -1,5 +1,5 @@
 //! Keys, text and compositions at the terminal.
-use super::support::{Desk, terminal};
+use super::support::{Desk, press_keys, terminal};
 use gpui::{EntityInputHandler as _, TestAppContext, px, size};
 
 #[gpui::test]
@@ -171,9 +171,9 @@ fn an_accent_waits_at_the_cursor_for_the_next_key(cx: &mut TestAppContext) {
     desk.press_with_text("e", "é");
     open(&mut desk, "");
     desk.accent("'", "´");
-    desk.press("left");
+    press_keys(&desk.view, desk.cx, "left");
     desk.accent("'", "´");
-    desk.press("backspace");
+    press_keys(&desk.view, desk.cx, "backspace");
     open(&mut desk, "");
     desk.press("a");
     assert_eq!(

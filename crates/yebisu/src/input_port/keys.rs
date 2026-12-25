@@ -102,7 +102,8 @@ impl Smoke {
         cx: &mut Context<Self>,
     ) {
         self.before_input(window, cx);
-        self.input_port.core.toggle_latch(mods);
+        let (_, effects) = self.input_port.core.toggle_latch(mods);
+        self.carry_out(effects, Some(window), cx);
         cx.notify();
     }
 
