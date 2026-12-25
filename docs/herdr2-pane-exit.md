@@ -28,6 +28,21 @@ split disappears and its neighbour fills the tab, and the last pane of a tab
 keeps its final screen with `ended: 1` in the status line instead of the
 host turning disconnected. Colours, wording and other layout are unchanged.
 
+## After the host restarted
+
+A kept terminal comes back with a new shell, so an agent that ran in it is
+gone although the tab is still there. While connected, yebisu notes which
+terminals run `claude`, `codex`, `copilot` or `opencode` in the foreground,
+with the terminal's process (`core/resume.rs`; one file per space beside its
+layout, deleted with the host). When such a terminal returns under another
+process with only a shell in it, the … menu of that pane starts with **Resume
+claude**, and the status bar says so once. A tap types a fixed command
+(`claude --continue`, `codex resume --last`, `copilot --continue`,
+`opencode --continue`) and Return; nothing is typed without the tap, and no
+text from the host is. The offer goes away when it is used, when an agent runs
+there again, or when another program does. It needs an agent that yebisu saw
+running, so Herdr 1 and agents started while yebisu was away have none.
+
 ## Real-core tests
 
 `crates/yebisu/src/core/live_core_tests.rs` runs each case against a real

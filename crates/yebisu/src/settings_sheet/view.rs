@@ -151,6 +151,7 @@ impl Smoke {
                     &[
                         (Some("HARDWARE KEYBOARD"), choices::HARDWARE_KEYBOARD),
                         (Some("SELECTION"), choices::SELECTION),
+                        (Some("PANES"), &choices::TYPING),
                     ],
                     &values,
                     can_edit,

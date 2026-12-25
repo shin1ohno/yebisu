@@ -96,6 +96,15 @@ impl HostKeys {
         }
     }
 
+    /// The bindings in force: the host's, or Herdr's own without them.
+    pub(super) fn effective(&self, terminal: &TerminalView, server: bool) -> &Profile {
+        if server {
+            self.profile(terminal)
+        } else {
+            &DEFAULTS
+        }
+    }
+
     pub(crate) fn prefix_row(&self, terminal: &TerminalView, setup: &Setup) -> (String, String) {
         let profile = self.profile(terminal);
         let key = profile
@@ -168,7 +177,7 @@ impl HostKeys {
             return Vec::new();
         }
         let prefixes = self.profile(terminal);
-        let profile = if server { prefixes } else { &DEFAULTS };
+        let profile = self.effective(terminal, server);
         let mut labels = Vec::new();
         for binding in profile
             .bindings

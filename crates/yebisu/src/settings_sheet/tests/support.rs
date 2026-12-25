@@ -3,7 +3,7 @@ use crate::{app::Smoke, settings::SettingsHost};
 use gpui::{Bounds, Entity, Pixels, Size, TestAppContext, VisualTestContext};
 use std::{
     path::PathBuf,
-    sync::atomic::{AtomicU32, Ordering},
+    sync::atomic::{AtomicU64, Ordering},
     time::{Duration, Instant},
 };
 
@@ -18,8 +18,8 @@ pub(in crate::settings_sheet::view) fn open<'a>(
     window_size: Size<Pixels>,
     prepare: impl FnOnce(&mut Smoke),
 ) -> (Sheet, &'a mut VisualTestContext) {
-    // Tests of one process run side by side: each has its own settings file.
-    static NEXT: AtomicU32 = AtomicU32::new(0);
+    // Tests of one name run side by side, so each has a directory of its own.
+    static NEXT: AtomicU64 = AtomicU64::new(0);
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!(
         "../../target/display-{name}-{}-{}",
         std::process::id(),

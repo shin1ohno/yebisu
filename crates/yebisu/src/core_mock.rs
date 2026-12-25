@@ -271,6 +271,12 @@ impl Host {
                                     .fetch_add(1, std::sync::atomic::Ordering::Release);
                             }
                         }
+                        #[cfg(test)]
+                        if !subscriptions.is_empty() && doc.take_end_streams() {
+                            for channel in std::mem::take(&mut subscriptions) {
+                                server.write_all(&encode(channel, Kind::Close, b"")?)?;
+                            }
+                        }
                         for line in doc.events_after(&mut seen) {
                             for channel in &subscriptions {
                                 server.write_all(&encode(*channel, Kind::Data, &line)?)?;

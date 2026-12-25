@@ -11,6 +11,7 @@ pub(crate) enum Choice {
     JapaneseCandidates,
     StartSelection,
     Copy,
+    TypingPulse,
     Return,
     IdleShell,
 }
@@ -28,6 +29,9 @@ pub(crate) const INPUT: [Choice; 6] = [
 pub(crate) const HARDWARE_KEYBOARD: &[Choice] = INPUT.split_at(4).0;
 pub(crate) const SELECTION: &[Choice] = INPUT.split_at(4).1;
 
+/// The Input page's last group.
+pub(crate) const TYPING: [Choice; 1] = [Choice::TypingPulse];
+
 /// The Connection page's rows.
 pub(crate) const CONNECTION: [Choice; 1] = [Choice::Return];
 
@@ -43,6 +47,7 @@ impl Choice {
             Self::JapaneseCandidates => "japanese-candidates",
             Self::StartSelection => "start-selection",
             Self::Copy => "copy",
+            Self::TypingPulse => "typing-pulse",
             Self::Return => "return",
             Self::IdleShell => "idle-shell",
         }
@@ -56,6 +61,7 @@ impl Choice {
             Self::JapaneseCandidates => "Japanese candidates",
             Self::StartSelection => "Start a selection",
             Self::Copy => "Copy",
+            Self::TypingPulse => "Typing pulse",
             Self::Return => "Return",
             Self::IdleShell => "Close an idle shell",
         }
@@ -71,6 +77,7 @@ impl Choice {
             Self::JapaneseCandidates => "Where the conversion window opens.",
             Self::StartSelection => "Default: drag on the terminal, as in other iPad apps.",
             Self::Copy => "Default: copy with the edit bar or ⌘C.",
+            Self::TypingPulse => "With several panes, light the frame of the one you type in.",
             Self::Return => "When the app returns, reconnect automatically or wait for a tap.",
             Self::IdleShell => "Closing anything that runs always asks first.",
         }
@@ -86,6 +93,7 @@ impl Choice {
             // `drag_select` is true for Drag, so Drag is the `true` label.
             Self::StartSelection => ["Double tap", "Drag"],
             Self::Copy => ["Manual", "On selection"],
+            Self::TypingPulse => ["Off", "On"],
             Self::Return => ["Tap", "Automatic"],
             Self::IdleShell => ["At once", "Ask first"],
         }
@@ -107,6 +115,7 @@ impl Choice {
             Self::JapaneseCandidates => values.caret_anchor,
             Self::StartSelection => values.drag_select,
             Self::Copy => values.copy_on_select,
+            Self::TypingPulse => values.typing_pulse,
             Self::Return => values.reconnect_automatic,
             Self::IdleShell => values.ask_idle_shell,
         }
@@ -122,6 +131,7 @@ impl Choice {
             Self::JapaneseCandidates => values.caret_anchor = value,
             Self::StartSelection => values.drag_select = value,
             Self::Copy => values.copy_on_select = value,
+            Self::TypingPulse => values.typing_pulse = value,
             Self::Return => values.reconnect_automatic = value,
             Self::IdleShell => values.ask_idle_shell = value,
         }

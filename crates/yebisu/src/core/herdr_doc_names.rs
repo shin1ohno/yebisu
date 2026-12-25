@@ -39,14 +39,7 @@ impl Asked {
         now: Instant,
         period: Duration,
     ) -> Option<Vec<String>> {
-        let mut folders = view
-            .spaces
-            .iter()
-            .filter(|space| space.name.trim().is_empty() && !space.folder.is_empty())
-            .map(|space| space.folder.clone())
-            .collect::<Vec<_>>();
-        folders.sort();
-        folders.dedup();
+        let folders = unnamed(view);
         let settled = self.0.as_ref().is_some_and(|(asked, at)| {
             *asked == folders || now.saturating_duration_since(*at) < period
         });
@@ -56,6 +49,25 @@ impl Asked {
         self.0 = Some((folders.clone(), now));
         Some(folders)
     }
+
+    /// Whether no folder of `view` still waits to be asked about.
+    pub(super) fn settled(&self, view: &View) -> bool {
+        let folders = unnamed(view);
+        folders.is_empty() || self.0.as_ref().is_some_and(|(asked, _)| *asked == folders)
+    }
+}
+
+/// The folders of the spaces without a name, each once.
+fn unnamed(view: &View) -> Vec<String> {
+    let mut folders = view
+        .spaces
+        .iter()
+        .filter(|space| space.name.trim().is_empty() && !space.folder.is_empty())
+        .map(|space| space.folder.clone())
+        .collect::<Vec<_>>();
+    folders.sort();
+    folders.dedup();
+    folders
 }
 
 #[cfg(test)]

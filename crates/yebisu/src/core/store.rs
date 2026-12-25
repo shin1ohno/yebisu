@@ -522,7 +522,9 @@ pub(super) fn remove_workspace(
     let Some(root) = root else {
         return Ok(());
     };
-    match std::fs::remove_file(path(root, host, session)) {
+    let layout = path(root, host, session);
+    let _ = std::fs::remove_file(layout.with_extension(RESUME));
+    match std::fs::remove_file(layout) {
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
         _ => Ok(()),
     }
@@ -566,6 +568,44 @@ pub(super) fn forget_host(root: Option<&Path>, host: &str) -> crate::Result<()> 
     Ok(())
 }
 
+/// The extension of the record of running agents (`resume.rs`), beside the
+/// layout: the host's prefix forgets both, and it is no session's layout.
+const RESUME: &str = "resume";
+
+/// The record of running agents, or `None` without a readable one.
+pub(super) fn load_resume(
+    root: Option<&Path>,
+    host: &str,
+    session: &str,
+) -> Option<serde_json::Value> {
+    let file = path(root?, host, session).with_extension(RESUME);
+    let mut bytes = Vec::new();
+    std::fs::File::open(file)
+        .ok()?
+        .take((MAX_STATE_BYTES + 1) as u64)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() > MAX_STATE_BYTES {
+        return None;
+    }
+    serde_json::from_slice(&bytes).ok()
+}
+
+/// Writes that record; the caller holds `LOCK`.
+pub(super) fn save_resume(
+    root: Option<&Path>,
+    host: &str,
+    session: &str,
+    value: &serde_json::Value,
+) -> crate::Result<()> {
+    let Some(root) = root else {
+        return Ok(());
+    };
+    let bytes = serde_json::to_vec(value).map_err(|_| crate::Error::CoreState)?;
+    let name = format!("{}.{RESUME}", stem(host, session));
+    write_whole(root, &name, &format!("{name}.pending"), &bytes)
+}
+
 fn save_value(
     root: Option<&Path>,
     host: &str,
@@ -580,8 +620,17 @@ fn save_value(
         return Err(crate::Error::CoreState);
     }
     let stem = stem(host, session);
-    let (name, pending) = (format!("{stem}.json"), format!("{stem}.pending"));
-    Ok(crate::persist::write_atomic(root, &name, &pending, &bytes)?)
+    write_whole(
+        root,
+        &format!("{stem}.json"),
+        &format!("{stem}.pending"),
+        &bytes,
+    )
+}
+
+/// Replaces the file `name` with `bytes`, or leaves it as it was.
+fn write_whole(root: &Path, name: &str, pending: &str, bytes: &[u8]) -> crate::Result<()> {
+    Ok(crate::persist::write_atomic(root, name, pending, bytes)?)
 }
 
 #[cfg(test)]

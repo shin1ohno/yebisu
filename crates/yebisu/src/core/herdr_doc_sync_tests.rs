@@ -1,6 +1,6 @@
 //! The `herdr-app` reader (#144 D2, AC1 and AC3): the first read, a doc
-//! event or `missed` reads again, a change without an event is seen within
-//! the poll period, and test builds read nothing unless asked.
+//! event or `missed` reads again, a change without an event stream is seen
+//! within the poll period, and test builds read nothing unless asked.
 use super::*;
 use crate::core_mock::Host;
 use serde_json::{Value, json};
@@ -153,7 +153,9 @@ fn missed_triggers_reread() {
 
 #[test]
 fn silent_change_is_seen_within_poll() {
-    let mut running = start(Host::default(), Duration::from_millis(200));
+    let host = Host::default();
+    host.doc().refuse_events();
+    let mut running = start(host, Duration::from_millis(200));
     running
         .next(BOUND, version(0))
         .unwrap_or_else(|| panic!("first"));
@@ -421,4 +423,88 @@ fn issue_1915_a_replaced_connection_closes_while_a_read_waits() {
     wait("only the last connection stays open", &|| {
         host.history().connections().len() == 1
     });
+}
+
+fn reads(running: &Running) -> usize {
+    let methods = running.host.doc().methods();
+    methods.iter().filter(|name| *name == "doc.get").count()
+}
+
+#[test]
+fn issue_1283_an_unchanged_document_is_not_fetched_again() {
+    let mut running = start(Host::default(), Duration::from_millis(200));
+    running
+        .next(BOUND, version(0))
+        .unwrap_or_else(|| panic!("first"));
+    std::thread::sleep(Duration::from_millis(1200));
+    assert_eq!(reads(&running), 1, "fetched again though nothing changed");
+    // An event still brings a change at once.
+    running.host.doc().set_external(two_spaces());
+    assert!(running.next(Duration::from_secs(5), version(1)).is_some());
+    assert_eq!(reads(&running), 2);
+}
+
+#[test]
+fn issue_1283_an_ended_program_is_seen_without_the_document() {
+    let host = Host::default();
+    host.set_live(&["t1", "t9"]);
+    let mut running = start(host, Duration::from_millis(200));
+    running
+        .next(BOUND, |snapshot| snapshot.live == ["t1", "t9"])
+        .unwrap_or_else(|| panic!("first"));
+    running.host.end("t9", "exited");
+    let ended = running.next(Duration::from_secs(2), |snapshot| snapshot.live == ["t1"]);
+    assert!(ended.is_some(), "the ended pane stayed until a safety read");
+    assert_eq!(reads(&running), 1, "one small list was enough");
+}
+
+#[test]
+fn issue_1283_a_lost_event_is_caught_by_the_safety_read() {
+    let mut running = start(Host::default(), Duration::from_millis(100));
+    running
+        .next(BOUND, version(0))
+        .unwrap_or_else(|| panic!("first"));
+    running.host.doc().set_silent(json!({"spaces": []}));
+    assert!(running.next(BOUND, version(1)).is_some());
+}
+
+#[test]
+fn issue_1283_a_stream_that_lost_events_unsaid_is_not_trusted_for_a_minute() {
+    // The safety read would come after 12 s.
+    let mut running = start(Host::default(), Duration::from_secs(1));
+    running
+        .next(BOUND, version(0))
+        .unwrap_or_else(|| panic!("first"));
+    running.host.doc().set_silent(json!({"spaces": []}));
+    running.host.set_live(&["t1", "t9"]);
+    let live = running.next(Duration::from_secs(5), |snapshot| {
+        snapshot.live == ["t1", "t9"] && snapshot.version == 1
+    });
+    assert!(live.is_some(), "the document waited for the safety read");
+}
+
+#[test]
+fn issue_1283_an_ended_stream_is_replaced_and_misses_nothing() {
+    // The safety read would come after 12 s.
+    let mut running = start(Host::default(), Duration::from_secs(1));
+    running
+        .next(BOUND, version(0))
+        .unwrap_or_else(|| panic!("first"));
+    running.host.doc().end_streams();
+    running.host.doc().set_silent(json!({"spaces": []}));
+    let polled = running.next(Duration::from_secs(5), version(1));
+    assert!(polled.is_some(), "the ended stream was still trusted");
+    // The new stream brings the next change.
+    let streams = || {
+        let methods = running.host.doc().methods();
+        let streams = methods.iter().filter(|name| *name == "events.subscribe");
+        streams.count()
+    };
+    let deadline = Instant::now() + BOUND;
+    while streams() < 2 {
+        assert!(Instant::now() < deadline, "no new stream");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    running.host.doc().set_external(two_spaces());
+    assert!(running.next(Duration::from_secs(5), version(2)).is_some());
 }

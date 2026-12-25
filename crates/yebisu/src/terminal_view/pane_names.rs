@@ -47,15 +47,6 @@ fn name<'a>(snapshot: &'a ClientShellSnapshot, id: &str, index: usize) -> Cow<'a
 }
 
 impl TerminalView {
-    /// The focused pane's name as its border shows it, while a coherent frame
-    /// is on screen. A single pane has no border and counts as the first.
-    pub(crate) fn focused_pane_name(&self) -> Option<String> {
-        let (snapshot, surface) = self.coherent_frame()?;
-        let id = snapshot.focused_pane_id.as_deref()?;
-        let index = surface.panes.iter().position(|pane| pane.pane_id == id);
-        Some(given_name(&self.given_names(), &snapshot, id, index.unwrap_or(0)).into_owned())
-    }
-
     /// The names the terminals of the shown host were given.
     pub(super) fn given_names(&self) -> Given {
         let core = self.core.as_ref().filter(|_| self.core_mode);

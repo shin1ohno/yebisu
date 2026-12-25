@@ -58,6 +58,8 @@ pub(crate) enum OverflowItem {
     FitTab,
     /// Whether this host's tabs keep the computer's size until a key.
     KeepSize,
+    /// Continue the agent a host restart ended; drawn only with an offer.
+    Resume,
 }
 
 impl OverflowItem {
@@ -85,6 +87,7 @@ impl OverflowItem {
             Self::PaneMap => "Show all panes",
             Self::FitTab => "Fit to iPad",
             Self::KeepSize => "Keep the computer's size",
+            Self::Resume => "Resume agent",
         }
     }
 }
@@ -117,6 +120,7 @@ impl OverflowItem {
             Self::PaneMap => crate::qa_ax::mark(ids::MENU_PANE_MAP, label),
             Self::FitTab => crate::qa_ax::mark(ids::MENU_FIT_TAB, label),
             Self::KeepSize => crate::qa_ax::mark(ids::MENU_KEEP_SIZE, label),
+            Self::Resume => None,
         }
     }
 }
@@ -251,6 +255,11 @@ impl Smoke {
             .flatten();
         let split = current.as_ref().is_some_and(|tab| tab.panes.len() > 1);
         let mut rows = Vec::new();
+        if let Some(agent) = self.resume_row() {
+            let offer = entry(OverflowItem::Resume, true, NOT_CONNECTED);
+            rows.push(overflow_row(0, offer, agent.label(), None, None, cx));
+            rows.push(menu_divider().into_any_element());
+        }
         let map = entry(OverflowItem::PaneMap, state.connected, NOT_CONNECTED);
         let entries = menu_entries_for_frame(&state, compact_top.is_some());
         let own = |item| entry(item, state.connected, NOT_CONNECTED);
@@ -510,6 +519,10 @@ impl Smoke {
             OverflowItem::FitTab => self.try_core_command(crate::core::Command::TakeSize),
             OverflowItem::KeepSize => {
                 self.set_keeps_computer_size(!self.keeps_computer_size(), cx);
+                Ok(())
+            }
+            OverflowItem::Resume => {
+                self.accept_resume_offer();
                 Ok(())
             }
         };

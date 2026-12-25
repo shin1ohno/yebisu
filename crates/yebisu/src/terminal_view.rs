@@ -9,6 +9,7 @@ mod pane_names;
 mod pointer_selection;
 pub(crate) mod retained;
 mod surface;
+pub(crate) mod typing_pulse;
 
 use crate::{
     app::Smoke, link::Link, live::Live, settings_pages::toolbar_sync::ToolbarSetting,
@@ -75,6 +76,8 @@ pub(crate) struct TerminalView {
     pub(crate) wheel: crate::upstream::wheel::WheelAccumulator,
     /// The surface shown and the wheel scrolling drawn between its rows.
     pub(crate) presentation: crate::upstream::presentation::Presentation,
+    /// The pane that just took typing, while Settings has the pulse on.
+    pub(crate) typing_pulse: typing_pulse::TypingPulse,
     /// #139: the cursor drawn last, to tell the SDK when it moved.
     pub(crate) input_indicator: crate::input_indicator::CursorWatch,
     /// The Herdr 2 spaces this view last listed while connected: the
@@ -289,9 +292,13 @@ impl Smoke {
         crate::qa_ax::input::drain(&self.observation);
         // A qa.state counter or the mock peer moved: publish it (QA only).
         crate::qa_ax::refresh_if_wanted(cx);
+        if self.terminal.typing_pulse.take_undrawn() {
+            cx.notify();
+        }
         // L66: Herdr's answer to where a pressed address ends.
         self.poll_link_resolve(cx);
         self.poll_url_card(cx);
+        self.poll_resume_offer(cx);
         let mut pending = self
             .board
             .hidden
@@ -410,7 +417,9 @@ impl Smoke {
                     {
                         let resized = terminal.size != Some(options);
                         // A step of the app zoom sends one size, once the last step settled.
-                        if exact && (terminal.size.is_none() || !this.text_scale.holds_resize()) {
+                        // The Changes view only looks: its hidden keyboard resizes nothing.
+                        let held = this.text_scale.holds_resize() || this.shell.changes.is_open();
+                        if exact && (terminal.size.is_none() || !held) {
                             terminal.resize_if_ready(options);
                         }
                         if let Some((snapshot, surface)) = shown.as_ref()

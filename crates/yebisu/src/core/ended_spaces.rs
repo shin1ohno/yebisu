@@ -196,6 +196,11 @@ impl Tracker {
         self.seen.clear();
     }
 
+    /// Whether a candidate waits for its second read.
+    pub(crate) fn waiting(&self) -> bool {
+        !self.seen.is_empty()
+    }
+
     /// Takes one complete read of `boot` at `now` and returns the prunes
     /// that are due: candidates seen on this boot for the grace or more,
     /// unchanged since.

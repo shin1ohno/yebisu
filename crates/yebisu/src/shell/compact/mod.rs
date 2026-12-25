@@ -198,7 +198,8 @@ impl Smoke {
             controls.tab_row_trailing.max(HEADER_SPACING),
             cx,
         );
-        let status = self.render_compact_status(geometry.width, window, cx);
+        let withdrawn = self.withdrawn_mod_regions(window);
+        let status = self.render_compact_status(geometry.width, &withdrawn, window, cx);
         let panel = match self.shell.single_pane.compact.panel {
             Some(Panel::Sidebar) => Some(self.render_compact_sidebar(geometry.width, cx)),
             Some(Panel::Tabs) => {
@@ -216,6 +217,7 @@ impl Smoke {
         };
         let overflow = self.render_overflow_menu_at(Some(TOP_BAR + RULE), cx);
         let pane_controls = self.render_pane_controls(window, cx);
+        let mod_windows = self.render_mod_windows(window, cx);
         div()
             .id("shell-compact-frame")
             .debug_selector(|| "shell-compact-frame".into())
@@ -258,6 +260,7 @@ impl Smoke {
                     .children(self.render_overflow_backdrop(cx))
                     .children(overflow),
             )
+            .children(mod_windows)
             .into_any_element()
     }
 
@@ -383,6 +386,7 @@ impl Smoke {
     fn render_compact_status(
         &mut self,
         width: f32,
+        withdrawn: &[layout::Region],
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -411,6 +415,7 @@ impl Smoke {
                 color::RED
             }))
             .child(div().min_w_0().flex_1().truncate().child(line))
+            .children(self.render_mods_status(withdrawn, cx))
             .children(state.connected.then(|| self.compose_button(true, cx)))
             .children(self.render_quick_keys(&quick_keys, cx))
             .into_any_element()

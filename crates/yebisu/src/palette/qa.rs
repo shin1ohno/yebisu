@@ -42,7 +42,9 @@ impl Smoke {
                 .iter()
                 .find(|row| row.info.command == command)
                 .map(|row| row.info.name),
-            super::model::Selection::MissingTabs(_) | super::model::Selection::Telnet => None,
+            super::model::Selection::MissingTabs(_)
+            | super::model::Selection::Telnet
+            | super::model::Selection::Panel(_) => None,
         });
         let (available, total) = super::model::counts(&rows);
         let matching = if paint.query.trim().is_empty() {

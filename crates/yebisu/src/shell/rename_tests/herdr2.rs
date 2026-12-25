@@ -160,6 +160,46 @@ fn space_tab_rename_enabled_when_readable(cx: &mut TestAppContext) {
     finish(&view, cx, root);
 }
 
+/// Issue 1600: Changes reads the folder the document gives a space, from its
+/// row and from the menu bar's drawn space alike; a row the document does not
+/// hold has none, and says so.
+#[gpui::test]
+fn issue_1600_changes_reads_the_document_folder(cx: &mut TestAppContext) {
+    let (view, _host, cx, root) = documented(cx);
+    view.update(cx, |this, _| {
+        let scope = |space: &str| host_menus::MenuScope {
+            host: "pro-dev".into(),
+            space: Some(space.into()),
+        };
+        let folder = |space: &str| {
+            this.changes_target(&scope(space))
+                .map(|target| target.key.folder)
+        };
+        let build = Some("/Users/owner/src/alpha".to_owned());
+        assert_eq!(folder(&format!("default\0{BUILD}")), build);
+        let drawn = this.current_menu_scope();
+        assert_eq!(folder(&drawn.space.unwrap_or_default()), build);
+        assert_eq!(folder("default\0spgone"), None);
+        assert_eq!(folder("space-1"), None);
+        this.sidebar_long_press(
+            crate::shell::sidebar::long_press::PressedRow::Space {
+                host: "pro-dev".into(),
+                id: "space-1".into(),
+                name: "old".into(),
+            },
+            gpui::Point::default(),
+        );
+        let menu = this.shell.sidebar.long_press.take();
+        let row = menu.and_then(|menu| {
+            let changes = host_menus::MenuItemId::Space(host_menus::SpaceMenuItem::Changes);
+            menu.entries.into_iter().find(|entry| entry.item == changes)
+        });
+        let known = crate::shell::changes::NO_SPACE_FOLDER;
+        assert!(row.is_some_and(|row| !row.enabled && row.reason == Some(known)));
+    });
+    finish(&view, cx, root);
+}
+
 /// A committed name is one `doc.set` over the version read, with that
 /// space's name only; it shows muted until a later read has it.
 ///

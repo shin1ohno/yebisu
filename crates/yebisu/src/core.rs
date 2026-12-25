@@ -47,6 +47,7 @@ mod folder;
 mod herdr_doc;
 #[cfg(test)]
 mod herdr_doc_close_tests;
+mod herdr_doc_pace;
 mod herdr_doc_prune;
 #[cfg(test)]
 mod herdr_doc_prune_tests;
@@ -116,6 +117,7 @@ mod regression_tests;
 #[cfg(any(target_os = "ios", test))]
 pub(crate) mod remote;
 pub(crate) mod remote_core;
+pub(crate) mod resume;
 mod running;
 pub(crate) mod running_only;
 #[cfg(all(test, unix))]
@@ -597,6 +599,13 @@ impl Session {
                     // (stopped, joined within status::JOIN_BOUND) when the
                     // worker returns.
                     let period = poll.period;
+                    mailbox.watch_agents(resume::Place {
+                        root: root.clone(),
+                        host: target.host.clone(),
+                        session: target.name.clone(),
+                        core: backend.core().hello().core.id.clone(),
+                        stop: stopped.clone(),
+                    });
                     let listed = mailbox.clone();
                     let _statuses = poll.listing(&backend, &mailbox).and_then(|list| {
                         status::StatusPoll::start(
@@ -755,6 +764,9 @@ impl Session {
     /// The live terminals of the last list, and the ended ones.
     pub(crate) fn lives(&self) -> status::Lives {
         self.statuses.lives()
+    }
+    pub(crate) fn resume_offers(&self) -> &resume::Offers {
+        self.statuses.resume_offers()
     }
     /// The process of each terminal the poll listed last.
     pub(crate) fn pids(&self) -> std::collections::BTreeMap<String, i32> {

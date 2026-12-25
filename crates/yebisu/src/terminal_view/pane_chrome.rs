@@ -23,6 +23,7 @@ impl TerminalPainter {
         highlights: &[Highlight],
         assets: &sheprd_client::SurfaceImages,
         slide: Option<&crate::upstream::smooth_scroll::Slide>,
+        pulse: f32,
         window: &mut Window,
         cx: &mut App,
     ) -> Bounds<Pixels> {
@@ -35,6 +36,7 @@ impl TerminalPainter {
         } else {
             style::color::SLATE
         };
+        let edge = crate::terminal_view::typing_pulse::blend(edge, style::color::TEXT, pulse);
         window.paint_quad(quad(
             outline,
             px(0.),

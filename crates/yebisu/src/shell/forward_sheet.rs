@@ -55,6 +55,15 @@ pub(crate) fn chip_label(port: u16) -> String {
     format!(":{port}")
 }
 
+/// The line under the chips when the host listens on `hidden` more ports.
+pub(crate) fn hidden_ports_line(hidden: usize) -> Option<String> {
+    match hidden {
+        0 => None,
+        1 => Some("1 more port is not shown; type the number".into()),
+        more => Some(format!("{more} more ports are not shown; type the number")),
+    }
+}
+
 /// The sheet's width in a window `width` wide: 620, or the window less 32.
 pub(crate) fn sheet_width(width: f32) -> f32 {
     WIDTH.min((width - SIDE_MARGIN).max(0.))
@@ -80,6 +89,8 @@ pub(crate) struct ForwardSheetState {
     /// The host's listening ports; `None` hides the chip row (no answer
     /// yet, or the host has neither `ss` nor `lsof`).
     pub(crate) chips: Option<Vec<u16>>,
+    /// How many listening ports have no chip.
+    pub(crate) chips_hidden: usize,
     scanner: Option<scan::Scanner>,
     events: Option<Subscription>,
     /// What scans the host instead of SSH; tests set their own.
@@ -151,6 +162,7 @@ impl Smoke {
         sheet.error = None;
         sheet.selected_chip = None;
         sheet.chips = None;
+        sheet.chips_hidden = 0;
         self.hand_keys_to_forward_sheet(&focus, window, cx);
         window.request_virtual_keyboard();
         cx.notify();
@@ -233,11 +245,13 @@ impl Smoke {
     /// Takes the scan's newest answer; true when the chips changed.
     pub(crate) fn poll_forward_sheet(&mut self) -> bool {
         let sheet = &mut self.shell.forward_sheet;
-        let Some(chips) = sheet.scanner.as_ref().and_then(scan::Scanner::take) else {
+        let Some(listening) = sheet.scanner.as_ref().and_then(scan::Scanner::take) else {
             return false;
         };
-        let changed = sheet.chips != chips;
+        let (chips, hidden) = listening.map_or((None, 0), |l| (Some(l.ports), l.hidden));
+        let changed = sheet.chips != chips || sheet.chips_hidden != hidden;
         sheet.chips = chips;
+        sheet.chips_hidden = hidden;
         changed
     }
 

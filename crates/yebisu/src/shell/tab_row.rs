@@ -311,6 +311,15 @@ impl Smoke {
             self.shell.shortcuts.space_picker_open = false;
             None
         };
+        // The mods' buttons take only what a whole tab and the switcher leave.
+        let mods = self.render_mod_buttons(
+            row_width
+                - controls_leading.max(0.0)
+                - controls_trailing.max(0.0)
+                - tab_row_min_content(switcher.is_some())
+                - MAX_TAB_WIDTH,
+            cx,
+        );
         let show_status_dot = herdr1 && switcher.is_none();
         let mut maps = self.tab_maps();
         maps.truncate(tabs.len());
@@ -406,6 +415,7 @@ impl Smoke {
                 .children(self.render_tab_menu(true, cx))
                 .child(new_tab)
                 .child(div().flex_1())
+                .children(mods)
                 .child(pinned)
                 .into_any_element(),
         )

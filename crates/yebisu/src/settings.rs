@@ -50,6 +50,7 @@ pub(crate) struct Values {
     pub ask_idle_shell: bool,
     pub text_scale: crate::text_scale::TextScale,
     pub look: look::Look,
+    pub typing_pulse: bool,
 }
 
 impl Default for Values {
@@ -78,6 +79,7 @@ impl Default for Values {
             ask_idle_shell: true,
             text_scale: Default::default(),
             look: Default::default(),
+            typing_pulse: false,
         }
     }
 }
@@ -489,6 +491,9 @@ mod family_tests;
 
 #[cfg(test)]
 mod face_tests;
+
+#[cfg(test)]
+mod together_tests;
 
 #[cfg(test)]
 mod notification_tests;

@@ -27,6 +27,7 @@ pub(crate) enum KeyOwner {
     CloseQuestion,
     ComposeSheet,
     PaneMap,
+    Changes,
 }
 
 impl Smoke {
@@ -39,6 +40,8 @@ impl Smoke {
             KeyOwner::ForwardSheet
         } else if self.compose_open() {
             KeyOwner::ComposeSheet
+        } else if self.changes_open() {
+            KeyOwner::Changes
         } else if self.new_space_open() {
             KeyOwner::NewSpaceSheet
         } else if self.close_question_open() {
@@ -72,13 +75,14 @@ impl Smoke {
     }
 
     /// Whether typed text (IME, `insertText:`) belongs to the terminal: a
-    /// terminal is open and neither Hosts, the forward sheet, Compose nor New
+    /// terminal is open and neither Hosts, the forward sheet, Compose, Changes nor New
     /// space covers it.
     pub(crate) fn terminal_owns_text_input(&self) -> bool {
         self.terminal.open
             && !self.hosts_sheet_modal()
             && !self.forward_sheet_open()
             && !self.compose_open()
+            && !self.changes_open()
             && !self.new_space_open()
             && !self.close_question_open()
             && !self.pane_map_open()
@@ -139,6 +143,22 @@ impl Smoke {
         }
         self.take_terminal_input();
         self.focus.focus(window, cx);
+        window.notify_text_input_changed(&self.terminal_focus);
+    }
+
+    /// The Changes view opened: it takes the window focus, and with it the
+    /// keys, as the forward sheet does; it has no text field.
+    pub(crate) fn hand_keys_to_changes(
+        &mut self,
+        view: &gpui::FocusHandle,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.key_owner() != KeyOwner::Changes || self.terminal_owns_text_input() {
+            return;
+        }
+        self.take_terminal_input();
+        view.focus(window, cx);
         window.notify_text_input_changed(&self.terminal_focus);
     }
 

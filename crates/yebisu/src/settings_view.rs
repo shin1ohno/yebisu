@@ -77,6 +77,7 @@ impl Smoke {
                         options.command_control,
                         options.caret_anchor,
                         self.terminal.reconnect.automatic,
+                        self.terminal.typing_pulse.on,
                     ]
                 },
                 |host| {
@@ -86,6 +87,7 @@ impl Smoke {
                         draft.command_control,
                         draft.caret_anchor,
                         draft.reconnect_automatic,
+                        draft.typing_pulse,
                     ]
                 },
             );
@@ -94,6 +96,7 @@ impl Smoke {
             command_control,
             caret_anchor,
             reconnect_automatic,
+            typing_pulse,
         ] = input;
         Values {
             notifications: self.notifications.policy.clone(),
@@ -119,6 +122,7 @@ impl Smoke {
             ask_idle_shell: !self.shell.close.shells_at_once,
             text_scale: self.text_scale.chosen,
             look: self.look.clone(),
+            typing_pulse,
         }
     }
     /// The Input options and Return read by the key encoder, the toolbar
@@ -415,4 +419,5 @@ fn adopt_view_settings(terminal: &mut crate::terminal_view::TerminalView, values
     options.command_control = values.command_control;
     options.caret_anchor = values.caret_anchor;
     terminal.reconnect.automatic = values.reconnect_automatic;
+    terminal.typing_pulse.on = values.typing_pulse;
 }

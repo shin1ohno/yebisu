@@ -114,6 +114,11 @@ impl DocNames {
         }
     }
 
+    /// The folder of the document space `object` names (the Changes view).
+    pub(crate) fn space_folder(&self, object: &RenameObject) -> Option<String> {
+        self.space(object).map(|space| space.folder.clone())
+    }
+
     fn tab(&self, id: &str) -> Option<(usize, &TabInfo)> {
         self.spaces
             .iter()

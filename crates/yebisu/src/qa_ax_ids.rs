@@ -615,6 +615,9 @@ pub(crate) const SIDEBAR_SPACE_RENAME: &str = "qa.sidebar.space-rename";
 pub(crate) const SIDEBAR_SPACE_CLOSE: &str = "qa.sidebar.space-close";
 pub(crate) const SIDEBAR_SPACE_CLOSE_CONFIRM: &str = "qa.sidebar.space-close-confirm";
 pub(crate) const SIDEBAR_SPACE_CLOSE_CANCEL: &str = "qa.sidebar.space-close-cancel";
+/// A space row's menu's Changes (shell/changes.rs) and the view's Close.
+pub(crate) const SIDEBAR_SPACE_CHANGES: &str = "qa.sidebar.space-changes";
+pub(crate) const CHANGES_CLOSE: &str = "qa.changes.close";
 /// Delete Host (#250, shell/hosts_sheet/delete_view.rs): the saved-host
 /// fixture's Hosts row (a left swipe on it shows its Delete), that Delete,
 /// the Edit sheet's Delete Host, and the confirmation's two buttons.

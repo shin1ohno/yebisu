@@ -1,7 +1,9 @@
 //! The drawn frame with the sidebar on the right (Settings › Sidebar › Side).
 use super::overlay_tests::terminal;
 use crate::{app::Smoke, layout::SidebarSide};
-use gpui::{Bounds, Edges, Entity, Pixels, TestAppContext, VisualTestContext, px, size};
+use gpui::{
+    Bounds, Edges, Entity, LongPressEvent, Pixels, TestAppContext, VisualTestContext, px, size,
+};
 
 fn draw(view: &Entity<Smoke>, cx: &mut VisualTestContext, change: impl FnOnce(&mut Smoke)) {
     view.update(cx, |this, cx| {
@@ -79,4 +81,43 @@ fn issue_1731_a_narrow_window_opens_its_menu_from_the_right(cx: &mut TestAppCont
         cx.run_until_parked();
         assert!(cx.debug_bounds("shell-compact-sidebar").is_none());
     }
+}
+
+/// The menu of a held rail item is beside the rail, never over the held item.
+#[gpui::test]
+fn issue_1731_a_rail_items_menu_opens_beside_the_rail(cx: &mut TestAppContext) {
+    let (view, cx) = terminal(cx);
+    for side in [SidebarSide::Left, SidebarSide::Right] {
+        draw(&view, cx, |this| {
+            this.look.sidebar_side = side;
+            this.actions.board_hidden = true;
+            this.dismiss_rail_menu();
+        });
+        let item = bounds(cx, "rail-item-1");
+        cx.simulate_event(LongPressEvent {
+            start_position: item.center(),
+            position: item.center(),
+            ..LongPressEvent::default()
+        });
+        cx.run_until_parked();
+        let menu = bounds(cx, "rail-row-menu");
+        let gap = match side {
+            SidebarSide::Left => menu.left() - px(72.),
+            SidebarSide::Right => px(1128.) - menu.right(),
+        };
+        assert!(gap >= px(0.) && gap <= px(16.), "{side:?}: {menu:?}");
+    }
+}
+
+#[gpui::test]
+fn issue_1731_the_first_run_hosts_stand_on_the_chosen_side(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    cx.simulate_resize(size(px(1200.), px(1000.)));
+    draw(&view, cx, |this| this.setup.loaded = true);
+    assert_eq!(bounds(cx, "first-run-sidebar").left(), px(0.));
+    draw(&view, cx, |this| {
+        this.look.sidebar_side = SidebarSide::Right;
+    });
+    let hosts = bounds(cx, "first-run-sidebar");
+    assert_eq!((hosts.left(), hosts.right()), (px(900.), px(1200.)));
 }

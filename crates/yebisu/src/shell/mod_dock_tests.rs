@@ -12,10 +12,24 @@ use sheprd_client::{Client, protocol::ClientMessage};
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
+#[path = "mod_dock_tests/gallery.rs"]
+mod gallery;
 #[path = "mod_dock_tests/input.rs"]
 mod input;
+#[path = "mod_dock_tests/loading.rs"]
+mod loading;
+#[path = "mod_dock_tests/look.rs"]
+mod look;
+#[path = "mod_dock_tests/panels.rs"]
+mod panels;
 #[path = "mod_dock_tests/refusal.rs"]
 mod refusal;
+#[path = "mod_dock_tests/reports.rs"]
+mod reports;
+#[path = "mod_dock_tests/spaces.rs"]
+mod spaces;
+#[path = "mod_dock_tests/text.rs"]
+mod text;
 
 /// A Herdr 1 terminal on the private peer, drawn in the frame at 1376x1032.
 fn terminal(cx: &mut TestAppContext) -> (Entity<Smoke>, &mut VisualTestContext) {
