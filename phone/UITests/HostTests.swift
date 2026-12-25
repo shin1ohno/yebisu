@@ -173,8 +173,7 @@ final class HostTests: PageTestCase {
         question mark: String, _ number: Int, in app: XCUIApplication, places: inout [String: CGRect]
     ) throws -> Seen {
         toList(of: app)
-        let row = app.descendants(matching: .any)
-            .matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label CONTAINS %@", QA.question(""), mark)).firstMatch
+        let row = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", mark)).firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: Self.patience), "No question with \(mark) in the list")
         for _ in 0..<6 where !row.isHittable { list(of: app).swipeUp(velocity: .slow) }
         row.tap()

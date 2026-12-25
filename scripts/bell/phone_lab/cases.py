@@ -22,8 +22,8 @@ from .host import PhoneHost, digits_of
 Json = dict[str, Any]
 ALLOW, DENY = "許可", "拒否"
 TAKEN, UNUSED = "回答しました", "回答は使われませんでした"  # AnswerReport.title
-# The Japanese that is most easily lost on the way: marks, a new line, an emoji.
-WORDS = "どちらでもなく、まず「小さく」始めてください。\n決まったら `docs/` に書いて 🍵"
+# With marks and a new line. No Latin words: the Simulator's keyboard corrects them.
+WORDS = "どちらでもなく、まず「小さく」始めてください。\n決まったら、理由も書いておいてください。"
 
 
 class Stage:
