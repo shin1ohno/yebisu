@@ -44,6 +44,8 @@ A target's texts are in its `Strings.swift`; permission questions are in `projec
 - The watch app sends with `sendMessageData` and nothing else. The other ways of
   WatchConnectivity deliver later, and an answer must not. After a lost reply only the same
   envelope may go out again.
+- The watch app opens a question without a tap when no other waits (`WatchOpening`). Its buttons
+  therefore take presses only after a second, and none that answers is the target of a double tap.
 - No `WKNotificationScene`: with one, watchOS was seen to lose the text of a reply.
 - A device vouches for a new one with `HubClient.endorse`. The format, the two calls and the digits
   that the person compares are in `BellKit/Pairing/Endorsement.swift` and nowhere else.

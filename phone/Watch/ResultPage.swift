@@ -18,7 +18,10 @@ struct ResultPage: View {
                     ProgressView()
                 } else {
                     if result.mayAskAgain { Button(Strings.askAgain) { model.askAgain(result.question) } }
-                    Button(Strings.close) { dismiss() }.accessibilityIdentifier("result-close")
+                    Button(Strings.close) { dismiss() }
+                        // The one thing a double tap does in this app: it answers nothing.
+                        .handGestureShortcut(.primaryAction)
+                        .accessibilityIdentifier("result-close")
                 }
             }
             .multilineTextAlignment(.center)
