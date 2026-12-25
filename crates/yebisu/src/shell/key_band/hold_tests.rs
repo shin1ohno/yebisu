@@ -232,3 +232,34 @@ fn review_9912453374_the_repeat_never_follows_the_input_elsewhere(cx: &mut TestA
     pass(cx, 1000);
     assert_eq!(lefts(&replies), 0, "after the key went away");
 }
+
+/// Issue 2156 in a narrow window: the app leaves with a finger or a pointer on
+/// the arrow, and its end never arrives. The arrow stops there and stays
+/// stopped after the return, until it is pressed again.
+#[gpui::test]
+fn issue_2156_a_held_compact_arrow_stops_when_the_app_leaves(cx: &mut TestAppContext) {
+    use gpui::AppLifecyclePhase as Phase;
+    let (view, cx, replies) = compact(cx);
+    let at = center(cx);
+    for by in [By::Finger, By::Pointer] {
+        // Before the first repeat, and between two.
+        for held in [400, 501] {
+            down(cx, by, at);
+            pass(cx, held);
+            assert_eq!(lefts(&replies), usize::from(held > 500), "{by:?}: held");
+            view.update(cx, |app, cx| app.lifecycle(Phase::Inactive, cx));
+            view.update(cx, |app, cx| app.lifecycle(Phase::Active, cx));
+            pass(cx, 3000);
+            assert_eq!(lefts(&replies), 0, "{by:?}: gone after {held} ms");
+            up(cx, by, at);
+            pass(cx, 1000);
+            lefts(&replies);
+        }
+        down(cx, by, at);
+        pass(cx, 501);
+        assert_eq!(lefts(&replies), 1, "{by:?}: pressed again");
+        up(cx, by, at);
+        pass(cx, 1000);
+        assert_eq!(lefts(&replies), 0, "{by:?}: let go");
+    }
+}

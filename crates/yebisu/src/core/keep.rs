@@ -12,7 +12,8 @@
 //! have its size from the start. A host can be set to fit every tab at once.
 //! When another screen sizes one of those, this iPad reads what the program
 //! draws since at the wrong size: it is attached anew, at this iPad's size, as
-//! soon as the person is here again, with the app in front or a key.
+//! soon as the person is here again: with the app or the host in front, or a
+//! key.
 use super::{status::StatusMailbox, store::Workspace, worker::Active};
 use crate::shell::single_pane::ColumnMetrics;
 use sheprd_backend::{ClientPaneInputEvent, Size, Terminal as _};
@@ -137,21 +138,23 @@ impl Workspace {
 /// The iPad's room for the drawn tab.
 pub(super) type Room = (Size, Option<ColumnMetrics>);
 
-/// Gives the drawn tab this iPad's size. True when it had not.
+/// Gives the drawn tab this iPad's size, and draws one that another screen
+/// sized anew. True when it was attached anew.
 pub(super) fn take(
     backend: &CoreBackend,
     workspace: &mut Workspace,
     active: &mut Active,
     room: Room,
 ) -> crate::Result<bool> {
-    if !active.watching() {
+    if active.watching() {
+        workspace.keep.taken = workspace
+            .tabs
+            .get(workspace.active)
+            .map(|tab| tab.id.clone());
+        workspace.keep.lost = 0;
+    } else if !workspace.keep.elsewhere {
         return Ok(false);
     }
-    workspace.keep.taken = workspace
-        .tabs
-        .get(workspace.active)
-        .map(|tab| tab.id.clone());
-    workspace.keep.lost = 0;
     active.attach_again(backend, workspace, room)?;
     Ok(true)
 }
@@ -173,17 +176,11 @@ pub(super) fn input(
     let Some(id) = drawn(workspace).get(index).cloned() else {
         return Ok(false);
     };
-    let mouse = matches!(event, ClientPaneInputEvent::Mouse { .. });
     let mut changed = false;
-    if active.watching() {
-        if mouse {
-            active.drive(backend, &id, (index, event))?;
-        } else {
-            changed = take(backend, workspace, active, room)?;
-        }
-    } else if workspace.keep.elsewhere && !mouse {
-        active.attach_again(backend, workspace, room)?;
-        changed = true;
+    if !matches!(event, ClientPaneInputEvent::Mouse { .. }) {
+        changed = take(backend, workspace, active, room)?;
+    } else if active.watching() {
+        active.drive(backend, &id, (index, event))?;
     }
     // A pane that had ended left the tab meanwhile, and the ones after it
     // moved up: only the pane the event is for gets it.
@@ -194,8 +191,9 @@ pub(super) fn input(
     Ok(changed)
 }
 
-/// The app is in front again. A tab of this iPad's size that another screen
-/// sized meanwhile is attached anew; the lists may tell of that only now.
+/// The app, or this host in it, is in front again. A tab of this iPad's size
+/// that another screen sized meanwhile is attached anew; the lists may tell
+/// of that only now.
 pub(super) fn returned(
     backend: &CoreBackend,
     workspace: &mut Workspace,
@@ -205,12 +203,11 @@ pub(super) fn returned(
     if active.watching() {
         return Ok(false);
     }
-    if workspace.keep.elsewhere {
-        active.attach_again(backend, workspace, room)?;
-        return Ok(true);
+    let anew = take(backend, workspace, active, room)?;
+    if !anew {
+        workspace.keep.back = BACK;
     }
-    workspace.keep.back = BACK;
-    Ok(false)
+    Ok(anew)
 }
 
 /// Follows a changed rule, and what the host's lists say of the sizes: a tab

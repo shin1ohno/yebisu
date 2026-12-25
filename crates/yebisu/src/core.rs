@@ -156,7 +156,7 @@ pub(crate) enum Command {
     Resize(Size),
     /// Fit to iPad: the drawn tab takes this iPad's size (`keep.rs`).
     TakeSize,
-    /// The app is in front again (`keep.rs`).
+    /// The app, or this host in it, is in front again (`keep.rs`).
     Returned,
     Split,
     SplitInDirection(bool),

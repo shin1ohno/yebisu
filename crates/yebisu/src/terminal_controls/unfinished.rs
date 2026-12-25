@@ -1,12 +1,13 @@
 //! What a person still holds as the scene leaves the front (the app switcher,
-//! Control Center, a call): a finger on the terminal or on the arrow key, a
+//! Control Center, a call): a finger on the terminal or on an arrow key, a
 //! pointer's button, a key. iPadOS may never deliver the end of it, and the
 //! Background grace keeps the link and the frame, so without this a range
 //! stays drawn behind the text (issue 2155) and a key repeats into the
 //! terminal for good (issue 2156). It ends as the scene leaves; what the
 //! person does after the return starts anew.
-use crate::app::Smoke;
+use crate::{app::Smoke, terminal_view::TerminalView};
 use gpui::Context;
+use std::time::Instant;
 
 /// The key pressed last in the terminal, until its release. herdr-uikit
 /// repeats a held key on its own until it hears of the release.
@@ -53,5 +54,25 @@ impl Smoke {
         }
         self.release_arrow_key(cx);
         self.actions.held_key.leave();
+        self.actions.left_at = Some(cx.background_executor().now());
+    }
+
+    /// Whether the app left the front after `began`: a press from then is over
+    /// although nobody saw its end (the narrow window's arrows,
+    /// `shell/key_band/hold.rs`).
+    pub(crate) fn left_since(&self, began: Instant) -> bool {
+        self.actions.left_at.is_some_and(|left| left > began)
+    }
+}
+
+impl TerminalView {
+    /// The person looks at this view again: the app is in front again, or its
+    /// host is. Another screen may have sized the drawn tab meanwhile
+    /// (`core/keep.rs`). A full queue is no loss: the next key tells the
+    /// worker too.
+    pub(crate) fn session_returned(&self) {
+        if let Some(core) = &self.core {
+            core.send(crate::core::Command::Returned).ok();
+        }
     }
 }

@@ -81,12 +81,8 @@ impl Smoke {
             self.end_unfinished_presses(cx);
         }
         self.input_transition(|this| this.lifecycle_inner(phase, connections, cx));
-        // Another screen may have sized the drawn tab meanwhile. A full queue
-        // is no loss: the next key tells the worker too.
-        if phase == AppLifecyclePhase::Active
-            && let Some(core) = &self.terminal.core
-        {
-            core.send(crate::core::Command::Returned).ok();
+        if phase == AppLifecyclePhase::Active {
+            self.terminal.session_returned();
         }
         // Outside `lifecycle_inner`: its early return for a second Background
         // or a Disconnected while already suspended must not skip the flush.

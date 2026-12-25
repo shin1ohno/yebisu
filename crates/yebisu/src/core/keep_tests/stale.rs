@@ -152,16 +152,15 @@ fn issue_2155_a_tab_sized_elsewhere_is_drawn_anew_for_who_is_back() -> Outcome {
     Ok(())
 }
 
-/// The app itself tells its session of the return.
-#[gpui::test]
-fn issue_2155_the_app_in_front_again_draws_its_tab_anew(cx: &mut TestAppContext) {
-    use gpui::AppLifecyclePhase::{Active as Front, Inactive};
-    let name = "keep-app-back";
-    rule(name).store(false, Ordering::Release);
-    let host = host().unwrap_or_else(|e| panic!("host: {e}"));
+/// The app on `host`, whose rule is set under `name`. Keep the wire.
+fn window<'a>(
+    host: &Host,
+    name: &'static str,
+    cx: &'a mut TestAppContext,
+) -> (Entity<Smoke>, Wire, &'a mut VisualTestContext) {
     let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
     cx.simulate_resize(points(px(1100.), px(800.)));
-    let _wire = view.update(cx, |this, _| {
+    let wire = view.update(cx, |this, _| {
         this.select_host(name);
         let generation = this.terminal.link.reset_for_core();
         this.terminal.core_mode = true;
@@ -171,11 +170,22 @@ fn issue_2155_the_app_in_front_again_draws_its_tab_anew(cx: &mut TestAppContext)
             this.terminal.link.inbox.clone(),
             this.shell.single_pane.mailbox(),
         );
-        let (session, wire) = session(&host, name, &inbox, generation, column, Default::default())
+        let (session, wire) = session(host, name, &inbox, generation, column, Default::default())
             .unwrap_or_else(|e| panic!("session: {e}"));
         this.terminal.core = Some(session);
         wire
     });
+    (view, wire, cx)
+}
+
+/// The app itself tells its session of the return.
+#[gpui::test]
+fn issue_2155_the_app_in_front_again_draws_its_tab_anew(cx: &mut TestAppContext) {
+    use gpui::AppLifecyclePhase::{Active as Front, Inactive};
+    let name = "keep-app-back";
+    rule(name).store(false, Ordering::Release);
+    let host = host().unwrap_or_else(|e| panic!("host: {e}"));
+    let (view, _wire, cx) = window(&host, name, cx);
     let own = |this: &Smoke| {
         let size = this.terminal.size.map(|size| size.surface_size);
         size.is_some_and(|size| {
@@ -190,4 +200,72 @@ fn issue_2155_the_app_in_front_again_draws_its_tab_anew(cx: &mut TestAppContext)
     assert_eq!(host.viewers().size("t1"), Some(THERE));
     view.update(cx, |this, cx| this.lifecycle(Front, cx));
     poll(&view, cx, "this iPad's size again", own);
+}
+
+/// A photo pasted into a tab that another screen sized is the person's too:
+/// its path is typed there, so the tab is drawn anew as with a key.
+#[test]
+fn issue_2155_a_photo_draws_a_tab_sized_elsewhere_anew() -> Outcome {
+    let probe = Probe::default();
+    let fixture = Fixture::with(host()?, "keep-photo", (false, THERE), probe)?;
+    let viewers = fixture.host.viewers();
+    let own = || fixture.frame() == Some(HERE) && viewers.size("t1") == Some(HERE);
+    wait("the iPad's size", own);
+    viewers.size_elsewhere("t1", THERE);
+    fixture.deliver(&format!(
+        "\x1b[3;1H{MARKED}{}\x1b[0m",
+        " ".repeat(usize::from(THERE.0))
+    ));
+    wait("broken rows", || fixture.light(None) > 0);
+    fixture.settle();
+    let (reply, answers) = std::sync::mpsc::sync_channel(1);
+    fixture.session.send(Command::PutImage {
+        destination: crate::terminal_input::destination(&fixture.live(), 1).ok_or("a pane")?,
+        ticket: crate::handoff_ticket::PasteTicket::new(1),
+        upload: crate::core::Upload::image(vec![1, 2, 3]),
+        reply,
+    })?;
+    answers.recv_timeout(Duration::from_secs(5))?.result?;
+    wait("drawn anew", || own() && fixture.light(None) == 0);
+    Ok(())
+}
+
+/// The person looks at another host while the computer sizes the tab of this
+/// one. Back on this host is back as well, though the app never left.
+#[gpui::test]
+fn issue_2155_the_host_in_front_again_draws_its_tab_anew(cx: &mut TestAppContext) {
+    use crate::shell::HerdrKind::{Herdr1, Herdr2};
+    let name = "keep-host-back";
+    rule(name).store(false, Ordering::Release);
+    let host = host().unwrap_or_else(|e| panic!("host: {e}"));
+    let (view, _wire, cx) = window(&host, name, cx);
+    let own = |this: &Smoke| {
+        let size = this.terminal.size.map(|size| size.surface_size);
+        size.is_some_and(|size| {
+            let size = (size.cols, size.rows);
+            frame(this) == Some(size) && host.viewers().size("t1") == Some(size)
+        })
+    };
+    let light = |this: &Smoke| {
+        let surface = this.terminal.live.surface.as_ref();
+        surface.is_some_and(|surface| surface.frame.cells.iter().any(|cell| cell.bg == LIGHT))
+    };
+    poll(&view, cx, "this iPad's size", own);
+    view.update(cx, |this, _| this.select_host_kind("another", Herdr1));
+    host.viewers().size_elsewhere("t1", THERE);
+    host.history().deliver_fixture(
+        "t1",
+        format!(
+            "\x1b[3;1H{MARKED}{}\x1b[0m",
+            " ".repeat(usize::from(THERE.0))
+        )
+        .as_bytes(),
+    );
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(host.viewers().size("t1"), Some(THERE));
+    let attaches = host.viewers().attaches().len();
+    view.update(cx, |this, _| this.select_host_kind(name, Herdr2));
+    poll(&view, cx, "this iPad's size again", |this| {
+        own(this) && !light(this) && host.viewers().attaches().len() > attaches
+    });
 }
