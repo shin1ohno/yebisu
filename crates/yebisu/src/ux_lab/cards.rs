@@ -9,7 +9,7 @@ use super::{
 use crate::shell::design::{Card, Design, Inbox, Labels, OnScreen, choose};
 use std::time::Duration;
 
-fn question(screen: &[&str], options: &[&str], want: Option<usize>) -> Question {
+pub(super) fn question(screen: &[&str], options: &[&str], want: Option<usize>) -> Question {
     Question {
         kind: "permission".into(),
         msg: "Waiting for your answer".into(),
@@ -21,7 +21,7 @@ fn question(screen: &[&str], options: &[&str], want: Option<usize>) -> Question 
     }
 }
 
-fn agent(title: &str, plan: Vec<Step>) -> AgentSpec {
+pub(super) fn agent(title: &str, plan: Vec<Step>) -> AgentSpec {
     AgentSpec {
         app: "claude".into(),
         title: title.into(),
@@ -30,7 +30,7 @@ fn agent(title: &str, plan: Vec<Step>) -> AgentSpec {
     }
 }
 
-fn work(secs: f64) -> Step {
+pub(super) fn work(secs: f64) -> Step {
     let lines = (0..9)
         .map(|n| format!("● Edited src/part_{n}.rs"))
         .collect();
@@ -198,7 +198,7 @@ fn pictures() {
 }
 
 /// Taps the first control whose name begins with `name`, then waits.
-fn press(screen: &mut Screen, name: &str, after: f64) {
+pub(super) fn press(screen: &mut Screen, name: &str, after: f64) {
     let controls = screen.look().unwrap_or_else(|e| panic!("{e}")).controls;
     let found = controls.iter().find(|c| c.name.starts_with(name));
     let Some(control) = found else {
@@ -212,7 +212,7 @@ fn press(screen: &mut Screen, name: &str, after: f64) {
 }
 
 /// One host whose first agents ask `asks` after a second and then work.
-fn asking(asks: Vec<Vec<Question>>) -> FleetSpec {
+pub(super) fn asking(asks: Vec<Vec<Question>>) -> FleetSpec {
     let mut tabs = vec![vec![agent("notes", vec![Step::Idle])]];
     tabs.extend(asks.into_iter().enumerate().map(|(index, asks)| {
         let mut plan = vec![work(1.0 + 0.2 * index as f64)];
@@ -257,7 +257,7 @@ fn cards() -> Design {
 }
 
 /// Boots `fleet` with `design`, 3 s in: everyone asked and was read.
-fn at_work(design: Design, asks: Vec<Vec<Question>>) -> Screen {
+pub(super) fn at_work(design: Design, asks: Vec<Vec<Question>>) -> Screen {
     choose(design);
     let device = Device {
         hardware_keyboard: true,
@@ -270,7 +270,7 @@ fn at_work(design: Design, asks: Vec<Vec<Question>>) -> Screen {
 }
 
 /// What reached the agents: `address answer` and `address stray`.
-fn reached(screen: &Screen) -> Vec<String> {
+pub(super) fn reached(screen: &Screen) -> Vec<String> {
     let of = |entry: Entry| match entry.what {
         Happened::Answered { answer, .. } => Some(format!("{} {answer}", entry.agent)),
         Happened::Stray { .. } | Happened::Prompted { .. } => {
@@ -281,13 +281,13 @@ fn reached(screen: &Screen) -> Vec<String> {
     screen.world.log().into_iter().filter_map(of).collect()
 }
 
-fn names(screen: &mut Screen, prefix: &str) -> Vec<String> {
+pub(super) fn names(screen: &mut Screen, prefix: &str) -> Vec<String> {
     let look = screen.look().unwrap_or_else(|e| panic!("{e}"));
     let names = look.controls.into_iter().map(|control| control.name);
     names.filter(|name| name.starts_with(prefix)).collect()
 }
 
-fn says(screen: &mut Screen, words: &str) -> bool {
+pub(super) fn says(screen: &mut Screen, words: &str) -> bool {
     let look = screen.look().unwrap_or_else(|e| panic!("{e}"));
     look.texts.iter().any(|text| text.text.contains(words))
 }
@@ -452,7 +452,7 @@ fn a_question_cut_by_its_card_is_shown_before_it_is_answered() {
 }
 
 /// The middle of the control called `name`.
-fn middle(screen: &mut Screen, name: &str) -> gpui::Point<gpui::Pixels> {
+pub(super) fn middle(screen: &mut Screen, name: &str) -> gpui::Point<gpui::Pixels> {
     let look = screen.look().unwrap_or_else(|e| panic!("{e}"));
     let control = look
         .controls

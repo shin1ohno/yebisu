@@ -1,0 +1,361 @@
+//! The facts form of the questions, its answers and the alerts, against
+//! hosts whose agents ask as the real programs do.
+use super::{
+    cards::{at_work, middle, names, press, reached, says, work},
+    face::EDGE,
+    fleet::{AgentSpec, FleetSpec, HostSpec, Question, SpaceSpec, Step},
+    screen::{Device, Screen},
+};
+use crate::shell::design::{Alert, Design, Inbox, Labels, QuestionForm, choose};
+use std::time::Duration;
+
+const AUTO: &str = "Yes, and switch to auto mode · auto mode handles these prompts for you";
+
+/// What Claude Code asks before it runs `command`.
+fn run(command: &str, always: Option<&str>) -> Question {
+    let screen = [
+        "Bash command",
+        "What the agent says of it",
+        "",
+        EDGE,
+        command,
+        EDGE,
+        "",
+        "Do you want to proceed?",
+    ];
+    let always = always.map(|what| format!("Yes, and don’t ask again for: {what} *"));
+    let mut options = vec!["Yes".to_owned()];
+    options.extend(always);
+    options.extend([AUTO.into(), "No".into()]);
+    Question {
+        kind: "permission".into(),
+        msg: "Claude needs your permission to use Bash".into(),
+        screen: screen.map(str::to_owned).to_vec(),
+        no: Some(options.len()),
+        want: Some(1),
+        options,
+        ..Question::default()
+    }
+}
+
+fn dock() -> Design {
+    Design {
+        inbox: Inbox::Dock,
+        answer_on_card: true,
+        oldest_first: true,
+        question_form: QuestionForm::Facts,
+        labels: Labels::Verb,
+        risk_mark: true,
+        ..Design::default()
+    }
+}
+
+#[test]
+#[ignore = "UX lab"]
+fn a_question_is_shown_by_what_decides_it() {
+    for inbox in [Inbox::Dock, Inbox::Sidebar, Inbox::Main] {
+        let design = Design { inbox, ..dock() };
+        let ask = run("rm -rf dist && npm ci", Some("rm -rf dist"));
+        let mut screen = at_work(design, vec![vec![ask]]);
+        for words in [
+            "rm -rf dist",
+            "DELETES",
+            "Run",
+            "What the agent says",
+            "Allow",
+            "Deny",
+        ] {
+            assert!(says(&mut screen, words), "{inbox:?}: {words}");
+        }
+        assert!(says(&mut screen, "rm -rf dist *"), "what always is for");
+        assert!(!says(&mut screen, "Do you want to proceed?"));
+        press(&mut screen, "attention-answer-studio-t2-4", 1.5);
+        assert_eq!(reached(&screen), ["t2 4"], "{inbox:?}");
+    }
+}
+
+#[test]
+#[ignore = "UX lab"]
+fn a_question_of_another_shape_is_shown_whole() {
+    let ask = Question {
+        screen: vec![
+            "Bash command".into(),
+            "  rm -rf dist".into(),
+            "Do you want to proceed?".into(),
+        ],
+        ..run("", None)
+    };
+    let mut screen = at_work(dock(), vec![vec![ask]]);
+    assert!(says(&mut screen, "Bash command"));
+    assert!(!says(&mut screen, "Allow"));
+}
+
+#[test]
+#[ignore = "UX lab"]
+fn a_long_command_is_shown_whole_or_not_answered() {
+    let long = "docker run --rm -v /srv/www:/work -w /work node:22 sh -c 'npm ci && npm test' ";
+    for times in [2, 6, 12] {
+        let command = format!(
+            "{}&& npm publish",
+            long.repeat(times).replace("' ", "' && ")
+        );
+        let command = command.replace("&& &&", "&&");
+        let ask = run(&command, None);
+        let mut screen = at_work(dock(), vec![vec![ask]]);
+        let answers = !names(&mut screen, "attention-answer").is_empty();
+        assert!(!answers || says(&mut screen, "npm publish"), "{times}");
+        if !answers {
+            press(&mut screen, "attention-more-studio-t2", 1.0);
+            assert!(says(&mut screen, "npm publish"), "{times}: on demand");
+        }
+    }
+}
+
+/// The three agents of a dock, each with other answers to give.
+fn three() -> Vec<Vec<Question>> {
+    vec![
+        vec![run("cargo test", Some("cargo test"))],
+        vec![run("git push --force origin main", None)],
+        vec![run("cargo doc --workspace", Some("cargo doc"))],
+    ]
+}
+
+#[test]
+#[ignore = "UX lab"]
+fn allow_and_deny_keep_their_places() {
+    let mut screen = at_work(dock(), three());
+    let mut places = Vec::new();
+    for (agent, deny) in [("t2", 4), ("t3", 3), ("t4", 4)] {
+        let name = |key: usize| format!("attention-answer-studio-{agent}-{key}");
+        let pair = (
+            middle(&mut screen, &name(1)),
+            middle(&mut screen, &name(deny)),
+        );
+        places.push(pair);
+        press(&mut screen, &name(1), 1.0);
+    }
+    assert_eq!(places[0], places[1]);
+    assert_eq!(places[0], places[2]);
+    assert_eq!(reached(&screen), ["t2 1", "t3 1", "t4 1"]);
+}
+
+/// Simulated milliseconds until `done`, frame by frame.
+fn until(screen: &mut Screen, done: impl Fn(&mut Screen) -> bool) -> u128 {
+    let start = std::time::Instant::now();
+    while !done(screen) {
+        assert!(start.elapsed() < Duration::from_secs(5), "it never comes");
+        screen.hands.frame();
+    }
+    start.elapsed().as_millis()
+}
+
+#[test]
+#[ignore = "UX lab"]
+fn the_next_question_stands_there_at_the_tap() {
+    for inbox in [Inbox::Dock, Inbox::Sidebar] {
+        let mut screen = at_work(Design { inbox, ..dock() }, three());
+        let at = middle(&mut screen, "attention-answer-studio-t2-1");
+        screen.hands.tap(at, Duration::from_millis(60));
+        let gone = |s: &mut Screen| names(s, "attention-card-studio-t2").is_empty();
+        let next = |s: &mut Screen| {
+            !names(s, "attention-answer-studio-t3-1").is_empty()
+                && (inbox == Inbox::Sidebar || gone(s))
+        };
+        let shown = until(&mut screen, next);
+        println!("GAP {inbox:?}: the next question after {shown} ms");
+        assert!(shown <= 34, "{inbox:?}: {shown} ms");
+        // A second tap of the same finger is not an answer to it.
+        screen.hands.tap(at, Duration::from_millis(60));
+        screen.hands.wait(Duration::from_secs(2));
+        assert_eq!(reached(&screen), ["t2 1"]);
+    }
+}
+
+#[test]
+#[ignore = "UX lab"]
+fn a_finger_beside_an_answer_opens_nothing() {
+    let mut screen = at_work(dock(), three());
+    let allow = middle(&mut screen, "attention-answer-studio-t2-1");
+    let deny = middle(&mut screen, "attention-answer-studio-t2-4");
+    let shown = screen
+        .world
+        .shown()
+        .last()
+        .map(|shown| shown.terminals.clone());
+    // Under the answers, at the card's edge.
+    for at in [allow, deny] {
+        let below = at + gpui::point(gpui::px(0.), gpui::px(31.));
+        screen.hands.tap(below, Duration::from_millis(60));
+        screen.hands.wait(Duration::from_millis(700));
+    }
+    assert!(reached(&screen).is_empty());
+    let now = screen
+        .world
+        .shown()
+        .last()
+        .map(|shown| shown.terminals.clone());
+    assert_eq!(now, shown);
+}
+
+#[test]
+#[ignore = "UX lab"]
+fn the_dock_leaves_the_keyboard_room_for_a_terminal() {
+    choose(dock());
+    let ask = || run("cargo test", Some("cargo test"));
+    let device = Device::named("mini").unwrap_or_default();
+    let screen = Screen::boot(&later(vec![(900., ask()), (2., ask())]), device);
+    let mut screen = screen.unwrap_or_else(|e| panic!("{e}"));
+    screen.hands.wait(Duration::from_secs(5));
+    assert!(screen.hands.keyboard.is_up());
+    assert!(names(&mut screen, "attention-card").is_empty());
+    assert!(says(&mut screen, "1 waiting") && says(&mut screen, "Run cargo test"));
+    press(&mut screen, "attention-next", 1.0);
+    assert!(!screen.hands.keyboard.is_up());
+    press(&mut screen, "attention-answer-mini-t1-1", 1.5);
+    assert_eq!(reached(&screen), ["t1 1"]);
+}
+
+#[test]
+#[ignore = "UX lab"]
+fn a_question_that_changed_types_nothing() {
+    let asks = vec![vec![
+        run("cargo test", Some("cargo test")),
+        run("cargo publish", Some("cargo publish")),
+    ]];
+    let mut screen = at_work(dock(), asks);
+    screen.world.type_at("studio", "t2", "1");
+    screen.hands.wait(Duration::from_millis(400));
+    press(&mut screen, "attention-answer-studio-t2-1", 0.8);
+    assert_eq!(reached(&screen), ["t2 1"], "only the other device's");
+    assert!(says(&mut screen, "The question changed"));
+    assert!(says(&mut screen, "cargo publish") && says(&mut screen, "PUBLISHES"));
+}
+
+/// Two hosts; `asks` begin to wait some seconds after the launch, the first
+/// one in the terminal that is shown.
+fn later(asks: Vec<(f64, Question)>) -> FleetSpec {
+    let agent = |(at, ask): (f64, Question)| AgentSpec {
+        app: "claude".into(),
+        title: format!("agent of {at}"),
+        plan: vec![work(at), Step::Ask(ask), work(900.)],
+        ..AgentSpec::default()
+    };
+    let mut hosts = Vec::new();
+    for (index, (at, ask)) in asks.into_iter().enumerate() {
+        hosts.push(HostSpec {
+            name: ["studio", "mini", "work-pro"][index].into(),
+            rtt_ms: 40,
+            down: Vec::new(),
+            spaces: vec![SpaceSpec {
+                name: "yebisu".into(),
+                folder: "/home/owner/src/yebisu".into(),
+                tabs: vec![vec![agent((at, ask))]],
+            }],
+        });
+    }
+    FleetSpec { hosts }
+}
+
+fn alerting(alert: Alert, asks: Vec<(f64, Question)>) -> Screen {
+    choose(Design { alert, ..dock() });
+    super::take_sounds();
+    let screen = Screen::boot(&later(asks), Device::default());
+    let mut screen = screen.unwrap_or_else(|e| panic!("{e}"));
+    screen.hands.wait(Duration::from_secs(4));
+    screen
+}
+
+#[test]
+#[ignore = "UX lab"]
+fn whoever_begins_to_wait_is_heard_once() {
+    let ask = || run("cargo test", Some("cargo test"));
+    // The first agent is on the screen; two others ask half a second apart.
+    let asks = || vec![(6.0, ask()), (12.0, ask()), (12.5, ask())];
+    let mut screen = alerting(Alert::SoundAndFlash, asks());
+    screen.hands.wait(Duration::from_secs(5));
+    assert!(says(&mut screen, "cargo test"), "it asked");
+    assert!(super::take_sounds().is_empty(), "its owner looks at it");
+    screen.hands.wait(Duration::from_secs(12));
+    assert_eq!(super::take_sounds(), ["request"], "two at once are one");
+    screen.hands.wait(Duration::from_secs(20));
+    assert!(super::take_sounds().is_empty(), "never twice");
+}
+
+#[test]
+#[ignore = "UX lab"]
+fn a_sound_obeys_the_settings_for_sounds() {
+    let ask = || run("cargo test", Some("cargo test"));
+    let asks = || vec![(900.0, ask()), (8.0, ask())];
+    for (alert, sound, volume, heard) in [
+        (Alert::None, true, 50, 0),
+        (Alert::Sound, true, 50, 1),
+        (Alert::Sound, false, 50, 0),
+        (Alert::Sound, true, 0, 0),
+    ] {
+        let mut screen = alerting(alert, asks());
+        screen
+            .app(|app, _, _| {
+                app.notifications.policy.sound = sound;
+                app.notifications.policy.volume = volume;
+            })
+            .unwrap_or_else(|e| panic!("{e}"));
+        screen.hands.wait(Duration::from_secs(8));
+        assert!(!names(&mut screen, "attention-card").is_empty());
+        assert_eq!(
+            super::take_sounds().len(),
+            heard,
+            "{alert:?} {sound} {volume}"
+        );
+    }
+}
+
+#[test]
+#[ignore = "UX lab"]
+fn a_whole_tab_opens_with_its_pane_focused() {
+    let idle = |title: &str| AgentSpec {
+        app: "claude".into(),
+        title: title.into(),
+        plan: vec![Step::Idle],
+        ..AgentSpec::default()
+    };
+    for whole_tab in [false, true] {
+        choose(Design {
+            whole_tab,
+            ..Design::default()
+        });
+        let space = |name: &str, tab: Vec<AgentSpec>| SpaceSpec {
+            name: name.into(),
+            folder: format!("/home/owner/src/{name}"),
+            tabs: vec![tab],
+        };
+        let fleet = FleetSpec {
+            hosts: vec![HostSpec {
+                name: "studio".into(),
+                rtt_ms: 40,
+                down: Vec::new(),
+                spaces: vec![
+                    space("yebisu", vec![idle("notes")]),
+                    space("infra", vec![idle("left one"), idle("right one")]),
+                ],
+            }],
+        };
+        // Over the software keyboard the focused pane has the room alone.
+        let device = Device {
+            hardware_keyboard: true,
+            ..Device::default()
+        };
+        let screen = Screen::boot(&fleet, device);
+        let mut screen = screen.unwrap_or_else(|e| panic!("{e}"));
+        screen.hands.wait(Duration::from_secs(4));
+        press(&mut screen, "sidebar-core-agent-studio-t3", 2.0);
+        let shown = screen.world.shown();
+        let shown = shown.last().unwrap_or_else(|| panic!("nothing is shown"));
+        println!("whole_tab {whole_tab}: {shown:?}");
+        assert_eq!(shown.terminals.len(), if whole_tab { 2 } else { 1 });
+        let focused = screen.app(|app, _, _| {
+            crate::board::snapshot(&app.terminal.live).and_then(|s| s.focused_pane_id.clone())
+        });
+        let focused = focused.unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(focused.as_deref(), Some("t3"));
+    }
+}

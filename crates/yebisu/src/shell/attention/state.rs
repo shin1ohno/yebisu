@@ -67,6 +67,7 @@ pub(crate) struct AttentionState {
     typed: Option<Instant>,
     /// The cards and the AGENTS rows drawn last, for a finger that is down.
     pub(super) still: Vec<Waiting>,
+    pub(super) alerts: super::alert::Alerts,
     rows: Vec<AgentIdentity>,
 }
 

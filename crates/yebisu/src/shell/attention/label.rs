@@ -1,25 +1,9 @@
 //! The words on answer buttons: short, but never so short that two answers
 //! look alike or that an answer which outlives its question looks harmless.
-use crate::core::ask::{Choice, Press};
+use crate::core::ask::{Choice, Press, without_hint};
 
 /// Average width of a character of button text, as a part of its size.
 const ADVANCE: f32 = 0.57;
-
-/// Drops a key hint at the end: `Yes, proceed (y)`.
-fn without_hint(label: &str) -> &str {
-    let Some((words, key)) = label
-        .strip_suffix(')')
-        .and_then(|label| label.rsplit_once(" ("))
-    else {
-        return label;
-    };
-    let chord = key.contains('+') && !key.contains(' ');
-    if chord || key.chars().count() <= 1 || matches!(key, "esc" | "enter" | "tab") {
-        words.trim_end()
-    } else {
-        label
-    }
-}
 
 /// The words up to the first comma, bracket, dash or sentence end.
 fn clause(label: &str) -> &str {
@@ -41,6 +25,18 @@ fn lasting(label: &str) -> String {
         Some(end) => format!("{}…", &label[..end]),
         None => label.to_owned(),
     }
+}
+
+/// The same words for the same answer in every question of a known program.
+pub(super) fn verbs(choices: &[Choice]) -> Vec<String> {
+    let whole = labels(choices, true);
+    let verb = |(choice, whole): (&Choice, String)| match choice.short() {
+        Some(short) if short.scope.is_empty() => short.word.to_owned(),
+        // On a dense card only the word has room; the rest is on demand.
+        Some(short) => format!("{}…", short.word),
+        None => whole,
+    };
+    choices.iter().zip(whole).map(verb).collect()
 }
 
 /// Every choice's button text. With `short`, the first clause, unless it is

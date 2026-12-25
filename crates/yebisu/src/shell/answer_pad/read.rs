@@ -3,7 +3,7 @@
 //! Terminal text is untrusted (`core/ask.rs`): a choice is only ever sent as
 //! the digit its own line names.
 use crate::{
-    core::ask::{self, Choice, Press},
+    core::ask::{self, Choice, Facts, Press},
     terminal_links::SOFT_WRAP,
 };
 use sheprd_client::{
@@ -27,6 +27,8 @@ pub(crate) struct Question {
     pub(super) near: Vec<String>,
     /// Empty when the screen names no choices.
     pub(crate) choices: Vec<Choice>,
+    /// What decides it, when it is a permission prompt of a known program.
+    pub(crate) facts: Option<Facts>,
 }
 
 /// The question in `pane` as `surface` draws it, and whether the pane is
@@ -103,6 +105,7 @@ pub(super) fn of(rows: &[String], columns: usize) -> Question {
     }
     let skip = ask.lines.len().saturating_sub(NEAR);
     Question {
+        facts: ask.facts(),
         near: ask.lines.split_off(skip),
         choices: ask.choices,
     }

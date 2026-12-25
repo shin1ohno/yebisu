@@ -118,6 +118,8 @@ impl PollPlan {
 #[derive(Clone, Default)]
 pub(crate) struct StatusMailbox {
     statuses: Arc<Mutex<Option<Vec<CoreStatus>>>>,
+    /// The host said that a status changed: the next list does not wait.
+    news: Arc<AtomicBool>,
     /// The live terminals of the same list that run a program or an agent
     /// (`running::busy`); `None` until a list answered.
     busy: Arc<Mutex<Option<Vec<String>>>>,
@@ -137,6 +139,11 @@ struct Listing {
 }
 
 impl StatusMailbox {
+    /// Shares the flag that asks for a list before its time.
+    pub(crate) fn news(&self) -> Arc<AtomicBool> {
+        self.news.clone()
+    }
+
     pub(crate) fn latest(&self) -> Option<Vec<CoreStatus>> {
         self.statuses
             .lock()
@@ -283,7 +290,10 @@ impl StatusPoll {
                         live.dirty = true;
                     }
                     let mut waited = Duration::ZERO;
-                    while waited < period && !stopped() {
+                    while waited < period
+                        && !stopped()
+                        && !mailbox.news.swap(false, Ordering::AcqRel)
+                    {
                         let step = STOP_CHECK.min(period - waited);
                         std::thread::sleep(step);
                         waited += step;

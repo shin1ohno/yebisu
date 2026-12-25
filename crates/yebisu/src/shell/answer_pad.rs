@@ -20,6 +20,7 @@ use std::{
 
 pub(crate) mod read;
 mod view;
+mod words;
 
 /// The buttons are off this long after a press the agent has not answered.
 const RETRY: Duration = Duration::from_secs(3);

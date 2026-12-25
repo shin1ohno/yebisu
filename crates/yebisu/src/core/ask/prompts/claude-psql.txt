@@ -1,0 +1,19 @@
+
+
+
+────────────────────────────────────────────────────────
+ Bash command
+ Remove the unused table
+
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ psql production -c 'drop table sessions_old'
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and don’t ask again for: psql production *
+   3. Yes, and switch to auto mode · auto mode handles
+      these prompts for you
+   4. No
+
+ tab to amend · esc to cancel

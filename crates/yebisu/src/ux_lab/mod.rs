@@ -9,6 +9,8 @@ mod agent;
 mod cards;
 mod catchup;
 mod face;
+#[cfg(not(ux_lab_plain))]
+mod facts;
 mod fleet;
 mod fonts;
 #[allow(dead_code)]

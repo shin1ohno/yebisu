@@ -28,8 +28,14 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod facts;
 mod parse;
+mod risk;
+mod short;
+pub(crate) use facts::{Facts, Note};
 pub(crate) use parse::{Ask, Choice, Press, Shown, names_a_tool, parse as parse_screen};
+pub(crate) use risk::Risk;
+pub(crate) use short::without_hint;
 
 /// The most characters read of one row, or of one wrapped line.
 const COLUMNS: usize = 1000;

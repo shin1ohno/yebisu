@@ -786,6 +786,7 @@ impl Smoke {
                 true => row.min_h(px(height)).py(px(metric::TIGHT_GAP)),
                 false => row.h(px(height)),
             })
+            .children(self.shell.attention.flash(Some(&id)))
             .child(Dot::filled(status.dot_color()).draw())
             .child(
                 div()

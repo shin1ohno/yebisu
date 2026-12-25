@@ -27,7 +27,11 @@ use super::{
 };
 use crate::live::Live;
 use serde_json::Value;
-use sheprd_core_client::{CoreBackend, Error as CoreError, event::Notice, wire::TerminalState};
+use sheprd_core_client::{
+    CoreBackend, Error as CoreError,
+    event::{Notice, TerminalChange},
+    wire::TerminalState,
+};
 use std::{
     collections::BTreeMap,
     sync::{
@@ -151,9 +155,29 @@ enum Outcome {
 /// The session's latest document read. The count grows with each change,
 /// so the worker takes each one once.
 #[derive(Clone, Default)]
-pub(crate) struct DocMailbox(Arc<Mutex<(u64, Option<DocSnapshot>)>>);
+pub(crate) struct DocMailbox(
+    Arc<Mutex<(u64, Option<DocSnapshot>)>>,
+    /// Set when an event says that a terminal's status changed.
+    Option<Arc<AtomicBool>>,
+);
 
 impl DocMailbox {
+    /// Its reader passes on that a status changed, by setting `news`: the
+    /// events are those of the one subscription.
+    pub(crate) fn telling(news: Option<Arc<AtomicBool>>) -> Self {
+        Self(Arc::default(), news)
+    }
+
+    fn tell(&self, notices: &[Notice]) {
+        let status = |notice: &Notice| {
+            matches!(notice, Notice::Event(event)
+                if matches!(event.change, TerminalChange::Status { .. } | TerminalChange::Turn { .. }))
+        };
+        if let Some(news) = self.1.as_ref().filter(|_| notices.iter().any(status)) {
+            news.store(true, Ordering::Release);
+        }
+    }
+
     /// Stores `next`; true when it differs from what was there.
     pub(crate) fn publish(&self, next: DocSnapshot) -> bool {
         let mut slot = self.0.lock().unwrap_or_else(PoisonError::into_inner);
@@ -322,7 +346,10 @@ impl DocSync {
                     }
                     match events.as_mut() {
                         Some(subscription) => match subscription.next(EVENT_WAIT) {
-                            Ok(notices) => due |= notices.iter().any(|n| reader.news(n)),
+                            Ok(notices) => {
+                                reader.mailbox.tell(&notices);
+                                due |= notices.iter().any(|n| reader.news(n));
+                            }
                             // Polled from now on; opened again at the next poll.
                             Err(_) => events = None,
                         },

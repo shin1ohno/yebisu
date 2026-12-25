@@ -1,0 +1,16 @@
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask · Storage
+
+  Where should the cache live?
+  ❯ 1. SQLite
+       One file, no server
+    2. Redis
+       Already used by the API
+    3. In memory
+       Lost at each restart
+    4. Type something else
+
+  ↑/↓ to navigate · enter to select · esc to cancel

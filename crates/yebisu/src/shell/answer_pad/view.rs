@@ -1,10 +1,11 @@
 //! The pad as it is drawn: a band of its own below the terminal, so that it
 //! never lies over the question.
-use super::{PadKey, Shown};
+use super::{PadKey, Shown, words};
 use crate::{
     app::Smoke,
     shell::{
-        design, key_band,
+        design::{self, Labels, QuestionForm},
+        key_band,
         style::{color, metric, radius, text, tint, weight},
         tab_row::icons::Icon,
         text_size::TextPoints as _,
@@ -14,7 +15,7 @@ use gpui::{AnyElement, Context, Div, Hsla, Role, Stateful, Window, div, prelude:
 use std::time::Instant;
 
 const EDGE: f32 = metric::SMALL_INSET;
-const GAP: f32 = metric::TIGHT_GAP;
+pub(super) const GAP: f32 = metric::TIGHT_GAP;
 /// The line above the pad says that the agent waits.
 const MARK: f32 = 2.;
 /// Esc and the keyboard key beside the choices.
@@ -58,15 +59,15 @@ fn side_by_side(labels: &[&str], width: f32, height: f32) -> bool {
     words >= LEAST_WORDS && labels.iter().all(fits)
 }
 
-struct Pad<'a> {
-    shown: &'a Shown,
-    live: bool,
-    sent: Option<&'a str>,
-    height: f32,
+pub(super) struct Pad<'a> {
+    pub(super) shown: &'a Shown,
+    pub(super) live: bool,
+    pub(super) sent: Option<&'a str>,
+    pub(super) height: f32,
 }
 
 impl Pad<'_> {
-    fn button(
+    pub(super) fn button(
         &self,
         name: String,
         label: String,
@@ -184,7 +185,7 @@ impl Pad<'_> {
     }
 }
 
-fn line(height: f32) -> Div {
+pub(super) fn line(height: f32) -> Div {
     div().flex().flex_none().w_full().h(px(height)).gap(px(GAP))
 }
 
@@ -291,7 +292,27 @@ impl Smoke {
                 )
         };
         let beside = space.width - 2. * (SIDE_KEY + GAP);
-        if !design::current().pad_stacked && side_by_side(&labels, beside, pad.height) {
+        let design = design::current();
+        let facts = pad.shown.question.facts.as_ref();
+        if let Some(facts) = facts.filter(|_| design.labels == Labels::Verb)
+            && let Some((height, row)) = pad.verbs(beside, cx)
+        {
+            // The buttons keep their place: what they answer stands above.
+            let form = design.question_form == QuestionForm::Facts;
+            let above = form
+                .then(|| words::facts(facts, &design, space.width))
+                .flatten();
+            let above = above.filter(|(room, _)| room + height <= space.height);
+            let row = keys(row);
+            return match above {
+                Some((room, words)) => {
+                    let both = div().flex().flex_col().size_full();
+                    (room + height, both.child(words).child(row))
+                }
+                None => (height, row),
+            };
+        }
+        if !design.pad_stacked && side_by_side(&labels, beside, pad.height) {
             let list = (0..choices.len()).filter_map(|index| pad.choice(index, pad.height, cx));
             let row = line(pad.height).children(list.map(Styled::flex_1));
             return (pad.height, keys(row));

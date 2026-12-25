@@ -17,11 +17,14 @@ use crate::{
 use gpui::Context;
 use std::time::{Duration, Instant};
 
+mod alert;
 mod bar;
 mod buttons;
+pub(in crate::shell) mod facts;
 mod inbox;
 mod label;
 mod state;
+pub(in crate::shell) mod verbs;
 pub(crate) mod view;
 
 pub(crate) use bar::counted;

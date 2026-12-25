@@ -1,7 +1,7 @@
 //! The buttons of a card: every answer its terminal offers, and what stands
 //! in their place when there is none, too little room or an answer to undo.
 use super::{
-    CardOf, Phase, Waiting, label,
+    CardOf, Phase, Waiting, facts, label, verbs,
     view::{control, question},
 };
 use crate::{
@@ -61,7 +61,13 @@ fn inline(choices: &[Choice], labels: &[String], room: f32) -> (Inline, f32) {
 /// The question in the two rows a dense card has for it, and whether part of
 /// it is missing there.
 pub(super) fn dense(to: &Waiting, size: f32, room: f32) -> (String, bool) {
-    let shown = question(to, 0);
+    let shown = match facts::of(to) {
+        Some(facts) => Shown {
+            lines: facts::told(&facts),
+            ..Shown::default()
+        },
+        None => question(to, 0),
+    };
     let title = shown.lines.len() > 1 && names_a_tool(&shown.lines[0]);
     let lines = &shown.lines[usize::from(title)..];
     let fits = |words: &String| label::lines(words, size, room) <= 2;
@@ -102,7 +108,6 @@ impl Smoke {
     }
 
     fn more_button(&self, card: &CardOf, words: String, cx: &mut Context<Self>) -> Stateful<Div> {
-        let design = design::current();
         let id = card.id().clone();
         let name = format!("attention-more-{}", control(&id));
         let selector = name.clone();
@@ -151,7 +156,10 @@ impl Smoke {
             let undo = self.undo(card, key, design, cx).max_w(px(room - WORDS));
             return (WORDS, vec![undo.into_any_element()]);
         }
-        let labels = label::labels(choices, true);
+        let labels = match design.labels {
+            Labels::Verb if verbs::known(&card.to) => label::verbs(choices),
+            _ => label::labels(choices, true),
+        };
         let buttons = |indexes: &[usize], cx: &mut Context<Self>| -> Vec<AnyElement> {
             indexes
                 .iter()
@@ -195,6 +203,24 @@ impl Smoke {
         room: f32,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        // A finger that misses an answer by a little opens nothing instead.
+        let around = div()
+            .id("attention-answers")
+            .w_full()
+            .pb(px(metric::ROW_GAP))
+            .mb(px(-metric::ROW_GAP))
+            .on_click(|_, _, cx| cx.stop_propagation());
+        let row = self.answer_row(card, design, room, cx)?;
+        Some(around.child(row).into_any_element())
+    }
+
+    fn answer_row(
+        &self,
+        card: &CardOf,
+        design: &Design,
+        room: f32,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         if !design.answer_on_card {
             return None;
         }
@@ -216,7 +242,12 @@ impl Smoke {
         let expanded = self.shell.attention.expanded.contains(card.id());
         let cut = match design.card {
             _ if expanded || design.cut_answers => false,
-            Card::Full => question(&card.to, design.question_lines).is_cut(),
+            Card::Full => match facts::of(&card.to)
+                .and_then(|facts| facts::Form::of(facts, design, room, false))
+            {
+                Some(form) => form.shown().is_cut(),
+                None => question(&card.to, design.question_lines).is_cut(),
+            },
             _ => dense(&card.to, design.question_size, room).1,
         };
         if cut {
@@ -229,7 +260,15 @@ impl Smoke {
                     .into_any_element(),
             );
         }
-        let labels = label::labels(choices, design.labels == Labels::Clause && !expanded);
+        let undo = match &card.phase {
+            Phase::Held(key) => Some(self.undo(card, key, design, cx).absolute().inset_0()),
+            _ => None,
+        };
+        if design.labels == Labels::Verb && verbs::known(&card.to) {
+            let row = self.verb_answers(card, choices, design, room, cx);
+            return Some(row.children(undo).into_any_element());
+        }
+        let labels = label::labels(choices, design.labels != Labels::Whole && !expanded);
         let gaps = metric::TIGHT_GAP * (choices.len() - 1) as f32;
         let around = |(choice, words): (&Choice, &String)| {
             let key = label::key(choice).map_or(0., |_| KEY);
@@ -244,16 +283,16 @@ impl Smoke {
         let widths = beside
             .then(|| {
                 let room = (room - gaps, BUTTON_ROWS);
-                label::widths(&words, text::BASE, room, design.first_wider)
+                label::widths(&words, facts::button(design), room, design.first_wider)
             })
             .flatten();
         // Many short answers go in pairs before each gets a line of its own.
         let half = (room - metric::TIGHT_GAP) / 2.;
         let pairs = beside
             && choices.len() > 3
-            && words
-                .iter()
-                .all(|(words, around)| label::rows(words, text::BASE, half - around) <= 2);
+            && words.iter().all(|(words, around)| {
+                label::rows(words, facts::button(design), half - around) <= 2
+            });
         let stacked = widths.is_none() && !pairs;
         let buttons = (0..choices.len()).map(|index| {
             let button = self.answer(card, index, &labels[index], design, cx);
@@ -276,10 +315,6 @@ impl Smoke {
             .when(stacked, |row| row.flex_col())
             .when(pairs && widths.is_none(), |row| row.flex_wrap())
             .children(buttons);
-        let undo = match &card.phase {
-            Phase::Held(key) => Some(self.undo(card, key, design, cx).absolute().inset_0()),
-            _ => None,
-        };
         Some(row.children(undo).into_any_element())
     }
 
@@ -291,6 +326,45 @@ impl Smoke {
         design: &Design,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
+        let choice = &card.to.ask.as_ref().map_or(&[][..], |ask| &ask.choices)[index];
+        let (button, lit) = self.answer_button(card, index, design, cx);
+        let expanded = self.shell.attention.expanded.contains(card.id());
+        let numbered = design.card != Card::OneLine || expanded;
+        button
+            .children(label::key(choice).filter(|_| numbered).map(|key| {
+                div()
+                    .flex_none()
+                    .min_w(px(KEY - metric::TIGHT_GAP))
+                    .text_points(text::SMALL)
+                    .text_color(rgb(match lit {
+                        true => color::MUTED,
+                        false => color::DISABLED,
+                    }))
+                    .child(key.to_owned())
+            }))
+            .child(div().min_w_0().child(words.to_owned()).when(
+                !choice.detail.is_empty() && design.card == Card::Full,
+                |words| {
+                    words.child(
+                        div()
+                            .text_points(facts::small(design))
+                            .font_weight(weight::REGULAR)
+                            .text_color(rgb(color::MUTED))
+                            .child(choice.detail.clone()),
+                    )
+                },
+            ))
+    }
+
+    /// The button of an answer without its words, and whether it takes a tap
+    /// or was the one tapped.
+    pub(super) fn answer_button(
+        &self,
+        card: &CardOf,
+        index: usize,
+        design: &Design,
+        cx: &mut Context<Self>,
+    ) -> (Stateful<Div>, bool) {
         let to = &card.to;
         let choice = &to.ask.as_ref().map_or(&[][..], |ask| &ask.choices)[index];
         let name = format!("attention-answer-{}-{}", control(card.id()), choice.key);
@@ -302,15 +376,13 @@ impl Smoke {
                 .attention
                 .stands(card.id(), guard, Instant::now());
         let chosen = card.phase == Phase::Answered(choice.key.clone());
-        let expanded = self.shell.attention.expanded.contains(card.id());
-        let numbered = design.card != Card::OneLine || expanded;
         let ink = if ready || chosen {
             color::TEXT
         } else {
             color::DISABLED
         };
         let (answered, pressed) = (to.clone(), choice.key.clone());
-        div()
+        let button = div()
             .id(gpui::ElementId::Name(name.into()))
             .debug_selector(move || selector.clone())
             .role(Role::Button)
@@ -323,7 +395,7 @@ impl Smoke {
             .px(px(metric::INLINE_GAP))
             .rounded(px(radius::CONTROL))
             .border_1()
-            .text_points(text::BASE)
+            .text_points(facts::button(design))
             .font_weight(weight::MEDIUM)
             .text_color(rgb(ink))
             .map(|button| {
@@ -342,35 +414,13 @@ impl Smoke {
                 }
             })
             .py(px(metric::SEGMENT_INSET))
-            .children(label::key(choice).filter(|_| numbered).map(|key| {
-                div()
-                    .flex_none()
-                    .min_w(px(KEY - metric::TIGHT_GAP))
-                    .text_points(text::SMALL)
-                    .text_color(rgb(match ready || chosen {
-                        true => color::MUTED,
-                        false => color::DISABLED,
-                    }))
-                    .child(key.to_owned())
-            }))
-            .child(div().min_w_0().child(words.to_owned()).when(
-                !choice.detail.is_empty() && design.card == Card::Full,
-                |words| {
-                    words.child(
-                        div()
-                            .text_points(text::SECONDARY)
-                            .font_weight(weight::REGULAR)
-                            .text_color(rgb(color::MUTED))
-                            .child(choice.detail.clone()),
-                    )
-                },
-            ))
             .relative()
             .children(design.dead_edges(design.button_height))
             .on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
                 this.answer_waiting(&answered, &pressed, cx);
-            }))
+            }));
+        (button, ready || chosen)
     }
 
     /// A question without buttons is answered in its terminal.

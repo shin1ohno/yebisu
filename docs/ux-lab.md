@@ -203,6 +203,11 @@ fields of `shell/design.rs`; the others are described there.
 | `card` | `full`, `two_lines`, `one_line` |
 | `labels`, `stacked_buttons`, `first_wider` | the words and places of the answers |
 | `guard_ms`, `undo_ms`, `linger_ms`, `leave_at_once` | when a tap counts, when it is typed, when its card goes |
+| `question_form`, `subject_size` | `whole`, or `facts`: what a permission prompt of Claude Code, Codex or Gemini CLI wants to do, the command or file large, the folder, and every line that is not a known fixed one (`core/ask/facts.rs`) |
+| `labels`: `verb` | "Allow", "Always allow" with its scope, "Deny" for the answers of those prompts, always at the same places (`core/ask/short.rs`) |
+| `risk_mark` | a command that destroys, publishes or runs a download says so in words on red (`core/ask/risk.rs`) |
+| `alert`, `status_events` | the request sound, and a flash, when an agent of Herdr 2 begins to wait; its status as soon as the host tells of it |
+| `whole_tab` | an agent opened from a list comes with the other panes of its tab |
 | `agents_first`, `oldest_first`, `by_need`, `host_list`, `ask_on_row` | the sidebar and the rail |
 | `next_bar`, `counts` | who is next, and how many, at every width |
 
@@ -212,5 +217,12 @@ takes no tap; nothing moves under a finger; an answer that outlives its question
 says so on its button. `cut_answers` alone switches a rule off, to measure what
 it costs: answers stand only beside a question the card shows whole.
 
+The faces of the agents (`face.rs`, `tasks/questions.rs`) are those of Claude
+Code 2.1.358, drawn by the program itself, and of the sources of Codex and
+Gemini CLI, all of December 2026. `core/ask/prompts/` holds the screens the
+reader is tested with. When a program changes its prompts, the reader takes
+them for unknown and shows them whole until both are brought up to date.
+
 `lab.py build --tests` keeps the app's own tests in the lab's program; run it
-without the virtual clock. `ux_lab/cards.rs` tests the cards against hosts.
+without the virtual clock. `ux_lab/cards.rs` and `ux_lab/facts.rs` test the
+cards against hosts.

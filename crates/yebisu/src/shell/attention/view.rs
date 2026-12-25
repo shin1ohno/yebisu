@@ -6,7 +6,7 @@ use crate::{
     core::ask::{Sent, Shown, names_a_tool},
     shell::{
         HerdrKind,
-        design::{self, Card, Design, OnScreen},
+        design::{self, Card, Design, OnScreen, QuestionForm},
         herdr2_frame::sidebar::CoreRow,
         sidebar::{AgentIdentity, view::SidebarTap},
         style::{color, metric, radius, text, weight},
@@ -39,7 +39,10 @@ pub(super) fn control(id: &AgentIdentity) -> String {
 /// The question as `room` lines; the report's words until it was read.
 pub(super) fn question(to: &Waiting, room: usize) -> Shown {
     match &to.ask {
-        Some(ask) if !ask.lines.is_empty() => ask.shown(room),
+        Some(ask) if !ask.lines.is_empty() => match design::current().question_form {
+            QuestionForm::Whole => ask.shown(room),
+            QuestionForm::Facts => ask.without_input().shown(room),
+        },
         _ => Shown {
             lines: vec![match to.report.trim() {
                 "" => "Waiting for an answer".to_owned(),
@@ -50,12 +53,19 @@ pub(super) fn question(to: &Waiting, room: usize) -> Shown {
     }
 }
 
+/// What it asks, in a line.
+pub(super) fn subject(to: &Waiting) -> String {
+    match super::facts::of(to) {
+        Some(facts) => format!("{} {}", facts.verb, facts.subject.join(" ")),
+        None => question(to, 1).lines.join(" "),
+    }
+}
+
 /// What the agent of an AGENTS row asks, in a line or two.
 pub(crate) fn question_of(app: &Smoke, id: &AgentIdentity) -> String {
     let still = &app.shell.attention.still;
     let to = still.iter().find(|to| to.line.row.identity == *id);
-    to.map(|to| question(to, 1).lines.join(" "))
-        .unwrap_or_default()
+    to.map(subject).unwrap_or_default()
 }
 
 /// Notes a finger on what this layer covers, before it lifts: the cards and
@@ -93,7 +103,10 @@ impl CardOf {
         let open = self.phase == Phase::Open;
         (open, expanded, &self.refused, &self.to.report).hash(&mut hasher);
         if let Some(ask) = &self.to.ask {
-            ask.shown(0).lines.hash(&mut hasher);
+            match super::facts::of(&self.to) {
+                Some(facts) => facts.hash(&mut hasher),
+                None => ask.shown(0).lines.hash(&mut hasher),
+            }
             for choice in &ask.choices {
                 (&choice.key, &choice.label).hash(&mut hasher);
             }
@@ -180,6 +193,9 @@ impl Smoke {
         let open = to.clone();
         let name = format!("attention-card-{}", control(id));
         let selector = name.clone();
+        // The dock itself flashes: it is one place for every question.
+        let docked = design.inbox == design::Inbox::Dock && !self.inbox_covers_terminal();
+        let flash = self.shell.attention.flash(Some(id)).filter(|_| !docked);
         let frame = div()
             .id(gpui::ElementId::Name(name.into()))
             .debug_selector(move || selector.clone())
@@ -199,6 +215,8 @@ impl Smoke {
                 color::RAISED
             }))
             .bg(rgb(color::RAISED))
+            .relative()
+            .children(flash.map(|light| light.rounded(px(radius::CARD))))
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.open_waiting(&open, window, cx);
             }));
@@ -289,6 +307,19 @@ impl Smoke {
             });
             div().flex().flex_col().w_full().children(words)
         };
+        let facts = super::facts::of(to).filter(|_| form == Card::Full);
+        if let Some(form) =
+            facts.and_then(|facts| super::facts::Form::of(facts, design, room, expanded))
+        {
+            let more = self.more(card, &form.shown(), cx);
+            return frame
+                .py(px(metric::ROW_GAP))
+                .child(words.child(head(Some(place))).child(form.draw(design)))
+                .children(more.map(|more| div().flex().justify_end().child(more)))
+                .children(refused)
+                .children(self.answers(card, design, room, cx))
+                .into_any_element();
+        }
         match form {
             Card::Full => {
                 let room_for = if expanded { 0 } else { design.question_lines };

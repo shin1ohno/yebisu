@@ -70,6 +70,9 @@ pub(crate) struct Ask {
     pub(crate) lines: Vec<String>,
     /// Where in `lines` the question begins, when the screen marks it.
     pub(crate) start: Option<usize>,
+    /// The lines right under a dashed line or the edge of an inner box, with
+    /// which programs set apart what they ask about.
+    pub(crate) parts: Vec<usize>,
     pub(crate) choices: Vec<Choice>,
 }
 
@@ -91,7 +94,7 @@ impl Shown {
 }
 
 /// Text without white space: the same words at any terminal width.
-fn squashed<'a>(parts: impl IntoIterator<Item = &'a str>) -> String {
+pub(super) fn squashed<'a>(parts: impl IntoIterator<Item = &'a str>) -> String {
     parts
         .into_iter()
         .flat_map(str::chars)
@@ -157,7 +160,7 @@ pub(crate) fn names_a_tool(line: &str) -> bool {
 }
 
 impl Ask {
-    fn question(&self) -> Range<usize> {
+    pub(super) fn question(&self) -> Range<usize> {
         let last = self.lines.len();
         self.start.unwrap_or(last.saturating_sub(UNMARKED))..last
     }
@@ -215,12 +218,38 @@ struct Row {
     text: String,
     /// Columns up to the end of its text.
     width: usize,
-    /// A solid line across the screen or the top of a frame.
-    rule: bool,
+    edge: Edge,
+}
+
+/// A row without words.
+#[derive(Clone, Copy, PartialEq)]
+enum Edge {
+    None,
+    /// A solid line across the screen, or the end of a frame.
+    Rule,
+    /// The top of a frame.
+    Top,
+    /// A dashed line, or an edge of a frame inside another one.
+    Part,
 }
 
 fn frame(c: char) -> bool {
-    c.is_whitespace() || matches!(c, '\u{2500}'..='\u{257f}' | '▌' | '▐')
+    c.is_whitespace() || matches!(c, '\u{2500}'..='\u{257f}' | '▌' | '▐' | '▔' | '▁')
+}
+
+fn edge(raw: &str) -> Edge {
+    let raw = raw.trim();
+    let solid = raw.contains(['─', '━', '═', '╭', '┌', '▔', '▁']);
+    if raw.starts_with(['│', '┃', '║']) && solid || raw.contains(['╌', '╍', '┄', '┅', '┈', '┉'])
+    {
+        Edge::Part
+    } else if raw.starts_with(['╭', '┌', '┏', '╔']) {
+        Edge::Top
+    } else if solid {
+        Edge::Rule
+    } else {
+        Edge::None
+    }
 }
 
 impl Row {
@@ -240,7 +269,10 @@ impl Row {
         Self {
             indent: columns(ended) - columns(text),
             width: columns(ended),
-            rule: text.is_empty() && raw.contains(['─', '━', '═', '╭', '┌']),
+            edge: match text {
+                "" => edge(raw),
+                _ => Edge::None,
+            },
             text: words,
         }
     }
@@ -468,15 +500,38 @@ fn opens(line: &str) -> bool {
     .any(|words| line.starts_with(words))
 }
 
-/// The first line of the question at the end of `lines`: after a bullet,
-/// under a solid rule, or the words that open a prompt. `rules` are the lines
-/// right under one.
-fn start(lines: &[String], rules: &[usize]) -> Option<usize> {
+/// Where the rows above the choices are set apart, as places in the lines:
+/// each is the line right under it.
+#[derive(Default)]
+struct Edges {
+    rules: Vec<usize>,
+    parts: Vec<usize>,
+    /// The top of the frame that is still open at the choices.
+    open: Option<usize>,
+}
+
+/// The first line of the question at the end of `lines`: in the frame around
+/// it, under the solid rule that begins a program's own dialog, after a
+/// bullet, or the words that open a prompt.
+fn start(lines: &[String], edges: &Edges) -> Option<usize> {
     let first = lines.len().saturating_sub(LINES);
-    (first..lines.len()).rev().find(|index| {
-        let more = lines.len() - index > 1;
-        lines[*index].starts_with(bullet)
-            || (more && (rules.contains(index) || opens(&lines[*index])))
+    let recent = |at: &usize| (first..lines.len()).contains(at);
+    // What stands inside may have bullets and rules of its own.
+    if let Some(top) = edges.open.filter(recent) {
+        return Some(top);
+    }
+    let dialog = edges.parts.last().and_then(|part| {
+        let above = edges.rules.iter().rev().find(|rule| *rule <= part)?;
+        let title = lines.get(*above)?;
+        let known = names_a_tool(title) || title == "Ready to code?";
+        known.then_some(*above).filter(recent)
+    });
+    dialog.or_else(|| {
+        (first..lines.len()).rev().find(|index| {
+            let more = lines.len() - index > 1;
+            lines[*index].starts_with(bullet)
+                || (more && (edges.rules.contains(index) || opens(&lines[*index])))
+        })
     })
 }
 
@@ -498,17 +553,32 @@ pub(crate) fn parse(screen: &[String], columns: usize) -> Ask {
         )
     });
     let mut lines = Vec::new();
-    let mut rules = Vec::new();
-    for row in &rows[..end] {
-        if row.rule {
-            rules.push(lines.len());
-        } else if !row.text.chars().all(prompt) {
-            lines.push(row.text.clone());
+    let mut edges = Edges::default();
+    for (row, raw) in rows[..end].iter().zip(screen) {
+        match row.edge {
+            Edge::Part => edges.parts.push(lines.len()),
+            Edge::Top => {
+                edges.rules.push(lines.len());
+                edges.open = Some(lines.len());
+            }
+            Edge::Rule => {
+                edges.rules.push(lines.len());
+                edges.open = edges
+                    .open
+                    .filter(|_| !raw.trim().starts_with(['╰', '└', '┗', '╚']));
+            }
+            Edge::None if row.text.chars().all(prompt) => {}
+            Edge::None => lines.push(row.text.clone()),
         }
     }
     let skip = lines.len().saturating_sub(LINES);
     Ask {
-        start: start(&lines, &rules).map(|index| index - skip),
+        start: start(&lines, &edges).map(|index| index - skip),
+        parts: edges
+            .parts
+            .iter()
+            .filter_map(|at| at.checked_sub(skip))
+            .collect(),
         lines: lines.split_off(skip),
         choices,
     }

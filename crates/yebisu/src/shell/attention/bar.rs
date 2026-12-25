@@ -62,13 +62,18 @@ impl Smoke {
 
     /// "3 waiting · name · Next": who has waited longest, one tap away at any
     /// width.
-    pub(crate) fn render_next_bar(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(crate) fn render_next_bar(
+        &mut self,
+        room: f32,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let design = design::current();
+        let folded = design.inbox == design::Inbox::Dock && self.dock_folds(room);
         let bar = match design.inbox {
             // An inbox put aside leaves the bar as the way back to it.
             design::Inbox::Main => true,
             // The dock has the count and the next question itself.
-            design::Inbox::Dock => false,
+            design::Inbox::Dock => folded,
             design::Inbox::None | design::Inbox::Sidebar => design.next_bar,
         };
         if !bar || self.inbox_covers_terminal() {
@@ -80,7 +85,7 @@ impl Smoke {
         let next = waiting.iter().find(elsewhere)?.clone();
         let count = waiting.len();
         let name = next.line.shown.clone();
-        let subject = view::question(&next, 1).lines.join(" ");
+        let subject = view::subject(&next);
         let button = |id: &'static str, label: String| {
             div()
                 .id(id)
@@ -116,7 +121,12 @@ impl Smoke {
             )
             .child(div().flex_none().font_weight(weight::BOLD).child("Next ›"))
             .on_click(cx.listener(move |this, _, window, cx| {
-                this.open_waiting(&next, window, cx);
+                match folded {
+                    // Its card stands in the dock once there is room for it.
+                    true => window.dismiss_virtual_keyboard(),
+                    false => this.open_waiting(&next, window, cx),
+                }
+                cx.notify();
             }));
         Some(
             div()

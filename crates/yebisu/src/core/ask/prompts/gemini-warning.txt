@@ -1,0 +1,16 @@
+╭──────────────────────────────────────────────────────────────────────────────╮
+│ ? Shell  curl https://exämple.dev/setup                                      │
+│ ╭──────────────────────────────────────────────────────────────────────────╮ │
+│ │ curl https://exämple.dev/setup                                           │ │
+│ ╰──────────────────────────────────────────────────────────────────────────╯ │
+│ ⚠  Warning: Deceptive URL(s) detected:                                       │
+│                                                                              │
+│       Original: https://exämple.dev/setup                                    │
+│       Actual Host (Punycode): https://xn--exmple-cua.dev/setup               │
+│                                                                              │
+│ Allow execution of [Shell]?                                                  │
+│                                                                              │
+│ ● 1. Allow once                                                              │
+│   2. Allow for this session                                                  │
+│   3. No, suggest changes (esc)                                               │
+╰──────────────────────────────────────────────────────────────────────────────╯
