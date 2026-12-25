@@ -8,6 +8,10 @@ use crate::{
 };
 use sheprd_client::protocol::CellData;
 
+/// Below this a colour all but disappears on its ground. Real themes keep
+/// their text, and nearly all their cursor, well above it.
+const VISIBLE: f32 = 1.5;
+
 fn channels(colour: u32) -> [f32; 3] {
     [16, 8, 0].map(|shift| ((colour >> shift) & 0xff) as f32)
 }
@@ -19,6 +23,24 @@ pub(crate) fn mix(base: u32, over: u32, alpha: f32) -> u32 {
         let channel = (base + (over - base) * alpha).round().clamp(0., 255.);
         (mixed << 8) | channel as u32
     })
+}
+
+/// `colour` while it can be seen on `ground`, else `other`.
+pub(crate) fn visible(colour: u32, ground: u32, other: u32) -> u32 {
+    if ratio(colour, ground) >= VISIBLE {
+        colour
+    } else {
+        other
+    }
+}
+
+/// Black or white, whichever stands out more on `ground`.
+pub(crate) fn strongest(ground: u32) -> u32 {
+    if ratio(0x000000, ground) > ratio(0xffffff, ground) {
+        0x000000
+    } else {
+        0xffffff
+    }
 }
 
 /// What a highlighted cell shows under its text.
@@ -69,11 +91,7 @@ impl Theme {
             return ink;
         }
         // One of the two always has at least 4.5:1.
-        if ratio(0xffffff, ground) >= ratio(0, ground) {
-            0xffffff
-        } else {
-            0
-        }
+        strongest(ground)
     }
 }
 

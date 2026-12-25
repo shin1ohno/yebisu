@@ -84,17 +84,21 @@ impl Default for Colours {
 
 impl Colours {
     /// The painter's theme. The search and selection accent stays the app's.
+    /// Plain text, an IME composition and the cursor are always to be seen,
+    /// whatever the host's file says.
     fn theme(&self) -> Theme {
+        let visible = |colour, other| super::ink::visible(colour, self.background, other);
+        let foreground = visible(self.foreground, super::ink::strongest(self.background));
         Theme {
             background: self.background,
-            foreground: self.foreground,
-            cursor: self.cursor.unwrap_or(self.foreground),
+            foreground,
+            cursor: visible(self.cursor.unwrap_or(foreground), foreground),
             bold: match self.bold {
-                Some(Bold::Colour(colour)) => Some(colour),
+                Some(Bold::Colour(colour)) => Some(visible(colour, foreground)),
                 Some(Bold::Bright) | None => None,
             },
             bold_is_bright: self.bold == Some(Bold::Bright),
-            muted: super::ink::mix(self.background, self.foreground, 0.45),
+            muted: super::ink::mix(self.background, foreground, 0.45),
             selected: Selected {
                 background: self.selection_background,
                 foreground: self.selection_foreground,

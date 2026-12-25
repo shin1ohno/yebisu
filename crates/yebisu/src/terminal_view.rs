@@ -5,6 +5,7 @@ mod input_mode_qa;
 mod loading;
 mod own_size;
 mod pane_names;
+mod pointer_selection;
 pub(crate) mod retained;
 mod surface;
 
@@ -54,6 +55,8 @@ pub(crate) struct TerminalView {
     pub(crate) canvas_bounds: Option<gpui::Bounds<gpui::Pixels>>,
     /// Where each pane's name was painted last, on its border and above it.
     pub(crate) name_bounds: Vec<(String, gpui::Bounds<gpui::Pixels>)>,
+    /// Where a tap may leave its one-cell highlight.
+    pub(crate) tap_cell: pointer_selection::TapCell,
     pub show_options: bool,
     pub needs_focus: bool,
     /// A switch (host, tab, space, pane) or navigation finished: the next
@@ -644,7 +647,7 @@ impl Smoke {
                                 if this.command_press(event, window, cx) {
                                     return;
                                 }
-                                this.selection_down(event, window, cx);
+                                this.pointer_down(event, window, cx);
                             }
                         }),
                     )

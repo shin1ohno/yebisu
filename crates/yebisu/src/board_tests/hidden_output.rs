@@ -160,11 +160,17 @@ fn issue_1064_output_of_a_hidden_host_draws_no_frame(cx: &mut TestAppContext) {
     assert_eq!(frames(&view, cx), listed, "output under the Hosts list");
 }
 
-/// Herdr 2 publishes a new snapshot with every output, and its lists come
-/// from mailboxes beside it.
-#[gpui::test]
-fn issue_1064_output_of_a_hidden_herdr_2_host_draws_no_frame(cx: &mut TestAppContext) {
-    let peer = crate::core_mock::Host::default();
+/// Host A runs Herdr 2 on `peer` and is off the screen; B is on it. Returns
+/// the address of A's terminal.
+fn hidden_herdr2<'a>(
+    cx: &'a mut TestAppContext,
+    peer: &crate::core_mock::Host,
+) -> (
+    Entity<Smoke>,
+    String,
+    impl Sized + use<>,
+    &'a mut VisualTestContext,
+) {
     let (backend, _wire) = peer.recorded(false).unwrap_or_else(|e| panic!("peer: {e}"));
     let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
     cx.simulate_resize(gpui::size(gpui::px(1200.), gpui::px(1000.)));
@@ -185,8 +191,17 @@ fn issue_1064_output_of_a_hidden_herdr_2_host_draws_no_frame(cx: &mut TestAppCon
         let core = terminal.core.as_ref().unwrap_or_else(|| panic!("core"));
         core.sessions(terminal.live.input_epoch)[0].tabs[0].panes[0].clone()
     });
-    let _b = connect(&view, cx, "B");
+    let b = connect(&view, cx, "B");
     settle(&view, cx);
+    (view, address, b, cx)
+}
+
+/// Herdr 2 publishes a new snapshot with every output, and its lists come
+/// from mailboxes beside it.
+#[gpui::test]
+fn issue_1064_output_of_a_hidden_herdr_2_host_draws_no_frame(cx: &mut TestAppContext) {
+    let peer = crate::core_mock::Host::default();
+    let (view, address, _b, cx) = hidden_herdr2(cx, &peer);
     let revision = |cx: &mut VisualTestContext| {
         view.read_with(cx, |this, _| {
             let live = &this.board.hidden_core["A"].live;
@@ -253,6 +268,83 @@ fn issue_1064_output_of_a_hidden_herdr_2_host_draws_no_frame(cx: &mut TestAppCon
         print(cx);
         polls(cx, 1);
         assert!(frames(&view, cx) > before, "the agents' {what} changed");
+    }
+    view.update(cx, |this, _| this.board.hidden_core.clear());
+}
+
+/// One list of A's core arrived: `agent` is its terminal's status, and `facts`
+/// what the list says of the terminals beside it. The worker marks the mailbox.
+fn listed(
+    view: &Entity<Smoke>,
+    cx: &mut VisualTestContext,
+    agent: (&str, &str),
+    facts: crate::core::kin::Facts,
+) {
+    view.read_with(cx, |this, _| {
+        let hidden = &this.board.hidden_core["A"];
+        let core = hidden.core.as_ref().unwrap_or_else(|| panic!("core"));
+        let (address, state) = agent;
+        let status = serde_json::json!({"app": "claude", "state": state, "title": "Fix login"});
+        let mailbox = core.statuses_mailbox();
+        mailbox.publish_facts(facts);
+        mailbox.publish(vec![crate::shell::herdr2_frame::CoreStatus {
+            address: address.to_owned(),
+            status: serde_json::from_value(status).unwrap_or_else(|e| panic!("status: {e}")),
+        }]);
+        let mut live = hidden.link.inbox.lock();
+        live.as_mut().unwrap_or_else(|e| panic!("inbox: {e}")).dirty = true;
+    });
+}
+
+/// The Inbox lists every host: an agent of a hidden one that finished is
+/// there at the app's next poll, without a tap.
+#[gpui::test]
+fn a_hidden_hosts_finished_agent_reaches_the_inbox_without_a_tap(cx: &mut TestAppContext) {
+    let peer = crate::core_mock::Host::default();
+    let (view, address, _b, cx) = hidden_herdr2(cx, &peer);
+    view.update(cx, |this, cx| {
+        this.show_sidebar_view(crate::settings::sidebar_view::SidebarView::Inbox, cx);
+    });
+    listed(&view, cx, (&address, "working"), Default::default());
+    settle(&view, cx);
+    let drawn = |cx: &mut VisualTestContext, group| cx.debug_bounds(group).is_some();
+    assert!(drawn(cx, "inbox-group-working"), "the agent works");
+    assert!(!drawn(cx, "inbox-group-done"));
+    let before = frames(&view, cx);
+    listed(&view, cx, (&address, "done"), Default::default());
+    polls(cx, 2);
+    assert!(frames(&view, cx) > before, "the Inbox is not drawn again");
+    assert!(drawn(cx, "inbox-group-done"), "the agent is done");
+    assert!(!drawn(cx, "inbox-group-working"));
+    view.update(cx, |this, _| this.board.hidden_core.clear());
+}
+
+/// A hidden host's list can say something new of a terminal while every
+/// status stays the same: who started it, and what it is called.
+#[gpui::test]
+fn what_a_list_says_of_a_hidden_hosts_terminals_is_drawn(cx: &mut TestAppContext) {
+    use crate::core::kin::{Fact, Facts};
+    let peer = crate::core_mock::Host::default();
+    let (view, address, _b, cx) = hidden_herdr2(cx, &peer);
+    listed(&view, cx, (&address, "working"), Facts::new());
+    settle(&view, cx);
+    for fact in [
+        Fact {
+            name: "deploys".into(),
+            ..Fact::default()
+        },
+        Fact {
+            name: "deploys".into(),
+            parent: Some("t9".into()),
+            ..Fact::default()
+        },
+    ] {
+        let before = frames(&view, cx);
+        let facts = Facts::from([(address.clone(), fact.clone())]);
+        listed(&view, cx, (&address, "working"), facts);
+        polls(cx, 1);
+        assert!(frames(&view, cx) > before, "{fact:?} is not drawn");
+        settle(&view, cx);
     }
     view.update(cx, |this, _| this.board.hidden_core.clear());
 }

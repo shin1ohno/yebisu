@@ -131,7 +131,7 @@ impl Smoke {
             .flex()
             .items_center()
             .gap(px(metric::TIGHT_GAP))
-            .rounded(px(radius::CONTROL))
+            .rounded(radius::of(radius::CONTROL))
             .bg(rgb(color::SURFACE))
             .border_1()
             .border_color(rgb(color::RAISED))

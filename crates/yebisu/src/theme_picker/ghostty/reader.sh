@@ -1,11 +1,11 @@
 # Reads the colour lines of the Ghostty config. Fixed text: nothing from the
 # app, a config or a theme name is ever evaluated. It writes nothing. No
-# single quote and no double backslash: it travels inside single quotes.
+# single quote: it travels inside single quotes (read.rs, command).
 set -f
 LC_ALL=C
 export LC_ALL
 PATH=/usr/bin:/bin:$PATH
-filter=$1
+filter=$(printf "$2")
 nl="
 "
 IFS=$nl

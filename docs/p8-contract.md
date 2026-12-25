@@ -15,11 +15,15 @@ spinner, the cursor) keeps the selection on the new frame; output over those
 cells or a resize ends it, and the frame that draws the change no longer shows
 the edit bar.
 
-Pastes reserve FIFO order before acquisition. Normal paste prefers text;
-image-only paste ignores text. UIKit access stays on the main thread. Image
+Pastes reserve FIFO order before acquisition. Normal paste prefers text, except
+text that only names the image beside it (one path, file URL, web address or file
+name of an image): then the image is pasted. Paste image ignores text while there
+is an image, and pastes the text when there is none. UIKit access stays on the main thread. Image
 decoding/encoding and transfer execute off-thread. One outstanding paste preparation (below the reference ceiling of four) and
 256 held input events are accepted. A second paste is visibly refused while busy; only input after that refusal is discarded. Keys made after an unfinished
-paste wait behind it. Failed or cancelled paste discards its following held
+paste wait behind it. While the terminal waits for a frame of its new size, a
+text paste takes its place in the queue of typed keys; an image, or on Herdr 1
+text over 64 KiB, is refused then only if typed keys already wait. Failed or cancelled paste discards its following held
 input. No completion can borrow the newly selected host's handle. Before
 publication, recheck host selection epoch and reader destination; cancellation
 also revokes the original client's reservation. Disconnect and navigation never
@@ -92,8 +96,10 @@ Physical Command-C/V retain the runtime Command/priority rule. Selection keeps
 native editing focus; text callbacks themselves enforce selection/input isolation.
 
 Physical clipboard chords match exact modifier sets: Command-C copies;
-Command-V pastes text (falling back to image); Command-Shift-V pastes only an
-image. Command-Shift-C is not a clipboard chord. Adding Option, Control or Function
+Command-V is the normal paste above; Command-Shift-V is Paste image.
+Control-V alone, also from the key row, is the normal paste in a pane whose host
+reports an agent, unless the clipboard is empty; in every other pane it is the
+key ^V. Command-Shift-C is not a clipboard chord. Adding Option, Control or Function
 to any chord bypasses clipboard access and follows the existing terminal path.
 The Command: Ctrl plus Terminal priority exclusion still applies to all physical
 clipboard chords. Native edit actions retain their independent SDK-origin route.
@@ -103,8 +109,12 @@ clipboard chords. Native edit actions retain their independent SDK-origin route.
 
 A tap or pointer click on the terminal is a typing gesture under the contract
 above, also with **Start: Drag**: a press released on its own cell without Select
-leaves a passive, copyable one-cell highlight, resumes input and asks UIKit for the text
-responder again (`request_virtual_keyboard`). Turning Select off does the same.
+leaves a passive one-cell highlight, resumes input and asks UIKit for the text
+responder again (`request_virtual_keyboard`). That highlight only shows where the
+tap was: Copy, Command-C and Copy: On selection leave the clipboard alone (issues
+217 and 276). A cell chosen by a drag, a double tap or in Select mode does copy.
+Shift + click extends the selection shown from its anchor, in the anchor's pane;
+with nothing to extend it is an ordinary press (issue 1407). Turning Select off does the same.
 Before this, a tap with Start: Drag (the default) left a selection that dropped
 every key and commit, and its Select control read "Select" while input was
 blocked, so pressing it turned Select on (P13 owner device check, steps 7-13 and

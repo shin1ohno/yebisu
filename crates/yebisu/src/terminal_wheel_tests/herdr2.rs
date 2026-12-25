@@ -462,3 +462,6 @@ fn issue_1582_a_hover_sends_a_herdr1_pane_nothing(cx: &mut TestAppContext) {
     sent.retain(|message| !matches!(message, ClientMessage::ClientShellResize { .. }));
     assert!(sent.is_empty(), "{sent:?}");
 }
+
+#[path = "herdr2_click.rs"]
+mod click;

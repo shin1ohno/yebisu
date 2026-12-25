@@ -7,10 +7,16 @@ use super::*;
 mod command_chords;
 #[path = "hardware/composed_text.rs"]
 mod composed_text;
+#[path = "hardware/control_v.rs"]
+mod control_v;
 #[path = "hardware/hangul.rs"]
 mod hangul;
 #[path = "hardware/held_backspace.rs"]
 mod held_backspace;
+#[path = "hardware/middle_click.rs"]
+mod middle_click;
+#[path = "hardware/paste_behind_resize.rs"]
+mod paste_behind_resize;
 #[path = "hardware/popup_target.rs"]
 mod popup_target;
 #[path = "hardware/window.rs"]
@@ -116,4 +122,16 @@ fn issue_4_an_alt_gr_character_is_not_claimed_as_a_chord() {
     }
     event.prefer_character_input = false;
     assert!(crate::terminal::key_input(&event, false).is_some());
+}
+
+/// `events`' text commits as one text: two commits are joined on their way
+/// when the connection is busy, and are the same text to the program.
+fn committed(events: Vec<ClientPaneInputEvent>) -> String {
+    events
+        .into_iter()
+        .map(|event| match event {
+            ClientPaneInputEvent::TextCommit(text) => text,
+            other => panic!("not text: {other:?}"),
+        })
+        .collect()
 }

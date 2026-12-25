@@ -67,7 +67,10 @@ fn an_aborted_write_copies_nothing_and_the_next_one_works() {
         let output = format!("\x1b]52;c;aGVs{abort}bG8=\x07");
         assert!(one(output.as_bytes()).is_empty(), "{abort:?}");
     }
-    assert_eq!(one(b"\x1b]52;c\x18\x1b]52;c;aGk=\x07"), ["hi"]);
+    for start in ["\x1b]52;c\x18", "\x1b]52;c", "\x1b]52;", "\x1b]5", "\x1b]"] {
+        let output = format!("{start}\x1b]52;c;aGk=\x07");
+        assert_eq!(one(output.as_bytes()), ["hi"], "{start:?}");
+    }
 }
 
 #[test]

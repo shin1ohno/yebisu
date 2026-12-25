@@ -59,6 +59,8 @@ struct DrawnCore {
     /// Which agents have a row also depends on these two.
     pids: BTreeMap<String, i32>,
     views: BTreeMap<String, String>,
+    /// The names of terminals, and which helper is under which agent.
+    facts: crate::core::kin::SessionFacts,
 }
 
 impl Drawn {
@@ -78,6 +80,7 @@ impl Drawn {
                 statuses: core.statuses(),
                 pids: core.pids(),
                 views: core.views(),
+                facts: core.facts(),
             }),
         }
     }

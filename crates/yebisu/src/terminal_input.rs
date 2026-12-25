@@ -519,6 +519,12 @@ impl TerminalInput {
     pub fn stalled(&self) -> bool {
         self.stalled
     }
+    /// Whether typed input still waits for a frame of the requested size, or
+    /// nothing may be sent at all (L9): a paste sent past the queue now would
+    /// overtake it.
+    pub fn holds_back(&self) -> bool {
+        self.size_hold || !self.ready && self.pending.as_ref().is_some_and(|held| !held.is_empty())
+    }
     /// Read-only gate for the P13 probe's after-close barriers: nothing is
     /// held and the last sync found the surface at the requested size, so
     /// input generated so far has already left through `next`.

@@ -284,6 +284,7 @@ HELPER_USERS = {
         "shell/host_menus_tests/support.rs", "shell/sidebar_tests.rs", "shell/single_pane_tests/support.rs",
         "shell/tab_row_tests.rs"],
     "mock_peer/kind.rs": ["mock_peer.rs"],
+    "mock_peer/links.rs": ["mock_peer.rs"],
     "mock_peer/resize.rs": ["mock_peer.rs"],
     "mock_peer/split.rs": ["mock_peer.rs"],
     "mock_peer/test_end.rs": ["core_mock.rs", "mock_peer.rs"],

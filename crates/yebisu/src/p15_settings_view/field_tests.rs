@@ -1,6 +1,9 @@
 use super::PathField;
 use gpui::{EntityInputHandler, TestAppContext, TextInputConfiguration};
 
+#[path = "field_clipboard_tests.rs"]
+mod clipboard;
+
 #[gpui::test]
 fn utf16_marked_text_and_retired_commit_are_local(cx: &mut TestAppContext) {
     let (field, cx) = cx.add_window_view(|_, cx| PathField::new(None, cx));
