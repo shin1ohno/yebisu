@@ -100,6 +100,9 @@ pub struct AskFacts {
     pub known_by: Micros,
     /// Whose decision the agent took: the truth about every answer.
     pub won: Option<Won>,
+    /// Since when the transcript says that the call runs, whoever allowed it.
+    #[serde(default)]
+    pub begun: Option<Micros>,
     /// At the first byte of output, was `committed` already in the record?
     pub committed_before_output: Option<bool>,
     /// The agent reported the tool as done, whoever had allowed it.

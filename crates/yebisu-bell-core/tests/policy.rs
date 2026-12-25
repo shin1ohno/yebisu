@@ -433,6 +433,12 @@ fn configuration_is_read_strictly() {
         (policy.subagents, policy.turn_end),
         (Hold::Away, TurnEnd::Questions)
     );
+    assert!(policy.without_effect().is_empty());
+    let typing = Policy {
+        screen_channel: true,
+        ..policy
+    };
+    assert_eq!(typing.without_effect(), ["screen_channel"]);
     // A misspelled key must not silently drop a rule.
     assert!(serde_json::from_str::<Policy>(r#"{"hihg_risk":["x"]}"#).is_err());
 }

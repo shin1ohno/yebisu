@@ -2,6 +2,7 @@
 
 use crate::evidence::{AskFacts, Attempt, DeviceFacts, Episode, Evidence, Micros, Span};
 use crate::wire::answer::Answer;
+use crate::wire::card::Card;
 use crate::wire::frame::unb64;
 use crate::wire::keys::verify;
 
@@ -25,6 +26,21 @@ pub fn episode<'a>(evidence: &'a Evidence, id: &str) -> Option<&'a Episode> {
 
 pub fn ask<'a>(evidence: &'a Evidence, question: &str) -> Option<&'a AskFacts> {
     evidence.asks.iter().find(|ask| ask.question == question)
+}
+
+/// Whether an equal call of the same session waited at the same time. The
+/// transcript then does not say which of the two questions a call belongs to,
+/// so its start proves nothing about either.
+pub fn has_twin(evidence: &Evidence, ask: &AskFacts) -> bool {
+    let until = |ask: &AskFacts| ask.ended_at.unwrap_or(u64::MAX);
+    evidence.asks.iter().any(|other| {
+        other.question != ask.question
+            && other.agent == ask.agent
+            && other.tool_name == ask.tool_name
+            && other.tool_input == ask.tool_input
+            && other.asked < until(ask)
+            && ask.asked < until(other)
+    })
 }
 
 /// The schedule's name of the question an envelope speaks of.
@@ -63,7 +79,22 @@ pub fn detail(attempt: &Attempt) -> &str {
 
 /// The words that say something was handed to an agent, or tried.
 pub fn is_effect(word: &str) -> bool {
-    matches!(word, "applied" | "unknown" | "lost")
+    matches!(word, "applied" | "started" | "unknown" | "lost")
+}
+
+/// The words that say that the agent goes on as this answer wants it.
+pub fn is_taken(word: &str) -> bool {
+    matches!(word, "applied" | "started")
+}
+
+/// The effects of what this answer picks on the card.
+pub fn picked<'a>(card: &'a Card, envelope: &'a Answer) -> Vec<&'a str> {
+    let parts = envelope.answers.iter().zip(&card.parts);
+    let choices = parts.flat_map(|(answer, part)| {
+        let choices = part.choices.iter();
+        choices.filter(|choice| answer.choices.contains(&choice.id))
+    });
+    choices.map(|choice| choice.effect.as_str()).collect()
 }
 
 /// One press of a person: its copies share every signed byte.

@@ -8,6 +8,7 @@ use tokio::sync::oneshot;
 use yebisu_bell_core::{
     card::Card,
     id::{DeviceId, QuestionId, RequestId},
+    record::Proof,
 };
 
 /// All evidence in memory, in bytes. Texts are at most 512 KiB, so this holds
@@ -37,8 +38,11 @@ pub(super) struct Live {
     pub channel: Option<oneshot::Sender<HandOff>>,
     pub expires_at: u64,
     pub press: Option<Press>,
-    /// The agent was seen working before its hand-over was reported.
-    pub resumed: bool,
+    /// When the agent was seen working, if its hand-over is not reported yet;
+    /// on the monotonic clock.
+    pub resumed: Option<u64>,
+    /// The agent has already said who allowed the call.
+    pub proved: Option<Proof>,
     /// The source's end was already gone at the last look.
     pub abandoned: bool,
 }
@@ -53,12 +57,21 @@ struct Ended {
     until: u64,
 }
 
+/// An answered question whose call has started; the agent says who allowed it
+/// when the call has ended, which can take hours.
+struct Started {
+    episode: EpisodeOf,
+    question: QuestionId,
+    request: RequestId,
+}
+
 /// A few hundred entries at most, so plain lists are fast enough and keep the
 /// order of asking.
 #[derive(Default)]
 pub(super) struct Questions {
     live: Vec<Live>,
     ended: VecDeque<Ended>,
+    started: VecDeque<Started>,
 }
 
 impl Questions {
@@ -114,6 +127,33 @@ impl Questions {
             .find(|ended| ended.episode == Some(episode))?;
         ended.episode = None;
         Some(ended.question)
+    }
+
+    /// The call that `request` allowed is under way. To be called before the
+    /// question ends.
+    pub(super) fn started(&mut self, question: QuestionId, request: RequestId) {
+        let Some(live) = self.get_mut(&question) else {
+            return;
+        };
+        let episode = live.episode;
+        self.started.push_back(Started {
+            episode,
+            question,
+            request,
+        });
+        while self.started.len() > MAX_ENDED {
+            self.started.pop_front();
+        }
+    }
+
+    /// The started question of an episode, once: the agent names one decider.
+    pub(super) fn proved(&mut self, episode: EpisodeOf) -> Option<(QuestionId, RequestId)> {
+        let index = self
+            .started
+            .iter()
+            .position(|started| started.episode == episode)?;
+        let started = self.started.remove(index)?;
+        Some((started.question, started.request))
     }
 
     pub(super) fn evidence(&self, question: &QuestionId) -> Option<Arc<str>> {

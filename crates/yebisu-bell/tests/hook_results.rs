@@ -50,29 +50,24 @@ fn send(state: &State, bytes: &[u8]) -> UnixStream {
     stream
 }
 
-/// The agent names who decided only when the call has ended. The origin waits
-/// five seconds and must have heard by then what is known.
+/// Only the dialog of a long call goes away, which can be somebody else's
+/// doing. The origin waits five seconds and must have heard by then what is
+/// known. What a record of the start changes is in `hook_started.rs`.
 #[test]
-fn a_long_command_has_an_unknown_answer_and_a_working_agent() {
-    // It leaves a record of its start, or only its dialog goes away.
-    for starts in [true, false] {
-        let (state, agent) = (State::new(), Agent::new());
-        let mut daemon = Daemon::start(state.path());
-        agent.says("waiting");
-        let hook = agent.asks(state.path(), "t1", "sleep 600");
-        assert_eq!(daemon.line(), "asked 1 once sleep 600");
-        let answered = Instant::now();
-        daemon.tell("answer 1 c1");
-        assert!(!hook.finish().stdout.is_empty());
-        if starts {
-            agent.starts("t1");
-        }
-        agent.says("busy");
-        assert_eq!(daemon.line(), "settled 1 true Ok(Unknown)");
-        let after = answered.elapsed();
-        assert!(after < Duration::from_secs(5), "{after:?}");
-        assert_eq!(daemon.line(), "resumed 1");
-    }
+fn a_long_call_without_a_record_of_its_start_is_unknown() {
+    let (state, agent) = (State::new(), Agent::new());
+    let mut daemon = Daemon::start(state.path());
+    agent.says("waiting");
+    let hook = agent.asks(state.path(), "t1", "sleep 600");
+    assert_eq!(daemon.line(), "asked 1 once sleep 600");
+    let answered = Instant::now();
+    daemon.tell("answer 1 c1");
+    assert!(!hook.finish().stdout.is_empty());
+    agent.says("busy");
+    assert_eq!(daemon.line(), "settled 1 true Ok(Unknown)");
+    let after = answered.elapsed();
+    assert!(after < Duration::from_secs(5), "{after:?}");
+    assert_eq!(daemon.line(), "resumed 1");
 }
 
 /// Another hook of the owner allowed the equal call before the device answered.

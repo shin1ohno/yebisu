@@ -8,12 +8,13 @@ use super::{
     presence::{Hidden, Terminal, ps},
     status,
     transcript::{Transcript, WRITTEN},
+    turn_end,
     watch::Watch,
 };
 use crate::{
     hook::{
         process,
-        wire::{self, Frames, Hello, MAX_FRAME, MAX_NOTE, Note, Order, PERMISSION_REQUEST},
+        wire::{self, Frames, Hello, MAX_FRAME, MAX_NOTE, Note, Order, PERMISSION_REQUEST, STOP},
     },
     source::AgentKey,
 };
@@ -104,12 +105,20 @@ fn peer(stream: &UnixStream) -> Option<(u32, Option<u32>)> {
 }
 
 /// What a client had to say, and what follows from it alone.
-struct Heard {
-    hello: Hello<Box<RawValue>>,
-    subject: Subject,
-    /// Only for a question.
+pub(super) struct Heard {
+    pub hello: Hello<Box<RawValue>>,
+    pub subject: Subject,
+    /// Only for a question about a call.
     transcript: Option<Transcript>,
-    folder: Option<PathBuf>,
+    /// Only for what can be a question.
+    pub folder: Option<PathBuf>,
+}
+
+impl Heard {
+    /// The end of the session's own turn, not of a subagent's.
+    fn ends_a_turn(&self) -> bool {
+        self.hello.event == STOP && self.subject.agent.is_none()
+    }
 }
 
 /// Reads a hello. It can be megabytes long, so this runs on a blocking thread.
@@ -120,6 +129,7 @@ fn hear(frame: &[u8]) -> Option<Heard> {
         cwd: PathBuf,
         #[serde(default)]
         transcript_path: PathBuf,
+        #[serde(default)]
         tool_name: String,
         #[serde(default)]
         tool_input: Value,
@@ -136,11 +146,13 @@ fn hear(frame: &[u8]) -> Option<Heard> {
         folder: None,
         hello,
     };
-    if heard.hello.event == PERMISSION_REQUEST
+    let asks = heard.hello.event == PERMISSION_REQUEST;
+    if (asks || heard.ends_a_turn())
         && let Some(fields) = wire::parse::<Fields>(heard.hello.payload.get().as_bytes())
     {
         heard.folder = Some(fields.cwd).filter(|folder| folder.is_absolute());
-        heard.transcript = fields.transcript_path.is_absolute().then(|| {
+        let known = asks && fields.transcript_path.is_absolute();
+        heard.transcript = known.then(|| {
             Transcript::new(
                 fields.transcript_path,
                 heard.subject.agent.as_deref(),
@@ -172,12 +184,16 @@ pub(super) async fn serve(shared: Arc<Shared>, stream: UnixStream, place: OwnedS
     let Ok(Some(heard)) = heard else {
         return;
     };
+    // In a container of its own, a client counts processes differently.
+    let same_numbers = pid.is_none_or(|pid| pid == heard.hello.pid);
     if heard.hello.event == PERMISSION_REQUEST {
-        // In a container of its own, a client counts processes differently.
-        let same_numbers = pid.is_none_or(|pid| pid == heard.hello.pid);
-        ask(shared, client, heard, same_numbers, seen_mono_ms).await;
-    } else {
-        shared.book.report(&heard.hello.event, &heard.subject);
+        return ask(shared, client, heard, same_numbers, seen_mono_ms).await;
+    }
+    shared.book.report(&heard.hello.event, &heard.subject);
+    if heard.ends_a_turn() {
+        // It has said everything. Its place is for the next one.
+        drop(client);
+        turn_end::ended(shared, heard, same_numbers, seen_mono_ms).await;
     }
 }
 
@@ -295,7 +311,7 @@ async fn holding(
 }
 
 /// Whether somebody has just used the terminal of the agent.
-async fn attended(hello: &Hello<Box<RawValue>>) -> bool {
+pub(super) async fn attended(hello: &Hello<Box<RawValue>>) -> bool {
     let Some(agent) = hello.agent() else {
         return false;
     };
@@ -306,7 +322,11 @@ async fn attended(hello: &Hello<Box<RawValue>>) -> bool {
 }
 
 /// The terminal the agent runs in, as the other sources name it.
-async fn terminal(shared: &Shared, hello: &Hello<Box<RawValue>>, session: String) -> Option<Place> {
+pub(super) async fn terminal(
+    shared: &Shared,
+    hello: &Hello<Box<RawValue>>,
+    session: String,
+) -> Option<Place> {
     let inside = ["HERDR_PANE_ID", "HC_TERMINAL_ID"]
         .iter()
         .any(|name| hello.env.contains_key(*name));
@@ -321,7 +341,7 @@ async fn terminal(shared: &Shared, hello: &Hello<Box<RawValue>>, session: String
 }
 
 /// Whether the agent is a `claude -p`, where only `ps` can tell.
-async fn prints(hello: &Hello<Box<RawValue>>) -> bool {
+pub(super) async fn prints(hello: &Hello<Box<RawValue>>) -> bool {
     let Some(agent) = hello.parents.first() else {
         return false;
     };

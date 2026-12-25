@@ -143,6 +143,13 @@ pub enum Event {
         request: RequestId,
         result: Handed,
     },
+    /// The agent has said who allowed a call whose hand-over ended as
+    /// `started`. It changes no reply; the report counts by it.
+    Proved {
+        question: QuestionId,
+        request: RequestId,
+        result: Proof,
+    },
     Resolved {
         question: QuestionId,
         by: EndedBy,
@@ -154,9 +161,11 @@ pub enum Event {
     RefusedUnsigned {
         count: u64,
     },
-    /// The agent was seen working again.
+    /// The agent was seen working again, at `seen_ms`. The line can be later:
+    /// the result of the hand-over is written first.
     Resumed {
         question: QuestionId,
+        seen_ms: u64,
     },
     Receipt {
         push: PushId,
@@ -196,16 +205,38 @@ fn is_zero(ms: &u64) -> bool {
 #[serde(rename_all = "snake_case")]
 pub enum Handed {
     Applied,
+    Started,
     Lost,
     Unknown,
+}
+
+impl Handed {
+    /// What a hand-over came to, once the agent has said who allowed the call.
+    pub fn with(self, proof: Option<Proof>) -> Self {
+        match (self, proof) {
+            (Self::Started, Some(Proof::Applied)) => Self::Applied,
+            (Self::Started, Some(Proof::Lost)) => Self::Lost,
+            (result, _) => result,
+        }
+    }
 }
 
 impl From<HandOver> for Handed {
     fn from(result: HandOver) -> Self {
         match result {
             HandOver::Applied => Self::Applied,
+            HandOver::Started => Self::Started,
             HandOver::Lost => Self::Lost,
             HandOver::Unknown => Self::Unknown,
         }
     }
+}
+
+/// Who allowed a call that had started: the device, or somebody at the terminal
+/// who was faster.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Proof {
+    Applied,
+    Lost,
 }

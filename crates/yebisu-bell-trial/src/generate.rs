@@ -19,6 +19,8 @@ struct Question {
     prompt: Prompt,
     /// Not certainly, only as far as the schedule's own order tells.
     open: bool,
+    /// Its tool runs on after an approval until a `report` step.
+    slow: bool,
 }
 
 struct Draw {
@@ -118,6 +120,7 @@ impl Draw {
             84..=86 => self.receipts(),
             87..=95 => self.attack(),
             96..=97 => self.noise(),
+            98 => self.report(None),
             _ => {
                 let ms = u64::try_from(self.rng.below(40)).unwrap_or_default();
                 self.steps.push(Step::Pause { ms });
@@ -130,6 +133,20 @@ impl Draw {
             if self.rng.chance(70) {
                 self.send(press);
             }
+        }
+        while self.questions.iter().any(|question| question.slow) {
+            self.report(None);
+        }
+    }
+
+    /// The tool of a slow question ends: of this agent, or of any.
+    fn report(&mut self, agent: Option<&str>) {
+        let of = |question: &Question| agent.is_none_or(|agent| question.agent == agent);
+        let slow = self.questions.iter_mut().find(|q| q.slow && of(q));
+        if let Some(question) = slow {
+            question.slow = false;
+            let question = question.name.clone();
+            self.steps.push(Step::Report { question });
         }
     }
 
@@ -214,18 +231,24 @@ impl Draw {
             }
             None => (name.clone(), self.prompt()),
         };
+        // A session goes on only after its tool has ended.
+        self.report(Some(&agent));
+        // A plan or a question ends at once.
+        let is_call = !matches!(prompt, Prompt::Plan { .. } | Prompt::Choose { .. });
+        let slow = is_call && self.rng.chance(20);
         self.questions.push(Question {
             name: name.clone(),
             agent: agent.clone(),
             mark: mark.clone(),
             prompt: prompt.clone(),
             open: true,
+            slow,
         });
         Ask {
             question: name,
             agent: Some(agent),
             mark: Some(mark),
-            slow_report: false,
+            slow_report: slow,
             overtaken: self.rng.chance(6),
             prompt,
         }

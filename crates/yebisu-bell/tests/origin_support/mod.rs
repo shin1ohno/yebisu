@@ -89,6 +89,10 @@ impl FakeClock {
         self.wall.load(Ordering::SeqCst)
     }
 
+    pub fn mono(&self) -> u64 {
+        self.mono.load(Ordering::SeqCst)
+    }
+
     pub fn set_wall(&self, wall: u64) {
         self.wall.store(wall, Ordering::SeqCst);
     }
@@ -453,6 +457,7 @@ impl Rig {
                 question,
                 reason,
                 by,
+                ..
             } => (question, reason, by),
             other => panic!("not closed: {other:?}"),
         }

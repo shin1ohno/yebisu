@@ -181,7 +181,7 @@ impl Walk<'_> {
                     question,
                     device,
                     request,
-                    outcome: Outcome::Applied,
+                    outcome: Outcome::Applied | Outcome::Started,
                     ..
                 } => {
                     let at = At::new(self.index, position, line);
@@ -278,7 +278,7 @@ impl Walk<'_> {
             }
             // `lost` says that the agent did not take it.
             Some(_) if ended && result != Handed::Lost => {
-                Some((Broken::AfterEnd, result == Handed::Applied))
+                Some((Broken::AfterEnd, result != Handed::Unknown))
             }
             Some(_) => None,
         };

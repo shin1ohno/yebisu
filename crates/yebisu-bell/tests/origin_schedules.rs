@@ -375,6 +375,7 @@ impl Agent {
                 tokio::time::sleep(HAND_OVER + Duration::from_millis(50)).await;
                 Some(HandOver::Applied)
             }
+            4 => Some(HandOver::Started),
             _ => Some(HandOver::Applied),
         };
         match said {
@@ -391,10 +392,11 @@ impl Agent {
             said,
             recorded,
         });
-        if said == Some(HandOver::Applied) {
+        if matches!(said, Some(HandOver::Applied | HandOver::Started)) {
             let resumed = SourceEvent::Resumed {
                 source: self.source,
                 episode: self.episode,
+                seen_mono_ms: 0,
             };
             let _ = self.sources.send(resumed).await;
         }
@@ -559,10 +561,13 @@ fn judge(number: u64, temp: &Temp, log: &Log, crashed: bool) -> usize {
         }
     }
     for (question, story) in &stories {
-        if story.handed.as_deref() == Some("applied") {
+        for result in [HandOver::Applied, HandOver::Started] {
+            if story.handed.as_deref() != Some(word(result)) {
+                continue;
+            }
             let taken = received
                 .iter()
-                .any(|one| one.question == *question && one.said == Some(HandOver::Applied));
+                .any(|one| one.question == *question && one.said == Some(result));
             assert!(taken, "{number}: nobody took {question}: {story:?}");
         }
     }
@@ -576,9 +581,15 @@ fn judge(number: u64, temp: &Temp, log: &Log, crashed: bool) -> usize {
             assert_eq!(before, again, "{number}: {press:?}");
         }
         let all: Vec<&Outcome> = press.outcomes.iter().chain(&press.again).collect();
-        if all.contains(&&Outcome::Applied) {
+        for (outcome, result) in [
+            (Outcome::Applied, HandOver::Applied),
+            (Outcome::Started, HandOver::Started),
+        ] {
+            if !all.contains(&&outcome) {
+                continue;
+            }
             let said = one.and_then(|one| one.said);
-            assert_eq!(said, Some(HandOver::Applied), "{number}: {press:?}");
+            assert_eq!(said, Some(result), "{number}: {press:?}");
             assert!(!at_terminal.contains(&press.command), "{number}: {press:?}");
         }
         // The one word that promises that nothing happened and nothing will.
@@ -590,7 +601,9 @@ fn judge(number: u64, temp: &Temp, log: &Log, crashed: bool) -> usize {
             assert!(one.is_none() && !begun, "{number}: {press:?}");
         }
         if !press.fits {
-            let refused = |outcome: &Outcome| !matches!(outcome, Outcome::Applied | Outcome::Lost);
+            let refused = |outcome: &Outcome| {
+                !matches!(outcome, Outcome::Applied | Outcome::Started | Outcome::Lost)
+            };
             assert!(all.into_iter().all(refused), "{number}: {press:?}");
             assert!(one.is_none());
         }
@@ -602,6 +615,7 @@ fn judge(number: u64, temp: &Temp, log: &Log, crashed: bool) -> usize {
 fn word(result: HandOver) -> &'static str {
     match result {
         HandOver::Applied => "applied",
+        HandOver::Started => "started",
         HandOver::Lost => "lost",
         HandOver::Unknown => "unknown",
     }
@@ -660,7 +674,7 @@ fn read_stories(number: u64, temp: &Temp) -> HashMap<String, Story> {
                 assert!(!ended, "{number}: ended twice: {line}");
                 assert_eq!(story.committed.is_some(), story.decided.is_some());
                 let expected = match story.handed.as_deref() {
-                    Some("applied") => "device",
+                    Some("applied" | "started") => "device",
                     Some("lost") => "terminal",
                     Some(_) => "agent_gone",
                     None => {

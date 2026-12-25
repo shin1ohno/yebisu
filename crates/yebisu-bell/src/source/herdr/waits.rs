@@ -144,6 +144,7 @@ impl Waits {
                     events.push(SourceEvent::Resumed {
                         source: SOURCE,
                         episode: asked.episode,
+                        seen_mono_ms: now,
                     });
                 }
             }

@@ -9,8 +9,8 @@ use super::{
 };
 use crate::{
     desk::Closed,
-    id::Epoch,
-    record::{EndedBy, Event, Handed, Line},
+    id::{Epoch, RequestId},
+    record::{EndedBy, Event, Handed, Line, Proof},
 };
 use std::collections::HashSet;
 
@@ -143,9 +143,18 @@ impl<'i, 'a> History<'i, 'a> {
         let resolved = home(&question.resolved, wait, |(at, ..)| (true, at)).filter(|(at, ..)| {
             at.record != wait.at.record || over.is_none_or(|over| at.position < *over)
         });
+        let handed = home(&question.handed, wait, |(at, ..)| (true, at));
+        let handed = handed.map(|(at, request, result)| {
+            let proof = proof(question, wait, *request);
+            (at, *result, result.with(proof))
+        });
         if let Some((at, by, reason)) = resolved {
             let by = match by {
                 _ if *reason == Closed::Withdrawn && self.gave_up(wait, at) => Ended::Program,
+                // The agent said later that the terminal had been faster.
+                EndedBy::Device if matches!(handed, Some((_, Handed::Started, Handed::Lost))) => {
+                    Ended::Terminal
+                }
                 EndedBy::Device => Ended::Device,
                 EndedBy::Terminal => Ended::Terminal,
                 EndedBy::Expiry => Ended::Expiry,
@@ -153,9 +162,9 @@ impl<'i, 'a> History<'i, 'a> {
             };
             return found(by, at);
         }
-        if let Some((at, _, result)) = home(&question.handed, wait, |(at, ..)| (true, at)) {
+        if let Some((at, _, result)) = handed {
             let by = match result {
-                Handed::Applied => Ended::Device,
+                Handed::Applied | Handed::Started => Ended::Device,
                 Handed::Lost => Ended::Terminal,
                 Handed::Unknown => Ended::Program,
             };
@@ -245,6 +254,14 @@ fn rising(lines: &[Line]) -> Vec<(i64, usize)> {
     }
     series.reverse();
     series
+}
+
+/// Who allowed the call of a press, if the agent has said so later.
+pub(super) fn proof(question: &Question<'_>, wait: &Wait<'_>, request: RequestId) -> Option<Proof> {
+    let said = home(&question.proved, wait, |(at, held, _)| {
+        (*held == request, at)
+    });
+    said.map(|(.., proof)| *proof)
 }
 
 /// The first entry that fits: the asking host's own lines before copies of them.

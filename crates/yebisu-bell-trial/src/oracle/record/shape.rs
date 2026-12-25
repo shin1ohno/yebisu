@@ -56,6 +56,7 @@ fn fields(event: &str) -> Option<&'static [(&'static str, Is)]> {
         "gap" => &[("source", Word)],
         "handed_over" => &[("question", Id), ("request", Id), ("result", Word)],
         "link_down" | "link_up" => &[("host", Hash)],
+        "proved" => &[("question", Id), ("request", Id), ("result", Word)],
         "push_result" => &[
             ("push", Id),
             ("device", Id),
@@ -84,7 +85,7 @@ fn fields(event: &str) -> Option<&'static [(&'static str, Is)]> {
         ],
         "refused_unsigned" => &[("count", Number)],
         "resolved" => &[("question", Id), ("by", Word), ("reason", Word)],
-        "resumed" => &[("question", Id)],
+        "resumed" => &[("question", Id), ("seen_ms", Number)],
         "start" => &[("host", Hash), ("version", Word)],
         "stop" => &[],
         "wait" => &[

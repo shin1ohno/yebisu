@@ -4,7 +4,7 @@
 use super::{
     Audit, Coverage, FEW, Report, Row, Share, Span, Tally, Times,
     judge::short,
-    words::{apple, broken, civil, class, ended, fault, length, measured, outcome, why},
+    words::{apple, broken, civil, class, decision, ended, fault, length, measured, why},
 };
 use crate::id::DeviceId;
 use std::fmt::Write as _;
@@ -251,8 +251,8 @@ fn answers(out: &mut String, report: &Report) {
     line(
         out,
         format_args!(
-            "  taken by the agent {}, terminal was faster {}, end unknown {}, not recorded {}",
-            answers.applied, answers.lost, answers.unknown, answers.unfinished
+            "  taken by the agent {}, begun but nobody named {}, terminal was faster {}, end unknown {}, not recorded {}",
+            answers.applied, answers.started, answers.lost, answers.unknown, answers.unfinished
         ),
     );
     let refused = &answers.refused;
@@ -363,7 +363,8 @@ fn cells(report: &Report, row: &Row) -> Vec<String> {
         after(row.pressed),
         after(row.answer_received),
         after(row.decided),
-        word(row.outcome.map(outcome)),
+        row.outcome
+            .map_or_else(|| NOTHING.to_owned(), |held| decision(held, row.proved)),
         after(row.handed_over),
         after(row.resumed),
         row.ended.map_or_else(

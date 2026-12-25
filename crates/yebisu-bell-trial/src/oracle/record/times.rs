@@ -9,7 +9,7 @@ use super::super::facts::{ask, episode, result};
 use super::Book;
 
 /// Milliseconds by which the two may differ all the same.
-const SLACK: u64 = 50;
+pub(super) const SLACK: u64 = 50;
 
 /// Milliseconds by which wall clock and monotonic clock may drift apart
 /// during one start of the program.
@@ -66,7 +66,7 @@ impl Book<'_> {
     }
 }
 
-fn ms(evidence: &Evidence, at: Micros) -> u64 {
+pub(super) fn ms(evidence: &Evidence, at: Micros) -> u64 {
     evidence.base_ms.saturating_add(at / 1000)
 }
 
@@ -105,6 +105,7 @@ fn window(evidence: &Evidence, line: &Line) -> Option<(Micros, Micros)> {
         // The agent works again from the moment it takes a decision, and its
         // status file says so. The tool may end much later.
         "resumed" => Some((asked?.won?.at, u64::MAX / 2)),
+        "proved" => Some((asked?.won?.written?, u64::MAX / 2)),
         "receipt" => {
             let mut receipts = evidence
                 .receipts

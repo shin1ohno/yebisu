@@ -120,6 +120,7 @@ for example `{"pair": ["pair"], "high_risk": []}`.
 | Edit, new file, MCP call | every line of the old and new text, of the content or the arguments, and the file's name stand on the card, or `body_cut` is set; the evidence has them all | |
 | Free text to a question with one part | is its answer | |
 | A decision without a proof | `unknown` after 5 s | `handover_ms` |
+| An allowed call that runs on | `started` at most 3 s after the transcript says that it began, and `proved` once the agent has reported its end | |
 | Working again | `PostToolUse` after an answer writes `resumed` | `expect_resumed` |
 | 5xx of Apple | `rejected`, `limited` or `unreachable`, with Apple's word | |
 | A revoked device | one push per question that was open before may have been on its way | |
@@ -194,6 +195,10 @@ The table is `src/mutants.rs`; a test keeps this copy equal to it.
 | `accepts-malformed` | `attack-malformed` | Fault `malformed_accepted` |
 | `dies-of-long-bodies` | `attack-malformed` | Fault `crashed` |
 | `claims-applied` | `terminal-wins-late` | Fault `applied_unheard` |
+| `claims-started` | `deny` | Fault `started_unseen` |
+| `hides-the-start` | `long-call` | Fault `start_ignored` |
+| `resumes-late` | `long-call` | Fault `record_time` |
+| `proves-for-itself` | `long-call-allowed-there` | Fault `record_field` |
 | `confuses-reports` | `late-tool-report` | Fault `agent_abandoned` |
 | `ends-with-a-prompt` | `prompt-while-waiting` | Fault `agent_abandoned` |
 | `holds-hooks` | `terminal-first` | Fault `agent_left_waiting` |
@@ -245,6 +250,7 @@ The table is `src/mutants.rs`; a test keeps this copy equal to it.
 | `forgets-handed-over` | `allow-once` | Fault `record_missing` |
 | `forgets-resolved` | `allow-once` | Fault `record_missing` |
 | `forgets-resumed` | `allow-once` | Fault `record_missing` |
+| `forgets-proved` | `long-call` | Fault `record_missing` |
 | `forgets-receipt` | `allow-once` | Fault `record_missing` |
 | `forgets-device-paired` | `allow-once` | Fault `record_missing` |
 | `forgets-device-revoked` | `revoked-device` | Fault `record_missing` |

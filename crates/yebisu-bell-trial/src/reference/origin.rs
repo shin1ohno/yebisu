@@ -73,6 +73,9 @@ struct Question {
     link: Option<Link>,
     /// Allowed from a device; the report of the finished tool is due.
     runs: bool,
+    /// The request that was told `started`: who had allowed the call is not
+    /// known before it has ended.
+    unproven: Option<String>,
 }
 
 pub struct Settings {
@@ -253,6 +256,7 @@ impl Origin {
             closed: None,
             link: Some(link),
             runs: false,
+            unproven: None,
         };
         self.questions.insert(id.clone(), question);
         Ok(id)
@@ -405,7 +409,29 @@ impl Origin {
             if let Some(question) = self.questions.get_mut(&id) {
                 question.runs = false;
             }
-            self.record.write("resumed", json!({ "question": id }))?;
+            let line = json!({ "question": id, "seen_ms": unix_ms() });
+            self.record.write("resumed", line)?;
+        }
+        self.proved(call).await
+    }
+
+    /// The call has ended, so the agent has named the decider.
+    async fn proved(&mut self, call: &str) -> Result<()> {
+        let claims = self.is("proves-for-itself");
+        for (id, question) in &mut self.questions {
+            if question.call != call {
+                continue;
+            }
+            let Some(request) = question.unproven.take() else {
+                continue;
+            };
+            let result = match proof::look(&question.transcript, call).await {
+                Seen::Terminal if !claims => "lost",
+                Seen::Hook | Seen::Terminal => "applied",
+                Seen::Nothing | Seen::Started => continue,
+            };
+            let line = json!({ "question": id, "request": request, "result": result });
+            self.record.write("proved", line)?;
         }
         Ok(())
     }

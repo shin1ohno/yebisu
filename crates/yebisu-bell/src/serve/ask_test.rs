@@ -117,6 +117,7 @@ impl Program {
                     .send(SourceEvent::Resumed {
                         source: SourceName::AskTest,
                         episode: Episode(asked.asked_mono_ms),
+                        seen_mono_ms: self.clock.mono_ms(),
                     })
                     .await;
                 Some(answered)

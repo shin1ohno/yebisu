@@ -10,7 +10,7 @@ use super::{
 use crate::{
     desk::{Closed, Outcome},
     id::{DeviceId, HostId, PushId, QuestionId, RequestId},
-    record::{EndedBy, Event, Handed, PushPurpose, PushStatus, Seen},
+    record::{EndedBy, Event, Handed, Proof, PushPurpose, PushStatus, Seen},
 };
 use std::collections::{BTreeMap, HashMap};
 
@@ -79,8 +79,10 @@ pub(super) struct Question<'a> {
     pub decided: Vec<(At, DeviceId, RequestId, Outcome)>,
     pub committed: Vec<(At, DeviceId, RequestId)>,
     pub handed: Vec<(At, RequestId, Handed)>,
+    pub proved: Vec<(At, RequestId, Proof)>,
     pub resolved: Vec<(At, EndedBy, Closed)>,
-    pub resumed: Vec<At>,
+    /// With how long before the line the agent was seen working.
+    pub resumed: Vec<(At, i64)>,
     /// The first line of the hub that names this question.
     pub at_hub: Option<At>,
 }
@@ -255,7 +257,18 @@ impl<'a> Index<'a> {
                 by,
                 reason,
             } => self.question(*question).resolved.push((at, *by, *reason)),
-            Event::Resumed { question } => self.question(*question).resumed.push(at),
+            Event::Proved {
+                question,
+                request,
+                result,
+            } => {
+                let entry = (at, *request, *result);
+                self.question(*question).proved.push(entry);
+            }
+            Event::Resumed { question, seen_ms } => {
+                let entry = (at, lead(at.wall, *seen_ms));
+                self.question(*question).resumed.push(entry);
+            }
             Event::Receipt { .. } => self.collect_receipt(at, event),
             _ => {}
         }
@@ -344,9 +357,9 @@ impl<'a> Index<'a> {
     }
 }
 
-/// How long before `wall` the source saw the question. `seen` is on the same
-/// wall clock; a value after the line, or more than a day before it, cannot be
-/// and is not used.
+/// How long before `wall` the source saw what the line says. `seen` is on the
+/// same wall clock; a value after the line, or more than a day before it, cannot
+/// be and is not used.
 fn lead(wall: i64, seen_ms: u64) -> i64 {
     let lead = wall - bounded(seen_ms);
     if (0..=86_400_000).contains(&lead) {

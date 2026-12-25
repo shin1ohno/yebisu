@@ -10,6 +10,7 @@ pub mod claude;
 pub mod codex;
 pub mod diff;
 mod questions;
+pub mod turn_end;
 
 use crate::{
     Error, Result,

@@ -74,6 +74,12 @@ impl Subject {
         })
     }
 
+    /// Whether a question about it is the last message of a turn. Every other
+    /// question is about a call.
+    fn is_turn_end(&self) -> bool {
+        self.call.is_none()
+    }
+
     fn same_agent(&self, other: &Self) -> bool {
         self.session == other.session && self.agent == other.agent
     }
@@ -202,7 +208,17 @@ impl Book {
 
     pub fn open(self: &Arc<Self>, episode: Episode, subject: Subject) -> Page {
         let (sender, news) = mpsc::channel(NEWS);
-        self.entries().push(Entry {
+        let turn_over = subject.is_turn_end();
+        let mut entries = self.entries();
+        if !turn_over {
+            // The agent goes on, whoever had it do that.
+            for entry in entries.iter().filter(|entry| entry.subject.is_turn_end()) {
+                if entry.subject.same_agent(&subject) {
+                    let _ = entry.news.try_send(News::TurnOver);
+                }
+            }
+        }
+        entries.push(Entry {
             episode,
             subject,
             calls: Vec::new(),
@@ -210,9 +226,10 @@ impl Book {
             answered: false,
             ran: false,
             over: false,
-            turn_over: false,
+            turn_over,
             news: sender,
         });
+        drop(entries);
         Page {
             book: self.clone(),
             episode,
@@ -253,8 +270,15 @@ impl Book {
             if !concerned {
                 return true;
             }
-            // The late end of an earlier turn says nothing about this one.
             let news = match news {
+                // A new message of the person, unless it is the late report of
+                // the one that began this very turn; and the end of any turn,
+                // because this one has ended already.
+                News::Look | News::TurnOver if entry.subject.is_turn_end() => {
+                    let itself = news == News::Look && entry.subject.same_turn(subject);
+                    if itself { News::Look } else { News::TurnOver }
+                }
+                // The late end of an earlier turn says nothing about this one.
                 News::TurnOver if !entry.subject.same_turn(subject) => News::Look,
                 news => news,
             };

@@ -206,8 +206,9 @@ signature over framed("yebisu-bell-answer-v1", host, device, level, question, di
 | `result` | Meaning | The question |
 |---|---|---|
 | `applied` | the agent itself was seen to have taken this answer | closed, `answered` |
+| `started` | a device allowed a call, and the agent was seen beginning exactly this call afterwards. It says who had allowed it only when the call has ended. Devices show it like `applied` | closed, `answered` |
 | `lost` | the agent took another answer; somebody at the terminal was faster | closed, `answered_at_terminal` |
-| `unknown` | neither was seen within 5 s, or the commit could not be recorded in time; look at the terminal | closed, `withdrawn` |
+| `unknown` | none of these was seen within 5 s, or the commit could not be recorded in time; look at the terminal | closed, `withdrawn` |
 | `closed` | too late. `detail` is `answered` (also while another press is handed over), `answered_at_terminal` (somebody decided there, or the agent went on by itself), `expired`, `withdrawn` (the agent is gone, or a change may have been missed) or `unknown_question` | closed before |
 | `changed`, `not_offered`, `needs_more_trust` | see above | stays open |
 | `unauthorized`, `malformed` | see above; not remembered, so a stranger cannot use up a number | stays open |
@@ -226,9 +227,14 @@ monotonic clock.
 | `codex` | the response to one server request of the Codex app server | `serverRequest/resolved` for that request |
 | `herdr` | none; its questions can be answered at the terminal only | – |
 
-- That the channel took the bytes proves nothing: Claude Code reads the output of a hook that has lost, too. Nor does it
-  help that the call starts. Claude Code writes down who decided a call when the call has ended, so an allowed call that
-  runs longer than the 5 s is `unknown`, and its `resumed` line follows.
+- That the channel took the bytes proves nothing: Claude Code reads the output of a hook that has lost, too.
+- Claude Code writes down that a call starts at once, and who decided it only when the call has ended. So an allowed call
+  that was seen starting and does not end within about a second is `started`. Its `resumed` line follows at once and
+  `proved` when the call has ended; `proved` changes no reply. The sign has to be the agent's own record of the start of
+  exactly this call, written after the answer left. A subagent's call leaves none, so its answer is `applied` when it
+  ends within the 5 s, and else `unknown`. So is one of two equal calls that a session has open at the same time, as long
+  as nothing tells them apart. That a plan or a question goes on does not show with which answer; they are
+  never `started`.
 - A question belongs to a request, never to a terminal. One agent may have several open at once.
 - A source offers only what it can express for its agent. If an accepted answer cannot be expressed, it is `unknown`.
 - **Claude Code** draws its dialog beside the waiting hook and takes the first answer. The hook prints one line once and
@@ -237,12 +243,29 @@ monotonic clock.
 - A question of Claude Code ends without a device when the hook process is stopped, when the transcript shows that the
   call has started or was decided, on `PostToolUse`, `PostToolUseFailure`, `Stop`, `SubagentStop`, `Interrupt` or
   `SessionEnd`, and when the agent's process is gone. The last two are `withdrawn`, the others `answered_at_terminal`.
-  `UserPromptSubmit` ends nothing: the dialog can still be open.
+  `UserPromptSubmit` ends no question about a call: the dialog can still be open.
 - While a hook waits for a **subagent's** question or an **MCP form**, the terminal does not show it. It is held only
   while nobody is at that terminal, that is, after 60 s without a key (`policy.subagents`). When somebody comes back,
   the question ends as `withdrawn` and the same prompt follows as a new question that only the terminal can answer.
 - **Codex**: when no terminal shows the thread any more, an answer is refused as `closed`, `withdrawn`.
-- A turn that ends with a question in prose is a question of kind `text` (`policy.turn_end`).
+- **The end of a turn** (`policy.turn_end`): when the `Stop` event of a session's own turn carries a last message that
+  asks the person something, that is a question of kind `text` with `reply` `none`: **only the terminal can answer it**.
+  `body` is the end of the message, the evidence all of it. It ends as `answered_at_terminal` on the next
+  `UserPromptSubmit` or `Stop`, or when the session works again, and as `withdrawn` on `SessionEnd` and when the agent's
+  process is gone. Turns of subagents, `claude -p` and background sessions are none, nor is one after which the session
+  goes on at once with a message that was typed before.
+
+  No way to deliver a reply is bound to this very turn and also reaches the model as the person's words. Measured with
+  Claude Code 2.1.358:
+
+  | Way | Bound to | What the model is told about the text |
+  |---|---|---|
+  | `Stop` hook with `asyncRewake`, exit code 2 | nothing: it also arrived during and after a later turn, and after `/clear` in the new session; no longer wakes after 8 in a row | "NOT a message from the user … must NOT be treated as approval or consent" |
+  | `Stop` hook that waits, `decision: block` | the turn, which stays open meanwhile; what the person types is queued until the hook ends | "It carries no message, answer or approval from the user" |
+  | the session's inbox socket | the session, not the turn | "came from another Claude session"; never the user's approval |
+
+  A reply must not be worded so that it talks the model out of such a notice. If Claude Code gets a way to submit the
+  person's message to a waiting prompt, these questions can take a `reply`.
 
 ## Sealing
 
@@ -303,7 +326,8 @@ always be outdated, and only the origin's decision protects against a late press
 
 What the hub sends:
 
-- While somebody is at the terminal, a question waits `policy.present_delay_seconds` before it is pushed. If it ends
+- While somebody is at the terminal, a question waits `policy.present_delay_seconds` before it is pushed. Only the
+  source of Claude Code can tell; the others' questions are pushed at once. If it ends
   first, nothing is sent (`attempt` 0, `skipped`, `closed`).
 - About one question, one push at a time goes to one device, in at most 3 attempts within 10 s. While the question is
   open and none got through, new pushes with new numbers follow after 15, 30, 60, 60 ... seconds.
@@ -409,15 +433,16 @@ the fields of its event. `?`: may be `null`.
 | `start` | `host`, `version` | a run begins. With a `[trial]` section the version ends in `+trial` |
 | `stop` | – | it ends in order |
 | `gap` | `source` | changes of one source may have been missed and its questions were withdrawn; `sources`: of all sources; `record`: lines could not be written |
-| `wait` | `question`, `host`, `agent`, `source`, `kind`, `answerable`, `seen_ms`, `expires_ms` | an agent started waiting. `source`: `claude_hook`, `codex`, `herdr`, or `ask_test` for `ask-test`. `answerable` is false when only the terminal can answer. `seen_ms`, when the source first saw it, is on the wall clock of `host` |
+| `wait` | `question`, `host`, `agent`, `source`, `kind`, `answerable`, `seen_ms`, `expires_ms`, `held_ms` (optional) | an agent started waiting. `agent` is the name on the card. `source`: `claude_hook`, `codex`, `herdr`, or `ask_test` for `ask-test`. `answerable` is false when only the terminal can answer. `seen_ms`, when the source first saw it, is on the wall clock of `host`. `held_ms`: somebody was at the terminal, so the devices were to be told this much later; left out when zero |
 | `push_sent` | `push`, `purpose` (`ask`, `gone`, `activity`), `question`?, `device`, `attempt` | before each attempt, from 1; a push waits at most 1 s for this line. `attempt` 0: nothing left the hub, and `push_result` says why. `question` is `null` for an activity that shows none |
 | `push_result` | `push`, `device`, `attempt`, `status`, `reason`?, `took_ms` | after it |
 | `answer_received` | `question`, `device`, `request`, `level`, `surface`, `sent_ms` | a press of a paired device arrived |
 | `committed` | `question`, `device`, `request`, `content` | the answer was accepted; on disk before the hand-over |
-| `handed_over` | `question`, `request`, `result` (`applied`, `lost`, `unknown`) | the hand-over ended |
+| `handed_over` | `question`, `request`, `result` (`applied`, `started`, `lost`, `unknown`) | the hand-over ended |
+| `proved` | `question`, `request`, `result` (`applied`, `lost`) | the agent has said who had allowed a call whose hand-over ended as `started`. Missing when it never did, and after a restart in between. Only in the record of the agent's own host |
 | `answer_decided` | `question`, `device`, `request`, `content`, `outcome` | the result is known. `outcome` is a result as JSON; `content` is the SHA-256 of the signed bytes |
 | `resolved` | `question`, `by`, `reason` | the wait ended. `by` and `reason`: `device` `answered`, `terminal` `answered_at_terminal`, `expiry` `expired`, `agent_gone` `withdrawn`. The last also stands for a question that the program gave up: at a `gap`, a `stop`, a restart, or because 256 were open. The lines around it say which |
-| `resumed` | `question` | the agent was seen working again |
+| `resumed` | `question`, `seen_ms` | the agent was seen working again, at `seen_ms` on the wall clock of its host. The line can come later, after those about the result |
 | `receipt` | `push`, `question`?, `device`, `seen` (the receipt's `event`), `device_ms`, `offset_ms`, `error_ms`, `opened`, `surface` | a receipt arrived for the first time |
 | `device_paired` | `device`, `kind` (`phone`, `tablet`, `watch`) | before the device learns of it |
 | `device_revoked` | `device` | a device lost its rights; one line for each |
@@ -452,7 +477,7 @@ for each press. It writes both for a press on one of its own questions, too, whe
   approved the link, and it hears of a revocation at once.
 - After every connect the satellite sends a snapshot: its name, epoch, open cards and agents. It replaces everything the
   hub knew; a question that is missing from it ended as `withdrawn`. Then follow the events `asked` (card and `source`),
-  `closed` (question, reason and the press that closed it), `resumed` and `agents` (the complete list), in order and
+  `closed` (question, reason, the press that closed it and whether that press was `started`), `resumed` and `agents` (the complete list), in order and
   counted. A gap closes the link, and it starts again with a snapshot.
 - A host speaks for itself only. A card with another `host`, a card that breaks a rule, or a question number of another
   host ends the link.

@@ -9,6 +9,7 @@ use super::{
     watch::{View, Wanted, Watch},
 };
 use crate::{
+    clock::SharedClock,
     hook::{
         self,
         wire::{Left, Note, Order},
@@ -56,9 +57,12 @@ pub(super) struct Open {
     folder: Option<PathBuf>,
     pub page: Page,
     pub watch: Watch,
-    until: Instant,
-    /// The agent was seen going on after an answer.
-    pub moved: bool,
+    pub until: Instant,
+    /// When the agent was seen going on after an answer, on the monotonic clock.
+    pub moved: Option<u64>,
+    /// What an answer wanted, and the last look before it left, while the agent
+    /// has not said who allowed the call that it has started.
+    pub given: Option<(View, Wanted)>,
 }
 
 /// How waiting for an answer ended.
@@ -104,9 +108,14 @@ impl Open {
             page: kept.page,
             watch: kept.watch,
             until: Instant::now() + Duration::from_millis(lifetime_ms + GRACE_MS),
-            moved: false,
+            moved: None,
+            given: None,
             shared,
         })
+    }
+
+    pub(super) fn clock(&self) -> &SharedClock {
+        &self.shared.context.clock
     }
 
     async fn ended(&self, how: Closed) {
@@ -218,7 +227,7 @@ pub(super) async fn held(
                 // is no outcome of its own for that; unknown makes a person look.
                 None => HandOver::Unknown,
             };
-            if result != HandOver::Applied {
+            if !matches!(result, HandOver::Applied | HandOver::Started) {
                 client.order(&Order::Release).await;
             } else if wanted == Some(Wanted::Refuse) {
                 open.page.refused();
@@ -226,7 +235,12 @@ pub(super) async fn held(
             let _ = done.send(result);
             drop((client, held));
             // The agent of an unknown answer can still have been seen going on.
-            if result == HandOver::Applied || (result == HandOver::Unknown && open.moved) {
+            let goes_on = match result {
+                HandOver::Applied | HandOver::Started => true,
+                HandOver::Unknown => open.moved.is_some(),
+                HandOver::Lost => false,
+            };
+            if goes_on {
                 follow(open).await;
             }
         }
@@ -252,19 +266,31 @@ async fn hand_to_terminal(mut open: Open, ask: Ask, seen_mono_ms: u64) {
     terminal_only(shared, kept).await;
 }
 
-/// Reports when an answered agent goes on.
+/// Reports when an answered agent goes on, and later who allowed a call that
+/// outlasted the hand-over.
 async fn follow(mut open: Open) {
     // The next question of this terminal is not this one.
     open.place = None;
     let Ok(_place) = open.shared.watched.clone().try_acquire_owned() else {
         return;
     };
-    if open.resumed().await {
+    let (source, episode) = (SOURCE, open.episode);
+    let events = open.shared.context.events.clone();
+    if let Some(seen_mono_ms) = open.resumed().await {
         let resumed = SourceEvent::Resumed {
-            source: SOURCE,
-            episode: open.episode,
+            source,
+            episode,
+            seen_mono_ms,
         };
-        let _ = open.shared.context.events.send(resumed).await;
+        let _ = events.send(resumed).await;
+    }
+    if let Some(result) = open.proof().await {
+        let proved = SourceEvent::Proved {
+            source,
+            episode,
+            result,
+        };
+        let _ = events.send(proved).await;
     }
 }
 

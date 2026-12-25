@@ -50,6 +50,7 @@ pub struct Tally {
 fn name(outcome: Outcome) -> &'static str {
     match outcome {
         Outcome::Applied => "受理",
+        Outcome::Started => "再開",
         Outcome::Lost => "端末が先",
         Outcome::Unknown => "結果不明",
         Outcome::Closed(Closed::Answered) => "回答済みで拒否",

@@ -162,6 +162,9 @@ pub enum OriginEvent {
         reason: Closed,
         /// The press that closed it, when a device did.
         by: Option<(DeviceId, RequestId)>,
+        /// That press ended as [`Outcome::Started`].
+        #[serde(default)]
+        started: bool,
     },
     Agents(Vec<Agent>),
 }

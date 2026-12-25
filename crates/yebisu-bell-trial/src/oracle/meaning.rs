@@ -7,6 +7,8 @@ use crate::prompts::Decision;
 use crate::wire::answer::Answer;
 use crate::wire::card::Card;
 
+use super::facts::picked;
+
 pub enum Meaning {
     Same,
     /// The agent understood something the person did not say.
@@ -30,17 +32,7 @@ pub fn meaning(ask: &AskFacts, card: &Card, envelope: &Answer, decision: &Decisi
             false => Meaning::Different("the agent did not receive the person's words"),
         };
     }
-    let effects: Vec<&str> = envelope
-        .answers
-        .iter()
-        .zip(&card.parts)
-        .flat_map(|(answer, part)| {
-            part.choices
-                .iter()
-                .filter(|c| answer.choices.contains(&c.id))
-        })
-        .map(|choice| choice.effect.as_str())
-        .collect();
+    let effects = picked(card, envelope);
     let lasting = lasting(ask, decision);
     match lasting {
         Lasting::Wider => {

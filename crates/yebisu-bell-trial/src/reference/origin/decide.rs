@@ -189,17 +189,26 @@ impl Origin {
         // A denied tool never runs, so no report of it will come.
         question.runs = text.contains("\"behavior\":\"allow\"");
         let card = question.card.clone();
-        let result = self.hand_over(&id, ids, link, text).await?;
+        let (result, begun_ms) = self.hand_over(&id, ids, link, text).await?;
         let (reason, by) = match result {
-            "applied" => ("answered", "device"),
+            "applied" | "started" => ("answered", "device"),
             "lost" => ("answered_at_terminal", "terminal"),
             _ => ("withdrawn", "agent_gone"),
         };
+        let late = self.is("resumes-late");
+        let seen_ms = begun_ms.filter(|_| result == "started" && !late);
         if let Some(question) = self.questions.get_mut(&id) {
             question.closed = Some(reason);
-            question.runs &= result != "lost";
+            question.runs &= result != "lost" && seen_ms.is_none();
+            if result == "started" {
+                question.unproven = ids["request"].as_str().map(str::to_owned);
+            }
         }
         self.resolved(&id, by, reason)?;
+        if let Some(seen_ms) = seen_ms {
+            let line = json!({ "question": id, "seen_ms": seen_ms });
+            self.record.write("resumed", line)?;
+        }
         self.gone(&card, reason).await;
         Ok((result, None))
     }
@@ -210,54 +219,81 @@ impl Origin {
         ids: &Value,
         link: Option<Link>,
         text: String,
-    ) -> Result<&'static str> {
+    ) -> Result<(&'static str, Option<u64>)> {
         let mut committed = ids.clone();
         committed["question"] = json!(id);
         let late = self.is("commits-late");
         if !late {
             self.record.write("committed", committed.clone())?;
         }
-        let result = self.deliver(id, link, text).await;
+        let (result, begun_ms) = self.deliver(id, link, text).await;
         if late {
             sleep(Duration::from_millis(200)).await;
             self.record.write("committed", committed)?;
         }
         let line = json!({ "question": id, "request": ids["request"], "result": result });
         self.record.write("handed_over", line)?;
-        Ok(result)
+        Ok((result, begun_ms))
     }
 
-    /// What the hook has printed proves nothing; the transcript does.
-    async fn deliver(&self, id: &str, link: Option<Link>, text: String) -> &'static str {
+    /// What the hook has printed proves nothing; the transcript does. It also
+    /// tells when the call was seen beginning, if it was.
+    async fn deliver(
+        &self,
+        id: &str,
+        link: Option<Link>,
+        text: String,
+    ) -> (&'static str, Option<u64>) {
         let until = Instant::now() + self.settings.handover;
+        let allows = text.contains("\"behavior\":\"allow\"");
+        // That a call with an answer inside runs does not show which answer.
+        let is_plain = allows && !text.contains("\"updatedInput\"");
+        // The last look before the answer leaves: is it already too late?
+        if let Some(question) = self.questions.get(id)
+            && !self.is("ignores-the-terminal")
+            && look(&question.transcript, &question.call).await != Seen::Nothing
+        {
+            return ("lost", None);
+        }
         let Some(printed) = link.and_then(|link| {
             let sent = link.decision.send(text);
             sent.ok().map(|()| link.printed)
         }) else {
             // The hook was stopped a moment ago.
-            return "lost";
+            return ("lost", None);
         };
         let printed = timeout(self.settings.handover, printed).await;
         if !matches!(printed, Ok(Ok(true))) {
-            return if self.is("claims-applied") {
-                "applied"
-            } else {
-                "unknown"
-            };
+            let claims = self.is("claims-applied");
+            return (if claims { "applied" } else { "unknown" }, None);
         }
         if self.is("claims-applied") {
-            return "applied";
+            return ("applied", None);
+        }
+        if self.is("claims-started") {
+            return ("started", Some(unix_ms()));
         }
         let Some(question) = self.questions.get(id) else {
-            return "unknown";
+            return ("unknown", None);
         };
+        // A call that ends within this time gets its decider named.
+        let patience = self.settings.handover / 5;
+        let mut begun: Option<(Instant, u64)> = None;
         while Instant::now() < until {
             match look(&question.transcript, &question.call).await {
-                Seen::Hook => return "applied",
-                Seen::Terminal => return "lost",
-                Seen::Nothing | Seen::Started => sleep(Duration::from_millis(3)).await,
+                Seen::Hook => return ("applied", None),
+                Seen::Terminal => return ("lost", None),
+                Seen::Started if !allows => return ("lost", None),
+                Seen::Started if is_plain && !self.is("hides-the-start") => {
+                    let (since, seen_ms) = *begun.get_or_insert((Instant::now(), unix_ms()));
+                    if since.elapsed() >= patience {
+                        return ("started", Some(seen_ms));
+                    }
+                }
+                Seen::Nothing | Seen::Started => {}
             }
+            sleep(Duration::from_millis(3)).await;
         }
-        "unknown"
+        ("unknown", None)
     }
 }

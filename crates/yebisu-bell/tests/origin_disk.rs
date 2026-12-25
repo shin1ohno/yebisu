@@ -316,7 +316,12 @@ async fn the_last_word_of_a_source_is_recorded_at_the_end() {
         press.request
     ));
     let (source, episode) = (SourceName::ClaudeHook, question.episode);
-    rig.send(SourceEvent::Resumed { source, episode }).await;
+    rig.send(SourceEvent::Resumed {
+        source,
+        episode,
+        seen_mono_ms: rig.clock.mono(),
+    })
+    .await;
     let (temp, _) = rig.end().await;
     let written = events(&temp.state());
     assert!(

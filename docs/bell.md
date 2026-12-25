@@ -54,8 +54,14 @@ Question text is sealed to each device's key before it leaves the hub for Apple.
   Apple does not say whether an unlocked watch passes the gate while its iPhone
   is locked, so `policy.allow` is adjustable.
 - **Applied only with proof**: an answer counts as applied only when the agent's
-  own records say so. A hook that has printed an answer may have lost against a
+  own records say so. For a command that runs for minutes they say at once that
+  it began, and only at its end who had allowed it. Until then the word is
+  `started`, and the report counts it by what the agent said later. A hook that has printed an answer may have lost against a
   key at the terminal, and then the devices say so.
+- **No reply to the end of a turn**: every way into a waiting session can reach a
+  later turn or stops the person's own typing, and Claude Code tells the model
+  that such text is not from the user. Wording it as if it were would defeat a
+  guard that protects the owner.
 - **The terminal comes first**: Claude Code draws its dialog beside the waiting
   hook. A question that would be hidden by waiting, such as that of a subagent,
   is held only while nobody is at that terminal.
@@ -108,15 +114,22 @@ listen = "0.0.0.0:7444"         # the default; hub only, a satellite must not ha
 allow = "unlocked"              # "locked", "unlocked" or "presence"
 lifetime_minutes = 1440         # 1 to 10080
 subagents = "away"              # hold a subagent's question: "away", "always" or "never"
-turn_end = "questions"          # a turn that ends is a question: "questions", "always" or "never"
-present_delay_seconds = 20      # 0 to 600; wait this long while somebody is at the terminal
+turn_end = "questions"          # show the end of a turn: "questions", "always" or "never"
+present_delay_seconds = 20      # 0 to 600; wait this long while somebody is at Claude Code's terminal
 high_risk = []                  # at most 64 patterns of 256 bytes, added to the built-in ones
-screen_channel = false          # typing answers into terminals; reserved, no source does it
+screen_channel = false          # typing answers into terminals; no source does it, and `status` says so if set
 
 [trial]                         # test runner only; `status` says so loudly
 apns_endpoint = "http://127.0.0.1:9000"  # this machine only
 lifetime_ms = 5000              # optional, in place of lifetime_minutes
 ```
+
+`turn_end`: `questions` shows the last message of a turn when it asks the person
+something, in Japanese or English, or with a question mark in any other language.
+`always` shows the end of every turn, unless something in the background wakes the
+session again. Such a question can be read on the devices and answered only at the
+terminal, which the app opens. The [contract](bell-contract.md#channels-to-an-agent)
+says why.
 
 A word the program does not know is an error, so a typing mistake cannot leave a
 weaker policy in force. A `high_risk` pattern matches when its text occurs in

@@ -174,6 +174,7 @@ async fn a_slow_consumer_holds_the_origins_back() {
                 question: card.question,
                 reason: Closed::Expired,
                 by: None,
+                started: false,
             };
             link.send(OriginEvent::asked(card)).await.unwrap();
             link.send(closed).await.unwrap();

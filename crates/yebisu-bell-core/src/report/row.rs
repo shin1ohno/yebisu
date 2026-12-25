@@ -4,7 +4,7 @@ use super::Span;
 use crate::{
     desk::Outcome,
     id::{DeviceId, HostId, QuestionId},
-    record::{Handed, PushStatus},
+    record::{Handed, Proof, PushStatus},
 };
 use serde::{Deserialize, Serialize};
 
@@ -123,6 +123,8 @@ pub struct Row {
     pub surface: Option<String>,
     pub handed_over: Option<Span>,
     pub handed: Option<Handed>,
+    /// Who had allowed a call that was `started`, once the agent said so.
+    pub proved: Option<Proof>,
     pub resumed: Option<Span>,
 
     pub ended: Option<End>,

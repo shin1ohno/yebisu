@@ -6,6 +6,7 @@
 //! dialog as it is; every error here must end that way.
 
 mod call;
+mod ended;
 mod mend;
 
 use super::{
@@ -17,6 +18,8 @@ use crate::{Error, Result, card::MAX_CHOICES, desk::Commit, policy::Policy};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::{collections::HashSet, fmt};
+
+pub use ended::turn_ended;
 
 const EVENT: &str = "PermissionRequest";
 const ASK_TOOL: &str = "AskUserQuestion";

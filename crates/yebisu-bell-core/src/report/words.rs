@@ -3,7 +3,7 @@
 use super::{Broken, Class, Ended, Fault, LIMIT_MS, Reason, Row, Span, What};
 use crate::{
     desk::{Closed, Outcome},
-    record::PushStatus,
+    record::{Proof, PushStatus},
 };
 
 /// Year, month and day of a day counted from 1970-01-01, by the usual
@@ -85,6 +85,7 @@ pub(super) const fn ended(by: Ended) -> &'static str {
 pub(super) const fn outcome(outcome: Outcome) -> &'static str {
     match outcome {
         Outcome::Applied => "applied",
+        Outcome::Started => "started",
         Outcome::Lost => "lost",
         Outcome::Unknown => "unknown",
         Outcome::Closed(Closed::Answered) => "late: answered",
@@ -99,6 +100,16 @@ pub(super) const fn outcome(outcome: Outcome) -> &'static str {
         Outcome::Malformed => "malformed",
         Outcome::HostUnreachable => "unreachable",
     }
+}
+
+/// The result a device got, and what the agent said about it later.
+pub(super) fn decision(decided: Outcome, proved: Option<Proof>) -> String {
+    let later = match proved {
+        Some(Proof::Applied) => ", applied",
+        Some(Proof::Lost) => ", lost",
+        None => "",
+    };
+    format!("{}{later}", outcome(decided))
 }
 
 pub(super) fn why(reason: Reason, row: &Row) -> String {

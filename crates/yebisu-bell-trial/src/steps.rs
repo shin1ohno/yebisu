@@ -107,7 +107,7 @@ async fn single(world: &Arc<World>, step: &Step, ready: Option<Ready>, racing: b
             if let Some(agent) = agent {
                 agent.report_now();
                 let limit = Instant::now() + Duration::from_millis(world.profile.settle_ms);
-                while Instant::now() < limit && !agent.has_ended() {
+                while Instant::now() < limit && agent.is_answered() {
                     sleep(Duration::from_millis(2)).await;
                 }
             }

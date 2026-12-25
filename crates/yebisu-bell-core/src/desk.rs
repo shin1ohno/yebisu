@@ -46,6 +46,9 @@ pub enum Closed {
 pub enum Outcome {
     /// The agent took the answer.
     Applied,
+    /// The agent began the call that the device had allowed, and has not said
+    /// yet who allowed it. It says so only when the call has ended.
+    Started,
     /// Somebody at the terminal was faster; the agent dropped the answer.
     Lost,
     /// The channel broke after the hand-over. It is never retried.
@@ -65,6 +68,8 @@ pub enum Outcome {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HandOver {
     Applied,
+    /// See [`Outcome::Started`].
+    Started,
     Lost,
     Unknown,
 }
@@ -318,6 +323,7 @@ impl Desk {
         };
         let (outcome, reason) = match result {
             HandOver::Applied => (Outcome::Applied, Closed::Answered),
+            HandOver::Started => (Outcome::Started, Closed::Answered),
             HandOver::Lost => (Outcome::Lost, Closed::AnsweredAtTerminal),
             HandOver::Unknown => (Outcome::Unknown, Closed::Withdrawn),
         };

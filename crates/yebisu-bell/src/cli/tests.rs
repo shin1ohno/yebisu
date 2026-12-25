@@ -96,6 +96,7 @@ fn status() -> Status {
         started_ms: 0,
         now_ms: 3 * 3_600_000,
         addresses: vec!["https://10.0.0.1:7444".to_owned()],
+        without_effect: Vec::new(),
         record_failing: false,
         push_key: PushKey::Loaded {
             topic: "com.example.phone".to_owned(),
@@ -131,6 +132,11 @@ fn the_status_says_loudly_what_keeps_questions_away() {
         at_ms: 3 * 3_600_000 - 90_000,
     });
     assert!(print::status(&ill, None).contains("REFUSED a push 90 s ago: InvalidProviderToken"));
+    let mut ill = status();
+    ill.without_effect = vec!["screen_channel".to_owned()];
+    for text in [print::status(&ill, None), print::started(&ill)] {
+        assert!(text.contains("screen_channel HAS NO EFFECT"), "{text}");
+    }
     let mut trial = status();
     trial.trial = true;
     assert!(print::status(&trial, None).starts_with("TRIAL RUN"));

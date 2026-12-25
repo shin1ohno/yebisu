@@ -24,12 +24,22 @@
 //! box while a dialog is open reports it too (measured with 2.1.358). It only
 //! makes the files worth another look.
 //!
+//! `Stop` can also open a question: the last message of a turn may ask the
+//! person something. Such a question is only shown. Claude Code has ways to put
+//! text into a session that waits, but none is bound to the turn that asked:
+//! text from a hook that wakes the session arrives in a later turn as well, and
+//! after `/clear` in a new session. And with all of them Claude Code tells the
+//! model that the text is not from the person and must not count as an answer
+//! (measured with 2.1.358, see docs/bell-contract.md).
+//!
 //! That the waiting process printed an answer does not prove that the agent
 //! took it, and that the call runs does not show who allowed it. `Applied`
 //! needs the agent's own word: the transcript says that a hook decided so, or
 //! `PostToolUse` follows although no dialog was drawn. It names somebody else,
 //! or the opposite: `Lost`. The agent writes this down when the call has
-//! ended, so the answer to a longer one is `Unknown`, and `Resumed` follows.
+//! ended. Of a longer one only the start is on record; then the answer is
+//! `Started`, `Resumed` follows, and `Proved` when the call has ended. A
+//! subagent's call leaves no record of its start, so its answer is `Unknown`.
 
 mod answer;
 mod asker;
@@ -39,6 +49,7 @@ mod keep;
 mod presence;
 mod status;
 pub mod transcript;
+mod turn_end;
 pub mod watch;
 
 use crate::{
@@ -96,6 +107,12 @@ pub struct Question {
 pub trait Adapter: Send + Sync + 'static {
     /// `None` when the payload is not a question that can be shown.
     fn understand(&self, payload: &[u8]) -> Option<Question>;
+
+    /// What a session asks with the last message of its turn; `None` when that
+    /// asks nothing, or the owner does not want to hear of it.
+    fn turn_ended(&self, _payload: &[u8]) -> Option<Ask> {
+        None
+    }
 }
 
 /// The terminal that a question belongs to.

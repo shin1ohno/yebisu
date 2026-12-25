@@ -9,7 +9,8 @@ use super::{
 use crate::herdr::locate::{Locator, Whereabouts};
 use std::{io::Read as _, path::Path, sync::Arc};
 use yebisu_bell_core::{
-    agent::claude::{Payload, Reason, must_not_hold, prepare_with},
+    agent::claude::{Payload, Reason, must_not_hold, prepare_with, turn_ended},
+    ask::Ask,
     policy::{Hold, Policy},
 };
 
@@ -38,6 +39,10 @@ impl Adapter for ClaudeAdapter {
             ask: prepared.ask,
             answer,
         })
+    }
+
+    fn turn_ended(&self, payload: &[u8]) -> Option<Ask> {
+        turn_ended(payload, self.0.turn_end)
     }
 }
 
