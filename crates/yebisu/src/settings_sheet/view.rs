@@ -929,6 +929,8 @@ fn choice_mark(choice: Choice, value: bool, label: &'static str) -> Option<AnyEl
         (Choice::StartSelection, true) => crate::qa_ax::mark(ids::SETTINGS_START_DRAG, label),
         (Choice::Copy, false) => crate::qa_ax::mark(ids::SETTINGS_COPY_MANUAL, label),
         (Choice::Copy, true) => crate::qa_ax::mark(ids::SETTINGS_COPY_ON_SELECTION, label),
+        (Choice::ControlV, false) => crate::qa_ax::mark(ids::SETTINGS_CONTROL_V_PASTE, label),
+        (Choice::ControlV, true) => crate::qa_ax::mark(ids::SETTINGS_CONTROL_V_PROGRAM, label),
         (Choice::Pictures, false) => crate::qa_ax::mark(ids::SETTINGS_PICTURES_OFF, label),
         (Choice::Pictures, true) => crate::qa_ax::mark(ids::SETTINGS_PICTURES_ON, label),
         _ => None,

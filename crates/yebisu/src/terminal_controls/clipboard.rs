@@ -154,9 +154,14 @@ impl Smoke {
     /// clipboard (#2099, #1758): the agent would read the clipboard of its
     /// host, where nothing was copied. Shells and editors get ^V, which
     /// they use themselves (Vim's block selection), and so does an agent
-    /// when the clipboard is empty. Returns whether it was a paste.
+    /// when the clipboard is empty, and always with Settings › Input,
+    /// Control-V in an agent: To the program. Returns whether it was a paste.
     pub(super) fn paste_for_control_v(&mut self, key: &Keystroke, cx: &mut Context<Self>) -> bool {
-        if key.key != "v" || !key.modifiers.control || key.modifiers.number_of_modifiers() != 1 {
+        if self.handoff.control_v_program
+            || key.key != "v"
+            || !key.modifiers.control
+            || key.modifiers.number_of_modifiers() != 1
+        {
             return false;
         }
         self.refresh_terminal_input();

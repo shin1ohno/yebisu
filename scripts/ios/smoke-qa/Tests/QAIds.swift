@@ -175,6 +175,8 @@ enum QAIds {
     static let startDoubleTap = "qa.settings.start-selection.double-tap"
     static let startDrag = "qa.settings.start-selection.drag"
     static let copyOnSelection = "qa.settings.copy.on-selection"
+    static let controlVPaste = "qa.settings.control-v.paste"
+    static let controlVProgram = "qa.settings.control-v.program"
     static let picturesOff = "qa.settings.pictures.off"
     static let picturesOn = "qa.settings.pictures.on"
     // S4: SH1-152 (EditMenuQA). Begin keeps its identifier while it reads "Begun".

@@ -124,8 +124,8 @@ native editing focus; text callbacks themselves enforce selection/input isolatio
 Physical clipboard chords match exact modifier sets: Command-C copies;
 Command-V is the normal paste above; Command-Shift-V is Paste image.
 Control-V alone, also from the key row, is the normal paste in a pane whose host
-reports an agent, unless the clipboard is empty; in every other pane it is the
-key ^V. Command-Shift-C is not a clipboard chord. Adding Option, Control or Function
+reports an agent, unless the clipboard is empty or Settings > Input, Control-V in
+an agent, says To the program; in every other pane it is the key ^V. Command-Shift-C is not a clipboard chord. Adding Option, Control or Function
 to any chord bypasses clipboard access and follows the existing terminal path.
 The Command: Ctrl plus Terminal priority exclusion still applies to all physical
 clipboard chords. Native edit actions retain their independent SDK-origin route.

@@ -132,6 +132,7 @@ impl Smoke {
             control_j_ime,
             clipboard_reads: self.clipboard_reads.allowed,
             sidebar_look: self.sidebar_look,
+            control_v_program: self.handoff.control_v_program,
             text_scale: self.text_scale.chosen,
             look: self.look.clone(),
             typing_pulse,
@@ -157,6 +158,7 @@ impl Smoke {
         };
         self.clipboard_reads.allowed = values.clipboard_reads;
         self.shell.panes.shadow = values.pane_shadow;
+        self.handoff.control_v_program = values.control_v_program;
     }
     /// The Input options and Return read by the key encoder, the toolbar
     /// and reconnect (SH1-157 L1) in the selected view: the same fields the

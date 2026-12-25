@@ -113,6 +113,19 @@ fn issue_1758_control_v_attaches_the_ipads_image_to_an_agent(cx: &mut TestAppCon
     assert_eq!(state.puts[0]["request"]["params"]["terminal"], ADDRESS);
 }
 
+/// Settings › Input, Control-V in an agent: To the program. The agent gets ^V
+/// also with a picture on the clipboard, and nothing is uploaded.
+#[gpui::test]
+fn control_v_for_the_program_uploads_nothing(cx: &mut TestAppContext) {
+    let (view, cx, probe) = focused(cx, true);
+    view.update(cx, |this, _| this.handoff.control_v_program = true);
+    for (text, image) in [(Some("abc"), false), (None, true), (Some("abc"), true)] {
+        write(cx, text, image);
+        assert_eq!(press(&view, cx, &probe, "ctrl-v"), ["\u{16}"], "{text:?}");
+    }
+    assert!(probe.lock().puts.is_empty());
+}
+
 #[gpui::test]
 fn issue_1758_control_v_in_a_shell_or_an_editor_stays_a_key(cx: &mut TestAppContext) {
     let (view, cx, probe) = focused(cx, false);

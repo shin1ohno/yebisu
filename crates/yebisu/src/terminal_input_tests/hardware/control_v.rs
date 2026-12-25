@@ -30,6 +30,27 @@ fn press_control_v(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
     cx.run_until_parked();
 }
 
+/// The row of terminal keys shows over a floating software keyboard.
+fn show_key_row(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
+    view.update(cx, |this, cx| {
+        let mut insets = gpui::WindowInsets::default();
+        insets.ime.bottom = px(48.);
+        this.shell.fit.insets = Some(insets);
+        this.shell.fit.hardware_keyboard_attached = false;
+        this.shell.fit.keyboard_placement = Placement::Floating;
+        cx.notify();
+    });
+    cx.run_until_parked();
+}
+
+fn press_row_control(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
+    cx.update(|window, cx| {
+        view.update(cx, |this, cx| {
+            this.press_key_band(Action::Control, window, cx)
+        })
+    });
+}
+
 /// The fixture's focused pane runs Claude; `close_agent` leaves a shell.
 fn close_agent(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
     view.update(cx, |this, _| {
@@ -60,21 +81,8 @@ fn issue_2099_control_v_pastes_the_ipads_text_into_an_agent(cx: &mut TestAppCont
 fn issue_2099_control_v_from_the_key_row_pastes_into_an_agent(cx: &mut TestAppContext) {
     let (view, cx, receipts) = herdr1(cx, false);
     cx.write_to_clipboard(ClipboardItem::new_string("paste-probe".into()));
-    // The row of terminal keys shows over a floating software keyboard.
-    view.update(cx, |this, cx| {
-        let mut insets = gpui::WindowInsets::default();
-        insets.ime.bottom = px(48.);
-        this.shell.fit.insets = Some(insets);
-        this.shell.fit.hardware_keyboard_attached = false;
-        this.shell.fit.keyboard_placement = Placement::Floating;
-        cx.notify();
-    });
-    cx.run_until_parked();
-    cx.update(|window, cx| {
-        view.update(cx, |this, cx| {
-            this.press_key_band(Action::Control, window, cx)
-        })
-    });
+    show_key_row(&view, cx);
+    press_row_control(&view, cx);
     commit(&view, cx, "v");
     commit(&view, cx, "v");
     assert_eq!(
@@ -97,6 +105,46 @@ fn issue_2099_control_v_stays_a_key_without_an_agent_or_a_clipboard(cx: &mut Tes
     press(&view, cx, key.clone(), false);
     lift(cx, key);
     assert_eq!(events(&view, cx, &receipts), [control_v()], "a shell");
+}
+
+fn settings_store(name: &str) -> crate::settings::SettingsHost {
+    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join(format!("../../target/{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    crate::settings::SettingsHost::open(root).unwrap_or_else(|e| panic!("settings: {e}"))
+}
+
+/// Settings › Input, Control-V in an agent: To the program sends ^V again,
+/// from the keyboard and from the key row; Paste (Command-V) still pastes.
+#[gpui::test]
+fn control_v_goes_to_the_program_when_the_settings_say_so(cx: &mut TestAppContext) {
+    use crate::settings_pages::choices::Choice;
+    let (view, cx, receipts) = herdr1(cx, false);
+    cx.write_to_clipboard(ClipboardItem::new_string("paste-probe".into()));
+    let store = settings_store("control-v-row");
+    view.update(cx, |this, cx| {
+        this.settings = Some(store);
+        this.select_settings_choice(Choice::ControlV, true, cx);
+    });
+    let key = keystroke("ctrl-v", None);
+    press(&view, cx, key.clone(), false);
+    lift(cx, key.clone());
+    assert_eq!(events(&view, cx, &receipts), [control_v()], "the keyboard");
+    show_key_row(&view, cx);
+    press_row_control(&view, cx);
+    commit(&view, cx, "v");
+    assert_eq!(events(&view, cx, &receipts), [control_v()], "the key row");
+    let paste_key = keystroke("cmd-v", None);
+    press(&view, cx, paste_key.clone(), false);
+    lift(cx, paste_key);
+    assert_eq!(events(&view, cx, &receipts), [paste("paste-probe")]);
+    // Back to Paste.
+    view.update(cx, |this, cx| {
+        this.select_settings_choice(Choice::ControlV, false, cx);
+    });
+    press(&view, cx, key.clone(), false);
+    lift(cx, key);
+    assert_eq!(events(&view, cx, &receipts), [paste("paste-probe")]);
 }
 
 #[gpui::test]

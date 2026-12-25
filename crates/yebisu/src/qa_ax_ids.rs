@@ -384,6 +384,8 @@ pub(crate) const SETTINGS_START_DOUBLE_TAP: &str = "qa.settings.start-selection.
 pub(crate) const SETTINGS_START_DRAG: &str = "qa.settings.start-selection.drag";
 pub(crate) const SETTINGS_COPY_MANUAL: &str = "qa.settings.copy.manual";
 pub(crate) const SETTINGS_COPY_ON_SELECTION: &str = "qa.settings.copy.on-selection";
+pub(crate) const SETTINGS_CONTROL_V_PASTE: &str = "qa.settings.control-v.paste";
+pub(crate) const SETTINGS_CONTROL_V_PROGRAM: &str = "qa.settings.control-v.program";
 /// The Display page's Pictures in Herdr 2 terminals.
 pub(crate) const SETTINGS_PICTURES_OFF: &str = "qa.settings.pictures.off";
 pub(crate) const SETTINGS_PICTURES_ON: &str = "qa.settings.pictures.on";

@@ -76,6 +76,8 @@ pub(crate) struct Handoff {
     pub drag_select: bool,
     pub copy_on_select: bool,
     pub clear_after_copy: bool,
+    /// Control-V in an agent is the program's, no paste.
+    pub control_v_program: bool,
     pub serial: u64,
     pub preparing: bool,
     // Count workers even after cancellation, so repeated switching stays bounded.

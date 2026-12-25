@@ -69,6 +69,8 @@ pub(crate) struct Values {
     /// Settings › Input: programs may read the clipboard (OSC 52 `?`).
     pub clipboard_reads: bool,
     pub sidebar_look: sidebar_look::SidebarLook,
+    /// Settings › Input: Control-V in an agent is the program's, no paste.
+    pub control_v_program: bool,
     pub text_scale: crate::text_scale::TextScale,
     pub look: look::Look,
     pub typing_pulse: bool,
@@ -112,6 +114,7 @@ impl Default for Values {
             control_j_ime: false,
             clipboard_reads: false,
             sidebar_look: Default::default(),
+            control_v_program: false,
             text_scale: Default::default(),
             look: Default::default(),
             typing_pulse: false,
