@@ -18,7 +18,6 @@ const HERDR1_NO_DETACH: &str = "Herdr 1 sessions stay attached";
 const HERDR2_NO_NEW_TAB: &str = "New tab is not available on Herdr 2";
 const NO_SPACE: &str = "No space selected";
 const SHEET_OPEN: &str = "Close the sheet first";
-const EDIT_UNFENCED: &str = "Disconnect first: the Hosts sheet does not hold the keyboard yet";
 const OTHER_HOST: &str = "Select this host first";
 /// The menu bar's Forward port… with no selected host to forward from.
 pub(crate) const NO_HOST: &str = "Select a host first";
@@ -28,11 +27,6 @@ const HERDR2_NO_RENAME: &str = super::rename::herdr2::NO_DOCUMENT;
 /// Herdr 2 closes the spaces of a readable `herdr-app` document only (#231).
 const HERDR2_NO_CLOSE: &str = crate::core::NO_CLOSE_DOCUMENT;
 
-/// Whether the Hosts sheet fences terminal input while it is open (A6 of
-/// the 2026-11-18 contract amendments, L2b patch 02). Integration 2 landed
-/// A6 with L2b, so Host › Edit opens the sheet over a live terminal and
-/// takes the keys, as footer Hosts does.
-pub(crate) const HOSTS_SHEET_FENCED: bool = true;
 /// Host and space names longer than this end in "…" in menu items.
 pub(crate) const MENU_NAME_MAX: usize = 24;
 
@@ -180,9 +174,9 @@ fn host_entry(item: HostMenuItem, state: &ChromeState) -> MenuEntry {
             HerdrKind::Herdr1 => entry(id, false, HERDR1_NO_DETACH),
             HerdrKind::Herdr2 => entry(id, state.connected, NOT_CONNECTED),
         },
-        HostMenuItem::Edit => entry(id, HOSTS_SHEET_FENCED || !state.connected, EDIT_UNFENCED),
-        // Herdr 1 or 2, connected or not: the forward has its own connection.
-        HostMenuItem::ForwardPort => entry(id, true, SHEET_OPEN),
+        // Connected or not: the Hosts sheet has the keys while it is open, and
+        // a forward has its own connection.
+        HostMenuItem::Edit | HostMenuItem::ForwardPort => entry(id, true, SHEET_OPEN),
     }
 }
 

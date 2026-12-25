@@ -578,7 +578,7 @@ goes away at the end of Wave 3.
   terminal focus and the keyboard (`return_keys_to_terminal`). Landed in
   Integration 2 with L2b patch 02. Every path that opens the sheet over a
   live terminal goes through `hand_keys_to_sheet`: footer Hosts, the L4
-  rail's Hosts and L6's Host > Edit. L6's `HOSTS_SHEET_FENCED` is true.
+  rail's Hosts and L6's Host > Edit. Edit needs no disconnect.
 - **Integration 2 (L4 review F1).** `ChromeState.sidebar_forced` is true
   while the width forces the rail; every sidebar toggle (status bar Show
   sidebar, rail, keyboard, Shortcuts popover, `Command::ToggleSidebar`) is

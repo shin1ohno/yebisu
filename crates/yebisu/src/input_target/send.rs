@@ -182,6 +182,7 @@ impl Smoke {
     /// Tells the person that something typed did not arrive, and why.
     pub(crate) fn show_refused(&mut self, why: Why) {
         crate::diagnostics::record(why.code());
+        self.input_port.refused.count(why);
         self.show_unsent(refused::text(why).into());
     }
 

@@ -32,6 +32,8 @@ pub(crate) enum Claim<T> {
     Edits { field: FieldId, stroke: Stroke },
     /// UIKit types it and repeats it.
     Native,
+    /// A shortcut that runs again with each repeat.
+    Runs,
     /// Done: a shortcut, or a key whose place is gone.
     Spent,
 }
@@ -513,6 +515,12 @@ impl<T: Clone + PartialEq> Core<T> {
                 self.press(stroke, false, keys, out)
             }
             Some(Claim::Native) => Answer::Pass,
+            Some(Claim::Runs) => {
+                if let Route::Run(command) = keys.route(self.place.kind(), stroke) {
+                    out.push(Effect::Run(command, self.place.kind()));
+                }
+                Answer::Taken
+            }
             Some(Claim::Spent) | None => Answer::Taken,
         }
     }
@@ -551,7 +559,9 @@ impl<T: Clone + PartialEq> Core<T> {
         }
         match keys.route(self.place.kind(), &stroke) {
             Route::Run(command) => {
-                self.hold(&stroke.key, Claim::Spent);
+                let repeats = keys.repeats(&stroke);
+                let claim = if repeats { Claim::Runs } else { Claim::Spent };
+                self.hold(&stroke.key, claim);
                 out.push(Effect::Run(command, self.place.kind()));
                 Answer::Taken
             }
@@ -573,9 +583,9 @@ impl<T: Clone + PartialEq> Core<T> {
         }
     }
 
-    /// The composition is UIKit's: its keys go there. An app shortcut still
-    /// works, and leaves the composition to `settle_place` if it opens
-    /// another place.
+    /// The composition is UIKit's: its keys go there. An app shortcut ends it
+    /// and runs, on an iPad as on a Mac: its text arrives once, before
+    /// anything the command does (UIKit commits it for Command-V too, F22).
     fn press_while_composing<M: Keymap>(
         &mut self,
         stroke: &Stroke,
@@ -586,7 +596,10 @@ impl<T: Clone + PartialEq> Core<T> {
         if stroke.mods.has(Mods::COMMAND)
             && let Route::Run(command) = keys.route(self.place.kind(), stroke)
         {
-            self.hold(&stroke.key, Claim::Spent);
+            self.finish(out);
+            let repeats = keys.repeats(stroke);
+            let claim = if repeats { Claim::Runs } else { Claim::Spent };
+            self.hold(&stroke.key, claim);
             out.push(Effect::Run(command, self.place.kind()));
             return Answer::Taken;
         }

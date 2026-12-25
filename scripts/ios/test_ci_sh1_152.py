@@ -398,7 +398,7 @@ class PathFilterTests(unittest.TestCase):
             "crates/yebisu/src/edit_menu_qa_sh1_152.rs", "crates/yebisu/src/edit_menu_tests.rs",
             "crates/yebisu/src/native_menus.rs", "crates/yebisu/src/native_edit_qa.rs", "crates/yebisu/src/native_observer_qa.rs",
             "crates/yebisu/src/terminal_controls.rs", "crates/yebisu/src/terminal_input.rs", "crates/yebisu/src/terminal_view.rs",
-            "crates/yebisu/src/input.rs", "crates/yebisu/src/input_geometry.rs",
+            "crates/yebisu/src/input_port/keys.rs", "crates/yebisu/src/input_geometry.rs",
             "crates/yebisu/src/mock_peer.rs", "crates/yebisu/src/core_mock.rs", "crates/yebisu/src/core_view.rs", "crates/yebisu/src/core_paste_view.rs",
             "crates/yebisu/src/observation.rs", "crates/yebisu/src/observation/tests.rs",
             # Issue #142 stage 2: its subscriber feeds the input receipts every check reads through qa.state.

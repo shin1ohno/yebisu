@@ -282,18 +282,29 @@ fn a_zoom_key_cancels_a_waiting_prefix(cx: &mut TestAppContext) {
     assert_eq!(received(&view, cx, &wire), "");
 }
 
-/// The key does not zoom: a resize would move the text being composed. It
-/// ends the composition, as every Command key does, and the text arrives.
+/// The key ends the composition, whose text arrives once, and changes the
+/// size, on an iPad as on a Mac. Held down it goes on.
 #[gpui::test]
-fn a_composition_takes_the_key_but_keeps_the_size(cx: &mut TestAppContext) {
-    let (view, cx, wire) = connected(cx, false);
-    received(&view, cx, &wire);
-    view.update(cx, |this, cx| this.compose("か", cx));
-    press(cx, "cmd-=");
-    assert_eq!(shown(&view, cx), 100);
-    assert_eq!(received(&view, cx, &wire), "か");
-    press(cx, "cmd-=");
-    assert_eq!(shown(&view, cx), 110);
+fn a_zoom_key_ends_a_composition_and_changes_the_size(cx: &mut TestAppContext) {
+    for on_mac in [false, true] {
+        let (view, cx, wire) = connected(cx, false);
+        view.update(cx, |this, _| this.on_mac = on_mac);
+        received(&view, cx, &wire);
+        view.update(cx, |this, cx| this.compose("か", cx));
+        press(cx, "cmd-=");
+        assert_eq!(shown(&view, cx), 110, "on a Mac: {on_mac}");
+        assert_eq!(view.read_with(cx, |this, _| this.composed().len()), 0);
+        assert_eq!(received(&view, cx, &wire), "か", "on a Mac: {on_mac}");
+        cx.update(|window, cx| {
+            let event = gpui::KeyDownEvent {
+                keystroke: Keystroke::parse("cmd-=").unwrap_or_else(|e| panic!("{e}")),
+                is_held: true,
+                prefer_character_input: false,
+            };
+            window.dispatch_event(gpui::PlatformInput::KeyDown(event), cx);
+        });
+        assert_eq!(shown(&view, cx), 125, "on a Mac: {on_mac}");
+    }
 }
 
 /// The sizes sent to a Herdr 1 peer since the last call.
