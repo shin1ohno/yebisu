@@ -5,8 +5,9 @@ use std::ops::Range;
 
 use crate::{
     core::{Coming, Core, Out},
-    document::Document,
+    document::{Document, Step},
     effect::{Effect, Item, Keymap, Route, Why},
+    field::Taken,
     key::{Mods, Stroke},
     outbox::refuse,
     syllable::ends_in_syllable,
@@ -69,8 +70,10 @@ impl<T: Clone + PartialEq> Core<T> {
             return out;
         }
         let whole = range.is_some() && range == self.front_document().and_then(Document::marked);
-        if self.ended && whole && text == self.front_text() {
-            // It says so again, as whenever it resigns (F44).
+        let known = self.ended && whole && text == self.front_text();
+        if known || (!text.is_empty() && text == self.over) {
+            // It says so again, as whenever it resigns (F44), or of text that
+            // is over here.
             return out;
         }
         if !text.is_empty() {
@@ -110,12 +113,8 @@ impl<T: Clone + PartialEq> Core<T> {
                     self.edited();
                 }
                 Place::Field(id) => {
-                    let before = self.field(id).cloned();
-                    self.insert_in_field(id, range, &text, &mut out);
-                    if self.field(id) == before.as_ref() {
-                        // It was refused, and UIKit thinks it is there.
-                        self.edited();
-                    }
+                    // UIKit thinks it is there as it was given.
+                    self.stale |= self.try_insert(id, range, &text, &mut out) != Taken::Whole;
                 }
                 Place::Nowhere => {
                     // UIKit reads what is left of the text there; new text is
@@ -276,7 +275,7 @@ impl<T: Clone + PartialEq> Core<T> {
                 }
             }
             Place::Field(id) => {
-                if !self.takes(id, &self.as_taken(id, text)) {
+                if !self.takes_at(id, range.clone(), &self.as_taken(id, text)) {
                     refuse(Why::FieldRefused, out);
                     self.over = text.into();
                     self.stale = true;
@@ -371,12 +370,14 @@ impl<T: Clone + PartialEq> Core<T> {
     /// A Delete that UIKit can no longer be given takes the last character of
     /// the composition, which ends with that.
     pub(crate) fn shorten<C>(&mut self, out: &mut Out<T, C>) {
-        let mut text = self.front_text().to_owned();
-        text.pop();
+        let mut text = self.front_document().cloned().unwrap_or_default();
+        text.set_text(self.front_text());
+        text.delete(true, Step::Char);
+        let text = text.text();
         if text.is_empty() {
             self.drop_composition();
         } else {
-            self.commit(&text, out);
+            self.commit(text, out);
             self.stale = true;
         }
     }
@@ -388,12 +389,10 @@ impl<T: Clone + PartialEq> Core<T> {
             && self.world.field(id).is_some_and(|field| !field.enabled)
             && self.is_marked()
         {
-            self.over = self.front_text().to_owned();
+            let shown = self.front_text().to_owned();
+            self.commit_in_field(id, &shown, out);
+            self.over = shown;
             self.stale = true;
-            if let Some(document) = self.document_mut(id) {
-                document.unmark();
-            }
-            out.push(Effect::Field(id, crate::effect::FieldEvent::Changed));
         }
     }
 

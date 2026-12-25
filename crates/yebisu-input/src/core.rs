@@ -431,7 +431,7 @@ impl<T: Clone + PartialEq> Core<T> {
     fn must_deliver(&self) -> bool {
         self.front != self.place
             || !self.late.is_empty()
-            || (self.stale && !self.front_composing())
+            || (self.stale && !self.drained && !self.front_composing())
             || self.has_idle_delete()
             || (self.deaf && !self.has_own_key())
             // It is to go out at once when its key comes.

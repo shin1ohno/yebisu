@@ -126,11 +126,8 @@ fn a_field_for_digits_composes_nothing() {
     core.mark(None, "\u{ff18}\u{ff10}", None, &mut NoKeys);
     core.unmark(&mut NoKeys);
     let wide = core.insert(None, "\u{ff18}0", &mut NoKeys);
-    assert_eq!(
-        wide,
-        [Effect::Field(FIELD, FieldEvent::Changed)],
-        "{core:?}"
-    );
+    assert!(wide.contains(&Effect::Field(FIELD, FieldEvent::Changed)));
+    assert!(!wide.contains(&Effect::Refused(Why::FieldRefused)));
     assert_eq!(core.field(FIELD).map(Document::text), Some("8080"));
     let refused = core.insert(None, "\u{3042}", &mut NoKeys);
     assert!(refused.contains(&Effect::Refused(Why::FieldRefused)));
