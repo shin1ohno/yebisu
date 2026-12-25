@@ -128,7 +128,11 @@ fn window(evidence: &Evidence, line: &Line) -> Option<(Micros, Micros)> {
 /// Of several starts or stops the one this line belongs to: they never overlap.
 fn nearest(evidence: &Evidence, line: &Line, spans: impl Iterator<Item = Span>) -> Option<Span> {
     let at = line.number("at_ms")?;
-    spans.min_by_key(|span| ms(evidence, span.from).abs_diff(at))
+    // From the span as a whole: a program may take a while to end.
+    spans.min_by_key(|span| {
+        let (from, to) = (ms(evidence, span.from), ms(evidence, span.to));
+        from.saturating_sub(at).max(at.saturating_sub(to))
+    })
 }
 
 /// Apple's log about this attempt; with fewer requests than attempts nobody can
