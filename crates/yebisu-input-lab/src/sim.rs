@@ -175,6 +175,7 @@ impl<M: Machine> Sim<M> {
             waits: self.app.waiting || self.app.asked.is_some() || self.paste,
             down: &down,
             strict: self.input.strict(),
+            dead: self.uikit.dead,
         };
         self.ghost.check(&self.app, &fields, way, &mut faults);
         faults.sort();

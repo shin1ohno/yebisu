@@ -52,6 +52,9 @@ impl<T: Clone + PartialEq> Core<T> {
         }
         let mut out = Vec::new();
         self.dead = false;
+        if !text.is_empty() {
+            self.end_accent(&mut out);
+        }
         self.busy = true;
         self.said = true;
         self.repeats |= self.has_own_key();
@@ -154,7 +157,11 @@ impl<T: Clone + PartialEq> Core<T> {
         keys: &mut M,
     ) -> Out<T, M::Command> {
         let mut out = Vec::new();
-        self.dead = false;
+        if self.opens_accent(text, &mut out) {
+            self.said = true;
+            self.ask(&mut out);
+            return out;
+        }
         self.busy = true;
         self.said = true;
         self.repeats |= self.has_own_key();
@@ -663,7 +670,7 @@ impl<T: Clone + PartialEq> Core<T> {
 
     /// Where the text that comes now was typed: where the oldest press was
     /// made whose text is still to come, else here.
-    fn typed_at(&mut self, text: &str) -> Place<T> {
+    pub(crate) fn typed_at(&mut self, text: &str) -> Place<T> {
         while let Some(awaited) = self.awaited.pop_front() {
             // An accent the layout held back comes with the next letter, and
             // belongs to that press.

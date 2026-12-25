@@ -105,6 +105,11 @@ impl Stroke {
         }
     }
 
+    /// Return, Escape and Delete are the input source's while it composes.
+    pub(crate) fn edits(&self) -> bool {
+        self.mods.is_empty() && matches!(self.key.as_str(), "enter" | "escape" | "backspace")
+    }
+
     /// Control-C and Control-D mean "interrupt" and "end of input" to the
     /// program, never an edit of a composition.
     pub fn interrupts(&self) -> bool {

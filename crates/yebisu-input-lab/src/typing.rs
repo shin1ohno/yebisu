@@ -46,7 +46,12 @@ impl<M: Machine> Sim<M> {
         let text = self.input.marked(&self.app);
         if !text.is_empty() {
             self.ghost.void(&text);
-            for down in &mut self.uikit.down {
+            for down in self
+                .uikit
+                .down
+                .iter_mut()
+                .filter(|down| down.key.is_letter())
+            {
                 down.spot = None;
             }
         }
@@ -123,8 +128,17 @@ impl<M: Machine> Sim<M> {
             Key::Accent => '^',
             _ => ' ',
         };
-        let stroke = stroke(key, char);
+        let mut stroke = stroke(key, char);
         let app_marked = !self.input.marked(&self.app).is_empty();
+        // Whatever the key is, it uses the accent up.
+        let dead = std::mem::take(&mut self.uikit.dead) && !self.latched;
+        let accented = dead && key.is_letter();
+        if accented {
+            stroke.text = Some(format!("{ACCENT}{char}"));
+            self.ghost.accent_follows(takes_accent(cursor));
+        } else if dead {
+            self.ghost.accent_stays(&self.app);
+        }
         let chord = stroke.mods.has(Mods::COMMAND) || stroke.mods.has(Mods::CONTROL);
         let coming = self.coming(cursor, String::new());
         let composes = self.uikit.source == Source::Composing && self.uikit.responder;
@@ -186,6 +200,9 @@ impl<M: Machine> Sim<M> {
                 self.expect_key(name, cursor, control || key == Key::Control);
             }
             Key::Delete if app_marked && !composes => {}
+            Key::Delete if dead && self.ghost.accent_at(takes_accent(cursor)) => {
+                self.ghost.void(ACCENT);
+            }
             Key::Return if app_marked && !(composes && left.is_empty()) => {}
             // Known loss: behind a Delete that empties the composition UIKit
             // uses these up, and herdr-uikit tells nobody.
@@ -270,6 +287,7 @@ impl<M: Machine> Sim<M> {
             route,
             spot: cursor,
             control,
+            accented,
         });
         self.observe(events, faults);
         if self.uikit.timing.is_mac() && !waits {
@@ -321,7 +339,11 @@ impl<M: Machine> Sim<M> {
             if key.is_letter() {
                 self.typed_accent(cursor);
             }
-            self.type_key(key, char, events, faults);
+            if accented {
+                self.uikit.queue.push_back(Job::Accented(char));
+            } else {
+                self.type_key(key, char, events, faults);
+            }
             if app_marked && uikit_first {
                 self.announce(false, events, faults);
             }
@@ -403,6 +425,9 @@ impl<M: Machine> Sim<M> {
             Route::App => {
                 // A repeat may not pass text that is still being composed.
                 let expected = expected && self.input.marked(&self.app).is_empty();
+                if expected && down.accented {
+                    self.ghost.typed(What::Char('^'), takes_accent(cursor));
+                }
                 if expected && down.key.is_letter() {
                     self.ghost
                         .typed_with(What::Char(down.char), cursor, down.control);
@@ -422,7 +447,11 @@ impl<M: Machine> Sim<M> {
                         self.ghost.excuse(down.char, cursor);
                     }
                 }
-                self.type_key(down.key, down.char, events, faults);
+                if down.key == Key::Delete {
+                    self.uikit.queue.push_back(Job::Again);
+                } else {
+                    self.type_key(down.key, down.char, events, faults);
+                }
                 self.announce(true, events, faults);
             }
             Route::UiKit => {}
@@ -450,6 +479,9 @@ impl<M: Machine> Sim<M> {
     /// What becomes of `letters` with the keys typed at the cursor that the
     /// input source has not worked on yet.
     fn coming(&self, cursor: Option<Spot>, mut letters: String) -> String {
+        if cursor.is_none() {
+            return String::new();
+        }
         if self.uikit.source != Source::Composing {
             return String::new();
         }
@@ -536,14 +568,25 @@ impl<M: Machine> Sim<M> {
                 self.type_syllable(char, events, faults);
                 Vec::new()
             }
+            Job::Letter(char) if self.uikit.timing == Timing::Pad && self.accent_open() => {
+                // Another key used the accent up: the letter replaces it.
+                self.uikit.marked.clear();
+                self.input.insert(&self.app, false, &char.to_string())
+            }
             Job::Letter(char) => {
                 let mut text: String = self.uikit.accent.take().into_iter().collect();
                 text.push_str(&std::mem::take(&mut self.uikit.marked));
                 text.push(char);
                 self.input.insert(&self.app, false, &text)
             }
+            Job::Accented(char) => {
+                self.uikit.marked.clear();
+                let text = format!("{ACCENT}{char}");
+                self.input.insert(&self.app, false, &text)
+            }
             Job::Accent(char) if self.uikit.timing == Timing::Pad => {
                 self.uikit.marked = char.into();
+                self.uikit.dead = true;
                 self.input.mark(&self.app, &self.uikit.marked)
             }
             Job::Accent(char) => {
@@ -586,7 +629,9 @@ impl<M: Machine> Sim<M> {
                 }
             }
             Job::Escape => Vec::new(),
-            Job::Delete | Job::Tapped | Job::Declined | Job::OldDelete if composing => {
+            Job::Delete | Job::Again | Job::Tapped | Job::Declined | Job::OldDelete
+                if composing =>
+            {
                 let gone: String = self.uikit.marked.pop().into_iter().collect();
                 if self.input.marked(&self.app).contains(&gone) {
                     self.ghost.void(&gone);
@@ -605,7 +650,7 @@ impl<M: Machine> Sim<M> {
                     self.input.mark(&self.app, &self.says())
                 }
             }
-            Job::Delete | Job::Tapped | Job::Declined | Job::OldDelete
+            Job::Delete | Job::Again | Job::Tapped | Job::Declined | Job::OldDelete
                 if !self.uikit.open.is_empty() =>
             {
                 self.shorten_syllable(events, faults);
@@ -627,11 +672,12 @@ impl<M: Machine> Sim<M> {
             }
             // herdr-uikit deletes the character that it reads before the
             // caret. One can stand for two letters.
-            Job::Declined => self.erase_before_caret(),
+            Job::Declined => self.erase_before_caret(true),
+            Job::Again => self.erase_before_caret(false),
             Job::Delete | Job::Tapped
                 if self.waits_unmarked() || !self.input.marked(&self.app).is_empty() =>
             {
-                self.erase_before_caret()
+                self.erase_before_caret(true)
             }
             Job::Delete | Job::Tapped => {
                 // Of a composing source it is expected since the press.

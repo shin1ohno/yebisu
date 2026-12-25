@@ -80,6 +80,12 @@ impl<T: Clone + PartialEq> Core<T> {
             // What UIKit takes back it puts back before the next press.
             self.took.clear();
         }
+        if !repeat && self.follows_accent(stroke, &mut out) {
+            self.hold_on(stroke);
+            self.pressed = false;
+            self.ask(&mut out);
+            return (Answer::Taken, out);
+        }
         if !repeat && self.takes_back(stroke) {
             self.take_back(&mut out);
             return (Answer::Taken, out);
@@ -344,6 +350,14 @@ impl<T: Clone + PartialEq> Core<T> {
             // A key of the app: the program there never gets it.
             return;
         }
+        if let Some(leaving) = self.leaving.take_if(|leaving| leaving.owner == place) {
+            if stroke.interrupts() && matches!(place, Place::Terminal(_)) {
+                self.remember(&leaving.text);
+            } else {
+                self.leaving = Some(leaving);
+                self.settle(None, out);
+            }
+        }
         match place {
             Place::Terminal(to) if !stroke.mods.has(Mods::COMMAND) => {
                 self.tap_terminal(to, stroke, out);
@@ -557,8 +571,26 @@ impl<T: Clone + PartialEq> Core<T> {
                 return self.press(stroke, false, keys, out);
             }
         }
-        self.hold(&stroke.key, Claim::Spent);
+        self.hold_on(stroke);
         Answer::Taken
+    }
+
+    /// The key is used up. Held down it goes on as the key it is without a
+    /// composition or an accent.
+    fn hold_on(&mut self, stroke: &Stroke) {
+        let claim = match (self.place.clone(), stroke.key.as_str()) {
+            (Place::Terminal(to), _) => Claim::Sent {
+                to,
+                stroke: stroke.clone(),
+                release: false,
+            },
+            (Place::Field(field), "backspace") => Claim::Edits {
+                field,
+                stroke: stroke.clone(),
+            },
+            _ => Claim::Spent,
+        };
+        self.hold(&stroke.key, claim);
     }
 
     /// `latched`: the modifiers of `stroke` that came from the key band.

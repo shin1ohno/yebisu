@@ -149,6 +149,8 @@ pub struct Way<'a> {
     pub down: &'a [&'static str],
     /// The input code is held to the new contract (`Machine::strict`).
     pub strict: bool,
+    /// An accent waits for the next key.
+    pub dead: bool,
 }
 
 /// The clipboard's text, for a field. No letter has this name.
@@ -303,6 +305,15 @@ impl Ghost {
         };
         if spot.is_none() {
             self.tokens.remove(at);
+        } else if self.tokens[at].spot != spot && key == "c" {
+            // It took back the composition that left with its place.
+            let place = self.tokens[at].spot;
+            for token in &mut self.tokens[..at] {
+                let letter = matches!(token.what, What::Char(_)) && token.state == State::Open;
+                if letter && token.spot == place {
+                    token.state = State::Loose;
+                }
+            }
         } else if self.tokens[at].spot == spot {
             let token = &mut self.tokens[at];
             token.state = State::Open;
@@ -320,6 +331,33 @@ impl Ghost {
                 token.state = State::Loose;
             }
         }
+    }
+
+    /// The accent of a dead key goes with the letter that is typed at `spot`.
+    pub fn accent_follows(&mut self, spot: Option<Spot>) {
+        let accent = What::Char('^');
+        if self.accent_at(spot) {
+            return;
+        }
+        self.tokens.retain(|token| token.what != accent);
+        self.typed(accent, spot);
+    }
+
+    /// Another key came: the accent is typed where the dead key was, if that
+    /// place is still there.
+    pub fn accent_stays(&mut self, app: &App) {
+        for token in &mut self.tokens {
+            let gone = token.spot.is_none_or(|spot| !app.exists(spot));
+            if token.what == What::Char('^') && gone {
+                token.state = State::Void;
+            }
+        }
+    }
+
+    pub fn accent_at(&self, spot: Option<Spot>) -> bool {
+        self.tokens.iter().any(|token| {
+            token.what == What::Char('^') && token.spot == spot && token.state == State::Open
+        })
     }
 
     /// The key may arrive where it was pressed, and may not.
@@ -482,6 +520,10 @@ impl Ghost {
         faults: &mut Vec<Fault>,
     ) {
         for token in &mut self.tokens {
+            if way.dead && token.what == What::Char('^') && token.state == State::Open {
+                // The next key decides where it goes.
+                continue;
+            }
             if token.spot.is_none_or(|spot| !app.exists(spot)) {
                 // What was typed in a field goes with it, as the person sees.
                 let sent = !matches!(token.spot, Some(Spot::Field(..)) | None)

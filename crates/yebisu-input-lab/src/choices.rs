@@ -205,6 +205,7 @@ impl<M: Machine> Sim<M> {
                 && !self.uikit.accented
                 && self.uikit.source == Source::Plain
                 && self.uikit.accent.is_none()
+                && !self.uikit.dead
                 && !self.accent_used()
             {
                 steps.push(Step::Press(Key::Accent));

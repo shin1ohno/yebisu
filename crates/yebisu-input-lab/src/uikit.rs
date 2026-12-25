@@ -52,11 +52,16 @@ pub enum Job {
     Letter(char),
     /// An accent the layout holds back.
     Accent(char),
+    /// A letter whose text has the accent of the dead key before it.
+    Accented(char),
     Return,
     Escape,
     Delete,
     /// A Delete that was offered to the app and that the app left to UIKit.
     Declined,
+    /// A Delete that UIKit has, held down. Known loss: where the text the app
+    /// shows UIKit ends, herdr-uikit finds nothing to delete and tells nobody.
+    Again,
     /// The Delete key of the software keyboard.
     Tapped,
     /// Its Return key.
@@ -86,6 +91,8 @@ pub struct Down {
     pub spot: Option<Spot>,
     /// It used up a latched Control.
     pub control: bool,
+    /// It typed the accent of a dead key as well.
+    pub accented: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -99,6 +106,9 @@ pub struct UiKit {
     /// The Korean syllable it inserted last and still works on.
     pub open: String,
     pub accent: Option<char>,
+    /// The key translation of an iPad holds an accent for the next key,
+    /// whatever that is and wherever the cursor is then.
+    pub dead: bool,
     /// An accent key went down and the main queue has not run since. A person
     /// does not press two in that time.
     pub accented: bool,
@@ -147,6 +157,7 @@ impl UiKit {
             whole: false,
             open: String::new(),
             accent: None,
+            dead: false,
             accented: false,
             told_early: false,
             moved: false,
@@ -185,7 +196,7 @@ impl UiKit {
     pub fn holds(&self) -> String {
         let mut text: String = self.accent.into_iter().collect();
         for job in &self.queue {
-            if let Job::Letter(char) | Job::Accent(char) = job {
+            if let Job::Letter(char) | Job::Accent(char) | Job::Accented(char) = job {
                 text.push(*char);
             }
         }
