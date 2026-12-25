@@ -9,8 +9,8 @@ use support::{
 };
 use yebisu_scene_wire::{
     Button, ClientControl, ClientMessage, Error, FrameDecoder, GalleryAnswer, GalleryAsk,
-    GalleryItem, GalleryKind, HostControl, MessageType, Mods, Phase, ResyncReason, Strikes, Update,
-    Verdict, Viewport,
+    GalleryFacts, GalleryItem, GalleryKind, GalleryTool, HostControl, MessageType, Mods, Phase,
+    ResyncReason, Strikes, Update, Verdict, Viewport,
     limits::{MAX_CONTROL_MESSAGE, STRIKE_WINDOW},
 };
 
@@ -176,6 +176,24 @@ fn the_json_of_the_client() -> Outcome {
                 limit: 50,
             },
         },
+        ClientControl::Gallery {
+            id: 1,
+            ask: GalleryAsk::Approve {
+                key: "mods:a/b/".to_owned(),
+                hash: "0f".to_owned(),
+            },
+        },
+        ClientControl::Gallery {
+            id: 1,
+            ask: GalleryAsk::Stop { key: None },
+        },
+        ClientControl::Gallery {
+            id: 1,
+            ask: GalleryAsk::Open {
+                key: "mods:a/b/".to_owned(),
+                way: 1,
+            },
+        },
     ] {
         client_json(control)?;
     }
@@ -191,7 +209,7 @@ fn the_json_of_the_host() -> Outcome {
         author: "a".to_owned(),
         summary: String::new(),
         installed: true,
-        open: false,
+        ..GalleryItem::default()
     };
     let list = HostControl::Gallery {
         id: 9,
@@ -199,6 +217,8 @@ fn the_json_of_the_host() -> Outcome {
             total: 1,
             offset: 0,
             items: vec![item.clone()],
+            stopped: false,
+            stale: String::new(),
         },
     };
     let expected = json!({
@@ -208,6 +228,17 @@ fn the_json_of_the_host() -> Outcome {
     });
     assert_eq!(host_json(list)?, expected);
     let text = "x".to_owned();
+    let facts = Box::new(GalleryFacts {
+        hash: "0f".to_owned(),
+        runs: vec!["git".to_owned()],
+        tools: vec![GalleryTool {
+            name: "jq".to_owned(),
+            command: "brew install jq".to_owned(),
+            missing: true,
+        }],
+        writes_files: true,
+        ..GalleryFacts::default()
+    });
     for control in [
         HostControl::Hello {
             version: text.clone(),
@@ -244,7 +275,21 @@ fn the_json_of_the_host() -> Outcome {
                 item: item.clone(),
                 text: text.clone(),
                 needs: vec![text.clone()],
+                facts: facts.clone(),
             },
+        },
+        HostControl::Gallery {
+            id: 1,
+            answer: GalleryAnswer::Approval {
+                item: item.clone(),
+                statement: text.clone(),
+                needs: Vec::new(),
+                facts,
+            },
+        },
+        HostControl::Gallery {
+            id: 1,
+            answer: GalleryAnswer::All { stopped: true },
         },
         HostControl::Gallery {
             id: 1,
@@ -252,7 +297,11 @@ fn the_json_of_the_host() -> Outcome {
         },
         HostControl::Gallery {
             id: 1,
-            answer: GalleryAnswer::Done { item },
+            answer: GalleryAnswer::Done {
+                item,
+                ways: vec![text.clone()],
+                notes: Vec::new(),
+            },
         },
         HostControl::Gallery {
             id: 1,
@@ -290,6 +339,42 @@ fn unknown_messages_and_fields_are_ignored() -> Outcome {
             ..
         }
     ));
+    Ok(())
+}
+
+/// What an older host or client leaves out has a harmless meaning.
+#[test]
+fn gallery_messages_may_leave_out_what_came_later() -> Outcome {
+    let open = from_client(r#"{"t":"gallery","id":3,"op":"open","key":"k"}"#)?;
+    let expected = GalleryAsk::Open {
+        key: "k".to_owned(),
+        way: 0,
+    };
+    assert_eq!(
+        open,
+        ClientControl::Gallery {
+            id: 3,
+            ask: expected
+        }
+    );
+    let item = r#"{"key":"k","kind":"mod","name":"n"}"#;
+    let details = from_host(&format!(
+        r#"{{"t":"gallery","id":3,"op":"details","item":{item},"text":"","needs":[]}}"#
+    ))?;
+    let HostControl::Gallery {
+        answer: GalleryAnswer::Details { item, facts, .. },
+        ..
+    } = details
+    else {
+        return Err("not the details".into());
+    };
+    assert!(!facts.approved && facts.hash.is_empty());
+    assert!(!item.installed && !item.stopped);
+    let rows = vec!["\"x\""; 257].join(",");
+    let long = format!(
+        r#"{{"t":"gallery","id":3,"op":"done","item":{{"key":"k","kind":"mod","name":"n"}},"ways":[{rows}]}}"#
+    );
+    assert!(matches!(from_host(&long), Err(Error::Limit { .. })));
     Ok(())
 }
 

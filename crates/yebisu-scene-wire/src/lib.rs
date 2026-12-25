@@ -19,6 +19,7 @@ mod encoder;
 mod envelope;
 mod error;
 mod frame_body;
+mod gallery;
 mod geometry;
 pub mod limits;
 mod merge;
@@ -33,14 +34,12 @@ mod strikes;
 mod tidy;
 mod tile;
 
-pub use control::{
-    Button, ClientControl, FolderEntry, FolderPage, GalleryAnswer, GalleryAsk, GalleryItem,
-    GalleryKind, HostControl, Mods, Phase, Pick,
-};
+pub use control::{Button, ClientControl, FolderEntry, FolderPage, HostControl, Mods, Phase, Pick};
 pub use decoder::{FrameDecoder, Update};
 pub use encoder::{Budget, Encoded, FrameEncoder};
 pub use envelope::{MessageType, RawMessage, read_message};
 pub use error::{Error, Result};
+pub use gallery::{GalleryAnswer, GalleryAsk, GalleryFacts, GalleryItem, GalleryKind, GalleryTool};
 pub use geometry::{Area, Fix, Matrix, Rect, Rgba, Viewport};
 pub use message::{ClientMessage, ResyncReason};
 pub use notes::{Kinds, Notes, Region, TextLine};

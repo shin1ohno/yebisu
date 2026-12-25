@@ -6,7 +6,8 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use crate::{
     Error, Result, Viewport,
     error::{at_most, within},
-    limits::{MAX_CONTROL_MESSAGE, MAX_GALLERY_PAGE, MAX_POINT},
+    gallery::{GalleryAnswer, GalleryAsk},
+    limits::{MAX_CONTROL_MESSAGE, MAX_POINT},
 };
 
 /// From the client. Pointer positions are logical points of window `win`.
@@ -369,91 +370,6 @@ fn is_false(value: &bool) -> bool {
     !value
 }
 
-/// What the client asks of the gallery on the host.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "op", rename_all = "snake_case")]
-pub enum GalleryAsk {
-    List {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        kind: Option<GalleryKind>,
-        #[serde(default)]
-        query: String,
-        #[serde(default)]
-        installed: bool,
-        #[serde(default)]
-        offset: u32,
-        limit: u16,
-    },
-    Details {
-        key: String,
-    },
-    Install {
-        key: String,
-    },
-    Open {
-        key: String,
-    },
-    Close {
-        key: String,
-    },
-    Remove {
-        key: String,
-    },
-    #[serde(other)]
-    Unknown,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "op", rename_all = "snake_case")]
-pub enum GalleryAnswer {
-    List {
-        total: u32,
-        offset: u32,
-        items: Vec<GalleryItem>,
-    },
-    Details {
-        item: GalleryItem,
-        text: String,
-        /// What it asks for, in words, before anything is installed.
-        needs: Vec<String>,
-    },
-    /// Still working; `text` says on what.
-    Progress {
-        text: String,
-    },
-    Done {
-        item: GalleryItem,
-    },
-    Failed {
-        text: String,
-    },
-    #[serde(other)]
-    Unknown,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum GalleryKind {
-    Mod,
-    Layout,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct GalleryItem {
-    /// The host's name for the entry, used in requests.
-    pub key: String,
-    pub kind: GalleryKind,
-    pub name: String,
-    #[serde(default)]
-    pub author: String,
-    #[serde(default)]
-    pub summary: String,
-    #[serde(default)]
-    pub installed: bool,
-    #[serde(default)]
-    pub open: bool,
-}
-
 /// A control message of one direction.
 pub(crate) trait Control: Serialize + DeserializeOwned {
     fn check(&self) -> Result<()>;
@@ -523,10 +439,7 @@ impl Control for ClientControl {
             }
             Self::Move { x, y, .. } | Self::LongPress { x, y, .. } => point(&[*x, *y]),
             Self::Scroll { x, y, dx, dy, .. } => point(&[*x, *y, *dx, *dy]),
-            Self::Gallery {
-                ask: GalleryAsk::List { limit, .. },
-                ..
-            } => at_most("gallery page", (*limit).into(), MAX_GALLERY_PAGE.into()),
+            Self::Gallery { ask, .. } => ask.check(),
             _ => Ok(()),
         }
     }
@@ -535,10 +448,7 @@ impl Control for ClientControl {
 impl Control for HostControl {
     fn check(&self) -> Result<()> {
         match self {
-            Self::Gallery {
-                answer: GalleryAnswer::List { items, .. },
-                ..
-            } => at_most("gallery page", items.len(), MAX_GALLERY_PAGE.into()),
+            Self::Gallery { answer, .. } => answer.check(),
             _ => Ok(()),
         }
     }

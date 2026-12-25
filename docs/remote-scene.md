@@ -27,6 +27,12 @@ correction and VoiceOver do not depend on pixels.
 | remote platform | yebisu-modhost | a GPUI platform whose windows paint into this wire |
 | `yebisu-modhost serve` / `attach` | yebisu-modhost | resident owner of the windows; `attach` relays stdio to it |
 
+`serve` runs once per user, on a private Unix socket. `yebisu-modhost attach --proto 2` starts it when none runs and
+relays its own stdin and stdout to it. `serve` starts the window program in an app home of its own
+(`~/.config/herdr-app-ipad`) and starts it again when it ends. Then it closes the link without an `error`: the client
+keeps its picture and dials again. A client that comes while the window is still starting gets its last picture, if
+the size is the same, and is dialled anew in the same way when the window is there.
+
 The host program builds the unmodified herdr-app source (a pinned git submodule) and replaces two of its
 dependencies through Cargo's `[patch]`: `gpui-pre-platform` (the remote window) and `gpui-pre` (one addition:
 notes on where a pointer acts and what text is painted).
@@ -83,14 +89,14 @@ The byte layouts are in the module comments of `yebisu-scene-wire` (`frame_body.
 Client to host: `hello` (size, scale, dark, locale, reduce motion, client version), `resize`, `appearance` (dark,
 reduce motion), `press`, `release`, `move`, `leave`, `scroll` (delta, phase), `long_press`, `key_down`, `key_up`,
 `modifiers`, `commit`, `marked`, `unmark`, `paste`, `clipboard` (answer), `browse`, `picked`, `notify_open`, `visible`,
-`ping`, `gallery` (list, details, install, open, close, remove).
+`ping`, `gallery` (list, details, install, approve, open, close, remove, stop, start).
 
 Host to client: `hello` (host version, herdr version, wire version), `window`, `closed`, `cursor`, `scroll_edge` (a
 step moved nothing, so momentum ends), `open_url`, `open_file`, `clipboard_write`, `clipboard_read`, `notify`,
 `notify_end`, `sound`, `pick`, `folder`, `pong`, `gallery` (answers), `error`.
 
-- The fields are the serde types in `yebisu-scene-wire/src/control.rs`. A `gallery` request has an `id` that its
-  answers repeat, and `op`. A list has at most 200 entries; the host shortens texts so that a page fits.
+- The fields are the serde types in `yebisu-scene-wire/src/control.rs` and `gallery.rs`. A `gallery` request has an
+  `id` that its answers repeat, and `op`. A list has at most 200 entries; the host shortens texts so that a page fits.
 - The size in `hello` and `resize` is device pixels, so a frame can be compared with it exactly.
 - `window` (title, main) comes before the first frame of a window, `closed` before the next frame of another.
 - Window numbers go up in the order in which the windows open, and are not used again. So the number says what lies
@@ -138,6 +144,26 @@ step moved nothing, so momentum ends), `open_url`, `open_file`, `clipboard_write
 - **Debug protocol.** A client whose first byte is `{` and whose third is not 0 speaks JSON lines
   (`host/remote-window/src/debug.rs`). Its frames went through the encoder and the decoder of this wire. With such a
   tool, and only then, the app waits (250 ms at most) until a picture has left, so an answer never overtakes it.
+
+### The gallery
+
+`yebisu-modhost serve` answers these messages itself; the windows never see them. All others pass through it unchanged.
+
+- **Reading runs nothing.** `list` is the official index, kept on the host and asked for again at most once an hour.
+  `details` fetches the entry's files at the indexed commit and says what reading them tells: the programs its code
+  starts, the hosts it names, whether it writes files, the programs its documents want on the host. The host shows the
+  command for a missing one and never installs it.
+- **Approval.** `install` answers `approval` unless the person approved exactly this content. The client shows its
+  `statement`, `needs` and `facts` and sends `approve` with their `hash`. The hash covers everything that would be
+  installed, parts from other repositories included, so an update asks again. Before that nothing of the entry is
+  copied to where the app loads code from. An approved entry has the full power of the host's user; there is no
+  sandbox, and the statement says so.
+- **Placement** follows fixed rules, without an AI. `ways` of `done` are the ways to open the entry, the best first.
+- **`stop`** takes the entry's code out of the app and ends the window's processes, so nothing of it still runs;
+  approval and files stay, and `start` brings it back without asking. Without a key it does this for all entries and
+  keeps new ones from starting. **`remove`** undoes everything the installation wrote, and forgets the approval.
+- `progress` may come any number of times before the last answer. One request works at a time, others wait; a
+  request goes on when the link ends, and its outcome shows in the next `list`.
 
 ## Flow and time
 

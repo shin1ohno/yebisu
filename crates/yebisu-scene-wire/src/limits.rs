@@ -80,6 +80,8 @@ pub const MAX_LINE_BYTES: usize = 4096;
 pub const MAX_POINT: f32 = 65_536.0;
 /// Entries in one answer of the gallery.
 pub const MAX_GALLERY_PAGE: u16 = 200;
+/// Entries of each list in what the gallery says about one entry.
+pub const MAX_GALLERY_ROWS: usize = 256;
 
 /// Violations within [`STRIKE_WINDOW`] that end the link.
 pub const MAX_STRIKES: usize = 3;
