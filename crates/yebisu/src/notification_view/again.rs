@@ -1,19 +1,46 @@
 //! An agent that said "finished" and works again. An automatic compaction
 //! ends a turn in the middle of a task, so the news of it was false: it is
 //! not shown, or taken back.
-use super::{State, TargetContext};
+use super::{Posted, State, TargetContext};
 use crate::{app::Smoke, notifications::Topic};
 use sheprd_client::protocol::AgentStatus;
+use std::collections::BTreeSet;
+
+/// The agent of `target`, as joined notifications count it.
+pub(super) fn who(target: &TargetContext) -> String {
+    format!("{}\0{:?}", target.host, target.pane)
+}
 
 impl State {
-    /// Takes back the notifications `tags`.
-    fn withdraw(&mut self, tags: &[String]) {
+    /// The agents of `working` did not finish: takes back the notifications
+    /// that tell of nobody else. True when there was one.
+    fn withdraw(&mut self, working: &[TargetContext]) -> bool {
+        for target in working {
+            let who = who(target);
+            self.leave_join(Topic::Finished, target.herdr, &who);
+            for told in self.finished.values_mut() {
+                told.retain(|known| *known != who);
+            }
+        }
+        let empty = self.finished.iter().filter(|(_, told)| told.is_empty());
+        let tags = empty.map(|(tag, _)| tag.clone()).collect::<Vec<_>>();
+        if tags.is_empty() {
+            return false;
+        }
         #[cfg(target_os = "ios")]
-        herdr_uikit::remove_notifications(tags);
-        self.unsend(tags);
+        herdr_uikit::remove_notifications(&tags);
+        self.unsend(&tags);
+        self.finished.retain(|_, told| !told.is_empty());
         self.posted.retain(|posted| !tags.contains(&posted.tag));
-        self.finished.retain(|tag| !tags.contains(tag));
+        self.away.kept.retain(|kept| !tags.contains(&kept.tag));
         self.toast.take_if(|toast| tags.contains(&toast.tag));
+        true
+    }
+
+    /// The posted "finished" and those kept for a lost link.
+    fn finishes(&self) -> impl Iterator<Item = &Posted> {
+        let all = self.posted.iter().chain(&self.away.kept);
+        all.filter(|posted| self.finished.contains_key(&posted.tag))
     }
 }
 
@@ -43,21 +70,20 @@ impl Smoke {
     /// Takes back every "finished" whose agent works again; true when one was.
     pub(super) fn withdraw_unfinished(&mut self) -> bool {
         let state = &self.notifications;
-        let tags = state
-            .posted
-            .iter()
-            .filter(|posted| state.finished.contains(&posted.tag))
-            // One that counts several agents stays for the others.
-            .filter(|posted| {
-                !state.tells_of_others(&posted.tag, Topic::Finished, posted.target.herdr)
-            })
-            .filter(|posted| self.works_again(&posted.target))
-            .map(|posted| posted.tag.clone())
-            .collect::<Vec<_>>();
-        if tags.is_empty() {
+        if state.finished.is_empty() {
             return false;
         }
-        self.notifications.withdraw(&tags);
-        true
+        let known = state.finishes().map(|posted| posted.tag.clone());
+        let known = known.collect::<BTreeSet<_>>();
+        let working = state
+            .finishes()
+            .map(|posted| &posted.target)
+            .filter(|target| self.works_again(target))
+            .cloned()
+            .collect::<Vec<_>>();
+        // Those that were tapped, closed or pushed out are over.
+        let state = &mut self.notifications;
+        state.finished.retain(|tag, _| known.contains(tag));
+        state.withdraw(&working)
     }
 }

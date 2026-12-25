@@ -118,15 +118,21 @@ impl State {
         tag
     }
 
-    /// Whether the notification `tag` of `topic` tells of other agents too.
-    pub(super) fn tells_of_others(&self, tag: &str, topic: Topic, herdr: HerdrKind) -> bool {
-        let shown = |join: &Join| {
-            join.tag.as_deref() == Some(tag)
-                || self.toast.as_ref().is_some_and(|toast| toast.tag == tag)
-        };
-        self.joins.iter().any(|join| {
-            join.topic == topic && join.herdr == herdr && join.who.len() > 1 && shown(join)
-        })
+    /// Everyone that the joined notification of `topic` tells of.
+    pub(super) fn joined(&self, topic: Topic, herdr: HerdrKind) -> Vec<String> {
+        let mut joins = self.joins.iter();
+        joins
+            .find(|join| join.topic == topic && join.herdr == herdr)
+            .map_or_else(Vec::new, |join| join.who.clone())
+    }
+
+    /// The next joined notification of `topic` does not count `who`.
+    pub(super) fn leave_join(&mut self, topic: Topic, herdr: HerdrKind, who: &str) {
+        for join in &mut self.joins {
+            if join.topic == topic && join.herdr == herdr {
+                join.who.retain(|known| known != who);
+            }
+        }
     }
 
     /// Drops the notifications `tags` that the system has not been given.

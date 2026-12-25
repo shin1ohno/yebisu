@@ -22,7 +22,7 @@ const KEPT: usize = 64;
 
 #[derive(Default)]
 pub(super) struct Away {
-    kept: VecDeque<Posted>,
+    pub(super) kept: VecDeque<Posted>,
     /// The tapped one whose host is not back yet, and when it was tapped.
     tapped: Option<(Posted, Instant)>,
 }
@@ -42,7 +42,9 @@ impl State {
     pub(crate) fn leave(&mut self) {
         let posted = std::mem::take(&mut self.posted);
         let mut away = std::mem::take(&mut self.away);
+        let finished = std::mem::take(&mut self.finished);
         self.invalidate();
+        self.finished = finished;
         for posted in posted {
             away.keep(posted);
         }

@@ -11,7 +11,7 @@ use chrono::Timelike;
 use gpui::{Context, Pixels, SharedString, WindowInsets, px};
 use sheprd_client::protocol::{AgentStatus, SemanticNotificationKind as Kind};
 use std::{
-    collections::{BTreeSet, VecDeque},
+    collections::{BTreeMap, VecDeque},
     sync::mpsc,
     time::{Duration, Instant},
 };
@@ -48,8 +48,9 @@ pub(crate) struct State {
     status_until: Option<Instant>,
     pub toast: Option<Toast>,
     posted: VecDeque<Posted>,
-    /// The tags of the posted "Agent finished".
-    finished: BTreeSet<String>,
+    /// The tags of the posted and kept "Agent finished", and the agents that
+    /// each still tells of (`again`).
+    finished: BTreeMap<String, Vec<String>>,
     away: away::Away,
     waiting: VecDeque<(Event, TargetContext)>,
     joins: Vec<outbox::Join>,
@@ -130,7 +131,7 @@ impl Default for State {
             status_until: None,
             toast: None,
             posted: VecDeque::new(),
-            finished: BTreeSet::new(),
+            finished: BTreeMap::new(),
             away: away::Away::default(),
             waiting: VecDeque::new(),
             joins: Vec::new(),
@@ -334,7 +335,7 @@ impl State {
             self.fail(Failure::Disabled);
             return;
         }
-        let who = format!("{}\0{:?}", target.host, target.pane);
+        let who = again::who(&target);
         let count = self.join(topic, target.herdr, &who, now);
         let current = display_predicate(
             active,
@@ -398,7 +399,8 @@ impl State {
             herdr_uikit::remove_notifications(&[old.tag]);
         }
         if event.kind == Kind::Finished {
-            self.finished.insert(tag.clone());
+            let all = self.joined(topic, target.herdr);
+            self.finished.insert(tag.clone(), all);
         }
         self.posted.push_back(Posted {
             tag,
@@ -767,6 +769,9 @@ pub(crate) mod badge;
 mod outbox;
 mod panel;
 pub(crate) mod style;
+
+#[cfg(test)]
+mod again_tests;
 
 #[cfg(test)]
 mod held_tests;
