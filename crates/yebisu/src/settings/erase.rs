@@ -8,7 +8,28 @@
 //! What the hosts hold stays: this iPad cannot reach their authorized_keys.
 use super::key_ops::{Failure, Provider};
 use crate::hosts::{SavedHosts, Store};
-use std::path::{Path, PathBuf};
+use std::{
+    io::ErrorKind,
+    path::{Path, PathBuf},
+};
+
+/// The files beside the saved hosts that name one: each by its name up to the
+/// first dot, so its pending file and the copies kept of an unreadable one go
+/// with it. Deleting one host takes its entries out of those that can be
+/// read; with no host left they say nothing, and go whole. The approvals of a
+/// host's settings file have a guard of their own: `Store::delete` takes them.
+const NAMES_HOSTS: [&str; 8] = [
+    // keep-sorted start
+    "yebisu-agent-pins",
+    "yebisu-connections",
+    "yebisu-et",
+    "yebisu-hidden-spaces",
+    "yebisu-inbox-read",
+    "yebisu-running-only",
+    "yebisu-space-groups",
+    "yebisu-terminals",
+    // keep-sorted end
+];
 
 /// What an erase did.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -17,6 +38,8 @@ pub(crate) struct Report {
     pub(crate) erased: Vec<String>,
     /// The hosts still saved, with the reason.
     pub(crate) kept: Vec<(String, String)>,
+    /// Files that may still name a host, with the reason.
+    pub(crate) left: Vec<(String, String)>,
     pub(crate) key: Result<(), Failure>,
 }
 
@@ -32,6 +55,11 @@ impl Report {
                 .iter()
                 .map(|(host, reason)| format!("{host} is still saved: {reason}")),
         );
+        lines.extend(
+            self.left
+                .iter()
+                .map(|(file, reason)| format!("{file} is still here: {reason}")),
+        );
         if !self.erased.is_empty() {
             lines.push(format!(
                 "Forgotten: {}. Each still lists this iPad's old public key in ~/.ssh/authorized_keys. Remove it there.",
@@ -40,6 +68,36 @@ impl Report {
         }
         lines
     }
+}
+
+/// Removes the files of `NAMES_HOSTS` and returns those that stay.
+fn forget_files(root: &Path) -> Vec<(String, String)> {
+    let files = match std::fs::read_dir(root) {
+        Ok(files) => files,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Vec::new(),
+        Err(error) => return vec![("The list of files".to_owned(), error.to_string())],
+    };
+    let mut left = Vec::new();
+    for file in files {
+        let name = match file {
+            Ok(file) => file.file_name().to_string_lossy().into_owned(),
+            Err(error) => {
+                left.push(("A file".to_owned(), error.to_string()));
+                continue;
+            }
+        };
+        let stem = name.split('.').next().unwrap_or_default();
+        if !NAMES_HOSTS.contains(&stem) {
+            continue;
+        }
+        match std::fs::remove_file(root.join(&name)) {
+            Err(error) if error.kind() != ErrorKind::NotFound => {
+                left.push((name, error.to_string()));
+            }
+            _ => {}
+        }
+    }
+    left
 }
 
 /// Runs on a worker: the files and the Keychain both block.
@@ -68,12 +126,26 @@ pub(crate) fn erase(
             break;
         }
     }
+    // With a host left, they are still that host's.
+    let left = if kept.is_empty() {
+        forget_files(&store.root)
+    } else {
+        Vec::new()
+    };
     let key = provider.erase();
     // With a host left, the memory names it for the next key's notice.
     if key.is_ok() && kept.is_empty() {
         super::key_memory::forget(&store.root);
     }
-    Ok((saved, Report { erased, kept, key }))
+    Ok((
+        saved,
+        Report {
+            erased,
+            kept,
+            left,
+            key,
+        },
+    ))
 }
 
 /// `erase`, unless the file saves a host that `named`, the question's list,
