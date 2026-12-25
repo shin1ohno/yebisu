@@ -73,7 +73,9 @@ pub(super) fn map(map: &TabMap, spec: MapSpec, current: bool) -> AnyElement {
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(crate::shell::style::radius::BADGE))
+        .rounded(crate::shell::style::radius::of(
+            crate::shell::style::radius::BADGE,
+        ))
         .border_1()
         .border_color(rgb(ink))
         .text_size(px(text::SMALL))

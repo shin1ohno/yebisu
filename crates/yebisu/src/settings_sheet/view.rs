@@ -16,12 +16,18 @@ use crate::{
 };
 use gpui::{prelude::*, *};
 
+pub(super) mod family;
+mod feedback;
+mod feedback_field;
+mod gestures;
 pub(crate) mod key_rows;
+mod look;
 mod shortcut_style;
+mod terminal_font;
 mod zoom;
 
-/// Hidden by design until a supported installed-font picker is proven.
-const FAMILY_PICKER: bool = false;
+pub(crate) use feedback::FeedbackState;
+
 const DONE_LABEL: &str = "Done";
 
 // Settings.dc.html:26–28
@@ -55,7 +61,7 @@ pub(crate) fn button(
         .flex_shrink_0()
         .border_1()
         .border_color(rgb(color::RAISED))
-        .rounded(px(radius::CONTROL))
+        .rounded(radius::of(radius::CONTROL))
         .bg(rgb(color::SURFACE))
         .text_color(rgb(if enabled { color::TEXT } else { color::MUTED }))
         .child(label)
@@ -122,6 +128,7 @@ impl Smoke {
                 "How keys, Japanese input and selection reach the terminal. Changes apply at once. “Saved” appears after the write succeeds; if it fails, the reason and Retry appear at the top.",
             ),
             Page::Connection => Some("How the app reconnects when it returns to the foreground."),
+            Page::Feedback => Some(feedback::INTRO),
             Page::KeyRows => Some("Which keys are on the bar over the on-screen keyboard."),
             _ => None,
         };
@@ -129,7 +136,7 @@ impl Smoke {
             Page::Fonts => self.settings_fonts(&values, can_edit, window, cx),
             Page::Appearance => self.render_p15_settings(cx),
             Page::Sidebar => self.settings_sidebar(&values, can_edit, cx),
-            Page::Keyboard => self.settings_keyboard(cx),
+            Page::Keyboard => gestures::above(self.settings_keyboard(cx)),
             Page::KeyRows => self.settings_key_rows(cx),
             Page::Input => div()
                 .flex()
@@ -156,9 +163,15 @@ impl Smoke {
                 .flex_col()
                 .gap(px(metric::SIDE))
                 .child(self.settings_window_report(window))
+                .child(self.feedback_row(cx))
                 .child(Document::Notice.text())
                 .child(Document::License.text())
                 .into_any_element(),
+            Page::Feedback => self.settings_feedback(window, cx),
+        };
+        let title = match self.settings_page {
+            Page::Feedback => Some(feedback::TITLE),
+            _ => section.map(Section::title),
         };
         let body = div()
             .flex()
@@ -192,7 +205,7 @@ impl Smoke {
                     .flex()
                     .flex_col()
                     .gap(px(CONTENT_GAP))
-                    .children(section.map(|section| {
+                    .children(title.map(|title| {
                         div()
                             .flex()
                             .flex_col()
@@ -202,9 +215,11 @@ impl Smoke {
                                     .id("settings-page-title")
                                     .role(Role::Heading)
                                     .text_points(text::PAGE_TITLE)
-                                    .line_height(px(text::PAGE_TITLE_LINE))
+                                    .line_height(crate::shell::text_size::line(
+                                        text::PAGE_TITLE_LINE,
+                                    ))
                                     .font_weight(weight::SEMIBOLD)
-                                    .child(section.title()),
+                                    .child(title),
                             )
                             .children(
                                 intro.map(|intro| div().text_color(rgb(color::MUTED)).child(intro)),
@@ -234,6 +249,7 @@ impl Smoke {
                 #[cfg(all(target_os = "ios", target_abi = "sim", feature = "test-support"))]
                 crate::p11_observer::callback(&this.observation, "sheet-modal", "down");
                 if this.host_entry_accepts_key(event, window)
+                    || this.feedback_accepts_key(event, window, cx)
                     || this.key_editor_accepts_key(event, window, cx)
                 {
                     return;
@@ -241,7 +257,10 @@ impl Smoke {
                 this.actions.consumed.insert(event.keystroke.key.clone());
                 cx.stop_propagation();
                 window.prevent_default();
-                if event.keystroke.key == "escape" && !event.is_held {
+                if this.family_list_key(&event.keystroke.key, cx) {
+                    return;
+                }
+                if closes(event) {
                     this.settings_escape(window, cx);
                 }
             }))
@@ -269,7 +288,7 @@ impl Smoke {
                     .text_color(rgb(color::TEXT))
                     .border_1()
                     .border_color(rgb(color::RAISED))
-                    .rounded(px(radius::SHEET))
+                    .rounded(radius::of(radius::SHEET))
                     .shadow(vec![shadow::SHEET.box_shadow()])
                     .overflow_hidden()
                     .occlude()
@@ -429,19 +448,22 @@ impl Smoke {
             );
         }
         let (size, height) = self.terminal_font_setting(window);
+        let line = format!(
+            "Current: {size} px / {height} line · {:?}",
+            Density::from_values(values)
+        );
+        let shown = line.clone();
         let mut view = div()
+            .debug_selector(|| "settings-font-rows".into())
             .flex()
             .flex_col()
             .gap(px(metric::INLINE_GAP))
             .child(self.settings_zoom(cx))
             .child(choice_row("Terminal font", None, options))
-            .child(format!(
-                "Current: {size} px / {height} line · {:?}",
-                Density::from_values(values)
-            ))
+            .child(div().debug_selector(move || shown).child(line))
             .child(
                 div()
-                    .font_family(values.font.family.clone())
+                    .font(values.font.face())
                     .text_size(px(self.terminal_font_metrics(window).0))
                     .child("日本語 ABC → 0123456789"),
             );
@@ -462,11 +484,7 @@ impl Smoke {
                     .children(qa_mark),
             );
         }
-        view = view.child(format!(
-            "Family: {} (bundled: {})",
-            values.font.family,
-            crate::settings_pages::fonts::TERMINAL_FAMILY
-        ));
+        view = view.child(self.settings_family(&values.font.family, enabled, window, cx));
         let board = if values.board_hidden {
             "Board: Hidden"
         } else {
@@ -479,21 +497,9 @@ impl Smoke {
                 this.apply_settings(v, cx);
             })),
         );
-        // The design hides the family picker until a supported installed-font picker is
-        // proven: proportional faces break the cell grid. Size stays adjustable.
-        if FAMILY_PICKER {
-            for (index, family) in self.settings_fonts.iter().enumerate() {
-                let family = family.clone();
-                view = view.child(
-                    button(format!("font-family-{index}"), family.clone(), enabled).on_click(
-                        cx.listener(move |this, _, _, cx| {
-                            this.select_settings_font_family(family.clone(), cx);
-                        }),
-                    ),
-                );
-            }
-        }
-        view.into_any_element()
+        view.child(self.settings_terminal_face(values, enabled, window, cx))
+            .child(self.settings_interface_look(values, enabled, cx))
+            .into_any_element()
     }
     /// The Shortcuts section: the read-only shortcut list. Its priority
     /// toggle is the Input page's Shortcut priority row (plan v2 7.4).
@@ -536,11 +542,15 @@ impl Smoke {
             b.bg::<Rgba>(tint::SELECTED.into())
                 .font_weight(weight::SEMIBOLD)
         })
-        .on_click(cx.listener(move |this, _, _, cx| {
+        .on_click(cx.listener(move |this, _, window, cx| {
             this.key_ticket = None;
+            if this.leave_feedback(window, cx) {
+                window.dismiss_virtual_keyboard();
+            }
             if let Some(host) = &mut this.settings {
                 host.keys.view_open();
             }
+            this.settings_family.close();
             this.settings_page = page;
             this.close_key_rows(cx);
             this.read_key_on_page_open(cx);
@@ -599,8 +609,12 @@ impl Smoke {
             );
         }
         div()
+            .flex()
+            .flex_col()
             .child(choice_row("Board", None, options))
             .child(choice_row("Group agents", None, groups))
+            .child(self.settings_sidebar_side(values, enabled, cx))
+            .child(self.settings_choices(&[(None, &choices::CLOSING)], values, enabled, cx))
             .into_any_element()
     }
 
@@ -722,6 +736,18 @@ impl Smoke {
     }
 }
 
+/// Escape, and the keys that would close what is behind the sheet: ⌘W and ⇧⌘W.
+fn closes(event: &KeyDownEvent) -> bool {
+    let key = &event.keystroke;
+    let modifiers = key.modifiers;
+    let close_key = key.key.eq_ignore_ascii_case("w")
+        && modifiers.platform
+        && !modifiers.control
+        && !modifiers.alt
+        && !modifiers.function;
+    !event.is_held && (key.key == "escape" || close_key)
+}
+
 fn group_heading(title: &'static str) -> Div {
     div()
         .text_points(text::SMALL)
@@ -738,7 +764,7 @@ fn segments(label: &'static str) -> Stateful<Div> {
         .flex()
         .flex_shrink_0()
         .bg(rgb(color::BACKGROUND))
-        .rounded(px(radius::CONTROL))
+        .rounded(radius::of(radius::CONTROL))
         .p(px(metric::SEGMENT_INSET))
 }
 
@@ -760,7 +786,7 @@ fn segment(id: String, label: &'static str, selected: bool, enabled: bool) -> St
         .px(px(SEGMENT_SIDE_PADDING))
         .flex()
         .items_center()
-        .rounded(px(radius::RAIL_ITEM))
+        .rounded(radius::of(radius::RAIL_ITEM))
         .text_color(rgb(if selected { color::TEXT } else { color::MUTED }))
         .when(selected, |option| option.bg(rgb(color::RAISED)))
         .child(label)

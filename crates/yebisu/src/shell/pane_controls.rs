@@ -126,7 +126,7 @@ impl Smoke {
     }
 
     /// Ends a question or Resize mode whose host, connection or tab is gone.
-    fn settle_pane_controls(&mut self) -> Option<TabInfo> {
+    pub(crate) fn settle_pane_controls(&mut self) -> Option<TabInfo> {
         let current = self.pane_owner();
         let owner = current.as_ref().map(|(owner, _)| owner);
         if self
@@ -275,22 +275,21 @@ impl Smoke {
         }
     }
 
-    /// The question, or Resize mode's bar and handles; `None` without either.
+    /// Resize mode's bar and handles. The question is drawn over the whole
+    /// window (`render_close_question`), also when no terminal fits in it.
     pub(crate) fn render_pane_controls(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let tab = self.settle_pane_controls();
-        if let Some(ask) = self.shell.panes.close.clone() {
-            return Some(self.render_close_ask(&ask, cx));
-        }
         self.shell.panes.resize.as_ref()?;
         let tab = tab?;
         Some(self.render_resize_mode(&tab, window, cx))
     }
 
-    fn render_close_ask(&self, ask: &CloseAsk, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn render_pane_close_ask(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let ask = self.shell.panes.close.as_ref()?;
         let grid = self.terminal.geometry.grid;
         let at = point(
             grid.center().x - px(CONFIRM_WIDTH / 2.),
@@ -299,9 +298,11 @@ impl Smoke {
         let card = div()
             .id("pane-close")
             .debug_selector(|| "pane-close".into())
+            .role(Role::Dialog)
+            .aria_label(format!("Close pane {}?", ask.number))
             .w(px(CONFIRM_WIDTH))
             .py(px(metric::MENU_PADDING))
-            .rounded(px(radius::POPOVER))
+            .rounded(radius::of(radius::POPOVER))
             .bg(rgb(color::RAISED))
             .text_color(rgb(color::TEXT))
             .shadow(vec![shadow::POPOVER.box_shadow()])
@@ -348,9 +349,11 @@ impl Smoke {
             );
         let layer =
             crate::front_layer::front_layer(card.into_any_element(), self.front_layers.clone());
-        deferred(anchored().position(at).snap_to_window().child(layer))
-            .with_priority(1)
-            .into_any_element()
+        Some(
+            deferred(anchored().position(at).snap_to_window().child(layer))
+                .with_priority(2)
+                .into_any_element(),
+        )
     }
 
     fn render_resize_mode(
@@ -503,7 +506,7 @@ impl Smoke {
             .items_center()
             .gap(px(metric::INLINE_GAP))
             .px(px(metric::SIDE))
-            .rounded(px(radius::POPOVER))
+            .rounded(radius::of(radius::POPOVER))
             .bg(rgb(color::RAISED))
             .text_color(rgb(color::TEXT))
             .shadow(vec![shadow::POPOVER.box_shadow()])

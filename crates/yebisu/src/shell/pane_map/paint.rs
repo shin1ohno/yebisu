@@ -1,10 +1,10 @@
 //! A terminal's screen drawn small, with the terminal's own painter at one
 //! font size for the whole sheet, so its glyphs are shaped once.
 use crate::{
-    terminal_painter::{Ground, TerminalPainter},
+    terminal_painter::{FaceOptions, Ground, TerminalPainter},
     theme::Theme,
 };
-use gpui::{AnyElement, Bounds, ContentMask, Pixels, canvas, font, point, prelude::*, px};
+use gpui::{AnyElement, Bounds, ContentMask, Font, Pixels, canvas, point, prelude::*, px};
 use sheprd_client::protocol::{CellData, FrameData, SurfaceRect};
 use std::{cell::RefCell, rc::Rc, sync::Arc};
 
@@ -72,7 +72,8 @@ impl Screen {
 #[derive(Clone)]
 pub(super) struct Look {
     pub(super) painter: Rc<RefCell<TerminalPainter>>,
-    pub(super) family: gpui::SharedString,
+    pub(super) face: Font,
+    pub(super) options: FaceOptions,
     pub(super) theme: Theme,
     pub(super) size: f32,
 }
@@ -84,9 +85,10 @@ pub(super) fn live(screen: Screen, look: Look) -> AnyElement {
         |_, _, _| (),
         move |bounds: Bounds<Pixels>, (), window, cx| {
             let line = look.size * LINE;
-            let face = font(look.family.clone());
+            let face = look.face;
             let mut painter = look.painter.borrow_mut();
             painter.set_appearance(look.size, line, look.theme);
+            painter.set_face_options(look.options);
             let cell = painter.cell_width(&face, window, cx);
             let over = f32::from(screen.0.height) * line - f32::from(bounds.size.height);
             let origin = bounds.origin - point(px(0.), px(over.max(0.)));

@@ -31,6 +31,9 @@ pub enum Error {
     Backend(#[from] sheprd_backend::Error),
     #[error("Herdr 2 input queue is full or disconnected")]
     CoreQueue,
+    /// The connection's command queue has no room now; the input can wait.
+    #[error("input queue is full")]
+    InputQueueFull,
     #[error("Invalid document space selection")]
     CoreDocSelectionInvalid,
     #[error("Document layout unavailable; use Reconnect to refresh")]

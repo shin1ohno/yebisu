@@ -116,6 +116,17 @@ fn ends_composition(keystroke: &Keystroke) -> bool {
         && matches!(keystroke.key.as_str(), "c" | "d")
 }
 
+/// Control-Command-Space (the emoji picker) and Control-Command-F (full
+/// screen on a Mac) are the system's: Command as Ctrl must not turn them
+/// into the program's Control-Space and Control-F.
+fn is_system_chord(keystroke: &Keystroke) -> bool {
+    let modifiers = keystroke.modifiers;
+    modifiers.control
+        && modifiers.platform
+        && modifiers.number_of_modifiers() == 2
+        && matches!(keystroke.key.as_str(), "space" | "f")
+}
+
 /// A semantic event keeps the identity observed when it was generated.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct GeneratedInput {
@@ -142,7 +153,13 @@ pub(crate) struct TerminalInput {
     /// fresh key press may release it; a discard fence never sets this.
     key_resumes: bool,
     retirement_revision: u64,
+    /// Input leaves at once: there is a destination, its surface has the
+    /// requested size and nothing waits behind a full queue (`stalled`).
     pub ready: bool,
+    /// The connection's command queue was full, so the oldest event waits in
+    /// `pending` and later input stays behind it until `flush_terminal` gets
+    /// through again.
+    stalled: bool,
     pub report_all: bool,
     gap: Option<&'static str>,
     reported: std::cell::Cell<Option<&'static str>>,
@@ -168,15 +185,18 @@ impl TerminalInput {
             self.discard();
             self.held = HeldKeys::default();
             self.pending = None;
+            self.stalled = false;
             self.destination = next;
         }
-        self.ready = self.destination.is_some()
+        let sized = self.destination.is_some()
             && size.is_none_or(|size| {
                 live.surface.as_ref().is_some_and(|s| {
                     s.frame.width == size.surface_size.cols
                         && s.frame.height == size.surface_size.rows
                 })
             });
+        self.stalled &= sized && self.pending.is_some();
+        self.ready = sized && !self.stalled;
     }
     pub fn accepts(&self, focused: bool, setup: bool) -> bool {
         focused && !setup && self.destination.is_some()
@@ -436,7 +456,10 @@ impl TerminalInput {
             self.discard();
         }
         let mut mapped = event.clone();
-        if self.options.command_control && mapped.keystroke.modifiers.platform {
+        if self.options.command_control
+            && mapped.keystroke.modifiers.platform
+            && !is_system_chord(&mapped.keystroke)
+        {
             mapped.keystroke.modifiers.platform = false;
             mapped.keystroke.modifiers.control = true;
         }
@@ -472,11 +495,35 @@ impl TerminalInput {
             .push(input.event)
     }
     pub fn next(&mut self) -> Option<ClientPaneInputEvent> {
-        if !self.ready || self.size_hold {
+        if !(self.ready || self.stalled) || self.size_hold {
             return None;
         }
         let target = self.destination.as_ref()?;
-        self.pending.as_mut()?.pop(&target.boot, &target.target)
+        let next = self.pending.as_mut()?.pop(&target.boot, &target.target);
+        if next.is_none() && self.stalled {
+            self.stalled = false;
+            self.ready = true;
+        }
+        next
+    }
+    /// The queue had no room for `event`, which `next` just gave: it stays
+    /// the oldest, and nothing overtakes it.
+    pub fn stall(&mut self, event: ClientPaneInputEvent) {
+        if let Some(pending) = &mut self.pending {
+            pending.put_back(event);
+            self.stalled = true;
+            self.ready = false;
+        }
+    }
+    /// Whether input waits for room in the connection's queue.
+    pub fn stalled(&self) -> bool {
+        self.stalled
+    }
+    /// Whether typed input still waits for a frame of the requested size, or
+    /// nothing may be sent at all (L9): a paste sent past the queue now would
+    /// overtake it.
+    pub fn holds_back(&self) -> bool {
+        self.size_hold || !self.ready && self.pending.as_ref().is_some_and(|held| !held.is_empty())
     }
     /// Read-only gate for the P13 probe's after-close barriers: nothing is
     /// held and the last sync found the surface at the requested size, so

@@ -3,6 +3,7 @@ pub(crate) mod agent_labels;
 mod attach;
 #[cfg(test)]
 mod attach_tests;
+pub(crate) mod clipboard;
 #[cfg(target_os = "ios")]
 mod dial;
 mod discovery;
@@ -201,6 +202,9 @@ pub(crate) enum Command {
     /// Close Pane, after the user confirmed it: terminal `0` ends and its
     /// neighbours take its room. The last pane closes the tab.
     ClosePane(String),
+    /// Close Terminal (F26), after its question: like `ClosePane`, for a
+    /// terminal of any tab or space of this core.
+    CloseTerminal(String),
     /// A step of Resize Left/Right/Up/Down on the focused pane.
     ResizePane(pane_tree::Direction),
     /// Resize mode's drag: the line after child `index` of the split at
@@ -714,6 +718,10 @@ impl Session {
     pub(crate) fn busy(&self) -> Option<Vec<String>> {
         self.statuses.busy()
     }
+    /// The live terminals of the last list, and the ended ones.
+    pub(crate) fn lives(&self) -> status::Lives {
+        self.statuses.lives()
+    }
     /// The process of each terminal the poll listed last.
     pub(crate) fn pids(&self) -> std::collections::BTreeMap<String, i32> {
         self.statuses.pids()
@@ -813,7 +821,10 @@ impl Session {
                 command,
                 input_epoch: self.input_epoch.load(Ordering::Acquire),
             })
-            .map_err(|_| crate::Error::CoreQueue)
+            .map_err(|error| match error {
+                mpsc::TrySendError::Full(_) => crate::Error::InputQueueFull,
+                mpsc::TrySendError::Disconnected(_) => crate::Error::CoreQueue,
+            })
     }
 }
 
@@ -916,9 +927,9 @@ fn connect_history_stream<S: std::io::Read + std::io::Write + Send + 'static>(
     if enabled {
         let (stream, accounting, lost) = history_transport::Observed::new(stream);
         history_transport::register(accounting, lost)?;
-        return Ok(history::backend(sheprd_core_client::Core::over(stream)?));
+        return clipboard::over(stream);
     }
-    Ok(history::backend(sheprd_core_client::Core::over(stream)?))
+    clipboard::over(stream)
 }
 
 type Observations = std::collections::BTreeMap<String, Option<ExternalObservation>>;

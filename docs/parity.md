@@ -19,6 +19,8 @@ The owner asked for every screen and function of the official app in yebisu, wit
   send or Discard.
 - **Key bar**: a missing file means today's keys, on all three surfaces, byte for byte.
 - **Demo herd** speaks Herdr 2's protocol from inside the app, on a host name that never resolves, and is never saved.
+- **Closing asks first**: a tab (its ×, menus, ⌘W, the palette), a space and one terminal, unless every terminal in it
+  has already ended. Settings › Sidebar can skip the question for a plain idle shell; what the host does not tell asks.
 - **Watching never resizes** the computer's terminal: maps, previews and peeks attach as observers only. So does an
   opened tab of the `herdr-app` document (Herdr 2): it is drawn whole at the computer's size, takes the iPad's with the
   first key, a new pane or Fit to iPad, and is given back when another screen sizes it. A mouse event for a program that

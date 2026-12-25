@@ -19,6 +19,10 @@ mod marked;
 mod menu;
 #[path = "terminal_links_tests/resolve.rs"]
 mod resolve;
+#[path = "terminal_links_tests/resolve_end.rs"]
+mod resolve_end;
+#[path = "terminal_links_tests/shapes.rs"]
+mod shapes;
 #[path = "terminal_links_tests/tap.rs"]
 mod tap;
 #[path = "terminal_links_tests/touch.rs"]

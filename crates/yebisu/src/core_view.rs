@@ -2,6 +2,7 @@ use crate::{
     app::Smoke,
     core::{Command, SessionTarget},
     shell::HerdrKind,
+    shell::footer::keys::KeyOwner,
     terminal_view::TerminalView,
 };
 use gpui::{AnyElement, Context, div, prelude::*, rgb};
@@ -282,7 +283,7 @@ impl Smoke {
         {
             self.handoff.clipboard_reads += 1;
         }
-        match crate::handoff_clipboard::read(image_only, cx) {
+        match crate::terminal_controls::clipboard::read(image_only, cx) {
             Ok(crate::handoff::Payload::Text(text)) if text.len() <= crate::handoff::TEXT_LIMIT => {
                 // Acquisition is bounded on the UI thread; mode-aware encoding
                 // and wire publication run in the same FIFO worker as keys.
@@ -309,7 +310,9 @@ impl Smoke {
 
     pub(crate) fn try_core_command(&mut self, command: Command) -> crate::Result<()> {
         self.input_transition(|this| {
-            if this.input_modal() || this.new_space_open() || this.terminal.reconnect.suspended {
+            // A question about a close holds the keys, not the app's commands.
+            let blocked = this.input_modal() && this.key_owner() != KeyOwner::CloseQuestion;
+            if blocked || this.terminal.reconnect.suspended {
                 return Err(crate::Error::Ssh("Herdr 2 command unavailable".into()));
             }
             let core = this

@@ -482,7 +482,7 @@ impl Smoke {
     }
 
     pub(crate) fn palette_catalog(&self) -> Vec<Action> {
-        let mut rows = actions::presentation::command_rows(
+        let mut rows: Vec<Action> = actions::presentation::command_rows(
             &self.terminal,
             &self.actions,
             UiContext {

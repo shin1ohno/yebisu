@@ -158,3 +158,43 @@ fn the_rails_host_menu_leaves_the_demo(cx: &mut TestAppContext) {
     tap(cx, "rail-menu-leave-demo");
     view.read_with(cx, |this, _| assert!(!this.shell.demo.running()));
 }
+
+/// Settings › Theme offers the colours of the connected host. The demo is no
+/// host: the row says so, and nothing is dialled or left waiting.
+#[gpui::test]
+fn the_demo_says_why_it_has_no_ghostty_colours(cx: &mut TestAppContext) {
+    let (view, cx) = launched(cx, 1200., &[]);
+    start(&view, cx);
+    let root = std::env::temp_dir().join(format!("yebisu-demo-theme-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let host = crate::settings::SettingsHost::open(root.clone()).unwrap_or_else(|e| panic!("{e}"));
+    cx.update(|window, cx| {
+        view.update(cx, |this, cx| {
+            this.settings = Some(host);
+            this.begin_settings_modal(window, cx);
+            this.settings_page = crate::settings_pages::Page::Appearance;
+            cx.notify();
+        });
+    });
+    cx.run_until_parked();
+    let before = view.read_with(cx, |this, _| this.theme_key());
+    tap(cx, "ghostty-read");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    // The answer comes from a worker; the app polls the page for it.
+    while !view.update(cx, |this, cx| {
+        this.poll_settings(cx);
+        this.ghostty_import.failure(HOST).is_some()
+    }) {
+        assert!(Instant::now() < deadline, "the demo gave no answer");
+        cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    cx.run_until_parked();
+    view.read_with(cx, |this, _| {
+        let said = this.ghostty_import.failure(HOST).unwrap_or_default();
+        assert!(said.contains("runs inside this app"), "{said}");
+        assert_eq!(this.theme_key(), before);
+    });
+    assert!(cx.debug_bounds("ghostty-note").is_some(), "said in the row");
+    let _ = std::fs::remove_dir_all(root);
+}

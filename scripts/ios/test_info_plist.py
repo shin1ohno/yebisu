@@ -25,6 +25,11 @@ class ResizableScene(unittest.TestCase):
     def test_all_orientations(self):
         self.assertEqual(len(set(self.info["UISupportedInterfaceOrientations~ipad"])), 4)
 
+    def test_issue_84_system_parts_stay_dark_like_the_app(self):
+        # yebisu draws dark colours only (shell/style.rs). Without this key the
+        # keyboard, menus and native search panel follow a light iPad.
+        self.assertEqual(self.info.get("UIUserInterfaceStyle"), "Dark")
+
 
 class Permissions(unittest.TestCase):
     """iPadOS ends an app that asks for a permission without its text (issue 90)."""

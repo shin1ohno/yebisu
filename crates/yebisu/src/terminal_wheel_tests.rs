@@ -28,6 +28,8 @@ mod links;
 mod sheets;
 #[path = "terminal_wheel_tests/sideways.rs"]
 mod sideways;
+#[path = "terminal_wheel_tests/slide_selection.rs"]
+mod slide_selection;
 #[path = "terminal_wheel_tests/smooth.rs"]
 mod smooth;
 

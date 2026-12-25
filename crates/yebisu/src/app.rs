@@ -1,11 +1,11 @@
 use crate::shell::text_size::TextPoints as _;
 use crate::{input::Input, observation::Observation};
+#[cfg(target_os = "ios")]
+use gpui::App;
 use gpui::{
     AnyElement, Context, Entity, FocusHandle, RenderImage, Window, canvas, div, img, prelude::*,
     rgb,
 };
-#[cfg(target_os = "ios")]
-use gpui::{App, WindowOptions};
 use std::{sync::Arc, time::Duration};
 
 const TITLE: &str = "yebisu · GPUI 0.3.12 · P0";
@@ -21,6 +21,7 @@ pub(crate) struct Smoke {
     pub(crate) forwards: crate::forwards::Forwards,
     /// The iPad's Background grace (`background_grace.rs`).
     pub(crate) grace: crate::background_grace::BackgroundGrace,
+    pub(crate) copies: crate::terminal_view::copies::Copies,
     /// The iPad app on a Mac, where a minimised window stays connected
     /// (`reconnect.rs`).
     pub(crate) on_mac: bool,
@@ -59,11 +60,18 @@ pub(crate) struct Smoke {
     pub(crate) settings_focus: FocusHandle,
     pub(crate) settings_shortcut: Option<gpui::Subscription>,
     pub(crate) settings_page: crate::settings_pages::Page,
+    pub(crate) feedback: crate::settings_sheet::FeedbackState,
     pub(crate) settings_fonts: Vec<String>,
     pub(crate) settings_fonts_loading: bool,
+    pub(crate) settings_family: crate::settings_sheet::FamilyPicker,
     pub(crate) key_ticket: Option<crate::settings::key_ops::Ticket>,
     pub(crate) local_theme: crate::theme_picker::Palette,
+    pub(crate) host_theme: crate::theme_picker::ghostty::HostTheme,
+    pub(crate) ghostty_import: crate::theme_picker::ghostty::read::Import,
     pub(crate) text_scale: crate::text_scale::TextScaleState,
+    pub(crate) look: crate::settings::look::Look,
+    pub(crate) theme_import: crate::p15_settings_view::imported::ThemeImport,
+    pub(crate) window_title: crate::window_title::WindowTitle,
     pub(crate) settings_error: Option<String>,
     pub(crate) focus: FocusHandle,
     pub(crate) terminal_focus: FocusHandle,
@@ -206,6 +214,7 @@ impl Smoke {
             find_open_retry: None,
             forwards: crate::forwards::Forwards::new(on_mac),
             grace: Default::default(),
+            copies: Default::default(),
             on_mac,
             minimised: false,
             notifications: Default::default(),
@@ -240,12 +249,19 @@ impl Smoke {
             settings_focus: cx.focus_handle(),
             settings_shortcut: None,
             settings_page: crate::settings_pages::Page::Fonts,
+            feedback: Default::default(),
             settings_fonts: Vec::new(),
             settings_fonts_loading: false,
+            settings_family: Default::default(),
             key_ticket: None,
             settings_error: None,
             local_theme: crate::theme_picker::Palette::default(),
+            host_theme: Default::default(),
+            ghostty_import: Default::default(),
             text_scale: Default::default(),
+            look: Default::default(),
+            theme_import: Default::default(),
+            window_title: Default::default(),
             focus,
             terminal_focus: cx.focus_handle(),
             input: Input::default(),
@@ -322,6 +338,8 @@ impl Render for Smoke {
         #[cfg(any(target_os = "ios", test))]
         self.reconcile_host_entry(cx);
         self.sync_text_scale(window);
+        self.look.apply_to_frame();
+        self.sync_window_title(window);
         self.install_text_scale_keys(window, cx);
         self.install_settings_shortcut(window, cx);
         #[cfg(target_os = "ios")]
@@ -352,6 +370,7 @@ impl Render for Smoke {
         self.schedule_find_open_retry(window, cx);
         self.schedule_page_retry(window, cx);
         self.reconcile_palette(window, cx);
+        self.prepare_close_question(window, cx);
         // Check the selection against the frame this draw shows before the
         // edit bar is built for it. publish_native_edits checks it again
         // after the screen; a selection it ended there left the bar drawn
@@ -369,6 +388,8 @@ impl Render for Smoke {
             .children(self.render_forward_sheet(window, cx))
             .children(self.render_mods_overlay(window, cx))
             .children(self.render_new_space(cx))
+            .children(self.render_close_picker(cx))
+            .children(self.render_close_question(cx))
             .children(self.render_pane_map(window, cx))
             .children(self.render_compose(window, cx))
             .into_any_element();
@@ -620,7 +641,7 @@ pub(crate) fn run() {
 /// process stays in `run`.
 #[cfg(target_os = "ios")]
 fn open_main_window(cx: &mut App) {
-    match cx.open_window(WindowOptions::default(), |window, cx| {
+    match cx.open_window(crate::window_title::window_options(), |window, cx| {
         let entity = cx.new(Smoke::new);
         let notification_owner = entity.downgrade();
         cx.on_system_notification_response(move |response, cx| {

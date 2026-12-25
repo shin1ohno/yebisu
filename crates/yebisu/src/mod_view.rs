@@ -10,13 +10,15 @@
 mod draw;
 mod events;
 mod fixtures;
+mod notice;
 mod scene;
 mod tables;
 
 pub(crate) use draw::{Hit, Route, slot};
 pub(crate) use events::{EventKind, EventQueue, ModEvent};
 pub(crate) use fixtures::Fixture;
-pub(crate) use scene::{Kind, Scene, Style};
+pub(crate) use notice::CODES;
+pub(crate) use scene::{Kind, Scene, SceneNode, Style};
 pub(crate) use tables::tables;
 
 use std::sync::Arc;
@@ -25,15 +27,15 @@ use yebisu_mod_wire as wire;
 /// Why a publication cannot be drawn, or a fixture cannot be built.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub(crate) enum Error {
-    #[error("renderer refused the publication: {0}")]
+    #[error("refused: {0}")]
     Renderer(#[from] yebisu_mod_renderer::Error),
     #[error("wire: {0}")]
     Wire(#[from] wire::Error),
     #[error("the publication has no view")]
     NoView,
-    #[error("component {0:?} is not drawn by this prototype")]
+    #[error("{0:?} is not supported yet")]
     UnsupportedComponent(wire::Component),
-    #[error("op {0} is not drawn by this prototype")]
+    #[error("{0} is not supported yet")]
     UnsupportedOp(String),
     #[error("style {0} needs exactly one argument of its kind")]
     StyleArgument(String),
@@ -45,9 +47,10 @@ pub(crate) type Result<T> = std::result::Result<T, Error>;
 /// What the shell keeps for one mod region.
 #[derive(Debug, Default)]
 pub(crate) struct ModViewState {
-    /// The latest adopted scene; a newer one replaces it whole.
+    /// The latest scene that could be drawn; a newer one replaces it whole.
     pub(crate) scene: Option<Arc<Scene>>,
-    /// Why the latest publication was refused; the region then stays empty.
+    /// Why the latest publication was refused. The last scene stays, dimmed
+    /// and without input, until a good publication clears this.
     pub(crate) error: Option<Error>,
     pub(crate) events: EventQueue,
     /// The node that receives keys: the last tapped node with a key callback.
@@ -58,33 +61,69 @@ pub(crate) struct ModViewState {
     pub(crate) requested: bool,
     /// The region's focus: keys reach the focused node only while it holds it.
     pub(crate) focus: Option<gpui::FocusHandle>,
+    /// The runner's boot before the drawn one: it never publishes again.
+    retired: Option<wire::Id128>,
+    /// The refusals already in the diagnostics log, at most one per code.
+    logged: Vec<&'static str>,
 }
 
 impl ModViewState {
-    /// Takes the result of a background decode. A refusal clears the scene so
-    /// a half-understood publication is never drawn.
+    /// Takes the result of a background decode. Decodes can finish in any
+    /// order, so a scene older than the drawn one is dropped. A refused
+    /// publication is never drawn, not even in part.
     pub(crate) fn install(&mut self, result: Result<Scene>) {
         match result {
-            Ok(scene) => {
-                // A new generation's node indices mean other nodes.
-                if self.scene.as_ref().map(|s| s.generation) != Some(scene.generation) {
-                    self.focused = None;
-                }
-                self.scene = Some(Arc::new(scene));
-                self.error = None;
-            }
-            Err(e) => {
-                self.scene = None;
+            Ok(scene) => self.replace(scene),
+            Err(error) => {
                 self.focused = None;
-                self.error = Some(e);
+                let code = notice::code(&error);
+                if !self.logged.contains(&code) {
+                    self.logged.push(code);
+                    crate::diagnostics::record(code);
+                }
+                self.error = Some(error);
             }
         }
+    }
+
+    fn replace(&mut self, scene: Scene) {
+        if self.retired.as_ref() == Some(&scene.source.boot) {
+            return;
+        }
+        if let Some(drawn) = &self.scene {
+            if scene.precedes(drawn) {
+                return;
+            }
+            let restarted = drawn.source.boot != scene.source.boot;
+            // Another generation's or runner's node indices mean other nodes.
+            if drawn.source != scene.source || drawn.generation != scene.generation {
+                self.focused = None;
+            }
+            if restarted {
+                self.retired = Some(drawn.source.boot.clone());
+                // The new boot never published these targets.
+                self.events.drain();
+            }
+        }
+        self.scene = Some(Arc::new(scene));
+        self.error = None;
+    }
+
+    /// Whether the region takes no input: the drawn scene is not current.
+    pub(crate) fn inert(&self) -> bool {
+        self.faded || self.error.is_some()
+    }
+
+    /// The line drawn while the latest publication is refused.
+    pub(crate) fn notice(&self) -> Option<String> {
+        let name = self.scene.as_ref().and_then(|scene| scene.source.name());
+        Some(notice::words(name, self.error.as_ref()?))
     }
 
     /// Routes one hit from the drawn region. Returns whether an event was
     /// queued for the runner.
     pub(crate) fn hit(&mut self, hit: Hit) -> bool {
-        if self.faded {
+        if self.inert() {
             return false;
         }
         let Some(scene) = self.scene.clone() else {
@@ -131,6 +170,14 @@ impl ModViewState {
 #[cfg(test)]
 #[path = "mod_view/scene_tests.rs"]
 mod scene_tests;
+
+#[cfg(test)]
+#[path = "mod_view/list_tests.rs"]
+mod list_tests;
+
+#[cfg(test)]
+#[path = "mod_view/notice_tests.rs"]
+mod notice_tests;
 
 #[cfg(test)]
 #[path = "mod_view/events_tests.rs"]

@@ -503,7 +503,7 @@ impl Render for ComposeField {
             .track_focus(&self.focus)
             .w_full()
             .p(px(PADDING))
-            .rounded(px(radius::CONTROL))
+            .rounded(radius::of(radius::CONTROL))
             .border_1()
             .border_color(rgb(color::SEPARATOR))
             .bg(rgb(color::BACKGROUND))

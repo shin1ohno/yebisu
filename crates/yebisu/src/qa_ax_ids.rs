@@ -202,6 +202,13 @@ pub(crate) const SETTINGS_PAGE_CONNECTION: &str = "qa.settings.page.connection";
 pub(crate) const SETTINGS_PAGE_NOTIFICATIONS: &str = "qa.settings.page.notifications";
 pub(crate) const SETTINGS_PAGE_HOSTS_AND_KEYS: &str = "qa.settings.page.hosts-and-keys";
 pub(crate) const SETTINGS_PAGE_ABOUT: &str = "qa.settings.page.about";
+/// About's Send feedback row and that page's controls
+/// (settings_sheet/view/feedback.rs).
+pub(crate) const SETTINGS_FEEDBACK_ROW: &str = "qa.settings.feedback.row";
+pub(crate) const SETTINGS_FEEDBACK_FIELD: &str = "qa.settings.feedback.field";
+pub(crate) const SETTINGS_FEEDBACK_LEAVE_OUT: &str = "qa.settings.feedback.leave-out-details";
+pub(crate) const SETTINGS_FEEDBACK_OPEN: &str = "qa.settings.feedback.open";
+pub(crate) const SETTINGS_FEEDBACK_COPY: &str = "qa.settings.feedback.copy";
 /// The Display page's density buttons (settings_sheet/view.rs,
 /// `settings_fonts`).
 pub(crate) const SETTINGS_DENSITY_REGULAR: &str = "qa.settings.density.regular";
@@ -531,6 +538,10 @@ pub(crate) const SETTINGS_FONT_LARGER: &str = "qa.settings.font.larger";
 /// `theme_picker::SUPPORTED` palette, which P15 presses.
 pub(crate) const SETTINGS_THEME_OWNER_DEFAULT: &str = "qa.settings.theme.owner-default";
 pub(crate) const SETTINGS_THEME_HIGH_CONTRAST: &str = "qa.settings.theme.high-contrast";
+/// The third choice, a host's Ghostty colours, and the row that reads them
+/// (theme_picker/ghostty/view.rs).
+pub(crate) const SETTINGS_THEME_GHOSTTY: &str = "qa.settings.theme.ghostty";
+pub(crate) const SETTINGS_THEME_GHOSTTY_READ: &str = "qa.settings.theme.ghostty-read";
 /// P11's "Probe modal callbacks" (settings_sheet/qa.rs, `YEBISU_P11_QA`
 /// without the `test-support` feature).
 #[cfg_attr(
@@ -668,6 +679,11 @@ pub(crate) const RAIL_INBOX: &str = "qa.rail.inbox";
 pub(crate) const RAIL_MENU_RENAME: &str = "qa.rail.menu-rename";
 pub(crate) const TAB_MENU_RENAME: &str = "qa.tab.menu-rename";
 pub(crate) const TAB_MENU_CLOSE: &str = "qa.tab.menu-close";
+/// The question before a tab or a terminal closes (`shell/close_ask.rs`).
+pub(crate) const CLOSE_ASK_CONFIRM: &str = "qa.close.confirm";
+pub(crate) const CLOSE_ASK_CANCEL: &str = "qa.close.cancel";
+pub(crate) const SIDEBAR_AGENT_CLOSE: &str = "qa.sidebar.agent-close";
+pub(crate) const SIDEBAR_SPACE_TERMINALS: &str = "qa.sidebar.space-terminals";
 /// The current space's name in its sidebar row and the current tab's label,
 /// where the rename QA (SmokeQA+Rename.swift) long-presses and double-taps.
 pub(crate) const SIDEBAR_CURRENT_SPACE: &str = "qa.sidebar.current-space";

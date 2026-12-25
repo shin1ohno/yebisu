@@ -231,7 +231,7 @@ impl Smoke {
                     .min_w_0()
                     .px(px(metric::INSET))
                     .py(px(metric::ROW_GAP))
-                    .rounded(px(radius::CONTROL))
+                    .rounded(radius::of(radius::CONTROL))
                     .border_1()
                     .border_color(rgb(color::RAISED))
                     .bg(rgb(color::BACKGROUND))
