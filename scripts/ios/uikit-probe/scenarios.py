@@ -25,7 +25,7 @@ A scenario is (name, input source, steps). Steps are words:
   @tree                   keeps the element tree
   @wait:500               milliseconds
 """
-from pending import ECHOES, KEPT, PENDING, RETURNING, RETURNS
+from pending import ECHOES, KEPT, PENDING, RETURNING, RETURNS, SIGNS
 from stalls import ACCENTS, DEAD_KEYS, DEAD_PLACES, DELETES, HELD_PLACES, STALLS, TAPS, TOUCH_DELETES
 
 JA, KANA, PINYIN, ZHUYIN, KO = "ja_JP-Romaji", "ja_JP-Kana", "zh_Hans-Pinyin", "zh_Hant-Zhuyin", "ko_KR"
@@ -320,6 +320,7 @@ GROUPS = {
     "kept": KEPT,
     "echoes": ECHOES,
     "returning": RETURNING,
+    "signs": SIGNS,
     "taps": TAPS,
     "dead-keys": DEAD_KEYS,
     "dead-places": DEAD_PLACES,

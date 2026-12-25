@@ -3,7 +3,7 @@
 The steps are explained in scenarios.py. The letters of each word differ from kana to kana and from syllable to
 syllable, so that a missing or doubled part shows.
 """
-JA, PINYIN = "ja_JP-Romaji", "zh_Hans-Pinyin"
+JA, PINYIN, ZHUYIN = "ja_JP-Romaji", "zh_Hans-Pinyin", "zh_Hant-Zhuyin"
 SHORT = {JA: "ja", PINYIN: "pinyin"}
 WORDS = {JA: "kakikukekosasu", PINYIN: "womendoushigea"}
 COUNTS = (4, 6, 8, 12)
@@ -138,6 +138,23 @@ def returning():
     return found
 
 
+def signs():
+    """E33. Letters, a comma and Delete right behind each other. The comma ends the word: in which order do the word, the
+    sign and the Delete come, and what does a document see that keeps nothing it has handed over, as a terminal's?"""
+    found = []
+    # Without Shift that key is a letter in Zhuyin.
+    for name, mode, word, sign in (("pinyin", PINYIN, "nihao", "comma"), ("ja", JA, "nihonn", "comma"),
+                                   ("zhuyin", ZHUYIN, "su3cl3", "+comma")):
+        for speed, typed, turns in (("stalled", f"@stall:700 @fast:{word},{sign},delete", (1, 2)),
+                                    ("idle", f"@fast:{word},{sign},delete", (1, 2)),
+                                    ("slow", " ".join(word) + f" {sign} delete", (1,))):
+            for place, before in (("view", ""), ("terminal", "@keep:nothing "), ("native", "@native ")):
+                found += [(f"E33.{name}.{speed}.{place}.{turn}", mode, f"{before}{typed} @wait:1200 a return")
+                          for turn in turns]
+    return found
+
+
+SIGNS = signs()
 RETURNING = returning()
 ECHOES = echoes() + places_with_echo()
 KEPT = [scenario for mode in (JA, PINYIN) for scenario in kept(mode)]
