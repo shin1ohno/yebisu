@@ -117,7 +117,7 @@ by the counters below and by the owner's session.
 | A4 | The app's block runs before the next key event | F2 for normal typing; after a stalled main thread not recorded, and searched without it as `stall` |
 | A5 | On a Mac the text of a press comes from a block on the main queue, in the order typed, and telling works as in A2 | herdr-uikit `key_queue.rs`; an iPad app on a Mac cannot be recorded in the Simulator |
 | A6 | A key held down repeats only while it is the last one pressed. UIKit repeats letters in a Japanese or Chinese composition only; a plain letter that the app took from its press is repeated by herdr-uikit | F37, F38, herdr-uikit `keys.rs` |
-| A7 | On a Mac the main queue runs between two key events. After a stall it does not, and a key UIKit types or repeats without asking the app cannot be told from the next one | needs herdr-uikit to say when it hands UIKit such a press (`Core::forwarded_press`); searched as `burst` |
+| A7 | On a Mac the main queue runs between two key events. After a stall it does not, and a key UIKit types or repeats without asking the app cannot be told from the next one | needs herdr-uikit to say when it hands UIKit such a press (`Core::forwarded_press`); searched as `burst`, which is not clean: see below |
 | A8 | While text is marked, herdr-uikit gives every key but Command and Control chords to UIKit without asking the app | `key_routing.rs` |
 | A9 | A change of input source ends a composition as Return does, when Control is released (Korean: without a callback). Caps Lock changes nothing. Escape drops a Japanese or Pinyin composition and commits a Zhuyin one | F20, F47, F48 |
 
@@ -157,6 +157,23 @@ is accepted, because it is not settled which one is right.
 | E6 | Letters in front of a Control-C that waits, once their place is left | It comes too late for what it was to stop |
 | E7 | The key after a prefix key that waited, when its place was left and came back | A command or a letter |
 | E8 | A shortcut that waited while its place was left | It may act |
+
+Keys pressed after a stall on a Mac (`burst`) have known faults, so CI does
+not run that search. Of 1224 searches with 1000 states each, 52 showed one at
+6c4ff0d. The kinds, each with a shortest order:
+
+- `press:quote press:return`, or Tab or Command-V instead: the quote goes to
+  UIKit and the key overtakes it. In a field, `press:quote press:delete` loses
+  the Delete.
+- `press:interrupt popup press:letter`: the letter goes to the wrong place.
+- `switch-source press:letter lift:letter popup press:letter`, then the word is
+  accepted: the first letter arrives in the old place and in the new one. In
+  Korean two letters before the popup give backspace, the first, then both.
+- `switch-source press:letter press:open:find lift:letter press:letter`: the
+  second letter is typed as it is and not composed.
+
+They are there although `burst` takes it that herdr-uikit announces each press
+it gives to UIKit, which it does not do yet (A7).
 
 ## What a device reports
 
