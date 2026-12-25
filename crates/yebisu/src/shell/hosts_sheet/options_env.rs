@@ -25,6 +25,8 @@ const SAVE: &str = "Save variables";
 pub(crate) struct EnvEdit {
     /// The saved host the block edits; `None` hides the block.
     host: Option<String>,
+    /// The block is one line until it is asked for.
+    pub(crate) open: bool,
     /// What is kept, once read.
     pub(crate) saved: Option<Variables>,
     field: Option<Entity<OptionsField>>,
@@ -120,6 +122,21 @@ impl Smoke {
         self.shell.hosts_sheet.env.host.as_ref()?;
         let idle = !self.shell.hosts_sheet.env.busy && !self.setup.busy;
         let env = &mut self.shell.hosts_sheet.env;
+        let names = env.saved.as_ref().map(Variables::names).unwrap_or_default();
+        if !env.open {
+            let label = if names.is_empty() {
+                format!("{HEADING}…")
+            } else {
+                format!("{HEADING}: {}…", names.join(", "))
+            };
+            let open = button("host-variables-open", label, true, false).on_click(cx.listener(
+                |this, _, _, cx| {
+                    this.shell.hosts_sheet.env.open = true;
+                    cx.notify();
+                },
+            ));
+            return Some(div().flex().child(open).into_any_element());
+        }
         let field = env
             .field
             .get_or_insert_with(|| {
@@ -128,7 +145,6 @@ impl Smoke {
             .clone();
         let can_save = idle && !field.read(cx).text().trim().is_empty();
         field.update(cx, |field, _| field.set_enabled(idle));
-        let names = env.saved.as_ref().map(Variables::names).unwrap_or_default();
         let muted = || div().text_color(rgb(color::MUTED));
         let save = button("host-variables-save", SAVE, can_save, true)
             .on_click(cx.listener(|this, _, _, cx| this.env_save(cx)));

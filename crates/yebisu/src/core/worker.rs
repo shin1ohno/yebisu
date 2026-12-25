@@ -744,7 +744,11 @@ pub(super) fn run(
             changed = true;
         }
         aim.settle(focused(&workspace));
-        command_error = command_error.or_else(|| doc.unread_variables());
+        if let Some(unread) = doc.unread_variables() {
+            // Over every screen until the user acts: the new tab draws next.
+            set_notice(session_list, &unread);
+            changed = true;
+        }
         let saving = (root.as_deref(), host.as_str(), name.as_str());
         if persist {
             if !save(stop, saving, (&workspace, &doc), &mut sessions)? {

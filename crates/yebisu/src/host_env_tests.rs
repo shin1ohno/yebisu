@@ -97,6 +97,10 @@ fn issue_1309_the_edit_sheet_keeps_a_hosts_variables(cx: &mut TestAppContext) {
         this.hosts_open_add(SheetMode::Edit, host, cx);
     });
     cx.run_until_parked();
+    let open = cx.debug_bounds("host-variables-open");
+    let open = open.unwrap_or_else(|| panic!("no Variables in the sheet"));
+    cx.simulate_click(open.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
     let mut enter = |line: &str| {
         view.update(cx, |this, cx| {
             this.env_type(line, cx);

@@ -33,7 +33,9 @@ impl TerminalPainter {
         let edge = if focused {
             style::color::ACCENT
         } else {
+            // The pane in use needs no mark, also while a field has the keys.
             let attention = self.frames.inks.get(&pane.pane_id);
+            let attention = attention.filter(|_| !pane.focused);
             attention.copied().unwrap_or(style::color::SLATE)
         };
         if self.frames.shadow {
