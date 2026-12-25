@@ -6,8 +6,8 @@
 use super::{
     catalog,
     config::{
-        CUSTOM_END, CUSTOM_FIRST, CUSTOM_LIST, Entry, Extra, KeyRows, Stored, Surface, SurfaceRows,
-        Zone,
+        CUSTOM_END, CUSTOM_FIRST, CUSTOM_LIST, Entry, Extra, KeyRows, OFFERED, Stored, Surface,
+        SurfaceRows, Zone,
     },
     custom::{CustomAction, CustomKey, Draft, Sends, is_custom_id},
 };
@@ -185,6 +185,10 @@ fn read_surface(surface: Surface, value: Value) -> Result<SurfaceRows> {
         let zone = match name.as_str() {
             "keys" => Zone::Keys,
             "menu" => Zone::Menu,
+            "offered" => {
+                rows.offered = Some(read_offered(surface, value)?);
+                continue;
+            }
             _ => {
                 rows.extra.0.insert(name, value);
                 continue;
@@ -204,6 +208,26 @@ fn read_surface(surface: Surface, value: Value) -> Result<SurfaceRows> {
     Ok(rows)
 }
 
+fn read_offered(surface: Surface, value: Value) -> Result<Vec<String>> {
+    let invalid = Error::Invalid(surface.title());
+    let Value::Array(names) = value else {
+        return Err(invalid);
+    };
+    if names.len() > OFFERED {
+        return Err(Error::TooLarge {
+            what: surface.title(),
+            limit: OFFERED,
+        });
+    }
+    names
+        .into_iter()
+        .map(|name| match name {
+            Value::String(name) => Ok(name),
+            _ => Err(invalid.clone()),
+        })
+        .collect()
+}
+
 fn write_surface(rows: &SurfaceRows) -> Value {
     let list = |zone| -> Value {
         rows.list(zone)
@@ -217,6 +241,9 @@ fn write_surface(rows: &SurfaceRows) -> Value {
     let mut fields = Map::new();
     fields.insert("keys".into(), list(Zone::Keys));
     fields.insert("menu".into(), list(Zone::Menu));
+    if let Some(offered) = &rows.offered {
+        fields.insert("offered".into(), offered.clone().into());
+    }
     with_extra(fields, &rows.extra)
 }
 

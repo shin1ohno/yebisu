@@ -124,7 +124,7 @@ impl Smoke {
             }
         });
         self.input_transition(|this| {
-            this.handoff.cancel();
+            this.handoff.yield_to_touch();
             this.handoff.passive_highlight = false;
             this.handoff.tap_to_type = false;
             this.terminal.input.detach();

@@ -12,7 +12,7 @@
 //! have its size from the start. A host can be set to fit every tab at once.
 use super::{status::StatusMailbox, store::Workspace, worker::Active};
 use crate::shell::single_pane::ColumnMetrics;
-use sheprd_backend::{ClientPaneInputEvent, Size};
+use sheprd_backend::{ClientPaneInputEvent, Size, Terminal as _};
 use sheprd_core_client::CoreBackend;
 use std::{
     collections::BTreeMap,
@@ -24,8 +24,9 @@ use std::{
 
 /// How many started terminals are remembered.
 const STARTED: usize = 256;
-/// Lists in a row that must show another size before the tab is given back:
-/// the first ones after a resize can be from before it.
+/// Lists in a row that must show another size before the tab is given back.
+/// They count from the last size this iPad sent: one that was on its way then
+/// is from before it.
 const LOST: u8 = 2;
 
 /// Tabs open without the computer's terminals changing, unless a host is set
@@ -73,7 +74,9 @@ impl Keep {
                 .iter()
                 .filter_map(|terminal| {
                     let size = Size::new(terminal.cols, terminal.rows).ok()?;
-                    Some((terminal.address.clone(), size))
+                    // A viewer of one column cannot hold a wide character.
+                    (size.cols() >= super::observer::LEAST)
+                        .then(|| (terminal.address.clone(), size))
                 })
                 .collect(),
             ..Self::default()
@@ -142,29 +145,38 @@ pub(super) fn take(
     Ok(true)
 }
 
-/// What an input for pane `index` needs first: a key takes the size, the
-/// mouse goes to a program that reads it at the size it has.
-pub(super) fn before_input(
+/// Gives pane `index` of the drawn tab `event`, after what it needs first: a
+/// key takes the size, the mouse goes to a program that reads it at the size
+/// it has. True when the tab was attached anew.
+pub(super) fn input(
     backend: &CoreBackend,
     workspace: &mut Workspace,
     active: &mut Active,
     (index, event): (usize, &ClientPaneInputEvent),
     room: Room,
 ) -> crate::Result<bool> {
-    if !active.watching() {
+    let drawn = |workspace: &Workspace| {
+        let tab = workspace.tabs.get(workspace.active);
+        tab.map(|tab| tab.layout.ids.clone()).unwrap_or_default()
+    };
+    let Some(id) = drawn(workspace).get(index).cloned() else {
         return Ok(false);
-    }
-    if matches!(event, ClientPaneInputEvent::Mouse { .. }) {
-        let id = workspace
-            .tabs
-            .get(workspace.active)
-            .and_then(|tab| tab.layout.ids.get(index));
-        if let Some(id) = id {
-            active.drive(backend, id, index)?;
+    };
+    let mut changed = false;
+    if active.watching() {
+        if matches!(event, ClientPaneInputEvent::Mouse { .. }) {
+            active.drive(backend, &id, (index, event))?;
+        } else {
+            changed = take(backend, workspace, active, room)?;
         }
-        return Ok(false);
     }
-    take(backend, workspace, active, room)
+    // A pane that had ended left the tab meanwhile, and the ones after it
+    // moved up: only the pane the event is for gets it.
+    let place = drawn(workspace).iter().position(|known| *known == id);
+    if let Some(terminal) = place.and_then(|index| active.terminals.get_mut(index)) {
+        terminal.input(event)?;
+    }
+    Ok(changed)
 }
 
 /// Follows a changed rule, and what the host's lists say of the sizes: a tab
@@ -196,13 +208,18 @@ pub(super) fn follow(
     let Some(tab) = workspace.tabs.get(workspace.active) else {
         return Ok(false);
     };
-    let elsewhere = tab.layout.ids.iter().enumerate().any(|(index, id)| {
+    let mut elsewhere = false;
+    for (index, id) in tab.layout.ids.iter().enumerate() {
         let listed = facts
             .get(id.as_str())
             .and_then(|fact| Size::new(fact.cols, fact.rows).ok());
-        listed.is_some_and(|listed| active.sent(index).is_some_and(|sent| sent != listed))
-    });
-    if !elsewhere {
+        if let Some(listed) = listed {
+            active.follow(index, listed);
+            elsewhere |= active.sent(index).is_some_and(|sent| sent != listed);
+        }
+    }
+    // While this iPad's own size keeps changing every list is a step behind.
+    if active.take_resized() || !elsewhere {
         workspace.keep.lost = 0;
         return Ok(false);
     }

@@ -177,7 +177,9 @@ impl Smoke {
         window.notify_text_input_changed(&self.terminal_focus);
         cx.notify();
     }
-    fn retire_find(&mut self, cx: &mut Context<Self>) -> bool {
+    /// Ends Find without a word to UIKit: the terminal asks for its keyboard
+    /// when it has the keys again (`find_handoff.needs_request`).
+    pub(crate) fn retire_find(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(mut bar) = self.find.take() else {
             return false;
         };

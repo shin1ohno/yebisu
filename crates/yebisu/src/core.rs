@@ -72,6 +72,7 @@ pub(crate) mod liveness;
 mod named_close;
 #[cfg(all(test, unix))]
 mod named_close_live_tests;
+mod observer;
 mod openers;
 #[cfg(test)]
 mod pane_store_tests;

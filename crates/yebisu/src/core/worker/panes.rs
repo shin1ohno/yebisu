@@ -13,7 +13,7 @@ use crate::core::{
     herdr_doc::Intent,
     herdr_doc_sync::DocWriter,
     pane_tree::{self, Axis, Direction, Node},
-    screen::{self, Screen},
+    screen,
     store::{Saved, Workspace},
 };
 use crate::shell::single_pane::ColumnMetrics;
@@ -107,8 +107,7 @@ impl Panes<'_> {
             .unwrap_or(self.size);
         let terminal = self.backend.attach(&info.id, initial, Role::Active)?;
         *saved = next;
-        active.terminals.insert(saved.active, terminal);
-        active.screens.insert(saved.active, Screen::default());
+        active.insert(saved.active, terminal, initial);
         Ok(match written {
             Ok(()) => Done::Changed,
             // The pane runs; the document did not take it (yet).
@@ -160,8 +159,7 @@ impl Panes<'_> {
             ))));
         }
         let before = saved.ids.get(saved.active).cloned();
-        active.terminals.remove(index);
-        active.screens.remove(index);
+        active.remove(index);
         ended::remove_pane(saved, index);
         if saved.ids.get(saved.active) != before.as_ref()
             && let (Some(screen), Some(terminal)) = (
