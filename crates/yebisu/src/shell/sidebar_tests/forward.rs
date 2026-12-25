@@ -112,6 +112,7 @@ fn with_forwards_inserts_after_host() {
             ListRow::Space(space) => format!("space {}", space.host),
             ListRow::Forward(forward) => format!("forward {} {}", forward.host, forward.remote),
             ListRow::Machine(row) => format!("machine {}", row.name()),
+            ListRow::Group(group) => format!("group {}", group.name),
         })
         .collect();
     assert_eq!(

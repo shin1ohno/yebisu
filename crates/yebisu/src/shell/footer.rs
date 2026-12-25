@@ -168,7 +168,9 @@ impl Smoke {
                 .border_color(rgb(color::RAISED))
                 .px(px(metric::INLINE_GAP))
                 .children(
-                    footer_items(self.chrome_state().kind)
+                    self.shell
+                        .nav_order
+                        .arrange(footer_items(self.chrome_state().kind))
                         .into_iter()
                         .map(|entry| footer_button(entry.item, cx)),
                 )

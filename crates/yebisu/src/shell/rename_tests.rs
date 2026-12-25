@@ -21,7 +21,7 @@ mod entry;
 #[path = "rename_tests/fake.rs"]
 pub(crate) mod fake;
 #[path = "rename_tests/herdr2.rs"]
-mod herdr2;
+pub(crate) mod herdr2;
 #[path = "rename_tests/isolation.rs"]
 mod isolation;
 #[path = "rename_tests/normalize.rs"]

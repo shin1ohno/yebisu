@@ -32,6 +32,9 @@ pub enum Error {
     #[cfg(any(target_os = "ios", test))]
     #[error(transparent)]
     CoreStart(#[from] crate::core::StartFailure),
+    /// A core this app cannot use, and what to update (`core/mismatch.rs`).
+    #[error("{0}")]
+    CoreMismatch(String),
     #[error("Herdr 2 input queue is full or disconnected")]
     CoreQueue,
     /// The connection's command queue has no room now; the input can wait.
@@ -49,7 +52,8 @@ pub enum Error {
     /// The host takes only a running Herdr 2 (`core/running_only.rs`).
     #[error(
         "{space} is not running on {host}, and this iPad may not start it. \
-         Start it there, then tap Reconnect."
+         Start it there and tap Reconnect, or turn off \"Connect only to a running Herdr 2\" \
+         in Edit host."
     )]
     SpaceNotRunning { space: String, host: String },
     #[error("invalid saved Herdr 2 workspace")]
@@ -75,6 +79,9 @@ pub enum Error {
     /// A host other saved hosts reach through cannot be deleted.
     #[error("{target} is a jump for {dependants}. Remove it from their SSH options first.")]
     JumpInUse { target: String, dependants: String },
+    /// Pasted text that is no host list this iPad can use.
+    #[error("No host was added: {0}.")]
+    HostList(String),
     /// The saved hosts' routes refuse the change (C1.2).
     #[cfg(any(target_os = "ios", test))]
     #[error(transparent)]

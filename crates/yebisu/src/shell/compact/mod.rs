@@ -237,7 +237,7 @@ impl Smoke {
                     .child(bar)
                     .child(rule())
                     .children(pager.map(|pager| pager.render(cx)))
-                    .children(self.render_find_bar(cx))
+                    .children(self.render_find_bar(true, cx))
                     .child(
                         div()
                             .id("shell-terminal")

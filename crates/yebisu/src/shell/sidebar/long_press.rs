@@ -52,11 +52,12 @@ pub(crate) struct LongPressMenu {
 impl Smoke {
     /// Opens the long-press menu of `row`.
     pub(crate) fn sidebar_long_press(&mut self, row: PressedRow, at: Point<Pixels>) {
+        self.press_space_row(&row);
         self.shell.sidebar.agent_menu = None;
         self.shell.sidebar.close_confirm = None;
         let state = self.menu_chrome_state();
         let current = self.current_menu_scope();
-        let (shown, entries) = match &row {
+        let (shown, mut entries) = match &row {
             PressedRow::Host(host) => (
                 MenuScope {
                     host: host.clone(),
@@ -93,6 +94,7 @@ impl Smoke {
                 Vec::new(),
             ),
         };
+        entries.extend(self.hidden_space_entries(&row));
         self.shell.sidebar.long_press = Some(LongPressMenu {
             row,
             shown,
@@ -117,6 +119,9 @@ impl Smoke {
             .ok_or(crate::Error::NativeMenu("no long-press menu"))?;
         if !menu.entries.iter().any(|e| e.item == item && e.enabled) {
             return Err(crate::Error::NativeMenu("menu item unavailable"));
+        }
+        if let Some(done) = self.pick_hidden_space(item, &menu.row, cx) {
+            return done;
         }
         if item == MenuItemId::Space(SpaceMenuItem::Close) {
             // Close Space (#231) closes the pressed row's space, which may
@@ -216,6 +221,7 @@ impl Smoke {
             list = list.children(self.host_menu_forwards(host, cx));
         }
         list = list.children(self.space_terminals_item(&menu, cx));
+        list = list.children(self.space_group_item(menu.at, cx));
         Some(
             deferred(anchored().position(menu.at).snap_to_window().child(list))
                 .with_priority(1)

@@ -50,7 +50,7 @@ fn probe_running_spaces(host: &str) -> crate::Result<BTreeSet<String>> {
 }
 
 impl Smoke {
-    /// A new view only under `Return: Automatic` with no host being added; a
+    /// A new view only when the launch may dial and no host is being added; a
     /// view opened here is dialed again by Reconnect too (`again`). Never
     /// while a host job (add, delete) runs.
     fn auto_connect_allowed(&self, again: bool) -> bool {
@@ -58,8 +58,7 @@ impl Smoke {
         if crate::history_device::active().is_some() {
             return false;
         }
-        let open =
-            again || (self.terminal.reconnect.automatic && self.shell.hosts_sheet.add.is_none());
+        let open = again || (self.launch_dials() && self.shell.hosts_sheet.add.is_none());
         open && !self.terminal.reconnect.suspended && !self.setup.busy && !super::qa_launch()
     }
 

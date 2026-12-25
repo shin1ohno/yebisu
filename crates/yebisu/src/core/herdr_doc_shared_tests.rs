@@ -183,7 +183,7 @@ fn issue_2146_every_terminal_started_here_survives_a_restart() {
     started(1);
     worker.send(Command::SplitInDirection(false));
     started(2);
-    worker.send(Command::NewDocSpace);
+    worker.send(Command::NewDocSpace(1));
     started(3);
     // A host without the document: the first tab of an empty space, New
     // tab and Split.

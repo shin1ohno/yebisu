@@ -11,13 +11,16 @@ mod attach_tests;
 pub(crate) mod clipboard;
 #[cfg(target_os = "ios")]
 mod dial;
+#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
 mod discovery;
-#[cfg(test)]
-use discovery::DISCOVER;
+#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+mod discovery_feed;
 #[cfg(all(target_os = "ios", not(test)))]
 use discovery::start_discovery;
 #[cfg(target_os = "ios")]
 pub(crate) use discovery::{probe_running_spaces, probe_spaces};
+#[cfg(all(test, not(target_os = "ios")))]
+mod discovery_links_tests;
 #[cfg(test)]
 mod discovery_tests;
 mod doc_recent;
@@ -31,11 +34,14 @@ mod ended_spaces;
 #[cfg(test)]
 mod ended_spaces_tests;
 pub(crate) mod escape;
+pub(crate) mod find;
+pub(crate) mod find_all;
 #[cfg(test)]
 mod initial_selection_doc_sync_tests;
 #[cfg(test)]
 mod initial_selection_tests;
 mod session_lists;
+mod session_reads;
 use session_lists::{SessionList, SessionLists, merged_sessions, sort_sessions};
 #[cfg_attr(not(target_os = "ios"), allow(dead_code))]
 mod start_failure;
@@ -86,6 +92,8 @@ mod leftover_space_tests;
 #[cfg(all(test, unix))]
 mod live_core_tests;
 pub(crate) mod liveness;
+#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+mod mismatch;
 mod named_close;
 #[cfg(all(test, unix))]
 mod named_close_live_tests;
@@ -117,6 +125,8 @@ mod regression_tests;
 #[cfg(any(target_os = "ios", test))]
 pub(crate) mod remote;
 pub(crate) mod remote_core;
+#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+pub(crate) mod remote_env;
 pub(crate) mod resume;
 mod running;
 pub(crate) mod running_only;
@@ -197,8 +207,8 @@ pub(crate) enum Command {
     /// tabs for `None` (#144 D2, owner answer D2-1).
     SelectDocSpace(Option<String>),
     /// Herdr 2's New space: a space in the `default` core's document, never
-    /// another session (#144 decision 10).
-    NewDocSpace,
+    /// another session (#144 decision 10). `DocCatalog::made` names it.
+    NewDocSpace(u64),
     /// Renames a space of the `default` core's document; "" is the
     /// automatic name (#144 D3, Design E).
     RenameSpace {
@@ -208,6 +218,10 @@ pub(crate) enum Command {
     /// Close Space (#231): space `id` leaves the `default` core's document
     /// and its terminals end.
     CloseDocSpace(String),
+    /// Searches a pane's history and screen, for the open find bar.
+    Find(find::Ask),
+    /// Searches every terminal of the connection.
+    FindAll(find_all::AskAll),
     /// Close Space on the connected `space-<ms>` session (#249): its live
     /// terminals end, then its server is stopped as an empty space is
     /// (`vacate.rs`). `asked` are the busy terminals the user agreed to end;
@@ -311,6 +325,8 @@ pub(crate) struct DocCatalog {
     /// The version of the document read: a rename's name counts as shown
     /// once a later version is read (#144 D3, the optimistic label).
     pub(crate) version: u64,
+    /// The last `NewDocSpace` ticket carried out, and its space's id.
+    pub(crate) made: Option<(u64, String)>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -744,62 +760,6 @@ impl Session {
     pub(crate) fn probe_input_epoch(&self) -> u64 {
         self.input_epoch.load(Ordering::Acquire)
     }
-    /// The statuses the poll listed last; `None` before the first list.
-    pub(crate) fn statuses(&self) -> Option<Vec<crate::shell::herdr2_frame::CoreStatus>> {
-        self.statuses.latest()
-    }
-    /// The listed `space-<ms>` space `name` as the discovery poll last saw
-    /// it, when its server answered (#249 B).
-    pub(crate) fn listed(&self, name: &str) -> Option<Listed> {
-        self.sessions
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .discovery
-            .listed
-            .get(name)
-            .cloned()
-    }
-    /// The live terminals the poll found running a program or an agent;
-    /// `None` before the first list (Close Space asks from it, #249).
-    pub(crate) fn busy(&self) -> Option<Vec<String>> {
-        self.statuses.busy()
-    }
-    /// The live terminals of the last list, and the ended ones.
-    pub(crate) fn lives(&self) -> status::Lives {
-        self.statuses.lives()
-    }
-    pub(crate) fn resume_offers(&self) -> &resume::Offers {
-        self.statuses.resume_offers()
-    }
-    /// The process of each terminal the poll listed last.
-    pub(crate) fn pids(&self) -> std::collections::BTreeMap<String, i32> {
-        self.statuses.pids()
-    }
-    /// The terminal each viewer (`hc attach`) of the same list shows.
-    pub(crate) fn views(&self) -> std::collections::BTreeMap<String, String> {
-        self.statuses.views()
-    }
-    /// The name each terminal of the same list was given.
-    pub(crate) fn names(&self) -> std::collections::BTreeMap<String, String> {
-        self.statuses.names()
-    }
-    #[cfg(test)]
-    pub(crate) fn statuses_mailbox(&self) -> status::StatusMailbox {
-        self.statuses.clone()
-    }
-    pub(crate) fn name(&self) -> &str {
-        &self.name
-    }
-
-    /// The removal of this session's own space, once the worker did it: its
-    /// last tab closed, no terminal ran in it, and its server was stopped.
-    pub(crate) fn removal(&self) -> Option<vacate::Removal> {
-        self.removal
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone()
-    }
-
     /// Keep a snapshot for the next named session without sharing its mailbox.
     pub(crate) fn retire_for_switch(self, target: &SessionTarget) -> Discovery {
         self.stop.store(true, Ordering::Release);
@@ -914,7 +874,9 @@ pub(crate) fn remote_scripts() -> Vec<(&'static str, String)> {
         address: "t1".into(),
     };
     vec![
-        ("discovery", DISCOVER.to_owned()),
+        ("discovery", discovery::script(false)),
+        ("Herdr 2 path", remote_core::path_script()),
+        ("discovery feed", discovery::script(true)),
         ("Herdr 2 check", remote_core::installed_script()),
         ("Herdr 1 check", HERDR1_CHECK.to_owned()),
         (
@@ -982,7 +944,8 @@ pub(crate) const CORE_CHANGED: &str = "herdr2_core_changed";
 /// The diagnostics code of a Herdr 2 link that ended with `error`.
 fn ended_code(dialed: bool, error: &crate::Error) -> &'static str {
     match error {
-        crate::Error::Core(sheprd_core_client::Error::Compat(_)) => "herdr2_incompatible",
+        crate::Error::Core(sheprd_core_client::Error::Compat(_))
+        | crate::Error::CoreMismatch(_) => "herdr2_incompatible",
         crate::Error::CoreStart(_) => "herdr2_start_failed",
         _ if !dialed => "herdr2_dial_failed",
         crate::Error::CoreChanged => CORE_CHANGED,

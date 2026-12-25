@@ -16,6 +16,9 @@ mod footer;
 #[cfg(not(target_os = "ios"))]
 #[path = "hosts_sheet_tests/job_focus.rs"]
 mod job_focus;
+#[cfg(not(target_os = "ios"))]
+#[path = "hosts_sheet_tests/reachability.rs"]
+mod reachability;
 #[path = "hosts_sheet_tests/scan.rs"]
 mod scan;
 #[path = "hosts_sheet_tests/ssh_options.rs"]
@@ -66,5 +69,7 @@ fn probe(herdr1: bool, herdr2: bool, outdated: bool) -> Probe {
     }
 }
 
+#[path = "hosts_sheet_tests/transfer.rs"]
+mod transfer;
 #[path = "hosts_sheet_tests/wave_one.rs"]
 mod wave_one;

@@ -3,6 +3,7 @@ use super::*;
 use crate::shell::{
     host_menus::{HostMenuItem, MenuItemId, MenuScope},
     search::tests::connect,
+    sidebar::long_press::PressedRow,
 };
 
 const STUDIO: &str = "me@studio.example";
@@ -242,4 +243,42 @@ fn the_sidebar_moves_what_leaving_returns_to(cx: &mut TestAppContext) {
         });
         start(&view, cx);
     }
+}
+
+/// Typed into Add host, the demo's address asks no name server and no host,
+/// nor does the Hosts list.
+#[test]
+fn a_scan_of_the_demo_reaches_no_network() {
+    let saved = crate::hosts::SavedHosts {
+        targets: vec![HOST.into()],
+        selected: HOST.into(),
+        ..Default::default()
+    };
+    let pending = crate::setup::Pending::Saved;
+    let refused = crate::setup::scan(&saved, HOST.into(), &pending, |_| {
+        panic!("the network was tried")
+    });
+    assert!(refused.is_err_and(|error| error.to_string().contains("no network")));
+}
+
+/// Nothing of the demo is saved, a hidden space neither.
+#[gpui::test]
+fn a_space_of_the_demo_is_not_hidden(cx: &mut TestAppContext) {
+    let (view, cx) = launched(cx, 1200., &[]);
+    tap(cx, "add-host-demo");
+    wait(&view, cx, "the demo did not open", connected);
+    view.update(cx, |this, _| {
+        let spaces = this.rail_hosts().into_iter().flat_map(|host| host.spaces);
+        let ids: Vec<_> = spaces.map(|space| space.workspace_id).collect();
+        assert!(!ids.is_empty());
+        this.detach_core();
+        for id in ids {
+            let row = PressedRow::Space {
+                host: HOST.into(),
+                id,
+                name: String::new(),
+            };
+            assert!(this.hidden_space_entries(&row).is_none());
+        }
+    });
 }

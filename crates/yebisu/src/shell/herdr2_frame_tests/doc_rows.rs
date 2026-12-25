@@ -67,6 +67,7 @@ pub(super) fn readable(
         selected: selected.map(str::to_owned),
         local: local.iter().map(|t| vec![(*t).to_owned()]).collect(),
         version: 1,
+        made: None,
     }
 }
 
@@ -158,6 +159,7 @@ fn unreadable_shows_one_row_with_reason() {
         selected: None,
         local: vec![vec!["t1".into()]],
         version: 1,
+        made: None,
     };
     let catalog = [session("default", vec![tab("t1", &["t1"])], Some(doc))];
     assert_eq!(

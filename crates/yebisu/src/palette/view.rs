@@ -156,9 +156,11 @@ impl Smoke {
                 for (index, panel) in panels.iter().enumerate() {
                     list = list.child(self.palette_panel(index, panel, selection, cx));
                 }
+                list = list.children(self.palette_link_rows(&query, selection, cx));
             } else {
                 let ranked = rank_matches(&rows, &query);
                 let found = super::model::panels(&panels, &query);
+                let links = self.palette_link_rows(&query, selection, cx);
                 list = list.child(
                     div()
                         .px_4()
@@ -168,7 +170,7 @@ impl Smoke {
                 );
                 let picked = selection == Some(Selection::Telnet);
                 let telnet = self.palette_telnet_row(&query, picked, cx);
-                if ranked.is_empty() && found.is_empty() && telnet.is_none() {
+                if ranked.is_empty() && found.is_empty() && telnet.is_none() && links.is_empty() {
                     let none = super::telnet::usage(&query)
                         .map_or_else(|| format!("No command matches {query}"), str::to_owned);
                     list = list.child(div().px_4().py_3().child(none));
@@ -182,6 +184,7 @@ impl Smoke {
                     list =
                         list.children(row.map(|row| self.palette_panel(index, row, selection, cx)));
                 }
+                list = list.children(links);
             }
         } else {
             list = list.child(div().px_4().py_3().child("Query is too long"));

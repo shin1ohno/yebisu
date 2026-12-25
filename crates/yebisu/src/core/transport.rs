@@ -4,7 +4,7 @@
 //! start's bootstrap runs over the same pinned SSH dial (`dial.rs`), so a
 //! host without pins is refused over ET as over SSH. Device only: host
 //! tests drive `et/transport.rs` with a fake client.
-use super::{clipboard, dial, ssh_stream, start_failure};
+use super::{clipboard, dial, mismatch, ssh_stream, start_failure};
 use crate::et::{
     destination,
     registry::{self, Revisions},
@@ -74,6 +74,7 @@ pub(crate) fn connect(host: &str, session: &str) -> crate::Result<CoreBackend> {
         |dialed| over_ssh(host, dialed),
         || dial::dial(host, &script),
     )
+    .map_err(|error| mismatch::explain(error, || mismatch::path(host)))
 }
 
 /// Herdr 2 over an SSH exec channel, as every link was dialed before ET.

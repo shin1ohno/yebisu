@@ -469,6 +469,7 @@ impl Smoke {
     }
 
     fn hosts_list_sheet(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        self.ask_host_states(cx);
         let busy = self.setup.busy;
         let mut rows = div()
             .id("hosts-rows")
@@ -582,6 +583,7 @@ impl Smoke {
                             .text_color(rgb(color::MUTED))
                             .child(self.setup.status.clone()),
                     )
+                    .child(self.host_transfer_buttons(cx))
                     .child(developer)
                     .child(self.shell.indicators.hosts_list.thumb()),
             )
@@ -731,6 +733,11 @@ impl Smoke {
             check = check.child(div().id("scan-progress").child("Scanning…"));
         }
         if let (AddHostStep::Trust, Some(fingerprint)) = (flow.step, &flow.scanned_fingerprint) {
+            let also = self.trust_note();
+            let trust_label = match &also {
+                Some(also) => format!("Trust the compared fingerprint and save. {also}"),
+                None => "Trust the compared fingerprint and save".to_owned(),
+            };
             check = check.child(
                 div()
                     .id("fingerprint-box")
@@ -754,6 +761,10 @@ impl Smoke {
                             .font_family("SauceCodePro Nerd Font Mono")
                             .child(fingerprint.clone()),
                     )
+                    .children(also.map(|also| {
+                        let id = also.clone();
+                        div().debug_selector(move || id).child(also)
+                    }))
                     .children(self.compared_toggle(flow, cx))
                     .child(
                         div()
@@ -770,7 +781,7 @@ impl Smoke {
                             )
                             .child(
                                 button("host-trust", "Trust key", flow.can_trust(), true)
-                                    .aria_label("Trust the compared fingerprint and save")
+                                    .aria_label(trust_label)
                                     .font_weight(weight::SEMIBOLD)
                                     .relative()
                                     .on_click(cx.listener(|this, _, _, cx| this.hosts_trust(cx)))
@@ -798,7 +809,9 @@ impl Smoke {
             sign_in = sign_in.child(div().id("sign-in-progress").child("Signing in…"));
         }
         if let Some(notice) = session.notice.as_ref().filter(|_| host_done) {
-            if notice.offers_retry() {
+            if let Some(check) = self.check_key_button(&session, cx) {
+                sign_in = sign_in.child(check);
+            } else if notice.offers_retry() {
                 sign_in = sign_in.child(
                     button("host-auth", "Retry", session.can_sign_in(), true)
                         .on_click(cx.listener(|this, _, _, cx| this.hosts_sign_in(cx))),

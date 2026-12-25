@@ -56,6 +56,7 @@ pub(crate) mod sidebar_list;
 pub(crate) mod sidebar_status;
 pub(crate) mod single_pane;
 pub(crate) mod space_close;
+pub(crate) mod space_groups;
 pub(crate) mod status_bar;
 pub(crate) mod style;
 pub(crate) mod swipe;
@@ -167,12 +168,15 @@ pub(crate) struct EntryPoint {
 pub(crate) struct ShellState {
     pub(crate) frame: frame::FrameState,
     pub(crate) sidebar: sidebar::SidebarState,
+    /// Settings › Sidebar, Buttons (#1179).
+    pub(crate) nav_order: crate::settings::nav_order::NavOrder,
     pub(crate) rail: rail::RailState,
     pub(crate) edit_bar: edit_bar::EditBarState,
     pub(crate) shortcuts: shortcuts::ShortcutsState,
     pub(crate) hosts_sheet: hosts_sheet::HostsSheetState,
     pub(crate) single_pane: single_pane::SinglePaneState,
     pub(crate) herdr2: herdr2_frame::Herdr2State,
+    pub(crate) hidden_spaces: herdr2_frame::hidden::HiddenSpaces,
     pub(crate) fit: fit::FitState,
     pub(crate) search: search::SearchState,
     pub(crate) rename: rename::RenameState,

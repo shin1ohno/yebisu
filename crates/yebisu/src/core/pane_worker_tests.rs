@@ -641,11 +641,11 @@ fn issue_503_focusing_a_hidden_pane_of_a_zoomed_tab_shows_it(cx: &mut TestAppCon
     let _ = std::fs::remove_dir_all(&rig.root);
 }
 
-/// yebisu's connect command may start the core, and a new terminal takes the
-/// core's environment: neither may bring one of yebisu's own, such as the
-/// NO_COLOR that turned every program's colours off.
+/// A new terminal takes the core's environment: it brings none of yebisu's own,
+/// such as the NO_COLOR that turned every program's colours off. What a core
+/// that yebisu starts gets is in `remote_env_tests.rs`.
 #[gpui::test]
-fn issue_514_new_terminals_and_the_core_get_no_environment_of_yebisus(cx: &mut TestAppContext) {
+fn issue_514_new_terminals_get_no_environment_of_yebisus(cx: &mut TestAppContext) {
     let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
     let rig = Rig {
         view: view.clone(),
@@ -673,13 +673,5 @@ fn issue_514_new_terminals_and_the_core_get_no_environment_of_yebisus(cx: &mut T
             env.is_null() || env.as_object().is_some_and(serde_json::Map::is_empty),
             "{run}"
         );
-    }
-    for (name, script) in crate::core::remote_scripts() {
-        for word in ["NO_COLOR", "TERM=", "env ", "export "] {
-            assert!(
-                !script.contains(word) || name != "connect",
-                "{name}: {word}"
-            );
-        }
     }
 }

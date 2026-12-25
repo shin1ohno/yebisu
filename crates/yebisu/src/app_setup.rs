@@ -47,6 +47,10 @@ impl Smoke {
         if let Ok(Reply::Deleted(hosts, deleted)) = &result {
             self.hosts_after_delete(hosts, deleted);
         }
+        if let Ok(Reply::Imported(..)) = &result {
+            // Their rows say which of them answer.
+            self.shell.hosts_sheet.states.opened();
+        }
         let failed = self.setup.load_failed;
         self.setup.apply(result);
         if failed && !self.setup.load_failed {

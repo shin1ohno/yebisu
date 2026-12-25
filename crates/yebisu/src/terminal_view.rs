@@ -299,6 +299,7 @@ impl Smoke {
         self.poll_link_resolve(cx);
         self.poll_url_card(cx);
         self.poll_resume_offer(cx);
+        self.poll_paste_notice(std::time::Instant::now(), cx);
         let mut pending = self
             .board
             .hidden

@@ -342,3 +342,27 @@ fn text_typed_like_a_row_is_the_persons(cx: &mut TestAppContext) {
     tap(cx, "nearby-device-1");
     assert_eq!(fields(&view, cx).0, "sam@plain.example");
 }
+
+#[gpui::test]
+fn issue_586_a_machine_of_an_included_file_fills_the_host_and_the_way_there(
+    cx: &mut TestAppContext,
+) {
+    let more = "Host behind\n  User ann\n  ProxyJump sam@gate.example\nHost gate\n  \
+        User sam\n  HostName gate.example\n";
+    let answer = serde_json::json!({
+        "config": "Include \"config.d\\\\*\"\nHost box\n  HostName box.example\n",
+        "includes": [["config.d\\*", [more]]],
+    });
+    let saved = ["me@studio.example", "sam@gate.example"];
+    let (view, _, cx) = sheet(cx, 1376., &saved, answer);
+    tap(cx, "suggest-look");
+    tap(cx, "suggest-look-0");
+    assert_eq!(
+        rows(&view, cx),
+        ["ann@behind [SSH config]", "me@box.example [SSH config]"],
+        "the saved gate is not offered"
+    );
+    tap(cx, "nearby-device-0");
+    let way = "-J sam@gate.example".to_owned();
+    assert_eq!(fields(&view, cx), ("ann@behind".into(), way));
+}

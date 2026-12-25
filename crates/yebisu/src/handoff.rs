@@ -50,6 +50,7 @@ pub(crate) struct Handoff {
     pub tap_to_type: bool,
     pub drag_select: bool,
     pub copy_on_select: bool,
+    pub clear_after_copy: bool,
     pub serial: u64,
     pub preparing: bool,
     // Count workers even after cancellation, so repeated switching stays bounded.

@@ -431,6 +431,8 @@ pub(crate) struct AddHostSession {
     pub(crate) flow: AddHostFlow,
     pub(crate) notice: Option<Notice>,
     pub(crate) signing_in: bool,
+    /// The last sign-in was refused for the host key: Retry cannot help.
+    pub(crate) key_refused: bool,
 }
 
 /// What the sheet says after an applied scan reply.
@@ -469,6 +471,7 @@ impl AddHostSession {
             return None;
         }
         self.signing_in = true;
+        self.key_refused = false;
         self.notice = None;
         Some(self.flow.typed_host.trim().to_owned())
     }

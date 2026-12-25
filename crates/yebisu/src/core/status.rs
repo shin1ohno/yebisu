@@ -149,6 +149,14 @@ struct Listing {
     views: BTreeMap<String, String>,
     /// The parent, names, folder and size of each terminal (`kin::facts`).
     facts: Arc<Facts>,
+    /// The folder of each terminal's foreground program. The folder a
+    /// terminal started in is not it: a shell moves on (parity #426).
+    folders: BTreeMap<String, String>,
+    /// Each live terminal, and what it says it is; empty when it says
+    /// nothing (parity #15).
+    titles: BTreeMap<String, String>,
+    /// The name a person gave a live terminal, for those that have one.
+    names: BTreeMap<String, String>,
     /// Counts the lists.
     serial: u64,
     /// The terminals that a Herdr client pinned (`agent_labels`).
@@ -184,6 +192,17 @@ pub(crate) type Lives = (BTreeSet<String>, BTreeSet<String>);
 
 /// The most ended terminals remembered; past it one asks again.
 const ENDED_BOUND: usize = 1024;
+
+/// The name a person gave the terminal, or else its agent's or its own title.
+fn title(terminal: &Terminal) -> String {
+    let agent = terminal.status.as_ref().map(|status| &status.title);
+    [terminal.name.as_ref(), agent, terminal.title.as_ref()]
+        .into_iter()
+        .flatten()
+        .find(|title| !title.trim().is_empty())
+        .cloned()
+        .unwrap_or_default()
+}
 
 impl Listing {
     /// The lives of `terminals`, one list, after those of this one.
@@ -302,6 +321,50 @@ impl StatusMailbox {
             .clone()
     }
 
+    /// What live terminal `address` says it is; `None` when the last list
+    /// has no such live terminal.
+    pub(crate) fn title(&self, address: &str) -> Option<String> {
+        self.listing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .titles
+            .get(address)
+            .cloned()
+    }
+
+    /// The name a person gave live terminal `address`.
+    pub(crate) fn name(&self, address: &str) -> Option<String> {
+        self.listing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .names
+            .get(address)
+            .cloned()
+    }
+
+    /// The live terminals a person named `name`.
+    pub(crate) fn named(&self, name: &str) -> Vec<String> {
+        self.listing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .names
+            .iter()
+            .filter(|(_, given)| *given == name)
+            .map(|(address, _)| address.clone())
+            .collect()
+    }
+
+    /// The folder of the program in terminal `address`, if the last list
+    /// said one.
+    pub(crate) fn folder(&self, address: &str) -> Option<String> {
+        self.listing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .folders
+            .get(address)
+            .cloned()
+    }
+
     pub(crate) fn pinned(&self) -> super::agent_labels::Pinned {
         self.listing
             .lock()
@@ -364,6 +427,23 @@ impl StatusMailbox {
             .iter()
             .map(|terminal| (terminal.address.clone(), super::worker::label(terminal)))
             .collect();
+        listing.folders = terminals
+            .iter()
+            .filter_map(|terminal| {
+                let folder = &terminal.foreground.as_ref()?.cwd;
+                (!folder.is_empty()).then(|| (terminal.address.clone(), folder.clone()))
+            })
+            .collect();
+        listing.titles = terminals
+            .iter()
+            .filter(|terminal| terminal.state == TerminalState::Live)
+            .map(|terminal| (terminal.address.clone(), title(terminal)))
+            .collect();
+        listing.names = terminals
+            .iter()
+            .filter(|terminal| terminal.state == TerminalState::Live)
+            .filter_map(|terminal| Some((terminal.address.clone(), terminal.name.clone()?)))
+            .collect();
         listing.lives(terminals);
         listing.lost = terminals
             .iter()
@@ -379,6 +459,13 @@ impl StatusMailbox {
         listing.facts = facts;
         drop(listing);
         terminals.iter().map(CoreStatus::from).collect()
+    }
+
+    /// Publishes one list as the poll does.
+    #[cfg(test)]
+    pub(crate) fn publish_list(&self, terminals: &[Terminal]) {
+        let statuses = self.note(Instant::now(), terminals, ("", ""));
+        self.publish(statuses);
     }
 
     #[cfg(test)]

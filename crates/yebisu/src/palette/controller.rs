@@ -107,11 +107,9 @@ impl Smoke {
         }
         let query = session.field.read(cx).query().map(str::to_owned);
         let current = session.selected;
-        let rows = self.palette_catalog();
-        let panels = self.palette_panels();
         let available = query
             .as_deref()
-            .map_or_else(Vec::new, |query| all_selections(&rows, &panels, query));
+            .map_or_else(Vec::new, |query| self.palette_choices(query));
         if !current.is_some_and(|selected| available.contains(&selected))
             && let Some(session) = self.actions.palette.session.as_mut()
         {
@@ -236,12 +234,11 @@ impl Smoke {
             match event {
                 Event::Changed => {
                     let query = field.read(cx).query().map(str::to_owned);
-                    let rows = this.palette_catalog();
-                    let panels = this.palette_panels();
+                    let first = query
+                        .as_deref()
+                        .and_then(|query| this.palette_choices(query).first().copied());
                     if let Some(session) = this.actions.palette.session.as_mut() {
-                        session.selected = query.as_deref().and_then(|query| {
-                            all_selections(&rows, &panels, query).first().copied()
-                        });
+                        session.selected = first;
                         session.scroll.scroll_to_item(0);
                         session.notice = None;
                     }
@@ -275,6 +272,7 @@ impl Smoke {
             #[cfg(target_os = "ios")]
             retired_origin,
             selected,
+            links: self.terminal.screen_links(),
             scroll: gpui::ScrollHandle::new(),
             notice: None,
             retirement_prepared: false,
@@ -318,8 +316,7 @@ impl Smoke {
         let selected = session.selected;
         let rows = self.palette_catalog();
         let Some(query) = query else { return };
-        let panels = self.palette_panels();
-        let candidates = all_selections(&rows, &panels, &query);
+        let candidates = self.palette_choices(&query);
         if candidates.is_empty() {
             return;
         }
@@ -335,7 +332,7 @@ impl Smoke {
         if let Some(session) = self.actions.palette.session.as_mut() {
             session.selected = candidates.get(next).copied();
             if let Some(selected) = session.selected
-                && let Some(index) = visual_index(&rows, &panels, &query, selected)
+                && let Some(index) = visual_index(&rows, &query, selected, &candidates)
             {
                 session.scroll.scroll_to_item(index);
             }
@@ -423,6 +420,10 @@ impl Smoke {
             self.actions.consumed.insert("enter".into());
             self.close_palette_for(window, cx, "command");
             self.toggle_mod_panel(&panel.id, window, cx);
+            return;
+        }
+        if let Selection::Link(index) = selected {
+            self.open_palette_link(index, window, cx);
             return;
         }
         let Selection::Command(command) = selected else {
@@ -573,25 +574,16 @@ pub(super) fn selections(rows: &[Action], query: &str) -> Vec<Selection> {
         .collect()
 }
 
-/// The commands, then the mods' panels.
-pub(super) fn all_selections(rows: &[Action], panels: &[Panel], query: &str) -> Vec<Selection> {
-    let mut all = selections(rows, query);
-    let found = super::model::panels(panels, query);
-    all.extend(found.into_iter().map(Selection::Panel));
-    all
-}
-
+/// The drawn row of `wanted`, one of `choices`, headings counted.
 fn visual_index(
     rows: &[Action],
-    panels: &[Panel],
     query: &str,
     wanted: Selection,
+    choices: &[Selection],
 ) -> Option<usize> {
+    let place = choices.iter().position(|item| *item == wanted)?;
     if !query.trim().is_empty() {
-        return all_selections(rows, panels, query)
-            .iter()
-            .position(|item| *item == wanted)
-            .map(|index| index + 1);
+        return Some(place + 1);
     }
     let mut last_group = None;
     let mut index = 0;
@@ -615,9 +607,19 @@ fn visual_index(
         }
         index += 1;
     }
-    // The panels come last, under a heading of their own.
-    match wanted {
-        Selection::Panel(panel) if panel < panels.len() => Some(index + 1 + panel),
-        _ => None,
-    }
+    // After every command row: the mods' panels under their heading, then the links under theirs.
+    let first = |kind: fn(&Selection) -> bool| choices.iter().position(kind);
+    let panels = choices
+        .iter()
+        .filter(|item| matches!(item, Selection::Panel(_)))
+        .count();
+    let (first, above) = match wanted {
+        Selection::Panel(_) => (first(|item| matches!(item, Selection::Panel(_)))?, 0),
+        Selection::Link(_) => (
+            first(|item| matches!(item, Selection::Link(_)))?,
+            if panels == 0 { 0 } else { panels + 1 },
+        ),
+        _ => return None,
+    };
+    Some(index + above + 1 + place.checked_sub(first)?)
 }

@@ -237,6 +237,8 @@ UNRELATED = {
                         "that backgrounds the app sees the links given up as before",
     "core_redial": "outside the checks: Herdr 2 auto-redial, polled from terminal_view.rs; its policy is off on a "
                    "Simulator launch with any YEBISU_ variable (launch_restore::qa_launch), so no edit-menu check reaches it",
+    "deep_link": "outside the checks: yebisu:// links (parity #1826), polled from app.rs; it does nothing until the system hands "
+                 "one over, which no edit-menu check does",
     "error": "crate error type; a break here fails the compile in the check job",
     "et": "outside the checks: the ET transport of Herdr 2, called from core/transport.rs, liveness.rs, suspend.rs and "
           "the Edit host sheet; it dials ET only for a host saved with an ET destination, which no edit-menu check saves",
@@ -475,6 +477,8 @@ class PathFilterTests(unittest.TestCase):
         names, dirs = menu_names_and_dirs()
         self.assertIn("settings_view", names)
         self.assertIn("handoff_clipboard", names)
+        # The menu's Paste asks for a copied file first.
+        self.assertIn("clipboard_file", names)
         self.assertIn("core", dirs)
         for name in names:
             with self.subTest(name=name):

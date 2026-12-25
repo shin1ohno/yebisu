@@ -226,6 +226,7 @@ impl Smoke {
     /// Sends `event`, or holds it behind a paste. Returns whether it was
     /// taken: what belongs after a refused event must not be sent.
     pub(crate) fn send_terminal(&mut self, event: GeneratedInput) -> bool {
+        self.find_jump = None;
         if self.find.is_some() || self.find_handoff.paused {
             return false;
         }

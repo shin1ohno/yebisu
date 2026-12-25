@@ -146,6 +146,22 @@ impl Smoke {
         self.open_herdr2_row(&row.host, &row.boot, row.generation, pane, cx)
     }
 
+    /// Opens what a row of a Herdr 2 host names.
+    pub(crate) fn tap_core_row(
+        &mut self,
+        host: &str,
+        boot: &str,
+        generation: u64,
+        target: CoreRow,
+        cx: &mut Context<Self>,
+    ) {
+        match self.open_herdr2_row(host, boot, generation, target, cx) {
+            Ok(()) => self.close_list_over_terminal(),
+            Err(error) => self.terminal.live.status = error.to_string(),
+        }
+        cx.notify();
+    }
+
     pub(crate) fn machine_row(
         &self,
         row: &MachineTerminal,

@@ -45,6 +45,8 @@ pub(crate) struct Live {
     pub navigation: Option<crate::board::Navigation>,
     /// Reader-side history survives coalescing and focus moving on again.
     pub observed_navigation: Option<(String, u64)>,
+    /// The last space Herdr said it made, by the request that asked for it.
+    pub created_space: Option<(String, String)>,
     pub dirty: bool,
     /// L66: the one `pane.link.resolve` in flight and Herdr's answer.
     pub link_resolve: crate::terminal_links::resolve::Mailbox,
@@ -99,6 +101,9 @@ impl Live {
             } => {
                 crate::find::adapter::receive(self, &request_id, &response);
                 crate::terminal_links::resolve::receive(self, &request_id, &response);
+                if let Some(id) = crate::shell::space_groups::created_space(&response) {
+                    self.created_space = Some((request_id.clone(), id));
+                }
                 if crate::shell::rename::RenameTicket::answer(
                     &mut self.rename,
                     &request_id,

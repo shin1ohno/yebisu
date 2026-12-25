@@ -589,6 +589,7 @@ impl Host {
                     }
                     if let Some((channel, pieces)) = paint {
                         for piece in pieces {
+                            std::thread::sleep(history.pause());
                             server.write_all(&encode(channel, Kind::Data, &piece)?)?;
                         }
                     } else if let Some(channel) = channel {

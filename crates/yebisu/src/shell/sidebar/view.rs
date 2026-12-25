@@ -31,6 +31,7 @@ use crate::{
         pane_map::{mini::space_maps, model::SpaceMaps},
         rename::{RenameAnchor, RenameObject},
         sidebar_list::{ListHost, ListRow, ListSpace, merge, sources, with_forwards},
+        space_groups::indented,
         style::{color, metric, radius, text, tint, weight},
     },
     terminal_view::TerminalView,
@@ -208,17 +209,17 @@ fn second_line(text: String) -> gpui::Div {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct Dot {
+pub(in crate::shell) struct Dot {
     pub(super) color: u32,
     pub(super) stroke: f32,
 }
 
 impl Dot {
-    fn filled(color: u32) -> Self {
+    pub(in crate::shell) fn filled(color: u32) -> Self {
         Self { color, stroke: 0. }
     }
 
-    fn draw(self) -> gpui::Div {
+    pub(in crate::shell) fn draw(self) -> gpui::Div {
         div()
             .size(px(metric::DOT))
             .flex_none()
@@ -252,14 +253,14 @@ pub(super) fn host_dot(link: HostLink) -> Dot {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct Badge {
+pub(in crate::shell) struct Badge {
     pub(super) ink: u32,
     pub(super) fill: Option<u32>,
     pub(super) outline: bool,
 }
 
 impl Badge {
-    pub(super) fn for_tag(tag: &str) -> Self {
+    pub(in crate::shell) fn for_tag(tag: &str) -> Self {
         if tag == "Error" {
             Self {
                 ink: color::RED,
@@ -275,7 +276,7 @@ impl Badge {
         }
     }
 
-    fn draw(self, name: &'static str) -> gpui::Div {
+    pub(in crate::shell) fn draw(self, name: &'static str) -> gpui::Div {
         div()
             .flex_none()
             .rounded(radius::of(radius::BADGE))
@@ -417,13 +418,15 @@ impl Smoke {
         let rows: Vec<ListRow> = with_forwards(merged, &self.forwards)
             .into_iter()
             .filter(|row| match row {
-                ListRow::Host(_) => true,
+                ListRow::Host(_) | ListRow::Group(_) => true,
                 // Not hidden by a collapsed host: a running forward stays in view.
                 ListRow::Forward(forward) => {
                     filter::matches(query, &format!("{} {}", forward.remote, forward.host))
                 }
                 ListRow::Space(space) => {
                     !self.shell.sidebar.host_collapsed(&space.host)
+                        && !(space.kind == HerdrKind::Herdr2
+                            && self.shell.hidden_spaces.hides(&space.host, &space.entry.id))
                         && filter::matches(query, &format!("{} {}", space.entry.name, space.host))
                 }
                 ListRow::Machine(terminal) => {
@@ -475,6 +478,7 @@ impl Smoke {
         // While a filter is set (also with results), the list says so and
         // offers to clear it, in the normal and the compact layout.
         list = list.children(self.render_filter_banner(cx));
+        let rows = self.group_sidebar_rows(rows, &query, cx);
         list = if inbox {
             list.children(self.inbox_groups(&hosts, &agents, cx))
         } else {
@@ -485,7 +489,10 @@ impl Smoke {
         };
         let menu = self.render_long_press_menu(cx);
         let agent_menu = self.render_agent_menu(cx);
-        list.children(menu).children(agent_menu).into_any_element()
+        list.children(menu)
+            .children(agent_menu)
+            .children(self.render_group_menu(cx))
+            .into_any_element()
     }
 
     /// The Hosts view: hosts, spaces and forwards, then AGENTS.
@@ -497,6 +504,7 @@ impl Smoke {
         families: Vec<FamilyRow>,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
+        let mut inside = 0;
         let mut first_forward = true;
         let maps = self.space_maps();
         for (row, more) in bounded(rows) {
@@ -508,7 +516,12 @@ impl Smoke {
                 }
                 ListRow::Space(space) => {
                     let key = (space.host.clone(), space.kind, space.entry.id.clone());
-                    list = list.child(self.space_row(&space, maps.get(&key), cx));
+                    let row = self.space_row(&space, maps.get(&key), cx);
+                    list = list.child(indented(&mut inside, row));
+                }
+                ListRow::Group(group) => {
+                    inside = group.shown;
+                    list = list.child(self.group_row(&group, cx));
                 }
                 ListRow::Machine(row) => {
                     list = list.child(self.machine_row(&row, more, cx));
@@ -979,20 +992,5 @@ impl Smoke {
             // Not read yet: it swipes from the next tick on.
             None => row,
         }
-    }
-
-    fn tap_core_row(
-        &mut self,
-        host: &str,
-        boot: &str,
-        generation: u64,
-        target: CoreRow,
-        cx: &mut Context<Self>,
-    ) {
-        match self.open_herdr2_row(host, boot, generation, target, cx) {
-            Ok(()) => self.close_list_over_terminal(),
-            Err(error) => self.terminal.live.status = error.to_string(),
-        }
-        cx.notify();
     }
 }

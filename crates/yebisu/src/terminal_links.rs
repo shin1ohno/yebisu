@@ -15,18 +15,24 @@ use crate::terminal::{HIDDEN, in_rect};
 use sheprd_client::protocol::{CellData, FrameData, PaneSurfaceFrame};
 use std::ops::Range;
 
+mod copy;
 mod hover;
-mod menu;
+mod list;
+pub(crate) mod menu;
 mod open;
 mod plain;
+mod preview;
 #[cfg(any(test, all(target_os = "ios", target_abi = "sim")))]
 pub(crate) mod qa;
 pub(crate) mod resolve;
+mod terminal;
 pub(crate) mod touch;
 mod wrap;
 
 use crate::handoff::cells::continuations;
+pub(crate) use copy::{all_shown, percent_decoded};
 pub(crate) use hover::Hover;
+pub(crate) use list::ScreenLink;
 pub(crate) use touch::UrlActions;
 
 /// `value` when it is a web address a tap may open: the check every link of
@@ -74,6 +80,9 @@ pub(crate) const UNMARKED: u16 = 1 << 15;
 pub(crate) enum Target {
     /// An `http` or `https` address with a host, exactly as shown or named.
     Web(String),
+    /// The address of another live Herdr 2 terminal of this host
+    /// (`terminal.rs`); reading a frame alone never gives it.
+    Terminal(String),
     /// A link that opens nothing here, and why.
     Refused(Refusal),
 }
@@ -85,6 +94,8 @@ pub(crate) enum Refusal {
     Scheme(String),
     /// A file path, or a `file:` address: the file is on the pane's host.
     Path,
+    /// A web address with a user name or password before its host.
+    Credentials,
     /// An explicit hyperlink whose target is no address this client reads.
     Malformed,
     /// A web address at a row edge whose end nothing proves: a Herdr 1
@@ -108,6 +119,9 @@ impl Refusal {
                 format!("Not opened: {scheme}: link · only http and https addresses open")
             }
             Self::Path => "Not opened: a file path is on the host · only web addresses open".into(),
+            Self::Credentials => {
+                "Not opened: the address has a user name or password in it".into()
+            }
             Self::Malformed => "Not opened: the link names no web address".into(),
             Self::Unproven => {
                 "Not opened: the address meets the line edge and may go on · Herdr cannot say where it ends".into()
@@ -129,7 +143,7 @@ pub(crate) struct Link {
     /// The rows below `row` that a wrapped link goes on to, with the columns
     /// it covers on each; empty for a link on one row.
     pub(crate) continued: Vec<(u16, Range<u16>)>,
-    /// Whether this web address meets a row edge where the terminal may have
+    /// Whether this address or path meets a row edge where the terminal may have
     /// wrapped it: read across rows, or running into the right edge of a row
     /// whose next row could go on with it. A Herdr 1 surface carries no
     /// soft-wrap flag, so there such an address is only a candidate and opens
@@ -238,7 +252,7 @@ fn link_cell(
 /// What an explicit hyperlink's target points at.
 fn explicit_target(destination: &str) -> Target {
     if let Some(url) = plain::web(destination) {
-        return Target::Web(url);
+        return plain::target(url);
     }
     // A drive letter is no scheme.
     if plain::windows_path(destination) && !destination.chars().any(char::is_control) {
@@ -332,8 +346,7 @@ fn text_link(
     // may not have wrapped; with them, every edge read was a proven wrap.
     let edge = found.open && !area.ends_line(*lines.rows.end());
     let cut = found.range.start == 0 && lines.cut_above;
-    let unproven =
-        matches!(found.target, Target::Web(_)) && (edge || cut || (!proven && segments.len() > 1));
+    let unproven = edge || cut || (!proven && segments.len() > 1);
     let mut segments = segments.into_iter();
     let (row, columns) = segments.next()?;
     Some(Link {

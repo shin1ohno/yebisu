@@ -435,7 +435,7 @@ fn close_kills_without_doc_set() {
 #[test]
 fn new_doc_space_appends_space() {
     let worker = worker(seeded("two-spaces"));
-    worker.send(Command::NewDocSpace);
+    worker.send(Command::NewDocSpace(1));
     let spaces = |worker: &Worker| {
         let (value, _) = worker.host.doc().doc();
         value["spaces"].as_array().cloned().unwrap_or_default()
@@ -452,7 +452,7 @@ fn new_doc_space_appends_space() {
 fn new_space_and_split_are_refused_where_nothing_can_be_written() {
     // Q6: no New space while the document is unreadable.
     let worker = worker(seeded("unreadable-root"));
-    worker.send(Command::NewDocSpace);
+    worker.send(Command::NewDocSpace(1));
     wait_until("the refusal", || {
         worker
             .live()
@@ -628,7 +628,7 @@ fn close_space_is_refused_where_nothing_can_be_written() {
 #[test]
 fn review_12341381717_no_key_or_saved_host_reaches_the_connected_machine() {
     let mut requests = Vec::new();
-    for command in [Command::NewTab, Command::NewDocSpace] {
+    for command in [Command::NewTab, Command::NewDocSpace(1)] {
         let worker = worker_on("sam@lab.home.local", seeded("two-spaces"));
         worker.send(command);
         wait_until("the layout is written", || {
@@ -714,7 +714,7 @@ fn issue_510_a_deleted_folder_stops_no_new_tab_pane_or_space() {
         value["spaces"].as_array().map_or(0, Vec::len)
     };
     let before = count(&three);
-    three.send(Command::NewDocSpace);
+    three.send(Command::NewDocSpace(1));
     wait_until("a new space", || count(&three) == before + 1);
     healthy(&three, "New space");
 

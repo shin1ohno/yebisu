@@ -80,11 +80,17 @@ fn replace<F: Files>(
 /// with the extension `damaged`, so that it can still be looked at.
 pub(crate) fn set_aside(path: &Path) -> io::Result<PathBuf> {
     let aside = path.with_extension("damaged");
-    Disk.rename(path, &aside)?;
-    if let Some(directory) = path.parent() {
-        Disk.sync_directory(directory)?;
-    }
+    set_aside_as(path, &aside)?;
     Ok(aside)
+}
+
+/// The same under the name `aside`, for a store that keeps more than one.
+pub(crate) fn set_aside_as(path: &Path, aside: &Path) -> io::Result<()> {
+    Disk.rename(path, aside)?;
+    match path.parent() {
+        Some(directory) => Disk.sync_directory(directory),
+        None => Ok(()),
+    }
 }
 
 #[cfg(test)]

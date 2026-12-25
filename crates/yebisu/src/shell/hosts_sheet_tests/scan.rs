@@ -94,13 +94,14 @@ fn mismatch_shows_both_fingerprints() {
 
 #[test]
 fn issue_100_a_changed_key_names_the_way_out_and_stays_refused() {
-    let mut state = HostsSheetState::default();
-    state.open_add(SheetMode::Open, HOST);
-    let session = state.add.as_mut().unwrap_or_else(|| panic!("sheet"));
-    session.notice = Some(Notice::Mismatch {
+    let mut state = scanning_state();
+    state.observe(&Ok(Reply::Mismatch {
+        target: HOST.into(),
+        options: Default::default(),
         expected: "SHA256:EXPECTED".into(),
         seen: "SHA256:SEEN".into(),
-    });
+    }));
+    let session = state.add.as_mut().unwrap_or_else(|| panic!("sheet"));
     let text = session
         .notice
         .as_ref()
@@ -116,7 +117,9 @@ fn issue_100_a_changed_key_names_the_way_out_and_stays_refused() {
     }
     // No promise for a key that changes on every connection.
     assert!(text.contains("new key each time"), "{text}");
-    assert!(!session.flow.can_trust());
+    assert_eq!(session.flow.step, AddHostStep::Address);
+    assert!(!session.flow.can_trust() && !session.flow.begin_trust());
+    assert!(!session.can_sign_in(), "signed in past a changed key");
     assert!(!session.notice.as_ref().is_some_and(Notice::offers_retry));
 }
 

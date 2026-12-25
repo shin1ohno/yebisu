@@ -16,6 +16,8 @@ pub(crate) enum Selection {
     Telnet,
     /// The mod at this place of `Smoke::mod_entries`.
     Panel(usize),
+    /// A link on the screen, by its place in the session's list.
+    Link(u16),
 }
 
 /// A mod's panel in the palette: it opens or closes like a command.
@@ -133,6 +135,11 @@ pub(super) fn counts(rows: &[Action]) -> (usize, usize) {
     let total = commands.clone().count();
     let available = commands.filter(|row| row.available).count();
     (available, total)
+}
+
+/// Whether `label` has every word of `query`, given in lower case.
+pub(super) fn matches_words(label: &str, query: &str) -> bool {
+    score(label, query) > 0
 }
 
 fn score(label: &str, query: &str) -> u8 {

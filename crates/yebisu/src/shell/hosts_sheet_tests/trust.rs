@@ -3,7 +3,7 @@ use crate::shell::add_host::AddHostStep;
 use sheprd_client::ssh::{HostKeyFingerprint, NewHostKey};
 use std::path::PathBuf;
 
-fn pending_key() -> NewHostKey {
+pub(super) fn pending_key() -> NewHostKey {
     NewHostKey::fixture_for_tests(
         PathBuf::from("known_hosts"),
         vec![HostKeyFingerprint {

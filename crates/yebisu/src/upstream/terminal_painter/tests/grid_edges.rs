@@ -160,3 +160,35 @@ fn selection_fill_is_the_canvas_tint(cx: &mut TestAppContext) {
             .any(|quad| quad.background == canvas_tint.into())
     );
 }
+
+/// Neovim sets DECSCUSR 1 to 6: a block, an underline and a bar, each
+/// blinking and steady.
+#[gpui::test]
+fn review_12581314086_the_cursor_takes_the_shape_a_program_asks_for(cx: &mut TestAppContext) {
+    let (_, cx) = cx.add_window_view(|_, _| Empty);
+    let tint: Background = rgba((Theme::default().cursor << 8) | 0x80).into();
+    for (shape, x, y, width, height) in [
+        (0, 10., 0., 10., 40.),
+        (1, 10., 0., 10., 40.),
+        (2, 10., 0., 10., 40.),
+        (3, 10., 38., 10., 2.),
+        (4, 10., 38., 10., 2.),
+        (5, 10., 0., 2., 40.),
+        (6, 10., 0., 2., 40.),
+    ] {
+        let mut frame = row(&[0x101419; 3], 0);
+        frame.cursor = Some(sheprd_client::protocol::CursorState {
+            x: 1,
+            y: 0,
+            visible: true,
+            shape,
+        });
+        let quads = paint_row(cx, frame, vec![], (0., 10.));
+        let cursors: Vec<_> = quads.iter().filter(|q| q.background == tint).collect();
+        assert_eq!(cursors.len(), 1, "shape {shape}");
+        let scale = cx.update(|window, _| window.scale_factor());
+        let expected =
+            Bounds::new(point(px(x), px(8. + y)), size(px(width), px(height))).scale(scale);
+        assert_eq!(cursors[0].bounds, expected, "shape {shape}");
+    }
+}

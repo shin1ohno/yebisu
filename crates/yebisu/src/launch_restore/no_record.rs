@@ -23,7 +23,7 @@ impl Smoke {
         if self.shell.hosts_sheet.add.is_some() {
             return;
         }
-        let automatic = self.terminal.reconnect.automatic;
+        let automatic = self.launch_dials();
         self.observation.record(serde_json::json!({
             "kind": "launch-default", "automatic": automatic,
             "hosts": self.setup.hosts.len(),
