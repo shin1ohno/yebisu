@@ -46,7 +46,7 @@ mod asker;
 mod book;
 mod connection;
 mod keep;
-mod presence;
+pub(super) mod presence;
 mod status;
 pub mod transcript;
 mod turn_end;

@@ -48,6 +48,10 @@ Question text is sealed to each device's key before it leaves the hub for Apple.
 - **A waiting hook instead of typed keys for Claude Code**: the answer goes to
   the output of the one process that asked. It cannot reach another question.
   Keys typed into a terminal reach whatever has the focus at that moment.
+- **A second client instead of a hook for Codex**: Codex runs its hooks before
+  it draws the prompt, so a waiting hook would hide it. Its shared app server
+  takes one answer per request from any client
+  ([bell-codex.md](bell-codex.md)).
 - **No key of its own for `unlocked`**: a button pressed on the watch under a
   mirrored notice runs in the iPhone app while the iPhone is locked, where a
   stricter key would fail. A modified app could therefore claim `unlocked`.

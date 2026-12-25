@@ -224,7 +224,7 @@ monotonic clock.
 | Source | Channel | Proof of `applied` |
 |---|---|---|
 | `claude_hook` | the output of the one hook process that Claude Code started for this permission request | the session's transcript names a hook with this decision as the source of the call's decision, or `PostToolUse` follows a decision nobody else could have made |
-| `codex` | the response to one server request of the Codex app server | `serverRequest/resolved` for that request |
+| `codex` | the response to one server request on one connection to the Codex app server | `serverRequest/resolved` for that request, and what follows agrees: the call ran or was declined, or the thread's file has these answers |
 | `herdr` | none; its questions can be answered at the terminal only | – |
 
 - That the channel took the bytes proves nothing: Claude Code reads the output of a hook that has lost, too.

@@ -1,0 +1,297 @@
+//! One request of the app server on its way to the devices and back.
+
+use super::{
+    Context,
+    outcome::{Call, Wanted},
+    seats::{self, Seat},
+    session_file::Mark,
+    wire::Id,
+};
+use crate::{
+    herdr::directory::Seen,
+    source::{
+        AgentKey, Channel, Episode, HandOff, SourceEvent, SourceName, claude::presence::Terminal,
+        herdr::Claim,
+    },
+};
+use serde_json::Value;
+use std::path::{Path, PathBuf};
+use tokio::{
+    sync::oneshot,
+    task::spawn_blocking,
+    time::{Duration, Instant},
+};
+use yebisu_bell_core::{
+    agent::codex::{self, Prepared, Request, Responder},
+    desk::{Closed, HandOver},
+};
+
+const SOURCE: SourceName = SourceName::Codex;
+/// The result must be there before the origin gives up, which is after five
+/// seconds.
+pub(super) const RESULT: Duration = Duration::from_millis(4_500);
+
+/// What is known of a thread when it asks.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Home {
+    pub folder: PathBuf,
+    /// The thread's file.
+    pub file: Option<PathBuf>,
+}
+
+pub(super) struct Question {
+    pub id: Id,
+    pub thread: String,
+    pub turn: String,
+    pub item: String,
+    pub call: Call,
+    pub episode: Episode,
+    pub seen_mono_ms: u64,
+    pub stage: Stage,
+    /// When the server said that it was answered, by whomever.
+    pub resolved: Option<Instant>,
+}
+
+pub(super) enum Stage {
+    /// Being understood; nobody has heard of it.
+    Studied,
+    /// Understood, behind an earlier one that is not. Questions are told in the
+    /// order in which they were asked.
+    Ready(Box<Study>),
+    Open(Box<Open>),
+    /// An answer was taken. Whether a terminal still shows the question is
+    /// looked up once more; nothing has been sent.
+    Checked(Taken),
+    Sent(Taken),
+    /// Over for the devices. The request itself may still wait, and must not
+    /// be taken for a new one when it is sent again.
+    Over,
+}
+
+pub(super) struct Open {
+    /// `None` once the origin has given the question up.
+    pub answer: Option<oneshot::Receiver<HandOff>>,
+    pub responder: Responder,
+    /// The programs that may show it. Empty when only a terminal can answer
+    /// because there was none in the first place.
+    pub seats: Vec<Seat>,
+    pub since: Instant,
+    /// Kept until the question is over.
+    pub claims: Vec<Claim>,
+}
+
+pub(super) struct Taken {
+    pub done: oneshot::Sender<HandOver>,
+    pub result: Value,
+    pub wanted: Wanted,
+    pub until: Instant,
+    /// The prompt is still drawn until the agent has taken the answer.
+    pub _claims: Vec<Claim>,
+}
+
+/// A request that was understood, with everything that is asked only once.
+pub(super) struct Study {
+    pub prepared: Prepared,
+    pub seats: Vec<Seat>,
+    pub agent: Option<AgentKey>,
+    pub claims: Vec<Claim>,
+    pub attended: bool,
+    pub lifetime_ms: u64,
+}
+
+pub(super) async fn study(
+    context: Context,
+    request: Request,
+    thread: String,
+    home: Home,
+    changes: Option<Value>,
+) -> Option<Study> {
+    let lifetime_ms = request
+        .resolves_itself_after_ms()
+        .map_or(context.lifetime_ms, |ms| ms.min(context.lifetime_ms));
+    let policy = context.policy.clone();
+    let folder = home.folder.to_string_lossy().into_owned();
+    // It can carry a patch of megabytes.
+    let prepared = spawn_blocking(move || {
+        let context = codex::Context {
+            folder: &folder,
+            changes: changes.as_ref(),
+        };
+        codex::prepare(&request, &policy, context)
+    });
+    // The server passes on what a client said; the system resolves links.
+    let folder = tokio::fs::canonicalize(&home.folder).await;
+    let folder = folder.unwrap_or(home.folder);
+    let seats = seats::around((context.seats)().await.unwrap_or_default(), &folder);
+    let panes = panes(&context, &thread, &folder);
+    // Two programs in one folder cannot be told apart from here.
+    let agent = match panes.as_slice() {
+        [pane] if pane.session.as_ref() == Some(&thread) || seats.len() == 1 => {
+            Some(pane.key.clone())
+        }
+        _ => None,
+    };
+    let attended = match seats.as_slice() {
+        [seat] => match Terminal::of(seat.pid).await {
+            Some(terminal) => terminal.is_attended().await,
+            None => false,
+        },
+        _ => false,
+    };
+    // Before the question is told: the Herdr source sees the same agents wait
+    // and could only say that they do.
+    let claims = panes.into_iter().map(|pane| context.claims.claim(pane.key));
+    Some(Study {
+        claims: claims.collect(),
+        prepared: prepared.await.ok()?,
+        seats,
+        agent,
+        attended,
+        lifetime_ms,
+    })
+}
+
+/// The terminals of Herdr's servers that may show the thread.
+fn panes(context: &Context, thread: &str, folder: &Path) -> Vec<Seen> {
+    let servers = context.directory.subscribe();
+    let servers = servers.borrow();
+    let codex = servers
+        .values()
+        .flat_map(|server| &server.agents)
+        .filter(|seen| seen.name == "codex");
+    // Herdr's integration for Codex, where it is installed, names the thread.
+    let named = codex
+        .clone()
+        .find(|seen| seen.session.as_deref() == Some(thread));
+    match named {
+        Some(seen) => vec![seen.clone()],
+        None => codex
+            .filter(|seen| seen.folder.as_deref() == Some(folder))
+            .cloned()
+            .collect(),
+    }
+}
+
+impl Study {
+    /// The events that make the question known, and what is kept of it.
+    /// Without anybody to show it, or without words that fit, it can only be
+    /// looked at.
+    pub(super) fn open(
+        self,
+        episode: Episode,
+        seen_mono_ms: u64,
+        folder: PathBuf,
+    ) -> ([SourceEvent; 2], Open) {
+        let answerable = self.prepared.responder.is_answerable() && !self.seats.is_empty();
+        let (channel, answer) = if answerable {
+            let (channel, answer) = oneshot::channel();
+            (Channel::Once(channel), Some(answer))
+        } else {
+            (Channel::TerminalOnly, None)
+        };
+        let asked = SourceEvent::Asked {
+            source: SOURCE,
+            episode,
+            agent: self.agent,
+            ask: Box::new(self.prepared.ask),
+            channel,
+            seen_mono_ms,
+            lifetime_ms: self.lifetime_ms,
+            attended: self.attended,
+        };
+        let folder = SourceEvent::Folder {
+            source: SOURCE,
+            episode,
+            folder,
+        };
+        let open = Open {
+            answer,
+            responder: self.prepared.responder,
+            seats: self.seats,
+            since: Instant::now(),
+            claims: self.claims,
+        };
+        ([asked, folder], open)
+    }
+}
+
+/// The last look before an answer leaves.
+pub(super) struct Check {
+    /// Whether the same programs can still show the question.
+    pub shown: bool,
+    /// Where the thread's file will tell what was answered.
+    pub mark: Option<Mark>,
+}
+
+pub(super) async fn check(
+    look: seats::Look,
+    seats: Vec<Seat>,
+    file: Option<PathBuf>,
+    home: PathBuf,
+) -> Check {
+    let mark = async { Mark::of(file?, home).await };
+    let (now, mark) = tokio::join!(look(), mark);
+    Check {
+        // A system that does not tell is no reason to run a command unseen.
+        shown: now.is_some_and(|now| seats::all_there(&seats, &now)),
+        mark,
+    }
+}
+
+impl Question {
+    pub(super) fn ended(&self, how: Closed) -> SourceEvent {
+        SourceEvent::Ended {
+            source: SOURCE,
+            episode: self.episode,
+            how,
+        }
+    }
+
+    pub(super) fn went_on(&self, seen_mono_ms: u64) -> SourceEvent {
+        SourceEvent::Resumed {
+            source: SOURCE,
+            episode: self.episode,
+            seen_mono_ms,
+        }
+    }
+
+    /// Ends whatever stage it is in, with the word for the origin if it still
+    /// needs one. `how` is why no device can answer it any more.
+    pub(super) fn give_up(&mut self, how: Closed) -> Option<SourceEvent> {
+        match std::mem::replace(&mut self.stage, Stage::Over) {
+            Stage::Open(open) => {
+                let ended = self.ended(how);
+                let late = open.answer.and_then(|mut answer| {
+                    answer.close();
+                    answer.try_recv().ok()
+                });
+                match late {
+                    // It came at the same moment, and nothing was sent.
+                    Some(HandOff { done, .. }) => {
+                        let _ = done.send(unsent(how));
+                        None
+                    }
+                    None => Some(ended),
+                }
+            }
+            Stage::Checked(taken) => {
+                let _ = taken.done.send(unsent(how));
+                None
+            }
+            Stage::Sent(taken) => {
+                let _ = taken.done.send(HandOver::Unknown);
+                None
+            }
+            Stage::Studied | Stage::Ready(_) | Stage::Over => None,
+        }
+    }
+}
+
+/// The end of an answer that never left. When nobody was faster, there is no
+/// outcome of its own for that, and unknown makes a person look.
+fn unsent(how: Closed) -> HandOver {
+    match how {
+        Closed::AnsweredAtTerminal => HandOver::Lost,
+        _ => HandOver::Unknown,
+    }
+}

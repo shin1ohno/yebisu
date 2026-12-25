@@ -60,3 +60,8 @@ tokio = { version = "1", features = ["test-util"] }
 [[example]]
 name = "hook_program"
 path = "tests/hook_support/program.rs"
+
+# Follows a real Codex for tests/codex_support/lab.py.
+[[example]]
+name = "codex_program"
+path = "tests/codex_support/program.rs"

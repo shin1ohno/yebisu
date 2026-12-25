@@ -4,6 +4,7 @@
 
 pub mod claude;
 pub mod claude_adapter;
+pub mod codex;
 pub mod herdr;
 
 use std::path::PathBuf;
