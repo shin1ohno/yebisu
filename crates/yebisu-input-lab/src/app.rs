@@ -68,6 +68,10 @@ impl Surface {
     pub const fn digits(self) -> bool {
         matches!(self, Self::Forward)
     }
+    /// Whether a job can hold its fields.
+    pub const fn has_a_job(self) -> bool {
+        matches!(self, Self::Hosts)
+    }
     /// Whether `field` opens with text (`field_opens_with` of the app), and
     /// then whether that is selected. The first field of the host form is left
     /// empty here, to have one of each kind side by side.
@@ -150,6 +154,9 @@ pub struct App {
     pub command_is_control: bool,
     /// The language of the input source that composes.
     pub tongue: Tongue,
+    /// A job works with the text of the host form, whose fields take none
+    /// until it is done.
+    pub busy: bool,
     /// Some fields hold text when they open.
     pub filled: bool,
     /// A hardware keyboard is attached.
@@ -179,6 +186,7 @@ impl Default for App {
             option_is_alt: false,
             command_is_control: false,
             tongue: Tongue::Japanese,
+            busy: false,
             filled: false,
             hardware: true,
             menu: false,
@@ -216,6 +224,11 @@ impl App {
     }
     pub fn is_open(&self, surface: Surface) -> bool {
         self.open.iter().any(|open| open.surface == surface)
+    }
+
+    /// Whether a job holds the fields of `surface`.
+    pub fn is_held(&self, surface: Surface) -> bool {
+        self.busy && surface.has_a_job()
     }
 
     /// The place that shows the cursor.

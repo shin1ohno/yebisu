@@ -158,7 +158,9 @@ impl<M: Machine> Sim<M> {
                 let shown = cursor.is_some() && cursor == self.app.cursor();
                 // After a stall it can come before UIKit was told.
                 let told = !self.uikit.queue.contains(&Job::Marker);
-                if self.uikit.source == Source::Syllables && free && shown && told && !digits {
+                let held = self.ghost.held.is_some();
+                let korean = self.uikit.source == Source::Syllables && !digits && !held;
+                if korean && free && shown && told {
                     self.ghost.joins();
                 }
                 if source && free && shown && told {

@@ -33,6 +33,8 @@ pub enum Group {
     Command,
     /// Fields that hold text when they open.
     Filled,
+    /// A job that holds the fields of a form.
+    Job,
     /// The app's prefix key.
     Prefix,
     /// Space, and in Pinyin the comma.
@@ -63,7 +65,7 @@ pub enum Group {
 }
 
 impl Group {
-    pub const ALL: [Self; 23] = [
+    pub const ALL: [Self; 24] = [
         Self::Held,
         Self::Keys,
         Self::Others,
@@ -72,6 +74,7 @@ impl Group {
         Self::Option,
         Self::Command,
         Self::Filled,
+        Self::Job,
         Self::Prefix,
         Self::Words,
         Self::Compose,
@@ -102,6 +105,7 @@ impl Group {
             ) => Self::Keys,
             Step::Press(Key::Tab | Key::Function) => Self::Others,
             Step::ReportAll => Self::Releases,
+            Step::Job | Step::JobDone => Self::Job,
             Step::Detach | Step::Attach => Self::Keyboard,
             Step::Press(Key::Accent | Key::Quote) => Self::Accent,
             Step::Press(Key::Option | Key::AltDead) => Self::Option,
