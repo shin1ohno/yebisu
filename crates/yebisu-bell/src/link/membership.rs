@@ -94,7 +94,8 @@ pub struct Joined {
     awaits_first: bool,
     /// The vouchers that count now, and the nonces of those that never will again
     /// because their watches were revoked.
-    vouched: Vec<Vouched>,
+    #[serde(default)]
+    watches: Vec<Vouched>,
     gone: Vec<String>,
 }
 
@@ -266,7 +267,7 @@ impl Membership {
             awaits_first: usable.is_empty(),
             trusted: trusted.collect(),
             revoked: Vec::new(),
-            vouched: Vec::new(),
+            watches: Vec::new(),
             gone: Vec::new(),
         };
         {
@@ -329,9 +330,9 @@ impl Membership {
         }
         accepted.extend(joined.take_endorsed(listed));
         let vouched = joined.vouched(listed);
-        let before_that = std::mem::replace(&mut joined.vouched, vouched);
+        let before_that = std::mem::replace(&mut joined.watches, vouched);
         let new = joined
-            .vouched
+            .watches
             .iter()
             .filter(|one| !before_that.contains(one));
         accepted.extend(new.map(|one| Accepted {
@@ -340,9 +341,13 @@ impl Membership {
             by: one.watch.by,
         }));
         for old in before_that {
-            if !joined.vouched.contains(&old) {
+            if !joined.watches.contains(&old) {
                 joined.gone.push(old.nonce);
-                joined.forget(vec![old.watch]);
+                let watch = old.watch;
+                let is_back = |one: &Vouched| one.watch.device == watch.device;
+                if !joined.watches.iter().any(is_back) {
+                    joined.forget(vec![watch]);
+                }
             }
         }
         let many = joined.gone.len().saturating_sub(MAX_GONE);
@@ -503,7 +508,7 @@ impl Joined {
             || listed
                 .voucher
                 .as_ref()
-                .is_some_and(|voucher| self.vouched.iter().any(|one| one.nonce == voucher.nonce))
+                .is_some_and(|voucher| self.watches.iter().any(|one| one.nonce == voucher.nonce))
     }
 
     /// The vouchers on the hub's list that a phone trusted here has signed.
@@ -561,3 +566,7 @@ impl From<super::Why> for Refused {
         Self::Refused(why)
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests;
