@@ -77,3 +77,39 @@ fn the_script_is_valid_python() {
         .unwrap_or_else(|e| panic!("python3: {e}"));
     assert!(checked.success());
 }
+
+/// A host with many folders runs one `git` at a time, in one command: a burst
+/// of lookups would take the process slots other programs there need.
+#[cfg(unix)]
+#[test]
+fn issue_2151_thirty_folders_are_looked_up_one_at_a_time() -> Result<(), Box<dyn std::error::Error>>
+{
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = std::env::temp_dir().join(format!("yebisu-names-{}", std::process::id()));
+    std::fs::create_dir_all(&dir)?;
+    let (git, log) = (dir.join("git"), dir.join("log"));
+    let _ = std::fs::remove_file(&log);
+    // `git -C <folder> rev-parse --show-toplevel`: its top is the folder.
+    std::fs::write(
+        &git,
+        format!(
+            "#!/bin/sh\necho start >> '{log}'\nsleep 0.02\necho end >> '{log}'\necho \"$2\"\n",
+            log = log.display()
+        ),
+    )?;
+    std::fs::set_permissions(&git, std::fs::Permissions::from_mode(0o755))?;
+    let folders = (0..30)
+        .map(|n| format!("/work/project-{n:02}"))
+        .collect::<Vec<_>>();
+    let path = std::env::var("PATH").unwrap_or_default();
+    let answer = std::process::Command::new("sh")
+        .args(["-c", &command(&folders)])
+        .env("PATH", format!("{}:{path}", dir.display()))
+        .output()?;
+    let ran = std::fs::read_to_string(&log)?;
+    std::fs::remove_dir_all(&dir)?;
+    assert!(answer.status.success(), "{answer:?}");
+    assert_eq!(parse(&answer.stdout).len(), folders.len());
+    assert_eq!(ran, "start\nend\n".repeat(folders.len()), "lookups overlap");
+    Ok(())
+}
