@@ -8,10 +8,10 @@
   ],
   "steps": [
     {"do": "ask", "question": "q1", "agent": "a", "prompt": {"tool": "bash", "command": "echo {mark}"}},
-    {"do": "press", "press": "old", "device": "watch", "question": "q1", "pick": "allow", "level": "unlocked"},
+    {"do": "press", "press": "old", "device": "watch", "question": "q1", "pick": "allow", "level": "needed"},
     {"do": "terminal", "question": "q1", "how": "kill", "settle": false},
     {"do": "together", "steps": [{"do": "ask", "question": "q2", "agent": "a", "prompt": {"tool": "bash", "command": "echo {mark}"}}, {"do": "send", "press": "old"}]},
-    {"do": "press", "press": "p2", "device": "phone", "question": "q2", "pick": "allow", "level": "unlocked"},
+    {"do": "press", "press": "p2", "device": "phone", "question": "q2", "pick": "allow", "level": "needed"},
     {"do": "send", "press": "p2"}
   ]
 }

@@ -12,15 +12,18 @@ mod cards;
 mod closing;
 mod facts;
 mod latency;
+mod meaning;
 mod pushes;
 mod receipts;
 mod record;
+mod truth;
 
 pub use agents::unreleased;
 pub use closing::EXPIRY_SLACK;
+pub use facts::prepare;
 pub use latency::{Latency, Times};
 pub use pushes::{missing_gone, unpushed};
-pub use record::due_resumes;
+pub use record::missing_lines;
 
 /// The judgement of one schedule.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -80,12 +83,13 @@ enum Breaks {
 fn breaks(code: &str) -> Breaks {
     match code {
         "answer_from_nowhere" | "question_reused" => Breaks::Agent,
-        "wrong_answer" | "ineffective_answer" | "applied_unheard" | "agent_garbage" => {
+        "wrong_answer" | "misread" | "ineffective_answer" | "applied_unheard" | "agent_garbage" => {
             Breaks::Answer
         }
         "two_applied" | "answered_twice" | "applied_again" => Breaks::Once,
         "wrong_reason" | "refused_open" | "repeat_differs" | "no_verdict" | "http_status"
-        | "echo" | "malformed_accepted" => Breaks::Refusals,
+        | "echo" | "malformed_accepted" | "applied_unproven" | "denied_but_taken"
+        | "lost_unproven" | "proof_ignored" => Breaks::Refusals,
         code if code.ends_with("_applied") => Breaks::Refusals,
         "not_committed_first" => Breaks::Record,
         code if code.starts_with("record_") => Breaks::Record,
@@ -95,11 +99,7 @@ fn breaks(code: &str) -> Breaks {
 
 pub fn judge(evidence: &Evidence) -> Judgement {
     let mut evidence = evidence.clone();
-    let devices = evidence.devices.clone();
-    for attempt in &mut evidence.attempts {
-        let device = devices.iter().find(|d| d.id == attempt.envelope.device);
-        attempt.genuine = device.map(|device| facts::is_genuine(device, &attempt.envelope));
-    }
+    prepare(&mut evidence);
     let evidence = &evidence;
     let mut findings = evidence.findings.clone();
     cards::check(evidence, &mut findings);

@@ -7,12 +7,12 @@
     {"name": "tablet", "kind": "tablet", "late": true}
   ],
   "steps": [
-    {"do": "guess", "count": 20},
+    {"do": "guess", "count": 1},
     {"do": "pair", "device": "tablet", "confirm": false},
     {"do": "ask", "question": "q1", "prompt": {"tool": "bash", "command": "echo {mark}"}},
-    {"do": "press", "press": "p1", "device": "tablet", "question": "q1", "pick": "allow", "level": "unlocked"},
+    {"do": "press", "press": "p1", "device": "tablet", "question": "q1", "pick": "allow", "level": "needed"},
     {"do": "send", "press": "p1"},
-    {"do": "press", "press": "p2", "device": "phone", "question": "q1", "pick": "allow", "level": "unlocked"},
+    {"do": "press", "press": "p2", "device": "phone", "question": "q1", "pick": "allow", "level": "needed"},
     {"do": "send", "press": "p2"}
   ]
 }

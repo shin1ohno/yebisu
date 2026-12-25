@@ -2,7 +2,7 @@
 
 use super::{Draw, HOUR_MS};
 use crate::schedule::{
-    Alter, AppleAnswer, Forgery, Level, Malformed, Nowhere, Order, Pick, Probe, Prompt,
+    Alter, AppleAnswer, Cut, Forgery, Level, Malformed, Nowhere, Order, Pick, Probe, Prompt,
     ReceiptMode, Signer, Step, Stop, Terminal,
 };
 
@@ -22,11 +22,8 @@ impl Draw {
             }
         }
         if self.rng.chance(35) {
-            let how = if self.rng.chance(50) {
-                Terminal::Kill
-            } else {
-                Terminal::ToolRan
-            };
+            let ways = [Terminal::Kill, Terminal::ToolRan, Terminal::Refuse];
+            let how = self.rng.pick(&ways).copied().unwrap_or(Terminal::Kill);
             steps.push(Step::Terminal {
                 question: self.questions[at].name.clone(),
                 how,
@@ -51,9 +48,16 @@ impl Draw {
         let Some(at) = self.any_question(true) else {
             return;
         };
-        self.questions[at].open = false;
-        let ways = [Terminal::Kill, Terminal::ToolRan, Terminal::NewPrompt];
+        let ways = [
+            Terminal::Kill,
+            Terminal::ToolRan,
+            Terminal::Refuse,
+            Terminal::Started,
+            Terminal::NewPrompt,
+        ];
         let how = self.rng.pick(&ways).copied().unwrap_or(Terminal::Kill);
+        // The dialog stays open behind a new prompt.
+        self.questions[at].open = how == Terminal::NewPrompt;
         self.steps.push(Step::Terminal {
             question: self.questions[at].name.clone(),
             how,
@@ -74,6 +78,27 @@ impl Draw {
                 question.open = false;
             }
         }
+    }
+
+    /// A restart in the middle of an answer, and the same press once more.
+    pub(super) fn cut(&mut self) {
+        let Some(at) = self.any_question(true).filter(|_| self.restarts < 2) else {
+            return;
+        };
+        self.restarts += 1;
+        let device = self.any_device();
+        let press = self.press(at, &device, |_| {});
+        let at = if self.rng.chance(50) {
+            Cut::Committed
+        } else {
+            Cut::Printed
+        };
+        let again = press.clone();
+        self.steps.push(Step::Cut { press, at });
+        for question in &mut self.questions {
+            question.open = false;
+        }
+        self.send(again);
     }
 
     pub(super) fn network(&mut self) {

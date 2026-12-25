@@ -51,9 +51,37 @@ pub fn read(state: &Path) -> Result<(Vec<Line>, Vec<String>)> {
     Ok((lines, broken))
 }
 
-/// Files and sockets below `directory` that somebody else on the host could
-/// open. The contract wants 0700 for the directory and 0600 for every file.
-pub fn readable_by_others(directory: &Path) -> Result<Vec<String>> {
+/// Removes what a start that failed may have written.
+pub fn forget(state: &Path) -> Result<()> {
+    let path = state.join("record");
+    match std::fs::remove_dir_all(&path) {
+        Err(source) if source.kind() != std::io::ErrorKind::NotFound => Err(Error::File {
+            action: "remove",
+            path,
+            source,
+        }),
+        _ => Ok(()),
+    }
+}
+
+/// What somebody else on the host could open: the state directory, which must
+/// be 0700, and the files and sockets in it, which must be 0600. The modes of
+/// directories inside do not matter; nobody gets there.
+pub fn readable_by_others(state: &Path) -> Result<Vec<String>> {
+    use std::os::unix::fs::PermissionsExt as _;
+    let metadata = std::fs::metadata(state).map_err(|source| Error::File {
+        action: "look at",
+        path: state.to_owned(),
+        source,
+    })?;
+    let mut found = open_files(state)?;
+    if metadata.permissions().mode() & 0o077 != 0 {
+        found.insert(0, "the state directory".to_owned());
+    }
+    Ok(found)
+}
+
+fn open_files(directory: &Path) -> Result<Vec<String>> {
     use std::os::unix::fs::PermissionsExt as _;
     let error = |source| Error::File {
         action: "list",
@@ -68,7 +96,7 @@ pub fn readable_by_others(directory: &Path) -> Result<Vec<String>> {
             continue;
         };
         if metadata.is_dir() {
-            found.extend(readable_by_others(&entry.path())?);
+            found.extend(open_files(&entry.path())?);
         } else if metadata.permissions().mode() & 0o077 != 0 {
             found.push(entry.file_name().to_string_lossy().into_owned());
         }

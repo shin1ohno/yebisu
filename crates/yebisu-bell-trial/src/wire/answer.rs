@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use super::frame::{Frame, unhex};
+use super::frame::{Frame, hex, sha256, unhex};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Answer {
@@ -49,6 +49,13 @@ impl Answer {
                 .text(&self.surface)
                 .done(),
         )
+    }
+}
+
+impl Answer {
+    /// The record's `content`: it names the press without telling it.
+    pub fn content(&self) -> Option<String> {
+        self.signed_bytes().map(|bytes| hex(&sha256(&bytes)))
     }
 }
 

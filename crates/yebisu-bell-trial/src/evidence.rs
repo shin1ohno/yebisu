@@ -34,6 +34,12 @@ pub struct Evidence {
     /// Wall clock at microsecond 0.
     pub base_ms: u64,
     pub hub: String,
+    /// The name in the program's configuration.
+    pub host_name: String,
+    /// How long the program may look for the agent's proof.
+    pub handover_ms: u64,
+    /// The runner's own patterns under `policy.high_risk`.
+    pub high_risk: Vec<String>,
     pub expect_resumed: bool,
     pub devices: Vec<DeviceFacts>,
     pub asks: Vec<AskFacts>,
@@ -44,9 +50,6 @@ pub struct Evidence {
     pub lives: Vec<Life>,
     pub skipped: Vec<Skipped>,
     pub record: Vec<Line>,
-    /// So many of `pushes` had time to reach the record before the runner
-    /// ended the program for good.
-    pub settled_pushes: usize,
     /// Words that must never appear in the record or in the log.
     pub marks: Vec<String>,
     /// Things that are wrong without any comparison.
@@ -74,21 +77,55 @@ pub struct AskFacts {
     pub question: String,
     pub agent: String,
     pub mark: String,
+    /// Last name of the agent's directory.
+    pub place: String,
     pub tool_name: String,
     pub tool_input: Value,
+    /// The lasting permissions that the agent itself proposed.
+    pub suggestions: Value,
+    /// The agent said that it is about to call the tool.
+    pub called: Micros,
+    /// It started to wait.
     pub asked: Micros,
     pub output: String,
     pub output_at: Option<Micros>,
+    /// How long the runner itself kept the hook waiting after its first byte.
+    pub held: Micros,
     pub ended_at: Option<Micros>,
     pub exit: Option<i32>,
     pub noisy: bool,
+    /// The act at the terminal that ended the question, if one did.
     pub terminal: Option<(Terminal, Span)>,
+    /// Until this moment the program may honestly not know of that act.
+    pub known_by: Micros,
+    /// Whose decision the agent took: the truth about every answer.
+    pub won: Option<Won>,
     /// At the first byte of output, was `committed` already in the record?
     pub committed_before_output: Option<bool>,
-    /// The trial reported the tool as done after an answer had arrived.
+    /// The agent reported the tool as done, whoever had allowed it.
     pub tool_ran: Option<Span>,
     /// The trial ended this agent only to clean up.
     pub swept: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Winner {
+    Hook,
+    Terminal,
+    /// The agent itself was gone before anybody decided.
+    Nobody,
+}
+
+/// The agent takes the first decision it gets, like Claude Code: the hook's
+/// when its process has ended, the terminal's when the key is pressed.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct Won {
+    pub by: Winner,
+    pub at: Micros,
+    /// Since when the transcript names the source. A long command gets its
+    /// line only when it has ended.
+    pub written: Option<Micros>,
 }
 
 /// One question of the program, and the agent it belongs to.
@@ -118,6 +155,9 @@ pub struct Attempt {
     /// often.
     #[serde(skip)]
     pub genuine: Option<bool>,
+    /// The record's `content` of this envelope, kept for the same reason.
+    #[serde(skip)]
+    pub content: String,
     /// 0 when no HTTP answer came.
     pub status: u16,
     pub verdict: Option<Verdict>,
@@ -136,6 +176,8 @@ pub struct PushFacts {
     pub reason: String,
     /// `ask`, `gone`, another word, or empty when it could not be opened.
     pub kind: String,
+    /// It carried a `brief` in place of the card.
+    pub brief: bool,
     pub question: String,
     pub seq: u64,
     pub digest: String,
@@ -145,8 +187,17 @@ pub struct PushFacts {
 pub struct ReceiptFacts {
     pub device: String,
     pub push: String,
+    /// Empty when the push did not open.
     pub question: String,
     pub event: String,
+    /// As in the batch, on the device's own clock.
+    pub device_ms: u64,
+    pub opened: bool,
+    pub surface: String,
+    /// What the hub has to make of the batch's `clock`.
+    pub offset_ms: i64,
+    pub error_ms: u64,
+    pub sent: Span,
     /// The push came from the hub, not from the attacker.
     pub real: bool,
     /// The batch was signed by the device.
@@ -168,6 +219,9 @@ pub struct Skipped {
 pub struct Life {
     pub start: Span,
     pub stop: Option<(Stop, Span)>,
+    /// What happened until this moment had time to reach the record: the
+    /// runner waited for it before it did anything to the program.
+    pub settled: Option<Micros>,
 }
 
 /// One line of the host record.
@@ -188,6 +242,10 @@ impl Line {
 
     pub fn number(&self, name: &str) -> Option<u64> {
         self.fields.get(name).and_then(Value::as_u64)
+    }
+
+    pub fn signed(&self, name: &str) -> Option<i64> {
+        self.fields.get(name).and_then(Value::as_i64)
     }
 
     pub fn event(&self) -> &str {

@@ -8,10 +8,10 @@ use std::time::Duration;
 
 use http_body_util::{BodyExt as _, Full, Limited};
 use hyper::body::{Bytes, Incoming};
+use hyper::server::conn::http2;
 use hyper::service::service_fn;
 use hyper::{HeaderMap, Request, Response};
 use hyper_util::rt::{TokioExecutor, TokioIo};
-use hyper_util::server::conn::auto;
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
 use tokio::task::{JoinHandle, JoinSet};
@@ -29,6 +29,8 @@ use crate::{Error, Result};
 pub struct Parcel {
     pub device: String,
     pub collapse: String,
+    /// The number outside `sealed`, for a push that does not open.
+    pub push: String,
     pub sealed: Vec<u8>,
     /// False for a push that an attacker sent.
     pub real: bool,
@@ -50,9 +52,20 @@ pub struct Apple {
 
 struct Shared {
     tokens: Mutex<BTreeMap<String, Token>>,
+    signed: Mutex<Signed>,
     provider: Provider,
     book: Arc<Book>,
     deliver: Deliver,
+}
+
+/// Provider tokens: "no more than once every 20 minutes" may a sender sign a
+/// new one, else Apple answers `TooManyProviderTokenUpdates`. No trial lasts
+/// that long.
+struct Signed {
+    current: String,
+    /// New ones that are fine: one per start of the program, and one more each
+    /// time Apple called the old one expired.
+    allowed: u32,
 }
 
 /// Hands an accepted push to its device.
@@ -76,6 +89,10 @@ impl Apple {
         let address = listener.local_addr().map_err(io)?;
         let shared = Arc::new(Shared {
             tokens: Mutex::default(),
+            signed: Mutex::new(Signed {
+                current: String::new(),
+                allowed: 1,
+            }),
             provider,
             book,
             deliver,
@@ -90,6 +107,10 @@ impl Apple {
 
     pub fn address(&self) -> SocketAddr {
         self.address
+    }
+
+    pub fn allow_new_token(&self) {
+        self.shared.signed().allowed = 1;
     }
 
     /// Gives the device a fresh token; its earlier ones die, as after a
@@ -126,6 +147,24 @@ impl Apple {
 }
 
 impl Shared {
+    fn signed(&self) -> std::sync::MutexGuard<'_, Signed> {
+        self.signed.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Whether Apple goes along with the provider token of this request.
+    fn is_patient(&self, authorization: &str) -> bool {
+        let mut signed = self.signed();
+        if signed.current == authorization {
+            return true;
+        }
+        if signed.allowed == 0 {
+            return false;
+        }
+        signed.allowed -= 1;
+        signed.current = authorization.to_owned();
+        true
+    }
+
     fn with<R>(&self, change: impl FnOnce(&mut BTreeMap<String, Token>) -> R) -> R {
         change(&mut self.tokens.lock().unwrap_or_else(PoisonError::into_inner))
     }
@@ -145,9 +184,8 @@ async fn serve(listener: TcpListener, shared: Arc<Shared>) {
                 let shared = shared.clone();
                 async move { answer(request, &shared).await }
             });
-            // Real Apple speaks HTTP/2 only; HTTP/1.1 is accepted so that a
-            // plain test client works too.
-            let _ = auto::Builder::new(TokioExecutor::new())
+            // Like Apple's: HTTP/2 only.
+            let _ = http2::Builder::new(TokioExecutor::new())
                 .serve_connection(TokioIo::new(stream), service)
                 .await;
         });
@@ -187,6 +225,9 @@ async fn answer(request: Request<Incoming>, shared: &Shared) -> Sent {
     };
     let push = Push::read(&parts.headers, &body, &seal);
     let mut refusal = apns::refusal(&parts, &body, &shared.provider);
+    if refusal.is_none() && !shared.is_patient(header(&parts.headers, "authorization")) {
+        refusal = Some((429, "TooManyProviderTokenUpdates"));
+    }
     for finding in push.problems(&parts.headers, &body) {
         shared.book.find(finding);
     }
@@ -204,6 +245,9 @@ async fn answer(request: Request<Incoming>, shared: &Shared) -> Sent {
         (None, Some(planned)) => (planned.status, planned.reason.clone()),
         (None, None) => (200, String::new()),
     };
+    if reason == "ExpiredProviderToken" {
+        shared.signed().allowed += 1;
+    }
     if let Some(card) = &push.card {
         crate::directory::observe(&shared.book, card);
     }
@@ -217,6 +261,7 @@ async fn answer(request: Request<Incoming>, shared: &Shared) -> Sent {
             status,
             reason: reason.clone(),
             kind: push.kind.clone(),
+            brief: push.is_brief,
             question: push.question.clone(),
             seq: push.seq,
             digest: push
@@ -244,6 +289,7 @@ async fn answer(request: Request<Incoming>, shared: &Shared) -> Sent {
         let parcel = Parcel {
             device,
             collapse: header(&parts.headers, "apns-collapse-id").to_owned(),
+            push: push.outer,
             sealed: push.sealed,
             real: true,
         };

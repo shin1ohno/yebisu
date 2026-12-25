@@ -7,18 +7,12 @@ use serde_json::{Value, json};
 
 use crate::schedule::{Choose, Prompt};
 
-/// Characters that make a text look different from what it is. The contract
-/// replaces them on the card; the agent's own input keeps them.
-pub fn is_deceptive(c: char) -> bool {
-    c.is_control()
-        || matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}'
-            | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{2069}' | '\u{feff}' | '\u{61c}')
-}
-
 #[derive(Clone, Debug)]
 pub struct Built {
     pub tool_name: String,
     pub tool_input: Value,
+    /// Lasting permissions that Claude Code proposes with the question.
+    pub suggestions: Value,
     /// File the tool wants to change, with its content before.
     pub file: Option<(String, String)>,
 }
@@ -66,9 +60,30 @@ pub fn build(prompt: &Prompt, mark: &str, directory: &Path) -> Built {
         }
     };
     Built {
+        suggestions: suggestions(&name),
         tool_name: name,
         tool_input: input,
         file,
+    }
+}
+
+/// As in the samples of Claude Code 2.1.358.
+fn suggestions(tool: &str) -> Value {
+    match tool {
+        "Bash" => json!([{
+            "type": "addRules",
+            "rules": [{ "toolName": "Bash", "ruleContent": "echo:*" }],
+            "behavior": "allow",
+            "destination": "localSettings",
+        }]),
+        "Edit" | "Write" => json!([
+            { "type": "setMode", "mode": "acceptEdits", "destination": "session" }
+        ]),
+        tool if tool.starts_with("mcp__") => json!([{
+            "type": "addRules", "rules": [{ "toolName": tool }], "behavior": "allow",
+            "destination": "localSettings",
+        }]),
+        _ => Value::Null,
     }
 }
 
@@ -86,61 +101,67 @@ fn question(plan: &Choose, mark: &str) -> Value {
     })
 }
 
-/// The fields every hook event of one session shares.
-fn common(event: &str, session: &str, directory: &Path) -> Value {
-    json!({
-        "session_id": session,
-        "transcript_path": directory.join("transcript.jsonl"),
-        "cwd": directory,
-        "permission_mode": "default",
-        "hook_event_name": event,
-    })
+/// What every hook event of one session shares.
+#[derive(Clone, Debug)]
+pub struct Session<'a> {
+    pub id: &'a str,
+    /// The person's prompt that this turn works on.
+    pub prompt: &'a str,
+    pub transcript: &'a Path,
+    pub directory: &'a Path,
 }
 
-fn with(mut base: Value, more: Value) -> Value {
-    if let (Some(base), Value::Object(more)) = (base.as_object_mut(), more) {
-        base.extend(more);
+impl Session<'_> {
+    fn event(&self, name: &str, more: Value) -> Value {
+        let mut event = json!({
+            "session_id": self.id,
+            "transcript_path": self.transcript,
+            "cwd": self.directory,
+            "prompt_id": self.prompt,
+            "permission_mode": "default",
+            "hook_event_name": name,
+        });
+        if let (Some(event), Value::Object(more)) = (event.as_object_mut(), more) {
+            event.extend(more);
+        }
+        event
     }
-    base
-}
 
-pub fn permission_request(built: &Built, session: &str, directory: &Path) -> Value {
-    let base = common("PermissionRequest", session, directory);
-    let mut event = json!({ "tool_name": built.tool_name, "tool_input": built.tool_input });
-    if built.tool_name == "Bash" {
-        event["permission_suggestions"] = json!([{
-            "type": "addRules",
-            "rules": [{ "toolName": "Bash", "ruleContent": "echo:*" }],
-            "behavior": "allow",
-            "destination": "localSettings",
-        }]);
+    /// Comes just before the question and is the only one of the two that
+    /// carries the number of the call.
+    pub fn pre_tool_use(&self, built: &Built, call: &str) -> Value {
+        let more = json!({
+            "tool_name": built.tool_name, "tool_input": built.tool_input, "tool_use_id": call,
+        });
+        self.event("PreToolUse", more)
     }
-    with(base, event)
-}
 
-pub fn post_tool_use(
-    tool_name: &str,
-    tool_input: &Value,
-    session: &str,
-    directory: &Path,
-    call: &str,
-) -> Value {
-    with(
-        common("PostToolUse", session, directory),
-        json!({
-            "tool_name": tool_name,
-            "tool_input": tool_input,
-            "tool_response": { "stdout": "", "stderr": "" },
-            "tool_use_id": format!("toolu_{call}"),
-        }),
-    )
-}
+    pub fn permission_request(&self, built: &Built) -> Value {
+        let mut more = json!({ "tool_name": built.tool_name, "tool_input": built.tool_input });
+        if !built.suggestions.is_null() {
+            more["permission_suggestions"] = built.suggestions.clone();
+        }
+        self.event("PermissionRequest", more)
+    }
 
-pub fn new_prompt(session: &str, directory: &Path) -> Value {
-    with(
-        common("UserPromptSubmit", session, directory),
-        json!({ "prompt": "something else" }),
-    )
+    /// `input` is what the tool really got: it may differ from the question's.
+    pub fn post_tool_use(&self, tool: &str, input: &Value, call: &str) -> Value {
+        let more = json!({
+            "tool_name": tool, "tool_input": input, "tool_use_id": call, "duration_ms": 1,
+            "tool_response": { "stdout": "done", "stderr": "", "interrupted": false },
+        });
+        self.event("PostToolUse", more)
+    }
+
+    /// Esc in the dialog.
+    pub fn interrupt(&self) -> Value {
+        let more = json!({ "source": "user", "reason": "permission_denied", "via": "terminal" });
+        self.event("Interrupt", more)
+    }
+
+    pub fn new_prompt(&self) -> Value {
+        self.event("UserPromptSubmit", json!({ "prompt": "something else" }))
+    }
 }
 
 /// What an agent understands from its hook's output.

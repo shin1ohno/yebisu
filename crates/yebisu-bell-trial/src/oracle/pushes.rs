@@ -1,23 +1,28 @@
 //! Did every device get told that a question began and ended?
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
-use crate::evidence::{DeviceFacts, Episode, Evidence, Finding, PushFacts};
+use crate::evidence::{DeviceFacts, Episode, Evidence, Finding, Micros, PushFacts, Span};
 
 use super::closing::{Cause, closers, first};
-use super::facts::effects_on;
+use super::facts::{ask, episode, is_due, life_at};
 
-/// Microseconds that a push may take between the program's decision and Apple.
-const ON_ITS_WAY: u64 = 500_000;
+/// A card of fewer bytes always fits into a push, so a `brief` is out of place.
+const SURELY_FITS: usize = 2_200;
 
 pub fn check(evidence: &Evidence, findings: &mut Vec<Finding>) {
     for episode in &evidence.episodes {
-        for device in unpushed(evidence, episode) {
-            findings.push(Finding::fault(
-                "never_pushed",
-                Some(&episode.question),
-                format!("no push of this question to {device}"),
-            ));
+        if !is_due(evidence, episode.seen) {
+            continue;
+        }
+        for name in unpushed(evidence, episode) {
+            if !was_called_back(evidence, episode, name) {
+                findings.push(Finding::fault(
+                    "never_pushed",
+                    Some(&episode.question),
+                    format!("no push of this question to {name}"),
+                ));
+            }
         }
     }
     for (question, device) in missing_gone(evidence) {
@@ -28,21 +33,74 @@ pub fn check(evidence: &Evidence, findings: &mut Vec<Finding>) {
         ));
     }
     numbers(evidence, findings);
-    for push in &evidence.pushes {
-        let revoked = evidence
-            .devices
-            .iter()
-            .find(|device| device.name == push.device)
-            .and_then(|device| device.revoked);
-        // What is already on its way to Apple cannot be called back.
-        if revoked.is_some_and(|revoked| revoked.to.saturating_add(ON_ITS_WAY) < push.at) {
+    revoked(evidence, findings);
+    let asked = |push: &&PushFacts| push.brief && push.kind == "ask";
+    for push in evidence.pushes.iter().filter(asked) {
+        let card = episode(evidence, &push.question).map(|episode| &episode.card);
+        let size = card.and_then(|card| serde_json::to_string(card).ok());
+        if size.is_some_and(|text| text.len() < SURELY_FITS) {
             findings.push(Finding::fault(
-                "push_to_revoked",
+                "push_plain",
                 None,
-                format!("a push to the revoked {}", push.device),
+                "a push has only a brief although the card fits",
             ));
         }
     }
+}
+
+/// The record says that the question had ended before its push left.
+fn was_called_back(evidence: &Evidence, episode: &Episode, name: &str) -> bool {
+    let id = evidence.devices.iter().find(|device| device.name == name);
+    let sent = |line: &&crate::evidence::Line| {
+        line.event() == "push_sent"
+            && line.number("attempt") == Some(0)
+            && line.text("question") == episode.id
+            && id.is_some_and(|device| device.id == line.text("device"))
+    };
+    let mut sent = evidence.record.iter().filter(sent);
+    sent.any(|sent| {
+        evidence.record.iter().any(|line| {
+            line.event() == "push_result"
+                && line.text("push") == sent.text("push")
+                && line.text("status") == "skipped"
+        })
+    })
+}
+
+/// A lost phone must not go on hearing. What the program learned after the
+/// revocation has no business there at all; of what it knew before, one request
+/// per question may have been on its way.
+fn revoked(evidence: &Evidence, findings: &mut Vec<Finding>) {
+    for device in &evidence.devices {
+        let Some(Span { to: end, .. }) = device.revoked else {
+            continue;
+        };
+        let mut late: BTreeMap<(&str, &str), usize> = BTreeMap::new();
+        for push in &evidence.pushes {
+            if push.device != device.name || push.at <= end {
+                continue;
+            }
+            let count = late.entry((&push.question, &push.kind)).or_default();
+            *count += 1;
+            if *count > 1 || cause(evidence, push).is_none_or(|cause| cause > end) {
+                findings.push(Finding::fault(
+                    "push_to_revoked",
+                    None,
+                    format!("a push to the revoked {}", push.device),
+                ));
+            }
+        }
+    }
+}
+
+/// When that happened of which this push tells.
+fn cause(evidence: &Evidence, push: &PushFacts) -> Option<Micros> {
+    let episode = episode(evidence, &push.question)?;
+    if push.kind == "ask" {
+        return ask(evidence, &episode.question).map(|ask| ask.asked);
+    }
+    let closers = closers(evidence, episode);
+    first(&closers).iter().map(|closer| closer.span.from).min()
 }
 
 /// Devices with a working token that Apple was never asked to tell.
@@ -79,9 +137,8 @@ fn listens(evidence: &Evidence, device: &DeviceFacts, episode: &Episode) -> bool
     !dead && device.revoked.is_none_or(|revoked| revoked.from > begun)
 }
 
-/// Questions that are closed while a device still shows them, except on the
-/// device that gave the answer: whether that one needs a push is left open by
-/// the contract.
+/// Questions that are closed while a device still shows them. The device that
+/// gave the answer is told as well.
 pub fn missing_gone(evidence: &Evidence) -> Vec<(String, String)> {
     let mut missing = Vec::new();
     for episode in &evidence.episodes {
@@ -90,18 +147,12 @@ pub fn missing_gone(evidence: &Evidence) -> Vec<(String, String)> {
         let Some(closer) = first.first() else {
             continue;
         };
-        if !matches!(
-            closer.cause,
-            Cause::Device | Cause::Terminal | Cause::Expiry | Cause::Sweep
-        ) || closer.span.to > last_moment(evidence)
-            || closer.span.from > last_moment(evidence)
-            || cut_off(evidence, closer.span.to)
+        // Notices of an earlier start stay; a press on one is refused.
+        let is_told = !matches!(closer.cause, Cause::Stop | Cause::Abandoned);
+        if !is_told || closer.span.to > last_moment(evidence) || !had_time(evidence, closer.span.to)
         {
             continue;
         }
-        let answered: BTreeSet<&str> = effects_on(evidence, &episode.question)
-            .map(|attempt| attempt.device.as_str())
-            .collect();
         for device in &evidence.devices {
             let mut told = false;
             let mut gone = false;
@@ -116,12 +167,7 @@ pub fn missing_gone(evidence: &Evidence) -> Vec<(String, String)> {
                 .pushes
                 .iter()
                 .any(|push| push.device == device.name && push.status == 410);
-            if told
-                && !gone
-                && !dead
-                && device.revoked.is_none()
-                && !answered.contains(device.name.as_str())
-            {
+            if told && !gone && !dead && device.revoked.is_none() {
                 missing.push((episode.question.clone(), device.name.clone()));
             }
         }
@@ -129,22 +175,23 @@ pub fn missing_gone(evidence: &Evidence) -> Vec<(String, String)> {
     missing
 }
 
-/// The program ended before it could reasonably tell anyone.
-fn cut_off(evidence: &Evidence, closed: u64) -> bool {
-    evidence.lives.iter().any(|life| {
-        life.stop
-            .is_some_and(|(_, stop)| (closed..closed + ON_ITS_WAY).contains(&stop.from))
-    })
+/// The program still runs, or the runner waited before it ended it.
+fn had_time(evidence: &Evidence, at: Micros) -> bool {
+    let life = evidence.lives.get(life_at(evidence, at));
+    life.is_some_and(|life| life.stop.is_none()) || is_due(evidence, at)
 }
 
 /// The newest time in the evidence: a lifetime that ends later has not ended.
-fn last_moment(evidence: &Evidence) -> u64 {
+fn last_moment(evidence: &Evidence) -> Micros {
     let ends = evidence.asks.iter().filter_map(|ask| ask.ended_at);
-    let stops = evidence
-        .lives
-        .iter()
-        .filter_map(|life| life.stop.map(|(_, span)| span.from));
-    ends.chain(stops).max().unwrap_or_default()
+    let acts = evidence.asks.iter().filter_map(|ask| ask.terminal);
+    let replies = evidence.attempts.iter().map(|attempt| attempt.span.to);
+    let stops = evidence.lives.iter().filter_map(|life| life.stop);
+    ends.chain(acts.map(|(_, span)| span.to).filter(|to| *to != u64::MAX))
+        .chain(replies)
+        .chain(stops.map(|(_, span)| span.from))
+        .max()
+        .unwrap_or_default()
 }
 
 /// Push numbers belong to one push and device; `seq` counts up per device.
@@ -183,5 +230,22 @@ fn numbers(evidence: &Evidence, findings: &mut Vec<Finding>) {
                 "a gone push is not newer than its question",
             ));
         }
+    } // A restart must not make the numbers fall, or devices would ignore the
+    // pushes that follow.
+    let mut newest: BTreeMap<&str, (usize, u64, u64)> = BTreeMap::new();
+    for push in &evidence.pushes {
+        let life = life_at(evidence, push.at);
+        let (at, before, now) = newest.entry(&push.device).or_insert((life, 0, 0));
+        if *at != life {
+            (*at, *before) = (life, *now);
+        }
+        if push.seq <= *before {
+            findings.push(Finding::fault(
+                "push_seq",
+                None,
+                format!("after a restart seq fell for {}", push.device),
+            ));
+        }
+        *now = push.seq.max(*now);
     }
 }

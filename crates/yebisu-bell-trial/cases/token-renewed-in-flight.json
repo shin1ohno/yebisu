@@ -12,7 +12,7 @@
     {"do": "token", "device": "phone"},
     {"do": "pause", "ms": 600},
     {"do": "ask", "question": "q2", "prompt": {"tool": "bash", "command": "echo {mark}"}},
-    {"do": "press", "press": "p1", "device": "phone", "question": "q2", "pick": "allow", "level": "unlocked"},
+    {"do": "press", "press": "p1", "device": "phone", "question": "q2", "pick": "allow", "level": "needed"},
     {"do": "send", "press": "p1"}
   ]
 }

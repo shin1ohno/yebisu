@@ -24,8 +24,9 @@ pub enum Error {
         #[source]
         source: std::io::Error,
     },
-    #[error("the program did not become ready: {0}")]
-    NotReady(&'static str),
+    /// `log` is the last line the program wrote before it had any question.
+    #[error("the program did not become ready: {why}; the end of its log: {log}")]
+    NotReady { why: &'static str, log: String },
     #[error("pairing failed: {0}")]
     Pairing(&'static str),
     #[error("{what} took longer than {seconds} s")]

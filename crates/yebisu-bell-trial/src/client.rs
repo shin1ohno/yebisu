@@ -11,7 +11,7 @@ use hyper::client::conn::http1::{self, SendRequest};
 use hyper::{Method, Request};
 use hyper_util::rt::TokioIo;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
-use rustls::client::verify_server_cert_signed_by_trust_anchor;
+use rustls::client::{verify_server_cert_signed_by_trust_anchor, verify_server_name};
 use rustls::crypto::{CryptoProvider, verify_tls12_signature, verify_tls13_signature};
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::server::ParsedCertificate;
@@ -28,7 +28,7 @@ use crate::{Error, Result};
 
 /// Larger than any answer the contract allows, so that a too long one is seen
 /// as too long and not as cut.
-const LONGEST: usize = 1024 * 1024;
+const LONGEST: usize = 2 * 1024 * 1024;
 
 pub struct Client {
     address: SocketAddr,
@@ -50,6 +50,7 @@ impl Drop for Ready {
     }
 }
 
+#[derive(Clone)]
 pub struct Call<'a> {
     pub method: Method,
     pub path: &'a str,
@@ -89,6 +90,8 @@ impl<'a> Call<'a> {
 pub struct Reply {
     pub status: u16,
     pub body: Vec<u8>,
+    /// Seconds after which the hub wants to be asked again.
+    pub retry_after: Option<u64>,
 }
 
 impl Reply {
@@ -99,10 +102,17 @@ impl Reply {
     pub fn json(&self) -> Option<Value> {
         serde_json::from_slice(&self.body).ok()
     }
+
+    /// How long to wait before the same bytes are sent again; `None` when this
+    /// is the answer. The contract names these four statuses.
+    pub fn pause(&self) -> Option<Duration> {
+        matches!(self.status, 408 | 429 | 503 | 504)
+            .then(|| Duration::from_secs(self.retry_after.unwrap_or(1).min(15)))
+    }
 }
 
 impl Client {
-    /// `pin` is SHA-256 of the authority's certificate or of its public key.
+    /// `pin` is SHA-256 of the authority's certificate.
     /// `None` accepts every certificate; it is used only to see whether the
     /// program is up, and nothing secret is sent then.
     pub fn new(address: SocketAddr, pin: Option<[u8; 32]>, limit: Duration) -> Result<Self> {
@@ -155,6 +165,20 @@ impl Client {
     pub async fn call(&self, call: Call<'_>) -> Result<Reply> {
         self.ready().await?.call(call).await
     }
+
+    /// The same for somebody honest, who waits when the hub asks for it: all
+    /// devices of a trial share one address and so its limits.
+    pub async fn patient(&self, call: Call<'_>) -> Result<Reply> {
+        let mut reply = self.call(call.clone()).await?;
+        for _ in 0..3 {
+            let Some(pause) = reply.pause() else {
+                break;
+            };
+            tokio::time::sleep(pause).await;
+            reply = self.call(call.clone()).await?;
+        }
+        Ok(reply)
+    }
 }
 
 impl Ready {
@@ -171,13 +195,21 @@ impl Ready {
         let exchange = async {
             let response = self.sender.send_request(request).await?;
             let status = response.status().as_u16();
+            let retry_after = response
+                .headers()
+                .get("retry-after")
+                .and_then(|value| value.to_str().ok()?.parse().ok());
             let body = Limited::new(response.into_body(), LONGEST)
                 .collect()
                 .await
                 .map_err(|_| Error::TooLong(LONGEST))?
                 .to_bytes()
                 .to_vec();
-            Ok(Reply { status, body })
+            Ok(Reply {
+                status,
+                body,
+                retry_after,
+            })
         };
         within(self.limit, "an HTTP call", exchange).await
     }
@@ -202,38 +234,29 @@ struct Pinned {
     provider: Arc<CryptoProvider>,
 }
 
-impl Pinned {
-    fn matches(&self, certificate: &CertificateDer<'_>, pin: &[u8; 32]) -> bool {
-        sha256(certificate) == *pin
-            || ParsedCertificate::try_from(certificate)
-                .is_ok_and(|parsed| sha256(&parsed.subject_public_key_info()) == *pin)
-    }
-}
-
 impl ServerCertVerifier for Pinned {
     fn verify_server_cert(
         &self,
         end_entity: &CertificateDer<'_>,
         intermediates: &[CertificateDer<'_>],
-        _server_name: &ServerName<'_>,
+        server_name: &ServerName<'_>,
         _ocsp_response: &[u8],
         now: UnixTime,
     ) -> std::result::Result<ServerCertVerified, rustls::Error> {
         let Some(pin) = &self.pin else {
             return Ok(ServerCertVerified::assertion());
         };
-        if self.matches(end_entity, pin) {
-            return Ok(ServerCertVerified::assertion());
-        }
         let refused = rustls::Error::InvalidCertificate(CertificateError::UnknownIssuer);
         let authority = intermediates
             .iter()
-            .find(|certificate| self.matches(certificate, pin))
+            .find(|certificate| sha256(certificate) == *pin)
             .ok_or(refused)?;
         let mut roots = RootCertStore::empty();
         roots.add(authority.clone())?;
+        let certificate = ParsedCertificate::try_from(end_entity)?;
+        verify_server_name(&certificate, server_name)?;
         verify_server_cert_signed_by_trust_anchor(
-            &ParsedCertificate::try_from(end_entity)?,
+            &certificate,
             &roots,
             intermediates,
             now,

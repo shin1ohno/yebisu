@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::{Error, Result};
 
@@ -20,26 +20,16 @@ pub struct Profile {
     pub hook: Vec<String>,
     /// Extra environment of every process that is started.
     pub env: BTreeMap<String, String>,
-    /// Content of `apns/config.json`; `{key_id}`, `{team_id}`, `{topic}`.
-    pub apns_config: Value,
-    /// Body of `PUT /v1/push`; `{token}`.
-    pub push_body: Value,
-    /// Body of `POST /v1/session/challenge`; `{device}`.
-    pub challenge_body: Value,
-    /// Fields under the session signature, in order: `hub`, `device`,
-    /// `challenge` (the decoded bytes) or `challenge_text`.
-    pub session_signed: Vec<String>,
-    /// Body of `POST /v1/session`; `{device}`, `{challenge}`, `{signature}`.
-    pub session_body: Value,
-    /// Names of fields in the hub's replies.
-    pub challenge_field: String,
-    pub token_field: String,
-    pub claim_field: String,
-    pub digits_field: String,
     pub topic: String,
-    /// Name of a setting under `[trial]` that gives a question's lifetime in
+    /// Name of the setting under `[trial]` that gives a question's lifetime in
     /// milliseconds. Without it a schedule with expiry takes over a minute.
     pub lifetime_key: Option<String>,
+    /// Patterns for `policy.high_risk`; one schedule asks for a call that only
+    /// they call dangerous.
+    pub high_risk: Vec<String>,
+    /// How long the program may wait for the agent's own words about who
+    /// decided. The contract says 5 s.
+    pub handover_ms: u64,
     /// Demand a `resumed` line after the agent reported a finished tool.
     pub expect_resumed: bool,
     pub ready_ms: u64,
@@ -60,27 +50,16 @@ impl Default for Profile {
             revoke: words(&["revoke", "{device}"]),
             hook: words(&["hook", "claude"]),
             env: BTreeMap::new(),
-            apns_config: json!({
-                "key_id": "{key_id}", "team_id": "{team_id}", "topic": "{topic}"
-            }),
-            push_body: json!({ "v": 1, "environment": "production", "alert": "{token}" }),
-            challenge_body: json!({ "v": 1, "device": "{device}" }),
-            session_signed: words(&["hub", "device", "challenge"]),
-            session_body: json!({
-                "v": 1, "device": "{device}", "challenge": "{challenge}",
-                "signature": "{signature}"
-            }),
-            challenge_field: "challenge".to_owned(),
-            token_field: "token".to_owned(),
-            claim_field: "claim".to_owned(),
-            digits_field: "digits".to_owned(),
             topic: "com.shin1ohno.yebisu.phone".to_owned(),
-            lifetime_key: None,
+            lifetime_key: Some("lifetime_ms".to_owned()),
+            high_risk: words(&["trial-launch * now"]),
+            handover_ms: 5_000,
             expect_resumed: true,
             ready_ms: 10_000,
             visible_ms: 5_000,
             settle_ms: 3_000,
-            call_ms: 10_000,
+            // The program may take 20 s before it says `undecided`.
+            call_ms: 25_000,
         }
     }
 }

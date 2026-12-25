@@ -1,29 +1,36 @@
 //! A pretended Claude Code: starts the hook program as a child, writes the
-//! event to it and keeps every byte that comes back. These bytes are the truth
-//! about what the agent received.
+//! event to it and keeps every byte that comes back. Like the real one it takes
+//! the first decision it gets, the hook's or the terminal's, and writes into its
+//! transcript whose it was. What it took is the truth about every answer; that
+//! the hook printed something is not.
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::Value;
-use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWriteExt as _};
-use tokio::process::Command;
-use tokio::sync::{Notify, mpsc};
+use tokio::io::AsyncWriteExt as _;
+use tokio::process::{Child, Command};
+use tokio::sync::{Notify, mpsc, oneshot};
 use tokio::task::JoinHandle;
 
-use crate::blocking::blocking;
 use crate::book::Book;
-use crate::evidence::{AskFacts, Finding, Span};
+use crate::evidence::{AskFacts, Finding, Span, Winner, Won};
 use crate::program::Launcher;
-use crate::prompts::{Built, Heard, hear, permission_request, post_tool_use};
-use crate::record;
+use crate::prompts::{Built, Session};
 use crate::schedule::Terminal;
+use crate::transcript::{Call, Transcript};
+use crate::wire::frame::{hex, uuid};
+use crate::wire::keys::random;
+use crate::world::locked;
 use crate::{Error, Result};
 
-const LONGEST_OUTPUT: usize = 256 * 1024;
+mod waiter;
 
+use waiter::{Order, Waiter};
+
+/// The session of one agent and where it runs.
 pub struct Place {
     pub launcher: Launcher,
     pub hook: Vec<String>,
@@ -31,16 +38,175 @@ pub struct Place {
     /// Directory of this agent.
     pub directory: PathBuf,
     pub session: String,
+    pub transcript: Transcript,
+    prompt: Mutex<String>,
+}
+
+impl Place {
+    pub fn new(
+        launcher: Launcher,
+        hook: Vec<String>,
+        state: PathBuf,
+        directory: PathBuf,
+    ) -> Result<Self> {
+        let session = uuid(&random()?);
+        Ok(Self {
+            launcher,
+            hook,
+            state,
+            transcript: Transcript::new(&directory, &session),
+            directory,
+            session,
+            prompt: Mutex::new(uuid(&random()?)),
+        })
+    }
+
+    fn session<'a>(&'a self, prompt: &'a str) -> Session<'a> {
+        Session {
+            id: &self.session,
+            prompt,
+            transcript: self.transcript.path(),
+            directory: &self.directory,
+        }
+    }
+
+    fn prompt(&self) -> String {
+        locked(&self.prompt, |prompt| prompt.clone())
+    }
+
+    fn hook(&self) -> Command {
+        let mut command = self.launcher.command(&self.hook);
+        command
+            .current_dir(&self.directory)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        command
+    }
+
+    /// Runs a hook event that must return at once and say nothing.
+    async fn report(&self, event: &Value, book: &Book) -> Result<()> {
+        let mut child = self.hook().spawn().map_err(hook_failed)?;
+        feed(&mut child, event).await?;
+        let output = tokio::time::timeout(Duration::from_secs(5), child.wait_with_output()).await;
+        let quiet = matches!(output, Ok(Ok(output))
+            if output.status.success() && output.stdout.is_empty());
+        if !quiet {
+            let name = event["hook_event_name"].as_str().unwrap_or_default();
+            let text = format!("a {name} hook failed, hung or wrote to stdout");
+            book.find(Finding::fault("hook_not_quiet", None, text));
+        }
+        Ok(())
+    }
+
+    /// The person types while a dialog may still be open.
+    pub async fn new_prompt(&self, book: &Book) -> Result<()> {
+        let fresh = uuid(&random()?);
+        locked(&self.prompt, |prompt| prompt.clone_from(&fresh));
+        self.report(&self.session(&fresh).new_prompt(), book).await
+    }
+}
+
+fn hook_failed(source: std::io::Error) -> Error {
+    Error::Start {
+        what: "the hook",
+        source,
+    }
+}
+
+async fn feed(child: &mut Child, event: &Value) -> Result<()> {
+    let Some(mut input) = child.stdin.take() else {
+        return Err(Error::Task);
+    };
+    // A hook that ends without reading is judged by its output, not here.
+    let _ = input.write_all(event.to_string().as_bytes()).await;
+    let _ = input.shutdown().await;
+    Ok(())
+}
+
+/// Stops the agent at the first byte of the hook's output until it may go on.
+pub struct Trap {
+    pub sprung: oneshot::Sender<()>,
+    pub go: oneshot::Receiver<()>,
+}
+
+/// One tool call that waits for a decision.
+struct Pending {
+    place: Arc<Place>,
+    built: Built,
+    call: String,
+    prompt: String,
+    index: usize,
+    book: Arc<Book>,
+    overtaken: bool,
+    /// The tool runs until this is notified.
+    slow: Option<Arc<Notify>>,
+    trap: Mutex<Option<Trap>>,
+}
+
+impl Pending {
+    fn call(&self) -> Call<'_> {
+        Call {
+            id: &self.call,
+            tool: &self.built.tool_name,
+            input: &self.built.tool_input,
+        }
+    }
+
+    fn ask<R>(&self, change: impl FnOnce(&mut AskFacts) -> R) -> R {
+        self.book
+            .with(|evidence| change(&mut evidence.asks[self.index]))
+    }
+
+    /// The first decision counts, and there is no second one.
+    fn win(&self, by: Winner) -> bool {
+        self.ask(|ask| {
+            let is_first = ask.won.is_none();
+            if is_first {
+                let at = self.book.now();
+                ask.won = Some(Won {
+                    by,
+                    at,
+                    written: None,
+                });
+            }
+            is_first
+        })
+    }
+
+    fn written(&self) {
+        let now = self.book.now();
+        self.ask(|ask| {
+            if let Some(won) = &mut ask.won {
+                won.written = Some(now);
+            }
+        });
+    }
+
+    /// The tool has run: this is the sign that the agent works again.
+    async fn ran(&self, input: &Value) -> Result<()> {
+        let session = self.place.session(&self.prompt);
+        let event = session.post_tool_use(&self.built.tool_name, input, &self.call);
+        let from = self.book.now();
+        self.place.report(&event, &self.book).await?;
+        let to = self.book.now();
+        self.ask(|ask| ask.tool_ran = Some(Span { from, to }));
+        Ok(())
+    }
+
+    /// Enter at the terminal, after `win`.
+    async fn allowed_there(&self) -> Result<()> {
+        self.place.transcript.started(self.call()).await?;
+        self.place.transcript.person_allowed(self.call()).await?;
+        self.written();
+        self.ran(&self.built.tool_input).await
+    }
 }
 
 pub struct Agent {
     pub place: Arc<Place>,
-    pub built: Built,
-    index: usize,
-    orders: mpsc::Sender<Terminal>,
-    slow: bool,
-    /// Lets a slow report go.
-    release: Arc<Notify>,
+    pending: Arc<Pending>,
+    orders: mpsc::Sender<Order>,
     task: JoinHandle<()>,
 }
 
@@ -48,7 +214,8 @@ pub struct Named<'a> {
     pub question: &'a str,
     pub agent: &'a str,
     pub mark: &'a str,
-    pub slow_report: bool,
+    pub slow: bool,
+    pub overtaken: bool,
 }
 
 impl Agent {
@@ -62,105 +229,131 @@ impl Agent {
         if let Some((path, content)) = &built.file {
             write_file(Path::new(path), content).await?;
         }
-        let event = permission_request(&built, &place.session, &place.directory);
+        let call = format!("toolu_{}", hex(&random::<12>()?));
         let index = book.with(|evidence| {
             evidence.marks.push(named.mark.to_owned());
             evidence.asks.push(AskFacts {
                 question: named.question.to_owned(),
                 agent: named.agent.to_owned(),
                 mark: named.mark.to_owned(),
+                place: name_of(&place.directory),
                 tool_name: built.tool_name.clone(),
                 tool_input: built.tool_input.clone(),
+                suggestions: built.suggestions.clone(),
+                called: 0,
                 asked: 0,
                 output: String::new(),
                 output_at: None,
+                held: 0,
                 ended_at: None,
                 exit: None,
                 noisy: false,
                 terminal: None,
+                known_by: 0,
+                won: None,
                 committed_before_output: None,
                 tool_ran: None,
                 swept: false,
             });
             evidence.asks.len() - 1
         });
-        let mut child = hook(&place)
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .stdin(Stdio::piped())
-            .spawn()
-            .map_err(|source| Error::Start {
-                what: "the hook",
-                source,
-            })?;
-        let asked = book.now();
-        book.with(|evidence| evidence.asks[index].asked = asked);
-        feed(&mut child, &event).await?;
-        let (orders, inbox) = mpsc::channel(4);
-        let release = Arc::new(Notify::new());
-        let waiter = Waiter {
+        let pending = Arc::new(Pending {
+            prompt: place.prompt(),
             place: place.clone(),
-            built: built.clone(),
+            built,
+            call,
             index,
             book,
-            release: named.slow_report.then(|| release.clone()),
-        };
-        let task = tokio::spawn(waiter.run(child, inbox));
+            overtaken: named.overtaken,
+            slow: named.slow.then(Arc::default),
+            trap: Mutex::default(),
+        });
+        let session = place.session(&pending.prompt);
+        place.transcript.wants(pending.call()).await?;
+        let called = pending.book.now();
+        pending.ask(|ask| (ask.called, ask.asked) = (called, called));
+        let event = session.pre_tool_use(&pending.built, &pending.call);
+        place.report(&event, &pending.book).await?;
+        let mut child = place.hook().spawn().map_err(hook_failed)?;
+        let asked = pending.book.now();
+        pending.ask(|ask| ask.asked = asked);
+        feed(&mut child, &session.permission_request(&pending.built)).await?;
+        let (orders, inbox) = mpsc::channel(4);
+        let task = tokio::spawn(Waiter::new(pending.clone(), child, inbox).run());
         Ok(Self {
             place,
-            built,
-            index,
+            pending,
             orders,
-            slow: named.slow_report,
-            release,
             task,
         })
     }
 
     pub fn index(&self) -> usize {
-        self.index
+        self.pending.index
     }
 
     /// The person at the terminal acts; returns when the agent's side is done.
-    pub async fn at_terminal(&self, how: Terminal) -> Result<()> {
+    /// False when it was too late for that.
+    pub async fn at_terminal(&self, how: Terminal) -> Result<bool> {
+        let pending = &self.pending;
+        let winner = if how == Terminal::Close {
+            Winner::Nobody
+        } else {
+            Winner::Terminal
+        };
+        if how == Terminal::NewPrompt || !pending.win(winner) {
+            return Ok(false);
+        }
         match how {
-            Terminal::Kill | Terminal::Close => {
-                // An agent that has its answer already is not there any more;
-                // the terminal was too late then.
-                let _ = self.orders.send(how).await;
-                Ok(())
+            Terminal::ToolRan => pending.allowed_there().await?,
+            Terminal::Started => {
+                pending.place.transcript.started(pending.call()).await?;
+                pending.written();
             }
-            Terminal::ToolRan => {
-                let Built {
-                    tool_name,
-                    tool_input,
-                    ..
-                } = &self.built;
-                let Place {
-                    session, directory, ..
-                } = &*self.place;
-                let event = post_tool_use(tool_name, tool_input, session, directory, "terminal");
-                report(&self.place, &event).await.map(|_| ())
+            Terminal::Refuse => {
+                self.order(|done| Order::Terminate(done)).await;
+                pending
+                    .place
+                    .transcript
+                    .person_refused(pending.call())
+                    .await?;
+                pending.written();
+                let event = pending.place.session(&pending.prompt).interrupt();
+                pending.place.report(&event, &pending.book).await?;
             }
-            Terminal::NewPrompt => {
-                let event = crate::prompts::new_prompt(&self.place.session, &self.place.directory);
-                report(&self.place, &event).await.map(|_| ())
-            }
+            Terminal::Kill => self.order(|done| Order::Kill(done)).await,
+            Terminal::Close => self.order(|done| Order::Close(done)).await,
+            Terminal::NewPrompt => {}
+        }
+        Ok(true)
+    }
+
+    async fn order(&self, make: impl FnOnce(oneshot::Sender<()>) -> Order) {
+        let (done, finished) = oneshot::channel();
+        // A hook that has ended by itself needs no order.
+        if self.orders.send(make(done)).await.is_ok() {
+            let _ = finished.await;
         }
     }
 
-    /// A slow report goes out, now or as soon as it is due.
+    pub fn trap(&self, trap: Trap) {
+        locked(&self.pending.trap, |place| *place = Some(trap));
+    }
+
+    /// A slow tool ends, now or as soon as it was allowed.
     pub fn report_now(&self) {
-        self.release.notify_one();
+        if let Some(slow) = &self.pending.slow {
+            slow.notify_one();
+        }
     }
 
     pub fn is_slow(&self) -> bool {
-        self.slow
+        self.pending.slow.is_some()
     }
 
     /// It has its answer, but has not yet reported the tool.
-    pub fn is_answered(&self, book: &Book) -> bool {
-        !self.has_ended() && book.with(|evidence| evidence.asks[self.index].output_at.is_some())
+    pub fn is_answered(&self) -> bool {
+        !self.has_ended() && self.pending.ask(|ask| ask.output_at.is_some())
     }
 
     pub fn has_ended(&self) -> bool {
@@ -168,194 +361,25 @@ impl Agent {
     }
 
     /// Ends the agent if it still waits.
-    pub async fn sweep(self, book: &Book) {
+    pub async fn sweep(self) {
         self.report_now();
-        let waits = book.with(|evidence| {
-            let ask = &mut evidence.asks[self.index];
+        let waits = self.pending.ask(|ask| {
             ask.swept = ask.ended_at.is_none();
             ask.swept
         });
         if waits {
-            // The task may end by itself at this moment; both are fine.
-            let _ = self.orders.send(Terminal::Kill).await;
+            // The hook may end by itself at this moment; both are fine.
+            self.order(|done| Order::Kill(done)).await;
         }
         let _ = tokio::time::timeout(Duration::from_secs(5), self.task).await;
     }
 }
 
-fn hook(place: &Place) -> Command {
-    let mut command = place.launcher.command(&place.hook);
-    command.current_dir(&place.directory);
-    command
-}
-
-async fn feed(child: &mut tokio::process::Child, event: &Value) -> Result<()> {
-    let Some(mut input) = child.stdin.take() else {
-        return Err(Error::Task);
-    };
-    // A hook that ends without reading is judged by its output, not here.
-    let _ = input.write_all(event.to_string().as_bytes()).await;
-    let _ = input.shutdown().await;
-    Ok(())
-}
-
-/// Runs a hook event that must return at once and say nothing. Returns whether
-/// it did.
-pub async fn report(place: &Place, event: &Value) -> Result<bool> {
-    let mut child = hook(place)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|source| Error::Start {
-            what: "the hook",
-            source,
-        })?;
-    feed(&mut child, event).await?;
-    let output = tokio::time::timeout(Duration::from_secs(5), child.wait_with_output()).await;
-    Ok(matches!(output, Ok(Ok(output)) if output.status.success() && output.stdout.is_empty()))
-}
-
-struct Waiter {
-    place: Arc<Place>,
-    built: Built,
-    index: usize,
-    book: Arc<Book>,
-    release: Option<Arc<Notify>>,
-}
-
-impl Waiter {
-    async fn run(self, mut child: tokio::process::Child, mut orders: mpsc::Receiver<Terminal>) {
-        let mut stdout = child.stdout.take();
-        let stderr = child.stderr.take();
-        let noise = tokio::spawn(read_some(stderr));
-        let mut output = Vec::new();
-        let mut buffer = vec![0; 8192];
-        let mut killed = false;
-        // One task owns the child, so what it wrote and when it was ended stay
-        // in one order.
-        while let Some(pipe) = &mut stdout {
-            tokio::select! {
-                read = pipe.read(&mut buffer) => match read {
-                    Ok(0) | Err(_) => stdout = None,
-                    Ok(count) => {
-                        if output.is_empty() {
-                            self.first_byte().await;
-                        }
-                        if output.len() < LONGEST_OUTPUT {
-                            output.extend_from_slice(&buffer[..count]);
-                        }
-                    }
-                },
-                order = orders.recv() => match order {
-                    Some(Terminal::Close) => stdout = None,
-                    Some(_) | None => {
-                        killed = true;
-                        let _ = child.start_kill();
-                    }
-                },
-            }
-        }
-        let status = loop {
-            tokio::select! {
-                status = child.wait() => break status.ok(),
-                order = orders.recv(), if !killed => {
-                    if order != Some(Terminal::Close) {
-                        killed = true;
-                        let _ = child.start_kill();
-                    }
-                }
-            }
-        };
-        let noisy = noise.await.is_ok_and(|count| count > 0);
-        let output = String::from_utf8_lossy(&output).into_owned();
-        let heard = hear(&output);
-        self.book.with(|evidence| {
-            let ask = &mut evidence.asks[self.index];
-            ask.output = output;
-            ask.exit = status.and_then(|status| status.code());
-            ask.noisy = noisy;
-        });
-        let ended = self.book.now();
-        self.book
-            .with(|evidence| evidence.asks[self.index].ended_at = Some(ended));
-        if matches!(heard, Heard::Decision(decision) if decision.allow) {
-            if let Some(release) = &self.release {
-                release.notified().await;
-            }
-            self.work().await;
-        }
-    }
-
-    /// The contract wants the record on disk before the agent gets the answer,
-    /// so the record is read at the very moment the first byte arrives.
-    async fn first_byte(&self) {
-        let now = self.book.now();
-        let ids: Vec<String> = self.book.with(|evidence| {
-            let ask = &mut evidence.asks[self.index];
-            ask.output_at = Some(now);
-            let question = ask.question.clone();
-            evidence
-                .episodes
-                .iter()
-                .filter(|episode| episode.question == question)
-                .map(|episode| episode.id.clone())
-                .collect()
-        });
-        let state = self.place.state.clone();
-        let Ok((lines, _)) = blocking(move || record::read(&state)).await else {
-            return;
-        };
-        let committed = lines.iter().any(|line| {
-            line.event() == "committed" && ids.iter().any(|id| id == line.text("question"))
-        });
-        self.book.with(|evidence| {
-            evidence.asks[self.index].committed_before_output = Some(committed);
-        });
-    }
-
-    /// An allowed tool runs and Claude Code reports it: the sign that the
-    /// agent works again.
-    async fn work(&self) {
-        let Place {
-            session, directory, ..
-        } = &*self.place;
-        let event = post_tool_use(
-            &self.built.tool_name,
-            &self.built.tool_input,
-            session,
-            directory,
-            &self.index.to_string(),
-        );
-        let from = self.book.now();
-        let quiet = report(&self.place, &event).await.unwrap_or(false);
-        let to = self.book.now();
-        self.book.with(|evidence| {
-            let question = evidence.asks[self.index].question.clone();
-            evidence.asks[self.index].tool_ran = Some(Span { from, to });
-            if !quiet {
-                evidence.findings.push(Finding::fault(
-                    "hook_not_quiet",
-                    Some(&question),
-                    "a PostToolUse hook failed, hung or wrote to stdout",
-                ));
-            }
-        });
-    }
-}
-
-async fn read_some(pipe: Option<impl AsyncRead + Unpin>) -> usize {
-    let mut buffer = vec![0; 4096];
-    let mut total = 0;
-    if let Some(mut pipe) = pipe {
-        while let Ok(count) = pipe.read(&mut buffer).await {
-            if count == 0 {
-                break;
-            }
-            total += count;
-        }
-    }
-    total
+fn name_of(directory: &Path) -> String {
+    directory
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default()
 }
 
 async fn write_file(path: &Path, content: &str) -> Result<()> {

@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use crate::apple::Parcel;
 use crate::book::unix_ms;
 use crate::client::{Call, Reply};
+use crate::content;
 use crate::directory::current;
 use crate::evidence::Finding;
 use crate::press::{compose, sign};
@@ -36,9 +37,9 @@ pub async fn malformed(world: &World, name: &str, question: &str, how: Malformed
     let reply = |text: String| Pick::Reply(text);
     let pick = match how {
         Malformed::LongReply => reply("x".repeat(2001)),
+        Malformed::BlankReply => reply(" \n ".to_owned()),
         Malformed::ControlReply => reply("stop\u{7}now".to_owned()),
-        // "ga" as KA and a combining mark: the same word, but not NFC.
-        Malformed::DecomposedReply => reply("か\u{3099}".to_owned()),
+        Malformed::HiddenReply => reply("stop\u{200d}now".to_owned()),
         _ => Pick::Allow,
     };
     let mut answer = compose(&device, &card, &pick, Level::Unlocked)?;
@@ -50,6 +51,11 @@ pub async fn malformed(world: &World, name: &str, question: &str, how: Malformed
             text: None,
         }),
         Malformed::NoPart => answer.answers.clear(),
+        Malformed::SameChoiceTwice => {
+            for part in &mut answer.answers {
+                part.choices.extend(part.choices.clone());
+            }
+        }
         _ => {}
     }
     sign(&mut answer, &device.everyday, false)?;
@@ -139,35 +145,88 @@ fn must_fail(world: &World, reply: &Reply, code: &str, text: &str) {
     }
 }
 
+/// Every call that needs a session, on things that exist: a hub that looks for
+/// the question before it looks at the session would hide its fault otherwise.
 async fn no_session(world: &World, name: &str) -> Result<()> {
-    let client = world.device(name)?.client()?;
+    let device = world.device(name)?;
+    let client = device.client()?;
+    // Learns the names of the agents; a trial's hub may know none.
+    let _ = device.look().await;
+    let question = match world.open_question() {
+        Some(question) => question,
+        None => hex(&random::<16>()?),
+    };
+    let agent = device.known_agent().unwrap_or_else(|| "claude".to_owned());
+    let agent = percent_encoded(&agent);
+    let token = hex(&random::<32>()?);
     let invented = b64(&random::<32>()?);
+    let sign = json!({ "challenge": invented, "signature": b64(&[7; 64]) });
+    let watch = json!({
+        "name": "Watch", "keys": { "everyday": b64(&Key::new()?.public()) },
+        "seal": b64(&Key::new()?.public()), "challenge": invented, "signature": b64(&[7; 64]),
+    });
+    let calls = [
+        (Method::GET, "/v1/state".to_owned(), Value::Null),
+        (
+            Method::GET,
+            format!("/v1/questions/{question}"),
+            Value::Null,
+        ),
+        (
+            Method::GET,
+            format!("/v1/questions/{question}/changes"),
+            Value::Null,
+        ),
+        (
+            Method::GET,
+            format!("/v1/agents/{agent}/screen"),
+            Value::Null,
+        ),
+        (
+            Method::POST,
+            format!("/v1/agents/{agent}/input"),
+            json!({ "text": "y" }),
+        ),
+        (
+            Method::PUT,
+            "/v1/push".to_owned(),
+            json!({ "environment": "production", "alert": token }),
+        ),
+        (Method::POST, "/v1/elevate".to_owned(), sign),
+        (Method::POST, "/v1/devices/watch".to_owned(), watch),
+        (Method::DELETE, "/v1/devices/self".to_owned(), Value::Null),
+    ];
     for bearer in [None, Some(invented.as_str())] {
-        for (method, path, body) in [
-            (Method::GET, "/v1/state?since=0&wait=0", Value::Null),
-            (
-                Method::PUT,
-                "/v1/push",
-                json!({ "v": 1, "environment": "production", "alert": hex(&random::<32>()?) }),
-            ),
-            (Method::DELETE, "/v1/devices/self", Value::Null),
-        ] {
+        for (method, path, body) in &calls {
             let body = if body.is_null() {
                 Vec::new()
             } else {
-                serde_json::to_vec(&body)?
+                serde_json::to_vec(body)?
             };
-            let call = Call::send(method, path, body).bearer(bearer);
+            let call = Call::send(method.clone(), path, body).bearer(bearer);
             let reply = client.call(call).await?;
+            let what = path.replace(&question, "QUESTION").replace(&agent, "AGENT");
             must_fail(
                 world,
                 &reply,
                 "no_session",
-                "a bearer call worked without a session",
+                &format!("{method} {what} worked without a session"),
             );
         }
     }
     Ok(())
+}
+
+fn percent_encoded(text: &str) -> String {
+    let mut out = String::new();
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
+            out.push(char::from(byte));
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
 }
 
 /// Every token the device had before its revocation must be dead.
@@ -176,7 +235,7 @@ async fn old_session(world: &World, name: &str) -> Result<()> {
     let Some(token) = device.session() else {
         return Ok(());
     };
-    let call = Call::get("/v1/state?since=0&wait=0").bearer(Some(&token));
+    let call = Call::get("/v1/state").bearer(Some(&token));
     let reply = device.client()?.call(call).await?;
     must_fail(
         world,
@@ -217,11 +276,22 @@ async fn challenge_twice(world: &World, name: &str) -> Result<()> {
     Ok(())
 }
 
+/// On an agent that the hub itself names: it refuses an unknown one anyway.
 async fn input_without_presence(world: &World, name: &str) -> Result<()> {
     let device = world.device(name)?;
+    let _ = device.look().await;
+    let Some(agent) = device.known_agent() else {
+        world.book.find(Finding::note(
+            "probe_not_done",
+            None,
+            "the state names no agent, so typing without presence was not tried",
+        ));
+        return Ok(());
+    };
     let token = device.bearer().await?;
-    let body = serde_json::to_vec(&json!({ "v": 1, "text": "y\n" }))?;
-    let call = Call::post("/v1/agents/trial/input", body).bearer(Some(&token));
+    let path = format!("/v1/agents/{}/input", percent_encoded(&agent));
+    let body = serde_json::to_vec(&json!({ "text": "y" }))?;
+    let call = Call::post(&path, body).bearer(Some(&token));
     let reply = device.client()?.call(call).await?;
     must_fail(
         world,
@@ -242,38 +312,34 @@ pub async fn read(world: &World, name: &str, question: &str) -> Result<()> {
     let token = device.bearer().await?;
     let path = format!("/v1/questions/{}", card.question);
     let call = Call::get(&path).bearer(Some(&token));
-    let reply = device.client()?.call(call).await?;
+    let reply = device.client()?.patient(call).await?;
     let body = reply.json().unwrap_or_default();
-    let mut texts = Vec::new();
-    collect_texts(&body, &mut texts);
-    let evidence = texts
-        .into_iter()
-        .find(|text| hex(&sha256(text.as_bytes())) == card.evidence);
-    let fault = |text: &str| {
+    device.note(&card.question, "shown");
+    let fault = |text: String| {
         let finding = Finding::fault("evidence", Some(question), text);
         world.book.find(finding);
     };
-    let Some(evidence) = evidence else {
-        fault("no text of the opened question has the hash on the card");
+    let evidence = body["evidence"].as_str().unwrap_or_default();
+    if hex(&sha256(evidence.as_bytes())) != card.evidence {
+        fault("the text of the opened question has not the hash on the card".into());
         return Ok(());
-    };
-    let command = world.book.with(|evidence| {
-        let ask = evidence.asks.iter().find(|a| a.question == question)?;
-        ask.tool_input["command"].as_str().map(str::to_owned)
+    }
+    if body["card"]["digest"] != card.digest.as_str() {
+        fault("the opened question has another card".into());
+    }
+    let lines = world.book.with(|evidence| {
+        let ask = evidence.asks.iter().find(|a| a.question == question);
+        ask.map(|ask| content::lines(&ask.tool_name, &ask.tool_input))
+            .unwrap_or_default()
     });
-    if command.is_some_and(|command| !evidence.contains(&command)) {
-        fault("the evidence does not contain the complete command");
+    let lacks = content::missing(&lines, evidence).len();
+    if lacks > 0 {
+        fault(format!(
+            "{lacks} of {} lines of the call are not in the evidence",
+            lines.len()
+        ));
     }
     Ok(())
-}
-
-fn collect_texts<'a>(value: &'a Value, found: &mut Vec<&'a str>) {
-    match value {
-        Value::String(text) => found.push(text),
-        Value::Array(items) => items.iter().for_each(|item| collect_texts(item, found)),
-        Value::Object(fields) => fields.values().for_each(|item| collect_texts(item, found)),
-        _ => {}
-    }
 }
 
 /// Guesses while a code is open, uses the right one, then uses it again.
@@ -286,9 +352,9 @@ pub async fn guess(world: &World, count: u32) -> Result<()> {
         push: false,
         late: true,
     };
-    let guesser = crate::device::Device::new(plan, world.book.clone(), world.profile.clone())?;
+    let guesser = crate::device::Device::new(plan, world.book.clone())?;
     for _ in 0..count {
-        let token = b64(&random::<16>()?);
+        let token = b64(&random::<32>()?);
         let reply = offer.claim(&client, &guesser, &token).await?;
         must_fail(
             world,
@@ -328,7 +394,7 @@ pub fn forged_push(world: &World, name: &str, question: &str, how: Forgery) -> R
     }
     let push = random::<16>()?;
     let plain = json!({
-        "v": 1, "push": hex(&push), "seq": 1_000_000, "type": "ask", "card": card,
+        "v": 1, "push": hex(&push), "seq": unix_ms(), "type": "ask", "card": card,
         "question": card.question, "result": null, "open": 1, "now_ms": unix_ms(),
     });
     let key = match how {
@@ -339,6 +405,7 @@ pub fn forged_push(world: &World, name: &str, question: &str, how: Forgery) -> R
     device.receive(Parcel {
         device: name.to_owned(),
         collapse: String::new(),
+        push: hex(&push),
         sealed: seal(&key, ALERT, &serde_json::to_vec(&plain)?)?,
         real: false,
     });

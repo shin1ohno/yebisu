@@ -73,7 +73,7 @@ impl<'a> Names<'a> {
                 }
                 Ok(())
             }
-            Step::Send { press, .. } => self.press(press),
+            Step::Send { press, .. } | Step::Cut { press, .. } => self.press(press),
             Step::Together { steps } => steps.iter().try_for_each(|step| match step {
                 Step::Send { .. }
                 | Step::Terminal { .. }

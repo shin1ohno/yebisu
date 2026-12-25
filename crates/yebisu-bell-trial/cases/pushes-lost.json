@@ -9,7 +9,7 @@
     {"do": "hold", "device": "phone"},
     {"do": "ask", "question": "q1", "prompt": {"tool": "bash", "command": "echo {mark}"}},
     {"do": "release", "device": "phone", "order": "lost"},
-    {"do": "press", "press": "p1", "device": "phone", "question": "q1", "pick": "allow", "level": "unlocked"},
+    {"do": "press", "press": "p1", "device": "phone", "question": "q1", "pick": "allow", "level": "needed"},
     {"do": "send", "press": "p1"}
   ]
 }

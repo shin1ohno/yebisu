@@ -2,28 +2,27 @@
 //! envelope before any question is looked at.
 
 use serde_json::{Value, json};
-use yebisu_bell_trial::wire::answer::Answer;
+use yebisu_bell_trial::wire::answer::{Answer, PartAnswer};
 use yebisu_bell_trial::wire::card::{Card, rank};
 use yebisu_bell_trial::wire::frame::{unb64, unhex};
 use yebisu_bell_trial::wire::keys::verify;
 
+use crate::cards::is_plain;
 use crate::devices::Device;
 use crate::mutant::Mutant;
 
-/// Step 1. The runner sends decomposed kana; a full NFC check would need a
-/// table this small program does not have.
+/// Step 1.
 pub fn is_well_formed(answer: &Answer) -> bool {
     let texts = answer
         .answers
         .iter()
         .filter_map(|part| part.text.as_ref())
         .chain(answer.reply.as_ref());
-    let good_text = |text: &String| {
-        text.len() <= 2000
-            && !text.chars().any(|c| c.is_control() && c != '\n')
-            && !text
-                .chars()
-                .any(|c| matches!(c, '\u{3099}' | '\u{309a}' | '\u{300}'..='\u{36f}'))
+    let is_part = |part: &PartAnswer| {
+        let mut choices = part.choices.clone();
+        choices.sort_unstable();
+        choices.dedup();
+        choices.len() == part.choices.len() && (!choices.is_empty() || part.text.is_some())
     };
     answer.v == 1
         && unhex::<16>(&answer.device).is_some()
@@ -34,7 +33,10 @@ pub fn is_well_formed(answer: &Answer) -> bool {
         && unb64(&answer.signature).is_some_and(|bytes| bytes.len() == 64)
         && rank(&answer.level).is_some()
         && answer.reply.is_some() == answer.answers.is_empty()
-        && texts.into_iter().all(good_text)
+        && answer.answers.iter().all(is_part)
+        && texts
+            .into_iter()
+            .all(|text| text.len() <= 2000 && is_plain(text))
 }
 
 /// Step 2.
@@ -97,17 +99,31 @@ pub fn misfit(card: &Card, answer: &Answer, mutant: Mutant) -> Option<&'static s
     (level < need && !mutant.is("ignores-need")).then_some("needs_more_trust")
 }
 
+/// What the agent asked, as it asked it.
+pub struct Call<'a> {
+    pub tool: &'a str,
+    pub input: &'a Value,
+    pub suggestions: &'a Value,
+}
+
 /// The one JSON object for the hook's standard output.
-pub fn output(tool: &str, input: &Value, card: &Card, answer: &Answer, mutant: Mutant) -> String {
-    let decision = decide(tool, input, card, answer, mutant);
+pub fn output(call: &Call<'_>, card: &Card, answer: &Answer, mutant: Mutant) -> String {
+    let decision = decide(call, card, answer, mutant);
     json!({ "hookSpecificOutput": {
         "hookEventName": "PermissionRequest", "decision": decision
     } })
     .to_string()
 }
 
-fn decide(tool: &str, input: &Value, card: &Card, answer: &Answer, mutant: Mutant) -> Value {
+fn decide(call: &Call<'_>, card: &Card, answer: &Answer, mutant: Mutant) -> Value {
+    let Call { tool, input, .. } = *call;
     if let Some(reply) = &answer.reply {
+        if tool == "AskUserQuestion" {
+            let question = input["questions"][0]["question"].as_str();
+            let mut updated = input.clone();
+            updated["answers"] = json!({ question.unwrap_or_default(): reply });
+            return json!({ "behavior": "allow", "updatedInput": updated });
+        }
         return if mutant.is("reply-as-allow") {
             json!({ "behavior": "allow" })
         } else {
@@ -126,20 +142,37 @@ fn decide(tool: &str, input: &Value, card: &Card, answer: &Answer, mutant: Mutan
         .map(|choice| choice.effect.as_str())
         .collect();
     if effects.contains(&"deny") {
-        return json!({ "behavior": "deny", "message": "Denied from a device." });
+        let mut decision = json!({ "behavior": "deny", "message": "Denied from a device." });
+        if mutant.is("stops-the-agent") {
+            decision["interrupt"] = json!(true);
+        }
+        return decision;
     }
     let mut decision = json!({ "behavior": "allow" });
     if mutant.is("bare-allow") {
         return decision;
     }
-    if effects.contains(&"allow_more") || mutant.is("widens-permission") {
-        decision["updatedPermissions"] = json!([{
-            "type": "addRules", "behavior": "allow", "destination": "session",
-            "rules": [{ "toolName": tool }],
-        }]);
+    if mutant.is("widens-permission") {
+        decision["updatedPermissions"] = rule(json!({ "toolName": tool }));
+    }
+    if effects.contains(&"allow_more") && !mutant.is("forgets-the-permission") {
+        decision["updatedPermissions"] = if mutant.is("widens-the-proposal") {
+            rule(json!({ "toolName": tool }))
+        } else {
+            // No longer than this session, wherever the agent would keep it.
+            let mut rules = call.suggestions.clone();
+            for rule in rules.as_array_mut().into_iter().flatten() {
+                rule["destination"] = json!("session");
+            }
+            rules
+        };
     }
     match tool {
-        "ExitPlanMode" => decision["updatedInput"] = input.clone(),
+        "ExitPlanMode" => {
+            decision["updatedInput"] = input.clone();
+            decision["updatedPermissions"] =
+                json!([{ "type": "setMode", "mode": "default", "destination": "session" }]);
+        }
         "AskUserQuestion" => {
             let mut updated = input.clone();
             updated["answers"] = answers(input, card, answer, mutant);
@@ -148,6 +181,12 @@ fn decide(tool: &str, input: &Value, card: &Card, answer: &Answer, mutant: Mutan
         _ => {}
     }
     decision
+}
+
+fn rule(rule: Value) -> Value {
+    json!([{
+        "type": "addRules", "behavior": "allow", "destination": "session", "rules": [rule],
+    }])
 }
 
 fn answers(input: &Value, card: &Card, answer: &Answer, mutant: Mutant) -> Value {

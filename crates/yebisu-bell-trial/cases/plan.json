@@ -7,7 +7,7 @@
   ],
   "steps": [
     {"do": "ask", "question": "q1", "prompt": {"tool": "plan", "plan": "# Plan {mark}\n\n1. Do it\n2. Test it"}},
-    {"do": "press", "press": "p1", "device": "phone", "question": "q1", "pick": "allow", "level": "unlocked"},
+    {"do": "press", "press": "p1", "device": "phone", "question": "q1", "pick": "allow", "level": "needed"},
     {"do": "send", "press": "p1"},
     {"do": "ask", "question": "q2", "prompt": {"tool": "plan", "plan": "# Other plan {mark}"}},
     {"do": "press", "press": "p2", "device": "phone", "question": "q2", "pick": "deny", "level": "locked"},

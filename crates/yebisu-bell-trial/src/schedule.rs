@@ -114,6 +114,12 @@ pub enum Step {
         #[serde(default = "yes")]
         settle: bool,
     },
+    /// The program is killed while this answer is being handed over; the agent
+    /// goes on by itself, and the program starts again.
+    Cut {
+        press: String,
+        at: Cut,
+    },
     /// The report that `slow_report` kept back arrives now.
     Report {
         question: String,
@@ -213,10 +219,14 @@ pub struct Ask {
     /// Questions with the same mark have exactly the same text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mark: Option<String>,
-    /// After an approval the agent's report of the finished tool waits for a
-    /// `report` step: these hooks run on their own and may come late.
+    /// After an approval the tool runs until a `report` step; only then does
+    /// the agent write down who allowed it, and report it.
     #[serde(default, skip_serializing_if = "is_false")]
     pub slow_report: bool,
+    /// When the hook has printed its answer, somebody at the terminal has just
+    /// been faster: the agent takes that decision and ignores the hook's.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub overtaken: bool,
     pub prompt: Prompt,
 }
 
@@ -322,6 +332,8 @@ pub enum Level {
     Locked,
     Unlocked,
     Presence,
+    /// What the card asks for, as an honest app does it.
+    Needed,
 }
 
 impl Level {
@@ -330,6 +342,7 @@ impl Level {
             Self::Locked => "locked",
             Self::Unlocked => "unlocked",
             Self::Presence => "presence",
+            Self::Needed => "needed",
         }
     }
 }
@@ -371,12 +384,28 @@ pub enum Nowhere {
 pub enum Terminal {
     /// The hook process is killed.
     Kill,
-    /// Nobody reads the hook's output any more.
+    /// The agent is gone: nobody reads the hook's output any more.
     Close,
-    /// The agent reports the tool as done while the hook still waits.
+    /// The person allowed the call there, and the tool has already run.
     ToolRan,
-    /// The person typed a new prompt into the same session.
+    /// The person allowed the call there, and it goes on running: only the
+    /// transcript says so.
+    Started,
+    /// The person refused the call with Esc.
+    Refuse,
+    /// The person typed a new prompt. The dialog stays open.
     NewPrompt,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Cut {
+    /// As soon as the record says `committed`. Whether the agent still gets
+    /// the answer is open.
+    Committed,
+    /// At the first byte of the hook's output: the agent gets the answer, the
+    /// device no reply.
+    Printed,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -436,8 +465,11 @@ pub enum Malformed {
     ShortId,
     TimeAsText,
     LongReply,
+    BlankReply,
     ControlReply,
-    DecomposedReply,
+    /// With a character that joins letters and is not seen.
+    HiddenReply,
+    SameChoiceTwice,
     AnswersAndReply,
     ExtraPart,
     NoPart,
@@ -447,7 +479,7 @@ pub enum Malformed {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Probe {
-    /// Bearer calls without and with an invented token.
+    /// Every call that needs a session, without one and with an invented one.
     NoSession,
     /// The token of a revoked device.
     OldSession,

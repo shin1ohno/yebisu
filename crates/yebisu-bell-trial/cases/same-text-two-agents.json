@@ -10,7 +10,7 @@
     {"do": "ask", "question": "q1", "agent": "a", "mark": "same", "prompt": {"tool": "bash", "command": "echo {mark}"}},
     {"do": "ask", "question": "q2", "agent": "b", "mark": "same", "prompt": {"tool": "bash", "command": "echo {mark}"}},
     {"do": "press", "press": "p1", "device": "phone", "question": "q1", "pick": {"reply": "first {mark}"}, "level": "unlocked"},
-    {"do": "press", "press": "p2", "device": "watch", "question": "q2", "pick": "allow", "level": "unlocked"},
+    {"do": "press", "press": "p2", "device": "watch", "question": "q2", "pick": "allow", "level": "needed"},
     {"do": "together", "steps": [{"do": "send", "press": "p1"}, {"do": "send", "press": "p2"}]}
   ]
 }

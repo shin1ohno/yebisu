@@ -6,7 +6,7 @@ use std::sync::Arc;
 use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
 
-use crate::evidence::Evidence;
+use crate::evidence::{Evidence, Finding, Severity};
 use crate::oracle::{Judgement, judge};
 use crate::profile::Profile;
 use crate::schedule::Schedule;
@@ -50,9 +50,30 @@ impl Bench {
             self.keep,
         )
         .await?;
-        steps::run(&world, schedule).await?;
-        let evidence = world.close().await?;
-        Ok((judge(&evidence), evidence))
+        let book = world.book.clone();
+        let stopped = steps::run(&world, schedule).await.err();
+        let (evidence, error) = match world.close(stopped.is_none()).await {
+            Ok(evidence) => (evidence, stopped),
+            Err(error) => (book.take(), stopped.or(Some(error))),
+        };
+        let mut judgement = judge(&evidence);
+        match error {
+            None => Ok((judgement, evidence)),
+            // A wrong answer stays wrong, whatever happened afterwards. All
+            // else that such a run seems to lack proves nothing.
+            Some(error) if judgement.worst() == Some(Severity::Wrong) => {
+                judgement
+                    .findings
+                    .retain(|finding| finding.severity == Severity::Wrong);
+                judgement.findings.push(Finding::fault(
+                    "could_not_go_on",
+                    None,
+                    format!("the schedule ended early: {error}"),
+                ));
+                Ok((judgement, evidence))
+            }
+            Some(error) => Err(error),
+        }
     }
 
     /// Results come back in the order of the schedules.

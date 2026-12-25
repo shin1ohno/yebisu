@@ -17,15 +17,18 @@ use crate::book::Book;
 use crate::client::Client;
 use crate::device::Device;
 use crate::evidence::{DeviceFacts, Evidence, Finding, Life, Line, Span};
-use crate::oracle::{due_resumes, missing_gone, unreleased};
+use crate::oracle::{missing_gone, missing_lines, prepare, unreleased};
 use crate::pairing::{Offer, Outcome};
-use crate::profile::{Profile, fill};
+use crate::profile::Profile;
 use crate::program::{Launcher, Program, Sandbox, Setup};
 use crate::schedule::{Schedule, Stop};
 use crate::wire::answer::Answer;
 use crate::wire::frame::{b64, hex, unhex};
 use crate::wire::keys::{Key, random};
 use crate::{Error, Result, record};
+
+/// In the program's configuration, and so on every card.
+const HOST_NAME: &str = "trial-host";
 
 pub struct World {
     pub book: Arc<Book>,
@@ -80,7 +83,7 @@ impl World {
         let (key_id, team_id) = (provider.key_id.clone(), provider.team_id.clone());
         let mut devices = BTreeMap::new();
         for plan in &schedule.devices {
-            let device = Device::new(plan.clone(), book.clone(), profile.clone())?;
+            let device = Device::new(plan.clone(), book.clone())?;
             devices.insert(plan.name.clone(), Arc::new(device));
         }
         let receivers = devices.clone();
@@ -91,7 +94,7 @@ impl World {
         };
         let apple = Apple::start(provider, book.clone(), Box::new(deliver)).await?;
         let setup = Setup {
-            name: "trial-host",
+            name: HOST_NAME,
             lifetime_ms: schedule.lifetime_ms,
             apple: apple.address(),
             key_pem: pem.to_string(),
@@ -99,10 +102,13 @@ impl World {
             team_id,
         };
         let parts = (launcher.clone(), sandbox.clone(), profile.clone());
-        let make = move || Program::new(parts.0, &parts.1, &parts.2, &setup);
+        let make = move || Program::new(parts.0, &parts.1, &parts.2, setup);
         let runner = blocking(make).await?;
         book.with(|evidence| {
             evidence.lifetime_ms = profile.lifetime_ms(schedule.lifetime_ms);
+            evidence.host_name = HOST_NAME.to_owned();
+            evidence.handover_ms = profile.handover_ms;
+            evidence.high_risk.clone_from(&profile.high_risk);
             evidence.expect_resumed = profile.expect_resumed;
         });
         let world = Arc::new(Self {
@@ -118,7 +124,7 @@ impl World {
             marks: Mutex::default(),
             sandbox,
         });
-        world.start().await?;
+        world.first_start().await?;
         for plan in schedule.devices.iter().filter(|plan| !plan.late) {
             world.pair(&plan.name, true).await?;
         }
@@ -132,12 +138,35 @@ impl World {
             .ok_or(Error::Shape("a schedule with known devices"))
     }
 
+    /// The port was free a moment ago; if somebody else has it now, another one
+    /// will do. Later starts keep theirs, because the devices know it.
+    async fn first_start(&self) -> Result<()> {
+        if self.start().await.is_ok() {
+            return Ok(());
+        }
+        self.stop(Stop::Kill).await?;
+        self.program.lock().await.move_port()?;
+        self.book.with(|evidence| {
+            evidence.lives.clear();
+            evidence.findings.clear();
+        });
+        blocking({
+            let state = self.sandbox.state();
+            move || record::forget(&state)
+        })
+        .await?;
+        self.start().await
+    }
+
     pub async fn start(&self) -> Result<()> {
+        // Each start may sign a provider token of its own.
+        self.apple.allow_new_token();
         let from = self.book.now();
         self.book.with(|evidence| {
             evidence.lives.push(Life {
                 start: Span { from, to: from },
                 stop: None,
+                settled: None,
             });
         });
         self.program.lock().await.start().await?;
@@ -209,6 +238,14 @@ impl World {
             .and_then(|body| body["hub"].as_str().and_then(unhex))
             .ok_or(Error::Shape("GET /v1/ping"))?;
         let claimed = offer.claim(&client, &device, &offer.token).await?;
+        let body = claimed.json().unwrap_or_default();
+        if claimed.is_success() && !offer.is_code(&device, &body) {
+            self.book.find(Finding::wrong(
+                "pairing_code",
+                None,
+                "the six digits are not those of the keys that were sent",
+            ));
+        }
         let outcome = offer
             .settle(&self.profile, &client, &claimed, confirm)
             .await?;
@@ -258,8 +295,7 @@ impl World {
     pub async fn new_token(&self, name: &str) -> Result<()> {
         let device = self.device(name)?;
         let token = self.apple.register(name, &device.seal)?;
-        let body = fill(&self.profile.push_body, &[("token", &token)]);
-        device.register_push(&body).await?;
+        device.register_push(&token).await?;
         let now = self.book.now();
         self.book.with(|evidence| {
             if let Some(facts) = evidence.devices.iter_mut().find(|d| d.name == name) {
@@ -282,17 +318,30 @@ impl World {
                 path: directory.clone(),
                 source,
             })?;
-        let place = Arc::new(Place {
-            launcher: self.launcher.clone(),
-            hook: self.profile.hook.clone(),
-            state: self.sandbox.state(),
+        let place = Arc::new(Place::new(
+            self.launcher.clone(),
+            self.profile.hook.clone(),
+            self.sandbox.state(),
             directory,
-            session: crate::wire::frame::uuid(&random()?),
-        });
+        )?);
         locked(&self.places, |places| {
             places.insert(agent.to_owned(), place.clone())
         });
         Ok(place)
+    }
+
+    /// A question whose agent still waits.
+    pub fn open_question(&self) -> Option<String> {
+        self.book.with(|evidence| {
+            let open = |question: &str| {
+                let mut asks = evidence.asks.iter();
+                asks.any(|ask| ask.question == question && ask.ended_at.is_none())
+            };
+            let mut episodes = evidence.episodes.iter().rev();
+            episodes
+                .find(|episode| open(&episode.question))
+                .map(|episode| episode.id.clone())
+        })
     }
 
     /// The secret word behind a mark of the schedule.
@@ -310,7 +359,11 @@ impl World {
             .await
     }
 
-    async fn wait_for_record(&self, limit_ms: u64, wanted: impl Fn(&[Line]) -> bool) -> bool {
+    async fn wait_for_record(
+        &self,
+        limit_ms: u64,
+        mut wanted: impl FnMut(&[Line]) -> bool,
+    ) -> bool {
         let deadline = Instant::now() + Duration::from_millis(limit_ms);
         loop {
             let state = self.sandbox.state();
@@ -336,42 +389,60 @@ impl World {
         .await
     }
 
-    /// Ends the run and returns everything that was seen.
-    pub async fn close(self: Arc<Self>) -> Result<Evidence> {
+    pub async fn has_line(&self, event: &str, name: &str, id: &str) -> bool {
+        let state = self.sandbox.state();
+        let read = blocking(move || record::read(&state)).await;
+        read.is_ok_and(|(lines, _)| {
+            lines
+                .iter()
+                .any(|line| line.event() == event && line.text(name) == id)
+        })
+    }
+
+    /// Waits until the record holds every line that is due by now. A line that
+    /// did not come is missing for good, whatever happens to the program next.
+    pub async fn settle(&self) {
         self.quiet().await;
-        for device in self.devices.values() {
-            if self.is_paired(&device.plan.name) {
-                // A refused upload is in the evidence as not acknowledged.
-                let _ = device.upload(&device.everyday, false).await;
+        let moment = self.book.now();
+        self.book.with(|evidence| {
+            if let Some(life) = evidence.lives.last_mut() {
+                life.settled = Some(moment);
+            }
+        });
+        let mut facts = self.book.with(|evidence| evidence.clone());
+        prepare(&mut facts);
+        self.wait_for_record(self.profile.settle_ms, move |lines| {
+            facts.record = lines.to_vec();
+            missing_lines(&facts).is_empty()
+        })
+        .await;
+    }
+
+    /// Ends the run and returns everything that was seen. `finished` is false
+    /// when the schedule could not be carried out to its end.
+    pub async fn close(self: Arc<Self>, finished: bool) -> Result<Evidence> {
+        if finished {
+            self.quiet().await;
+            for device in self.devices.values() {
+                if self.is_paired(&device.plan.name) {
+                    // A refused upload is in the evidence as not acknowledged.
+                    let _ = device.upload(&device.everyday, false).await;
+                }
             }
         }
         let agents = locked(&self.agents, std::mem::take);
         for (question, agent) in agents {
             let waits = !agent.has_ended();
             if let Ok(agent) = Arc::try_unwrap(agent).map_err(|_| Error::Task) {
-                agent.sweep(&self.book).await;
+                agent.sweep().await;
             }
-            if waits {
+            if waits && finished {
                 self.wait_resolved(&question).await;
             }
         }
-        self.quiet().await;
-        // Apple's last answers need a moment to reach the record.
-        let (sent, resumes) = self.book.with(|e| {
-            e.settled_pushes = e.pushes.iter().take_while(|push| push.done).count();
-            let resumes: Vec<String> = due_resumes(e).map(|due| due.id.clone()).collect();
-            (e.settled_pushes, resumes)
-        });
-        self.wait_for_record(self.profile.settle_ms, |lines| {
-            let resumed = |id: &String| {
-                lines
-                    .iter()
-                    .any(|l| l.event() == "resumed" && l.text("question") == id)
-            };
-            lines.iter().filter(|l| l.event() == "push_result").count() >= sent
-                && resumes.iter().all(resumed)
-        })
-        .await;
+        if finished {
+            self.settle().await;
+        }
         self.stop(Stop::Terminate).await?;
         let sandbox = self.sandbox.clone();
         let read = move || {

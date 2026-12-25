@@ -11,7 +11,7 @@
     {"do": "probe", "how": "stranger_session", "device": "phone"},
     {"do": "probe", "how": "challenge_twice", "device": "phone"},
     {"do": "probe", "how": "input_without_presence", "device": "phone"},
-    {"do": "press", "press": "p1", "device": "phone", "question": "q1", "pick": "allow", "level": "unlocked"},
+    {"do": "press", "press": "p1", "device": "phone", "question": "q1", "pick": "allow", "level": "needed"},
     {"do": "send", "press": "p1"}
   ]
 }
