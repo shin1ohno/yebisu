@@ -91,6 +91,10 @@ impl Legacy {
         }
         self.publish(w.app);
         self.poll(w);
+        if std::mem::replace(&mut self.small, w.app.small) != w.app.small {
+            // The window was laid out again after the step's frames.
+            self.frames(w);
+        }
     }
 
     /// The reader's side (live.rs:61-200): the epoch moves whenever the
@@ -117,6 +121,9 @@ impl Legacy {
     /// The draw's own sync (terminal_view.rs:365), whatever is open, after it
     /// asked for the window's size.
     pub(super) fn paint_sync(&mut self, app: &App) {
+        if app.small {
+            return; // Its canvas is not drawn.
+        }
         if app.link != Link::Down && !self.view().navigating {
             self.view_mut().sized = true;
         }
@@ -217,6 +224,8 @@ impl Legacy {
     /// action_view.rs:42-90, a tap on a tab.
     fn focus_tab(&mut self, w: &mut World<'_>) {
         if w.app.link != Link::Up || w.app.popup || self.view().navigating {
+            w.status("tab unavailable");
+            w.out.push(Out::NotAsked);
             return;
         }
         self.view_mut().navigating = true;
@@ -278,6 +287,11 @@ impl Legacy {
     pub(super) fn selection_tap(&mut self, w: &mut World<'_>) {
         if self.find.is_some() {
             // terminal_view.rs:581; GPUI focuses the terminal all the same.
+            self.focus = Focus::Terminal;
+            return;
+        }
+        if w.app.small {
+            // shell/fit.rs:301: the note in its place only takes the focus.
             self.focus = Focus::Terminal;
             return;
         }

@@ -54,6 +54,9 @@ impl Legacy {
                 false
             }
             Focus::Nobody | Focus::App | Focus::RetiredPalette => false,
+            // shell/fit.rs:295-341: the note "Window too small" keeps the
+            // terminal's focus and handler, but has no key listener.
+            Focus::Terminal if w.app.small => false,
             Focus::Terminal => self.terminal_key_down(stroke, repeat, w),
             Focus::Find => self.find_key(stroke, repeat, w),
             Focus::Palette => self.palette_key(stroke, repeat, w),
@@ -90,6 +93,7 @@ impl Legacy {
             w.keyboard();
         }
         match self.focus {
+            Focus::Terminal if w.app.small => {}
             Focus::Terminal => self.terminal_key_up(key, w),
             Focus::Settings | Focus::Path => {
                 self.consumed.remove(key);
@@ -360,6 +364,7 @@ impl Legacy {
     pub(super) fn press_key_band(&mut self, key: Option<&Stroke>, w: &mut World<'_>) {
         // Nobody can press a band that is not on the screen.
         if !self.band_shown(w.app)
+            || w.app.small
             || self.native_field_open()
             || self.input_modal()
             || self.find.is_some()

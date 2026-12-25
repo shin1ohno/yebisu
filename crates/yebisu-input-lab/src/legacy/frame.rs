@@ -52,9 +52,10 @@ impl Legacy {
         }
         // shell/fit.rs:280-292 `render_too_small`: a latch ends when the
         // band goes away.
-        if !self.band_shown(w.app) {
+        if !self.band_shown(w.app) || w.app.small {
             self.band = Default::default();
         }
+        self.input_mut().hold_for_size(w.app.small);
         // `publish_native_edits` (terminal_controls.rs:28-41).
         self.refresh_terminal_input(w.app);
         self.sync_handoff(w.app);

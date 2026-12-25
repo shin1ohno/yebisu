@@ -538,6 +538,7 @@ impl<M: Machine> Sim<M> {
                         self.ghost.closed(surface);
                     }
                 }
+                Out::NotAsked => self.app.asked = self.app.older.take(),
                 Out::EndComposition => {
                     self.uikit.marked.clear();
                     self.uikit.accent = None;

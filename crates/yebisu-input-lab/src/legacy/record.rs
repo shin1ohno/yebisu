@@ -9,6 +9,7 @@ use crate::{
     app::{App, Link, Surface},
     machine::{Machine, Out, Replaced},
     step::Step,
+    uikit::Timing,
     web::step_name,
 };
 
@@ -31,6 +32,7 @@ fn app(app: &App) -> Value {
         "waiting": app.waiting,
         "open": app.open.iter().map(|open| open.surface.name()).collect::<Vec<_>>(),
         "background": app.background,
+        "small": app.small,
     })
 }
 
@@ -145,9 +147,9 @@ impl Recorded {
 }
 
 impl Machine for Recorded {
-    fn new(app: &App, late: bool) -> Self {
+    fn new(app: &App, timing: Timing) -> Self {
         let mut recorded = Self {
-            legacy: Legacy::new(app, late),
+            legacy: Legacy::new(app, timing),
             log: Vec::new(),
             opened: Vec::new(),
         };
@@ -163,8 +165,11 @@ impl Machine for Recorded {
             self.opened.remove(at);
             return self.legacy.app_changed(app, step);
         }
+        let small = self.legacy.small;
         let out = self.legacy.app_changed(app, step);
-        let word = step_name(step);
+        // The lab lays the window out again with this step.
+        let fits = small != app.small;
+        let word = if fits { "fit".into() } else { step_name(step) };
         self.add(json!({"call": "change", "step": word}), app, &out);
         out
     }
@@ -221,7 +226,10 @@ impl Machine for Recorded {
         out
     }
 
-    fn quiet(&mut self, app: &App) -> Vec<Out> {
+    fn drains(&mut self) -> bool {
+        self.legacy.drains()
+    }
+    fn quiet(&mut self, app: &App, delivered: bool) -> Vec<Out> {
         let task = self.legacy.tasks.front().map(|task| match task {
             Task::Retire => "retire",
             Task::FieldOpened => "field_opened",
@@ -230,7 +238,7 @@ impl Machine for Recorded {
         // `Restored::Text` is the SDK's to say: whether the text view took
         // first responder.
         let text = self.legacy.gate_takes_text(app);
-        let out = self.legacy.quiet(app);
+        let out = self.legacy.quiet(app, delivered);
         let call = json!({"call": "quiet", "task": task, "text": text});
         self.add(call, app, &out);
         out

@@ -19,6 +19,7 @@ use crate::{
     app::{App, Link, Name, Surface, Term},
     machine::{Machine, Out, Replaced},
     step::Step,
+    uikit::Timing,
 };
 
 mod callbacks;
@@ -163,6 +164,8 @@ pub struct Legacy {
     /// The last finished draw took text, so the software keyboard is up. A
     /// keyboard the person put away is not known here.
     keyboard: bool,
+    /// `App::small` as of the last call.
+    small: bool,
     band: Band,
     /// Foreground tasks and SDK events that wait on the main queue. The lab
     /// runs one per marker (`Machine::quiet`).
@@ -286,7 +289,7 @@ fn host(name: Name) -> usize {
 }
 
 impl Machine for Legacy {
-    fn new(app: &App, _: crate::uikit::Timing) -> Self {
+    fn new(app: &App, _: Timing) -> Self {
         let mut legacy = Self {
             views: [View::new(), View::new()],
             at: host(app.shown),
@@ -308,6 +311,7 @@ impl Machine for Legacy {
             consumed: BTreeSet::new(),
             clicking: None,
             keyboard: true,
+            small: app.small,
             band: Band::default(),
             tasks: VecDeque::new(),
         };
@@ -373,6 +377,11 @@ impl Machine for Legacy {
         world.out
     }
 
+    /// Nothing in 2c5fd08 tells UIKit to deliver what it holds: its task
+    /// runs on the main queue while text of a key may still be on its way.
+    fn drains(&mut self) -> bool {
+        false
+    }
     fn quiet(&mut self, app: &App, _delivered: bool) -> Vec<Out> {
         let mut world = Self::world(app);
         if let Some(task) = self.tasks.pop_front() {

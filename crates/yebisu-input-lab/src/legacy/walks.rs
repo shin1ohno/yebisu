@@ -31,6 +31,8 @@ impl Random {
 pub struct Start {
     pub report_all: bool,
     pub hardware: bool,
+    /// The software keyboard leaves no room for the terminal.
+    pub tight: bool,
     pub timing: Timing,
 }
 
@@ -39,6 +41,7 @@ impl Start {
         App {
             report_all: self.report_all,
             hardware: self.hardware,
+            tight: self.tight,
             ..App::default()
         }
     }
@@ -48,7 +51,8 @@ impl Start {
 pub const DEFAULT: Start = Start {
     report_all: false,
     hardware: true,
-    timing: Timing::AtOnce,
+    tight: false,
+    timing: Timing::Pad,
 };
 
 /// The calls of one run as a line of JSON.
@@ -69,6 +73,8 @@ pub fn line(name: &str, start: Start, steps: &[Step]) -> String {
         "name": name,
         "report_all": start.report_all,
         "hardware": start.hardware,
+        "tight": start.tight,
+        "timing": format!("{:?}", start.timing),
         "steps": steps.iter().map(|step| step_name(*step)).collect::<Vec<_>>(),
         "ends": ends,
         "calls": calls,
@@ -97,6 +103,17 @@ fn topic(step: Step) -> usize {
         Step::PasteReady | Step::PasteFailed => 7,
         _ => 8,
     }
+}
+
+/// Whether it opens something drawn within the terminal's frame.
+fn needs_frame(step: Step) -> bool {
+    let (Step::TapOpen(surface) | Step::Press(Key::Open(surface))) = step else {
+        return false;
+    };
+    matches!(
+        surface,
+        Surface::Find | Surface::Palette | Surface::Search | Surface::Rename
+    )
 }
 
 /// How often each topic comes up, letters first.
@@ -134,10 +151,11 @@ pub fn random(count: usize, seed: u64, longest: usize) -> Vec<String> {
             let start = Start {
                 report_all: random.below(4) == 0,
                 hardware: random.below(8) != 0,
-                timing: if random.below(4) == 0 {
-                    Timing::Queued
-                } else {
-                    Timing::AtOnce
+                tight: random.below(4) == 0,
+                timing: match random.below(6) {
+                    0 => Timing::Queued,
+                    1 => Timing::AtOnce,
+                    _ => Timing::Pad,
                 },
             };
             let mut sim = Sim::<Legacy>::new(start.app(), start.timing);
@@ -147,8 +165,11 @@ pub fn random(count: usize, seed: u64, longest: usize) -> Vec<String> {
                 steps.push(Step::SwitchSource);
             }
             for _ in 0..4 + random.below(longest) {
-                let offered = sim.steps();
-                let prompt = [Step::Turn, Step::Acquire]
+                let mut offered = sim.steps();
+                // What else a window without room for the terminal does not
+                // draw is not in the port (README.md).
+                offered.retain(|step| !start.tight || !needs_frame(*step));
+                let prompt = [Step::Turn, Step::Quiet, Step::Acquire]
                     .into_iter()
                     .find(|step| offered.contains(step))
                     .filter(|_| random.below(2) == 0);
@@ -227,7 +248,7 @@ fn calm(sim: &mut Sim<Legacy>, lift: bool, path: &mut Vec<Step>, events: &mut Ve
     for _ in 0..8 {
         let offered = sim.steps();
         let next = offered.iter().copied().find(|step| match step {
-            Step::Turn | Step::Acquire | Step::Told(Reset::Forgets) => true,
+            Step::Turn | Step::Quiet | Step::Acquire | Step::Told(Reset::Forgets) => true,
             Step::Lift(_) => lift,
             _ => false,
         });

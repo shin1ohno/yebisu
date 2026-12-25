@@ -6,7 +6,7 @@
 //!   types key by key, rolls from key to key or types on the glass;
 //! - `show <step> ...`: one run, step by step;
 //! - `record <step> ...`: one run for the comparison, as the next two print
-//!   them; `glass` and `report-all` before the steps change how it starts;
+//!   them; `glass`, `report-all` and `tight` before the steps change how it starts;
 //! - `walks <count> <seed> <longest>` and `outcomes <limit>`: runs for the
 //!   comparison with the real application, one JSON line each.
 use yebisu_input_lab::{
@@ -30,6 +30,7 @@ fn main() {
                 match (word.as_str(), step(&word)) {
                     ("glass", _) => start.hardware = false,
                     ("report-all", _) => start.report_all = true,
+                    ("tight", _) => start.tight = true,
                     (_, Some(step)) => steps.push(step),
                     (_, None) => {
                         eprintln!("no step {word:?}");

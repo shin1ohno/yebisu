@@ -30,6 +30,8 @@ pub enum Out {
     /// `surface` closed by itself or did not open; it need not be the top
     /// one. The input code knows already and hears nothing back.
     Gone(Surface),
+    /// The app did not ask the host for the last switch.
+    NotAsked,
     /// Another responder takes the keyboard: the composition UIKit has ends
     /// and reaches nobody. Only 2c5fd08 does this, for UIKit's own fields.
     EndComposition,
