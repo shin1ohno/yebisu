@@ -76,6 +76,10 @@ impl Mind<'_> {
     /// the person looks for (`search`, `read`).
     pub(super) fn look(&mut self) -> Go {
         self.pic = self.picture()?;
+        if self.hosts_first.is_none() {
+            // A list shows its top when it is seen for the first time.
+            self.hosts_first = self.pic.hosts_first();
+        }
         Ok(())
     }
 
@@ -226,12 +230,12 @@ impl Mind<'_> {
                 thing = other;
             }
         }
-        if std::mem::take(&mut self.rolling) {
-            let start = self.now();
-            self.settle(STANDING)?;
-            self.note_since(start, "wait", "the list stops".into());
-            if let Some(again) = self.pic.again(&thing) {
-                thing = again.clone();
+        if self.stand_still()? {
+            let whole = |t: &&Thing| t.at.h > thing.at.h * 0.6 && t.label() == thing.label();
+            match self.pic.again(&thing).filter(whole) {
+                Some(again) => thing = again.clone(),
+                // It went on over the edge of the list.
+                None => return Ok(Touched::Gone),
             }
         }
         let start = self.now();
@@ -253,7 +257,9 @@ impl Mind<'_> {
         }
         self.wait(BLIND.min((seconds - contact).max(0.0)))?;
         self.finger = landing;
+        // The whole window can take presses for the app's own use.
         let hit = self.screen.control_at(at(landing));
+        let hit = hit.filter(|hit| hit != "shell-frame");
         self.out.taps += 1;
         match &hit {
             Some(hit) if knows::same_effect(hit, &thing.name) => {}
@@ -315,6 +321,8 @@ impl Mind<'_> {
         // The finger goes on moving the list after it left: with a steady
         // flick of 0.2 s the list goes 3.5 times the way of the finger.
         let way = area.h * share / 3.5;
+        self.rolls_page = self.pic.terminal == Some(area);
+        self.scrolled_back |= self.rolls_page && share < 0.0;
         let zone = Rect::new(
             area.x + area.w * 0.2,
             area.y + area.h * if share > 0.0 { 0.55 } else { 0.2 },
@@ -352,8 +360,19 @@ impl Mind<'_> {
         Ok(place(&before) != place(&self.pic))
     }
 
-    /// Follows a moving list until it is no faster than `slow` points a
-    /// second in two looks.
+    /// Waits until what was flicked last stands; whether it still rolled.
+    pub(super) fn stand_still(&mut self) -> Go<bool> {
+        if !std::mem::take(&mut self.rolling) {
+            return Ok(false);
+        }
+        let start = self.now();
+        self.settle(STANDING)?;
+        self.note_since(start, "wait", "the list stops".into());
+        Ok(true)
+    }
+
+    /// Follows a moving list, or the terminal's page when that was flicked,
+    /// until it is no faster than `slow` points a second in two looks.
     fn settle(&mut self, slow: f32) -> Go {
         const STEP: f64 = 0.05;
         let mut calm = 0;
@@ -361,13 +380,11 @@ impl Mind<'_> {
             let before = self.pic.clone();
             self.wait(STEP)?;
             self.look()?;
-            let fastest = self
-                .pic
-                .things
-                .iter()
-                .filter(|t| matches!(t.does, Does::Agent | Does::Card | Does::Space | Does::Fold))
-                .filter_map(|t| Some((t.at.bottom() - before.find(&t.name)?.at.bottom()).abs()))
-                .fold(0.0, f32::max);
+            let fastest = if self.rolls_page {
+                before.page_moved(&self.pic)
+            } else {
+                before.list_moved(&self.pic)
+            };
             calm = if fastest <= slow * STEP as f32 {
                 calm + 1
             } else {
@@ -377,6 +394,35 @@ impl Mind<'_> {
                 return Ok(());
             }
         }
+    }
+
+    /// Finds and taps a control until the screen shows that it worked: a tap
+    /// beside it, or one the app did not take, is seen by its missing effect.
+    pub(super) fn tap_until(
+        &mut self,
+        on: &'static str,
+        find: impl Fn(&Picture) -> Option<Thing>,
+        worked: impl Fn(&Picture) -> bool,
+    ) -> Go<bool> {
+        for _ in 0..4 {
+            self.look()?;
+            if worked(&self.pic) {
+                return Ok(true);
+            }
+            let Some(control) = find(&self.pic) else {
+                return Ok(false);
+            };
+            self.search(&control)?;
+            if self.tap(&control)? == Touched::Gone {
+                continue;
+            }
+            let patience = self.person.patience().max(1.0);
+            if self.watch(patience, on, &worked)? {
+                return Ok(true);
+            }
+            self.note("no effect", describe(&control));
+        }
+        Ok(false)
     }
 
     // Keys
@@ -429,17 +475,32 @@ impl Mind<'_> {
             }
             return Ok(true);
         }
-        // The keyboard comes by itself after a change of the agent.
+        // The keyboard comes by itself after a change of the agent, unless
+        // this design keeps it away; whoever has seen that taps at once.
         let start = self.now();
+        let mut tapped = 0;
         while !self.screen.hands.keyboard.is_up() {
-            if self.now() - start > 0.8 {
+            let key = self.pic.first(Does::Keyboard);
+            let patience = if key.is_some() || !self.keyboard_comes {
+                0.0
+            } else {
+                0.8
+            };
+            if self.now() - start >= patience {
+                if tapped == 3 {
+                    break;
+                }
+                tapped += 1;
                 self.look()?;
-                let Some(terminal) = self.pic.first(Does::Terminal) else {
+                let terminal = || self.pic.first(Does::Terminal);
+                let Some(target) = key.or_else(terminal) else {
                     return Ok(false);
                 };
-                self.tap(&terminal)?;
+                // It stays away when the person hid it and opened nothing since.
+                self.keyboard_comes &= self.hid_keyboard_at > self.opened_at;
+                self.tap(&target)?;
                 self.wait(0.4)?;
-                break;
+                continue;
             }
             self.wait(0.05)?;
         }
@@ -497,6 +558,21 @@ impl Mind<'_> {
         Ok(hit)
     }
 
+    /// Sends the line that was typed; a Return that missed its key leaves the
+    /// terminal as it was, and the person presses again.
+    pub(super) fn send(&mut self) -> Go<bool> {
+        for _ in 0..3 {
+            self.look()?;
+            let before = self.pic.terminal_text();
+            self.press('\n')?;
+            let patience = self.person.patience();
+            if self.watch(patience, "it is sent", |p| p.terminal_text() != before)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     pub(super) fn backspace(&mut self) -> Go {
         let seconds = self.person.key();
         self.wait(seconds)?;
@@ -506,11 +582,37 @@ impl Mind<'_> {
         Ok(())
     }
 
-    /// Types `text` where the typing goes now.
+    /// Types `text` where the typing goes now. Whoever sees after some keys
+    /// that nothing appears taps the terminal and begins again.
     pub(super) fn type_text(&mut self, text: &str) -> Go {
+        self.look()?;
+        let before = self.pic.all_words();
+        if self.type_from(text, Some(&before))? {
+            return Ok(());
+        }
+        let seconds = self.person.react();
+        self.spend(seconds, "look", "nothing appears")?;
+        if let Some(terminal) = self.pic.first(Does::Terminal) {
+            self.tap(&terminal)?;
+            self.wait(0.3)?;
+        }
+        self.ready_to_type()?;
+        self.type_from(text, None)?;
+        Ok(())
+    }
+
+    /// Whether the text went on the screen, as far as it was looked at.
+    fn type_from(&mut self, text: &str, before: Option<&str>) -> Go<bool> {
+        /// Keys after which the eyes go to the text.
+        const SEEN: usize = 6;
         let start = self.now();
         let (keys, digits) = (self.keys(), person::has_digits(self.window()));
-        for press in self.person.type_text(text, keys, digits) {
+        for (count, press) in self
+            .person
+            .type_text(text, keys, digits)
+            .into_iter()
+            .enumerate()
+        {
             self.wait(press.seconds)?;
             self.out.keys += press.touches;
             let hands = &mut self.screen.hands;
@@ -530,10 +632,19 @@ impl Mind<'_> {
                     hands.press(keystroke('\u{8}'), keys == Keys::Hardware);
                 }
             }
+            if count == SEEN
+                && let Some(before) = before
+            {
+                self.look()?;
+                if self.pic.all_words() == before {
+                    self.note_since(start, "type", text.into());
+                    return Ok(false);
+                }
+            }
         }
         self.finger = (self.window().0 * 0.5, self.window().1 * 0.85);
         self.note_since(start, "type", text.into());
-        Ok(())
+        Ok(true)
     }
 }
 

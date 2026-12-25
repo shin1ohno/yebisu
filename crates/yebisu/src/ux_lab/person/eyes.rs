@@ -160,6 +160,22 @@ impl Person {
             + self.shared.absent_ratio.value * self.traits.text_s_per_item * of as f64
     }
 
+    /// Mean seconds to be sure that none of `of` rows has a mark that stands
+    /// out by its colour, when `alike` rows have a coloured mark of another
+    /// kind: S11's ratio on the slopes of S12.
+    pub(crate) fn mean_no_mark(&self, of: usize, alike: usize) -> f64 {
+        let passed = self.traits.popout_s_per_item * of as f64;
+        let read = self.traits.similar_s_per_item * alike as f64;
+        self.shared.search_base_s.value + self.shared.absent_ratio.value * passed + read
+    }
+
+    pub(crate) fn no_mark(&mut self, of: usize, alike: usize) -> f64 {
+        let mean = self.mean_no_mark(of, alike);
+        let cv = self.cognitive();
+        let seconds = self.luck.eyes.lognormal(mean, cv);
+        self.slow(seconds)
+    }
+
     pub(crate) fn absence(&mut self, of: usize) -> f64 {
         let mean = self.mean_absence(of);
         let cv = self.cognitive();
@@ -203,6 +219,18 @@ impl Person {
             odds += more * (change.others as f64 / 2.0).min(1.5);
         }
         unlogit(odds)
+    }
+
+    /// The app plays a tone that asks for the user. `None`: the iPad is muted,
+    /// or this person does not take it in; else seconds until the person turns
+    /// to the app.
+    pub(crate) fn hears(&mut self) -> Option<f64> {
+        let s = &self.shared;
+        let (tone, mean) = (s.miss_sound.value, &s.t_hear_s);
+        let missed = self.luck.hearing.chance(tone);
+        let cv = mean.sd / mean.value;
+        let seconds = self.luck.hearing.lognormal(mean.value, cv);
+        (!self.muted && !missed).then(|| self.slow(seconds.max(self.traits.reaction_s)))
     }
 
     /// `None`: this person misses the change. Else seconds until the eyes

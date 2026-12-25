@@ -219,6 +219,16 @@ impl Watch {
             clipboard: copied.and_then(|item| item.text()).unwrap_or_default(),
             in_new_spaces: new_spaces(&self.spaces, &space_ids(&world, setup)),
         };
+        if std::env::var_os("YEBISU_UX_STEPS").is_some() {
+            // What reached the agents, for people who look into one run.
+            let during = facts.log.iter().filter(|entry| entry.at >= self.start);
+            for entry in during {
+                let line = serde_json::to_string(entry).unwrap_or_default();
+                println!("{:7.2} WORLD {line}", entry.at - self.start);
+            }
+            println!("SAID {:?}", facts.said);
+            println!("CLIPBOARD {:?}", facts.clipboard);
+        }
         score(setup, &facts, outcome)
     }
 }
@@ -234,6 +244,7 @@ pub(crate) fn run(job: &Job) -> crate::Result<Record> {
     screen
         .hands
         .wait(Duration::from_secs_f64(setup.warm_up_seconds));
+    mind::settle_in(&mut screen, &setup.goal)?;
     picture(&mut screen, job, "start")?;
     let watch = Watch::start(&mut screen, &setup)?;
     let outcome = mind::pursue(&mut screen, &mut person, &setup.goal, setup.limit_seconds);

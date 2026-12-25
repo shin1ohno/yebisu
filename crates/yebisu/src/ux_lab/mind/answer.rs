@@ -4,7 +4,7 @@ use super::{
     act::{Touched, describe},
     attend::STALE,
     knows::{self, Does},
-    picture::{Thing, Who, Words, join},
+    picture::{Picture, Thing, Who, Words, join},
     question::{self, Asked},
 };
 use crate::ux_lab::{
@@ -20,10 +20,15 @@ enum Way {
     Card(Thing),
     /// Open the agent, by its row, its card, "next" or its space.
     Open(Thing),
+    /// Let the card show its whole question, and with it the answers.
+    Whole(Thing),
     /// Open a list that is closed.
     Unfold(Thing),
     /// Look further in the list; `true` is down.
     Scroll(bool),
+    /// The place where questions are shown still has the one just answered:
+    /// the next one comes there.
+    Await,
 }
 
 /// What reading a question led to.
@@ -64,12 +69,19 @@ impl Mind<'_> {
             return Ok(true);
         };
         let patience = self.person.patience().max(1.2);
-        let gone = self.watch(patience, "the answer goes through", |p| {
-            let asks = |t: &Thing| t.does == Does::Card && t.who().is(&last.who);
-            let shown = question::asked(&p.lines)
-                .is_some_and(|q| question::same(&q.words(&p.lines), &last.question));
-            !shown && !p.things.iter().any(asks)
-        })?;
+        let mut gone = false;
+        for _ in 0..5 {
+            gone = self.watch(patience, "the answer goes through", |p| {
+                let asks = |t: &Thing| t.does == Does::Card && t.who().is(&last.who);
+                let shown = question::asked(&p.lines)
+                    .is_some_and(|q| question::same_question(&q.words(&p.lines), &last.question));
+                !shown && !held(p) && !p.things.iter().any(asks)
+            })?;
+            // As long as it can be taken back it has not been sent.
+            if gone || !held(&self.pic) {
+                break;
+            }
+        }
         if !gone {
             // It still asks: the answer did not arrive.
             self.note("again", last.who.to_string());
@@ -86,8 +98,11 @@ impl Mind<'_> {
     fn is_handled(&self, asked: &Asked) -> bool {
         let words = asked.words(&self.pic.lines);
         let now = self.now();
+        // A choice still on the screen after a while was not taken. A text was
+        // seen to go, and its question may stay in the transcript for long.
+        let lately = |at: f64| now - at < STALE / 2.0 || asked.options.is_empty();
         self.handled.iter().any(|h| {
-            h.at > self.opened_at && now - h.at < STALE / 2.0 && question::same(&words, &h.question)
+            h.at > self.opened_at && lately(h.at) && question::same_question(&words, &h.question)
         })
     }
 
@@ -96,13 +111,23 @@ impl Mind<'_> {
         let lines = &self.pic.lines;
         question::asked(lines)
             .or_else(|| question::asked_for_text(lines, meant))
-            .filter(|asked| !self.is_handled(asked))
+            .filter(|asked| !self.is_handled(asked) && !self.was_undecided(asked))
+    }
+
+    /// A question left aside a moment ago because nothing told what to do.
+    fn was_undecided(&self, asked: &Asked) -> bool {
+        let words = asked.words(&self.pic.lines);
+        let now = self.now();
+        let mut left = self.undecided.iter();
+        left.any(|(question, at)| now - at < 20.0 && question::same_question(question, &words))
     }
 
     /// One step towards the next answer. `false`: nobody is known to wait.
     fn serve(&mut self, meant: &[Meant]) -> Go<bool> {
         self.look()?;
+        self.next_by_itself()?;
         self.takes_note(0.0);
+        self.listen();
         let mut ways = self.ways(meant);
         ways.sort_by(|a, b| a.0.total_cmp(&b.0));
         let Some((_, way)) = ways.into_iter().next() else {
@@ -115,7 +140,24 @@ impl Mind<'_> {
             Way::Card(card) => self.answer_card(&card, meant)?,
             Way::Open(thing) => {
                 self.search(&thing)?;
-                self.open(&thing)?;
+                self.look()?;
+                if !leaving(&self.pic) {
+                    self.open(&thing)?;
+                }
+            }
+            Way::Whole(button) => {
+                self.search(&button)?;
+                self.visited.insert(button.name.clone());
+                self.tap(&button)?;
+                self.wait(0.2)?;
+            }
+            Way::Await => {
+                let old: Vec<Who> = self.pic.doing(Does::Card).map(Thing::who).collect();
+                let fresh = |t: &Thing| !old.iter().any(|who| t.who().is(who));
+                let next = |p: &Picture| p.doing(Does::Card).any(fresh);
+                let came = self.watch(STALE, "the next card", next)?;
+                // Nobody came after all: the others are looked for.
+                self.cards_follow = came;
             }
             Way::Unfold(thing) => {
                 self.search(&thing)?;
@@ -128,7 +170,7 @@ impl Mind<'_> {
                 let Some(list) = self.list() else {
                     return Ok(false);
                 };
-                let moved = self.flick(list, if down { 0.8 } else { -0.8 })?;
+                let moved = self.flick(list, if down { 0.8 } else { -2.5 })?;
                 if !moved && down {
                     self.scanned.0 = true;
                 } else if !moved {
@@ -137,19 +179,59 @@ impl Mind<'_> {
                 let list = |t: &&Thing| matches!(t.does, Does::Agent | Does::Card);
                 let rows = self.pic.things.iter().filter(list).count();
                 if !self.pic.things.iter().filter(list).any(Thing::asks) {
-                    let seconds = self.person.absence(rows);
+                    let seconds = self.person.no_mark(rows, self.tinted_rows());
                     self.spend(seconds, "look", "not here")?;
+                    self.scanned.0 |= self.past_waiting();
                 }
             }
         }
         Ok(true)
     }
 
+    /// After an answer the next agent may open by itself: the title says so,
+    /// and whoever has seen it before waits for it as long as it took then.
+    fn next_by_itself(&mut self) -> Go {
+        let Some(at) = self.handled.last().map(|h| h.at) else {
+            return Ok(());
+        };
+        if at < self.opened_at || self.now() - at > 5.0 {
+            return Ok(());
+        }
+        let page = self.pic.clone();
+        let old = title(&page);
+        let came = |p: &Picture| title(p).is_some() && title(p) != old && !leaving(p);
+        if let Some(took) = self.follows
+            && self.remembers_waiting()
+        {
+            let left = at + 1.5 * took - self.now();
+            let comes = |p: &Picture| leaving(p) || came(p);
+            if !self.watch(left, "the next one", comes)? {
+                self.follows = None;
+                return Ok(());
+            }
+        }
+        if !leaving(&self.pic) && !came(&self.pic) {
+            return Ok(());
+        }
+        let patience = self.person.patience() + 1.0;
+        if self.watch(patience, "the next one", came)? {
+            self.follows = Some(self.now() - at);
+            self.opened_at = self.now();
+            self.watch(patience / 2.0, "the question", |p| {
+                p.turned(&page) && asks(p)
+            })?;
+            self.uncover()?;
+        }
+        Ok(())
+    }
+
     /// The ways on this screen, each with the seconds a practised user
     /// expects of it.
     fn ways(&self, meant: &[Meant]) -> Vec<(f64, Way)> {
         let pic = &self.pic;
-        let key = self.key_cost();
+        // An answer pad that came with other agents will come with the next.
+        let pad = self.pad.map(|pad| self.reach(pad));
+        let key = self.key_cost().min(pad.unwrap_or(f64::INFINITY));
         let open = self.opening + key;
         let mut ways = Vec::new();
         if self.shown_question(meant).is_some() {
@@ -157,7 +239,12 @@ impl Mind<'_> {
             ways.push((pad.fold(key, f64::min), Way::Shown));
         }
         let waits = |t: &&Thing| {
-            t.asks() && t.aim.h > 6.0 && !self.just_handled(&t.who()) && !self.avoided(&t.who())
+            let who = t.who();
+            t.asks()
+                && t.aim.h > 6.0
+                && !self.just_handled(&who)
+                && !self.avoided(&who)
+                && pic.on(t, Does::Undo).is_none()
         };
         let enough = self.cards.0 / self.cards.1;
         for (index, card) in pic.doing(Does::Card).filter(waits).enumerate() {
@@ -171,12 +258,28 @@ impl Mind<'_> {
                 ));
             }
             ways.push((find + self.reach(card.aim) + open, Way::Open(card.clone())));
-            let edge = self.list().map_or(0.0, |list| list.bottom());
+            // Its answers stand under a button that shows the whole question.
+            if answers.is_empty()
+                && let Some(whole) = pic.on(card, Does::Whole)
+                && !self.visited.contains(&whole.name)
+            {
+                let next = 0.4 + 2.0 * self.reach(whole.aim);
+                ways.push((find + next, Way::Whole(whole)));
+            }
+            // Its answers lie below the edge, where cards have answers.
+            let edge = self.list().map_or(f32::INFINITY, |list| list.bottom());
             let below = card.at.bottom() > edge - 6.0 && !self.scanned.0;
-            if answers.is_empty() && enough > 0.3 && below && index == 0 {
-                // Its answers lie below the edge.
+            let answered = self.cards.0 > 2.0 || pic.doing(Does::AnswerCard).next().is_some();
+            if answers.is_empty() && answered && enough > 0.3 && below && index == 0 {
                 ways.push((find + 1.6 + self.reach(card.aim), Way::Scroll(true)));
             }
+        }
+        let mut cards = pic.doing(Does::Card).peekable();
+        let first = cards.peek().map(|card| self.reach(card.aim));
+        if let Some(reach) = first.filter(|_| self.cards_follow && self.remembers_waiting())
+            && cards.all(|card| self.just_handled(&card.who()))
+        {
+            ways.push((1.0 + reach, Way::Await));
         }
         let rows = pic.doing(Does::Agent).count();
         for (index, row) in pic.doing(Does::Agent).enumerate().filter(|(_, t)| waits(t)) {
@@ -185,14 +288,7 @@ impl Mind<'_> {
         }
         let found = !ways.is_empty();
         for next in pic.doing(Does::Next) {
-            let who = Who {
-                name: next
-                    .words
-                    .get(1)
-                    .map(|w| w.text.trim().into())
-                    .unwrap_or_default(),
-                place: None,
-            };
+            let who = next.who();
             if !self.just_handled(&who) && !self.avoided(&who) {
                 ways.push((0.3 + self.reach(next.aim) + open, Way::Open(next.clone())));
             }
@@ -222,7 +318,7 @@ impl Mind<'_> {
         }
         for does in [Does::ShowWaiting, Does::List] {
             // The list button of a wide window closes the list that is open.
-            if does == Does::List && rows + pic.doing(Does::Space).count() > 0 {
+            if does == Does::List && self.lists() {
                 continue;
             }
             for thing in pic.doing(does) {
@@ -259,34 +355,66 @@ impl Mind<'_> {
         tries.count() >= 2
     }
 
-    /// Opens an agent and waits until its terminal is there.
-    pub(super) fn open(&mut self, thing: &Thing) -> Go {
-        let before = self.pic.terminal_text();
+    /// Opens an agent and waits until its terminal is there. `false` when the
+    /// page stayed as it was: the tap was lost, or it was shown already.
+    pub(super) fn open(&mut self, thing: &Thing) -> Go<bool> {
+        let before = self.pic.clone();
         let start = self.now();
         if self.tap(thing)? == Touched::Gone {
-            return Ok(());
+            return Ok(false);
         }
         let patience = self.person.patience().max(1.0);
-        let changed = self.watch(patience, describe(thing), |p| {
-            p.terminal.is_some() && p.terminal_text() != before && !p.lines.is_empty()
-        })?;
+        let turned = self.watch(patience, describe(thing), |p| p.turned(&before))?;
         self.opened_at = self.now();
-        if thing.asks() && question::asked(&self.pic.lines).is_none() && changed {
+        self.scrolled_back &= !turned;
+        if thing.asks() && question::asked(&self.pic.lines).is_none() && turned {
             // The first picture may be of the agent shown before; the rest of
             // the new one follows within a round trip.
-            self.watch(patience / 2.0, "the question", |p| {
-                question::asked(&p.lines).is_some()
-            })?;
+            self.watch(patience / 2.0, "the question", asks)?;
+            self.uncover()?;
         }
-        let who = thing.who();
+        // The row may have been half in sight when the list still rolled.
+        let now = self.pic.find(&thing.name).map(Thing::who);
+        let who = now
+            .filter(|who| !who.name.is_empty())
+            .unwrap_or(thing.who());
         if question::asked(&self.pic.lines).is_some() {
             let took = self.now() - start;
             self.opening += (took - self.opening) * 0.3;
         } else {
             self.fruitless.push((who.clone(), self.now()));
         }
-        self.opened = who;
+        if turned {
+            self.opened = who;
+        }
+        Ok(turned)
+    }
+
+    /// The terminal is too low for the whole question: with an answer pad the
+    /// software keyboard is of no use and goes, else the page moves down.
+    fn uncover(&mut self) -> Go {
+        if !question::begins_above(&self.pic.lines) {
+            return Ok(());
+        }
+        let pad = self.pic.doing(Does::AnswerShown).next().is_some();
+        if pad && self.screen.hands.keyboard.is_up() {
+            self.hide_keyboard()?;
+        } else if let Some(terminal) = self.pic.terminal {
+            self.flick(terminal, -0.5)?;
+        }
+        let patience = self.person.patience();
+        self.watch(patience, "the question", |p| {
+            question::asked(&p.lines).is_some()
+        })?;
         Ok(())
+    }
+
+    /// Whose terminal is shown: the title says it, else the last tap.
+    fn shown_who(&mut self) -> Who {
+        let last = std::mem::take(&mut self.opened);
+        title(&self.pic)
+            .filter(|who| !who.name.is_empty())
+            .unwrap_or(last)
     }
 
     /// Reads and answers a card without opening its agent.
@@ -340,10 +468,10 @@ impl Mind<'_> {
                     self.tap(&whole)?;
                     return self.wait(0.2);
                 }
-                match self.pic.find(&card.name).cloned() {
-                    Some(card) => self.open(&card),
-                    None => Ok(()),
+                if let Some(card) = self.pic.find(&card.name).cloned() {
+                    self.open(&card)?;
                 }
+                Ok(())
             }
         }
     }
@@ -404,23 +532,37 @@ impl Mind<'_> {
         let mut from = asked.from;
         self.read(&lines[from..asked.above], "read")?;
         let options: Vec<&str> = asked.options.iter().map(|o| o.words.as_str()).collect();
-        let decide = |mind: &Self, from: usize| {
-            let read = join(lines[from..asked.above].iter());
-            mind.decide(&read, options.iter().copied(), meant)
-        };
-        let mut decision = decide(self, from);
+        let mut read = join(lines[from..asked.above].iter());
+        let mut decision = self.decide(&read, options.iter().copied(), meant);
         while matches!(decision, Decision::Unclear) && from > 0 {
             let up = question::paragraph(&lines, from);
             self.read(&lines[up..from], "read further up")?;
             from = up;
-            decision = decide(self, from);
+            read = join(lines[from..asked.above].iter());
+            decision = self.decide(&read, options.iter().copied(), meant);
         }
-        self.read_options(&lines[asked.above..asked.below], &options, &decision)?;
-        let who = std::mem::take(&mut self.opened);
+        // The rest stands above the edge of a low terminal.
+        let mut seen = lines.clone();
+        for _ in 0..3 {
+            if !matches!(decision, Decision::Unclear) {
+                break;
+            }
+            let fresh = self.page_above(&seen)?;
+            let mut from = fresh.len();
+            while matches!(decision, Decision::Unclear) && from > 0 {
+                let up = question::paragraph(&fresh, from);
+                self.read(&fresh[up..from], "read further up")?;
+                read = format!("{} {read}", join(fresh[up..from].iter()));
+                from = up;
+                decision = self.decide(&read, options.iter().copied(), meant);
+            }
+            seen.extend(fresh);
+        }
+        let who = self.shown_who();
+        let question = asked.words(&lines);
         match decision {
             Decision::Option(index) => {
-                self.think(format!("answer {who}"))?;
-                self.press_option(&asked, index)?;
+                self.press_option(&asked, &lines, index, &who)?;
             }
             Decision::Text(text) => {
                 self.think(format!("write to {who}"))?;
@@ -428,17 +570,30 @@ impl Mind<'_> {
                     return Ok(());
                 }
                 self.type_text(&text)?;
-                self.press('\n')?;
+                self.send()?;
             }
             Decision::NoOption | Decision::Unclear => {
                 self.note("cannot decide", join(lines.iter()));
+                self.undecided.push((question, self.now()));
                 self.fruitless.push((who.clone(), self.now()));
                 self.fruitless.push((who.clone(), self.now()));
                 return self.think("what this asks");
             }
         }
-        self.handled(who, asked.words(&lines));
+        self.handled(who, question);
         Ok(())
+    }
+
+    /// Moves the terminal's page down; the lines that come in at its top.
+    fn page_above(&mut self, seen: &[Words]) -> Go<Vec<Words>> {
+        let Some(terminal) = self.pic.terminal else {
+            return Ok(Vec::new());
+        };
+        self.flick(terminal, -0.6)?;
+        let known = |line: &Words| seen.iter().any(|l| question::same(&l.text, &line.text));
+        let lines = &self.pic.lines;
+        let end = lines.iter().position(known).unwrap_or(lines.len());
+        Ok(lines[..end].to_vec())
     }
 
     /// Finds the option among the others. "Yes" and "no" in their usual words
@@ -461,38 +616,72 @@ impl Mind<'_> {
         self.spend(seconds, "search", options[*index])
     }
 
-    /// Sends an option of the shown question: on the answer pad when it is
-    /// there and nearer than the key.
-    fn press_option(&mut self, asked: &Asked, index: usize) -> Go {
+    /// Finds the option meant and sends it. A practised hand takes the answer
+    /// pad when it is there and nearer than the key, and then the eyes look
+    /// for the words on the pad only.
+    fn press_option(&mut self, asked: &Asked, lines: &[Words], index: usize, who: &Who) -> Go {
         let choice = &asked.options[index];
-        self.look()?;
-        let pad: Vec<Thing> = self.pic.doing(Does::AnswerShown).cloned().collect();
-        let on_pad = pad.iter().position(|button| {
-            let (key, words) = option_of(button);
-            key.as_ref() == Some(&choice.key)
-                || question::fit(&words, &choice.words) == question::Fit::Exact
-        });
-        if let Some(button) = on_pad.map(|at| &pad[at])
-            && self.reach(button.aim) < self.key_cost() + 0.3
-        {
-            let seconds = self.person.search(&Hunt {
-                rank: index + 1,
-                of: pad.len(),
-                colour: Colour::None,
-                visits: 10,
+        let options: Vec<&str> = asked.options.iter().map(|o| o.words.as_str()).collect();
+        let usual = options.iter().all(|option| knows::usual_option(option));
+        let mut read = false;
+        for _ in 0..4 {
+            self.look()?;
+            let pad: Vec<Thing> = self.pic.doing(Does::AnswerShown).cloned().collect();
+            let on_pad = pad.iter().position(|button| {
+                let (key, words) = option_of(button);
+                key.as_ref() == Some(&choice.key)
+                    || question::fit(&words, &choice.words) == question::Fit::Exact
             });
-            self.spend(seconds, "search", describe(button))?;
-            if self.tap(&button.clone())? == Touched::Gone {
-                return self.press_option(asked, index);
+            let near = |button: &&Thing| self.reach(button.aim) < self.key_cost() + 0.3;
+            let button = on_pad.map(|at| &pad[at]).filter(near);
+            let decision = Decision::Option(index);
+            self.pad = button.map(|button| button.aim);
+            let Some(button) = button else {
+                if !std::mem::replace(&mut read, true) {
+                    self.read_options(&lines[asked.above..asked.below], &options, &decision)?;
+                    self.think(format!("answer {who}"))?;
+                }
+                if self.ready_to_type()? {
+                    for key in choice.key.chars() {
+                        self.press(key)?;
+                    }
+                    self.scrolled_back = false;
+                }
+                return Ok(());
+            };
+            if !std::mem::replace(&mut read, true) {
+                if usual {
+                    self.look_at_pad(&pad, button, index)?;
+                } else {
+                    let words: Vec<Words> = pad.iter().flat_map(|b| b.words.clone()).collect();
+                    self.read_options(&words, &options, &decision)?;
+                }
+                self.think(format!("answer {who}"))?;
             }
-            return Ok(());
-        }
-        if self.ready_to_type()? {
-            for key in choice.key.chars() {
-                self.press(key)?;
+            if self.tap(&button.clone())? == Touched::Gone {
+                continue;
+            }
+            // Over older lines the first press only brings the last ones back.
+            if !std::mem::take(&mut self.scrolled_back) {
+                return Ok(());
+            }
+            self.wait(0.4)?;
+            if !self.watch(0.4, "the question is back", asks)? {
+                return Ok(());
             }
         }
         Ok(())
+    }
+
+    fn look_at_pad(&mut self, pad: &[Thing], button: &Thing, index: usize) -> Go {
+        let seconds = self.person.search(&Hunt {
+            rank: index + 1,
+            of: pad.len(),
+            colour: Colour::None,
+            visits: 10,
+        });
+        self.gaze = button.aim.centre();
+        self.spend(seconds, "search", describe(button))
     }
 
     fn handled(&mut self, who: Who, question: String) {
@@ -500,7 +689,7 @@ impl Mind<'_> {
         let at = self.now();
         // A second answer to the same question is not a second agent.
         self.handled
-            .retain(|h| !(h.who.is(&who) && question::same(&h.question, &question)));
+            .retain(|h| !(h.who.is(&who) && question::same_question(&h.question, &question)));
         let known = self
             .waiting
             .iter()
@@ -516,6 +705,30 @@ impl Mind<'_> {
         self.handled.push(Handled { who, question, at });
         self.scanned = (false, false);
     }
+}
+
+/// An answer waits for its Undo to pass.
+fn held(pic: &Picture) -> bool {
+    pic.doing(Does::Undo).next().is_some()
+}
+
+/// The terminal shows that its agent wants something, whole or in part.
+fn asks(pic: &Picture) -> bool {
+    let lines = &pic.lines;
+    question::asked(lines).is_some()
+        || question::begins_above(lines)
+        || question::awaits_text(lines)
+}
+
+/// Whose terminal is shown, by the line above it.
+fn title(pic: &Picture) -> Option<Who> {
+    pic.doing(Does::Title).next().map(Thing::who)
+}
+
+/// The title says that another agent opens in a moment.
+fn leaving(pic: &Picture) -> bool {
+    let mut titles = pic.doing(Does::Title);
+    titles.any(|title| title.label().starts_with("Next: "))
 }
 
 /// The key and the words of an answer button; the key stands beside them.

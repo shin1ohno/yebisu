@@ -255,6 +255,7 @@ fn find_back(seed: u64) -> Setup {
     let goal = Goal::Find {
         hint: hint(&fleet, at).unwrap_or_default(),
         back: true,
+        from: Some(fleet.seats[0].title.clone()),
     };
     let truth = Truth {
         agents: vec![fleet.seats[at].place()],

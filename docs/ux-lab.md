@@ -104,7 +104,7 @@ in English and Japanese. The same seed gives the same fleet.
 | `notice-one` | reads one agent; 5 to 45 s later another one asks | it is answered |
 | `clear-ten` | ten wait on at least four hosts, every kind of question; three more begin | ten are answered |
 | `morning` | 7 wait, 5 failed, 14 finished since last night | the report is given |
-| `find-back` | two half-remembered words of one title | it was shown, and the first terminal is again |
+| `find-back` | two half-remembered words of one title, and who is on the screen now | it was shown, and the first terminal is again |
 | `compare` | two agents of one tab | both were shown at once, one alone at the end, no new terminal left |
 | `start-agent` | a host and a program | it runs in a new space there |
 | `prompt-ja` | a long Japanese prompt, a screenshot on the clipboard | the named agent got both |
@@ -170,6 +170,44 @@ A second set of tasks, fleets and seeds, and part of the owner's recordings, are
 held by a separate runner and are never in this repository. The runner builds the
 submitted commit itself, returns totals only, and logs and limits its runs. A
 design that wins here but not there is out.
+
+## How the person decides
+
+After every look the person (`mind/`) lists the ways it can see towards the next
+step: answer the question on the terminal, answer on a card, open a row, a card,
+"Next" or a space, wait for what comes by itself, open a closed list, look
+further. Each has the seconds a daily user expects of it: finding it, the way of
+the finger, the screen's reply. The shortest is taken. The expectations are
+corrected in the run: how long a terminal takes to come, how often a card held
+the whole question, whether the keyboard and the next agent come by themselves.
+What a daily user knows beforehand is the same for every design:
+
+- `knows.rs`: what each control does, which words mean waiting, and that lists of
+  agents have those who wait first, so that a row that does not wait ends the search
+  (and that the list goes back to its top after it);
+- a tap that changed nothing is repeated; a clock or a spinner is no change;
+- of a split tab, the pane with the coloured frame takes the keys;
+- an agent opened from AGENTS stands alone; its space shows both panes, once the
+  keyboard, and in a narrow window the list, are out of the way;
+- a question cut off by a low terminal is read by moving the page;
+- the page that greets a return is put aside before a task that is no return;
+- a narrow control beside one that closes an agent is left alone if there is another way.
+
+A change is noticed by its size, colour, motion and distance from the eye; every
+30 s the person looks the app over anyway. A tone (`ux_lab::sounded`, only one
+named `request`) is heard unless the iPad is muted; then the person looks for
+who calls as after a glimpse. A tone names nobody.
+What the edge of sight takes in is one event a moment: as large as its largest
+part, coloured when any part is. A page that is pushed away or covered while it
+is read is noticed at once.
+
+**Judgement, not data** (marked in `priors.json`, or beside the number in the code): how often the person looks
+the app over (30 s), how many put the software keyboard away before they read
+(0.7), how often the iPad is muted (0.35 to 0.7 by kind; 0.54 of notifications came
+to silent phones), a tone missed (0.05), patience with the screen (1.5 s), the
+fourfold patience with a tap that does nothing, the size a badge must have, and
+the slowing of crowded rows. A result that turns when one of these is halved or
+doubled is no result.
 
 ## Fitting to the owner
 

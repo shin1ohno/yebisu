@@ -65,10 +65,14 @@ pub(crate) enum Does {
     Reconnect,
     /// Acts on selected text or a link.
     Edit,
+    /// Ends what was begun, such as a selection.
+    Cancel,
     /// Closes, ends or deletes something: never tapped on the way.
     Harm,
     /// Shows the whole question of the card around it.
     Whole,
+    /// Takes an answer back that is not sent yet.
+    Undo,
     /// A part of the control around it that does the same.
     Part,
     /// Known, and of no use for any goal here.
@@ -86,7 +90,7 @@ const CONTROLS: &[(&str, Does)] = &[
     ("attention-more-", Does::Whole),
     ("attention-next", Does::Next),
     ("attention-reply-", Does::Other),
-    ("attention-undo-", Does::Other),
+    ("attention-undo-", Does::Undo),
     ("attention-words", Does::Part),
     ("digest-close", Does::PutAside),
     ("digest-next", Does::Next),
@@ -95,6 +99,7 @@ const CONTROLS: &[(&str, Does)] = &[
     ("digest-seen", Does::Seen),
     ("digest-show", Does::Digest),
     ("edit-bar-", Does::Edit),
+    ("edit-bar-cancel", Does::Cancel),
     ("filter-clear", Does::ClearSearch),
     ("finder-backdrop", Does::Other),
     ("finder-close", Does::ClearSearch),
@@ -225,7 +230,7 @@ pub(crate) fn calls(text: &str) -> bool {
     }
     let none = text
         .split(|c: char| !c.is_ascii_alphanumeric())
-        .any(|word| word == "0" || word.eq_ignore_ascii_case("no"));
+        .any(|word| ["0", "no", "none", "nobody"].contains(&word.to_lowercase().as_str()));
     state_in(text) == Some(State::Waiting) && !none
 }
 

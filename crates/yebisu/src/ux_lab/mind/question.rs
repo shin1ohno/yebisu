@@ -10,6 +10,9 @@ pub(crate) struct Choice {
     pub(crate) words: String,
 }
 
+/// Between the options of a question (`Asked::words`).
+const OPTIONS: &str = "\u{1f}";
+
 /// A question on the terminal. The numbers are places in the lines it was
 /// read from.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -25,10 +28,16 @@ pub(crate) struct Asked {
 }
 
 impl Asked {
-    /// The words that make this question this one.
+    /// The words that make this question this one: its options, without the
+    /// mark before the one picked now, which moves; else its text. The lines
+    /// above the options can be in sight once and not the next time.
     pub(crate) fn words(&self, lines: &[Words]) -> String {
-        let end = self.below.max(self.above).min(lines.len());
-        super::picture::join(lines[self.from.min(end)..end].iter())
+        if self.options.is_empty() {
+            let end = self.above.min(lines.len());
+            return super::picture::join(lines[self.from.min(end)..end].iter());
+        }
+        let words = self.options.iter().map(|option| option.words.as_str());
+        words.collect::<Vec<_>>().join(OPTIONS)
     }
 }
 
@@ -98,15 +107,32 @@ pub(crate) fn asked(lines: &[Words]) -> Option<Asked> {
     (last && !at_work(lines)).then_some(asked)
 }
 
+/// The terminal ends with options of which the first is not in sight.
+pub(crate) fn begins_above(lines: &[Words]) -> bool {
+    let numbers = lines.iter().filter_map(|l| option(&l.text));
+    let first = numbers.map(|(number, _)| number).next();
+    first.is_some_and(|number| (2..=9).contains(&number)) && !at_work(lines)
+}
+
+/// Where an agent takes text: a mark near the end, before what is typed.
+fn input_line(lines: &[Words]) -> Option<usize> {
+    let near = lines.len().saturating_sub(6);
+    let takes = |line: &Words| line.text.trim_start().starts_with(['›', '❯', '>']);
+    Some(near + lines[near..].iter().rposition(takes)?)
+}
+
+/// An agent that has stopped and waits for something to be written.
+pub(crate) fn awaits_text(lines: &[Words]) -> bool {
+    !at_work(lines) && input_line(lines).is_some()
+}
+
 /// The line on which an agent takes text, if the words above it are ones the
 /// owner means to answer with text.
 pub(crate) fn asked_for_text(lines: &[Words], all: &[Meant]) -> Option<Asked> {
     if at_work(lines) {
         return None;
     }
-    let near = lines.len().saturating_sub(6);
-    let takes = |line: &Words| line.text.trim_start().starts_with(['›', '❯', '>']);
-    let above = near + lines[near..].iter().rposition(takes)?;
+    let above = input_line(lines)?;
     let from = paragraph(lines, above);
     let text = super::picture::join(lines[from..above].iter());
     meant(all, &text)?.text.as_ref()?;
@@ -225,6 +251,14 @@ pub(crate) fn key_and_words(label: &str) -> (Option<&str>, &str) {
         }
         _ => (None, label),
     }
+}
+
+/// Whether two questions (`Asked::words`) are one. A key just typed can stand
+/// in the line of an option until the agent draws again.
+pub(crate) fn same_question(a: &str, b: &str) -> bool {
+    let (a, b): (Vec<&str>, Vec<&str>) = (a.split(OPTIONS).collect(), b.split(OPTIONS).collect());
+    let alike = a.iter().zip(&b).filter(|(a, b)| same(a, b)).count();
+    a.len() == b.len() && alike + usize::from(a.len() > 2) >= a.len()
 }
 
 /// Whether two texts are the same to a reader.

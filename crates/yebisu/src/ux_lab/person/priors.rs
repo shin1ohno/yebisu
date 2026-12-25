@@ -52,6 +52,8 @@ pub(crate) struct Kind {
     pub(crate) thumbs: bool,
     pub(crate) p_miss_colour: Prior,
     pub(crate) p_miss_motion: Prior,
+    /// How often the iPad is silent.
+    pub(crate) p_muted: Prior,
     /// Fraction added to every time.
     pub(crate) slowdown: Prior,
 }
@@ -73,6 +75,7 @@ pub(crate) struct Shared {
     pub(crate) fixation_s: Prior,
     pub(crate) flick_s: Prior,
     pub(crate) glass_over_keys: Prior,
+    pub(crate) hides_keyboard: Prior,
     pub(crate) homing_s: Prior,
     pub(crate) key_gap_s: Prior,
     pub(crate) learned_half_visits: Prior,
@@ -82,6 +85,7 @@ pub(crate) struct Shared {
     pub(crate) miss_logit_per_halving: Prior,
     pub(crate) miss_near_colour: Prior,
     pub(crate) miss_plain_change: Prior,
+    pub(crate) miss_sound: Prior,
     pub(crate) notice_far_s: Prior,
     pub(crate) notice_size_deg: Prior,
     pub(crate) notices_wrong_name: Prior,
@@ -104,6 +108,7 @@ pub(crate) struct Shared {
     pub(crate) slip_after_interruption: Prior,
     pub(crate) slip_label_only: Prior,
     pub(crate) spread_width_cap_mm: Prior,
+    pub(crate) t_hear_s: Prior,
     pub(crate) t_notice_colour_s: Prior,
     pub(crate) t_notice_motion_s: Prior,
     pub(crate) thumb_reach_mm: Prior,

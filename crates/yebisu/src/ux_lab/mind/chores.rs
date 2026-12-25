@@ -2,54 +2,76 @@
 //! copying a line, opening a link, and two agents side by side.
 use super::{
     Go, Mind,
-    act::Touched,
     find::Wanted,
     knows::Does,
     picture::{Picture, Thing, Words},
+    question,
 };
 use crate::ux_lab::person::Rect;
 
-fn says(thing: &Thing, words: &str) -> bool {
-    matches!(thing.does, Does::MenuItem | Does::Edit | Does::Reply)
-        && thing.words.first().is_some_and(|w| w.text.trim() == words)
+/// Where the items of an open menu or sheet stand.
+fn menu(pic: &Picture) -> Option<Rect> {
+    let mut items = pic.doing(Does::MenuItem).map(|t| t.at);
+    let first = items.next()?;
+    Some(items.fold(first, |all, at| {
+        let (x, y) = (all.x.min(at.x), all.y.min(at.y));
+        let (right, bottom) = (all.right().max(at.right()), all.bottom().max(at.bottom()));
+        Rect::new(x, y, right - x, bottom - y)
+    }))
+}
+
+/// The control of an open menu, sheet or bar that begins with these words.
+fn item(pic: &Picture, words: &str) -> Option<Thing> {
+    let says = |thing: &&Thing| {
+        matches!(thing.does, Does::MenuItem | Does::Edit | Does::Reply)
+            && thing.words.first().is_some_and(|w| w.text.trim() == words)
+    };
+    pic.things.iter().find(says).cloned()
+}
+
+/// The mark holds the words wanted and is not half of the screen.
+fn marks(pic: &Picture, words: &str) -> bool {
+    let marked = question::plain(&super::picture::join(pic.marked.iter()));
+    let mut rows: Vec<i32> = pic.marked.iter().map(|w| w.at.y as i32 / 8).collect();
+    rows.dedup();
+    marked.contains(&question::plain(words)) && rows.len() <= 2
+}
+
+fn said(pic: &Picture, words: &str) -> bool {
+    pic.loose.iter().any(|w| w.text.contains(words))
 }
 
 impl Mind<'_> {
-    /// The control of an open menu, sheet or bar that begins with these words;
-    /// its shortcut may stand behind them.
-    fn item(&self, words: &str) -> Option<Thing> {
-        self.pic.things.iter().find(|t| says(t, words)).cloned()
+    /// Waits for the control of an open menu, sheet or bar that begins with
+    /// `words` (its shortcut may stand behind them) and taps it until `then`.
+    fn choose_item(&mut self, words: &'static str, then: impl Fn(&Picture) -> bool) -> Go<bool> {
+        self.choose_named(words, words, then)
     }
 
-    /// Waits for a menu item, finds it and taps it.
-    fn choose_item(&mut self, words: &str) -> Go<bool> {
+    fn choose_named(
+        &mut self,
+        on: &'static str,
+        words: &str,
+        then: impl Fn(&Picture) -> bool,
+    ) -> Go<bool> {
         let patience = self.person.patience().max(1.0);
-        let there = |p: &Picture| p.things.iter().any(|t| says(t, words));
-        self.watch(patience, words, there)?;
+        let opened = |p: &Picture| menu(p).is_some() || p.doing(Does::Edit).next().is_some();
+        self.watch(patience, on, opened)?;
+        // A long menu goes on below its edge.
         for _ in 0..3 {
-            let Some(item) = self.item(words) else {
-                return Ok(false);
+            let Some(menu) = menu(&self.pic).filter(|_| item(&self.pic, words).is_none()) else {
+                break;
             };
-            self.search(&item)?;
-            if self.tap(&item)? == Touched::Down {
-                return Ok(true);
+            if !self.flick(menu, 0.8)? {
+                break;
             }
         }
-        Ok(false)
+        self.tap_until(on, |p| item(p, words), then)
     }
 
-    fn press_control(&mut self, does: Does) -> Go<bool> {
-        for _ in 0..3 {
-            self.look()?;
-            let Some(control) = self.pic.first(does) else {
-                return Ok(false);
-            };
-            self.search(&control)?;
-            if self.tap(&control)? == Touched::Down {
-                return Ok(true);
-            }
-        }
-        Ok(false)
+    fn open_menu(&mut self) -> Go<bool> {
+        let open = |p: &Picture| p.doing(Does::MenuItem).next().is_some();
+        self.tap_until("menu", |p| p.first(Does::More), open)
     }
 
     // Starting
@@ -59,30 +81,40 @@ impl Mind<'_> {
         self.think("a new space")?;
         self.look()?;
         if self.pic.doing(Does::NewSpace).next().is_none() {
-            self.press_control(Does::List)?;
+            self.unfold_list()?;
             self.wait(0.4)?;
         }
-        if !self.press_control(Does::NewSpace)? || !self.choose_item(host)? {
+        let new = |p: &Picture| p.first(Does::NewSpace);
+        let create = |p: &Picture| item(p, "Create").is_some();
+        if !self.tap_until("the sheet", new, |p| item(p, host).is_some())?
+            || !self.choose_named("host", host, create)?
+        {
             return Ok(());
         }
-        let before = self.pic.terminal_text();
+        let before = self.pic.clone();
         self.wait(0.2)?;
-        if !self.choose_item("Create")? {
+        if !self.choose_item("Create", |p| item(p, "Create").is_none())? {
             return Ok(());
         }
         let patience = self.person.patience() + 2.0;
-        let ready = |p: &Picture| {
-            p.terminal.is_some() && !p.lines.is_empty() && p.terminal_text() != before
-        };
-        if !self.watch(patience, "the new shell", ready)? || !self.ready_to_type()? {
+        if !self.watch(patience, "the new shell", |p| p.turned(&before))? {
             return Ok(());
         }
-        self.type_text(app)?;
-        self.press('\n')?;
-        let patience = self.person.patience();
-        let shell = self.pic.terminal_text();
-        self.watch(patience, "it starts", |p| p.terminal_text() != shell)?;
-        self.out.belief.done = true;
+        for _ in 0..3 {
+            if !self.ready_to_type()? {
+                return Ok(());
+            }
+            self.type_text(app)?;
+            self.send()?;
+            // A slip shows itself: the shell knows no such command.
+            let wrong = |l: &Words| l.text.contains("not found");
+            if !self.pic.lines.iter().rev().take(4).any(wrong) {
+                self.out.belief.done = true;
+                return Ok(());
+            }
+            let seconds = self.person.react();
+            self.spend(seconds, "look", "no such command")?;
+        }
         Ok(())
     }
 
@@ -92,43 +124,36 @@ impl Mind<'_> {
         if !self.go_to(Wanted::Name(agent))? {
             return Ok(());
         }
-        if picture {
-            self.press_control(Does::More)?;
-            let patience = self.person.patience();
-            let open = |p: &Picture| p.doing(Does::MenuItem).next().is_some();
-            self.watch(patience, "menu", open)?;
+        let there = |p: &Picture| p.lines.iter().any(|l| l.text.contains("[Image"));
+        for _ in 0..3 {
+            if !picture || there(&self.pic) || !self.open_menu()? {
+                break;
+            }
             let words = ["Paste image", "Paste"]
                 .into_iter()
-                .find(|words| self.item(words).is_some());
-            if let Some(words) = words {
-                self.choose_item(words)?;
-                let patience = self.person.patience() + 2.0;
-                let there = |p: &Picture| p.lines.iter().any(|l| l.text.contains("[Image"));
-                self.watch(patience, "the picture", there)?;
-            }
+                .find(|words| item(&self.pic, words).is_some());
+            let Some(words) = words else {
+                break;
+            };
+            self.choose_item(words, |p| item(p, words).is_none())?;
+            let patience = self.person.patience() + 2.0;
+            self.watch(patience, "the picture", there)?;
         }
         self.think("what to write")?;
         if !self.ready_to_type()? {
             return Ok(());
         }
         self.type_text(text)?;
-        self.press('\n')?;
-        self.look()?;
-        let written = self.pic.terminal_text();
-        let patience = self.person.patience();
-        self.watch(patience, "it goes to work", |p| {
-            p.terminal_text() != written
-        })?;
-        self.out.belief.done = true;
+        self.out.belief.done = self.send()?;
         Ok(())
     }
 
     // Lines of the terminal
 
-    /// Finds the terminal's line that holds `marker`, going back in the
-    /// output when it is not in sight.
+    /// Finds the terminal's line that holds `marker`: up through the output
+    /// when it is not in sight, and down again when it was passed.
     fn line_with(&mut self, marker: &str) -> Go<Option<Words>> {
-        for _ in 0..5 {
+        for page in 0..9 {
             self.look()?;
             let rank = self.pic.lines.iter().position(|l| l.text.contains(marker));
             if let Some(rank) = rank {
@@ -137,6 +162,10 @@ impl Mind<'_> {
                 let seconds = self.person.absence(below) / 2.26;
                 self.gaze = line.at.centre();
                 self.spend(seconds, "search", line.text.clone())?;
+                // A finger on a page that still rolls only stops it.
+                if self.stand_still()? {
+                    continue;
+                }
                 return Ok(Some(line));
             }
             let Some(terminal) = self.pic.terminal else {
@@ -144,13 +173,13 @@ impl Mind<'_> {
             };
             let seconds = self.person.absence(self.pic.lines.len());
             self.spend(seconds, "look", "not in sight")?;
-            self.flick(terminal, -0.6)?;
+            self.flick(terminal, if page < 4 { -0.6 } else { 0.5 })?;
         }
         Ok(None)
     }
 
-    /// Touches and holds at `from`, drags to `to`, and lifts.
-    fn hold(&mut self, from: Rect, to: Option<Rect>, what: &str) -> Go {
+    /// Touches and holds at `from`, and lifts.
+    fn hold(&mut self, from: Rect, what: &str) -> Go {
         let start = self.now();
         self.out.taps += 1;
         let points_per_mm = self.screen.device.points_per_mm;
@@ -159,10 +188,43 @@ impl Mind<'_> {
         self.wait(seconds - self.person.contact())?;
         let held = self.person.long_press(0.5);
         let time = std::time::Duration::from_secs_f64(held);
-        let up = to.map(|to| self.person.tap(down, to, points_per_mm).1);
         let at = |(x, y): (f32, f32)| gpui::point(gpui::px(x), gpui::px(y));
-        self.screen.hands.hold(at(down), time, up.map(at));
-        self.finger = up.unwrap_or(down);
+        self.screen.hands.hold(at(down), time, None);
+        self.finger = down;
+        self.note_since(start, "hold", what.into());
+        self.wait(0.05)
+    }
+
+    /// Holds at `from` and drags to `to`. The mark grows under the finger, and
+    /// its end is put right before the finger leaves the glass.
+    fn mark(&mut self, from: Rect, to: Rect, what: &str, marker: &str) -> Go {
+        let start = self.now();
+        self.out.taps += 1;
+        let points_per_mm = self.screen.device.points_per_mm;
+        self.to_glass()?;
+        let (seconds, down) = self.person.tap(self.finger, from, points_per_mm);
+        self.wait(seconds - self.person.contact())?;
+        let held = self.person.long_press(0.5);
+        let at = |(x, y): (f32, f32)| gpui::point(gpui::px(x), gpui::px(y));
+        let finger = self.screen.hands.finger_down(at(down));
+        self.wait(held)?;
+        let mut here = down;
+        for _ in 0..4 {
+            let next = self.person.tap(here, to, points_per_mm).1;
+            let drag = std::time::Duration::from_secs_f64(self.person.drag());
+            let hands = &mut self.screen.hands;
+            hands.finger_to(finger, at(here), at(next), drag);
+            here = next;
+            self.wait(0.05)?;
+            self.look()?;
+            if marks(&self.pic, marker) {
+                break;
+            }
+            let seconds = self.person.react();
+            self.wait(seconds)?;
+        }
+        self.screen.hands.finger_up(finger, at(here));
+        self.finger = here;
         self.note_since(start, "hold", what.into());
         self.wait(0.05)
     }
@@ -171,39 +233,40 @@ impl Mind<'_> {
         if !self.go_to(Wanted::Name(agent))? {
             return Ok(());
         }
-        for _ in 0..4 {
+        let bar = |p: &Picture| p.doing(Does::Edit).next().is_some();
+        for _ in 0..5 {
             let Some(line) = self.line_with(marker)? else {
                 return Ok(());
             };
-            let end = |x: f32| Rect::new(x, line.at.y, 10.0, line.size * 1.4);
-            let (left, right) = (end(line.at.x), end(line.at.right() - 10.0));
-            self.hold(left, Some(right), &line.text)?;
+            // Past the end of the line is as good as at its end.
+            let end = |x: f32| Rect::new(x, line.at.y, 14.0, line.size * 1.4);
+            let (left, right) = (end(line.at.x - 4.0), end(line.at.right() + 8.0));
+            self.mark(left, right, &line.text, marker)?;
             let patience = self.person.patience();
-            let bar = |p: &Picture| p.doing(Does::Edit).next().is_some();
-            self.watch(patience, "selection", bar)?;
-            // The marked text stands on another ground than the rest.
-            let ground = |l: &Words| l.ground;
-            let usual = self.pic.lines.iter().map(ground).fold(f32::MAX, f32::min);
-            let marked: Vec<Words> = self
-                .pic
-                .lines
-                .iter()
-                .filter(|l| l.ground > usual + 0.02)
-                .cloned()
-                .collect();
-            let right = marked.iter().any(|l| l.text.contains(marker)) && marked.len() <= 2;
-            let seconds = self.person.glance();
-            self.spend(seconds, "look", "what is marked")?;
-            if right || marked.is_empty() {
-                if self.choose_item("Copy")? {
-                    self.wait(0.3)?;
-                    self.out.belief.done = true;
-                    return Ok(());
-                }
+            if !self.watch(patience, "selection", bar)? {
                 continue;
             }
-            self.note("marked wrong", super::picture::join(marked.iter()));
-            self.choose_item("Cancel")?;
+            // The marked words stand on another ground than the rest.
+            let seconds = self.person.glance();
+            self.spend(seconds, "look", "what is marked")?;
+            if marks(&self.pic, marker) {
+                // The app shows nothing after it copied; the mark is gone only
+                // when the tap fell beside the bar.
+                let Some(copy) = item(&self.pic, "Copy") else {
+                    continue;
+                };
+                self.search(&copy)?;
+                self.tap(&copy)?;
+                if self.watch(0.4, "it is copied", |p| !bar(p))? && !said(&self.pic, "Copied") {
+                    continue;
+                }
+                self.out.belief.done = true;
+                return Ok(());
+            }
+            let marked = super::picture::join(self.pic.marked.iter());
+            self.note("marked wrong", marked);
+            let cancel = |p: &Picture| p.first(Does::Cancel);
+            self.tap_until("the mark goes", cancel, |p| !bar(p))?;
         }
         Ok(())
     }
@@ -212,7 +275,7 @@ impl Mind<'_> {
         if !self.go_to(Wanted::Name(agent))? {
             return Ok(());
         }
-        for _ in 0..4 {
+        for _ in 0..5 {
             let Some(line) = self.line_with(marker)? else {
                 return Ok(());
             };
@@ -226,29 +289,30 @@ impl Mind<'_> {
                 line.at.w * part,
                 line.size * 1.4,
             );
-            self.hold(at, None, marker)?;
+            self.hold(at, marker)?;
             let patience = self.person.patience();
             let card = |p: &Picture| p.things.iter().any(|t| t.name.starts_with("url-card"));
             if !self.watch(patience, "link", card)? {
                 continue;
             }
-            let words: Vec<Words> = self
-                .pic
-                .loose
-                .iter()
-                .chain(self.pic.things.iter().flat_map(|t| t.words.iter()))
-                .filter(|w| w.text.contains("://") || w.text.contains(marker))
+            // The address on the card, not the one in the line behind it.
+            let mut cards = self.pic.things.iter();
+            let card_words = cards
+                .find(|t| t.name.starts_with("url-card") && t.text().contains("://"))
+                .map(|t| t.words.clone());
+            let words = card_words.unwrap_or_else(|| self.pic.loose.clone());
+            let words: Vec<Words> = words
+                .into_iter()
+                .filter(|w| w.text.contains("://"))
                 .take(1)
-                .cloned()
                 .collect();
             self.read(&words, "read")?;
             let right = words.is_empty() || words.iter().any(|w| w.text.contains(marker));
-            if right && self.choose_item("Open in Browser")? {
-                self.wait(0.5)?;
-                self.out.belief.done = true;
+            if right {
+                self.out.belief.done = self.choose_item("Open in Browser", |p| !card(p))?;
                 return Ok(());
             }
-            self.choose_item("Cancel")?;
+            self.choose_item("Cancel", |p| !card(p))?;
         }
         Ok(())
     }
@@ -257,41 +321,74 @@ impl Mind<'_> {
 
     /// Shows both agents of one tab, reads them, and leaves one alone.
     pub(super) fn compare(&mut self, first: &str, second: &str) -> Go {
-        if !self.go_to(Wanted::Name(first))? {
+        self.look()?;
+        if !self.go_to(Wanted::Name(first))? || !self.side_by_side()? {
             return Ok(());
         }
-        // With the software keyboard up only one pane has room and is drawn;
-        // whoever put the two side by side knows that.
-        if self.screen.hands.keyboard.is_up() {
-            self.hide_keyboard()?;
-        }
         self.look()?;
-        let lines = self.pic.lines.clone();
-        let middle = self.pic.terminal.map_or(0.0, |t| t.x + t.w / 2.0);
-        for side in [true, false] {
-            let page: Vec<Words> = lines
-                .iter()
-                .filter(|l| (l.at.x < middle) == side)
-                .cloned()
-                .collect();
+        for page in self.pic.pages.clone() {
             let last = page.len().saturating_sub(5);
             self.read(&page[last..], "read")?;
         }
         self.out.belief.shown = Some(format!("{first}, {second}"));
         self.think("one of them alone")?;
-        self.press_control(Does::More)?;
-        let patience = self.person.patience();
-        let open = |p: &Picture| p.doing(Does::MenuItem).next().is_some();
-        self.watch(patience, "menu", open)?;
-        if self.choose_item("Zoom pane")? {
-            self.wait(0.6)?;
-            self.out.belief.done = true;
+        // The menu closes at the tap; a slip in it does something else.
+        let alone = |p: &Picture| p.doing(Does::MenuItem).next().is_none() && p.panes() == 1;
+        for _ in 0..3 {
+            if self.open_menu()? && self.choose_item("Zoom pane", alone)? {
+                self.out.belief.done = true;
+                break;
+            }
         }
         Ok(())
     }
 
+    /// Whoever put two agents side by side expects to see both. One alone has
+    /// two reasons known to a daily user: the app opened it alone, and its
+    /// space shows the tab as it is; or the room is too small, and the
+    /// keyboard, then the list, can go.
+    fn side_by_side(&mut self) -> Go<bool> {
+        let place = self.opened.place.clone();
+        let mut opened = false;
+        for _ in 0..8 {
+            self.look()?;
+            if self.pic.panes() > 1 {
+                return Ok(true);
+            }
+            let keyboard = self.screen.hands.keyboard.is_up();
+            if self.pic.hides_panes() {
+                if keyboard {
+                    self.hide_keyboard()?;
+                } else if !self.lists() || !self.hide_list()? {
+                    return Ok(false);
+                }
+                let patience = self.person.patience();
+                self.watch(patience, "both panes", |p| p.panes() > 1)?;
+            } else if !opened {
+                self.think("its space shows both")?;
+                opened = self.open_space(place.as_deref())?;
+                let patience = self.person.patience();
+                let both = |p: &Picture| p.panes() > 1 || p.hides_panes();
+                self.watch(patience, "both panes", both)?;
+            } else if keyboard {
+                self.hide_keyboard()?;
+            } else if self.lists() && !self.hide_list()? {
+                return Ok(false);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Puts the list of hosts and agents away: a narrow window has no room for
+    /// it and two panes.
+    fn hide_list(&mut self) -> Go<bool> {
+        let toggle = |p: &Picture| p.first(Does::List);
+        self.tap_until("the list goes", toggle, |p| !super::find::listed(p))
+    }
+
     /// The key at the keyboard's lower right corner, or the app's button.
-    fn hide_keyboard(&mut self) -> Go {
+    pub(super) fn hide_keyboard(&mut self) -> Go {
+        self.hid_keyboard_at = self.now();
         if let Some(button) = self.pic.first(Does::Keyboard) {
             self.tap(&button)?;
             return self.wait(0.4);

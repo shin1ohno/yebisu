@@ -359,6 +359,39 @@ fn noticing_takes_the_published_time() {
 }
 
 #[test]
+fn a_tone_is_heard_unless_the_ipad_is_muted() {
+    let priors = Priors::public().unwrap_or_else(|e| panic!("{e}"));
+    for (kind, muted) in [("desk_expert", 0.35), ("interrupted", 0.7)] {
+        let (mut silent, mut missed, mut delays) = (0, 0, Vec::new());
+        for seed in 0..400 {
+            let mut person =
+                Person::typical(&priors, kind, seed).unwrap_or_else(|| panic!("{kind}"));
+            let heard: Vec<f64> = (0..40).filter_map(|_| person.hears()).collect();
+            if heard.is_empty() {
+                silent += 1;
+                continue;
+            }
+            missed += 40 - heard.len();
+            delays.extend(heard);
+        }
+        near("muted", f64::from(silent) / 400.0, muted, 0.08);
+        let tones = (missed + delays.len()) as f64;
+        near("missed", missed as f64 / tones, 0.05, 0.01);
+        let slow = 1.0 + typical(kind).traits.slowdown;
+        let mean = delays.iter().sum::<f64>() / delays.len() as f64;
+        near("delay", mean, 1.6 * slow, 0.05);
+    }
+}
+
+#[test]
+fn a_coloured_mark_is_missed_faster_than_words_are_read() {
+    let person = subject();
+    let (words, mark) = (person.mean_absence(20), person.mean_no_mark(20, 3));
+    assert!(mark < words / 2.0, "{mark} {words}");
+    assert!(person.mean_no_mark(20, 20) > mark);
+}
+
+#[test]
 fn slips_and_interruptions_follow_their_sources() {
     let mut person = typical("interrupted");
     near(

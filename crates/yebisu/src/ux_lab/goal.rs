@@ -44,8 +44,13 @@ pub(crate) enum Goal {
     /// Finds out which agents finished, failed or wait, on every host.
     CatchUp { states: Vec<State> },
     /// Opens the agent or space the half-remembered words belong to, and
-    /// then the one shown before.
-    Find { hint: String, back: bool },
+    /// then the one shown before, which the owner can name.
+    Find {
+        hint: String,
+        back: bool,
+        #[serde(default)]
+        from: Option<String>,
+    },
     /// Puts two agents of one space side by side, reads both, shows one
     /// alone, and closes what was opened for it.
     Compare { first: String, second: String },
