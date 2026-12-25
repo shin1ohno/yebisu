@@ -15,6 +15,7 @@ pub mod key;
 mod native;
 mod outbox;
 mod press;
+mod syllable;
 pub mod world;
 
 pub use crate::{
@@ -23,5 +24,8 @@ pub use crate::{
     effect::{Answer, Effect, FieldEvent, Item, Keymap, NoKeys, Phase, Route, Why},
     error::{Error, Result},
     key::{Mods, Stroke},
-    world::{Accept, Dest, Field, FieldId, Layer, LayerId, Options, Place, Slot, Where, World},
+    world::{
+        Accept, Arrival, Dest, Field, FieldId, Layer, LayerId, Options, Place, Quiet, Slot, Where,
+        World,
+    },
 };

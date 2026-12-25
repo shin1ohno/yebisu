@@ -2,17 +2,20 @@
 //! new core and the version at 2c5fd08 both implement it.
 use std::hash::Hash;
 
-use yebisu_input::{Answer, Item, Stroke};
+use yebisu_input::{Answer, Item, Quiet, Stroke};
 
 use crate::{
     app::{App, Surface, Term},
     step::Step,
+    uikit::Timing,
 };
 
 /// What the input code does to the world outside it.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Out {
     Send(Term, Item),
+    /// The app was told of a key. Only from a `Machine::strict` version.
+    Did(Did),
     Open(Surface),
     /// The top surface closes.
     Close,
@@ -38,6 +41,17 @@ pub enum Out {
     },
 }
 
+/// What a key came to, other than text or an item for a terminal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Did {
+    /// Return and Escape in a field, told to the surface.
+    Submit(Surface, u8),
+    Cancel(Surface, u8),
+    /// A shortcut of the app.
+    Open(Surface),
+    Close,
+}
+
 /// What came of `Out::Replace`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Replaced {
@@ -48,8 +62,7 @@ pub enum Replaced {
 }
 
 pub trait Machine: Clone + Eq + Hash + Send {
-    /// `late`: UIKit types a press from the main queue.
-    fn new(app: &App, late: bool) -> Self;
+    fn new(app: &App, timing: Timing) -> Self;
 
     /// `app` changed by `step`.
     fn app_changed(&mut self, app: &App, step: Step) -> Vec<Out>;
@@ -61,6 +74,10 @@ pub trait Machine: Clone + Eq + Hash + Send {
     fn key_up(&mut self, app: &App, key: &str) -> Vec<Out>;
     /// The Control key went down.
     fn control_down(&mut self) {}
+    /// Whether the app makes UIKit deliver what it holds before `quiet`.
+    fn drains(&mut self) -> bool {
+        true
+    }
     /// `Timing::Announced`: UIKit got a press the app was not asked about.
     fn forwarded_press(&mut self, _repeat: bool) -> Vec<Out> {
         Vec::new()
@@ -70,16 +87,32 @@ pub trait Machine: Clone + Eq + Hash + Send {
     /// `whole`: UIKit names the marked range, as when it unmarks.
     fn insert(&mut self, app: &App, whole: bool, text: &str) -> Vec<Out>;
     fn mark(&mut self, app: &App, text: &str) -> Vec<Out>;
+    /// The composition ends with this insertion.
+    fn commit(&mut self, app: &App, text: &str) -> Vec<Out> {
+        self.insert(app, false, text)
+    }
+    /// The text UIKit reads before the caret.
+    fn before_caret(&self, _app: &App) -> String {
+        String::new()
+    }
+    /// Text at the terminal that waits and is not marked.
+    fn waiting(&self) -> String {
+        String::new()
+    }
+    /// UIKit selects `count` characters before the caret and deletes them.
+    fn erase(&mut self, _app: &App, _count: usize) -> Vec<Out> {
+        Vec::new()
+    }
     /// A control modifier tapped on the key band.
     fn band_control(&mut self, app: &App) -> Vec<Out>;
     fn band_key(&mut self, app: &App, stroke: &Stroke) -> Vec<Out>;
 
     /// Whether the text view is first responder and a hardware key is down,
     /// as the app can read at any time.
-    fn observe(&mut self, _app: &App, _responder: bool, _keys_down: bool) -> Vec<Out> {
+    fn observe(&mut self, _app: &App, _responder: bool, _keys_down: usize) -> Vec<Out> {
         Vec::new()
     }
-    fn quiet(&mut self, app: &App) -> Vec<Out>;
+    fn quiet(&mut self, app: &App, did: Quiet) -> Vec<Out>;
     fn told(&mut self, app: &App) -> Vec<Out>;
     fn paste_done(&mut self, app: &App, ok: bool) -> Vec<Out>;
     /// The frames after a step were drawn. Called once at the end of every
@@ -97,6 +130,11 @@ pub trait Machine: Clone + Eq + Hash + Send {
     /// Whether the app asks for first responder with every frame in which the
     /// text view should have it and does not.
     fn reclaims(&self) -> bool {
+        false
+    }
+    /// Whether it is held to what only the new contract promises: the app is
+    /// told of every key that is no text.
+    fn strict(&self) -> bool {
         false
     }
     /// The marked text UIKit reads back.

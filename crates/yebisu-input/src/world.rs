@@ -86,6 +86,31 @@ pub enum Dest<T> {
     Live(T),
 }
 
+/// When the text of a press that UIKit got comes (docs/uikit-facts.md).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Arrival {
+    /// On an iPad: some time after the press, and after blocks the press put
+    /// on the main queue. UIKit has to be made to deliver
+    /// (`Core::drains`).
+    #[default]
+    AnyTime,
+    /// In an iPad app on a Mac: from the next block on the main queue.
+    NextTurn,
+}
+
+/// What the app did in the block that `Effect::AskQuiet` asked for, before it
+/// calls `Core::quiet`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Quiet {
+    /// Nothing: `Core::drains` said no.
+    Ran,
+    /// It told UIKit that the text changed, on a Mac: UIKit had delivered
+    /// what was pressed before `AskQuiet`, and forgets its composition.
+    Told,
+    /// The same on an iPad, where UIKit delivers all it has as it is told.
+    Delivered,
+}
+
 /// Settings that change what a press means.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Options {
@@ -95,9 +120,7 @@ pub struct Options {
     pub command_is_control: bool,
     /// The program wants releases and repeats.
     pub report_all: bool,
-    /// UIKit types a press from a block on the main queue, as in an iPad app
-    /// on a Mac, and not inside the press, as on an iPad.
-    pub text_is_late: bool,
+    pub arrival: Arrival,
 }
 
 /// Everything the core needs to know about the app.
@@ -106,8 +129,12 @@ pub struct World<T> {
     /// Open surfaces, the top one last.
     pub layers: Vec<Layer>,
     pub dest: Dest<T>,
-    /// The request `dest` answers, if it answers one.
-    pub answers: Option<u64>,
+    /// Requests answered since the last `sync`, with the terminal each led
+    /// to, whatever shows the cursor now.
+    pub answers: Vec<(u64, T)>,
+    /// Requests before the one `dest` waits for that the host still owes an
+    /// answer. One that is in neither list has failed.
+    pub waits: Vec<u64>,
     /// Terminals that do not show the cursor and can still be sent to.
     pub reach: Vec<T>,
     pub options: Options,
@@ -118,7 +145,8 @@ impl<T> Default for World<T> {
         Self {
             layers: Vec::new(),
             dest: Dest::Gone,
-            answers: None,
+            answers: Vec::new(),
+            waits: Vec::new(),
             reach: Vec::new(),
             options: Options::default(),
         }
@@ -131,6 +159,10 @@ impl<T: Clone + PartialEq> World<T> {
             .iter()
             .flat_map(|layer| &layer.fields)
             .find(|field| field.id == id)
+    }
+    /// Whether request `asked` can still be answered.
+    pub(crate) fn expects(&self, asked: u64) -> bool {
+        matches!(self.dest, Dest::Expected(now) if now == asked) || self.waits.contains(&asked)
     }
     /// Whether input can still be handed to `target`.
     pub fn reaches(&self, target: &T) -> bool {

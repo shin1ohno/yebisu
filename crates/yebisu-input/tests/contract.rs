@@ -2,7 +2,7 @@
 //! by yebisu-input-lab.
 use yebisu_input::{
     Answer, Core, Dest, Effect, Field, FieldEvent, FieldId, Item, Layer, LayerId, Mods, Native,
-    NoKeys, Phase, Place, Slot, Stroke, Why, World,
+    NoKeys, Phase, Place, Quiet, Slot, Stroke, Why, World,
 };
 
 type Effects = Vec<Effect<&'static str, ()>>;
@@ -28,7 +28,19 @@ fn with_find(mut world: World<&'static str>) -> World<&'static str> {
     world
 }
 fn press(core: &mut Core<&'static str>, stroke: &Stroke) -> (Answer, Effects) {
+    // The app reads this off the text view before each key.
+    let down = |keys_down| Native {
+        responder: true,
+        keys_down,
+    };
+    core.observe::<()>(down(0));
+    core.observe::<()>(down(1));
     core.key_down(stroke, false, &mut NoKeys)
+}
+/// The app made UIKit deliver what it held.
+fn quiet(core: &mut Core<&'static str>) -> Effects {
+    core.drains();
+    core.quiet(Quiet::Delivered, &mut NoKeys)
 }
 fn letter(text: &str) -> Stroke {
     Stroke::typing(text, text)
@@ -60,7 +72,7 @@ fn what_is_typed_during_a_switch_goes_where_it_leads() {
     core.sync(at(Dest::Expected(7)), &mut NoKeys);
     assert_eq!(sent(&press(&mut core, &letter("l")).1), []);
     let answered = World {
-        answers: Some(7),
+        answers: vec![(7, "b")],
         ..at(Dest::Live("b"))
     };
     let effects = core.sync(answered, &mut NoKeys);
@@ -92,10 +104,17 @@ fn nothing_typed_for_a_dead_connection_reaches_the_next() {
 fn a_composition_stays_with_the_place_it_was_made_in() {
     let mut core = core(Dest::Live("a"));
     core.mark(None, "に", None, &mut NoKeys);
+    // UIKit can still have letters for it.
     let effects = core.sync(with_find(at(Dest::Live("a"))), &mut NoKeys);
-    assert_eq!(sent(&effects), [text("a", "に")]);
+    assert_eq!(effects, [Effect::AskQuiet]);
+    assert!(core.drains());
+    core.mark(None, "にほ", None, &mut NoKeys);
+    assert_eq!(
+        sent(&core.quiet(Quiet::Delivered, &mut NoKeys)),
+        [text("a", "にほ")]
+    );
     // UIKit commits what it still has: it is over already.
-    let effects = core.insert(None, "に", &mut NoKeys);
+    let effects = core.insert(None, "にほ", &mut NoKeys);
     assert_eq!(sent(&effects), []);
     assert_eq!(core.field(FIND).map(|field| field.text()), Some(""));
 }
@@ -135,7 +154,8 @@ fn control_c_stops_a_composition_and_the_program() {
     let mut core = core(Dest::Live("a"));
     core.mark(None, "か", None, &mut NoKeys);
     let stop = Stroke::new("c", Mods::CONTROL);
-    let (_, effects) = press(&mut core, &stop);
+    press(&mut core, &stop);
+    let effects = quiet(&mut core);
     assert_eq!(sent(&effects), [("a", Item::Key(stop, Phase::Press))]);
     assert!(!core.composing());
 }
@@ -174,7 +194,7 @@ fn a_lost_release_shows_in_the_native_view_and_is_made_up_for() {
     press(&mut core, &escape);
     let effects: Effects = core.observe(Native {
         responder: true,
-        keys_down: false,
+        keys_down: 0,
     });
     assert_eq!(sent(&effects), [("a", Item::Key(escape, Phase::Release))]);
 }
