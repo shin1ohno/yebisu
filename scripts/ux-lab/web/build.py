@@ -92,12 +92,16 @@ def build(arguments):
         if arguments.check:
             print('no errors')
             return
-        out = Path(arguments.out).resolve()
-        link.bind(source, out, 'yebisu', programs, optimise=not arguments.quick,
+        ready = base / 'ready'
+        shutil.rmtree(ready, ignore_errors=True)
+        link.bind(source, ready, 'yebisu', programs, optimise=not arguments.quick,
                   instrument_all=arguments.instrument_all, work=base / 'link')
-    size = (out / 'yebisu_bg.wasm').stat().st_size
+    size = (ready / 'yebisu_bg.wasm').stat().st_size
     if size > LIMIT:
         sys.exit(f'yebisu_bg.wasm is {size:,} bytes, over the page limit of {LIMIT:,}')
+    # Only a finished build replaces the one before.
+    out = Path(arguments.out).resolve()
+    shutil.copytree(ready, out, dirs_exist_ok=True)
     print(out)
 
 

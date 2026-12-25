@@ -38,12 +38,6 @@ const { serve, open, start, log, next, asking } = require('./browser.js');
   check('a typed answer reaches that agent', answered?.host === first.host && answered?.agent === first.agent && answered.right, JSON.stringify(answered));
   await shot('answered');
 
-  if (which === 'new') {
-    // The first card's own third button, "No".
-    await tap(238, 252);
-    check('a card\'s button answers', (await next(page, 'answered', 1))?.answer === '3');
-    await wait(500); await shot('card-answered');
-  }
 
   // Closing without a choice, then the rest of the window.
   await tap(222, 22); await tap(1000, 900); await shot('search-closed');

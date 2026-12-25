@@ -10,7 +10,11 @@ use crate::{
     hosts::SavedHosts,
     launch_restore::{Entry, LaunchRestore, Record},
     setup::Reply,
-    shell::{HerdrKind, herdr2_frame::HERDR2_SESSION},
+    shell::{
+        HerdrKind,
+        herdr2_frame::HERDR2_SESSION,
+        search::results::{self, RowTable},
+    },
 };
 use gpui::{
     App, AppContext as _, Application, Context, Entity, Window, WindowHandle, WindowOptions, point,
@@ -31,6 +35,10 @@ const TURN: Duration = Duration::from_millis(4);
 const TURN_AT_MOST: Duration = Duration::from_millis(6);
 /// How often the page is told what happened.
 const NEWS: Duration = Duration::from_millis(32);
+/// How often the app is asked whether it lists the whole fleet, and how long
+/// the page waits for that at most.
+const LISTED: Duration = Duration::from_millis(200);
+const CONNECTS: Duration = Duration::from_secs(30);
 
 #[wasm_bindgen]
 extern "C" {
@@ -48,7 +56,7 @@ extern "C" {
     /// The window is open; the hosts are still being connected.
     #[wasm_bindgen(js_namespace = lab, js_name = ready)]
     fn page_ready(milliseconds: f64);
-    /// Every host has told its agents' states: the fleet is on the screen.
+    /// The app lists every space and agent of the fleet, or a host is down.
     #[wasm_bindgen(js_namespace = lab, js_name = connected)]
     fn page_connected();
     /// New entries of the fleet's log, as a JSON list. The event `shown` is
@@ -113,11 +121,12 @@ pub(crate) fn run() {
         }
         let (window, app) = open(&fleet, cx).unwrap_or_else(|error| failed("window", &error));
         tell_controls(window, cx);
-        let hosts = fleet.hosts.len();
+        let members = members(&fleet);
         page_ready(began.elapsed().as_secs_f64() * 1e3);
         cx.spawn(async move |cx| {
             let (mut told, mut connected) = (Told::default(), false);
-            let mut last = Instant::now();
+            let opened = Instant::now();
+            let (mut last, mut asked) = (opened, opened);
             loop {
                 cx.background_executor().timer(TURN).await;
                 // Each round runs every thread that may go on, once.
@@ -132,13 +141,15 @@ pub(crate) fn run() {
                     continue;
                 }
                 last = Instant::now();
-                let (hosts_listed, shown) =
-                    app.read_with(cx, |app, _| (listed(app), shown_terminals(app)));
-                if !connected && hosts_listed == hosts {
-                    connected = true;
-                    page_connected();
+                if !connected && asked.elapsed() > LISTED {
+                    asked = last;
+                    connected = opened.elapsed() > CONNECTS
+                        || app.update(cx, |app, _| listed(app)) >= members;
+                    if connected {
+                        page_connected();
+                    }
                 }
-                if let Some((host, terminals)) = shown {
+                if let Some((host, terminals)) = app.read_with(cx, |app, _| shown_terminals(app)) {
                     world.shows(&host, terminals);
                 }
                 let news = told.news(&world);
@@ -204,15 +215,18 @@ impl Told {
     }
 }
 
-/// How many hosts are connected and have told their agents' states.
-fn listed(app: &Smoke) -> usize {
-    std::iter::once(&app.terminal)
-        .chain(app.board.hidden_core.values())
-        .filter(|view| {
-            let core = view.core.as_ref();
-            core.is_some_and(|core| core.statuses().is_some())
-        })
-        .count()
+/// How many spaces and agents the app lists, found as its search finds them.
+fn listed(app: &mut Smoke) -> usize {
+    let (found, _) = results::build(app, "", &mut RowTable::default());
+    let items = found.sections.iter().map(|section| section.items.len());
+    items.sum()
+}
+
+/// The spaces and agents of the fleet; a plain shell is no agent.
+fn members(fleet: &FleetSpec) -> usize {
+    let spaces = || fleet.hosts.iter().flat_map(|host| &host.spaces);
+    let agents = spaces().flat_map(|space| space.tabs.iter().flatten());
+    spaces().count() + agents.filter(|agent| !agent.app.is_empty()).count()
 }
 
 /// Launches the app with the fleet's hosts saved and open, as a launch in the

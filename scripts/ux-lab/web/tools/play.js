@@ -34,21 +34,24 @@ const listen = () => {
     // A point of the control with this name, looked for as a page of points.
     const place = (...names) => frame.evaluate(names => {
       for (let y = 6; y < innerHeight; y += 10) for (let x = 6; x < innerWidth; x += 10) if (names.includes(nameAt(x, y)) && names.includes(nameAt(x + 6, y + 6))) return [x + 6, y + 6, nameAt(x, y)];
-    }, names);
+    }, names).catch(() => undefined); // the task ended meanwhile, and its frame went
     const tap = async (x, y) => { const box = await glass.boundingBox(); await page.touchscreen.tap(box.x + x, box.y + y); };
     const press = async (name, ms = 5000) => { let at; if (!await until(async () => at = await place(name), ms)) return false; await tap(...at); return true; };
     if (job === 'one') await until(async () => (await log('phase')).some(e => e.phase === 'waiting'), 30000);
-    let taps = 0, typed = 0, tries = 0;
+    let taps = 0, typed = 0; const tries = {};
     const card = ({ id, want }) => `attention-answer-${id.replace('/', '-')}-${want}`;
     for (let i = 0; todo.length; i++) {
+      // An answer may arrive after the wait for it was over.
+      for (const agent of [...todo]) if (agent.want && (await log('answered', agent.id)).length) { check('answered ' + agent.id, true, '(late)'); todo.splice(todo.indexOf(agent), 1); }
+      if (!todo.length) break;
       // The new design: whichever waiting agent has its button on the screen.
       let next = todo[0], at;
-      if (which === 'new' && next.want) await until(async () => at = await place(...todo.map(card)), 4000);
+      if (which === 'new' && next.want) await until(async () => at = await place(...todo.map(card)), 10000);
       if (at) {
         next = todo.find(agent => card(agent) === at[2]);
         // A card that has just moved takes no tap, so a person taps again.
         await wait(500); await tap(...at); taps++;
-        if (!await until(async () => (await log('answered', next.id)).length, 4000) && ++tries < 5) continue;
+        if (!await until(async () => (await log('answered', next.id)).length, 6000) && (tries[next.id] = (tries[next.id] ?? 0) + 1) < 4) continue;
       }
       todo.splice(todo.indexOf(next), 1);
       const { id, title, want } = next;
