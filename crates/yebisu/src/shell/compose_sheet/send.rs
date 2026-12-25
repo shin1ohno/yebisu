@@ -486,8 +486,10 @@ impl Smoke {
                 if current {
                     self.handoff.preparing = false;
                     self.handoff.refused_tail = false;
+                    self.refresh_terminal_input();
                     for event in std::mem::take(&mut self.handoff.held) {
-                        self.send_terminal(event);
+                        self.terminal.input.queue(event);
+                        self.flush_terminal();
                     }
                 }
                 if pieces {

@@ -99,7 +99,7 @@ impl Smoke {
             rest += CARD + metric::SMALL_INSET;
         }
         let rows = rows_in(available.size.height.into(), rest);
-        field.update(cx, |field, _| field.room = rows);
+        field.update(cx, |field, _| field.set_room(rows));
         let width = sheet_width(available.size.width.into());
         let bottom = window.viewport_size().height - available.bottom() + px(BOTTOM_GAP);
         let panel = div()
@@ -109,7 +109,8 @@ impl Smoke {
             .left(available.left() + (available.size.width - px(width)) / 2.)
             .bottom(bottom)
             .w(px(width))
-            // With no room left the photos give way, never a button.
+            // With no room left the notice and the photos give way, never a
+            // button.
             .max_h(available.size.height - px(BOTTOM_GAP))
             .flex()
             .flex_col()
@@ -127,12 +128,17 @@ impl Smoke {
             .children(notice.map(|notice| {
                 div()
                     .debug_selector(|| "compose-notice".into())
-                    .relative()
-                    .flex_none()
+                    .min_h_0()
+                    .overflow_hidden()
                     .px(px(metric::SMALL_INSET))
                     .text_color(rgb(color::YELLOW))
-                    .child(notice)
-                    .child(measured(cx, |drawn| &mut drawn.notice))
+                    .child(
+                        div()
+                            .relative()
+                            .flex_none()
+                            .child(notice)
+                            .child(measured(cx, |drawn| &mut drawn.notice)),
+                    )
             }))
             .children(photos)
             .child(
@@ -301,7 +307,7 @@ impl Smoke {
     fn compose_header(&self, cx: &mut Context<Self>) -> Div {
         let open = self.shell.compose.open.as_ref();
         let name = open.map_or_else(String::new, |open| open.name.clone());
-        let discarding = open.is_some_and(|open| open.discarding);
+        let discarding = open.is_some_and(|open| open.discarding.is_some());
         let written = open.is_some_and(|open| !open.field.read(cx).composer().draft().is_empty());
         let side = || div().w(px(HEADER_SIDE)).flex_none().flex();
         div()

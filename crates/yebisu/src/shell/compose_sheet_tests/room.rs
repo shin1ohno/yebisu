@@ -21,7 +21,8 @@ pub(super) fn paste_picture(cx: &mut VisualTestContext) {
 }
 
 /// The heights are what a docked keyboard leaves of an iPad mini and of an
-/// 11-inch iPad on its side; the widths are Slide Over and Split View.
+/// 11-inch iPad on its side; the widths are Slide Over and Split View. The last
+/// is the 11-inch iPad with the app's text at 200%.
 #[gpui::test]
 fn every_button_stays_on_the_screen_above_the_keyboard(cx: &mut TestAppContext) {
     let (view, cx, _peer) = connected(cx, false);
@@ -38,6 +39,7 @@ fn every_button_stays_on_the_screen_above_the_keyboard(cx: &mut TestAppContext) 
             (507., 380.),
             (375., 380.),
             (340., 420.),
+            (597., 210.),
         ] {
             cx.simulate_resize(size(px(width), px(height)));
             if notice {
@@ -67,6 +69,28 @@ fn every_button_stays_on_the_screen_above_the_keyboard(cx: &mut TestAppContext) 
                 );
             }
         }
+    }
+}
+
+/// The keyboard comes up under a long message, and goes down again.
+#[gpui::test]
+fn the_caret_stays_in_view_when_the_keyboard_comes_up(cx: &mut TestAppContext) {
+    let (view, cx, _peer) = connected(cx, false);
+    let field = open(&view, cx);
+    type_text(&view, cx, &"a line of text\n".repeat(11));
+    for height in [380., 1000., 500., 340.] {
+        cx.simulate_resize(size(px(1200.), px(height)));
+        cx.run_until_parked();
+        let caret = cx.update(|window, cx| {
+            field.update(cx, |field, cx| {
+                let end = field.composer().editor().len_utf16();
+                field
+                    .bounds_for_range(end..end, Bounds::default(), window, cx)
+                    .unwrap_or_else(|| panic!("not painted"))
+            })
+        });
+        let shown = bounds(cx, "compose-text");
+        assert_eq!(caret.intersect(&shown), caret, "{height}");
     }
 }
 
