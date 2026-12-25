@@ -56,7 +56,7 @@ it.
 | 405, 500 | `not_allowed`, `internal` | another method; the hub's own fault |
 | 502 | `terminal_unavailable`, `changes_unavailable`, `too_large` | the terminal server or Git failed; the reply would be too large |
 | 503 | `host_unreachable`, `busy` | nothing was done; try again later |
-| 504 | `undecided` | no result within the time limit. It may still happen |
+| 504 | `undecided` | no result within 20 s, or the link to the host broke. It may still happen |
 
 ## Pairing
 
@@ -217,8 +217,9 @@ still lists it.
 
 - `keys`: 1 to 64, each `alt`, `ctrl` or `shift` joined by `+` before one of `backspace`, `backtick`, `down`, `enter`,
   `esc`, `left`, `minus`, `plus`, `right`, `slash`, `space`, `tab`, `up`, `f1` to `f12`, or one printable character.
-- `text`: 1 to 4,096 bytes without hidden characters; it is typed without Enter.
-- `request` is optional. A repeated one types nothing and gets `repeated`; the first may have typed or not.
+- `text`: 1 to 4,096 bytes without hidden characters, except tabs; it is typed without Enter.
+- `request` is optional. One of the last 64 of this session types nothing and gets `repeated`; the first may have typed
+  or not.
 - This is not an answer: keys reach whatever has the focus. The device waits for each reply before the next input. When
   one is lost, those sent before the device could know of it are refused.
 

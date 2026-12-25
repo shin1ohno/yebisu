@@ -36,8 +36,9 @@ U+00AD 034F 061C 115F 1160 17B4 17B5 180B-180F 200B-200F 2028-202E 2060-206F 316
   13430-1343F 1BCA0-1BCA3 1D173-1D17A E0000-E0FFF
 ```
 
-A receiver refuses a card or an answer that holds one. In a text of one line, every run of white space is one space. A
-text that is too long keeps two thirds from its start and one third from its end, with ` … ` between them.
+A receiver refuses a card or an answer that holds one. In a text of one line, every run of white space is one space, and
+none stands at its ends. A text that is too long keeps two thirds from its start and one third from its end, with ` … `
+between them.
 
 ## Identifiers
 
@@ -149,9 +150,10 @@ locked, so `policy.allow` is adjustable. A modified app could claim `unlocked`, 
 | `allow_more` | `presence`, offered in the open app only |
 
 The end can be out of sight when `body` or the text of a part has more than 40 blanks in a row, more than 3 empty lines
-in a row, or more than 30 lines. That row is for calls, not for a plan: approving one only leaves plan mode, and every
-later call still asks. When a plan was cut, its part says that the whole plan is in the app. `body_cut` with an `allow`
-that needs less than `presence` is therefore valid only for `plan`.
+in a row, or more than 30 lines. `U+2800` and the variation selectors `U+FE00-FE0F` are blanks, too. That row is for
+calls, not for a plan: approving one only leaves plan mode, and every later call still asks. When a plan was cut, its
+part says that the whole plan is in the app. `body_cut` with an `allow` that needs less than `presence` is therefore
+valid only for `plan`.
 
 A device never puts an `allow` on the first button, because a double tap on the watch runs that one. It asks for
 `presence` only in the open app, and to allow something only after the complete evidence was loaded and matched its
@@ -210,7 +212,7 @@ signature over framed("yebisu-bell-answer-v1", host, device, level, question, di
 | `applied` | the agent itself was seen to have taken this answer | closed, `answered` |
 | `lost` | the agent took another answer; somebody at the terminal was faster | closed, `answered_at_terminal` |
 | `unknown` | neither was seen within 5 s, or the commit could not be recorded in time; look at the terminal | closed, `withdrawn` |
-| `closed` | too late. `detail` is `answered` (also while another press is handed over), `answered_at_terminal`, `expired`, `withdrawn` (the agent is gone, or a change may have been missed) or `unknown_question` | closed before |
+| `closed` | too late. `detail` is `answered` (also while another press is handed over), `answered_at_terminal` (somebody decided there, or the agent went on by itself), `expired`, `withdrawn` (the agent is gone, or a change may have been missed) or `unknown_question` | closed before |
 | `changed`, `not_offered`, `needs_more_trust` | see above | stays open |
 | `unauthorized`, `malformed` | see above; not remembered, so a stranger cannot use up a number | stays open |
 | `host_unreachable` | the hub does not know this host or cannot reach it, or the origin did not begin to decide within 10 s. The answer was not and will not be applied | stays open |
@@ -228,7 +230,9 @@ monotonic clock.
 | `codex` | the response to one server request of the Codex app server | `serverRequest/resolved` for that request |
 | `herdr` | none; its questions can be answered at the terminal only | – |
 
-- That the channel took the bytes proves nothing: Claude Code reads the output of a hook that has lost, too.
+- That the channel took the bytes proves nothing: Claude Code reads the output of a hook that has lost, too. Nor does it
+  help that the call starts. Claude Code writes down who decided a call when the call has ended, so an allowed call that
+  runs longer than the 5 s is `unknown`, and its `resumed` line follows.
 - A question belongs to a request, never to a terminal. One agent may have several open at once.
 - A source offers only what it can express for its agent. If an accepted answer cannot be expressed, it is `unknown`.
 - **Claude Code** draws its dialog beside the waiting hook and takes the first answer. The hook prints one line once and
@@ -236,10 +240,11 @@ monotonic clock.
   under its full text with a non-empty answer, a plan with `setMode` `default`. `claude -p` is never held.
 - A question of Claude Code ends without a device when the hook process is stopped, when the transcript shows that the
   call has started or was decided, on `PostToolUse`, `PostToolUseFailure`, `Stop`, `SubagentStop`, `Interrupt` or
-  `SessionEnd`, and when the agent's process is gone. `UserPromptSubmit` ends nothing: the dialog can still be open.
+  `SessionEnd`, and when the agent's process is gone. The last two are `withdrawn`, the others `answered_at_terminal`.
+  `UserPromptSubmit` ends nothing: the dialog can still be open.
 - While a hook waits for a **subagent's** question or an **MCP form**, the terminal does not show it. It is held only
-  while nobody is at that terminal (`policy.subagents`). When somebody comes back, the question ends as `withdrawn` and
-  the same prompt follows as a new question that only the terminal can answer.
+  while nobody is at that terminal, that is, after 60 s without a key (`policy.subagents`). When somebody comes back,
+  the question ends as `withdrawn` and the same prompt follows as a new question that only the terminal can answer.
 - **Codex**: when no terminal shows the thread any more, an answer is refused as `closed`, `withdrawn`.
 - A turn that ends with a question in prose is a question of kind `text` (`policy.turn_end`).
 
@@ -287,7 +292,7 @@ about 2,830 for the plaintext. The plaintext:
 |---|---|
 | `seq` | counts up per device over alerts and activities alike. It starts at the hub's clock in milliseconds, so it keeps rising over a restart |
 | `card`, `brief` | `ask` has exactly one of them: the card, or a `brief` when the card does not fit. `gone` never has a card, and a `brief` while the hub still has the card. `brief` is left out when there is none |
-| `brief` | names and title as on the card. `body`: the text of every part, each behind `【header】` when there are several, then the start of the card's body; it ends in `…` when more follows |
+| `brief` | names and title as on the card. `body`: the text of every part, each on a new line and behind `【header】` when there are several, then the start of the card's body; it ends in `…` when more follows |
 | `result` | `null` for `ask`; for `gone` the reason, a word of `closed` |
 | `open` | questions that wait now on all hosts, this one included |
 
@@ -306,11 +311,11 @@ always be outdated, and only the origin's decision protects against a late press
 What the hub sends:
 
 - While somebody is at the terminal, a question waits `policy.present_delay_seconds` before it is pushed. If it ends
-  first, nothing is sent (`attempt` 0, `skipped`).
+  first, nothing is sent (`attempt` 0, `skipped`, `closed`).
 - About one question, one push at a time goes to one device, in at most 3 attempts within 10 s. While the question is
   open and none got through, new pushes with new numbers follow after 15, 30, 60, 60 ... seconds.
-- A question that only the terminal can answer and that follows one of the same agent within 5 s is not pushed as an
-  alert; it changes the state and the Live Activity.
+- A question that only the terminal can answer, and that comes within 5 s after one of the same agent and place was
+  withdrawn, is not pushed as an alert (`attempt` 0, `skipped`, `replaces`); it changes the state and the Live Activity.
 - After a restart of the hub, the notices of its own earlier questions are not replaced; a press on one gets
   `unknown_question`. Questions of satellites that are still open are pushed again.
 
@@ -368,7 +373,9 @@ other updates. `stale-date` is the earlier of now + 15 min and the expiry of the
   at least 1.2 s after it. The app also ignores a press within one second after the activity changed to another
   question.
 - `start` goes out only beside the alert of a new question, at most once in 7 hours. An activity older than that is
-  ended and replaced with the next question. Updates never carry an alert.
+  ended and replaced with the next question, and `end` is sent for no other reason. Updates never carry an alert.
+- Updates go out 250 ms after a question opened or ended, else at most every 10 s. While an agent waits or works, one
+  follows every 10 minutes at the latest. When none does, the activity becomes stale.
 - A device shows no buttons on a stale activity, for a question it knows to have ended, or when `sealed` does not open;
   then it shows the numbers alone. It lets a person allow only what the activity shows in full.
 
@@ -411,7 +418,7 @@ the fields of its event. `?`: may be `null`.
 | `stop` | – | it ends in order |
 | `gap` | `source` | changes of one source may have been missed and its questions were withdrawn; `sources`: of all sources; `record`: lines could not be written |
 | `wait` | `question`, `host`, `agent`, `source`, `kind`, `answerable`, `seen_ms`, `expires_ms` | an agent started waiting. `source`: `claude_hook`, `codex`, `herdr`, or `ask_test` for `ask-test`. `answerable` is false when only the terminal can answer. `seen_ms`, when the source first saw it, is on the wall clock of `host` |
-| `push_sent` | `push`, `purpose` (`ask`, `gone`, `activity`), `question`?, `device`, `attempt` | before each attempt, from 1. `attempt` 0: nothing left the hub, and `push_result` says why |
+| `push_sent` | `push`, `purpose` (`ask`, `gone`, `activity`), `question`?, `device`, `attempt` | before each attempt, from 1; a push waits at most 1 s for this line. `attempt` 0: nothing left the hub, and `push_result` says why. `question` is `null` for an activity that shows none |
 | `push_result` | `push`, `device`, `attempt`, `status`, `reason`?, `took_ms` | after it |
 | `answer_received` | `question`, `device`, `request`, `level`, `surface`, `sent_ms` | a press of a paired device arrived |
 | `committed` | `question`, `device`, `request`, `content` | the answer was accepted; on disk before the hand-over |
@@ -430,9 +437,9 @@ the fields of its event. `?`: may be `null`.
 | `accepted` | Apple took it, which does not mean that it arrived | `null` |
 | `gone` | the token is dead | Apple's word; `attempt` 0: `no_token` (the device never registered one), `token_gone` |
 | `limited` | too many pushes | Apple's word; `attempt` 0: `queue_full` |
-| `rejected` | refused for another cause | Apple's word, or `payload`, `size`, `key`, `request` |
+| `rejected` | refused for another cause | Apple's word, or `payload`, `size`, `key`, `request`; `attempt` 0: `no_key` (the hub has no push key) |
 | `unreachable` | no answer from Apple | certainly not arrived: `tcp`, `dns`, `tls`, `http2`, `busy`. Perhaps arrived: `closed`. Either: `timeout` |
-| `skipped` | called back because the question had ended | `closed` |
+| `skipped` | called back or never sent | `closed` (the question had ended); `attempt` 0 also `replaces` (see [Alerts](#alerts)) |
 
 One question can have several pushes of purpose `ask` on one device. All attempts of a push carry the same number. A
 token that Apple calls bad is tried once in Apple's other environment, as one more attempt. Every paired phone and
@@ -456,7 +463,8 @@ for each press. It writes both for a press on one of its own questions, too, whe
   counted. A gap closes the link, and it starts again with a snapshot.
 - A host speaks for itself only. A card with another `host`, a card that breaks a rule, or a question number of another
   host ends the link.
-- Envelopes are passed on unopened. `host_unreachable` is reported only when the envelope certainly did not leave.
+- Envelopes are passed on unopened. `host_unreachable` is reported only when the envelope certainly did not leave. When
+  the link breaks after that, the device gets 504 `undecided`; its next copy asks the satellite again.
 - While a link is down, its host is shown with `reachable: false` and its questions stay visible. Nothing is queued: an
   answer that cannot be decided now is refused now. When the owner unlinks a host, its questions end as `withdrawn`.
 - Not fixed in this version: the framing of the messages, the join code, the approval, and how a satellite comes to
