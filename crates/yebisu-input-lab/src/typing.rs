@@ -212,6 +212,10 @@ impl<M: Machine> Sim<M> {
             self.ghost.accent_follows(takes_accent(cursor));
         } else if dead {
             self.ghost.accent_stays(&self.app);
+            if key == Key::Tab && matches!(cursor, Some(Spot::Field(..))) {
+                // Tab selects what is in the field it goes to.
+                self.ghost.loosen(ACCENT);
+            }
         }
         let chord = stroke.mods.has(Mods::COMMAND) || stroke.mods.has(Mods::CONTROL);
         let coming = self.coming(cursor, String::new());
@@ -741,6 +745,9 @@ impl<M: Machine> Sim<M> {
                 if job == Job::TappedReturn || self.uikit.source != Source::Composing {
                     let control = std::mem::take(&mut self.latched);
                     self.expect_key("enter", cursor, control);
+                    if self.input.accent_waits() {
+                        self.ghost.accent_waits_on();
+                    }
                 }
                 self.tap(Key::Return)
             }

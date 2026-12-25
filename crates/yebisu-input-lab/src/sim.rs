@@ -357,6 +357,9 @@ impl<M: Machine> Sim<M> {
                 if self.uikit.marked.is_empty() && self.input.has_band(&self.app) {
                     let control = std::mem::take(&mut self.latched);
                     self.expect_key("escape", cursor, control);
+                    if self.uikit.dead {
+                        self.ghost.accent_waits_on();
+                    }
                     let out = self.input.band_key(&self.app, &stroke(Key::Escape, ' '));
                     self.take(out, events, faults);
                     self.closed_by_key("escape", cursor);

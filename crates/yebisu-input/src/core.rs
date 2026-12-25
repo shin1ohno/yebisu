@@ -429,7 +429,8 @@ impl<T: Clone + PartialEq> Core<T> {
         // The composition goes with its place, not with the press.
         self.ending = None;
         let was_quiet = self.left.is_none();
-        if self.syllable || (self.busy && self.world.options.arrival == Arrival::AnyTime) {
+        let owes = (self.busy || self.hidden) && self.world.options.arrival == Arrival::AnyTime;
+        if self.syllable || owes {
             self.left.get_or_insert_with(|| old.clone());
         }
         self.let_go(&old);

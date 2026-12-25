@@ -84,7 +84,7 @@ impl<T: Clone + PartialEq> Core<T> {
         if !repeat {
             self.overtakes_accent(stroke);
         }
-        if !repeat && self.follows_accent(stroke, &mut out) {
+        if !repeat && self.follows_accent(stroke, self.pressed, &mut out) {
             self.hold_on(stroke);
             self.pressed = false;
             self.ask(&mut out);
@@ -338,7 +338,7 @@ impl<T: Clone + PartialEq> Core<T> {
                 continue;
             }
             let before = out.len();
-            if !self.follows_accent(&late.stroke, out) {
+            if !self.follows_accent(&late.stroke, true, out) {
                 self.press(&late.stroke, false, keys, out);
             }
             for _ in 0..late.repeats {
