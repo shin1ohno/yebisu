@@ -45,6 +45,18 @@ pub(crate) enum Coming<T> {
     Letter(Stroke),
 }
 
+/// How far one key has come that ends a word, as a comma in Pinyin: it marks
+/// the word as it is to be, inserts it, and then inserts its own sign.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub(crate) enum Ending {
+    #[default]
+    No,
+    /// The word is marked as it is to be.
+    Marked,
+    /// It is inserted. A sign can follow.
+    Inserted,
+}
+
 /// What waits until UIKit has delivered the text that was typed before it.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Late {
@@ -113,6 +125,7 @@ pub struct Core<T> {
     /// Text that UIKit still has marked and that is over here: a letter that a
     /// latch took, or on a Mac a composition that a Control chord ended.
     pub(crate) over: String,
+    pub(crate) ending: Ending,
     /// A key typed the text that came last, and no touch.
     pub(crate) typed: bool,
     /// The composition that ended last, if keys typed it and none came since.
@@ -178,6 +191,7 @@ impl<T> Default for Core<T> {
             busy: false,
             stale: false,
             over: String::new(),
+            ending: Ending::No,
             typed: false,
             done: String::new(),
             ended: false,
@@ -681,9 +695,10 @@ impl<T: Clone + PartialEq> Core<T> {
         self.latch
     }
     /// Typed text it still holds for a terminal, a composition there
-    /// included. Fields show their own.
+    /// included, the oldest first. Fields show their own.
     pub fn held_text(&self) -> String {
         let mut text = String::new();
+        self.outbox.text(&mut text);
         if !matches!(self.front, Place::Field(_)) {
             text.push_str(self.front_text());
         }
@@ -699,7 +714,6 @@ impl<T: Clone + PartialEq> Core<T> {
                 Late::Paste { .. } | Late::End => {}
             }
         }
-        self.outbox.text(&mut text);
         text
     }
     /// Nothing is on its way.

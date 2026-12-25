@@ -4,7 +4,7 @@
 use std::ops::Range;
 
 use crate::{
-    core::{Coming, Core, Out},
+    core::{Coming, Core, Ending, Out},
     document::{Document, Step},
     effect::{Effect, Item, Keymap, Route, Why},
     field::Taken,
@@ -98,9 +98,16 @@ impl<T: Clone + PartialEq> Core<T> {
             self.ask(&mut out);
             return out;
         }
+        let ending = std::mem::take(&mut self.ending);
+        // It says nothing of a key behind the one that ends the word.
+        let ends = whole && !text.is_empty();
+        let sign = range.is_none() && ending == Ending::Inserted && self.is_its_sign(text);
         self.busy = true;
         self.end_ended(&mut out);
-        let again = self.follows_delete(range.as_ref(), text, keys, &mut out);
+        let again = !ends && !sign && self.follows_delete(range.as_ref(), text, keys, &mut out);
+        if ends && ending == Ending::Marked && text == self.front_text() {
+            self.ending = Ending::Inserted;
+        }
         let text = if range.is_none() {
             let text = self.part_from_accent(self.without_old(text), &mut out);
             if text.is_empty() {
@@ -113,7 +120,7 @@ impl<T: Clone + PartialEq> Core<T> {
             text.to_owned()
         };
         // The end of a composition is no text of a key.
-        if !text.is_empty() && !again && !whole {
+        if !text.is_empty() && !again && !whole && !sign {
             self.pop_text();
         }
         if !text.is_empty() {
@@ -184,10 +191,13 @@ impl<T: Clone + PartialEq> Core<T> {
         let text = self.without_old(text);
         let marked = self.is_marked();
         let deletes = self.coming.front() == Some(&Coming::Delete);
+        let goes_on = text != self.front_text() && text.starts_with(self.front_text());
+        self.ending = Ending::No;
         if marked && text == self.front_text() {
             // Only its candidates are new (F16), or a Space changed nothing.
             if !deletes {
                 self.pop_text();
+                self.marks_a_word();
             }
         } else if marked && (deletes || is_shorter(text, self.front_text())) {
             // What it makes of the rest can be written in another way.
@@ -196,6 +206,9 @@ impl<T: Clone + PartialEq> Core<T> {
             self.idle_deletes(keys, &mut out);
             if !text.is_empty() {
                 self.pop_text();
+            }
+            if marked && !goes_on {
+                self.marks_a_word();
             }
         }
         self.took.clear();
@@ -269,6 +282,20 @@ impl<T: Clone + PartialEq> Core<T> {
             let end: String = text.chars().skip(much).collect();
             self.scratch.set_text(&end);
         }
+    }
+
+    /// It matters only if more keys are on their way.
+    fn marks_a_word(&mut self) {
+        if !self.coming.is_empty() {
+            self.ending = Ending::Marked;
+        }
+    }
+
+    /// Whether `text` comes from the key that has just ended a word. With more
+    /// keys on their way only a sign can be told from the text of the next.
+    fn is_its_sign(&self, text: &str) -> bool {
+        let sign = !text.contains(|char: char| char.is_alphanumeric() || char.is_whitespace());
+        sign || !self.coming.contains(&Coming::Text)
     }
 
     /// `text` without what UIKit still has marked and is over here.

@@ -1,7 +1,7 @@
 //! Key presses. Each press is claimed once, when it goes down; repeats and
 //! the release follow the claim, whatever opened or closed since.
 use crate::{
-    core::{Coming, Core, Late, Out},
+    core::{Coming, Core, Ending, Late, Out},
     effect::{Answer, Effect, Item, Keymap, Phase, Route, Why},
     key::{Mods, Stroke},
     outbox::refuse,
@@ -72,6 +72,7 @@ impl<T: Clone + PartialEq> Core<T> {
         keys: &mut M,
     ) -> (Answer, Out<T, M::Command>) {
         let mut out = Vec::new();
+        self.ending = Ending::No;
         let owed = self.owed.take();
         let owed = owed.filter(|place| stroke.mods.has(Mods::CONTROL) && *place != self.place);
         let asked = !repeat && may_pass && self.is_asked();
@@ -257,6 +258,7 @@ impl<T: Clone + PartialEq> Core<T> {
         self.end_accent(&mut out);
         self.owed = None;
         self.deaf = false;
+        self.ending = Ending::No;
         self.done.clear();
         self.took.clear();
         self.busy = true;
