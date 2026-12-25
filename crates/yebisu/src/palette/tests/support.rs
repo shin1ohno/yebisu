@@ -131,20 +131,7 @@ pub(super) fn assert_fresh_input(
     cx.run_until_parked();
     cx.simulate_input("palette-sentinel");
     cx.simulate_input("palette-fifo-fence");
-    let deadline = Instant::now() + Duration::from_secs(5);
-    let mut received = String::new();
-    loop {
-        cx.run_until_parked();
-        wire.drain_text(&mut received);
-        if received.contains("palette-fifo-fence") {
-            break;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "terminal input did not reach FIFO fence: {received:?}"
-        );
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    let received = wait_for_text(view, cx, wire, "palette-fifo-fence");
     assert!(
         !received.contains(forbidden),
         "palette text leaked: {received:?}"
@@ -159,4 +146,31 @@ pub(super) fn assert_fresh_input(
         1,
         "{received:?}"
     );
+}
+
+/// All that the terminal received up to and including `last`. Polls as the app
+/// does: input generated while the terminal waits for its new size is held,
+/// and it is the poll that sends it once the host has answered. Without it the
+/// last keys stay behind whenever a repaint falls between them.
+pub(super) fn wait_for_text(
+    view: &Entity<Smoke>,
+    cx: &mut VisualTestContext,
+    wire: &Wire,
+    last: &str,
+) -> String {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut received = String::new();
+    loop {
+        view.update(cx, |this, cx| this.poll_terminal(cx));
+        cx.run_until_parked();
+        wire.drain_text(&mut received);
+        if received.contains(last) {
+            return received;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "terminal input did not reach FIFO fence: {received:?}"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }

@@ -204,3 +204,17 @@ fn a_close_during_a_navigation_leaves_one_request_for_its_end(cx: &mut TestAppCo
     assert_terminal_has_the_keys(&view, cx, "navigation");
     super::support::assert_fresh_input(&view, cx, &wire, "palette-only-query");
 }
+
+/// CI run 51772692873: a repaint asked for a new size before the last key, and
+/// that key was held for a poll the test never ran.
+#[gpui::test]
+fn a_key_typed_while_the_terminal_resizes_arrives_once(cx: &mut TestAppContext) {
+    for core in [false, true] {
+        let (view, cx, wire) = super::support::connected(cx, core);
+        cx.simulate_input("resize-fenc");
+        cx.simulate_resize(gpui::size(px(1100.), px(900.)));
+        cx.simulate_input("e");
+        let received = super::support::wait_for_text(&view, cx, &wire, "resize-fence");
+        assert_eq!(received.matches("resize-fence").count(), 1, "core={core}");
+    }
+}
