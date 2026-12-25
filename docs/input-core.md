@@ -119,9 +119,63 @@ by the counters below and by the owner's session.
 | A4 | The app's block runs before the next key event | F2 for normal typing; after a stalled main thread not recorded, and searched without it as `stall` |
 | A5 | On a Mac the text of a press comes from a block on the main queue, in the order typed, and telling works as in A2 | herdr-uikit `key_queue.rs`; an iPad app on a Mac cannot be recorded in the Simulator |
 | A6 | A key held down repeats only while it is the last one pressed. UIKit repeats letters in a Japanese or Chinese composition only; a plain letter that the app took from its press is repeated by herdr-uikit | F37, F38, herdr-uikit `keys.rs` |
-| A7 | On a Mac the main queue runs between two key events. After a stall it does not, and a key UIKit types or repeats without asking the app cannot be told from the next one | needs herdr-uikit to say when it hands UIKit such a press (`Core::forwarded_press`); searched as `burst` |
+| A7 | On a Mac the main queue runs between two key events. After a stall it does not, and a key UIKit types or repeats without asking the app cannot be told from the next one | needs herdr-uikit to say when it hands UIKit such a press (`Core::forwarded_press`); searched as `burst`, which is not clean: see below |
 | A8 | While text is marked, herdr-uikit gives every key but Command and Control chords to UIKit without asking the app | `key_routing.rs` |
 | A9 | A change of input source ends a composition as Return does, when Control is released (Korean: without a callback). Caps Lock changes nothing. Escape drops a Japanese or Pinyin composition and commits a Zhuyin one | F20, F47, F48 |
+
+## What the search leaves out
+
+"No fault" holds within these limits (`choices.rs`, `explore.rs`). An order
+outside them has not been tried.
+
+| | Left out | Why |
+|---|---|---|
+| L1 | More than two characters on their way to one place, more than two keys whose text is late, more than two keys down | The states grow too many. `fast` takes three and four of the first two, and does not close |
+| L2 | A second key that types nothing while the first has not arrived | The same. Two letters and one such key are searched |
+| L3 | More than two groups of events in one search | The same. Some faults need three: the prefix key, a composition and a popup |
+| L4 | A second switch, a popup or a change by another client before a switch is answered | `World` has one open request. The second switch is still to be modelled |
+| L5 | A touch, or anything else done by hand, while something is on the main queue or the app's block is to run | A touch gets a turn of its own (A4); key presses are searched there as `stall` and `burst` |
+| L6 | On a Mac, more from the host once the place changed with something on the main queue | More than that does not fit in one turn of the queue |
+| L7 | Typing on the software keyboard with a hardware key down, and on a Mac at all | A3; a Mac has none |
+| L8 | Option with a letter in a composition, or while text is late | What an input source makes of it is not recorded |
+| L9 | A plain quote with an input source that composes, and the accent key behind the prefix key | Not recorded |
+| L10 | The prefix key after a stall (`stall`, `burst`) | The letter is given to UIKit before the shortcuts have seen the prefix key: a known fault, which the fork would have to mend |
+| L11 | A key release that is lost with the keyboard still attached | The lab takes the app's count of keys that are down as right. A keyboard that goes away is searched |
+| L12 | UIKit committing a composition when it is told, on an iPad | Never seen there (F7). Searched on a Mac |
+| L13 | Escape, an arrow and a Control chord behind an open accent | They are lost today. The ignored test `every_key_arrives_behind_an_open_accent` shows it |
+| L14 | A repeat of a letter that UIKit types outside a composition, or of any key while text is late on an iPad | UIKit does not repeat it, and a repeat begins after 0.4 s (F37) |
+
+The search takes these orders, but its record (`ghost.rs`) reports no fault in
+them. E1 and E2 are real losses that are known. In the others either outcome
+is accepted, because it is not settled which one is right.
+
+| | Not judged | Why |
+|---|---|---|
+| E1 | Escape, an arrow, Tab or a function key behind a Delete that empties the composition | **Lost.** UIKit still counts the composition as open and uses the key up, and herdr-uikit tells nobody |
+| E2 | A Delete in a composition whose place is left before its turn comes | **It may do nothing.** UIKit has the key, and the app is not told of it |
+| E3 | Whether a letter still arrives when a Delete behind it comes before its text, or takes a Korean syllable apart | One character can stand for two letters, and the program may have it already |
+| E4 | A held letter that repeats just as its place changes | Before or after the change: nobody can tell |
+| E5 | The character of an accent key that is pressed with no first responder | What it would have typed is not known |
+| E6 | Letters in front of a Control-C that waits, once their place is left | It comes too late for what it was to stop |
+| E7 | The key after a prefix key that waited, when its place was left and came back | A command or a letter |
+| E8 | A shortcut that waited while its place was left | It may act |
+
+Keys pressed after a stall on a Mac (`burst`) have known faults, so CI does
+not run that search. Of 1224 searches with 1000 states each, 52 showed one at
+6c4ff0d. The kinds, each with a shortest order:
+
+- `press:quote press:return`, or Tab or Command-V instead: the quote goes to
+  UIKit and the key overtakes it. In a field, `press:quote press:delete` loses
+  the Delete.
+- `press:interrupt popup press:letter`: the letter goes to the wrong place.
+- `switch-source press:letter lift:letter popup press:letter`, then the word is
+  accepted: the first letter arrives in the old place and in the new one. In
+  Korean two letters before the popup give backspace, the first, then both.
+- `switch-source press:letter press:open:find lift:letter press:letter`: the
+  second letter is typed as it is and not composed.
+
+They are there although `burst` takes it that herdr-uikit announces each press
+it gives to UIKit, which it does not do yet (A7).
 
 ## What a device reports
 

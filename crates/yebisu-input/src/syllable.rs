@@ -111,8 +111,9 @@ impl<T: Clone + PartialEq> Core<T> {
     /// goes on with what it has, and so does the place.
     pub(crate) fn resume(&mut self) {
         let place = self.place.clone();
-        // Two places that are gone are not the same place.
-        let back = place != Place::Nowhere;
+        // Two places that are gone are not the same place, and what UIKit did
+        // with a key that nobody knows of may have ended the composition.
+        let back = place != Place::Nowhere && !self.hidden;
         let Some(leaving) = self
             .leaving
             .take_if(|leaving| back && leaving.owner == place)
@@ -293,7 +294,7 @@ impl<T: Clone + PartialEq> Core<T> {
         if place == self.place {
             self.press(&delete, false, keys, out);
         } else {
-            self.press_elsewhere(place, delete, out);
+            self.press_elsewhere(place, delete, keys, out);
         }
     }
 

@@ -3,7 +3,7 @@
 //! type the key.
 use yebisu_input::{Mods, Stroke};
 
-use super::{Focus, Handler, Legacy, World};
+use super::{Focus, Legacy, World};
 use crate::{app::Surface, machine::Out};
 
 /// terminal_controls.rs:11-13.
@@ -35,21 +35,17 @@ impl Legacy {
         if self.native.is_some() {
             return self.native_key(stroke, repeat, w);
         }
+        // These three have an `on_click` on the element that has the focus.
+        let clickable = matches!(self.focus, Focus::Port | Focus::Name | Focus::Path);
+        self.clicking =
+            (clickable && stroke.key == "enter" && stroke.mods.is_empty()).then_some(self.focus);
         match self.focus {
             // The Host field and the Hosts list have no key listener. UIKit
-            // then deletes in the handler (herdr-uikit editing.rs:80-95),
-            // which is all a declined Backspace does.
-            Focus::App if self.handler == Handler::Smoke && stroke.key == "backspace" => {
-                if let Some(hosts) = &mut self.hosts
-                    && hosts.host.marked.is_none()
-                {
-                    let range = hosts.host.before_caret();
-                    hosts.host.replace(Some(range), "", false, None);
-                    return true;
-                }
-                false
-            }
+            // then deletes in the handler (`erase_text`).
             Focus::Nobody | Focus::App | Focus::RetiredPalette => false,
+            // shell/fit.rs:295-341: the note "Window too small" keeps the
+            // terminal's focus and handler, but has no key listener.
+            Focus::Terminal if w.app.small => false,
             Focus::Terminal => self.terminal_key_down(stroke, repeat, w),
             Focus::Find => self.find_key(stroke, repeat, w),
             Focus::Palette => self.palette_key(stroke, repeat, w),
@@ -75,7 +71,18 @@ impl Legacy {
         if self.native.is_some() {
             return;
         }
+        // The click asks for the keyboard that Return just lowered
+        // (name_field.rs:169-174, forward_sheet/field.rs:226-229, p15
+        // field.rs:296-301).
+        let clicked = self.clicking.take();
+        if key == "enter"
+            && clicked == Some(self.focus)
+            && (self.focus != Focus::Path || self.host_entry_current(w.app))
+        {
+            w.keyboard();
+        }
         match self.focus {
+            Focus::Terminal if w.app.small => {}
             Focus::Terminal => self.terminal_key_up(key, w),
             Focus::Settings | Focus::Path => {
                 self.consumed.remove(key);
@@ -344,7 +351,10 @@ impl Legacy {
     /// shell/key_band/mod.rs:464-568 for the two keys of the lab: Control,
     /// a latch, and a key that is sent. `None` is Control.
     pub(super) fn press_key_band(&mut self, key: Option<&Stroke>, w: &mut World<'_>) {
-        if self.native_field_open()
+        // Nobody can press a band that is not on the screen.
+        if !self.band_shown(w.app)
+            || w.app.small
+            || self.native_field_open()
             || self.input_modal()
             || self.find.is_some()
             || self.find_handoff.paused

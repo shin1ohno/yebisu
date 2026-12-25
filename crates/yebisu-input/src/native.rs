@@ -45,13 +45,16 @@ impl<T: Clone + PartialEq> Core<T> {
                 out.extend(self.tap(&enter, keys));
             } else {
                 self.settle(None, &mut out);
-                self.press_elsewhere(place, enter, &mut out);
+                self.press_elsewhere(place, enter, keys, &mut out);
                 self.outbox.flush(&self.world, &mut out);
             }
             return out;
         }
         let mut out = Vec::new();
         self.dead = false;
+        if !text.is_empty() {
+            self.end_accent(&mut out);
+        }
         self.busy = true;
         self.said = true;
         self.repeats |= self.has_own_key();
@@ -154,7 +157,11 @@ impl<T: Clone + PartialEq> Core<T> {
         keys: &mut M,
     ) -> Out<T, M::Command> {
         let mut out = Vec::new();
-        self.dead = false;
+        if self.opens_accent(text, &mut out) {
+            self.said = true;
+            self.ask(&mut out);
+            return out;
+        }
         self.busy = true;
         self.said = true;
         self.repeats |= self.has_own_key();
@@ -663,14 +670,14 @@ impl<T: Clone + PartialEq> Core<T> {
 
     /// Where the text that comes now was typed: where the oldest press was
     /// made whose text is still to come, else here.
-    fn typed_at(&mut self, text: &str) -> Place<T> {
+    pub(crate) fn typed_at(&mut self, text: &str) -> Place<T> {
         while let Some(awaited) = self.awaited.pop_front() {
             // An accent the layout held back comes with the next letter, and
             // belongs to that press.
             let with_next = awaited.dead
                 && !self.awaited.is_empty()
                 && self.world.options.arrival != Arrival::AnyTime;
-            if !with_next && awaited.accent.is_none_or(|accent| accent == text) {
+            if !with_next && awaited.accent.is_none_or(|accent| text.ends_with(&accent)) {
                 return awaited.place;
             }
         }

@@ -78,10 +78,15 @@ impl<M: Machine> Sim<M> {
         self.take(out, events, faults);
     }
 
-    pub(crate) fn erase_before_caret(&mut self) -> Vec<Out> {
+    pub(crate) fn erase_before_caret(&mut self, pressed: bool) -> Vec<Out> {
         let marked = !self.input.marked(&self.app).is_empty();
-        let expected = self.uikit.source == Source::Composing;
-        if self.app.top().is_none() && !marked && !expected && !self.waits_unmarked() {
+        let composes = self.uikit.source == Source::Composing;
+        let programs = self.app.top().is_none() && !marked && !self.waits_unmarked();
+        if programs && !pressed {
+            // Held down it may find what the program has, or nothing.
+            self.expect_key("backspace", self.app.cursor(), false);
+            self.ghost.loosen_last();
+        } else if programs && !composes {
             // The program has it, and is told to delete it.
             let cursor = self.app.cursor();
             self.expect_key("backspace", cursor, false);
@@ -114,6 +119,6 @@ impl<M: Machine> Sim<M> {
         self.uikit.responder
             && self.uikit.queue.is_empty()
             && self.uikit.down.is_empty()
-            && self.waits_unmarked()
+            && (self.waits_unmarked() || self.uikit.dead)
     }
 }

@@ -57,9 +57,8 @@ impl Input {
 
     /// `Field::replace` of Find and the palette (find/field.rs:73-131,
     /// palette/field.rs:96-186). The callers check `retired`, `live`,
-    /// `native_ready` and the focus. Left out: the query's byte limit, which
-    /// no run of the lab reaches, and the palette's refusal of line breaks,
-    /// which never arrive as text here.
+    /// `native_ready`, the focus and, for the palette, line breaks. Left out:
+    /// the query's byte limit, which no run of the lab reaches.
     pub fn edit_query(
         &mut self,
         range: Option<Range<usize>>,

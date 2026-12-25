@@ -69,9 +69,23 @@ impl<T: Clone + PartialEq> Core<T> {
         keys: &mut M,
     ) -> (Answer, Out<T, M::Command>) {
         let mut out = Vec::new();
+        let owed = self.owed.take().flatten();
+        let chord = !repeat && stroke.mods.has(Mods::CONTROL);
+        if let Some(place) = owed.filter(|place| chord && *place != self.place) {
+            self.hold(&stroke.key, Claim::Spent);
+            self.press_elsewhere(place, stroke.clone(), keys, &mut out);
+            self.outbox.flush(&self.world, &mut out);
+            return (Answer::Taken, out);
+        }
         if self.pressed {
             // What UIKit takes back it puts back before the next press.
             self.took.clear();
+        }
+        if !repeat && self.follows_accent(stroke, &mut out) {
+            self.hold_on(stroke);
+            self.pressed = false;
+            self.ask(&mut out);
+            return (Answer::Taken, out);
         }
         if !repeat && self.takes_back(stroke) {
             self.take_back(&mut out);
@@ -106,10 +120,13 @@ impl<T: Clone + PartialEq> Core<T> {
                 && stroke.mods.is_empty()
                 && self.world.options.arrival == Arrival::AnyTime;
             if !to_uikit && !in_turn && self.must_wait(stroke.mods.has(Mods::CONTROL)) {
+                // Only the first one finishes the command.
+                let armed = keys.armed() && !self.late.iter().any(|late| late.armed);
                 self.late.push_back(Late {
                     place: self.place.clone(),
                     stroke: stroke.clone(),
                     lifted: false,
+                    armed,
                     repeats: 0,
                 });
                 Answer::Taken
@@ -183,6 +200,7 @@ impl<T: Clone + PartialEq> Core<T> {
             return (false, out);
         }
         self.pressed = false;
+        self.owed = None;
         self.took.clear();
         self.await_text(None, false);
         self.ask(&mut out);
@@ -300,9 +318,18 @@ impl<T: Clone + PartialEq> Core<T> {
                 return;
             }
             if late.place != self.place {
-                for _ in 0..=late.repeats {
-                    self.press_elsewhere(late.place.clone(), late.stroke.clone(), out);
+                if late.armed {
+                    // It would have finished a command there.
+                    keys.disarm();
+                    continue;
                 }
+                for _ in 0..=late.repeats {
+                    self.press_elsewhere(late.place.clone(), late.stroke.clone(), keys, out);
+                }
+                continue;
+            }
+            if late.armed && !keys.armed() {
+                // The place was left in between, and that ended the command.
                 continue;
             }
             let before = out.len();
@@ -323,12 +350,29 @@ impl<T: Clone + PartialEq> Core<T> {
 
     /// A press that waited while its place was left. The place gets the key;
     /// an app shortcut for a view that is gone does nothing.
-    pub(crate) fn press_elsewhere<C>(
+    pub(crate) fn press_elsewhere<M: Keymap>(
         &mut self,
         place: Place<T>,
         stroke: Stroke,
-        out: &mut Out<T, C>,
+        keys: &mut M,
+        out: &mut Out<T, M::Command>,
     ) {
+        if stroke.mods.has(Mods::CONTROL)
+            && !matches!(keys.route(place.kind(), &stroke), Route::Type)
+        {
+            // A key of the app: the program there never gets it, and a prefix
+            // means nothing in another place.
+            keys.disarm();
+            return;
+        }
+        if let Some(leaving) = self.leaving.take_if(|leaving| leaving.owner == place) {
+            if stroke.interrupts() && matches!(place, Place::Terminal(_)) {
+                self.remember(&leaving.text);
+            } else {
+                self.leaving = Some(leaving);
+                self.settle(None, out);
+            }
+        }
         match place {
             Place::Terminal(to) if !stroke.mods.has(Mods::COMMAND) => {
                 self.tap_terminal(to, stroke, out);
@@ -520,7 +564,8 @@ impl<T: Clone + PartialEq> Core<T> {
             out.push(Effect::Run(command, self.place.kind()));
             return Answer::Taken;
         }
-        if stroke.mods.has(Mods::CONTROL) && self.world.options.arrival == Arrival::NextTurn {
+        let chord = stroke.mods.has(Mods::CONTROL) || stroke.mods.has(Mods::COMMAND);
+        if chord && self.world.options.arrival == Arrival::NextTurn {
             // herdr-uikit would unmark the text and use the key up.
             self.finish(out);
             return self.press(stroke, false, keys, out);
@@ -541,8 +586,26 @@ impl<T: Clone + PartialEq> Core<T> {
                 return self.press(stroke, false, keys, out);
             }
         }
-        self.hold(&stroke.key, Claim::Spent);
+        self.hold_on(stroke);
         Answer::Taken
+    }
+
+    /// The key is used up. Held down it goes on as the key it is without a
+    /// composition or an accent.
+    fn hold_on(&mut self, stroke: &Stroke) {
+        let claim = match (self.place.clone(), stroke.key.as_str()) {
+            (Place::Terminal(to), _) => Claim::Sent {
+                to,
+                stroke: stroke.clone(),
+                release: false,
+            },
+            (Place::Field(field), "backspace") => Claim::Edits {
+                field,
+                stroke: stroke.clone(),
+            },
+            _ => Claim::Spent,
+        };
+        self.hold(&stroke.key, claim);
     }
 
     /// `latched`: the modifiers of `stroke` that came from the key band.

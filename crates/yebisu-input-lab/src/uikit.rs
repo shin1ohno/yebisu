@@ -52,11 +52,16 @@ pub enum Job {
     Letter(char),
     /// An accent the layout holds back.
     Accent(char),
+    /// A letter whose text has the accent of the dead key before it.
+    Accented(char),
     Return,
     Escape,
     Delete,
     /// A Delete that was offered to the app and that the app left to UIKit.
     Declined,
+    /// A Delete that UIKit has, held down. Known loss: where the text the app
+    /// shows UIKit ends, herdr-uikit finds nothing to delete and tells nobody.
+    Again,
     /// The Delete key of the software keyboard.
     Tapped,
     /// Its Return key.
@@ -86,6 +91,8 @@ pub struct Down {
     pub spot: Option<Spot>,
     /// It used up a latched Control.
     pub control: bool,
+    /// It typed the accent of a dead key as well.
+    pub accented: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -99,6 +106,9 @@ pub struct UiKit {
     /// The Korean syllable it inserted last and still works on.
     pub open: String,
     pub accent: Option<char>,
+    /// The key translation of an iPad holds an accent for the next key,
+    /// whatever that is and wherever the cursor is then.
+    pub dead: bool,
     /// An accent key went down and the main queue has not run since. A person
     /// does not press two in that time.
     pub accented: bool,
@@ -108,6 +118,9 @@ pub struct UiKit {
     /// Key events do not wait for the app's block on the main queue.
     pub stalled: bool,
     pub deep: bool,
+    /// The place changed while something was on the main queue of a Mac. Not
+    /// more than that fits in one turn of it.
+    pub moved: bool,
     /// Several keys are down, or were since one was.
     pub mixed: bool,
     /// A repeat of a held key is on its way.
@@ -144,8 +157,10 @@ impl UiKit {
             whole: false,
             open: String::new(),
             accent: None,
+            dead: false,
             accented: false,
             told_early: false,
+            moved: false,
             mixed: false,
             again: false,
             queue: VecDeque::new(),
@@ -176,12 +191,18 @@ impl UiKit {
     pub fn types(&self) -> bool {
         self.queue.iter().any(|job| *job != Job::Marker)
     }
+    /// Whether UIKit itself has a key it has not finished. A Control chord
+    /// that waits, and its release, are in herdr-uikit's queue (`key_queue.rs`).
+    pub fn has_key(&self) -> bool {
+        let forks = |job: &Job| matches!(job, Job::Marker | Job::Chord(_) | Job::ChordUp(_));
+        !self.queue.iter().all(forks)
+    }
     /// Text still on its way out of UIKit. What it has marked is not: the
     /// app was told of it.
     pub fn holds(&self) -> String {
         let mut text: String = self.accent.into_iter().collect();
         for job in &self.queue {
-            if let Job::Letter(char) | Job::Accent(char) = job {
+            if let Job::Letter(char) | Job::Accent(char) | Job::Accented(char) = job {
                 text.push(*char);
             }
         }

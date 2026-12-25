@@ -108,6 +108,24 @@ class InputMutationsTests(unittest.TestCase):
             copy = module.Copy(1, root)
             self.assertGreaterEqual((copy.tree / module.CRATES[0] / "a.rs").stat().st_mtime_ns, built.stat().st_mtime_ns)
 
+    def test_each_timing_is_counted_alone_and_a_mac_only_for_what_no_ipad_shows(self):
+        old, new = ("find", True, False, "keys", "lost"), ("hosts", True, False, "keys", "raw")
+
+        def sights(shows):
+            asked = []
+
+            def shown(timing, surface):
+                asked.append((timing, surface))
+                return {old} | ({new} if (timing, surface) in shows else set())
+            return module.sights(shown, lambda timing, surface: {old}), asked
+
+        found, asked = sights({("fast", "hosts")})
+        self.assertEqual(found, {"fast": ("hosts", 1, ["raw"])})
+        self.assertNotIn("mac", {timing for timing, _ in asked})
+        self.assertEqual(sights({("mac", "find")})[0], {"mac": ("find", 1, ["raw"])})
+        # What the unchanged core shows as well is no sight.
+        self.assertEqual(sights(set())[0], {})
+
     def test_the_command_line_checks_anchors_without_building(self):
         result = subprocess.run([sys.executable, str(path), "--check-anchors"], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)

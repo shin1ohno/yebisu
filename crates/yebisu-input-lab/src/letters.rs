@@ -33,11 +33,17 @@ pub fn converted(text: &str) -> String {
         .collect()
 }
 
+/// `text` without its last letter.
+pub fn but_last(text: &str) -> &str {
+    let mut chars = text.chars();
+    chars.next_back();
+    chars.as_str()
+}
+
 /// Marked text: the input source converted all but the last letter.
 pub fn marked(text: &str) -> String {
-    let last = text.chars().next_back().map_or(0, char::len_utf8);
-    let (before, last) = text.split_at(text.len() - last);
-    converted(before) + last
+    let before = but_last(text);
+    converted(before) + &text[before.len()..]
 }
 
 /// The consonants that the letters 1 to 4 begin a syllable with, and which of
@@ -83,7 +89,7 @@ fn typed(char: char) -> Option<String> {
 }
 
 /// The letters that made `text`.
-fn letters(text: &str) -> String {
+pub(crate) fn letters(text: &str) -> String {
     let mut letters = String::new();
     for char in text.chars() {
         let code = u32::from(char);
@@ -146,8 +152,8 @@ impl<M: Machine> Machine for Letters<M> {
     fn forwarded_press(&mut self, repeat: bool) -> Vec<Out> {
         named(self.0.forwarded_press(repeat))
     }
-    fn ime_press(&mut self, app: &App) -> (bool, Vec<Out>) {
-        let (first, outs) = self.0.ime_press(app);
+    fn ime_press(&mut self, app: &App, alt: bool) -> (bool, Vec<Out>) {
+        let (first, outs) = self.0.ime_press(app, alt);
         (first, named(outs))
     }
     fn insert(&mut self, app: &App, whole: bool, text: &str) -> Vec<Out> {
@@ -178,7 +184,7 @@ impl<M: Machine> Machine for Letters<M> {
             .rev()
             .take_while(|char| {
                 let more = found < count;
-                found += letters(&char.to_string()).len();
+                found += letters(&char.to_string()).chars().count();
                 more
             })
             .count();
@@ -216,6 +222,9 @@ impl<M: Machine> Machine for Letters<M> {
     }
     fn strict(&self) -> bool {
         self.0.strict()
+    }
+    fn has_band(&self, app: &App) -> bool {
+        self.0.has_band(app)
     }
     fn marked(&self, app: &App) -> String {
         letters(&self.0.marked(app))

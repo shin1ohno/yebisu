@@ -7,13 +7,16 @@ use crate::{
     app::{App, Link, Name, Open, Spot, Surface},
     ghost::{Fault, Ghost, State, Way, What},
     letters::{Letters, marked},
-    machine::{Machine, Out, Replaced},
+    machine::{Did, Machine, Out, Replaced},
     step::{Key, Reset, Source, Step},
     uikit::{Job, Timing, UiKit},
 };
 
 /// What the dead key types.
 pub(crate) const ACCENT: &str = "^";
+/// What Option-b types where it is not Alt-b.
+pub(crate) const QUOTE: char = '\'';
+pub(crate) const SYMBOL: &str = "\u{222b}";
 
 /// What a step did, for the page.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -34,19 +37,35 @@ pub struct Sim<M> {
     pub paste: bool,
     /// Control is latched on the key band, for the next key here.
     pub latched: bool,
+    /// The prefix key was pressed, and the next key here is its command.
+    pub armed: bool,
+    /// This place was left while its prefix key waited. Back there, the next
+    /// key may be its command or not. In any other place it is not.
+    pub maybe_armed: Option<Spot>,
+    /// Where the prefix key was pressed that waits behind text.
+    pub prefix_waits: Option<Spot>,
     /// The letter the next key types, when the page chooses it.
     pub next: Option<char>,
 }
 
 pub fn stroke(key: Key, char: char) -> Stroke {
     match key {
-        Key::Letter | Key::Second => Stroke::typing(&char.to_string(), &char.to_string()),
+        Key::Letter | Key::Second | Key::Quote => {
+            Stroke::typing(&char.to_string(), &char.to_string())
+        }
         // A dead key has no text of its own (docs/uikit-facts.md F17).
         Key::Accent => Stroke::new(ACCENT, Mods::NONE),
         Key::Return => Stroke::new("enter", Mods::NONE),
         Key::Escape => Stroke::new("escape", Mods::NONE),
         Key::Delete => Stroke::new("backspace", Mods::NONE),
         Key::Arrow => Stroke::new("left", Mods::NONE),
+        Key::Option => Stroke {
+            text: Some(SYMBOL.into()),
+            ..Stroke::new("b", Mods::ALT)
+        },
+        Key::Prefix => Stroke::new("a", Mods::CONTROL),
+        Key::Tab => Stroke::new("tab", Mods::NONE),
+        Key::Function => Stroke::new("f1", Mods::NONE),
         Key::Interrupt => Stroke::new("c", Mods::CONTROL),
         Key::Control => Stroke::new("e", Mods::CONTROL),
         Key::Open(Surface::Find) => Stroke::new("f", Mods::COMMAND),
@@ -76,6 +95,9 @@ impl<M: Machine> Sim<M> {
             ghost,
             paste: false,
             latched: false,
+            armed: false,
+            maybe_armed: None,
+            prefix_waits: None,
             next: None,
         }
     }
@@ -132,6 +154,25 @@ impl<M: Machine> Sim<M> {
             (spot, now) => spot == now,
         };
         self.latched &= stays(before);
+        self.uikit.moved |= !stays(before);
+        self.uikit.moved &= self.uikit.timing.is_mac() && !self.uikit.queue.is_empty();
+        if stays(before) && before != cursor {
+            // The terminal that a switch waited for is there.
+            for place in [&mut self.maybe_armed, &mut self.prefix_waits] {
+                if place.is_some() && *place == before {
+                    *place = cursor;
+                }
+            }
+        }
+        if !stays(before) {
+            self.maybe_armed = self.prefix_waits;
+            self.armed = false;
+            // A Control-C that waited comes too late for what it was to stop.
+            self.ghost.interrupted_too_late();
+        }
+        if self.uikit.queue.is_empty() {
+            self.prefix_waits = None;
+        }
         if !stays(before) {
             // Known loss: a Delete in a composition is UIKit's, and nobody
             // tells the app of it. With the place gone it may do nothing.
@@ -165,12 +206,19 @@ impl<M: Machine> Sim<M> {
             .iter()
             .map(|down| crate::ghost::name(&stroke(down.key, down.char).key))
             .collect();
+        let chords = self.uikit.queue.iter().filter_map(|job| match job {
+            Job::Chord(key) => Some(crate::ghost::name(&stroke(*key, ' ').key)),
+            _ => None,
+        });
+        let chords: Vec<_> = chords.collect();
         let way = Way {
             held: &held,
             quiet: self.uikit.queue.is_empty(),
             waits: self.app.waiting || self.app.asked.is_some() || self.paste,
+            chords: &chords,
             down: &down,
             strict: self.input.strict(),
+            dead: self.uikit.dead,
         };
         self.ghost.check(&self.app, &fields, way, &mut faults);
         faults.sort();
@@ -260,7 +308,10 @@ impl<M: Machine> Sim<M> {
                 let composing = !self.input.marked(&self.app).is_empty();
                 let control = self.latched && !composing && !accent;
                 self.typed_accent(cursor);
-                self.ghost.typed_with(What::Char(char), cursor, control);
+                if !self.soft_chord(cursor, char, control) {
+                    self.ghost.typed_with(What::Char(char), cursor, control);
+                }
+                self.typed_nowhere(cursor);
                 self.latched &= composing;
                 self.run(Job::Letter(char), events, faults);
             }
@@ -269,7 +320,10 @@ impl<M: Machine> Sim<M> {
                     return;
                 };
                 let control = std::mem::take(&mut self.latched);
-                self.ghost.typed_with(What::Char(char), cursor, control);
+                if !self.soft_chord(cursor, char, control) {
+                    self.ghost.typed_with(What::Char(char), cursor, control);
+                }
+                self.typed_nowhere(cursor);
                 self.uikit.open.clear();
                 let out = self.input.insert(&self.app, false, &char.to_string());
                 self.take(out, events, faults);
@@ -293,7 +347,7 @@ impl<M: Machine> Sim<M> {
                 self.take(out, events, faults);
             }
             Step::BandEscape => {
-                if self.uikit.marked.is_empty() {
+                if self.uikit.marked.is_empty() && self.input.has_band(&self.app) {
                     let control = std::mem::take(&mut self.latched);
                     self.expect_key("escape", cursor, control);
                     let out = self.input.band_key(&self.app, &stroke(Key::Escape, ' '));
@@ -398,11 +452,12 @@ impl<M: Machine> Sim<M> {
                 }
                 if self.input.marked(&self.app).is_empty() {
                     self.close_syllable();
+                    let shown = marked(&self.says());
                     let text = std::mem::take(&mut self.uikit.marked);
                     match reset {
                         Reset::Forgets => {}
                         Reset::Commits => {
-                            let out = self.input.insert(&self.app, false, &marked(&text));
+                            let out = self.input.insert(&self.app, false, &shown);
                             self.take(out, events, faults);
                         }
                         Reset::Keeps => self.uikit.marked = text,
@@ -475,12 +530,18 @@ impl<M: Machine> Sim<M> {
                 app.menu = false;
                 app.older = app.asked.replace(name);
             }
-            Step::Answer => {
+            Step::Detach | Step::Attach => {
+                app.hardware = step == Step::Attach;
+                self.uikit.down.clear();
+                self.uikit.repeating = None;
+                self.uikit.mixed = false;
+            }
+            Step::Answer | Step::AnswerEarly => {
                 if let Some(name) = app.older.take().or_else(|| app.asked.take()) {
                     let term = app.term(name);
                     self.ghost.answered(term);
                     app.shown = name;
-                    app.waiting = false;
+                    app.waiting = step == Step::AnswerEarly;
                 }
             }
             Step::AnswerFailed => {
@@ -540,7 +601,15 @@ impl<M: Machine> Sim<M> {
                     self.ghost.sent(&self.app, term, &item, faults);
                     events.push(Event::Arrived(term, item));
                 }
-                Out::Did(did) => self.ghost.did(did, faults),
+                Out::Did(did) => {
+                    self.ghost.did(did, faults);
+                    if let Did::Focus(surface, field) = did
+                        && let Some(top) = self.app.open.last_mut()
+                        && top.surface == surface
+                    {
+                        top.cursor = Some(field);
+                    }
+                }
                 Out::Open(surface) => {
                     self.change(Step::TapOpen(surface));
                     let out = self.input.app_changed(&self.app, Step::TapOpen(surface));
@@ -563,13 +632,21 @@ impl<M: Machine> Sim<M> {
                         self.uikit.wanted = true;
                     }
                 }
-                Out::Refused(why) => events.push(Event::Refused(why)),
+                Out::Refused(why) => {
+                    self.ghost.refused(why);
+                    events.push(Event::Refused(why));
+                }
                 Out::Gone(surface) => {
                     let open = &mut self.app.open;
                     if let Some(at) = open.iter().rposition(|open| open.surface == surface) {
                         open.remove(at);
                         self.ghost.closed(surface);
                     }
+                }
+                Out::NotAsked => self.app.asked = self.app.older.take(),
+                Out::EndComposition => {
+                    self.uikit.marked.clear();
+                    self.uikit.accent = None;
                 }
                 Out::Replace { held_keys } => {
                     let went = self.replace_view(held_keys);
