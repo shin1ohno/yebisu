@@ -36,14 +36,16 @@ fn the_same_key_leaves_and_its_repeats_change_nothing(cx: &mut TestAppContext) {
     assert_eq!(sent(&view, &receipts, cx), Vec::<String>::new());
 }
 
-/// The peer gets one key; it reads on a thread of its own.
+/// The key reaches the peer. After a resize the terminal takes none until the
+/// peer's next frame, so it is pressed again; the sidebar would take each one.
 fn reached(view: &Entity<Smoke>, receipts: &Receipts, cx: &mut VisualTestContext) {
     let end = Instant::now() + Duration::from_secs(10);
     let mut seen = Vec::new();
     while seen.is_empty() && Instant::now() < end {
+        keys(view, cx, "down");
         seen = sent(view, receipts, cx);
     }
-    assert_eq!(seen.len(), 1, "the terminal's key: {seen:?}");
+    assert!(!seen.is_empty(), "the terminal's key");
 }
 
 /// Without the list on screen there is no row to be on.
@@ -57,7 +59,6 @@ fn a_hidden_list_takes_no_key(cx: &mut TestAppContext) {
         cx.notify();
     });
     cx.run_until_parked();
-    keys(&view, cx, "down");
     reached(&view, &receipts, cx);
     keys(&view, cx, "cmd-shift-l");
     assert!(view.read_with(cx, |this, _| this.shell.sidebar.cursor.is_none()));
@@ -83,7 +84,6 @@ fn a_hidden_list_takes_no_key(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     let _ = sent(&view, &receipts, cx);
-    keys(&view, cx, "down");
     reached(&view, &receipts, cx);
 }
 
