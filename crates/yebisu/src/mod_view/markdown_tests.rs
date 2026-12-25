@@ -392,11 +392,11 @@ fn links(source: &str) -> Vec<String> {
     document.pieces.iter().flat_map(linked).collect()
 }
 
-/// As in a terminal: `https://bank.example@evil.example/` opens nothing.
+/// Shown as text, `https://bank.example@evil.example/` is no link. Behind other
+/// words it is one that opens nothing and says why (`mod_links.rs`).
 #[test]
 fn an_address_with_a_user_name_is_no_link() {
     for source in [
-        "[notes](https://bank.example@evil.example/)",
         "<https://me:secret@evil.example/>",
         "see https://bank.example@evil.example/ now",
     ] {

@@ -43,10 +43,7 @@ pub(crate) use touch::UrlActions;
 /// `value` when it is a web address a tap may open: the check every link of
 /// a pane passes, for text that names its addresses in another way.
 pub(crate) fn web_address(value: &str) -> Option<String> {
-    match plain::target(plain::web(value)?) {
-        Target::Web(url) => Some(url),
-        Target::Terminal(_) | Target::Refused(_) => None,
-    }
+    plain::web(value)
 }
 
 /// The web address `text` starts with, read as in a pane, but ended by the
@@ -65,7 +62,7 @@ pub(crate) fn web_token(text: &str) -> Option<&str> {
     let head = head.split(ends).next()?;
     let (range, _) = plain::plain_url(head, 0)?;
     let address = head.get(range)?;
-    web_address(address)?;
+    plain::web(address)?;
     text.starts_with(address).then_some(address)
 }
 
