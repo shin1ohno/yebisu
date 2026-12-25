@@ -6,6 +6,7 @@
 use crate::{
     Error, Result,
     host_settings::authority::{Retained, owner},
+    shell::hosts_sheet::{connect_error, stored_chain, tunnel_error},
 };
 use herdr_ssh::{ClientKey, Pins, SignError, Tunnel};
 use sheprd_credentials::device_key::DeviceKey;
@@ -15,19 +16,21 @@ use std::os::unix::net::UnixStream;
 /// `KEY_LABEL` (sheprd-client ssh/in_process.rs); `scripts/tests` compares them.
 pub(super) const KEY_LABEL: &str = "herdr-ssh";
 
-pub(super) fn dial(host: &str, command: &str) -> Result<(UnixStream, Tunnel)> {
+/// Runs `script` on `host`; the caller speaks over its standard streams.
+pub(super) fn dial(host: &str, script: &str) -> Result<(UnixStream, Tunnel)> {
+    let command = crate::remote_sh::command(script);
     let owner = owner();
     // Revisions first: a trust or key change after this point is a newer
     // revision than the copy, so the copy is never bound.
     let Ok((credential_revision, trust_revision)) = owner.revisions() else {
         // An exhausted owner keeps the connection working and reads nothing.
-        return sheprd_client::exec_ssh_stream(host, command)
-            .map_err(|error| Error::Ssh(error.to_string()));
+        return sheprd_client::exec_ssh_stream(host, &command)
+            .map_err(|error| connect_error(error, &stored_chain(host), host));
     };
     // The published route table (`hosts/routes.rs`): the jumps, the pin
     // name and the pins of each leg, as every other dial of `host` reads.
-    let resolved =
-        sheprd_client::ssh::resolve(host).map_err(|error| Error::Ssh(error.to_string()))?;
+    let resolved = sheprd_client::ssh::resolve(host)
+        .map_err(|error| connect_error(error, &stored_chain(host), host))?;
     if !matches!(&resolved.pins, Pins::Keys(keys) if !keys.is_empty()) {
         return Err(Error::UntrustedHost);
     }
@@ -46,9 +49,9 @@ pub(super) fn dial(host: &str, command: &str) -> Result<(UnixStream, Tunnel)> {
         &resolved.target,
         &key,
         &resolved.pins,
-        command,
+        &command,
     )
-    .map_err(|error| Error::Ssh(error.to_string()))?;
+    .map_err(|error| tunnel_error(error, &stored_chain(host), host))?;
     owner.retain(Retained {
         host: host.to_owned(),
         resolved,

@@ -250,7 +250,7 @@ impl Smoke {
 /// The whole command: only compiled-in text, on one line. A login shell of
 /// the csh family ends a quoted text at a line break and would run the rest
 /// of the script line by line as its own commands.
-pub(super) fn command() -> String {
+pub(crate) fn command() -> String {
     format!(
         "exec /bin/sh -c 'eval \"$(printf \"$1\")\"' yebisu-ghostty '{}' '{}'",
         printf_format(READER),

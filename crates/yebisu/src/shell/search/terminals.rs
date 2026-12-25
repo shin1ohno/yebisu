@@ -160,13 +160,9 @@ impl Smoke {
         let facts = facts
             .get(core.name())
             .map_or(&nothing, |facts| facts.as_ref());
-        let places = terminals::places(session);
-        terminals::herdr2(
-            session,
-            &core.statuses().unwrap_or_default(),
-            facts,
-            &places,
-        )
+        let statuses = core.statuses().unwrap_or_default();
+        let placed = terminals::placed_all(session, &statuses, facts);
+        terminals::herdr2(session, &statuses, facts, &placed)
     }
 
     /// What each tab of the row is called, in its order.

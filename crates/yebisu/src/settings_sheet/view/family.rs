@@ -95,7 +95,8 @@ fn room(control: Bounds<Pixels>, window: &Window) -> (bool, Size<Pixels>) {
     let up = below < px(HEIGHT) && above > below;
     let height = if up { above } else { below };
     // A row scrolled out of the window leaves no side; the list stays usable.
-    let height = height.clamp(px(metric::TOUCH).min(window.height), window.height);
+    let largest = (window.height - margin * 2.).max(px(0.));
+    let height = height.clamp(px(metric::TOUCH).min(largest), largest);
     (up, size(window.width - margin * 2., height))
 }
 

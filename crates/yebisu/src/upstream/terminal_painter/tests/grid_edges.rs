@@ -8,7 +8,7 @@ fn row(colors: &[u32], modifier: u16) -> FrameData {
         cells: colors
             .iter()
             .map(|&bg| CellData {
-                fg: 0x02_123456,
+                fg: 0x02_abcdef,
                 bg: 0x0200_0000 | bg,
                 modifier,
                 ..cell(" ")
@@ -121,7 +121,7 @@ fn underline_runs_have_no_seams(cx: &mut TestAppContext) {
             let cells = vec![0; ((1900. - x) / cell_width) as usize];
             let count = cells.len();
             let mut quads = paint_row(cx, row(&cells, UNDERLINE), vec![], (x, cell_width));
-            quads.retain(|quad| quad.background == rgb(0x123456).into());
+            quads.retain(|quad| quad.background == rgb(0xabcdef).into());
             quads.sort_by_key(|quad| quad.bounds.left());
             assert_eq!(quads.len(), count);
             for pair in quads.windows(2) {

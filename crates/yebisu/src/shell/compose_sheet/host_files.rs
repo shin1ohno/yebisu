@@ -45,7 +45,7 @@ fn command(name: &str, size: usize) -> String {
 #[cfg(target_os = "ios")]
 pub(super) fn ssh() -> Put {
     Arc::new(|file, stop| {
-        let command = command(file.name, file.bytes.len());
+        let command = crate::remote_sh::command(&command(file.name, file.bytes.len()));
         let (mut stream, tunnel) =
             sheprd_client::exec_ssh_stream(file.host, &command).map_err(|_| SendFailure::Upload)?;
         let result = stream

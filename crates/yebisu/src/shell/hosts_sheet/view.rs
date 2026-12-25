@@ -420,6 +420,12 @@ impl Smoke {
                     .child(key_text.to_owned())
                     .children(provider_mark),
             )
+            .children(self.new_key_notice().map(|notice| {
+                div()
+                    .id("device-key-new")
+                    .debug_selector(|| "device-key-new".into())
+                    .child(notice)
+            }))
             .child(
                 div()
                     .flex()
@@ -702,6 +708,7 @@ impl Smoke {
             check = check.child(self.options_block(flow, summary, cx));
         }
         check = check.children(self.et_block(cx));
+        check = check.children(self.running_only_block(cx));
         if session.mode != SheetMode::Open {
             let name = self
                 .shell
@@ -714,8 +721,9 @@ impl Smoke {
                 .clone();
             name.update(cx, |field, _| field.set_enabled(!self.setup.busy));
             check = check
-                .children(self.nearby_list(cx))
+                .children(self.nearby_list(window, cx))
                 .children(self.source_controls(cx))
+                .children(self.suggestions_block(cx))
                 .child(div().text_color(rgb(color::MUTED)).child("Name"))
                 .child(name);
         }
@@ -797,6 +805,7 @@ impl Smoke {
                 );
             }
             sign_in = sign_in.child(self.notice_block(notice.lines(), "notice-sign-in"));
+            sign_in = sign_in.children(self.install_guide());
         }
         let cancel = header_text_button("hosts-add-cancel", "Cancel", true).on_click(cx.listener(
             |this, _, window, cx| {
@@ -884,6 +893,7 @@ impl Smoke {
     fn notice_block(&self, lines: Vec<String>, id: &'static str) -> AnyElement {
         div()
             .id(id)
+            .debug_selector(|| id.into())
             .flex()
             .flex_col()
             .gap_1()

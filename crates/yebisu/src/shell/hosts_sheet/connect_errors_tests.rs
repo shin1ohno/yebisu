@@ -84,6 +84,25 @@ fn a_failure_at_a_jump_names_the_jump_not_a_display_name() {
     );
 }
 
+/// The same two failures through the Herdr 2 dial, which has them typed.
+#[test]
+fn issue_1350_a_herdr2_dial_names_the_hop_that_timed_out() {
+    let hops = saved_chain(&setup(), T);
+    let jump = herdr_ssh::Error::Jump {
+        leg: 1,
+        failure: JumpFailure::Session(Failure::Timeout),
+    };
+    assert_eq!(
+        route_text(tunnel_error(jump, &hops, T)),
+        "sh1@pro-dev2.home.local did not answer in time from sh1@pro-dev.home.local."
+    );
+    let target = tunnel_error(Failure::Timeout.into(), &hops, T).to_string();
+    assert!(
+        target.ends_with("did not answer in time (through sh1@pro-dev2.home.local)"),
+        "{target}"
+    );
+}
+
 #[test]
 fn a_shared_key_and_an_unknown_route_have_their_own_texts() {
     let hops = saved_chain(&setup(), T);
@@ -115,8 +134,8 @@ fn any_other_failure_keeps_its_text_and_names_the_last_jump() {
         J,
     );
     assert!(
-        matches!(&direct, Error::Ssh(text) if text == "the host is unreachable"),
-        "a direct host keeps today's text: {direct:?}"
+        matches!(&direct, Error::Ssh(text) if text.starts_with("the host is unreachable. Check ")),
+        "a direct host's text says what to check: {direct:?}"
     );
     let other = stop_error(ScanStop::Other(Error::UntrustedHost), &hops, T);
     assert!(matches!(other, Error::UntrustedHost), "{other:?}");
@@ -130,4 +149,70 @@ fn an_sdk_failure_of_the_destination_names_the_last_jump() {
         matches!(&error, Error::Ssh(text) if text == "client is disconnected (through sh1@pro-dev2.home.local)"),
         "{error:?}"
     );
+}
+
+/// Review 1512010987: the text a direct host's refusal shows can be followed
+/// on an iPad.
+#[test]
+fn review_1512010987_a_direct_host_that_refuses_the_key_says_what_to_do() {
+    use sheprd_client::ssh::{Error as Ssh, SshFailure};
+    const TARGET: &str = "sh1@work-pro.home.local";
+    let refused = || sheprd_client::Error::Ssh(Ssh::Refused(SshFailure::Auth));
+    let text = connect_error(refused(), &[], TARGET).to_string();
+    assert!(
+        text.contains("sh1@work-pro.home.local refused this iPad's key"),
+        "{text}"
+    );
+    assert!(text.contains("authorized_keys"), "{text}");
+    assert!(
+        !text.contains("agent") && !text.contains("ControlMaster"),
+        "{text}"
+    );
+    // Through jumps too: the destination refused, and the way to it is named.
+    let hops = saved_chain(&setup(), T);
+    let text = connect_error(refused(), &hops, T).to_string();
+    assert!(
+        text.contains("alex@box.home.local refused this iPad's key"),
+        "{text}"
+    );
+    assert!(text.contains("(through sh1@pro-dev2.home.local)"), "{text}");
+}
+
+/// herdr-app#1213: a Mac whose Remote Login is off does not answer, on the
+/// home network and in a tailnet alike. The text says where to turn it on.
+#[test]
+fn issue_1213_a_mac_that_does_not_answer_names_remote_login() {
+    let shown = |text: &str, target: &str, hops: &[String]| {
+        stop_error(ScanStop::Other(Error::Ssh(text.into())), hops, target).to_string()
+    };
+    const WHERE: &str =
+        "If it is a Mac, turn on Remote Login in its System Settings > General > Sharing.";
+    for target in [
+        "alex@mac.tailnet.ts.net",
+        "alex@100.64.0.7",
+        "alex@[fd7a:115c:a1e0::7]",
+        "alex@mac",
+        "alex@mac.local",
+        "alex@192.168.1.7:2222",
+    ] {
+        for failure in ["the host is unreachable", "the host did not answer in time"] {
+            let text = shown(failure, target, &[]);
+            assert!(
+                text.contains(failure) && text.contains(WHERE),
+                "{target}: {text}"
+            );
+        }
+        for failure in ["authentication refused", "the host key is not trusted"] {
+            let text = shown(failure, target, &[]);
+            assert!(!text.contains("Remote Login"), "{text}");
+        }
+    }
+    let public = shown("the host is unreachable", "root@203.0.113.5", &[]);
+    assert!(
+        !public.contains("Remote Login"),
+        "a server on the internet: {public}"
+    );
+    // Through a jump the last jump was the one that could not reach it.
+    let routed = shown("the host is unreachable", T, &[J.to_owned()]);
+    assert!(!routed.contains("Remote Login"), "{routed}");
 }

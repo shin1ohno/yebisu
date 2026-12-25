@@ -6,6 +6,7 @@ mod model;
 #[cfg(any(all(target_os = "ios", target_abi = "sim"), test))]
 pub(crate) mod qa;
 mod retirement;
+mod telnet;
 mod view;
 
 use gpui::{Entity, FocusHandle, ScrollHandle, Subscription};

@@ -17,6 +17,19 @@ pub(super) const SLOT_H: f32 = 600.;
 /// Draws one region at the slot rectangle, as the shell does for M2.
 pub(super) struct Host {
     pub(super) state: ModViewState,
+    /// The region's size.
+    pub(super) size: (f32, f32),
+    pub(super) opened: Vec<String>,
+}
+
+impl Host {
+    pub(super) fn of(state: ModViewState) -> Self {
+        Self {
+            state,
+            size: (SLOT_W, SLOT_H),
+            opened: Vec::new(),
+        }
+    }
 }
 
 impl Render for Host {
@@ -29,7 +42,10 @@ impl Render for Host {
         let weak = cx.entity().downgrade();
         let route: Route = Rc::new(move |hit, _, cx| {
             weak.update(cx, |this, cx| {
-                this.state.hit(hit);
+                if let Hit::Link(url) = &hit {
+                    this.opened.push(url.clone());
+                }
+                deliver(&mut this.state, hit, cx);
                 cx.notify();
             })
             .ok();
@@ -40,8 +56,8 @@ impl Render for Host {
                 .absolute()
                 .left(px(SLOT_X))
                 .top(px(SLOT_Y))
-                .w(px(SLOT_W))
-                .h(px(SLOT_H))
+                .w(px(self.size.0))
+                .h(px(self.size.1))
                 .child(region),
         )
     }
@@ -64,7 +80,7 @@ pub(super) fn host_scene(
     let (view, cx) = cx.add_window_view(|_, _| {
         let mut state = ModViewState::default();
         state.install(Ok(scene));
-        Host { state }
+        Host::of(state)
     });
     cx.simulate_resize(size(px(800.), px(800.)));
     cx.run_until_parked();
@@ -254,7 +270,10 @@ pub(super) fn ok<T>(result: Result<T>) -> T {
 }
 
 /// Adopts `nodes` through the renderer and draws them.
-fn host_nodes(cx: &mut TestAppContext, nodes: Vec<Node>) -> (Entity<Host>, &mut VisualTestContext) {
+pub(super) fn host_nodes(
+    cx: &mut TestAppContext,
+    nodes: Vec<Node>,
+) -> (Entity<Host>, &mut VisualTestContext) {
     let publish = ok(publication(1, 1, nodes));
     host_scene(cx, ok(ok(Session::new()).adopt(publish)))
 }

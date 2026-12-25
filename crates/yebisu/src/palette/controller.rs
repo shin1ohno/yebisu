@@ -2,11 +2,12 @@
 use super::{
     Entry, Owner, PaletteSession,
     field::{Event, Field},
-    model::{BrowseRow, Selection, browse, rank_matches},
+    model::{BrowseRow, Panel, Selection, browse, rank_matches},
 };
 use crate::{
     actions::{self, Action, presentation::UiContext},
     app::Smoke,
+    core::tab_program::Telnet,
 };
 use gpui::{AppContext, Context, Window};
 use sheprd_commands::Command;
@@ -107,9 +108,10 @@ impl Smoke {
         let query = session.field.read(cx).query().map(str::to_owned);
         let current = session.selected;
         let rows = self.palette_catalog();
+        let panels = self.palette_panels();
         let available = query
             .as_deref()
-            .map_or_else(Vec::new, |query| selections(&rows, query));
+            .map_or_else(Vec::new, |query| all_selections(&rows, &panels, query));
         if !current.is_some_and(|selected| available.contains(&selected))
             && let Some(session) = self.actions.palette.session.as_mut()
         {
@@ -235,10 +237,11 @@ impl Smoke {
                 Event::Changed => {
                     let query = field.read(cx).query().map(str::to_owned);
                     let rows = this.palette_catalog();
+                    let panels = this.palette_panels();
                     if let Some(session) = this.actions.palette.session.as_mut() {
-                        session.selected = query
-                            .as_deref()
-                            .and_then(|query| selections(&rows, query).first().copied());
+                        session.selected = query.as_deref().and_then(|query| {
+                            all_selections(&rows, &panels, query).first().copied()
+                        });
                         session.scroll.scroll_to_item(0);
                         session.notice = None;
                     }
@@ -315,7 +318,8 @@ impl Smoke {
         let selected = session.selected;
         let rows = self.palette_catalog();
         let Some(query) = query else { return };
-        let candidates = selections(&rows, &query);
+        let panels = self.palette_panels();
+        let candidates = all_selections(&rows, &panels, &query);
         if candidates.is_empty() {
             return;
         }
@@ -331,7 +335,7 @@ impl Smoke {
         if let Some(session) = self.actions.palette.session.as_mut() {
             session.selected = candidates.get(next).copied();
             if let Some(selected) = session.selected
-                && let Some(index) = visual_index(&rows, &query, selected)
+                && let Some(index) = visual_index(&rows, &panels, &query, selected)
             {
                 session.scroll.scroll_to_item(index);
             }
@@ -397,6 +401,30 @@ impl Smoke {
         else {
             return;
         };
+        if selected == Selection::Telnet {
+            self.actions.consumed.insert("enter".into());
+            let query = self.actions.palette.session.as_ref();
+            let query = query.and_then(|session| session.field.read(cx).query());
+            let query = query.unwrap_or_default().to_owned();
+            match self.run_palette_telnet(&query) {
+                Ok(()) => self.close_palette_for(window, cx, "command"),
+                Err(reason) => {
+                    if let Some(session) = self.actions.palette.session.as_mut() {
+                        session.notice = Some(reason);
+                    }
+                }
+            }
+            return;
+        }
+        if let Selection::Panel(index) = selected {
+            let Some(panel) = self.palette_panels().into_iter().nth(index) else {
+                return;
+            };
+            self.actions.consumed.insert("enter".into());
+            self.close_palette_for(window, cx, "command");
+            self.toggle_mod_panel(&panel.id, window, cx);
+            return;
+        }
         let Selection::Command(command) = selected else {
             if let Selection::MissingTabs(number) = selected {
                 let rows = self.palette_catalog();
@@ -481,6 +509,22 @@ impl Smoke {
         }
     }
 
+    /// The mods of this host that are on.
+    pub(crate) fn palette_panels(&self) -> Vec<Panel> {
+        let dock = crate::shell::mods::region_label(crate::layout::Region::M2);
+        let entries = self.mod_entries().into_iter().filter(|entry| !entry.off);
+        entries
+            .map(|entry| Panel {
+                label: format!(
+                    "{} {} · {dock}",
+                    if entry.shown { "Hide" } else { "Show" },
+                    entry.label
+                ),
+                id: entry.id,
+            })
+            .collect()
+    }
+
     pub(crate) fn palette_catalog(&self) -> Vec<Action> {
         let mut rows: Vec<Action> = actions::presentation::command_rows(
             &self.terminal,
@@ -507,10 +551,11 @@ impl Smoke {
 
 pub(super) fn selections(rows: &[Action], query: &str) -> Vec<Selection> {
     if !query.trim().is_empty() {
-        return rank_matches(rows, query)
+        let telnet = Telnet::parse(query).map(|_| Selection::Telnet);
+        let commands = rank_matches(rows, query)
             .into_iter()
-            .map(|index| Selection::Command(rows[index].info.command))
-            .collect();
+            .map(|index| Selection::Command(rows[index].info.command));
+        return telnet.into_iter().chain(commands).collect();
     }
     browse(rows)
         .into_iter()
@@ -528,9 +573,22 @@ pub(super) fn selections(rows: &[Action], query: &str) -> Vec<Selection> {
         .collect()
 }
 
-fn visual_index(rows: &[Action], query: &str, wanted: Selection) -> Option<usize> {
+/// The commands, then the mods' panels.
+pub(super) fn all_selections(rows: &[Action], panels: &[Panel], query: &str) -> Vec<Selection> {
+    let mut all = selections(rows, query);
+    let found = super::model::panels(panels, query);
+    all.extend(found.into_iter().map(Selection::Panel));
+    all
+}
+
+fn visual_index(
+    rows: &[Action],
+    panels: &[Panel],
+    query: &str,
+    wanted: Selection,
+) -> Option<usize> {
     if !query.trim().is_empty() {
-        return selections(rows, query)
+        return all_selections(rows, panels, query)
             .iter()
             .position(|item| *item == wanted)
             .map(|index| index + 1);
@@ -557,5 +615,9 @@ fn visual_index(rows: &[Action], query: &str, wanted: Selection) -> Option<usize
         }
         index += 1;
     }
-    None
+    // The panels come last, under a heading of their own.
+    match wanted {
+        Selection::Panel(panel) if panel < panels.len() => Some(index + 1 + panel),
+        _ => None,
+    }
 }

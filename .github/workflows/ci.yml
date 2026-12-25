@@ -639,7 +639,8 @@ jobs:
     needs: changes
     if: github.event_name != 'pull_request' && needs.changes.outputs.simulator-smoke == 'true'
     runs-on: xcode-27
-    timeout-minutes: 50
+    # The oldest-iPadOS launch below adds a boot, an install and a smoke run.
+    timeout-minutes: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 75 || 50 }}
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     steps:
@@ -710,6 +711,10 @@ jobs:
         run: just guarded python3 scripts/ios/ci-smoke.py --p9
       - name: Verify installed keyless native menus
         run: just guarded python3 scripts/ios/p12-ci.py
+      # Nightly and by hand only: a second Simulator's first install takes minutes.
+      - name: Launch on the oldest supported iPadOS
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        run: just guarded python3 scripts/ios/ci-smoke.py --oldest
       # Issue #142 stage 4 (Owner decision 5): more than 3 proven resends in this job fail it.
       - name: Simulator input resend budget
         if: always()

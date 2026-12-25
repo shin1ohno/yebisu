@@ -11,13 +11,23 @@ pub(super) const LEVELS: usize = 48;
 /// How a node below [`LEVELS`] is drawn in the last box that fits.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Deep {
-    /// Itself, and then what is in it: a text, a button, an image's place.
+    /// Itself, and then what is in it: a text, a button, a picture.
     Shown,
     /// Only what is in it. An empty box would push the text away by its
     /// padding.
     Opened,
     /// With what is in it: a box around a text that takes the tap for it.
     Line,
+}
+
+/// The nodes that are drawn in `node`.
+fn inner(node: &SceneNode) -> &[usize] {
+    match node.kind {
+        Kind::HoverCard => node.trigger.as_slice(),
+        // Its name stands for all that is in it.
+        Kind::Unknown(_) => &[],
+        _ => &node.children,
+    }
 }
 
 /// Makes `nodes`, a tree from `root` without a cycle, at most [`LEVELS`] deep
@@ -40,8 +50,8 @@ pub(super) fn flatten(nodes: &mut [SceneNode], root: usize) {
             if part(index).is_some_and(|part| part != Deep::Line) {
                 return Vec::new();
             }
-            let mut flat = Vec::with_capacity(node.children.len());
-            let mut next = node.children.iter().rev().copied().collect::<Vec<_>>();
+            let mut flat = Vec::with_capacity(inner(node).len());
+            let mut next = inner(node).iter().rev().copied().collect::<Vec<_>>();
             while let Some(child) = next.pop() {
                 if part(child) != Some(Deep::Opened) {
                     flat.push(child);
@@ -49,22 +59,22 @@ pub(super) fn flatten(nodes: &mut [SceneNode], root: usize) {
                 if matches!(part(child), Some(Deep::Shown | Deep::Opened))
                     && let Some(child) = nodes.get(child)
                 {
-                    next.extend(child.children.iter().rev());
+                    next.extend(inner(child).iter().rev());
                 }
             }
             flat
         })
         .collect::<Vec<_>>();
     for (node, children) in nodes.iter_mut().zip(children) {
-        if children == node.children {
+        if children == inner(node) {
             continue;
         }
         if children.is_empty() {
             // Its rows are drawn beside it: no empty list is left there.
             node.list = None;
         } else if let Some(list) = &mut node.list {
-            list.forget_heights();
-        } else if node.kind == Kind::Row {
+            list.other_rows(children.len());
+        } else if matches!(node.kind, Kind::Row | Kind::HoverCard) {
             // Side by side they would run out of the region.
             node.kind = Kind::Column;
         }
@@ -80,13 +90,13 @@ fn parts(nodes: &[SceneNode], order: &[usize]) -> Vec<Deep> {
     let mut parts = vec![Deep::Shown; nodes.len()];
     for &index in order.iter().rev() {
         let node = &nodes[index];
-        let mut inside = node.children.iter();
+        let mut inside = inner(node).iter();
         around[index] = inside.any(|&child| {
             nodes.get(child).is_some_and(takes_tap) || around.get(child) == Some(&true)
         });
         parts[index] = if takes_tap(node) && !around[index] {
             Deep::Line
-        } else if node.children.is_empty() || node.text.is_some() {
+        } else if inner(node).is_empty() || shows_itself(node) {
             Deep::Shown
         } else {
             Deep::Opened
@@ -95,9 +105,19 @@ fn parts(nodes: &[SceneNode], order: &[usize]) -> Vec<Deep> {
     parts
 }
 
-/// A box with a callback around something, unlike a button with its text.
+/// A box with a callback around something, unlike a button with its text. A
+/// hover card is no box: its trigger is drawn in its place.
 fn takes_tap(node: &SceneNode) -> bool {
-    !node.children.is_empty() && (node.click.is_some() || node.key.is_some())
+    !inner(node).is_empty()
+        && node.kind != Kind::HoverCard
+        && (node.click.is_some() || node.takes_keys())
+}
+
+/// Whether there is more to the node than the box around what is in it.
+fn shows_itself(node: &SceneNode) -> bool {
+    let picture = matches!(node.kind, Kind::Image | Kind::Svg | Kind::Path);
+    let words = node.text.is_some() || node.view.is_some() || node.field.is_some();
+    node.kind != Kind::HoverCard && (picture || words)
 }
 
 /// The deepest level each node is at, 0 for the root, and the nodes in an
@@ -105,8 +125,7 @@ fn takes_tap(node: &SceneNode) -> bool {
 /// parent, so its level is known only when all of them have theirs.
 fn levels(nodes: &[SceneNode], root: usize) -> (Vec<usize>, Vec<usize>) {
     let mut parents = vec![0_usize; nodes.len()];
-    let children = nodes.iter().flat_map(|node| &node.children);
-    for &child in children {
+    for &child in nodes.iter().flat_map(inner) {
         if let Some(count) = parents.get_mut(child) {
             *count += 1;
         }
@@ -119,14 +138,14 @@ fn levels(nodes: &[SceneNode], root: usize) -> (Vec<usize>, Vec<usize>) {
     while let Some(index) = ready.pop() {
         order.push(index);
         // A node that is not in the view gives its children no level.
-        // A list puts each row in a box of its own.
-        let step = 1 + usize::from(nodes[index].list.is_some());
+        // A list has a box for all rows and one for each.
+        let step = if nodes[index].list.is_some() { 3 } else { 1 };
         let next = if index == root || levels[index] > 0 {
             levels[index] + step
         } else {
             0
         };
-        for &child in &nodes[index].children {
+        for &child in inner(&nodes[index]) {
             if let Some(level) = levels.get_mut(child) {
                 *level = (*level).max(next);
                 parents[child] -= 1;

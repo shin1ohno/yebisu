@@ -11,7 +11,6 @@
 use super::{
     ChromeState, HerdrKind, compose_sheet,
     fit::{self, STATUS_GAP, StatusItem},
-    mods,
     style::{color, metric, radius, shadow, tint},
     tab_row::icons::Icon,
 };
@@ -245,7 +244,7 @@ impl Smoke {
         self.observe_disconnect(state.connected, cx);
         self.note_hardware_keyboard(window, cx);
         let mut model = self.current_status_bar_model(&state);
-        let mods = mods::mods_item(self.shell.frame.withdrawn);
+        let mods = self.mods_words(self.shell.frame.withdrawn);
         let layout = self.frame_layout(window);
         let software_keyboard = self.key_surface_now(window) != super::key_band::bar::Surface::None;
         // The quick keys (below) are more use than the name of the button.

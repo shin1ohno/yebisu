@@ -417,6 +417,7 @@ impl TerminalView {
         self.core_mode = true;
         self.reconnect.begin(target.host.clone());
         self.reconnect.core_session_on_return = None;
+        self.kept_row_dial = false;
         self.input.detach();
         self.live = crate::live::Live::default();
         self.size = None;
@@ -442,16 +443,21 @@ impl TerminalView {
         let root = root.filter(|_: &std::path::PathBuf| !crate::shell::demo::is(&target.host));
         let host = target.host.clone();
         let name = target.name.clone();
+        let column = column.for_connection(self.last_core_size(&host, &name));
         self.core = Some(crate::core::Session::start_named(
             target,
             generation,
             self.link.inbox.clone(),
             move || {
                 // An ET session the dial starts is this link's (E3).
-                let backend = crate::et::registry::dialing(generation, || connect(&host, &name))?;
+                let backend = crate::et::registry::dialing(generation, || {
+                    crate::core::running_only::admit(&host, &name)?;
+                    connect(&host, &name)
+                })?;
                 // The dial left a copy of its key and pins; this connection's
                 // generation is the only one it may be read under.
                 crate::host_settings::authority::owner().bind(&host, generation);
+                crate::settings::key_memory::accepted(&host);
                 Ok(backend)
             },
             root,

@@ -398,6 +398,8 @@ impl PagedCensus {
             frame: visible.frame.clone(),
             keys: visible.keys,
             ended: visible.ended,
+            exit_code: None,
+            absent: false,
             title: visible.title.clone(),
             scroll: visible.scroll,
             mouse_reporting: visible.mouse_reporting,

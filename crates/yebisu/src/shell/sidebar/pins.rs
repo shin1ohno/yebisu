@@ -283,6 +283,27 @@ impl Smoke {
         self.flush_sidebar_pins(cx);
     }
 
+    /// A file that could not be read is never written over.
+    fn sidebar_pins_loaded(&mut self, root: PathBuf, result: Result<Pins>) {
+        let state = &mut self.shell.sidebar;
+        match result {
+            Ok(mut pins) => {
+                let cores = std::mem::take(&mut state.pins.borrow_mut().cores);
+                pins.take_cores(cores);
+                state.pins.replace(pins);
+                state.pin_store = Store::Ready {
+                    root,
+                    saved: 0,
+                    writing: false,
+                };
+            }
+            Err(error) => {
+                state.pin_store = Store::Unavailable;
+                self.terminal.live.status = error.to_string();
+            }
+        }
+    }
+
     pub(super) fn flush_sidebar_pins(&mut self, cx: &mut Context<Self>) {
         let state = &mut self.shell.sidebar;
         match &mut state.pin_store {
@@ -303,23 +324,7 @@ impl Smoke {
                 cx.spawn(async move |weak, cx| {
                     let result = load.await;
                     let _ = weak.update(cx, |this, cx| {
-                        let state = &mut this.shell.sidebar;
-                        match result {
-                            Ok(mut pins) => {
-                                let cores = std::mem::take(&mut state.pins.borrow_mut().cores);
-                                pins.take_cores(cores);
-                                state.pins.replace(pins);
-                                state.pin_store = Store::Ready {
-                                    root,
-                                    saved: 0,
-                                    writing: false,
-                                };
-                            }
-                            Err(error) => {
-                                state.pin_store = Store::Unavailable;
-                                this.terminal.live.status = error.to_string();
-                            }
-                        }
+                        this.sidebar_pins_loaded(root, result);
                         cx.notify();
                     });
                 })

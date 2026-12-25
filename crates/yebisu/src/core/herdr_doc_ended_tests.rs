@@ -67,7 +67,7 @@ fn start(host: &Host, period: Duration) -> Running {
             source: DocSource::Core,
             period,
         },
-        (&backend, "pro-dev"),
+        (&backend, "pro-dev-ended"),
         mailbox.clone(),
         Arc::new(Mutex::new(Live::default())),
         Arc::new(AtomicBool::new(false)),

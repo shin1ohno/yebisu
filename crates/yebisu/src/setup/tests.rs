@@ -139,3 +139,32 @@ fn loaded_hosts_keep_their_options_and_a_job_reads_its_pending_options() {
         SshOptions::default()
     );
 }
+
+/// A Windows host answers the `/bin/sh` check with its shell's own exit: the
+/// message must not call Herdr missing, nor the sign-in failed.
+#[test]
+fn issue_440_a_check_the_host_cannot_run_is_not_a_missing_herdr() {
+    use std::os::unix::process::ExitStatusExt as _;
+    let refused = sheprd_client::Error::RemoteCommand(std::process::ExitStatus::from_raw(1 << 8));
+    let text = check_refused(&refused)
+        .unwrap_or_else(|| panic!("the exit reads as any SSH error"))
+        .to_string();
+    assert!(text.contains("could not run the Herdr check"), "{text}");
+    assert!(text.contains("Signed in"), "{text}");
+    assert!(!text.contains("missing") && !text.contains("not installed"));
+    assert!(check_refused(&sheprd_client::Error::RemoteOutput).is_none());
+}
+
+/// The sign-in connects again after its scan: a host that went away in
+/// between did not refuse this iPad.
+#[test]
+fn review_12381026352_a_sign_in_that_lost_the_host_is_no_refusal() {
+    let text = |failure| probe_refusal(failure, &[], "me@macbook.local").to_string();
+    let gone = text(SshFailure::Unreachable);
+    assert!(gone.contains("the host is unreachable"), "{gone}");
+    assert!(gone.contains("Local Network"), "{gone}");
+    assert!(!gone.contains("refused"), "{gone}");
+    let refused = text(SshFailure::Auth);
+    assert!(refused.contains("refused this iPad's key"), "{refused}");
+    assert_eq!(text(SshFailure::HostKey), Error::UntrustedHost.to_string());
+}

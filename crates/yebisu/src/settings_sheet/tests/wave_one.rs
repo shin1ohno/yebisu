@@ -241,3 +241,51 @@ fn issue_964_group_agents_is_a_saved_choice(cx: &mut TestAppContext) {
     assert_eq!(document(&root).get("agent_groups"), None);
     let _ = std::fs::remove_dir_all(root);
 }
+
+#[gpui::test]
+fn issue_1018_the_terminal_margin_is_chosen_and_kept(cx: &mut TestAppContext) {
+    use crate::input_geometry::TerminalMargin;
+    let root = store("margin");
+    let host = SettingsHost::open(root.clone()).unwrap_or_else(|error| panic!("{error}"));
+    let (view, cx) = open_sheet(cx, Some(host));
+    wait_for_save(&view, cx);
+    press(cx, "settings-page-fonts");
+    press(cx, "settings-margin-Narrow");
+    let margin = view.read_with(cx, |this, _| this.terminal.margin);
+    assert_eq!(margin, TerminalMargin::Narrow);
+    wait_for_save(&view, cx);
+    assert_eq!(document(&root)["terminal_margin"], "narrow");
+    // Another host's view opens with the same margin.
+    view.update(cx, |this, _| this.select_host("other"));
+    let margin = view.read_with(cx, |this, _| this.terminal.margin);
+    assert_eq!(margin, TerminalMargin::Narrow);
+    press(cx, "settings-margin-Standard");
+    let margin = view.read_with(cx, |this, _| this.terminal.margin);
+    assert_eq!(margin, TerminalMargin::Standard);
+    drop(view);
+    std::fs::remove_dir_all(root).unwrap_or_else(|error| panic!("{error}"));
+}
+
+#[gpui::test]
+fn issue_1018_a_saved_margin_is_there_after_a_restart(cx: &mut TestAppContext) {
+    use crate::input_geometry::TerminalMargin;
+    let root = store("saved-margin");
+    std::fs::create_dir_all(&root).unwrap_or_else(|error| panic!("{error}"));
+    let saved = serde_json::json!({
+        "version": 1,
+        "language": "en-US",
+        "compact": false,
+        "terminal_priority": false,
+        "board_hidden": false,
+        "terminal_margin": "narrow",
+    });
+    std::fs::write(root.join("yebisu-settings.json"), saved.to_string())
+        .unwrap_or_else(|error| panic!("{error}"));
+    let host = SettingsHost::open(root.clone()).unwrap_or_else(|error| panic!("{error}"));
+    let (view, cx) = open_sheet(cx, Some(host));
+    wait_for_save(&view, cx);
+    let margin = view.read_with(cx, |this, _| this.terminal.margin);
+    assert_eq!(margin, TerminalMargin::Narrow);
+    drop(view);
+    std::fs::remove_dir_all(root).unwrap_or_else(|error| panic!("{error}"));
+}

@@ -51,7 +51,7 @@ fn roles_and_colour_spellings_are_read_and_the_last_line_wins() {
 /// A host may name any colours; the terminal must not go blank for them.
 #[test]
 fn text_and_cursor_are_seen_with_any_colours() {
-    use super::super::ink::contrast;
+    use crate::terminal_contrast::ratio as contrast;
     let shades = [
         0x000000, 0xffffff, 0x777777, 0x808080, 0xff0000, 0x00ff00, 0x0000ff, 0x282c34,
     ];

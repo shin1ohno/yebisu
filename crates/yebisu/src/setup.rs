@@ -1,15 +1,19 @@
 //! All Keychain, network and filesystem work lives in background jobs.
+#[cfg(target_os = "ios")]
+use crate::hosts::commit::Baseline;
 use crate::hosts::{
     HostName, Store,
     mutants::{Mutant, mutated},
-    route_messages,
+    reach, route_messages,
     routes::{self, RouteError},
     settings_file_guard,
     ssh_options::SshOptions,
 };
-#[cfg(target_os = "ios")]
-use crate::hosts::{authentication_gate, commit::Baseline};
-use crate::{Error, Result, hosts::SavedHosts, shell::add_host::Probe};
+use crate::{
+    Error, Result,
+    hosts::SavedHosts,
+    shell::{add_host::Probe, hosts_sheet::connect_scan},
+};
 use herdr_ssh::JumpFailure;
 #[cfg(target_os = "ios")]
 use sheprd_client::ssh;
@@ -59,6 +63,9 @@ pub(crate) struct Setup {
     /// The saved hosts could not be read: `hosts` is empty because they are
     /// unknown, not because there are none. Until any later read succeeds.
     pub(crate) load_failed: bool,
+    /// Every job started, in order: its kind and host.
+    #[cfg(test)]
+    pub(crate) started: Vec<String>,
 }
 
 #[cfg(any(target_os = "ios", test))]
@@ -71,6 +78,21 @@ pub(crate) enum Job {
     Authenticate(String, Option<String>, Pending),
     /// Forget a saved host and every record of it (#250).
     Delete(String),
+}
+
+#[cfg(test)]
+impl Job {
+    /// The job's kind and host, for a test's record of what was started.
+    pub(crate) fn label(&self) -> String {
+        match self {
+            Self::Load => "load".into(),
+            Self::SaveFailure => "save failure".into(),
+            Self::Scan(target, _) => format!("scan {target}"),
+            Self::Trust(target, ..) => format!("trust {target}"),
+            Self::Authenticate(target, ..) => format!("authenticate {target}"),
+            Self::Delete(target) => format!("delete {target}"),
+        }
+    }
 }
 
 #[cfg_attr(not(target_os = "ios"), allow(dead_code))]
@@ -126,6 +148,7 @@ fn probe_facts(probe: &ssh::HostProbe) -> Probe {
         herdr1,
         herdr2,
         outdated,
+        silent: false,
     }
 }
 
@@ -260,7 +283,14 @@ impl ScanStop {
     /// diagnostic code recorded.
     pub(crate) fn into_error(self, hops: &[String], target: &str) -> Error {
         let message = match self {
-            Self::Jump { leg, failure } => route_messages::jump(hops, target, leg, failure),
+            Self::Jump { leg, failure } => {
+                let mut message = route_messages::jump(hops, target, leg, failure);
+                // This iPad dials the first jump itself: say what to check.
+                if let (0, JumpFailure::Session(_), Some(jump)) = (leg, failure, hops.first()) {
+                    message.text = reach::explain(&message.text, jump);
+                }
+                message
+            }
             Self::RouteKeyShared { leg } => route_messages::route_key_shared(hops, target, leg),
             Self::RouteUnknown => route_messages::route_unknown(),
             Self::Other(error) => return error,
@@ -339,6 +369,35 @@ pub(crate) fn scan_reply(
     }
 }
 
+/// The error of a Herdr check whose shell command the host refused: its exit
+/// says that the command did not run, not what is installed.
+#[cfg_attr(
+    not(any(target_os = "ios", test)),
+    allow(dead_code, reason = "the iOS Authenticate arm asks")
+)]
+pub(crate) fn check_refused(error: &sheprd_client::Error) -> Option<Error> {
+    match error {
+        sheprd_client::Error::RemoteCommand(status) => {
+            Some(crate::core::host_check::refused(status.code(), b""))
+        }
+        _ => None,
+    }
+}
+
+/// Why the sign-in's own connection failed after its scan passed: only a
+/// refused key is a refusal of this iPad.
+#[cfg_attr(
+    not(any(target_os = "ios", test)),
+    allow(dead_code, reason = "the iOS Authenticate arm reports it")
+)]
+pub(crate) fn probe_refusal(failure: SshFailure, hops: &[String], target: &str) -> Error {
+    match connect_scan::refusal(HostKeyScan::Refused(failure), hops, target) {
+        Err(error) => error,
+        // A refusal never passes the gate.
+        Ok(()) => Error::UntrustedHost,
+    }
+}
+
 /// A refused route, with its diagnostic code.
 fn refused(error: RouteError) -> Error {
     crate::diagnostics::record("route_options_invalid");
@@ -390,13 +449,15 @@ pub(crate) fn execute(job: Job) -> Result<Reply> {
             let found = ssh::scan_host_key_routed(&spec)
                 .map(RoutedFound::from)
                 .map_err(|error| ScanStop::from(error).into_error(&hops, &target))?;
-            authentication_gate(&found.into_scan())?;
-            let probe = ssh::probe_host_routed("default", &spec)
-                .map_err(|error| ScanStop::from(error).into_error(&hops, &target))?;
+            connect_scan::refusal(found.into_scan(), &hops, &target)?;
+            let probe = ssh::probe_host_routed("default", &spec).map_err(|error| {
+                check_refused(&error)
+                    .unwrap_or_else(|| ScanStop::from(error).into_error(&hops, &target))
+            })?;
             if let ssh::HostProbe::SshFailed(failure) = probe {
-                return Err(Error::Ssh(format!("authentication refused: {failure:?}")));
+                return Err(probe_refusal(failure, &hops, &target));
             }
-            let facts = probe_facts(&probe);
+            let mut facts = probe_facts(&probe);
             // Typed options are saved only after the sign-in; `Saved` keeps
             // what is stored (F-4 option B).
             let options = match &pending {
@@ -404,6 +465,16 @@ pub(crate) fn execute(job: Job) -> Result<Reply> {
                 Pending::Saved => None,
             };
             let hosts = store.save_host(&target, name.as_deref(), options, Some(&baseline))?;
+            crate::settings::key_memory::signed_in(&store.root, &target);
+            // The SDK's probe has one answer for no Herdr, a Herdr 1 that did
+            // not answer and a check for Herdr 2 that failed, and it does not know
+            // every place Herdr 2 can be (`core/remote_core.rs`). Saved by now, the
+            // host can be asked which it is; a failure leaves that answer.
+            if !facts.herdr1 && !facts.herdr2 {
+                let there = crate::core::host_check::found(&target).unwrap_or_default();
+                facts.herdr2 = there.herdr2;
+                facts.silent = there.herdr1;
+            }
             Ok(Reply::SignedIn(
                 hosts,
                 format!("SSH authenticated: {probe:?}"),
@@ -415,6 +486,9 @@ pub(crate) fn execute(job: Job) -> Result<Reply> {
             let hosts = store.delete(&target, crate::core::workspace_root().as_deref())?;
             // Its ET setting goes too, and its ET sessions end (E2a).
             crate::et::settings::forget(&store.root, &target);
+            if let Err(error) = crate::core::running_only::set(&store.root, &target, false) {
+                tracing::warn!(%error, "running-only choice of a deleted host not removed");
+            }
             Ok(Reply::Deleted(hosts, target))
         }
     }

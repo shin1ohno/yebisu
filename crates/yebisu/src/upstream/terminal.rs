@@ -126,7 +126,34 @@ fn brightened(value: u32) -> u32 {
     }
 }
 
+/// The background `cell` shows.
+pub(crate) fn cell_background(cell: &CellData, theme: &Theme) -> u32 {
+    chosen_colors(cell, theme).1
+}
+
+/// The colours `cell` is drawn in: the program's own, except that text too
+/// close to its background to read moves away from it. A hidden cell, and one
+/// whose program chose the same colour twice, stay unreadable on purpose.
 pub fn cell_colors(cell: &CellData, theme: &Theme) -> (u32, u32) {
+    let (fg, bg) = chosen_colors(cell, theme);
+    if concealed(cell, theme) || crate::terminal_contrast::is_drawing(&cell.symbol) {
+        return (fg, bg);
+    }
+    (crate::terminal_contrast::readable(fg, bg), bg)
+}
+
+/// Whether the program of `cell` means its text not to be seen. The colours
+/// are compared as chosen: dimming rounds the same colour to two. A 24-bit
+/// text colour that is the theme's background is no coincidence, the program
+/// asked for that background; an ANSI black on black is.
+pub(crate) fn concealed(cell: &CellData, theme: &Theme) -> bool {
+    let chosen = !is_default(cell.fg) && (!is_default(cell.bg) || cell.fg >> 24 == 2);
+    cell.modifier & HIDDEN != 0
+        || chosen
+            && color(cell.fg, theme.foreground, theme) == color(cell.bg, theme.background, theme)
+}
+
+fn chosen_colors(cell: &CellData, theme: &Theme) -> (u32, u32) {
     let mut fg = match theme.bold {
         Some(bold) if cell.modifier & BOLD != 0 && is_default(cell.fg) => bold,
         _ if theme.bold_is_bright && cell.modifier & BOLD != 0 => {
@@ -147,8 +174,13 @@ pub fn cell_colors(cell: &CellData, theme: &Theme) -> (u32, u32) {
     (fg, bg)
 }
 
+/// The fewest columns asked for: one column holds no wide character.
+pub(crate) const LEAST_COLUMNS: u16 = 2;
+
 pub fn viewport(width: f32, height: f32, cell_width: f32, cell_height: f32) -> ClientSurfaceSize {
-    let cols = (width / cell_width.max(1.)).floor().clamp(1., 4096.) as u16;
+    let cols = (width / cell_width.max(1.))
+        .floor()
+        .clamp(f32::from(LEAST_COLUMNS), 4096.) as u16;
     let rows = (height / cell_height.max(1.)).floor().clamp(1., 4096.) as u16;
     ClientSurfaceSize {
         cols,

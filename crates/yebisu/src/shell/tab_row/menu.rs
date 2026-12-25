@@ -2,6 +2,7 @@
 //! "Close Tab". The field covers the tab's name after its number ("2 · "),
 //! and while it is up the tab is as wide as a tab may get. On Herdr 2 the
 //! menu lists Rename disabled, with the reason under it.
+use crate::shell::menu_hover::MenuHover as _;
 use crate::shell::text_size::TextPoints as _;
 use crate::{
     app::Smoke,
@@ -102,7 +103,7 @@ impl Smoke {
             .into_any_element()
     }
 
-    /// Whether the tab `id` is being renamed (it widens to `MAX_TAB_WIDTH`).
+    /// Whether the tab `id` is being renamed (it widens to at least `MAX_TAB_WIDTH`).
     pub(super) fn tab_editing(&self, id: &str) -> bool {
         self.shell
             .rename
@@ -174,6 +175,7 @@ impl Smoke {
         let item = |id: &'static str, label: &'static str| {
             div()
                 .id(id)
+                .debug_selector(move || id.to_owned())
                 .role(Role::MenuItem)
                 .aria_label(label)
                 .flex()
@@ -202,6 +204,7 @@ impl Smoke {
             .when(rename, |menu| {
                 menu.child(
                     item("shell-tab-menu-rename", "Rename…")
+                        .menu_hover(reason.is_none())
                         .text_color(rgb(if reason.is_some() {
                             color::DISABLED
                         } else {
@@ -230,6 +233,7 @@ impl Smoke {
             .child(
                 item("shell-tab-menu-close", "Close Tab")
                     .debug_selector(|| "shell-tab-menu-close".into())
+                    .menu_hover(true)
                     .children(crate::qa_ax::mark(
                         crate::qa_ax::ids::TAB_MENU_CLOSE,
                         "Close tab",

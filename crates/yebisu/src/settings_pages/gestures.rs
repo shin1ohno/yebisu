@@ -28,6 +28,7 @@ const fn row(
 
 const TERMINAL: &str = "TERMINAL";
 const PANES: &str = "PANES";
+const MODS: &str = "MODS";
 const SIDEBAR: &str = "SIDEBAR";
 const HOSTS: &str = "HOSTS";
 const KEYS: &str = "TERMINAL KEYS";
@@ -83,6 +84,18 @@ pub(crate) const GESTURES: &[Gesture] = &[
         "Drag a divider in Resize Panes",
         "Resizes the panes beside it",
         "shell/pane_controls.rs",
+    ),
+    row(
+        MODS,
+        "Touch and hold text, then drag",
+        "Selects it, to copy",
+        "mod_view/draw/pointer.rs",
+    ),
+    row(
+        MODS,
+        "Drag the title or a corner of a mod's window",
+        "Moves or resizes it",
+        "shell/mod_windows.rs",
     ),
     row(
         SIDEBAR,

@@ -33,7 +33,7 @@ impl Smoke {
             return;
         }
         for host in self.setup.hosts.clone() {
-            let listed = self.list_spaces(&host, cx);
+            let listed = self.list_spaces(&host, None, cx);
             cx.spawn(async move |weak, cx| {
                 let listed = listed.await;
                 let _ = weak.update(cx, |this, cx| {

@@ -363,6 +363,83 @@ fn a_host_can_be_set_to_fit_every_tab_at_once() -> Outcome {
     Ok(())
 }
 
+/// The shell of a watched tab is replaced on the computer: the pane comes back
+/// as it was, watched and at the size it has there.
+#[test]
+fn issue_920_a_watched_pane_that_comes_back_is_still_only_watched() -> Outcome {
+    let fixture = Fixture::new("keep-rejoin", true)?;
+    let faults = fixture.host.faults();
+    faults.runs("t1", 200, "BACK");
+    faults.close_streams("t1", "signaled");
+    wait("the new shell", || {
+        fixture.live().surface.is_some_and(|surface| {
+            let cells = surface.frame.cells.iter();
+            let text: String = cells.map(|cell| cell.symbol.as_str()).collect();
+            text.contains("BACK")
+        })
+    });
+    fixture.settle();
+    let viewers = fixture.host.viewers();
+    let attaches = viewers.attaches();
+    assert!(attaches.len() > 1, "{attaches:?}");
+    assert!(attaches.iter().all(|viewer| viewer.observe), "{attaches:?}");
+    assert!(viewers.resizes().is_empty(), "{:?}", viewers.resizes());
+    assert_eq!(viewers.size("t1"), Some(THERE));
+    assert!(fixture.live().watching);
+    fixture.type_text("x")?;
+    let (_, typed) = fixture.wire.recv_timeout(Duration::from_secs(5))?;
+    assert_eq!(typed, b"x", "a key still takes it");
+    Ok(())
+}
+
+/// Issue 2141: a terminal that is one column wide on the computer, drawn here
+/// or only sent an Esc, is attached with the two the emulator needs.
+#[test]
+fn issue_2141_a_one_column_terminal_can_be_opened_and_reached() -> Outcome {
+    let host = host()?;
+    for terminal in ["t1", "t2"] {
+        host.viewers().size_elsewhere(terminal, (1, 24));
+    }
+    rule("keep-one").store(false, Ordering::Release);
+    let inbox = Arc::new(Mutex::new(Live::default()));
+    let probe = Probe::default();
+    let (session, wire) = session(&host, "keep-one", &inbox, 1, Mailbox::detached(), probe)?;
+    let fixture = Fixture {
+        host,
+        session,
+        inbox,
+        wire,
+    };
+    wait("t1 on the screen", || {
+        fixture.focused().as_deref() == Some("t1") && fixture.frame().is_some()
+    });
+    // Esc to a terminal in another tab attaches at the size it has, too.
+    let (outcomes, outcome) = std::sync::mpsc::sync_channel(1);
+    let agent = yebisu_parity::inbox::AgentKey {
+        host: "keep-one".into(),
+        herdr: yebisu_parity::inbox::Herdr::Two,
+        pane: "t2".into(),
+    };
+    fixture.session.send(Command::SendEscape {
+        address: "t2".into(),
+        reply: escape::Reply::new(agent, outcomes),
+    })?;
+    let (_, sent) = outcome.recv_timeout(Duration::from_secs(5))?;
+    sent?;
+    let (_, typed) = fixture.wire.recv_timeout(Duration::from_secs(5))?;
+    assert_eq!(typed, b"\x1b");
+    let asked = fixture.host.viewers().attaches();
+    assert!(asked.iter().any(|viewer| viewer.terminal == "t2"));
+    assert!(
+        asked
+            .iter()
+            .all(|viewer| !viewer.observe && viewer.size.0 >= 2),
+        "{asked:?}"
+    );
+    assert!(!fixture.session.finished());
+    Ok(())
+}
+
 /// A tab made here is no other screen's: it has this iPad's size at once.
 #[test]
 fn a_tab_made_on_the_ipad_has_its_size_at_once() -> Outcome {

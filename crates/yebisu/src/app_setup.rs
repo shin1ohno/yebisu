@@ -10,6 +10,8 @@ impl Smoke {
         if self.setup.busy {
             return;
         }
+        #[cfg(test)]
+        self.setup.started.push(job.label());
         self.setup.busy = true;
         self.setup.loading = matches!(job, Job::Load);
         self.setup.pending = None;

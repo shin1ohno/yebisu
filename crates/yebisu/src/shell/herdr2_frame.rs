@@ -9,6 +9,8 @@ use super::{
 use crate::{app::Smoke, notifications::Context, terminal_view::TerminalView};
 use sheprd_core_client::wire::StatusState;
 
+mod changed_core;
+pub(crate) mod machine_rows;
 pub(crate) mod names;
 mod new_space;
 pub(crate) mod panes;
@@ -22,8 +24,10 @@ pub(crate) const HERDR2_SESSION: &str = "default";
 pub(crate) struct Herdr2State {
     selected: BTreeMap<String, String>,
     new_space: Option<new_space::Chooser>,
-    #[cfg(all(target_os = "ios", not(test)))]
     host_probe: Option<gpui::Task<()>>,
+    known_kinds: new_space::KnownKinds,
+    #[cfg(test)]
+    test_check: Option<new_space::TestCheck>,
     #[cfg(all(target_os = "ios", target_abi = "sim", not(test)))]
     wave1_qa_step: u8,
 }
@@ -55,6 +59,7 @@ impl Herdr2State {
     /// A deleted saved host (#250): no space of it is selected any more.
     pub(crate) fn forget_host(&mut self, host: &str) {
         self.selected.remove(host);
+        self.known_kinds.forget(host);
     }
 
     pub(crate) fn confirm_session(&mut self, host: &str, session: &str) {

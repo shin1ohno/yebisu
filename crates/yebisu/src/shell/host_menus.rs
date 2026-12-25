@@ -52,6 +52,8 @@ pub(crate) enum HostMenuItem {
 pub(crate) enum SpaceMenuItem {
     NewTab,
     Detach,
+    /// What git sees changed in the space's folder (`changes.rs`).
+    Changes,
     Rename,
     /// Closes the row's space (#231): its tabs and what runs in them. Only
     /// on a space row's menu, which knows the row (`space_close.rs`).
@@ -73,15 +75,17 @@ const HOST_LONG_PRESS: [HostMenuItem; 4] = [
     HostMenuItem::ForwardPort,
 ];
 /// Menu bar order of the Space menu.
-const SPACE_MENU_ITEMS: [SpaceMenuItem; 3] = [
+const SPACE_MENU_ITEMS: [SpaceMenuItem; 4] = [
     SpaceMenuItem::NewTab,
     SpaceMenuItem::Detach,
+    SpaceMenuItem::Changes,
     SpaceMenuItem::Rename,
 ];
 /// Long press (or a secondary click, #231) of a space row (Q8).
-const SPACE_LONG_PRESS: [SpaceMenuItem; 4] = [
+const SPACE_LONG_PRESS: [SpaceMenuItem; 5] = [
     SpaceMenuItem::NewTab,
     SpaceMenuItem::Detach,
+    SpaceMenuItem::Changes,
     SpaceMenuItem::Rename,
     SpaceMenuItem::Close,
 ];
@@ -113,6 +117,7 @@ impl SpaceMenuItem {
         match self {
             Self::NewTab => "New tab",
             Self::Detach => "Detach",
+            Self::Changes => "Changes",
             Self::Rename => "Rename Space",
             Self::Close => "Close Space",
         }
@@ -121,6 +126,7 @@ impl SpaceMenuItem {
         match self {
             Self::NewTab => "space.new_tab",
             Self::Detach => "space.detach",
+            Self::Changes => "space.changes",
             Self::Rename => "space.rename",
             Self::Close => "space.close",
         }
@@ -219,6 +225,8 @@ fn space_entry(item: SpaceMenuItem, state: &ChromeState, has_space: bool) -> Men
         (SpaceMenuItem::NewTab, HerdrKind::Herdr2) => entry(id, false, HERDR2_NO_NEW_TAB),
         (SpaceMenuItem::Detach, HerdrKind::Herdr1) => entry(id, false, HERDR1_NO_DETACH),
         (SpaceMenuItem::Detach, HerdrKind::Herdr2) => entry(id, state.connected, NOT_CONNECTED),
+        // Read over a connection of its own, on Herdr 1 and 2 alike.
+        (SpaceMenuItem::Changes, _) => entry(id, state.connected, NOT_CONNECTED),
         (SpaceMenuItem::Rename, HerdrKind::Herdr1) => entry(id, state.connected, NOT_CONNECTED),
         (SpaceMenuItem::Rename, HerdrKind::Herdr2) if state.herdr2_document => {
             entry(id, state.connected, NOT_CONNECTED)
@@ -337,17 +345,19 @@ pub(crate) fn space_long_press_for(
     }
     if row.space.is_none() || row.space != current.space {
         // Rename and Close need no open space (`workspace.rename` and
-        // `workspace.close` name any space of the host), so they stay
-        // usable on another space's row.
-        let (rename, others): (Vec<_>, Vec<_>) = entries.into_iter().partition(|e| {
+        // `workspace.close` name any space of the host), and Changes only
+        // reads the row's folder, so they stay usable on another space's row.
+        let (own, others): (Vec<_>, Vec<_>) = entries.into_iter().partition(|e| {
             matches!(
                 e.item,
-                MenuItemId::Space(SpaceMenuItem::Rename | SpaceMenuItem::Close)
+                MenuItemId::Space(
+                    SpaceMenuItem::Changes | SpaceMenuItem::Rename | SpaceMenuItem::Close
+                )
             )
         });
         return elsewhere(others, OTHER_SPACE)
             .into_iter()
-            .chain(rename)
+            .chain(own)
             .collect();
     }
     entries
@@ -374,6 +384,16 @@ pub(crate) fn refuse_document_items(
                 };
             }
             _ => {}
+        }
+    }
+}
+
+/// A space whose folder is not known (a Herdr 2 session outside the
+/// document): there is nothing to read changes from.
+pub(crate) fn refuse_changes(entries: &mut [MenuEntry]) {
+    for e in entries.iter_mut().filter(|e| e.enabled) {
+        if e.item == MenuItemId::Space(SpaceMenuItem::Changes) {
+            *e = entry(e.item, false, super::changes::NO_SPACE_FOLDER);
         }
     }
 }
@@ -490,7 +510,8 @@ impl Smoke {
             sheet_open: self.settings_modal
                 || self.hosts_sheet_modal()
                 || self.forward_sheet_open()
-                || self.compose_open(),
+                || self.compose_open()
+                || self.changes_open(),
             host_selected: !self.terminal.reconnect.target.is_empty(),
             ..ChromeState::default()
         }
@@ -552,7 +573,10 @@ impl Smoke {
         if shown.space.is_none() && matches!(item, MenuItemId::Space(_)) {
             return Err(crate::Error::NativeMenu("no space was shown"));
         }
-        if item == MenuItemId::Space(SpaceMenuItem::Rename) {
+        if matches!(
+            item,
+            MenuItemId::Space(SpaceMenuItem::Changes | SpaceMenuItem::Rename)
+        ) {
             if !rename_scope_valid(shown, &current, self.shown_space_exists(shown)) {
                 return Err(crate::Error::NativeMenu("menu target changed"));
             }
@@ -592,6 +616,9 @@ impl Smoke {
             }
             MenuItemId::Space(SpaceMenuItem::NewTab) => {
                 self.run_action(sheprd_commands::Command::Tab)?;
+            }
+            MenuItemId::Space(SpaceMenuItem::Changes) => {
+                return self.open_changes(shown, window, cx);
             }
             // The row's menu runs it (`pick_long_press`), with the row.
             MenuItemId::Space(SpaceMenuItem::Close) => {

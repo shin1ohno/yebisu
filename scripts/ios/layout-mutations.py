@@ -173,10 +173,10 @@ CASES = [
     # L6: long press of a space row lists the Space menu's items (Q8), plus the
     # row-only Close Space (#231); dropping Rename leaves the menus unequal.
     ("l6-long-press-match", "shell/host_menus.rs",
+     "const SPACE_LONG_PRESS: [SpaceMenuItem; 5] = [\n    SpaceMenuItem::NewTab,\n"
+     "    SpaceMenuItem::Detach,\n    SpaceMenuItem::Changes,\n    SpaceMenuItem::Rename,\n    SpaceMenuItem::Close,\n];",
      "const SPACE_LONG_PRESS: [SpaceMenuItem; 4] = [\n    SpaceMenuItem::NewTab,\n"
-     "    SpaceMenuItem::Detach,\n    SpaceMenuItem::Rename,\n    SpaceMenuItem::Close,\n];",
-     "const SPACE_LONG_PRESS: [SpaceMenuItem; 3] = [\n    SpaceMenuItem::NewTab,\n"
-     "    SpaceMenuItem::Detach,\n    SpaceMenuItem::Close,\n];",
+     "    SpaceMenuItem::Detach,\n    SpaceMenuItem::Changes,\n    SpaceMenuItem::Close,\n];",
      "shell::host_menus::tests::long_press::menu_items_match_long_press"),
     # L8 (plan v2 7.14): a status-less Herdr 2 terminal listed in AGENTS (Q4).
     ("l8-status-less", "shell/herdr2_frame/session.rs", "            if status.is_agent() {",

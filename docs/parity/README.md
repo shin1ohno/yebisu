@@ -24,3 +24,16 @@ of the official app for two). It reports counts only.
 After our own audit found wrong "does not apply" decisions, it argued its own again without having seen this work and froze
 32 more specifications on 2026-12-24T10:30:23Z (`specs-round2.json`, sha256
 `606d511f8d92661da75086c2064bdd65a4cb37f854a9423679db2dfd117e8de8`): 166 in total, 6 of them not testable off-device.
+
+### Measurements
+
+The team turns the frozen specifications into tests in its own environment and reports counts only.
+
+| Date | Tree | Sealed specifications failing (160 testable off-device) | Not turned into a test | Of 30 tasks, more taps than the official app |
+| --- | --- | --- | --- | --- |
+| 2026-12-25 | 2c5fd08 (before) | 96 | 2 | 12 |
+| 2026-12-25 | 7cc6474 (tree 6f7faf9d) | 83 | 3 | 4 |
+
+The specifications not turned into a test need iOS code that the Linux test binary does not have. Two tasks have no
+official count yet, and the official counts are derived from public pages, not measured. The second row is intermediate:
+the reports of lanes look, spaces, terminal, layout, machines and connect were not in that tree.

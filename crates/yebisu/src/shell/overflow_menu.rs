@@ -5,6 +5,7 @@ use super::{
     herdr2_frame::panes,
     style::{color, metric, radius, shadow, text},
 };
+use crate::shell::menu_hover::MenuHover as _;
 use crate::shell::text_size::TextPoints as _;
 use crate::{actions, app::Smoke};
 use gpui::{AnyElement, Context, MouseButton, Window, div, prelude::*, px, rgb};
@@ -57,6 +58,8 @@ pub(crate) enum OverflowItem {
     FitTab,
     /// Whether this host's tabs keep the computer's size until a key.
     KeepSize,
+    /// Continue the agent a host restart ended; drawn only with an offer.
+    Resume,
 }
 
 impl OverflowItem {
@@ -84,6 +87,7 @@ impl OverflowItem {
             Self::PaneMap => "Show all panes",
             Self::FitTab => "Fit to iPad",
             Self::KeepSize => "Keep the computer's size",
+            Self::Resume => "Resume agent",
         }
     }
 }
@@ -116,6 +120,7 @@ impl OverflowItem {
             Self::PaneMap => crate::qa_ax::mark(ids::MENU_PANE_MAP, label),
             Self::FitTab => crate::qa_ax::mark(ids::MENU_FIT_TAB, label),
             Self::KeepSize => crate::qa_ax::mark(ids::MENU_KEEP_SIZE, label),
+            Self::Resume => None,
         }
     }
 }
@@ -250,6 +255,11 @@ impl Smoke {
             .flatten();
         let split = current.as_ref().is_some_and(|tab| tab.panes.len() > 1);
         let mut rows = Vec::new();
+        if let Some(agent) = self.resume_row() {
+            let offer = entry(OverflowItem::Resume, true, NOT_CONNECTED);
+            rows.push(overflow_row(0, offer, agent.label(), None, None, cx));
+            rows.push(menu_divider().into_any_element());
+        }
         let map = entry(OverflowItem::PaneMap, state.connected, NOT_CONNECTED);
         let entries = menu_entries_for_frame(&state, compact_top.is_some());
         let own = |item| entry(item, state.connected, NOT_CONNECTED);
@@ -511,6 +521,10 @@ impl Smoke {
                 self.set_keeps_computer_size(!self.keeps_computer_size(), cx);
                 Ok(())
             }
+            OverflowItem::Resume => {
+                self.accept_resume_offer();
+                Ok(())
+            }
         };
         if let Err(e) = result {
             self.terminal.live.status = e.to_string();
@@ -581,6 +595,7 @@ fn pane_row(
             5 => crate::qa_ax::mark(crate::qa_ax::ids::MENU_PANE_6, "Pane 6"),
             _ => None,
         })
+        .menu_hover(enabled)
         .when(enabled, |row| {
             row.on_click(cx.listener(move |this, _, _, cx| {
                 this.shell.frame.overflow_open = false;
@@ -608,6 +623,16 @@ fn overflow_shortcut(
     actions.first_shortcut(terminal, command, ipad)
 }
 
+/// The QA id of a split row: both are `OverflowItem::Split`, so the command
+/// tells them apart.
+fn split_id(command: Option<Command>) -> Option<&'static str> {
+    match command? {
+        Command::SplitRight => Some(crate::qa_ax::ids::MENU_SPLIT),
+        Command::SplitDown => Some(crate::qa_ax::ids::MENU_SPLIT_DOWN),
+        _ => None,
+    }
+}
+
 fn overflow_row(
     index: usize,
     entry: OverflowEntry,
@@ -617,11 +642,12 @@ fn overflow_row(
     cx: &mut Context<Smoke>,
 ) -> AnyElement {
     let item = entry.item;
-    // Split down has its own id; every other row its item's.
-    let qa_mark = if command == Some(Command::SplitDown) {
-        crate::qa_ax::mark(crate::qa_ax::ids::MENU_SPLIT_DOWN, label)
-    } else {
-        item.qa_mark(label)
+    use crate::qa_ax::{self, ids};
+    // The checker of the ids reads each constant where it is marked.
+    let qa_mark = match split_id(command) {
+        Some(ids::MENU_SPLIT_DOWN) => qa_ax::mark(ids::MENU_SPLIT_DOWN, label),
+        Some(_) => qa_ax::mark(ids::MENU_SPLIT, label),
+        None => item.qa_mark(label),
     };
     div()
         .id(("shell-overflow-item", index))
@@ -665,6 +691,7 @@ fn overflow_row(
                 .child(reason)
         }))
         .children(qa_mark)
+        .menu_hover(entry.enabled)
         .when(entry.enabled, |row| {
             row.on_click(cx.listener(move |this, _, window, cx| {
                 this.shell.frame.overflow_open = false;

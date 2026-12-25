@@ -297,3 +297,17 @@ fn tab_strip_keeps_the_drawn_catalog_while_a_newer_one_is_published(cx: &mut Tes
     wait_for_core(&view, cx, |this| this.row_tabs()[0].2);
     assert_eq!(active(cx), [true, false]);
 }
+
+#[gpui::test]
+fn issue_753_the_space_picker_lights_the_row_under_the_pointer(cx: &mut TestAppContext) {
+    let client = mock_peer::connect_board().unwrap_or_else(|e| panic!("board peer: {e}"));
+    let (view, cx) = terminal_with_peer(cx, client);
+    view.update(cx, |this, _| this.actions.board_hidden = true);
+    redraw(&view, cx);
+    tap(cx, "shell-space-switcher");
+    crate::shell::menu_hover::tests::follows(
+        cx,
+        "shell-space-picker-row-1",
+        "shell-space-picker-row-0",
+    );
+}

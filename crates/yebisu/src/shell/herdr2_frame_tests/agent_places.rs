@@ -320,3 +320,37 @@ fn a_name_only_a_dropped_row_shared_has_no_suffix() {
     let shown = hosts[0].agents.iter().map(|line| line.shown.as_str());
     assert_eq!(shown.collect::<Vec<_>>(), ["claude"]);
 }
+
+/// herdr-app#1702: a plain shell on a machine only the host's core can reach
+/// has a row under that host; an agent there is in AGENTS already.
+#[test]
+fn issue_1702_a_plain_terminal_of_a_via_machine_is_under_its_host() {
+    let catalog = [session("default", vec![tab("t1", &["t1"])], None)];
+    let statuses = [
+        raw("t1", None),
+        raw("boss/t51", None),
+        raw("boss/t52", Some("working")),
+    ];
+    let host = entry("pro-dev", &catalog, &statuses);
+    let machines = (host.machine_terminals.iter())
+        .map(|row| (row.host.as_str(), row.machine.as_str(), row.name()))
+        .collect::<Vec<_>>();
+    assert_eq!(machines, [("pro-dev", "boss", "boss/t51".into())]);
+    assert_eq!(host.agents.len(), 1);
+    assert_eq!(host.agents[0].row.identity.pane, "boss/t52");
+    assert_eq!(
+        marks(&host.spaces),
+        [("default", SidebarStatus::NoStatus, false)]
+    );
+    // Open in a tab here, it has that tab.
+    let open = [session(
+        "default",
+        vec![tab("a", &["t1", "boss/t51"])],
+        None,
+    )];
+    assert!(
+        entry("pro-dev", &open, &statuses)
+            .machine_terminals
+            .is_empty()
+    );
+}

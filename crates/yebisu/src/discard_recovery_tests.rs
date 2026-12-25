@@ -105,6 +105,7 @@ pub(crate) fn select(this: &mut Smoke, range: bool, window: &mut Window, cx: &mu
     this.toggle_selection();
     if range {
         this.terminal.geometry = crate::input_geometry::InputGeometry {
+            margin: Default::default(),
             grid: gpui::Bounds::new(
                 gpui::point(gpui::px(0.), gpui::px(0.)),
                 gpui::size(gpui::px(640.), gpui::px(480.)),

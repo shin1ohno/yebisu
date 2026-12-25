@@ -32,6 +32,17 @@ impl Listed {
     pub(crate) fn forget(&mut self, name: &str) {
         self.rows.retain(|row| row.name != name);
     }
+
+    /// Another core serves the space now: its row stays, without what the
+    /// core before it had.
+    pub(super) fn core_changed(&mut self, name: &str) {
+        for row in self.rows.iter_mut().filter(|row| row.name == name) {
+            row.core_id = None;
+            row.doc = None;
+            row.statuses.clear();
+            row.tabs.clear();
+        }
+    }
 }
 
 impl TerminalView {
@@ -117,6 +128,7 @@ pub(crate) fn herdr2_hosts(
     drop_viewers(&mut hosts, &views);
     drop_relisted_of(&mut hosts, &processes, &own);
     drop_relisted_terminals(&mut hosts, &processes);
+    super::machine_rows::drop_relisted(&mut hosts, &processes);
     order_hosts(&mut hosts, &state.host_order);
     hosts
 }
@@ -428,6 +440,8 @@ impl Smoke {
             initial_doc_selection,
         };
         self.shell.sidebar.reveal_host(host);
-        self.connect_core_target(target, cx)
+        self.connect_core_target(target, cx)?;
+        self.terminal.kept_row_dial = true;
+        Ok(())
     }
 }

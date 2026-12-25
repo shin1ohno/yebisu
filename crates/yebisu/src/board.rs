@@ -2,7 +2,7 @@
 use crate::{app::Smoke, live::Live, shell::HerdrKind, terminal_view::TerminalView};
 use gpui::{AnyElement, Context, div, prelude::*, rgb};
 use sheprd_client::protocol::{AgentStatus, ClientShellSnapshot};
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::Arc};
 
 /// The board keeps one height; the Dense / Roomy toggle is gone (q7).
 pub(crate) const BOARD_HEIGHT: f32 = 180.;
@@ -34,7 +34,76 @@ impl Board {
     }
 }
 
+/// What the lists draw of a host whose terminal is not on screen. Its
+/// terminal output is not part of it, so a busy program there costs no frame
+/// (issue 1064).
+#[derive(PartialEq)]
+pub(crate) struct Drawn {
+    generation: u64,
+    connected: bool,
+    status: String,
+    boot: Option<String>,
+    /// Herdr 1's rows. Herdr 2 makes a new snapshot for each output, and its
+    /// rows come from `core`.
+    snapshot: Option<Arc<ClientShellSnapshot>>,
+    navigating: Option<String>,
+    rename: Option<crate::shell::rename::RenameTicket>,
+    core: Option<DrawnCore>,
+}
+
+/// Herdr 2's part of `Drawn`, from the mailboxes beside its snapshot.
+#[derive(PartialEq)]
+struct DrawnCore {
+    sessions: Vec<crate::core::SessionInfo>,
+    statuses: Option<Vec<crate::shell::herdr2_frame::CoreStatus>>,
+    /// Which agents have a row also depends on these two.
+    pids: BTreeMap<String, i32>,
+    views: BTreeMap<String, String>,
+    /// The names of terminals, and which helper is under which agent.
+    facts: crate::core::kin::SessionFacts,
+}
+
+impl Drawn {
+    fn of(terminal: &TerminalView) -> Self {
+        let live = &terminal.live;
+        let latest = live.pending_snapshot.as_ref().or(live.snapshot.as_ref());
+        Self {
+            generation: terminal.link.generation,
+            connected: live.connected,
+            status: live.status.clone(),
+            boot: latest.map(|snapshot| snapshot.boot_id.clone()),
+            snapshot: latest.filter(|_| !terminal.core_mode).cloned(),
+            navigating: terminal.navigating.as_ref().map(|n| n.request.clone()),
+            rename: live.rename.clone(),
+            core: terminal.core.as_ref().map(|core| DrawnCore {
+                sessions: core.sessions(live.input_epoch),
+                statuses: core.statuses(),
+                pids: core.pids(),
+                views: core.views(),
+                facts: core.facts(),
+            }),
+        }
+    }
+}
+
 impl TerminalView {
+    /// Takes the latest state of a host whose terminal is not drawn.
+    /// `Some(true)` when the lists must draw it again.
+    pub(crate) fn take_undrawn_update(&mut self) -> Option<bool> {
+        let mut live = self.link.take_update()?;
+        // Clipboard effects are consumed, never replayed on selection.
+        live.clipboard.clear();
+        let notified =
+            !live.notifications.pending.is_empty() || live.notifications.failure.is_some();
+        self.live = live;
+        self.note_listed();
+        finish_navigation(self);
+        let now = Drawn::of(self);
+        let changed = notified || self.drawn.as_ref() != Some(&now);
+        self.drawn = Some(now);
+        Some(changed)
+    }
+
     pub(crate) fn herdr_kind(&self) -> HerdrKind {
         if self.core_mode {
             HerdrKind::Herdr2
@@ -293,6 +362,7 @@ impl Smoke {
     pub(crate) fn carry_terminal_settings(&self, next: &mut TerminalView) {
         if self.settings.is_some() {
             next.compact = self.terminal.compact;
+            next.margin = self.terminal.margin;
             next.font = self.terminal.font.clone();
             // SH1-157 L1: app-wide Input options and Return (settings_view.rs).
             next.input.options.option_alt = self.terminal.input.options.option_alt;
@@ -315,6 +385,7 @@ impl Smoke {
     }
     pub(crate) fn poll_hidden(&mut self, cx: &mut Context<Self>) {
         let mut updates = Vec::new();
+        let mut changed = false;
         for (host, terminal) in self
             .board
             .hidden
@@ -324,12 +395,8 @@ impl Smoke {
             if terminal.core_mode && terminal.core.is_none() {
                 continue;
             }
-            if let Some(mut live) = terminal.link.take_update() {
-                // Hidden host clipboard effects are consumed, never replayed on selection.
-                live.clipboard.clear();
-                terminal.live = live;
-                terminal.note_listed();
-                finish_navigation(terminal);
+            if let Some(drawn) = terminal.take_undrawn_update() {
+                changed |= drawn;
                 updates.push((host.clone(), terminal.herdr_kind()));
             }
         }
@@ -338,7 +405,7 @@ impl Smoke {
                 self.record_board_connection(host, *kind, &terminal.live);
             }
         }
-        if !updates.is_empty() {
+        if changed {
             cx.notify();
         }
     }

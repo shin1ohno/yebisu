@@ -8,6 +8,8 @@ use std::sync::{
 use std::thread::JoinHandle;
 
 pub(crate) mod escape;
+/// The status of a link until its first event.
+pub(crate) const CONNECTING: &str = "Connecting…";
 
 /// The next connection generation. One counter for every view of every
 /// host, so no two connections of the process share a generation: a key
@@ -89,7 +91,7 @@ impl Link {
         let mut live = Live::default();
         live.version_mismatch = self.stop_reason.clone();
         self.published_epoch = live.published_epoch.clone();
-        live.status = "Connecting…".into();
+        live.status = CONNECTING.into();
         live.dirty = true;
         self.inbox = Arc::new(Mutex::new(live));
         self.drained = Arc::new(AtomicBool::new(false));

@@ -246,9 +246,16 @@ impl Smoke {
         }, "terminal":match &event.destination.target { crate::terminal::InputTarget::Pane(id) | crate::terminal::InputTarget::Popup(id) => id },
         "mouse_kind":match &event.event { sheprd_client::protocol::ClientPaneInputEvent::Mouse { kind, .. } => Some(format!("{kind:?}")), _ => None },
         "lines":match &event.event { sheprd_client::protocol::ClientPaneInputEvent::Mouse { lines, .. } => Some(*lines), _ => None }});
+        let typed = crate::terminal_view::typing_pulse::typed_pane(&event);
+        let sent = event.clone();
         if !self.terminal.input.queue(event) {
             self.terminal.live.status = "Input refused: disconnected or queue full".into();
             return false;
+        }
+        self.shell.resume_offer.sent(&sent);
+        if let Some(pane) = typed {
+            let now = std::time::Instant::now();
+            self.terminal.typing_pulse.typed(pane, now);
         }
         #[cfg(all(target_os = "ios", target_abi = "sim"))]
         self.observation.record(receipt);
@@ -506,6 +513,17 @@ impl Smoke {
             }
             Route::Native | Route::Terminal | Route::Replay => None,
         };
+        // A mod's own keys come after every binding of the host and the app.
+        if command.is_none()
+            && !event.is_held
+            && matches!(route, Route::Native | Route::Terminal)
+            && self.run_mod_key(&event.keystroke)
+        {
+            self.actions.consumed.insert(event.keystroke.key.clone());
+            cx.stop_propagation();
+            window.prevent_default();
+            return;
+        }
         if !matches!(route, Route::Consume(_) | Route::Replay)
             && event.keystroke.modifiers.platform
             && (!self.actions.herdr_prefix || event.keystroke.modifiers.number_of_modifiers() == 1)

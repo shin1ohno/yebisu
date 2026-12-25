@@ -85,7 +85,9 @@ fn issue_930_a_list_in_a_chain_without_a_height_still_draws_and_scrolls(cx: &mut
                 ..Default::default()
             });
             cx.run_until_parked();
-            assert_eq!(frame(cx, 3).1, -48., "{wrapper:?} {ops:?}");
+            // Rows 0 and 1 are gone from the frame, and row 2 is at the top.
+            assert!(cx.debug_bounds("mod-node-4").is_none());
+            assert_eq!(frame(cx, 5).1, 0., "{wrapper:?} {ops:?}");
             // The row now under the finger takes the tap.
             cx.simulate_click(over, Modifiers::none());
             cx.run_until_parked();

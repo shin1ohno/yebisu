@@ -12,6 +12,30 @@ pub(super) enum BrowseRow {
 pub(crate) enum Selection {
     Command(Command),
     MissingTabs(u8),
+    /// The telnet tab the typed text names (`telnet.rs`).
+    Telnet,
+    /// The mod at this place of `Smoke::mod_entries`.
+    Panel(usize),
+}
+
+/// A mod's panel in the palette: it opens or closes like a command.
+pub(crate) struct Panel {
+    pub(super) id: String,
+    pub(crate) label: String,
+}
+
+/// The panels that match `query`, or all without one.
+pub(super) fn panels(panels: &[Panel], query: &str) -> Vec<usize> {
+    let query = query.trim().to_lowercase();
+    let mut found: Vec<_> = panels
+        .iter()
+        .enumerate()
+        .map(|(index, panel)| (index, score(&panel.label, &query)))
+        .filter(|(_, score)| *score > 0)
+        .collect();
+    // The best first; the sort keeps the order of the others.
+    found.sort_by(|(_, a), (_, b)| b.cmp(a));
+    found.into_iter().map(|(index, _)| index).collect()
 }
 
 fn browse_order(command: Command) -> Option<(u8, u8)> {

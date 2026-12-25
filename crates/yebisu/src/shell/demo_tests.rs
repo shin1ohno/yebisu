@@ -186,7 +186,7 @@ fn one_tap_at_the_first_launch_opens_the_demo(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn one_tap_opens_the_demo_in_a_narrow_window(cx: &mut TestAppContext) {
-    first_launch(cx, 390.);
+    first_launch(cx, 320.);
 }
 
 #[gpui::test]

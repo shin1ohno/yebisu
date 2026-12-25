@@ -149,3 +149,82 @@ fn review_8940043369_a_readable_empty_list_is_still_a_first_run(cx: &mut TestApp
         assert_eq!(mode, Some(SheetMode::Add), "failed first: {failed_first}");
     }
 }
+
+/// Draws the window as the app does.
+fn draw(cx: &mut VisualTestContext) {
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+    });
+}
+
+#[gpui::test]
+fn issue_796_escape_closes_add_host_and_it_stays_closed_on_the_next_launch(
+    cx: &mut TestAppContext,
+) {
+    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join(format!("../../target/first-run-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let launch = |cx: &mut VisualTestContext, view: &Entity<Smoke>| {
+        view.update(cx, |this, cx| {
+            this.open_first_run(root.clone(), cx);
+            this.setup.loaded = true;
+            cx.notify();
+        });
+        draw(cx);
+    };
+    {
+        let (view, cx) = window(cx);
+        launch(cx, &view);
+        assert!(view.read_with(cx, |this, _| this.shell.hosts_sheet.visible()));
+        draw(cx);
+        let name = cx
+            .debug_bounds("host-name-field")
+            .unwrap_or_else(|| panic!("no Name field"));
+        cx.simulate_click(name.center(), gpui::Modifiers::default());
+        cx.simulate_keystrokes("escape");
+        view.read_with(cx, |this, _| {
+            assert!(
+                !this.shell.hosts_sheet.visible(),
+                "Escape left the sheet open"
+            );
+        });
+        draw(cx);
+    }
+    let (view, cx) = window(cx);
+    launch(cx, &view);
+    view.read_with(cx, |this, _| {
+        assert!(!this.shell.hosts_sheet.visible(), "the sheet came back");
+    });
+    let add = cx
+        .debug_bounds("first-run-add-host")
+        .unwrap_or_else(|| panic!("no Add host button on the empty frame"));
+    // Asked for, it opens as before.
+    cx.simulate_click(add.center(), gpui::Modifiers::default());
+    view.read_with(cx, |this, _| assert!(this.shell.hosts_sheet.visible()));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[gpui::test]
+fn issue_796_escape_leaves_a_job_and_a_composition_alone(cx: &mut TestAppContext) {
+    let (view, cx) = window(cx);
+    view.update(cx, |this, cx| {
+        this.setup.loaded = true;
+        this.setup.busy = true;
+        cx.notify();
+    });
+    draw(cx);
+    let visible =
+        |cx: &mut VisualTestContext| view.read_with(cx, |this, _| this.shell.hosts_sheet.visible());
+    cx.simulate_keystrokes("escape");
+    assert!(visible(cx), "closed over a running job");
+    view.update(cx, |this, _| {
+        this.setup.busy = false;
+        this.setup_input.replace(None, "か", true, None);
+    });
+    cx.simulate_keystrokes("escape");
+    assert!(visible(cx), "closed over a composition");
+    view.update(cx, |this, _| this.setup_input.marked = None);
+    cx.simulate_keystrokes("escape");
+    assert!(!visible(cx));
+}

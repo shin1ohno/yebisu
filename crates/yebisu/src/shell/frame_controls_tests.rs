@@ -366,3 +366,43 @@ fn a_full_observation_queue_does_not_block_drawing(cx: &mut TestAppContext) {
     assert_eq!(record["left"], 0.0);
     assert_eq!(record["right"], 0.0);
 }
+
+/// Below 100% only the text shrinks: the window's scale stays 1, so the
+/// controls keep their size on the screen and the header must still pass
+/// them. Above it herdr-uikit reports the same reach in larger pixels.
+#[gpui::test]
+fn issue_1115_the_header_clears_the_window_controls_at_every_zoom(cx: &mut TestAppContext) {
+    let (view, cx) = terminal(cx);
+    for percent in [80, 90, 100, 125, 200_u16] {
+        let step = crate::text_scale::TextScale::from_percent(u64::from(percent))
+            .unwrap_or_else(|| panic!("{percent}%"));
+        // UIKit points per GPUI pixel, written out: the test must not take
+        // the factor from the code it checks.
+        let points = f32::from(percent.max(100)) / 100.;
+        view.update(cx, |this, _| {
+            this.text_scale.chosen = step;
+            this.text_scale.platform = points;
+        });
+        cx.simulate_resize(size(px(2800. / points), px(2000. / points)));
+        let reach = (CONTROLS.0 / points, CONTROLS.1 / points);
+        let toggle = painted(&view, cx, reach, false, "shell-sidebar-toggle");
+        view.read_with(cx, |this, _| {
+            assert_eq!(this.text_scale.shown(), step, "the window holds this zoom");
+            assert_eq!(
+                this.text_scale.requested,
+                Some(points),
+                "{percent}%: the scale asked of herdr-uikit"
+            );
+        });
+        let left = f32::from(toggle.origin.x) * points;
+        assert!(
+            left >= CONTROLS.0 - 0.01,
+            "{percent}%: the header starts {left} pt from the edge, under the controls"
+        );
+        let item = painted(&view, cx, reach, true, "rail-item-0");
+        assert!(
+            item.origin.y >= px(SIDEBAR_HEADER_HEIGHT),
+            "{percent}%: the rail's first item is under the controls"
+        );
+    }
+}

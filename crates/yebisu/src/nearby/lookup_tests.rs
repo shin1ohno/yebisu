@@ -69,7 +69,7 @@ fn targets(found: &Found) -> Vec<String> {
 const CONFIG: &str = "Include conf.d/* # hunter2\nHost web # hunter2\n  HostName web.example # hunter2\n  Port 2222\n  \
     IdentityFile ~/.ssh/secret-name\n  SetEnv TOKEN=hunter2\n\
     Host old\n  ProxyCommand secret-tool --token hunter2 %h\n\
-    Match exec \"touch ran-hunter2\"\n  User nobody\n";
+    Host\u{3000}wide\u{3000}# hunter2\n  HostName wide.example\nMatch exec \"touch ran-hunter2\"\n  User nobody\n";
 
 #[test]
 fn a_look_finds_the_config_its_includes_and_the_tailnet() {
@@ -94,10 +94,11 @@ fn a_look_finds_the_config_its_includes_and_the_tailnet() {
         [
             "SSH config lab sam@lab",
             "SSH config web me@web.example:2222",
+            "SSH config wide me@wide.example",
             "Tailscale mini mini.tail1.ts.net",
         ]
     );
-    assert!(found.notes[0].contains("Looked on studio: 3 machines"));
+    assert!(found.notes[0].contains("Looked on studio: 4 machines"));
     let notes = found.notes.join("\n");
     assert!(
         notes.contains("Left out old: it runs a command to connect."),
@@ -220,4 +221,71 @@ fn a_computer_without_python_is_named_as_such() {
         .status()
         .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(status.code(), Some(NO_PYTHON));
+}
+
+/// The lookup's filter must not change what the Rust parser says.
+fn differs(name: &str, config: &str) -> Option<String> {
+    let home = Home::new(&format!("agree-{name}"));
+    home.write(".ssh/config", config);
+    let output = home.look();
+    let report: Value = serde_json::from_slice(&output).unwrap_or_default();
+    let sent = report["config"].as_str().unwrap_or_default().to_owned();
+    let read = |text: &str| {
+        let r = read_ssh_config(text, None, &mut |_| None).unwrap_or_else(|e| panic!("{e}"));
+        let c: Vec<_> = r
+            .candidates
+            .iter()
+            .map(|c| format!("{}={}", c.name, c.address.text()))
+            .collect();
+        let b: Vec<_> = r.refused.iter().map(|r| r.name.clone()).collect();
+        format!("{c:?} refused {b:?}")
+    };
+    let (direct, looked) = (read(config), read(&sent));
+    (direct != looked).then(|| format!("{name}: direct {direct}; looked {looked}; sent {sent:?}"))
+}
+
+#[test]
+fn a_look_reads_a_config_as_a_paste_does() {
+    let cases = [
+        (
+            "host-quote",
+            "Host a\n HostName a.example\nHost \"b\n User root\n Port 2222\n",
+        ),
+        (
+            "match-quote",
+            "Host a\n HostName a.example\nMatch exec \"x\n User root\n",
+        ),
+        (
+            "command-quote",
+            "Host a\n HostName a.example\n ProxyCommand nc 'x\n",
+        ),
+        ("equals-hash", "Host a\n HostName a.example\n User x=#y\n"),
+        (
+            "escaped-space",
+            "Host a\n HostName a.example\n User x\\ #y\n",
+        ),
+        ("quote-hash", "Host a\n HostName a.example\n User \"x\"#y\n"),
+        (
+            "wide-space",
+            "Host a\u{3000}# hunter2\n HostName a.example\n",
+        ),
+        (
+            "form-feed",
+            "Host a\n HostName a.example\n # note\u{c}User root\n",
+        ),
+        (
+            "line-sep",
+            "Host a\n HostName a.example\n # note\u{2028}User root\n",
+        ),
+        ("old-mac", "Host a\r HostName a.example\r User root\r"),
+        ("mark", "\u{feff}Host a\n HostName a.example\n"),
+        (
+            "quotes",
+            "Host \"a\" b\n HostName 'a.example'\n User \"x\\\"y\"\n",
+        ),
+        ("equals", "Host=a\r\nHostName = a.example\r\nUser==x\r\n"),
+        ("key-hash", "Host a\n HostName#x a.example\n User=#x\n"),
+    ];
+    let bad: Vec<_> = cases.iter().filter_map(|(n, c)| differs(n, c)).collect();
+    assert!(bad.is_empty(), "\n{}", bad.join("\n"));
 }

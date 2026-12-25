@@ -51,6 +51,12 @@ const PAUSE_MARGIN: Duration = Duration::from_secs(2);
 const PAUSER_NAP: Duration = Duration::from_millis(50);
 /// Shown once per process, with the first Open.
 pub(crate) const OPEN_HINT: &str = "Keep yebisu on screen beside Safari, or the forward pauses.";
+/// The host port of a Windows desktop (RDP): Open hands it to an RDP app.
+const DESKTOP_PORT: u16 = 3389;
+/// Shown with every Open of a desktop: iPadOS says nothing when no app takes
+/// the address.
+const DESKTOP_HINT: &str = "Opens in an RDP app such as Windows App. Keep yebisu on screen beside it, or the forward pauses.";
+const DESKTOP_HINT_ON_MAC: &str = "Opens in an RDP app such as Windows App.";
 
 /// Where a forward is, as its row shows it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -117,9 +123,14 @@ pub(crate) struct Forward {
 
 impl Forward {
     /// The page Open shows: the address, not `localhost`, which Safari may
-    /// try as `::1` first, where the forward does not listen.
+    /// try as `::1` first, where the forward does not listen. A desktop's
+    /// address has the form Microsoft documents for its iOS and macOS app
+    /// ("Remote Desktop URI scheme").
     pub(crate) fn url(&self) -> Option<String> {
         match self.state {
+            State::Listening { local, .. } if self.remote.get() == DESKTOP_PORT => {
+                Some(format!("rdp://full%20address=s:127.0.0.1:{local}"))
+            }
             State::Listening { local, .. } => Some(format!("http://127.0.0.1:{local}/")),
             _ => None,
         }
@@ -167,6 +178,7 @@ pub(crate) struct Forwards {
     /// The app is off screen: a forward that reports paused stays paused.
     background: bool,
     open_hint_shown: bool,
+    on_mac: bool,
     /// `reopen` calls, for the Background grace's tests.
     #[cfg(all(test, not(target_os = "ios")))]
     pub(crate) reopened: u32,
@@ -182,6 +194,7 @@ impl Forwards {
         let connector: Arc<dyn Connector> = Arc::new(worker::Unavailable);
         Self {
             open_hint_shown: on_mac,
+            on_mac,
             ..Self::with(connector, worker::listen)
         }
     }
@@ -195,6 +208,7 @@ impl Forwards {
             pausing: None,
             background: false,
             open_hint_shown: false,
+            on_mac: false,
             #[cfg(all(test, not(target_os = "ios")))]
             reopened: 0,
         }
@@ -270,13 +284,21 @@ impl Forwards {
     }
 
     /// The page to open for a listening forward, with [`OPEN_HINT`] on the
-    /// first Open of this process.
+    /// first Open of this process, or the desktop's own hint.
     pub(crate) fn open(
         &mut self,
         host: &str,
         remote: u16,
     ) -> Option<(String, Option<&'static str>)> {
         let url = self.get(host, remote)?.url()?;
+        if remote == DESKTOP_PORT {
+            let hint = if self.on_mac {
+                DESKTOP_HINT_ON_MAC
+            } else {
+                DESKTOP_HINT
+            };
+            return Some((url, Some(hint)));
+        }
         let hint = (!std::mem::replace(&mut self.open_hint_shown, true)).then_some(OPEN_HINT);
         Some((url, hint))
     }

@@ -1,6 +1,15 @@
 //! Fixture publications for the spike. Each one is encoded and adopted by the
 //! real `CopyReceiver`, so only what the renderer's receiving rules accept is
 //! ever drawn. `YEBISU_MOD_FIXTURE` picks one in a running app (QA).
+mod files;
+mod gallery;
+
+pub(crate) use files::fetch;
+#[cfg(test)]
+pub(crate) use files::{manifest, picture};
+#[cfg(test)]
+pub(crate) use gallery::{overlay_window, shape};
+
 use super::{Error, Result, Scene, scene::Source, tables};
 use yebisu_mod_renderer::{ClientHandshake, CopyReceiver, SharedScopes};
 use yebisu_mod_wire as wire;
@@ -22,15 +31,44 @@ pub(crate) enum Fixture {
     Nested,
     /// A list of 30 rows.
     List,
+    /// 600 rows of a label and a value (issue 1024); not in `ALL`.
+    #[cfg(test)]
+    Large,
+    /// Markdown the person can select and copy.
+    Text,
+    /// Pictures, styles under the pointer, shapes and a window.
+    Gallery,
 }
 
+/// What [`Fixture::Text`] draws.
+const TEXT: &str = "# Release notes
+
+Some **bold**, *italic* and `code`, and [a link](https://example.com/notes).
+
+- one
+  - two, a longer item that wraps in a narrow region
+1. first
+
+| Key | What it does |
+|---|---|
+| ⌘C | copies the selected text, also from one cell of a table |
+
+```rust
+let answer = 42; // a long line scrolls inside its own block
+```
+
+> quoted, with ![a picture](docs/picture.png)
+";
+
 impl Fixture {
-    pub(crate) const ALL: [Fixture; 5] = [
+    pub(crate) const ALL: [Fixture; 7] = [
         Fixture::Counter,
         Fixture::Status,
         Fixture::Form,
         Fixture::Nested,
         Fixture::List,
+        Fixture::Text,
+        Fixture::Gallery,
     ];
 
     pub(crate) fn name(self) -> &'static str {
@@ -40,10 +78,18 @@ impl Fixture {
             Fixture::Form => "form",
             Fixture::Nested => "nested",
             Fixture::List => "list",
+            #[cfg(test)]
+            Fixture::Large => "large",
+            Fixture::Text => "text",
+            Fixture::Gallery => "gallery",
         }
     }
 
     pub(crate) fn from_name(name: &str) -> Result<Self> {
+        #[cfg(test)]
+        if name == Fixture::Large.name() {
+            return Ok(Fixture::Large);
+        }
         Self::ALL
             .into_iter()
             .find(|f| f.name() == name)
@@ -140,6 +186,36 @@ impl Fixture {
                 }));
                 nodes
             }
+            #[cfg(test)]
+            Fixture::Large => {
+                let rows = (0..600).map(|row| 1 + row * 3).collect::<Vec<_>>();
+                let column = vec![style("size_full")?];
+                let mut nodes = vec![with(Component::VFlex, None, &rows, column)];
+                for row in rows {
+                    let line = vec![dim("h", 28.)];
+                    nodes.push(with(Component::HFlex, None, &[row + 1, row + 2], line));
+                    nodes.push(cell("label"));
+                    nodes.push(cell("value"));
+                }
+                nodes
+            }
+            Fixture::Text => {
+                let mut text = with(
+                    Component::TextView,
+                    Some(TEXT),
+                    &[],
+                    vec![
+                        style("size_full")?,
+                        dim("p", 12.),
+                        method(tables::SELECTABLE, vec![]),
+                        method(tables::COPY_ON_SELECT, vec![]),
+                        method(tables::SCROLLABLE, vec![]),
+                    ],
+                );
+                text.text_format = Some(wire::TextFormat::Markdown);
+                vec![text]
+            }
+            Fixture::Gallery => gallery::nodes()?,
         })
     }
 
@@ -154,13 +230,19 @@ impl Fixture {
                 LIST_ROWS,
                 wire::ListSizes::Estimate(LIST_ROW),
             ),
+            Fixture::Gallery => gallery::finish(publish),
             _ => Ok(publish),
         }
     }
 
     /// Encodes, adopts and converts the fixture in a fresh session.
     pub(crate) fn adopt(self) -> Result<Scene> {
-        Session::new()?.adopt(self.publish(1)?)
+        self.adopt_as("fixture")
+    }
+
+    /// The same, as the mod `name`.
+    pub(crate) fn adopt_as(self, name: &str) -> Result<Scene> {
+        Session::named(name)?.adopt(self.publish(1)?)
     }
 }
 
@@ -169,6 +251,7 @@ impl Fixture {
 pub(crate) struct Session {
     receiver: CopyReceiver,
     context: wire::ReceiveContext,
+    name: String,
     tables: wire::ValidationTables,
     host: wire::ResourceLedger,
     app: wire::ResourceLedger,
@@ -176,15 +259,25 @@ pub(crate) struct Session {
 
 impl Session {
     pub(crate) fn new() -> Result<Self> {
+        Self::named("fixture")
+    }
+
+    /// The session of the one copy of mod `name`.
+    pub(crate) fn named(name: &str) -> Result<Self> {
+        Self::of_copy(name, name)
+    }
+
+    /// The session of the copy `copy_id` of mod `name`.
+    pub(crate) fn of_copy(copy_id: &str, name: &str) -> Result<Self> {
         let tables = tables();
         let limits = wire::NegotiatedLimits::default();
         let nonce = id(9)?;
         let copy = wire::CopyInfo {
-            id: "fixture".into(),
+            id: copy_id.into(),
             incarnation: id(3)?,
             r#mod: wire::ModIdentity {
                 location: wire::ModLocation::HerdrApp,
-                name: "fixture".into(),
+                name: name.into(),
             },
         };
         let handshake = ClientHandshake::new(
@@ -211,6 +304,7 @@ impl Session {
         Ok(Self {
             receiver: CopyReceiver::new(context.clone(), limits.clone(), tables.clone())?,
             context,
+            name: name.into(),
             tables,
             host: wire::ResourceLedger::negotiated(&limits)?,
             app: wire::ResourceLedger::negotiated(&limits)?,
@@ -246,7 +340,7 @@ impl Session {
             host: &mut self.host,
             app: &mut self.app,
         };
-        let source = Source::of(self.receiver.context());
+        let source = Source::of(self.receiver.context(), &self.name);
         match self.receiver.adopt_bytes(bytes, &mut scopes) {
             Ok(adopted) => Scene::from_publish(source, adopted),
             Err(error) => Err(named(error, bytes, &self.tables)),
@@ -254,9 +348,19 @@ impl Session {
     }
 
     pub(crate) fn adopt(&mut self, publish: wire::Publish) -> Result<Scene> {
+        if let Some(error) = too_many_rows(&publish) {
+            return Err(error);
+        }
         let bytes = self.encode(publish)?;
         self.adopt_bytes(&bytes)
     }
+}
+
+/// The receiver refuses a longer list by the name of its limit alone.
+fn too_many_rows(publish: &wire::Publish) -> Option<Error> {
+    let rows = publish.list_manifests.iter().map(|list| list.item_count);
+    let most = rows.max().filter(|&rows| rows > wire::limits::LIST_ITEMS)?;
+    Some(Error::TooManyRows(most))
 }
 
 /// The receiver refuses an operation outside its tables without its name.
@@ -268,11 +372,15 @@ fn named(
 ) -> Error {
     if matches!(
         error,
-        yebisu_mod_renderer::Error::Wire(wire::Error::Unknown(_))
+        yebisu_mod_renderer::Error::Wire(wire::Error::Unknown(_) | wire::Error::Limit(_))
     ) && let Ok(envelope) = serde_json::from_slice::<wire::Envelope<wire::Publish>>(bytes)
-        && let Some(name) = tables::unlisted_op(&envelope.body, tables)
     {
-        return Error::UnsupportedOp(name.into());
+        if let Some(error) = too_many_rows(&envelope.body) {
+            return error;
+        }
+        if let Some(name) = tables::unlisted_op(&envelope.body, tables) {
+            return Error::UnsupportedOp(name.into());
+        }
     }
     error.into()
 }
@@ -320,6 +428,55 @@ pub(crate) fn with_list(
             sizes_or_estimate: sizes_or_estimate.clone(),
             handler_generation: view.generation,
         });
+    }
+    Ok(publish)
+}
+
+/// Gives node `index` of the one view the input or text area `config` with
+/// `text` in it and the caret at its end. Each call adds an entity.
+pub(crate) fn with_field(
+    mut publish: wire::Publish,
+    index: usize,
+    config: wire::EntityConfig,
+    text: &str,
+) -> Result<wire::Publish> {
+    let text = text.to_owned();
+    let selection = wire::Selection {
+        start: text.len(),
+        end: text.len(),
+        direction: wire::Direction::Forward,
+    };
+    let (kind, state) = match config {
+        wire::EntityConfig::Input { .. } => (
+            wire::EntityKind::Input,
+            wire::EntityState::Input { text, selection },
+        ),
+        _ => (
+            wire::EntityKind::Textarea,
+            wire::EntityState::Textarea { text, selection },
+        ),
+    };
+    let entity = wire::EntityRef {
+        id: Counter(100 + publish.entities_full.len() as u64),
+        incarnation: id(3)?,
+        kind,
+    };
+    publish.entities_full.push(wire::EntityCreate {
+        r#ref: entity.clone(),
+        rev: Counter(1),
+        config,
+        state,
+        subscriptions: wire::Subscriptions {
+            rev: Counter(1),
+            events: Vec::new(),
+        },
+    });
+    let mut nodes = publish
+        .views_full
+        .iter_mut()
+        .flat_map(|view| &mut view.nodes);
+    if let Some(node) = nodes.nth(index) {
+        node.entity = Some(entity);
     }
     Ok(publish)
 }
@@ -395,7 +552,7 @@ pub(crate) fn with(
     }
 }
 
-fn button(label: &str, width: f64, height: f64, click: u64) -> wire::Node {
+pub(super) fn button(label: &str, width: f64, height: f64, click: u64) -> wire::Node {
     with(
         Component::Button,
         Some(label),
@@ -436,10 +593,17 @@ pub(crate) fn dim(name: &str, value: f64) -> Op {
     }
 }
 
-fn rgb(name: &str, value: u32) -> Op {
+pub(crate) fn rgb(name: &str, value: u32) -> Op {
     Op::ParamStyle {
         name: name.into(),
         args: vec![Argument::Number(f64::from(value))],
+    }
+}
+
+pub(crate) fn method(name: &str, args: Vec<Argument>) -> Op {
+    Op::Method {
+        name: name.into(),
+        args,
     }
 }
 

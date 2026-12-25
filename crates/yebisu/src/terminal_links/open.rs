@@ -134,6 +134,15 @@ impl Smoke {
         }));
     }
 
+    /// Opens the address of a link in a mod's text, with the checks and the
+    /// status line of a link in a pane.
+    pub(crate) fn open_mod_link(&mut self, url: &str, cx: &mut Context<Self>) {
+        match plain::web(url) {
+            Some(url) => self.open_web_link(&url, None, cx),
+            None => self.refuse_link(&Refusal::Malformed),
+        }
+    }
+
     pub(super) fn refuse_link(&mut self, refusal: &Refusal) {
         let reason = refusal.reason();
         crate::qa_ax::count("url_refused");

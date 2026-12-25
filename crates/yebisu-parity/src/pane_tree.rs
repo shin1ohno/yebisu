@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 
 mod geometry;
 mod natural;
+mod room;
 pub use geometry::{Direction, Divider, Layout, across, drag, layout, neighbour, step};
 pub use natural::{NATURAL_CELLS, Natural, natural};
 

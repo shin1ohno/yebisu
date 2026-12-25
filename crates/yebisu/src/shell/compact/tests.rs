@@ -299,3 +299,89 @@ fn compact_settings_first_larger_click_and_qa_use_the_terminal_default(cx: &mut 
         std::thread::sleep(Duration::from_millis(2));
     }
 }
+
+/// The selected tab's tint stays inside the Tabs card's rounded corners, for
+/// the first and last tab and for a row half scrolled out of the list.
+#[gpui::test]
+fn issue_566_the_selected_tab_stays_inside_the_rounded_card(cx: &mut TestAppContext) {
+    use crate::{
+        mock_peer,
+        shell::style::{radius, tint},
+    };
+    use std::time::{Duration, Instant};
+
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    cx.simulate_resize(size(px(320.0), px(834.0)));
+    let (client, _receipts) =
+        mock_peer::connect_quiet().unwrap_or_else(|error| panic!("peer: {error}"));
+    view.update(cx, |this, _| {
+        this.select_host("sandbox");
+        let generation = this.terminal.link.reset();
+        this.terminal.link.install(generation, Ok(client));
+        this.terminal.open = true;
+    });
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !view.update(cx, |this, cx| {
+        this.poll_terminal(cx);
+        !this.row_tabs().is_empty()
+    }) {
+        assert!(Instant::now() < deadline, "no tabs");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    view.update(cx, |this, cx| {
+        this.toggle_compact_panel(super::Panel::Tabs);
+        cx.notify();
+    });
+    for (tabs, active, scrolled) in [(1, 0, 0.), (3, 0, 0.), (3, 2, 0.), (40, 1, 60.)] {
+        view.update(cx, |this, cx| {
+            let snapshot = this.terminal.live.snapshot.as_mut();
+            let snapshot = std::sync::Arc::make_mut(snapshot.unwrap_or_else(|| panic!("tabs")));
+            let mut tab = snapshot.tabs[0].clone();
+            tab.workspace_id = snapshot.focused_workspace_id.clone().unwrap_or_default();
+            snapshot.tabs = (0..tabs)
+                .map(|index| {
+                    tab.tab_id = format!("tab-{index}");
+                    tab.focused = index == active;
+                    tab.clone()
+                })
+                .collect();
+            let list = this.shell.indicators.compact_tabs.handle();
+            list.set_offset(gpui::point(px(0.), px(-scrolled)));
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let card = cx
+            .debug_bounds("shell-compact-tabs")
+            .unwrap_or_else(|| panic!("the Tabs card"));
+        cx.update(|window, _| {
+            let scale = window.scale_factor();
+            // The card less its corner arcs.
+            let core = card.inset(px(radius::POPOVER)).scale(scale);
+            let radius = px(radius::POPOVER).scale(scale);
+            let selected = gpui::Rgba::from(tint::SELECTED).into();
+            let quads = window.painted_quads();
+            let tint = quads
+                .iter()
+                .find(|quad| quad.background == selected)
+                .unwrap_or_else(|| panic!("no selected tab"));
+            let shown = tint.bounds.intersect(&tint.content_mask.bounds);
+            assert!(!shown.is_empty(), "the selected tab is out of view");
+            for corner in [
+                shown.origin,
+                shown.top_right(),
+                shown.bottom_left(),
+                shown.bottom_right(),
+            ] {
+                let near = gpui::point(
+                    corner.x.clamp(core.left(), core.right()),
+                    corner.y.clamp(core.top(), core.bottom()),
+                );
+                let (x, y) = ((corner.x - near.x).0, (corner.y - near.y).0);
+                assert!(
+                    x.hypot(y) <= radius.0,
+                    "tab {active} of {tabs}: {corner:?} is outside {card:?}"
+                );
+            }
+        });
+    }
+}

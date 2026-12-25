@@ -1266,6 +1266,16 @@ reports for a trackpad with a hardware keyboard.
       few lines below. The selection grows to the click, its start stays, and
       Command-C copies all of it.
 
+## Connection failures (owner, physical iPad)
+
+| # | Action | Expected | Observed |
+|---|---|---|---|
+| CF1 | In iPadOS Settings turn Local Network off for yebisu; connect to a host saved as a `.local` name or a private address, then add one as a new host | The sidebar says "No answer", not "Host key mismatch"; the status and the Add host notice say the host is unreachable and name Local Network in iPadOS Settings | Pending |
+| CF2 | Allow Local Network again and connect | The host connects without a new trust question | Pending |
+| CF3 | With a host whose login shell is fish or nushell: open its Herdr 2 space, open New space, and start a link over EternalTerminal | Herdr 2 is offered, its spaces are listed, and the link starts | Pending |
+| CF4 | In a pane run `while :; do date; sleep 1; done`; lock the iPad for 60 s and unlock | The clock moves within 1 s and a typed key echoes, without a relaunch | Pending |
+| CF5 | The same pane on an external monitor under Stage Manager: turn the monitor off and on | As CF4 | Pending |
+
 ## Known limit: stretched window on the iPad mini (A20 Pro) with a beta iPadOS
 
 A TestFlight build looks stretched on this iPad when its window has another
@@ -1323,3 +1333,53 @@ Settings › Display, with a connected terminal that shows
    Check that it opens without a visible pause and lists only fixed-pitch fonts, then choose
    Menlo and Courier New and repeat the check of step 3 at 100%. If both hold, the switch
    can stay on.
+
+## Hosts and New space (owner, physical iPad)
+
+| # | Action | Expected | Observed |
+|---|---|---|---|
+| HN1 | On a host whose only Herdr 2 is a mise install (`mise which hc` answers, `~/.local/bin/hc` does not exist), add it and sign in | It opens Herdr 2; New space offers Herdr 2 for it | Pending |
+| HN2 | Turn Wi-Fi off, open New space and pick a host that is not connected | "Unable to check Herdr versions" with the reason; with Wi-Fi on, a tap on the host checks again | Pending |
+| HN3 | Remove this iPad's line from `~/.ssh/authorized_keys` of a saved host and open it | The notice says the host refused this iPad's key and names `~/.ssh/authorized_keys` | Pending |
+
+## A network outage longer than the redials (herdr-app#1349, physical iPad)
+
+`crates/yebisu/src/network_path.rs` looks up the route the iPad would use every
+3 seconds, without sending anything. Host tests report the paths themselves, so
+the lookup on iPadOS needs a real device.
+
+| # | Do | Expect |
+|---|---|---|
+| N1 | Return: Automatic. Connect a Herdr 2 host, keep yebisu in front, and turn Airplane Mode on (Wi-Fi off) for 4 minutes | The host turns Disconnected; its redials end after about 2 minutes |
+| N2 | Turn Airplane Mode off and touch nothing | It connects again within about 10 seconds, without Reconnect |
+| N3 | On an iPad with cellular: repeat N1 on Wi-Fi, then return with cellular only | As N2 |
+| N4 | Return: Tap reconnect. Repeat N1 and N2 | It stays Disconnected until Reconnect |
+
+## The empty terminal area (App Store review 6708509296, physical iPad)
+
+| # | Do | Expect |
+|---|---|---|
+| E1 | Turn the host off, force quit yebisu and open it | The terminal area shows the host, `Not connected`, the reason and Reconnect, not a black area |
+| E2 | Turn the host on and tap that Reconnect | One connection; the card leaves with the first frame and the keyboard types into the terminal |
+| E3 | Repeat E1 in the narrowest Stage Manager window and with the app zoom at its largest | The card stays inside the terminal area |
+
+## Add host on the first run (herdr-app#796, physical iPad)
+
+| # | Do | Expect |
+|---|---|---|
+| F1 | Install yebisu afresh, open it, and press Escape on a hardware keyboard with the Name field in use | The sheet closes; the empty frame has its Add host button |
+| F2 | Force quit and open it again | No sheet opens by itself; Add host opens it |
+| F3 | Compose Japanese text in the Name field and press Escape | Only the composition is cancelled |
+
+## Hosts, suggestions and other connections (parity, physical iPad)
+
+| # | Do | Expect | Result |
+|---|---|---|---|
+| PC1 | Forward port 3389 of a Windows host with Windows App installed and tap the forward's row | Windows App opens a connection to `127.0.0.1`; the status line names an RDP app. Without Windows App nothing opens and the line still says so | Pending |
+| PC2 | Restore the iPad's backup onto another iPad and open Hosts | "This iPad's key is new" names the saved hosts beside the key line; a host leaves the text once it accepts the key | Pending |
+| PC3 | Edit a host, turn on "Connect only to a running Herdr 2", stop herdr-core there and tap Reconnect | The status says the space is not running; no `herdr-core` process appears on the host. Started by hand, Reconnect connects | Pending |
+| PC4 | Add a Linux or Mac host without any Herdr | The notice is followed by text that names the host, `~/.local/bin` and the installer command to run there yourself; no button installs anything | Pending |
+| PC5 | On a host whose core has a `--via` machine with a plain shell, connect | `machine/t…` has a row under the host and in Search; a tap opens it in that host's session | Pending |
+| PC6 | Connected to a host with Tailscale and added machines, open Add host and tap "Ask … for machines" | Machines and their state are listed; an SSH row only fills the Host field, a `--via` row opens a shell on it | Pending |
+| PC7 | On a Herdr 2 host with telnet, type `telnet <address> <port>` in the palette and press Return | A tab runs telnet on the host. Without telnet on the host the status says it was not found | Pending |
+| PC8 | Turn Remote Login off on a Mac in the tailnet and add it by its MagicDNS name | The notice names System Settings > General > Sharing | Pending |

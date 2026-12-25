@@ -10,7 +10,7 @@ use crate::{
     settings_pages::Page,
     shell::{
         sidebar::{HOST_ROW_HEIGHT, SPACE_ROW_HEIGHT},
-        style::{color, radius},
+        style::{color, radius, text},
     },
 };
 use gpui::{
@@ -54,33 +54,24 @@ fn bounds(cx: &mut VisualTestContext, selector: &'static str) -> Bounds<Pixels> 
         .unwrap_or_else(|| panic!("missing {selector}"))
 }
 
-/// Scrolls the page as a person does until the control is inside the sheet.
-fn reveal(cx: &mut VisualTestContext, selector: &'static str) {
-    for _ in 0..80 {
-        let panel = bounds(cx, "settings-panel");
-        let control = bounds(cx, selector);
-        let step = if control.bottom() > panel.bottom() - px(24.) {
-            px(-40.)
-        } else if control.top() < panel.top() + px(72.) {
-            px(40.)
-        } else {
-            return;
-        };
+/// Scrolls to the control when it is below or above the visible page, then taps it.
+fn press(cx: &mut VisualTestContext, selector: &'static str) {
+    let panel = bounds(cx, "settings-panel");
+    let header = bounds(cx, "settings-header");
+    let control = bounds(cx, selector);
+    if control.top() < header.bottom() || control.bottom() > panel.bottom() {
         cx.simulate_event(ScrollEvent {
-            position: point(control.center().x, panel.center().y),
-            delta: ScrollDelta::Pixels(point(px(0.), step)),
+            position: panel.center(),
+            delta: ScrollDelta::Pixels(point(px(0.), panel.center().y - control.center().y)),
             ..Default::default()
         });
         cx.run_until_parked();
     }
-    panic!("{selector} cannot be scrolled into the sheet");
-}
-
-fn press(cx: &mut VisualTestContext, selector: &'static str) {
-    if !selector.starts_with("settings-page-") {
-        reveal(cx, selector);
-    }
     let center = bounds(cx, selector).center();
+    assert!(
+        center.y > header.bottom() && center.y < panel.bottom(),
+        "{selector} cannot be scrolled into sight"
+    );
     cx.simulate_click(center, Default::default());
     cx.run_until_parked();
 }
@@ -185,6 +176,9 @@ fn review_10764749991_settings_lists_every_gesture(cx: &mut TestAppContext) {
         let id: &'static str = format!("settings-gesture-{index}").leak();
         let row = bounds(cx, id);
         assert!(row.top() >= below, "row {index} overlaps");
+        // Two lines of text: what to do, and what happens.
+        let line = px(text::BASE * std::f32::consts::GOLDEN_RATIO);
+        assert!(row.size.height >= line * 2., "row {index} lacks a text");
         assert!(row.left() >= panel.left() && row.right() <= panel.right());
         below = row.bottom();
     }

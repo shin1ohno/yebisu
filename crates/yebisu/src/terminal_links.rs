@@ -29,6 +29,32 @@ use crate::handoff::cells::continuations;
 pub(crate) use hover::Hover;
 pub(crate) use touch::UrlActions;
 
+/// `value` when it is a web address a tap may open: the check every link of
+/// a pane passes, for text that names its addresses in another way.
+pub(crate) fn web_address(value: &str) -> Option<String> {
+    plain::web(value)
+}
+
+/// The web address `text` starts with, read as in a pane, but ended by the
+/// signs of formatted text too.
+pub(crate) fn web_token(text: &str) -> Option<&str> {
+    let after = text
+        .strip_prefix("http://")
+        .or_else(|| text.strip_prefix("https://"))?;
+    let head = text.get(..text.floor_char_boundary(plain::MAX_URL_BYTES))?;
+    // Its host first: a text of many addresses without one is not read to
+    // the end again for each of them.
+    let start = text.len() - after.len();
+    let host = head.get(start..)?.find(['/', '?', '#']);
+    plain::host(host.map_or(head, |at| head.get(..start + at).unwrap_or(head)))?;
+    let ends = |c: char| plain::separates(c) || matches!(c, '*' | ']' | '|');
+    let head = head.split(ends).next()?;
+    let (range, _) = plain::plain_url(head, 0)?;
+    let address = head.get(range)?;
+    plain::web(address)?;
+    text.starts_with(address).then_some(address)
+}
+
 /// The most bytes of text read around a press, as in the fork.
 const MAX_ROW_BYTES: usize = 32768;
 

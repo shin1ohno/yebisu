@@ -1,5 +1,5 @@
 use super::*;
-use crate::{shell::style::tint::SELECTION, theme_picker::Palette};
+use crate::{shell::style::tint::SELECTION, terminal::HIDDEN, theme_picker::Palette};
 
 const DIM: u16 = 1 << 1;
 
@@ -39,7 +39,7 @@ fn selected_text_stays_readable_on_the_selection_and_unselected_text_is_untouche
             for modifier in [0, DIM] {
                 let cell = cell(fg, modifier);
                 assert_eq!(ink(&theme, &cell, false), cell_colors(&cell, &theme).0);
-                let ratio = contrast(ink(&theme, &cell, true), ground);
+                let ratio = ratio(ink(&theme, &cell, true), ground);
                 assert!(ratio >= 3., "{palette:?} {fg:#x} {modifier}: {ratio}");
             }
         }
@@ -82,5 +82,5 @@ fn a_themes_own_selection_pair_is_used_as_chosen() {
         ..Theme::default()
     };
     let ground = selected_ground(&theme, theme.background);
-    assert!(contrast(ink(&theme, &cell(0, 0), true), ground) >= 3.);
+    assert!(ratio(ink(&theme, &cell(0, 0), true), ground) >= 3.);
 }

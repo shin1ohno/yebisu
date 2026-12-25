@@ -262,3 +262,55 @@ fn palette_controls_remain_inside_usable_viewport(cx: &mut TestAppContext) {
         }
     }
 }
+
+/// App Store review 8293375600: the palette opens the telnet tab its text
+/// names, and says what an incomplete text needs.
+#[gpui::test]
+fn review_8293375600_typing_telnet_and_an_address_opens_its_tab(cx: &mut TestAppContext) {
+    for (core, text) in [
+        (true, "telnet 10.0.0.5 2323"),
+        (false, "telnet 10.0.0.5"),
+        (true, "telnet -l"),
+    ] {
+        let (view, cx, _wire) = super::support::connected(cx, core);
+        let tabs = |cx: &mut gpui::VisualTestContext| {
+            view.read_with(cx, |this, _| {
+                let core = this.terminal.core.as_ref()?;
+                let sessions = core.sessions(this.terminal.live.input_epoch);
+                Some(sessions.first()?.tabs.len())
+            })
+        };
+        let before = tabs(cx);
+        cx.simulate_keystrokes("cmd-shift-p");
+        cx.run_until_parked();
+        cx.simulate_input(text);
+        cx.run_until_parked();
+        let offered = cx.debug_bounds("palette-telnet");
+        assert_eq!(offered.is_some(), !text.contains('-'), "{text}");
+        assert_eq!(
+            super::super::telnet::usage(text).is_some(),
+            text.contains('-')
+        );
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        let notice = view.read_with(cx, |this, _| {
+            let session = this.actions.palette.session.as_ref()?;
+            session.notice.clone()
+        });
+        if core && offered.is_some() {
+            assert!(cx.debug_bounds("action-palette").is_none(), "{notice:?}");
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while tabs(cx) == before {
+                assert!(Instant::now() < deadline, "no new tab");
+                std::thread::sleep(Duration::from_millis(5));
+                view.update(cx, |this, cx| this.poll_terminal(cx));
+                cx.run_until_parked();
+            }
+        } else {
+            assert_eq!(tabs(cx), before);
+            if !core {
+                assert!(notice.is_some_and(|text| text.contains("Herdr 2")));
+            }
+        }
+    }
+}

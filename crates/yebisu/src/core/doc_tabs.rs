@@ -7,7 +7,9 @@
 //! here. The iPad file keeps the iPad-only tabs and the iPad's own choice of
 //! space and tab (`doc_view`, decision 11), never document tabs.
 use super::{
-    DocCatalog, DocRows, DocSpace, SessionInfo, TabInfo, folder,
+    DocCatalog, DocRows, DocSpace, SessionInfo, TabInfo,
+    doc_recent::Recent,
+    folder,
     herdr_doc::{Axis, Drawable, Intent, MigratedTab, SpaceView, TabView, View, new_id},
     herdr_doc_sync::{DocSnapshot, DocWriter, Read, WriteStats},
     herdr_doc_twins,
@@ -15,6 +17,7 @@ use super::{
     pane_tree::Node,
     status::StatusMailbox,
     store::{Saved, Tab, Workspace},
+    tab_program::TabProgram,
 };
 use crate::shell::herdr2_frame::{names, session::one_line};
 use serde_json::{Value, json};
@@ -55,6 +58,9 @@ pub(super) struct DocTabs {
     /// A terminal past a tab's first two that was focused: that tab draws
     /// it alone (Design F, "the rest by switching").
     shown: Option<(String, String)>,
+    /// Terminals of other machines closed on this iPad while the machine did
+    /// not answer: not drawn again on this connection until one is opened.
+    closed_here: HashSet<String>,
     /// A space this iPad created, drawn as soon as a read has it.
     pending: Option<String>,
     stats: WriteStats,
@@ -67,6 +73,8 @@ pub(super) struct DocTabs {
     openers: Openers,
     /// A migration failed on this connection; the next one tries again.
     tried: bool,
+    /// The spaces used before, for when the drawn one goes (#467).
+    recent: Recent,
 }
 
 impl DocTabs {
@@ -98,8 +106,11 @@ impl DocTabs {
         };
         let space = match space.filter(|id| self.space(id).is_some()) {
             Some(space) => Some(space),
-            None => self.first(workspace),
+            None => self.next(workspace),
         };
+        if let Some(Taken::Readable { view, .. }) = &self.taken {
+            self.recent.see(view);
+        }
         self.draw(space, workspace);
         true
     }
@@ -202,6 +213,7 @@ impl DocTabs {
         backend: &CoreBackend,
         writer: Option<&DocWriter>,
         workspace: &mut Workspace,
+        program: &TabProgram,
     ) -> crate::Result<()> {
         let space = workspace
             .doc_view
@@ -212,7 +224,9 @@ impl DocTabs {
         let writer = writer.ok_or(crate::Error::CoreQueue)?;
         let (tab, pane) = (id("tb")?, id("p")?);
         let folder = self.folder(backend, workspace);
-        let terminal = run(backend, (&space, &tab), folder.as_deref())?;
+        // A machine this core added has folders of its own.
+        let folder = folder.filter(|_| program.on.is_none());
+        let terminal = run(backend, (&space, &tab), folder.as_deref(), program)?;
         workspace.keep.started(&terminal.address);
         writer.send(Intent::NewTab {
             space: space.clone(),
@@ -287,7 +301,7 @@ impl DocTabs {
             .filter(|_| self.view().is_some())
             .ok_or_else(|| crate::Error::Ssh(NO_DOCUMENT.into()))?;
         let (space, tab, pane) = (id("sp")?, id("tb")?, id("p")?);
-        let terminal = run(backend, (&space, &tab), None)?;
+        let terminal = run(backend, (&space, &tab), None, &TabProgram::default())?;
         workspace.keep.started(&terminal.address);
         writer.send(Intent::NewSpace {
             space_id: space.clone(),
@@ -440,6 +454,14 @@ impl DocTabs {
         self.draw(space, workspace);
     }
 
+    /// `address` was closed here although its machine did not confirm it
+    /// (`worker/failure.rs`): the document still names it.
+    pub(super) fn closed_here(&mut self, address: &str) {
+        if self.drawing_space() {
+            self.closed_here.insert(address.to_owned());
+        }
+    }
+
     /// Whether a document space is drawn (`NewTab` and `Split` wait).
     pub(super) fn drawing_space(&self) -> bool {
         self.local.is_some()
@@ -498,6 +520,7 @@ impl DocTabs {
             })
         });
         let before = drawn(workspace);
+        self.closed_here.remove(address);
         match found {
             Some((space, tab)) => {
                 workspace.doc_view.tabs.insert(space.clone(), tab.clone());
@@ -653,6 +676,16 @@ impl DocTabs {
         })
     }
 
+    /// What to draw when the drawn space is gone, or the last iPad-only tab
+    /// is (`Recent::after`); `first` when nothing was drawn before.
+    fn next(&self, workspace: &Workspace) -> Option<String> {
+        let local = self.local_tabs(workspace) > 0;
+        let gone = workspace.doc_view.space.as_deref();
+        self.view()
+            .and_then(|view| self.recent.after(gone, view, local))
+            .unwrap_or_else(|| self.first(workspace))
+    }
+
     /// Owner answer D2-1 (4): the iPad-only tabs when there are any,
     /// otherwise the first document space.
     fn first(&self, workspace: &Workspace) -> Option<String> {
@@ -689,6 +722,8 @@ impl DocTabs {
     }
 
     fn draw(&mut self, space: Option<String>, workspace: &mut Workspace) {
+        let local = self.local_tabs(workspace) > 0;
+        self.recent.drawn(space.as_ref(), local);
         let built = space.as_deref().and_then(|id| self.space(id)).map(|view| {
             let tabs = self.space_tabs(view, workspace);
             let chosen = workspace.doc_view.tabs.get(&view.id);
@@ -755,6 +790,7 @@ impl DocTabs {
                     .terminals
                     .iter()
                     .filter(|address| live.contains(*address))
+                    .filter(|address| !self.closed_here.contains(*address))
                     .filter_map(|address| TerminalId::new(address.clone()).ok());
                 let ids = match &self.shown {
                     Some((tab, address)) if *tab == doc.id => alive
@@ -867,10 +903,13 @@ fn run(
     backend: &CoreBackend,
     (space, tab): (&str, &str),
     folder: Option<&str>,
+    program: &TabProgram,
 ) -> crate::Result<sheprd_core_client::wire::Terminal> {
     let run = Run {
         cwd: folder,
         keep: true,
+        argv: &program.argv,
+        on: program.on.as_deref(),
         labels: labels(space, tab),
         ..Run::default()
     };

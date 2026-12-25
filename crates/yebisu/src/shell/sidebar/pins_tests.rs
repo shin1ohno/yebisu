@@ -111,3 +111,29 @@ fn issue_39_quick_changes_are_saved_one_at_a_time_and_end_with_the_last(
     assert_eq!(written, want);
     let _ = fs::remove_dir_all(root);
 }
+
+/// herdr-app #39: pins changed after a file that does not parse was read do
+/// not replace it: what it holds can still be saved by hand.
+#[gpui::test]
+fn issue_39_pins_changed_after_a_bad_read_do_not_replace_the_file(cx: &mut gpui::TestAppContext) {
+    let root = state_root("bad");
+    let file = root.join(FILE);
+    let bad = b"[{\"host\":\"a\"}]tail";
+    fs::create_dir_all(&root).unwrap_or_else(|e| panic!("{e}"));
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    cx.run_until_parked();
+    // The control: after a good read the same change is saved.
+    for (bytes, kept) in [(&b"[]"[..], false), (&bad[..], true)] {
+        fs::write(&file, bytes).unwrap_or_else(|e| panic!("{e}"));
+        view.update(cx, |this, cx| {
+            this.sidebar_pins_loaded(root.clone(), Pins::load(&root));
+            let pins = &this.shell.sidebar.pins;
+            pins.borrow_mut().toggle(numbered(1), "boot".into());
+            this.flush_sidebar_pins(cx);
+        });
+        cx.run_until_parked();
+        let now = fs::read(&file).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(now == bytes, kept, "{}", String::from_utf8_lossy(&now));
+    }
+    let _ = fs::remove_dir_all(root);
+}

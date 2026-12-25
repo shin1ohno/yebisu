@@ -123,6 +123,7 @@ impl Smoke {
         // Explicit Paste resumes input (docs/p8-contract.md, settled P8).
         self.terminal.input.fresh_gesture();
         self.flush_terminal();
+        self.shell.resume_offer.begun(&stamp.destination);
         if self.terminal.core_mode {
             self.paste_core(stamp.destination, image_only, cx);
             return;

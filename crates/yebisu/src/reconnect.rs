@@ -91,6 +91,7 @@ impl Smoke {
         // Outside it as well, so that early return cannot keep the display lit.
         self.keep_awake.lifecycle(phase);
         self.pane_map_lifecycle(phase);
+        self.mods_lifecycle(phase);
         // And so it cannot keep a port forward listening off screen.
         self.forwards_lifecycle(connections);
         if let Some(reopen) = entered.held {

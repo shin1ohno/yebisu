@@ -122,6 +122,7 @@ enum QAIds {
     static let bandImage = "qa.band.image"
     static let bandImageOnly = "qa.band.image-only"
     static let statusReconnect = "qa.status.reconnect"
+    static let terminalEmptyReconnect = "qa.terminal.empty-reconnect"
     static let footerHosts = "qa.footer.hosts"
     static let railHosts = "qa.rail.hosts"
     static let footerSettings = "qa.footer.settings"
@@ -236,6 +237,8 @@ enum QAIds {
     static let composeDiscard = "qa.compose.discard"
     static let menuCompose = "qa.menu.compose"
     static let hostMenuForward = "qa.host-menu.forward"
+    static let sidebarSpaceChanges = "qa.sidebar.space-changes"
+    static let changesClose = "qa.changes.close"
     // Option B: the touch-and-hold link card (SmokeQA+UrlTouch.swift).
     static let urlCard = "qa.url-card"
     static let urlCardOpen = "qa.url-card.open"

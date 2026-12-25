@@ -1,14 +1,20 @@
 //! The worker's read of its panes (N panes): one bounded wait per pass, on a
 //! live pane taken in turn; the others are drained without waiting, so an
 //! idle pass takes at most 8 ms however many panes the tab has.
-use super::active::Active;
-use crate::core::screen::Screen;
-use sheprd_backend::{SurfaceUpdate, Terminal as _};
+use super::{active::Active, failure, viewer::Viewer};
+use crate::core::{screen::Screen, store::Saved};
+use sheprd_backend::{Size, SurfaceUpdate, Terminal as _};
 use std::time::Duration;
 
 /// Reads every live pane once; true when a screen changed. An ended
-/// program is a new epoch (its pane closes after, `close_ended`).
-pub(super) fn drain(active: &mut Active, pass: &mut usize, epoch: &mut u64) -> crate::Result<bool> {
+/// program is a new epoch (its pane closes after, `close_ended`). A pane
+/// whose machine never paints is shown as not reachable.
+pub(super) fn drain(
+    active: &mut Active,
+    (saved, size): (&Saved, Size),
+    pass: &mut usize,
+    epoch: &mut u64,
+) -> crate::Result<bool> {
     let waiter = waiter(&active.screens, pass);
     let mut changed = false;
     for (index, (terminal, screen)) in active
@@ -25,7 +31,18 @@ pub(super) fn drain(active: &mut Active, pass: &mut usize, epoch: &mut u64) -> c
         } else {
             Duration::ZERO
         };
-        for update in terminal.next(wait)? {
+        let updates = match (terminal.next(wait), saved.ids.get(index)) {
+            (Ok(updates), _) => updates,
+            (Err(error), Some(id)) if failure::one_pane(id.as_str(), &error) => {
+                *terminal = Viewer::absent();
+                *screen = Screen::absent(id.as_str(), size);
+                *epoch += 1;
+                changed = true;
+                continue;
+            }
+            (Err(error), _) => return Err(error.into()),
+        };
+        for update in updates {
             if matches!(update, SurfaceUpdate::Ended(_)) {
                 *epoch += 1;
             }

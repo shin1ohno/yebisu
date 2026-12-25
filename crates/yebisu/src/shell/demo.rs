@@ -121,9 +121,10 @@ impl Smoke {
     /// The host that was shown before the demo, else the first in Hosts
     /// order that has a view behind it.
     fn host_after_demo(&self) -> Option<(String, HerdrKind)> {
-        let view = |host: &String, kind| match kind {
-            HerdrKind::Herdr1 => self.board.hidden.contains_key(host),
-            HerdrKind::Herdr2 => self.board.hidden_core.contains_key(host),
+        // A view the app opened by itself was never the person's choice.
+        let view = |host: &String, kind| {
+            let view = self.terminal_for(host, kind);
+            view.is_some_and(|view| !view.auto_connected)
         };
         let before = self.shell.demo.before.iter();
         let before = before.map(|entry| (&entry.host, entry.kind));
