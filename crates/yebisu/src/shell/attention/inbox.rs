@@ -267,20 +267,15 @@ impl Smoke {
             && room - dock_height(design, true) < TERMINAL
     }
 
-    /// Whether the terminal above the dock takes care of this question: it
-    /// wants words, or it was answered there and is gone from the screen,
-    /// which the host's next list of agents will say too.
+    /// Whether this question was answered in the terminal above the dock: it
+    /// is gone from the screen, as the host's next list of agents will say.
     fn is_answered_above(&mut self, card: &CardOf) -> bool {
-        let id = card.id();
-        let choices = card.to.ask.as_ref().map(|ask| ask.choices.len());
-        match choices {
-            None => false,
-            _ if !self.shows_agent(id) => false,
-            Some(0) => true,
-            Some(_) => self
-                .pad_shows(id)
-                .is_some_and(|above| above.question.choices.is_empty()),
-        }
+        let read = card.to.ask.as_ref();
+        read.is_some_and(|ask| !ask.choices.is_empty())
+            && self.shows_agent(card.id())
+            && self
+                .pad_shows(card.id())
+                .is_some_and(|above| above.question.choices.is_empty())
     }
 
     /// One question at a time under the terminal, `width` points wide. Its
@@ -297,6 +292,9 @@ impl Smoke {
         }
         let mut cards = self.listed_cards();
         cards.retain(|card| !self.is_answered_above(card));
+        let count = open(&cards);
+        // One that wants words still waits, but its place is the terminal.
+        cards.retain(|card| !wants_words(card) || !self.shows_agent(card.id()));
         let held = cards
             .iter()
             .rfind(|card| matches!(card.phase, Phase::Held(_)));
@@ -304,7 +302,6 @@ impl Smoke {
             Phase::Held(key) => Some(self.undo(card, key, &design, cx)),
             _ => None,
         });
-        let count = open(&cards);
         let next = cards.iter().position(|card| card.phase == Phase::Open);
         let card = cards.get(next.unwrap_or(0))?;
         let gap = metric::INLINE_GAP;
@@ -433,6 +430,12 @@ fn dock_height(design: &Design, sides: bool) -> f32 {
     };
     let head = if sides { gap } else { metric::TOUCH };
     head + 2. * metric::ROW_GAP + words + buttons + gap
+}
+
+/// Whether only its terminal takes the answer to this question.
+fn wants_words(card: &CardOf) -> bool {
+    let read = card.to.ask.as_ref();
+    read.is_some_and(|ask| ask.choices.is_empty())
 }
 
 /// How many cards still ask for an answer.

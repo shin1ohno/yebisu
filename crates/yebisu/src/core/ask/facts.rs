@@ -341,7 +341,7 @@ impl Ask {
         }
         let start = self.start?;
         let lines = &self.lines[self.question()];
-        if lines.iter().any(|line| hides(line)) {
+        if self.hidden || lines.iter().any(|line| hides(line)) {
             return None;
         }
         let parts = self.parts.iter().filter_map(|at| at.checked_sub(start));

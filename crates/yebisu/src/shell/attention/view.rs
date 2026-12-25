@@ -322,9 +322,20 @@ impl Smoke {
             facts.and_then(|facts| super::facts::Form::of(facts, design, room, expanded))
         {
             let more = self.more(card, &form.shown(), cx);
+            // The name comes first where both have no room.
+            let wide = room >= super::verbs::WIDE;
+            let (beside, below) = match wide {
+                true => (Some(place), None),
+                false => (None, Some(place_line(place))),
+            };
             return frame
                 .py(px(metric::ROW_GAP))
-                .child(words.child(head(Some(place))).child(form.draw(design)))
+                .child(
+                    words
+                        .child(head(beside))
+                        .children(below)
+                        .child(form.draw(design)),
+                )
                 .children(more.map(|more| div().flex().justify_end().child(more)))
                 .children(refused)
                 .children(self.answers(card, design, room, cx))

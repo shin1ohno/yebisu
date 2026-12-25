@@ -18,7 +18,7 @@ use gpui::{
 };
 
 /// From this width on all answers stand in one row.
-const WIDE: f32 = 420.;
+pub(super) const WIDE: f32 = 420.;
 /// The part of it that is for the first and for the last answer each.
 pub(in crate::shell) const END: f32 = 0.22;
 /// The most rows of a scope on a button beside another one.

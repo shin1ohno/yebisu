@@ -264,6 +264,10 @@ impl Smoke {
         };
         self.shell.pad.dimmed = !pad.live;
         let height = height + 2. * EDGE + MARK;
+        let most = self.shell.pad.most.take();
+        let most = most.filter(|(agent, size, _)| *agent == shown.agent && *size == (width, room));
+        let height = most.map_or(height, |(_, _, most)| most.max(height));
+        self.shell.pad.most = Some((shown.agent.clone(), (width, room), height));
         self.shell.pad.height = height;
         let agent = self.shell.advance.shown_name().unwrap_or_default();
         Some(

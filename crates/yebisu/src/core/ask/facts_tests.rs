@@ -153,6 +153,18 @@ fn a_program_that_hides_a_part_of_its_question_is_not_read() {
 }
 
 #[test]
+fn a_low_terminal_that_cuts_the_question_leaves_its_choices() {
+    // Drawn by the program in twelve rows.
+    let ask = read(include_str!("prompts/claude-low.txt"));
+    assert!(ask.hidden);
+    assert_eq!(ask.choices.len(), 4);
+    assert_eq!(ask.facts(), None);
+    // In ten rows it leaves out options too.
+    let lower = read(include_str!("prompts/claude-lower.txt"));
+    assert!(lower.choices.is_empty());
+}
+
+#[test]
 fn only_permission_prompts_have_facts() {
     for screen in [
         include_str!("prompts/claude-choice.txt"),

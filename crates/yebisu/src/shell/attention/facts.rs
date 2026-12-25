@@ -81,6 +81,8 @@ pub(super) struct Form {
     facts: Facts,
     /// How many of the notes are shown; the others are counted on the card.
     notes: usize,
+    /// The card has room for two things in one line.
+    wide: bool,
 }
 
 /// The size of what stands around a subject and on the answers of a question
@@ -124,7 +126,8 @@ impl Form {
             used <= most
         };
         let notes = facts.notes.iter().take_while(fits).count();
-        Some(Self { facts, notes })
+        let wide = room >= super::verbs::WIDE;
+        Some(Self { facts, notes, wide })
     }
 
     /// How much of the question this is, as `Ask::shown` counts it.
@@ -173,9 +176,17 @@ impl Form {
         };
         let mark = risk.map(mark);
         let verb = match &facts.place {
-            Some(folder) => format!("{} in {folder}", facts.verb),
-            None => facts.verb.to_owned(),
+            Some(folder) if self.wide => format!("{} in {folder}", facts.verb),
+            _ => facts.verb.to_owned(),
         };
+        // A folder that breaks in the middle is hard to know again.
+        let folder = facts.place.as_ref().filter(|_| !self.wide);
+        let folder = folder.map(|folder| {
+            div()
+                .w_full()
+                .text_points(design.question_size)
+                .child(format!("in {folder}"))
+        });
         let verb = div()
             .flex()
             .items_center()
@@ -208,6 +219,7 @@ impl Form {
             .w_full()
             .children(notes(false))
             .child(verb)
+            .children(folder)
             .child(subject)
             .children(notes(true))
     }

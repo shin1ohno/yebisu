@@ -366,8 +366,14 @@ fn whole(screen: &Screen) -> String {
     text.filter(|c| !c.is_whitespace()).collect()
 }
 
+/// What a card may answer. A question of which its terminal hides a part is
+/// answered there: nobody can read all of it from here.
 fn ask(frame: &FrameData) -> Ask {
-    parse::parse(&rows(frame), usize::from(frame.width))
+    let mut ask = parse::parse(&rows(frame), usize::from(frame.width));
+    if ask.hidden {
+        ask.choices.clear();
+    }
+    ask
 }
 
 /// The lines of a frame as text: rows the terminal wrapped are one line, and

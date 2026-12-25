@@ -70,6 +70,10 @@ pub(crate) struct PadState {
     sent: Option<Sent>,
     /// The room the pad took last; it is kept while a screen is awaited.
     height: f32,
+    /// The most it took for this agent in a column of this size. A lower
+    /// terminal shows less of a question; a pad that shrank for it would make
+    /// the terminal higher again, and so on without an end.
+    most: Option<(AgentIdentity, (f32, f32), f32)>,
     /// The last frame drew the buttons as off.
     dimmed: bool,
 }

@@ -74,6 +74,8 @@ pub(crate) struct Ask {
     /// which programs set apart what they ask about.
     pub(crate) parts: Vec<usize>,
     pub(crate) choices: Vec<Choice>,
+    /// The program says that lines above these did not fit its terminal.
+    pub(crate) hidden: bool,
 }
 
 /// What a card of some height shows of a question.
@@ -338,6 +340,15 @@ fn entry(row: &Row, letters: bool) -> Option<Entry> {
 fn scrolled(row: &Row) -> bool {
     let words = row.text.strip_prefix(['↑', '↓', '⌄', '⌃']);
     words.is_some_and(|words| words.trim_start().starts_with(|c: char| c.is_ascii_digit()))
+        && !hides(row)
+}
+
+/// `↑ 3 more lines`: what stands above the menu is not all of the question.
+fn hides(row: &Row) -> bool {
+    let words = row.text.strip_prefix('↑').unwrap_or_default().trim();
+    let count = words.strip_suffix(" more lines");
+    let count = count.or_else(|| words.strip_suffix(" more line"));
+    count.is_some_and(|count| !count.is_empty() && count.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// The one menu of the screen: options in one column around the only
@@ -582,5 +593,6 @@ pub(crate) fn parse(screen: &[String], columns: usize) -> Ask {
             .collect(),
         lines: lines.split_off(skip),
         choices,
+        hidden: rows[end..].iter().any(hides),
     }
 }
