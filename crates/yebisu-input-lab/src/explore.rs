@@ -23,6 +23,9 @@ pub enum Group {
     Held,
     /// Return, Escape, Delete, arrows, Control chords.
     Keys,
+    /// The program asks for key releases from the start, and can change its
+    /// mind.
+    Releases,
     Accent,
     /// An input source that composes.
     Compose,
@@ -43,9 +46,10 @@ pub enum Group {
 }
 
 impl Group {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::Held,
         Self::Keys,
+        Self::Releases,
         Self::Accent,
         Self::Compose,
         Self::Soft,
@@ -69,6 +73,7 @@ impl Group {
                 | Key::Interrupt
                 | Key::Control,
             ) => Self::Keys,
+            Step::ReportAll => Self::Releases,
             Step::Press(Key::Accent) => Self::Accent,
             Step::SwitchSource
             | Step::Accept
@@ -110,6 +115,13 @@ pub struct Scope {
 }
 
 impl Scope {
+    /// The state the search begins in.
+    pub fn start<M: Machine>(&self) -> Sim<M> {
+        let mut app = self.app.clone();
+        app.report_all |= self.groups.contains(&Group::Releases);
+        app.reported |= app.report_all;
+        Sim::new(app, self.timing)
+    }
     fn allows(&self, step: Step) -> bool {
         let opens = match step {
             Step::TapOpen(surface) | Step::Press(Key::Open(surface)) => {
@@ -202,7 +214,7 @@ pub fn explore<M: Machine + Sync>(scope: &Scope, threads: usize) -> Found {
     let mut seen = vec![HashSet::new(); SHARDS];
     // Parent and step of every state, to spell out a path.
     let mut from: Vec<(usize, Option<Step>)> = vec![(0, None)];
-    let start = Sim::<M>::new(scope.app.clone(), scope.timing);
+    let start = scope.start::<M>();
     let key = hash(&start);
     seen[(key % SHARDS as u64) as usize].insert(key);
     let mut layer = vec![Node {
