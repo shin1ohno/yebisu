@@ -154,6 +154,40 @@ fn issue_1110_output_over_the_selection_under_the_finger_quotes_nothing(cx: &mut
     }
 }
 
+/// The second tap of a double tap lands beside the sheet that the first one
+/// opened, or on a button of it. Later taps there work.
+#[gpui::test]
+fn issue_1110_a_double_tap_on_quote_leaves_the_sheet_open_with_one_quote(cx: &mut TestAppContext) {
+    for button in [None, Some("compose-send")] {
+        let (view, cx, wire) = showing(cx, "quote-double", &[(5, "done")]);
+        drag(&view, cx, (0, 5), (3, 5));
+        cx.executor().advance_clock(Duration::from_millis(400));
+        cx.run_until_parked();
+        let at = |cx: &mut VisualTestContext, name| {
+            cx.debug_bounds(name)
+                .unwrap_or_else(|| panic!("{name} is not drawn"))
+                .center()
+        };
+        let quote = at(cx, "edit-bar-quote");
+        let press = |cx: &mut VisualTestContext, id, at| {
+            touch(cx, id, TouchPhase::Started, at);
+            touch(cx, id, TouchPhase::Ended, at);
+            cx.executor().advance_clock(Duration::from_millis(100));
+            cx.run_until_parked();
+        };
+        press(cx, 7, quote);
+        let second = button.map_or(quote, |name| at(cx, name));
+        press(cx, 8, second);
+        assert!(is_open(&view, cx), "{button:?}: the second tap");
+        assert_draft(&view, cx, "> done\n\n");
+        assert_eq!(received(&view, cx, &wire), []);
+        cx.executor().advance_clock(Duration::from_millis(400));
+        cx.run_until_parked();
+        press(cx, 9, second);
+        assert!(!is_open(&view, cx), "{button:?}: a tap of its own");
+    }
+}
+
 /// The menu has the row while the bar shows its button, and for the highlight
 /// that a sheet leaves, which has no bar.
 #[gpui::test]
