@@ -1,0 +1,389 @@
+//! `yebisu://` links (parity #1826) on a view whose private Herdr 2 core runs
+//! `t1` and `t2`: what one may move, and all it may not do.
+use super::{DeepLink, Inbox, WAIT, parse, written};
+use crate::{
+    app::Smoke,
+    core::Command,
+    palette::tests::support::connected,
+    shell::{HerdrKind, sidebar::AgentIdentity},
+};
+use gpui::{Entity, TestAppContext, VisualTestContext};
+use std::time::{Duration, Instant};
+
+const HOST: &str = "private-core";
+
+fn focused(this: &Smoke) -> Option<String> {
+    let snapshot = this.terminal.live.snapshot.as_ref()?;
+    snapshot.focused_pane_id.clone()
+}
+
+fn wait_focused(view: &Entity<Smoke>, cx: &mut VisualTestContext, address: &str) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        cx.run_until_parked();
+        let now = view.update(cx, |this, cx| {
+            this.poll_terminal(cx);
+            focused(this)
+        });
+        if now.as_deref() == Some(address) {
+            return;
+        }
+        assert!(Instant::now() < deadline, "{address}: still {now:?}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// What the core's last list says it runs, `(address, name)`.
+fn list(this: &Smoke, terminals: &[(&str, Option<&str>)]) {
+    let listed: Vec<_> = terminals
+        .iter()
+        .map(|(address, name)| {
+            serde_json::from_value(serde_json::json!({
+                "address": address, "name": name, "state": "live",
+                // What a program calls itself is no name to be found by.
+                "title": "titled",
+            }))
+            .unwrap_or_else(|error| panic!("{error}"))
+        })
+        .collect();
+    let Some(core) = this.terminal.core.as_ref() else {
+        panic!("no core");
+    };
+    core.statuses_mailbox().publish_list(&listed);
+}
+
+/// The view with `t1` in front, `t2` named "review", and two saved hosts, of
+/// which only the first is connected.
+fn ready(
+    cx: &mut TestAppContext,
+) -> (
+    Entity<Smoke>,
+    &mut VisualTestContext,
+    crate::palette::tests::support::Wire,
+) {
+    let (view, cx, wire) = connected(cx, true);
+    view.update(cx, |this, _| {
+        this.setup.hosts = vec![HOST.into(), "me@other.example".into()];
+        this.setup.loaded = true;
+        list(this, &[("t1", None), ("t2", Some("review"))]);
+    });
+    // Both have a tab, as a person opened them.
+    for address in ["t2", "t1"] {
+        view.update(cx, |this, _| {
+            this.try_core_command(Command::FocusAddress(address.into()))
+                .unwrap_or_else(|error| panic!("{error}"));
+        });
+        wait_focused(&view, cx, address);
+    }
+    (view, cx, wire)
+}
+
+/// Hands `url` over as the system does and polls once.
+fn deliver(view: &Entity<Smoke>, cx: &mut VisualTestContext, url: &str) -> String {
+    let url = url.to_owned();
+    view.update(cx, |this, cx| {
+        this.notifications.set_status("");
+        let inbox = Inbox::default();
+        this.deep_links.receive(Some(inbox.clone()));
+        inbox.put(vec!["yebisu://open?machine=x&terminal=y".into(), url]);
+        this.poll_deep_link(cx);
+        this.notifications.visible_status().to_owned()
+    })
+}
+
+/// Every host the view holds a connection or a dial for.
+fn dialled(this: &Smoke) -> Vec<String> {
+    let mut hosts: Vec<_> = this
+        .board
+        .hidden
+        .keys()
+        .chain(this.board.hidden_core.keys())
+        .cloned()
+        .collect();
+    hosts.push(this.terminal.reconnect.target.clone());
+    hosts.retain(|host| !host.is_empty());
+    hosts
+}
+
+#[gpui::test]
+fn issue_1826_a_link_shows_the_terminal_it_names(cx: &mut TestAppContext) {
+    let (view, cx, wire) = ready(cx);
+    let said = deliver(
+        &view,
+        cx,
+        "yebisu://open?machine=private-core&terminal=review",
+    );
+    assert_eq!(said, "");
+    wait_focused(&view, cx, "t2");
+    deliver(&view, cx, "yebisu://open?machine=private-core&terminal=t1");
+    wait_focused(&view, cx, "t1");
+    let mut typed = String::new();
+    wire.drain_text(&mut typed);
+    assert_eq!(typed, "", "a link typed");
+}
+
+#[gpui::test]
+fn issue_1826_a_link_that_leads_nowhere_changes_nothing(cx: &mut TestAppContext) {
+    let (view, cx, wire) = ready(cx);
+    let before = view.read_with(cx, |this, _| dialled(this));
+    let link = |rest: &str| format!("yebisu://open?{rest}");
+    for (url, want) in [
+        (
+            link("machine=nohost&terminal=t2"),
+            "Link not opened: no saved host is named nohost",
+        ),
+        (
+            link("machine=private-core&terminal=t99"),
+            "Link not opened: no terminal t99 on private-core",
+        ),
+        // Saved, but not connected: a link never connects it.
+        (
+            link("machine=other&terminal=t2"),
+            "Link not opened: other is not connected; open the link again when it is",
+        ),
+        // Another session of a connected host would need a connection too.
+        (
+            link("machine=private-core&session=space-7&terminal=t2"),
+            "Link not opened: no terminal t2 on private-core",
+        ),
+        (
+            link("machine=private-core&terminal=titled"),
+            "Link not opened: no terminal titled on private-core",
+        ),
+        (
+            link("machine=private-core%0A&terminal=t2"),
+            "Link not opened: it is not a link yebisu made",
+        ),
+        (
+            "yebisu://run?machine=private-core&terminal=t2".into(),
+            "Link not opened: it is not a link yebisu made",
+        ),
+    ] {
+        assert_eq!(deliver(&view, cx, &url), want, "{url}");
+    }
+    // Two terminals of one name: none is guessed.
+    view.update(cx, |this, _| {
+        list(this, &[("t1", Some("review")), ("t2", Some("review"))]);
+    });
+    assert_eq!(
+        deliver(&view, cx, &link("machine=private-core&terminal=review")),
+        "Link not opened: more than one terminal is named review on private-core"
+    );
+    // A panel is open: it keeps what the person is doing there.
+    view.update(cx, |this, _| this.settings_modal = true);
+    assert_eq!(
+        deliver(&view, cx, &link("machine=private-core&terminal=t2")),
+        "Link not opened: close the open panel first"
+    );
+    view.update(cx, |this, _| this.settings_modal = false);
+    // The worker did nothing for any of them.
+    for _ in 0..20 {
+        view.update(cx, |this, cx| {
+            this.poll_deep_link(cx);
+            this.poll_terminal(cx);
+        });
+        cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    view.read_with(cx, |this, _| {
+        assert_eq!(focused(this).as_deref(), Some("t1"), "the view moved");
+        assert_eq!(dialled(this), before, "a link dialled");
+    });
+    let mut typed = String::new();
+    wire.drain_text(&mut typed);
+    assert_eq!(typed, "");
+}
+
+/// A link that started the app waits for its host to connect on its own, and
+/// gives up; it never takes a connected view away later.
+#[gpui::test]
+fn issue_1826_a_link_waits_only_while_nothing_can_be_typed_in(cx: &mut TestAppContext) {
+    let (view, cx, _wire) = ready(cx);
+    let start = Instant::now();
+    let url = "yebisu://open?machine=private-core&terminal=review";
+    let poll = |view: &Entity<Smoke>, cx: &mut VisualTestContext, after: Duration| {
+        view.update(cx, |this, cx| {
+            this.poll_deep_link_at(start + after, cx);
+            (
+                this.deep_links.waiting.is_some(),
+                this.notifications.visible_status().to_owned(),
+            )
+        })
+    };
+    let connect = |view: &Entity<Smoke>, cx: &mut VisualTestContext, on: bool| {
+        view.update(cx, |this, _| {
+            this.terminal.live.connected = on;
+            this.notifications.set_status("");
+        });
+    };
+    let hand_over = |view: &Entity<Smoke>, cx: &mut VisualTestContext| {
+        view.update(cx, |this, _| this.deep_links.arrived.put(vec![url.into()]));
+    };
+    // Before the saved hosts are read the link is not looked at.
+    view.update(cx, |this, _| this.setup.loaded = false);
+    connect(&view, cx, false);
+    hand_over(&view, cx);
+    assert_eq!(poll(&view, cx, Duration::ZERO), (false, String::new()));
+    view.update(cx, |this, _| this.setup.loaded = true);
+    assert_eq!(poll(&view, cx, Duration::ZERO), (true, String::new()));
+    let missed =
+        "Link not opened: private-core is not connected; open the link again when it is".to_owned();
+    assert_eq!(poll(&view, cx, WAIT), (false, missed), "waited on");
+    // Connected in time: it goes there.
+    connect(&view, cx, false);
+    hand_over(&view, cx);
+    assert!(poll(&view, cx, Duration::ZERO).0);
+    connect(&view, cx, true);
+    assert_eq!(poll(&view, cx, WAIT / 2), (false, String::new()));
+    wait_focused(&view, cx, "t2");
+}
+
+/// The host is connected but has not listed its terminals: the link waits for
+/// the list, and says what is wrong when none comes.
+#[gpui::test]
+fn issue_1826_a_link_waits_for_the_list_of_terminals(cx: &mut TestAppContext) {
+    let (view, cx, _wire) = ready(cx);
+    let url = "yebisu://open?machine=private-core&terminal=review";
+    let start = Instant::now();
+    view.update(cx, |this, cx| {
+        if let Some(core) = this.terminal.core.as_ref() {
+            core.statuses_mailbox().clear();
+        }
+        this.deep_links.arrived.put(vec![url.into()]);
+        this.poll_deep_link_at(start, cx);
+        assert!(this.deep_links.waiting.is_some(), "given up at once");
+        list(this, &[("t1", None), ("t2", Some("review"))]);
+        this.poll_deep_link_at(start, cx);
+    });
+    wait_focused(&view, cx, "t2");
+}
+
+/// The tabs come after the terminals: until then none is said to have no tab.
+#[gpui::test]
+fn issue_1826_a_link_waits_for_the_list_of_tabs(cx: &mut TestAppContext) {
+    let (view, cx, _wire) = ready(cx);
+    let url = "yebisu://open?machine=private-core&terminal=review";
+    let start = Instant::now();
+    view.update(cx, |this, cx| {
+        let epoch = this.terminal.live.input_epoch;
+        let core = this.terminal.core.as_ref();
+        let core = core.unwrap_or_else(|| panic!("no core"));
+        let rows = core.sessions(epoch);
+        assert!(!rows.is_empty());
+        core.publish_sessions(epoch, Vec::new());
+        this.deep_links.arrived.put(vec![url.into()]);
+        this.poll_deep_link_at(start, cx);
+        assert!(this.deep_links.waiting.is_some(), "given up at once");
+        let core = this.terminal.core.as_ref();
+        core.unwrap_or_else(|| panic!("no core"))
+            .publish_sessions(epoch, rows);
+        this.poll_deep_link_at(start, cx);
+    });
+    wait_focused(&view, cx, "t2");
+}
+
+/// A terminal in no tab would get one: a link changes no layout.
+#[gpui::test]
+fn issue_1826_a_link_makes_no_tab(cx: &mut TestAppContext) {
+    let (view, cx, _wire) = ready(cx);
+    view.update(cx, |this, _| {
+        list(this, &[("t1", None), ("t77", Some("loose"))]);
+    });
+    for terminal in ["loose", "t77"] {
+        let url = format!("yebisu://open?machine=private-core&terminal={terminal}");
+        let said = deliver(&view, cx, &url);
+        assert!(said.contains("is in no tab"), "{said}");
+    }
+}
+
+/// Copy Link gives a link that leads back: names where they are clear, and
+/// nothing for a host that is not saved.
+#[gpui::test]
+fn issue_1826_copy_link_leads_back_to_its_row(cx: &mut TestAppContext) {
+    let (view, cx, _wire) = ready(cx);
+    let row = |pane: &str| AgentIdentity {
+        host: HOST.into(),
+        kind: HerdrKind::Herdr2,
+        pane: pane.into(),
+    };
+    view.update(cx, |this, cx| {
+        this.copy_deep_link(&row("t2"), cx);
+    });
+    let copied = cx
+        .read_from_clipboard()
+        .and_then(|item| item.text())
+        .unwrap_or_default();
+    assert_eq!(copied, "yebisu://open?machine=private-core&terminal=review");
+    deliver(&view, cx, &copied);
+    wait_focused(&view, cx, "t2");
+    view.update(cx, |this, _| {
+        let link = |this: &Smoke, pane| this.deep_link_to(&row(pane));
+        assert_eq!(
+            link(this, "t1").as_deref(),
+            Some("yebisu://open?machine=private-core&terminal=t1")
+        );
+        assert_eq!(
+            link(this, "space-7\0t1").as_deref(),
+            Some("yebisu://open?machine=private-core&session=space-7&terminal=t1")
+        );
+        // A name two terminals share is no way back.
+        list(this, &[("t1", Some("review")), ("t2", Some("review"))]);
+        assert_eq!(
+            link(this, "t2").as_deref(),
+            Some("yebisu://open?machine=private-core&terminal=t2")
+        );
+        this.setup.hosts.clear();
+        assert_eq!(link(this, "t2"), None);
+    });
+}
+
+#[test]
+fn issue_1826_a_link_is_read_as_untrusted_text() {
+    let link = DeepLink {
+        machine: "studio 日本 & more".into(),
+        session: None,
+        terminal: "box/t7=%".into(),
+    };
+    assert_eq!(parse(&written(&link)), Some(link.clone()));
+    let session = DeepLink {
+        session: Some("space-7".into()),
+        ..link
+    };
+    assert_eq!(parse(&written(&session)), Some(session));
+    let long = format!("yebisu://open?machine=a&terminal={}", "x".repeat(257));
+    let longer = format!(
+        "yebisu://open?machine=a&terminal=b&note={}",
+        "x".repeat(2048)
+    );
+    for refused in [
+        "",
+        "yebisu:",
+        "yebisu://open",
+        "yebisu://open?",
+        "yebisu://open?machine=a",
+        "yebisu://open?machine=&terminal=b",
+        "yebisu://open?machine=a&terminal=%20",
+        "yebisu://open?machine=a&machine=b&terminal=c",
+        "yebisu://open?machine=a&terminal=b%00",
+        "yebisu://open?machine=a&terminal=b%0d",
+        "yebisu://open?machine=a&terminal=%E2%80%AEb",
+        "yebisu://open?machine=a&terminal=%ff",
+        "yebisu://opens?machine=a&terminal=b",
+        "herdr://open?machine=a&terminal=b",
+        "https://yebisu/open?machine=a&terminal=b",
+        "日本語日本語日本語",
+        &long,
+        &longer,
+    ] {
+        assert_eq!(parse(refused), None, "{refused:?}");
+    }
+    // What else a link says is not read.
+    assert_eq!(
+        parse("YEBISU://open?machine=a&terminal=b&type=rm%20-rf&connect=1"),
+        Some(DeepLink {
+            machine: "a".into(),
+            session: None,
+            terminal: "b".into(),
+        })
+    );
+}

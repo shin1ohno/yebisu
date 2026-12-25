@@ -401,7 +401,7 @@ impl Smoke {
                     ))
                     .child(rule()),
                 ColumnSlot::FindBar => column.children(
-                    self.render_find_bar(cx)
+                    self.render_find_bar(false, cx)
                         .map(|bar| div().flex_none().w(px(beside_dock)).child(bar)),
                 ),
                 // The edit bar is absolute (edit_bar.rs): placed inside the

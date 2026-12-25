@@ -52,23 +52,28 @@ pub(crate) const WAITING: &str = "Wait for the last rename";
 /// What a rename names, by its Herdr 1 id.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum RenameObject {
+    /// A group of spaces, which only this iPad knows (#1136).
+    Group(u64),
     Pane(String),
     Space(String),
     Tab(String),
 }
 
 impl RenameObject {
-    pub(crate) fn method(&self) -> Method {
+    /// The host's method; `None` for a name no host holds.
+    pub(crate) fn method(&self) -> Option<Method> {
         match self {
-            Self::Pane(_) => Method::PaneRename,
-            Self::Space(_) => Method::WorkspaceRename,
-            Self::Tab(_) => Method::TabRename,
+            Self::Group(_) => None,
+            Self::Pane(_) => Some(Method::PaneRename),
+            Self::Space(_) => Some(Method::WorkspaceRename),
+            Self::Tab(_) => Some(Method::TabRename),
         }
     }
 
     /// The request's parameters (herdr-gpui's own senders' shape).
     pub(crate) fn params(&self, label: &str) -> serde_json::Value {
         match self {
+            Self::Group(_) => serde_json::Value::Null,
             Self::Pane(id) => serde_json::json!({ "pane_id": id, "label": label }),
             Self::Space(id) => serde_json::json!({ "workspace_id": id, "label": label }),
             Self::Tab(id) => serde_json::json!({ "tab_id": id, "label": label }),
@@ -82,6 +87,7 @@ impl RenameObject {
 
     pub(crate) fn closed_text(&self) -> &'static str {
         match self {
+            Self::Group(_) => super::space_groups::GONE,
             Self::Pane(_) => "This pane was closed.",
             Self::Space(_) => "This space was closed.",
             Self::Tab(_) => "This tab was closed.",
@@ -90,6 +96,7 @@ impl RenameObject {
 
     pub(crate) fn exists_in(&self, snapshot: &ClientShellSnapshot) -> bool {
         match self {
+            Self::Group(_) => false,
             Self::Pane(id) => snapshot.panes.iter().any(|p| &p.pane_id == id),
             Self::Space(id) => snapshot.workspaces.iter().any(|w| &w.workspace_id == id),
             Self::Tab(id) => snapshot.tabs.iter().any(|t| &t.tab_id == id),
@@ -99,6 +106,7 @@ impl RenameObject {
     /// The name the host holds now: the field's initial text.
     pub(crate) fn host_name(&self, snapshot: &ClientShellSnapshot) -> String {
         match self {
+            Self::Group(_) => String::new(),
             Self::Pane(id) => snapshot
                 .panes
                 .iter()
@@ -124,6 +132,7 @@ impl RenameObject {
     /// The field's spoken name: "Rename space session-search".
     pub(crate) fn accessibility_label(&self, snapshot: &ClientShellSnapshot) -> String {
         match self {
+            Self::Group(_) => "Rename group".into(),
             Self::Pane(_) => format!("Rename pane {}", self.host_name(snapshot)),
             Self::Space(_) => format!("Rename space {}", self.host_name(snapshot)),
             Self::Tab(id) => {
@@ -142,6 +151,7 @@ impl RenameObject {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum RenameAnchor {
     AgentRow,
+    GroupRow,
     PaneChip,
     RailHeader,
     SpaceRow,
@@ -434,6 +444,9 @@ impl Smoke {
         if self.find.is_some() {
             return Some(FIND_OPEN);
         }
+        if let RenameObject::Group(id) = target.object {
+            return self.group_rename_unavailable(id);
+        }
         if target.kind == HerdrKind::Herdr2 {
             return self.herdr2_rename_unavailable(target);
         }
@@ -455,7 +468,8 @@ impl Smoke {
         if shown.boot_id != target.boot || !target.object.exists_in(shown) {
             return Some(target.object.closed_text());
         }
-        if !target.object.method().advertised_in(&live.methods) {
+        let method = target.object.method();
+        if !method.is_some_and(|method| method.advertised_in(&live.methods)) {
             return Some(NO_METHOD);
         }
         if self
@@ -527,6 +541,32 @@ impl Smoke {
         self.handoff.select_mode = false;
     }
 
+    /// The field's first text and its spoken name; `None` when `target` is
+    /// gone.
+    fn field_text(&self, target: &RenameTarget) -> Option<(String, String)> {
+        if let RenameObject::Group(id) = target.object {
+            let name = self.shell.sidebar.groups.name(id)?;
+            let spoken = format!("Rename group {name}");
+            return Some((name, spoken));
+        }
+        let shown = snapshot(&self.terminal.live)?;
+        // Herdr 2's names are the document's (`herdr2.rs`), not the
+        // synthesized snapshot's, which holds no spaces or tabs.
+        Some(match target.kind {
+            HerdrKind::Herdr2 => {
+                let doc = self.doc_names().filter(|doc| doc.holds(&target.object))?;
+                (
+                    doc.name(&target.object),
+                    doc.accessibility_label(&target.object),
+                )
+            }
+            HerdrKind::Herdr1 => (
+                target.object.host_name(shown),
+                target.object.accessibility_label(shown),
+            ),
+        })
+    }
+
     /// Presents the field over `placed` (deferred out of the render that
     /// first drew the anchor).
     pub(crate) fn present_rename(
@@ -547,29 +587,11 @@ impl Smoke {
         };
         let target = session.target.clone();
         let anchor = session.anchor;
-        let Some(shown) = snapshot(&self.terminal.live) else {
+        let Some((text, accessibility_label)) = self.field_text(&target) else {
             self.end_rename(id, Some(target.object.closed_text()), cx);
             return;
         };
         let (font_size, font_weight) = slot::font(anchor);
-        // Herdr 2's names are the document's (`herdr2.rs`), not the
-        // synthesized snapshot's, which holds no spaces or tabs.
-        let (text, accessibility_label) = match target.kind {
-            HerdrKind::Herdr2 => {
-                let Some(doc) = self.doc_names().filter(|doc| doc.holds(&target.object)) else {
-                    self.end_rename(id, Some(target.object.closed_text()), cx);
-                    return;
-                };
-                (
-                    doc.name(&target.object),
-                    doc.accessibility_label(&target.object),
-                )
-            }
-            HerdrKind::Herdr1 => (
-                target.object.host_name(shown),
-                target.object.accessibility_label(shown),
-            ),
-        };
         let request = FieldRequest {
             frame: placed.frame,
             clip: placed.clip,
@@ -651,14 +673,10 @@ impl Smoke {
                 // against the new connection before anything is sent (#270).
                 let refused = if !first {
                     None
-                } else if self.terminal.reconnect.target
-                    != self
-                        .shell
-                        .rename
-                        .session
-                        .as_ref()
-                        .map_or("", |s| &s.target.host)
-                {
+                } else if self.shell.rename.session.as_ref().is_some_and(|s| {
+                    !matches!(s.target.object, RenameObject::Group(_))
+                        && s.target.host != self.terminal.reconnect.target
+                }) {
                     Some(DISCONNECTED)
                 } else {
                     match self.rebind_rename() {

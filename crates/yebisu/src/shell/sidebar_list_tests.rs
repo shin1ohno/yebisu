@@ -40,6 +40,7 @@ fn shape(rows: &[ListRow]) -> Vec<String> {
                 forward.host
             ),
             ListRow::Machine(row) => format!("  machine {} on {}", row.name(), row.host),
+            ListRow::Group(group) => format!("  group {} on {}", group.name, group.host),
         })
         .collect()
 }

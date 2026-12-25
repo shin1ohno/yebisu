@@ -52,6 +52,7 @@ pub(crate) struct LongPressMenu {
 impl Smoke {
     /// Opens the long-press menu of `row`.
     pub(crate) fn sidebar_long_press(&mut self, row: PressedRow, at: Point<Pixels>) {
+        self.press_space_row(&row);
         self.shell.sidebar.agent_menu = None;
         self.shell.sidebar.close_confirm = None;
         let state = self.menu_chrome_state();
@@ -216,6 +217,7 @@ impl Smoke {
             list = list.children(self.host_menu_forwards(host, cx));
         }
         list = list.children(self.space_terminals_item(&menu, cx));
+        list = list.children(self.space_group_item(menu.at, cx));
         Some(
             deferred(anchored().position(menu.at).snap_to_window().child(list))
                 .with_priority(1)

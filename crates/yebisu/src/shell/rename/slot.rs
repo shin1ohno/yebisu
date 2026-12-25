@@ -111,6 +111,7 @@ pub(crate) fn font(anchor: RenameAnchor) -> (f32, f32) {
     let bold = |w: gpui::FontWeight| if w.0 >= weight::SEMIBOLD.0 { 0.4 } else { 0.0 };
     let (points, weight) = match anchor {
         RenameAnchor::SpaceRow | RenameAnchor::AgentRow => (text::NAME, 0.0),
+        RenameAnchor::GroupRow => (text::NAME, bold(weight::SEMIBOLD)),
         RenameAnchor::TabLabel => (text::BASE, 0.0),
         RenameAnchor::RailHeader => (text::BASE, bold(weight::SEMIBOLD)),
         RenameAnchor::PaneChip => (text::NAME, bold(weight::BOLD)),
@@ -191,7 +192,8 @@ impl Smoke {
             return None;
         }
         // Another selected host: the field's object is not drawn any more.
-        if self.terminal.reconnect.target != session.target.host {
+        let group = matches!(session.target.object, RenameObject::Group(_));
+        if !group && self.terminal.reconnect.target != session.target.host {
             return Some(Step::Close(super::DISCONNECTED));
         }
         match self.rebind_rename() {
@@ -213,6 +215,8 @@ impl Smoke {
         let herdr2 = session.target.kind == crate::shell::HerdrKind::Herdr2;
         let live = &self.terminal.live;
         let gone = match snapshot(live) {
+            // `rebind_rename` checked the group.
+            _ if group => None,
             None => return Some(Step::Wait),
             Some(s) if s.boot_id != session.target.boot => Some(object.closed_text()),
             Some(_) if herdr2 => (!self.doc_names().is_some_and(|doc| doc.holds(&object)))
@@ -274,10 +278,12 @@ impl Smoke {
     /// A sidebar row whose field is (partly) outside the list's visible
     /// area, a docked keyboard's included, scrolls the list to show it.
     fn reveal_rename_row(&mut self, placed: Placed) {
-        let in_sidebar =
-            self.shell.rename.session.as_ref().is_some_and(|s| {
-                matches!(s.anchor, RenameAnchor::SpaceRow | RenameAnchor::AgentRow)
-            });
+        let in_sidebar = self.shell.rename.session.as_ref().is_some_and(|s| {
+            matches!(
+                s.anchor,
+                RenameAnchor::SpaceRow | RenameAnchor::AgentRow | RenameAnchor::GroupRow
+            )
+        });
         let Some(clip) = placed.clip.filter(|_| in_sidebar) else {
             return;
         };

@@ -289,3 +289,25 @@ fn issue_1018_a_saved_margin_is_there_after_a_restart(cx: &mut TestAppContext) {
     drop(view);
     std::fs::remove_dir_all(root).unwrap_or_else(|error| panic!("{error}"));
 }
+
+#[gpui::test]
+fn issue_943_clear_after_copy_is_there_after_a_restart(cx: &mut TestAppContext) {
+    let root = store("saved-clear");
+    std::fs::create_dir_all(&root).unwrap_or_else(|error| panic!("{error}"));
+    let saved = serde_json::json!({
+        "version": 1,
+        "language": "en-US",
+        "compact": false,
+        "terminal_priority": false,
+        "board_hidden": false,
+        "after_copy": "clear",
+    });
+    std::fs::write(root.join("yebisu-settings.json"), saved.to_string())
+        .unwrap_or_else(|error| panic!("{error}"));
+    let host = SettingsHost::open(root.clone()).unwrap_or_else(|error| panic!("{error}"));
+    let (view, cx) = open_sheet(cx, Some(host));
+    wait_for_save(&view, cx);
+    assert!(view.read_with(cx, |this, _| this.handoff.clear_after_copy));
+    drop(view);
+    std::fs::remove_dir_all(root).unwrap_or_else(|error| panic!("{error}"));
+}

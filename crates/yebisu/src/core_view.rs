@@ -309,6 +309,7 @@ impl Smoke {
     }
 
     pub(crate) fn try_core_command(&mut self, command: Command) -> crate::Result<()> {
+        self.find_jump = None;
         self.input_transition(|this| {
             // A question about a close holds the keys, not the app's commands.
             let blocked = this.input_modal() && this.key_owner() != KeyOwner::CloseQuestion;

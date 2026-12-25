@@ -230,6 +230,28 @@ impl Smoke {
             }))
             .children(crate::qa_ax::mark(crate::qa_ax::ids::RAIL_INBOX, "Inbox"))
             .on_click(cx.listener(|this, _, _, cx| this.open_inbox_from_rail(cx)));
+        let hosts = rail_button("rail-hosts", "Hosts", RailIcon::Hosts, true)
+            .on_click(cx.listener(|this, _, window, cx| {
+                // The footer's path (L2b): open L7's sheet and
+                // hand the keys to it, so a sheet over a live
+                // terminal takes the typing (review 9714 F1).
+                this.footer_tap(crate::shell::footer::FooterItem::Hosts, window, cx);
+            }))
+            .children(crate::qa_ax::mark(
+                crate::qa_ax::ids::RAIL_HOSTS,
+                crate::shell::footer::HOSTS,
+            ));
+        let settings = rail_button(
+            "rail-settings",
+            crate::shell::footer::SETTINGS,
+            RailIcon::Settings,
+            true,
+        )
+        .on_click(cx.listener(|this, _, window, cx| this.begin_settings_modal(window, cx)))
+        .children(crate::qa_ax::mark(
+            crate::qa_ax::ids::RAIL_SETTINGS,
+            crate::shell::footer::SETTINGS,
+        ));
         div()
             .id("rail")
             .role(Role::Group)
@@ -266,40 +288,7 @@ impl Smoke {
                     .flex_col()
                     .items_center()
                     .gap(px(ITEM_GAP))
-                    .child(
-                        rail_button("rail-hosts", "Hosts", RailIcon::Hosts, true)
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                // The footer's path (L2b): open L7's sheet and
-                                // hand the keys to it, so a sheet over a live
-                                // terminal takes the typing (review 9714 F1).
-                                this.footer_tap(
-                                    crate::shell::footer::FooterItem::Hosts,
-                                    window,
-                                    cx,
-                                );
-                            }))
-                            .children(crate::qa_ax::mark(
-                                crate::qa_ax::ids::RAIL_HOSTS,
-                                crate::shell::footer::HOSTS,
-                            )),
-                    )
-                    .child(
-                        rail_button(
-                            "rail-settings",
-                            crate::shell::footer::SETTINGS,
-                            RailIcon::Settings,
-                            true,
-                        )
-                        .on_click(
-                            cx.listener(|this, _, window, cx| {
-                                this.begin_settings_modal(window, cx)
-                            }),
-                        )
-                        .children(crate::qa_ax::mark(
-                            crate::qa_ax::ids::RAIL_SETTINGS,
-                            crate::shell::footer::SETTINGS,
-                        )),
-                    )
+                    .children(self.shell.nav_order.arrange(vec![hosts, settings]))
                     .child(
                         rail_button(
                             "rail-expand",

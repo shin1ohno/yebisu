@@ -32,7 +32,9 @@ fn build_row() -> RenameObject {
 }
 
 /// A `default` core on `pro-dev` reading the two-space fixture (#144 D2).
-fn documented(cx: &mut TestAppContext) -> (Entity<Smoke>, Host, &mut VisualTestContext, PathBuf) {
+pub(crate) fn documented(
+    cx: &mut TestAppContext,
+) -> (Entity<Smoke>, Host, &mut VisualTestContext, PathBuf) {
     static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let root = std::env::temp_dir().join(format!("yebisu-rename-doc-{}-{n}", std::process::id()));
@@ -44,9 +46,20 @@ fn documented(cx: &mut TestAppContext) -> (Entity<Smoke>, Host, &mut VisualTestC
         serde_json::from_str(include_str!("../../../fixtures/herdr-app/two-spaces.json"))
             .unwrap_or_else(|e| panic!("fixture: {e}")),
     );
-    let (backend, _) = host.recorded(false).unwrap_or_else(|e| panic!("mock: {e}"));
     let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
-    let dir = root.clone();
+    dial(&view, cx, &host, &root);
+    (view, host, cx, root)
+}
+
+/// Connects `view` to the `default` core of `host`, again when it was before.
+pub(crate) fn dial(
+    view: &Entity<Smoke>,
+    cx: &mut VisualTestContext,
+    host: &Host,
+    root: &std::path::Path,
+) {
+    let (backend, _) = host.recorded(false).unwrap_or_else(|e| panic!("mock: {e}"));
+    let dir = root.to_path_buf();
     view.update(cx, |this, _| {
         this.select_host("pro-dev");
         let generation = this.terminal.link.reset_for_core();
@@ -68,13 +81,12 @@ fn documented(cx: &mut TestAppContext) -> (Entity<Smoke>, Host, &mut VisualTestC
             .unwrap_or_else(|e| panic!("start: {e}")),
         );
     });
-    wait_until(&view, cx, "the document is drawn", |this| {
+    wait_until(view, cx, "the document is drawn", |this| {
         this.terminal.live.connected && this.doc_names().is_some_and(|d| d.selected.is_some())
     });
-    (view, host, cx, root)
 }
 
-fn wait_until(
+pub(crate) fn wait_until(
     view: &Entity<Smoke>,
     cx: &mut VisualTestContext,
     description: &str,
@@ -90,7 +102,7 @@ fn wait_until(
     }
 }
 
-fn finish(view: &Entity<Smoke>, cx: &mut VisualTestContext, root: PathBuf) {
+pub(crate) fn finish(view: &Entity<Smoke>, cx: &mut VisualTestContext, root: PathBuf) {
     view.update(cx, |this, _| {
         this.terminal.core.take();
     });

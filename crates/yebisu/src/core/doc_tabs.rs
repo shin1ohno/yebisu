@@ -63,6 +63,8 @@ pub(super) struct DocTabs {
     closed_here: HashSet<String>,
     /// A space this iPad created, drawn as soon as a read has it.
     pending: Option<String>,
+    /// The last New space's ticket and the id it made.
+    made: Option<(u64, String)>,
     stats: WriteStats,
     /// The intents whose outcome was already told.
     told: u64,
@@ -293,6 +295,7 @@ impl DocTabs {
     /// the new terminal's. Refused while the document cannot be written.
     pub(super) fn new_space(
         &mut self,
+        ticket: u64,
         backend: &CoreBackend,
         writer: Option<&DocWriter>,
         workspace: &mut Workspace,
@@ -311,6 +314,7 @@ impl DocTabs {
             terminal: terminal.address,
         })?;
         workspace.doc_view.tabs.insert(space.clone(), tab);
+        self.made = Some((ticket, space.clone()));
         self.pending = Some(space);
         Ok(())
     }
@@ -622,6 +626,7 @@ impl DocTabs {
                 })
                 .collect(),
             version: self.version,
+            made: self.made.clone(),
         })
     }
 

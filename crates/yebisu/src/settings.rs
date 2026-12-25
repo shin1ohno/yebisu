@@ -1,4 +1,5 @@
 //! Container-local draft ownership. Disk work is serialized off the UI thread.
+pub(crate) mod after_copy;
 pub(crate) mod agent_groups;
 pub(crate) mod font;
 pub(crate) mod input_options;
@@ -6,6 +7,7 @@ pub(crate) mod key_memory;
 pub(crate) mod key_ops;
 pub(crate) mod key_rows;
 pub(crate) mod look;
+pub(crate) mod nav_order;
 pub(crate) mod sidebar_density;
 pub(crate) mod sidebar_view;
 mod store;
@@ -33,6 +35,7 @@ pub(crate) struct Values {
     pub board_hidden: bool,
     pub drag_select: bool,
     pub copy_on_select: bool,
+    pub clear_after_copy: bool,
     // SH1-157 L1 (Q7, q7): Input options and Return, see input_options.rs.
     pub herdr_prefix: bool,
     pub use_server_keybindings: bool,
@@ -48,6 +51,7 @@ pub(crate) struct Values {
     pub hosts_folded: bool,
     /// Settings › Sidebar: closing a plain idle shell asks first (F25).
     pub ask_idle_shell: bool,
+    pub nav_order: nav_order::NavOrder,
     pub text_scale: crate::text_scale::TextScale,
     pub look: look::Look,
     pub typing_pulse: bool,
@@ -66,6 +70,7 @@ impl Default for Values {
             board_hidden: false,
             drag_select: true,
             copy_on_select: false,
+            clear_after_copy: false,
             herdr_prefix: false,
             use_server_keybindings: true,
             option_alt: false,
@@ -77,6 +82,7 @@ impl Default for Values {
             agent_groups: Default::default(),
             hosts_folded: false,
             ask_idle_shell: true,
+            nav_order: Default::default(),
             text_scale: Default::default(),
             look: Default::default(),
             typing_pulse: false,

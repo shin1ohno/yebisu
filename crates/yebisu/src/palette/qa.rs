@@ -44,7 +44,8 @@ impl Smoke {
                 .map(|row| row.info.name),
             super::model::Selection::MissingTabs(_)
             | super::model::Selection::Telnet
-            | super::model::Selection::Panel(_) => None,
+            | super::model::Selection::Panel(_)
+            | super::model::Selection::Link(_) => None,
         });
         let (available, total) = super::model::counts(&rows);
         let matching = if paint.query.trim().is_empty() {

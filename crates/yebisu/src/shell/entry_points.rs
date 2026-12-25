@@ -152,12 +152,12 @@ fn frame_entry_points(state: &ChromeState, out: &mut Vec<EntryPoint>) {
                 ..point(action, Place::Keyboard, reason.is_none())
             });
         }
-        if state.find_available {
-            out.push(point(EntryAction::Find, Place::Keyboard, true));
-        }
         for action in [EntryAction::Paste, EntryAction::Copy] {
             out.push(point(action, Place::LongPress, true));
         }
+    }
+    if state.find_available {
+        out.push(point(EntryAction::Find, Place::Keyboard, true));
     }
 }
 

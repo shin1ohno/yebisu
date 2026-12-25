@@ -247,7 +247,8 @@ fn core_recognizes(command: Command) -> bool {
     use Command::*;
     matches!(
         command,
-        Tab | CloseTab
+        Find | Tab
+            | CloseTab
             | SplitRight
             | SplitDown
             | TabNumber(1..=9)
@@ -301,7 +302,7 @@ fn core_action(
                 |doc| matches!(&doc.state, DocRows::Readable(spaces) if spaces.is_empty()),
             ) =>
         {
-            Ok(CoreCommand::NewDocSpace)
+            Ok(CoreCommand::NewDocSpace(0))
         }
         Tab => Ok(CoreCommand::NewTab),
         CloseTab => current

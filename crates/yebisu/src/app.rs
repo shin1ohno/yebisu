@@ -18,6 +18,8 @@ pub(crate) struct Smoke {
     /// A Find request the busy reader mailbox refused, submitted again from
     /// the next draw (find_view.rs `open_find`).
     pub(crate) find_open_retry: Option<crate::find_view::OpenRetry>,
+    /// The search to repeat in the terminal chosen from the list of all matches.
+    pub(crate) find_jump: Option<crate::find::everywhere::Jump>,
     pub(crate) forwards: crate::forwards::Forwards,
     /// The iPad's Background grace (`background_grace.rs`).
     pub(crate) grace: crate::background_grace::BackgroundGrace,
@@ -105,6 +107,8 @@ pub(crate) struct Smoke {
     pub(crate) history_qa: Option<Arc<crate::history_device::HistoryQa>>,
     /// Cold-launch restore of what was open, and its record.
     pub(crate) launch: crate::launch_restore::LaunchRestore,
+    /// Links other apps ask yebisu to open (`deep_link.rs`).
+    pub(crate) deep_links: crate::deep_link::DeepLinks,
     /// Whether ended Herdr 2 links are dialed again on their own.
     pub(crate) redial: crate::core_redial::Policy,
     /// `follow_lifecycle`; ends with the view.
@@ -192,6 +196,7 @@ impl Smoke {
                         #[cfg(any(target_os = "ios", test))]
                         this.poll_host_entry(cx);
                         this.poll_terminal(cx);
+                        this.poll_deep_link(cx);
                         this.poll_forwards(cx);
                         this.poll_changes(cx);
                         this.collect_notifications(cx);
@@ -212,6 +217,7 @@ impl Smoke {
             find: None,
             find_handoff: Default::default(),
             find_open_retry: None,
+            find_jump: None,
             forwards: crate::forwards::Forwards::new(on_mac),
             grace: Default::default(),
             copies: Default::default(),
@@ -293,6 +299,7 @@ impl Smoke {
             #[cfg(all(target_os = "ios", not(target_abi = "sim")))]
             history_qa: None,
             launch: Default::default(),
+            deep_links: Default::default(),
             redial: Default::default(),
             _lifecycle_events: None,
         }
@@ -367,6 +374,7 @@ impl Render for Smoke {
         self.prepare_new_space(window, cx);
         self.schedule_find_open_retry(window, cx);
         self.schedule_page_retry(window, cx);
+        self.schedule_find_jump(window, cx);
         self.reconcile_palette(window, cx);
         self.prepare_close_question(window, cx);
         // Check the selection against the frame this draw shows before the
@@ -631,7 +639,13 @@ pub(crate) fn run() {
             open_main_window(cx);
         }
     });
+    let links = crate::deep_link::Inbox::default();
+    let arriving = links.clone();
+    if crate::deep_link::REGISTERED {
+        application.on_open_urls(move |urls| arriving.put(urls));
+    }
     application.run(|cx: &mut App| {
+        cx.set_global(links);
         // Once per process: every call adds a global listener (not in render).
         #[cfg(all(target_os = "ios", target_abi = "sim"))]
         crate::qa_ax::input::register_global(cx);
@@ -652,6 +666,8 @@ fn open_main_window(cx: &mut App) {
                 this.open_notification(&response.tag, response.action_id.is_some(), cx)
             });
         });
+        let links = cx.try_global::<crate::deep_link::Inbox>().cloned();
+        entity.update(cx, |this, _| this.deep_links.receive(links));
         entity.update(cx, Smoke::follow_lifecycle);
         entity.update(cx, |this, cx| {
             #[cfg(not(target_abi = "sim"))]

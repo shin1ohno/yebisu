@@ -37,10 +37,46 @@ const FORBIDDEN_HOST: [char; 9] = ['<', '>', '"', '\\', '^', '`', '{', '|', '}']
 /// host, and nothing in it a browser would read differently from how the
 /// pane shows it: no blank and no control character.
 pub(super) fn web(value: &str) -> Option<String> {
-    if value.len() > MAX_URL_BYTES || value.chars().any(|c| c.is_control() || c.is_whitespace()) {
+    if !copyable(value) {
         return None;
     }
     host(value).map(|_| value.to_owned())
+}
+
+/// Whether `value` is bounded and shows every character it has.
+pub(super) fn copyable(value: &str) -> bool {
+    value.len() <= MAX_URL_BYTES
+        && !value
+            .chars()
+            .any(|c| c.is_control() || c.is_whitespace() || unseen(c))
+}
+
+/// Characters that draw nothing or turn the text around them, so an address
+/// with one reads differently from what it is: zero-width characters, and the
+/// marks that set the writing direction.
+pub(super) fn unseen(c: char) -> bool {
+    matches!(
+        c,
+        '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}'
+            | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{e0000}'..='\u{e007f}'
+    )
+}
+
+/// What the web address `value` (`web`) opens: itself, unless it carries a
+/// user name or password. Those would leave the app with it, and
+/// `https://bank.example@evil.example/` reads as an address of the first.
+pub(super) fn target(value: String) -> Target {
+    let authority = value
+        .split_once("://")
+        .map_or("", |(_, rest)| rest)
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or_default();
+    if authority.contains('@') {
+        Target::Refused(Refusal::Credentials)
+    } else {
+        Target::Web(value)
+    }
 }
 
 /// The host of an `http` or `https` address, as in `example.com`: what a
@@ -51,6 +87,10 @@ pub(crate) fn host(value: &str) -> Option<&str> {
         return None;
     }
     let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    // Browsers end the host at a backslash; what follows would hide it.
+    if authority.contains('\\') {
+        return None;
+    }
     let host = authority
         .rsplit_once('@')
         .map_or(authority, |(_, host)| host);
@@ -165,7 +205,7 @@ fn word(text: &str, hit: usize) -> Option<(Range<usize>, bool)> {
 /// path, is named so the press can refuse it.
 pub(super) fn read(text: &str, hit: usize) -> Option<Found> {
     if let Some((range, open)) = plain_url(text, hit) {
-        let target = Target::Web(web(text.get(range.clone())?)?);
+        let target = target(web(text.get(range.clone())?)?);
         return Some(Found {
             target,
             range,
@@ -181,7 +221,7 @@ pub(super) fn read(text: &str, hit: usize) -> Option<Found> {
         // address without a host.
         Some(name) if name.eq_ignore_ascii_case("http") || name.eq_ignore_ascii_case("https") => {
             return Some(Found {
-                target: web(found).map_or(Target::Refused(Refusal::Malformed), Target::Web),
+                target: web(found).map_or(Target::Refused(Refusal::Malformed), target),
                 range,
                 open,
             });

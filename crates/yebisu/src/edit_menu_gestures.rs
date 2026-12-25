@@ -63,7 +63,10 @@ impl Smoke {
             && self.terminal.geometry.contains(event.position)
             && !self.front_layers.covers(event.position, window)
         {
-            if self.edit_menu_at(event.position, window, cx).is_some() {
+            // On a link: its card, which has Copy/Paste… for this menu (#1751).
+            if !self.url_card_show(event.position, false, window, cx)
+                && self.edit_menu_at(event.position, window, cx).is_some()
+            {
                 crate::qa_ax::count("menu_presented");
             }
             window.prevent_default();

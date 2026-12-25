@@ -31,6 +31,8 @@ mod ended_spaces;
 #[cfg(test)]
 mod ended_spaces_tests;
 pub(crate) mod escape;
+pub(crate) mod find;
+pub(crate) mod find_all;
 #[cfg(test)]
 mod initial_selection_doc_sync_tests;
 #[cfg(test)]
@@ -195,8 +197,8 @@ pub(crate) enum Command {
     /// tabs for `None` (#144 D2, owner answer D2-1).
     SelectDocSpace(Option<String>),
     /// Herdr 2's New space: a space in the `default` core's document, never
-    /// another session (#144 decision 10).
-    NewDocSpace,
+    /// another session (#144 decision 10). `DocCatalog::made` names it.
+    NewDocSpace(u64),
     /// Renames a space of the `default` core's document; "" is the
     /// automatic name (#144 D3, Design E).
     RenameSpace {
@@ -206,6 +208,10 @@ pub(crate) enum Command {
     /// Close Space (#231): space `id` leaves the `default` core's document
     /// and its terminals end.
     CloseDocSpace(String),
+    /// Searches a pane's history and screen, for the open find bar.
+    Find(find::Ask),
+    /// Searches every terminal of the connection.
+    FindAll(find_all::AskAll),
     /// Close Space on the connected `space-<ms>` session (#249): its live
     /// terminals end, then its server is stopped as an empty space is
     /// (`vacate.rs`). `asked` are the busy terminals the user agreed to end;
@@ -308,6 +314,8 @@ pub(crate) struct DocCatalog {
     /// The version of the document read: a rename's name counts as shown
     /// once a later version is read (#144 D3, the optimistic label).
     pub(crate) version: u64,
+    /// The last `NewDocSpace` ticket carried out, and its space's id.
+    pub(crate) made: Option<(u64, String)>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -775,6 +783,10 @@ impl Session {
     /// The terminal each viewer (`hc attach`) of the same list shows.
     pub(crate) fn views(&self) -> std::collections::BTreeMap<String, String> {
         self.statuses.views()
+    }
+    /// The terminals of the poll's last list, by address and by name.
+    pub(crate) fn terminals(&self) -> &status::StatusMailbox {
+        &self.statuses
     }
     /// The name each terminal of the same list was given.
     pub(crate) fn names(&self) -> std::collections::BTreeMap<String, String> {

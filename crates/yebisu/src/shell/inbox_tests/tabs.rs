@@ -106,6 +106,7 @@ fn issue_2125_the_tabs_own_name_comes_first() {
             statuses: Vec::new(),
             created: 0,
             doc: Some(DocCatalog {
+                made: None,
                 state: DocRows::Readable(vec![space]),
                 selected: None,
                 local: Vec::new(),
