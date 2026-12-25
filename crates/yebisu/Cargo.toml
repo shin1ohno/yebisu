@@ -9,6 +9,9 @@ rust-version.workspace = true
 default = []
 test-support = ["herdr-uikit/test-support", "dep:dispatch2", "dep:libc"]
 p13-native-probe = ["herdr-uikit/test-support"]
+# The host's gallery on the screen (src/gallery.rs). Never in a build for the App
+# Store: scripts/ios/gallery_absent.py refuses one that has it.
+gallery-list = []
 
 [lints]
 workspace = true

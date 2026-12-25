@@ -712,3 +712,29 @@ pub(crate) const REMOTE_KEY_ALT: &str = "qa.remote.key.alt";
 pub(crate) const REMOTE_KEY_CMD: &str = "qa.remote.key.cmd";
 pub(crate) const REMOTE_KEY_PASTE: &str = "qa.remote.key.paste";
 pub(crate) const REMOTE_KEY_KEYBOARD: &str = "qa.remote.key.keyboard";
+/// The gallery over a remote window (gallery.rs), in builds that have it.
+#[cfg(feature = "gallery-list")]
+pub(crate) const GALLERY_OPEN: &str = "qa.gallery.open";
+#[cfg(feature = "gallery-list")]
+pub(crate) const GALLERY_CLOSE: &str = "qa.gallery.close";
+#[cfg(feature = "gallery-list")]
+pub(crate) const GALLERY_BACK: &str = "qa.gallery.back";
+#[cfg(feature = "gallery-list")]
+pub(crate) const GALLERY_SEARCH: &str = "qa.gallery.search";
+/// The first row.
+#[cfg(feature = "gallery-list")]
+pub(crate) const GALLERY_ROW: &str = "qa.gallery.row";
+#[cfg(feature = "gallery-list")]
+pub(crate) const GALLERY_INSTALL: &str = "qa.gallery.install";
+#[cfg(feature = "gallery-list")]
+pub(crate) const GALLERY_OPEN_IT: &str = "qa.gallery.open-it";
+#[cfg(feature = "gallery-list")]
+pub(crate) const GALLERY_REMOVE: &str = "qa.gallery.remove";
+/// The two answers to a card.
+#[cfg(feature = "gallery-list")]
+pub(crate) const GALLERY_APPROVE: &str = "qa.gallery.approve";
+#[cfg(feature = "gallery-list")]
+pub(crate) const GALLERY_CANCEL: &str = "qa.gallery.cancel";
+/// Stops everything of the gallery on the host, or starts it again.
+#[cfg(feature = "gallery-list")]
+pub(crate) const GALLERY_SWITCH: &str = "qa.gallery.switch";

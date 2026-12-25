@@ -184,6 +184,7 @@ impl RemoteSurface {
                     .text_color(rgb(color::MUTED))
                     .child(word),
             )
+            .children(self.gallery_button(cx))
             .into_any_element()
     }
 

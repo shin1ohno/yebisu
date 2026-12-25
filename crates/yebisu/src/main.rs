@@ -16,6 +16,9 @@ mod setup;
 // A window of the host on the whole window (docs/remote-scene.md).
 #[cfg(any(target_os = "ios", test))]
 mod remote_scene;
+// The gallery on that host. Only in builds that ask for it (docs/remote-scene.md).
+#[cfg(all(feature = "gallery-list", any(target_os = "ios", test)))]
+mod gallery;
 pub use error::{Error, Result};
 #[cfg(any(target_os = "ios", test))]
 mod app;

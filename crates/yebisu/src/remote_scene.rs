@@ -26,10 +26,15 @@ mod chrome;
 pub(crate) mod command;
 #[cfg(any(target_os = "ios", test))]
 pub(crate) mod dial;
+#[cfg(feature = "gallery-list")]
+mod gallery;
+#[cfg(not(feature = "gallery-list"))]
+#[path = "remote_scene/no_gallery.rs"]
+mod gallery;
 mod gradient;
 mod ime;
 mod keys;
-mod notice;
+pub(crate) mod notice;
 mod paint;
 mod pointer;
 #[cfg(any(test, all(target_os = "ios", target_abi = "sim")))]
@@ -131,6 +136,7 @@ pub(crate) struct RemoteSurface {
     pointer: pointer::Pointer,
     ime: ime::Composition,
     notice: notice::Notice,
+    gallery: gallery::Slot,
 }
 
 impl EventEmitter<SurfaceEvent> for RemoteSurface {}
@@ -178,6 +184,7 @@ impl RemoteSurface {
             pointer: pointer::Pointer::default(),
             ime: ime::Composition::default(),
             notice: notice::Notice::default(),
+            gallery: gallery::Slot::default(),
         }
     }
 
@@ -316,6 +323,7 @@ impl RemoteSurface {
         }
         self.notice.forget_closed();
         self.follow_front(window, cx);
+        self.gallery_follows(cx);
         cx.notify();
     }
 
@@ -333,6 +341,9 @@ impl RemoteSurface {
 
     /// The window's keys are the surface's now.
     pub(crate) fn take_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.gallery_takes_keys(window, cx) {
+            return;
+        }
         self.focus.focus(window, cx);
         // Whatever had them took the keyboard away.
         self.keyboard_wanted = false;
@@ -342,7 +353,7 @@ impl RemoteSurface {
 
     /// Whether typed text goes to the host now.
     fn takes_text(&self) -> bool {
-        self.keys.wants_keyboard() && !self.notice.asks()
+        self.keys.wants_keyboard() && !self.notice.asks() && !self.gallery_is_shown()
     }
 
     /// Asks for the software keyboard when it is wanted anew. It goes by itself
@@ -420,6 +431,7 @@ impl RemoteSurface {
         self.listening = None;
         self.link = None;
         self.store.clear(window);
+        self.close_gallery(window, cx);
         crate::qa_ax::report("remote", || serde_json::Value::Null);
     }
 
@@ -477,7 +489,7 @@ impl RemoteSurface {
         if self.paint_caret(window, cx) {
             window.invalidate_character_coordinates();
         }
-        self.report(start.elapsed());
+        self.report(start.elapsed(), cx);
     }
 
     /// The Simulator's checks press the picture by this name.
@@ -496,7 +508,7 @@ impl RemoteSurface {
     }
 
     /// For the Simulator's checks.
-    fn report(&self, took: Duration) {
+    fn report(&self, took: Duration, cx: &App) {
         crate::qa_ax::report("remote", || {
             let front = self.screen.layers().last();
             serde_json::json!({
@@ -517,6 +529,7 @@ impl RemoteSurface {
                     let bounds = fit.bounds;
                     [bounds.x, bounds.y, bounds.width, bounds.height]
                 }),
+                "gallery": self.gallery_report(cx),
             })
         });
     }
@@ -580,6 +593,7 @@ impl Render for RemoteSurface {
             .child(behind)
             .child(self.render_bar(cx))
             .children(self.render_key_row(window, cx))
+            .children(self.render_gallery(cx))
             .children(self.render_notice(cx))
     }
 }
@@ -624,7 +638,7 @@ fn sent(result: yebisu_scene_client::Result<()>) {
     }
 }
 
-fn is_dark(window: &Window) -> bool {
+pub(crate) fn is_dark(window: &Window) -> bool {
     use gpui::WindowAppearance::{Dark, VibrantDark};
     matches!(window.appearance(), Dark | VibrantDark)
 }

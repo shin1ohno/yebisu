@@ -68,17 +68,17 @@ impl Notice {
 }
 
 /// Reorders the letters around it: an address could look like another one.
-fn reorders(c: char) -> bool {
+pub(crate) fn reorders(c: char) -> bool {
     matches!(c, '\u{061c}' | '\u{200e}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
 }
 
 /// Takes no place, so nobody sees that it is there.
-fn is_unseen(c: char) -> bool {
+pub(crate) fn is_unseen(c: char) -> bool {
     matches!(c, '\u{ad}' | '\u{200b}'..='\u{200d}' | '\u{2060}'..='\u{2064}' | '\u{feff}')
 }
 
 /// A text of the host for one line or a short paragraph.
-pub(super) fn shortened(text: &str) -> String {
+pub(crate) fn shortened(text: &str) -> String {
     let clean = |c: char| {
         if c.is_control() || reorders(c) {
             ' '
@@ -95,7 +95,7 @@ pub(super) fn shortened(text: &str) -> String {
 
 /// Whether a link of the host may be offered at all: the person decides from
 /// what the card shows, so all of it has to be seen as it is.
-fn is_web(url: &str) -> bool {
+pub(crate) fn is_web(url: &str) -> bool {
     let rest = url.strip_prefix("https://");
     let odd = |c: char| c.is_control() || c.is_whitespace() || reorders(c) || is_unseen(c);
     rest.is_some_and(|rest| !rest.is_empty()) && !url.chars().any(odd)
@@ -104,6 +104,9 @@ fn is_web(url: &str) -> bool {
 impl RemoteSurface {
     /// Something of the host that is no picture.
     pub(super) fn hear(&mut self, event: Event, window: &mut Window, cx: &mut Context<Self>) {
+        if self.gallery_hears(&event.control, cx) {
+            return;
+        }
         let asked = match event.control {
             HostControl::ScrollEdge { win } => {
                 self.scroll_edge(win);
@@ -174,7 +177,7 @@ impl RemoteSurface {
         }
     }
 
-    fn retry(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn retry(&mut self, cx: &mut Context<Self>) {
         if let Some(link) = &self.link {
             if self.status.is_connected() {
                 // A new client makes the host start its window again.
@@ -213,6 +216,9 @@ impl RemoteSurface {
     pub(super) fn render_notice(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let card = if let Some(question) = self.notice.questions.front() {
             question_card(question, cx)
+        } else if self.gallery_is_shown() {
+            // The gallery says it in its own place.
+            return None;
         } else {
             let (words, again) = self.trouble()?;
             self.trouble_card(words, again, cx)

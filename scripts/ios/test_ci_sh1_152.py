@@ -245,6 +245,8 @@ UNRELATED = {
     "find_view": "P13 search bar and its open/close focus, which no edit-menu check opens (same decision as find)",
     "forwards": "outside the checks: port forwards (issue 140), polled from app.rs and paused from reconnect.rs; no edit-menu check starts one",
     "front_layer": "outside the checks: P12 front layer, called from app.rs",
+    "gallery": "the host's gallery over a remote window, only in a build with the feature gallery-list, which no "
+               "edit-menu check asks for",
     "grace": "the Background grace's state for background_grace.rs, no I/O (same decision as background_grace)",
     "handoff_qa": "YEBISU_HANDOFF_QA is set only by testSH154CoreImage (SmokeQA.swift:532), which none of the four checks runs",
     "history_device": "physical-iPad history capture only; no Simulator edit-menu check drives it",

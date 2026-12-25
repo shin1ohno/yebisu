@@ -46,6 +46,9 @@ const CODES: &[&str] = &[
     // A host's window opened in place of the terminal, and closed.
     "remote_window_opened",
     "remote_window_closed",
+    // The gallery came up over it: only in builds that have one.
+    #[cfg(feature = "gallery-list")]
+    "gallery_opened",
     // Herdr 2 (herdr-core) links: a dial, its outcome, how a link ended, a
     // space removed with its last tab, and each change of what the
     // `herdr-app` document read found, and ended terminals' panes (with the
