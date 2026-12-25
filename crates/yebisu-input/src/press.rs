@@ -70,7 +70,8 @@ impl<T: Clone + PartialEq> Core<T> {
     ) -> (Answer, Out<T, M::Command>) {
         let mut out = Vec::new();
         let owed = self.owed.take().flatten();
-        if let Some(place) = owed.filter(|place| !repeat && *place != self.place) {
+        let chord = !repeat && stroke.mods.has(Mods::CONTROL);
+        if let Some(place) = owed.filter(|place| chord && *place != self.place) {
             self.hold(&stroke.key, Claim::Spent);
             self.press_elsewhere(place, stroke.clone(), keys, &mut out);
             self.outbox.flush(&self.world, &mut out);
@@ -119,10 +120,13 @@ impl<T: Clone + PartialEq> Core<T> {
                 && stroke.mods.is_empty()
                 && self.world.options.arrival == Arrival::AnyTime;
             if !to_uikit && !in_turn && self.must_wait(stroke.mods.has(Mods::CONTROL)) {
+                // Only the first one finishes the command.
+                let armed = keys.armed() && !self.late.iter().any(|late| late.armed);
                 self.late.push_back(Late {
                     place: self.place.clone(),
                     stroke: stroke.clone(),
                     lifted: false,
+                    armed,
                     repeats: 0,
                 });
                 Answer::Taken
@@ -314,9 +318,18 @@ impl<T: Clone + PartialEq> Core<T> {
                 return;
             }
             if late.place != self.place {
+                if late.armed {
+                    // It would have finished a command there.
+                    keys.disarm();
+                    continue;
+                }
                 for _ in 0..=late.repeats {
                     self.press_elsewhere(late.place.clone(), late.stroke.clone(), keys, out);
                 }
+                continue;
+            }
+            if late.armed && !keys.armed() {
+                // The place was left in between, and that ended the command.
                 continue;
             }
             let before = out.len();
@@ -347,7 +360,9 @@ impl<T: Clone + PartialEq> Core<T> {
         if stroke.mods.has(Mods::CONTROL)
             && !matches!(keys.route(place.kind(), &stroke), Route::Type)
         {
-            // A key of the app: the program there never gets it.
+            // A key of the app: the program there never gets it, and a prefix
+            // means nothing in another place.
+            keys.disarm();
             return;
         }
         if let Some(leaving) = self.leaving.take_if(|leaving| leaving.owner == place) {

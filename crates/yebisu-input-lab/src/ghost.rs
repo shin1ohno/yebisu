@@ -145,6 +145,9 @@ pub struct Way<'a> {
     pub quiet: bool,
     /// Something waits for a terminal: its frame, an answer, a paste.
     pub waits: bool,
+    /// Control keys whose turn has not come: they act where the cursor is
+    /// then.
+    pub chords: &'a [&'static str],
     /// The names of the hardware keys that are down.
     pub down: &'a [&'static str],
     /// The input code is held to the new contract (`Machine::strict`).
@@ -163,6 +166,7 @@ pub fn name(key: &str) -> &'static str {
         "escape" => "escape",
         "backspace" => "backspace",
         "left" => "left",
+        "b" => "alt-b",
         "tab" => "tab",
         "f1" => "f1",
         "e" => "e",
@@ -376,6 +380,20 @@ impl Ghost {
         }
     }
 
+    /// Control-C is still on its way: what it takes back may arrive before it.
+    pub fn interrupted_too_late(&mut self) {
+        let interrupt = |token: &Token| token.what == What::Key("c") && token.state == State::Open;
+        let Some(at) = self.tokens.iter().position(interrupt) else {
+            return;
+        };
+        let spot = self.tokens[at].spot;
+        for token in &mut self.tokens[..at] {
+            if token.spot == spot && matches!(token.what, What::Char(_)) {
+                token.state = State::Loose;
+            }
+        }
+    }
+
     /// The person ends `text` and it is still shown.
     pub fn loosen(&mut self, text: &str) {
         for token in &mut self.tokens {
@@ -480,7 +498,8 @@ impl Ghost {
         // dead key has no text.
         let accent = stroke.key.chars().next().filter(|key| *key == '^');
         let typed = stroke.text.as_deref().and_then(|text| text.chars().next());
-        let what = typed.or(accent).map_or(What::Key(key), What::Char);
+        let typed = typed.or(accent).filter(|_| !stroke.mods.has(Mods::ALT));
+        let what = typed.map_or(What::Key(key), What::Char);
         let release = self.arrive(term, what, stroke.mods.has(Mods::CONTROL), faults);
         let mine = |owed: &Owed| owed.term == term && owed.key == key;
         if *phase == Phase::Press && app.reported && !self.owed.iter().any(mine) {
@@ -522,6 +541,9 @@ impl Ghost {
         for token in &mut self.tokens {
             if way.dead && token.what == What::Char('^') && token.state == State::Open {
                 // The next key decides where it goes.
+                continue;
+            }
+            if matches!(token.what, What::Key(key) if way.chords.contains(&key)) {
                 continue;
             }
             if token.spot.is_none_or(|spot| !app.exists(spot)) {

@@ -121,6 +121,8 @@ pub(crate) struct Late<T> {
     pub place: Place<T>,
     pub stroke: Stroke,
     pub lifted: bool,
+    /// It was pressed after a prefix key of the app.
+    pub armed: bool,
     /// How often it repeated while it waited.
     pub repeats: u8,
 }

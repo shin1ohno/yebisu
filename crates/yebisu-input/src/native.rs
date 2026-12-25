@@ -677,7 +677,7 @@ impl<T: Clone + PartialEq> Core<T> {
             let with_next = awaited.dead
                 && !self.awaited.is_empty()
                 && self.world.options.arrival != Arrival::AnyTime;
-            if !with_next && awaited.accent.is_none_or(|accent| accent == text) {
+            if !with_next && awaited.accent.is_none_or(|accent| text.ends_with(&accent)) {
                 return awaited.place;
             }
         }

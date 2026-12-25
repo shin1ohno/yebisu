@@ -11,6 +11,12 @@ pub enum Key {
     Second,
     /// A key the layout may hold back for an accent.
     Accent,
+    /// `'`: a dead key in some layouts, and a plain one here.
+    Quote,
+    /// Option-b: Alt-b for a program, or the symbol it types.
+    Option,
+    /// Control-A as the app's prefix: the next letter is a command.
+    Prefix,
     Return,
     Escape,
     Delete,
@@ -126,7 +132,7 @@ pub enum Step {
 impl Key {
     /// Whether it types a letter of its own.
     pub fn is_letter(self) -> bool {
-        matches!(self, Self::Letter | Self::Second)
+        matches!(self, Self::Letter | Self::Second | Self::Quote)
     }
 }
 
@@ -142,6 +148,9 @@ impl Step {
             Self::Press(Key::Escape) => "key-escape",
             Self::Press(Key::Delete) => "key-delete",
             Self::Press(Key::Arrow) => "key-arrow",
+            Self::Press(Key::Quote) => "key-quote",
+            Self::Press(Key::Option) => "key-option",
+            Self::Press(Key::Prefix) => "key-prefix",
             Self::Press(Key::Tab) => "key-tab",
             Self::Press(Key::Function) => "key-function",
             Self::Press(Key::Interrupt) => "key-interrupt",

@@ -2,8 +2,8 @@
 use crate::{
     app::{Link, Name, Spot, Surface},
     ghost::{PASTED, Token, What},
-    machine::Machine,
-    sim::Sim,
+    machine::{Did, Machine},
+    sim::{QUOTE, SYMBOL, Sim},
     step::{Key, Reset, Source, Step},
     uikit::{Down, Job, Route, Timing},
 };
@@ -202,6 +202,7 @@ impl<M: Machine> Sim<M> {
             }
             if room
                 && free(Key::Accent)
+                && !self.armed
                 && !self.uikit.accented
                 && self.uikit.source == Source::Plain
                 && self.uikit.accent.is_none()
@@ -209,6 +210,9 @@ impl<M: Machine> Sim<M> {
                 && !self.accent_used()
             {
                 steps.push(Step::Press(Key::Accent));
+            }
+            if self.input.strict() {
+                self.new_keys(room, !keys_waiting, steps);
             }
             if self.ahead() < self.most_ahead() && !keys_waiting {
                 let keys = [
@@ -299,6 +303,35 @@ impl<M: Machine> Sim<M> {
         }
     }
 
+    /// Keys that the port of 2c5fd08 does not know.
+    fn new_keys(&self, room: bool, idle: bool, steps: &mut Vec<Step>) {
+        let free = |key: Key| !self.uikit.down.iter().any(|down| down.key == key);
+        let typed = |char: char| {
+            let mut tokens = self.ghost.tokens.iter();
+            tokens.any(|token| token.what == What::Char(char))
+        };
+        let plain = self.uikit.source == Source::Plain;
+        if room && plain && free(Key::Quote) && !typed(QUOTE) {
+            steps.push(Step::Press(Key::Quote));
+        }
+        // What an input source makes of Option in a composition is not known.
+        let cursor = self.app.cursor();
+        let at_terminal = matches!(cursor, Some(Spot::Terminal(_) | Spot::Switch(_)));
+        let marked = !self.uikit.marked.is_empty() || self.uikit.accent.is_some();
+        let alone = !marked && !self.uikit.types();
+        let symbol = SYMBOL.chars().any(typed);
+        if idle && alone && (plain || at_terminal) && free(Key::Option) && !symbol {
+            steps.push(Step::Press(Key::Option));
+        }
+        // After a stall the letter comes before the shortcuts have seen the
+        // prefix key.
+        let burst = self.uikit.timing == Timing::Announced || self.uikit.stalled;
+        let chord = self.ghost.due.iter().any(|due| due.did == Did::Chord);
+        if idle && !burst && !chord && self.ahead() < self.most_ahead() && free(Key::Prefix) {
+            steps.push(Step::Press(Key::Prefix));
+        }
+    }
+
     pub(crate) fn repeating(&self) -> Option<Down> {
         let key = self.uikit.repeating?;
         self.uikit.down.iter().find(|down| down.key == key).copied()
@@ -339,7 +372,7 @@ impl<M: Machine> Sim<M> {
             return false;
         }
         match down.key {
-            Key::Letter | Key::Second => {
+            Key::Letter | Key::Second | Key::Quote => {
                 waiting(What::Char(down.char)) <= 1
                     && self.ahead() < self.most_ahead()
                     && self.uikit.marked.chars().count() < self.field()
@@ -352,7 +385,7 @@ impl<M: Machine> Sim<M> {
                     .any(|token| matches!(token.what, What::Key(_)))
                     && self.ahead() < self.most_ahead()
             }
-            Key::Accent => false,
+            Key::Accent | Key::Option | Key::Prefix => false,
             _ => self.ahead() < self.most_ahead(),
         }
     }

@@ -28,7 +28,12 @@ pub enum Group {
     /// The program asks for key releases from the start, and can change its
     /// mind.
     Releases,
+    /// A dead key, and a quote that is none.
     Accent,
+    /// Option is Alt, and Option-b.
+    Option,
+    /// The app's prefix key.
+    Prefix,
     /// An input source that composes.
     Compose,
     /// Korean, which UIKit does not mark.
@@ -52,12 +57,14 @@ pub enum Group {
 }
 
 impl Group {
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 18] = [
         Self::Held,
         Self::Keys,
         Self::Others,
         Self::Releases,
         Self::Accent,
+        Self::Option,
+        Self::Prefix,
         Self::Compose,
         Self::Korean,
         Self::Soft,
@@ -85,7 +92,9 @@ impl Group {
             Step::Press(Key::Tab | Key::Function) => Self::Others,
             Step::ReportAll => Self::Releases,
             Step::Detach | Step::Attach => Self::Keyboard,
-            Step::Press(Key::Accent) => Self::Accent,
+            Step::Press(Key::Accent | Key::Quote) => Self::Accent,
+            Step::Press(Key::Option) => Self::Option,
+            Step::Press(Key::Prefix) => Self::Prefix,
             Step::SwitchSource
             | Step::Accept
             | Step::AcceptTwice
@@ -132,6 +141,7 @@ impl Scope {
         let mut app = self.app.clone();
         app.report_all |= self.groups.contains(&Group::Releases);
         app.reported |= app.report_all;
+        app.option_is_alt |= self.groups.contains(&Group::Option);
         Sim::new(app, self.timing)
     }
     fn allows(&self, step: Step) -> bool {
