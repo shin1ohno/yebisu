@@ -228,9 +228,10 @@ impl Smoke {
                         }
                     }
                     Err(e) => {
-                        this.refuse_paste(&e.to_string(), cx);
+                        let error = crate::core_paste_view::paste_error(e);
+                        this.refuse_paste(&error, cx);
                         this.handoff.cancel();
-                        this.terminal.live.status = e.to_string();
+                        this.terminal.live.status = error;
                     }
                 }
             });

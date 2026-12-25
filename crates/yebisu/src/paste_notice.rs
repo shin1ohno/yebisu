@@ -12,6 +12,10 @@ use crate::{
 use gpui::{AnyElement, Context, Role, Window, div, prelude::*, px, rgb};
 use std::time::{Duration, Instant};
 
+/// The terminal has no place for the text: its line is lost, or something
+/// over it holds the keys.
+pub(crate) const NO_INPUT: &str = "Not pasted: the terminal takes no input now";
+
 /// Long enough to read two lines.
 const SHOWN: Duration = Duration::from_secs(8);
 
