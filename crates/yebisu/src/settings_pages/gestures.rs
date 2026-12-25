@@ -79,6 +79,12 @@ pub(crate) const GESTURES: &[Gesture] = &[
         "mod_view/draw/pointer.rs",
     ),
     row(
+        MODS,
+        "Drag the title or a corner of a mod's window",
+        "Moves or resizes it",
+        "shell/mod_windows.rs",
+    ),
+    row(
         SIDEBAR,
         "Touch and hold a host, space or agent",
         "Opens its menu",

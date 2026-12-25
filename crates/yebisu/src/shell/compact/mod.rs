@@ -200,6 +200,7 @@ impl Smoke {
         };
         let overflow = self.render_overflow_menu_at(Some(TOP_BAR + RULE), cx);
         let pane_controls = self.render_pane_controls(window, cx);
+        let mod_windows = self.render_mod_windows(window, cx);
         div()
             .id("shell-compact-frame")
             .debug_selector(|| "shell-compact-frame".into())
@@ -241,6 +242,7 @@ impl Smoke {
                     .children(self.render_overflow_backdrop(cx))
                     .children(overflow),
             )
+            .children(mod_windows)
             .into_any_element()
     }
 

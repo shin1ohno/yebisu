@@ -453,6 +453,7 @@ impl Smoke {
         }
         // #238 E-1 spike: the mod scene at L0's M2 rectangle.
         let dock = self.render_mod_dock(layout.m2, cx);
+        let mod_windows = self.render_mod_windows(window, cx);
         div()
             .id("shell-frame")
             .size_full()
@@ -468,6 +469,7 @@ impl Smoke {
                 let pager = self.render_pane_pager(cx);
                 frame.child(key_band::render_pager_band(band.height, pager))
             })
+            .children(mod_windows)
             .into_any_element()
     }
 
