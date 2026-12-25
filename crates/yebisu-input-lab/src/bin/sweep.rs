@@ -70,6 +70,10 @@ fn run<M: Machine + Sync>(past_faults: bool) {
             if word(0) != "all" && !word(0).split(',').any(|name| name == surface.name()) {
                 continue;
             }
+            let fills = (0..surface.fields()).any(|field| surface.opens_with(field).is_some());
+            if groups.contains(&Group::Filled) && !fills {
+                continue;
+            }
             let mut surfaces = vec![surface];
             if surface != Surface::Settings {
                 surfaces.push(Surface::Settings);

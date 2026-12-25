@@ -17,6 +17,7 @@ pub mod machine;
 mod probe;
 pub mod sim;
 pub mod step;
+mod tell;
 mod typing;
 pub mod uikit;
 #[cfg(target_arch = "wasm32")]

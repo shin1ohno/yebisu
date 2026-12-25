@@ -526,17 +526,6 @@ impl<M: Machine> Sim<M> {
         }
     }
 
-    /// The app tells UIKit that the text changed. It delivers what it has; with
-    /// no key on its way its composition ends without a word.
-    pub(crate) fn tell(&mut self, events: &mut Vec<Event>, faults: &mut Vec<Fault>) {
-        if self.uikit.types() {
-            self.drain(events, faults);
-        } else {
-            self.uikit.marked.clear();
-            self.close_syllable();
-        }
-    }
-
     /// UIKit delivers all it holds, in order. Markers stay.
     pub(crate) fn drain(&mut self, events: &mut Vec<Event>, faults: &mut Vec<Fault>) {
         if self.uikit.timing != Timing::Pad {
@@ -891,7 +880,7 @@ impl<M: Machine> Sim<M> {
                 let delete = stroke(Key::Delete, ' ');
                 let (answer, mut out) = self.input.key_down(&self.app, &delete, false);
                 out.extend(self.input.key_up(&self.app, &delete.key));
-                if answer == Answer::Pass {
+                if answer == Answer::Pass && !before.is_empty() {
                     // herdr-uikit deletes what it reads before the caret.
                     out.extend(self.input.erase(&self.app, 1));
                 }

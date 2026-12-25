@@ -10,7 +10,7 @@ use crate::{
     key::{Mods, Stroke},
     outbox::refuse,
     syllable::ends_in_syllable,
-    world::{Place, Slot},
+    world::{FieldId, Place, Slot},
 };
 
 impl<T: Clone + PartialEq> Core<T> {
@@ -179,10 +179,29 @@ impl<T: Clone + PartialEq> Core<T> {
         out
     }
 
+    /// UIKit moves the caret in the document it works on.
     pub fn select(&mut self, range: Range<usize>) {
         if let Some(document) = self.front_document_mut() {
             document.select(range);
         }
+    }
+
+    /// The app moves the caret in a field, as for a tap or a name to replace.
+    /// UIKit is told if it works on a syllable there. A composition keeps its
+    /// caret.
+    pub fn select_in<C>(&mut self, id: FieldId, range: Range<usize>) -> Out<T, C> {
+        let mut out = Vec::new();
+        if self.front == Place::Field(id) {
+            if self.is_marked() {
+                return out;
+            }
+            self.edited();
+        }
+        if let Some(document) = self.document_mut(id) {
+            document.select(range);
+        }
+        self.ask(&mut out);
+        out
     }
 
     /// `text` without what UIKit still has marked and is over here.

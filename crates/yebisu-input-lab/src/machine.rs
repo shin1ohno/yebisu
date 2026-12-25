@@ -97,8 +97,14 @@ pub trait Machine: Clone + Eq + Hash + Send {
     fn drains(&mut self) -> bool {
         true
     }
-    /// Whether the app tells UIKit once more after `quiet`.
+    /// Asked after `quiet`, in the same block: whether the app tells UIKit
+    /// once more, which ends a composition that outlived the first time (F13).
     fn tells(&mut self) -> bool {
+        false
+    }
+    /// The app puts `text` into a field that opens, as a name to change is.
+    /// `selected`: typing replaces it. Whether it can.
+    fn fill(&mut self, _: &App, _: Surface, _field: u8, _text: &str, _selected: bool) -> bool {
         false
     }
     /// `Timing::Announced`: UIKit got a press the app was not asked about.
@@ -127,7 +133,8 @@ pub trait Machine: Clone + Eq + Hash + Send {
     fn waiting(&self) -> String {
         String::new()
     }
-    /// UIKit selects `count` characters before the caret and deletes them.
+    /// UIKit selects `count` characters before the caret and deletes them,
+    /// whatever they are.
     fn erase(&mut self, _app: &App, _count: usize) -> Vec<Out> {
         Vec::new()
     }

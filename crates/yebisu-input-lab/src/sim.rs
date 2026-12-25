@@ -5,7 +5,7 @@ use yebisu_input::{Item, Mods, Stroke};
 
 use crate::{
     app::{App, Link, Name, Open, Spot, Surface},
-    ghost::{Fault, Ghost, State, Way, What},
+    ghost::{FILLED, Fault, Ghost, State, Way, What},
     letters::{Letters, marked},
     machine::{Did, Machine, Out, Quiet, Replaced},
     step::{Key, Reset, Source, Step},
@@ -275,7 +275,7 @@ impl<M: Machine> Sim<M> {
     fn commit_on_resign(&mut self, events: &mut Vec<Event>, faults: &mut Vec<Fault>) {
         self.unmark(events, faults);
         self.uikit.marked.clear();
-        self.uikit.open.clear();
+        self.uikit.forget_word();
         self.uikit.accent = None;
     }
 
@@ -334,7 +334,7 @@ impl<M: Machine> Sim<M> {
                     self.ghost.typed_with(What::Char(char), cursor, control);
                 }
                 self.typed_nowhere(cursor);
-                self.uikit.open.clear();
+                self.uikit.forget_word();
                 let out = self.input.insert(&self.app, false, &char.to_string());
                 self.take(out, events, faults);
             }
@@ -386,7 +386,7 @@ impl<M: Machine> Sim<M> {
                     Source::Plain => Source::Composing,
                     Source::Composing | Source::Syllables => Source::Plain,
                 };
-                self.uikit.open.clear();
+                self.uikit.forget_word();
             }
             Step::SwitchKorean => {
                 if !self.uikit.marked.is_empty() {
@@ -394,7 +394,7 @@ impl<M: Machine> Sim<M> {
                 }
                 self.uikit.accent = None;
                 self.uikit.dead = false;
-                self.uikit.open.clear();
+                self.uikit.forget_word();
                 self.uikit.source = Source::Syllables;
             }
             Step::Accept => self.accept(false, events, faults),
@@ -456,12 +456,14 @@ impl<M: Machine> Sim<M> {
                 self.uikit.overdue = false;
                 self.uikit.told_early = self.uikit.queue.contains(&Job::Marker);
                 if self.uikit.timing == Timing::Pad && self.uikit.types() {
-                    // Telling makes UIKit deliver what it holds, and a
-                    // composition survives it. The app tells again.
-                    self.drain(events, faults);
+                    // A composition survives it. The app tells again.
+                    self.tell(events, faults);
                     return;
                 }
                 if self.input.marked(&self.app).is_empty() {
+                    if self.uikit.timing == Timing::Pad && reset == Reset::Forgets {
+                        self.tell(events, faults);
+                    }
                     self.close_syllable();
                     let shown = marked(&self.says());
                     let text = std::mem::take(&mut self.uikit.marked);
@@ -513,7 +515,22 @@ impl<M: Machine> Sim<M> {
             _ => {
                 self.change(step);
                 let out = self.input.app_changed(&self.app, step);
+                if let Step::TapOpen(surface) = step {
+                    self.fill(surface);
+                }
                 self.take(out, events, faults);
+            }
+        }
+    }
+
+    /// The app puts text into fields of a surface that opened.
+    fn fill(&mut self, surface: Surface) {
+        for field in 0..surface.fields() {
+            let Some(selected) = surface.opens_with(field).filter(|_| self.app.filled) else {
+                continue;
+            };
+            if self.input.fill(&self.app, surface, field, FILLED, selected) {
+                self.ghost.filled(Spot::Field(surface, field), selected);
             }
         }
     }
@@ -627,6 +644,7 @@ impl<M: Machine> Sim<M> {
                 Out::Open(surface) => {
                     self.change(Step::TapOpen(surface));
                     let out = self.input.app_changed(&self.app, Step::TapOpen(surface));
+                    self.fill(surface);
                     self.take(out, events, faults);
                 }
                 Out::Close => {
@@ -680,7 +698,7 @@ impl<M: Machine> Sim<M> {
             return Replaced::KeyHeld;
         }
         uikit.marked.clear();
-        uikit.open.clear();
+        uikit.forget_word();
         uikit.accent = None;
         uikit.queue.retain(|job| *job == Job::Marker);
         uikit.responder |= std::mem::take(&mut uikit.wanted);

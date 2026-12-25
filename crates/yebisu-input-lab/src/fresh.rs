@@ -312,6 +312,14 @@ impl Machine for Fresh {
     fn tells(&mut self) -> bool {
         self.core.tells()
     }
+    fn fill(&mut self, _: &App, of: Surface, field: u8, text: &str, selected: bool) -> bool {
+        let id = field_id(of, field);
+        self.core.set_text(id, text);
+        if selected {
+            self.core.select_in::<Command>(id, 0..usize::MAX);
+        }
+        true
+    }
     fn ime_press(&mut self, app: &App, alt: bool) -> (bool, Vec<Out>) {
         let (first, effects) = self
             .core
