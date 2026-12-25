@@ -7,6 +7,7 @@
 use super::super::herdr_doc::View;
 use crate::shell::herdr2_frame::names::{Answer, Names, Tree};
 use std::{
+    cell::Cell,
     collections::{BTreeMap, BTreeSet},
     sync::{
         Arc, Condvar, Mutex, PoisonError,
@@ -74,7 +75,11 @@ impl FolderWatch {
                 while !own.stop.load(Ordering::Acquire) {
                     let want = own.slots().want.clone();
                     let stopped = || own.stop.load(Ordering::Acquire);
-                    let call = |folders: &[String]| namer(&host, folders, &stopped);
+                    let asked = Cell::new(false);
+                    let call = |folders: &[String]| {
+                        asked.set(true);
+                        namer(&host, folders, &stopped)
+                    };
                     names.step(&want, Instant::now(), call);
                     let mut slots = own.slots();
                     let known = (names.known().clone(), names.trees().clone());
@@ -82,10 +87,11 @@ impl FolderWatch {
                         slots.known = known;
                         own.news.store(true, Ordering::Release);
                     }
-                    if slots.want == want && !own.stop.load(Ordering::Acquire) {
-                        let rest = own.wake.wait_timeout(slots, REST);
-                        drop(rest.unwrap_or_else(PoisonError::into_inner));
-                    }
+                    // After a call it rests, whatever the document wants by then.
+                    let rest = own.wake.wait_timeout_while(slots, REST, |slots| {
+                        !stopped() && (asked.get() || slots.want == want)
+                    });
+                    drop(rest.unwrap_or_else(PoisonError::into_inner));
                 }
             })?;
         Ok(Self(shared))

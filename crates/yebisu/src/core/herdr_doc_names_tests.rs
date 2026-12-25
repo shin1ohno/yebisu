@@ -144,3 +144,25 @@ fn issue_857_an_answer_is_news_once() -> std::io::Result<()> {
     until("the folder that went", || watch.known().0.len() == 1);
     Ok(())
 }
+
+/// Each question is an ssh command: a document whose folders change all the
+/// time gets one a rest, not one a change (issues 549 and 1561).
+#[test]
+fn issue_549_folders_that_keep_changing_are_asked_for_once_a_rest() -> std::io::Result<()> {
+    let (entered, asked) = mpsc::channel();
+    let namer: Namer = Box::new(move |_, folders, _| {
+        let _ = entered.send(Instant::now());
+        let named = folders.iter().map(|f| (f.clone(), "n".to_owned()));
+        Some(named.collect::<BTreeMap<_, _>>().into())
+    });
+    let watch = FolderWatch::start("pro-dev", namer)?;
+    for at in 0..20 {
+        watch.want(folders(&[&format!("/w/{at}")]));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    until("the last folder", || watch.known().0.contains_key("/w/19"));
+    let asked = asked.try_iter().collect::<Vec<_>>();
+    assert_eq!(asked.len(), 2, "the first and the last");
+    assert!(asked[1].duration_since(asked[0]) >= REST);
+    Ok(())
+}
