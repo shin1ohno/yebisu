@@ -243,3 +243,107 @@ fn headings_keep_a_helper_under_its_parent() {
         assert!(all[0].1.contains("t1/0 t3/1"), "{all:?}");
     }
 }
+
+/// The families of `studio` after its core listed `terminals`, of which `t1`
+/// alone has a tab; with `pinned`, that one is pinned.
+fn listed(terminals: serde_json::Value, pinned: Option<&str>) -> Vec<FamilyRow> {
+    use crate::{
+        core::{SessionInfo, status::StatusMailbox},
+        shell::{herdr2_frame::session, sidebar::pins::CorePins},
+    };
+    let mailbox = StatusMailbox::default();
+    let list = serde_json::from_value::<Vec<sheprd_core_client::wire::Terminal>>(terminals);
+    let list = list.unwrap_or_else(|error| panic!("terminals: {error}"));
+    let statuses = mailbox.note_now(&list);
+    let state = SidebarState::default();
+    let known = list
+        .iter()
+        .map(|terminal| (terminal.address.clone(), Some(&*terminal.address) == pinned))
+        .collect();
+    let pins = CorePins {
+        core_id: "c0ffee".into(),
+        terminals: known,
+    };
+    state.take_core_pins([(("studio".to_owned(), "default".to_owned()), pins)].into());
+    let catalog = SessionInfo {
+        name: "default".into(),
+        tabs: Vec::new(),
+        confirmed: true,
+        core_id: None,
+        statuses: Vec::new(),
+        created: 0,
+        doc: None,
+    };
+    let mut entry = HostEntry::new("studio", HerdrKind::Herdr2, HostLink::Connected);
+    entry.generation = 1;
+    let published = session::Published {
+        current: "default",
+        catalog: &[catalog],
+        statuses: &statuses,
+        facts: &[("default".to_owned(), mailbox.facts())].into(),
+    };
+    let hosts = [session::describe(entry, published, &[], &state)];
+    let lines = state.ordered_agents(&hosts);
+    families(&hosts, lines, ("", &str::to_owned), &state)
+}
+
+fn named(rows: &[FamilyRow]) -> Vec<(&str, usize)> {
+    rows.iter()
+        .map(|row| (row.line.shown.as_str(), row.depth))
+        .collect()
+}
+
+/// herdr-app issue 2118: a pinned helper has one row, with its own helpers
+/// below it, and its agent neither lists it nor counts what waits there.
+#[test]
+fn issue_2118_a_pinned_helper_and_its_helpers_are_drawn_once() {
+    let agent = |address: &str, parent: Option<&str>, state: &str, title: &str| {
+        serde_json::json!({"address": address, "state": "live", "parent": parent,
+            "status": {"app": "claude", "state": state, "title": title}})
+    };
+    let list = serde_json::json!([
+        agent("t1", None, "working", "lead"),
+        agent("t2", Some("t1"), "working", "helper"),
+        agent("t3", Some("t2"), "blocked", "grandchild"),
+    ]);
+    let rows = listed(list.clone(), Some("t2"));
+    assert_eq!(
+        named(&rows),
+        [("helper", 0), ("grandchild", 1), ("lead", 0)]
+    );
+    let lead = &rows[2];
+    assert_eq!((lead.helpers, lead.helper_status), (0, None));
+    assert_eq!(
+        lead.line.row.status, Working,
+        "not what the helper waits for"
+    );
+    assert_eq!(rows[0].helper_status, Some(NeedsYou));
+    // Without the pin all three are one family.
+    let rows = listed(list, None);
+    assert_eq!(
+        named(&rows),
+        [("lead", 0), ("helper", 1), ("grandchild", 2)]
+    );
+    assert_eq!(rows[0].helper_status, Some(NeedsYou));
+}
+
+/// herdr-app issue 2068: a helper stays under its agent, by the name of its
+/// program, when that agent begins another session.
+#[test]
+fn issue_2068_a_helper_stays_under_an_agent_that_begins_anew() {
+    for (title, session) in [("Fix login", "one"), ("Next task", "two")] {
+        let argv = ["claude", "--resume", session];
+        let rows = listed(
+            serde_json::json!([
+                {"address": "t9", "state": "live", "status": {"app": "pi", "state": "blocked"}},
+                {"address": "t1", "state": "live", "foreground": {"pid": 1, "argv": argv},
+                 "status": {"app": "claude", "state": "idle", "title": title}},
+                {"address": "t7", "state": "live", "parent": "t1", "argv": ["codex"],
+                 "status": {"app": "", "state": "working", "title": ""}},
+            ]),
+            None,
+        );
+        assert_eq!(named(&rows), [("pi", 0), (title, 0), ("codex", 1)]);
+        assert!(rows[1].helpers == 1 && rows[2].last);
+    }
+}
