@@ -4,7 +4,7 @@
 
 mod codex_support;
 
-use codex_support::{Host, THREAD, picks, question, result, seat};
+use codex_support::{Host, THREAD, meet, picks, question, result, seat};
 use serde_json::json;
 use std::{io::Write as _, path::PathBuf, time::Duration};
 use yebisu_bell::{
@@ -227,7 +227,7 @@ async fn a_lost_connection_ends_its_questions_and_the_next_brings_them_again() {
     assert!(open.answer(picks("c1")).is_none());
 
     // The new run counts from zero again, and its request is another one.
-    let mut server = host.meet(&host.listen()).await;
+    let mut server = meet(&host.listen()).await;
     let list = server.call("thread/loaded/list").await;
     let first = json!({ "data": ["other"], "nextCursor": "more" });
     server.reply(&list, first).await;

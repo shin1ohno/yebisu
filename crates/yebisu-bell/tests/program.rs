@@ -2,6 +2,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+mod codex_support;
 mod http_support;
 mod program_support;
 
@@ -9,8 +10,14 @@ use http_support::{Client, Phone, device::link};
 use program_support::{Host, Running};
 use serde_json::{Value, json};
 use std::{
-    fs, net::TcpListener, os::unix::fs::PermissionsExt as _, process::Stdio, time::Duration,
+    fs,
+    net::TcpListener,
+    os::unix::fs::PermissionsExt as _,
+    path::Path,
+    process::{Child, Command, Stdio},
+    time::Duration,
 };
+use yebisu_bell::source::codex;
 use yebisu_bell_core::{card::Card, id::HostId, trust::Level};
 
 const HERE: &str = "name = \"box\"\nlisten = \"127.0.0.1:0\"\n";
@@ -265,4 +272,80 @@ async fn the_test_question_takes_the_whole_way_and_stays_out_of_the_report() {
         .filter_map(|line| line["source"].as_str().map(str::to_owned))
         .collect();
     assert_eq!(sources, ["ask_test", "ask_test"]);
+}
+
+/// Something that `ps` calls `codex`, in front of a terminal in `folder`.
+async fn terminal_with_codex(folder: &Path) -> Child {
+    let line = format!(
+        "cd '{}'; exec -a codex bash -c 'sleep 600; :'",
+        folder.display()
+    );
+    let line = format!("bash -c \"{line}\"");
+    let mut command = Command::new("script");
+    if cfg!(target_os = "linux") {
+        command.args(["-qfc", &line, "/dev/null"]);
+    } else {
+        command.args(["-q", "/dev/null", "/bin/sh", "-c", &line]);
+    }
+    command.stdin(Stdio::null()).stdout(Stdio::null());
+    let script = command.spawn().unwrap();
+    let sits = |seat: &codex::Seat| seat.folder.as_deref() == Some(folder);
+    while !codex::of_this_host()().await.unwrap().iter().any(sits) {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    script
+}
+
+/// From Codex to the phone and back, through the whole program.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_phone_answers_codex_only_while_a_terminal_shows_the_question() {
+    let host = Host::new(HERE);
+    let home = host.state().join(".codex");
+    let listener = codex_support::listen(&home);
+    let work = host.state().canonicalize().unwrap();
+    let mut terminal = terminal_with_codex(&work).await;
+    let running = host.serve();
+    let phone = paired(&host, 1).await;
+    let mut server = codex_support::meet(&listener).await;
+    server.call("thread/loaded/list").await;
+    server.waits(true).await;
+    let resume = server.call("thread/resume").await;
+    server.reply(&resume, json!({ "cwd": work })).await;
+
+    let shown = async |name: &str| loop {
+        let state = phone.state().await;
+        if let Some(card) = state["cards"].get(0) {
+            let card: Card = serde_json::from_value(card.clone()).unwrap();
+            assert_eq!(card.agent, "codex", "{name}");
+            return card;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+    server.command(json!(4), "a").await;
+    let card = shown("a").await;
+    let allow = phone.press(&card, "c1", Level::Unlocked, 1);
+    let asks = async {
+        let answer = json!({ "id": 4, "result": { "decision": "accept" } });
+        assert_eq!(server.next().await, answer);
+        server.resolved(json!(4)).await;
+        server.item("a", "completed").await;
+    };
+    let (answered, ()) = tokio::join!(phone.answer(&allow), asks);
+    assert_eq!(answered["result"], "applied");
+
+    server.command(json!(5), "b").await;
+    let card = shown("b").await;
+    terminal.kill().unwrap();
+    terminal.wait().unwrap();
+    let allow = phone.press(&card, "c1", Level::Unlocked, 2);
+    // The program may notice before the answer comes, or because of it.
+    assert_ne!(phone.answer(&allow).await["result"], "applied");
+    server.silent().await;
+
+    running.signal("TERM");
+    assert!(running.ended().1);
+    let waits: Vec<_> = host.record();
+    let waits = waits.iter().filter(|line| line["event"] == "wait");
+    let sources: Vec<_> = waits.map(|line| line["source"].as_str().unwrap()).collect();
+    assert_eq!(sources, ["codex", "codex"]);
 }

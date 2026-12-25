@@ -1,9 +1,11 @@
 //! A stand-in for the Codex app server: it says only what a test tells it to,
 //! in the messages of Codex 0.180.0, and shows what this program sent.
 
+#![allow(dead_code, clippy::unwrap_used, clippy::panic)]
+
 use serde_json::{Value, json};
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -56,12 +58,45 @@ pub struct Host {
     pub source: JoinHandle<()>,
 }
 
-pub fn seat(pid: u32, folder: &std::path::Path) -> Seat {
+pub fn seat(pid: u32, folder: &Path) -> Seat {
     Seat {
         pid,
         started: "then".to_owned(),
         folder: Some(folder.to_owned()),
     }
+}
+
+/// Starts a server for this `CODEX_HOME`. Its socket looks old enough to be
+/// connected to.
+pub fn listen(home: &Path) -> UnixListener {
+    let socket = home.join("app-server-control/app-server-control.sock");
+    std::fs::create_dir_all(socket.parent().unwrap()).unwrap();
+    let _ = std::fs::remove_file(&socket);
+    let listener = UnixListener::bind(&socket).unwrap();
+    let old = rustix::fs::Timespec {
+        tv_sec: 1_000_000_000,
+        tv_nsec: 0,
+    };
+    let times = rustix::fs::Timestamps {
+        last_access: old,
+        last_modification: old,
+    };
+    let (here, plain) = (rustix::fs::CWD, rustix::fs::AtFlags::empty());
+    rustix::fs::utimensat(here, &socket, &times, plain).unwrap();
+    listener
+}
+
+/// Accepts this program and lets it say hello.
+pub async fn meet(listener: &UnixListener) -> Server {
+    let mut server = Server::accept(listener).await;
+    let hello = server.call("initialize").await;
+    assert_eq!(hello["params"]["clientInfo"]["name"], "yebisu-bell");
+    // It would promise that a person sees the whole of what they allow.
+    let capabilities = &hello["params"]["capabilities"];
+    assert!(capabilities.get("requiredHumanApproval").is_none());
+    server.reply(&hello, json!({ "userAgent": "x" })).await;
+    assert_eq!(server.next().await, json!({ "method": "initialized" }));
+    server
 }
 
 impl Host {
@@ -103,49 +138,13 @@ impl Host {
         self.work().join("thread.jsonl")
     }
 
-    /// Starts a server. Its socket looks old enough to be connected to.
     pub fn listen(&self) -> UnixListener {
-        let socket = self
-            .folder
-            .path()
-            .join("app-server-control/app-server-control.sock");
-        std::fs::create_dir_all(socket.parent().unwrap()).unwrap();
-        let _ = std::fs::remove_file(&socket);
-        let listener = UnixListener::bind(&socket).unwrap();
-        let old = rustix::fs::Timespec {
-            tv_sec: 1_000_000_000,
-            tv_nsec: 0,
-        };
-        let times = rustix::fs::Timestamps {
-            last_access: old,
-            last_modification: old,
-        };
-        rustix::fs::utimensat(
-            rustix::fs::CWD,
-            &socket,
-            &times,
-            rustix::fs::AtFlags::empty(),
-        )
-        .unwrap();
-        listener
+        listen(self.folder.path())
     }
 
-    /// Accepts this program and lets it say hello. No thread is loaded.
-    pub async fn meet(&self, listener: &UnixListener) -> Server {
-        let mut server = Server::accept(listener).await;
-        let hello = server.call("initialize").await;
-        assert_eq!(hello["params"]["clientInfo"]["name"], "yebisu-bell");
-        // It would promise that a person sees the whole of what they allow.
-        let capabilities = &hello["params"]["capabilities"];
-        assert!(capabilities.get("requiredHumanApproval").is_none());
-        server.reply(&hello, json!({ "userAgent": "x" })).await;
-        assert_eq!(server.next().await, json!({ "method": "initialized" }));
-        server
-    }
-
-    /// The same, with nothing loaded.
+    /// Meets it at a new server, with no thread loaded.
     pub async fn server(&self) -> Server {
-        let mut server = self.meet(&self.listen()).await;
+        let mut server = meet(&self.listen()).await;
         let list = server.call("thread/loaded/list").await;
         server
             .reply(&list, json!({ "data": [], "nextCursor": null }))
