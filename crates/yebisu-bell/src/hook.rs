@@ -63,7 +63,7 @@ fn run(arguments: impl IntoIterator<Item = OsString>) -> Option<()> {
     let state = match arguments.next() {
         Some(flag) if flag == "--state" => PathBuf::from(arguments.next()?),
         Some(_) => return None,
-        None => link::state_directory()?,
+        None => crate::paths::locate().ok()?,
     };
     let wait = Wait::new()?;
     let input = Input::read(&wait, Instant::now() + INPUT)?;

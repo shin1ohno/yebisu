@@ -6,13 +6,13 @@
 //! `w` shows as idle time. A key pressed in a Herdr pane counts as well: the
 //! pane's program reads it from a terminal device of its own.
 
+use crate::herdr::process;
 use std::{
     os::unix::fs::FileTypeExt as _,
     path::{Path, PathBuf},
-    process::Stdio,
     time::{Duration, SystemTime},
 };
-use tokio::{process::Command, time::timeout};
+use tokio::time::timeout;
 
 /// Without a key for this long, the terminal counts as left.
 pub const AWAY: Duration = Duration::from_secs(60);
@@ -81,15 +81,11 @@ impl Hidden {
 
 /// Columns of `ps` for one process.
 pub(super) async fn ps(columns: &[&str], pid: u32) -> Option<String> {
-    let mut ps = Command::new("ps");
-    ps.args(columns.iter().flat_map(|column| ["-o", column]))
-        .args(["-p", &pid.to_string()])
-        // A start is compared as text, so a laptop that travels must not
-        // change how it is written.
-        .envs([("LC_ALL", "C"), ("TZ", "UTC")])
-        .stdin(Stdio::null())
-        .kill_on_drop(true);
-    let output = timeout(PS, ps.output()).await.ok()?.ok()?;
-    let text = String::from_utf8_lossy(&output.stdout).trim().to_owned();
-    (output.status.success() && !text.is_empty()).then_some(text)
+    let pid = pid.to_string();
+    let mut arguments = vec!["-ww"];
+    arguments.extend(columns.iter().flat_map(|column| ["-o", column]));
+    arguments.extend(["-p", &pid]);
+    let text = timeout(PS, process::ps(&arguments)).await.ok()??;
+    let text = text.trim();
+    (!text.is_empty()).then(|| text.to_owned())
 }

@@ -59,7 +59,8 @@ fn file(pid: i32, name: &str) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
-async fn ps(arguments: &[&str]) -> Option<String> {
+/// What `ps` prints about processes; nothing when it hangs.
+pub(crate) async fn ps(arguments: &[&str]) -> Option<String> {
     let output = tokio::process::Command::new("/bin/ps")
         .args(arguments)
         .env_clear()

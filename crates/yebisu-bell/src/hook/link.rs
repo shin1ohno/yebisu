@@ -14,7 +14,7 @@ use rustix::{
 use serde::Serialize;
 use std::{
     os::unix::fs::{FileTypeExt as _, MetadataExt as _},
-    path::{Path, PathBuf},
+    path::Path,
     time::{Duration, Instant},
 };
 
@@ -23,23 +23,6 @@ pub const SOCKET: &str = "bell.sock";
 const NOTE: Duration = Duration::from_secs(1);
 /// Between two attempts while the daemon's queue of new clients is full.
 const RETRY: Duration = Duration::from_millis(5);
-
-/// `$YEBISU_BELL_STATE`, else `$XDG_STATE_HOME/yebisu-bell`, else
-/// `~/.local/state/yebisu-bell`.
-pub fn state_directory() -> Option<PathBuf> {
-    let set = |name: &str| {
-        std::env::var_os(name)
-            .filter(|value| !value.is_empty())
-            .map(PathBuf::from)
-    };
-    let state = match (set("YEBISU_BELL_STATE"), set("XDG_STATE_HOME")) {
-        (Some(state), _) => state,
-        // The XDG specification says to ignore a relative path.
-        (None, Some(state)) if state.is_absolute() => state.join("yebisu-bell"),
-        (None, _) => set("HOME")?.join(".local/state/yebisu-bell"),
-    };
-    state.is_absolute().then_some(state)
-}
 
 /// Whether `state` belongs to this user alone. Only then can nobody else have
 /// put a socket into it.
