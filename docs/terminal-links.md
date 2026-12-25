@@ -125,6 +125,9 @@ Terminal content is untrusted (AGENTS.md):
 - A word is a path only with the shape of one: it starts with `~/`, `./` or
   `../`, is absolute with two folders or names, or ends in a file name with an
   extension. `/help`, `and/or` and `example.com/docs` are ordinary text.
+- A path that fills its Herdr 2 row and goes on at the start of the next is one
+  path, also without the emulator's wrap mark, as a program that breaks its own
+  lines leaves none. The touch card names it whole. Web addresses need the mark.
 - Wide characters are read by their lead cell, with either continuation shape
   Herdr 1 sends (a blank or an empty cell, `skip` false) and Herdr 2's.
 

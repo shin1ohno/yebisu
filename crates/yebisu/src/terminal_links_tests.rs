@@ -19,6 +19,8 @@ mod hover;
 mod marked;
 #[path = "terminal_links_tests/menu.rs"]
 mod menu;
+#[path = "terminal_links_tests/paths.rs"]
+mod paths;
 #[path = "terminal_links_tests/resolve.rs"]
 mod resolve;
 #[path = "terminal_links_tests/resolve_busy.rs"]

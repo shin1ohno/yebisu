@@ -53,7 +53,8 @@ pub(crate) struct Card {
     /// What an explicit hyperlink is drawn as, when its destination differs
     /// from what the pane shows; the card names both.
     pub(crate) label: Option<String>,
-    /// An explicit hyperlink's destination, literal, even when refused.
+    /// An explicit hyperlink's destination, literal, even when refused, or
+    /// the whole of a path read from the text.
     pub(crate) destination: Option<String>,
     pub(crate) context: CardContext,
 }
@@ -259,7 +260,10 @@ impl Smoke {
         let Some(surface) = self.terminal.coherent_frame().map(|(_, surface)| surface) else {
             return false;
         };
-        let destination = explicit_destination(&surface, context.cell);
+        let destination = explicit_destination(&surface, context.cell).or_else(|| {
+            let link = context.link.as_ref()?;
+            (link.target == Target::Refused(Refusal::Path)).then(|| drawn(&surface, link))
+        });
         let (proof, label) = match &context.link {
             Some(
                 link @ Link {
@@ -633,24 +637,32 @@ fn label(surface: &PaneSurfaceFrame, link: &Link, hyperlink: bool) -> Option<Str
     if !hyperlink {
         return None;
     }
+    let text = drawn(surface, link);
+    match &link.target {
+        Target::Web(url) if *url == text => None,
+        _ => Some(text),
+    }
+}
+
+/// The text the cells of `link` show.
+fn drawn(surface: &PaneSurfaceFrame, link: &Link) -> String {
     let frame = &surface.frame;
     let width = usize::from(frame.width);
     let text: String = link
         .rows()
         .flat_map(|(row, columns)| {
             let start = usize::from(row) * width;
-            frame
+            let cells = frame
                 .cells
                 .get(start + usize::from(columns.start)..start + usize::from(columns.end))
-                .unwrap_or_default()
+                .unwrap_or_default();
+            cells
                 .iter()
-                .map(super::shown)
+                .zip(super::continuations(cells))
+                .filter(|(_, continuing)| !continuing)
+                .map(|(cell, _)| super::shown(cell))
                 .collect::<Vec<_>>()
         })
         .collect();
-    let text = text.trim().to_owned();
-    match &link.target {
-        Target::Web(url) if *url == text => None,
-        _ => Some(text),
-    }
+    text.trim().to_owned()
 }

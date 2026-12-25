@@ -279,6 +279,26 @@ fn frame_link(
     text_link(frame, (row, source), columns, rows, marked)
 }
 
+/// The path around cell `source` of `row` when it fills its row and goes on
+/// at the start of the next one, read without the frame's soft-wrap marks.
+/// Its first row must already look like part of a path.
+fn broken_path(
+    frame: &FrameData,
+    at: (u16, usize),
+    columns: &Range<u16>,
+    rows: &Range<u16>,
+) -> Option<Link> {
+    let link = text_link(frame, at, columns.clone(), rows.clone(), false)?;
+    let first = usize::from(link.row) * usize::from(frame.width);
+    let begun = frame
+        .cells
+        .get(first + usize::from(link.columns.start)..first + usize::from(link.columns.end))?
+        .iter()
+        .any(|cell| matches!(shown(cell), "/" | "\\"));
+    (link.target == Target::Refused(Refusal::Path) && !link.continued.is_empty() && begun)
+        .then_some(link)
+}
+
 /// The address or word read from the text around cell `source` of `row`.
 fn text_link(
     frame: &FrameData,
@@ -293,8 +313,20 @@ fn text_link(
     let area = wrap::Area::new(frame, columns.clone(), rows.clone(), marked);
     let lines = area.around(row, source);
     let run = area.read(lines.rows.clone())?;
-    let found = plain::read(&run.text, run.start_of(row, source)?)?;
+    let found = plain::read(&run.text, run.start_of(row, source)?);
     let proven = area.marks(&lines.rows);
+    // A program that breaks its own lines cuts a path without a mark. A path
+    // opens nothing, so the guess only decides what is named; an address
+    // never goes on without a mark.
+    if proven
+        && found
+            .as_ref()
+            .is_none_or(|found| found.target == Target::Refused(Refusal::Path))
+        && let Some(path) = broken_path(frame, (row, source), &columns, &rows)
+    {
+        return Some(path);
+    }
+    let found = found?;
     // An address that starts the pane's first row may go on from the row
     // above, which the frame does not show: marks or not, it is read as a
     // frame without them reads it (owner decision Q1-B on #141).
