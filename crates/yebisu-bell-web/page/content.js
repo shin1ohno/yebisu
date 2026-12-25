@@ -1,6 +1,6 @@
 // Everything on the page that changes as the work goes on.
 window.CONTENT = {
-  phase: "いまの段階（12月25日）：ホストの常駐プログラムと、iPhone・iPad・Watchのアプリが、それぞれ試験環境で動いています。両方をつなぐ試験と、実機への通知はこれからです。",
+  phase: "いまの段階（12月25日）：ホストの常駐プログラムは、本物のClaude CodeとHerdrを相手にした通し試験を終えました。iPhone・iPad・Watchのアプリはシミュレータで動いています。両方をつなぐ試験と、実機への通知はこれからです。",
   screensnote: "12月25日にシミュレータで撮った、実際のアプリの画面です。質問は見本で、ホストにはつながっていません。iPhoneとiPadで34件ずつの画面の試験が通っています。",
   shots: [
     { file: "iphone-list", text: "全ホストの質問とエージェントの一覧" },
@@ -41,6 +41,8 @@ window.CONTENT = {
     },
   ],
   figures: [
+    { value: "0 / 436", text: "本物のClaude Codeが本物のHerdrの中で出した質問に、iPhone役の試験プログラムと端末から答えたとき、質問と違う答えが届いた数。Appleとモデルも代役です" },
+    { value: "0.05秒", text: "同じ試験で、答えがiPhone役を出てからエージェントが再開するまで（中央値。95%は0.09秒以内。インターネットの時間は含みません）" },
     { value: "0 / 2,340", text: "独立した試験プログラムが、本物の常駐プログラムへ古い答え、偽の答え、重複した答えなどを511通りの順番で送ったとき、誤って届いた答え" },
     { value: "0.013秒", text: "エージェントが止まってから、通知をApple役の試験サーバーへ渡すまで（中央値。Appleから端末までの時間は含みません）" },
     { value: "0 / 2,020", text: "本物のClaude Codeで、同じ文面の質問を続けて出し、端末の操作と競争させたとき、別の質問へ届いた答え" },
@@ -50,10 +52,11 @@ window.CONTENT = {
   ],
   // Fixed text of this file, never input: the only list that may hold markup.
   todo: [
-    "<b>アプリの登録（Webサイトだけでできる部分、約15分）</b>。<a href=\"https://developer.apple.com/account/resources/identifiers/list/applicationGroup\">Identifiers の App Groups</a> で <code>group.com.shin1ohno.yebisu.phone</code> を登録します。続いて App IDs で <code>com.shin1ohno.yebisu.phone</code> を作り、<b>App Groups</b>、<b>Push Notifications</b>、<b>Time Sensitive Notifications</b> にチェックを入れます。通知の拡張 <code>com.shin1ohno.yebisu.phone.notifications</code> とウィジェット <code>com.shin1ohno.yebisu.phone.widgets</code> には <b>App Groups</b> だけ、Watchアプリ <code>com.shin1ohno.yebisu.phone.watchkitapp</code> にはどれも付けません。App Groups を付けた3つは、それぞれ <b>Configure</b> から上のグループを割り当てます。",
-    "<b>App Store Connect で新しいApp</b>を作ります。名前は「yebisu phone」など、バンドルIDは <code>com.shin1ohno.yebisu.phone</code> です。APIでは作れないため、ここだけは手作業です。今のiPad版のAppと証明書には触れません。",
-    "<b>ホストにプログラムを入れる許可</b>。各ホストで小さな常駐プログラムを1つ動かします。Herdrは変更しません。止めれば、エージェントは何も入っていないときと同じ動きに戻ります。導入の手順は、動く版ができたらここに載せます。",
-    "<b>最初の実機確認（約30分）</b>。TestFlightの配布は毎回あなたの承認を待ちます。最初に確かめるのは、iPhoneをロックしたままWatchで「許可」が通るかどうかです。続けて、日本語の音声返信、ロック中の表示、回答済みの通知が消えるかを見ます。",
+    "<b>Appleへのアプリ登録（約20分）</b>。上から順に行います。証明書とApp Store Connect APIキーはiPad版のものをそのまま使い、今のiPad版には触れません。<br>1. <a href=\"https://developer.apple.com/account/resources/identifiers/list/applicationGroup\">Identifiers の App Groups</a> で <code>group.com.shin1ohno.yebisu.phone</code> を作ります。<br>2. <a href=\"https://developer.apple.com/account/resources/identifiers/list\">Identifiers の App IDs</a> で、Bundle ID を <b>Explicit</b> にして4つ登録します。<code>com.shin1ohno.yebisu.phone</code>（<b>App Groups</b>、<b>Push Notifications</b>、<b>Time Sensitive Notifications</b> を有効）、<code>com.shin1ohno.yebisu.phone.notifications</code> と <code>com.shin1ohno.yebisu.phone.widgets</code>（<b>App Groups</b> だけ）、<code>com.shin1ohno.yebisu.phone.watchkitapp</code>（どれも付けない）。<br>3. App Groups を有効にした3つを開き、<b>Configure</b> で手順1のグループを選んで保存します。<br>4. <a href=\"https://developer.apple.com/account/resources/profiles/list\">Profiles</a> で <b>App Store Connect</b> 用のプロファイルを、App IDごとに1つ、計4つ作ります。証明書はiPad版と同じ Apple Distribution です。手順3より後に作ってください。",
+    "<b>App Store Connect で新しいApp</b>を作ります（約5分）。プラットフォームは iOS、名前は「yebisu bell」（使われていれば別の名前）、言語は日本語、バンドルIDは <code>com.shin1ohno.yebisu.phone</code>、SKUは <code>yebisu-phone</code> です。作ったら TestFlight の内部テストに自分を加え、App情報の <b>Apple ID</b>（数字）を、GitHubの環境 <code>testflight</code> に <code>PHONE_ASC_APP_ID</code> という名前の secret で入れます。",
+    "<b>プルリクエストのマージとTestFlightの承認</b>。配布の仕組みは <code>main</code> でしか動かないため、<a href=\"https://github.com/shin1ohno/yebisu/pull/372\">プルリクエスト</a>をマージした後に使えます。マージできる状態になったら、ここでお知らせします。配布は毎回あなたの承認を待ちます。",
+    "<b>ホストにプログラムを入れる許可</b>。各ホストで小さな常駐プログラムを1つ動かします。1行のコマンドで <code>~/.local/bin</code> に入り、<code>sudo</code> は使いません。Herdrは変更しません。止めれば、エージェントは何も入っていないときと同じ動きに戻ります。コマンドは、最初のリリースができたらここに載せます。",
+    "<b>最初の実機確認（約30分）</b>。最初に確かめるのは、iPhoneをロックしたままWatchで「許可」が通るかどうかです。続けて、日本語の音声返信、ロック中の表示、回答済みの通知が消えるかを見ます。",
     "<b>iPhoneの設定を2つ</b>。設定 › 通知 › yebisu で「プレビューを表示」を確認します。「ロックされていないときのみ」では、ロック画面に質問の文章が出ません。通知の要約はオフにしてください。要約された文章では、何を許可するのか正確に分からないためです。",
     "<b>1週間の普段使い</b>。iPadのアプリは閉じたままにしてください。",
   ],
