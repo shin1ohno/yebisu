@@ -19,6 +19,7 @@ use crate::{
     app::{App, Link, Name, Surface, Term},
     machine::{Machine, Out, Replaced},
     step::Step,
+    uikit::Timing,
 };
 
 mod callbacks;
@@ -27,11 +28,13 @@ mod frame;
 mod gate;
 mod keys;
 mod native;
+pub mod record;
 mod retirement;
 mod surfaces;
 mod terminal;
 mod text;
 pub mod trace;
+pub mod walks;
 
 use connection::Handoff;
 use native::Native;
@@ -88,6 +91,9 @@ struct View {
     dirty: bool,
     /// `size`: whether a frame asked for the window's size since the dial.
     sized: bool,
+    /// A frame asked for the size the window has now. One that does not draw
+    /// the terminal asks for none.
+    asked: bool,
     needs_focus: bool,
     restore_keys: bool,
     /// `navigating`: a Herdr 1 command waits for its answer.
@@ -103,6 +109,7 @@ impl View {
             published: None,
             dirty: true,
             sized: false,
+            asked: true,
             needs_focus: false,
             restore_keys: false,
             navigating: false,
@@ -155,6 +162,14 @@ pub struct Legacy {
     native: Option<Native>,
     /// `Actions::consumed`: names of keys whose press the UI took.
     consumed: BTreeSet<String>,
+    /// GPUI's `pending_keyboard_down` of the focused field: Return went down
+    /// on it, and its release is a click (gpui elements/div.rs:3081-3150).
+    clicking: Option<Focus>,
+    /// The last finished draw took text, so the software keyboard is up. A
+    /// keyboard the person put away is not known here.
+    keyboard: bool,
+    /// `App::small` as of the last call.
+    small: bool,
     band: Band,
     /// Foreground tasks and SDK events that wait on the main queue. The lab
     /// runs one per marker (`Machine::quiet`).
@@ -236,7 +251,9 @@ impl Legacy {
             return None;
         }
         if self.input().held_until_tap().is_some() {
-            return Some("Rename closed · tap terminal to type");
+            // `format!("{reason} · tap terminal to type")`; the lab has one
+            // reason (native.rs).
+            return Some("Not connected · tap terminal to type");
         }
         if self.input().requires_gesture() {
             return Some(
@@ -276,7 +293,7 @@ fn host(name: Name) -> usize {
 }
 
 impl Machine for Legacy {
-    fn new(app: &App, _: crate::uikit::Timing) -> Self {
+    fn new(app: &App, _: Timing) -> Self {
         let mut legacy = Self {
             views: [View::new(), View::new()],
             at: host(app.shown),
@@ -296,6 +313,9 @@ impl Machine for Legacy {
             handoff: Handoff::default(),
             native: None,
             consumed: BTreeSet::new(),
+            clicking: None,
+            keyboard: true,
+            small: app.small,
             band: Band::default(),
             tasks: VecDeque::new(),
         };
@@ -350,6 +370,14 @@ impl Machine for Legacy {
         self.mark_text(text, &mut world);
         world.out
     }
+    fn before_caret(&self, _: &App) -> String {
+        self.text_before_caret()
+    }
+    fn erase(&mut self, app: &App, count: usize) -> Vec<Out> {
+        let mut world = Self::world(app);
+        self.erase_text(count, &mut world);
+        world.out
+    }
     fn band_control(&mut self, app: &App) -> Vec<Out> {
         let mut world = Self::world(app);
         self.press_key_band(None, &mut world);
@@ -361,6 +389,11 @@ impl Machine for Legacy {
         world.out
     }
 
+    /// Nothing in 2c5fd08 tells UIKit to deliver what it holds: its task
+    /// runs on the main queue while text of a key may still be on its way.
+    fn drains(&mut self) -> bool {
+        false
+    }
     fn quiet(&mut self, app: &App, _: yebisu_input::Quiet) -> Vec<Out> {
         let mut world = Self::world(app);
         if let Some(task) = self.tasks.pop_front() {
@@ -407,6 +440,10 @@ impl Machine for Legacy {
         }
         self.handoff.holds(&mut all);
         all
+    }
+
+    fn has_band(&self, app: &App) -> bool {
+        self.band_shown(app)
     }
 
     fn describe(&self, app: &App) -> Vec<(&'static str, String)> {

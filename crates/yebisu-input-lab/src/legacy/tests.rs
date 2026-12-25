@@ -4,15 +4,20 @@ use crate::{
     app::App,
     sim::{Event, Sim},
     uikit::Timing,
+    web::step,
 };
 use yebisu_input::{Item, Phase};
 
 /// Applies `steps` and returns what arrived in terminals, as `pane:what`.
 fn run(steps: &str) -> (Vec<String>, Sim<Legacy>) {
-    let mut sim = Sim::<Legacy>::new(App::default(), Timing::AtOnce);
+    run_at(Timing::AtOnce, steps)
+}
+
+fn run_at(timing: Timing, steps: &str) -> (Vec<String>, Sim<Legacy>) {
+    let mut sim = Sim::<Legacy>::new(App::default(), timing);
     let mut arrived = Vec::new();
     for word in steps.split_whitespace() {
-        let Some(step) = trace::step(word) else {
+        let Some(step) = step(word) else {
             panic!("no step {word}");
         };
         assert!(sim.steps().contains(&step), "{word} is not offered");
@@ -47,7 +52,7 @@ fn a_letter_arrives_once() {
 fn escape_closes_find_and_the_next_letter_reaches_the_terminal() {
     assert_eq!(
         arrived(
-            "press:find lift:find press:letter lift:letter press:escape repeat lift:escape press:letter"
+            "press:open:find lift:open:find press:letter lift:letter press:escape repeat lift:escape press:letter"
         ),
         ["A:1"]
     );
@@ -68,7 +73,7 @@ fn settings_closed_over_find_leaves_the_focus_nowhere() {
 #[test]
 fn typing_during_a_switch_is_dropped() {
     assert_eq!(
-        arrived("switch-tab:b press:letter lift:letter answer acquire press:letter"),
+        arrived("switch-tab:B press:letter lift:letter answer acquire press:letter"),
         ["B:1"]
     );
 }
@@ -77,7 +82,7 @@ fn typing_during_a_switch_is_dropped() {
 /// until the text view was replaced.
 #[test]
 fn a_cut_composition_fences_until_the_view_is_replaced() {
-    let cut = "switch-source press:letter lift:letter remote-focus:b";
+    let cut = "switch-source press:letter lift:letter remote-focus:B";
     let (_, sim) = run(cut);
     assert!(sim.input.input().requires_gesture());
     // A refused mark hardens the fence; the release of its key asks for the
@@ -107,7 +112,7 @@ fn input_behind_a_cancelled_paste_is_dropped() {
         ["A:<paste>", "A:1"]
     );
     assert!(
-        arrived("press:paste lift:paste press:letter lift:letter remote-focus:b paste-ready")
+        arrived("press:paste lift:paste press:letter lift:letter remote-focus:B paste-ready")
             .is_empty()
     );
 }
@@ -116,12 +121,37 @@ fn input_behind_a_cancelled_paste_is_dropped() {
 /// is tapped (#270).
 #[test]
 fn a_failed_rename_holds_typing_until_a_tap() {
-    let failed = "open:rename turn drop press:return lift:return turn redial frame acquire";
+    // A name nobody changed sends nothing, so nothing is held.
+    assert_eq!(
+        arrived(
+            "open:rename turn drop press:return lift:return turn redial frame acquire press:letter"
+        ),
+        ["A:1"]
+    );
+    let failed = "open:rename turn press:letter lift:letter drop press:return lift:return turn redial frame acquire";
     assert!(arrived(&format!("{failed} press:letter lift:letter")).is_empty());
     assert_eq!(
         arrived(&format!("{failed} tap-terminal press:letter")),
         ["A:1"]
     );
+}
+
+/// shell/key_band/mod.rs:43-98: the latch belongs to its destination, which a
+/// tap only leaves for a moment.
+#[test]
+fn a_latch_outlives_a_tap_on_the_terminal() {
+    let glass = App {
+        hardware: false,
+        ..App::default()
+    };
+    let mut sim = Sim::<Legacy>::new(glass, Timing::AtOnce);
+    for word in ["band-control", "tap-terminal"] {
+        let Some(step) = step(word) else {
+            panic!("no step {word}");
+        };
+        sim.apply(step);
+    }
+    assert!(sim.input.band.control);
 }
 
 /// terminal_input_tests.rs:262: keys typed before the frame of a new size
@@ -132,4 +162,58 @@ fn a_resize_queues() {
         arrived("resize press:letter lift:letter press:return lift:return frame"),
         ["A:1", "A:<enter>"]
     );
+}
+
+/// docs/uikit-facts.md F1: the text of a key comes after its press. The app
+/// sends Return in its KeyDown, and Command-F moves the focus in its own.
+#[test]
+fn on_an_ipad_a_key_overtakes_the_letter_before_it() {
+    let arrived = |steps| run_at(Timing::Pad, steps).0;
+    assert_eq!(
+        arrived("press:letter turn press:return"),
+        ["A:1", "A:<enter>"]
+    );
+    assert_eq!(
+        arrived("press:letter press:return turn"),
+        ["A:<enter>", "A:1"]
+    );
+    let (_, sim) = run_at(Timing::Pad, "press:letter press:open:find turn");
+    assert_eq!(
+        crate::machine::Machine::field(&sim.input, crate::app::Surface::Find, 0),
+        "1"
+    );
+}
+
+/// action_view.rs:55-63: the host is not asked for a second tab while the
+/// first is on its way.
+#[test]
+fn a_second_switch_is_refused_while_one_waits() {
+    let (_, sim) = run("switch-tab:B switch-tab:A");
+    assert_eq!(sim.app.asked, Some(crate::app::Name::B));
+    assert_eq!(sim.app.older, None);
+}
+
+/// palette/field.rs:117-121 and forward_sheet/field.rs:82-85: after a dead
+/// key UIKit inserts the accent and the line break of Return as one text.
+#[test]
+fn a_line_break_in_text_is_refused_by_the_palette() {
+    let (_, sim) = run_at(Timing::Pad, "open:palette press:accent press:return");
+    let text = crate::machine::Machine::field(&sim.input, crate::app::Surface::Palette, 0);
+    assert_eq!(text, "^");
+}
+
+/// shell/key_band/sync.rs:45: a hardware keyboard takes the key band away, so
+/// nobody can tap its Control.
+#[test]
+fn a_hardware_keyboard_hides_the_key_band() {
+    let offered = |hardware| {
+        let app = App {
+            hardware,
+            ..App::default()
+        };
+        let steps = Sim::<Legacy>::new(app, Timing::Pad).steps();
+        steps.contains(&crate::step::Step::BandControl)
+    };
+    assert!(offered(false));
+    assert!(!offered(true));
 }

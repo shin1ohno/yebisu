@@ -347,7 +347,7 @@ impl<M: Machine> Sim<M> {
                 self.take(out, events, faults);
             }
             Step::BandEscape => {
-                if self.uikit.marked.is_empty() {
+                if self.uikit.marked.is_empty() && self.input.has_band(&self.app) {
                     let control = std::mem::take(&mut self.latched);
                     self.expect_key("escape", cursor, control);
                     let out = self.input.band_key(&self.app, &stroke(Key::Escape, ' '));
@@ -642,6 +642,11 @@ impl<M: Machine> Sim<M> {
                         open.remove(at);
                         self.ghost.closed(surface);
                     }
+                }
+                Out::NotAsked => self.app.asked = self.app.older.take(),
+                Out::EndComposition => {
+                    self.uikit.marked.clear();
+                    self.uikit.accent = None;
                 }
                 Out::Replace { held_keys } => {
                     let went = self.replace_view(held_keys);

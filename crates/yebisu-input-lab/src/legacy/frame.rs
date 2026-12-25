@@ -50,11 +50,18 @@ impl Legacy {
             self.refresh_terminal_input(w.app);
             self.request_find_retirement(false, w);
         }
+        // shell/fit.rs:280-292 `render_too_small`: a latch ends when the
+        // band goes away.
+        if !self.band_shown(w.app) || w.app.small {
+            self.band = Default::default();
+        }
+        self.input_mut().hold_for_size(w.app.small);
         // `publish_native_edits` (terminal_controls.rs:28-41).
         self.refresh_terminal_input(w.app);
         self.sync_handoff(w.app);
         self.paint_sync(w.app);
         self.handler = self.focused_handler();
+        self.keyboard = self.gate_takes_text(w.app);
         // A reopened palette asks after two more frames.
         if std::mem::take(&mut self.retirement.local_wanted) {
             self.request_text_retirement(w);
@@ -133,5 +140,8 @@ impl Legacy {
             view.generation = 1;
         }
         self.selection = 1;
+        if self.clicking != Some(self.focus) {
+            self.clicking = None;
+        }
     }
 }

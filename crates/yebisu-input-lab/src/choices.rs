@@ -277,11 +277,14 @@ impl<M: Machine> Sim<M> {
                     (Key::Escape, Step::BandEscape),
                 ] {
                     // One key name cannot be down twice.
-                    if up(key) {
+                    let shown = step != Step::BandEscape || self.input.has_band(app);
+                    if up(key) && shown {
                         steps.push(step);
                     }
                 }
-                steps.push(Step::BandControl);
+                if self.input.has_band(app) {
+                    steps.push(Step::BandControl);
+                }
             }
             steps.push(Step::HideKeyboard);
         }
