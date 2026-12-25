@@ -1,9 +1,12 @@
-//! A mod's own default keys, below every binding of the host.
+//! A mod's own default keys, below every binding of the host and only where
+//! programs in a terminal expect none.
 //!
 //! The person's `[keys]` win: a chord bound there stays with its command,
 //! and `"mod:<mod>.<action>"` gives the action other chords, or none with
 //! `"none"`. Prefixed chords stay the host's alone.
-use super::{HostKeys, MAX_BINDINGS_PER_ACTION, Profile, binding, entries, matches};
+use super::{
+    HostKeys, MAX_BINDINGS_PER_ACTION, Profile, binding, entries, matches, shifted_symbol,
+};
 use crate::{mod_view::ModKey, terminal_view::TerminalView};
 use gpui::Keystroke;
 use sheprd_commands::Command;
@@ -29,6 +32,15 @@ impl Overrides {
     }
 }
 
+/// Whether `key` is one a mod may take by itself: Control with Shift or
+/// Option. Ctrl-C, Escape, Enter, Option and the F keys are the terminal's,
+/// and so is Control with a shifted sign, as ctrl+_ is undo in a shell.
+fn spare(key: &Keystroke) -> bool {
+    let held = key.modifiers;
+    let sign = key.key.chars().count() == 1 && !key.key.starts_with(char::is_alphanumeric);
+    held.control && (held.alt || held.shift && !sign && shifted_symbol(key).is_none())
+}
+
 /// Whether `chord` is bound without a prefix, and `key` presses it.
 fn presses(chord: &str, key: &Keystroke) -> bool {
     // The command is not used: only how a chord reads is the same.
@@ -45,7 +57,7 @@ impl Profile {
         let runs = |bound: &&ModKey| {
             let own = self.mods.0.get(&format!("{id}.{}", bound.action));
             own.map_or_else(
-                || presses(&bound.chord, key),
+                || spare(key) && presses(&bound.chord, key),
                 |chords| chords.iter().any(|chord| presses(chord, key)),
             )
         };

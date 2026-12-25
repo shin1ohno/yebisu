@@ -185,6 +185,8 @@ fn issue_1806_a_mods_default_keys_come_below_the_hosts_bindings() {
         ("chat", "ctrl+shift+a"),
         ("inspector", "ctrl+t"),
         ("bare", "x"),
+        ("prefix", "ctrl+b"),
+        ("tab", "ctrl+shift+t"),
     ];
     let declared = declared.map(|(action, chord)| ModKey {
         action: action.into(),
@@ -192,8 +194,12 @@ fn issue_1806_a_mods_default_keys_come_below_the_hosts_bindings() {
     });
     let action =
         |profile: &Profile, chord: &str| profile.mod_action(&key(chord), "agents", &declared);
-    let profile = parse("[keys]\nnew_tab = 'ctrl+t'");
+    let profile = parse(
+        "[keys]\nnew_tab = ['ctrl+t', 'ctrl+shift+t']\n'mod:agents.prefix' = 'ctrl+b'\n\
+         'mod:agents.inspector' = 'ctrl+t'",
+    );
     assert_eq!(action(&profile, "ctrl+shift+a").as_deref(), Some("chat"));
+    assert_eq!(action(&profile, "ctrl+shift+t"), None);
     assert_eq!(profile.command(&key("ctrl+t"), false), Some(Command::Tab));
     assert_eq!(action(&profile, "ctrl+t"), None);
     assert_eq!(profile.command(&key("n"), true), Some(Command::NextTab));
@@ -204,4 +210,41 @@ fn issue_1806_a_mods_default_keys_come_below_the_hosts_bindings() {
     assert_eq!(action(&profile, "ctrl+shift+a"), None);
     assert_eq!(action(&profile, "ctrl+t"), None);
     assert_eq!(action(&profile, "ctrl+alt+i").as_deref(), Some("inspector"));
+}
+
+#[test]
+fn a_mods_own_keys_leave_the_terminal_its_keys() {
+    use crate::mod_view::ModKey;
+    let run = |keys: &str, chord: &str, pressed: &str| {
+        let declared = [ModKey {
+            action: "open".into(),
+            chord: chord.into(),
+        }];
+        parse(keys)
+            .mod_action(&key(pressed), "agents", &declared)
+            .is_some()
+    };
+    for chord in [
+        "ctrl+c",
+        "ctrl+d",
+        "ctrl+z",
+        "alt+b",
+        "escape",
+        "enter",
+        "tab",
+        "shift+tab",
+        "up",
+        "ctrl+left",
+        "f1",
+        "cmd+k",
+    ] {
+        assert!(!run("[keys]", chord, chord), "{chord}");
+    }
+    // The way UIKit gives undo of a shell, ctrl+_.
+    assert!(!run("[keys]", "ctrl+shift+-", "ctrl+_"));
+    for chord in ["ctrl+shift+a", "ctrl+alt+i"] {
+        assert!(run("[keys]", chord, chord), "{chord}");
+    }
+    // The person may give an action any key a command can have.
+    assert!(run("[keys]\n'mod:agents.open' = 'f1'", "ctrl+c", "f1"));
 }

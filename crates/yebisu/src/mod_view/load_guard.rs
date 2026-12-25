@@ -57,13 +57,14 @@ impl LoadGuard {
     }
 
     /// Before `publish` is adopted: skips it if it ended an earlier launch,
-    /// else leaves the marker. `asked`: the person wants it tried again.
+    /// else leaves the marker. `asked`: the person wants it tried again,
+    /// even where no marker can be written.
     pub(crate) fn begin(&self, publish: &wire::Publish, asked: bool) -> Result<()> {
         let digest = content(publish)?;
         let left = self.left().filter(|marker| marker.launch != self.launch);
         let mut crashes = 0;
         if let Some(marker) = left.filter(|_| !asked) {
-            crashes = marker.crashes + 1;
+            crashes = marker.crashes.saturating_add(1);
             if marker.digest == digest || crashes >= CRASHES {
                 return Err(Error::Skipped(notice::plain(&self.name, notice::NAME)));
             }
@@ -73,8 +74,15 @@ impl LoadGuard {
             "digest": digest,
             "crashes": crashes,
         });
-        self.write(marker.to_string().as_bytes())
-            .map_err(|error| Error::Marker(error.to_string()))
+        match self.write(marker.to_string().as_bytes()) {
+            Err(error) if !asked => Err(Error::Marker(error.to_string())),
+            Err(error) => {
+                // A disk that stays full must not keep the mod away for ever.
+                tracing::warn!(%error, "mod loads without a marker");
+                Ok(())
+            }
+            Ok(()) => Ok(()),
+        }
     }
 
     /// The mod was drawn, or refused without harm.

@@ -75,3 +75,28 @@ fn issue_2093_a_marker_of_this_launch_or_a_broken_one_skips_nothing() -> Result<
     fs::write(&files.path, b"{").map_err(|e| Error::Marker(e.to_string()))?;
     guard(&root.0, "../../files", "two").begin(&publish(Fixture::Counter, 1), false)
 }
+
+#[test]
+fn a_marker_with_an_absurd_count_only_waits_for_the_person() -> Result<()> {
+    let root = Root::new("count");
+    let files = guard(&root.0, "files", "one");
+    files.begin(&publish(Fixture::Counter, 1), false)?;
+    let marker = format!(r#"{{"launch":"zero","digest":"x","crashes":{}}}"#, u64::MAX);
+    fs::write(&files.path, marker).map_err(|e| Error::Marker(e.to_string()))?;
+    let skipped = files.begin(&publish(Fixture::Counter, 1), false);
+    assert_eq!(skipped, Err(Error::Skipped("files".into())));
+    files.begin(&publish(Fixture::Counter, 1), true)
+}
+
+#[test]
+fn a_mod_that_cannot_be_marked_loads_when_the_person_asks() {
+    let root = Root::new("full");
+    // No folder can be made here, as on a full disk.
+    fs::write(&root.0, b"").unwrap_or_else(|e| panic!("{e}"));
+    let files = guard(&root.0, "files", "one");
+    let publish = publish(Fixture::Counter, 1);
+    let refused = files.begin(&publish, false);
+    assert!(matches!(refused, Err(Error::Marker(_))), "{refused:?}");
+    assert_eq!(files.begin(&publish, true), Ok(()));
+    fs::remove_file(&root.0).ok();
+}

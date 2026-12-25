@@ -210,8 +210,19 @@ fn issue_1464_the_same_box_keeps_the_keys_over_a_new_publication() {
         state.install(Ok(form(&mut session, rev, &[&format!("Count {rev}")])));
     }
     // With a line more above it nothing says that it is the same box.
-    state.install(Ok(form(&mut session, 5, &["Count", "New"])));
-    assert_eq!(state.focused, None);
+    // Another box stands at its index, and must not get what is typed.
+    let fields = |rev: u64, boxes: usize| {
+        let children: Vec<usize> = (1..=boxes).collect();
+        let mut nodes = vec![with(Component::VFlex, None, &children, vec![])];
+        let ops = || vec![callback(tables::ON_KEY_DOWN, 12)];
+        nodes.extend((0..boxes).map(|_| with(Component::Div, None, &[], ops())));
+        ok(publication(rev, rev, nodes))
+    };
+    state.install(session.adopt(fields(5, 2)));
+    state.hit(Hit::Tap(2));
+    assert_eq!(state.focused, Some(2));
+    state.install(session.adopt(fields(6, 3)));
+    assert_eq!((state.error.clone(), state.focused), (None, None));
 }
 
 #[test]

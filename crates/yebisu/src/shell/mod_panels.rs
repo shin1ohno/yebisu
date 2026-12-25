@@ -65,7 +65,7 @@ pub(crate) struct ModEntry {
     pub(crate) shown: bool,
     /// Why its latest publication was refused.
     pub(crate) reason: Option<String>,
-    /// It was skipped at this launch.
+    /// It was not loaded at this launch; the person can ask for it.
     pub(crate) skipped: bool,
 }
 
@@ -109,8 +109,14 @@ impl Smoke {
         }
         let origin = self.viewed_origin();
         let place = self.viewed_place();
-        self.shell.mod_view.seen_from(origin);
-        self.go_to_mods_of(place);
+        self.shell.mod_view.seen_from(origin.clone());
+        self.go_to_mods_of(place.clone());
+        // A mod behind another one can take a key too.
+        for (host, state) in &mut self.shell.mod_panels.others {
+            if *host == place.host {
+                state.seen_from(origin.clone());
+            }
+        }
         if self.shell.mod_view.known() {
             let withdrawn = self.withdrawn_mod_regions(window);
             self.shell.mod_panels.fits = !withdrawn.contains(&Region::M2);
@@ -435,6 +441,10 @@ impl Smoke {
     /// Runs a mod's own default key, if one takes `key`. The host's bindings
     /// were asked before. Whether a mod took it.
     pub(crate) fn run_mod_key(&mut self, key: &gpui::Keystroke) -> bool {
+        if !self.terminal.live.connected {
+            // It would run much later, when the line is back.
+            return false;
+        }
         let host = self.shell.mod_panels.place.as_ref().map(|p| p.host.clone());
         let others = self.shell.mod_panels.others.iter_mut();
         let others = others
@@ -465,6 +475,9 @@ fn entry(state: &ModViewState, open: bool, room: bool) -> ModEntry {
         open: open && !state.off,
         shown: open && !state.off && room,
         reason: state.error.as_ref().map(crate::mod_view::reason),
-        skipped: matches!(state.error, Some(crate::mod_view::Error::Skipped(_))),
+        skipped: matches!(
+            state.error,
+            Some(crate::mod_view::Error::Skipped(_) | crate::mod_view::Error::Marker(_))
+        ),
     }
 }

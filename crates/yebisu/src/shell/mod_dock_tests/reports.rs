@@ -133,7 +133,16 @@ fn issue_1155_a_mod_is_told_when_nobody_sees_it(cx: &mut TestAppContext) {
         assert_eq!(kinds(&view, cx), [EventKind::Visible(visible)]);
     }
     let lifecycle = |phase, cx: &mut VisualTestContext| {
-        view.update(cx, |this, cx| this.lifecycle(phase, cx));
+        view.update(cx, |this, cx| {
+            this.lifecycle(phase, cx);
+            // The iPad draws no frame in the background.
+            let told = this.shell.mod_view.events.len();
+            let away = matches!(
+                phase,
+                AppLifecyclePhase::Background | AppLifecyclePhase::Disconnected
+            );
+            assert_eq!(told, usize::from(away), "{phase:?}");
+        });
         cx.run_until_parked();
     };
     lifecycle(AppLifecyclePhase::Inactive, cx);

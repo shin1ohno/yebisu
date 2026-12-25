@@ -2,6 +2,7 @@
 //! row and the palette, beside the terminal or over it.
 use super::*;
 use crate::mod_view::{Error, ModKey, Scene};
+use sheprd_client::protocol::ClientPaneInputEvent;
 
 pub(super) fn named(name: &str, fixture: Fixture) -> crate::mod_view::Result<Scene> {
     fixture.adopt_as(name)
@@ -92,6 +93,13 @@ fn issue_1337_a_withdrawn_panel_opens_from_the_mods_list(cx: &mut TestAppContext
 #[gpui::test]
 fn issue_1720_a_mod_fills_a_narrow_window(cx: &mut TestAppContext) {
     opens_over_the_terminal(cx, 402., 874.);
+}
+
+#[gpui::test]
+fn issue_1720_a_mod_fills_the_compact_frame(cx: &mut TestAppContext) {
+    // The frame without a sidebar and a dock, as in a narrow Stage Manager
+    // window.
+    opens_over_the_terminal(cx, 340., 834.);
 }
 
 #[gpui::test]
@@ -269,4 +277,82 @@ fn issue_1806_a_mods_key_runs_below_the_bindings_of_the_host(cx: &mut TestAppCon
     let events = view.update(cx, |this, _| this.shell.mod_view.events.drain());
     let names: Vec<_> = events.iter().map(|e| (e.kind, e.key.as_deref())).collect();
     assert_eq!(names, [(EventKind::Command, Some("open"))]);
+}
+
+/// The mod `id` with the key ctrl+shift+a.
+fn install_with_key(view: &Entity<Smoke>, cx: &mut VisualTestContext, id: &str) {
+    install(view, cx, named(id, Fixture::Counter));
+    view.update(cx, |this, _| {
+        this.shell.mod_view.keys = vec![ModKey {
+            action: "open".into(),
+            chord: "ctrl+shift+a".into(),
+        }];
+    });
+    cx.update(|window, cx| view.read(cx).terminal_focus.clone().focus(window, cx));
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn issue_1806_a_mods_key_is_not_typed_into_the_terminal(cx: &mut TestAppContext) {
+    let (view, receipts, cx) = recorded_terminal(cx);
+    install_with_key(&view, cx, "chat");
+    input::ready(&view, cx);
+    cx.simulate_keystrokes("ctrl-shift-a");
+    cx.simulate_input("x");
+    cx.run_until_parked();
+    let mut typed = Vec::new();
+    while typed.last() != Some(&ClientPaneInputEvent::TextCommit("x".into())) {
+        let message = receipts
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap_or_else(|e| panic!("only {typed:?} arrived: {e}"));
+        if let ClientMessage::ClientShellPaneInput { events, .. } = message {
+            typed.extend(events.into_iter().filter(|event| {
+                matches!(
+                    event,
+                    ClientPaneInputEvent::Key { .. } | ClientPaneInputEvent::TextCommit(_)
+                )
+            }));
+        }
+    }
+    assert_eq!(typed.len(), 1, "{typed:?}");
+}
+
+#[gpui::test]
+fn a_mods_key_does_not_wait_for_a_line_that_is_down(cx: &mut TestAppContext) {
+    let (view, cx) = terminal(cx);
+    install_with_key(&view, cx, "chat");
+    // Its panel is closed, so nothing draws it dimmed.
+    tap(cx, "shell-tab-mod-0");
+    view.update(cx, |this, _| {
+        this.shell.mod_view.events.drain();
+        this.terminal.live.connected = false;
+    });
+    let ran = view.update(cx, |this, _| {
+        let key = gpui::Keystroke::parse("ctrl-shift-a").unwrap_or_else(|e| panic!("{e}"));
+        this.run_mod_key(&key)
+    });
+    assert!(!ran);
+    assert_eq!(
+        drain(&view, cx),
+        [],
+        "it would run after the next connection"
+    );
+}
+
+#[gpui::test]
+fn issue_1652_a_key_of_a_mod_behind_another_carries_the_terminal(cx: &mut TestAppContext) {
+    let (view, cx) = terminal(cx);
+    install_with_key(&view, cx, "chat");
+    install(&view, cx, named("other", Fixture::Status));
+    tap(cx, "shell-tab-mod-1");
+    assert_eq!(shown(&view, cx).as_deref(), Some("other"));
+    spaces::go(&view, cx, "w7");
+    cx.simulate_keystrokes("ctrl-shift-a");
+    cx.run_until_parked();
+    tap(cx, "shell-tab-mod-0");
+    let events = view.update(cx, |this, _| this.shell.mod_view.events.drain());
+    let command = events.iter().find(|e| e.kind == EventKind::Command);
+    let origin = command.and_then(|event| event.origin.clone());
+    let space = origin.and_then(|origin| origin.space.clone());
+    assert_eq!(space.as_deref(), Some("w7"));
 }
