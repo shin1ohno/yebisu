@@ -480,6 +480,19 @@ pub(crate) fn wait_for_terminal(view: &gpui::Entity<Smoke>, cx: &mut VisualTestC
     cx.run_until_parked();
 }
 
+/// A narrow window zooms the first of the tab's two panes. This peer's answer
+/// has a frame of its own size, and no key is sent before the next one of the
+/// window's size, which never comes. Call it before the window gets narrow.
+pub(super) fn never_zoom(view: &gpui::Entity<Smoke>, cx: &mut VisualTestContext) {
+    view.update(cx, |app, _| {
+        let live = &mut app.terminal.link.inbox.lock();
+        let live = live.as_mut().unwrap_or_else(|error| panic!("{error}"));
+        for live in [&mut **live, &mut app.terminal.live] {
+            live.methods.retain(|method| method != "pane.zoom");
+        }
+    });
+}
+
 /// A software keyboard docked `height` points tall (none at 0), or a
 /// hardware keyboard's bar when `attached`.
 pub(crate) fn set_insets(
