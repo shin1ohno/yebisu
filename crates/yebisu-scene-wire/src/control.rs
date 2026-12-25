@@ -500,6 +500,13 @@ impl ClientControl {
             _ => None,
         }
     }
+
+    /// Whether it can be sent: every number in range, and small enough for one
+    /// message. [`ClientMessage::to_bytes`](crate::ClientMessage::to_bytes)
+    /// refuses the same; this says so before the message waits in a queue.
+    pub fn verify(&self) -> Result<()> {
+        control_body(self).map(drop)
+    }
 }
 
 impl Control for ClientControl {

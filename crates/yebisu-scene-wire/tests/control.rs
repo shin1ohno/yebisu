@@ -379,3 +379,53 @@ fn three_strikes_in_a_minute_close_the_link() {
     assert_eq!(strikes.add(start + STRIKE_WINDOW), Verdict::Resync);
     assert_eq!(strikes.add(start + STRIKE_WINDOW), Verdict::Close);
 }
+
+#[test]
+fn verify_says_beforehand_what_sending_refuses() -> Outcome {
+    let moved = |x| ClientControl::Move {
+        win: 1,
+        x,
+        y: 0.0,
+        button: None,
+        mods: Mods::default(),
+    };
+    let commit = |bytes: usize| ClientControl::Commit {
+        win: 1,
+        text: "a".repeat(bytes),
+    };
+    // `{"t":"commit","win":1,"text":""}` is 32 bytes.
+    let fits = [moved(65_536.0), commit(MAX_CONTROL_MESSAGE - 32)];
+    let refused = [
+        moved(65_537.0),
+        moved(f32::NAN),
+        commit(MAX_CONTROL_MESSAGE - 31),
+    ];
+    for control in fits {
+        control.verify()?;
+        ClientMessage::Control(control).to_bytes(1)?;
+    }
+    for control in refused {
+        assert!(control.verify().is_err());
+        assert!(ClientMessage::Control(control).to_bytes(1).is_err());
+    }
+    Ok(())
+}
+
+#[test]
+fn a_decoder_for_a_later_link_starts_at_a_later_epoch() -> Outcome {
+    let viewport = Viewport {
+        width: 100,
+        height: 80,
+        scale: 2.0,
+    };
+    let mut decoder = FrameDecoder::starting_at(7, viewport)?;
+    assert_eq!(decoder.epoch(), 7);
+    assert_eq!(decoder.begin(viewport)?, 8);
+    // What an earlier link sent is ignored, not refused.
+    let old = support::raw::envelope(1, support::raw::TILE, 0, 6, &[1, 2, 3]);
+    for message in messages(&old)? {
+        assert_eq!(decoder.apply(&message)?, Update::None);
+    }
+    assert!(FrameDecoder::starting_at(0, viewport).is_err());
+    Ok(())
+}

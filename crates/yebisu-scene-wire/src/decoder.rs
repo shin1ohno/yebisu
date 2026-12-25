@@ -114,9 +114,18 @@ impl Resources for Held {
 impl FrameDecoder {
     /// Starts at epoch 1; send `hello` with it.
     pub fn new(viewport: Viewport) -> Result<Self> {
+        Self::starting_at(1, viewport)
+    }
+
+    /// For a link that is dialled again: a later epoch than any before, so an
+    /// epoch and a tile id name the same pixels for as long as the app runs.
+    pub fn starting_at(epoch: u32, viewport: Viewport) -> Result<Self> {
         viewport.check()?;
+        if epoch == 0 {
+            return Err(Error::Range("first epoch"));
+        }
         Ok(Self {
-            epoch: 1,
+            epoch,
             viewport,
             windows: HashMap::new(),
             shown: HashMap::new(),

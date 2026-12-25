@@ -82,12 +82,12 @@ The byte layouts are in the module comments of `yebisu-scene-wire` (`frame_body.
 
 Client to host: `hello` (size, scale, dark, locale, reduce motion, client version), `resize`, `appearance` (dark,
 reduce motion), `press`, `release`, `move`, `leave`, `scroll` (delta, phase), `long_press`, `key_down`, `key_up`,
-`modifiers`, `commit`, `marked`, `unmark`, `clipboard` (answer), `visible`, `ping`, `gallery` (list, details, install,
-open, close, remove).
+`modifiers`, `commit`, `marked`, `unmark`, `paste`, `clipboard` (answer), `browse`, `picked`, `notify_open`, `visible`,
+`ping`, `gallery` (list, details, install, open, close, remove).
 
 Host to client: `hello` (host version, herdr version, wire version), `window`, `closed`, `cursor`, `scroll_edge` (a
-step moved nothing, so momentum ends), `open_url`, `open_file`, `clipboard_write`, `clipboard_read`, `notify`, `sound`,
-`pong`, `gallery` (answers), `error`.
+step moved nothing, so momentum ends), `open_url`, `open_file`, `clipboard_write`, `clipboard_read`, `notify`,
+`notify_end`, `sound`, `pick`, `folder`, `pong`, `gallery` (answers), `error`.
 
 - The fields are the serde types in `yebisu-scene-wire/src/control.rs`. A `gallery` request has an `id` that its
   answers repeat, and `op`. A list has at most 200 entries; the host shortens texts so that a page fits.
@@ -100,13 +100,90 @@ step moved nothing, so momentum ends), `open_url`, `open_file`, `clipboard_write
 - `open_url`, clipboard reads and `open_file` follow the rules decided for option E: shown to the person first,
   https only, reads asked every time.
 
+### What the host does with them
+
+- **The pointer.** GPUI's pointer is always somewhere, a finger is not. So the host keeps a pointer per window: a touch
+  first moves it there, and there it stays until the next touch or `leave`. What shows only on hover is therefore on
+  screen after a tap, and can be tapped next. The client sends no `move` before a `press`. A press meets the picture
+  the finger saw: what appears because the pointer arrived cannot be hit before the next picture. A `release` waits
+  for the picture its `press` asked for, even if both arrive together.
+- **`long_press`** moves the pointer too. Then it is a right click where something handles the right button (region
+  bit `MENU`). Where nothing does, or nothing came of it, it is GPUI's own long press, which shows a tooltip until the
+  next touch. If nothing takes that either, it is a right click after all.
+- **Room to scroll.** The regions of scroll containers say in which directions there is more (`MORE_ABOVE`, `_BELOW`,
+  `_LEFT`, `_RIGHT`). A step of a fling with no room is answered by `scroll_edge`; the client can also see it coming.
+  Things that scroll by rules of their own have no such bits: there an unchanged picture is the edge.
+- **Text.** `commit` goes into the text field. Where none has the keyboard, a single character is a key: mods have
+  shortcuts of one letter. A `key_down` types its `text` if nothing handled the key, neither Control nor Command is
+  held and no composition is open. `paste` first becomes the host's clipboard; into a terminal it goes the terminal's
+  own way, so that several lines do not run one by one.
+- **Windows.** The newest ordinary window is `main` and covers the ones before it, which are then neither painted nor
+  active. When it closes, the one below becomes `main` again and is announced again. Popups keep their own size and
+  leave the window below visible. The front window has the keyboard.
+- **Who looks.** Without a client, and after `visible: false`, a window is hidden and inactive and paints nothing;
+  timers and terminals go on. When the client goes, buttons and keys it held are let go outside the window, so nothing
+  is clicked. The newest client wins; the one before gets an `error` and is closed.
+- **Pickers.** `pick` asks for files, folders or the place of a new file on the host. The client browses with `browse`
+  and `folder` (folders first, by name, in pages that fit a message) and answers `picked` with absolute paths, or none
+  if the person cancelled. A picker stays open while no client is there and is asked for again on the next link.
+- **Clipboard.** What the app or a program of the host copies goes to the client as `clipboard_write`. Programs that
+  read the clipboard ask the client (`clipboard_read`). The app itself has to read at once and gets what was last
+  copied on the host, answered or pasted.
+- **Programs of the host** (`open`, `pbcopy`, `notify-send` ...) are replaced by yebisu-modhost's shims, which connect
+  to the same socket. Without a client they run the real program.
+- **Debug protocol.** A client whose first byte is `{` and whose third is not 0 speaks JSON lines
+  (`host/remote-window/src/debug.rs`). Its frames went through the encoder and the decoder of this wire.
+
 ## Flow and time
 
 - At most two unacknowledged frames, over all windows. After that the host keeps only the newest scene. The client
-  acknowledges a frame when it has painted it or a newer one took its place.
+  acknowledges a frame when it has painted it, when nobody will paint it because its window is covered or closed, and
+  not when a newer one takes its place: the `ACK` of the newer one covers it. So a screen that stands still stops the
+  host after two frames. A third unacknowledged frame is a violation.
 - Nothing is painted for a window that no client shows, and `is_active` follows the client, so a terminal shared
   with a desktop is not resized by an iPad that is asleep.
-- `ping` every 5 s; a link without an answer for 15 s is closed and dialled again.
+- `ping` every 5 s; a link without an answer for 15 s is closed and dialled again. Any byte counts as an answer: a
+  large picture on a slow link holds up the `pong`.
+
+## The client's rules
+
+`yebisu-scene-client` holds them; its tests run them over a socket pair.
+
+- **Reconnecting.** The first `hello` has epoch 1, and epochs go on counting over later connections. So an epoch and a
+  tile id name the same pixels for as long as the app runs, and textures can be cached by them. Waits double from 1 s
+  to 30 s. An untrusted or refused key, a missing host program and another wire version wait for the person instead.
+  So does a host that says `error` and closes right after it, or two devices would take the session from each other
+  for ever.
+- **Input belongs to a picture.** It goes to the connection the picture came from. What was not sent when that
+  connection ended is lost, never sent to the next one, and so are answers to questions of an earlier connection. The
+  old picture stays on the screen, dimmed, and takes no input.
+- **Queues.** 256 input messages may wait; one more ends the connection. 256 events may wait for the UI; then the
+  client reads no further. `RESYNC`, `ACK` and `ping` pass the input. A `commit` or `paste` above one message goes as
+  several.
+- **Windows.** The newest `main` window with a picture covers those opened before it, later ones lie on top. Only a
+  window that is under the finger, or in front for keys, gets input.
+
+### What a finger means
+
+The regions of the picture decide, without a round trip. In herdr-app 0.1.21 the window's root, every dock and every
+bar hears raw presses, and mods build sliders, boards and dividers from raw presses, never from drags. So:
+
+- A region with raw presses only, no hover style, and something else to press inside is *ground*. It does not count as
+  hit. A terminal or a text field (wheel and focus) is never ground.
+- **Tap.** What hits a control is sent as it is. Otherwise every control counts as at least 44 points wide and high,
+  and a large one as 8 points larger; the tap goes to the one it is deepest in. It never goes into a popup from outside
+  (the tap closes it), to something covered, or to a divider.
+- **Pan.** A region that drags, a divider or track (at most 20 points thick, or up to 8 points beside it) and a region
+  with raw presses where nothing scrolls are dragged. Everything else scrolls, rows of a list included. A finger that
+  rests and then moves drags anywhere; one that rests and lifts is a `long_press`.
+- **Modifiers a finger does not have.** Shift, Control, Option and Command on yebisu's key row: one tap arms one for
+  the next tap or key, a second locks it, a third releases it. They are in `mods` of every pointer and key message
+  and are announced with `modifiers`. An armed one ends after the `release` or `key_up`.
+- **Keys that are held.** Escape, Tab, Return and the arrows are down while the finger is: `key_down`, repeats after
+  0.4 s every 60 ms, `key_up`. Of several held keys the last one repeats.
+- **Typing without a text field.** Where the host reports none, characters go as `key_down` and `key_up` with their
+  text. In a field they go as `commit`, except one character while a modifier is latched, which is a shortcut.
+- Another window, a lost link and leaving the surface let go of all of them.
 
 ## Limits the receiver enforces
 
