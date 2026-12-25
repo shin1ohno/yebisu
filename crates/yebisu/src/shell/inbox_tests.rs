@@ -28,6 +28,8 @@ mod banner;
 mod core;
 #[path = "inbox_tests/escape.rs"]
 mod escape;
+#[path = "inbox_tests/held.rs"]
+mod held;
 #[path = "inbox_tests/pins.rs"]
 mod pins;
 #[path = "inbox_tests/read.rs"]

@@ -16,7 +16,8 @@ use crate::{
     },
 };
 use gpui::{AnyElement, Context, Role, div, prelude::*, px, rgb};
-use yebisu_parity::inbox::{Group, Row};
+use std::collections::BTreeMap;
+use yebisu_parity::inbox::{AgentKey, Group, Row};
 
 pub(crate) const HOSTS: &str = "Hosts";
 pub(crate) const INBOX: &str = "Inbox";
@@ -69,15 +70,38 @@ pub(crate) fn count(unread: usize) -> Option<String> {
     }
 }
 
-/// The sidebar's line of an Inbox row; none when its host is gone.
-fn line_of<'a>(agents: &'a [AgentLine], row: &Row) -> Option<&'a AgentLine> {
-    let id = super::feed::identity(&row.key);
-    agents.iter().find(|line| line.row.identity == id)
+/// The sidebar's lines by the key of their Inbox row. The rows are looked up
+/// at every draw, so no row searches the list.
+struct Lines<'a>(BTreeMap<AgentKey, &'a AgentLine>);
+
+impl<'a> Lines<'a> {
+    fn new(agents: &'a [AgentLine]) -> Self {
+        let keyed = agents
+            .iter()
+            .map(|line| (super::feed::key(&line.row.identity), line));
+        Self(keyed.collect())
+    }
+
+    /// None when the row's host is gone.
+    fn of(&self, row: &Row) -> Option<&'a AgentLine> {
+        self.0.get(&row.key).copied()
+    }
+
+    fn tab(&self, row: &Row) -> Option<tabs::TabKey> {
+        tab_of(&row.key, self.of(row)?)
+    }
+
+    /// A line of each tab.
+    fn tabs(&self) -> BTreeMap<tabs::TabKey, &'a AgentLine> {
+        let tabs = self.0.iter();
+        tabs.filter_map(|(key, line)| Some((tab_of(key, line)?, *line)))
+            .collect()
+    }
 }
 
-fn tab_of(agents: &[AgentLine], row: &Row) -> Option<tabs::TabKey> {
-    let line = line_of(agents, row).filter(|line| line.row.tab > 0)?;
-    Some((row.key.host.clone(), line.space_id.clone()?, line.row.tab))
+fn tab_of(key: &AgentKey, line: &AgentLine) -> Option<tabs::TabKey> {
+    let number = Some(line.row.tab).filter(|number| *number > 0)?;
+    Some((key.host.clone(), line.space_id.clone()?, number))
 }
 
 /// The unread dot at `size`, placed by the caller.
@@ -189,12 +213,13 @@ impl Smoke {
     /// The agents of the Inbox as it draws them, top to bottom; those folded
     /// into their tab's row are not there.
     pub(in crate::shell) fn inbox_order(&self, agents: &[AgentLine]) -> Vec<AgentIdentity> {
+        let lines = Lines::new(agents);
         let mut sections = self.inbox_sections();
         for (_, rows) in &mut sections {
-            rows.retain(|row| line_of(agents, row).is_some());
+            rows.retain(|row| lines.of(row).is_some());
         }
         let open = &self.shell.inbox.open_tabs;
-        let entries = tabs::entries(&sections, |row| tab_of(agents, row), open);
+        let entries = tabs::entries(&sections, |row| lines.tab(row), open);
         let entries = entries.into_iter().flat_map(|(_, entries)| entries);
         entries
             .filter_map(|entry| match entry {
@@ -212,25 +237,26 @@ impl Smoke {
         agents: &[AgentLine],
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
+        let lines = Lines::new(agents);
+        let tab_lines = lines.tabs();
         let mut sections = self.inbox_sections();
         for (_, rows) in &mut sections {
-            rows.retain(|row| line_of(agents, row).is_some());
+            rows.retain(|row| lines.of(row).is_some());
         }
-        let tab = |row: &Row| tab_of(agents, row);
+        let tab = |row: &Row| lines.tab(row);
         let mut drawn = Vec::new();
         for (group, entries) in tabs::entries(&sections, tab, &self.shell.inbox.open_tabs) {
-            drawn.push(group_heading(group, entries.len()));
+            drawn.push(group_heading(group, tabs::agents_in(&entries)));
             for entry in entries {
                 match entry {
                     Entry::Agent(row) => {
-                        drawn.extend(self.inbox_row_element(row, hosts, agents, cx))
+                        let line = lines.of(row);
+                        drawn.extend(
+                            line.and_then(|line| self.inbox_row_element(row, hosts, line, cx)),
+                        );
                     }
                     Entry::Tab(folded) => {
-                        let line = agents.iter().find(|line| {
-                            line.row.tab == folded.key.2
-                                && line.space_id.as_deref() == Some(folded.key.1.as_str())
-                                && line.row.identity.host == super::feed::saved_host(&folded.key.0)
-                        });
+                        let line = tab_lines.get(&folded.key);
                         drawn.extend(line.map(|line| self.tab_row_element(folded, line, cx)));
                     }
                 }
@@ -260,11 +286,10 @@ impl Smoke {
         &self,
         row: &Row,
         hosts: &[HostEntry],
-        agents: &[AgentLine],
+        line: &AgentLine,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let id = super::feed::identity(&row.key);
-        let line = agents.iter().find(|line| line.row.identity == id)?;
         let host = hosts
             .iter()
             .find(|host| host.host == id.host && host.kind == id.kind)?;
@@ -283,6 +308,7 @@ impl Smoke {
             working,
             agents,
             open,
+            ..
         } = tab;
         let name = line
             .tab_name

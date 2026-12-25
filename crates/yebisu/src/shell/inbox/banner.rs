@@ -80,6 +80,30 @@ impl Banners {
         let (tag, key, _) = self.posted.front()?;
         Some((tag.clone(), key.pane.clone()))
     }
+
+    /// The names on the banners, newest first.
+    #[cfg(test)]
+    pub(super) fn names(&self) -> Vec<String> {
+        let shown = self.shown.iter();
+        shown.map(|shown| shown.banner.title.clone()).collect()
+    }
+
+    /// How many are shown and how many are held.
+    #[cfg(test)]
+    pub(super) fn sizes(&self) -> (usize, usize) {
+        (self.shown.len(), self.held.len())
+    }
+}
+
+/// Host text without controls and marks that reorder what is around them,
+/// as the model cleans an agent's texts.
+fn plain(text: &str) -> String {
+    let hidden = |c: char| {
+        c.is_control()
+            || matches!(c, '\u{061c}' | '\u{200b}' | '\u{200e}' | '\u{200f}' | '\u{feff}'
+                | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{2069}')
+    };
+    text.chars().filter(|c| !hidden(*c)).take(64).collect()
 }
 
 impl Topic {
@@ -279,14 +303,16 @@ impl Smoke {
             if self.notifications.active && self.agent_in_front(&id) {
                 continue;
             }
-            // The program's name is host text.
-            let title = command.program.chars().filter(|c| !c.is_control());
             let banner = Banner {
                 key,
                 news: News::Done,
                 turn: None,
-                title: title.take(64).collect(),
-                place: format!("{} · {}", command.address, self.setup.host_name(&id.host)),
+                title: plain(&command.program),
+                place: format!(
+                    "{} · {}",
+                    plain(&command.address),
+                    self.setup.host_name(&id.host)
+                ),
                 detail: Some("Command finished".into()),
             };
             let news = Shown {
@@ -318,15 +344,30 @@ impl Smoke {
     }
 
     /// Tells what was held long enough, and drops banners whose time is over
-    /// or whose news is: the agent was seen, works again, or its host is
-    /// gone; true when one went.
-    pub(super) fn poll_banners(&mut self, now: u64, cx: &mut Context<Self>) -> bool {
+    /// or whose news is: the agent was seen or is in front (`viewed`), works
+    /// again, or its host is gone; true when one went. While a host is away
+    /// its held news waits: it is judged by what the host says when it is
+    /// back.
+    pub(super) fn poll_banners(
+        &mut self,
+        now: u64,
+        viewed: &BTreeSet<AgentKey>,
+        cx: &mut Context<Self>,
+    ) -> bool {
         for news in std::mem::take(&mut self.shell.inbox.banners.held) {
+            let key = &news.banner.key;
+            let list = (key.host.clone(), key.herdr);
+            if !self.shell.inbox.live.contains_key(&list) {
+                self.shell.inbox.banners.held.push_back(news);
+                continue;
+            }
             if !self.still_news(&news) {
                 continue;
             }
             if now >= news.until_ms {
-                self.tell(news, now, minute(), cx);
+                if !viewed.contains(&news.banner.key) {
+                    self.tell(news, now, minute(), cx);
+                }
             } else {
                 self.shell.inbox.banners.held.push_back(news);
             }
@@ -340,6 +381,7 @@ impl Smoke {
             allowed
                 && self.notifications.policy.wants(shown.topic)
                 && now < shown.until_ms
+                && !viewed.contains(&shown.banner.key)
                 && self.still_news(shown)
         });
         let changed = banners.len() != before;

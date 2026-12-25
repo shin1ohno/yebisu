@@ -120,7 +120,7 @@ impl Smoke {
         if read {
             self.tell_commands(now, cx);
         }
-        if self.poll_banners(now, cx) {
+        if self.poll_banners(now, &viewed, cx) {
             cx.notify();
         }
     }
@@ -313,6 +313,7 @@ impl Smoke {
                 .map(|mark| (mark.key.host.clone(), mark.key.herdr)),
         );
         state.escapes.forget(host);
+        state.open_tabs.retain(|(list, ..)| !of_host(list));
         let mut effects = Vec::new();
         for (list, herdr) in lists.into_iter().filter(|(list, _)| of_host(list)) {
             effects.extend(state.model.forget(&list, herdr));
