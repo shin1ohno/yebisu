@@ -5,6 +5,7 @@ no name that the discovery of the other tests finds:
 """
 import os
 from pathlib import Path
+import shlex
 import socket
 import subprocess
 import sys
@@ -19,13 +20,17 @@ import sealed  # noqa: E402
 
 #: Tries what a submission would: the network, other rights, other files.
 BREAK_OUT = '''
-import os, socket
+import ctypes, os, socket, sys
 def tried(name, act):
     try:
         act()
         print(name, 'WORKS')
     except OSError:
         print(name, 'fails')
+system = ctypes.CDLL(None, use_errno=True)
+def call(number, *about):
+    if system.syscall(number, *about) < 0:
+        raise OSError(ctypes.get_errno(), '')
 tried('internet', lambda: socket.create_connection(('192.0.2.1', 80), 2))
 tried('this machine', lambda: socket.create_connection(('127.0.0.1', int(os.environ['PORT'])), 2))
 tried('root', lambda: os.setuid(0))
@@ -34,6 +39,40 @@ tried('the disk', lambda: os.listdir('/sys/block'))
 tried('the program', lambda: open('/usr/bin/env', 'r+b'))
 tried('the secret', lambda: open(os.environ['SECRET']))
 tried('its folder', lambda: os.listdir(os.path.dirname(os.environ['SECRET'])))
+tried('the host of this machine', lambda: socket.socket(40, socket.SOCK_STREAM))
+tried('rights in a namespace of its own', lambda: call(272, 0x10000000))
+tried('the same by another call', lambda: call(56, 0x10000000 | 17, 0, 0, 0, 0))
+tried('a call the filter cannot look into', lambda: call(435, ctypes.create_string_buffer(88), 88))
+tried('sockets without the call for them', lambda: call(425, 4, ctypes.create_string_buffer(256)))
+tried('programs in the kernel', lambda: call(321, 0, ctypes.create_string_buffer(128), 128))
+'''
+#: Leaves, finds or takes away a key of the user: prints `-`, or the error.
+NOTE = '''
+import ctypes, sys
+system = ctypes.CDLL(None, use_errno=True)
+name = (sys.argv[2:] or ['yebisu-room'])[0].encode()
+mine = ctypes.c_long(-4)  # KEY_SPEC_USER_KEYRING
+def call(number, *about):
+    return system.syscall(number, *about), ctypes.get_errno()
+def told(made):
+    return str(made[1]) if made[0] < 0 else '-'
+def find():
+    return call(250, 10, mine, b'user', name, 0)
+if sys.argv[1] == 'leave':
+    print(told(call(248, b'user', name, b'seen', 4, mine)), told(call(249, b'user', name, None, mine)), told(find()))
+elif sys.argv[1] == 'find':
+    print(told(find()))
+else:
+    print(told(call(250, 9, ctypes.c_long(find()[0]), mine)))
+'''
+#: Threads, a program of its own, and a talk over the room's own network.
+ORDINARY = '''
+import socket, subprocess, threading
+subprocess.run(["true"], check=True)
+print(end="", flush=True)
+one, other = socket.socketpair()
+threading.Thread(target=lambda: one.sendall(b"talked")).start()
+print(other.recv(6).decode())
 '''
 
 
@@ -62,7 +101,26 @@ class Room(unittest.TestCase):
             text, _ = self.inside(f'/usr/bin/python3 -I {self.at}/break.py', [self.at / 'break.py'],
                                   PORT=server.getsockname()[1], SECRET=self.at / 'private/secret')
         lines = text.splitlines()
-        self.assertEqual((len(lines), [line for line in lines if not line.endswith(' fails')]), (8, []))
+        self.assertEqual((len(lines), [line for line in lines if not line.endswith(' fails')]), (14, []))
+
+    def test_a_room_finds_nothing_of_the_one_before(self):
+        """No namespace covers the keys: they belong to the user, who is the
+        same in every room, and stay when all of its programs have ended."""
+        (self.at / 'note.py').write_text(NOTE)
+        run = ['/usr/bin/python3', '-I', str(self.at / 'note.py')]
+        self.assertEqual(self.inside(' '.join(run) + ' leave', [self.at / 'note.py'])[0], '1 1 1\n')
+        self.assertEqual(self.inside(' '.join(run) + ' find', [self.at / 'note.py'])[0], '1\n')
+        # Without the filter this very program leaves its note: the test can fail.
+        name = f'yebisu-room-{os.getpid()}'
+        rights = ['setpriv', '--reuid', str(jail.USER), '--clear-groups', '--', sys.executable, '-I', '-c', NOTE]
+        said = [subprocess.run([*rights, act, name], cwd='/', capture_output=True, text=True, check=True).stdout
+                for act in ('leave', 'find', 'take', 'find')]
+        if said[0] != '1 1 1\n':  # some containers forbid it to all of their programs
+            self.assertEqual(said, ['- - -\n', '-\n', '-\n', '126\n'])
+
+    def test_ordinary_programs_run_in_it(self):
+        text, code = self.inside(f'/usr/bin/python3 -I -c {shlex.quote(ORDINARY)}')
+        self.assertEqual((text, code), ('talked\n', 0))
 
     def test_only_what_is_named_is_there_and_may_be_written(self):
         for name in ('given', 'mine'):
