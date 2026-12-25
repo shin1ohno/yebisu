@@ -75,12 +75,12 @@ extension SmokeQA {
         save("idle-before")
         holdIdle(qa, seconds: 60)
         // typeText waits for the app to idle first (C-anim); the time is printed by name so a
-        // long wait is told from a lost input.
+        // long wait is told from a lost input. It took 0.42-0.73 s in 6 hosted jobs.
         let typing = Date()
         app.typeText("-idle")
         let typed = Date().timeIntervalSince(typing)
         print(String(format: "P0 idle: typeText('-idle') took %.2f s%@", typed,
-                     typed > 20 ? " (XCTest waited for the app to idle, class C-anim; see the animations-running records)" : ""))
+                     typed > 5 ? " (XCTest waited for the app to idle; class C-anim when a QA-IDLE-STUCK line precedes)" : ""))
         try waitP0Input(qa, "P0-input-returned-rotated-idle", what: "typed '-idle' received")
         save("idle")
         // Before S6: a tap at (0.97, 0.96), the iPad keyboard's hide key; now that key as a UIKit
