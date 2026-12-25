@@ -120,7 +120,11 @@ fn issue_798_new_space_keys_choose_and_create(cx: &mut TestAppContext) {
     view.update(cx, |this, _| this.terminal.core_test_backend = Some(mock));
     cx.simulate_keystrokes("down enter");
     view.read_with(cx, |this, _| {
-        assert!(!this.new_space_open(), "Return did not create");
+        // This host has no layout, so the sheet may be back with that reason
+        // already (#981).
+        let sheet = this.shell.herdr2.new_space.as_ref();
+        let refused = sheet.is_none_or(|sheet| sheet.error.is_some());
+        assert!(refused, "Return did not create");
         assert_eq!(this.terminal.reconnect.target, B);
         assert!(this.terminal.core.is_some(), "Herdr 2 did not start on B");
     });
@@ -161,7 +165,13 @@ fn issue_798_a_held_return_does_not_reach_the_terminal(cx: &mut TestAppContext) 
     });
     cx.run_until_parked();
     cx.simulate_keystrokes("enter");
-    assert!(!view.read_with(cx, |this, _| this.new_space_open()));
+    view.update(cx, |this, _| {
+        // This host has no layout: the sheet comes back with that reason
+        // (#981), maybe already, and is not what is tested here.
+        let sheet = this.shell.herdr2.new_space.take();
+        assert!(sheet.is_none_or(|sheet| sheet.error.is_some()));
+        this.shell.herdr2.asked_space = None;
+    });
     cx.update(|window, cx| {
         view.update(cx, |this, cx| {
             wire::prepare(this, window, cx);
