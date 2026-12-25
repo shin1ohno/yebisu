@@ -57,7 +57,7 @@ fn a_band_key_that_may_be_an_accent_types_its_character() {
 #[test]
 fn alt_latched_on_the_band_is_alt_for_a_key_of_a_keyboard() {
     let mut core = terminal();
-    core.toggle_latch(Mods::ALT);
+    core.toggle_latch::<()>(Mods::ALT);
     let (_, effects) = core.key_down(&Stroke::typing("x", "x"), false, &mut NoKeys);
     let stroke = Stroke {
         mods: Mods::ALT,

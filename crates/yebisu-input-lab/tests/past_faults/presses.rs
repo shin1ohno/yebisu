@@ -114,7 +114,7 @@ fn f48_a_chord_works_from_every_keyboard() {
     // The key band, then the software keyboard.
     let keys = &mut Chord::default();
     let mut core = at_terminal(keys);
-    core.toggle_latch(Mods::CONTROL);
+    core.toggle_latch::<()>(Mods::CONTROL);
     let mut out = core.insert(None, "a", keys);
     out.extend(core.insert(None, "c", keys));
     only_the_command(out);

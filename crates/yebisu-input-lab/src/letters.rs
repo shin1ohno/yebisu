@@ -108,6 +108,12 @@ fn named(outs: Vec<Out>) -> Vec<Out> {
     outs.into_iter()
         .map(|out| match out {
             Out::Send(term, Item::Text(text)) => Out::Send(term, Item::Text(letters(&text))),
+            // A letter with a modifier of the key band.
+            Out::Send(term, Item::Key(mut stroke, phase)) => {
+                stroke.key = letters(&stroke.key);
+                stroke.text = stroke.text.as_deref().map(letters);
+                Out::Send(term, Item::Key(stroke, phase))
+            }
             out => out,
         })
         .collect()
@@ -172,6 +178,9 @@ impl<M: Machine> Machine for Letters<M> {
     }
     fn before_caret(&self, app: &App) -> String {
         letters(&self.0.before_caret(app))
+    }
+    fn accent_waits(&self) -> bool {
+        self.0.accent_waits()
     }
     fn waiting(&self) -> String {
         letters(&self.0.waiting())

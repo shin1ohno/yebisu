@@ -59,7 +59,9 @@ final class TyperServer: XCTestCase {
             app.coordinate(withNormalizedOffset: .zero).withOffset(point).tap()
             return [:]
         case "screentap":
-            // Through SpringBoard's coordinates: XCTest then asks nothing of the probe, whose main thread may sleep.
+            // Not through the app, whose main thread may sleep.
+            return RawTouch.tap(CGPoint(x: point.dx, y: point.dy)).map { ["problem": $0] } ?? [:]
+        case "slowtap":
             springboard.coordinate(withNormalizedOffset: .zero).withOffset(point).tap()
             return [:]
         case "press":

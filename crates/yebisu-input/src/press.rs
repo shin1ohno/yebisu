@@ -81,8 +81,17 @@ impl<T: Clone + PartialEq> Core<T> {
             // What UIKit takes back it puts back before the next press.
             self.took.clear();
         }
-        if !repeat && self.follows_accent(stroke, &mut out) {
+        if !repeat {
+            self.overtakes_accent(stroke);
+        }
+        if !repeat && self.follows_accent(stroke, self.pressed, &mut out) {
             self.hold_on(stroke);
+            self.pressed = false;
+            self.ask(&mut out);
+            return (Answer::Taken, out);
+        }
+        if !repeat && self.opens_unseen_accent(stroke) {
+            self.hold(&stroke.key, Claim::Spent);
             self.pressed = false;
             self.ask(&mut out);
             return (Answer::Taken, out);
@@ -166,15 +175,23 @@ impl<T: Clone + PartialEq> Core<T> {
     }
 
     /// Latches or unlatches a modifier for the next key at the terminal.
-    pub fn toggle_latch(&mut self, mods: Mods) -> Mods {
+    pub fn toggle_latch<C>(&mut self, mods: Mods) -> (Mods, Out<T, C>) {
+        let mut out = Vec::new();
         if matches!(self.place, Place::Terminal(_)) {
+            if self.has_open_word() {
+                // The next letter is a key, and no part of a syllable.
+                self.edited_syllable();
+                self.finish(&mut out);
+                self.outbox.flush(&self.world, &mut out);
+                self.ask(&mut out);
+            }
             self.latch = if self.latch.has(mods) {
                 self.latch.without(mods)
             } else {
                 self.latch.with(mods)
             };
         }
-        self.latch
+        (self.latch, out)
     }
     pub fn clear_latch(&mut self) {
         self.latch = Mods::NONE;
@@ -199,6 +216,8 @@ impl<T: Clone + PartialEq> Core<T> {
         {
             return (false, out);
         }
+        // An input source that composes puts no accent on a letter.
+        self.end_accent(&mut out);
         self.pressed = false;
         self.owed = None;
         self.took.clear();
@@ -333,7 +352,9 @@ impl<T: Clone + PartialEq> Core<T> {
                 continue;
             }
             let before = out.len();
-            self.press(&late.stroke, false, keys, out);
+            if !self.follows_accent(&late.stroke, true, out) {
+                self.press(&late.stroke, false, keys, out);
+            }
             for _ in 0..late.repeats {
                 self.repeat(&late.stroke, keys, out);
             }

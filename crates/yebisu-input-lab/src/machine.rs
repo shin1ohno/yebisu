@@ -105,6 +105,10 @@ pub trait Machine: Clone + Eq + Hash + Send {
     fn before_caret(&self, _app: &App) -> String {
         String::new()
     }
+    /// The accent of a dead key waits for the next key.
+    fn accent_waits(&self) -> bool {
+        false
+    }
     /// Text at the terminal that waits and is not marked.
     fn waiting(&self) -> String {
         String::new()

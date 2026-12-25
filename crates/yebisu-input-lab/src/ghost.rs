@@ -343,6 +343,16 @@ impl Ghost {
         self.typed(accent, spot);
     }
 
+    /// A key was tapped on the glass, and the accent still waits: it comes
+    /// after that.
+    pub fn accent_waits_on(&mut self) {
+        let accent = |token: &Token| token.what == What::Char('^');
+        if let Some(at) = self.tokens.iter().position(accent) {
+            let token = self.tokens.remove(at);
+            self.tokens.push(token);
+        }
+    }
+
     /// Another key came: the accent is typed where the dead key was, if that
     /// place is still there.
     pub fn accent_stays(&mut self, app: &App) {

@@ -202,12 +202,20 @@ impl<M: Machine> Sim<M> {
         let app_marked = !self.input.marked(&self.app).is_empty();
         // Whatever the key is, it uses the accent up.
         let dead = std::mem::take(&mut self.uikit.dead) && !self.latched;
-        let accented = dead && key.is_letter();
+        let types = matches!(key, Key::Option)
+            && !(self.app.option_is_alt
+                && matches!(cursor, Some(Spot::Terminal(_) | Spot::Switch(_))));
+        let accented = dead && (key.is_letter() || types);
         if accented {
-            stroke.text = Some(format!("{ACCENT}{char}"));
+            let typed = stroke.text.take().unwrap_or_default();
+            stroke.text = Some(format!("{ACCENT}{typed}"));
             self.ghost.accent_follows(takes_accent(cursor));
         } else if dead {
             self.ghost.accent_stays(&self.app);
+            if key == Key::Tab && matches!(cursor, Some(Spot::Field(..))) {
+                // Tab selects what is in the field it goes to.
+                self.ghost.loosen(ACCENT);
+            }
         }
         let chord = stroke.mods.has(Mods::COMMAND) || stroke.mods.has(Mods::CONTROL);
         let coming = self.coming(cursor, String::new());
@@ -654,7 +662,9 @@ impl<M: Machine> Sim<M> {
                 {
                     self.interrupt();
                 }
-                self.typed_nowhere(cursor);
+                if key != Key::Prefix || self.prefix_waits.is_none() {
+                    self.typed_nowhere(cursor);
+                }
                 let chorded = std::mem::take(&mut self.armed);
                 let at_terminal = matches!(cursor, Some(Spot::Terminal(_) | Spot::Switch(_)));
                 if key == Key::Prefix {
@@ -737,6 +747,9 @@ impl<M: Machine> Sim<M> {
                 if job == Job::TappedReturn || self.uikit.source != Source::Composing {
                     let control = std::mem::take(&mut self.latched);
                     self.expect_key("enter", cursor, control);
+                    if self.input.accent_waits() {
+                        self.ghost.accent_waits_on();
+                    }
                 }
                 self.tap(Key::Return)
             }
@@ -752,6 +765,14 @@ impl<M: Machine> Sim<M> {
                 }
             }
             Job::Escape => Vec::new(),
+            Job::Tapped
+                if self.input.accent_waits() && self.ghost.accent_at(takes_accent(cursor)) =>
+            {
+                self.uikit.marked.clear();
+                self.uikit.dead = false;
+                self.ghost.void(ACCENT);
+                self.tap(Key::Delete)
+            }
             Job::Delete | Job::Again | Job::Tapped | Job::Declined | Job::OldDelete
                 if composing =>
             {
@@ -810,7 +831,6 @@ impl<M: Machine> Sim<M> {
                     self.before_the_rest();
                 }
                 // Of two letters in one character the Delete stands for one.
-                let korean = self.uikit.source == Source::Syllables;
                 let before = self.input.before_caret(&self.app);
                 let delete = stroke(Key::Delete, ' ');
                 let (answer, mut out) = self.input.key_down(&self.app, &delete, false);
@@ -820,7 +840,7 @@ impl<M: Machine> Sim<M> {
                     out.extend(self.input.erase(&self.app, 1));
                 }
                 let after = self.input.before_caret(&self.app);
-                if korean && let Some(gone) = before.strip_prefix(after.as_str()) {
+                if let Some(gone) = before.strip_prefix(after.as_str()) {
                     self.ghost.loosen(but_last(gone));
                 }
                 out
