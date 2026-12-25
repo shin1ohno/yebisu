@@ -160,6 +160,9 @@ targets:
         CFBundleLocalizations: [ja]
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        # A widget whose picture is old asks the hub, like the app (see there).
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
     entitlements:
@@ -193,6 +196,9 @@ targets:
         WKCompanionAppBundleIdentifier: com.shin1ohno.yebisu.phone
         # Every answer travels through the iPhone.
         WKRunsIndependentlyOfCompanionApp: false
+        # A tap on the iPhone's Live Activity in the Smart Stack opens this app. An
+        # empty list means every activity.
+        WKSupportsLiveActivityLaunchAttributeTypes: []
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.shin1ohno.yebisu.phone.watchkitapp

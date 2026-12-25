@@ -30,7 +30,9 @@ enum AppGroup {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
-        try folder.setResourceValues(values)
+        // Reading must also work where writing may not: in the process that draws a
+        // Live Activity.
+        try? folder.setResourceValues(values)
         return folder
     }
 

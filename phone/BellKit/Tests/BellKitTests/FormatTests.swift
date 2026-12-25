@@ -109,14 +109,25 @@ struct FormatTests {
         let view = FleetView.of(try state(card, key), keys: [key], isStale: false)
         #expect(view.detail?.card == card && view.detail?.moreHosts == 2)
         #expect(view.buttons == [.choice(card.choices[1]), .choice(card.choices[0])], "denying comes first")
-        #expect(FleetView.of(try state(card, key), keys: [key], isStale: true).buttons.isEmpty)
-        #expect(FleetView.of(try state(card, key), keys: [key], isStale: false) { $0 == card.question }.buttons.isEmpty)
+        #expect(view.subject == .card(card) && view.buttonsBesideCutText == [.choice(card.choices[1])], "only denying")
+        let stale = FleetView.of(try state(card, key), keys: [key], isStale: true)
+        #expect(stale.buttons.isEmpty && stale.subject == .card(card))
+        let over = FleetView.of(try state(card, key), keys: [key], isStale: false) { $0 == card.question }
+        #expect(over.buttons.isEmpty && over.subject == .numbers)
         for (hubNowMs, shown) in [(card.expiresMs - 1, true), (card.expiresMs, false)] {
             let view = FleetView.of(try state(card, key), keys: [key], isStale: false, hubNowMs: hubNowMs)
             #expect(view.buttons.isEmpty != shown)
         }
         let shut = FleetView.of(try state(card, .init(hub: Sample.host, key: .init())), keys: [key], isStale: false)
         #expect(shut.detail == nil && shut.buttons.isEmpty && shut.counts == FleetCounts(waiting: 1, working: 2))
+        #expect(shut.subject == .numbers)
+        // A question answered here leaves the activity before the hub's next push,
+        // which must still count as newer.
+        let settled = try #require(try state(card, key).without(card.question, keys: [key]))
+        #expect(settled.state == FleetContent(seq: 4, waiting: 0, working: 2, finished: 0))
+        #expect(settled.date.timeIntervalSince1970 == Double(start / 1_000) + 0.5)
+        #expect(try state(card, key).without(byte(9), keys: [key]) == nil)
+        #expect(settled.state.without(card.question, keys: [key]) == nil)
         // Only what fits a button: the rest opens the app.
         let four = try Sample.card(kind: .choice, parts: [Sample.picks(4)])
         #expect(FleetView.of(try state(four, key), keys: [key], isStale: false).buttons == [.open])
@@ -137,12 +148,13 @@ struct FormatTests {
         let body = String(repeating: "\"", count: 900)
         let cards = try (1...60).map { try Sample.card(UInt8($0), body: body, askedMs: start + UInt64($0)) }
         inbox.take(Sample.state(cards), askedAt: inbox.ask())
-        let questions = WatchQuestions(inbox, hubNowMs: start + 9_000)
+        let questions = WatchQuestions(inbox, of: Sample.host, hubNowMs: start + 9_000)
         #expect(questions.entries.count + questions.more == 60 && questions.entries.count > 10)
-        #expect(questions.entries.first?.card == cards[0] && questions.ageMs == 9_000)
+        #expect(questions.entries.first?.card == cards[0] && questions.ageMs == 9_000 && questions.hub == Sample.host)
         let replies: [WatchReply] = [
             .questions(questions), .enrolled(device: Sample.device, hub: Sample.host), .refused(.needsPhone),
             .answered(WatchResult(AnswerReport(.decided(.applied)), for: card.question)),
+            .answered(WatchResult(AnswerReport(.undecided), for: card.question)),
         ]
         for reply in replies {
             let data = try WatchWire.encode(reply)

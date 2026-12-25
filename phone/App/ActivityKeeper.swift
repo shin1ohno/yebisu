@@ -78,6 +78,19 @@ final class ActivityKeeper {
     /// Ends every activity, after this device was unpaired.
     func endAll() async { await Self.end(allBut: nil) }
 
+    /// Takes a question that has ended off the activity at once. The hub's next push
+    /// does the same, but it may need seconds, and until then the buttons would seem
+    /// to wait for another press.
+    nonisolated static func remove(_ question: QuestionId) async {
+        let keys = SealKeys.all()
+        for id in Activity<FleetAttributes>.activities.map(\.id) {
+            guard let activity = Activity<FleetAttributes>.activities.first(where: { $0.id == id }) else { continue }
+            let shown = activity.content
+            guard let (state, date) = shown.state.without(question, keys: keys) else { continue }
+            await activity.update(ActivityContent(state: state, staleDate: shown.staleDate), timestamp: date)
+        }
+    }
+
     private func watch(_ activity: Activity<FleetAttributes>) {
         let id = activity.id
         guard watched.insert(id).inserted else { return }

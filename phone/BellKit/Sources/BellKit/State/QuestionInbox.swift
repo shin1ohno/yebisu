@@ -195,9 +195,11 @@ public struct QuestionInbox: Codable, Hashable, Sendable {
     /// Apple keeps only the newest push for a phone without network, so the
     /// others must be loaded.
     public var missesSome: Bool {
-        announced > entries.values.count { $0.ended == nil }
-            || entries.values.contains { $0.ended == nil && $0.card == nil }
+        missesQuestions || entries.values.contains { $0.ended == nil && $0.card == nil }
     }
+
+    /// The same for whole questions: this device cannot even count them.
+    public var missesQuestions: Bool { announced > entries.values.count { $0.ended == nil } }
 
     /// Open questions, oldest first.
     public var open: [Item] {

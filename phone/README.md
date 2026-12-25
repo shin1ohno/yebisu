@@ -20,7 +20,10 @@ python3 -I tools/app-icons.py --check                # icons still match assets/
 | `Shared/Intents` | app, widgets | the button of the Live Activity |
 | `Shared/Answering` | app | `Bell` (the one session), `AnswerService`, `NoticeBoard`, `Ground` |
 | `App` | app | `AppDelegate`, `AppState`, screens |
-| `Notifications`, `Widgets`, `Watch`, `UITests` | their own | |
+| `Notifications` | its own | opens a push, shows the question, then sends receipts |
+| `Widgets` | its own | the Live Activity, and the number of waiting questions |
+| `Watch` | its own | the watch app; `WatchDesk` in BellKit decides for it |
+| `UITests` | its own | |
 
 A target's texts are in its `Strings.swift`; permission questions are in `project.yml`.
 
@@ -31,6 +34,12 @@ A target's texts are in its `Strings.swift`; permission questions are in `projec
   `AppState`: it is made when a window appears.
 - One process writes the inbox: the app, through `HubSession`. The extension adds a push with
   `QuestionStore.add`, readers use `QuestionStore.current(keys:)`.
+- The Live Activity shows a button that picks or allows only beside the whole text of its
+  question: nobody can scroll there. `FleetSubject` measures that.
+- The watch app sends with `sendMessageData` and nothing else. The other ways of
+  WatchConnectivity deliver later, and an answer must not. After a lost reply only the same
+  envelope may go out again.
+- No `WKNotificationScene`: with one, watchOS was seen to lose the text of a reply.
 - A new file API or `UserDefaults` in a target needs a line in that target's
   `PrivacyInfo.xcprivacy`.
 
@@ -38,4 +47,5 @@ A target's texts are in its `Strings.swift`; permission questions are in `projec
 
 `-sample SCENE` shows fixed data and never uses a network; the scenes are the cases of
 `SampleScene`. The hub behind it is `SampleHub`, which speaks the real API, so everything above
-the transport runs as it does for the owner. `-pairLink URL` pairs at once.
+the transport runs as it does for the owner. The watch app knows the same scenes.
+`-pairLink URL` pairs at once.
