@@ -278,6 +278,13 @@ impl Ghost {
         }
     }
 
+    /// What was recorded last may happen, and may not.
+    pub fn loosen_last(&mut self) {
+        if let Some(token) = self.tokens.last_mut() {
+            token.state = State::Loose;
+        }
+    }
+
     /// The person ends `text` and it is still shown.
     pub fn loosen(&mut self, text: &str) {
         for token in &mut self.tokens {

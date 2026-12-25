@@ -2,11 +2,12 @@
 //! working on it.
 use std::collections::VecDeque;
 
-use yebisu_input::{Answer, Mods};
+use yebisu_input::{Answer, Mods, Quiet};
 
 use crate::{
     app::{Spot, Surface},
     ghost::{Due, Fault, State, What},
+    letters::converted,
     machine::{Did, Machine, Out},
     sim::{ACCENT, Event, Sim, stroke, takes_accent},
     step::{Key, Source},
@@ -113,6 +114,7 @@ impl<M: Machine> Sim<M> {
         let app_marked = !self.input.marked(&self.app).is_empty();
         let chord = stroke.mods.has(Mods::COMMAND) || stroke.mods.has(Mods::CONTROL);
         let coming = self.coming(cursor);
+        let korean = self.uikit.source == Source::Syllables;
         for char in self.uikit.holds().chars() {
             self.ghost.excuse(char, cursor);
         }
@@ -126,12 +128,7 @@ impl<M: Machine> Sim<M> {
                 // The press that brings the text view back can be too early
                 // for the input source.
                 let source = self.uikit.source == Source::Composing;
-                // Known fault of a burst: a letter behind a shortcut that
-                // waits, or right behind a place that is being left, goes
-                // out as the plain key. UIKit cannot be given it before the
-                // main queue ran.
-                let burst = self.uikit.timing == Timing::Announced && !self.uikit.queue.is_empty();
-                let free = self.uikit.responder && !self.latched && !burst;
+                let free = self.uikit.responder && !self.latched;
                 if source && free && cursor.is_some() {
                     self.ghost.composes();
                 }
@@ -162,6 +159,21 @@ impl<M: Machine> Sim<M> {
             Key::Escape if !coming.is_empty() => self.ghost.void(&coming),
             Key::Return => self.expect_key("enter", cursor, control),
             Key::Escape => self.expect_key("escape", cursor, control),
+            // Behind another one it may take the syllable apart or find it
+            // gone.
+            Key::Delete if self.uikit.responder && korean && self.deletes_coming() => {
+                self.expect_key("backspace", cursor, control);
+                self.ghost.loosen_last();
+                self.ghost.loosen(&self.input.waiting());
+                self.ghost.loosen(&self.uikit.holds());
+            }
+            // It takes the syllable apart.
+            Key::Delete
+                if self.uikit.responder && (self.has_syllable() || self.waits_unmarked()) => {}
+            // Or shortens the composition that is on its way.
+            Key::Delete if !coming.is_empty() && self.uikit.timing == Timing::Pad => {
+                self.ghost.loosen(&coming);
+            }
             Key::Delete => self.expect_key("backspace", cursor, control),
             Key::Arrow => self.expect_key("left", cursor, control),
             Key::Interrupt => {
@@ -194,7 +206,7 @@ impl<M: Machine> Sim<M> {
         let printable = key.is_letter() || key == Key::Accent;
         let uikit_first = !chord
             && (app_marked
-                || (printable && self.uikit.source == Source::Composing && {
+                || (printable && self.uikit.source != Source::Plain && {
                     let (first, asks) = self.input.ime_press(&self.app);
                     out = asks;
                     first
@@ -235,9 +247,22 @@ impl<M: Machine> Sim<M> {
             route = Route::App;
             self.uikit.queue.push_back(Job::Chord(key));
         } else if !uikit_first {
+            let before = self.input.before_caret(&self.app);
+            let korean = key == Key::Delete && self.uikit.source == Source::Syllables;
+            let syllable = korean && self.has_syllable();
             let (answer, asks) = self.input.key_down(&self.app, &stroke, false);
             if answer == Answer::Taken {
                 route = Route::App;
+                let after = self.input.before_caret(&self.app);
+                if korean && let Some(gone) = before.strip_prefix(after.as_str()) {
+                    // The app deletes a syllable whole, and the Delete that
+                    // was expected stands for one letter of it.
+                    let last = gone.len() - usize::from(!syllable && !gone.is_empty());
+                    self.ghost.loosen(&gone[..last]);
+                }
+            } else if key == Key::Delete {
+                // It counts when UIKit does it.
+                self.ghost.tokens.pop_if(|token| token.what == What::Erase);
             }
             out.extend(asks);
         }
@@ -293,9 +318,14 @@ impl<M: Machine> Sim<M> {
             Key::Accent => Job::Accent(char),
             // A key the app declined comes back as text only to end a
             // composition; it is not offered twice (herdr-uikit editing.rs).
-            Key::Return | Key::Delete if !self.uikit.accepts_control() => return,
+            Key::Return if !self.uikit.accepts_control() => return,
+            Key::Delete if self.uikit.timing != Timing::Pad && !self.uikit.accepts_control() => {
+                return;
+            }
             Key::Return => Job::Return,
             Key::Escape => Job::Escape,
+            // Outside a composition the app was asked, and declined it.
+            Key::Delete if self.uikit.marked.is_empty() => Job::Declined,
             Key::Delete => Job::Delete,
             _ => return,
         };
@@ -389,7 +419,19 @@ impl<M: Machine> Sim<M> {
         let cursor = self.app.cursor();
         let composing = !self.uikit.marked.is_empty();
         let out = match job {
-            Job::Marker => self.input.quiet(&self.app, false),
+            Job::Marker => {
+                // The app tells UIKit in the same block. With a key on its
+                // way a composition survives that.
+                let mut did = Quiet::Ran;
+                if self.input.drains() {
+                    did = Quiet::Told;
+                    if !self.uikit.types() {
+                        self.uikit.marked.clear();
+                        self.close_syllable();
+                    }
+                }
+                self.input.quiet(&self.app, did)
+            }
             Job::Chord(key) => {
                 if key == Key::Interrupt
                     && matches!(cursor, Some(Spot::Terminal(_) | Spot::Switch(_)))
@@ -413,6 +455,10 @@ impl<M: Machine> Sim<M> {
                     }
                 }
                 out
+            }
+            Job::Letter(char) if self.uikit.source == Source::Syllables => {
+                self.type_syllable(char, events, faults);
+                Vec::new()
             }
             Job::Letter(char) => {
                 let mut text: String = self.uikit.accent.take().into_iter().collect();
@@ -461,7 +507,7 @@ impl<M: Machine> Sim<M> {
                 }
             }
             Job::Escape => Vec::new(),
-            Job::Delete if composing => {
+            Job::Delete | Job::Declined | Job::OldDelete if composing => {
                 let gone: String = self.uikit.marked.pop().into_iter().collect();
                 if self.input.marked(&self.app).contains(&gone) {
                     self.ghost.void(&gone);
@@ -479,13 +525,66 @@ impl<M: Machine> Sim<M> {
                     self.input.mark(&self.app, &self.uikit.marked)
                 }
             }
+            Job::Delete | Job::Declined | Job::OldDelete if !self.uikit.open.is_empty() => {
+                self.shorten_syllable(events, faults);
+                Vec::new()
+            }
+            Job::OldDelete => {
+                // It acts where it was pressed, if that is still there.
+                let before = self.fields();
+                let held = self.input.holds();
+                let out = self.tap(Key::Delete);
+                let holds = self.input.holds();
+                let gone = held.chars().filter(|char| !holds.contains(*char));
+                self.ghost.loosen(&gone.collect::<String>());
+                for ((_, before), (_, after)) in before.iter().zip(self.fields()) {
+                    let gone = before.chars().filter(|char| !after.contains(*char));
+                    self.ghost.loosen(&gone.collect::<String>());
+                }
+                out
+            }
+            // herdr-uikit deletes the character that it reads before the
+            // caret. One can stand for two letters.
+            Job::Declined => self.erase_before_caret(),
+            Job::Delete if self.waits_unmarked() => self.erase_before_caret(),
             Job::Delete => {
                 let control = std::mem::take(&mut self.latched);
                 self.expect_key("backspace", cursor, control);
-                self.tap(Key::Delete)
+                self.before_the_rest();
+                // Of two letters in one character the Delete stands for one.
+                let korean = self.uikit.source == Source::Syllables;
+                let before = self.input.before_caret(&self.app);
+                let delete = stroke(Key::Delete, ' ');
+                let (answer, mut out) = self.input.key_down(&self.app, &delete, false);
+                out.extend(self.input.key_up(&self.app, &delete.key));
+                if answer == Answer::Pass {
+                    // herdr-uikit deletes what it reads before the caret.
+                    out.extend(self.input.erase(&self.app, 1));
+                }
+                let after = self.input.before_caret(&self.app);
+                if korean && let Some(gone) = before.strip_prefix(after.as_str()) {
+                    let last = gone.len().saturating_sub(1);
+                    self.ghost.loosen(&gone[..last]);
+                }
+                out
             }
         };
         self.take(out, events, faults);
+    }
+
+    /// UIKit made the last token of a key in its queue: it was pressed before
+    /// the letters that are still there.
+    pub(crate) fn before_the_rest(&mut self) {
+        let coming: Vec<char> = self.uikit.holds().chars().collect();
+        let tokens = &mut self.ghost.tokens;
+        let first = tokens
+            .iter()
+            .position(|token| matches!(token.what, What::Char(char) if coming.contains(&char)));
+        if let Some(first) = first
+            && let Some(last) = tokens.pop()
+        {
+            tokens.insert(first, last);
+        }
     }
 
     fn tap(&mut self, key: Key) -> Vec<Out> {
@@ -501,7 +600,7 @@ impl<M: Machine> Sim<M> {
         let text = self.uikit.marked.clone();
         if self.uikit.timing == Timing::Pad && !twice {
             // docs/uikit-facts.md F13, F14a: marked once more, then unmarked.
-            let out = self.input.mark(&self.app, &text);
+            let out = self.input.mark(&self.app, &converted(&text));
             self.take(out, events, faults);
             self.uikit.marked.clear();
             self.unmark(events, faults);
@@ -510,10 +609,12 @@ impl<M: Machine> Sim<M> {
         // F14b: Escape in Zhuyin inserts the text. On a Mac an unmark can
         // come before the same insertion.
         if twice && self.uikit.timing != Timing::Pad {
+            let out = self.input.mark(&self.app, &converted(&text));
+            self.take(out, events, faults);
             self.unmark(events, faults);
         }
         self.uikit.marked.clear();
-        let out = self.input.insert(&self.app, false, &text);
+        let out = self.input.commit(&self.app, &text);
         self.take(out, events, faults);
     }
 

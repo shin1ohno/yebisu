@@ -49,8 +49,8 @@ SPECS = (
            "            || matches!(self.place, Place::Field(_))\n            || keys.armed()\n            || !self.latch.is_empty()\n            || !self.late.is_empty()\n"),)),
     # The state in which every letter is raw until somebody taps.
     Spec("raw-after-the-keyboard-was-lost", "find compose,responder 20000 ipad", ("raw", "dead"),
-         ((CORE, "    pub(crate) telling: bool,\n}\n", "    pub(crate) telling: bool,\n    pub(crate) resigned: bool,\n}\n"),
-          (CORE, "            telling: false,\n        }\n", "            telling: false,\n            resigned: false,\n        }\n"),
+         ((CORE, "    pub(crate) marker: bool,\n}\n", "    pub(crate) marker: bool,\n    pub(crate) resigned: bool,\n}\n"),
+          (CORE, "            marker: false,\n        }\n", "            marker: false,\n            resigned: false,\n        }\n"),
           (CORE, "        self.native = native;\n", "        self.native = native;\n        self.resigned |= !native.responder;\n"),
           (PRESS, "            || keys.armed()\n            || !self.latch.is_empty()\n            || !self.late.is_empty()\n",
            "            || self.resigned\n            || keys.armed()\n            || !self.latch.is_empty()\n            || !self.late.is_empty()\n"))),
