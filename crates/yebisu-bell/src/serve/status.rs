@@ -133,6 +133,8 @@ impl Program {
     pub(crate) fn status(&self) -> Status {
         let state = self.hub.state().borrow().clone();
         let counts = state.hosts.iter().map(|host| Counts::of(&host.agents));
+        // Not in the expression below, where the borrow would last to its end.
+        let addresses = self.server.addresses().borrow().to_vec();
         Status {
             v: 1,
             running: true,
@@ -142,7 +144,7 @@ impl Program {
             trial: self.config.trial.is_some(),
             started_ms: self.started_ms,
             now_ms: self.clock.wall_ms(),
-            addresses: self.server.addresses().borrow().to_vec(),
+            addresses,
             without_effect: without_effect(&self.config),
             record_failing: self.record.failing(),
             disk_low: self.record.disk() == Disk::Low,

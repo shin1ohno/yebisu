@@ -157,6 +157,47 @@ async fn a_revoked_device_stays_revoked() {
     assert_eq!(agent.await.unwrap().is(), Some("deny"));
 }
 
+/// Somebody looks at `yebisu-bell status` while the hub changes its list again and
+/// again. Each waited for what the other held, and this host stood still for ever:
+/// no question left it, and it could not even be stopped.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_look_at_the_status_does_not_stop_the_host() {
+    let (phone, tablet) = (device(hub_id(), 1), device(hub_id(), 2));
+    let lists = [
+        json!([listed(&phone)]),
+        json!([listed(&phone), listed(&tablet)]),
+    ];
+    let mut lab = Lab::new(SATELLITE, lists[0].clone()).await;
+    let none = json!({ "evidence": QuestionId::from_bytes([9; 16]) });
+    let looks = async {
+        for _ in 0..6 {
+            let look = |_| lab.site.host.command(["status", "--json"]).spawn().unwrap();
+            let mut looks: Vec<_> = (0..12).map(look).collect();
+            while looks
+                .iter_mut()
+                .any(|look| look.try_wait().unwrap().is_none())
+            {
+                for list in lists.iter().cycle().take(20) {
+                    lab.known(list.clone()).await;
+                }
+                // Until it has read them all.
+                assert_eq!(lab.request(none.clone()).await["failed"], "not_found");
+            }
+        }
+    };
+    let limit = Duration::from_secs(30);
+    assert!(
+        tokio::time::timeout(limit, looks).await.is_ok(),
+        "it stands still"
+    );
+    let asking = lab.ask("echo one");
+    let card = lab.card().await;
+    let agent = tokio::spawn(finishing(asking));
+    let answer = press(&phone, &card, "deny", 1);
+    assert_eq!(lab.answer(&answer).await, "applied");
+    agent.await.unwrap();
+}
+
 /// The result of a press got lost with the link, and its phone was revoked before
 /// the hub could ask again. The hub's record must not say that it was refused.
 #[tokio::test(flavor = "multi_thread")]

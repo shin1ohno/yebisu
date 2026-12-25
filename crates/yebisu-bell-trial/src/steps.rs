@@ -9,7 +9,7 @@ use tokio::time::{Instant, sleep};
 
 use crate::agent::{Agent, Named};
 use crate::client::{Call, Ready, Reply};
-use crate::directory::current;
+use crate::directory::{current, is_ambiguous};
 use crate::evidence::{Attempt, Evidence, Finding, Skipped, Span};
 use crate::oracle::unpushed;
 use crate::press::{Borrowed, envelope};
@@ -298,6 +298,10 @@ async fn wait_visible(world: &World, question: &str) {
         });
         if ended {
             break;
+        }
+        if world.book.with(|e| is_ambiguous(e, question)) {
+            // It was shown, and this runner cannot tell under which name.
+            return;
         }
         if begin.elapsed() > next_look {
             next_look = begin.elapsed() + Duration::from_millis(400);
