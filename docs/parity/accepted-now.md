@@ -1,8 +1,10 @@
 # What yebisu accepts now that it refused or failed before
 
-For the review of the work that landed at 60a81159 and 64b00ad0. For connect and look every commit was read for this
-list; for machines, layout and terminal the subjects of all commits, and the commits that touch SSH, files, the clipboard
-or links. Host keys are as strict as before: only a trusted key passes, and a new, changed or refused key is still refused
+For the review of the work that landed at 60a81159 and 64b00ad0, and in "Connect, second part", "Machines, second part"
+and "Spaces" at 95d6c329, ed1516b1 and 465fddcf. For connect and look every commit was read for this list; for machines,
+layout and terminal the subjects of all commits, and the commits that touch SSH, files, the clipboard or links; for the
+second parts and spaces the message of every commit, and the code behind each row. Host keys are as strict as before:
+only a trusted key passes, and a new, changed or refused key is still refused
 (`review_12381026352_a_host_not_reached_is_not_called_untrusted`,
 `issue_100_a_changed_key_names_the_way_out_and_stays_refused`).
 
@@ -14,7 +16,7 @@ or links. Host keys are as strict as before: only a trusted key passes, and a ne
 | b62bf7b0, 7de138f6 | Herdr 2 installed only by mise is found and run. A shim comes last, and only if the host put it on PATH. | `issue_1628_*` |
 | 5f42c343 | Hosts whose login shell is fish, csh or nushell: every script goes through one wrapper. | `issue_240_*`, `a_script_arrives_byte_for_byte` |
 | 6a29920b | New space can create with the versions already known while the check still runs. | `issue_250_*` |
-| dd2b4b54 | Herdr 2 is offered although the check for Herdr 1 failed. | none: iPad-only code |
+| dd2b4b54 | Herdr 2 is offered although the check for Herdr 1 failed. | `a_failed_check_for_herdr_1_does_not_hide_herdr_2` |
 | c2049d14 | A space list after a shell's greeting counts as whole, so a space missing from it is removed. | `issue_1286_a_greeting_*` |
 | f5aa2433, 51d4c5ba | One refused shell or pane no longer ends the session. Closing a tab whose machine is away closes it here only, and says so. | `issue_967_*`, `issue_1883_*` |
 | b48d3578 | After the redials are used up, a network that returns starts them again, only with Return: Automatic. | `issue_1349_*` |
@@ -25,7 +27,8 @@ or links. Host keys are as strict as before: only a trusted key passes, and a ne
 | f29c2a38 | Naming a space may run git from Homebrew, `~/.local/bin` or `/usr/local/bin`. | `issue_227_*` |
 
 Also: the demo opens although the "never start Herdr 2" list is damaged (`a_damaged_list_leaves_the_demo_open`), and after
-a failed scan a machine that a host suggested can offer "Reach it through" that host, after a tap (no test).
+a failed scan a machine that a host suggested can offer "Reach it through" that host, after a tap
+(`the_way_through_a_computer_*`).
 
 Limit: the real SSH calls are compiled for the iPad only. Host tests cover the rules and the scripts, not a real host.
 
@@ -38,6 +41,57 @@ Limit: the real SSH calls are compiled for the iPad only. Host tests cover the r
 | 14d30cf6, 68b055de | A command that adds this iPad's key on a computer can be copied. yebisu never runs it. | `the_setup_command_can_hold_nothing_but_the_key`, `the_setup_command_adds_the_key_and_keeps_every_other` |
 | caed4ece, 3d6185ec | The demo opens without a host. It has no network, and every command over SSH refuses its name. | `the_demo_has_no_way_to_the_network_or_to_qa_code`, `a_command_over_ssh_is_refused_for_the_demo_before_the_client` |
 | b0a75280, 8d80bdf2 | A terminal that a tool on the host labelled for a space and tab gets that tab: the app writes it into the shared layout by itself, once. The focus does not move. | `issue_1814_*`, `issue_1451_*` |
+
+## Connect, second part
+
+| Commit | Accepted now | Test |
+| --- | --- | --- |
+| 61a70fe3, ae8cf0c7, eda1e131 | A host list is read from the clipboard, after a tap: at most 64 KB and 32 saved hosts, read as strictly as the saved-hosts file. It holds addresses, names, jumps and a HostKeyAlias, and only adds hosts. None comes trusted, one that would share the key of another address is left out, and the first Open leads to Scan. Copy list writes the same to the clipboard, never a key. | `review_10988304163_*` |
+| 2a3ff9b3, 1975c4a9, 88710779, df44a896 | On Herdr 2 a Paste sends copied files, ten at most and 2 MiB each, to the host under their own cleaned names, and pastes the paths the host answers with, once and without Return. A path with a control character is refused. | `review_9918424168_*`, `issue_629_*`, `issue_1823_*`, `issue_810_*` |
+| 104e1c2f, 81a6e892 | Opening the Hosts list asks each saved host without a connection for its host key, four at a time: nothing is signed in to, saved or trusted. A host behind a jump is asked only while the jump is connected, and a list that opens by itself asks only if the launch may connect. | `review_12581314086_*` |
+| c46ee388 | After a connection failed, the name is looked up and the port tried once more without SSH, to name the step. A host behind a jump is not. | `issue_1092_*`, `issue_1405_*` |
+| 883b5890, 4665e9d3, 53eefd98 | The connection, the checks and the stop of Herdr 2 ask the login shell of the account for its PATH and the places of Herdr's files, so its profile runs, for 2 s at most. Its words are never evaluated, and no variable of an agent goes to a core. | `issue_873_*`, `issue_720_*`, `issue_1065_*`, `issue_490_*`, `issue_514_*`, `issue_2076_a_socket_*` |
+| 460b91b0 | A tap that asks connected hosts for machines also reads their SSH config there, with the limits of "Look on a saved host…". A row only fills the form. | `issue_586_*`, `review_12696203021_*`, `review_14697612924_*` |
+| 28040776 | A space's folder on the host may be a link. A broken link or a loop is no folder. | `issue_282_a_folder_behind_*` |
+| a9eb15e5 | A tap in Edit host replaces a damaged "never start Herdr 2" list; every other saved host is on in the new one, and the damaged file is kept aside. | `issue_2076_a_tap_repairs_*`, `issue_2076_a_damaged_list_*` |
+
+On disk: a mark while a launch is not yet stable, which makes the next launch open nothing by itself (3e4b7e25, 034f7212:
+`issue_1683_*`, `issue_2123_*`), and the spaces a person hid on this iPad (bbd2ccba: `issue_497_*`).
+
+## Machines, second part
+
+| Commit | Accepted now | Test |
+| --- | --- | --- |
+| cd844ee9, 0a6b11f8 | Find on Herdr 2 reads the last 10,000 rows of a terminal, once something is typed into its bar. Concealed text is not searched. | `issue_89_*` |
+| 95c0140a, 0a6b11f8 | All in the find bar reads the last 2,000 rows of every terminal, 64 at most for a host, of the connected Herdr 2 hosts, and shows one row of each. Nothing else of them is kept, and hosts without a connection are only named. | `issue_1633_*` |
+| 30cf8a52 | Copy Link and Copy Path write what the link card shows to the clipboard, also an address yebisu does not open (`ssh://`). In the same commit an address with a user name, a password or characters nobody sees was refused for the first time. | `issue_1362_*`, `issue_426_*`, `an_address_with_credentials_or_unseen_characters_never_opens` |
+| 2704f802 | The Command Palette lists the web links on the screen, and Return opens the chosen one. | `issue_590_*` |
+| e5685047 | The address of a live terminal of the same host, printed in a pane, moves the view there, after a tap on the card. | `issue_15_*` |
+| 9f1c0810, 8455673b, 3ceda8a8 | The code that reads `yebisu://open` links is in the app, but the scheme is not registered, so the system hands it none. It could only show a terminal that exists on a connected, saved host. | `issue_1826_*`; not registered: `scripts/ios/test_bundle.py` |
+
+On disk: the named groups of spaces, by host (74db7bb5: `issue_1136_*`).
+
+## Spaces
+
+| Commit | Accepted now | Test |
+| --- | --- | --- |
+| 1ef8b967 | A tapped web address on the host itself (`localhost`, 127.0.0.1) opens on 127.0.0.1 through the port forward of the host whose terminal showed it. No text starts a forward: without one the Forward port sheet asks. | `issue_1307_*`, `issue_1192_*`, `issue_441_*` |
+| 1ef8b967 | The same address written another way (`127.1`, `0x7f.1`, `[::ffff:127.0.0.1]`) opened the iPad's own 127.0.0.1, where the forwards of other hosts listen. Fixed with this page. | `an_address_a_browser_reads_as_the_machine_itself_is_loopback_too` |
+| a5cefaea, 1ef8b967 | The same for a link in a mod's text. | `issue_1307_a_mods_localhost_link_*` |
+| a5cefaea | A link in a mod's text with a user name or password in its address opened, which a link in the terminal does not. Fixed with this page. | `a_mods_link_with_a_user_name_or_password_opens_nothing` |
+| e811f664, 16a0516f, 4a99b5f5 | A program on Herdr 2 reads the iPad's clipboard (OSC 52), only with a setting that is off by default, and only from a pane in sight, with nothing over it, in an app in use. Text over the limit gets no answer, and answers are 250 ms apart. | `issue_373_*` |
+| 62c5b9d7, a30f309b | A right click on a pane with Herdr 1's setting for it copies that pane's selection to the clipboard, or goes to a program that reads the mouse. Shift keeps the menu. | `issue_2064_*` |
+| ff2e55f4 | Paste from a menu goes to the pane the menu was opened on, once that pane has the focus. If it does not get it in 5 s, nothing is pasted and a notice says so. | `issue_6_*`, `a_menu_paste_*` |
+| 790049b0, 609d9914, 6d498c9d | Option and a click send arrow keys to the program, one for each character on the way. | `issue_465_*` |
+| b9535e16 | An address goes on over Japanese and Chinese letters in its path or query. | `issue_1480_*` |
+| 2300e88b | A path that its program broke over two rows is named whole. It opens nothing, and is copied only where the frame shows its end. | `issue_1898_*` |
+| 0f44f8e5 | The host's own bindings for agents and spaces are read from its config, and a pane that runs Vim gets the pane keys, if the person turned that on. | `issue_891_*`, `issue_679_*`, `issue_745_*` |
+| 02b621af, e01c0798 | Control-Shift-C and Control-Insert copy a selection, before a mod can take the key. | `issue_1502_*` |
+| 7f494c95 | Quote puts the selected rows into the message draft, without the characters nobody sees. The clipboard and the terminal get nothing. | `issue_1110_*`, `issue_691_*` |
+
+On disk: the fingerprint of the public key this iPad had last, and the saved hosts that have not signed in with it yet
+(1a57bd9a, b1562a28: `review_8954263055_*`). It is only a notice. "Erase keys and hosts" takes this file, the hosts,
+their trusted keys and the SSH key (87540edc, e9f04b6f: `issue_269_*`).
 
 ## Layout
 

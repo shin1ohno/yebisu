@@ -21,10 +21,11 @@ its own SSH connection and needs only `sshd`.
   open: `Port 3000 is already forwarded from this host.`, `At most 32 ports
   can be forwarded at once.`, `Enter a port number from 1 to 65535.`
 - A pressed `http://localhost:5173/…` address (also `127.0.0.1`, `[::1]`,
-  `0.0.0.0` and `*.localhost`) opens through the forward of the host whose
-  terminal showed it, with its path, query and fragment. Without that forward
-  the sheet opens with the port filled in, and its button is **Forward and
-  open**. An `https` page may warn: its certificate names `localhost`.
+  `0.0.0.0` and `*.localhost`, and other spellings that a browser takes for
+  them, such as `127.1`) opens through the forward of the host whose terminal,
+  or a mod in it, showed it, with its path, query and fragment. Without that
+  forward the sheet opens with the port filled in, and its button is **Forward
+  and open**. An `https` page may warn: its certificate names `localhost`.
 - Each forward is a row under its host in the sidebar, also when the host is
   collapsed: `⇄ 3000 → 127.0.0.1:3000`, `⇄ 5173 · connecting…`,
   `⇄ 4000 · paused`, `⇄ 8080 · ended` with the reason below. A tap on a

@@ -276,6 +276,9 @@ impl Smoke {
             }
         } else if token.is_some() {
             self.dismiss_edit_menu(window);
+            if action == EditAction::Paste {
+                self.refuse_paste(target::STALE, cx);
+            }
         }
         cx.stop_propagation();
         window.prevent_default();
