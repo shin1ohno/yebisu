@@ -53,6 +53,8 @@ pub(super) fn drain(
             changed = true;
         }
         changed |= screen.hide_held_cursor(Instant::now());
+        let alternate = terminal.alternate_screen();
+        changed |= std::mem::replace(&mut screen.alternate, alternate) != alternate;
     }
     Ok(changed)
 }

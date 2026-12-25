@@ -87,6 +87,14 @@ impl Viewer {
         self.attached()?.pictures()?.pictures()
     }
 
+    /// Whether its program draws on the alternate screen. False as well when
+    /// nobody can tell: with Settings › Display, Pictures: Off the client
+    /// library reads the output, and it does not say.
+    pub(super) fn alternate_screen(&mut self) -> bool {
+        self.attached()
+            .is_some_and(|terminal| terminal.alternate_screen())
+    }
+
     /// Whether it was attached again and lacks pictures it showed before.
     pub(super) fn lacks_pictures(&mut self) -> bool {
         let terminal = self.attached().and_then(Attached::pictures);

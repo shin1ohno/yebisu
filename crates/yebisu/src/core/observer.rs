@@ -320,6 +320,16 @@ impl Attached {
         self.watches().then_some(self)
     }
 
+    /// Whether the program is known to draw on the alternate screen. The
+    /// client library's terminal does not say.
+    pub(super) fn alternate_screen(&self) -> bool {
+        match self {
+            Self::Own(_) => false,
+            Self::Watched(observer) => observer.emulator.modes().alt_screen,
+            Self::Pictures(terminal) => terminal.alternate_screen(),
+        }
+    }
+
     pub(super) fn pictures(&mut self) -> Option<&mut PictureTerminal> {
         match self {
             Self::Own(_) | Self::Watched(_) => None,

@@ -225,6 +225,11 @@ impl PictureTerminal {
         self.pictures.take()
     }
 
+    /// Whether the program draws on the alternate screen.
+    pub(in crate::core) fn alternate_screen(&self) -> bool {
+        self.board.alternate()
+    }
+
     /// Whether this attach found that pictures shown before are missing; said
     /// once.
     pub(in crate::core) fn lacks_pictures(&mut self) -> bool {

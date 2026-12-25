@@ -1378,7 +1378,8 @@ reports for a trackpad with a hardware keyboard.
       a word in Safari and run Neovim's `"+p` with its osc52 provider. Note
       whether iPadOS asks each time. With Never, nothing is pasted.
 - [ ] #465: in a shell type a line with Japanese in it, then hold Option and
-      click a character with the trackpad. The caret goes there.
+      click a character with the trackpad. The caret goes there. A click on an
+      old row of output changes nothing; in Vim it goes to that row.
 
 ## Connection failures (owner, physical iPad)
 

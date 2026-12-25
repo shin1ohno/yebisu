@@ -149,6 +149,10 @@ impl Board {
         &mut self.stores[usize::from(self.alternate)]
     }
 
+    pub(super) fn alternate(&self) -> bool {
+        self.alternate
+    }
+
     /// Runs output through the emulator and carries out what it says of
     /// pictures. `held` tells whether the screen may be shown after it.
     pub(super) fn feed(&mut self, emulator: &mut Emulator, bytes: &[u8]) {
