@@ -22,6 +22,10 @@ pub enum Timing {
     /// resigning, makes it deliver what it holds.
     #[default]
     Pad,
+    /// As `Pad`, with more keys ahead of their text and longer words. Too many
+    /// orders to try them all. A simulation that starts with it has `Pad` and
+    /// `deep`.
+    Fast,
     /// As `Pad`, after a stall: several key events come before the main queue
     /// runs. A simulation that starts with it has `Pad` and `stalled`.
     Stalled,
@@ -53,6 +57,10 @@ pub enum Job {
     Delete,
     /// A Delete that was offered to the app and that the app left to UIKit.
     Declined,
+    /// The Delete key of the software keyboard.
+    Tapped,
+    /// Its Return key.
+    TappedReturn,
     /// A Delete whose place was left since.
     OldDelete,
     /// A Control chord, which herdr-uikit holds back behind typed text.
@@ -86,6 +94,8 @@ pub struct UiKit {
     pub source: Source,
     /// The composition as the input source has it.
     pub marked: String,
+    /// A Delete shortened it: all of it was converted before.
+    pub whole: bool,
     /// The Korean syllable it inserted last and still works on.
     pub open: String,
     pub accent: Option<char>,
@@ -97,6 +107,7 @@ pub struct UiKit {
     pub told_early: bool,
     /// Key events do not wait for the app's block on the main queue.
     pub stalled: bool,
+    pub deep: bool,
     /// Several keys are down, or were since one was.
     pub mixed: bool,
     /// A repeat of a held key is on its way.
@@ -123,11 +134,14 @@ pub struct UiKit {
 impl UiKit {
     pub fn new(timing: Timing) -> Self {
         let stalled = timing == Timing::Stalled;
+        let deep = timing == Timing::Fast;
         Self {
-            timing: if stalled { Timing::Pad } else { timing },
+            timing: if stalled || deep { Timing::Pad } else { timing },
             stalled,
+            deep,
             source: Source::Plain,
             marked: String::new(),
+            whole: false,
             open: String::new(),
             accent: None,
             accented: false,

@@ -162,6 +162,11 @@ impl<M: Machine> Sim<M> {
         }
         self.prefix_waits &= !self.uikit.queue.is_empty();
         if !stays(before) {
+            // Known loss: a Delete in a composition is UIKit's, and nobody
+            // tells the app of it. With the place gone it may do nothing.
+            if self.uikit.queue.contains(&Job::Delete) {
+                self.ghost.loosen_keys("backspace");
+            }
             for job in &mut self.uikit.queue {
                 if matches!(job, Job::Delete | Job::Declined) {
                     *job = Job::OldDelete;
@@ -316,9 +321,9 @@ impl<M: Machine> Sim<M> {
                     self.expect_key("enter", cursor, control);
                 }
                 let job = if step == Step::SoftReturn {
-                    Job::Return
+                    Job::TappedReturn
                 } else {
-                    Job::Delete
+                    Job::Tapped
                 };
                 self.run(job, events, faults);
             }
@@ -373,7 +378,7 @@ impl<M: Machine> Sim<M> {
                 // again in the same turn (docs/uikit-facts.md F21).
                 let out = self.input.commit(&self.app, &first);
                 self.take(out, events, faults);
-                let out = self.input.mark(&self.app, &self.uikit.marked);
+                let out = self.input.mark(&self.app, &self.says());
                 self.take(out, events, faults);
             }
             Step::Abandon => self.run(Job::Escape, events, faults),
@@ -420,7 +425,7 @@ impl<M: Machine> Sim<M> {
                 }
             }
             Step::Remark => {
-                let out = self.input.mark(&self.app, &self.uikit.marked);
+                let out = self.input.mark(&self.app, &self.says());
                 self.take(out, events, faults);
             }
             Step::Told(reset) => {

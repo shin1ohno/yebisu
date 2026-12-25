@@ -332,6 +332,15 @@ impl Ghost {
         }
     }
 
+    /// The key may arrive where it was pressed, and may not.
+    pub fn loosen_keys(&mut self, key: &'static str) {
+        for token in &mut self.tokens {
+            if token.what == What::Key(key) && token.state == State::Open {
+                token.state = State::Loose;
+            }
+        }
+    }
+
     /// What was recorded last may happen, and may not.
     pub fn loosen_last(&mut self) {
         if let Some(token) = self.tokens.last_mut() {

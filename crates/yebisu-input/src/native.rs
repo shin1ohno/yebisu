@@ -54,8 +54,8 @@ impl<T: Clone + PartialEq> Core<T> {
         self.dead = false;
         self.busy = true;
         self.said = true;
-        self.apart &= !text.is_empty();
         self.repeats |= self.has_own_key();
+        let again = self.follows_delete(range.as_ref(), text, keys, &mut out);
         if let (Some(range), Place::Field(id), true, false) = (
             &range,
             self.place.clone(),
@@ -72,13 +72,15 @@ impl<T: Clone + PartialEq> Core<T> {
         self.part_ways(&mut out);
         if self.has_open_word() {
             self.note_typing(text);
-            if !text.is_empty() {
+            if !text.is_empty() && !again {
                 self.awaited.pop_front();
             }
             self.edit_word(range, text, &mut out);
         } else if self.composing() {
             self.note_typing(text);
-            self.awaited.pop_front();
+            if !text.is_empty() {
+                self.awaited.pop_front_if(|one| !one.delete);
+            }
             // Without a range the text is the input source's own; with one it
             // was read back from here.
             let own = if range.is_none() {
@@ -103,7 +105,11 @@ impl<T: Clone + PartialEq> Core<T> {
             // It is over, or repeats a key whose place was left.
         } else {
             self.note_typing(text);
-            let place = self.typed_at(text);
+            let place = if again {
+                self.taken_from()
+            } else {
+                self.typed_at(text)
+            };
             self.mute_elsewhere(&place);
             let text = self.without_old(text);
             match place {
@@ -152,6 +158,16 @@ impl<T: Clone + PartialEq> Core<T> {
         self.busy = true;
         self.said = true;
         self.repeats |= self.has_own_key();
+        let shorter = self.composing()
+            && self
+                .document()
+                .is_some_and(|document| is_shorter(text, document.marked_text()));
+        self.took.clear();
+        if shorter {
+            self.pop_delete();
+        } else {
+            self.idle_deletes(keys, &mut out);
+        }
         self.part_ways(&mut out);
         if self.has_open_word() {
             // Another input source.
@@ -199,7 +215,7 @@ impl<T: Clone + PartialEq> Core<T> {
                 self.ask(&mut out);
                 return out;
             }
-            if !self.awaited.is_empty() {
+            if self.awaits_text() {
                 // A new press: the composition that left is over.
                 self.settle(None, &mut out);
             } else if text.is_empty() || self.is_late_mark(text, &mut out) {
@@ -217,7 +233,9 @@ impl<T: Clone + PartialEq> Core<T> {
         };
         if self.composing() {
             self.note_typing(&text);
-            self.awaited.pop_front();
+            if !shorter {
+                self.awaited.pop_front_if(|one| !one.delete);
+            }
             if text.is_empty() {
                 self.end_composition(range, "", false, &mut out);
             } else {
@@ -572,7 +590,8 @@ impl<T: Clone + PartialEq> Core<T> {
     /// UIKit goes on with the composition here for a press that was made in
     /// another place: the composition ends with what was typed here.
     fn part_ways<C>(&mut self, out: &mut Out<T, C>) {
-        let elsewhere = |awaited: &Awaited<T>| !awaited.muted && awaited.place != self.place;
+        let elsewhere =
+            |awaited: &Awaited<T>| !awaited.muted && !awaited.delete && awaited.place != self.place;
         if self.composing() && self.awaited.front().is_some_and(elsewhere) {
             self.finish(out);
         }
@@ -632,7 +651,7 @@ impl<T: Clone + PartialEq> Core<T> {
     /// that could have typed it is known. What a key repeats is not always
     /// what it typed first.
     fn is_muted(&self, text: &str) -> bool {
-        self.awaited.is_empty()
+        !self.awaits_text()
             && self.leaving.is_none()
             && !text.is_empty()
             && self.muted.as_ref().is_some_and(|muted| {
@@ -660,7 +679,7 @@ impl<T: Clone + PartialEq> Core<T> {
 
     /// Whether an insertion is the end of a composition that is over here.
     fn is_old<C>(&mut self, text: &str, out: &mut Out<T, C>) -> bool {
-        let pressed = !self.awaited.is_empty();
+        let pressed = self.awaits_text();
         if let Some(leaving) = &self.leaving
             && (leaving.text == text || !pressed)
         {
@@ -702,7 +721,7 @@ impl<T: Clone + PartialEq> Core<T> {
     /// Whether marked text continues a composition that left with its place,
     /// or shortens one that ended here.
     fn is_late_mark<C>(&mut self, text: &str, out: &mut Out<T, C>) -> bool {
-        if self.awaited.is_empty()
+        if !self.awaits_text()
             && let Some(settled) = &mut self.settled
             && !settled.echo
             && let whole = settled.whole()
@@ -717,7 +736,7 @@ impl<T: Clone + PartialEq> Core<T> {
             settled.text = text.into();
             return true;
         }
-        if self.awaited.is_empty() && self.leaving.is_some() {
+        if !self.awaits_text() && self.leaving.is_some() {
             let text = self.without_prefix(text);
             if !text.is_empty() && self.prefix.starts_with(&text) {
                 return true;
@@ -775,4 +794,13 @@ fn half_width(text: &str) -> String {
     text.chars()
         .map(|char| half(char).unwrap_or(char))
         .collect()
+}
+
+/// Whether a Delete makes `new` of the composition `old`. A letter can make
+/// it shorter as well, but then its end is another one (`sh` and `し`). Pinyin
+/// moves the gaps between its syllables.
+fn is_shorter(new: &str, old: &str) -> bool {
+    let bare = |text: &str| text.replace([' ', '\'', '\u{2006}'], "");
+    let (new, old) = (bare(new), bare(old));
+    new != old && old.starts_with(&new)
 }

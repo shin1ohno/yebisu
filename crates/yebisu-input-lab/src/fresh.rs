@@ -228,7 +228,7 @@ impl Machine for Fresh {
         let mut core = Core::default();
         let mut armed = false;
         let arrival = match timing {
-            Timing::Pad | Timing::Stalled => Arrival::AnyTime,
+            Timing::Pad | Timing::Fast | Timing::Stalled => Arrival::AnyTime,
             _ => Arrival::NextTurn,
         };
         core.sync(world(app, None, arrival), &mut Self::keys(app, &mut armed));

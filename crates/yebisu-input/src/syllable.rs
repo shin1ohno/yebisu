@@ -11,7 +11,7 @@ use std::ops::Range;
 use crate::{
     core::{Core, Out},
     document::Document,
-    effect::{Effect, FieldEvent, Item, Phase},
+    effect::{Effect, FieldEvent, Item, Keymap, Phase},
     key::{Mods, Stroke},
     world::{Arrival, Place, Slot},
 };
@@ -104,7 +104,7 @@ impl<T: Clone + PartialEq> Core<T> {
     /// the terminal: UIKit must not go on with a syllable that is not where
     /// it was.
     pub(crate) fn edited_syllable(&mut self) {
-        self.retell |= self.syllable && self.world.options.arrival == Arrival::AnyTime;
+        self.retell |= self.syllable;
     }
 
     /// The cursor is back before UIKit was quiet, so before it was told: it
@@ -188,6 +188,7 @@ impl<T: Clone + PartialEq> Core<T> {
         let mut text = self
             .document()
             .map_or_else(String::new, |document| document.marked_text().to_owned());
+        let whole = text.clone();
         text.pop();
         if text.is_empty() {
             self.drop_composition();
@@ -203,6 +204,10 @@ impl<T: Clone + PartialEq> Core<T> {
             Place::Nowhere => {}
         }
         self.finish(out);
+        if let Some(settled) = &mut self.settled {
+            // UIKit has all of it until it is told.
+            settled.text = whole;
+        }
     }
 
     /// Whether UIKit is to have this Delete: it takes a syllable apart, or a
@@ -211,7 +216,7 @@ impl<T: Clone + PartialEq> Core<T> {
         if stroke.key != "backspace" || !stroke.mods.is_empty() || !self.native.responder {
             return false;
         }
-        if self.apart {
+        if self.awaits_delete() {
             // One at a time: whether UIKit finds something to delete shows
             // only by what it does.
             return false;
@@ -221,7 +226,11 @@ impl<T: Clone + PartialEq> Core<T> {
         let coming = self.world.options.arrival == Arrival::AnyTime
             && self.late.is_empty()
             && self.pressed
-            && self.awaited.iter().any(|one| one.place == self.place);
+            && !self.hidden
+            && self
+                .awaited
+                .iter()
+                .any(|one| !one.delete && one.place == self.place);
         if coming || (self.has_open_word() && !self.waiting().0.is_empty()) {
             return true;
         }
@@ -239,13 +248,11 @@ impl<T: Clone + PartialEq> Core<T> {
     /// way, and with that key UIKit takes the syllable of the old place back.
     /// It finds no text to select there and sends the key.
     pub(crate) fn takes_back(&self, stroke: &Stroke) -> bool {
-        self.left.is_some()
-            && self.world.options.arrival == Arrival::AnyTime
-            && stroke.key == "backspace"
-            && stroke.mods == Mods::NONE
+        self.left.is_some() && stroke.key == "backspace" && stroke.mods == Mods::NONE
     }
 
     pub(crate) fn take_back<C>(&mut self, out: &mut Out<T, C>) {
+        self.pop_delete();
         if let Some(leaving) = &mut self.leaving {
             leaving.text.pop();
         } else if let Some(Place::Field(id)) = self.left
@@ -256,4 +263,101 @@ impl<T: Clone + PartialEq> Core<T> {
             out.push(Effect::Field(id, FieldEvent::Changed));
         }
     }
+    /// UIKit did what the oldest Delete asked for.
+    pub(crate) fn pop_delete(&mut self) {
+        self.awaited.pop_front_if(|one| one.delete);
+    }
+
+    /// Text comes that was typed after these, so they found nothing to
+    /// delete. The place they were pressed in still gets them.
+    pub(crate) fn idle_deletes<M: Keymap>(&mut self, keys: &mut M, out: &mut Out<T, M::Command>) {
+        while let Some(one) = self.awaited.pop_front_if(|one| one.delete) {
+            self.delete_anyway(one.place, keys, out);
+        }
+    }
+
+    pub(crate) fn delete_anyway<M: Keymap>(
+        &mut self,
+        place: Place<T>,
+        keys: &mut M,
+        out: &mut Out<T, M::Command>,
+    ) {
+        if let Some(leaving) = &mut self.leaving
+            && leaving.owner == place
+            && leaving.text.pop().is_some()
+        {
+            // What was typed there last did not go out yet.
+            return;
+        }
+        let delete = Stroke::new("backspace", Mods::NONE);
+        if place == self.place {
+            self.press(&delete, false, keys, out);
+        } else {
+            self.press_elsewhere(place, delete, out);
+        }
+    }
+
+    /// One key can take text back in several calls and insert it in several,
+    /// what was there before in front of what is new. Whether `text` is only
+    /// what was there: it is not the text of a press.
+    pub(crate) fn follows_delete<M: Keymap>(
+        &mut self,
+        range: Option<&Range<usize>>,
+        text: &str,
+        keys: &mut M,
+        out: &mut Out<T, M::Command>,
+    ) -> bool {
+        if text.is_empty() {
+            let erased = range.zip(self.document()).map(|(range, document)| {
+                let bytes = document.byte(range.start)..document.byte(range.end);
+                jamo(document.text().get(bytes).unwrap_or_default())
+            });
+            self.took.insert_str(0, &erased.unwrap_or_default());
+            self.pop_delete();
+            return false;
+        }
+        let took = std::mem::take(&mut self.took);
+        if let Some(rest) = took.strip_prefix(jamo(text).as_str())
+            && !rest.is_empty()
+        {
+            self.took = rest.into();
+            return true;
+        }
+        self.idle_deletes(keys, out);
+        false
+    }
+
+    /// Where the key works whose text comes in parts.
+    pub(crate) fn taken_from(&self) -> Place<T> {
+        let front = self.awaited.front().filter(|one| !one.delete);
+        front.map_or_else(|| self.place.clone(), |one| one.place.clone())
+    }
+}
+
+/// The keys a Korean word was typed with, as jamo on their own.
+fn jamo(text: &str) -> String {
+    const FIRST: &str = "ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ";
+    const MIDDLE: [&str; 21] = [
+        "ㅏ", "ㅐ", "ㅑ", "ㅒ", "ㅓ", "ㅔ", "ㅕ", "ㅖ", "ㅗ", "ㅗㅏ", "ㅗㅐ", "ㅗㅣ", "ㅛ", "ㅜ",
+        "ㅜㅓ", "ㅜㅔ", "ㅜㅣ", "ㅠ", "ㅡ", "ㅡㅣ", "ㅣ",
+    ];
+    const LAST: [&str; 28] = [
+        "", "ㄱ", "ㄲ", "ㄱㅅ", "ㄴ", "ㄴㅈ", "ㄴㅎ", "ㄷ", "ㄹ", "ㄹㄱ", "ㄹㅁ", "ㄹㅂ", "ㄹㅅ",
+        "ㄹㅌ", "ㄹㅍ", "ㄹㅎ", "ㅁ", "ㅂ", "ㅂㅅ", "ㅅ", "ㅆ", "ㅇ", "ㅈ", "ㅊ", "ㅋ", "ㅌ", "ㅍ",
+        "ㅎ",
+    ];
+    let mut keys = String::new();
+    for char in text.chars() {
+        let code = match char {
+            '\u{ac00}'..='\u{d7a3}' => u32::from(char) - 0xac00,
+            _ => {
+                keys.push(char);
+                continue;
+            }
+        } as usize;
+        keys.extend(FIRST.chars().nth(code / 588));
+        keys.extend(MIDDLE.get(code % 588 / 28).copied());
+        keys.extend(LAST.get(code % 28).copied());
+    }
+    keys
 }

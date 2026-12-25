@@ -157,6 +157,13 @@ impl<M: Machine> Sim<M> {
                 .ends_with(&self.uikit.open)
     }
 
+    fn field(&self) -> usize {
+        FIELD + usize::from(self.uikit.deep)
+    }
+    fn most_ahead(&self) -> usize {
+        if self.uikit.deep { AHEAD * 2 } else { AHEAD }
+    }
+
     /// Presses whose text is still on the main queue.
     fn ahead(&self) -> usize {
         let queue = &self.uikit.queue;
@@ -173,9 +180,9 @@ impl<M: Machine> Sim<M> {
                 .iter()
                 .filter(|token| token.spot == cursor && token.what != What::Char(PASTED))
                 .count()
-                < FIELD
-            && self.ahead() < AHEAD
-            && self.uikit.marked.chars().count() < FIELD;
+                < self.field()
+            && self.ahead() < self.most_ahead()
+            && self.uikit.marked.chars().count() < self.field();
         let keys_waiting = self
             .ghost
             .tokens
@@ -202,7 +209,7 @@ impl<M: Machine> Sim<M> {
             if self.input.strict() {
                 self.new_keys(room, !keys_waiting, steps);
             }
-            if self.ahead() < AHEAD && !keys_waiting {
+            if self.ahead() < self.most_ahead() && !keys_waiting {
                 let keys = [
                     Key::Return,
                     Key::Escape,
@@ -287,9 +294,7 @@ impl<M: Machine> Sim<M> {
         if !self.uikit.types() {
             steps.push(Step::SwitchSource);
             // Not recorded on a Mac.
-            if self.uikit.timing == Timing::Pad {
-                steps.push(Step::SwitchKorean);
-            }
+            steps.push(Step::SwitchKorean);
         }
     }
 
@@ -317,7 +322,7 @@ impl<M: Machine> Sim<M> {
         // prefix key.
         let burst = self.uikit.timing == Timing::Announced || self.uikit.stalled;
         let chord = self.ghost.due.iter().any(|due| due.did == Did::Chord);
-        if idle && !burst && !chord && self.ahead() < AHEAD && free(Key::Prefix) {
+        if idle && !burst && !chord && self.ahead() < self.most_ahead() && free(Key::Prefix) {
             steps.push(Step::Press(Key::Prefix));
         }
     }
@@ -343,7 +348,8 @@ impl<M: Machine> Sim<M> {
         }
         // A letter UIKit types does not repeat outside a composition
         // (docs/uikit-facts.md F21).
-        if self.uikit.timing == Timing::Pad
+        let korean = self.uikit.source == Source::Syllables;
+        if (self.uikit.timing == Timing::Pad || korean)
             && self.uikit.source != Source::Composing
             && down.key.is_letter()
             && down.route == Route::UiKit
@@ -363,8 +369,8 @@ impl<M: Machine> Sim<M> {
         match down.key {
             Key::Letter | Key::Second | Key::Quote => {
                 waiting(What::Char(down.char)) <= 1
-                    && self.ahead() < AHEAD
-                    && self.uikit.marked.chars().count() < FIELD
+                    && self.ahead() < self.most_ahead()
+                    && self.uikit.marked.chars().count() < self.field()
             }
             Key::Arrow | Key::Delete | Key::Control => {
                 !self
@@ -372,10 +378,10 @@ impl<M: Machine> Sim<M> {
                     .tokens
                     .iter()
                     .any(|token| matches!(token.what, What::Key(_)))
-                    && self.ahead() < AHEAD
+                    && self.ahead() < self.most_ahead()
             }
             Key::Accent | Key::Option | Key::Prefix => false,
-            _ => self.ahead() < AHEAD,
+            _ => self.ahead() < self.most_ahead(),
         }
     }
 
