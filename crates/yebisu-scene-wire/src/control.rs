@@ -7,7 +7,7 @@ use crate::{
     Error, Result, Viewport,
     error::{at_most, within},
     gallery::{GalleryAnswer, GalleryAsk},
-    limits::{MAX_CONTROL_MESSAGE, MAX_POINT},
+    limits::{MAX_BADGE_BYTES, MAX_CONTROL_MESSAGE, MAX_POINT},
 };
 
 /// From the client. Pointer positions are logical points of window `win`.
@@ -206,9 +206,11 @@ pub enum HostControl {
     OpenUrl {
         url: String,
     },
-    /// Show a file of the host, or its folder.
+    /// Show something of the host's files.
     OpenFile {
+        /// Absolute. A `/` at the end says that it is a folder.
         path: String,
+        /// Show the folder it lies in, with it marked, instead of itself.
         #[serde(default)]
         reveal: bool,
     },
@@ -234,6 +236,11 @@ pub enum HostControl {
     /// The notification with this tag is no longer true.
     NotifyEnd {
         tag: String,
+    },
+    /// What the app's icon shows, a number most of the time. An empty text
+    /// clears it, and so does a new link until the host says it again.
+    Badge {
+        text: String,
     },
     /// `done`, `blocked`, or the path of a sound file of the host.
     Sound {
@@ -448,6 +455,7 @@ impl Control for ClientControl {
 impl Control for HostControl {
     fn check(&self) -> Result<()> {
         match self {
+            Self::Badge { text } => at_most("badge bytes", text.len(), MAX_BADGE_BYTES),
             Self::Gallery { answer, .. } => answer.check(),
             _ => Ok(()),
         }

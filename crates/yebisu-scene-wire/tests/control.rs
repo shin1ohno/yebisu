@@ -11,7 +11,7 @@ use yebisu_scene_wire::{
     Button, ClientControl, ClientMessage, Error, FrameDecoder, GalleryAnswer, GalleryAsk,
     GalleryFacts, GalleryItem, GalleryKind, GalleryTool, HostControl, MessageType, Mods, Phase,
     ResyncReason, Strikes, Update, Verdict, Viewport,
-    limits::{MAX_CONTROL_MESSAGE, STRIKE_WINDOW},
+    limits::{MAX_BADGE_BYTES, MAX_CONTROL_MESSAGE, STRIKE_WINDOW},
 };
 
 fn from_client(text: &str) -> Result<ClientControl, Error> {
@@ -267,6 +267,7 @@ fn the_json_of_the_host() -> Outcome {
             title: text.clone(),
             body: text.clone(),
         },
+        HostControl::Badge { text: text.clone() },
         HostControl::Sound { name: text.clone() },
         HostControl::Pong { n: 1 },
         HostControl::Gallery {
@@ -411,6 +412,30 @@ fn broken_control_messages_are_refused() {
     let page =
         format!(r#"{{"t":"gallery","id":1,"op":"list","total":1,"offset":0,"items":[{items}]}}"#);
     assert!(matches!(from_host(&page), Err(Error::Limit { .. })));
+}
+
+/// Both sides hold the badge to one short line; an empty one clears it.
+#[test]
+fn a_badge_is_short() -> Outcome {
+    let badge = |bytes: usize| HostControl::Badge {
+        text: "9".repeat(bytes),
+    };
+    assert_eq!(host_json(badge(2))?, json!({"t": "badge", "text": "99"}));
+    assert_eq!(host_json(badge(0))?, json!({"t": "badge", "text": ""}));
+    host_json(badge(MAX_BADGE_BYTES))?;
+    let long = badge(MAX_BADGE_BYTES + 1);
+    assert!(matches!(
+        long.to_bytes(1),
+        Err(Error::Limit {
+            what: "badge bytes",
+            ..
+        })
+    ));
+    let long = serde_json::to_string(&long)?;
+    assert!(matches!(from_host(&long), Err(Error::Limit { .. })));
+    assert!(from_host(r#"{"t":"badge"}"#).is_err());
+    assert!(from_host(r#"{"t":"badge","text":3}"#).is_err());
+    Ok(())
 }
 
 #[test]

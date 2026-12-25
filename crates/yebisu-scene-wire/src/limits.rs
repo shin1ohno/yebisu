@@ -76,6 +76,9 @@ pub const MAX_LINES: usize = 16_384;
 /// UTF-8 bytes of one line of text.
 pub const MAX_LINE_BYTES: usize = 4096;
 
+/// UTF-8 bytes of the badge on the app's icon.
+pub const MAX_BADGE_BYTES: usize = 64;
+
 /// Logical points of a pointer or a scroll step, either sign.
 pub const MAX_POINT: f32 = 65_536.0;
 /// Entries in one answer of the gallery.
