@@ -4,7 +4,9 @@
 use super::sheet_tests::{draw, focused, herdr2, tap};
 use super::*;
 use crate::{core_mock::Host, shell::search::tests::sent};
-use gpui::{AppLifecyclePhase as Phase, Entity, VisualTestContext};
+#[cfg(not(target_os = "ios"))]
+use gpui::AppLifecyclePhase as Phase;
+use gpui::{Entity, VisualTestContext};
 use sheet::Shown;
 
 const MAP: &str = "shell-tab-map-0";
@@ -32,6 +34,7 @@ fn observers(host: &Host) -> usize {
     attaches.len()
 }
 
+#[cfg(not(target_os = "ios"))]
 fn lifecycle(view: &Entity<Smoke>, cx: &mut VisualTestContext, phase: Phase) {
     cx.update(|_, cx| view.update(cx, |this, cx| this.lifecycle(phase, cx)));
     draw(view, cx);
@@ -39,6 +42,7 @@ fn lifecycle(view: &Entity<Smoke>, cx: &mut VisualTestContext, phase: Phase) {
 
 /// The links stay up for a while after the app left the screen. The previews
 /// do not: they end at once and come back with the app.
+#[cfg(not(target_os = "ios"))]
 #[gpui::test]
 fn the_map_watches_nothing_while_the_app_is_away(cx: &mut TestAppContext) {
     let host = Host::default();

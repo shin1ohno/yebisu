@@ -24,8 +24,9 @@ use std::{
 
 /// How many started terminals are remembered.
 const STARTED: usize = 256;
-/// Lists in a row that must show another size before the tab is given back:
-/// the first ones after a resize can be from before it.
+/// Lists in a row that must show another size before the tab is given back.
+/// They count from the last size this iPad sent: one that was on its way then
+/// is from before it.
 const LOST: u8 = 2;
 
 /// Tabs open without the computer's terminals changing, unless a host is set
@@ -217,7 +218,8 @@ pub(super) fn follow(
             elsewhere |= active.sent(index).is_some_and(|sent| sent != listed);
         }
     }
-    if !elsewhere {
+    // While this iPad's own size keeps changing every list is a step behind.
+    if active.take_resized() || !elsewhere {
         workspace.keep.lost = 0;
         return Ok(false);
     }

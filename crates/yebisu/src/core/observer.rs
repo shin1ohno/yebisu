@@ -34,6 +34,9 @@ pub(in crate::core) struct Observer {
     attachment: Attachment,
     /// The size the terminal has on its host.
     size: Size,
+    /// The listed size it was last painted anew for, while that is not
+    /// `size`: a host that keeps listing another one is not asked again.
+    asked: Option<Size>,
     emulator: Emulator,
     ended: Option<End>,
     /// Since when nothing was painted. Until the first bytes the emulator is
@@ -64,9 +67,13 @@ fn attach(
     Ok((attachment, size))
 }
 
+/// The size the emulator gets for a terminal of `size`.
+fn held(size: Size) -> Size {
+    Size::new(size.cols().max(LEAST), size.rows()).unwrap_or(size)
+}
+
 fn emulator(size: Size) -> Emulator {
-    let held = Size::new(size.cols().max(LEAST), size.rows()).unwrap_or(size);
-    Emulator::new(held, super::history::CORE_SCROLLBACK_LINES)
+    Emulator::new(held(size), super::history::CORE_SCROLLBACK_LINES)
 }
 
 impl Observer {
@@ -85,6 +92,7 @@ impl Observer {
             history,
             attachment,
             size,
+            asked: None,
             emulator: emulator(size),
             ended: None,
             unpainted: Some(Instant::now()),
@@ -99,10 +107,15 @@ impl Observer {
     /// screen is painted anew: what the program drew for the new size was
     /// read at the old one.
     pub(super) fn follow(&mut self, listed: Size) -> Result<()> {
-        if listed == self.size || self.ended.is_some() {
+        if listed == self.size {
+            self.asked = None;
+        }
+        if listed == self.size || self.asked == Some(listed) || self.ended.is_some() {
             return Ok(());
         }
-        self.again(listed)
+        self.again(listed)?;
+        self.asked = Some(listed);
+        Ok(())
     }
 
     fn again(&mut self, size: Size) -> Result<()> {

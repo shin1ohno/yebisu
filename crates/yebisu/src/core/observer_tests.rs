@@ -155,3 +155,60 @@ fn a_silent_attach_is_made_again_without_history() -> Outcome {
     assert_eq!(asked(&host), [100, 0]);
     Ok(())
 }
+
+/// A host whose list and attach disagree is asked once for each size it
+/// lists, not with every list.
+#[test]
+fn a_size_the_host_does_not_paint_is_asked_for_once() -> Outcome {
+    let host = host((80, 24));
+    let mut observer = watch(&host, 0)?;
+    let attaches = || host.viewers().attaches().len();
+    for _ in 0..3 {
+        observer.follow(Size::new(100, 30)?)?;
+        assert_eq!(attaches(), 2);
+    }
+    // The list agrees, and then says the first size again.
+    observer.follow(Size::new(80, 24)?)?;
+    observer.follow(Size::new(100, 30)?)?;
+    assert_eq!(attaches(), 3);
+    Ok(())
+}
+
+/// Hours of output, then every kind of resize: rotation, keyboard, split.
+#[test]
+fn issue_2141_a_full_history_survives_every_resize() -> Outcome {
+    let mut seed: u64 = 0x2545_f491_4f6c_dd1d;
+    let mut next = |below: u32| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        u16::try_from(seed % u64::from(below)).unwrap_or_default()
+    };
+    let mut emulator = Emulator::new(held(Size::new(100, 30)?), 1_000);
+    let line = |n: usize| format!("{n} 日本語の行 🙂 {}\r\n", "soft wrap ".repeat(n % 14));
+    for n in 0..3_000 {
+        emulator.feed(line(n).as_bytes());
+    }
+    assert_eq!(emulator.scroll_metrics().history, 1_000, "a full history");
+    for round in 0..400 {
+        let size = Size::new(1 + next(240), 1 + next(80))?;
+        emulator.resize(held(size));
+        emulator.scroll(Scroll::Lines(i32::from(next(200)) - 100));
+        if round % 17 == 0 {
+            emulator.feed(b"\x1b[?1049h");
+        } else if round % 17 == 5 {
+            emulator.feed(b"\x1b[?1049l");
+        }
+        emulator.feed(line(round).as_bytes());
+        let frame = emulator.frame();
+        frame.validate()?;
+        assert_eq!(
+            (frame.width, frame.height),
+            (size.cols().max(LEAST), size.rows())
+        );
+        if let Some(cursor) = &frame.cursor {
+            assert!(cursor.x < frame.width && cursor.y < frame.height);
+        }
+    }
+    Ok(())
+}

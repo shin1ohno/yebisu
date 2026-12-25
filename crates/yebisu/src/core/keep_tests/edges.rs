@@ -296,3 +296,25 @@ fn a_photo_on_its_way_keeps_the_tab_it_is_for() -> Outcome {
     wait("the computer's size", || fixture.live().watching);
     Ok(())
 }
+
+/// The keyboard comes and goes, or the window is dragged: every list is a
+/// step behind this iPad's own size. That is no other screen, and the tab
+/// stays this iPad's.
+#[test]
+fn a_window_that_keeps_changing_does_not_give_the_tab_away() -> Outcome {
+    let fixture = Fixture::new("edge-drag", true)?;
+    fixture.type_text("a")?;
+    wait("the iPad's size", || !fixture.live().watching);
+    for step in 0..150 {
+        let size = Size::new(40 + step % 20, 50)?;
+        fixture.session.send(Command::Resize(size))?;
+        std::thread::sleep(Duration::from_millis(5));
+        assert!(!fixture.live().watching, "given away at step {step}");
+    }
+    fixture.session.send(Command::Resize(Size::new(61, 50)?))?;
+    wait("the last size", || fixture.frame() == Some((61, 50)));
+    fixture.settle();
+    assert!(!fixture.live().watching);
+    assert_eq!(fixture.host.viewers().size("t1"), Some((61, 50)));
+    Ok(())
+}

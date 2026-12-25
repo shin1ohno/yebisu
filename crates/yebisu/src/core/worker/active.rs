@@ -28,6 +28,8 @@ pub(in crate::core) struct Active {
     driven: Option<(usize, Size)>,
     /// The size each terminal was sent last.
     sent: Vec<Option<Size>>,
+    /// A terminal was sent a new size since `take_resized`.
+    resized: bool,
     qa_ids: Vec<String>,
     qa_announced: Vec<bool>,
     qa_offsets: Vec<Option<usize>>,
@@ -122,6 +124,7 @@ impl Active {
                     watching,
                     driven: None,
                     sent,
+                    resized: true,
                     qa_ids,
                     qa_announced,
                     qa_offsets,
@@ -219,6 +222,11 @@ impl Active {
                 .map(|(_, size)| size);
         }
         self.sent.get(index).copied().flatten()
+    }
+
+    /// Whether this iPad gave a terminal another size since the last call.
+    pub(in crate::core) fn take_resized(&mut self) -> bool {
+        std::mem::take(&mut self.resized)
     }
 
     /// Attaches the drawn tab anew after its rule changed. What is on the
@@ -362,7 +370,7 @@ impl Active {
         for (index, sent) in sizes.into_iter().enumerate().take(self.terminals.len()) {
             if let (false, Some(sent)) = (self.screens[index].ended, sent) {
                 self.terminals[index].resize(sent)?;
-                self.sent[index] = Some(sent);
+                self.resized |= self.sent[index].replace(sent) != Some(sent);
             }
         }
         Ok(())
