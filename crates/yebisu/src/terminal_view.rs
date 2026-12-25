@@ -30,6 +30,9 @@ pub(crate) struct TerminalView {
     pub font: crate::settings::font::TerminalFont,
     pub compact: bool,
     pub size: Option<ConnectOptions>,
+    /// The size its Herdr 2 terminals had last. It outlives the connection: the
+    /// next one can begin while nothing draws the terminal.
+    pub(crate) measured: Option<sheprd_backend::Size>,
     /// Last focus report, scoped to the connection generation and server boot.
     pub(crate) surface_focus: Option<(u64, String, bool)>,
     pub(crate) surface_reclaim: Option<surface::Reclaim>,
@@ -86,7 +89,10 @@ impl TerminalView {
                 sheprd_backend::Size::new(options.surface_size.cols, options.surface_size.rows)
             {
                 match core.send(crate::core::Command::Resize(size)) {
-                    Ok(()) => self.size = Some(options),
+                    Ok(()) => {
+                        self.size = Some(options);
+                        self.measured = Some(size);
+                    }
                     Err(e) => self.live.status = e.to_string(),
                 }
             }
@@ -277,6 +283,11 @@ impl Smoke {
         self.sync_handoff();
         if self.terminal.reconnect.suspended {
             return;
+        }
+        if self.night_open() {
+            // No frame of the terminal says that nobody looks at it: Herdr 1
+            // would hold back the notices of its tab.
+            self.terminal.report_surface_focus(false);
         }
         if !self.terminal.open {
             self.terminal.report_surface_focus(false);

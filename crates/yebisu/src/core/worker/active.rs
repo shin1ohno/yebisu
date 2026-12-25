@@ -39,6 +39,18 @@ impl Active {
         Self::attach_fixed(backend, workspace, size, column, fixed_columns)
     }
 
+    /// The same before the view has measured anything: each terminal keeps the
+    /// size it has on the host, and `size` only arranges the panes.
+    pub(super) fn attach_as_is(
+        backend: &CoreBackend,
+        workspace: &mut Workspace,
+        size: Size,
+        column: Option<crate::shell::single_pane::ColumnMetrics>,
+    ) -> crate::Result<Self> {
+        let own = backend.core().list(false)?.terminals;
+        Self::attach_sized(backend, workspace, size, column, None, &own)
+    }
+
     pub(in crate::core) fn attach_fixed(
         backend: &CoreBackend,
         workspace: &mut Workspace,
@@ -46,6 +58,21 @@ impl Active {
         column: Option<crate::shell::single_pane::ColumnMetrics>,
         fixed_columns: Option<u16>,
     ) -> crate::Result<Self> {
+        Self::attach_sized(backend, workspace, size, column, fixed_columns, &[])
+    }
+
+    fn attach_sized(
+        backend: &CoreBackend,
+        workspace: &mut Workspace,
+        size: Size,
+        column: Option<crate::shell::single_pane::ColumnMetrics>,
+        fixed_columns: Option<u16>,
+        own: &[sheprd_core_client::wire::Terminal],
+    ) -> crate::Result<Self> {
+        let own = |id: &sheprd_backend::TerminalId| {
+            let listed = own.iter().find(|one| one.address == id.as_str())?;
+            Size::new(listed.cols, listed.rows).ok()
+        };
         loop {
             let Some(saved) = active_layout(workspace) else {
                 return Ok(Self::default());
@@ -63,7 +90,8 @@ impl Active {
             let mut terminals = Vec::with_capacity(saved.ids.len());
             let mut gone = None;
             for (id, initial) in saved.ids.iter().zip(&sizes) {
-                match backend.attach(id, initial.unwrap_or(drawn), Role::Active) {
+                let initial = own(id).or(*initial).unwrap_or(drawn);
+                match backend.attach(id, initial, Role::Active) {
                     Ok(terminal) => terminals.push(terminal),
                     Err(error) if ended::finished(&error) => {
                         gone = Some(id.clone());

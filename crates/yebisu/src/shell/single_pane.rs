@@ -333,7 +333,11 @@ impl ColumnMetrics {
 /// uses the one process-wide mailbox. In tests each view has its own: tests
 /// run side by side, and another one's column would rearrange the panes.
 #[derive(Clone, Debug)]
-pub(crate) struct Mailbox(Arc<Mutex<Option<ColumnMetrics>>>);
+pub(crate) struct Mailbox {
+    metrics: Arc<Mutex<Option<ColumnMetrics>>>,
+    /// The size its terminals had last in the view that starts a worker.
+    first: Option<sheprd_backend::Size>,
+}
 
 impl Mailbox {
     #[cfg(not(test))]
@@ -343,15 +347,28 @@ impl Mailbox {
     }
 
     pub(crate) fn detached() -> Self {
-        Self(Arc::new(Mutex::new(None)))
+        Self {
+            metrics: Arc::default(),
+            first: None,
+        }
+    }
+
+    /// The same mailbox for a worker whose view may not be drawn for a while: a
+    /// night screen can stand in its place (shell/night.rs).
+    pub(crate) fn starting_at(self, first: Option<sheprd_backend::Size>) -> Self {
+        Self { first, ..self }
+    }
+
+    pub(crate) fn first(&self) -> Option<sheprd_backend::Size> {
+        self.first
     }
 
     pub(crate) fn publish(&self, metrics: Option<ColumnMetrics>) {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = metrics;
+        *self.metrics.lock().unwrap_or_else(PoisonError::into_inner) = metrics;
     }
 
     pub(crate) fn latest(&self) -> Option<ColumnMetrics> {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        *self.metrics.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 

@@ -3,6 +3,7 @@
 use super::{
     ChromeState, HerdrKind,
     herdr2_frame::panes,
+    night::Screen,
     style::{color, metric, radius, shadow, text},
 };
 use crate::shell::text_size::TextPoints as _;
@@ -49,6 +50,9 @@ pub(crate) enum OverflowItem {
     ZoomPane,
     ClosePane,
     ResizePanes,
+    /// The recordings, with a connection or without (shell/night.rs).
+    NightReport,
+    SearchEverything,
 }
 
 impl OverflowItem {
@@ -72,6 +76,8 @@ impl OverflowItem {
             Self::ZoomPane => "Zoom pane",
             Self::ClosePane => "Close pane…",
             Self::ResizePanes => "Resize panes",
+            Self::NightReport => Screen::Report.label(),
+            Self::SearchEverything => Screen::Search.label(),
         }
     }
 }
@@ -100,6 +106,8 @@ impl OverflowItem {
             Self::ZoomPane => crate::qa_ax::mark(ids::MENU_ZOOM_PANE, label),
             Self::ClosePane => crate::qa_ax::mark(ids::MENU_CLOSE_PANE, label),
             Self::ResizePanes => crate::qa_ax::mark(ids::MENU_RESIZE_PANES, label),
+            Self::NightReport => crate::qa_ax::mark(ids::MENU_NIGHT_REPORT, label),
+            Self::SearchEverything => crate::qa_ax::mark(ids::MENU_SEARCH_EVERYTHING, label),
         }
     }
 }
@@ -187,6 +195,12 @@ pub(crate) fn overflow_menu_items(state: &ChromeState) -> Vec<OverflowEntry> {
             }
         }
     }
+    // Last, so the rows above keep their places; the recordings are on this
+    // iPad and need no host.
+    items.extend([
+        entry(OverflowItem::NightReport, true, NOT_CONNECTED),
+        entry(OverflowItem::SearchEverything, true, NOT_CONNECTED),
+    ]);
     items
 }
 
@@ -433,6 +447,14 @@ impl Smoke {
             OverflowItem::ZoomPane => self.run_action(Command::Zoom),
             OverflowItem::ClosePane => self.run_action(Command::ClosePane),
             OverflowItem::ResizePanes => self.run_action(Command::ResizeMode),
+            OverflowItem::NightReport => {
+                self.open_night(Screen::Report, window, cx);
+                Ok(())
+            }
+            OverflowItem::SearchEverything => {
+                self.open_night(Screen::Search, window, cx);
+                Ok(())
+            }
         };
         if let Err(e) = result {
             self.terminal.live.status = e.to_string();

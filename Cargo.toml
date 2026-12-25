@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/yebisu", "crates/yebisu-et"]
+members = ["crates/yebisu", "crates/yebisu-et", "crates/yebisu-recall", "crates/yebisu-recorder"]
 resolver = "2"
 
 [workspace.package]

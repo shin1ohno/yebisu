@@ -675,6 +675,56 @@ pub(crate) const OFFLINE_DOC_SPACE_FIRST: &str = "qa.sidebar.offline-doc-first";
     allow(dead_code)
 )]
 pub(crate) const OFFLINE_DOC_SPACE_SECOND: &str = "qa.sidebar.offline-doc-second";
+/// The night screens (shell/night.rs): their rows in the … menu, the palette
+/// and the screen without a terminal, and the controls they share.
+pub(crate) const MENU_NIGHT_REPORT: &str = "qa.menu.night-report";
+pub(crate) const MENU_SEARCH_EVERYTHING: &str = "qa.menu.search-everything";
+pub(crate) const PALETTE_ROW_NIGHT_REPORT: &str = "qa.palette.row.night-report";
+pub(crate) const PALETTE_ROW_SEARCH_EVERYTHING: &str = "qa.palette.row.search-everything";
+pub(crate) const FIRST_RUN_NIGHT_REPORT: &str = "qa.first-run.night-report";
+pub(crate) const FIRST_RUN_SEARCH_EVERYTHING: &str = "qa.first-run.search-everything";
+pub(crate) const NIGHT_BACK: &str = "qa.night.back";
+pub(crate) const NIGHT_REPORT_TAB: &str = "qa.night.report";
+pub(crate) const NIGHT_SEARCH_TAB: &str = "qa.night.search";
+/// The Night Report: ask again, the period, the numbers, the first sentence
+/// and the first terminal's lane, and Try again of the first host.
+pub(crate) const NIGHT_REFRESH: &str = "qa.night.refresh";
+pub(crate) const NIGHT_PERIOD_LAST: &str = "qa.night.period-last";
+pub(crate) const NIGHT_PERIOD_3: &str = "qa.night.period-3";
+pub(crate) const NIGHT_PERIOD_12: &str = "qa.night.period-12";
+pub(crate) const NIGHT_PERIOD_24: &str = "qa.night.period-24";
+pub(crate) const NIGHT_COUNT_UNWATCHED: &str = "qa.night.count-unwatched";
+pub(crate) const NIGHT_COUNT_WAITS: &str = "qa.night.count-waits";
+pub(crate) const NIGHT_COUNT_FAILED: &str = "qa.night.count-failed";
+pub(crate) const NIGHT_COUNT_STOPPED: &str = "qa.night.count-stopped";
+pub(crate) const NIGHT_COUNT_FINISHED: &str = "qa.night.count-finished";
+pub(crate) const NIGHT_COUNT_WORKING: &str = "qa.night.count-working";
+pub(crate) const NIGHT_FACT_FIRST: &str = "qa.night.fact-first";
+pub(crate) const NIGHT_LANE_FIRST: &str = "qa.night.lane-first";
+pub(crate) const NIGHT_RETRY: &str = "qa.night.retry";
+pub(crate) const NIGHT_START_OVER: &str = "qa.night.start-over";
+/// Search Everything: the field, how far the search is, and the first hit.
+pub(crate) const SEARCH_FIELD: &str = "qa.search-everything.field";
+pub(crate) const SEARCH_CLEAR: &str = "qa.search-everything.clear";
+pub(crate) const SEARCH_STATE: &str = "qa.search-everything.state";
+pub(crate) const SEARCH_HIT_FIRST: &str = "qa.search-everything.hit-first";
+/// The player, and a recording as text.
+pub(crate) const PLAYER_MENU: &str = "qa.player.menu";
+pub(crate) const PLAYER_TIME: &str = "qa.player.time";
+pub(crate) const PLAYER_TIMELINE: &str = "qa.player.timeline";
+pub(crate) const PLAYER_PLAY: &str = "qa.player.play";
+pub(crate) const PLAYER_BEFORE: &str = "qa.player.before";
+pub(crate) const PLAYER_AFTER: &str = "qa.player.after";
+pub(crate) const PLAYER_SPEED_1: &str = "qa.player.speed-1";
+pub(crate) const PLAYER_SPEED_8: &str = "qa.player.speed-8";
+pub(crate) const PLAYER_SPEED_60: &str = "qa.player.speed-60";
+pub(crate) const PLAYER_TEXT: &str = "qa.player.text";
+pub(crate) const PLAYER_PAUSE_RECORDING: &str = "qa.player.pause-recording";
+pub(crate) const PLAYER_FORGET: &str = "qa.player.forget";
+pub(crate) const PLAYER_FORGET_CANCEL: &str = "qa.player.forget-cancel";
+pub(crate) const PLAYER_FORGET_CONFIRM: &str = "qa.player.forget-confirm";
+pub(crate) const TEXT_BEFORE: &str = "qa.recording-text.before";
+pub(crate) const TEXT_AFTER: &str = "qa.recording-text.after";
 /// Settings host-file entry controls.
 pub(crate) const SETTINGS_HOST_FILE_PATH: &str = "qa.settings.host-file.path";
 pub(crate) const SETTINGS_HOST_FILE_APPROVAL: &str = "qa.settings.host-file.approval";

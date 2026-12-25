@@ -157,6 +157,9 @@ fn browse_groups_and_missing_tabs() {
             (2, Command::IncreaseFontSize),
             (2, Command::DecreaseFontSize),
             (2, Command::ResetFontSize),
+            // Night Report and Search Everything (`actions::LOCAL`).
+            (2, Command::DevicesOverview),
+            (2, Command::NotificationHistory),
         ]);
         let actual: Vec<_> = grouped
             .iter()

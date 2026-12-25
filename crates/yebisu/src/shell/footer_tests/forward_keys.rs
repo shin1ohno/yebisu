@@ -6,7 +6,7 @@ use super::*;
 use crate::shell::footer::keys::KeyOwner;
 use sheprd_client::protocol::ClientPaneInputEvent;
 
-fn pane_input(
+pub(super) fn pane_input(
     view: &Entity<Smoke>,
     cx: &mut VisualTestContext,
     wire: &mpsc::Receiver<ClientMessage>,

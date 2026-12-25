@@ -147,7 +147,12 @@ pub(super) fn run(
             "Herdr 2 terminal no longer exists".into(),
         ));
     }
-    let size = Size::new(80, 24)?;
+    // What the view measured last. Without that every terminal keeps the size it
+    // has on the host until the view sends one: a night screen can stand in the
+    // terminal's place, and nothing is resized for it.
+    let first = column.first();
+    let mut is_sized = first.is_some() || qa_active;
+    let size = first.map_or_else(|| Size::new(80, 24), Ok)?;
     #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
     let size = {
         let mut initial = size;
@@ -161,7 +166,11 @@ pub(super) fn run(
     }
     writes_ready.store(true, Ordering::Release);
     // Attaching first drops what finished while no client was attached.
-    let mut active = Active::attach(&backend, &mut workspace, size, column.latest())?;
+    let mut active = if is_sized {
+        Active::attach(&backend, &mut workspace, size, column.latest())?
+    } else {
+        Active::attach_as_is(&backend, &mut workspace, size, column.latest())?
+    };
     if workspace.tabs.is_empty() && !doc.drawing_space() {
         workspace.tabs.push(spawn_tab(&backend)?);
         active = Active::attach(&backend, &mut workspace, size, column.latest())?;
@@ -214,7 +223,12 @@ pub(super) fn run(
             let migrated = workspace.migrated;
             if doc.take(snapshot, &mut workspace) {
                 if before != doc_tabs::drawn(&workspace) {
-                    active = Active::attach(&backend, &mut workspace, size, column.latest())?;
+                    let attach = if is_sized {
+                        Active::attach
+                    } else {
+                        Active::attach_as_is
+                    };
+                    active = attach(&backend, &mut workspace, size, column.latest())?;
                     epoch += 1;
                     changed = true;
                 }
@@ -392,6 +406,7 @@ pub(super) fn run(
                         )?;
                     }
                     size = next;
+                    is_sized = true;
                     changed = true;
                 }
                 // #144 D4: a terminal with the official labels, then the

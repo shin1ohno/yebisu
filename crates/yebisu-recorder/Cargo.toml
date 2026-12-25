@@ -1,0 +1,44 @@
+[package]
+name = "yebisu-recorder"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+description = "Records every terminal of this host's herdr-core sessions and serves the recordings to yebisu"
+
+[lints]
+workspace = true
+
+# Everything here is for the recording host. On iOS, where the workspace is
+# linted as a whole, the binary is an empty main (see src/main.rs).
+[target.'cfg(not(target_os = "ios"))'.dependencies]
+# Finds the few lines of output that a masking rule has to look at.
+aho-corasick = "1.1.5"
+# What a terminal shows, to prove that nothing was missed after an interruption.
+alacritty_terminal = { version = "0.26.0", default-features = false }
+base64.workspace = true
+# The masking rules of the owner's session search, by revision: never a copy.
+ccs-redact = { git = "https://github.com/shin1ohno/session-search", rev = "2b84f2aeee9a54e3dbbcc88c53e06d838e11612c" }
+crossbeam-channel = "0.5.17"
+regex = "1.13.1"
+ring = "0.17.14"
+rustix = { version = "1.1.6", features = ["fs", "net", "process", "event", "system", "time"] }
+serde = { version = "1", features = ["derive"] }
+# Messages are routed before they are read as what they are.
+serde_json = { workspace = true, features = ["raw_value"] }
+# The service manager says stop with a signal.
+signal-hook = { version = "0.4.6", default-features = false }
+thiserror.workspace = true
+toml.workspace = true
+# How many cells a character takes, as the replaying emulator counts them.
+unicode-width.workspace = true
+yebisu-recall = { path = "../yebisu-recall", features = ["seal", "write"] }
+zeroize = "1.9.1"
+# Codex compresses its older session records.
+zstd = { version = "0.13", default-features = false }
+
+[target.'cfg(not(target_os = "ios"))'.dev-dependencies]
+# Pseudoterminals, to see what the kernel says of one.
+rustix = { version = "1.1.6", features = ["pty"] }
+tempfile = "3.27.0"

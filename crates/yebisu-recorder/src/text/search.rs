@@ -1,0 +1,210 @@
+//! A phrase in everything there is: index files, and what is in none of them yet.
+
+use super::{Rest, cache, indexer::last_covered};
+use crate::{
+    Result,
+    store::reader::{Reader, Recorded},
+};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::{
+        Condvar, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicU32, AtomicUsize, Ordering},
+    },
+    thread,
+};
+use yebisu_recall::{
+    index::{Builder, Hit, Hunt, IndexFile, Limits, Query, Source},
+    model::{Moment, Origin, TerminalUid},
+};
+
+/// Unsealed blocks of index files that are kept during a search.
+const CACHE: usize = 32 << 20;
+/// Threads that search, and that read what is in no index file. Whatever runs on
+/// the host matters more.
+const THREADS: usize = 4;
+/// A session record says what its terminal showed at about the same time.
+const SAME: u64 = 10 * 60 * 1000;
+
+type File = IndexFile<Box<dyn Source>>;
+
+/// What was found, the best first.
+#[derive(Debug)]
+pub struct Found {
+    pub hits: Vec<Hit>,
+    /// About how many more lines there are, and whether that was counted.
+    pub more: (u64, bool),
+    /// Files and terminals that do not read. There may be hits in them.
+    pub unread: u32,
+}
+
+/// Looks for `words`, for at most `most` lines. `None` when nothing is left of
+/// them to look for: blanks, frames, `>` and `|` alone.
+pub fn search(reader: &mut Reader, words: &str, most: usize, now: Moment) -> Result<Option<Found>> {
+    let Some(query) = Query::new(words) else {
+        return Ok(None);
+    };
+    let unread = AtomicU32::new(0);
+    let infos = reader.texts()?;
+    let covered = last_covered(&infos);
+    let cache = cache(CACHE);
+    let mut files: Vec<File> = Vec::new();
+    for info in &infos {
+        let opened = reader.text(info.id).and_then(|file| {
+            let (_, source) = file.source(&cache)?;
+            Ok(File::open(Box::new(source))?)
+        });
+        match opened {
+            Ok(file) => files.push(file),
+            Err(_) => drop(unread.fetch_add(1, Ordering::Relaxed)),
+        }
+    }
+    let (terminals, damaged) = reader.terminals()?;
+    unread.fetch_add(
+        u32::try_from(damaged.len()).unwrap_or(u32::MAX),
+        Ordering::Relaxed,
+    );
+    files.extend(rests(&terminals, &covered, now, &unread));
+
+    let hunt = hunt(&files, query, most);
+    let listing = reader.listing()?;
+    let mut hits = hunt.hits().to_vec();
+    // Its text may be on its way out of a file.
+    hits.retain(|hit| !listing.is_forgotten(hit.rank.uid));
+    // Words that are written twice at one place are one appearance.
+    let mut seen = HashSet::new();
+    hits.retain(|hit| {
+        let found = hit.text.get(hit.found.clone()).unwrap_or_default();
+        seen.insert((hit.rank.uid, hit.rank.seq, found.to_owned()))
+    });
+    terminals_first(&mut hits);
+    Ok(Some(Found {
+        hits,
+        more: hunt.more(),
+        unread: unread.into_inner(),
+    }))
+}
+
+/// What is in no index file, as files in memory.
+fn rests(
+    terminals: &[Recorded],
+    covered: &HashMap<TerminalUid, (u32, Option<Moment>)>,
+    now: Moment,
+    unread: &AtomicU32,
+) -> Vec<File> {
+    let next = AtomicUsize::new(0);
+    let found = Mutex::new(Vec::new());
+    let work = || {
+        while let Some(terminal) = terminals.get(next.fetch_add(1, Ordering::Relaxed)) {
+            let rest = Rest::new(terminal, covered.get(&terminal.uid).copied());
+            match index(&rest, terminal.meta.record.origin, now) {
+                Ok(None) => {}
+                Ok(Some(file)) => lock(&found).push(file),
+                Err(_) => drop(unread.fetch_add(1, Ordering::Relaxed)),
+            }
+        }
+    };
+    thread::scope(|scope| {
+        for _ in 1..THREADS.min(terminals.len()) {
+            scope.spawn(work);
+        }
+        work();
+    });
+    found.into_inner().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn index(rest: &Rest<'_>, origin: Origin, now: Moment) -> Result<Option<File>> {
+    let mut builder = Builder::new()?;
+    let mut pushed = Ok(());
+    rest.lines(now, &mut |line| {
+        if pushed.is_ok() {
+            pushed = builder.push(origin, &line);
+        }
+    })?;
+    pushed?;
+    if builder.is_empty() {
+        return Ok(None);
+    }
+    let content: Box<dyn Source> = Box::new(builder.finish()?);
+    Ok(Some(File::open(content)?))
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn hunt(files: &[File], query: Query, most: usize) -> Hunt {
+    let extents = files.iter().zip(0..).map(|(file, id)| file.extent(id));
+    let hunt = Mutex::new(Hunt::new(query, extents, &Limits::new(most)));
+    let ready = Condvar::new();
+    let work = || {
+        let mut now = lock(&hunt);
+        loop {
+            match now.next_task() {
+                Some(task) => {
+                    drop(now);
+                    let file = usize::try_from(task.file()).ok();
+                    let file = file.and_then(|file| files.get(file));
+                    let done = file.and_then(|file| task.run(file).ok());
+                    now = lock(&hunt);
+                    match done {
+                        Some(done) => now.done(done),
+                        None => now.failed(&task),
+                    }
+                    ready.notify_all();
+                }
+                None if now.is_running() => {
+                    now = ready.wait(now).unwrap_or_else(PoisonError::into_inner);
+                }
+                None => return,
+            }
+        }
+    };
+    thread::scope(|scope| {
+        for _ in 1..THREADS {
+            scope.spawn(work);
+        }
+        work();
+    });
+    hunt.into_inner().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Whether a hit opens as a replay.
+pub fn replays(hit: &Hit) -> bool {
+    matches!(hit.origin, Origin::Core | Origin::Herdr1)
+}
+
+/// A terminal goes before the session record that says the same: it shows more.
+fn terminals_first(hits: &mut Vec<Hit>) {
+    let mut sorted: Vec<Hit> = Vec::with_capacity(hits.len());
+    let mut left = std::mem::take(hits).into_iter().peekable();
+    // Records whose terminal may still come.
+    let mut waiting: Vec<Hit> = Vec::new();
+    while left.peek().is_some() || !waiting.is_empty() {
+        let next = left.next();
+        let is_near = |record: &Hit| {
+            next.as_ref().is_some_and(|next| {
+                next.rank.agrees == record.rank.agrees
+                    && next.rank.at.0.abs_diff(record.rank.at.0) <= SAME
+            })
+        };
+        let last = waiting.iter().position(is_near).unwrap_or(waiting.len());
+        sorted.extend(waiting.drain(..last));
+        match next {
+            Some(hit) if replays(&hit) => {
+                sorted.push(hit);
+                // Each terminal answers for one record.
+                if !waiting.is_empty() {
+                    sorted.push(waiting.remove(0));
+                }
+            }
+            Some(hit) => waiting.push(hit),
+            None => {}
+        }
+    }
+    *hits = sorted;
+}
+
+#[cfg(test)]
+#[path = "search_tests.rs"]
+mod tests;

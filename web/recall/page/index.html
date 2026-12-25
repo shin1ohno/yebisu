@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>yebisu 夜の再生と検索</title>
+<meta name="claude:search" content="エージェントが働いた夜の端末の記録を、朝の報告、動画のような再生、全文検索で試せるページです。新聞の紙面のような白い画面に、黒い端末と時間軸が並びます。進み具合の測定値と、所有者へのお願いも載っています。夜間レポート、ターミナル録画、セッションリプレイとも呼べます。">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+JP:wght@400;500;600&family=M+PLUS+1+Code:wght@400;700&family=Shippori+Mincho+B1:wght@700&display=swap">
+<link rel="stylesheet" href="style.css"></head><body>
+<header><div class="in"><div class="tab"></div>
+<h1><span>エージェントの作業を1分で読み、</span><span>どの行からもその瞬間を再生</span></h1>
+<p class="about" id="about"></p>
+<div class="counts" id="counts"></div></div></header>
+<main><div class="in">
+<p id="wait">記録を読み込んでいます <span id="got"></span></p>
+<div id="desk" hidden>
+<div id="left"><div class="find"><input id="q" type="search" autocomplete="off" spellcheck="false" enterkeyhint="search" placeholder="画面に出た語句を検索" aria-label="画面に出た語句を検索"><output id="found" for="q"></output></div><div id="list" tabindex="-1"></div></div>
+<div id="play"><p class="who"><span><b id="name"></b> <span id="program" class="note"></span></span><time id="at"></time></p>
+<div class="glass"><canvas id="glass" role="img" aria-label="記録された端末の画面"></canvas><p id="damage" hidden></p></div>
+<div class="deck"><button id="go" class="go" type="button">再生</button><button id="back" type="button">前の変化</button><button id="next" type="button">次の変化</button><span class="speed" role="group" aria-label="再生の速さ"><button type="button" value="1" aria-pressed="false">等速</button><button type="button" value="8" aria-pressed="true">8倍</button><button type="button" value="60" aria-pressed="false">60倍</button></span></div>
+<div id="track" role="slider" tabindex="0" aria-label="この端末の時刻" aria-valuemin="0"><canvas></canvas><i></i></div></div>
+</div>
+<div id="lanes" hidden><div class="hours"><span></span><div id="hours"></div></div><div class="field"><div id="rows"></div><div class="over"><i id="needle"></i></div></div>
+<div class="key"><span><i style="background:var(--slate)"></i>作業中</span><span><i style="background:var(--thin)"></i>待機</span><span><i style="background:var(--wait)"></i>返事待ち</span><span><i style="background:var(--red)"></i>失敗</span><span><i style="background:var(--ok)"></i>終了</span><span><i style="background:repeating-linear-gradient(135deg,var(--red) 0 3px,#0000 3px 7px)"></i>記録なし</span></div></div>
+</div></main>
+<!--SECTIONS-->
+
+<script src="engine.js"></script><script src="terminal.js"></script><script src="words.js"></script><script src="app.js"></script>
+</body></html>
