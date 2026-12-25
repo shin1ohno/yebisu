@@ -62,11 +62,11 @@ fn seen_whole(shown: SharedString, target: String, cx: &Context<Smoke>) -> impl 
 }
 
 impl Smoke {
-    /// The address of the hovered link in a mod's text that is drawn as other
-    /// words, and the place below its line.
+    /// The address of the hovered link in a mod's text, and the place below
+    /// its line. A mod can hide the words that are the address, so it always
+    /// shows.
     fn mod_preview(&self) -> Option<(String, Point<Pixels>)> {
         let (read, link) = self.terminal.link_hover.in_mod()?;
-        link.label()?;
         let Target::Web(url) = super::named_target(&link.url) else {
             return None;
         };

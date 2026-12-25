@@ -164,9 +164,10 @@ impl Smoke {
     }
 
     /// Takes a press with Command held on `link` in the text of the mod at
-    /// `surface`, as `command_press` does in a pane: words that are not the
-    /// address, which no preview shows, get the card. `own`: the press
-    /// carries Command itself. Returns whether it took the press.
+    /// `surface`: it opens once the preview shows the address, otherwise the
+    /// card asks. Unlike in a pane that is so for words that are the address
+    /// too, as the mod can cut, cover or fade them. `own`: the press carries
+    /// Command itself. Returns whether it took the press.
     pub(crate) fn command_press_mod(
         &mut self,
         surface: &ModSurface,
@@ -180,8 +181,7 @@ impl Smoke {
         }
         match super::named_target(&link.url) {
             Target::Web(url) => {
-                let previewed = self.terminal.link_hover.previewed.as_ref() == Some(&url);
-                if link.label().is_some() && !previewed {
+                if self.terminal.link_hover.previewed.as_ref() != Some(&url) {
                     return self.url_card_show_mod(surface, link, false, window, cx);
                 }
                 self.open_web_link(&url, None, cx);

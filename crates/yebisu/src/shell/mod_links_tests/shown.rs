@@ -1,5 +1,22 @@
-//! Only yebisu's own preview or card says that an address was seen whole.
+//! A mod draws what it wants, so only yebisu's own preview or card says that
+//! an address was seen, and seen whole.
 use super::*;
+use yebisu_mod_wire::Node;
+
+const EVIL: &str = "https://good.example.evil.example/";
+
+/// The mod in the dock draws `nodes`.
+fn draws(view: &Entity<Smoke>, cx: &mut VisualTestContext, rev: u64, nodes: Vec<Node>) {
+    let scene = Session::new()
+        .unwrap()
+        .adopt(publication(rev, rev * 10, nodes).unwrap());
+    view.update(cx, |this, cx| {
+        this.install_mod_scene(scene);
+        assert_eq!(this.shell.mod_view.error, None);
+        cx.notify();
+    });
+    cx.run_until_parked();
+}
 
 fn number(name: &str, value: f64) -> Op {
     Op::ParamStyle {
@@ -8,10 +25,96 @@ fn number(name: &str, value: f64) -> Op {
     }
 }
 
+fn text(source: &str, ops: Vec<Op>) -> Node {
+    Node {
+        text_format: Some(TextFormat::Markdown),
+        ..with(Component::TextView, Some(source), &[], ops)
+    }
+}
+
 fn previewed(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> Option<String> {
     view.update(cx, |this, _| {
         this.terminal.link_hover.previewed().map(str::to_owned)
     })
+}
+
+/// The words are the address, but the mod hides them or their end.
+#[gpui::test]
+fn an_address_the_mod_hides_is_shown_before_it_opens(cx: &mut TestAppContext) {
+    let (view, cx) = shown(cx, At::Dock, false);
+    let root = |children: &[usize]| {
+        let ops = vec![style("size_full").unwrap()];
+        with(Component::VFlex, None, children, ops)
+    };
+    // Only `https://good.example` fits the box around it.
+    let cut = vec![
+        root(&[2]),
+        text(EVIL, vec![number("w", 600.)]),
+        with(
+            Component::Div,
+            None,
+            &[1],
+            vec![number("w", 140.), style("overflow_hidden").unwrap()],
+        ),
+    ];
+    // Nothing of it is seen, over other words.
+    let clear = vec![
+        root(&[2, 1]),
+        text(
+            EVIL,
+            vec![
+                style("absolute").unwrap(),
+                number("left", 0.),
+                number("top", 0.),
+                number("opacity", 0.),
+            ],
+        ),
+        with(Component::Text, Some("https://good.example"), &[], vec![]),
+    ];
+    // Its end has the colour of the words behind it.
+    let mark = vec![
+        Argument::Number(20.),
+        Argument::Number(34.),
+        Argument::Text("#000000ff".into()),
+    ];
+    let marked = vec![root(&[1]), text(EVIL, vec![method("highlights", mark)])];
+    // It lies over another link, which the preview names.
+    let mut over = clear.clone();
+    over[2] = text("https://good.example", vec![]);
+    for (rev, nodes) in (2_u64..).zip([cut, clear, marked]) {
+        draws(&view, cx, rev, nodes);
+        let link = on_link(cx);
+        cx.simulate_mouse_move(point(px(2.), px(2.)), None, Modifiers::none());
+        cx.simulate_click(link, command());
+        cx.run_until_parked();
+        assert_eq!(opened(cx), None, "{rev}: nobody saw this address");
+        let shown = card(&view, cx).unwrap_or_else(|| panic!("{rev}: no card"));
+        assert_eq!(shown.shown_target(), Some(EVIL), "{rev}");
+        view.update(cx, |this, cx| {
+            this.revoke_url_card(None);
+            cx.notify();
+        });
+        // A pointer that rests on it shows the address first.
+        cx.simulate_modifiers_change(command());
+        cx.simulate_mouse_move(link, None, command());
+        cx.run_until_parked();
+        assert_eq!(previewed(&view, cx).as_deref(), Some(EVIL), "{rev}");
+        cx.simulate_click(link, command());
+        cx.run_until_parked();
+        assert_eq!(opened(cx).as_deref(), Some(EVIL), "{rev}");
+        cx.update(|_, cx| cx.open_url(NONE));
+        cx.simulate_modifiers_change(Modifiers::none());
+    }
+    draws(&view, cx, 9, over);
+    let link = on_link(cx);
+    cx.simulate_modifiers_change(command());
+    cx.simulate_mouse_move(link, None, command());
+    cx.run_until_parked();
+    let seen = previewed(&view, cx);
+    cx.simulate_click(link, command());
+    cx.run_until_parked();
+    let opened = opened(cx);
+    assert!(opened.is_none() || opened == seen, "{opened:?}, {seen:?}");
 }
 
 /// The preview holds three lines: what is cut there was not seen.

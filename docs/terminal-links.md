@@ -95,10 +95,11 @@ terminal and in the mod's own windows (`shell/mod_links.rs`); its words can
 name another address than it has. A plain tap or click opens nothing: it is a
 tap on the mod's text as on any other word, so a box around it that takes taps
 gets it, as a plain tap on a link in a pane is the terminal's. Command and
-press opens the address once it was seen (the words are the address, or the
-preview below shows it), and shows the card otherwise. Touch and hold, or a
-secondary click, shows the card. An address with a user name or password is
-refused with the same words.
+press opens the address once the preview below shows it, and shows the card
+otherwise. That is so for words that are the address too, unlike in a pane: a
+mod can cut, cover or fade its own words. Touch and hold, or a secondary click,
+shows the card. An address with a user name or password is refused with the
+same words.
 
 The card has no Copy/Paste…, which is the terminal's edit menu. It is tied to
 the mod's publication: any new one, a refusal, a closed window or panel, or a

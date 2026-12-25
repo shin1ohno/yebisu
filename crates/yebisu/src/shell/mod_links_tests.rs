@@ -317,7 +317,7 @@ fn a_press_with_command_opens_the_link_and_reaches_nothing_else(cx: &mut TestApp
 }
 
 #[gpui::test]
-fn a_finger_opens_with_the_keyboards_command_only_while_it_is_known(cx: &mut TestAppContext) {
+fn a_finger_asks_with_the_keyboards_command_only_while_it_is_known(cx: &mut TestAppContext) {
     let (view, cx) = shown(cx, At::Dock, false);
     publish(&view, cx, At::Dock, 2, (BARE, false));
     cx.update(|window, cx| view.read(cx).terminal_focus.clone().focus(window, cx));
@@ -341,7 +341,9 @@ fn a_finger_opens_with_the_keyboards_command_only_while_it_is_known(cx: &mut Tes
     cx.simulate_modifiers_change(Modifiers::none());
     cx.simulate_modifiers_change(command());
     finger(cx, link);
-    assert_eq!(opened(cx).as_deref(), Some("https://b.example/x"));
+    assert_eq!(opened(cx), None, "no preview showed it");
+    let shown = card(&view, cx).unwrap_or_else(|| panic!("no card"));
+    assert_eq!(shown.ready_target(), Some("https://b.example/x"));
     assert_eq!(taps(&view, cx), []);
 }
 
@@ -597,16 +599,16 @@ fn a_long_press_without_a_card_selects_no_other_text(cx: &mut TestAppContext) {
     });
 }
 
-/// The words are the address: nothing is left to show.
+/// The words are the address, and a pointer that rests there needs one press.
 #[gpui::test]
-fn a_link_that_is_its_address_opens_at_once(cx: &mut TestAppContext) {
+fn a_link_that_is_its_address_opens_with_one_press(cx: &mut TestAppContext) {
     let (view, cx) = shown(cx, At::Dock, false);
     publish(&view, cx, At::Dock, 2, (BARE, false));
     let link = on_link(cx);
     cx.simulate_modifiers_change(command());
     cx.simulate_mouse_move(link, None, command());
     cx.run_until_parked();
-    assert!(cx.debug_bounds("link-preview").is_none());
+    assert!(cx.debug_bounds("link-preview").is_some());
     cx.simulate_click(link, command());
     cx.run_until_parked();
     assert_eq!(opened(cx).as_deref(), Some("https://b.example/x"));
