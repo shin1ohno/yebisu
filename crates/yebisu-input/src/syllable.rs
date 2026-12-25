@@ -237,7 +237,8 @@ impl<T: Clone + PartialEq> Core<T> {
 
     /// The text of the oldest press came.
     pub(crate) fn pop_text(&mut self) {
-        self.coming.pop_front_if(|one| *one != Coming::Delete);
+        let came = self.coming.pop_front_if(|one| *one != Coming::Delete);
+        self.typed = came.is_some();
     }
 
     /// Text comes that was typed after these, or UIKit has nothing left, so

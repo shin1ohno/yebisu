@@ -110,7 +110,8 @@ impl<T: Clone + PartialEq> Core<T> {
         } else {
             text.to_owned()
         };
-        if !text.is_empty() && !again {
+        // The end of a composition is no text of a key.
+        if !text.is_empty() && !again && !whole {
             self.pop_text();
         }
         if !text.is_empty() {
@@ -161,6 +162,12 @@ impl<T: Clone + PartialEq> Core<T> {
     ) -> Out<T, M::Command> {
         let mut out = Vec::new();
         if self.deaf {
+            self.ask(&mut out);
+            return out;
+        }
+        if !text.is_empty() && text == self.done && !self.is_marked() && self.coming.is_empty() {
+            // No key typed it: UIKit has the word again and has to be told.
+            self.stale = true;
             self.ask(&mut out);
             return out;
         }
@@ -359,6 +366,7 @@ impl<T: Clone + PartialEq> Core<T> {
         }
         self.coming.pop_front_if(|one| *one == Coming::Hidden);
         self.over.clear();
+        self.ends(&marked);
         if marked != text {
             let rest = marked.strip_prefix(text).filter(|_| !text.is_empty());
             self.rest = rest.unwrap_or_default().into();
@@ -385,15 +393,27 @@ impl<T: Clone + PartialEq> Core<T> {
             self.stale = true;
         } else if self.is_marked() {
             let text = self.front_text().to_owned();
+            self.ends(&text);
             self.commit(&text, out);
             self.stale = true;
         }
+    }
+
+    /// The composition `marked` is over. On a software keyboard the next touch
+    /// can mark the same text again, so only keys count.
+    fn ends(&mut self, marked: &str) {
+        self.done = if self.typed {
+            marked.into()
+        } else {
+            String::new()
+        };
     }
 
     /// The core ends the composition and its text goes nowhere: Escape, or a
     /// key that means "stop" to the program.
     pub(crate) fn drop_composition(&mut self) {
         self.ended = false;
+        self.ends(&self.front_text().to_owned());
         if let Some(document) = self.front_document_mut() {
             document.cancel();
             self.stale = true;
@@ -403,6 +423,7 @@ impl<T: Clone + PartialEq> Core<T> {
     /// A Delete that UIKit can no longer be given takes the last character of
     /// the composition, which ends with that.
     pub(crate) fn shorten<C>(&mut self, out: &mut Out<T, C>) {
+        self.ends(&self.front_text().to_owned());
         let mut text = self.front_document().cloned().unwrap_or_default();
         text.set_text(self.front_text());
         text.delete(true, Step::Char);

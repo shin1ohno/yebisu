@@ -413,6 +413,9 @@ impl<T: Clone + PartialEq> Core<T> {
             busy: _,
             stale,
             over,
+            // It is what a word is that ended, and changes nothing by itself.
+            done: _,
+            typed: _,
             ended,
             rest,
             given,
