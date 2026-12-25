@@ -253,7 +253,7 @@ HELPER_USERS = {
     "palette/tests/support.rs": [
         "palette/tests/entry_points.rs", "palette/tests/field.rs", "palette/tests/input.rs",
         "palette/tests/keyboard_requests.rs", "palette/tests/lifecycle.rs", "palette/tests/model.rs",
-        "palette/tests/retirement.rs", "palette/tests/view.rs", "native_menus_palette_tests.rs"],
+        "palette/tests/owner.rs", "palette/tests/view.rs", "native_menus_palette_tests.rs"],
     "settings_pages/tests/support.rs": [
         "settings_pages/tests/host_switch.rs", "settings_pages/tests/persistence.rs",
         "settings_pages/tests/save_status.rs", "settings_pages/tests/toolbar_sync.rs"],
@@ -408,7 +408,7 @@ class CrateHelpers(unittest.TestCase):
         # The review M1 reproductions: before this rule each selected no case.
         p12, layout = self.scripts["p12"], self.scripts["layout"]
         palette = [name for name, *_, test in p12.CASES if test.startswith("palette::tests::")]
-        self.assertEqual(len(palette), 50)
+        self.assertEqual(len(palette), 51)
         self.assertEqual(sorted(p12.select([SRC + "palette/tests/support.rs"])),
                          sorted([*palette, "M-F8-palette"]))
         self.assertEqual(layout.select([SRC + "palette/tests/support.rs"]), ["l6-catalog-filter"])
@@ -424,8 +424,8 @@ class CrateHelpers(unittest.TestCase):
         # Answer 1: mock_peer.rs selects every case whose tests run against it (about 78).
         p12, layout = self.scripts["p12"], self.scripts["layout"]
         self.assertEqual((len(p12.select([SRC + "mock_peer.rs"])), len(layout.select([SRC + "mock_peer.rs"]))), (62, 15))
-        self.assertEqual(len(p12.select([SRC + "core_mock.rs"])), 54)
-        self.assertEqual(len(p12.select([SRC + "find/peer.rs"])), 9)
+        self.assertEqual(len(p12.select([SRC + "core_mock.rs"])), 52)
+        self.assertEqual(len(p12.select([SRC + "find/peer.rs"])), 8)
 
     def test_an_unrelated_file_selects_nothing(self):
         # terminal_links.rs is used by case tests but also builds for a device, so it is no helper.
