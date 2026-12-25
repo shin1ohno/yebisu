@@ -940,4 +940,4 @@ impl TerminalPainter {
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
-pub(crate) use tests::{picture, placed};
+pub(crate) use tests::{glyphs_painted, picture, placed};

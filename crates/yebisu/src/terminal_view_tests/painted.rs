@@ -19,6 +19,11 @@ pub(super) fn take() -> Vec<Glyph> {
     GLYPHS.take()
 }
 
+/// How many glyphs any painter of this thread painted since the last take.
+pub(crate) fn count() -> usize {
+    take().len()
+}
+
 pub(in crate::upstream::terminal_painter) fn image(texture: &gpui::RenderImage) {
     let pixel = texture.as_bytes(0).unwrap_or_default().iter().take(4);
     IMAGES.with_borrow_mut(|images| images.push(pixel.copied().collect()));

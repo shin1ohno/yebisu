@@ -33,6 +33,7 @@ mod link_underline;
 mod look;
 #[path = "../../terminal_view_tests/painted.rs"]
 pub(super) mod painted;
+pub(crate) use painted::count as glyphs_painted;
 mod placed_images;
 mod prompt_geometry;
 #[path = "../../theme_picker/selection_color_tests.rs"]
