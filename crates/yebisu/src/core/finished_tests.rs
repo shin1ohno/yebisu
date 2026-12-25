@@ -81,3 +81,21 @@ fn issue_749_agents_and_scripts_are_read_right() -> Outcome {
     assert_eq!(told(&login, LONG)[1].len(), 1);
     Ok(())
 }
+
+/// Every list and event that a session's poll takes reaches the detector.
+#[test]
+fn a_session_tells_of_a_command_that_its_list_no_longer_has() -> Outcome {
+    let mailbox = super::StatusMailbox::default();
+    let commands = || {
+        let commands = mailbox.commands.lock();
+        commands.unwrap_or_else(super::PoisonError::into_inner)
+    };
+    mailbox.note_now(&list(&["cargo", "test"], 120, json!({}))?);
+    for (_, since) in commands().running.values_mut() {
+        *since = since.checked_sub(LONG).ok_or("the clock is too young")?;
+    }
+    mailbox.note_now(&list(&["zsh"], 100, json!({}))?);
+    let ended = commands().take();
+    assert_eq!(ended.first().map(|end| &*end.program), Some("cargo"));
+    Ok(())
+}
