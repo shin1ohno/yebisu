@@ -43,6 +43,13 @@ replaces there. Elsewhere it opens the edit menu, as before.
 The status line names only the host of an opened address (`Opening example.com
 in the browser`), since a path or query may hold a token.
 
+A quick double click or double tap on a link is one press: the page opens
+once, and the second press reaches nothing, whatever the first one put there
+(the link card, the Forward port sheet, or the terminal behind a card that
+closed). This also holds for the card's buttons, the palette's links and a
+forward's Open (`terminal_links/repeat.rs`). In a mod's text that can be
+selected the second press still selects the word. A single press never waits.
+
 ## Touch and hold, without a keyboard or trackpad (option B)
 
 A finger carries no Command, so a tap cannot open a link that way. Instead,
@@ -287,6 +294,9 @@ its own pane's target.
   dispatch on a view switched to Herdr 2) and `core::screen::tests::wrap`
   (composition keeps each pane's marks, `UNMARKED`, and the pinned
   `sheprd-terminal` emulator's own marks on the Herdr 2 fixture).
+- Double presses: `terminal_links::tests::double_press`,
+  `a_double_tap_on_open_opens_the_page_once` (the Forward port sheet) and
+  `a_double_tap_opens_the_report_once` (Settings, feedback).
 - The Herdr 1 wire peer answers `pane.link.resolve` as a terminal that knows
   its wraps (`qa::mock_regions`): the fixture's wrapped address spans its
   rows, the address ending at the edge of row 18 (`EDGE`, above `tail` on
@@ -336,6 +346,7 @@ first row, as an address from its top-left cell stays refused.
 | O9 | Trackpad: Command held over a labelled link shows its address; a two-finger tap on a link shows the card | | | | 2 | not run |
 | O10 | A build with `YEBISU_MOD_FIXTURE=text`: touch and hold the link in the mod's text, lift, Open: Safari shows the card's address. A tap on the link opens nothing | | | | any | not run |
 | O11 | The same with a trackpad and hardware keyboard: Command held over the link shows its address, Command and click opens it, a two-finger tap shows the card; Command and a finger tap shows the card | | | | any | not run |
+| O12 | A quick double Command + click, and a quick double tap on the card's Open and on a mod's card: Safari has one new page each time; a double click on a plain word still selects it | | | | 2 | not run |
 | O6 | A Herdr 1 pane behaves as before (the daemon's `pane.link.resolve`) | | | | 1 | not run |
 
 ## Files on the host (parity #958, #452, #228, #1577)

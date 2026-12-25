@@ -377,7 +377,8 @@ fn row_button(
     on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
 ) -> AnyElement {
     div()
-        .id(gpui::ElementId::Name(id.into()))
+        .id(gpui::ElementId::Name(id.clone().into()))
+        .debug_selector(move || id)
         .h(px(ROW_BUTTON_HEIGHT))
         .px(px(metric::INSET))
         .flex()

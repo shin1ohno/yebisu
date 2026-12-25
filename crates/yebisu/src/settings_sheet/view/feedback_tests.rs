@@ -490,3 +490,32 @@ fn issue_196_the_feedback_field_edits_with_control_chords(cx: &mut TestAppContex
     let field = field(&view, cx);
     crate::input::tests::line_edit::check_keys(&field, cx, "4321");
 }
+
+/// A double tap on Open on GitHub opens one page.
+#[gpui::test]
+fn a_double_tap_opens_the_report_once(cx: &mut TestAppContext) {
+    let (view, cx) = app(cx, WIDE);
+    tap(&view, cx, "feedback-field");
+    insert(&view, cx, "words");
+    opened(&view, cx);
+    let position = cx
+        .debug_bounds("feedback-open")
+        .unwrap_or_else(|| panic!("no button"))
+        .center();
+    cx.update(|_, cx| cx.open_url("https://example.com/between"));
+    cx.simulate_event(gpui::MouseDownEvent {
+        position,
+        click_count: 2,
+        ..Default::default()
+    });
+    cx.simulate_event(gpui::MouseUpEvent {
+        position,
+        click_count: 2,
+        ..Default::default()
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        cx.opened_url().as_deref(),
+        Some("https://example.com/between")
+    );
+}

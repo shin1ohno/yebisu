@@ -274,3 +274,54 @@ fn issue_1080_a_shortened_port_list_says_so(cx: &mut TestAppContext) {
         assert_eq!(cx.debug_bounds("forward-chips-hidden").is_some(), said);
     }
 }
+
+/// A double tap on a forward's Open asks the system once.
+#[gpui::test]
+fn a_double_tap_on_open_opens_the_page_once(cx: &mut TestAppContext) {
+    let (view, cx) = sheet_window(cx, b"");
+    let port = free_port();
+    view.update(cx, |this, _| {
+        let port = std::num::NonZeroU16::new(port).unwrap_or_else(|| panic!("port"));
+        if let Err(error) = this.forwards.start(HOST, port) {
+            panic!("{error}");
+        }
+    });
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !view.update(cx, |this, cx| {
+        this.poll_forwards(cx);
+        cx.notify();
+        matches!(
+            this.forwards.get(HOST, port).map(|f| f.state),
+            Some(State::Listening { .. })
+        )
+    }) {
+        assert!(Instant::now() < deadline, "not listening");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    cx.run_until_parked();
+    let open: &'static str = format!("forward-open-{port}").leak();
+    let position = cx
+        .debug_bounds(open)
+        .unwrap_or_else(|| panic!("{open} is not drawn"))
+        .center();
+    let mut press = |click_count| {
+        cx.simulate_event(gpui::MouseDownEvent {
+            position,
+            click_count,
+            ..Default::default()
+        });
+        cx.simulate_event(gpui::MouseUpEvent {
+            position,
+            click_count,
+            ..Default::default()
+        });
+        cx.run_until_parked();
+        let opened = cx.opened_url();
+        cx.update(|_, cx| cx.open_url("https://example.com/between"));
+        opened
+    };
+    let first = press(1).unwrap_or_default();
+    assert!(first.starts_with("http://"), "{first}");
+    assert_eq!(press(2).as_deref(), Some("https://example.com/between"));
+    assert_eq!(press(1), Some(first));
+}

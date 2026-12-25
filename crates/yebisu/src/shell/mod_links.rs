@@ -90,7 +90,11 @@ impl Smoke {
                         return None;
                     }
                     LinkPress::Click(own) => {
-                        self.command_press_mod(surface, &link, own, window, cx)
+                        let took = self.command_press_mod(surface, &link, own, window, cx);
+                        if took {
+                            self.terminal.url_actions.repeat.take();
+                        }
+                        took
                     }
                     LinkPress::Secondary => {
                         self.url_card_show_mod(surface, &link, false, window, cx)

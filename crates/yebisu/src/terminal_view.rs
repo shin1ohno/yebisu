@@ -740,6 +740,7 @@ impl Smoke {
                                 // L66: Command + press on a link opens it and
                                 // reaches nothing else.
                                 if this.command_press(event, window, cx) {
+                                    this.terminal.url_actions.repeat.take();
                                     return;
                                 }
                                 if !this.thumb_down(event) {

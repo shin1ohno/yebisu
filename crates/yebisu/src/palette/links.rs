@@ -57,6 +57,7 @@ impl Smoke {
         };
         self.actions.consumed.insert("enter".into());
         self.close_palette_for(window, cx, "link");
+        self.terminal.url_actions.repeat.take();
         self.open_web_link(&link.url, None, link.machine.as_deref(), cx);
     }
 
