@@ -44,6 +44,9 @@ pub enum Reason {
     LinkDown,
     /// The program stopped, restarted or missed changes before Apple had the push.
     ProgramStopped,
+    /// Too many questions were open, and this one had to go, while its agent
+    /// waited.
+    NoRoom,
     /// The device was alerted but could not open the question.
     NotOpened,
     /// Only the note that the question had ended arrived.
@@ -73,6 +76,14 @@ pub enum Ended {
     /// The program gave up the question by stopping, restarting or missing
     /// changes. The agent may still have waited.
     Program,
+}
+
+impl Ended {
+    /// Whether the agent may still have waited: the end is one of the program's
+    /// own making, so it excuses no notice that did not come.
+    pub(super) fn is_ours(self) -> bool {
+        matches!(self, Self::Program | Self::NoRoom)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

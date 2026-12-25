@@ -150,6 +150,7 @@ impl<'i, 'a> History<'i, 'a> {
         });
         if let Some((at, by, reason)) = resolved {
             let by = match by {
+                EndedBy::NoRoom => Ended::NoRoom,
                 _ if *reason == Closed::Withdrawn && self.gave_up(wait, at) => Ended::Program,
                 // The agent said later that the terminal had been faster.
                 EndedBy::Device if matches!(handed, Some((_, Handed::Started, Handed::Lost))) => {
@@ -159,7 +160,6 @@ impl<'i, 'a> History<'i, 'a> {
                 EndedBy::Terminal => Ended::Terminal,
                 EndedBy::Expiry => Ended::Expiry,
                 EndedBy::AgentGone => Ended::AgentGone,
-                EndedBy::NoRoom => Ended::NoRoom,
             };
             return found(by, at);
         }

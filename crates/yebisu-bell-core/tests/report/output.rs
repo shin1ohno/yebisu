@@ -249,6 +249,7 @@ fn every_word_of_the_json_is_documented() {
             Reason::HubDown,
             Reason::LinkDown,
             Reason::ProgramStopped,
+            Reason::NoRoom,
             Reason::NotOpened,
             Reason::OnlyGone,
             Reason::Clock,
@@ -263,6 +264,7 @@ fn every_word_of_the_json_is_documented() {
             Ended::Terminal,
             Ended::Expiry,
             Ended::AgentGone,
+            Ended::NoRoom,
             Ended::Program,
         ]),
         serde_json::to_value([

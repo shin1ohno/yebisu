@@ -134,6 +134,7 @@ pub(super) fn why(reason: Reason, row: &Row) -> String {
         Reason::HubDown => "the hub was not running",
         Reason::LinkDown => "the link between this host and the hub was down",
         Reason::ProgramStopped => "the program stopped or missed changes before the push was out",
+        Reason::NoRoom => "too many questions were open, and this one was not shown any more",
         Reason::NotOpened => "the device was alerted but could not open the question",
         Reason::OnlyGone => "only the note that the question had ended arrived",
         Reason::Clock => "the clocks are not exact enough to say whether it was in time",

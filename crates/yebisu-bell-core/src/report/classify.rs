@@ -226,7 +226,7 @@ fn not_needed(
         return Some(Reason::Replaces);
     }
     let (end, at) = scene.end.as_ref()?;
-    if end.by == Ended::Program || end.after.high_ms > LIMIT_MS {
+    if end.by.is_ours() || end.after.high_ms > LIMIT_MS {
         return None;
     }
     let cut_off = || {
@@ -272,15 +272,12 @@ fn why_never(
     if pushed.barred {
         return Reason::NotSent;
     }
-    let gave_up = scene
-        .end
-        .is_some_and(|(end, _)| end.by == Ended::Program && end.after.low_ms <= LIMIT_MS);
-    if gave_up {
-        Reason::ProgramStopped
-    } else if pushed.count > 0 {
-        Reason::NoResult
-    } else {
-        history.why_not_sent(scene.wait, scene.at_hub.0)
+    let end = scene.end.filter(|(end, _)| end.after.low_ms <= LIMIT_MS);
+    match end.map(|(end, _)| end.by) {
+        Some(Ended::Program) => Reason::ProgramStopped,
+        Some(Ended::NoRoom) => Reason::NoRoom,
+        _ if pushed.count > 0 => Reason::NoResult,
+        _ => history.why_not_sent(scene.wait, scene.at_hub.0),
     }
 }
 
