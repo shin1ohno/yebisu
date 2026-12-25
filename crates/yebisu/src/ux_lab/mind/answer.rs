@@ -52,15 +52,19 @@ impl Mind<'_> {
         reading: Option<&str>,
         meant: &[Meant],
     ) -> Go {
-        let mut knows = false;
+        let (mut knows, mut spare) = (false, 2);
         loop {
             if self.handled.len() >= count && self.went_through()? {
-                // Whoever is still seen to wait did not get the answer.
                 self.look()?;
-                self.takes_note(0.0);
-                if self.handled.len() >= count {
+                let Some(again) = self.still_waits().filter(|_| spare > 0) else {
                     return Ok(());
-                }
+                };
+                // Back to it: the same question again, or its next one.
+                spare -= 1;
+                self.search(&again)?;
+                self.open(&again)?;
+                self.answer_shown(meant)?;
+                continue;
             }
             if !knows {
                 self.attend(reading)?;
@@ -69,6 +73,20 @@ impl Mind<'_> {
             }
             knows = self.serve(meant)?;
         }
+    }
+
+    /// The row of an agent that was answered a while ago and is still seen to
+    /// wait: the answer did not arrive, as when a finger missed its key.
+    fn still_waits(&self) -> Option<Thing> {
+        let now = self.now();
+        let old = |who: &Who| {
+            let mut handled = self.handled.iter();
+            handled.any(|h| h.who.is(who) && now - h.at >= STALE)
+        };
+        let row = |t: &&Thing| {
+            t.does == Does::Agent && t.asks() && old(&t.who()) && !self.just_handled(&t.who())
+        };
+        self.pic.things.iter().find(row).cloned()
     }
 
     /// After the last answer: a look whether the agent took it.

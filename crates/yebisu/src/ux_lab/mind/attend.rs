@@ -387,8 +387,6 @@ impl Mind<'_> {
                 met.push((does, at));
                 continue;
             }
-            // Whoever still waits this long after the answer did not get it.
-            self.handled.retain(|h| !h.who.is(&who));
             self.out.noticed.push(after);
             self.note("notice", who.to_string());
             met.push((does, self.waiting.len()));
