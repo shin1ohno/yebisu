@@ -7,6 +7,7 @@
 //!   UIKit's text callbacks (`native`) and for what waits (`outbox`);
 //! - [`effect`]: what the app is asked to do.
 
+mod accent;
 pub mod core;
 pub mod document;
 pub mod effect;

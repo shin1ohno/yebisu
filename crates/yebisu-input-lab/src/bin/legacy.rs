@@ -2,13 +2,20 @@
 //!
 //! - `explore [surface] [limit]`: the faults of 2c5fd08 with a shortest path
 //!   to each;
-//! - `show <step> ...`: one run, step by step.
+//! - `calm hardware|fast|glass [limit]`: the same at the pace of a person who
+//!   types key by key, rolls from key to key or types on the glass;
+//! - `show <step> ...`: one run, step by step;
+//! - `record <step> ...`: one run for the comparison, as the next two print
+//!   them; `glass`, `reporting`, `tight`, `mac` and `at-once` before the steps change how it starts;
+//! - `walks <count> <seed> <longest>` and `outcomes <limit>`: runs for the
+//!   comparison with the real application, one JSON line each.
 use yebisu_input_lab::{
     app::{App, Surface},
     explore::{Group, Scope, explore},
-    legacy::{Legacy, trace},
+    legacy::{Legacy, trace, walks},
     sim::Sim,
     uikit::Timing,
+    web::{step, step_name},
 };
 
 fn main() {
@@ -16,7 +23,59 @@ fn main() {
     match args.next().as_deref() {
         Some("explore") => search(args),
         Some("show") => show(args),
-        _ => eprintln!("legacy explore [surface] [limit] | legacy show <step> ..."),
+        Some("record") => {
+            let mut start = walks::DEFAULT;
+            let mut steps = Vec::new();
+            for word in args {
+                match (word.as_str(), step(&word)) {
+                    ("glass", _) => start.hardware = false,
+                    ("reporting", _) => start.report_all = true,
+                    ("tight", _) => start.tight = true,
+                    ("mac", _) => start.timing = Timing::Queued,
+                    ("at-once", _) => start.timing = Timing::AtOnce,
+                    (_, Some(step)) => steps.push(step),
+                    (_, None) => {
+                        eprintln!("no step {word:?}");
+                        return;
+                    }
+                }
+            }
+            print(vec![walks::line("one", start, &steps)]);
+        }
+        Some("walks") => {
+            let mut number = || args.next().and_then(|word| word.parse::<u64>().ok());
+            let (count, seed, longest) = (number(), number(), number());
+            print(walks::random(
+                usize::try_from(count.unwrap_or(100)).unwrap_or(100),
+                seed.unwrap_or(1),
+                usize::try_from(longest.unwrap_or(16)).unwrap_or(16),
+            ));
+        }
+        Some("calm") => {
+            let hands = args.next().unwrap_or_default();
+            let limit = args.next().and_then(|word| word.parse().ok());
+            let typist = walks::Typist {
+                hardware: hands != "glass",
+                one_by_one: hands != "fast",
+            };
+            for (what, steps) in walks::calm_faults(limit.unwrap_or(20_000), typist) {
+                let steps: Vec<_> = steps.into_iter().map(step_name).collect();
+                println!("{what}\n    {}", steps.join(" "));
+            }
+        }
+        Some("outcomes") => {
+            let limit = args.next().and_then(|word| word.parse().ok());
+            let limit = limit.unwrap_or(20_000);
+            print(walks::calm_lines(limit));
+            print(walks::outcomes(limit));
+        }
+        _ => eprintln!("legacy explore | show | walks | outcomes, see the source"),
+    }
+}
+
+fn print(lines: Vec<String>) {
+    for line in lines {
+        println!("{line}");
     }
 }
 
@@ -34,7 +93,7 @@ fn search(mut args: impl Iterator<Item = String>) {
         let scope = Scope {
             name: surface.name().into(),
             app: App::default(),
-            timing: Timing::AtOnce,
+            timing: Timing::Pad,
             groups: Group::ALL.to_vec(),
             surfaces: vec![surface],
             past_faults: false,
@@ -54,9 +113,9 @@ fn search(mut args: impl Iterator<Item = String>) {
 }
 
 fn show(args: impl Iterator<Item = String>) {
-    let mut sim = Sim::<Legacy>::new(App::default(), Timing::AtOnce);
+    let mut sim = Sim::<Legacy>::new(App::default(), Timing::Pad);
     for arg in args {
-        let Some(step) = trace::step(&arg) else {
+        let Some(step) = step(&arg) else {
             eprintln!("no step {arg:?}");
             return;
         };

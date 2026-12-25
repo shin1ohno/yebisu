@@ -84,6 +84,33 @@ DEAD_PLACES = [(f"E24.{SHORT[mode]}.{name}", mode, steps.format(dead=dead) + " e
                    ("shortcut-stalled", "@consume:shortcut @arm:kept:leave:inline @stall:400 @fast:{dead},!j,e @wait:900"),
                    ("resign", "{dead} @act:resignPlace @wait:300"))]
 
+# E25: the core's way with a dead key (App: Consume.accent): what does the key after it say, kept or passed on?
+ACCENTS = []
+for _mode, _dead in ((FR, "["), (INTL, "'"), (EN, "~e")):
+    for _name, _steps in (
+            # 1: one letter that combines, one that does not, and the letter after each.
+            ("letter.block", "@consume:accent {dead} e c {dead} x c"),
+            ("letter.now", "@consume:accentNow {dead} e c {dead} x c"),
+            # 2: every 40 ms.
+            ("paced.block", "@consume:accent @paced:40:{dead},e,{dead},e,x @wait:700 c"),
+            ("paced.now", "@consume:accentNow @paced:40:{dead},e,{dead},e,x @wait:700 c"),
+            ("paced.super", "@paced:40:{dead},e,{dead},e,x @wait:700 c"),
+            # 3: the second dead key kept, and passed on.
+            ("twice.block", "@consume:accent {dead} {dead} e c"), ("twice.super", "{dead} {dead} e c"),
+            # 4 and 5.
+            ("space.block", "@consume:accent {dead} space e c"),
+            ("tap.block", "@consume:accent @arm:touch:empty.twice:inline {dead} @screentap @wait:300 e c"),
+            # 6: UIKit never sees the dead key.
+            ("dead-kept", "@consume:dead {dead} e c"),
+            # 7.
+            ("resign.block", "@consume:accent {dead} @act:resignBecome @wait:300 e c"),
+            ("resign.super", "{dead} @act:resignBecome @wait:300 e c"),
+            # The letter comes before UIKit handled the dead key.
+            ("stall.block", "@consume:accent @stall:400 @fast:{dead},e,{dead},x,c @wait:1000 c"),
+            ("stall.now", "@consume:accentNow @stall:400 @fast:{dead},e,{dead},x,c @wait:1000 c"),
+            ("stall.super", "@stall:400 @fast:{dead},e,{dead},x,c @wait:1000 c")):
+        ACCENTS.append((f"E25.{SHORT[_mode]}.{_name}", _mode, _steps.format(dead=_dead) + " return"))
+
 # E22: a held key while the one view answers from another document.
 HELD_PLACES = [(f"E22.{SHORT[mode]}.{action}", mode,
                 f"@down:a @wait:900 @act:{action} @wait:900 @up:a @wait:500 {JOIN[mode][2]} return")

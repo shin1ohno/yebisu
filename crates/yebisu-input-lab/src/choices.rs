@@ -1,9 +1,9 @@
 //! Which steps are possible in a state.
 use crate::{
-    app::{Link, Name, Surface},
-    ghost::{Token, What},
-    machine::Machine,
-    sim::Sim,
+    app::{Link, Name, Spot, Surface},
+    ghost::{PASTED, Token, What},
+    machine::{Did, Machine},
+    sim::{QUOTE, SYMBOL, Sim},
     step::{Key, Reset, Source, Step},
     uikit::{Down, Job, Route, Timing},
 };
@@ -19,10 +19,11 @@ impl<M: Machine> Sim<M> {
     pub fn steps(&self) -> Vec<Step> {
         let mut steps = Vec::new();
         let app = &self.app;
-        let up = app.link == Link::Up;
-        if self.uikit.timing.is_mac() && self.uikit.types() {
+        let chord = |job: &Job| matches!(job, Job::Chord(_));
+        let behind = self.uikit.types() || self.uikit.queue.iter().any(chord);
+        if self.uikit.timing.is_mac() && behind {
             // After a stall several key events reach the app before the main
-            // queue runs. Taps and the host come in their turn.
+            // queue runs. Taps come in their turn.
             self.typing_steps(&mut steps);
             let burst = self.uikit.timing == Timing::Announced;
             steps.retain(|step| match step {
@@ -30,6 +31,10 @@ impl<M: Machine> Sim<M> {
                 Step::Lift(_) => true,
                 _ => false,
             });
+            // What the host says can be on the queue before the text.
+            if !self.uikit.moved {
+                self.host_steps(&mut steps);
+            }
             steps.push(Step::Turn);
             return steps;
         }
@@ -59,40 +64,7 @@ impl<M: Machine> Sim<M> {
         } else if self.uikit.wanted {
             steps.push(Step::Acquire);
         }
-        if self.paste {
-            steps.extend([Step::PasteReady, Step::PasteFailed]);
-        }
-        if up {
-            match app.asked {
-                Some(_) => steps.extend([Step::Answer, Step::AnswerFailed]),
-                None => {
-                    if app.waiting {
-                        steps.push(Step::Frame);
-                    } else {
-                        steps.push(Step::Resize);
-                    }
-                    if app.popup {
-                        steps.push(Step::PopupGone);
-                    } else if app.shown != Name::Other {
-                        steps.push(Step::Popup);
-                        let other = if app.shown == Name::A {
-                            Name::B
-                        } else {
-                            Name::A
-                        };
-                        steps.push(Step::RemoteFocus(other));
-                    }
-                }
-            }
-            steps.extend([Step::ReportAll, Step::Drop]);
-        } else {
-            if app.link == Link::Down {
-                steps.push(Step::Redial);
-            } else {
-                // The new connection can fail before its first frame.
-                steps.extend([Step::Frame, Step::Drop]);
-            }
-        }
+        self.host_steps(&mut steps);
         steps.push(if app.background {
             Step::Return
         } else {
@@ -133,6 +105,53 @@ impl<M: Machine> Sim<M> {
         steps
     }
 
+    /// What the host, the connection or the clipboard does.
+    fn host_steps(&self, steps: &mut Vec<Step>) {
+        let app = &self.app;
+        let up = app.link == Link::Up;
+        if self.paste {
+            steps.extend([Step::PasteReady, Step::PasteFailed]);
+        }
+        if up {
+            match app.asked {
+                Some(_) => {
+                    steps.extend([Step::Answer, Step::AnswerEarly, Step::AnswerFailed]);
+                }
+                None => {
+                    if app.waiting {
+                        steps.push(Step::Frame);
+                    } else {
+                        steps.push(Step::Resize);
+                    }
+                    if app.popup {
+                        steps.push(Step::PopupGone);
+                    } else if app.shown != Name::Other {
+                        steps.push(Step::Popup);
+                        let other = if app.shown == Name::A {
+                            Name::B
+                        } else {
+                            Name::A
+                        };
+                        steps.push(Step::RemoteFocus(other));
+                    }
+                }
+            }
+            steps.extend([Step::ReportAll, Step::Drop]);
+        } else {
+            if app.link == Link::Down {
+                steps.push(Step::Redial);
+            } else {
+                // The new connection can fail before its first frame.
+                steps.extend([Step::Frame, Step::Drop]);
+            }
+        }
+        steps.push(if app.hardware {
+            Step::Detach
+        } else {
+            Step::Attach
+        });
+    }
+
     /// UIKit has a composition that the app ended.
     pub(crate) fn untold(&self) -> bool {
         (!self.uikit.marked.is_empty() && self.input.marked(&self.app).is_empty())
@@ -140,6 +159,13 @@ impl<M: Machine> Sim<M> {
                 .input
                 .before_caret(&self.app)
                 .ends_with(&self.uikit.open)
+    }
+
+    fn field(&self) -> usize {
+        FIELD + usize::from(self.uikit.deep)
+    }
+    fn most_ahead(&self) -> usize {
+        if self.uikit.deep { AHEAD * 2 } else { AHEAD }
     }
 
     /// Presses whose text is still on the main queue.
@@ -156,11 +182,11 @@ impl<M: Machine> Sim<M> {
                 .ghost
                 .tokens
                 .iter()
-                .filter(|token| token.spot == cursor)
+                .filter(|token| token.spot == cursor && token.what != What::Char(PASTED))
                 .count()
-                < FIELD
-            && self.ahead() < AHEAD
-            && self.uikit.marked.chars().count() < FIELD;
+                < self.field()
+            && self.ahead() < self.most_ahead()
+            && self.uikit.marked.chars().count() < self.field();
         let keys_waiting = self
             .ghost
             .tokens
@@ -176,19 +202,26 @@ impl<M: Machine> Sim<M> {
             }
             if room
                 && free(Key::Accent)
+                && !self.armed
                 && !self.uikit.accented
                 && self.uikit.source == Source::Plain
                 && self.uikit.accent.is_none()
+                && !self.uikit.dead
                 && !self.accent_used()
             {
                 steps.push(Step::Press(Key::Accent));
             }
-            if self.ahead() < AHEAD && !keys_waiting {
+            if self.input.strict() {
+                self.new_keys(room, !keys_waiting, steps);
+            }
+            if self.ahead() < self.most_ahead() && !keys_waiting {
                 let keys = [
                     Key::Return,
                     Key::Escape,
                     Key::Delete,
                     Key::Arrow,
+                    Key::Tab,
+                    Key::Function,
                     Key::Interrupt,
                     Key::Control,
                 ];
@@ -202,7 +235,14 @@ impl<M: Machine> Sim<M> {
                 );
                 let pastes = |token: &&Token| matches!(token.what, What::Paste | What::PasteKey);
                 let pasting = self.ghost.tokens.iter().filter(pastes).count();
-                if !self.paste && pasting == 0 && free(Key::Paste) {
+                let pasted = |token: &Token| token.what == What::Char(PASTED);
+                let again = match cursor {
+                    Some(Spot::Field(..)) => {
+                        self.input.strict() && !self.ghost.tokens.iter().any(pasted)
+                    }
+                    _ => !self.paste && pasting == 0,
+                };
+                if again && free(Key::Paste) {
                     steps.push(Step::Press(Key::Paste));
                 }
             }
@@ -237,11 +277,14 @@ impl<M: Machine> Sim<M> {
                     (Key::Escape, Step::BandEscape),
                 ] {
                     // One key name cannot be down twice.
-                    if up(key) {
+                    let shown = step != Step::BandEscape || self.input.has_band(app);
+                    if up(key) && shown {
                         steps.push(step);
                     }
                 }
-                steps.push(Step::BandControl);
+                if self.input.has_band(app) {
+                    steps.push(Step::BandControl);
+                }
             }
             steps.push(Step::HideKeyboard);
         }
@@ -259,9 +302,36 @@ impl<M: Machine> Sim<M> {
         if !self.uikit.types() {
             steps.push(Step::SwitchSource);
             // Not recorded on a Mac.
-            if self.uikit.timing == Timing::Pad {
-                steps.push(Step::SwitchKorean);
-            }
+            steps.push(Step::SwitchKorean);
+        }
+    }
+
+    /// Keys that the port of 2c5fd08 does not know.
+    fn new_keys(&self, room: bool, idle: bool, steps: &mut Vec<Step>) {
+        let free = |key: Key| !self.uikit.down.iter().any(|down| down.key == key);
+        let typed = |char: char| {
+            let mut tokens = self.ghost.tokens.iter();
+            tokens.any(|token| token.what == What::Char(char))
+        };
+        let plain = self.uikit.source == Source::Plain;
+        if room && plain && free(Key::Quote) && !typed(QUOTE) {
+            steps.push(Step::Press(Key::Quote));
+        }
+        // What an input source makes of Option in a composition is not known.
+        let cursor = self.app.cursor();
+        let at_terminal = matches!(cursor, Some(Spot::Terminal(_) | Spot::Switch(_)));
+        let marked = !self.uikit.marked.is_empty() || self.uikit.accent.is_some();
+        let alone = !marked && !self.uikit.types();
+        let symbol = SYMBOL.chars().any(typed);
+        if idle && alone && (plain || at_terminal) && free(Key::Option) && !symbol {
+            steps.push(Step::Press(Key::Option));
+        }
+        // After a stall the letter comes before the shortcuts have seen the
+        // prefix key.
+        let burst = self.uikit.timing == Timing::Announced || self.uikit.stalled;
+        let chord = self.ghost.due.iter().any(|due| due.did == Did::Chord);
+        if idle && !burst && !chord && self.ahead() < self.most_ahead() && free(Key::Prefix) {
+            steps.push(Step::Press(Key::Prefix));
         }
     }
 
@@ -285,8 +355,9 @@ impl<M: Machine> Sim<M> {
             return false;
         }
         // A letter UIKit types does not repeat outside a composition
-        // (docs/uikit-facts.md F21).
-        if self.uikit.timing == Timing::Pad
+        // (docs/uikit-facts.md F37).
+        let korean = self.uikit.source == Source::Syllables;
+        if (self.uikit.timing == Timing::Pad || korean)
             && self.uikit.source != Source::Composing
             && down.key.is_letter()
             && down.route == Route::UiKit
@@ -304,10 +375,10 @@ impl<M: Machine> Sim<M> {
             return false;
         }
         match down.key {
-            Key::Letter | Key::Second => {
+            Key::Letter | Key::Second | Key::Quote => {
                 waiting(What::Char(down.char)) <= 1
-                    && self.ahead() < AHEAD
-                    && self.uikit.marked.chars().count() < FIELD
+                    && self.ahead() < self.most_ahead()
+                    && self.uikit.marked.chars().count() < self.field()
             }
             Key::Arrow | Key::Delete | Key::Control => {
                 !self
@@ -315,10 +386,10 @@ impl<M: Machine> Sim<M> {
                     .tokens
                     .iter()
                     .any(|token| matches!(token.what, What::Key(_)))
-                    && self.ahead() < AHEAD
+                    && self.ahead() < self.most_ahead()
             }
-            Key::Accent => false,
-            _ => self.ahead() < AHEAD,
+            Key::Accent | Key::Option | Key::Prefix => false,
+            _ => self.ahead() < self.most_ahead(),
         }
     }
 

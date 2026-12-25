@@ -12,6 +12,7 @@ A scenario is (name, input source, steps). Steps are words:
                           or delay0
   @stall:400              the main thread sleeps that many ms, so that keys wait
   @fast:gksrmf            these keys at once, without a pause
+  @paced:40:abc           these keys, one every 40 ms
   @screentap              a touch on the pad below the text, also while the main thread sleeps
   @tapsoon                the same by XCUITest's own tap, not waited for
   @trace                  every run loop activity, and the call stack of every press
@@ -22,7 +23,7 @@ A scenario is (name, input source, steps). Steps are words:
   @tree                   keeps the element tree
   @wait:500               milliseconds
 """
-from stalls import DEAD_KEYS, DEAD_PLACES, DELETES, HELD_PLACES, STALLS, TAPS, TOUCH_DELETES
+from stalls import ACCENTS, DEAD_KEYS, DEAD_PLACES, DELETES, HELD_PLACES, STALLS, TAPS, TOUCH_DELETES
 
 JA, KANA, PINYIN, ZHUYIN, KO = "ja_JP-Romaji", "ja_JP-Kana", "zh_Hans-Pinyin", "zh_Hant-Zhuyin", "ko_KR"
 EN, FR, INTL = "en_US", "fr_FR", "en_AU"
@@ -314,6 +315,7 @@ GROUPS = {
     "taps": TAPS,
     "dead-keys": DEAD_KEYS,
     "dead-places": DEAD_PLACES,
+    "accents": ACCENTS,
     "held-places": HELD_PLACES,
     "deletes": DELETES,
     "soft-zhuyin": [item for item in soft_drains(ZHUYIN) if ".selection." in item[0] or ".text." in item[0]],

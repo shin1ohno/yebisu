@@ -3,25 +3,25 @@
 <head>
 <meta charset="utf-8">
 <title>yebisu キー入力の行き先</title>
-<meta name="claude:search" content="Interactive test bench in Japanese for the keyboard input of yebisu, an iPad terminal client. Press keys, compose Japanese, open sheets and cut the connection in any order, and see where each key goes in the current version and in the new input core. Also a map of explored event orders, the list of 61 past input fixes, and what the owner is asked to do.">
+<meta name="claude:search" content="Interactive test bench in Japanese for the keyboard input of yebisu, an iPad terminal client. Press keys, compose Japanese or Chinese, type Korean, open sheets and cut the connection in any order, and see where each key goes in a port of the current version and in the new input core. Also a map of explored event orders, the list of 61 past input fixes, and what the owner is asked to do.">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Literata:opsz,wght@7..72,400;7..72,600&family=Noto+Serif+JP:wght@400;600&display=swap">
+<link rel="icon" href="data:,">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <header>
   <h1>打った文字は、どこへ行ったか</h1>
   <p>iPad 用端末 yebisu の「今の版」と、作り直している「新しい入力コア」に、同じキー・同じ変換・同じ切断を同時に与えます。好きな順で試してください。</p>
-  <nav class="scroll"><a href="#try">試す</a><a href="#ask">オーナーへのお願い</a><a href="#map">調べた順番の地図</a><a href="#sealed">見せていない操作例</a><a href="#fixes">過去の不具合 61 件</a><a href="#state">いまの進み具合</a></nav>
+  <nav><a href="#try">試す</a><a href="#ask">オーナーへのお願い</a><a href="#map">調べた順番の地図</a><a href="#sealed">見せていない操作例</a><a href="#fixes">過去の修正 61 件</a><a href="#state">いまの進み具合</a></nav>
 </header>
 
 <section id="try">
   <div class="bench">
     <div class="side old">
-      <h2>今の版 <small>2c5fd08</small></h2>
+      <h2>今の版の写し <small>2c5fd08</small></h2>
       <div class="screen" id="screen-old"></div>
       <p class="verdict" id="verdict-old" aria-live="polite"></p>
-      <ol class="keys" id="keys-old" aria-label="今の版で打ったキーの行き先"></ol>
+      <ol class="keys" id="keys-old" aria-label="今の版の写しで打ったキーの行き先"></ol>
     </div>
     <div class="side new">
       <h2>新しい入力コア</h2>
@@ -34,31 +34,35 @@
   <div class="desk">
     <div class="group presets">
       <h3>ありがちな順番を再生する</h3>
-      <div class="row" id="presets"></div>
-      <p id="story"></p>
+      <div class="row" id="presets"><p id="story" role="status"></p></div>
     </div>
     <div class="group board">
       <h3>キーを打つ</h3>
       <button id="grab" class="grab" type="button">ここを押すと、お使いのキーボードで打てます</button>
+      <div class="row" id="sources" role="group" aria-label="入力する言語"></div>
+      <p class="note" id="source-note"></p>
       <div class="row">
-        <label class="switch"><input type="checkbox" id="kana"> 日本語で変換しながら打つ</label>
         <label class="switch"><input type="checkbox" id="soft"> 画面のキーボードで打つ</label>
         <label class="switch"><input type="checkbox" id="hold"> 次のキーを押したままにする</label>
       </div>
+      <div class="row" id="down" hidden><span id="down-name"></span><button id="again" type="button">繰り返しが届く</button><button id="up" type="button">離す</button></div>
       <div class="keyboard" id="keyboard"></div>
     </div>
     <div class="group">
+      <h3>キーから文字までの時間</h3>
+      <div class="row" id="timings" role="group" aria-label="キーから文字までの時間"></div>
+      <p class="note" id="timing-note"></p>
       <h3>画面を開く・閉じる</h3>
       <div class="row" id="surfaces"></div>
       <h3>端末と接続</h3>
       <div class="row" id="host"></div>
-      <h3>UIKit と時間</h3>
-      <label class="switch"><input type="checkbox" id="slow"> 応答と描画を自動で進めない</label>
+      <h3>ホストの応答と描画</h3>
+      <label class="switch"><input type="checkbox" id="slow"> 自動で進めない</label>
       <div class="row" id="time"></div>
     </div>
   </div>
   <div class="row foot"><button id="reset" type="button">最初に戻す</button><button id="undo" type="button">1 つ戻す</button><button id="copy" type="button">この順番をコピー</button><span id="copied" role="status"></span></div>
-  <p class="note">実物の iPad ではなく、判定の部分だけを動かしています。左は 2c5fd08 の判定コードを写したもの、右は作っている入力コアそのものです。UIKit の動きは <a href="#ask">実機と実シミュレータの記録</a>で確かめる前の想定を含みます。</p>
+  <p class="note" id="bench-note"></p>
 </section>
 
 <section id="ask">
@@ -68,21 +72,20 @@
 
 <section id="map">
   <h2>調べた順番の地図</h2>
-  <p id="map-lead"></p>
-  <div class="scroll"><table id="grid"></table></div>
+  <div id="maps"></div>
   <p class="note" id="map-note"></p>
-  <h3>試す出来事の種類</h3>
+  <h3>試す出来事の種類と回数</h3>
   <ul class="kinds" id="kinds"></ul>
 </section>
 
 <section id="sealed">
   <h2>見せていない操作例</h2>
   <p id="sealed-lead"></p>
-  <table id="sealed-table"><thead><tr><th>場所</th><th>件数</th><th>今の版</th><th>新しいコア</th></tr></thead><tbody></tbody></table>
+  <table id="sealed-table"><thead></thead><tbody></tbody></table>
   <p class="note" id="sealed-note"></p>
 </section>
 <section id="fixes">
-  <h2>過去の不具合 61 件</h2>
+  <h2>過去の修正 61 件</h2>
   <p id="fixes-lead"></p>
   <div class="row" id="fix-filter"></div>
   <table class="stack" id="fix-table"><thead><tr><th>番号</th><th>直した内容</th><th>症状</th><th>新しいコアでは</th></tr></thead><tbody></tbody></table>
@@ -95,6 +98,8 @@
 </section>
 <script src="lab.js"></script>
 <script src="data.js"></script>
+<script src="letters.js"></script>
 <script src="app.js"></script>
+<script src="sections.js"></script>
 </body>
 </html>

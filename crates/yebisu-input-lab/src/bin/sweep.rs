@@ -1,4 +1,4 @@
-//! `cargo run --release -p yebisu-input-lab --bin sweep surfaces size limit ipad|stall|mac|burst|once [seconds] [out.json] [old]`
+//! `cargo run --release -p yebisu-input-lab --bin sweep surfaces size limit ipad|fast|stall|mac|burst|once [seconds] [out.json] [old]`
 //!
 //! Searches every surface with every combination of `size` groups of events,
 //! and reports each fault once with a shortest path to it. The JSON file has
@@ -50,9 +50,14 @@ fn run<M: Machine + Sync>(past_faults: bool) {
     let args: Vec<_> = std::env::args().skip(1).collect();
     let word = |at: usize| args.get(at).map(String::as_str).unwrap_or_default();
     let size = word(1).parse().unwrap_or(3);
-    let limit = word(2).parse().unwrap_or(200_000);
+    // `2000000+8000000`: what does not close within the first number of states
+    // is searched again up to the second, one search at a time on all threads.
+    let mut limits = word(2).split('+').map(str::parse::<usize>);
+    let limit = limits.next().and_then(Result::ok).unwrap_or(200_000);
+    let again = limits.next().and_then(Result::ok);
     let timing = match word(3) {
         "mac" => Timing::Queued,
+        "fast" => Timing::Fast,
         "stall" => Timing::Stalled,
         "burst" => Timing::Announced,
         "once" => Timing::AtOnce,
@@ -104,9 +109,8 @@ fn run<M: Machine + Sync>(past_faults: bool) {
     let total = scopes.len();
     let deadline = Instant::now() + Duration::from_secs(seconds);
     let queue = Mutex::new(scopes.into_iter());
-    let results = Mutex::new((0_usize, 0_usize, 0_usize, 0_usize));
     let faults: Mutex<BTreeMap<(&str, usize, String), String>> = Mutex::default();
-    let records = Mutex::new(Vec::new());
+    let done: Mutex<Vec<(Scope, Found)>> = Mutex::default();
     let threads = std::thread::available_parallelism().map_or(4, usize::from);
     std::thread::scope(|scoped| {
         for _ in 0..threads {
@@ -118,35 +122,51 @@ fn run<M: Machine + Sync>(past_faults: bool) {
                         return;
                     }
                     let found = explore::<M>(&scope, 1);
-                    if let Ok(mut results) = results.lock() {
-                        results.0 += 1;
-                        results.1 += usize::from(found.closed);
-                        results.2 += found.states;
-                        results.3 += found.steps;
-                    }
-                    if let Ok(mut records) = records.lock() {
-                        records.push(record(&scope, &found));
-                    }
-                    for (fault, path) in &found.faults {
-                        if let Ok(mut faults) = faults.lock() {
-                            faults
-                                .entry((fault.name(), path.len(), format!("{path:?}")))
-                                .or_insert_with(|| show::<M>(&scope, path));
-                        }
+                    if let Ok(mut done) = done.lock() {
+                        done.push((scope, found));
                     }
                 }
             });
         }
     });
-    if let Ok(results) = results.lock() {
-        println!(
-            "{timing:?}: {} of {total} searches, {} closed, {} states, {} steps",
-            results.0, results.1, results.2, results.3
-        );
+    let mut done = done.into_inner().unwrap_or_default();
+    if let Some(again) = again {
+        for (scope, found) in &mut done {
+            if found.closed || !found.faults.is_empty() || Instant::now() > deadline {
+                continue;
+            }
+            scope.limit = again;
+            *found = explore::<M>(scope, threads);
+            println!(
+                "{}: {} states, closed {}",
+                scope.name, found.states, found.closed
+            );
+        }
     }
+    for (scope, found) in &done {
+        for (fault, path) in &found.faults {
+            if let Ok(mut faults) = faults.lock() {
+                faults
+                    .entry((fault.name(), path.len(), format!("{path:?}")))
+                    .or_insert_with(|| show::<M>(scope, path));
+            }
+        }
+    }
+    let sum =
+        |count: fn(&Found) -> usize| done.iter().map(|(_, found)| count(found)).sum::<usize>();
+    println!(
+        "{timing:?}: {} of {total} searches, {} closed, {} states, {} steps",
+        done.len(),
+        sum(|found| usize::from(found.closed)),
+        sum(|found| found.states),
+        sum(|found| found.steps)
+    );
+    let records: Vec<_> = done
+        .iter()
+        .map(|(scope, found)| record(scope, found))
+        .collect();
     if !word(5).is_empty()
-        && let Ok(records) = records.lock()
-        && let Err(error) = std::fs::write(word(5), json!(*records).to_string())
+        && let Err(error) = std::fs::write(word(5), json!(records).to_string())
     {
         eprintln!("{}: {error}", word(5));
     }
