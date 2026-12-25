@@ -229,7 +229,7 @@ impl Smoke {
             .flatten();
         let split = current.as_ref().is_some_and(|tab| tab.panes.len() > 1);
         let mut rows = Vec::new();
-        if let Some((_, agent)) = self.resume_offer() {
+        if let Some(agent) = self.resume_row() {
             let offer = entry(OverflowItem::Resume, true, NOT_CONNECTED);
             rows.push(overflow_row(0, offer, agent.label(), None, None, cx));
             rows.push(menu_divider().into_any_element());

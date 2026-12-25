@@ -43,7 +43,7 @@ fn observe(watch: &mut Watch, terminals: &[Terminal]) {
         if watch.saved == kept.collect() {
             return;
         }
-        std::thread::sleep(std::time::Duration::from_millis(2));
+        std::thread::sleep(Duration::from_millis(2));
     }
     panic!("the record was never written");
 }
@@ -94,7 +94,6 @@ fn issue_288_a_restart_offers_only_the_terminal_that_ran_an_agent() {
 #[test]
 fn issue_288_no_offer_without_a_restart_or_with_the_agent_running() {
     let root = directory("running");
-    before(&root);
     for list in [
         // The person ended it: the same process, a shell again.
         [terminal("t1", &["zsh"], 100), terminal("t2", &["zsh"], 101)],
@@ -110,10 +109,13 @@ fn issue_288_no_offer_without_a_restart_or_with_the_agent_running() {
         // The person does something else in it.
         [terminal("t1", &["vim"], 200), terminal("t2", &["zsh"], 201)],
     ] {
+        // Each case from the same record: a running agent renews it.
+        before(&root);
         let (mut watch, offers) = open(&root, "core");
         watch.observe(&list);
         assert!(offers.is_empty(), "{list:?}");
     }
+    before(&root);
     let (mut watch, offers) = open(&root, "core");
     let mut unknown = after();
     unknown[0].foreground = None;
@@ -173,5 +175,23 @@ fn issue_288_the_record_holds_no_text_of_the_host() {
     // Deleting the host forgets it.
     store::forget_host(Some(&root), "pro-dev").unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(store::load_resume(Some(&root), "pro-dev", "default"), None);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn issue_288_an_offer_ends_when_no_list_confirms_the_shell() {
+    let root = directory("stale");
+    before(&root);
+    let (mut watch, offers) = open(&root, "core");
+    watch.observe(&after());
+    let now = Instant::now();
+    assert_eq!(offers.at("t1", now), Some(Agent::Claude));
+    // The lists hang: what runs there by now is not known.
+    assert_eq!(offers.at("t1", now + FRESH), None);
+    // The next list brings it back, or shows what else runs.
+    watch.observe(&after());
+    assert_eq!(offers.get("t1"), Some(Agent::Claude));
+    watch.observe(&[terminal("t1", &["vim"], 200)]);
+    assert_eq!(offers.get("t1"), None);
     let _ = std::fs::remove_dir_all(&root);
 }

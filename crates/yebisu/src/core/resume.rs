@@ -20,7 +20,12 @@ use std::{
         Arc, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicBool, Ordering},
     },
+    time::{Duration, Instant},
 };
+
+/// How long a list says what a terminal runs. The next one comes a second
+/// later; while lists fail or hang, nobody knows that the shell still waits.
+const FRESH: Duration = Duration::from_secs(5);
 
 /// The agents that can continue their last conversation in a folder.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -118,6 +123,8 @@ struct Seen {
 #[derive(Debug, Default)]
 struct Shown {
     offers: BTreeMap<String, Agent>,
+    /// When the list that showed them came.
+    listed: Option<Instant>,
     /// Accepted since the last list: not offered again while it starts.
     taken: BTreeSet<String>,
 }
@@ -132,7 +139,14 @@ impl Offers {
 
     /// The agent the terminal `address` can continue.
     pub(crate) fn get(&self, address: &str) -> Option<Agent> {
-        self.lock().offers.get(address).copied()
+        self.at(address, Instant::now())
+    }
+
+    fn at(&self, address: &str, now: Instant) -> Option<Agent> {
+        let shown = self.lock();
+        let listed = shown.listed?;
+        let fresh = now.saturating_duration_since(listed) < FRESH;
+        shown.offers.get(address).copied().filter(|_| fresh)
     }
 
     pub(crate) fn is_empty(&self) -> bool {
@@ -141,7 +155,10 @@ impl Offers {
 
     #[cfg(test)]
     pub(crate) fn publish(&self, address: &str, agent: Agent) {
-        self.lock().offers.insert(address.to_owned(), agent);
+        let mut shown = self.lock();
+        shown.offers.insert(address.to_owned(), agent);
+        // It stays, however slowly the test draws.
+        shown.listed = Some(Instant::now() + Duration::from_secs(600));
     }
 
     /// Accepts the offer of `address`: the caller types its command. Only
@@ -250,6 +267,7 @@ impl Watch {
         // Accepted while this list was read.
         offers.retain(|address, _| !shown.taken.contains(address));
         shown.offers = offers;
+        shown.listed = Some(Instant::now());
         drop(shown);
         self.save();
     }

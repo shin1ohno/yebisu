@@ -3,8 +3,14 @@
 //! The offer is the first row of the … menu while the focused pane has one,
 //! and one line in the status bar says so once per pane. Nothing is typed
 //! until the row is tapped.
-use crate::{app::Smoke, core::resume::Agent, terminal::InputTarget};
+use crate::{
+    app::Smoke,
+    core::resume::Agent,
+    terminal::InputTarget,
+    terminal_input::{Destination, GeneratedInput},
+};
 use gpui::{Context, KeyDownEvent, Keystroke, Modifiers};
+use sheprd_client::protocol::{ClientKeyCode, ClientKeyKind, ClientPaneInputEvent};
 use std::collections::BTreeSet;
 
 /// The panes of one connection whose offer the status bar has announced.
@@ -12,6 +18,63 @@ use std::collections::BTreeSet;
 pub(crate) struct ResumeOfferState {
     generation: u64,
     announced: BTreeSet<String>,
+    /// The panes with something typed or pasted here since their last Return:
+    /// the command would be added to it.
+    lines: BTreeSet<String>,
+    /// The pane the drawn row is for.
+    pub(crate) row: Option<String>,
+}
+
+impl ResumeOfferState {
+    /// The state of connection `generation`; another one's panes are others.
+    fn of(&mut self, generation: u64) -> &mut Self {
+        if self.generation != generation {
+            *self = Self {
+                generation,
+                ..Default::default()
+            };
+        }
+        self
+    }
+
+    /// `input` went to its pane.
+    pub(crate) fn sent(&mut self, input: &GeneratedInput) {
+        let InputTarget::Pane(pane) = &input.destination.target else {
+            return;
+        };
+        let begun = match &input.event {
+            ClientPaneInputEvent::TextCommit(text) => !text.ends_with(['\r', '\n']),
+            // A shell keeps even its line breaks on the line.
+            ClientPaneInputEvent::Paste(_) => true,
+            ClientPaneInputEvent::Key { kind, .. } if *kind == ClientKeyKind::Release => return,
+            ClientPaneInputEvent::Key {
+                code, modifiers, ..
+            } => !ends_line(code, *modifiers),
+            ClientPaneInputEvent::Mouse { .. } => return,
+        };
+        if begun {
+            self.begun(&input.destination);
+        } else {
+            self.of(input.destination.generation).lines.remove(pane);
+        }
+    }
+
+    /// Something is on the line of the pane `at`.
+    pub(crate) fn begun(&mut self, at: &Destination) {
+        if let InputTarget::Pane(pane) = &at.target {
+            self.of(at.generation).lines.insert(pane.clone());
+        }
+    }
+}
+
+/// Return, or Ctrl-C, which gives a new prompt.
+fn ends_line(code: &ClientKeyCode, modifiers: u8) -> bool {
+    const CONTROL: u8 = 1 << 1;
+    match code {
+        ClientKeyCode::Enter => modifiers == 0,
+        ClientKeyCode::Char(c) => modifiers == CONTROL && c.eq_ignore_ascii_case(&'c'),
+        _ => false,
+    }
 }
 
 fn announcement(agent: Agent) -> String {
@@ -38,18 +101,20 @@ impl Smoke {
         let Some((pane, agent)) = self.resume_offer() else {
             return;
         };
-        let state = &mut self.shell.resume_offer;
-        let generation = self.terminal.link.generation;
-        if state.generation != generation {
-            *state = ResumeOfferState {
-                generation,
-                ..Default::default()
-            };
-        }
+        let state = self.shell.resume_offer.of(self.terminal.link.generation);
         if state.announced.insert(pane) {
             self.notifications.set_status(announcement(agent));
             cx.notify();
         }
+    }
+
+    /// The offer the menu draws now. A tap accepts this pane's and no other's.
+    pub(crate) fn resume_row(&mut self) -> Option<Agent> {
+        let offer = self.resume_offer();
+        let state = self.shell.resume_offer.of(self.terminal.link.generation);
+        let (pane, agent) = offer.unzip();
+        state.row = pane;
+        agent
     }
 
     /// The menu's row: types the agent's command into the pane it was
@@ -61,11 +126,28 @@ impl Smoke {
         };
         self.handoff.resume_typing();
         self.refresh_terminal_input();
+        let generation = self.terminal.link.generation;
+        let state = self.shell.resume_offer.of(generation);
+        if state.row.as_ref() != Some(&pane) {
+            // The focus moved after the row was drawn.
+            self.terminal.live.status = "Not resumed: another pane has the focus".into();
+            return;
+        }
+        if state.lines.contains(&pane) || self.handoff.preparing {
+            self.terminal.live.status = "Not resumed: clear the terminal's line first".into();
+            return;
+        }
         let input = &self.terminal.input;
         let here = input.destination.as_ref().is_some_and(
             |destination| matches!(&destination.target, InputTarget::Pane(id) if *id == pane),
         );
-        if !here || !input.ready || !input.composition.text.is_empty() || input.requires_gesture() {
+        if !here
+            || !input.ready
+            || !input.composition.text.is_empty()
+            || input.requires_gesture()
+            || input.held_until_tap().is_some()
+            || input.holds_size()
+        {
             self.terminal.live.status = "Not resumed: tap the terminal first".into();
             return;
         }
