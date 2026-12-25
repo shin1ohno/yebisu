@@ -168,6 +168,9 @@ fn looks_empty(text: &str) -> bool {
 /// line may have somebody's text on it already.
 const ANSWER: Duration = Duration::from_secs(3);
 
+/// The panes whose prompt is kept.
+const PANES: usize = 64;
+
 /// A Ctrl-C this iPad sent, until the shell's new line shows.
 #[derive(Debug)]
 struct Asked {
@@ -212,6 +215,10 @@ impl Prompts {
         } else if line.row > asked.before.row && !line.text.is_empty() {
             self.asked = None;
             if line.clear {
+                if self.seen.len() >= PANES && !self.seen.contains_key(pane) {
+                    // Another Ctrl-C there makes it known again.
+                    self.seen.pop_first();
+                }
                 self.seen.insert(pane.to_owned(), line.text);
             }
         }

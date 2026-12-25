@@ -355,6 +355,27 @@ fn issue_288_a_line_that_goes_on_above_the_pane_is_not_a_prompt() {
     assert!(Prompts::default().check("p", &line).is_err());
 }
 
+/// Panes come and go for days on one connection.
+#[test]
+fn issue_288_the_known_prompts_are_bounded() {
+    let now = Instant::now();
+    let mut prompts = Prompts::default();
+    let after = [ROBBY, ZSH_NEXT, ROBBY];
+    let names: Vec<String> = (0..PANES + 5).map(|n| format!("p{n}")).collect();
+    for name in &names {
+        prompts.cleared(name, line(&[ROBBY]), now);
+        prompts.observe(name, || Some(line(&after)), now);
+        assert_eq!(prompts.check(name, &line(&after)), Ok(()), "{name}");
+        assert!(prompts.seen.len() <= PANES);
+    }
+    // A pane known already does not push another one out.
+    let kept = prompts.seen.len();
+    let last = &names[names.len() - 1];
+    prompts.cleared(last, line(&[ROBBY]), now);
+    prompts.observe(last, || Some(line(&after)), now);
+    assert_eq!(prompts.seen.len(), kept);
+}
+
 /// Another connection's panes are others, whatever their names.
 #[test]
 fn issue_288_a_known_prompt_stays_with_its_connection() {
