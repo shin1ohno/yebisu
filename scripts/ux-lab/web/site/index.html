@@ -29,7 +29,8 @@ button:focus-visible,label:focus-within,a:focus-visible{outline:3px solid var(--
 .bar{display:flex;align-items:center;gap:8px 18px;padding:4px 10px 10px;flex-wrap:wrap}
 .bar strong{font-size:17px;margin-inline-end:auto}
 .bar .n{font-variant-numeric:tabular-nums;font-size:22px;font-weight:700;line-height:1}.bar small{font-size:13px;color:#a9b2bf;margin-inline-start:4px}
-.glass{position:relative;height:min(1032px,calc(100dvh - 150px));min-height:520px;border-radius:14px;overflow:hidden;background:#101419}
+.bar .short{flex-basis:100%;margin:0;color:#e8ecf3;font-size:14px}
+.glass{position:relative;height:min(1032px,calc(100dvh - 112px));min-height:520px;border-radius:14px;overflow:hidden;background:#101419}
 .glass iframe{position:absolute;inset:0;width:100%;height:100%;border:0}
 .cover{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:16px;text-align:center;padding:20px;background:#101419}
 .cover img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:0 0;opacity:.34}.cover>:not(img){position:relative}
@@ -61,6 +62,9 @@ ul{margin:10px 0 0;padding-inline-start:1.2em}li+li{margin-top:6px}
 .shots{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:24px;margin-top:22px}
 figure{margin:0}figure img{width:100%;border-radius:12px;display:block;border:1px solid var(--line)}figcaption{font-size:15px;margin-top:8px}
 .state{background:var(--panel)}
+.scroll{overflow-x:auto;margin-top:20px}table{border-collapse:collapse;width:100%;min-width:560px;font-size:16px}
+th,td{text-align:end;padding:10px 0 10px 20px;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums;white-space:nowrap}
+th{font-size:14px;color:var(--soft);font-weight:500}th:first-child,td:first-child{text-align:start;padding-inline-start:0;white-space:normal;width:100%}tr.here td{font-weight:700}
 .foot{font-size:14px;color:var(--soft);padding-block:24px 40px}
 @media(max-width:700px){.jobs{grid-template-columns:1fr}.jobs button{min-height:52px}.stage.both{grid-template-columns:1fr}.need li{grid-template-columns:1fr}.glass{height:calc(100dvh - 120px)}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
@@ -80,6 +84,7 @@ figure{margin:0}figure img{width:100%;border-radius:12px;display:block;border:1p
   <ol id="needList"></ol>
   <div class="ask" id="ask"></div><p class="saved" id="saved" role="status"></p>
 </div></section>
+<section><div class="wrap"><h2 id="nightTitle"></h2><p id="nightNote"></p><div class="scroll"><table id="night"></table></div></div></section>
 <section class="state"><div class="wrap"><h2 id="nowTitle"></h2><div class="two" id="now"></div></div></section>
 <section><div class="wrap"><h2>画面の違い</h2><div class="shots" id="shots"></div></div></section>
 <div class="wrap foot"><p id="foot"></p></div>
@@ -90,9 +95,9 @@ import { CONTENT } from './content.js';
 const $ = id => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids.filter(k => k != null)); return e; };
 const JOBS = {
-  one: { name: '1体に気づいて答える', hint: '50体のうち1体が質問します', rule: 'しばらくすると、どこかの1体が質問します。見つけて答えてください。テストや一覧などの確認は許可（1）、削除や強制上書きは断る（3）です。', count: 1, until: 'answered' },
-  ten: { name: '10体を続けて片付ける', hint: '10体が同時に待っています', rule: '10体が待っています。全員に答えてください。テストや一覧などの確認は許可（1）、削除や強制上書きは断る（3）です。', count: 10, until: 'answered' },
-  failed: { name: '失敗した3体を見る', hint: '朝の確認のつもりで', rule: '50体のうち3体が失敗しています。見つけて、1体ずつ端末を開いてください。', count: 3, until: 'opened' } };
+  one: { name: '1体に気づいて答える', hint: '50体のうち1体が質問します', rule: 'しばらくすると、どこかの1体が質問します。見つけて答えてください。テストや一覧などの確認は許可（1）、削除や強制上書きは断る（3）です。', count: 1, until: 'answered', short: '確認やテストは 1、削除や上書きは 3' },
+  ten: { name: '10体を続けて片付ける', hint: '10体が同時に待っています', rule: '10体が待っています。全員に答えてください。テストや一覧などの確認は許可（1）、削除や強制上書きは断る（3）です。', count: 10, until: 'answered', short: '確認やテストは 1、削除や上書きは 3' },
+  failed: { name: '失敗した3体を見る', hint: '朝の確認のつもりで', rule: '50体のうち3体が失敗しています。見つけて、1体ずつ端末を開いてください。', count: 3, until: 'opened', short: '失敗した3体の端末を開く' } };
 const DESIGNS = { old: { name: '今の画面', design: null }, new: { name: '新しい案', design: CONTENT.challenger.design } };
 const store = { get(k, d) { try { return JSON.parse(localStorage.getItem('yebisu-' + k)) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem('yebisu-' + k, JSON.stringify(v)); } catch {} } };
 let results = store.get('results', []), answers = store.get('answers', {}), job = 'one', both = false, runs = [], db = null, me = null;
@@ -138,7 +143,9 @@ const keep = () => store.set('results', results.map(({ touches, ...r }, i) => i 
 function pad(which) {
   const time = el('span', { className: 'n', textContent: '0.0' }), taps = el('span', { className: 'n', textContent: '0' }), left = el('span', { className: 'n', textContent: String(JOBS[job].count) });
   const glass = el('div', { className: 'glass' }), cover = el('div', { className: 'cover' });
-  const box = el('div', { className: 'pad' }, el('div', { className: 'bar' }, el('strong', { textContent: DESIGNS[which].name }), el('span', {}, time, el('small', { textContent: '秒' })), el('span', {}, taps, el('small', { textContent: 'タップ' })), el('span', {}, el('small', { textContent: '残り ' }), left)), glass);
+  const box = el('div', { className: 'pad' }, el('div', { className: 'bar' }, el('strong', { textContent: DESIGNS[which].name }), el('span', {}, time, el('small', { textContent: '秒' })), el('span', {}, taps, el('small', { textContent: 'タップ' })), el('span', {}, el('small', { textContent: '残り ' }), left), el('small', { className: 'short', textContent: JOBS[job].short })), glass);
+  // All of the app must be on the screen: a design may have its buttons at the lower edge.
+  const whole = () => box.scrollIntoView({ block: 'start' });
   const run = { which, box, state: 'idle' };
   const show = (...kids) => { cover.replaceChildren(el('img', { src: CONTENT.posters[which], alt: '' }), ...kids); if (!cover.isConnected) glass.append(cover); };
   run.offer = () => {
@@ -149,7 +156,7 @@ function pad(which) {
   };
   run.stop = () => { clearInterval(run.clock); removeEventListener('message', run.hear); run.frame?.remove(); run.state = 'idle'; };
   run.start = async () => {
-    run.stop(); run.state = 'loading';
+    run.stop(); run.state = 'loading'; whole();
     const fill = el('i'), note = el('p', { textContent: 'アプリを読み込んでいます（初回だけ約' + Math.round(CONTENT.files.reduce((s, f) => s + f[1], 0) / 1e6) + 'MB）' });
     show(note, el('div', { className: 'meter' }, fill));
     const round = mine(which).length, { fleet, marks } = makeFleet(job, round + 1), tally = { tap: 0, key: 0, scroll: 0, wrong: 0, stray: 0 }, reached = new Set(), touches = record();
@@ -161,7 +168,7 @@ function pad(which) {
       if (data.type === 'error' && !began) fail('このブラウザーでは起動できませんでした（' + data.message + '）。Safari か Chrome の新しい版で試してください。');
       if (data.type === 'error' && began && run.state === 'running' && /unreachable|RuntimeError|memory access/.test(data.message)) fail('アプリが止まりました（' + data.message + '）。この回の記録は残しません。');
       if (data.type === 'ready') note.textContent = '5台のホストにつないでいます';
-      if (data.type === 'connected' && !began) { cover.remove(); run.frame.focus(); began = epoch(); touches.start(began); run.state = 'running'; run.clock = setInterval(() => tick(), 100); }
+      if (data.type === 'connected' && !began) { cover.remove(); whole(); run.frame.focus(); began = epoch(); touches.start(began); run.state = 'running'; run.clock = setInterval(() => tick(), 100); }
       if (data.type === 'touch' && began) { tally[data.kind]++; taps.textContent = tally.tap + tally.key; touches.add(data.at, data.kind, data.x, data.y, data.name); }
       if (data.type === 'log') for (const e of data.entries) {
         const at = data.zero + e.at * 1000; // when it happened, not when it was told
@@ -215,6 +222,9 @@ async function save(r) { try { if (db) await db.collection('results').add(r); } 
 async function saveAnswers() { if (!db) return say('この端末に保存しました。'); say('保存しています'); try { await db.doc('answers/owner').set({ ...answers, at: new Date().toISOString() }); say('保存しました。次の夜の実験から使います。'); } catch (e) { say('この端末には保存しましたが、送れませんでした。'); } }
 
 // What is known now.
+const cell = (tag, text) => el(tag, { textContent: text }), ratio = r => r == null ? '—' : r.toFixed(2);
+$('nightTitle').textContent = CONTENT.night.title; $('nightNote').textContent = CONTENT.night.note;
+$('night').replaceChildren(el('thead', {}, el('tr', {}, ...['案', '時間', 'タップとキー', 'やり切れた条件'].map(t => cell('th', t)))), el('tbody', {}, ...CONTENT.night.rows.map(r => el('tr', { className: r.here ? 'here' : '' }, cell('td', r.name + (r.here ? '（このページの新しい案）' : '')), cell('td', ratio(r.time)), cell('td', ratio(r.taps)), cell('td', r.done)))));
 $('nowTitle').textContent = CONTENT.now.title;
 $('now').replaceChildren(...CONTENT.now.parts.map(p => el('div', {}, el('h3', { textContent: p.title }), el('ul', {}, ...p.items.map(t => el('li', { textContent: t }))))));
 $('shots').replaceChildren(...CONTENT.shots.map(s => el('figure', {}, el('img', { src: s.src, alt: s.text, loading: 'lazy' }), el('figcaption', { textContent: s.text }))));
