@@ -7,7 +7,7 @@ from bench import BenchError, say
 from herdr1_host import POPUP
 from keyboard import Keyboard
 from screen import Screen
-from suite import languages_of
+from suite import by_touch, languages_of
 
 SPACES = {"one": [("work", ["alpha", "beta"])], "two": [("home", ["gamma"])]}
 # After a touch a person looks before typing on.
@@ -28,7 +28,6 @@ class Player:
         self.open = []
         self.fields = []
         self.faults = []
-        self.copied = False  # Another app copied something, so the first paste may be asked about.
         self.step = "launch"
 
     # Before and after
@@ -53,7 +52,7 @@ class Player:
             machine.reset(SPACES[machine.name.removeprefix("qa-")])
         self.bench.write_state([self.one, self.two])
         self.bench.set_sources([layouts.SOURCES[language][0] for language in self.languages])
-        self.bench.launch()
+        self.bench.launch(self.environment())
         start = self.scenario.get("start", "A")
         self.bench.wait("terminal A is on the screen", lambda state: self.shows("A", state), limit=45)
         if start != "A":
@@ -61,6 +60,17 @@ class Player:
             self.bench.wait(f"terminal {start} is on the screen", lambda state: self.shows(start, state))
         time.sleep(1.0)
         self.log.clear()
+
+    def environment(self):
+        """What the app is told beyond the usual. iPadOS asks before it hands over what another app copied, and the
+        Simulator never shows the question; what the app itself copied needs none (test_build.py)."""
+        more = {step.partition(":")[2] for step in self.scenario["steps"]
+                if isinstance(step, str) and step.startswith("clipboard:")}
+        found = {"YEBISU_REAL_INPUT_COPY": text for text in more}
+        if by_touch(self.scenario):
+            # The Simulator counts the Mac's keyboard as attached, and the key band then stays away.
+            found["YEBISU_QA_KEY_BAND_SOFTWARE_ONLY"] = "1"
+        return found
 
     def shows(self, name, state):
         machine, address = self.terminal(name)
@@ -85,13 +95,15 @@ class Player:
     def look_at_field(self, name, wanted):
         """What the field shows, given time to get there."""
         surface, number = name.split(":")
+        right = wanted if isinstance(wanted, list) else [wanted]
         end = time.monotonic() + PATIENCE
         while True:
             text = self.screen.text_of(surface, int(number))
-            if text == wanted or time.monotonic() > end:
+            if text in right or time.monotonic() > end:
                 break
             time.sleep(0.2)
-        self.fields.append({"field": name, "expected": wanted, "shows": text, "at": self.step})
+        self.fields.append({"field": name, "expected": wanted, "shows": text, "right": text in right,
+                            "at": self.step})
 
     def settle(self):
         """Until nothing has arrived for a while."""
@@ -116,16 +128,16 @@ class Player:
         """What is wrong, in words; empty when the scenario passed."""
         problems = list(self.faults)
         arrived = self.arrived()
-        expected = {name: received.joined(items) for name, items
-                    in self.scenario["expect"].get("terminals", {}).items()}
+        expected = self.scenario["expect"].get("terminals", {})
         for name in sorted(set(arrived) | set(expected)):
-            wanted, got = expected.get(name, []), arrived.get(name, [])
-            if wanted != got:
-                right = got and received.settled(got) == received.settled(wanted)
+            wanted, got = received.joined(expected.get(name, [])), arrived.get(name, [])
+            if not received.allows(wanted, got):
+                settled = received.settled(got)
+                right = got and any(settled == received.settled(one) for one in received.choices(wanted))
                 problems.append(f"{name} received {received.shown(got)}, expected {received.shown(wanted)}"
                                 + ("; a line editor would show it right" if right else ""))
         for look in self.fields:
-            if look["shows"] != look["expected"]:
+            if not look["right"]:
                 shown = "is not there" if look["shows"] is None else f"shows {look['shows']!r}"
                 problems.append(f"{look['field']} {shown}, expected {look['expected']!r} ({look['at']})")
         return problems
@@ -150,8 +162,6 @@ class Player:
     def acted_by_key(self, name):
         if name.startswith("open:"):
             self.opened_by_shortcut(name[5:])
-        elif name in ("paste", "command-v") and self.copied:
-            self.screen.allow_paste()
 
     def opened(self, surface):
         self.open.append(surface)
@@ -227,9 +237,8 @@ class Player:
             self.bench.wait(f"host {name} is on the screen", lambda state: self.shows(shown, state))
             self.look()
 
-    def do_clipboard(self, text):
-        self.bench.hands.ask("pasteboard", text=text)
-        self.copied = True
+    def do_clipboard(self, _):
+        """The app put the text there when it started (`prepare`)."""
 
     def do_menu(self):
         """The menu of the terminal, by a finger that stays."""
@@ -242,8 +251,6 @@ class Player:
 
     def do_menu_paste(self):
         self.screen.menu_item("Paste")
-        if self.copied:
-            self.screen.allow_paste()
         self.look()
 
     # The software keyboard
@@ -356,8 +363,6 @@ def play(bench, machines, log, scenario):
             player.finish()
         except BenchError as error:
             say("after", scenario["id"], error)
-    if player.copied and result["verdict"] != "pass":
-        bench.system_log(f"{scenario['id']}-pasteboard", time.monotonic() - started, "pasted", "tccd", "yebisu")
     result.update({"at": player.step, "arrived": player.arrived(), "fields": player.fields,
                    "seconds": round(time.monotonic() - started, 1)})
     return result

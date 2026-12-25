@@ -108,7 +108,7 @@ fn text_after_uikit_was_told_is_counted() {
 fn a_key_that_the_input_source_keeps_is_not_waited_for() {
     let mut core = core();
     compose_on(&mut core);
-    assert!(core.holds_press());
+    assert!(core.composes());
     see(&mut core, true, 1);
     see(&mut core, true, 0);
     core.sync(find(), &mut NoKeys);

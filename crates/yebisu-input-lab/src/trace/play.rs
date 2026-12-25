@@ -158,7 +158,7 @@ impl Player {
         }
         self.keys.begin(&entry.routes);
         let mut spelled = Spelled {
-            unasked: self.core.holds_press(),
+            composes: self.core.composes(),
             ..Spelled::default()
         };
         let mut told = true;

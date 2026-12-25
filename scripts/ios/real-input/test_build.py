@@ -7,6 +7,7 @@
 Three kinds of edits, none in the code that takes keys or text:
 
 - a launch with YEBISU_REAL_INPUT opens the saved connection as a person's launch does; other QA launches do not;
+  with YEBISU_REAL_INPUT_COPY the app puts that text on the clipboard first;
 - `qa.state` gets `texts`: what every open text field shows, by surface;
 - controls that had no QA identifier get one, so that a touch can find them.
 
@@ -90,6 +91,12 @@ COMMON = (
     ("launch_restore.rs", '''        && qa_environment(std::env::vars_os()''',
      '''        && std::env::var_os("YEBISU_REAL_INPUT").is_none()
         && qa_environment(std::env::vars_os()'''),
+    ("launch_restore.rs", '''        self.launch.phase = Phase::Loading;
+''', '''        if let Ok(text) = std::env::var("YEBISU_REAL_INPUT_COPY") {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+        }
+        self.launch.phase = Phase::Loading;
+'''),
     ("shell/sidebar/view.rs", '''        (_, "forward-qa") =>''',
      f'''        (_, "qa-one") => {MARK}("qa.input.host.one", "qa-one"),
         (_, "qa-two") => {MARK}("qa.input.host.two", "qa-two"),

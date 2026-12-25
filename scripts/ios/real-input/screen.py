@@ -182,13 +182,6 @@ class Screen:
         x, y, width, height = self.element(label)["frame"]
         self.touch_at(x + width / 2, y + height / 2)
 
-    def allow_paste(self):
-        """The first time iPadOS asks whether the app may read what another app copied; a person allows it."""
-        answer = self.bench.hands.ask("allow", labels=["Allow Paste", "Allow"], limit=1.5)
-        if answer.get("alert"):
-            raise BenchError(f"an alert nobody expected: {answer['alert']}")
-        return bool(answer.get("answered"))
-
     def dismiss_menu(self):
         x, y, width, _ = self.bench.state()["frames"][TERMINAL]
         self.touch_at(x + width * 0.8, y + 30)
@@ -217,6 +210,11 @@ class Screen:
             x, y, width, height = frame or self.soft.find(key)
         except ProbeError as error:
             raise BenchError(str(error)) from error
+        self.touch_at(x + width / 2, y + height / 2)
+
+    def band_key(self, name):
+        """A key of the band above the software keyboard: UIKit's own bar, so not among the app's controls."""
+        x, y, width, height = self.element(name)["frame"]
         self.touch_at(x + width / 2, y + height / 2)
 
     def hide_keyboard(self):

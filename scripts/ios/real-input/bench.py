@@ -7,7 +7,6 @@ from importlib import util
 import json
 import os
 from pathlib import Path
-import select
 import shutil
 import subprocess
 import sys
@@ -43,24 +42,6 @@ def say(*words):
 def run(*command, check=True, **options):
     say("$", *command)
     return subprocess.run([str(word) for word in command], check=check, text=True, **options)
-
-
-class Keys(HidTyper):
-    """The key sender. Its answers are read here because the probe's reader waits for the pipe although a line may
-    already be in Python's buffer, which happens when many keys are sent as one block."""
-    pending = b""
-
-    def _line(self, limit):
-        source = self.process.stdout.fileno()
-        end = time.monotonic() + limit
-        while b"\n" not in self.pending:
-            ready, _, _ = select.select([source], [], [], max(0, end - time.monotonic()))
-            data = os.read(source, 65536) if ready else b""
-            if not data:
-                raise ProbeError(f"simkeys gave no answer (exit {self.process.poll()})")
-            self.pending += data
-        line, self.pending = self.pending.split(b"\n", 1)
-        return line.decode(errors="replace").strip()
 
 
 class Hands:
@@ -109,6 +90,10 @@ class Bench:
         self.tool = self.out.parent / "simkeys"
         run("xcrun", "--sdk", "macosx", "clang", "-fobjc-exceptions", "-framework", "Foundation", "-o", self.tool,
             PROBE / "hid/simkeys.m")
+        self.watcher = self.out.parent / "watch.dylib"
+        run("xcrun", "--sdk", "iphonesimulator", "clang", "-fobjc-arc", "-dynamiclib", "-target",
+            "arm64-apple-ios26.0-simulator", "-framework", "UIKit", "-framework", "QuartzCore", "-o", self.watcher,
+            HERE / "watch/Watch.m")
 
     def boot(self, app):
         spec = util.spec_from_file_location("ci_smoke", HERE.parent / "ci-smoke.py")
@@ -160,7 +145,7 @@ class Bench:
             except (ProbeError, BenchError):
                 time.sleep(2)
         try:
-            self.keys = Keys(self.tool, self.device, dict(os.environ))
+            self.keys = HidTyper(self.tool, self.device, dict(os.environ))
         except ProbeError as error:
             raise BenchError(str(error)) from error
 
@@ -185,8 +170,8 @@ class Bench:
         record = {"version": 1, "selected": open_ones[0], "others": open_ones[1:]}
         (state / "yebisu-connections.json").write_text(json.dumps(record))
 
-    def launch(self):
-        self.hands.ask("launch", env=ENVIRONMENT)
+    def launch(self, more):
+        self.hands.ask("launch", env={**ENVIRONMENT, "DYLD_INSERT_LIBRARIES": str(self.watcher), **more})
 
     def state(self):
         """`qa.state`, or {} while there is none."""
@@ -208,13 +193,16 @@ class Bench:
         run("xcrun", "simctl", "io", self.device, "screenshot", self.out / f"{name}.png", check=False,
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
-    def system_log(self, name, seconds, *processes):
-        """What the system's own processes wrote, for example why a paste was refused."""
-        wanted = " OR ".join(f'process == "{process}"' for process in processes)
-        with (self.out / f"{name}.log").open("w") as stream:
-            run("xcrun", "simctl", "spawn", self.device, "log", "show", "--last", f"{int(seconds)}s", "--style",
-                "compact", "--info", "--debug", "--predicate", wanted, check=False, stdout=stream,
-                stderr=subprocess.STDOUT)
+    def callbacks(self, name):
+        """The file watch/Watch.m wrote since the launch, as `callbacks/NAME.jsonl`; None when there is none."""
+        source = self.container / "Documents/real-input-watch.jsonl"
+        if not source.is_file():
+            return None
+        target = self.out / "callbacks" / f"{name}.jsonl"
+        target.parent.mkdir(exist_ok=True)
+        shutil.copy(source, target)
+        source.unlink()
+        return target
 
     def keep_screen(self, name):
         """What was on the screen when a scenario did not pass: a picture, `qa.state` and the accessibility tree."""

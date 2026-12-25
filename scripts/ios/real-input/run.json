@@ -1,5 +1,5 @@
 {
   "suite": "scripts/ios/real-input/suites/public.json",
-  "builds": {"old": "2c5fd08", "new": "e47ff068389e95aa5dcb910642d7fd823e438da0"},
+  "builds": {"old": "2c5fd08"},
   "only": ""
 }

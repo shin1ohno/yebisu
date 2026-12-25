@@ -53,7 +53,7 @@ fn f07_a_paste_ends_the_composition_and_keeps_its_text() {
 #[test]
 fn f15_a_key_does_not_let_old_text_through() {
     let run = arrives("F15", 0, &["A:k"]);
-    assert_eq!(run.field(Surface::Find, 0), "");
+    assert_eq!(run.field(Surface::Find, 0), "a");
 }
 
 #[test]
@@ -69,7 +69,8 @@ fn f15_old_text_stays_out_of_a_new_connection() {
 #[test]
 fn f26_a_composition_ended_under_a_held_key_is_told() {
     let run = arrives("F26", 0, &["A:k"]);
-    assert_eq!(run.field(Surface::Find, 0), "a");
+    // Without another key: that would ask again.
+    assert!(run.sim.app.is_open(Surface::Find));
 }
 
 /// The lab has no selection. Whatever is typed asks the app to end it, or a

@@ -14,6 +14,7 @@ Every fact names its evidence: a recording in `scripts/ios/uikit-probe/recording
 | R3 sw-ja, R3 sw-ko, R3 sw-pinyin | `51584888838-switched-ja_JP-Romaji`, `-switched-ko_KR`, `-switched-zh_Hans-Pinyin`: the source was chosen by Control-Space, as a person does | the same run |
 | R4 hid, R4 touch | `51751921683-hid-stalls_dead-keys_held-places_deletes_soft-zhuyin`, `-touch-deletes` | 51751921683, commit fc469ca, 146 scenarios |
 | R5 hid | `51760804119-hid-taps_accents_dead-places` | 51760804119, commit f55812e, 73 scenarios |
+| R6 hid | `51780147783-hid-pending`: many keys at once, also typed into a `UITextField` of UIKit's own | 51780147783, commit ad34db2, 66 scenarios |
 
 `hid` means hardware key events sent through CoreSimulator, key-down and key-up separate; `touch` means the software
 keyboard. The view keeps its whole text unless a fact says otherwise. **Simulator only**: nothing here is about a
@@ -71,6 +72,18 @@ no key is pending.
 | F45 | A pair `selectionWillChange`, `selectionDidChange` WITHOUT a change drains and does not end a Japanese, Pinyin or Zhuyin composition (idle, between keys, keys pending: 9 of 9). A change with a proper `tell` afterwards still ends it (3 of 3). In Korean it closes the syllable (3 of 3). | R3 syllable E15.ja.selection.idle #13164-13310, E15.pinyin.selection.idle #15482-15621, E15.ko.selection.mid #10937-11082; R4 hid E15.zhuyin.selection.idle #47494-47668, E15.zhuyin.selection.pending #47844-48013 |
 | F46 | **Never send half a pair.** `textWillChange` or `selectionWillChange` alone drains and seems harmless, but afterwards even drain, change and tell does not end the composition: the old word moved into the new document, 4 of 4 in Japanese and Pinyin, and in Korean after `textWillChange`. | R3 syllable E15.ja.willText.then-place #14182-14333, E15.pinyin.willText.then-place #16458-16601, E15.ko.willText.then-place #11830-11985, E15.ja.willSelection.then-place #14770-14919 |
 | F60 | One view, a key held down in Japanese or Pinyin, a place change: told, its repeats STOP and nothing reaches the new place until another key is pressed (6 of 6: told once, drained first, or handed over). Not told, they go on in the new place (2 of 2). | R4 hid E22.ja.place.text #43356-43450, E22.pinyin.leave #43960-44052; E22.ja.place #43188-43355, E22.pinyin.place #43644-43777 |
+
+## Many keys at once, and Return behind them
+
+Four, six, eight and twelve letters came while the main thread slept 700 ms, in Japanese and Pinyin (R6, E26). UIKit
+hands over older letters inside later presses, so at most six were pending when the last press came.
+
+| # | Fact | Evidence |
+|---|---|---|
+| F72 | ONE `tell` delivers everything that is pending, in order: 1 to 6 letters, 40 of 40. A second `tell` in the same block brings nothing, 16 of 16. Afterwards comes only the candidate refresh in Japanese (`setMarkedText` with the same text, 215 to 459 ms later, 19 of 20); in Pinyin nothing. | R6 hid E26.ja.12.once #7360-7455, E26.ja.8.once-async #5554-5655, E26.pinyin.12.two-async #19235-19382 |
+| F73 | A second `tell` right behind one that delivered text does not reliably end the composition. Japanese went on, 8 of 8. Pinyin ended 4 of 8 times: the next Return then says `setMarkedText("")`, and the text is lost unless the app kept it. After one `tell` the composition went on 24 of 24 times. | R6 hid E26.ja.*.two*; E26.pinyin.8.two #16462, E26.pinyin.12.two-async #19519; went on: E26.pinyin.12.two #18697 |
+| F74 | **UIKit itself loses text when Return comes while Japanese letters are pending.** Inside Return's press it delivers the letters, then marks a converted text it had shown BEFORE them and commits that: k-a-k-i-k-u-k-e and Return gave 書き instead of 書きくけ. The same in UIKit's own `UITextField` when each press costs 60 ms. When all letters had arrived before Return, nothing was lost. | R6 hid custom view E26.ja.idle.none #11667-11673, E26.ja.busy.none #11057-11063; UIKit's field E26.ja.busy.native #11542-11547; right: E26.ja.idle.native #12131-12135 |
+| F75 | Return behind pending Pinyin letters does not commit. It marks the plain letters (`womendou`), and 50 ms later the composition is back (`wo men dou`); the next letter joins it, the next Return commits. The same in UIKit's own field, 2 of 2 each. | R6 hid E26.pinyin.idle.none #21919-21951, E26.pinyin.busy.native #21805-21811 |
 
 ## How compositions end
 

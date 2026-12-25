@@ -62,6 +62,9 @@ def detail(line):
     if event == "notification":
         return line["name"].replace("UIKeyboard", "").replace("Notification", "") + (
             f" {line['object']['identifier']}" if "object" in line else f" {line['frame']}")
+    if event.startswith("native."):
+        shown = "; ".join(key(press) for press in line.get("presses", []))
+        return shown or f"{line['string']!r} marked={line['marked']}"
     if event == "sent":
         return f"{line['string']!r} after {line['after']}"
     if event == "marker":

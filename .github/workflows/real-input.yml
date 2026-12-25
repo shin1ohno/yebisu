@@ -60,7 +60,7 @@ jobs:
     needs: plan
     name: play (${{ matrix.build.name }})
     runs-on: xcode-27
-    timeout-minutes: 110
+    timeout-minutes: 150
     strategy:
       fail-fast: false
       matrix:
@@ -83,13 +83,15 @@ jobs:
         with:
           name: real-input-suite
           path: target/real-input
-      # A build of one commit never changes, so it is made once.
+      # A build of one commit never changes, so it is made once. Release, as the app is used: a debug build stalls for
+      # longer than the key repeat delay, and keys repeat that nobody held. No Cargo cache holds that profile, and one
+      # of its own would push main's entries out, so a new commit is built from nothing.
       - name: The app of this commit, if it was built before
         id: app
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: target/real-input-app
-          key: real-input-app-v1-${{ matrix.build.commit }}-${{ needs.plan.outputs.preparation }}-xcode-27.2
+          key: real-input-app-v1-${{ matrix.build.commit }}-${{ needs.plan.outputs.preparation }}-release-xcode-27.2
       - name: The app's source
         if: steps.app.outputs.cache-hit != 'true'
         uses: actions/checkout@v4
@@ -97,40 +99,17 @@ jobs:
           ref: ${{ matrix.build.commit }}
           path: target/real-input-source
           persist-credentials: false
-      - name: Cargo cache key
-        if: steps.app.outputs.cache-hit != 'true'
-        id: cargo
-        run: echo "xcode=$({ xcodebuild -version || echo unknown; } | shasum -a 256 | cut -c1-16)" >> "$GITHUB_OUTPUT"
-      # main's simulator-smoke job saves this entry (ci.yml); it is only read here.
-      - name: Compiled dependencies of main
-        if: steps.app.outputs.cache-hit != 'true'
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-            ~/.cargo/git/db/
-            target/debug/deps/
-            target/debug/build/
-            target/debug/.fingerprint/
-            target/aarch64-apple-ios/debug/deps/
-            target/aarch64-apple-ios/debug/build/
-            target/aarch64-apple-ios/debug/.fingerprint/
-            target/aarch64-apple-ios-sim/debug/deps/
-            target/aarch64-apple-ios-sim/debug/build/
-            target/aarch64-apple-ios-sim/debug/.fingerprint/
-          key: cargo-v1-${{ runner.os }}-${{ runner.arch }}-simulator-smoke-${{ hashFiles('rust-toolchain.toml') }}-xcode-${{ steps.cargo.outputs.xcode }}-${{ hashFiles('Cargo.lock') }}-${{ hashFiles('Cargo.toml', 'crates/*/Cargo.toml', '.cargo/config.toml') }}
-          restore-keys: |
-            cargo-v1-${{ runner.os }}-${{ runner.arch }}-simulator-smoke-${{ hashFiles('rust-toolchain.toml') }}-xcode-${{ steps.cargo.outputs.xcode }}-
       - name: Build the app
         if: steps.app.outputs.cache-hit != 'true'
         env:
           CARGO_TARGET_DIR: ${{ github.workspace }}/target
+        shell: bash
         run: |
           python3 scripts/ios/real-input/test_build.py target/real-input-source
           cd target/real-input-source
           python3 "$GITHUB_WORKSPACE/scripts/guarded.py" rustup show active-toolchain
-          app=$(python3 "$GITHUB_WORKSPACE/scripts/guarded.py" bash scripts/ios/bundle.sh --package yebisu --bin yebisu | tail -1)
+          app=$(python3 "$GITHUB_WORKSPACE/scripts/guarded.py" bash scripts/ios/bundle.sh \
+            --release --package yebisu --bin yebisu | tail -1)
           mkdir -p "$GITHUB_WORKSPACE/target/real-input-app"
           ditto "$app" "$GITHUB_WORKSPACE/target/real-input-app/yebisu.app"
       - name: Keep the app for the next run
@@ -138,7 +117,7 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: target/real-input-app
-          key: real-input-app-v1-${{ matrix.build.commit }}-${{ needs.plan.outputs.preparation }}-xcode-27.2
+          key: real-input-app-v1-${{ matrix.build.commit }}-${{ needs.plan.outputs.preparation }}-release-xcode-27.2
       - name: Install xcodegen
         run: brew install xcodegen
       - name: Play the scenarios
@@ -148,7 +127,7 @@ jobs:
           ONLY: ${{ needs.plan.outputs.only }}
         run: >-
           python3 -u scripts/guarded.py python3 -u scripts/ios/real-input/run.py --app target/real-input-app/yebisu.app
-          --build "$NAME" --commit "$COMMIT" --suite target/real-input/suite.json --only "$ONLY" --minutes 55
+          --build "$NAME" --commit "$COMMIT" --suite target/real-input/suite.json --only "$ONLY" --minutes 75
           --out target/real-input/evidence
       - name: Upload the evidence
         if: always()

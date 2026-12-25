@@ -31,7 +31,8 @@ class SuiteTest(unittest.TestCase):
             language=["ja", "en"], surface="find", host="herdr1", start="B", pace="fast", about="x",
             steps=["press:k", "lift:k", "switch-source", "key:control-shift-t", "press:open:find", "wait:200", "popup",
                    {"field": "find:0", "shows": "k"}, "switch-source:ja", "open:hosts", "tap-field:1"],
-            expect={"terminals": {"A": ["か", {"key": "return"}, {"paste": "x"}]}, "fields": {"hosts:1": ""}})), [])
+            expect={"terminals": {"A": ["か", {"key": "return"}, {"paste": "x"}, {"one-of": ["a", "b"]}]},
+                    "fields": {"hosts:1": ""}})), [])
 
     def test_each_mistake_is_named_with_its_place(self):
         for words, change in (
@@ -41,6 +42,8 @@ class SuiteTest(unittest.TestCase):
                 ("the en keyboard has no key for に", {"steps": ["type:に"]}),
                 ("one scenario uses either", {"steps": ["soft:a", "type:a"]}),
                 ("the en software keyboard has no key for さ", {"steps": ["soft:さ"]}),
+                ("one scenario has one `clipboard:`", {"steps": ["clipboard:a", "clipboard:b"]}),
+                ("a list of the strings that are right", {"steps": [{"field": "search:0", "shows": ["a"]}]}),
                 ("no shortcut opens 'rename'", {"steps": ["press:open:rename"]}),
                 ("takes nothing after it", {"steps": ["drop:now"]}),
                 ("needs `\"host\": \"herdr1\"`", {"steps": ["open:find"]}),

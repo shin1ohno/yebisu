@@ -74,25 +74,6 @@ final class Hands: XCTestCase {
         case "press":
             point(command).press(forDuration: command["hold"] as? Double ?? 1)
             return [:]
-        case "pasteboard":
-            UIPasteboard.general.string = command["text"] as? String ?? ""
-            return [:]
-        case "allow":
-            // The question the system asks over the app, for example before it hands over another app's copy.
-            let labels = command["labels"] as? [String] ?? []
-            let end = Date().addingTimeInterval(command["limit"] as? Double ?? 1.5)
-            repeat {
-                for root in [springboard, app] {
-                    let alert = root.alerts.firstMatch
-                    guard alert.exists else { continue }
-                    for label in labels where alert.buttons[label].exists {
-                        alert.buttons[label].tap()
-                        return ["answered": label]
-                    }
-                    return ["answered": "", "alert": alert.label]
-                }
-            } while Date() < end
-            return ["answered": NSNull()]
         case "tree":
             return tree(command["springboard"] as? Bool == true ? springboard : app,
                         keyboardOnly: command["keyboard"] as? Bool ?? false)

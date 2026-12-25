@@ -18,11 +18,13 @@ A scenario is (name, input source, steps). Steps are words:
   @trace                  every run loop activity, and the call stack of every press
   @queries                every question UIKit asks, with the answer
   @consume:all            the view inserts plain characters itself and keeps the press from UIKit (App: Consume)
+  @native                 UIKit's own text field takes the keyboard (App/NativeField.swift)
   @keep:nothing           what the document still answers after a commit (App: Keep), as a terminal would
   @pick:日本               a touch on the candidate with this label
   @tree                   keeps the element tree
   @wait:500               milliseconds
 """
+from pending import KEPT, PENDING, RETURNS
 from stalls import ACCENTS, DEAD_KEYS, DEAD_PLACES, DELETES, HELD_PLACES, STALLS, TAPS, TOUCH_DELETES
 
 JA, KANA, PINYIN, ZHUYIN, KO = "ja_JP-Romaji", "ja_JP-Kana", "zh_Hans-Pinyin", "zh_Hant-Zhuyin", "ko_KR"
@@ -312,6 +314,9 @@ GROUPS = {
     "hangul": [*HANGUL_TYPED, *HANGUL_ENDED],
     "syllable": SYLLABLE,
     "stalls": STALLS,
+    "pending": PENDING,
+    "returns": RETURNS,
+    "kept": KEPT,
     "taps": TAPS,
     "dead-keys": DEAD_KEYS,
     "dead-places": DEAD_PLACES,

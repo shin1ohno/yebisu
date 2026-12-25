@@ -89,8 +89,8 @@ pub struct Spelled {
     pub new: Vec<char>,
     /// What stood in the range a callback names.
     pub replaced: String,
-    /// A press that goes down now is UIKit's, and the app is not asked.
-    pub unasked: bool,
+    /// A press that goes down now is for the composition.
+    pub composes: bool,
     /// The requests the host answered, and the terminals they led to.
     pub answers: Vec<(u64, Term)>,
 }
@@ -183,6 +183,8 @@ pub struct Judge {
     keys_down: usize,
     /// A key went down and the app did not get it yet.
     pressed: bool,
+    /// One went down in a composition, and nobody was asked about it yet.
+    unasked: bool,
     down: Vec<Down>,
     /// The places shown since the last key went down. On a Mac herdr-uikit
     /// keeps a Control chord behind typed text, so the app gets it later.
@@ -314,6 +316,13 @@ impl Judge {
 
     /// Follows the cursor.
     fn look(&mut self, call: &Call, stage: &Stage) {
+        if std::mem::take(&mut self.unasked)
+            && !matches!(call.word, Word::Down(_) | Word::ImePress(_))
+        {
+            // UIKit has it.
+            self.busy = true;
+            self.pending += 1;
+        }
         let cursor = stage.cursor();
         if self.window.last() != Some(&cursor) {
             // A key that UIKit has can always bring more.
@@ -359,11 +368,8 @@ impl Judge {
         match call.word {
             Word::See(responder, keys) => {
                 if keys.get() > self.keys_down {
-                    if call.spelled.unasked {
-                        // UIKit has it, and the app is not asked.
-                        self.busy = true;
-                        self.pending += 1;
-                    }
+                    // Unless the app is asked about it next.
+                    self.unasked = call.spelled.composes;
                     self.pressed = true;
                     self.chord = vec![cursor];
                 }

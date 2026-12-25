@@ -93,6 +93,9 @@ pub struct Token {
     /// The program wanted releases when it was typed.
     pub release: bool,
     pub undone: Undone,
+    /// It was typed for a field that a job holds. The field says no to it, or
+    /// takes it once the job is done.
+    pub asks: bool,
     /// It is to stand in one character with the letter before it.
     pub joins: bool,
 }
@@ -133,6 +136,10 @@ pub struct Ghost {
     pub due: Vec<Due>,
     /// Something typed has no terminal any more, and nothing was said yet.
     pub unsaid: bool,
+    /// A job holds the fields of this surface, which show these texts.
+    pub held: Option<(Surface, Vec<String>)>,
+    /// A field said in this step that it does not take something.
+    pub declined: bool,
     /// A refusal was said in this step.
     pub said: bool,
     /// The program wants releases now.
@@ -227,6 +234,11 @@ impl Ghost {
     }
 
     pub fn typed_with(&mut self, what: What, spot: Option<Spot>, control: bool) {
+        let held = self.is_held(spot);
+        if held && what == What::Erase {
+            // It deletes nothing.
+            return;
+        }
         let replaces = matches!(what, What::Char(_) | What::Erase);
         if let Some(at) = self.selected.iter().position(|one| Some(*one) == spot)
             && replaces
@@ -238,7 +250,10 @@ impl Ghost {
                 }
             }
         }
-        let state = if spot.is_some() {
+        let asks = held && matches!(what, What::Char(_));
+        let state = if asks {
+            State::Loose
+        } else if spot.is_some() {
             State::Open
         } else {
             State::Void
@@ -250,6 +265,7 @@ impl Ghost {
             control,
             composes: false,
             undone: Undone::No,
+            asks,
             joins: false,
             // A character has no release.
             release: self.asks && (control || matches!(what, What::Key(_))),
@@ -322,6 +338,7 @@ impl Ghost {
 
     /// The person was told that something did not arrive.
     pub fn refused(&mut self, why: &str) {
+        self.declined |= why.ends_with("_field");
         // A field that does not take a character is another matter.
         if ["_terminal_gone", "_switch_failed", "_no_cursor"]
             .iter()
@@ -367,6 +384,25 @@ impl Ghost {
         self.moved.retain(|spot| !of(spot));
         self.selected.retain(|spot| !of(spot));
         self.due.retain(|due| !due.spot.as_ref().is_some_and(of));
+    }
+
+    /// A job begins with the text of `surface`, which is `texts`. That does
+    /// not change until it is done.
+    pub fn hold(&mut self, surface: Surface, texts: Vec<String>) {
+        self.held = Some((surface, texts));
+        for token in &mut self.tokens {
+            let there = matches!(token.spot, Some(Spot::Field(of, _)) if of == surface);
+            if there && token.state == State::Open && matches!(token.what, What::Char(_)) {
+                token.state = State::Loose;
+                token.asks = true;
+            }
+        }
+        self.word = Word::Unknown;
+    }
+
+    fn is_held(&self, spot: Option<Spot>) -> bool {
+        let of = |(held, _): &(Surface, Vec<String>)| matches!(spot, Some(Spot::Field(surface, _)) if surface == *held);
+        self.held.as_ref().is_some_and(of)
     }
 
     /// The person takes back what `text` names.
@@ -553,6 +589,7 @@ impl Ghost {
                 control: false,
                 composes: false,
                 undone: Undone::No,
+                asks: false,
                 joins: false,
                 release: false,
             });
@@ -702,6 +739,14 @@ impl Ghost {
             }
         }
         let said = std::mem::take(&mut self.said);
+        let declined = std::mem::take(&mut self.declined);
+        if let Some((surface, texts)) = &self.held {
+            let shown = fields.iter().filter(|((of, _), _)| of == surface);
+            if !shown.map(|(_, text)| text).eq(texts) {
+                // The job read another text than the field has.
+                faults.push(Fault::Misrouted);
+            }
+        }
         for ((surface, field), text) in fields {
             self.check_field(Spot::Field(*surface, *field), text, way, faults);
         }
@@ -717,7 +762,7 @@ impl Ghost {
             .map(|token| token.spot)
             .collect();
         let mut kept = Vec::new();
-        for token in std::mem::take(&mut self.tokens) {
+        for mut token in std::mem::take(&mut self.tokens) {
             let keep = match (token.what, token.state) {
                 _ if token.is_a_place() => taken.contains(&token.spot),
                 // Keys and pastes are either sent or in the input code; the
@@ -727,7 +772,17 @@ impl Ghost {
                 // `check_field` decided on these.
                 (What::Char(_), State::Landed) => true,
                 (What::Char(char), State::Void | State::Loose) => {
-                    way.held.contains(char) || shows(fields, token.spot, char)
+                    let landed = shows(fields, token.spot, char);
+                    if token.asks && landed && token.state == State::Loose {
+                        // The job is done, and the letter is one like any other.
+                        token.asks = false;
+                        token.state = State::Landed;
+                    }
+                    let there = way.held.contains(char) || landed;
+                    if token.asks && !there && !declined && token.state == State::Loose {
+                        faults.push(Fault::Silent);
+                    }
+                    there
                 }
                 (What::Char(char), State::Open) => {
                     let held = way.held.contains(char) || (char == PASTED && !way.quiet);

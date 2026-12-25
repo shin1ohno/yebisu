@@ -40,8 +40,11 @@ reaches another; if its target is gone it is refused with a static reason.
    nothing until it is pressed again.
 2. A hardware key that types a plain character is sent from the press itself.
    UIKit is not asked, so no late callback exists for it. UIKit gets the press
-   only when the input source composes, or when there is marked text at the
-   cursor (`Core::holds_press`). A field for digits never asks UIKit; wide
+   only when the input source composes, or for a composition at the cursor.
+   The core hears of every key first, also in a composition: a Return behind
+   letters that are on their way, or a key behind a Delete that may empty the
+   composition, waits in the core, because UIKit loses it or them (F74, F75).
+   A field for digits never asks UIKit; wide
    digits from the software keyboard become plain ones.
 3. UIKit edits the document of one place, the front. It is the place that
    shows the cursor, except after a place change while UIKit can still have
@@ -95,8 +98,9 @@ of key listeners, all at the root of the window.
   If `drains` says no, a composition goes on here and telling UIKit would end
   it (F9).
 - herdr-uikit asks `marked_text_range` to decide where a press goes. While a
-  press is being routed, the app answers with nothing unless
-  `Core::holds_press`; UIKit's own questions get the document's range.
+  press is being routed the app answers that nothing is marked, so that the
+  core hears of every key and passes on what is for the composition. UIKit's
+  own questions get the document's range.
 - The caret a person sets in a field, or a name selected to be replaced, is
   `Core::select_in`; `Core::select` is UIKit's caret.
 - What the terminal shows at the cursor is `Core::waiting`: text and its
@@ -245,7 +249,7 @@ ones left out.
 |---|---|
 | `sync` | what changed, then `shown`: `gone`, `expected:r1`, `pending:t1`, `live:t1`; `surfaces:n` (n stay open), `surface:s1:f1` (`f1` has the cursor), `field:f1:digits:off`; `answer:r1:t2`, `owed:r1`, `reach:t1` (each with `:off`), `options:acrn` (Option is Alt, Command is Control, releases, a Mac) |
 | `key_down`, repeat, `key_up`, `tap` | `key:`, `again:`, `up`, `tap:` with a class, `/` and modifiers `csamf`, and `:h0` or `:w0` for the key at that place among those held or waiting. Behind the class: `~` a letter without its text, or a key with one; `^` it types something else than its name, as an accent on it (`^2`: two characters); `^^` the accent that waits, so the dead key again; `^+` that accent and then what the key is for |
-| `ime_press`, latches | `ime`, `latch:c`, `unlatch`. `keeps:2` is `keep_syllables`, in the lab only. A press that UIKit gets unasked (`holds_press`) shows only as `see` |
+| `ime_press`, latches | `ime`, `latch:c`, `unlatch`. `keeps:2` is `keep_syllables`, in the lab only. A press in a composition that the app is not asked about shows only as `see` |
 | `insert`, `mark`, `unmark`, `select` | `insert:RANGE:TEXT`, `mark:RANGE:TEXT:SELECTION`, `unmark`, `select:RANGE`. A range is `-`, `marked`, `back2` (before the caret) or `3+2` (start and length) |
 | `observe`, `inactive` | `see:KEYS` and `:away` if not first responder, `inactive`. A look that changes nothing leaves no word |
 | the block of `AskQuiet` | `drains`, `quiet`, `tells`. What UIKit delivers because it is told stands behind the answer that tells it |

@@ -11,6 +11,7 @@ from what the documentation suggests. It contains no yebisu code and no Rust.
 | `hid/simkeys.m` | Hardware key events through CoreSimulator, with separate key-down and key-up |
 | `scenarios.py` | What is typed and what the app does in between, in one line per scenario |
 | `stalls.py` | The scenarios with a sleeping main thread, dead keys and held keys |
+| `pending.py` | Many keys pending at once, also typed into UIKit's own field (`App/NativeField.swift`) |
 | `recordings/` | The runs that `docs/uikit-facts.md` cites |
 | `run.py` | Builds, boots a new Simulator, runs the scenarios, collects the evidence |
 | `report.py` | Turns a JSONL file into a readable list per scenario |

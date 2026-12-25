@@ -283,7 +283,7 @@ impl<T: Clone + PartialEq> Tape<T> {
                 self.unanswered = core.marker && core.coming.iter().any(types);
             }
             Word::See(responder, keys) => {
-                if core.holds_press() && keys.get() > core.native.keys_down {
+                if core.composes() && keys.get() > core.native.keys_down {
                     // UIKit has this press without asking.
                     self.unanswered = false;
                 }
@@ -425,6 +425,8 @@ impl<T: Clone + PartialEq> Core<T> {
             accent,
             native: _,
             pressed,
+            unasked,
+            given_first,
             owed,
             deaf,
             refused,
@@ -448,7 +450,16 @@ impl<T: Clone + PartialEq> Core<T> {
                 .into_iter()
                 .all(String::is_empty)
             && ![
-                *stale, *ended, *syllable, *pressed, *deaf, *marker, *drained, *moving,
+                *stale,
+                *ended,
+                *syllable,
+                *pressed,
+                *unasked,
+                *given_first,
+                *deaf,
+                *marker,
+                *drained,
+                *moving,
             ]
             .contains(&true)
     }
@@ -456,7 +467,7 @@ impl<T: Clone + PartialEq> Core<T> {
     /// `observe` would change nothing and ask for nothing. It can say no
     /// where that is so all the same.
     pub(crate) fn knows(&self, native: Native) -> bool {
-        let steady = native == self.native && !self.pressed;
+        let steady = native == self.native && !self.pressed && !self.unasked && !self.given_first;
         let ended =
             native.responder || (self.over.is_empty() && !self.syllable && !self.has_open_word());
         let lifted = native.keys_down > 0 || (self.held.is_empty() && self.outbox.len() == 0);
