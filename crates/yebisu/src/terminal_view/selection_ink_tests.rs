@@ -264,3 +264,35 @@ fn issue_357_the_selected_glyph_and_its_underline_are_painted_readable(cx: &mut 
         assert_eq!(lines, [own.into(), readable.into()]);
     });
 }
+
+/// A block recolours its own columns on each row, both halves of a wide
+/// character at its edge included, and nothing between them.
+#[test]
+fn issue_357_a_block_recolors_only_its_own_columns() {
+    use crate::terminal_view::selection_shape::Shape;
+    let theme = Theme::default();
+    let dark = |symbol: &str| CellData {
+        fg: PALETTE | 8,
+        ..cell(symbol)
+    };
+    let mut rows = Vec::new();
+    for symbols in [["a", "b", "c", "d", "e"], ["a", "日", "", "d", "e"]] {
+        rows.extend(symbols.map(dark));
+    }
+    let mut frame = row(rows);
+    (frame.width, frame.height) = (5, 2);
+    let selection = crate::handoff::Selection {
+        frame: Arc::new(frame.clone()),
+        anchor: (2, 0),
+        end: (3, 1),
+        dragging: false,
+    };
+    let highlights = Shape::block_highlights(&selection);
+    let inks = Inks::new(&frame, &highlights, &whole(&frame), &theme);
+    let own = cell_colors(&dark("x"), &theme).0;
+    assert_ne!(own, theme.foreground);
+    let readable: Vec<usize> = (0..10)
+        .filter(|&index| inks.of(index, &frame.cells[index], &theme) == theme.foreground)
+        .collect();
+    assert_eq!(readable, [2, 3, 6, 7, 8]);
+}

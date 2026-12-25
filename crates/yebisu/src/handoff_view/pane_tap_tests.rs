@@ -15,8 +15,12 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "pane_tap_tests/finger.rs"]
+mod finger;
 #[path = "pane_tap_tests/held.rs"]
 mod held;
+#[path = "pane_tap_tests/second_press.rs"]
+mod second_press;
 
 fn focused(this: &Smoke) -> Option<usize> {
     let tab = this.core_tabs().into_iter().find(|tab| tab.active)?;

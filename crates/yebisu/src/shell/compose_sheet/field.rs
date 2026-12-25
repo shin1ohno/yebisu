@@ -331,6 +331,15 @@ impl ComposeField {
             }
             return true;
         }
+        // The chords of `Input::line_edit`, which the other fields have.
+        if keystroke.modifiers.control
+            && keystroke.modifiers.number_of_modifiers() == 1
+            && let Some(edit) = self.composer.editor().control_key(key)
+        {
+            let extend = false;
+            self.update(Msg::Key { key: edit, extend }, window, cx);
+            return true;
+        }
         // Return, Escape and the arrows belong to an open composition.
         if self.composer.view().marked.is_some() || keystroke.modifiers.control {
             return false;
@@ -365,6 +374,11 @@ impl ComposeField {
             }
             ("a", true, _) => {
                 self.update(Msg::SelectAll, window, cx);
+                return true;
+            }
+            ("z", true, _) => {
+                let msg = if extend { Msg::Redo } else { Msg::Undo };
+                self.update(msg, window, cx);
                 return true;
             }
             ("c", true, _) => {

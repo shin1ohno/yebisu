@@ -43,6 +43,7 @@ fn fixture() -> Result<Fixture, Box<dyn std::error::Error>> {
         height: 600.,
         cell_width: 8.,
         cell_height: 16.,
+        scale: 1.,
         focus_only: false,
         margin: Default::default(),
     }));

@@ -1,6 +1,6 @@
 //! An input or text area as the runner last published it. It is drawn here;
 //! typing into it needs the line to the runner.
-use crate::mod_view::{Error, Result};
+use crate::mod_view::{Error, Result, markdown::hidden};
 use std::{collections::BTreeMap, ops::Range, sync::Arc};
 use yebisu_mod_wire as wire;
 
@@ -86,7 +86,8 @@ impl Field {
         };
         let selected = at(selection.start)..at(selection.end);
         let shown = if text.is_empty() {
-            placeholder.into()
+            // What is typed is the person's and stays as it is.
+            hidden::shown(placeholder).into()
         } else if masked {
             text.chars().map(|_| DOT).collect::<String>().into()
         } else {

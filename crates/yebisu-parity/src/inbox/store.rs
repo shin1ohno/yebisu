@@ -149,7 +149,8 @@ impl Inbox {
     /// The same daemon is listed under `to` from now on: another address of
     /// one machine. What is known of its agents, and what was read, moves
     /// over, so nothing is news or unread twice. A list `to` that is connected
-    /// knows it already. Call it before the first list from `to`.
+    /// knows its agents already, and takes only the marks it lacks: one of the
+    /// two may be from the last run. Call it before the next list from `to`.
     pub fn hand_over(&mut self, from: &str, to: &str, herdr: Herdr, epoch: &str) -> Vec<Effect> {
         if from == to || epoch.is_empty() || !named(to) {
             return Vec::new();
@@ -185,7 +186,9 @@ impl Inbox {
             );
             let there = |key: &AgentKey| key.herdr == herdr && key.host == to;
             self.agents.retain(|key, _| !there(key));
-            save |= self.marks.retain(|mark| !there(&mark.key));
+            save |= self
+                .marks
+                .retain(|mark| !there(&mark.key) || mark.epoch == epoch);
             for (key, mut agent) in moved {
                 let key = AgentKey {
                     host: to.to_owned(),
@@ -195,7 +198,7 @@ impl Inbox {
                 self.agents.insert(key, agent);
             }
         }
-        save |= self.marks.rename(from, to, herdr, epoch, !there);
+        save |= self.marks.rename(from, to, herdr, epoch, known && !there);
         done(Vec::new(), save)
     }
 

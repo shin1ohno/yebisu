@@ -9,6 +9,7 @@ mod field;
 mod host_files;
 mod lines;
 mod media;
+mod old_drafts;
 mod photos;
 mod send;
 pub(crate) mod services;
@@ -16,12 +17,14 @@ mod view;
 
 pub(crate) use field::ComposeField;
 use field::FieldEvent;
+use old_drafts::{HERDR_2, key_host};
+pub(crate) use view::SECOND_TAP;
 
 use crate::{
     app::Smoke,
     find::closing_press::ClosingPress,
     handoff::Payload,
-    shell::{HerdrKind, herdr2_frame::ConnectionKey, sidebar::agent_icon::AgentIcon},
+    shell::{herdr2_frame::ConnectionKey, sidebar::agent_icon::AgentIcon},
     terminal::InputTarget,
     terminal_input::Destination,
 };
@@ -36,8 +39,6 @@ pub(crate) const LABEL: &str = "Compose";
 pub(crate) const SHORTCUT: &str = "⌘E";
 /// How long a tap waits for the pane that comes into view.
 const PANE_WAIT_MS: u64 = 3_000;
-/// The start of a draft's host name when it is for Herdr 2.
-const HERDR_2: &str = "2:";
 const NO_TERMINAL: &str = "Compose needs a connected terminal";
 
 /// The open sheet, the drafts and the message on its way.
@@ -61,12 +62,14 @@ pub(crate) struct ComposeState {
     keys: Option<Subscription>,
     /// How high the sheet's parts were in the last frame.
     drawn: view::Drawn,
-    /// When a tap sent or closed the sheet.
+    /// When a tap sent or closed the sheet, or opened it with a quote.
     gone: Option<Instant>,
     /// The shortcut came, and nobody took it yet.
     shortcut: bool,
     /// Compose was tapped at this time, while the pane changed.
     wanted: Option<u64>,
+    /// Old drafts made room: the sheet opens with the next frame.
+    reopen: bool,
 }
 
 struct OpenSheet {
@@ -159,13 +162,10 @@ impl Smoke {
 
     /// The draft of the terminal in front belongs to its host and pane.
     fn compose_key(&self, target: &Target) -> DraftKey {
-        let connection = ConnectionKey::of(&self.terminal);
-        let kind = match connection.kind {
-            HerdrKind::Herdr1 => "1:",
-            HerdrKind::Herdr2 => HERDR_2,
-        };
+        let ConnectionKey { host, kind } = ConnectionKey::of(&self.terminal);
+        let session = self.terminal.core.as_ref().map(|core| core.name());
         DraftKey {
-            host: format!("{kind}{}", connection.host),
+            host: key_host(kind, &host, session),
             target: target.target.clone(),
         }
     }
@@ -233,6 +233,7 @@ impl Smoke {
         self.find_open_retry = None;
         self.retire_find(cx);
         self.shell.compose.wanted = None;
+        self.shell.compose.gone = None;
         if self.terminal.open && self.terminal.navigating.is_some() {
             // The message is for the pane that comes, not for the one that goes.
             self.shell.compose.wanted = Some(self.compose_now(cx));
@@ -248,6 +249,11 @@ impl Smoke {
         let program = self.compose_program(&destination);
         let composer = match self.shell.compose.desk.open(&key, program.agent) {
             Ok(composer) => composer,
+            Err(yebisu_parity::Error::Full(_)) => {
+                self.ask_about_old_drafts();
+                cx.notify();
+                return;
+            }
             Err(error) => {
                 self.notifications.set_status(format!("Compose: {error}"));
                 cx.notify();
@@ -285,6 +291,10 @@ impl Smoke {
 
     /// Opens the sheet for a tap that came while the pane changed.
     fn open_wanted_compose(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.shell.compose.reopen) {
+            self.drop_unused_photos(cx);
+            return self.open_compose(window, cx);
+        }
         let Some(since) = self.shell.compose.wanted else {
             return;
         };
@@ -385,9 +395,15 @@ impl Smoke {
         if let Some(key) = field.read(cx).ended_by() {
             return self.hold_closing_key(key, window);
         }
+        self.ignore_second_tap(cx);
+    }
+
+    /// For a moment nothing takes a tap: it is the second one of a double tap,
+    /// and what it was for is not there any more.
+    pub(crate) fn ignore_second_tap(&mut self, cx: &mut Context<Self>) {
         self.shell.compose.gone = Some(cx.background_executor().now());
         cx.spawn(async |weak, cx| {
-            cx.background_executor().timer(view::SECOND_TAP).await;
+            cx.background_executor().timer(SECOND_TAP).await;
             let _ = weak.update(cx, |_, cx| cx.notify());
         })
         .detach();
@@ -432,7 +448,7 @@ impl Smoke {
             cx.notify();
             return;
         };
-        if now.saturating_duration_since(asked) < view::SECOND_TAP {
+        if now.saturating_duration_since(asked) < SECOND_TAP {
             // A double tap did not read the question.
             return;
         }

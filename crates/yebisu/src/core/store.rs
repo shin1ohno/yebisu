@@ -1,5 +1,6 @@
 //! Persist tab layouts per host and named Herdr 2 session.
 use super::pane_tree::{Axis, Node};
+use crate::settings::pictures::Switch;
 use sheprd_backend::TerminalId;
 use std::{
     collections::HashSet,
@@ -140,6 +141,8 @@ pub(super) struct Workspace {
     pub migrated: Option<u64>,
     /// Whose size the drawn tab has. Never saved.
     pub keep: super::keep::Keep,
+    /// Whether terminals attach with pictures. A setting, not saved here.
+    pub pictures: Switch,
 }
 
 /// The iPad's own view of the `herdr-app` document (#144 decision 11): the

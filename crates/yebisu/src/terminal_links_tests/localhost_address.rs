@@ -32,6 +32,40 @@ fn only_an_address_of_the_machine_itself_is_loopback() {
     }
 }
 
+/// A browser reads these as 127.0.0.1 or 0.0.0.0, which on the iPad is the
+/// iPad and the forwards of every other host.
+#[test]
+fn an_address_a_browser_reads_as_the_machine_itself_is_loopback_too() {
+    for host in [
+        "127.1",
+        "127.0.1",
+        "0",
+        "0x7f.1",
+        "0X7F000001",
+        "2130706433",
+        "0177.0.0.01",
+        "127.0.0.1.",
+        "[::ffff:127.0.0.1]",
+        "[::ffff:0:0]",
+    ] {
+        assert_eq!(port(&format!("http://{host}:3000/a")), Some(3000), "{host}");
+    }
+    for host in [
+        "1",
+        "128.1",
+        "127.0.0.0.1",
+        "127.0.0.256",
+        "127.16777216",
+        "127..1",
+        "0x.example",
+        "127.1.example",
+        "08.1",
+        "[::ffff:192.168.0.2]",
+    ] {
+        assert_eq!(port(&format!("http://{host}:3000/a")), None, "{host}");
+    }
+}
+
 #[test]
 fn the_rest_of_the_address_stays_as_shown() {
     for (url, expected) in [

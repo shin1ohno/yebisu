@@ -260,6 +260,13 @@ impl Smoke {
         self.sync_mod_region();
     }
 
+    /// The mod in the dock or over the terminal, while it is there.
+    pub(super) fn docked_mod(&self) -> Option<&ModViewState> {
+        let wants = matches!(self.shell.fit.mod_regions.m2, ModSlot::Wants(_));
+        let panels = &self.shell.mod_panels;
+        (wants && (panels.fits || panels.over)).then_some(&self.shell.mod_view)
+    }
+
     /// Asks the layout for M2 while a mod is open there.
     fn sync_mod_region(&mut self) {
         let shown = &self.shell.mod_view;
@@ -461,16 +468,23 @@ impl Smoke {
     }
 }
 
+/// What the app calls the copy `id` of a mod, everywhere.
+pub(super) fn mod_label(name: Option<&str>, id: &str) -> String {
+    let label = plain_name(name.unwrap_or(id));
+    let label = label.trim();
+    // The blank Braille pattern is a letter, and nothing is seen of it.
+    if label.chars().all(|c| c.is_whitespace() || c == '\u{2800}') {
+        "Mod".into()
+    } else {
+        label.to_owned()
+    }
+}
+
 fn entry(state: &ModViewState, open: bool, room: bool) -> ModEntry {
     let name = state.scene.as_ref().and_then(|scene| scene.source.name());
-    let label = plain_name(name.unwrap_or(&state.id));
     ModEntry {
         id: state.id.clone(),
-        label: if label.trim().is_empty() {
-            "Mod".into()
-        } else {
-            label
-        },
+        label: mod_label(name, &state.id),
         off: state.off,
         open: open && !state.off,
         shown: open && !state.off && room,

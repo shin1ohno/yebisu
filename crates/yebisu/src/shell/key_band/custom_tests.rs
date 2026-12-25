@@ -475,3 +475,28 @@ fn issue_1502_a_copy_chord_of_the_bar_copies_the_selection(cx: &mut TestAppConte
         down(ClientKeyCode::Char('c'), CTRL | SHIFT)
     );
 }
+
+/// A host whose prefix is Control-J, given to the input method on the
+/// keyboard: the bar's Prefix key is still the way to it.
+#[gpui::test]
+fn issue_1128_the_prefix_key_works_when_the_prefix_is_control_j(cx: &mut TestAppContext) {
+    let (view, cx, replies) = docked_terminal(cx);
+    view.update(cx, |app, _| {
+        app.actions.herdr_prefix = true;
+        app.terminal.input.options.control_j_ime = true;
+        app.actions
+            .host_keys
+            .set_test_config(&app.terminal, "[keys]\nprefix = \"ctrl+j\"\n");
+    });
+    let armed = |view: &Entity<Smoke>, cx: &mut VisualTestContext| {
+        view.read_with(cx, |app, _| app.actions.host_keys.armed())
+    };
+    press_row_key(&view, cx, "prefix");
+    assert!(armed(&view, cx), "the bar's Prefix key did nothing");
+    // The prefix twice sends it once, as in Herdr.
+    press_row_key(&view, cx, "prefix");
+    assert_eq!(received(&replies), down(ClientKeyCode::Char('j'), CTRL));
+    assert!(!armed(&view, cx));
+    cx.simulate_keystrokes("enter");
+    assert_eq!(received(&replies), down(ClientKeyCode::Enter, 0));
+}

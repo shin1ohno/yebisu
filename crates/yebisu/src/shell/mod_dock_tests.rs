@@ -16,6 +16,8 @@ use std::time::{Duration, Instant};
 mod gallery;
 #[path = "mod_dock_tests/input.rs"]
 mod input;
+#[path = "mod_dock_tests/key_order.rs"]
+mod key_order;
 #[path = "mod_dock_tests/loading.rs"]
 mod loading;
 #[path = "mod_dock_tests/look.rs"]

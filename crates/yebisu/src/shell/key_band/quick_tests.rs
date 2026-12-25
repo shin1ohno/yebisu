@@ -13,10 +13,13 @@ use std::{
     time::{Duration, Instant},
 };
 
-type Replies = Receiver<ClientMessage>;
+pub(super) type Replies = Receiver<ClientMessage>;
 
 /// A connected terminal in a window `width` wide, without any keyboard.
-fn bare(cx: &mut TestAppContext, width: f32) -> (Entity<Smoke>, &mut VisualTestContext, Replies) {
+pub(super) fn bare(
+    cx: &mut TestAppContext,
+    width: f32,
+) -> (Entity<Smoke>, &mut VisualTestContext, Replies) {
     let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
     cx.simulate_resize(size(px(1376.), px(1032.)));
     let (client, replies) =
@@ -31,11 +34,11 @@ fn bare(cx: &mut TestAppContext, width: f32) -> (Entity<Smoke>, &mut VisualTestC
     (view, cx, replies)
 }
 
-fn bounds(cx: &mut VisualTestContext, id: &'static str) -> gpui::Bounds<Pixels> {
+pub(super) fn bounds(cx: &mut VisualTestContext, id: &'static str) -> gpui::Bounds<Pixels> {
     cx.debug_bounds(id).unwrap_or_else(|| panic!("no {id}"))
 }
 
-fn tap(cx: &mut VisualTestContext, at: Point<Pixels>) {
+pub(super) fn tap(cx: &mut VisualTestContext, at: Point<Pixels>) {
     touch(cx, 7, TouchPhase::Started, at);
     touch(cx, 7, TouchPhase::Ended, at);
     cx.run_until_parked();
@@ -43,7 +46,7 @@ fn tap(cx: &mut VisualTestContext, at: Point<Pixels>) {
 
 /// The next pane input that arrives. Input that found the connection's queue
 /// full waits for the app's next poll, which nothing else runs here.
-fn arrived(
+pub(super) fn arrived(
     view: &Entity<Smoke>,
     cx: &mut VisualTestContext,
     replies: &Replies,
@@ -67,7 +70,7 @@ fn arrived(
 
 /// Every pane input that has arrived when `esc` arrives after it. Input waits
 /// for a frame of a new size, so that comes first.
-fn sent(
+pub(super) fn sent(
     view: &Entity<Smoke>,
     cx: &mut VisualTestContext,
     replies: &Replies,
@@ -486,6 +489,131 @@ fn the_compact_rows_keys_need_no_focus_without_a_keyboard(cx: &mut TestAppContex
     press(cx, "key-band-ctrl");
     press(cx, "key-band-esc");
     assert_eq!(arrived(&view, cx, &replies), down(ClientKeyCode::Esc, 2));
+}
+
+/// Taps the compact row's key with the element `id`, which is put first there.
+fn tap_row_key(view: &Entity<Smoke>, cx: &mut VisualTestContext, id: &'static str) {
+    use yebisu_parity::key_rows::{Edit, Entry, KeyRows, Surface, Zone, catalog};
+    let mut rows = KeyRows::default();
+    let name = id.trim_start_matches("key-band-");
+    let entry = Entry::Builtin(catalog::id_of(name).unwrap_or_else(|| panic!("no {name}")));
+    let edit = Edit::Move {
+        surface: Surface::Compact,
+        entry,
+        zone: Zone::Keys,
+        index: 0,
+    };
+    rows.apply(edit).unwrap_or_else(|error| panic!("{error}"));
+    view.update(cx, |app, cx| {
+        app.shell.frame.key_rows = rows.into();
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let at = bounds(cx, id).center();
+    tap(cx, at);
+}
+
+/// The Herdr prefix is a key as the others of the compact row: without a
+/// keyboard it needs no focus either, and the key after it belongs to it.
+#[gpui::test]
+fn the_compact_rows_prefix_key_needs_no_focus_without_a_keyboard(cx: &mut TestAppContext) {
+    let config = "[keys]\nprefix = 'ctrl+a'\nnew_tab = 'prefix+tab'\n";
+    let (view, cx, replies) = bare(cx, 340.);
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    let herdr_style = |cx: &mut VisualTestContext, on: bool| {
+        view.update_in(cx, |app, window, cx| {
+            app.actions.herdr_prefix = on;
+            app.actions.host_keys.set_test_config(&app.terminal, config);
+            app.focus.focus(window, cx);
+        });
+        cx.run_until_parked();
+    };
+    let focused = |cx: &mut VisualTestContext| {
+        cx.update(|window, app| view.read(app).terminal_focus.is_focused(window))
+    };
+    // With the iPad's own shortcuts it is the host's prefix, sent as it is.
+    herdr_style(cx, false);
+    assert!(!focused(cx), "fixture");
+    tap_row_key(&view, cx, "key-band-prefix");
+    assert_eq!(
+        arrived(&view, cx, &replies),
+        down(ClientKeyCode::Char('a'), 2)
+    );
+    // With Herdr's it waits for its second key, and says so.
+    herdr_style(cx, true);
+    tap_row_key(&view, cx, "key-band-prefix");
+    assert!(cx.debug_bounds("prefix-pending").is_some(), "not armed");
+    tap_row_key(&view, cx, "key-band-tab");
+    assert!(cx.debug_bounds("prefix-pending").is_none(), "still armed");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        view.update(cx, |app, cx| app.poll_terminal(cx));
+        match replies.recv_timeout(Duration::from_millis(20)) {
+            Ok(ClientMessage::ClientShellEndpointRequest { request, .. }) => {
+                assert!(request.contains("tab.create"), "{request}");
+                break;
+            }
+            Ok(ClientMessage::ClientShellPaneInput { events, .. }) => {
+                panic!("the terminal got {events:?}")
+            }
+            _ => assert!(Instant::now() < deadline, "no new tab"),
+        }
+    }
+    assert!(!focused(cx), "the prefix raised the keyboard");
+}
+
+/// Only the prefix that was pressed without the focus waits without it: a
+/// later one of a focused terminal ends when the focus goes.
+#[gpui::test]
+fn a_later_prefix_of_a_focused_terminal_ends_with_the_focus(cx: &mut TestAppContext) {
+    let (view, cx, _replies) = bare(cx, 340.);
+    let focus = |cx: &mut VisualTestContext, terminal: bool| {
+        view.update_in(cx, |app, window, cx| {
+            app.actions.herdr_prefix = true;
+            let config = "[keys]\nprefix = 'ctrl+a'\n";
+            app.actions.host_keys.set_test_config(&app.terminal, config);
+            let focus = if terminal {
+                app.terminal_focus.clone()
+            } else {
+                app.focus.clone()
+            };
+            focus.focus(window, cx);
+        });
+        cx.run_until_parked();
+    };
+    let armed =
+        |cx: &mut VisualTestContext| view.read_with(cx, |app, _| app.actions.host_keys.armed());
+    focus(cx, false);
+    tap_row_key(&view, cx, "key-band-prefix");
+    assert!(armed(cx), "fixture");
+    tap_row_key(&view, cx, "key-band-esc");
+    assert!(!armed(cx), "Escape gives it up");
+    focus(cx, true);
+    cx.simulate_keystrokes("ctrl-a");
+    cx.run_until_parked();
+    assert!(armed(cx), "fixture: a hardware key");
+    focus(cx, false);
+    assert!(!armed(cx));
+}
+
+/// A sheet over the terminal ends a prefix that was pressed without the
+/// focus, as it does one that a focused terminal waits with.
+#[gpui::test]
+fn a_prefix_without_focus_ends_when_a_sheet_opens(cx: &mut TestAppContext) {
+    let (view, cx, _replies) = bare(cx, 340.);
+    view.update_in(cx, |app, window, cx| {
+        app.actions.herdr_prefix = true;
+        app.focus.focus(window, cx);
+    });
+    cx.run_until_parked();
+    tap_row_key(&view, cx, "key-band-prefix");
+    let armed =
+        |cx: &mut VisualTestContext| view.read_with(cx, |app, _| app.actions.host_keys.armed());
+    assert!(armed(cx), "fixture");
+    view.update_in(cx, |app, window, cx| app.begin_settings_modal(window, cx));
+    cx.run_until_parked();
+    assert!(!armed(cx));
 }
 
 /// Issue 2156: a finger is on the arrow key as the app leaves the screen (the

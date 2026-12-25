@@ -139,7 +139,8 @@ class WorkflowSelectionTests(unittest.TestCase):
             self.assertTrue(text.startswith(
                 f"    needs: changes\n    if: {condition}needs.changes.outputs.{name} == 'true'\n    runs-on: {runner}\n"), name)
         caches = ["if: github.event_name != 'pull_request'", "if: github.event_name == 'pull_request'"]
-        for text, conditions in ((linux, []), (check, caches), (mac_tests, caches)):
+        # After a failure the Mac job says why; those steps never run when the tests passed.
+        for text, conditions in ((linux, []), (check, caches), (mac_tests, [*caches, "if: failure()", "if: failure()"])):
             self.assertEqual([line.strip() for line in text.splitlines() if re.match(r"      (- |  )if:", line)], conditions)
             self.assertEqual(text.count("          ref: ${{ github.event.pull_request.head.sha || github.sha }}\n"), 1)
         for job in (linux, check, mac_tests):

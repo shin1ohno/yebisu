@@ -27,6 +27,7 @@ use gpui::{
     prelude::*, px, rgb,
 };
 use sheprd_client::Method;
+use yebisu_parity::compose::DraftKey;
 
 const CONFIRM_WIDTH: f32 = 300.;
 /// Why a close shown for a tab or terminal that is gone or changed is refused.
@@ -86,6 +87,9 @@ pub(crate) enum What {
     Tab { id: String, terminals: Vec<String> },
     /// One terminal: Herdr 1's pane id, Herdr 2's address.
     Terminal(String),
+    /// Compose drafts whose terminals are gone (`old_drafts.rs`). With none
+    /// the card only says why there is nothing to do.
+    Drafts(Vec<DraftKey>),
 }
 
 /// The connection a close was chosen on, as the control drew it.
@@ -351,6 +355,10 @@ impl Smoke {
                     }
                     HerdrKind::Herdr2 => self.try_core_command(CoreCommand::CloseTerminal(id)),
                 }
+            }
+            What::Drafts(keys) => {
+                self.delete_old_drafts(&keys);
+                Ok(())
             }
         }
     }
@@ -624,9 +632,10 @@ impl Smoke {
                 grid.origin.y + px(metric::SIDE),
             )
         });
-        let label = match ask.what {
-            What::Tab { .. } => "Close Tab",
-            What::Terminal(_) => "Close Terminal",
+        let label = match &ask.what {
+            What::Tab { .. } => Some("Close Tab"),
+            What::Terminal(_) => Some("Close Terminal"),
+            What::Drafts(keys) => (!keys.is_empty()).then_some("Delete Drafts"),
         };
         let card = div()
             .id("close-ask")
@@ -667,7 +676,7 @@ impl Smoke {
                         cx.notify();
                     })),
             )
-            .child(
+            .children(label.map(|label| {
                 button("close-ask-confirm", label, color::RED)
                     .children(crate::qa_ax::mark(
                         crate::qa_ax::ids::CLOSE_ASK_CONFIRM,
@@ -678,8 +687,8 @@ impl Smoke {
                             this.terminal.live.status = error.to_string();
                         }
                         cx.notify();
-                    })),
-            );
+                    }))
+            }));
         let layer =
             crate::front_layer::front_layer(card.into_any_element(), self.front_layers.clone());
         Some(

@@ -193,6 +193,7 @@ impl TerminalView {
         let geometry = self.geometry;
         let grid = geometry.grid;
         let assets = &self.live.surface_images;
+        let pictures = &self.live.pictures;
         let placements = &surface.graphics.placements;
         let main_highlights = if surface.popup.is_none() {
             highlights
@@ -253,6 +254,7 @@ impl TerminalView {
                     Some(PlacedImages {
                         placements,
                         images: assets,
+                        ready: pictures,
                         target: ImageTarget::Main,
                     }),
                     window,
@@ -294,7 +296,7 @@ impl TerminalView {
                         geometry.cell_width,
                         font,
                         main_highlights,
-                        assets,
+                        (assets, pictures),
                         slide.as_ref().filter(|slide| {
                             slide.pane_id == placement.pane.pane_id
                                 && slide.rect == placement.pane.inner_rect
@@ -324,6 +326,7 @@ impl TerminalView {
                     Some(PlacedImages {
                         placements,
                         images: assets,
+                        ready: pictures,
                         target: ImageTarget::Popup(&popup.terminal_id),
                     }),
                     window,

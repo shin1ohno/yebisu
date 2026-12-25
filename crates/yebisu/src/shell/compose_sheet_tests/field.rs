@@ -169,6 +169,65 @@ fn the_edit_keys_of_a_hardware_keyboard_edit(cx: &mut TestAppContext) {
     }
 }
 
+/// Command-Z in the message, from the keys that a person presses to what the
+/// agent gets.
+#[gpui::test]
+fn command_z_goes_back_in_the_message_and_never_to_a_sent_one(cx: &mut TestAppContext) {
+    let (view, cx, peer) = connected(cx, false);
+    let field = open(&view, cx);
+    press_return(&view, cx, false);
+    for word in ["fix", " ", "it"] {
+        for c in word.chars() {
+            type_text(&view, cx, &c.to_string());
+        }
+    }
+    for marked in ["ｋ", "かんじ", "漢字"] {
+        mark(&view, cx, marked);
+    }
+    // While the IME composes, its keys are not the field's.
+    cx.simulate_keystrokes("cmd-z");
+    assert_eq!(text(&view, cx), "fix it漢字");
+    type_text(&view, cx, "漢字");
+    for (keys, left) in [
+        ("cmd-z", "fix it"),
+        ("cmd-z", "fix "),
+        ("cmd-z", ""),
+        ("cmd-z", ""),
+        ("shift-cmd-z", "fix "),
+        ("shift-cmd-z", "fix it"),
+        ("cmd-a", "fix it"),
+        ("cmd-x", ""),
+        ("cmd-z", "fix it"),
+        ("shift-cmd-z", ""),
+        ("cmd-z", "fix it"),
+    ] {
+        cx.simulate_keystrokes(keys);
+        assert_eq!(text(&view, cx), left, "after {keys}");
+    }
+    let selected = field.read_with(cx, |field, _| field.composer().editor().selected());
+    assert_eq!(selected, 0..6, "the selection comes back");
+    // The text that UIKit asks for is the one that is shown.
+    let known = cx.update(|window, cx| {
+        field.update(cx, |field, cx| {
+            field.text_for_range(0..100, &mut None, window, cx)
+        })
+    });
+    assert_eq!(known.as_deref(), Some("fix it"));
+
+    cx.simulate_keystrokes("cmd-enter");
+    assert_eq!(peer.wait(&view, cx, 1), ["paste:fix it"]);
+    settle(&view, cx);
+    open(&view, cx);
+    cx.simulate_keystrokes("cmd-z");
+    cx.simulate_keystrokes("shift-cmd-z");
+    assert_eq!(text(&view, cx), "");
+    assert_eq!(
+        peer.received(&view, cx),
+        [""; 0],
+        "the terminal got the keys"
+    );
+}
+
 #[gpui::test]
 fn issue_1983_a_selection_that_the_system_sets_is_replaced(cx: &mut TestAppContext) {
     let (view, cx, _peer) = connected(cx, false);
@@ -223,4 +282,116 @@ fn no_terminal_edit_policy_covers_the_message_field(cx: &mut TestAppContext) {
     assert_eq!(policy(cx), Some(true), "the terminal says what it can do");
     open(&view, cx);
     assert_eq!(policy(cx), None, "UIKit asks the message field");
+}
+
+/// The caret, the text and the peer after each chord.
+fn chords(
+    view: &Entity<Smoke>,
+    cx: &mut gpui::VisualTestContext,
+    field: &Entity<ComposeField>,
+    steps: &[(&'static str, &str, usize)],
+) {
+    for (keys, left, caret) in steps {
+        cx.simulate_keystrokes(keys);
+        cx.run_until_parked();
+        assert_eq!(text(view, cx), *left, "after {keys}");
+        let selected = field.read_with(cx, |field, _| field.composer().editor().selected());
+        assert_eq!(selected, *caret..*caret, "after {keys}");
+    }
+}
+
+/// The chords of yebisu's other fields, over Herdr 1 and 2. Control-B is
+/// Herdr's prefix in the terminal.
+#[gpui::test]
+fn issue_196_control_chords_edit_the_message_and_reach_no_terminal(cx: &mut TestAppContext) {
+    for core in [false, true] {
+        let (view, cx, peer) = connected(cx, core);
+        let field = open(&view, cx);
+        crate::input::tests::line_edit::check_keys(&field, cx, "4321");
+        cx.simulate_keystrokes("cmd-down");
+        type_text(&view, cx, "\nfix src/main.rs 🦀\nlast");
+        chords(
+            &view,
+            cx,
+            &field,
+            &[
+                ("ctrl-a", "1\nfix src/main.rs 🦀\nlast", 21),
+                ("ctrl-u", "1\nfix src/main.rs 🦀\nlast", 21),
+                ("ctrl-b", "1\nfix src/main.rs 🦀\nlast", 20),
+                ("ctrl-k", "1\nfix src/main.rs 🦀last", 20),
+                ("ctrl-h", "1\nfix src/main.rs last", 18),
+                ("ctrl-w", "1\nfix last", 6),
+                ("ctrl-e ctrl-f", "1\nfix last", 10),
+                ("ctrl-a ctrl-d", "1\nix last", 2),
+                ("ctrl-k", "1\n", 2),
+            ],
+        );
+        // A chord with another modifier is no line edit, and Control-B is no
+        // prefix here: the letter after it is text.
+        cx.simulate_keystrokes("ctrl-shift-h ctrl-alt-w cmd-ctrl-u ctrl-b");
+        cx.simulate_input("c");
+        assert_eq!(text(&view, cx), "1c\n", "core {core}");
+        assert_eq!(peer.received(&view, cx), [""; 0], "core {core}");
+    }
+}
+
+/// The input method has the chords while it composes; what Control did in the
+/// field before stays as it was.
+#[gpui::test]
+fn issue_196_a_composition_and_the_other_control_keys_are_left_alone(cx: &mut TestAppContext) {
+    let (view, cx, peer) = connected(cx, false);
+    let field = open(&view, cx);
+    type_text(&view, cx, "one two");
+    mark(&view, cx, "へんかん");
+    for keys in ["ctrl-h", "ctrl-w", "ctrl-u", "ctrl-k", "ctrl-a", "ctrl-b"] {
+        cx.simulate_keystrokes(keys);
+        let (shown, marked) = field.read_with(cx, |field, _| {
+            let shown = field.composer().view();
+            (shown.text.to_owned(), shown.marked)
+        });
+        assert_eq!(shown, "one twoへんかん", "after {keys}");
+        assert_eq!(marked, Some(7..11), "after {keys}");
+    }
+    type_text(&view, cx, "変換");
+    let copied = gpui::ClipboardItem::new_string("old".into());
+    cx.write_to_clipboard(copied);
+    for keys in ["ctrl-c", "ctrl-enter", "ctrl-backspace", "ctrl-left"] {
+        chords(&view, cx, &field, &[(keys, "one two変換", 9)]);
+    }
+    let copied = cx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(copied.as_deref(), Some("old"));
+    assert!(view.read_with(cx, |this, _| this.compose_open()));
+    assert_eq!(peer.received(&view, cx), [""; 0]);
+    cx.simulate_keystrokes("cmd-e");
+    assert!(!view.read_with(cx, |this, _| this.compose_open()));
+}
+
+/// A chord that the field did not take goes on to UIKit, which would delete or
+/// move a second time.
+#[gpui::test]
+fn issue_196_only_the_chords_of_the_field_stop_there(cx: &mut TestAppContext) {
+    let (view, cx, _peer) = connected(cx, false);
+    let field = open(&view, cx);
+    let taken = |cx: &mut gpui::VisualTestContext, key: &'static str| {
+        let key = Keystroke::parse(key).unwrap_or_else(|error| panic!("{key}: {error}"));
+        let event = KeyDownEvent {
+            keystroke: key,
+            is_held: false,
+            prefer_character_input: false,
+        };
+        // Any event of its own starts with nothing prevented.
+        cx.simulate_mouse_move(point(px(1.), px(1.)), None, Default::default());
+        cx.update(|window, cx| {
+            field.update(cx, |field, cx| field.key(&event, window, cx));
+            window.default_prevented()
+        })
+    };
+    for key in [
+        "ctrl-a", "ctrl-e", "ctrl-b", "ctrl-f", "ctrl-h", "ctrl-d", "ctrl-w", "ctrl-u", "ctrl-k",
+    ] {
+        assert!(taken(cx, key), "{key} in an empty field");
+    }
+    assert!(!taken(cx, "ctrl-c"));
+    mark(&view, cx, "へんかん");
+    assert!(!taken(cx, "ctrl-h"), "the input method's");
 }

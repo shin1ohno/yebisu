@@ -5,16 +5,15 @@ use super::{
     viewer::{Viewer, rejoin},
 };
 use crate::core::{
-    ended, escape, history,
-    observer::{self, Attached, Observer},
+    ended, escape,
+    observer::{self, Attached},
     other_machine,
     screen::{self, Screen},
     status::StatusMailbox,
     store::{Saved, Workspace},
 };
-use sheprd_backend::{
-    Backend as _, ClientPaneInputEvent, Role, Size, SurfaceUpdate, Terminal as _, TerminalId,
-};
+use crate::{settings::pictures::Switch, shell::single_pane::ColumnMetrics};
+use sheprd_backend::{ClientPaneInputEvent, Role, Size, SurfaceUpdate, Terminal as _, TerminalId};
 use sheprd_core_client::CoreBackend;
 use std::time::{Duration, Instant};
 
@@ -34,6 +33,8 @@ pub(in crate::core) struct Active {
     pub(super) sent: Vec<Option<Size>>,
     /// A terminal was sent a new size since `take_resized`.
     resized: bool,
+    /// Whether a pane attached from now on has pictures.
+    pub(super) pictures: Switch,
     qa_ids: Vec<String>,
     qa_announced: Vec<bool>,
     qa_offsets: Vec<Option<usize>>,
@@ -51,7 +52,7 @@ impl Active {
         backend: &CoreBackend,
         workspace: &mut Workspace,
         size: Size,
-        column: Option<crate::shell::single_pane::ColumnMetrics>,
+        column: Option<ColumnMetrics>,
     ) -> crate::Result<Self> {
         #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
         let fixed_columns = crate::history_device::current().map(|qa| qa.manifest.columns);
@@ -64,7 +65,7 @@ impl Active {
         backend: &CoreBackend,
         workspace: &mut Workspace,
         size: Size,
-        column: Option<crate::shell::single_pane::ColumnMetrics>,
+        column: Option<ColumnMetrics>,
         fixed_columns: Option<u16>,
     ) -> crate::Result<Self> {
         loop {
@@ -106,13 +107,12 @@ impl Active {
                     .filter(|_| fixed_columns.is_none());
                 // It can be narrower on the computer than one can be here.
                 let size = screen::wide(listed.or(*initial).unwrap_or_else(|| kept(id)))?;
-                let attached = if watching {
-                    let lines = history::CORE_ATTACH_HISTORY_LINES;
-                    Observer::attach(backend, id.as_str(), size, lines).map(Attached::from)
+                let role = if watching {
+                    Role::Observer
                 } else {
-                    backend.attach(id, size, Role::Active).map(Attached::from)
+                    Role::Active
                 };
-                match attached {
+                match Attached::attach(backend, id, (size, role), &workspace.pictures) {
                     Ok(terminal) => {
                         terminals.push(Viewer::new(terminal));
                         screens.push(Screen::default());
@@ -152,6 +152,7 @@ impl Active {
                     watching,
                     sent,
                     resized: true,
+                    pictures: workspace.pictures.clone(),
                     qa_ids,
                     qa_announced,
                     qa_offsets,
@@ -193,7 +194,7 @@ impl Active {
         saved: Option<&Saved>,
         backend: &CoreBackend,
         statuses: Option<&StatusMailbox>,
-        place: (Size, Option<crate::shell::single_pane::ColumnMetrics>),
+        place: (Size, Option<ColumnMetrics>),
     ) -> crate::Result<bool> {
         match (saved, statuses) {
             (Some(saved), Some(statuses)) => {
@@ -258,6 +259,32 @@ impl Active {
         self.terminals.insert(index, pane.0);
         self.screens.insert(index, pane.1);
         self.sent.insert(index.min(self.sent.len()), Some(size));
+    }
+
+    /// Tells each terminal the size of a cell in pixels.
+    pub(super) fn set_cell(&mut self, column: Option<ColumnMetrics>) -> crate::Result<()> {
+        if let Some(cell) = column.map(|column| column.cell_pixels()) {
+            for terminal in &mut self.terminals {
+                terminal.set_cell(cell)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether programs that ask about pictures get an answer.
+    pub(super) fn set_answering(&mut self, answering: bool) {
+        for terminal in &mut self.terminals {
+            terminal.set_answering(answering);
+        }
+    }
+
+    /// Whether a terminal attached again lacks pictures it showed before.
+    pub(super) fn lacks_pictures(&mut self) -> bool {
+        let mut lacks = false;
+        for terminal in &mut self.terminals {
+            lacks |= terminal.lacks_pictures();
+        }
+        lacks
     }
 
     pub(in crate::core) fn watching(&self) -> bool {
@@ -339,6 +366,9 @@ impl Active {
         if let Some(frame) = blank {
             self.screens[index].apply(SurfaceUpdate::Frame(frame));
         }
+        if let Some(pictures) = self.terminals[index].pictures() {
+            self.screens[index].pictures = pictures;
+        }
         Ok(())
     }
 
@@ -361,8 +391,7 @@ impl Active {
         let size = listed.and_then(|now| Ok(Size::new(now.cols, now.rows)?));
         let attached = match size {
             Ok(size) if size.cols() < observer::LEAST => return Ok(()),
-            Ok(size) => backend
-                .attach(id, size, Role::Active)
+            Ok(size) => Attached::attach(backend, id, (size, Role::Active), &self.pictures)
                 .map(|own| (own, size)),
             Err(error) => Err(error),
         };
@@ -426,7 +455,7 @@ impl Active {
         &mut self,
         saved: &Saved,
         size: Size,
-        column: Option<crate::shell::single_pane::ColumnMetrics>,
+        column: Option<ColumnMetrics>,
     ) -> crate::Result<()> {
         if self.watching {
             return Ok(());

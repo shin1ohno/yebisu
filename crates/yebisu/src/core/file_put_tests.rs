@@ -6,7 +6,11 @@ pub(super) struct Copied(std::path::PathBuf);
 impl Copied {
     /// Copies a file as the Files app does: no text and no picture with it.
     pub(super) fn new(cx: &mut TestAppContext, name: &str, bytes: &[u8]) -> Self {
-        let folder = std::env::temp_dir().join(format!("yebisu-{name}-{}", std::process::id()));
+        // Two tests of one process may copy files of the same name.
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let place = NEXT.fetch_add(1, Ordering::Relaxed);
+        let own = format!("yebisu-{name}-{}-{place}", std::process::id());
+        let folder = std::env::temp_dir().join(own);
         std::fs::create_dir_all(&folder).unwrap_or_else(|e| panic!("{e}"));
         let copied = Self(folder);
         std::fs::write(copied.path(name), bytes).unwrap_or_else(|e| panic!("{e}"));

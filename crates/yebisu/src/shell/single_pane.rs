@@ -5,6 +5,7 @@
 //! and releases only the zoom it set itself once the column is wide again.
 //! Herdr 2: yebisu composes the panes (`core/screen.rs`); this module hands
 //! it the column's measurements through a latest-value mailbox.
+use crate::settings::pictures::Switch;
 use crate::{
     app::Smoke,
     input_geometry::{InputGeometry, TerminalMargin},
@@ -104,6 +105,10 @@ impl SinglePaneState {
     /// it starts reads the same one.
     pub(crate) fn mailbox(&self) -> Mailbox {
         self.mailbox.clone()
+    }
+
+    pub(crate) fn pictures(&self) -> &Switch {
+        &self.mailbox.pictures
     }
 
     fn entry(&self, host: &str, tab: u64) -> Option<&Forced> {
@@ -252,12 +257,20 @@ pub(crate) struct ColumnMetrics {
     pub(crate) height: f32,
     pub(crate) cell_width: f32,
     pub(crate) cell_height: f32,
+    /// Device pixels in a point.
+    pub(crate) scale: f32,
     pub(crate) focus_only: bool,
     /// Settings › Fonts: the gap around the cells of a lone terminal.
     pub(crate) margin: TerminalMargin,
 }
 
 impl ColumnMetrics {
+    /// The size of a cell in device pixels, as Herdr 1 is told it.
+    pub(crate) fn cell_pixels(&self) -> (u32, u32) {
+        let pixels = |side: f32| (side * self.scale).round().clamp(1., 1000.) as u32;
+        (pixels(self.cell_width), pixels(self.cell_height))
+    }
+
     fn geometry(&self) -> InputGeometry {
         InputGeometry::with_margin(
             Bounds::new(Point::default(), size(px(self.width), px(self.height))),
@@ -381,6 +394,8 @@ impl ColumnMetrics {
 pub(crate) struct Mailbox {
     column: Arc<Mutex<Option<ColumnMetrics>>>,
     viewport: Arc<Mutex<Option<TerminalSize>>>,
+    /// Settings › Display, Pictures in Herdr 2 terminals; shared as well.
+    pub(crate) pictures: Switch,
 }
 
 impl Mailbox {
@@ -394,6 +409,7 @@ impl Mailbox {
         Self {
             column: Arc::new(Mutex::new(None)),
             viewport: Arc::new(Mutex::new(None)),
+            pictures: Switch::default(),
         }
     }
 
@@ -403,6 +419,7 @@ impl Mailbox {
         Self {
             column: self.column.clone(),
             viewport: Arc::new(Mutex::new(last)),
+            pictures: self.pictures.clone(),
         }
     }
 
@@ -463,6 +480,7 @@ impl Smoke {
                 height,
                 cell_width,
                 cell_height,
+                scale: window.scale_factor(),
                 focus_only: self.pager_available_at(window),
                 margin: self.terminal.margin,
             });
@@ -512,6 +530,7 @@ impl Smoke {
             height: self.terminal.column_bounds().size.height.into(),
             cell_width: geometry.cell_width,
             cell_height: geometry.cell_height,
+            scale: 1.,
             focus_only: false,
             margin: geometry.margin,
         };

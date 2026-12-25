@@ -296,7 +296,7 @@ fn worker_arms_all_fixture_panes_without_persisting_workspace() -> crate::Result
             target,
             7,
             (&inbox, &sessions, &removal),
-            (&stopped, &epoch, &column, &ready),
+            (&stopped, &epoch, &column, &ready, &AtomicBool::new(true)),
             (receive, None, None),
             Some(worker_root),
         );
@@ -572,7 +572,7 @@ fn worker_rejects_a_real_early_tab_selection() -> crate::Result<()> {
         target,
         7,
         (&live, &sessions, &removal),
-        (&stop, &epoch, &column, &ready),
+        (&stop, &epoch, &column, &ready, &AtomicBool::new(true)),
         (receiver, None, None),
         None,
     );
@@ -839,7 +839,7 @@ fn worker_scans_four_full_panes_through_real_dispatch() -> crate::Result<()> {
             target,
             7,
             (&live, &sessions, &removal),
-            (&stopped, &epoch, &column, &ready),
+            (&stopped, &epoch, &column, &ready, &AtomicBool::new(true)),
             (receive, None, None),
             None,
         );

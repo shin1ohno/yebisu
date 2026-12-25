@@ -304,7 +304,10 @@ fn issue_1987_a_machine_under_two_addresses_is_searched_once(cx: &mut TestAppCon
         view.read_with(cx, |this, _| {
             let list = list(this).unwrap_or_else(|| panic!("no list"));
             let found = list.lines().into_iter().map(|(host, ..)| host);
-            assert_eq!(found.collect::<Vec<_>>(), hosts, "{session}");
+            // Matches are listed as the hosts answer.
+            let mut found = found.collect::<Vec<_>>();
+            found.sort();
+            assert_eq!(found, hosts, "{session}");
         });
     }
 }

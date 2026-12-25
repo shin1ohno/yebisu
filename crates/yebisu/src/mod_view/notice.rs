@@ -1,6 +1,7 @@
 //! The one line a refused publication leaves in its region, and the static
 //! code it leaves in the diagnostics log.
 use super::Error;
+pub(super) use super::markdown::hidden::plain;
 use crate::shell::{
     style::{color, metric, text},
     text_size::TextPoints as _,
@@ -60,28 +61,6 @@ pub(crate) fn reason(error: &Error) -> String {
 /// The name of a mod, on one line.
 pub(crate) fn plain_name(name: &str) -> String {
     plain(name, NAME)
-}
-
-/// Untrusted `text` on one line of at most `limit` characters, without
-/// control characters or marks that reorder or hide what is around them.
-pub(super) fn plain(text: &str, limit: usize) -> String {
-    let mut shown = text.chars().filter(|c| {
-        !c.is_control()
-            && !matches!(
-                c,
-                '\u{61c}'
-                    | '\u{200b}'..='\u{200f}'
-                    | '\u{2028}'..='\u{202e}'
-                    | '\u{2060}'..='\u{206f}'
-                    | '\u{feff}'
-            )
-    });
-    let mut out: String = shown.by_ref().take(limit).collect();
-    if shown.next().is_some() {
-        out.pop();
-        out.push('…');
-    }
-    out
 }
 
 /// The line, over the bottom of the last scene (`over_scene`) so nothing in

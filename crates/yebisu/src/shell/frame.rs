@@ -26,6 +26,8 @@ pub(crate) struct FrameState {
     pub(crate) key_bar: key_band::sync::BarSync,
     /// A finger on the status bar's arrow key (issue 2082).
     pub(crate) quick: key_band::quick::QuickState,
+    /// A finger's swipe on the terminal is an arrow key (`swipe.rs`).
+    pub(crate) swipe_arrows: bool,
     /// L0 collapsed the sidebar in the last frame. `board_in_band` reads it
     /// before the body is built, so the board moves in the same frame as the
     /// body; only a resize across the collapse width takes one more frame.
@@ -381,7 +383,7 @@ impl Smoke {
         // hit-tests only what the dock leaves (issue 1809).
         let beside_dock = geometry.find_bar.width;
         // The bar fits the terminal column it floats over (L5 N-3).
-        self.set_edit_bar_width(Some(beside_dock));
+        self.set_edit_bar_width(Some(beside_dock), window);
         let mut column = div()
             .relative()
             .flex()

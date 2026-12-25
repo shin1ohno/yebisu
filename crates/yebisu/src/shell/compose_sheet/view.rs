@@ -29,7 +29,7 @@ const CHROME: f32 = metric::TOUCH + 4. * metric::SMALL_INSET + 2. * PADDING;
 const ROW: f32 = 22.;
 const HEADER_SIDE: f32 = 96.;
 /// How soon after the first tap a second one belongs to it.
-pub(super) const SECOND_TAP: Duration = Duration::from_millis(350);
+pub(crate) const SECOND_TAP: Duration = Duration::from_millis(350);
 /// A photo's card, its longest side in it, and the cross on it.
 pub(super) const CARD: f32 = 88.;
 const PICTURE: f32 = 80.;
@@ -168,12 +168,14 @@ impl Smoke {
                 )
                 .on_scroll(|_, _, cx| cx.stop_propagation())
                 .child(panel)
+                .children(self.compose_second_tap(cx))
                 .into_any_element(),
         )
     }
 
-    /// The sheet went away under a finger. For a moment nothing below it takes
-    /// a tap: the second one of a double tap on Send would press a key.
+    /// The sheet went away under a finger, or came under it with a quote. For
+    /// a moment nothing there takes a tap: the second one of a double tap on
+    /// Send would press a key, and one on Quote close the sheet or send it.
     fn compose_second_tap(&mut self, cx: &Context<Self>) -> Option<AnyElement> {
         let gone = self.shell.compose.gone?;
         if cx.background_executor().now().duration_since(gone) >= SECOND_TAP {

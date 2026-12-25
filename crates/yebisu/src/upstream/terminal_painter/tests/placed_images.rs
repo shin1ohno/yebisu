@@ -96,6 +96,7 @@ fn placed_images_decode_off_thread_then_paint_in_z_order(cx: &mut TestAppContext
                         Some(PlacedImages {
                             placements: &placements,
                             images: &images,
+                            ready: &[],
                             target: ImageTarget::Main,
                         }),
                         window,

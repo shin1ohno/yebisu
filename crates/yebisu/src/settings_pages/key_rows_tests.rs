@@ -217,3 +217,52 @@ fn the_editor_saves_a_text_and_asks_for_its_label() {
     assert_eq!((texts.label.as_str(), texts.text.as_str()), ("st", ""));
     assert!(!format!("{again:?}").contains("two"));
 }
+
+/// What a person would lose with the editor, and nothing else, is asked
+/// about.
+#[test]
+fn an_editor_knows_when_it_holds_unsaved_work() {
+    let new = (Editor::new(), Texts::default());
+    let unsaved = |editor: &Editor, texts: &Texts| editor.unsaved(texts, &new);
+    assert!(!unsaved(&new.0, &new.1));
+    let empty_text = Editor {
+        kind: Kind::Text,
+        enter: true,
+        ..Editor::new()
+    };
+    assert!(!unsaved(&empty_text, &Texts::default()), "only a kind");
+    let picked = Editor {
+        key: Some("left".into()),
+        ..Editor::new()
+    };
+    assert!(unsaved(&picked, &Texts::default()));
+    // The pick is not shown with a text, and still there.
+    let hidden = Editor {
+        kind: Kind::Text,
+        ..picked
+    };
+    assert!(unsaved(&hidden, &Texts::default()));
+    for typed in [texts("st", ""), texts("", "ls")] {
+        assert!(unsaved(&new.0, &typed));
+    }
+    let lines = Editor {
+        lines: Some("one\ntwo".into()),
+        ..empty_text
+    };
+    assert!(unsaved(&lines, &Texts::default()));
+
+    // A saved key: everything it does counts, Return too.
+    let saved = Editor {
+        id: Some(1000),
+        kind: Kind::Text,
+        ..Editor::new()
+    };
+    let start = (saved.clone(), texts("st", "ls"));
+    assert!(!saved.unsaved(&start.1, &start));
+    let enter = Editor {
+        enter: true,
+        ..saved.clone()
+    };
+    assert!(enter.unsaved(&start.1, &start));
+    assert!(saved.unsaved(&texts("st", "l"), &start));
+}

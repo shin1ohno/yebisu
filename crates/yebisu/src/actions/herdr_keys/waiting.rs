@@ -41,7 +41,8 @@ impl Smoke {
     /// none to give (`HostKeys::settle`).
     pub(crate) fn settle_host_keys(&mut self, window: &Window) {
         // Find, the palette and every field of a sheet take the focus.
-        let here = self.terminal_focus.is_focused(window) && !self.input_modal();
+        let row = self.actions.host_keys.is_unfocused() && self.compact_row_alone(window);
+        let here = (row || self.terminal_focus.is_focused(window)) && !self.input_modal();
         self.actions
             .host_keys
             .settle(&self.terminal, self.board.selection, here);

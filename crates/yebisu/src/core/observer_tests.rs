@@ -214,3 +214,36 @@ fn issue_2141_a_full_history_survives_every_resize() -> Outcome {
     }
     Ok(())
 }
+
+/// Pictures in Herdr 2 terminals, Off: the types of before, and nothing else.
+#[test]
+fn f39_the_setting_decides_what_a_terminal_is_attached_as() -> Outcome {
+    let host = host((80, 24));
+    let (backend, _) = host.recorded(false)?;
+    let id = TerminalId::new("t1")?;
+    let switch = Switch::default();
+    let size = Size::new(80, 24)?;
+    let attach = |role| Attached::attach(&backend, &id, (size, role), &switch);
+    for role in [Role::Active, Role::Observer] {
+        switch.set(false);
+        let attached = attach(role)?;
+        let expected = match role {
+            Role::Active => matches!(attached, Attached::Own(_)),
+            Role::Observer => matches!(attached, Attached::Watched(_)),
+        };
+        assert!(expected, "{role:?}");
+        switch.set(true);
+        assert!(matches!(attach(role)?, Attached::Pictures(_)), "{role:?}");
+    }
+    assert!(Switch::default().on());
+    let attaches = host.viewers().attaches();
+    let asked = |at: usize| {
+        (
+            attaches[at].observe,
+            attaches[at].size,
+            attaches[at].history,
+        )
+    };
+    assert_eq!((asked(0), asked(2)), (asked(1), asked(3)));
+    Ok(())
+}

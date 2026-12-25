@@ -65,6 +65,10 @@ impl Host {
             .args(["-c", &command])
             .env_clear()
             .env("HOME", &self.0)
+            // No login shell; `remote_env_tests.rs` has those. Where SHELL is
+            // unset bash, a Mac's /bin/sh, fills in the account's own, whose
+            // /etc/profile evaluates PATH and would run the name above.
+            .env("SHELL", "")
             .env("PATH", "/usr/bin:/bin")
             .current_dir(&self.0);
         for (name, value) in env {

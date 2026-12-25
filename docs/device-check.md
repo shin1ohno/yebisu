@@ -859,9 +859,50 @@ UIKit, a Japanese IME, the photo library or a microphone. Use a disposable termi
 - [ ] **Quote (#1110, #691).** Copy a word in Notes. Drag over two lines of an agent's answer with a finger, then with
   the trackpad, and tap Quote: the sheet opens with the keyboard up and the caret below the quote, and Japanese typed
   there goes on under it. Close it, quote another line: it follows. Paste in Notes still gives the word. In the
-  narrowest window Quote is in the … menu and Cancel is on the bar.
+  narrowest window Quote is in the … menu and Cancel is on the bar. Tap Quote twice fast: the sheet stays open with one
+  quote. With the largest interface text, in a window half as wide as the iPad, Cancel is still on the bar.
+- [ ] **Undo.** With a hardware keyboard write `fix it`, compose and confirm `漢字`, and press Command-Z three times:
+  the converted word goes in one step, then `it`, then the rest; Shift-Command-Z brings them back. Press Command-Z while
+  a word is still underlined: what iPadOS does then must not touch the text before it. Send, open the sheet again and
+  press Command-Z: the sent message does not come back.
 - [ ] **Away.** With text and a photo in the sheet, switch to another app for a minute and come back: both are there,
   and the message goes to the same pane.
+
+## Pane map and watched tabs (owner, physical iPad; pending)
+
+A Herdr 2 host with the herdr-app document open on the computer, a tab with three panes, one of them a working agent.
+Watch the computer's window during every step: nothing there may change its size unless the row says so.
+
+| # | Do | Expect |
+|---|---|---|
+| PM1 | Tap the current tab's small map; then close it and press Shift-Command-M | The map opens with every pane at its place and live text; Escape, Done and a tap beside it close it, and typing goes to the same terminal as before |
+| PM2 | In the map tap another tab, then a pane of it | Its panes are live too; the tap goes to that tab and that pane |
+| PM3 | Double-tap the tab's map | The tab's name can be edited; no map stays open |
+| PM4 | Open the map, go to the Home Screen for a minute, come back; then open Settings over it | The text is live again within a second; Settings closes the map |
+| PM5 | The map in portrait, in a third of Split View and in the narrowest Stage Manager window | Every pane can be tapped, names are cut and never overlap |
+| PM6 | Tap a helper that is in no tab | A peek with Open as tab; nothing opens on the computer before that button |
+| PM7 | On a Herdr 1 host open the map of a tab that was never on the iPad | It says how many panes the tab has; after the tab was open once, its layout |
+| WT1 | Open a tab that the computer shows, and only look, scroll and tap in a program that reads the mouse | It is drawn whole at the computer's size, with `Computer's size, … × …` and Fit to iPad at the bottom right; the program gets the tap |
+| WT2 | Tap Fit to iPad; open another such tab and type one letter, once with the software and once with a hardware keyboard | The tab takes the iPad's size, the letter arrives once and the button goes |
+| WT3 | Then resize the official app's window on the computer | The tab has the computer's size again on both screens, and the button is back |
+| WT4 | … menu, Always fit to iPad; open a third tab, then lock the iPad for a minute | It has the iPad's size at once, and again after the return; without the setting it keeps the computer's |
+
+## Latches and the key editor (owner, physical iPad; pending)
+
+`cat -v` in the terminal shows what arrives. Latches are ctrl, alt, shift and ⌘ of the key bar.
+
+| # | Do | Expect |
+|---|---|---|
+| KE1 | Tap ctrl, then a on the software keyboard; tap ctrl twice, then a | `^A` once and the key is no longer lit; then a plain `a` |
+| KE2 | Settings › Key bar, add shift; tap shift and Tab, then alt and Delete; in Claude Code on Herdr 2 tap shift and Return, then Return | `^[[Z` and `^[^?`, once each; in Claude Code a new line, then the message is sent |
+| KE3 | Tap ctrl, compose `かな` with the Japanese keyboard and confirm it | The word arrives as it is; no letter of it becomes a control key |
+| KE4 | Tap ctrl, go to another pane or another tab, and type a | A plain `a`; the key is not lit |
+| KE5 | Move ctrl into ⋯, tap it there, look at ⋯, type a | ⋯ is lit while the latch waits; `^A` arrives |
+| KE6 | Narrowest window, no keyboard, a tap in the sidebar first: tap `prefix` on the compact row, then `tab` (Shortcut style: Herdr prefix) | The status bar shows the prefix with `…` until the second key; the software keyboard stays down |
+| KE7 | Key editor: type a label, then in turn Escape on a hardware keyboard, Cancel, a tap beside the sheet, another page | `This key is not saved.` under the title each time, above the keyboard; the same again or Discard goes on, Keep editing keeps the text |
+| KE8 | The same with nothing typed | It closes at once |
+| SW1 | … menu, Swipe for arrow keys, at a question of Claude Code: swipe up, down, and hold a swipe for two seconds; then tap, and touch and hold a word | One arrow for each swipe and a repeat while held, nothing scrolls or coasts; the tap raises the keyboard and the held finger selects, as before |
+| SW2 | Tap `Swipe: arrows ✕` in the status bar and swipe | It scrolls again; the mode is also off after a restart of the app |
 
 ## SH1-152
 
@@ -1147,6 +1188,12 @@ device, macOS or iPadOS version, the SHA and each result.
    some text and press Control+Return at once: the text arrives complete and
    in order, then the Control+Return key. Repeat with Shift+Return.
 
+6. On the iPad with a hardware keyboard and no on-screen one, on a Herdr 2 host
+   (herdr-app#1454): in Claude Code and in Codex type `a`, Shift+Return, `b`:
+   two lines, nothing is sent; Command+V adds the copied text; Return sends.
+   At a bash and a zsh prompt Shift+Return runs the line, and no `;2;13~`
+   appears.
+
 Known limits (herdr-uikit pull request 49):
 
 - Keypad Enter with Shift or Option stays plain Enter. Keypad Enter with
@@ -1302,6 +1349,11 @@ shows. Use a hardware keyboard unless the row says otherwise.
       Option-E, E: no number appears.
 - [ ] #196: in the palette and in Add host type two words, then Control-W and
       Control-U. Each deletes once, on the iPad and on the Mac.
+- [ ] #196: in Compose type two lines, then Control-A, Control-K, Control-B
+      and Control-H, on the iPad and on the Mac. Each acts once, on the line
+      with the caret. With a Japanese composition open, Control-H and
+      Control-K do what they do in Notes. Close the sheet: the terminal got
+      none of them.
 
 ## Pointer selection from the issue list (owner, physical iPad)
 
@@ -1522,6 +1574,7 @@ a host of its own once both list a terminal of one address with other processes.
 | W4 | Let an agent finish in the background, both connected, notifications on | One notification |
 | W5 | Save the same Mac with another user | Two host rows |
 | W6 | Read one finished agent in the Inbox, leave another unread, then turn Wi-Fi off and on | Each agent stands once; the read one stays read and the unread one unread over either address; a banner's tap opens the agent over the address that is connected |
+| W7 | With both connected, read one finished agent and delete the address on screen | The agent stays, read, under the other address; no banner comes again |
 
 ## Machines of a connected host's SSH config (herdr-app#586, physical iPad)
 
@@ -1529,3 +1582,38 @@ a host of its own once both list a terminal of one address with other processes.
 |---|---|---|
 | C1 | On a connected host write `Include config.d/*` first in `~/.ssh/config`, a `Host` there and one in the main file; in Add host tap Look on a saved host… and the host | Both are listed with `SSH config` and the address; `Host *` is not |
 | C2 | Tap a machine whose config has `ProxyJump` to a saved host | Host and SSH options are filled and the host key is read to compare; nothing is trusted |
+
+## Resume at a shared prompt (herdr-app#288, physical iPad)
+
+Run claude in a Herdr 2 terminal, restart the host, open the terminal on the
+iPad and, for the second typist, in the official app on the computer.
+
+| # | Do | Expect |
+|---|---|---|
+| S1 | With bash, zsh and fish, each with its default prompt and with the theme in daily use: … > Resume claude at the empty prompt | `claude --continue` runs. A prompt that yebisu does not know is refused with `Not resumed: clear the terminal's line first` |
+| S2 | At a refused prompt press Ctrl-C and tap Resume again; in fish type a letter first, as its Ctrl-C does nothing on an empty line | It runs |
+| S3 | On the computer type `echo half` without Return; also move the cursor to its start. Tap Resume on the iPad each time | Refused; nothing is added to the line, and the row is still in the menu |
+| S4 | Scroll the terminal back and tap Resume | `Not resumed: scroll down to the prompt first` |
+
+## Pictures on Herdr 2 (F39; owner, physical iPad and a real host; pending)
+
+Host tests print pictures from a private peer and from a real herdr-core
+0.1.13 on Linux, which passes the Kitty graphics commands of a program on and
+takes the size of a cell. They do not show the pictures on an iPad.
+
+| ID | Do | Pass |
+|---|---|---|
+| PI1 | On a Herdr 2 host: `printf 'a\n\033_Ga=T,f=24,s=1,v=1,c=8,r=4,i=1;/wAA\033\\\nb\n'` | A red block of 8 x 4 cells between `a` and `b` |
+| PI2 | Scroll it away with output and back by touch; split the pane, turn the iPad, change the text size | It stays with its line and inside its pane |
+| PI3 | `kitten icat photo.png`, then a file manager with image previews; go through large photos quickly | The picture has its proportions; no empty flash between two; typing stays quick |
+| PI4 | Leave the tab and return; then press a key | The text is back, the picture is not; the status says so until the key |
+| PI5 | Leave a program that prints pictures running for ten minutes, app in front | Memory stays bounded; the app is not ended |
+| PI6 | Settings › Display, Pictures in Herdr 2 terminals: Off; open the tab again and repeat PI1; then On and again | Off: no block, `b` right below `a`; On: as PI1 |
+
+## An agent that a host restart ended (herdr-app#99, physical iPad)
+
+| # | Do | Expect |
+|---|---|---|
+| R1 | Herdr 2: run `claude` in a project's folder in a tab, wait 5 s, restart the host's computer, connect again | The tab is a shell. AGENTS has `claude ended, open to resume` under Unknown, and nothing was typed |
+| R2 | Tap that row, then … › Resume claude | `claude --continue` runs once and the conversation goes on; the row is the agent's own again |
+| R3 | As R1, but `cd /` in the shell before Resume | Nothing is typed; the status line names the project's folder. After `cd` to it Resume works |

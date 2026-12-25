@@ -123,8 +123,8 @@ fn issue_2155_a_tab_sized_elsewhere_is_drawn_anew_for_who_is_back() -> Outcome {
     let viewers = fixture.host.viewers();
     let own = || fixture.frame() == Some(HERE) && viewers.size("t1") == Some(HERE);
     wait("the iPad's size", own);
-    // The return, before and after the lists told of the size, and a key.
-    for (settled, typed) in [(false, false), (true, false), (true, true)] {
+    // The return and a key, before and after the lists told of the size.
+    for (settled, typed) in [(false, false), (true, false), (true, true), (false, true)] {
         viewers.size_elsewhere("t1", THERE);
         fixture.deliver(&format!(
             "\x1b[3;1H{MARKED}{}\x1b[0m",
@@ -142,7 +142,17 @@ fn issue_2155_a_tab_sized_elsewhere_is_drawn_anew_for_who_is_back() -> Outcome {
         } else {
             fixture.session.send(Command::Returned)?;
         }
-        wait("drawn anew", || own() && fixture.light(None) == 0);
+        let turn = format!("drawn anew (settled {settled}, typed {typed})");
+        wait_for(&turn, || {
+            let (frame, size) = (fixture.frame(), viewers.size("t1"));
+            let (light, last) = (fixture.light(None), fixture.attached());
+            (
+                own() && light == 0,
+                format!(
+                    "frame {frame:?}, host {size:?}, last attach {last:?}, {light} light cells"
+                ),
+            )
+        });
         assert_eq!(fixture.attached(), Some((false, HERE)));
         // The size sent with that attach has arrived too.
         fixture.settle();

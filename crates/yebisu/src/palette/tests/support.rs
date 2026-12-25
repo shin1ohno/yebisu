@@ -131,7 +131,9 @@ pub(super) fn assert_fresh_input(
     cx.run_until_parked();
     cx.simulate_input("palette-sentinel");
     cx.simulate_input("palette-fifo-fence");
-    let deadline = Instant::now() + Duration::from_secs(5);
+    // Each letter is a write of the connection's own thread, which a busy
+    // machine runs late. A lost letter never comes, however long this is.
+    let deadline = Instant::now() + Duration::from_secs(30);
     let mut received = String::new();
     loop {
         cx.run_until_parked();

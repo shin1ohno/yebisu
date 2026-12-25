@@ -17,6 +17,9 @@ impl Smoke {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if event.click_count < 2 {
+            self.handoff.second_press.forget();
+        }
         if self.extend_selection(event, window, cx) {
             // A block grows as a block, a word or line cell by cell.
             if !matches!(self.terminal.shape, Shape::Block(_)) {
@@ -27,6 +30,7 @@ impl Smoke {
             self.shape_selection(event);
         }
         self.caret_press(event);
+        self.note_second_press(event);
         let selection = self.handoff.selection.as_ref();
         self.terminal.tap_cell = TapCell(
             selection

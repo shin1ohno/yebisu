@@ -13,6 +13,8 @@ mod place;
 mod quote;
 #[path = "edit_bar_tests/quote_draft.rs"]
 mod quote_draft;
+#[path = "edit_bar_tests/quote_place.rs"]
+mod quote_place;
 #[path = "edit_bar_tests/scroll.rs"]
 mod scroll;
 #[path = "edit_bar_tests/status.rs"]

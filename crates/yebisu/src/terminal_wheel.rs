@@ -57,6 +57,10 @@ impl Smoke {
         }
         // A scroll outside an open link card closes it, then scrolls once.
         self.url_card_outside_scroll(cx);
+        if self.swipe_for_arrows(event, window, cx) {
+            cx.stop_propagation();
+            return;
+        }
         if self.find.is_some()
             || self.find_handoff.paused
             || self.terminal.input.composition.marked.is_some()

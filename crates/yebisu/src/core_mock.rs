@@ -203,7 +203,7 @@ impl Host {
                     line.push(byte[0]);
                 }
                 let hello: Value = serde_json::from_slice(&line)?;
-                let reply = json!({"jsonrpc":"2.0","id":hello["id"],"result":{"generation":1,"version":"0.1.13","framed":true,"features":[],"core":{"id":core_id,"name":"private-peer"},"methods":Method::ALL.iter().filter(|m| probe.advertise || **m != Method::TerminalPut).map(|m|m.as_str()).collect::<Vec<_>>()}});
+                let reply = json!({"jsonrpc":"2.0","id":hello["id"],"result":{"generation":1,"version":"0.1.13","framed":true,"features":[],"core":{"id":viewers.core(&core_id),"name":"private-peer"},"methods":Method::ALL.iter().filter(|m| probe.advertise || **m != Method::TerminalPut).map(|m|m.as_str()).collect::<Vec<_>>()}});
                 server.write_all(format!("{reply}\n").as_bytes())?;
                 let mut decoder = Decoder::default();
                 let mut buffer = [0; 8192];
@@ -322,6 +322,11 @@ impl Host {
                                     .detached
                                     .fetch_add(1, std::sync::atomic::Ordering::Release);
                             }
+                        }
+                        if frame.kind == Kind::Facts
+                            && let Some(terminal) = channels.get(&frame.channel)
+                        {
+                            viewers.facts(terminal, &frame.payload);
                         }
                         if frame.kind == Kind::Resize {
                             viewers.resize(connection, frame.channel, &frame.payload);

@@ -155,6 +155,9 @@ fn read(backend: &CoreBackend, first: Ask, asks: &Receiver<Ask>) -> crate::Resul
     let mut emulator = Emulator::new(size, CORE_SCROLLBACK_LINES);
     let mut found: Option<(String, Vec<TextRange>)> = None;
     let mut waiting = Some(first);
+    let mut asked = Instant::now();
+    // Rows the drawn view had and this one never got, as of the last answer.
+    let mut lacking = 0;
     let started = Instant::now();
     let mut heard: Option<Instant> = None;
     let mut painted = false;
@@ -163,6 +166,7 @@ fn read(backend: &CoreBackend, first: Ask, asks: &Receiver<Ask>) -> crate::Resul
             // A bar opened again over the same terminal goes on with it.
             bar = ask.answers.clone();
             waiting = Some(ask);
+            asked = Instant::now();
         }
         if waiting.is_none() && bar.strong_count() == 0 {
             return Ok(());
@@ -198,10 +202,14 @@ fn read(backend: &CoreBackend, first: Ask, asks: &Receiver<Ask>) -> crate::Resul
             heard.map(|at| at.elapsed()),
             started.elapsed(),
         );
-        if !painted {
+        // Output reaches the drawn view first: what the person sees there and
+        // this view still lacks is on its way.
+        let short = whole.saturating_sub(rows(&emulator));
+        if !painted || (short > lacking && asked.elapsed() < QUIET) {
             waiting = Some(ask);
             continue;
         }
+        lacking = short;
         if heard.is_none() {
             ask.answer(Err(State::TimedOut));
             continue;

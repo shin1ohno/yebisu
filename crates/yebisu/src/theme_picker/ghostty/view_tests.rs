@@ -312,6 +312,18 @@ fn an_imported_theme_and_ghostty_colours_are_both_kept(cx: &mut TestAppContext) 
         assert!(cx.debug_bounds(other).is_some(), "{other} is still offered");
         let marks = ["ghostty-mark", "imported-mark"].map(|mark| cx.debug_bounds(mark).is_some());
         assert_eq!(marks, [background == 0x102030, background == 0xfafafa]);
+        assert!(painted(cx, background), "{row} is not drawn at once");
+        // The same choice after a restart, with the other still kept.
+        let again = cx.update(|_, cx| gpui::AppContext::new(cx, |cx| Smoke::new(cx)));
+        again.update(cx, |this, _| {
+            let host = SettingsHost::open(root.clone());
+            this.settings = Some(host.unwrap_or_else(|error| panic!("{error}")));
+        });
+        wait(&again, cx, saved);
+        assert_eq!(ground(&again, cx), background, "{row} after a restart");
+        again.read_with(cx, |this, _| {
+            assert!(this.host_theme.palette.is_some() && this.look.imported.is_some());
+        });
     }
     let _ = std::fs::remove_dir_all(root);
 }

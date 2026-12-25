@@ -3,7 +3,8 @@
 //! above 4096 bytes, by older builds too, and then saves nothing at all.
 //!
 //! A file that this build cannot read, a later build's included, stays as it
-//! is on disk: the default keys show, and only Reset replaces it.
+//! is on disk: the default keys show, and only Reset replaces it, which keeps
+//! it beside the new one.
 use super::{SaveStatus, worker::Request};
 use crate::{Error, Result};
 use std::{
@@ -40,6 +41,8 @@ pub(crate) struct Owner {
     /// The last write failed; Retry, an edit or a return to the app clears it.
     write_failed: bool,
     error: Option<String>,
+    /// The next write is the Reset of a refused file, which goes aside first.
+    replaces: bool,
 }
 
 impl Owner {
@@ -75,6 +78,7 @@ impl Owner {
         if self.state == State::Refused {
             self.state = State::Ready;
             self.error = None;
+            self.replaces = true;
             self.changed(KeyRows::default());
         }
     }
@@ -107,6 +111,7 @@ impl Owner {
             Ok(()) => {
                 self.saved = revision;
                 self.error = None;
+                self.replaces = false;
             }
             Err(error) => {
                 self.error = Some(format!("Key bar: {error}"));
@@ -138,6 +143,7 @@ impl Owner {
         match sender.try_send(Request::SaveKeyRows {
             revision: self.revision,
             rows: self.rows.clone(),
+            replaces: self.replaces,
         }) {
             Ok(()) => self.in_flight = Some(self.revision),
             Err(mpsc::TrySendError::Full(_)) => {}
@@ -173,8 +179,17 @@ pub(super) fn load(root: &Path) -> Result<KeyRows> {
     decode(&bytes).map_err(refused)
 }
 
-pub(super) fn save(root: &Path, rows: &KeyRows) -> Result<()> {
+/// Writes `rows`. A file that they replace unread goes aside first: with no
+/// copy of it nothing is written.
+pub(super) fn save(root: &Path, rows: &KeyRows, replaces: bool) -> Result<()> {
     let bytes = encode(rows).map_err(refused)?;
+    if replaces
+        && let Err(error) = crate::persist::set_aside(&root.join(FILE))
+        // An earlier try moved it, and only its write failed.
+        && error.kind() != std::io::ErrorKind::NotFound
+    {
+        return Err(error.into());
+    }
     Ok(crate::persist::write_atomic(root, FILE, PENDING, &bytes)?)
 }
 

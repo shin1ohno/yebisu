@@ -16,8 +16,11 @@ The owner asked for every screen and function of the official app in yebisu, wit
   actions are never on a full swipe. Every swipe has the same action in the row's long-press menu.
 - **Header swipe** goes to the next (left) or previous (right) pane of the tab.
 - **Compose** sends everything as one paste, then Return when the switch is on. A draft is only dropped by a confirmed
-  send or Discard.
+  send or Discard. When all 32 places are taken, Compose asks once and deletes the drafts whose terminals are known to
+  be gone, and no other.
 - **Key bar**: a missing file means today's keys, on all three surfaces, byte for byte.
+- **A swipe on the terminal scrolls.** Swipe for arrow keys in the … menu makes it an arrow key instead, until a tap on
+  its chip in the status bar; it is off at every launch.
 - **Demo herd** speaks Herdr 2's protocol from inside the app, on a host name that never resolves, and is never saved.
 - **Closing asks first**: a tab (its ×, menus, ⌘W, the palette), a space and one terminal, unless every terminal in it
   has already ended. Settings › Sidebar can skip the question for a plain idle shell; what the host does not tell asks.

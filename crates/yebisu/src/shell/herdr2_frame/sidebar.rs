@@ -117,7 +117,13 @@ pub(crate) fn herdr2_hosts(
         .filter_map(|(host, terminal)| {
             let link = host_link(&terminal.live);
             let core = terminal.core.as_ref();
-            let statuses = core.and_then(crate::core::Session::statuses);
+            let statuses = core.and_then(|core| {
+                let offers = core.resume_offers();
+                Some(crate::shell::resume_offer::with_ended(
+                    core.statuses()?,
+                    offers,
+                ))
+            });
             let catalog =
                 core.map_or_else(Vec::new, |core| core.sessions(terminal.live.input_epoch));
             #[cfg(test)]

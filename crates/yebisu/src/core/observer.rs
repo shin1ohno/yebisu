@@ -1,4 +1,6 @@
-//! A terminal this iPad only looks at, drawn at the size it has.
+//! A terminal this iPad only looks at, drawn at the size it has. A pane of
+//! the tab in use has pictures too, by the same rules (`pictures/watch.rs`),
+//! unless they are off in Settings.
 //!
 //! The client crate's `CoreTerminal` can observe too, but it lists the host's
 //! terminals twice a second for each one, on the thread that reads them, and
@@ -6,11 +8,15 @@
 //! wide character in one column: writing one panics, and shrinking a screen
 //! that has one never ends and takes all memory. Here the size comes from a
 //! list the caller has anyway, and the emulator keeps two columns at least.
+use super::pictures::{self, PictureTerminal};
+use crate::settings::pictures::Switch;
 use sheprd_backend::{
-    ClientMouseKind, ClientPaneInputEvent, Exit, KeyReporting, ScrollPosition, Size, SurfaceUpdate,
-    Terminal,
+    Backend as _, ClientMouseKind, ClientPaneInputEvent, Exit, KeyReporting, Role, ScrollPosition,
+    Size, SurfaceUpdate, Terminal, TerminalId,
 };
-use sheprd_core_client::{Attachment, CoreBackend, CoreTerminal, End, Error, Result, wire};
+use sheprd_core_client::{
+    Attachment, CoreBackend, CoreTerminal, End, Error, Result, WriteGate, wire,
+};
 use sheprd_terminal::{Emulator, Event, MouseReporting, Scroll};
 use std::time::{Duration, Instant};
 
@@ -253,38 +259,89 @@ impl Terminal for Observer {
 
 /// A pane of the tab in use.
 pub(in crate::core) enum Attached {
-    /// This iPad types in it and it has this iPad's size.
+    /// The pinned client's own: this iPad types in it and it has this iPad's
+    /// size.
     Own(Box<CoreTerminal>),
     /// It keeps the size it has on the computer.
     Watched(Box<Observer>),
+    /// Either of the two, with the pictures its program prints.
+    Pictures(Box<PictureTerminal>),
 }
 
 impl Attached {
+    /// Attaches `id` to type in it, or as an observer to watch it: with
+    /// pictures as the setting says, else as if there were none.
+    pub(super) fn attach(
+        backend: &CoreBackend,
+        id: &TerminalId,
+        (size, role): (Size, Role),
+        pictures: &Switch,
+    ) -> Result<Self> {
+        if pictures.on() {
+            let terminal = pictures::attach(backend, id, size, role)?;
+            return Ok(Self::Pictures(Box::new(terminal)));
+        }
+        Ok(match role {
+            Role::Active => Self::Own(Box::new(backend.attach(id, size, role)?)),
+            Role::Observer => {
+                let lines = super::history::CORE_ATTACH_HISTORY_LINES;
+                let observer = Observer::attach(backend, id.as_str(), size, lines)?;
+                Self::Watched(Box::new(observer))
+            }
+        })
+    }
+
+    fn watches(&self) -> bool {
+        match self {
+            Self::Own(_) => false,
+            Self::Watched(_) => true,
+            Self::Pictures(terminal) => terminal.watches(),
+        }
+    }
+
     /// The terminal when this iPad can type in it.
-    pub(in crate::core) fn own(&mut self) -> Option<&mut CoreTerminal> {
+    pub(super) fn own(&mut self) -> Option<&mut Self> {
+        (!self.watches()).then_some(self)
+    }
+
+    pub(super) fn watched(&mut self) -> Option<&mut Self> {
+        self.watches().then_some(self)
+    }
+
+    pub(super) fn pictures(&mut self) -> Option<&mut PictureTerminal> {
         match self {
-            Self::Own(terminal) => Some(terminal),
-            Self::Watched(_) => None,
+            Self::Own(_) | Self::Watched(_) => None,
+            Self::Pictures(terminal) => Some(terminal),
         }
     }
 
-    pub(super) fn watched(&mut self) -> Option<&mut Observer> {
+    pub(super) fn input_gated(
+        &mut self,
+        event: &ClientPaneInputEvent,
+    ) -> Result<Option<WriteGate>> {
         match self {
-            Self::Own(_) => None,
-            Self::Watched(observer) => Some(observer),
+            Self::Own(terminal) => terminal.input_gated(event),
+            Self::Watched(_) => Ok(None),
+            Self::Pictures(terminal) => terminal.input_gated(event),
         }
     }
-}
 
-impl From<CoreTerminal> for Attached {
-    fn from(terminal: CoreTerminal) -> Self {
-        Self::Own(Box::new(terminal))
+    /// `Observer::follow` of a watched terminal.
+    pub(super) fn follow(&mut self, listed: Size) -> Result<()> {
+        match self {
+            Self::Own(_) => Ok(()),
+            Self::Watched(observer) => observer.follow(listed),
+            Self::Pictures(terminal) => terminal.follow(listed),
+        }
     }
-}
 
-impl From<Observer> for Attached {
-    fn from(observer: Observer) -> Self {
-        Self::Watched(Box::new(observer))
+    /// `Observer::wants` of a watched terminal.
+    pub(super) fn wants(&self, event: &ClientPaneInputEvent) -> bool {
+        match self {
+            Self::Own(_) => false,
+            Self::Watched(observer) => observer.wants(event),
+            Self::Pictures(terminal) => terminal.wants(event),
+        }
     }
 }
 
@@ -295,6 +352,7 @@ impl Terminal for Attached {
         match self {
             Self::Own(terminal) => terminal.input(event),
             Self::Watched(observer) => observer.input(event),
+            Self::Pictures(terminal) => terminal.input(event),
         }
     }
 
@@ -302,6 +360,7 @@ impl Terminal for Attached {
         match self {
             Self::Own(terminal) => terminal.resize(size),
             Self::Watched(observer) => observer.resize(size),
+            Self::Pictures(terminal) => terminal.resize(size),
         }
     }
 
@@ -309,6 +368,7 @@ impl Terminal for Attached {
         match self {
             Self::Own(terminal) => terminal.focus(focused),
             Self::Watched(observer) => observer.focus(focused),
+            Self::Pictures(terminal) => terminal.focus(focused),
         }
     }
 
@@ -316,6 +376,7 @@ impl Terminal for Attached {
         match self {
             Self::Own(terminal) => terminal.next(timeout),
             Self::Watched(observer) => observer.next(timeout),
+            Self::Pictures(terminal) => terminal.next(timeout),
         }
     }
 }

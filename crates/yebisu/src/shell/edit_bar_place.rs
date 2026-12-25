@@ -51,10 +51,19 @@ pub(crate) fn bar_origin(
     (x.min(right).max(left), y)
 }
 
-/// The bar's estimated size with `items`: the buttons' design widths and
-/// the rules between them, no wider than the terminal leaves.
+#[cfg(test)]
 pub(crate) fn bar_size(items: &[EditBarItem], canvas_width: f32) -> (f32, f32) {
-    let width = items.iter().map(|item| item.width()).sum::<f32>()
+    size_with(items, canvas_width, EditBarItem::width)
+}
+
+/// The bar's size with `items`: the buttons' widths and the rules between
+/// them, no wider than the terminal leaves.
+fn size_with(
+    items: &[EditBarItem],
+    canvas_width: f32,
+    width_of: impl Fn(EditBarItem) -> f32,
+) -> (f32, f32) {
+    let width = items.iter().map(|item| width_of(*item)).sum::<f32>()
         + metric::LINE * items.len().saturating_sub(1) as f32;
     (
         width.min(canvas_width - CANVAS_MARGIN * 2.).max(0.),
@@ -100,7 +109,10 @@ impl Smoke {
         let target = geometry
             .cell_bounds(surface, selection.anchor)?
             .union(&geometry.cell_bounds(surface, selection.end)?);
-        let size = bar_size(items, f32::from(canvas.size.width));
+        let bar = &self.shell.edit_bar;
+        let size = size_with(items, f32::from(canvas.size.width), |item| {
+            bar.width_of(item)
+        });
         let (x, y) = bar_origin(target, canvas, size);
         Some(point(px(x), px(y)))
     }

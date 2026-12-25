@@ -93,6 +93,12 @@ pub(crate) const GESTURES: &[Gesture] = &[
     ),
     row(
         MODS,
+        "Touch and hold a link",
+        "Shows where it goes, and Open",
+        "shell/mod_links.rs",
+    ),
+    row(
+        MODS,
         "Drag the title or a corner of a mod's window",
         "Moves or resizes it",
         "shell/mod_windows.rs",
@@ -150,6 +156,12 @@ pub(crate) const GESTURES: &[Gesture] = &[
         "Flick or hold the arrow key in the status bar",
         "Sends that arrow, or repeats it",
         "shell/key_band/quick.rs",
+    ),
+    row(
+        KEYS,
+        "Swipe on the terminal, after Swipe for arrow keys in the … menu",
+        "Sends that arrow; held, repeats it",
+        "shell/key_band/swipe.rs",
     ),
 ];
 

@@ -19,6 +19,7 @@ use crate::core::{
     herdr_doc::Intent,
     herdr_doc_sync::DocWriter,
     keep,
+    observer::Attached,
     pane_tree::{self, Axis, Direction, Node},
     screen::{self, Screen},
     store::{Saved, Workspace},
@@ -167,7 +168,12 @@ impl Panes<'_> {
             .copied()
             .flatten()
             .unwrap_or(self.size);
-        let pane = match self.backend.attach(&info.id, initial, Role::Active) {
+        let pane = match Attached::attach(
+            self.backend,
+            &info.id,
+            (initial, Role::Active),
+            &active.pictures,
+        ) {
             Ok(terminal) => (Viewer::new(terminal), Screen::default()),
             Err(error) if failure::one_pane(info.id.as_str(), &error) => {
                 (Viewer::absent(), Screen::absent(info.id.as_str(), initial))

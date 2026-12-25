@@ -161,14 +161,15 @@ impl ReadMarks {
     }
 
     /// Gives the marks of the daemon `epoch` listed as `from` to the list
-    /// `to`, or only drops them when it is not `wanted`; true when one went.
+    /// `to`; where both have one, `newer` says that those of `from` count.
+    /// True when one went.
     pub(super) fn rename(
         &mut self,
         from: &str,
         to: &str,
         herdr: Herdr,
         epoch: &str,
-        wanted: bool,
+        newer: bool,
     ) -> bool {
         let ours = |mark: &ReadMark| {
             mark.key.herdr == herdr && mark.key.host == from && mark.epoch == epoch
@@ -178,7 +179,7 @@ impl ReadMarks {
             .partition::<BTreeMap<_, _>, _>(|(_, (mark, _))| ours(mark));
         self.marks = rest;
         let went = !moved.is_empty();
-        for (key, (mark, rest)) in moved.into_iter().filter(|_| wanted) {
+        for (key, (mark, rest)) in moved {
             let key = AgentKey {
                 host: to.to_owned(),
                 ..key
@@ -187,7 +188,9 @@ impl ReadMarks {
                 key: key.clone(),
                 ..mark
             };
-            self.marks.entry(key).or_insert((mark, rest));
+            if newer || !self.marks.contains_key(&key) {
+                self.marks.insert(key, (mark, rest));
+            }
         }
         went
     }

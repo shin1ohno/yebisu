@@ -8,6 +8,7 @@
 //! official app's (`herdr-app/defaults/programs.json` `shells`), and a name
 //! is read as its `base` does (`herdr-app/src/programs.rs`): the last path
 //! part, without a login shell's leading `-` or a Windows `.exe`.
+use crate::shell::sidebar::agent_icon::AgentIcon;
 use sheprd_core_client::wire::{Terminal, TerminalState};
 
 // keep-sorted start
@@ -65,6 +66,18 @@ fn program(terminal: &Terminal) -> Option<String> {
         .and_then(|fg| fg.argv.first().cloned().or_else(|| Some(fg.name.clone())))
         .filter(|name| !name.is_empty())
         .or_else(|| terminal.argv.first().cloned())
+}
+
+/// Whether the live `terminal` has an agent in front: a known one, or a
+/// program that reported a status. The status of an agent that ended can stay
+/// while its shell is in front again.
+pub(super) fn runs_agent(terminal: &Terminal) -> bool {
+    let known = |name: &str| AgentIcon::from_app(Some(name)) != AgentIcon::Generic;
+    terminal.state == TerminalState::Live
+        && match program(terminal) {
+            Some(name) => !is_shell(&name) && (terminal.status.is_some() || known(&name)),
+            None => terminal.status.is_some(),
+        }
 }
 
 /// Whether the live `terminal` has Vim or one of its names in front, which

@@ -1,9 +1,10 @@
+use super::observer::Attached;
 use super::{PasteOutcome, paste_path};
 use crate::{
     handoff_ticket::{PasteError, PasteTicket, Queued},
     terminal_input::Destination,
 };
-use sheprd_core_client::{CoreBackend, CoreTerminal, Error, wire::Put};
+use sheprd_core_client::{CoreBackend, Error, wire::Put};
 use std::{
     collections::BTreeMap,
     sync::{
@@ -210,7 +211,7 @@ impl Uploads {
         &mut self,
         current: Option<&Destination>,
         address: &str,
-        mut terminal: Option<&mut CoreTerminal>,
+        mut terminal: Option<&mut Attached>,
         stopped: bool,
     ) {
         for (serial, result) in self.receive.try_iter() {

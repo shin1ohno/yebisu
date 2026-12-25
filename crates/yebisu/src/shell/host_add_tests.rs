@@ -18,6 +18,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// Two taps in this time are surely a double tap.
+const QUICK: Duration = Duration::from_millis(200);
+
 fn host(connections: &[(HerdrKind, bool)], selected: bool) -> ListHost {
     ListHost {
         name: HostName::new("sandbox"),
@@ -114,22 +117,31 @@ fn f27_one_tap_starts_one_space_on_herdr1(cx: &mut TestAppContext) {
 /// machine.
 #[gpui::test]
 fn f27_a_double_tap_starts_one_space(cx: &mut TestAppContext) {
-    let (view, cx, _wire) = connected(cx, false);
-    let records = record(&view, cx);
-    offer_workspace(&view, cx);
-    draw(&view, cx);
-    assert_eq!(created(&records), 0);
-    let generation = view.read_with(cx, |this, _| this.terminal.link.generation);
-    let at = bounds(cx, "sidebar-host-add-sandbox")
-        .unwrap_or_else(|| panic!("no +"))
-        .center();
-    tap_at(cx, at);
-    tap_at(cx, at);
-    assert_eq!(created(&records), 1);
-    view.read_with(cx, |this, _| {
-        assert_eq!(this.terminal.link.generation, generation);
-        assert!(this.terminal.live.connected);
-    });
+    // Taps further apart are two taps, for a person as on a busy machine.
+    for _ in 0..20 {
+        let (view, cx, _wire) = connected(cx, false);
+        let records = record(&view, cx);
+        offer_workspace(&view, cx);
+        draw(&view, cx);
+        assert_eq!(created(&records), 0);
+        let generation = view.read_with(cx, |this, _| this.terminal.link.generation);
+        let at = bounds(cx, "sidebar-host-add-sandbox")
+            .unwrap_or_else(|| panic!("no +"))
+            .center();
+        let first = Instant::now();
+        tap_at(cx, at);
+        tap_at(cx, at);
+        if first.elapsed() > QUICK {
+            continue;
+        }
+        assert_eq!(created(&records), 1);
+        view.read_with(cx, |this, _| {
+            assert_eq!(this.terminal.link.generation, generation);
+            assert!(this.terminal.live.connected);
+        });
+        return;
+    }
+    panic!("no two taps were quick enough");
 }
 
 /// A saved machine without a connection keeps its row and its +, which

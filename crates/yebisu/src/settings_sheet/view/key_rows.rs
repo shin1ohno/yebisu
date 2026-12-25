@@ -26,6 +26,9 @@ use gpui::{
 use std::{cell::Cell, rc::Rc};
 use yebisu_parity::key_rows::{Applied, Chord, Edit, Entry, KeyRows, Mods, Surface, Zone};
 
+mod leave;
+pub(crate) use leave::Leave;
+
 const PLAIN_TEXT: &str =
     "The text is saved as it is in yebisu's files on this iPad. Do not put a password here.";
 
@@ -34,6 +37,9 @@ const PLAIN_TEXT: &str =
 pub(crate) struct KeyRowsView {
     pub(crate) page: PageState,
     fields: Option<Fields>,
+    /// What the open editor began with.
+    start: Option<(Editor, Texts)>,
+    asked: Option<leave::Asked>,
     /// The field and the sheet's height that `reveal` last looked at.
     revealed: Revealed,
 }
@@ -50,6 +56,15 @@ struct Fields {
 impl Fields {
     fn all(&self) -> [&Entity<OptionsField>; 3] {
         [&self.label, &self.name, &self.text]
+    }
+
+    fn texts(&self, cx: &gpui::App) -> Texts {
+        let read = |field: &Entity<OptionsField>| field.read(cx).text().to_owned();
+        Texts {
+            label: read(&self.label),
+            name: read(&self.name),
+            text: read(&self.text),
+        }
     }
 }
 
@@ -78,6 +93,8 @@ impl Smoke {
     fn close_key_editor(&mut self, cx: &mut Context<Self>) {
         self.shell.key_rows.page.editor = None;
         self.shell.key_rows.page.confirm = None;
+        self.shell.key_rows.start = None;
+        self.shell.key_rows.asked = None;
         if let Some(fields) = self.shell.key_rows.fields.take() {
             for field in fields.all() {
                 field.update(cx, |field, _| field.set_enabled(false));
@@ -94,7 +111,7 @@ impl Smoke {
         if self.settings_page != Page::KeyRows || self.shell.key_rows.page.editor.is_none() {
             return false;
         }
-        self.leave_key_editor(window, cx);
+        self.leave_settings_page(Leave::Editor, window, cx);
         true
     }
 
@@ -178,6 +195,7 @@ impl Smoke {
 
     fn open_key_editor(&mut self, editor: Editor, texts: Texts, cx: &mut Context<Self>) {
         self.close_key_editor(cx);
+        self.shell.key_rows.start = Some((editor.clone(), texts.clone()));
         let mut field = |kind, text| cx.new(|cx| OptionsField::of(kind, text, cx));
         self.shell.key_rows.fields = Some(Fields {
             label: field(FieldKind::KeyLabel, texts.label),
@@ -197,14 +215,8 @@ impl Smoke {
         ) else {
             return;
         };
-        let read = |field: &Entity<OptionsField>| field.read(cx).text().to_owned();
-        let texts = Texts {
-            label: read(&fields.label),
-            name: read(&fields.name),
-            text: read(&fields.text),
-        };
         let id = editor.id;
-        let draft = match editor.draft(texts) {
+        let draft = match editor.draft(fields.texts(cx)) {
             Ok(draft) => draft,
             Err(reason) => {
                 self.shell.key_rows.page.notice = Some(reason.into());
@@ -238,6 +250,7 @@ impl Smoke {
         let edit = match confirm {
             Confirm::ResetSurface => Edit::ResetSurface(surface),
             Confirm::ResetAll => Edit::ResetAll,
+            Confirm::ReplaceFile => return self.replace_refused_key_rows(cx),
             Confirm::DeleteKey => {
                 let Some(id) = page.editor.as_ref().and_then(|editor| editor.id) else {
                     return;
@@ -266,21 +279,23 @@ impl Smoke {
         };
         if host.key_rows.refused().is_some() {
             // The reason is at the top of the sheet.
+            let label = if self.shell.key_rows.page.confirm == Some(Confirm::ReplaceFile) {
+                "Tap again to replace it"
+            } else {
+                "Replace it with the standard keys"
+            };
             return view
                 .child(
                     "The saved key bar cannot be read, so the standard keys show. The file stays \
-                     as it is until you replace it.",
+                     as it is until you replace it, and yebisu then keeps a copy of it.",
                 )
-                .child(
-                    row().child(
-                        button(
-                            "key-rows-replace",
-                            "Replace it with the standard keys",
-                            true,
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| this.replace_refused_key_rows(cx))),
-                    ),
-                )
+                .child(row().child(
+                    button("key-rows-replace", label, true).on_click(cx.listener(
+                        |this, _, window, cx| {
+                            this.confirm_key_rows(Confirm::ReplaceFile, window, cx);
+                        },
+                    )),
+                ))
                 .into_any_element();
         }
         let enabled = host.key_rows.can_edit();
@@ -583,9 +598,13 @@ impl Smoke {
         let mut actions =
             row()
                 .child(save)
-                .child(button("key-editor-cancel", "Cancel", true).on_click(
-                    cx.listener(|this, _, window, cx| this.leave_key_editor(window, cx)),
-                ));
+                .child(
+                    button("key-editor-cancel", "Cancel", true).on_click(cx.listener(
+                        |this, _, window, cx| {
+                            this.leave_settings_page(Leave::Editor, window, cx);
+                        },
+                    )),
+                );
         if editor.id.is_some() {
             let label = if page.confirm == Some(Confirm::DeleteKey) {
                 "Tap again to delete this key"

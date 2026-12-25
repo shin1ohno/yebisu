@@ -7,7 +7,7 @@
 //! keyboard request and no byte for the terminal. A press it does not take
 //! (no Command, or no link under it) goes on as before.
 use super::{Link, Refusal, Target, pane_hyperlink_at, plain, preview::hidden_target};
-use crate::{actions::KeyStatus, app::Smoke};
+use crate::{actions::KeyStatus, app::Smoke, mod_view::LinkAt, shell::mod_links::ModSurface};
 use gpui::{Context, MouseDownEvent, Pixels, Point, Window};
 use sha2::{Digest, Sha256};
 use sheprd_client::protocol::PaneSurfaceFrame;
@@ -27,10 +27,7 @@ impl Smoke {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        // The window's Command counts only while the keyboard has spoken
-        // since the scene last became active (`Hover::trusts_keyboard`).
-        let keyboard = self.terminal.link_hover.trusts_keyboard() && window.modifiers().platform;
-        if !(event.modifiers.platform || keyboard) {
+        if !self.command_held(event.modifiers.platform, window) {
             return false;
         }
         let Some((surface, cell, link)) = self.link_at(event.position) else {
@@ -84,6 +81,13 @@ impl Smoke {
         }
         cx.notify();
         true
+    }
+
+    /// Whether a press has Command: its `own`, or the keyboard's. The
+    /// window's Command counts only while the keyboard has spoken since the
+    /// scene last became active (`Hover::trusts_keyboard`).
+    fn command_held(&self, own: bool, window: &Window) -> bool {
+        own || self.terminal.link_hover.trusts_keyboard() && window.modifiers().platform
     }
 
     /// The shown frame, the cell under `position`, and the link there.
@@ -159,13 +163,34 @@ impl Smoke {
         }));
     }
 
-    /// Opens the address of a link in a mod's text, with the checks and the
-    /// status line of a link in a pane.
-    pub(crate) fn open_mod_link(&mut self, url: &str, cx: &mut Context<Self>) {
-        match plain::web(url) {
-            Some(url) => self.open_web_link(&url, None, cx),
-            None => self.refuse_link(&Refusal::Malformed),
+    /// Takes a press with Command held on `link` in the text of the mod at
+    /// `surface`: it opens once the preview shows the address, otherwise the
+    /// card asks. Unlike in a pane that is so for words that are the address
+    /// too, as the mod can cut, cover or fade them. `own`: the press carries
+    /// Command itself. Returns whether it took the press.
+    pub(crate) fn command_press_mod(
+        &mut self,
+        surface: &ModSurface,
+        link: &LinkAt,
+        own: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.command_held(own, window) {
+            return false;
         }
+        match super::named_target(&link.url) {
+            Target::Web(url) => {
+                if self.terminal.link_hover.previewed.as_ref() != Some(&url) {
+                    return self.url_card_show_mod(surface, link, false, window, cx);
+                }
+                self.open_web_link(&url, None, cx);
+            }
+            Target::Refused(refusal) => self.refuse_link(&refusal),
+            Target::Terminal(_) => return false,
+        }
+        cx.notify();
+        true
     }
 
     pub(super) fn refuse_link(&mut self, refusal: &Refusal) {

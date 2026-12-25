@@ -186,7 +186,7 @@ impl Smoke {
         let reach = self.platform_window_controls(window);
         let controls = reach.clearance();
         self.record_window_controls(reach, controls);
-        self.set_edit_bar_width(Some(geometry.width));
+        self.set_edit_bar_width(Some(geometry.width), window);
 
         let pager = self.shell.single_pane.compact.pager.take();
         let bar = self.render_compact_header(
@@ -415,6 +415,8 @@ impl Smoke {
                 color::RED
             }))
             .child(div().min_w_0().flex_1().truncate().child(line))
+            .children(self.render_prefix_chip())
+            .children(self.render_swipe_chip(cx))
             .children(self.render_mods_status(withdrawn, cx))
             .children(state.connected.then(|| self.compose_button(true, cx)))
             .children(self.render_quick_keys(&quick_keys, cx))

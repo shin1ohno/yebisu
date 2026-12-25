@@ -1,6 +1,8 @@
 //! Host text made safe to draw: no control characters, and none of the
 //! invisible ones that reorder or hide text. Code that reads one way and runs
 //! another must not look innocent in a review.
+use crate::host_text::seen;
+
 /// The longest line drawn, in characters.
 pub(super) const MAX_COLUMNS: usize = 400;
 const TAB: usize = 4;
@@ -23,10 +25,7 @@ pub(super) fn code(bytes: &[u8]) -> String {
             out.extend(std::iter::repeat_n(' ', width));
             column += width;
         } else {
-            // A joiner builds emoji and Indic text; after ASCII it only makes
-            // two different names look alike.
-            let joins = c == '\u{200d}' && !out.ends_with(|before: char| before.is_ascii());
-            out.push(if joins { c } else { visible(c) });
+            out.push(seen(c, out.chars().next_back()));
             column += 1;
         }
     }
@@ -41,31 +40,4 @@ pub(super) fn line(text: &str) -> String {
 /// [`line`] for a name in the host's own bytes.
 pub(super) fn name(bytes: &[u8]) -> String {
     code(bytes)
-}
-
-fn visible(c: char) -> char {
-    match c {
-        '\0'..='\x1f' => char::from_u32(0x2400 + u32::from(c)).unwrap_or('\u{fffd}'),
-        '\x7f' => '\u{2421}',
-        // Also the blank Hangul letters, which are valid in names, and the
-        // tags and variation selectors that can carry a whole hidden text;
-        // the last two selectors choose an emoji's look and stay.
-        '\u{80}'..='\u{9f}'
-        | '\u{ad}'
-        | '\u{34f}'
-        | '\u{61c}'
-        | '\u{115f}'
-        | '\u{1160}'
-        | '\u{180e}'
-        | '\u{200b}'..='\u{200f}'
-        | '\u{2028}'..='\u{202e}'
-        | '\u{2060}'..='\u{206f}'
-        | '\u{3164}'
-        | '\u{fe00}'..='\u{fe0d}'
-        | '\u{feff}'
-        | '\u{ffa0}'
-        | '\u{fff9}'..='\u{fffb}'
-        | '\u{e0000}'..='\u{e0fff}' => '\u{fffd}',
-        _ => c,
-    }
 }

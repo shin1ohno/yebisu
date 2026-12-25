@@ -47,6 +47,8 @@ pub(crate) enum Confirm {
     ResetSurface,
     ResetAll,
     DeleteKey,
+    /// Replace a file that could not be read.
+    ReplaceFile,
 }
 
 /// The page's view state; it goes when the page closes.
@@ -251,6 +253,13 @@ pub(crate) struct Texts {
     pub(crate) text: String,
 }
 
+impl std::fmt::Debug for Texts {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // As for `Editor`: a snippet can be private.
+        f.debug_struct("Texts").finish_non_exhaustive()
+    }
+}
+
 impl Editor {
     pub(crate) fn new() -> Self {
         Self {
@@ -302,6 +311,17 @@ impl Editor {
             }
         }
         Some((editor, texts))
+    }
+
+    /// Whether closing the editor, which began with `start`, would lose
+    /// something. A new key with nothing in it has nothing to lose, whatever
+    /// kind of key it would be.
+    pub(crate) fn unsaved(&self, texts: &Texts, start: &(Self, Texts)) -> bool {
+        let (editor, begun) = start;
+        let kind = (self.kind, self.enter) != (editor.kind, editor.enter);
+        texts != begun
+            || (self.mods, &self.key, &self.lines) != (editor.mods, &editor.key, &editor.lines)
+            || (self.id.is_some() && kind)
     }
 
     /// The picked chord's label, such as `⌃⇧P`.
