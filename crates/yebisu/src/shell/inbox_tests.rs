@@ -26,6 +26,9 @@ mod core;
 mod escape;
 #[path = "inbox_tests/pins.rs"]
 mod pins;
+#[cfg(not(target_os = "ios"))]
+#[path = "inbox_tests/routes.rs"]
+mod routes;
 #[path = "inbox_tests/screen.rs"]
 mod screen;
 #[path = "inbox_tests/seen.rs"]

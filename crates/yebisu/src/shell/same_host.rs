@@ -1,10 +1,11 @@
 //! One machine saved under two addresses is one host in the lists
 //! (herdr-app#1987). Two connections are folded when the saved hosts are one
-//! account (`hosts::accounts`: the pinned keys, never the host's word) and
-//! the Herdr on both reports the same identity: the core id of Herdr 2, the
-//! boot id of Herdr 1. A core id is kept on the disk, so a copied machine has
-//! it too, with the same host key: two Herdr 2 whose terminals run as other
-//! processes are two machines.
+//! account (`hosts::accounts`: the pinned keys, never the host's word), both
+//! were dialed under the keys that are pinned now, and the Herdr on both
+//! reports the same identity: the core id of Herdr 2, the boot id of Herdr 1.
+//! A core id is kept on the disk, so a copied machine has it too, with the
+//! same host key: two Herdr 2 whose terminals run as other processes are two
+//! machines.
 //!
 //! The rows of the better route are drawn as they are and the other route's
 //! are left out; nothing is mixed, so every row keeps the host, boot ID and
@@ -12,7 +13,7 @@
 //! Nothing is remembered: once that route drops, the other one leads.
 use super::{
     HerdrKind,
-    sidebar::model::{HostEntry, HostLink, host_link},
+    sidebar::model::{HostEntry, HostLink, OfflineReason, host_link},
 };
 use crate::{app::Smoke, board::snapshot, terminal_view::TerminalView};
 use std::collections::BTreeMap;
@@ -148,7 +149,11 @@ impl Smoke {
         let views = self
             .board
             .terminals(&self.terminal)
-            .filter(|view| accounts.several(&view.reconnect.target))
+            .filter(|view| {
+                let host = &view.reconnect.target;
+                // The demo is no saved host; its made-up core is nobody else's.
+                accounts.several(host) && !super::demo::is(host)
+            })
             .collect::<Vec<_>>();
         let host = |view: &TerminalView| view.reconnect.target.clone();
         let mut candidates = views
@@ -209,6 +214,19 @@ impl Folds {
             .find(|fold| fold.host == host && fold.kind == kind)
     }
 
+    /// The host whose rows show what this connection lists.
+    pub(crate) fn lead<'a>(&'a self, host: &'a str, kind: HerdrKind) -> &'a str {
+        self.of(host, kind).map_or(host, |fold| &fold.lead)
+    }
+
+    /// The other hosts whose connection of `kind` the rows of `lead` show.
+    pub(crate) fn routes(&self, lead: &str, kind: HerdrKind) -> impl Iterator<Item = &str> {
+        let folds = self.0.iter();
+        folds
+            .filter(move |fold| fold.lead == lead && fold.kind == kind)
+            .map(|fold| fold.host.as_str())
+    }
+
     /// `host` is shown by a connected route: a connection of its own that is
     /// not connected and lists nothing needs no row.
     pub(crate) fn covers(&self, host: &str) -> bool {
@@ -246,6 +264,20 @@ impl Folds {
             let connected = entry.link == HostLink::Connected;
             self.shows(&entry.host, entry.kind, connected, !entry.spaces.is_empty())
         });
+    }
+
+    /// Adds a row for every saved host that has none and is not shown by
+    /// another route.
+    pub(crate) fn add_saved(&self, hosts: &mut Vec<HostEntry>, saved: &[String]) {
+        for host in saved {
+            if !self.covers(host) && !hosts.iter().any(|entry| entry.host == *host) {
+                hosts.push(HostEntry::new(
+                    host,
+                    HerdrKind::Herdr1,
+                    HostLink::Offline(OfflineReason::NotConnected),
+                ));
+            }
+        }
     }
 
     /// The hosts without a row that `lead` stands for; `drawn` says which

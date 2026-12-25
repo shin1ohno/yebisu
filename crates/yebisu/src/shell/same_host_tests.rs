@@ -12,7 +12,7 @@ use crate::{
     setup::{Job, Reply},
     shell::{
         HerdrKind,
-        herdr2_frame::sidebar::CoreRow,
+        herdr2_frame::{CoreStatus, sidebar::CoreRow},
         search::results::{RowTable, RowTarget, build},
         sidebar::model::{HostLink, OfflineReason},
         sidebar_list::ListRow,
@@ -455,4 +455,74 @@ fn issue_1987_the_accounts_are_read_again_after_every_job(cx: &mut TestAppContex
     });
     cx.run_until_parked();
     view.update(cx, |this, _| assert!(this.setup.accounts_read > before));
+}
+
+/// What the cores say of terminals of a machine they added, and of an agent
+/// in a tab: the Inbox, the machine rows and the small maps follow the route.
+#[gpui::test]
+fn issue_1987_machine_rows_maps_and_the_inbox_follow_the_route(cx: &mut TestAppContext) {
+    let machine = core("c0ffee");
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    view.update(cx, |this, _| save(this, &[(LAN, K1), (WAN, K1)]));
+    connect(WAN, &machine, &view, cx);
+    connect(LAN, &machine, &view, cx);
+    let status = |address: &str, value: serde_json::Value| CoreStatus {
+        address: address.into(),
+        status: serde_json::from_value(value).unwrap_or_else(|error| panic!("{error}")),
+    };
+    let agent = serde_json::json!({"app": "claude", "state": "blocked", "title": "One"});
+    let statuses = vec![
+        status("t1", agent),
+        status("boss/t51", serde_json::Value::Null),
+    ];
+    view.update(cx, |this, cx| {
+        for view in this.board.terminals(&this.terminal) {
+            if let Some(core) = &view.core {
+                core.statuses_mailbox().publish(statuses.clone());
+            }
+        }
+        this.note_inbox_update();
+        this.poll_inbox(cx);
+    });
+    let seen = |this: &mut Smoke| {
+        let rows = this.sidebar_rows("");
+        let machines = rows.rows.iter().filter_map(|row| match row {
+            ListRow::Machine(row) => Some(row.host.clone()),
+            _ => None,
+        });
+        let machines = machines.collect::<Vec<_>>();
+        let maps = this.space_maps();
+        for row in &rows.rows {
+            if let ListRow::Space(space) = row {
+                let key = (space.host.clone(), space.kind, space.entry.id.clone());
+                assert!(maps.contains_key(&key), "{key:?} has no map");
+            }
+        }
+        let inbox = this.inbox_sections().into_iter().flat_map(|(_, rows)| rows);
+        let inbox = inbox.map(|row| row.key.host).collect::<Vec<_>>();
+        (machines, inbox)
+    };
+    let list = |host: &str| vec![format!("{host}\0default")];
+    view.update(cx, |this, cx| {
+        assert_eq!(seen(this), (hosts(&[LAN]), list(LAN)));
+        this.detach_core();
+        this.note_inbox_update();
+        this.poll_inbox(cx);
+        assert_eq!(seen(this), (hosts(&[WAN]), list(WAN)));
+    });
+}
+
+#[gpui::test]
+fn issue_1987_the_demo_is_never_another_name_of_a_real_host(cx: &mut TestAppContext) {
+    let demo = yebisu_parity::demo::HOST;
+    let real = "demo@192.0.2.10:22";
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    // Even if a host of the demo's name were saved with the same key.
+    view.update(cx, |this, _| save(this, &[(demo, K1), (real, K1)]));
+    connect(real, &core("c0ffee"), &view, cx);
+    connect(demo, &core("c0ffee"), &view, cx);
+    view.update(cx, |this, _| {
+        assert!(this.setup.accounts.same(demo, real));
+        assert_eq!(shown(this).0, hosts(&[demo, real]));
+    });
 }

@@ -399,15 +399,7 @@ impl Smoke {
         );
         folds.apply(&mut hosts);
         let saved = &self.setup.hosts;
-        for host in saved {
-            if !folds.covers(host) && !hosts.iter().any(|entry| entry.host == *host) {
-                hosts.push(HostEntry::new(
-                    host,
-                    HerdrKind::Herdr1,
-                    HostLink::Offline(OfflineReason::NotConnected),
-                ));
-            }
-        }
+        folds.add_saved(&mut hosts, saved);
         if state.host_order.is_empty() {
             order_hosts(&mut hosts, saved);
         } else {
