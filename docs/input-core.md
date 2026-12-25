@@ -297,6 +297,10 @@ It cannot say:
 - whether an input source should have had a letter (`ime=n`), whether the
   modifiers and releases of a key arrived, or whether the drawing was right;
 - whether one letter that came again was typed again;
+- whether a Delete that UIKit was given (`key:delete=n`) took anything, or came
+  too late;
+- whether a key was rightly refused that waited behind a shortcut whose place
+  was left;
 - what depends on the content: a field that is full, word steps in text with
   spaces, more than 99 characters at once.
 
