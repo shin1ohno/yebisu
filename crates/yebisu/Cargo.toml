@@ -65,6 +65,8 @@ libc = { version = "0.2", optional = true }
 sheprd-client = { workspace = true, features = ["test-support"] }
 sheprd-commands = { workspace = true, features = ["test-support"] }
 gpui = { workspace = true, features = ["test-support"] }
+# Reads the recorded frames of yebisu-scene-wire's fixture, as that crate does.
+miniz_oxide = "0.9.1"
 # The fork emulator, already built through sheprd-core-client: the pin test
 # in core/screen_tests/wrap.rs feeds it the Herdr 2 fixture (#141).
 sheprd-terminal.workspace = true

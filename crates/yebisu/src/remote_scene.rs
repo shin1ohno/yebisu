@@ -405,7 +405,8 @@ impl RemoteSurface {
         self.omitted = 0;
         for shown in layers {
             let place = Placement::new(&fit, shown.scene());
-            self.omitted += paint::paint(shown, &place, &mut self.store, window);
+            let (scene, epoch) = (shown.scene(), shown.epoch());
+            self.omitted += paint::paint(scene, epoch, &place, &mut self.store, window);
         }
         if !self.screen.is_live() {
             for shown in layers {

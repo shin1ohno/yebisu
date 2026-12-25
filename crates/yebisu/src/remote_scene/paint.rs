@@ -14,7 +14,7 @@ use gpui::{
     pattern_slash, point, px, size, solid_background,
 };
 use std::sync::Arc;
-use yebisu_scene_client::{Placement, Shown};
+use yebisu_scene_client::Placement;
 use yebisu_scene_wire::{Area, Background, Fix, Inset, Op, Paint, Rect, Rgba, Scene};
 
 /// Masks and shadow boxes are widened to whole pixels by GPUI. This much inside
@@ -45,17 +45,17 @@ pub(super) fn bounds_of(bounds: yebisu_scene_client::Bounds) -> Bounds<Pixels> {
 
 /// Paints the picture and returns how many operations had to be left out.
 pub(super) fn paint(
-    shown: &Shown,
+    scene: &Scene,
+    epoch: u32,
     place: &Placement,
     store: &mut Store,
     window: &mut Window,
 ) -> usize {
-    let scene = shown.scene();
     let whole = bounds_of(place.bounds);
     let mut painter = Painter {
         store,
         scene,
-        epoch: shown.epoch(),
+        epoch,
         origin: whole.origin,
         unit: place.per_pixel(),
         omitted: 0,

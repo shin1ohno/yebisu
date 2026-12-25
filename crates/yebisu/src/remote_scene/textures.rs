@@ -16,6 +16,9 @@ use yebisu_scene_wire::{Area, Matrix, PathShape, Rect, Rgba, Segment, Tile, Tile
 
 /// Bytes of all textures, what is on the screen included.
 const TEXTURE_BYTES: usize = 96 * 1024 * 1024;
+/// The part of them for turned masks. A spinner needs a new one for every
+/// picture and never an old one again.
+const TURNED_PART: usize = 8;
 /// Segments of all built outlines.
 const PATH_SEGMENTS: usize = 65_536;
 /// Segments one picture may have built on the UI thread; the rest of its
@@ -62,6 +65,7 @@ type Outline = Option<Arc<Path<Pixels>>>;
 
 pub(crate) struct Store {
     images: Textures<TileKey, Arc<RenderImage>>,
+    turned: Textures<TileKey, Arc<RenderImage>>,
     outlines: Textures<PathKey, Outline>,
     /// What this picture has left to spend.
     segments: usize,
@@ -88,7 +92,8 @@ pub(super) struct Posed {
 impl Store {
     pub(super) fn with_budget(bytes: usize) -> Self {
         Self {
-            images: Textures::new(bytes),
+            images: Textures::new(bytes - bytes / TURNED_PART),
+            turned: Textures::new(bytes / TURNED_PART),
             outlines: Textures::new(PATH_SEGMENTS),
             segments: 0,
             posed: 0,
@@ -101,12 +106,14 @@ impl Store {
     /// other epochs can never be asked for again.
     pub(super) fn next_picture(&mut self, epochs: Vec<u32>) {
         self.images.next_picture();
+        self.turned.next_picture();
         self.outlines.next_picture();
         self.segments = SEGMENTS_PER_PICTURE;
         self.posed = POSED_PER_PICTURE;
         self.unfinished = false;
         if self.epochs != epochs {
             self.images.retain(|key| epochs.contains(&key.epoch));
+            self.turned.retain(|key| epochs.contains(&key.epoch));
             self.outlines.retain(|key| epochs.contains(&key.epoch));
             self.epochs = epochs;
         }
@@ -122,13 +129,15 @@ impl Store {
     /// Lets go of everything; the surface closes.
     pub(super) fn clear(&mut self, window: &mut Window) {
         self.images.retain(|_| false);
+        self.turned.retain(|_| false);
         self.outlines.retain(|_| false);
         self.epochs.clear();
         self.release(window);
     }
 
     fn release(&mut self, window: &mut Window) {
-        for image in self.images.take_evicted() {
+        let turned = self.turned.take_evicted();
+        for image in self.images.take_evicted().into_iter().chain(turned) {
             // The atlas has nothing to report for a removal.
             let _removed = window.drop_image(image);
         }
@@ -136,11 +145,11 @@ impl Store {
     }
 
     pub(crate) fn len(&self) -> usize {
-        self.images.len()
+        self.images.len() + self.turned.len()
     }
 
     pub(crate) fn bytes(&self) -> usize {
-        self.images.bytes()
+        self.images.bytes() + self.turned.bytes()
     }
 
     /// The mask in one colour.
@@ -216,10 +225,10 @@ impl Store {
             tile: id,
             look,
         };
-        if !self.images.contains(&key) {
+        if !self.turned.contains(&key) {
             self.posed = self.posed.checked_sub(cost)?;
         }
-        let image = self.images.get_or_make(key, cost * 4, || {
+        let image = self.turned.get_or_make(key, cost * 4, || {
             texture([part.w, part.h], sample(tile, color, rect, matrix, part))
         })?;
         Some(Posed {
