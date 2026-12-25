@@ -163,7 +163,9 @@ on 2026-12-25 with real screens of agents: 4.0 to 5.5% at 2 KiB/s, 10 to 11% at 
 terminal of 200x120 takes about 3 MB; the service may use a quarter of the host's memory. A program printing flat out runs 19 to 34% longer with any
 viewer attached to 0.1.13, the recorder included (measured, 53 MB of output); at 64 KB/s for each of
 20 terminals the core's extra work was 0.06 CPU seconds in 8 seconds. With the search index, about a quarter of
-the recorder's work, it was 5.1% and 10.2%, and 210 to 240 MB at the most. On the disk that is 75 and 250 MB an
+the recorder's work, it was 5.1% and 10.2%, and 210 to 240 MB at the most. Faster masks brought that down the
+same day, in runs taken in turns: 3.6 to 2.1% at 2 KiB/s and 7.1 to 3.7% at 8 KiB/s (medians of three runs of 25
+seconds, too short to show the merging of the index). On the disk that is 75 and 250 MB an
 hour; a simulated night of 8 hours, in which twenty terminals worked for two thirds of the time, took 120 MB, and its
 report 5 seconds.
 
