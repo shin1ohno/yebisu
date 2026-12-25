@@ -198,6 +198,9 @@ impl<M: Machine> Machine for Letters<M> {
     fn holds_press(&self, app: &App) -> bool {
         self.0.holds_press(app)
     }
+    fn last_word(&self) -> String {
+        letters(&self.0.last_word())
+    }
     fn composes(&self, app: &App) -> bool {
         self.0.composes(app)
     }

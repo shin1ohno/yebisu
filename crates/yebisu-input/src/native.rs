@@ -10,6 +10,7 @@ use crate::{
     field::Taken,
     key::{Mods, Stroke},
     outbox::refuse,
+    press::{Claim, Held},
     syllable::ends_in_syllable,
     world::{FieldId, Place, Slot},
 };
@@ -165,7 +166,8 @@ impl<T: Clone + PartialEq> Core<T> {
             self.ask(&mut out);
             return out;
         }
-        if !text.is_empty() && text == self.done && !self.is_marked() && self.coming.is_empty() {
+        let again = !text.is_empty() && text == self.done && !self.is_marked();
+        if again && self.coming.is_empty() && !self.holds_a_letter() {
             // No key typed it: UIKit has the word again and has to be told.
             self.stale = true;
             self.ask(&mut out);
@@ -366,7 +368,11 @@ impl<T: Clone + PartialEq> Core<T> {
         }
         self.coming.pop_front_if(|one| *one == Coming::Hidden);
         self.over.clear();
-        self.ends(&marked);
+        // Without a Return a letter that is held down can type the same again.
+        let accepted = |held: &Held<T>| held.key == "enter" && held.claim == Claim::Native;
+        if marked == text && self.held.iter().any(accepted) {
+            self.ends(&marked);
+        }
         if marked != text {
             let rest = marked.strip_prefix(text).filter(|_| !text.is_empty());
             self.rest = rest.unwrap_or_default().into();
@@ -397,6 +403,12 @@ impl<T: Clone + PartialEq> Core<T> {
             self.commit(&text, out);
             self.stale = true;
         }
+    }
+
+    /// The word that keys typed last. UIKit can mark it once more, so a touch
+    /// that types the same is not told from that.
+    pub fn last_word(&self) -> &str {
+        &self.done
     }
 
     /// The composition `marked` is over. On a software keyboard the next touch

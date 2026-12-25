@@ -175,11 +175,6 @@ impl<T: Clone + PartialEq> Core<T> {
         if stroke.key != "backspace" || !stroke.mods.is_empty() || !self.native.responder {
             return false;
         }
-        if self.awaits_delete() {
-            // One at a time: whether UIKit finds something to delete shows
-            // only by what it does.
-            return false;
-        }
         // The same for a letter that UIKit still has: its own queue keeps the
         // order.
         let coming = self.world.options.arrival == Arrival::AnyTime
@@ -228,11 +223,15 @@ impl<T: Clone + PartialEq> Core<T> {
             && !selected
     }
 
-    /// UIKit did what the oldest Delete asked for, and so whatever was asked
-    /// before it.
+    /// UIKit did what a Delete asked for if that is the oldest press. A Korean
+    /// letter takes text back as well.
     pub(crate) fn pop_delete(&mut self) {
-        let at = self.coming.iter().position(|one| *one == Coming::Delete);
-        self.coming.drain(..at.map_or(0, |at| at + 1));
+        while self
+            .coming
+            .pop_front_if(|one| *one == Coming::Hidden)
+            .is_some()
+        {}
+        self.coming.pop_front_if(|one| *one == Coming::Delete);
     }
 
     /// The text of the oldest press came.

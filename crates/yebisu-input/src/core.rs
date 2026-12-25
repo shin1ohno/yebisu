@@ -528,6 +528,12 @@ impl<T: Clone + PartialEq> Core<T> {
         self.native.keys_down > self.held.iter().filter(ours).count() + late.count()
     }
 
+    /// A letter is down that UIKit types, and repeats.
+    pub(crate) fn holds_a_letter(&self) -> bool {
+        let unlifted = |late: &&Late| matches!(late, Late::Key { lifted: false, .. });
+        self.native.keys_down > self.held.len() + self.late.iter().filter(unlifted).count()
+    }
+
     /// The person tapped a field, or the terminal with no surface over it.
     pub fn focus<M: Keymap>(&mut self, field: FieldId, keys: &mut M) -> Out<T, M::Command> {
         let layer = self

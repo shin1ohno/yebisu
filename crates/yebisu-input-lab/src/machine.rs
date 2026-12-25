@@ -172,6 +172,11 @@ pub trait Machine: Clone + Eq + Hash + Send {
     fn holds_press(&self, app: &App) -> bool {
         !self.marked(app).is_empty()
     }
+    /// The word that keys typed last, which no touch may type again: nothing
+    /// tells that from UIKit marking the word once more (F78).
+    fn last_word(&self) -> String {
+        String::new()
+    }
     /// Whether a press is for the composition that is open.
     fn composes(&self, app: &App) -> bool {
         self.holds_press(app)

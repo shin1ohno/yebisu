@@ -71,20 +71,22 @@ CASES = (
     # What UIKit still has marked and is over here is never forgotten.
     Case("F06", 0, (
         (NATIVE, "            let text = self.front_text().to_owned();\n"
+         "            self.ends(&text);\n"
          "            self.commit(&text, out);\n"
          "            self.stale = true;\n"
          "        }\n"
          "    }\n"
          "\n"
-         "    /// The core ends the composition and its text goes nowhere",
+         "    /// The composition `marked` is over",
          "            let text = self.front_text().to_owned();\n"
+         "            self.ends(&text);\n"
          "            self.commit(&text, out);\n"
          "            self.over = text;\n"
          "            self.stale = true;\n"
          "        }\n"
          "    }\n"
          "\n"
-         "    /// The core ends the composition and its text goes nowhere"),
+         "    /// The composition `marked` is over"),
         (CORE, "            self.syllable = false;\n"
          "            self.over.clear();\n"
          "        }\n"

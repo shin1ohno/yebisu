@@ -273,7 +273,9 @@ impl<M: Machine> Sim<M> {
             let zhuyin = self.app.tongue == Tongue::Zhuyin;
             let foreign = digits && zhuyin && self.uikit.source == Source::Composing;
             if room && !foreign {
-                steps.push(Step::SoftLetter);
+                if self.soft_letter().is_some() {
+                    steps.push(Step::SoftLetter);
+                }
                 if !composing && self.uikit.accent.is_none() {
                     steps.push(Step::Dictate);
                 }

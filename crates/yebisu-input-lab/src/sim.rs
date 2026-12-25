@@ -121,6 +121,13 @@ impl<M: Machine> Sim<M> {
         self.ghost.letter(&held)
     }
 
+    /// The same for a touch.
+    pub(crate) fn soft_letter(&self) -> Option<char> {
+        let last = self.input.last_word();
+        self.letter()
+            .filter(|char| self.next.is_some() || !last.contains(*char))
+    }
+
     pub(crate) fn fields(&self) -> Vec<((Surface, u8), String)> {
         // Pinyin's gaps belong in marked text, and nowhere else.
         let marked = Machine::marked(&*self.input, &self.app);
@@ -334,7 +341,7 @@ impl<M: Machine> Sim<M> {
                 self.take(out, events, faults);
             }
             Step::SoftLetter => {
-                let Some(char) = self.letter() else {
+                let Some(char) = self.soft_letter() else {
                     return;
                 };
                 // No key types an accented letter, so it ends the latch.
