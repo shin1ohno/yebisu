@@ -40,23 +40,35 @@ reaches another; if its target is gone it is refused with a static reason.
    nothing until it is pressed again.
 2. A hardware key that types a plain character is sent from the press itself.
    UIKit is not asked, so no late callback exists for it. UIKit gets the press
-   only when the input source composes, when the key may be a dead key, or when
-   there is marked text. A field for digits never asks UIKit; wide digits from
-   the software keyboard become plain ones.
-3. Text from UIKit belongs to the oldest press whose text is still to come,
-   else to the composition it ends, else to the place now. A key that is
-   pressed while such text is on its way waits in the core, in order.
-4. When a composition loses its place, its text is given to that place, once.
-   The core then recognises what UIKit still says about it (the same text
-   again, or the same text in front of new text) until UIKit was told that
-   the text changed and had nothing more to say.
+   only when the input source composes, or when there is marked text at the
+   cursor (`Core::holds_press`). A field for digits never asks UIKit; wide
+   digits from the software keyboard become plain ones.
+3. UIKit edits the document of one place, the front. It is the place that
+   shows the cursor, except after a place change while UIKit can still have
+   text, a composition or a Korean syllable: then the front stays the OLD
+   place, with its document, until the app's block has made UIKit deliver.
+   So whatever UIKit says belongs to the front, and nothing it says has to be
+   recognised as old. Keys pressed in the new place meanwhile act there at
+   once; a letter that an input source should have converted arrives as it is.
+4. In the block, in this order: UIKit delivers into the document it knows;
+   the keys that waited run; what is composed at the front is given to it,
+   once; the front follows the place; UIKit is told of the new document. The
+   core changes text that UIKit works on only between those two messages. A
+   shortcut, Control-C, Return behind a letter that is on its way, or a paste
+   waits for the block for the same reason. A shortcut that waited may open
+   something: what waits behind it is for the place it leads to.
 5. Korean is never marked: UIKit inserts a syllable, takes it back and inserts
    a longer one. At a terminal the core keeps the word (32 characters at most)
    as the document UIKit reads. The open syllable waits at the cursor, drawn
    like a composition; the program gets it when the next syllable, a key or
    another place ends it. If UIKit takes back what the program has, the
    program gets Delete keys. A field simply holds the text.
-6. What waits for a terminal is kept in the order it was typed, a paste
+6. A dead key stays in the core on an iPad. The key translation puts its
+   accent on the next letter wherever that is typed, so the accent belongs to
+   the place its key was pressed in: together with a letter there, alone if
+   the next key is no letter, a Space or a letter somewhere else, which then
+   arrives plain. UIKit never sees the dead key.
+7. What waits for a terminal is kept in the order it was typed, a paste
    included. A failed paste drops the paste only.
 
 ## The app's side
@@ -71,14 +83,22 @@ of key listeners, all at the root of the window.
   carry out its effects. `prefers_ime_for_printable_keys` is `Core::ime_press`.
 - `Core::observe` gets the native text view's state (first responder, a
   hardware key down) before each callback and with each frame.
-- `Effect::AskQuiet` asks for a block on the main queue. In it, outside any
-  borrow of the app or the view, the app asks `Core::drains`. If it says yes,
-  the app tells UIKit that the text changed (`textWillChange:` and
-  `textDidChange:`, always both), and UIKit calls back synchronously with the
-  text it still has. Then the app calls `Core::quiet` with what it did:
-  `Ran`, `Told` (a Mac) or `Delivered` (an iPad). The core may ask again; it
-  stops when a round brought nothing. If `drains` says no, a composition goes
-  on here and telling UIKit would end it (F9).
+- `Effect::AskQuiet` asks for a block on the main queue. In it, in one task and
+  each step outside any borrow of the app or the view:
+  1. If `Core::drains` says so, the app tells UIKit that the text changed
+     (`textWillChange:` and `textDidChange:`, always both). UIKit calls back
+     synchronously with the text it still has.
+  2. `Core::quiet`. The app does what it answers, and calls `sync` if that
+     opened or closed something.
+  3. If `Core::tells` says so, the app tells UIKit once more. A composition
+     that outlived the first time ends with this one (F12, F13).
+  If `drains` says no, a composition goes on here and telling UIKit would end
+  it (F9).
+- herdr-uikit asks `marked_text_range` to decide where a press goes. While a
+  press is being routed, the app answers with nothing unless
+  `Core::holds_press`; UIKit's own questions get the document's range.
+- The caret a person sets in a field, or a name selected to be replaced, is
+  `Core::select_in`; `Core::select` is UIKit's caret.
 - What the terminal shows at the cursor is `Core::waiting`: text and its
   offset in the document UIKit reads. Drawing and candidate bounds subtract
   the same offset.

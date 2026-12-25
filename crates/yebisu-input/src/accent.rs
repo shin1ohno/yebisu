@@ -57,8 +57,10 @@ impl<T: Clone + PartialEq> Core<T> {
         armed: bool,
         out: &mut Out<T, C>,
     ) -> bool {
+        let mut alone = stroke.clone();
+        alone.mods = alone.mods.without(latched);
         if stroke.text.is_some()
-            || !stroke.may_be_dead()
+            || !alone.may_be_dead()
             || self.world.options.arrival != Arrival::AnyTime
         {
             return false;
@@ -72,7 +74,7 @@ impl<T: Clone + PartialEq> Core<T> {
         }
         self.accent = Some(Accent {
             place: self.place.clone(),
-            text: stroke.accent(),
+            text: alone.accent(),
             void,
         });
         !void
@@ -120,6 +122,17 @@ impl<T: Clone + PartialEq> Core<T> {
             stroke.text = alone;
         }
         false
+    }
+
+    /// A Delete that is no key of the keyboard takes away the accent that waits
+    /// where it works.
+    pub(crate) fn deletes_accent(&mut self) -> bool {
+        let front = self.front.clone();
+        self.accent
+            .as_mut()
+            .filter(|accent| !accent.void && accent.place == front)
+            .map(|accent| accent.void = true)
+            .is_some()
     }
 
     /// Something is typed that is no key of the keyboard: the accent goes before

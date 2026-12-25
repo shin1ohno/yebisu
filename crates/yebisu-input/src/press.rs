@@ -360,11 +360,7 @@ impl<T: Clone + PartialEq> Core<T> {
     ) {
         if stroke.key == "backspace" {
             self.pop_delete();
-            if let Some(accent) = &mut self.accent
-                && !accent.void
-                && accent.place == self.front
-            {
-                accent.void = true;
+            if self.deletes_accent() {
                 return;
             }
         }
