@@ -21,7 +21,7 @@ impl TerminalPainter {
         cell_width: f32,
         font: &Font,
         highlights: &[Highlight],
-        assets: &sheprd_client::SurfaceImages,
+        assets: (&sheprd_client::SurfaceImages, &[PlacedReady]),
         slide: Option<&crate::upstream::smooth_scroll::Slide>,
         pulse: f32,
         window: &mut Window,
@@ -98,7 +98,8 @@ impl TerminalPainter {
                     None,
                     Some(PlacedImages {
                         placements: &surface.graphics.placements,
-                        images: assets,
+                        images: assets.0,
+                        ready: assets.1,
                         target: ImageTarget::Pane(&pane.pane_id),
                     }),
                     window,
