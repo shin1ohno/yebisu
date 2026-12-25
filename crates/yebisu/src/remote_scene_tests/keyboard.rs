@@ -1,7 +1,7 @@
 //! A hardware keyboard, the key row under real touches, and the software
 //! keyboard.
 use super::{
-    stage::{NO_MODS, Stage, app, field, no_keys, window},
+    stage::{NO_MODS, Stage, app, field, no_keys, region, window},
     support::{Outcome, one_ping},
 };
 use crate::remote_scene::{Around, chrome};
@@ -10,7 +10,7 @@ use gpui::{
 };
 use std::time::Duration;
 use yebisu_scene_client::Insets;
-use yebisu_scene_wire::{ClientControl, Mods, Notes};
+use yebisu_scene_wire::{ClientControl, Kinds, Mods, Notes};
 
 fn key(name: &str, types: Option<&str>, modifiers: Modifiers) -> Keystroke {
     Keystroke {
@@ -302,6 +302,31 @@ fn the_software_keyboard_follows_the_field_and_the_hand() -> Outcome {
     // The size changed twice on the way and is the old one again.
     stage.show(1, 4, field(10, 10))?;
     assert!(takes_text(&mut stage), "a field gets it anew");
+    Ok(())
+}
+
+/// The host does not say again that a field has the keyboard.
+#[test]
+fn a_tap_on_a_field_brings_the_keyboard_back() -> Outcome {
+    let mut app = app();
+    let mut stage = touched(&mut app)?;
+    let mut notes = field(210, 105);
+    notes.regions = vec![
+        region(0, 0, 900, 600, Kinds::PRESS),
+        region(200, 100, 200, 40, Kinds::PRESS | Kinds::FOCUS),
+        region(500, 100, 60, 44, Kinds::CLICK),
+    ];
+    stage.show(1, 2, notes)?;
+    let button = middle(&mut stage, "remote-key-keyboard")?;
+    stage.touch(TouchPhase::Started, button);
+    stage.touch(TouchPhase::Ended, button);
+    assert!(!takes_text(&mut stage), "put away");
+    stage.wait(Duration::from_secs(1));
+    stage.tap(520.0, 110.0);
+    assert!(!takes_text(&mut stage), "a button is no field");
+    stage.wait(Duration::from_secs(1));
+    stage.tap(300.0, 110.0);
+    assert!(takes_text(&mut stage) && stage.read(|this| this.keyboard_wanted));
     Ok(())
 }
 

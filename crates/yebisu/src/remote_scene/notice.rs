@@ -19,8 +19,6 @@ const MAX_QUESTIONS: usize = 4;
 /// Characters of one text of the host.
 const MAX_TEXT: usize = 400;
 const WIDTH: f32 = 420.0;
-/// Below this height, as over a keyboard on a small window, the note is at the
-/// top.
 const RETRY: &str = "Try Again";
 const CLOSE: &str = "Close";
 
@@ -68,7 +66,7 @@ impl Notice {
 }
 
 /// A text of the host for one line or a short paragraph.
-fn shortened(text: &str) -> String {
+pub(super) fn shortened(text: &str) -> String {
     let clean = |c: char| if c.is_control() { ' ' } else { c };
     let mut short: String = text.chars().take(MAX_TEXT).map(clean).collect();
     if text.chars().nth(MAX_TEXT).is_some() {

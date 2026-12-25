@@ -3,6 +3,7 @@
 /// Records what GPUI would draw, and draws it without a GPU.
 pub(super) mod easel;
 mod fingers;
+mod host;
 mod ime;
 mod keyboard;
 mod link;

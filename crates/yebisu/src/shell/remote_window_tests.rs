@@ -20,7 +20,7 @@ use std::{
     sync::mpsc,
     time::{Duration, Instant},
 };
-use yebisu_scene_client::Status;
+use yebisu_scene_client::{Fault, Status};
 use yebisu_scene_wire::{ClientControl, Notes};
 
 const HOST: &str = "sandbox";

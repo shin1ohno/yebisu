@@ -222,7 +222,8 @@ bar hears raw presses, and mods build sliders, boards and dividers from raw pres
   text of more than 48 characters is no typing and goes as `commit` in any case.
 - **The keyboard by hand.** The software keyboard is up while the host reports a text field. A button puts it up where
   there is none, for mods that listen for keys; then it stays until the person puts it away. Put away while a field
-  has it, it stays away until a field gets the keyboard anew. The keyboard's own key for that does the same.
+  has it, it stays away until a field gets the keyboard anew or the person taps one. The keyboard's own key for that
+  does the same.
 - Another window, a lost link and leaving the surface let go of all of them. Only what is down on a hardware keyboard
   is still down in the next window.
 

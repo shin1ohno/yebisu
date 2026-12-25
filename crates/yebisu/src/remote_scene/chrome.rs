@@ -125,7 +125,9 @@ impl RemoteSurface {
     pub(super) fn render_bar(&self, cx: &mut Context<Self>) -> AnyElement {
         let around = self.around;
         let (word, dot) = self.state_word();
-        let title: SharedString = match self.screen.title().filter(|title| !title.is_empty()) {
+        // The host's words, so cut and cleaned.
+        let title = self.screen.title().map(super::notice::shortened);
+        let title: SharedString = match title.filter(|title| !title.is_empty()) {
             Some(title) => format!("{title} · {}", self.host).into(),
             None => self.host.clone(),
         };

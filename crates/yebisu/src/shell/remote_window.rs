@@ -16,7 +16,7 @@ use gpui::{
     AnyElement, AnyView, AppLifecyclePhase, Context, Entity, IntoElement, StyleRefinement,
     Styled as _, Subscription, Window,
 };
-use yebisu_scene_client::{Fault, Insets};
+use yebisu_scene_client::Insets;
 
 /// The open remote window.
 pub(crate) struct Open {
@@ -56,7 +56,7 @@ fn ssh(host: &str) -> Dial {
     #[cfg(not(target_os = "ios"))]
     {
         let _ = host;
-        Box::new(|| Err(Fault::Unreachable))
+        Box::new(|| Err(yebisu_scene_client::Fault::Unreachable))
     }
 }
 

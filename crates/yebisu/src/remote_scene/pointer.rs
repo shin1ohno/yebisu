@@ -9,7 +9,7 @@ use gpui::{
 };
 use std::time::{Duration, Instant};
 use yebisu_scene_client::{Pan, Placement, Point, Uplink, pan, tap};
-use yebisu_scene_wire::{Button, ClientControl, Notes, Phase};
+use yebisu_scene_wire::{Button, ClientControl, Kinds, Notes, Phase};
 
 /// GPUI's own numbers for a tap (`GestureTuning`), for the touches that the
 /// surface claims at their start.
@@ -92,6 +92,18 @@ fn point(at: gpui::Point<Pixels>) -> Point {
 
 fn apart(a: Point, b: Point) -> f32 {
     (a.x - b.x).hypot(a.y - b.y)
+}
+
+/// Whether what a tap there hits takes the keyboard: a text field, a terminal.
+fn takes_keyboard(notes: &Notes, scale: f32, at: Point) -> bool {
+    let (x, y) = (at.x * scale, at.y * scale);
+    let hit = notes.regions.iter().rev().find(|region| {
+        let area = region.area.rect();
+        let [left, top] = [area.x, area.y].map(|side| side as f32);
+        let inside = x >= left && y >= top;
+        inside && x < area.right() as f32 && y < area.bottom() as f32
+    });
+    hit.is_some_and(|region| region.kinds.has_any(Kinds::FOCUS))
 }
 
 fn button(button: MouseButton) -> Option<Button> {
@@ -358,14 +370,14 @@ impl RemoteSurface {
                 return;
             }
         } else if phase == TouchPhase::Ended {
-            self.finger_lifted(&finger, cx);
+            self.finger_lifted(&finger, window, cx);
             return;
         }
         self.pointer.finger = Some(finger);
     }
 
     /// A claimed finger that did not move.
-    fn finger_lifted(&mut self, finger: &Finger, cx: &mut Context<Self>) {
+    fn finger_lifted(&mut self, finger: &Finger, window: &Window, cx: &mut Context<Self>) {
         let now = cx.background_executor().now();
         let there = self.follow(&finger.target, finger.start);
         if now.saturating_duration_since(finger.since) >= REST {
@@ -388,19 +400,27 @@ impl RemoteSurface {
             _ => 1,
         };
         self.pointer.last_tap = Some((now, finger.start, clicks));
-        self.tap_at(finger.start, clicks);
+        self.tap_at(finger.start, clicks, window);
         self.release(None);
     }
 
     /// The button of a tap goes down where the finger most likely meant.
-    fn tap_at(&mut self, at: Point, clicks: u8) {
+    fn tap_at(&mut self, at: Point, clicks: u8, window: &Window) {
         let Some((target, there)) = self.target(at) else {
             return;
         };
-        let meant = self
-            .notes_at(at)
-            .map_or(there, |notes| tap(notes, target.scale, there).at);
+        let (meant, field) = self.notes_at(at).map_or((there, false), |notes| {
+            let meant = tap(notes, target.scale, there).at;
+            let field = notes.accepts_text && takes_keyboard(notes, target.scale, meant);
+            (meant, field)
+        });
         self.press(&target, Button::Left, meant, clicks, true);
+        // The host has nothing new to say when a field that has the keyboard is
+        // tapped again, or another one next to it. The person wants to type.
+        if field && !self.keys.wants_keyboard() {
+            self.keys.tap_keyboard();
+            self.follow_keyboard(window);
+        }
     }
 
     // A mouse or a trackpad, and the taps that GPUI makes of touches.
@@ -423,7 +443,7 @@ impl RemoteSurface {
         let at = point(event.position);
         self.release(None);
         if window.last_input_was_touch() {
-            self.tap_at(at, clicks);
+            self.tap_at(at, clicks, window);
             return;
         }
         let said = self.keys.set_hardware(keys::mods(event.modifiers));
