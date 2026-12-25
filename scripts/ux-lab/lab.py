@@ -12,9 +12,11 @@ a new design run through exactly the same laboratory. GPUI is the pinned
 revision plus `gpui-lab.patch`, which only exposes what a frame drew.
 
 With `--lab-from` the lab's files (`LAB_FILES`) come from that commit instead
-of this checkout, and `--commit` gives only the product. With `--jail` the
-compiler, and with it the build scripts and macros of that commit, runs in the
-room of jail.py: no network, no keys, no file but the sources and the crates.
+of this checkout, and `--commit` gives only the product (`PRODUCT`): no other
+file of it is there when the lab is built, and the compiler is the lab's. With
+`--jail` the compiler, and with it the build scripts and macros of that commit,
+runs in the room of jail.py: no network, no keys, no file but the sources and
+the crates.
 """
 import argparse
 import contextlib
@@ -25,7 +27,9 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
+import tomllib
 
 import jail
 
@@ -38,6 +42,11 @@ APP = Path('crates/yebisu')
 #: it: that can name any program as compiler or linker.
 LAB_FILES = ('scripts/ux-lab', str(APP / 'src/ux_lab'), str(APP / 'Cargo.toml'), 'Cargo.lock', '.cargo',
              'rust-toolchain.toml')
+#: The product, all that a build with --lab-from takes of --commit. A file at
+#: any other place could choose the compiler (`rust-toolchain`) or the words of
+#: these (`.gitattributes`), and submission.py searches no other place. Its
+#: sources take in the last three.
+PRODUCT = ('crates', 'assets', 'Cargo.toml', 'Cargo.lock', 'LICENSE', 'NOTICE', 'scripts/ios/fixtures')
 #: Its own tests of the product's insides. They run on this checkout, and an
 #: older laboratory must not fail to build because the product changed them.
 LAB_TESTS = ('cards', 'pane_tests')
@@ -73,12 +82,32 @@ def sync(source, target, *options):
     run('rsync', '-a', '--delete', *options, f'{source}/', f'{target}/')
 
 
+def files_of(commit, *paths):
+    """The files of a commit, or of some paths of it: [(mode, object, path)]."""
+    listed = subprocess.check_output(['git', 'ls-tree', '-r', '-z', '--full-tree', commit, '--', *paths], cwd=ROOT)
+    entries = (entry.split('\t', 1) for entry in os.fsdecode(listed).split('\0') if entry)
+    return [(*about.split(' ')[::2], path) for about, path in entries]
+
+
 def export(commit, target, *paths):
-    """A commit, or some paths of it, as plain files."""
-    archive = subprocess.Popen(['git', 'archive', commit, *paths], cwd=ROOT, stdout=subprocess.PIPE)
-    run('tar', '-x', '-C', target, stdin=archive.stdout)
-    if archive.wait():
-        sys.exit(f'no such commit: {commit}')
+    """A commit, or some paths of it, byte for byte. `git archive` would let a
+    `.gitattributes` of the commit write other words into its files than those
+    that `git diff` shows. A link becomes a file that says where it led."""
+    files = [one for one in files_of(commit, *paths) if one[0] != '160000']
+    with tempfile.TemporaryFile() as names:
+        names.write(''.join(f'{name}\n' for _, name, _ in files).encode())
+        names.seek(0)
+        with subprocess.Popen(['git', 'cat-file', '--batch'], cwd=ROOT, stdin=names, stdout=subprocess.PIPE) as git:
+            for mode, _, path in files:
+                data = git.stdout.read(int(git.stdout.readline().split()[2]))
+                git.stdout.read(1)
+                if {'', '.', '..', '.git'} & set(path.split('/')):
+                    sys.exit(f'{commit} has a file that leads out of it: {path!r}')
+                file = Path(target, path)
+                file.parent.mkdir(parents=True, exist_ok=True)
+                with file.open('xb') as made:  # a commit that has a name twice ends here
+                    made.write(data)
+                file.chmod(0o755 if mode == '100755' else 0o644)
 
 
 def commit_of(revision):
@@ -204,7 +233,7 @@ def prepare(name, commit, app_level, tests=False, files=ROOT):
     if commit is None:
         sync(ROOT, fresh, '--exclude', '/target', '--exclude', '/.git')
     else:
-        export(commit, fresh)
+        export(commit, fresh, *(() if files == ROOT else PRODUCT))
         seams(fresh, files)
     for path in (fresh / APP / 'src').rglob('*.rs'):
         if not tests and not any(kept in str(path) for kept in KEEP):
@@ -238,6 +267,8 @@ def slot():
             except BlockingIOError:
                 continue
             yield
+            for one in files:
+                one.close()
             return
         time.sleep(0.5)
 
@@ -268,13 +299,15 @@ def build(arguments):
     (WORK / name).mkdir(parents=True, exist_ok=True)
     base, tree = prepare(name, commit, 2 if arguments.fast else 0, arguments.tests, files)
     ours = {'RUSTFLAGS': '--cfg ux_lab', 'CARGO_TARGET_DIR': str(base / 'build')}
+    if arguments.lab_from:  # goes before every file that names a compiler
+        ours['RUSTUP_TOOLCHAIN'] = tomllib.loads((files / 'rust-toolchain.toml').read_text())['toolchain']['channel']
     action = ['check', '--tests'] if arguments.check else ['test', '--no-run']
     command = ['cargo', *action, '-p', 'yebisu', '--bin', 'yebisu', '--profile', 'ux-lab']
     if arguments.jail:
         command = jailed(command, base, tree, ours)
     with slot():
         result = subprocess.run(['python3', str(ROOT / 'scripts/guarded.py'), *map(str, command)], cwd=tree,
-                                env=dict(os.environ, **ours),
+                                env=dict(os.environ, **ours), stdin=subprocess.DEVNULL,
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     if arguments.check:
         errors = re.findall(r'^(?:error|warning).*?(?=^(?:error|warning)|\Z)', result.stdout, re.M | re.S)

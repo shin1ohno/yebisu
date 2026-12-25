@@ -159,8 +159,9 @@ def commit_of(revision):
 
 
 def trusted_checkout(commit):
-    """This program must itself be the one of the trusted commit."""
-    where = 'scripts/ux-lab'
+    """This program, and what it starts outside of the room, must themselves be
+    those of the trusted commit."""
+    where = 'scripts'
     changed = submission.git('diff', '--name-only', commit, '--', where)
     strange = submission.git('ls-files', '--others', '--exclude-standard', '--', where)
     if changed or strange:
