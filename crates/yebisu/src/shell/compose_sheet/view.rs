@@ -109,7 +109,8 @@ impl Smoke {
             .left(available.left() + (available.size.width - px(width)) / 2.)
             .bottom(bottom)
             .w(px(width))
-            // With no room left the photos give way, never a button.
+            // With no room left the notice and the photos give way, never a
+            // button.
             .max_h(available.size.height - px(BOTTOM_GAP))
             .flex()
             .flex_col()
@@ -127,12 +128,17 @@ impl Smoke {
             .children(notice.map(|notice| {
                 div()
                     .debug_selector(|| "compose-notice".into())
-                    .relative()
-                    .flex_none()
+                    .min_h_0()
+                    .overflow_hidden()
                     .px(px(metric::SMALL_INSET))
                     .text_color(rgb(color::YELLOW))
-                    .child(notice)
-                    .child(measured(cx, |drawn| &mut drawn.notice))
+                    .child(
+                        div()
+                            .relative()
+                            .flex_none()
+                            .child(notice)
+                            .child(measured(cx, |drawn| &mut drawn.notice)),
+                    )
             }))
             .children(photos)
             .child(

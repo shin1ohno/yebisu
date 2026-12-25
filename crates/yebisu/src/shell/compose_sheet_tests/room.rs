@@ -21,7 +21,8 @@ pub(super) fn paste_picture(cx: &mut VisualTestContext) {
 }
 
 /// The heights are what a docked keyboard leaves of an iPad mini and of an
-/// 11-inch iPad on its side; the widths are Slide Over and Split View.
+/// 11-inch iPad on its side; the widths are Slide Over and Split View. The last
+/// is the 11-inch iPad with the app's text at 200%.
 #[gpui::test]
 fn every_button_stays_on_the_screen_above_the_keyboard(cx: &mut TestAppContext) {
     let (view, cx, _peer) = connected(cx, false);
@@ -38,6 +39,7 @@ fn every_button_stays_on_the_screen_above_the_keyboard(cx: &mut TestAppContext) 
             (507., 380.),
             (375., 380.),
             (340., 420.),
+            (597., 210.),
         ] {
             cx.simulate_resize(size(px(width), px(height)));
             if notice {
