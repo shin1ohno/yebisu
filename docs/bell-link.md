@@ -115,7 +115,7 @@ sees the proof of presence. A satellite refuses `input` unless its own
 The satellite sends its `wait`, `resolved`, `resumed` and `proved` lines, at most
 64 at a time, the next ones after `took`. The hub writes each once, with the same
 question and the satellite's host. `ago_ms` says how old a line is, so the hub puts
-the times of a `wait` and a `resumed` on its own clock. A line stays at the satellite until the hub has it,
-also over restarts of either; of more than 4,096 the oldest are given up. The end
-of a question that came while the link was down has the time at which the hub heard
-of it.
+the times of a `wait` and a `resumed` on its own clock. A line stays at the
+satellite until the hub has it, also over restarts of either; of more than 4,096
+the oldest are given up. The end of a question that came while the link was down
+has the time at which the hub heard of it.
