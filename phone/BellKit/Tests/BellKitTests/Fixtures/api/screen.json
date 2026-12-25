@@ -1,0 +1,28 @@
+{
+ "columns": 40,
+ "rev": 9,
+ "rows": [
+  [
+   {
+    "text": "\u276f "
+   },
+   {
+    "bold": true,
+    "fg": "bright_blue",
+    "text": "\uff8a\uff9e\uff78\uff9e\u3092\u76f4\u3059"
+   }
+  ],
+  [],
+  [
+   {
+    "bg": "#1e1e2e",
+    "hidden": true,
+    "inverse": true,
+    "text": "secret"
+   },
+   {
+    "text": " ok\u0007"
+   }
+  ]
+ ]
+}

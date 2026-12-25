@@ -1,0 +1,83 @@
+// Everything on the page that changes as the work goes on.
+window.CONTENT = {
+  phase: "いまの段階（12月25日）：ホストの常駐プログラムは、本物のClaude CodeとHerdrを相手にした通し試験を終えました。iPhoneのアプリは、シミュレータから本物の常駐プログラムにつながり、許可、拒否、選択肢、日本語の返信で質問に答えられました。実機への通知はこれからです。",
+  screensnote: "12月25日にシミュレータで撮った、実際のアプリの画面です。質問は見本で、ホストにはつながっていません。iPhoneとiPadで34件ずつの画面の試験が通っています。",
+  shots: [
+    { file: "iphone-list", text: "全ホストの質問とエージェントの一覧" },
+    { file: "iphone-detail-approval", text: "コマンドの許可。指示を返して断ることもできます" },
+    { file: "iphone-detail-highrisk", text: "危険な操作。鍵の付いた許可はFace IDが要ります" },
+    { file: "iphone-detail-diff", text: "ファイルの変更は差分を見て決めます" },
+    { file: "iphone-detail-choice", text: "選択肢のある質問" },
+    { file: "iphone-terminal", text: "端末。見るだけなら確認は要りません" },
+    { file: "iphone-delivery", text: "通知が届くまでの時間と、登録の状態" },
+    { file: "watch-list", text: "Watchアプリの一覧", css: "small" },
+    { file: "ipad", text: "iPadでは一覧と質問を並べて表示します", css: "wide-shot" },
+  ],
+  scenarios: [
+    {
+      id: "bash", label: "コマンドの許可", agent: "claude", place: "yebisu",
+      screen: "● テストが通りました。変更をリモートへ送ります。\n\n<b>Bash command</b>\n  git push origin claude/fix-scroll\n  作業ブランチを送る\n\n Do you want to proceed?\n <u>❯ 1. Yes</u>\n   2. No",
+      payload: { tool_name: "Bash", cwd: "/home/sh1/yebisu", tool_input: { command: "git push origin claude/fix-scroll", description: "作業ブランチを送る" } },
+    },
+    {
+      id: "danger", label: "危険なコマンド", agent: "claude", place: "yebisu",
+      screen: "● 古いビルドを消して空きを作ります。\n\n<b>Bash command</b>\n  rm -rf ~/ManagedProjects/*/target\n  すべてのビルド結果を消す\n\n Do you want to proceed?\n <u>❯ 1. Yes</u>\n   2. No",
+      payload: { tool_name: "Bash", cwd: "/home/sh1/yebisu", tool_input: { command: "rm -rf ~/ManagedProjects/*/target", description: "すべてのビルド結果を消す" } },
+    },
+    {
+      id: "edit", label: "ファイルの変更", agent: "claude", place: "yebisu",
+      screen: "● 待ち時間を直します。\n\n<b>Edit file</b>  src/reconnect.rs\n<s>-    const RETRY: u64 = 30;</s>\n<i>+    const RETRY: u64 = 5;</i>\n\n Do you want to make this edit to reconnect.rs?\n <u>❯ 1. Yes</u>\n   2. No",
+      payload: { tool_name: "Edit", cwd: "/home/sh1/yebisu", tool_input: { file_path: "/home/sh1/yebisu/src/reconnect.rs", old_string: "    const RETRY: u64 = 30;\n    let wait = RETRY;", new_string: "    const RETRY: u64 = 5;\n    let wait = RETRY;" } },
+    },
+    {
+      id: "choice", label: "選択肢のある質問", agent: "claude", place: "herdr-uikit",
+      screen: "<b>Ask · 切断時の動き</b>\n  iPadが眠ったとき、接続をどうしますか？\n <u>❯ 1. 20秒だけ保つ</u>\n   2. すぐに切る\n   3. 切らずに再接続する\n   4. Type something else",
+      payload: { tool_name: "AskUserQuestion", cwd: "/home/sh1/herdr-uikit", tool_input: { questions: [{ question: "iPadが眠ったとき、接続をどうしますか？", header: "切断時の動き", multiSelect: false, options: [{ label: "20秒だけ保つ", description: "今と同じ" }, { label: "すぐに切る", description: "電池を優先" }, { label: "切らずに再接続する", description: "表示を優先" }] }] } },
+    },
+    {
+      id: "plan", label: "計画の承認", agent: "claude", place: "yebisu",
+      screen: "<b>Ready to code?</b>\n\n  1. 失敗する試験を書く\n  2. 接続の待ち時間を直す\n  3. 全部の試験を流す\n\n Would you like to proceed?\n <u>❯ 1. Yes</u>\n   2. No, keep planning",
+      payload: { tool_name: "ExitPlanMode", cwd: "/home/sh1/yebisu", tool_input: { plan: "1. 失敗する試験を書く\n2. 接続の待ち時間を直す\n3. 全部の試験を流す" } },
+    },
+  ],
+  figures: [
+    { value: "10 / 10", text: "シミュレータのiPhoneアプリと本物の常駐プログラムをつないだ、質問の場面の合格数。許可、拒否、選択肢、日本語の文章、2件同時、端末が先に答えた、質問が入れ替わった、などです" },
+    { value: "0 / 436", text: "本物のClaude Codeが本物のHerdrの中で出した質問に、iPhone役の試験プログラムと端末から答えたとき、質問と違う答えが届いた数。Appleとモデルも代役です" },
+    { value: "0.05秒", text: "同じ試験で、答えがiPhone役を出てからエージェントが再開するまで（中央値。95%は0.09秒以内。インターネットの時間は含みません）" },
+    { value: "0 / 2,340", text: "独立した試験プログラムが、本物の常駐プログラムへ古い答え、偽の答え、重複した答えなどを511通りの順番で送ったとき、誤って届いた答え" },
+    { value: "0.013秒", text: "エージェントが止まってから、通知をApple役の試験サーバーへ渡すまで（中央値。Appleから端末までの時間は含みません）" },
+    { value: "0 / 2,020", text: "本物のClaude Codeで、同じ文面の質問を続けて出し、端末の操作と競争させたとき、別の質問へ届いた答え" },
+    { value: "0 / 1,000", text: "本物のCodexで同じ試験をしたとき、別の質問へ届いた答え" },
+    { value: "0.04秒", text: "ホストが答えを渡してからClaude Codeが再開するまで（中央値。95%は0.09秒以内）" },
+    { value: "10 / 211", text: "画面へキーを打つ方法で、わざと質問を入れ替えたとき、別の質問へ届いた答え。この方法は使いません" },
+  ],
+  // Fixed text of this file, never input: the only list that may hold markup.
+  todo: [
+    "<b>Appleへのアプリ登録（約20分）</b>。上から順に行います。証明書とApp Store Connect APIキーはiPad版のものをそのまま使い、今のiPad版には触れません。<br>1. <a href=\"https://developer.apple.com/account/resources/identifiers/list/applicationGroup\">Identifiers の App Groups</a> で <code>group.com.shin1ohno.yebisu.phone</code> を作ります。<br>2. <a href=\"https://developer.apple.com/account/resources/identifiers/list\">Identifiers の App IDs</a> で、Bundle ID を <b>Explicit</b> にして4つ登録します。<code>com.shin1ohno.yebisu.phone</code>（<b>App Groups</b>、<b>Push Notifications</b>、<b>Time Sensitive Notifications</b> を有効）、<code>com.shin1ohno.yebisu.phone.notifications</code> と <code>com.shin1ohno.yebisu.phone.widgets</code>（<b>App Groups</b> だけ）、<code>com.shin1ohno.yebisu.phone.watchkitapp</code>（どれも付けない）。<br>3. App Groups を有効にした3つを開き、<b>Configure</b> で手順1のグループを選んで保存します。<br>4. <a href=\"https://developer.apple.com/account/resources/profiles/list\">Profiles</a> で <b>App Store Connect</b> 用のプロファイルを、App IDごとに1つ、計4つ作ります。証明書はiPad版と同じ Apple Distribution です。手順3より後に作ってください。",
+    "<b>App Store Connect で新しいApp</b>を作ります（約5分）。プラットフォームは iOS、名前は「yebisu bell」（使われていれば別の名前）、言語は日本語、バンドルIDは <code>com.shin1ohno.yebisu.phone</code>、SKUは <code>yebisu-phone</code> です。作ったら TestFlight の内部テストに自分を加え、App情報の <b>Apple ID</b>（数字）を、GitHubの環境 <code>testflight</code> に <code>PHONE_ASC_APP_ID</code> という名前の secret で入れます。",
+    "<b>プルリクエストのマージとTestFlightの承認</b>。配布の仕組みは <code>main</code> でしか動かないため、<a href=\"https://github.com/shin1ohno/yebisu/pull/372\">プルリクエスト</a>をマージした後に使えます。マージできる状態になったら、ここでお知らせします。配布は毎回あなたの承認を待ちます。",
+    "<b>ホストにプログラムを入れる許可</b>。各ホストで小さな常駐プログラムを1つ動かします。1行のコマンドで <code>~/.local/bin</code> に入り、<code>sudo</code> は使いません。Herdrは変更しません。止めれば、エージェントは何も入っていないときと同じ動きに戻ります。コマンドは、最初のリリースができたらここに載せます。",
+    "<b>最初の実機確認（約30分）</b>。最初に確かめるのは、iPhoneをロックしたままWatchで「許可」が通るかどうかです。続けて、日本語の音声返信、ロック中の表示、回答済みの通知が消えるかを見ます。",
+    "<b>iPhoneの設定を2つ</b>。設定 › 通知 › yebisu で「プレビューを表示」を確認します。「ロックされていないときのみ」では、ロック画面に質問の文章が出ません。通知の要約はオフにしてください。要約された文章では、何を許可するのか正確に分からないためです。",
+    "<b>1週間の普段使い</b>。iPadのアプリは閉じたままにしてください。",
+  ],
+  choices: [
+    { title: "ロック中のiPhoneでできること", now: "拒否と、質問の選択肢を選ぶことだけ。許可と文章の返信にはロック解除が要ります。", why: "落としたiPhoneで許可されないためです。「許可」もロック中にできるようにすると一番速くなりますが、拾った人も許可できます。" },
+    { title: "危険なコマンド", now: "削除、強制push、公開、認証情報に触れるものなどは、アプリを開いてFace IDを通したときだけ許可できます。", why: "見分けは文字の型によるもので、うっかりを防ぐ助けです。すべての危険を見つけるものではありません。" },
+    { title: "ロック画面に出す文章", now: "iOSの「プレビューを表示」の設定に従います。Appleには「エージェントが待っています」という定型文しか見えません。", why: "ロック中に文章を隠したい場合は、iPhoneの設定で「ロックされていないときのみ」を選びます。その場合、Watchには表示されます。" },
+    { title: "サブエージェントの質問", now: "端末の前に人がいないときは手元で答えられます。人がいるときは端末で答えます。", why: "Claude Codeは、手元の答えを待っている間、サブエージェントの質問を端末の画面に出しません。" },
+    { title: "文章で終わる質問", now: "「どちらにしますか？」のように、質問で終わったターンも通知します。ただし答えられるのは端末だけです。通知を開くとアプリに端末の画面が出るので、Face IDを通して入力します（Herdrの中で動くエージェントだけ）。", why: "Claude Codeには、手元の返事を「本人の言葉」としてそのターンに届ける方法がありません。試した3つの方法では、別のターンに届くか、端末での入力が待たされました。完了の報告だけなら、ロック画面の数字が変わるだけです。通知は「すべて」にも「なし」にも変えられます。" },
+    { title: "通知用キーを置くホスト", now: "1台だけに置き、他のホストはその1台へつなぎます。", why: "キーの写しが1つで済み、登録も1回で済みます。その1台が止まると、すべてのホストの通知が止まります。" },
+    { title: "Claude CodeとCodex以外のエージェント", now: "質問は届き、アプリから端末を開いて自分で入力できます。通知のボタンからは答えられません。", why: "画面を読んで代わりにキーを打つ方法は、直前に質問が入れ替わると別の質問に届くことがあり、0件を守れないためです。" },
+  ],
+  open: [
+    "手元で答えた直後に端末でEnterを押すと、そのキーは次の質問に届きます（Claude Codeで181回中181回）。これは手元の答えとは別の、端末側の操作です。手元で答えた後は、画面を見てから押してください。",
+    "Appleを通った通知が、あなたのiPhoneとWatchへ何秒で届くか。通知用キーと実機が要ります。",
+    "iPhoneをロックしたまま、Watchの「許可」がロック解除なしで通るか。Appleの文書には書かれていません。通らない場合は、Watchアプリの画面から答える形にします。",
+    "Watchの音声入力で、短い日本語の返信が正しく入るか。",
+    "回答済みの通知が、他の端末の画面からも消えるか。Appleは保証していないため、残った通知から答えてもホストが断ります。",
+    "ロック画面のライブアクティビティが、封印した内容をロック中に開けるか。",
+    "iPhoneから離れたWatchだけでの回答。この版では、iPhoneの近くに戻ったときに届き、古ければ断られます。",
+  ],
+  foot: "このページは非公開です。質問、キー、端末の情報は送信も保存もしません。",
+};

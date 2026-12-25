@@ -1,0 +1,163 @@
+name: Phone
+# The phone app, its package BellKit, and the host program yebisu-bell
+# (docs/bell.md). A workflow of its own rather than jobs in ci.yml: nothing else
+# in the repository depends on these parts, and ci.yml need not run for them.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'phone/**'
+      - 'crates/yebisu-bell/**'
+      - 'crates/yebisu-bell-core/**'
+      - 'crates/yebisu-bell-trial/**'
+      - 'scripts/bell/e2e_lab/**'
+      - 'scripts/bell/phone_e2e.py'
+      - 'scripts/bell/phone_lab/**'
+      - 'scripts/bell/phone_lab_check.py'
+      - '.github/workflows/phone.yml'
+      - 'Cargo.lock'
+      - 'Cargo.toml'
+      - 'rust-toolchain.toml'
+  pull_request:
+    paths:
+      - 'phone/**'
+      - 'crates/yebisu-bell/**'
+      - 'crates/yebisu-bell-core/**'
+      - 'crates/yebisu-bell-trial/**'
+      - 'scripts/bell/e2e_lab/**'
+      - 'scripts/bell/phone_e2e.py'
+      - 'scripts/bell/phone_lab/**'
+      - 'scripts/bell/phone_lab_check.py'
+      - '.github/workflows/phone.yml'
+      - 'Cargo.lock'
+      - 'Cargo.toml'
+      - 'rust-toolchain.toml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  # The quick answer: every rule and format of the phone, without a Mac. The
+  # image brings Swift. swift-crypto stands in for CryptoKit here only.
+  kit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # ci.yml does not look at a change of phone/ alone.
+      - name: Repository checks
+        run: |
+          bash scripts/check-file-size.sh
+          python3 scripts/check-provenance.py
+      - name: Test BellKit
+        run: |
+          swift --version
+          swift test --package-path phone/BellKit
+  # What needs Apple's SDK: BellKit with CryptoKit and ActivityKit, and the apps.
+  app:
+    runs-on: xcode-27
+    timeout-minutes: 45
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      # Xcode 27.2 and iOS SDK 27.2: the same step as edit-menu in ci.yml.
+      - name: Require Xcode 27.2 and iOS SDK 27.2
+        run: |
+          xcodebuild -version
+          sdk=$(xcrun --sdk iphoneos --show-sdk-version)
+          if [ "$sdk" != "27.2" ]; then
+            echo "::error::iphoneos SDK is $sdk, not 27.2; check DEVELOPER_DIR and the xcode-27 image"
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test BellKit
+        run: swift test --package-path phone/BellKit
+      # The tests run on macOS, which has no ActivityKit.
+      - name: Build BellKit for iPhone and watch
+        working-directory: phone/BellKit
+        run: |
+          for platform in 'iOS Simulator' 'watchOS Simulator'; do
+            xcodebuild -scheme BellKit -destination "generic/platform=$platform" \
+              -derivedDataPath "$RUNNER_TEMP/bellkit" CODE_SIGNING_ALLOWED=NO -quiet build
+          done
+      # Skipped until the project exists.
+      - name: Build the apps
+        if: hashFiles('phone/project.yml') != ''
+        run: |
+          brew install xcodegen
+          xcodegen generate --spec phone/project.yml
+          xcodebuild -project phone/*.xcodeproj -scheme YebisuPhone \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/phone" \
+            CODE_SIGNING_ALLOWED=NO -quiet build
+      # What matters on a device is left out of a build for the Simulator: the keys of
+      # the Secure Enclave, the App Group, the push service. This also builds the
+      # watch app for its 32-bit watches. Nothing is signed here.
+      - name: Build the apps for devices
+        if: hashFiles('phone/project.yml') != ''
+        run: |
+          xcodebuild -project phone/*.xcodeproj -scheme YebisuPhone -configuration Release \
+            -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/phone-device" \
+            CODE_SIGNING_ALLOWED=NO -quiet build
+  # The host program runs on Linux and macOS hosts; both have their own process
+  # and service interfaces, and the iOS lint leaves it out.
+  bell:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install pinned Rust
+        run: rustup toolchain install && rustup show active-toolchain
+      - name: Lint
+        run: cargo clippy --locked -p yebisu-bell -p yebisu-bell-core -p yebisu-bell-trial --all-targets -- -D warnings
+      - name: Test
+        run: cargo test --locked --no-fail-fast -p yebisu-bell -p yebisu-bell-core -p yebisu-bell-trial
+      # An independent reading of the contract plays the phone, Apple, the agent and
+      # an attacker against the real program (crates/yebisu-bell-trial/README.md).
+      - name: Run the independent trial
+        if: ${{ !cancelled() }}
+        run: |
+          cargo build --locked -p yebisu-bell -p yebisu-bell-trial
+          target/debug/yebisu-bell-trial run --bell target/debug/yebisu-bell
+      # What phone-simulator.yml asks of the real app, here with a pretended one.
+      - name: Rehearse the phone's end-to-end test
+        if: ${{ !cancelled() }}
+        run: python3 -I -B scripts/bell/phone_lab_check.py target/debug/yebisu-bell
+  bell-mac:
+    runs-on: xcode-27
+    timeout-minutes: 45
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      # Xcode 27.2 and iOS SDK 27.2: the same step as edit-menu in ci.yml.
+      - name: Require Xcode 27.2 and iOS SDK 27.2
+        run: |
+          xcodebuild -version
+          sdk=$(xcrun --sdk iphoneos --show-sdk-version)
+          if [ "$sdk" != "27.2" ]; then
+            echo "::error::iphoneos SDK is $sdk, not 27.2; check DEVELOPER_DIR and the xcode-27 image"
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install pinned Rust
+        run: rustup toolchain install && rustup show active-toolchain
+      - name: Lint
+        run: cargo clippy --locked -p yebisu-bell -p yebisu-bell-core -p yebisu-bell-trial --all-targets -- -D warnings
+      - name: Test
+        run: cargo test --locked --no-fail-fast -p yebisu-bell -p yebisu-bell-core -p yebisu-bell-trial
+      # An independent reading of the contract plays the phone, Apple, the agent and
+      # an attacker against the real program (crates/yebisu-bell-trial/README.md).
+      - name: Run the independent trial
+        if: ${{ !cancelled() }}
+        run: |
+          cargo build --locked -p yebisu-bell -p yebisu-bell-trial
+          target/debug/yebisu-bell-trial run --bell target/debug/yebisu-bell

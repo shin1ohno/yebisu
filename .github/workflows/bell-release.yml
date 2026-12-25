@@ -1,0 +1,157 @@
+name: Bell release
+# yebisu-bell for the owner's hosts (docs/bell-release.md): builds, tests and
+# attests the program of three systems and leaves a draft release. Started by hand
+# on main; nothing is public until the owner publishes the draft. A push that
+# changes how a release is made builds and tests it, without the last job. Not on
+# pull_request: its path filter looks at the whole request, so every later push
+# would hold a Mac for an hour.
+on:
+  workflow_dispatch:
+  push:
+    branches-ignore: [main]
+    paths:
+      - '.github/workflows/bell-release.yml'
+      - 'scripts/bell/build.sh'
+      - 'scripts/bell/install.sh'
+      - 'scripts/bell/release.py'
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
+jobs:
+  # Linked statically against musl: a build on this image against glibc asks for
+  # a newer glibc (2.34) than Debian 11, Ubuntu 20.04 and RHEL 8 have. Each processor
+  # builds and tests its own program, so nothing here is only cross-compiled.
+  linux:
+    strategy:
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            target: x86_64-unknown-linux-musl
+          - runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    env:
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install pinned Rust and musl
+        run: |
+          rustup toolchain install && rustup show active-toolchain
+          rustup target add "$TARGET"
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends musl-tools
+          echo "CC_${TARGET//-/_}=musl-gcc" >> "$GITHUB_ENV"
+      - name: Test
+        run: cargo test --locked --target "$TARGET" -p yebisu-bell -p yebisu-bell-core
+      - name: Build and pack
+        run: bash scripts/bell/build.sh "$TARGET" release
+      # The very program that is shipped, from outside, with a pretended Apple.
+      - name: Schedules and attacks against the packed program
+        run: |
+          cargo build --locked --release -p yebisu-bell-trial
+          bell=target/$TARGET/release/yebisu-bell
+          target/release/yebisu-bell-trial run --bell "$bell"
+          target/release/yebisu-bell-trial generate --seed "$GITHUB_RUN_ID" --count 100 --bell "$bell"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: program-${{ matrix.target }}
+          path: release/*.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+  mac:
+    runs-on: xcode-27
+    timeout-minutes: 90
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      TARGET: aarch64-apple-darwin
+    steps:
+      # Xcode 27.2 and iOS SDK 27.2: the same step as edit-menu in ci.yml.
+      - name: Require Xcode 27.2 and iOS SDK 27.2
+        run: |
+          xcodebuild -version
+          sdk=$(xcrun --sdk iphoneos --show-sdk-version)
+          if [ "$sdk" != "27.2" ]; then
+            echo "::error::iphoneos SDK is $sdk, not 27.2; check DEVELOPER_DIR and the xcode-27 image"
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install pinned Rust
+        run: |
+          rustup toolchain install && rustup show active-toolchain
+          rustup target add "$TARGET"
+      - name: Test
+        run: cargo test --locked --target "$TARGET" -p yebisu-bell -p yebisu-bell-core
+      - name: Build and pack
+        run: bash scripts/bell/build.sh "$TARGET" release
+      # The same program, from outside, with a pretended Apple.
+      - name: Schedules and attacks against the packed program
+        run: |
+          cargo build --locked --release -p yebisu-bell-trial
+          bell=target/$TARGET/release/yebisu-bell
+          target/release/yebisu-bell-trial run --bell "$bell"
+          target/release/yebisu-bell-trial generate --seed "$GITHUB_RUN_ID" --count 100 --bell "$bell"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: program-aarch64-apple-darwin
+          path: release/*.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+  # The only job that may write. It compiles nothing and runs no built program.
+  draft:
+    needs: [linux, mac]
+    if: >-
+      github.repository == 'shin1ohno/yebisu' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      attestations: write
+      contents: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: program-*
+          path: release
+          merge-multiple: true
+      - name: Write the checksums and the release text
+        run: |
+          version=$(python3 -I -B scripts/bell/release.py version)
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          python3 -I -B scripts/bell/release.py collect --dir release --version "$version" \
+            --repository "$GITHUB_REPOSITORY" --commit "$GITHUB_SHA"
+          cat release/notes.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            release/*.tar.gz
+            release/SHA256SUMS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: yebisu-bell-${{ env.VERSION }}
+          path: release
+          if-no-files-found: error
+          retention-days: 90
+      - name: Leave a draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=bell-v$VERSION
+          if gh release view "$tag" > /dev/null 2>&1; then
+            echo "::error::release $tag exists; start a new run instead of repeating this one"
+            exit 1
+          fi
+          gh release create "$tag" --draft --latest=false --target "$GITHUB_SHA" \
+            --title "yebisu-bell $VERSION" --notes-file release/notes.md \
+            release/SHA256SUMS release/*.tar.gz

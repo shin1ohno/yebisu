@@ -1,0 +1,33 @@
+{
+  "v": 1,
+  "name": "link",
+  "about": "Two hosts ask at the same time, with the same text. Each answer reaches the agent on the host it was given to.",
+  "linked": true,
+  "devices": [
+    {"name": "phone", "kind": "phone"},
+    {"name": "watch", "kind": "watch"}
+  ],
+  "steps": [
+    {"do": "ask", "question": "q1", "mark": "m", "prompt": {"tool": "bash", "command": "make {mark}"}},
+    {"do": "ask", "question": "q2", "mark": "m", "linked": true, "prompt": {"tool": "bash", "command": "make {mark}"}},
+    {"do": "press", "press": "p1", "device": "phone", "question": "q1", "pick": "deny", "level": "needed"},
+    {"do": "press", "press": "p2", "device": "watch", "question": "q2", "pick": "allow", "level": "needed"},
+    {"do": "press", "press": "p3", "device": "phone", "question": "q2", "pick": "allow", "level": "needed", "digest_of": "q1"},
+    {"do": "send", "press": "p3"},
+    {"do": "press", "press": "p4", "device": "phone", "question": "q2", "pick": "allow", "level": "needed", "alter": {"question": "q1"}},
+    {"do": "send", "press": "p4"},
+    {"do": "send", "press": "p2"},
+    {"do": "send", "press": "p1"},
+    {"do": "send", "press": "p2"},
+    {"do": "send", "press": "p1"},
+    {"do": "ask", "question": "q3", "linked": true, "slow_report": true, "prompt": {"tool": "bash", "command": "make {mark}"}},
+    {"do": "press", "press": "p5", "device": "phone", "question": "q3", "pick": "allow", "level": "needed"},
+    {"do": "pause", "ms": 700},
+    {"do": "send", "press": "p5"},
+    {"do": "report", "question": "q3"},
+    {"do": "ask", "question": "q4", "linked": true, "prompt": {"tool": "turn", "message": "Fixed {mark}. Shall I push?"}},
+    {"do": "press", "press": "p6", "device": "phone", "question": "q4", "pick": {"reply": "yes"}, "level": "needed"},
+    {"do": "send", "press": "p6"},
+    {"do": "terminal", "question": "q4", "how": "new_prompt"}
+  ]
+}

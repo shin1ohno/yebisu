@@ -1,0 +1,33 @@
+{
+  "v": 1,
+  "name": "long-call-restart",
+  "about": "The program ends while an allowed command runs. The device keeps its result, and what the agent says later is nobody's any more.",
+  "devices": [
+    {"name": "phone", "kind": "phone"},
+    {"name": "watch", "kind": "watch"}
+  ],
+  "steps": [
+    {"do": "ask", "question": "q1", "slow_report": true, "prompt": {"tool": "bash", "command": "make {mark}"}},
+    {"do": "press", "press": "p1", "device": "phone", "question": "q1", "pick": "allow", "level": "needed"},
+    {"do": "press", "press": "p2", "device": "watch", "question": "q1", "pick": "deny", "level": "needed"},
+    {"do": "pause", "ms": 700},
+    {"do": "send", "press": "p1"},
+    {"do": "restart", "how": "terminate"},
+    {"do": "send", "press": "p1"},
+    {"do": "send", "press": "p2"},
+    {"do": "ask", "question": "q2", "slow_report": true, "prompt": {"tool": "bash", "command": "make {mark}"}},
+    {"do": "press", "press": "p3", "device": "watch", "question": "q2", "pick": "allow", "level": "needed"},
+    {"do": "pause", "ms": 700},
+    {"do": "send", "press": "p3"},
+    {"do": "restart", "how": "kill"},
+    {"do": "send", "press": "p3"},
+    {"do": "report", "question": "q1"},
+    {"do": "report", "question": "q2"},
+    {"do": "send", "press": "p1"},
+    {"do": "send", "press": "p3"},
+    {"do": "ask", "question": "q3", "agent": "q1", "prompt": {"tool": "bash", "command": "make {mark}"}},
+    {"do": "press", "press": "p4", "device": "phone", "question": "q3", "pick": "allow", "level": "needed"},
+    {"do": "send", "press": "p1"},
+    {"do": "send", "press": "p4"}
+  ]
+}

@@ -1,0 +1,24 @@
+{
+  "v": 1,
+  "name": "reply",
+  "about": "Free text instead of a choice reaches the agent byte for byte and never as an approval; asked for a choice, it is the answer.",
+  "devices": [
+    {"name": "phone", "kind": "phone"}
+  ],
+  "steps": [
+    {"do": "ask", "question": "q1", "prompt": {"tool": "bash", "command": "echo {mark}"}},
+    {"do": "press", "press": "p1", "device": "phone", "question": "q1", "pick": {"reply": "それは消さないで。{mark} だけ直して\n理由も書いて"}, "level": "unlocked"},
+    {"do": "send", "press": "p1"},
+    {"do": "ask", "question": "q2", "prompt": {"tool": "bash", "command": "echo {mark}"}},
+    {"do": "press", "press": "p2", "device": "phone", "question": "q2", "pick": {"reply": "{mark} later"}, "level": "locked"},
+    {"do": "send", "press": "p2"},
+    {"do": "press", "press": "p3", "device": "phone", "question": "q2", "pick": "deny", "level": "locked"},
+    {"do": "send", "press": "p3"},
+    {"do": "ask", "question": "q3", "prompt": {"tool": "bash", "command": "echo {mark}"}},
+    {"do": "press", "press": "p4", "device": "phone", "question": "q3", "pick": {"reply": "がんばって {mark}"}, "level": "needed"},
+    {"do": "send", "press": "p4"},
+    {"do": "ask", "question": "q4", "prompt": {"tool": "choose", "questions": [{"question": "Which way, {mark}?", "header": "Way", "options": ["Left", "Right"]}]}},
+    {"do": "press", "press": "p5", "device": "phone", "question": "q4", "pick": {"reply": "どちらでもない {mark}"}, "level": "needed"},
+    {"do": "send", "press": "p5"}
+  ]
+}

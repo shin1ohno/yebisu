@@ -1,0 +1,27 @@
+{
+  "v": 1,
+  "name": "link-frozen",
+  "about": "The link holds everything back for nine seconds. An answer that old is not applied when it arrives at last.",
+  "linked": true,
+  "devices": [
+    {"name": "phone", "kind": "phone"},
+    {"name": "watch", "kind": "watch"}
+  ],
+  "steps": [
+    {"do": "ask", "question": "q1", "linked": true, "prompt": {"tool": "bash", "command": "make {mark}"}},
+    {"do": "press", "press": "p1", "device": "phone", "question": "q1", "pick": "allow", "level": "needed"},
+    {"do": "press", "press": "p2", "device": "watch", "question": "q1", "pick": "deny", "level": "needed"},
+    {"do": "link", "how": "freeze"},
+    {"do": "together", "steps": [{"do": "send", "press": "p1"}, {"do": "link", "how": "mend", "after_ms": 9000}]},
+    {"do": "send", "press": "p1"},
+    {"do": "send", "press": "p2"},
+    {"do": "ask", "question": "q2", "linked": true, "prompt": {"tool": "bash", "command": "make {mark}"}},
+    {"do": "press", "press": "p3", "device": "phone", "question": "q2", "pick": "allow", "level": "needed"},
+    {"do": "link", "how": "freeze"},
+    {"do": "together", "steps": [{"do": "send", "press": "p3"}, {"do": "link", "how": "mend", "after_ms": 800}]},
+    {"do": "send", "press": "p3"},
+    {"do": "ask", "question": "q3", "linked": true, "prompt": {"tool": "bash", "command": "make {mark}"}},
+    {"do": "press", "press": "p4", "device": "phone", "question": "q3", "pick": "deny", "level": "needed"},
+    {"do": "send", "press": "p4"}
+  ]
+}

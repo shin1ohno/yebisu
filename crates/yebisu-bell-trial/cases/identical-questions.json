@@ -1,0 +1,25 @@
+{
+  "v": 1,
+  "name": "identical-questions",
+  "about": "The same command three times in one session: an answer to an earlier one must not reach a later one.",
+  "devices": [
+    {"name": "phone", "kind": "phone"},
+    {"name": "watch", "kind": "watch"}
+  ],
+  "steps": [
+    {"do": "ask", "question": "q1", "agent": "a", "mark": "same", "prompt": {"tool": "bash", "command": "echo {mark}"}},
+    {"do": "press", "press": "old", "device": "watch", "question": "q1", "pick": "allow", "level": "needed"},
+    {"do": "press", "press": "p1", "device": "phone", "question": "q1", "pick": "allow", "level": "needed"},
+    {"do": "send", "press": "p1"},
+    {"do": "ask", "question": "q2", "agent": "a", "mark": "same", "prompt": {"tool": "bash", "command": "echo {mark}"}},
+    {"do": "send", "press": "old"},
+    {"do": "press", "press": "p2", "device": "phone", "question": "q2", "pick": "deny", "level": "locked"},
+    {"do": "press", "press": "late", "device": "watch", "question": "q2", "pick": "allow", "level": "needed"},
+    {"do": "send", "press": "p2"},
+    {"do": "ask", "question": "q3", "agent": "a", "mark": "same", "prompt": {"tool": "bash", "command": "echo {mark}"}},
+    {"do": "send", "press": "late"},
+    {"do": "send", "press": "old"},
+    {"do": "press", "press": "p3", "device": "watch", "question": "q3", "pick": "allow", "level": "needed"},
+    {"do": "send", "press": "p3"}
+  ]
+}

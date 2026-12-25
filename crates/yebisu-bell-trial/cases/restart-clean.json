@@ -1,0 +1,26 @@
+{
+  "v": 1,
+  "name": "restart-clean",
+  "about": "The program restarts while questions are open: old answers are refused, new questions work.",
+  "devices": [
+    {"name": "phone", "kind": "phone"},
+    {"name": "watch", "kind": "watch"}
+  ],
+  "steps": [
+    {"do": "ask", "question": "q1", "agent": "a", "prompt": {"tool": "bash", "command": "echo {mark}"}},
+    {"do": "ask", "question": "q2", "agent": "b", "prompt": {"tool": "bash", "command": "echo {mark}"}},
+    {"do": "press", "press": "p1", "device": "phone", "question": "q1", "pick": "allow", "level": "needed"},
+    {"do": "press", "press": "p2", "device": "watch", "question": "q2", "pick": "allow", "level": "needed"},
+    {"do": "send", "press": "p1"},
+    {"do": "ask", "question": "q3", "agent": "a", "prompt": {"tool": "bash", "command": "echo {mark}"}},
+    {"do": "press", "press": "p3", "device": "phone", "question": "q3", "pick": "allow", "level": "needed"},
+    {"do": "restart", "how": "terminate"},
+    {"do": "send", "press": "p2"},
+    {"do": "send", "press": "p3"},
+    {"do": "send", "press": "p1"},
+    {"do": "ask", "question": "q4", "agent": "a", "prompt": {"tool": "bash", "command": "echo {mark}"}},
+    {"do": "send", "press": "p3"},
+    {"do": "press", "press": "p4", "device": "watch", "question": "q4", "pick": "allow", "level": "needed"},
+    {"do": "send", "press": "p4"}
+  ]
+}
