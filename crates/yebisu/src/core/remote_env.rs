@@ -49,6 +49,15 @@ pub(crate) fn prepare(script: &str) -> String {
     format!("{}{script}", prologue())
 }
 
+/// The line that makes `HC_SOCKET` count only for the session it belongs to,
+/// `HC_SESSION`'s: `hc` takes it for any session, so a command for another
+/// space would reach, or start, a server that is not that space's. Discovery
+/// reads the sockets by the same rule (`discover.py`), so what it says runs is
+/// what a dial reaches. `session` is a quoted word.
+pub(super) fn own_socket(session: &str) -> String {
+    format!("[ \"${{HC_SESSION:-default}}\" = {session} ] || unset HC_SOCKET\n")
+}
+
 /// The shell text before a script. Its own names start with `yebisu_` and are
 /// not exported. One is for the script: `yebisu_python`, the python3 of sshd's
 /// own `PATH` before that of the login shell, where a version manager's shim

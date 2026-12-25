@@ -217,7 +217,7 @@ pub(crate) fn stop_command(session: &str, expect: &Expect) -> crate::Result<Stri
     };
     // The socket is where the login shell's variables put it (`remote_env.rs`).
     Ok(super::remote_env::prepare(&format!(
-        r#"if [ -z "$yebisu_python" ]; then
+        r#"{own_socket}if [ -z "$yebisu_python" ]; then
     echo 'python3 is needed'
     exit {NO_PYTHON}
 fi
@@ -225,6 +225,7 @@ exec "$yebisu_python" -I - {session} {id} {pid} {uptime} {end} <<'YEBISU_CORE_ST
 {script}
 YEBISU_CORE_STOP
 "#,
+        own_socket = super::remote_env::own_socket(&word(session)),
         session = word(session),
         id = word(&expect.core_id),
         pid = number(expect.pid),

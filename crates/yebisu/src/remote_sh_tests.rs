@@ -80,6 +80,11 @@ fn run(words: &[String], home: &Path) -> Output {
 /// Each script's name and text.
 fn scripts() -> Vec<(&'static str, String)> {
     let mut all = crate::core::remote_scripts();
+    let suggestions = crate::hosts::suggestions::script(Some("default"));
+    all.push((
+        "suggestions",
+        suggestions.unwrap_or_else(|e| panic!("suggestions: {e}")),
+    ));
     all.push(("port scan", crate::forwards::scan::COMMAND.to_owned()));
     all.push((
         "space names",

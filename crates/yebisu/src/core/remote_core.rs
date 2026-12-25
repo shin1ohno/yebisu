@@ -9,7 +9,7 @@
 //! the host itself put on PATH. Paths stay in variables and are never
 //! evaluated. Both are scripts for `/bin/sh`: `remote_sh` starts them from any
 //! login shell.
-use super::remote_env::prepare;
+use super::remote_env::{own_socket, prepare};
 use crate::{Error, Result};
 
 /// Runs `$path` through each candidate; the loop's body follows.
@@ -54,19 +54,22 @@ exit 0"#
 pub(super) fn connect_script(session: &str) -> Result<String> {
     // The pinned client's own check of a session name.
     sheprd_client::core_connect_command(session).map_err(|error| Error::Ssh(error.to_string()))?;
+    let session = quoted(session);
     Ok(prepare(&format!(
-        "{CANDIDATES}    exec \"$path\" connect --session {}\ndone\nexit 127",
-        quoted(session)
+        "{}{CANDIDATES}    exec \"$path\" connect --session {session}\ndone\nexit 127",
+        own_socket(&session)
     )))
 }
 
 /// Prints Herdr 2's machine list as JSON, `limit` bytes at most, from the
-/// server of `session`; nothing when the host has no Herdr 2.
+/// server of `session`; nothing when the host has no Herdr 2. A part of a
+/// script that `prepare` starts (`hosts/suggestions.rs`).
 pub(crate) fn machines_script(session: &str, limit: usize) -> Result<String> {
     sheprd_client::core_connect_command(session).map_err(|error| Error::Ssh(error.to_string()))?;
+    let session = quoted(session);
     Ok(format!(
-        "{CANDIDATES}    HC_SESSION={} \"$path\" machine ls --json </dev/null 2>/dev/null | head -c {limit}\n    break\ndone\n",
-        quoted(session)
+        "{}{CANDIDATES}    HC_SESSION={session} \"$path\" machine ls --json </dev/null 2>/dev/null | head -c {limit}\n    break\ndone\n",
+        own_socket(&session)
     ))
 }
 

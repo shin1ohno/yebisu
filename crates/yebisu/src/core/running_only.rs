@@ -5,8 +5,10 @@
 //!
 //! The choice lives in its own file beside the hosts file. It fails closed: a
 //! file that cannot be read counts as on, so a damaged choice never starts a
-//! server; a tap in Edit host repairs it ([`choose`]). A server that stops between the answer and the connection is still
-//! started by `hc connect`; only an option of `hc` could close that gap.
+//! server; a tap in Edit host repairs it ([`choose`]). A server that stops between
+//! the answer and the connection is still started by `hc connect`, as is one that
+//! the dial looks for elsewhere because the login shell answered only one of the
+//! two (`remote_env.rs`); only an option of `hc` could close that gap.
 use crate::{Error, Result, hosts::Store};
 use serde_json::{Value, json};
 use std::{

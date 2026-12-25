@@ -283,3 +283,58 @@ fn a_connection_keeps_every_byte_of_its_input() -> crate::Result<()> {
     assert_eq!(child.wait_with_output()?.stdout, b"{\"hello\":1}\n");
     Ok(())
 }
+
+/// `HC_SOCKET` moves one session's server. A dial, a stop or a question about
+/// another space that took it would reach that server, or start it on a host
+/// that takes only running ones, after discovery said that the space runs.
+#[test]
+fn issue_2076_a_socket_of_one_session_is_used_for_no_other() -> crate::Result<()> {
+    let host = Host::new("socket")?;
+    host.core(".local/bin/hc")?;
+    for (profile, own) in [
+        ("export HC_SOCKET=/run/mine.sock\n", "default"),
+        ("export HC_SOCKET=/run/mine.sock HC_SESSION=work\n", "work"),
+    ] {
+        fs::write(host.0.join(".profile"), profile)?;
+        for session in ["default", "work", "space-7"] {
+            let (first, env) = host.connect(session, "/bin/sh", &[])?;
+            assert_eq!(first, format!("connect --session {session}"));
+            let taken = env.get("HC_SOCKET").map(String::as_str);
+            let wanted = (session == own).then_some("/run/mine.sock");
+            assert_eq!(taken, wanted, "{session} where {own} is the socket's");
+            let asked = crate::hosts::suggestions::script(Some(session))?;
+            let output = host.run(&asked, "/bin/sh", &[])?;
+            let output = String::from_utf8_lossy(&output.stdout).into_owned();
+            assert!(
+                output.contains(&format!("HC_SESSION={session}\n")),
+                "{output}"
+            );
+            assert_eq!(output.contains("HC_SOCKET="), session == own, "{output}");
+        }
+    }
+    Ok(())
+}
+
+/// The question about a host's machines runs what the person's shell finds,
+/// and gives a core that it might start nothing of an agent's.
+#[test]
+fn issue_1761_a_hosts_machines_are_asked_for_in_the_login_shells_environment() -> crate::Result<()>
+{
+    let host = Host::new("machines")?;
+    host.core("tools/hc")?;
+    host.program("tools/tailscale", "echo tail \"$@\"")?;
+    fs::write(
+        host.0.join(".profile"),
+        "echo hello\nPATH=\"$HOME/tools:$PATH\"\n",
+    )?;
+    let script = crate::hosts::suggestions::script(Some("default"))?;
+    let output = host.run(&script, "/bin/sh", &[("CLAUDE_CODE_CHILD_SESSION", "1")])?;
+    let output = String::from_utf8_lossy(&output.stdout).into_owned();
+    for told in ["machine ls --json", "tail status --json"] {
+        assert!(output.contains(told), "{told}: {output}");
+    }
+    for wrong in ["hello", "CLAUDE_CODE"] {
+        assert!(!output.contains(wrong), "{wrong}: {output}");
+    }
+    Ok(())
+}

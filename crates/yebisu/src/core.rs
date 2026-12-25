@@ -122,7 +122,7 @@ mod regression_tests;
 pub(crate) mod remote;
 pub(crate) mod remote_core;
 #[cfg_attr(not(target_os = "ios"), allow(dead_code))]
-mod remote_env;
+pub(crate) mod remote_env;
 mod running;
 pub(crate) mod running_only;
 #[cfg(all(test, unix))]

@@ -97,7 +97,7 @@ fn result_line(host: &str, running: bool, machines: Option<usize>) -> String {
 
 #[cfg(target_os = "ios")]
 fn run(host: &str, script: &str, stop: &Arc<AtomicBool>) -> crate::Result<Vec<u8>> {
-    let timeout = std::time::Duration::from_secs(8);
+    let timeout = crate::core::remote_env::with_shell(std::time::Duration::from_secs(8));
     let stopped = || stop.load(Ordering::Relaxed);
     crate::core::remote::run_ssh_command(host, script, timeout, suggestions::OUTPUT_LIMIT, stopped)
         .map(|(_, output)| output)
