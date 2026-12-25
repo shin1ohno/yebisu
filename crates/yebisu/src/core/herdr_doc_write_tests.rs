@@ -110,7 +110,7 @@ fn seeded(name: &str) -> Host {
 
 #[test]
 fn sends_original_version() {
-    let writing = writing(seeded("two-spaces"), "pro-dev");
+    let writing = writing(seeded("two-spaces"), &own_name());
     let stats = writing.run(vec![rename("Alpha")]);
     assert_eq!(stats.last.as_deref(), Some("saved"));
     let sets = writing.host.doc().sets();
@@ -126,7 +126,7 @@ fn sends_original_version() {
 fn conflict_reapplies_intent_to_new_document() {
     let host = seeded("two-spaces");
     host.doc().conflict_next(1);
-    let writing = writing(host, "pro-dev");
+    let writing = writing(host, &own_name());
     let stats = writing.run(vec![rename("Alpha")]);
     assert_eq!((stats.last.as_deref(), stats.conflicts), (Some("saved"), 1));
     let sets = writing.host.doc().sets();
@@ -149,7 +149,7 @@ fn never_resends_previous_value() {
     // The document gets a newer version with the same value, unseen by the
     // reader: the conflict's read gives the value already sent once.
     let host = seeded("two-spaces");
-    let writing = writing(host, "pro-dev");
+    let writing = writing(host, &own_name());
     wait_until("the first read", || writing.latest().is_some());
     let (value, _) = writing.host.doc().doc();
     writing.host.doc().set_silent(value);
@@ -164,7 +164,7 @@ fn never_resends_previous_value() {
 fn three_conflicts_drop_and_notify() {
     let host = seeded("two-spaces");
     host.doc().conflict_next(5);
-    let writing = writing(host, "pro-dev");
+    let writing = writing(host, &own_name());
     let stats = writing.run(vec![rename("Alpha")]);
     assert_eq!(stats.last.as_deref(), Some("conflict-lost"));
     assert_eq!(stats.notice.as_deref(), Some(CHANGED_ELSEWHERE));
@@ -180,7 +180,7 @@ fn three_conflicts_drop_and_notify() {
 
 /// `intent` refused by a gate: nothing reaches the mock core.
 fn refused(intent: Intent, gate: &str) {
-    let writing = writing(seeded("two-spaces"), "pro-dev");
+    let writing = writing(seeded("two-spaces"), &own_name());
     let stats = writing.run(vec![intent]);
     assert_eq!(stats.last.as_deref(), Some(gate));
     assert!(stats.notice.is_some());
@@ -233,7 +233,7 @@ fn check_failure_sends_nothing_ids() {
 
 #[test]
 fn unreadable_document_sends_no_doc_set() {
-    let writing = writing(seeded("unreadable-root"), "pro-dev");
+    let writing = writing(seeded("unreadable-root"), &own_name());
     let stats = writing.run(vec![
         rename("Alpha"),
         Intent::NewSpace {
@@ -250,7 +250,7 @@ fn unreadable_document_sends_no_doc_set() {
 
 #[test]
 fn unchanged_intent_sends_nothing() {
-    let writing = writing(seeded("two-spaces"), "pro-dev");
+    let writing = writing(seeded("two-spaces"), &own_name());
     let stats = writing.run(vec![rename("Build")]);
     assert_eq!(stats.last.as_deref(), Some("unchanged"));
     assert!(writing.host.doc().sets().is_empty());
@@ -259,7 +259,7 @@ fn unchanged_intent_sends_nothing() {
 #[test]
 fn second_intent_waits_for_first_result() {
     // D-6: the second is applied to the document the first produced.
-    let writing = writing(seeded("two-spaces"), "pro-dev");
+    let writing = writing(seeded("two-spaces"), &own_name());
     let second = Intent::RenameTab {
         id: TB15.into(),
         name: "first".into(),
@@ -309,13 +309,20 @@ struct Worker {
     inbox: Arc<Mutex<Live>>,
 }
 
+/// A host name no other test uses: an intent a dropped connection leaves
+/// unsent goes to the next reader of the same name (D-7).
+fn own_name() -> String {
+    static WORKERS: AtomicU64 = AtomicU64::new(0);
+    format!("pro-dev-{}", WORKERS.fetch_add(1, Ordering::Relaxed))
+}
+
 fn worker(host: Host) -> Worker {
     let (backend, _) = host
         .recorded(false)
         .unwrap_or_else(|e| panic!("mock core: {e}"));
     let inbox = Arc::new(Mutex::new(Live::default()));
     let session = Session::start_doc(
-        "pro-dev".into(),
+        own_name(),
         1,
         inbox.clone(),
         move || Ok(backend),
