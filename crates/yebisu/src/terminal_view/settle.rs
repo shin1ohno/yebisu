@@ -18,6 +18,11 @@ pub(crate) const SETTLED: Duration = Duration::from_millis(150);
 pub(crate) struct Settle {
     /// The window's size and the keyboard's insets in the last frame.
     seen: Option<(Size<Pixels>, Edges<Pixels>)>,
+    /// The size of the terminal drawn last, for the next connection.
+    pub(super) last: Option<sheprd_client::ConnectOptions>,
+    /// What the first dial of a test asked for.
+    #[cfg(test)]
+    pub(super) dialed: std::sync::Arc<std::sync::OnceLock<sheprd_client::ConnectOptions>>,
     /// Runs until the window rested.
     hold: Option<Task<()>>,
     /// Host tests stand in for UIKit: an edge is being dragged.
@@ -88,21 +93,13 @@ impl Smoke {
 
     fn settle_later(&mut self, cx: &mut Context<Self>) {
         self.shell.settle.hold = Some(cx.spawn(async |weak, cx| {
-            loop {
-                cx.background_executor().timer(SETTLED).await;
-                let settled = weak.update(cx, |this, cx| {
-                    let settled = !this.shell.settle.dragging();
-                    if settled {
-                        this.shell.settle.hold = None;
-                        // The frame that sends the terminal's new size.
-                        cx.notify();
-                    }
-                    settled
-                });
-                if !matches!(settled, Ok(false)) {
-                    return;
-                }
-            }
+            cx.background_executor().timer(SETTLED).await;
+            let _ = weak.update(cx, |this, cx| {
+                this.shell.settle.hold = None;
+                // The frame that sends the terminal's new size, or waits
+                // again while the edge is held.
+                cx.notify();
+            });
         }));
     }
 }

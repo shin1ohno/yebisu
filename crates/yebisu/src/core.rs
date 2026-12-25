@@ -182,6 +182,10 @@ pub(crate) enum Command {
     Resize(Size),
     /// Fit to iPad: the drawn tab takes this iPad's size (`keep.rs`).
     TakeSize,
+    /// The size this view would be drawn at, while another host is on screen.
+    Refit(Size),
+    /// The view is on screen from now on (`worker/view.rs`).
+    Show,
     Split,
     SplitInDirection(bool),
     NewTab,
@@ -861,7 +865,7 @@ impl Session {
 
     pub fn send(&self, command: Command) -> crate::Result<()> {
         let size = match &command {
-            Command::Resize(size) => Some(*size),
+            Command::Resize(size) | Command::Refit(size) => Some(*size),
             _ => None,
         };
         self.queue

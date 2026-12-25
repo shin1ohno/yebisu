@@ -57,6 +57,16 @@ impl TerminalView {
             .unwrap_or((self.geometry.cell_width, self.geometry.cell_height))
     }
 
+    /// The drawn grid with the cell this iPad sizes a terminal by.
+    pub(super) fn own_geometry(&self) -> InputGeometry {
+        match (self.own_size.cell, self.canvas_bounds) {
+            (Some((width, height)), Some(bounds)) => {
+                InputGeometry::with_margin(bounds, width, height, self.margin)
+            }
+            _ => self.geometry,
+        }
+    }
+
     /// The font size and line height to draw the terminal with in `bounds`:
     /// `font` as set, or smaller where a tab keeps the computer's size.
     pub(super) fn drawn_font(

@@ -119,12 +119,21 @@ impl Workspace {
         if keep.taken.as_ref().is_some_and(|taken| *taken != tab.id) {
             keep.taken = None;
         }
+        self.watches(self.active)
+    }
+
+    /// Whether tab `index` has the computer's size, which nothing done here
+    /// but its first key may change.
+    pub(super) fn watches(&self, index: usize) -> bool {
+        let (keep, Some(tab)) = (&self.keep, self.tabs.get(index)) else {
+            return false;
+        };
         let own = |id: &sheprd_backend::TerminalId| {
             keep.started.iter().any(|address| address == id.as_str())
         };
         keep.applied
             && self.doc_view.space.is_some()
-            && keep.taken.is_none()
+            && keep.taken.as_ref() != Some(&tab.id)
             && !tab.layout.ids.iter().all(own)
     }
 }
@@ -187,12 +196,12 @@ pub(super) fn input(
 
 /// Follows a changed rule, and what the host's lists say of the sizes: a tab
 /// another screen sized since is watched again. True when the drawn tab was
-/// attached anew.
+/// attached anew. A changed rule waits until the space is `shown`.
 pub(super) fn follow(
     backend: &CoreBackend,
     workspace: &mut Workspace,
     active: &mut Active,
-    statuses: &StatusMailbox,
+    (statuses, shown): (&StatusMailbox, bool),
     room: Room,
 ) -> crate::Result<bool> {
     let rule = workspace
@@ -200,7 +209,7 @@ pub(super) fn follow(
         .rule
         .as_ref()
         .is_some_and(|rule| rule.load(Ordering::Acquire));
-    if rule != workspace.keep.applied {
+    if shown && rule != workspace.keep.applied {
         workspace.keep.applied = rule;
         workspace.keep.taken = None;
         active.attach_again(backend, workspace, room)?;

@@ -32,6 +32,7 @@ mod reclaim;
 mod removal;
 mod tab_commands;
 mod tab_names;
+mod view;
 mod viewer;
 pub(super) use tab_commands::catalog_sessions;
 use tab_commands::session_info;
@@ -163,13 +164,7 @@ pub(super) fn run(
     {
         return Err(crate::Error::Ssh(TERMINAL_GONE.into()));
     }
-    let size = match column.first_size() {
-        Some(size) => size,
-        None => Size::new(80, 24)?,
-    };
-    let size = active_layout(&workspace).map_or(size, |saved| {
-        screen::first_size(size, saved, column.latest())
-    });
+    let size = view::first_size(&workspace, Size::new(80, 24)?, column);
     #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
     let size = {
         let mut initial = size;
@@ -184,19 +179,19 @@ pub(super) fn run(
     writes_ready.store(true, Ordering::Release);
     // Attaching first drops what finished while no client was attached.
     workspace.keep = Keep::new(&host, &available);
-    if column.first_size().is_some() {
+    let mut view = view::View::new(column, listing.clone());
+    if column.first_size().is_some() || !view.drives() {
         // The view knows its size: a first attach at the old one would reflow
         // the terminal twice (herdr-app #1276).
         workspace.keep.attached();
     }
-    let mut active = Active::attach(&backend, &mut workspace, size, column.latest())?;
+    let mut active = view.open(&backend, &mut workspace, size, column.latest())?;
     workspace.keep.attached();
     // A host that cannot start a shell keeps the connection, with no tab.
     let mut unstarted = false;
     if workspace.tabs.is_empty() && !doc.drawing_space() {
         let place = (size, column.latest());
-        let shell = Default::default();
-        match tab_commands::create(&backend, &mut workspace, &mut doc, place, &shell)? {
+        match view.first_tab(&backend, &mut workspace, &mut doc, place)? {
             Ok(opened) => active = opened,
             Err(said) => {
                 set_notice(session_list, &said);
@@ -238,7 +233,8 @@ pub(super) fn run(
         if backend.core().is_lost() {
             return Err(sheprd_core_client::Error::Lost.into());
         }
-        let mut changed = pass == 0 && unstarted;
+        // A space at rest prints nothing that would publish its rows.
+        let mut changed = pass == 0 && unstarted || revision == 0 && active.terminals.is_empty();
         let mut persist = false;
         let mut command_error = None;
         // A new document read: the rows always change, the panes may. Only
@@ -249,19 +245,19 @@ pub(super) fn run(
             .as_ref()
             .and_then(|mailbox| mailbox.since(&mut doc_seen))
         {
-            let (before, view) = (doc_tabs::drawn(&workspace), workspace.doc_view.clone());
+            let (before, doc_view) = (doc_tabs::drawn(&workspace), workspace.doc_view.clone());
             let arranged = doc_tabs::arranged(&workspace);
             let migrated = workspace.migrated;
             if doc.take(snapshot, &mut workspace) {
                 if before != doc_tabs::drawn(&workspace) {
-                    active = Active::attach(&backend, &mut workspace, size, column.latest())?;
+                    active = view.open(&backend, &mut workspace, size, column.latest())?;
                     epoch += 1;
                     changed = true;
                 }
                 // The same panes in another tree (a divider moved in the
                 // desktop app): `changed` sends each its new size.
                 changed |= arranged != doc_tabs::arranged(&workspace);
-                persist = view != workspace.doc_view || migrated != workspace.migrated;
+                persist = doc_view != workspace.doc_view || migrated != workspace.migrated;
                 refresh(&mut sessions, &name, &workspace, &doc);
                 rows_changed = true;
                 command_error = doc.notice();
@@ -289,6 +285,8 @@ pub(super) fn run(
                     Command::Input(..)
                         | Command::Wheel { .. }
                         | Command::Resize(_)
+                        | Command::Refit(_)
+                        | Command::Show
                         | Command::SelectTab(_)
                         | Command::Focus(_)
                 )
@@ -313,8 +311,20 @@ pub(super) fn run(
             }
             let queued_epoch = command.input_epoch;
             // The user acts: a failed stop's notice has been seen.
-            if !matches!(command.command, Command::Resize(_)) {
+            if !matches!(
+                command.command,
+                Command::Resize(_) | Command::Refit(_) | Command::Show
+            ) {
                 clear_notice(session_list);
+            }
+            if view.sees(
+                &command.command,
+                &backend,
+                (&mut workspace, &mut active),
+                (&mut size, column),
+            )? {
+                epoch += 1;
+                changed = true;
             }
             match command.command {
                 Command::Input(destination, event) => {
@@ -704,10 +714,20 @@ pub(super) fn run(
             }
         }
         let room = (size, column.latest());
+        let ended = !qa_active && view.pass(&backend, &mut workspace, &mut active, size, room.1)?;
+        persist |= ended;
+        epoch += u64::from(ended);
         // Not while a paste waits for its files: it is typed at this size.
         if !qa_active
             && !uploads.waiting()
-            && keep::follow(&backend, &mut workspace, &mut active, &listing, room)?
+            && view.attached()
+            && keep::follow(
+                &backend,
+                &mut workspace,
+                &mut active,
+                (&listing, view.drives()),
+                room,
+            )?
         {
             changed = true;
         }
@@ -719,20 +739,17 @@ pub(super) fn run(
             changed = true;
         }
         let place = (size, column.latest());
-        if active.rejoin(
-            active_layout(&workspace),
-            &backend,
-            statuses.as_ref(),
-            place,
-        )? {
+        // A pane that ended behind another host comes back when it is shown.
+        let looked = statuses.as_ref().filter(|_| view.drives());
+        if active.rejoin(active_layout(&workspace), &backend, looked, place)? {
             epoch += 1;
             changed = true;
         }
         if let Some(saved) = active_layout(&workspace) {
-            if changed {
+            if changed && view.drives() {
                 active.resize(saved, size, column.latest())?;
                 reclaim.sized();
-            } else if !qa_active {
+            } else if !qa_active && view.drives() {
                 let room = (size, column.latest());
                 reclaim.poll(&mut active, (&workspace, saved), room)?;
             }
@@ -784,7 +801,9 @@ pub(super) fn run(
         if let Some(saved) = active_layout_mut(&mut workspace)
             && active.close_ended(saved, statuses.as_ref())?
         {
-            active.resize(saved, size, column.latest())?;
+            if view.drives() {
+                active.resize(saved, size, column.latest())?;
+            }
             epoch += 1;
             changed = true;
             if !save(stop, saving, (&workspace, &doc), &mut sessions)? {
@@ -816,7 +835,7 @@ pub(super) fn run(
                 }
             }
         }
-        if let Some(saved) = active_layout(&workspace) {
+        if let Some(saved) = active_layout(&workspace).filter(|_| !active.terminals.is_empty()) {
             let current = screen::publish(
                 &active.screens,
                 saved,
@@ -836,7 +855,7 @@ pub(super) fn run(
                 stop.load(Ordering::Acquire),
             );
         }
-        if active.screens.iter().all(|screen| screen.ended) {
+        if active.terminals.is_empty() || active.screens.iter().all(|screen| screen.ended) {
             std::thread::sleep(Duration::from_millis(16));
         }
         let command_error = command_error.map(|error| failure::said(&error));
@@ -863,6 +882,7 @@ pub(super) fn run(
                     )
                 },
             );
+            view.publish(&mut live);
             if let Some(error) = command_error {
                 live.status = error;
             }

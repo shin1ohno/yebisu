@@ -208,9 +208,16 @@ fn issue_2140_a_herdr2_terminal_takes_one_size_too(cx: &mut TestAppContext) {
     std::thread::sleep(Duration::from_millis(150));
     host.sizes().clear();
     let first = asked(&view, cx);
+    let column = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |this, _| this.shell.single_pane.mailbox().latest())
+    };
+    let wide = column(cx);
+    assert!(wide.is_some());
     for n in 1..=10 {
         cx.simulate_resize(size(px(1376. - 40. * n as f32), px(1032.)));
         cx.run_until_parked();
+        // Which panes fit goes with the size, not before it.
+        assert_eq!(column(cx), wide, "step {n}");
         cx.executor().advance_clock(FRAME);
         cx.run_until_parked();
     }
@@ -220,6 +227,7 @@ fn issue_2140_a_herdr2_terminal_takes_one_size_too(cx: &mut TestAppContext) {
     until(&view, cx, "the new size is drawn", fits);
     let last = asked(&view, cx);
     assert!(last.cols < first.cols);
+    assert_ne!(column(cx), wide);
     std::thread::sleep(Duration::from_millis(150));
     let sizes = host.sizes().sent(&terminal);
     assert!(!sizes.is_empty());

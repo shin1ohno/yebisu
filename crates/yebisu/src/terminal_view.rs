@@ -4,6 +4,7 @@ mod empty_state;
 #[cfg(all(target_os = "ios", target_abi = "sim"))]
 mod input_mode_qa;
 mod loading;
+pub(crate) mod off_screen;
 mod own_size;
 mod pane_names;
 mod pointer_selection;
@@ -45,6 +46,10 @@ pub(crate) struct TerminalView {
     pub(crate) core_size: Option<core_size::CoreSize>,
     /// Last focus report, scoped to the connection generation and server boot.
     pub(crate) surface_focus: Option<(u64, String, bool)>,
+    /// The Herdr 2 connection told that this view is drawn (`off_screen.rs`).
+    pub(crate) looked: Option<u64>,
+    /// What the last size sent was measured for (`off_screen.rs`).
+    pub(crate) fitted: Option<off_screen::Fitted>,
     pub(crate) surface_reclaim: Option<surface::Reclaim>,
     /// The last frame, drawn while the link is dialed again after
     /// Background (`retained.rs`).
@@ -223,9 +228,13 @@ impl Smoke {
         #[cfg(test)]
         let test_client = terminal.test_client.take();
         let hops = crate::shell::hosts_sheet::saved_chain(&self.setup, &target);
+        let options = self.first_options();
+        #[cfg(test)]
+        let dialed = self.shell.settle.dialed.clone();
         let work = cx.background_executor().spawn(async move {
             #[cfg(test)]
             if let Some(client) = test_client {
+                let _ = dialed.set(options);
                 return Ok(client);
             }
             #[cfg(all(target_os = "ios", target_abi = "sim"))]
@@ -259,7 +268,7 @@ impl Smoke {
                     target: target.clone(),
                     session: "default".into(),
                 },
-                ConnectOptions::default(),
+                options,
             )
             .map_err(routed)
             .inspect(|_| crate::settings::key_memory::accepted(&target))
@@ -428,6 +437,9 @@ impl Smoke {
                         if exact && (!terminal.sized() || !(held || this.text_scale.holds_resize())) {
                             terminal.resize_if_ready(options);
                         }
+                        if !held {
+                            terminal.show_core();
+                        }
                         if let Some((snapshot, surface)) = shown.as_ref()
                             && terminal.size == Some(options)
                         {
@@ -458,6 +470,7 @@ impl Smoke {
                     } else {
                         terminal.painter.release_images(window);
                     }
+                    this.fit_hidden_terminals();
                     (true, moved)
                 });
             if !current {

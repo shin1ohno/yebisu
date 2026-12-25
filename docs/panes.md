@@ -40,6 +40,17 @@ is created and focused, and the tree comes back when the column is wide
 enough. The flat one- and two-pane cases keep their old arithmetic exactly
 (`core/screen_tests/tree.rs` `a_flat_row_keeps_the_equal_pane_rule`).
 
+## Terminals that are not on screen
+
+A program draws again for every size its terminal takes, on each screen that
+shows it (`core/worker/view.rs`). A space connected in the background attaches
+nothing until it is drawn. The other tabs of a space, and the spaces of hosts
+off screen, follow a new width once it rested for 300 ms, but only terminals
+that still have the size this connection gave them; any other size is another
+screen's. A new height alone (the software keyboard) reaches them when they are
+drawn. While the window itself changes its size, the terminal on screen keeps
+its own and takes the last one (`terminal_view/settle.rs`).
+
 ## Layout file (version 3)
 
 `core/store.rs` writes version 3: each tab keeps `ids` in tree order, `active`,

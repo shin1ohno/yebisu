@@ -345,6 +345,7 @@ impl Smoke {
         self.carry_terminal_settings(&mut next);
         let mut previous = std::mem::replace(&mut self.terminal, next);
         previous.input.detach();
+        previous.leave_screen();
         if !previous.reconnect.target.is_empty() {
             let hidden = if previous.core_mode {
                 &mut self.board.hidden_core

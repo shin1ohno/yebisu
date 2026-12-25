@@ -26,6 +26,8 @@ const PAINT_WAIT: Duration = Duration::from_millis(50);
 pub(in crate::core) struct Active {
     pub(in crate::core) terminals: Vec<Viewer>,
     pub(in crate::core) screens: Vec<Screen>,
+    /// The sizes sent since `View::pass` took them, by terminal.
+    pub(super) given: std::collections::BTreeMap<String, Size>,
     fixed_columns: Option<u16>,
     /// The tab keeps the size it has on the computer (`core/keep.rs`).
     watching: bool,
@@ -99,6 +101,7 @@ impl Active {
             let mut screens = Vec::with_capacity(saved.ids.len());
             let mut gone = None;
             let mut sent = Vec::with_capacity(saved.ids.len());
+            let mut given = std::collections::BTreeMap::new();
             for (id, initial) in saved.ids.iter().zip(&sizes) {
                 let listed = workspace
                     .keep
@@ -117,6 +120,9 @@ impl Active {
                         terminals.push(Viewer::new(terminal));
                         screens.push(Screen::default());
                         sent.push((!watching).then_some(size));
+                        if !watching {
+                            given.insert(id.as_str().to_owned(), size);
+                        }
                     }
                     Err(error) if ended::finished(&error) => {
                         gone = Some(id.clone());
@@ -148,6 +154,7 @@ impl Active {
                 return Ok(Self {
                     terminals,
                     screens,
+                    given,
                     fixed_columns,
                     watching,
                     sent,
@@ -462,6 +469,7 @@ impl Active {
             {
                 self.terminals[index].resize(sent)?;
                 self.resized |= self.sent[index].replace(sent) != Some(sent);
+                self.given.insert(id.as_str().to_owned(), sent);
                 sized = true;
             }
         }

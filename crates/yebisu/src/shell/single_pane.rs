@@ -384,6 +384,8 @@ impl ColumnMetrics {
 pub(crate) struct Mailbox {
     column: Arc<Mutex<Option<ColumnMetrics>>>,
     viewport: Arc<Mutex<Option<TerminalSize>>>,
+    /// The connection is made in the background; nobody looks at it yet.
+    unseen: bool,
 }
 
 impl Mailbox {
@@ -397,6 +399,7 @@ impl Mailbox {
         Self {
             column: Arc::new(Mutex::new(None)),
             viewport: Arc::new(Mutex::new(None)),
+            unseen: false,
         }
     }
 
@@ -406,7 +409,18 @@ impl Mailbox {
         Self {
             column: self.column.clone(),
             viewport: Arc::new(Mutex::new(last)),
+            unseen: self.unseen,
         }
+    }
+
+    /// The same for a connection whose view is not on screen.
+    pub(crate) fn unseen(mut self) -> Self {
+        self.unseen = true;
+        self
+    }
+
+    pub(crate) fn is_unseen(&self) -> bool {
+        self.unseen
     }
 
     /// The view asked for `size`.
