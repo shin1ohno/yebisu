@@ -364,7 +364,10 @@ fn only_a_real_close_leaves_what_is_in_front_unread(cx: &mut TestAppContext) {
         assert!(closed.is_err());
         assert!(!this.shell.inbox.unasked, "nothing was closed");
         this.terminal.live.connected = true;
-        let closed = this.run_action(sheprd_commands::Command::ClosePane);
+        let asked = this.run_action(sheprd_commands::Command::ClosePane);
+        asked.unwrap_or_else(|error| panic!("{error}"));
+        assert!(!this.shell.inbox.unasked, "only the question is there");
+        let closed = this.confirm_close();
         closed.unwrap_or_else(|error| panic!("{error}"));
         assert!(this.shell.inbox.unasked);
         this.terminal.navigating = None;

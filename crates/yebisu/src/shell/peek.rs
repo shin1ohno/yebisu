@@ -71,10 +71,14 @@ impl Smoke {
     /// Goes back from the tab of `panes`; `None` when it is no look.
     pub(crate) fn leave_peek(&mut self, panes: &[String]) -> Option<crate::Result<()>> {
         let peek = self.peeks_at(panes).then(|| self.peek().cloned())??;
-        Some(self.try_core_command(Command::Leave {
+        let left = self.try_core_command(Command::Leave {
             address: peek.address,
             back: peek.back,
-        }))
+        });
+        if left.is_ok() {
+            self.note_close();
+        }
+        Some(left)
     }
 }
 

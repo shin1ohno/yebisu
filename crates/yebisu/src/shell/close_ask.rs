@@ -325,7 +325,15 @@ impl Smoke {
         }
     }
 
+    /// What is in front after a close was not chosen: only a close that was
+    /// sent says so, not its question.
     fn close_now(&mut self, ask: CloseAsk) -> crate::Result<()> {
+        self.send_close(ask)?;
+        self.note_close();
+        Ok(())
+    }
+
+    fn send_close(&mut self, ask: CloseAsk) -> crate::Result<()> {
         let shown = ask.shown;
         match ask.what {
             What::Tab { id, terminals } => {

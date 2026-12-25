@@ -106,7 +106,9 @@ impl Smoke {
         if !same || !self.terminal.live.connected {
             return Err(crate::Error::Ssh(CLOSE_TARGET_CHANGED.into()));
         }
-        self.try_core_command(CoreCommand::ClosePane(ask.pane))
+        self.try_core_command(CoreCommand::ClosePane(ask.pane))?;
+        self.note_close();
+        Ok(())
     }
 
     /// Resize mode on, or off when it is on.

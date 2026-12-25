@@ -570,9 +570,6 @@ impl Smoke {
         {
             return Err(crate::Error::Ssh("Action unavailable".into()));
         }
-        if matches!(command, Command::CloseTab | Command::ClosePane) {
-            self.note_close();
-        }
         match command {
             Command::ToggleSidebar if self.toggle_compact_sidebar() => return Ok(()),
             Command::ToggleSidebar => {
