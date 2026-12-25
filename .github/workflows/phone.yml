@@ -9,6 +9,7 @@ on:
       - 'phone/**'
       - 'crates/yebisu-bell/**'
       - 'crates/yebisu-bell-core/**'
+      - 'crates/yebisu-bell-trial/**'
       - '.github/workflows/phone.yml'
       - 'Cargo.lock'
       - 'Cargo.toml'
@@ -18,6 +19,7 @@ on:
       - 'phone/**'
       - 'crates/yebisu-bell/**'
       - 'crates/yebisu-bell-core/**'
+      - 'crates/yebisu-bell-trial/**'
       - '.github/workflows/phone.yml'
       - 'Cargo.lock'
       - 'Cargo.toml'
@@ -97,9 +99,15 @@ jobs:
       - name: Install pinned Rust
         run: rustup toolchain install && rustup show active-toolchain
       - name: Lint
-        run: cargo clippy --locked -p yebisu-bell -p yebisu-bell-core --all-targets -- -D warnings
+        run: cargo clippy --locked -p yebisu-bell -p yebisu-bell-core -p yebisu-bell-trial --all-targets -- -D warnings
       - name: Test
-        run: cargo test --locked -p yebisu-bell -p yebisu-bell-core
+        run: cargo test --locked --no-fail-fast -p yebisu-bell -p yebisu-bell-core -p yebisu-bell-trial
+      # An independent reading of the contract plays the phone, Apple, the agent and
+      # an attacker against the real program (crates/yebisu-bell-trial/README.md).
+      - name: Run the independent trial
+        run: |
+          cargo build --locked -p yebisu-bell -p yebisu-bell-trial
+          target/debug/yebisu-bell-trial run --bell target/debug/yebisu-bell
   bell-mac:
     runs-on: xcode-27
     timeout-minutes: 45
@@ -121,6 +129,12 @@ jobs:
       - name: Install pinned Rust
         run: rustup toolchain install && rustup show active-toolchain
       - name: Lint
-        run: cargo clippy --locked -p yebisu-bell -p yebisu-bell-core --all-targets -- -D warnings
+        run: cargo clippy --locked -p yebisu-bell -p yebisu-bell-core -p yebisu-bell-trial --all-targets -- -D warnings
       - name: Test
-        run: cargo test --locked -p yebisu-bell -p yebisu-bell-core
+        run: cargo test --locked --no-fail-fast -p yebisu-bell -p yebisu-bell-core -p yebisu-bell-trial
+      # An independent reading of the contract plays the phone, Apple, the agent and
+      # an attacker against the real program (crates/yebisu-bell-trial/README.md).
+      - name: Run the independent trial
+        run: |
+          cargo build --locked -p yebisu-bell -p yebisu-bell-trial
+          target/debug/yebisu-bell-trial run --bell target/debug/yebisu-bell

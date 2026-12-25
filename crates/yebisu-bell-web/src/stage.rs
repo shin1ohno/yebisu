@@ -405,6 +405,7 @@ impl Playing {
                 answerable: true,
                 seen_ms: now_ms,
                 expires_ms: card.expires_ms,
+                held_ms: 0,
             },
         );
         // Through the seal and back, so the page shows what a device can open.

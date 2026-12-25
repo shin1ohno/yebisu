@@ -16,7 +16,7 @@ use std::{
 };
 use tokio::{
     io::{AsyncReadExt as _, AsyncWriteExt as _},
-    net::{TcpListener, TcpSocket, TcpStream},
+    net::{TcpListener, TcpStream},
     task::JoinSet,
 };
 use yebisu_bell::apns::{Cause, Host, Priority, Push, PushType, Reply, Sender, Timing, Verdict};
@@ -163,10 +163,12 @@ async fn a_push_is_called_back_while_it_waits_for_a_stream_and_not_later() {
 }
 
 /// A server whose line of new connections is full lets a client wait, like a
-/// route that goes nowhere.
+/// route that goes nowhere. Only Linux does that: macOS refuses the connection at
+/// once, so there is nothing to call back. The code under test is the same.
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn a_push_is_called_back_while_the_connection_opens() {
-    let socket = TcpSocket::new_v4().unwrap();
+    let socket = tokio::net::TcpSocket::new_v4().unwrap();
     socket.bind(([127, 0, 0, 1], 0).into()).unwrap();
     let listener = socket.listen(1).unwrap();
     let address = listener.local_addr().unwrap();
