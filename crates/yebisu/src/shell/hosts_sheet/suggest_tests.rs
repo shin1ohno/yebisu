@@ -366,3 +366,94 @@ fn issue_586_a_machine_of_an_included_file_fills_the_host_and_the_way_there(
     let way = "-J sam@gate.example".to_owned();
     assert_eq!(fields(&view, cx), ("ann@behind".into(), way));
 }
+
+/// The form after a look on `studio` named a machine whose direct scan
+/// failed: the way through studio is offered.
+fn offered<'a>(cx: &'a mut TestAppContext) -> (Entity<Smoke>, &'a mut VisualTestContext) {
+    let answer = serde_json::json!({"config": "Host web\n  HostName web.internal\n"});
+    let (view, _, cx) = sheet(cx, 1376., &["me@studio.example"], answer);
+    tap(cx, "suggest-look");
+    tap(cx, "suggest-look-0");
+    tap(cx, "nearby-device-0");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while cx.debug_bounds("host-reach-through").is_none() {
+        assert!(Instant::now() < deadline, "the way through is not offered");
+        cx.run_until_parked();
+    }
+    (view, cx)
+}
+
+#[gpui::test]
+fn the_way_through_a_computer_waits_for_a_tap_and_trusts_nobody(cx: &mut TestAppContext) {
+    let (view, cx) = offered(cx);
+    let state = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |this, _| {
+            assert!(this.setup.pending.is_none() && this.setup.fingerprints.is_empty());
+            assert_eq!(this.setup.hosts, ["me@studio.example"], "a host was saved");
+            assert!(this.setup.saved_options("me@studio.example").is_none());
+            let flow = this.shell.hosts_sheet.add.as_ref().map(|s| &s.flow);
+            let flow = flow.unwrap_or_else(|| panic!("no sheet"));
+            assert!(!flow.can_trust());
+            (this.setup.started.clone(), flow.options_text.clone())
+        })
+    };
+    // Offered, it changes nothing for as long as nobody taps it.
+    cx.executor().advance_clock(Duration::from_secs(60));
+    cx.run_until_parked();
+    let direct = "scan me@web.internal".to_owned();
+    assert_eq!(state(cx), (vec![direct.clone()], String::new()));
+    tap(cx, "host-reach-through");
+    // One more scan with the jump, and neither a sign-in nor a trust.
+    let way = "-J me@studio.example".to_owned();
+    assert_eq!(state(cx), (vec![direct.clone(), direct], way));
+}
+
+/// The scan that the tap starts, over real pins: the computer keeps its key,
+/// and the machine's new key is only shown.
+#[gpui::test]
+fn the_way_through_a_computer_changes_no_pin(cx: &mut TestAppContext) {
+    use crate::{
+        hosts::pin_support::{K1, K2, Root, host_key, save_pinned},
+        setup::{Reply, RoutedFound, scan},
+    };
+    use sheprd_client::ssh::{HostKeyScan, NewHostKey};
+    let (view, cx) = offered(cx);
+    tap(cx, "host-reach-through");
+    let pending = view.read_with(cx, |this, _| {
+        this.shell
+            .hosts_sheet
+            .add
+            .as_ref()
+            .and_then(|s| s.pending())
+    });
+    let pending = pending.unwrap_or_else(|| panic!("the form has no route"));
+    let done = (|| -> crate::Result<()> {
+        let root = Root::new("reach-through")?;
+        save_pinned(&root, &[("me@studio.example", K1)])?;
+        let (hosts, pins) = (
+            root.store().load_hosts()?,
+            std::fs::read(root.known_hosts_path())?,
+        );
+        let offered = host_key(K2)?;
+        let target = "me@web.internal".to_owned();
+        let reply = scan(&hosts, target, &pending, |spec| {
+            // The machine is looked up under its own name, not the computer's.
+            assert!(!spec.pin_name().as_str().contains("studio"));
+            let shown = vec![sheprd_client::ssh::HostKeyFingerprint {
+                kind: offered.algorithm().to_owned(),
+                bits: 256,
+                fingerprint: offered.fingerprint(),
+            }];
+            let key = NewHostKey::fixture_for_tests(root.known_hosts_path(), shown);
+            Ok(RoutedFound::New(key))
+        })?;
+        assert!(matches!(
+            reply,
+            Reply::Scanned(_, _, HostKeyScan::New(_), _)
+        ));
+        assert_eq!(std::fs::read(root.known_hosts_path())?, pins);
+        assert_eq!(root.store().load_hosts()?, hosts);
+        Ok(())
+    })();
+    done.unwrap_or_else(|error| panic!("{error}"));
+}
