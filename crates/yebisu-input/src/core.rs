@@ -35,6 +35,9 @@ pub(crate) enum Coming<T> {
     Text,
     /// A Delete. What it does shows by what UIKit takes back.
     Delete,
+    /// A key that went to UIKit unasked, as text was marked: a letter, or one
+    /// that nothing here hears of again.
+    Hidden,
     /// On a Mac: a dead key, with the place it was pressed in and its accent,
     /// if anybody can say. It comes with the next letter.
     Dead(Place<T>, String),
@@ -271,7 +274,9 @@ impl<T: Clone + PartialEq> Core<T> {
         if let Some(why) = self.accent.as_ref().and_then(|accent| why(&accent.place)) {
             refuse(why, out);
         }
-        if gone(&self.front) {
+        // With a key that opened or closed something nothing is left there, and
+        // what waits is for the place that comes.
+        if gone(&self.front) && !self.moving {
             let text =
                 !self.front_text().is_empty() || self.owes_deletes() || self.late_types(keys);
             if let Some(why) = why(&self.front).filter(|_| text) {
@@ -464,11 +469,13 @@ impl<T: Clone + PartialEq> Core<T> {
         if self.drained {
             self.busy = false;
             self.deaf = false;
-            self.idle_deletes(keys, &mut out);
+            // All text has come; a Delete that is left found nothing.
             self.coming
-                .retain(|coming| matches!(coming, Coming::Dead(..)));
+                .retain(|coming| matches!(coming, Coming::Dead(..) | Coming::Delete));
+            self.idle_deletes(keys, &mut out);
+            let waited = !self.late.is_empty();
             self.run_late(keys, &mut out);
-            if self.late.is_empty() && self.front != self.place {
+            if self.late.is_empty() && (waited || self.front != self.place) {
                 self.finish(&mut out);
                 self.follow();
             }
@@ -549,7 +556,10 @@ impl<T: Clone + PartialEq> Core<T> {
         // A key that goes down while text is marked is UIKit's.
         let marked = self.holds_press();
         self.pressed = pressed && !marked;
-        self.busy |= pressed && marked;
+        if pressed && marked {
+            self.busy = true;
+            self.coming.push_back(Coming::Hidden);
+        }
         let mac = self.world.options.arrival == Arrival::NextTurn;
         if pressed && mac {
             self.owed = Some(self.place.clone());

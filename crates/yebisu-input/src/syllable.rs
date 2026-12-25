@@ -185,7 +185,10 @@ impl<T: Clone + PartialEq> Core<T> {
         let coming = self.world.options.arrival == Arrival::AnyTime
             && self.late.is_empty()
             && pressed
-            && self.coming.contains(&Coming::Text);
+            && self
+                .coming
+                .iter()
+                .any(|one| matches!(one, Coming::Text | Coming::Hidden));
         if coming || !self.untold_word().is_empty() {
             return true;
         }
@@ -216,14 +219,21 @@ impl<T: Clone + PartialEq> Core<T> {
             .document()
             .is_some_and(|one| !one.selected().is_empty());
         self.awaits_delete()
-            && self.coming.iter().all(|one| *one == Coming::Delete)
+            && !self.coming.contains(&Coming::Text)
             && self.before_caret().is_empty()
             && !selected
     }
 
-    /// UIKit did what the oldest Delete asked for.
+    /// UIKit did what the oldest Delete asked for, and so whatever was asked
+    /// before it.
     pub(crate) fn pop_delete(&mut self) {
-        self.coming.pop_front_if(|one| *one == Coming::Delete);
+        let at = self.coming.iter().position(|one| *one == Coming::Delete);
+        self.coming.drain(..at.map_or(0, |at| at + 1));
+    }
+
+    /// The text of the oldest press came.
+    pub(crate) fn pop_text(&mut self) {
+        self.coming.pop_front_if(|one| *one != Coming::Delete);
     }
 
     /// Text comes that was typed after these, or UIKit has nothing left, so

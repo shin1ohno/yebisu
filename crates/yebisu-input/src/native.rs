@@ -89,7 +89,11 @@ impl<T: Clone + PartialEq> Core<T> {
         if !text.is_empty() {
             self.leave_accent(&mut out);
         } else if !self.awaits_delete() && !self.front_composing() && self.deletes_accent() {
-            // UIKit does not know of it and took the character before it.
+            // UIKit does not know of it and selected the character before it.
+            if let Some(document) = self.front_document_mut() {
+                let end = document.selected().end;
+                document.select(end..end);
+            }
             self.stale = true;
             self.ask(&mut out);
             return out;
@@ -109,7 +113,7 @@ impl<T: Clone + PartialEq> Core<T> {
             text.to_owned()
         };
         if !text.is_empty() && !again {
-            self.coming.pop_front_if(|one| *one != Coming::Delete);
+            self.pop_text();
         }
         if !text.is_empty() {
             // Behind a deletion UIKit still is in the word (F50).
@@ -172,7 +176,7 @@ impl<T: Clone + PartialEq> Core<T> {
         } else {
             self.idle_deletes(keys, &mut out);
             if !text.is_empty() {
-                self.coming.pop_front_if(|one| *one == Coming::Text);
+                self.pop_text();
             }
         }
         self.took.clear();
@@ -351,6 +355,7 @@ impl<T: Clone + PartialEq> Core<T> {
             self.ended = self.native.responder;
             return;
         }
+        self.coming.pop_front_if(|one| *one == Coming::Hidden);
         self.over.clear();
         if marked != text {
             let rest = marked.strip_prefix(text).filter(|_| !text.is_empty());

@@ -291,6 +291,9 @@ impl<T: Clone + PartialEq> Core<T> {
     /// Runs what waited, in order, as far as it can go. UIKit has delivered
     /// all that was typed before.
     pub(crate) fn run_late<M: Keymap>(&mut self, keys: &mut M, out: &mut Out<T, M::Command>) {
+        // Behind a shortcut that means nothing any more: it was for the place
+        // the shortcut would have led to.
+        let mut astray = false;
         while let Some(late) = self.late.pop_front() {
             if std::mem::take(&mut self.ended) {
                 // UIKit ended it for a key before this one.
@@ -326,15 +329,27 @@ impl<T: Clone + PartialEq> Core<T> {
             };
             if left {
                 // An app's chord that began there means nothing any more.
-                if !armed {
+                if astray {
+                    refuse(Why::NoCursor, out);
+                } else if !armed {
+                    let front = self.front.clone();
+                    let routed = self.is_apps(&front, &stroke, keys);
                     for _ in 0..=repeats {
-                        self.press_elsewhere(self.front.clone(), &stroke, latched, keys, out);
+                        self.press_elsewhere(front.clone(), &stroke, latched, keys, out);
                     }
+                    astray = routed;
                 }
                 continue;
             }
             if armed && !keys.armed() {
                 // The place was left in between, and that ended the command.
+                continue;
+            }
+            if self.is_marked()
+                && self.is_sources(&stroke, latched)
+                && !stroke.edits()
+                && self.edits_next()
+            {
                 continue;
             }
             let before = out.len();
@@ -352,6 +367,37 @@ impl<T: Clone + PartialEq> Core<T> {
                 return;
             }
         }
+    }
+
+    /// Whether an input source would have this key to itself while it composes.
+    fn is_sources(&self, stroke: &Stroke, latched: Mods) -> bool {
+        let stops = stroke.interrupts() && matches!(self.front, Place::Terminal(_));
+        latched.is_empty() && !stroke.mods.has(Mods::COMMAND) && !stops && stroke.text.is_none()
+    }
+
+    /// Whether Return, Escape or Delete comes next of the keys that wait, or
+    /// after others of an input source. It ends the composition, and those
+    /// before it do nothing.
+    fn edits_next(&self) -> bool {
+        let next = self.late.iter().find_map(|late| match late {
+            Late::Key { stroke, .. } if stroke.edits() => Some(true),
+            Late::Key {
+                stroke, latched, ..
+            } if self.is_sources(stroke, *latched) => None,
+            _ => Some(false),
+        });
+        next.unwrap_or_default()
+    }
+
+    /// Whether the app has a shortcut for this key in `place`, which may lead
+    /// somewhere else.
+    fn is_apps<M: Keymap>(&self, place: &Place<T>, stroke: &Stroke, keys: &mut M) -> bool {
+        let chord = stroke.mods.has(Mods::CONTROL) || stroke.mods.has(Mods::COMMAND);
+        let runs = chord && matches!(keys.route(place.kind(), stroke), Route::Run(_));
+        if chord {
+            keys.disarm();
+        }
+        runs
     }
 
     /// A key that UIKit made itself works where UIKit does.
@@ -488,7 +534,8 @@ impl<T: Clone + PartialEq> Core<T> {
         self.rest.clear();
         for late in &mut self.late {
             if let Late::Key { left, .. } = late {
-                *left = true;
+                // What waits behind a key that led here is for this place.
+                *left |= !self.moving;
             }
         }
         for held in &mut self.held {
