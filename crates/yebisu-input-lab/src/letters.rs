@@ -89,7 +89,7 @@ fn typed(char: char) -> Option<String> {
 }
 
 /// The letters that made `text`.
-fn letters(text: &str) -> String {
+pub(crate) fn letters(text: &str) -> String {
     let mut letters = String::new();
     for char in text.chars() {
         let code = u32::from(char);

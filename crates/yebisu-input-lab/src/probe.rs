@@ -102,32 +102,41 @@ impl<M: Machine> Sim<M> {
         self.ghost.tokens.iter().any(on_its_way) || !self.ghost.due.is_empty()
     }
 
+    /// What happens next by itself, or by the least a person can do.
+    pub fn settling(&self) -> Option<Step> {
+        Some(if self.app.background {
+            Step::Return
+        } else if !self.uikit.queue.is_empty() {
+            self.uikit.next_turn()
+        } else if let Some(down) = self.uikit.down.last() {
+            Step::Lift(down.key)
+        } else if !self.uikit.marked.is_empty() && !self.input.marked(&self.app).is_empty() {
+            Step::Accept
+        } else if self.waits_for_a_key() && self.app.hardware {
+            Step::Press(Key::Return)
+        } else if self.waits_for_a_key() {
+            Step::SoftReturn
+        } else if self.uikit.tell || !self.uikit.marked.is_empty() {
+            Step::Told(Reset::Forgets)
+        } else if self.app.link == Link::Down {
+            Step::Redial
+        } else if self.app.link == Link::Dialed || self.app.waiting {
+            Step::Frame
+        } else if self.app.asked.is_some() {
+            Step::Answer
+        } else if self.paste {
+            Step::PasteReady
+        } else if !self.uikit.responder && self.uikit.wanted {
+            Step::Acquire
+        } else {
+            return None;
+        })
+    }
+
     /// Lets time pass until nothing is on its way.
     fn settle(&mut self, faults: &mut Vec<Fault>, run: &impl Fn(&mut Self, Step, &mut Vec<Fault>)) {
         for _ in 0..40 {
-            let step = if !self.uikit.queue.is_empty() {
-                self.uikit.next_turn()
-            } else if let Some(down) = self.uikit.down.last() {
-                Step::Lift(down.key)
-            } else if !self.uikit.marked.is_empty() && !self.input.marked(&self.app).is_empty() {
-                Step::Accept
-            } else if self.waits_for_a_key() && self.app.hardware {
-                Step::Press(Key::Return)
-            } else if self.waits_for_a_key() {
-                Step::SoftReturn
-            } else if self.uikit.tell || !self.uikit.marked.is_empty() {
-                Step::Told(Reset::Forgets)
-            } else if self.app.link == Link::Down {
-                Step::Redial
-            } else if self.app.link == Link::Dialed || self.app.waiting {
-                Step::Frame
-            } else if self.app.asked.is_some() {
-                Step::Answer
-            } else if self.paste {
-                Step::PasteReady
-            } else if !self.uikit.responder && self.uikit.wanted {
-                Step::Acquire
-            } else {
+            let Some(step) = self.settling() else {
                 return;
             };
             run(self, step, faults);
