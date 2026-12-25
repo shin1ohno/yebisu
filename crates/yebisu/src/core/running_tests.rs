@@ -70,3 +70,33 @@ fn an_ended_terminal_runs_nothing() -> Outcome {
     assert!(!runs_program(&terminal(ended)?));
     Ok(())
 }
+
+/// #679: the pane keys go to Vim only as long as the last list shows it.
+#[test]
+fn issue_679_vim_is_known_until_a_list_shows_another_program() -> Outcome {
+    let running = |name: &str| {
+        terminal(json!({"argv": ["zsh"],
+            "foreground": {"pid": 9, "name": name, "argv": [name]}}))
+    };
+    let mailbox = crate::core::status::StatusMailbox::default();
+    for (name, vim) in [
+        ("/opt/homebrew/bin/nvim", true),
+        ("-zsh", false),
+        ("vi", true),
+        ("vimtutor", false),
+        ("vim.exe", true),
+    ] {
+        mailbox.note(&[running(name)?]);
+        assert_eq!(mailbox.runs_vim("t1"), vim, "{name}");
+        assert!(!mailbox.runs_vim("t2"), "another terminal");
+    }
+    mailbox.note(&[terminal(json!({"state": "finished", "argv": ["vim"]}))?]);
+    assert!(!mailbox.runs_vim("t1"), "it ended");
+    mailbox.note(&[running("vim")?]);
+    mailbox.note(&[]);
+    assert!(!mailbox.runs_vim("t1"), "it is gone");
+    mailbox.note(&[running("vim")?]);
+    mailbox.clear();
+    assert!(!mailbox.runs_vim("t1"), "nobody can say");
+    Ok(())
+}

@@ -164,6 +164,45 @@ fn issue_891_a_number_focuses_the_agents_pane_on_herdr1(cx: &mut TestAppContext)
     assert_eq!(requests(&view, cx, &wire), [""; 0]);
 }
 
+/// The search in the sidebar narrows AGENTS: a number counts what is left.
+#[gpui::test]
+fn issue_891_a_number_counts_the_rows_the_search_leaves(cx: &mut TestAppContext) {
+    let (view, cx, _wire) = connected(cx, true);
+    view.update(cx, |this, _| {
+        this.run_action(Command::Tab)
+            .unwrap_or_else(|e| panic!("new tab: {e}"));
+    });
+    wait(&view, cx, "a second tab", |this| {
+        this.core_tabs().len() == 2
+    });
+    let panes: Vec<String> = view.read_with(cx, |this, _| {
+        this.core_tabs()
+            .into_iter()
+            .flat_map(|tab| tab.panes)
+            .collect()
+    });
+    let states: Vec<_> = panes.iter().map(|pane| (pane.as_str(), "agent")).collect();
+    list(&view, cx, &states);
+    // Each in turn is the only row, so one of them is not the first unfiltered.
+    for pane in &panes {
+        view.update(cx, |this, cx| {
+            this.set_sidebar_filter(&format!("agent {pane}"));
+            cx.notify();
+        });
+        draw(&view, cx);
+        for other in &panes {
+            let row = bounds(cx, &format!("sidebar-core-agent-private-core-{other}"));
+            assert_eq!(row.is_some(), other == pane, "{other} with {pane} searched");
+        }
+        assert_eq!(jump(&view, cx, Command::AgentNumber(1)), None);
+        wait(&view, cx, "the agent", |this| {
+            shown(this).as_ref() == Some(pane)
+        });
+        let refused = jump(&view, cx, Command::AgentNumber(2)).unwrap_or_default();
+        assert!(refused.contains("No agent 2; 1 here"), "{refused}");
+    }
+}
+
 /// The space keys of #53's report, on both Herdrs.
 #[gpui::test]
 fn issue_53_next_space_goes_to_the_space_below(cx: &mut TestAppContext) {
