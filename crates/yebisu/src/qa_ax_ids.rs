@@ -383,6 +383,9 @@ pub(crate) const SETTINGS_START_DOUBLE_TAP: &str = "qa.settings.start-selection.
 pub(crate) const SETTINGS_START_DRAG: &str = "qa.settings.start-selection.drag";
 pub(crate) const SETTINGS_COPY_MANUAL: &str = "qa.settings.copy.manual";
 pub(crate) const SETTINGS_COPY_ON_SELECTION: &str = "qa.settings.copy.on-selection";
+/// The Display page's Pictures in Herdr 2 terminals.
+pub(crate) const SETTINGS_PICTURES_OFF: &str = "qa.settings.pictures.off";
+pub(crate) const SETTINGS_PICTURES_ON: &str = "qa.settings.pictures.on";
 /// P12's fixture controls (native_menus_qa.rs, `YEBISU_P12_QA`), one per
 /// setup step, in the order the panel draws them (UI test redesign S5).
 #[cfg_attr(

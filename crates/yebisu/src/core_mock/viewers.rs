@@ -29,6 +29,8 @@ struct State {
     /// The channel and the size of every RESIZE frame.
     resizes: Vec<(u32, (u16, u16))>,
     detached: BTreeSet<u32>,
+    /// The terminal and the cell size of every FACTS frame.
+    cells: Vec<(String, Value)>,
     refuse_observers: bool,
     /// The size of each terminal; `None` while every one stays 80 x 24.
     sizes: Option<BTreeMap<String, (u16, u16)>>,
@@ -36,6 +38,8 @@ struct State {
     records: BTreeMap<String, Value>,
     /// What the program of a terminal asked for: part of every first paint.
     modes: BTreeMap<String, String>,
+    /// The core's id, unless it is the one every peer has.
+    core: Option<String>,
     /// How long after its reply an attach gets its first paint.
     paint_after: Duration,
 }
@@ -47,6 +51,18 @@ pub(crate) struct Viewers(Arc<Mutex<State>>);
 impl Viewers {
     fn lock(&self) -> MutexGuard<'_, State> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// This host's core gets an id of its own: what the app remembers of a
+    /// terminal over all connections is then this test's alone.
+    pub(crate) fn alone(&self) {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let next = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.lock().core = Some(format!("alone-{next}"));
+    }
+
+    pub(super) fn core(&self, usual: &str) -> String {
+        self.lock().core.clone().unwrap_or(usual.into())
     }
 
     pub(super) fn connect(&self) -> u64 {
@@ -112,6 +128,18 @@ impl Viewers {
             .rev()
             .find(|attached| attached.connection == connection && attached.channel == channel)
             .is_some_and(|attached| attached.observe)
+    }
+
+    pub(super) fn facts(&self, terminal: &str, payload: &[u8]) {
+        if let Ok(facts) = serde_json::from_slice::<Value>(payload) {
+            let cell = facts["cell"].clone();
+            self.lock().cells.push((terminal.to_owned(), cell));
+        }
+    }
+
+    /// The cell sizes viewers told, with their terminals, oldest first.
+    pub(crate) fn cells(&self) -> Vec<(String, Value)> {
+        self.lock().cells.clone()
     }
 
     pub(super) fn detach(&self, channel: u32) {

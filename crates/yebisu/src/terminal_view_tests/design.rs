@@ -122,7 +122,7 @@ fn pane_borders_draw_the_name_above_a_one_point_border(cx: &mut TestAppContext) 
                         10.,
                         &font("Menlo"),
                         &[],
-                        &assets,
+                        (&assets, &[]),
                         None,
                         0.,
                         window,

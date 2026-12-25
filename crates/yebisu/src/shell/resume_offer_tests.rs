@@ -2,7 +2,7 @@
 use crate::{
     app::Smoke,
     core::resume::{Agent, Place},
-    core_mock::{self, paste::Probe, transport::Control},
+    core_mock::{Host, paste::Probe},
     shell::{
         HerdrKind, herdr2_frame::sidebar::herdr2_hosts, sidebar::AgentIdentity,
         sidebar_status::SidebarStatus,
@@ -13,6 +13,9 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
+
+#[path = "resume_offer/line_tests.rs"]
+mod line;
 
 const ROW: &str = "shell-overflow-item-Resume claude";
 
@@ -44,10 +47,10 @@ fn open_menu(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
     cx.run_until_parked();
 }
 
-fn window(cx: &mut TestAppContext) -> (Entity<Smoke>, Probe, &mut VisualTestContext) {
-    let probe = Probe::default();
-    let (backend, _receipts) = core_mock::controlled(probe.clone(), Control::default())
-        .unwrap_or_else(|e| panic!("peer: {e}"));
+fn window(cx: &mut TestAppContext) -> (Entity<Smoke>, Host, Probe, &mut VisualTestContext) {
+    let (probe, host) = (Probe::default(), Host::default());
+    let peer = host.with_paste(false, probe.clone());
+    let (backend, _receipts) = peer.unwrap_or_else(|e| panic!("peer: {e}"));
     let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
     cx.simulate_resize(size(px(1376.), px(1032.)));
     view.update(cx, |this, cx| {
@@ -57,7 +60,7 @@ fn window(cx: &mut TestAppContext) -> (Entity<Smoke>, Probe, &mut VisualTestCont
     wait(&view, cx, |this| {
         this.terminal.live.connected && this.terminal.input.ready
     });
-    (view, probe, cx)
+    (view, host, probe, cx)
 }
 
 /// Everything the core's terminals were sent.
@@ -80,7 +83,7 @@ fn commit(view: &Entity<Smoke>, cx: &mut VisualTestContext, text: &str) {
 
 #[gpui::test]
 fn issue_288_a_tap_that_would_reach_something_else_types_nothing(cx: &mut TestAppContext) {
-    let (view, probe, cx) = window(cx);
+    let (view, host, probe, cx) = window(cx);
     let pane = view.update(cx, |this, _| {
         let snapshot = this.terminal.live.snapshot.as_ref();
         let pane = snapshot.and_then(|snapshot| snapshot.focused_pane_id.clone());
@@ -128,6 +131,8 @@ fn issue_288_a_tap_that_would_reach_something_else_types_nothing(cx: &mut TestAp
     view.update(cx, |this, _| this.terminal.input.fresh_gesture());
     wait(&view, cx, |_| typed(&probe).ends_with("\r\r"));
     assert_eq!(typed(&probe), "rm -rf ./\r\r");
+    // The peer only echoes: this is the shell's answer to the Returns.
+    line::prints((&view, &host, &pane), cx, "\r\n$ ", "$ ");
     // Nothing is in the way now.
     view.update(cx, |this, _| {
         this.accept_resume_offer();
@@ -139,7 +144,7 @@ fn issue_288_a_tap_that_would_reach_something_else_types_nothing(cx: &mut TestAp
 
 #[gpui::test]
 fn issue_288_the_offer_types_the_command_once_and_only_when_tapped(cx: &mut TestAppContext) {
-    let (view, probe, cx) = window(cx);
+    let (view, _host, probe, cx) = window(cx);
     open_menu(&view, cx);
     assert!(cx.debug_bounds(ROW).is_none(), "no offer, no row");
     let pane = view.update(cx, |this, _| {
@@ -216,7 +221,7 @@ fn list(
 
 #[gpui::test]
 fn issue_99_an_ended_agent_keeps_its_row_and_starts_once_in_its_folder(cx: &mut TestAppContext) {
-    let (view, probe, cx) = window(cx);
+    let (view, _host, probe, cx) = window(cx);
     view.update(cx, |this, _| {
         let core = this.terminal.core.as_ref();
         let core = core.unwrap_or_else(|| panic!("no session"));

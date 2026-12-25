@@ -322,6 +322,7 @@ fn issue_1807_a_tab_with_such_a_size_still_shows_both_panes() {
         height: 1000.0,
         cell_width: 8.0,
         cell_height: 20.0,
+        scale: 1.,
         focus_only: false,
         margin: Default::default(),
     };

@@ -4,8 +4,8 @@
 use super::{
     Budget, Options, Piece, html,
     rich::{Rich, Style},
+    web_address, web_token,
 };
-use crate::terminal_links;
 use std::collections::BTreeSet;
 
 /// Open brackets and style signs remembered; an older one stays text.
@@ -81,7 +81,7 @@ impl<'a> Reader<'a> {
             '\\' => self.escape(),
             '`' => self.code(),
             '\n' => self.line_end(),
-            '&' => match html::entity(rest) {
+            '&' => match html::entity(rest, self.rich.out.chars().next_back()) {
                 Some((c, len)) => {
                     self.rich.out.push(c);
                     self.at += len;
@@ -93,7 +93,7 @@ impl<'a> Reader<'a> {
             '[' => self.open(false),
             ']' => self.close(),
             '*' | '_' | '~' => self.sign(first),
-            'h' if self.starts_word() && terminal_links::web_token(rest).is_some() => self.bare(),
+            'h' if self.starts_word() && web_token(rest).is_some() => self.bare(),
             _ => {
                 let plain = |c: char| {
                     !matches!(
@@ -178,7 +178,7 @@ impl<'a> Reader<'a> {
         let address = head(rest, ADDRESS)
             .strip_prefix('<')
             .and_then(|inside| inside.split_once('>'))
-            .and_then(|(address, _)| terminal_links::web_address(address));
+            .and_then(|(address, _)| web_address(address));
         if let Some(url) = address {
             let len = url.len() + 2;
             let (from, inner) = (self.rich.out.len(), self.rich.styles.len());
@@ -240,7 +240,7 @@ impl<'a> Reader<'a> {
         self.at += 1 + len;
         if bracket.image {
             self.rich.image(bracket.inside, address);
-        } else if let Some(url) = terminal_links::web_address(address) {
+        } else if let Some(url) = web_address(address) {
             self.rich.link(bracket.inside, bracket.styles, url);
         }
     }
@@ -298,7 +298,7 @@ impl<'a> Reader<'a> {
     }
 
     fn bare(&mut self) {
-        let Some(url) = terminal_links::web_token(self.rest()) else {
+        let Some(url) = web_token(self.rest()) else {
             self.keep(1);
             return;
         };

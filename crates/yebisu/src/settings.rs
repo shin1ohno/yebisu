@@ -9,6 +9,7 @@ pub(crate) mod key_ops;
 pub(crate) mod key_rows;
 pub(crate) mod look;
 pub(crate) mod nav_order;
+pub(crate) mod pictures;
 pub(crate) mod sidebar_density;
 pub(crate) mod sidebar_view;
 mod store;
@@ -66,6 +67,8 @@ pub(crate) struct Values {
     pub text_scale: crate::text_scale::TextScale,
     pub look: look::Look,
     pub typing_pulse: bool,
+    /// Whether terminals of Herdr 2 attach with pictures (pictures.rs).
+    pub pictures: bool,
 }
 
 impl Default for Values {
@@ -102,6 +105,7 @@ impl Default for Values {
             text_scale: Default::default(),
             look: Default::default(),
             typing_pulse: false,
+            pictures: true,
         }
     }
 }

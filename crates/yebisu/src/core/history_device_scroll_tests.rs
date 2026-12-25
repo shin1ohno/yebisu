@@ -406,7 +406,7 @@ fn worker_reattaches_retained_fixture_and_closes_after_reconnect_census() -> cra
             target,
             8,
             (&live, &sessions, &removal),
-            (&stopped, &epoch, &column, &ready),
+            (&stopped, &epoch, &column, &ready, &AtomicBool::new(true)),
             (receive, None, None),
             None,
         );

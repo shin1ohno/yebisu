@@ -42,8 +42,8 @@ impl Render for Host {
         let weak = cx.entity().downgrade();
         let route: Route = Rc::new(move |hit, _, cx| {
             weak.update(cx, |this, cx| {
-                if let Hit::Link(url) = &hit {
-                    this.opened.push(url.clone());
+                if let Hit::Link(link, LinkPress::Click(true)) = &hit {
+                    this.opened.push(link.url.clone());
                 }
                 deliver(&mut this.state, hit, cx);
                 cx.notify();

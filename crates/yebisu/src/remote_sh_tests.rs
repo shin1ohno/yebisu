@@ -186,8 +186,19 @@ fn issue_240_every_remote_script_starts_from_any_login_shell() {
         assert!(login_shell(&script).is_err(), "{name} needs no wrapping");
         let words =
             login_shell(&command(&script)).unwrap_or_else(|e| panic!("{name}: parse error: {e}"));
-        let sent = run(&words, &home.0);
-        let meant = run(&["/bin/sh".into(), "-c".into(), script], &home.0);
+        let both = || {
+            let sent = run(&words, &home.0);
+            let plain = ["/bin/sh".into(), "-c".into(), script.clone()];
+            (sent, run(&plain, &home.0))
+        };
+        let (mut sent, mut meant) = both();
+        // Other tests open and close ports between the two scans.
+        for _ in 0..20 {
+            if name != "port scan" || sent.stdout == meant.stdout {
+                break;
+            }
+            (sent, meant) = both();
+        }
         assert_eq!(sent.status.code(), meant.status.code(), "{name}");
         assert_eq!(
             String::from_utf8_lossy(&sent.stdout),

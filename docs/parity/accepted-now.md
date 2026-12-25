@@ -120,18 +120,17 @@ make yebisu draw a mod today, and the rows on mods are for the day it can.
 | --- | --- | --- |
 | 95564f40, 53d954eb | Changes runs one fixed, read-only Python program on the host, after a tap; host text reaches it only as hex. git is told to run no filter, monitor, hook, text converter or outside diff of a repository and to fetch nothing. A filter it cannot be told to skip keeps the repository from being read. | `looking_runs_no_*`, `a_filter_that_cannot_be_switched_off_is_not_run`, `a_partial_clone_fetches_nothing`, `the_command_carries_host_text_only_as_hex` |
 | 95564f40 | The same with hooks that newer gits take from the settings (`hook.*`): nothing here writes an index, so none should run. | none that shows it: git here is 2.43, without them |
-| fac7fd94, e80a1a79 | Resume types one of four fixed commands and Return, after a tap, into the pane the row was drawn for, if nothing was typed or pasted on that line here. | `issue_288_*` |
-| fac7fd94 | A line half typed by somebody else in a shared terminal is not known to yebisu; Resume would add to it. | none |
+| fac7fd94, e80a1a79 | Resume types one of four fixed commands and Return, after a tap, into the pane the row was drawn for, if nothing was typed or pasted on that line here and the cursor stands at what looks like an empty prompt, or at the prompt that followed a Ctrl-C from here. | `issue_288_*` |
+| fac7fd94 | Resume would still add to a line typed elsewhere that nothing on the screen tells from a prompt: typed after the newest frame, not echoed, or ending like a prompt (`echo $`) behind a prompt without a usual end. | none: not visible |
 | 10fb6b2d | A theme's JSON is read from the clipboard, after a tap, and kept in a file of its own. | `issue_197_*`, `issue_1100_*` |
-| a5cefaea | A mod's text can hold links. Only http and https open, in the browser, by one tap. A link in a terminal still needs Command, or a long press and the card that names its address. | `issue_1071_*`, `only_checked_web_addresses_are_links` |
-| a5cefaea | The words of such a link may name another address than it opens, and no card shows the real one first; the status line names its host after the tap. | none |
+| a5cefaea | A mod's text can hold links, under the rule of a link in a terminal: Command opens one whose address was seen; otherwise, and after a long press or a secondary click, a card names the address and asks. A plain tap is the mod's. | `mod_links::tests::*`, `issue_1071_*`, `only_checked_web_addresses_are_links` |
 | a5cefaea | A mod's text is copied by Command-C, or on selection if both the mod and the person's setting want it. The mod never gets the text or the clipboard. | `issue_1174_*` |
-| a5cefaea | Characters without a width, and tag characters, stay in a mod's text and in what is copied from it. Control and turning marks are shown. | none |
+| a5cefaea | A sign stands for every control, turning, zero-width, blank and tag character in a mod's text, labels and placeholders, and in what is copied from it, by the rule of the Changes view; joined emoji and scripts stay. An address with one is no link. What is typed into a mod's field is drawn as it is. | `unseen_tests::*` |
 | 909bd053 | A mod's text fields are drawn; what is typed never changes them. | none |
 | 00db3d8c, c37bfaaa | A part of a mod's view that asks for keys gets them after a tap on it, until another part or the terminal is tapped. | `r7_keys_go_to_the_last_tapped_key_node_only`, `issue_2121_*` |
 | 00db3d8c, 2a549321 | A mod's pictures: only bytes the runner sends, never a file or an address. Kind, size and count are checked first. An SVG that takes too much memory or time is drawn smaller or refused (866d5f38). | `issue_1767_*`, `issue_1180_*`, `an_svg_is_drawn_no_larger_than_*`, `what_an_svg_gives_to_every_shape_counts_for_every_shape` |
 | 557c216d, 72e2732c | A mod opens up to eight windows over the terminal, never over a sheet, a question or a notice of the app. The person closes each, and it stays closed. The title is one plain line (6e801393). | `issue_849_*`, `a_windows_title_is_one_plain_line` |
-| 557c216d | A window with a title does not say which mod it is of. | none |
+| 557c216d | A window's bar has its mod's name first, then the mod's own title in the room that is left. | `a_window_names_its_mod_*`, `a_title_that_is_the_mods_name_is_said_once` |
 | ef0d8c7b, c37bfaaa | A mod's own default keys work, below the host's bindings, and it learns which space, tab and pane the person is on when they tap or press a key in it. | `issue_1806_*`, `issue_1652_*` |
 
 On disk: a marker while a mod loads (its digest and how often it ended the app), a record of the terminals that run an

@@ -358,6 +358,7 @@ fn a_view_never_drawn_attaches_at_the_columns_size() {
         height: 624.,
         cell_width: 10.,
         cell_height: 20.,
+        scale: 1.,
         focus_only: false,
         margin: Default::default(),
     }));
@@ -377,6 +378,7 @@ fn a_view_never_drawn_attaches_at_the_columns_size() {
         height: 608.,
         cell_width: 10.,
         cell_height: 20.,
+        scale: 1.,
         focus_only: false,
         margin: crate::input_geometry::TerminalMargin::Narrow,
     }));

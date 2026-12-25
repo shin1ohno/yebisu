@@ -330,6 +330,7 @@ fn a_narrow_column_draws_one_pane_and_the_tree_comes_back(cx: &mut TestAppContex
         height: 900.0,
         cell_width: 8.0,
         cell_height: 16.0,
+        scale: 1.,
         focus_only: false,
         margin: Default::default(),
     };
