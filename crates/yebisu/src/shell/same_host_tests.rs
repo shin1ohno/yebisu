@@ -9,7 +9,7 @@ use crate::{
         pin_support::{K1, K2, accounts},
     },
     live::Live,
-    setup::Reply,
+    setup::{Job, Reply},
     shell::{
         HerdrKind,
         herdr2_frame::sidebar::CoreRow,
@@ -185,6 +185,52 @@ fn issue_1987_two_cores_stay_two_hosts_also_with_one_name(cx: &mut TestAppContex
     view.update(cx, |this, _| {
         let all = [both(LAN), both(WAN)].concat();
         assert_eq!(shown(this), (hosts(&[LAN, WAN]), all));
+    });
+}
+
+/// The core on `target` lists these terminals with these processes.
+fn runs(this: &mut Smoke, target: &str, pids: &[(&str, i32)]) {
+    let mut views = this.board.terminals_mut(&mut this.terminal);
+    let view = views
+        .find(|view| view.reconnect.target == target)
+        .unwrap_or_else(|| panic!("no view of {target}"));
+    let core = view.core.as_ref().unwrap_or_else(|| panic!("no core"));
+    core.statuses_mailbox().publish_pids(pids);
+    view.note_listed();
+}
+
+/// A machine copied with its disk has the same host key and the same core id,
+/// but its terminals are other processes: hiding it would hide a machine.
+#[gpui::test]
+fn issue_1987_a_copied_machine_with_the_same_core_id_stays_a_host(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    view.update(cx, |this, _| save(this, &[(LAN, K1), (WAN, K1)]));
+    connect(WAN, &core("c0ffee"), &view, cx);
+    connect(LAN, &core("c0ffee"), &view, cx);
+    view.update(cx, |this, _| {
+        let all = [both(LAN), both(WAN)].concat();
+        // A third machine that both added is the same one: it says nothing.
+        let added = [("box/t1", 7), ("box/t2", 8), ("box/t3", 9)];
+        runs(
+            this,
+            LAN,
+            &[&[("t1", 100), ("t2", 101)][..], &added].concat(),
+        );
+        runs(
+            this,
+            WAN,
+            &[&[("t1", 900), ("t2", 901)][..], &added].concat(),
+        );
+        assert_eq!(shown(this), (hosts(&[LAN, WAN]), all.clone()));
+        // A list that failed says nothing new.
+        runs(this, WAN, &[]);
+        assert_eq!(shown(this), (hosts(&[LAN, WAN]), all.clone()));
+        // Its rows stay, not connected, when its link ends.
+        this.detach_core();
+        assert_eq!(shown_sidebar(this), (hosts(&[LAN, WAN]), all));
+        // One machine: a terminal started again between two lists is no other.
+        runs(this, WAN, &[("t1", 100), ("t2", 555)]);
+        assert_eq!(shown(this), (hosts(&[WAN]), both(WAN)));
     });
 }
 
@@ -392,4 +438,21 @@ fn issue_1987_each_agent_of_a_herdr_1_stands_once(cx: &mut TestAppContext) {
         assert_eq!(rows(this).0, 2 * count);
         assert_eq!(shown_sidebar(this).0, hosts(&[LAN, WAN]));
     });
+}
+
+/// A job can change pins also when its reply is dropped, so the accounts are
+/// read again after every one.
+#[gpui::test]
+fn issue_1987_the_accounts_are_read_again_after_every_job(cx: &mut TestAppContext) {
+    let view = cx.new(Smoke::new);
+    let before = view.update(cx, |this, cx| {
+        this.setup.busy = false;
+        let before = this.setup.accounts_read;
+        this.start_job(Job::SaveFailure, cx);
+        // Cancelled.
+        this.setup.epoch = this.setup.epoch.wrapping_add(1);
+        before
+    });
+    cx.run_until_parked();
+    view.update(cx, |this, _| assert!(this.setup.accounts_read > before));
 }

@@ -2,7 +2,9 @@
 //! (herdr-app#1987). Two connections are folded when the saved hosts are one
 //! account (`hosts::accounts`: the pinned keys, never the host's word) and
 //! the Herdr on both reports the same identity: the core id of Herdr 2, the
-//! boot id of Herdr 1.
+//! boot id of Herdr 1. A core id is kept on the disk, so a copied machine has
+//! it too, with the same host key: two Herdr 2 whose terminals run as other
+//! processes are two machines.
 //!
 //! The rows of the better route are drawn as they are and the other route's
 //! are left out; nothing is mixed, so every row keeps the host, boot ID and
@@ -31,13 +33,41 @@ struct Fold {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Folds(Vec<Fold>);
 
-/// What a Herdr says it is, by session name (Herdr 1 has one, unnamed).
-type Identity = BTreeMap<String, String>;
+/// What a Herdr says it is.
+#[derive(Default)]
+struct Identity {
+    /// The id by session name (Herdr 1 has one, unnamed).
+    ids: BTreeMap<String, String>,
+    /// The session whose terminals `pids` names.
+    current: String,
+    /// The process of each terminal of the machine itself; empty if unknown.
+    pids: BTreeMap<String, i32>,
+}
+
+/// The terminals both list run as other processes. One alone may have been
+/// started again between the two lists.
+fn other_processes(a: &Identity, b: &Identity) -> bool {
+    if a.current != b.current {
+        return false;
+    }
+    let shared = a
+        .pids
+        .iter()
+        .filter_map(|(t, pid)| Some((pid, b.pids.get(t)?)));
+    let (equal, other): (Vec<_>, Vec<_>) = shared.partition(|(a, b)| a == b);
+    other.len() > equal.len()
+}
 
 /// The same Herdr answers on both: a session with the same id, and none
 /// whose id differs.
 fn same_herdr(a: &Identity, b: &Identity) -> bool {
-    let mut shared = a.iter().filter_map(|(name, id)| Some((id, b.get(name)?)));
+    if other_processes(a, b) {
+        return false;
+    }
+    let mut shared = a
+        .ids
+        .iter()
+        .filter_map(|(name, id)| Some((id, b.ids.get(name)?)));
     let mut any = false;
     shared.all(|(a, b)| {
         any = true;
@@ -53,15 +83,16 @@ impl TerminalView {
             } else {
                 self.listed.boot.clone()
             };
-            return boot
-                .filter(|boot| !boot.is_empty())
-                .map(|boot| (String::new(), boot))
-                .into_iter()
-                .collect();
+            let boot = boot.filter(|boot| !boot.is_empty());
+            return Identity {
+                ids: boot.map(|boot| (String::new(), boot)).into_iter().collect(),
+                ..Identity::default()
+            };
         }
         let mut rows = self.listed.rows.clone();
         let mut own = self.listed.core_id.clone();
         let mut current = self.listed.current.as_str();
+        let mut pids = self.listed.pids.clone();
         if self.live.connected
             && let Some(core) = &self.core
         {
@@ -69,10 +100,18 @@ impl TerminalView {
             if !listed.is_empty() {
                 rows = listed;
             }
-            own = core.core_id();
+            let id = core.core_id();
+            let now = core.pids();
+            // Before its first list, what the same core listed last.
+            if !now.is_empty() || id != own || core.name() != current {
+                pids = now;
+            }
+            own = id;
             current = core.name();
         }
-        rows.into_iter()
+        pids.retain(|terminal, _| crate::core::other_machine(terminal).is_none());
+        let ids = rows
+            .into_iter()
             .filter(|row| row.confirmed)
             .filter_map(|row| {
                 let id = if row.name == current {
@@ -82,7 +121,12 @@ impl TerminalView {
                 };
                 Some((row.name, id.filter(|id| !id.is_empty())?))
             })
-            .collect()
+            .collect();
+        Identity {
+            ids,
+            current: current.to_owned(),
+            pids,
+        }
     }
 }
 
@@ -104,7 +148,7 @@ impl Smoke {
         let views = self
             .board
             .terminals(&self.terminal)
-            .filter(|view| !view.reconnect.target.is_empty())
+            .filter(|view| accounts.several(&view.reconnect.target))
             .collect::<Vec<_>>();
         let host = |view: &TerminalView| view.reconnect.target.clone();
         let mut candidates = views

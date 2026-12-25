@@ -467,13 +467,13 @@ impl Smoke {
             }
         }
         let mut changed = !events.is_empty();
-        let accounts = &self.setup.accounts;
-        let same = |a: &str, b: &str| accounts.same(a, b);
         for (event, target) in events {
-            let new = self
-                .notifications
-                .repeats
-                .first(event, target, same, Instant::now());
+            let new = self.notifications.repeats.first(
+                event,
+                target,
+                &self.setup.accounts,
+                Instant::now(),
+            );
             let Some(pair) = new else { continue };
             if self.notifications.waiting.len() >= notifications::LIMIT {
                 self.notifications.waiting.pop_front();
@@ -521,8 +521,7 @@ impl Smoke {
                 }
                 Err(error) => {
                     let accounts = &self.setup.accounts;
-                    let same = |a: &str, b: &str| accounts.same(a, b);
-                    match self.notifications.repeats.spare(&event, &target, same) {
+                    match self.notifications.repeats.spare(&event, &target, accounts) {
                         Some(spare) => kept.push_back(spare),
                         None => self.notifications.fail(error),
                     }

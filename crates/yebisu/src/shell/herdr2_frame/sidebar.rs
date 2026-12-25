@@ -27,6 +27,8 @@ pub(crate) struct Listed {
     pub(crate) rows: Vec<SessionInfo>,
     /// The id of the core that served `current`.
     pub(crate) core_id: Option<String>,
+    /// The process of each terminal that core listed last.
+    pub(crate) pids: BTreeMap<String, i32>,
     /// Herdr 1: the boot ID of its last snapshot. It has no `rows`.
     pub(crate) boot: Option<String>,
 }
@@ -42,6 +44,7 @@ impl Listed {
     pub(super) fn core_changed(&mut self, name: &str) {
         if self.current == name {
             self.core_id = None;
+            self.pids.clear();
         }
         for row in self.rows.iter_mut().filter(|row| row.name == name) {
             row.core_id = None;
@@ -70,10 +73,19 @@ impl TerminalView {
         };
         let rows = core.sessions(self.live.input_epoch);
         if !rows.is_empty() {
+            let core_id = core.core_id();
+            let mut pids = core.pids();
+            if pids.is_empty()
+                && self.listed.current == core.name()
+                && self.listed.core_id == core_id
+            {
+                pids = std::mem::take(&mut self.listed.pids);
+            }
             self.listed = Listed {
                 current: core.name().to_owned(),
                 rows,
-                core_id: core.core_id(),
+                core_id,
+                pids,
                 boot: None,
             };
         }

@@ -12,16 +12,17 @@ use super::{SavedHosts, Store, routes};
 use herdr_ssh::Pins;
 use std::collections::{BTreeMap, BTreeSet};
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct Account {
     user: String,
     /// Type and fingerprint of every pinned key; never empty.
     keys: BTreeSet<String>,
 }
 
-/// The account of each saved host that has a trusted key.
+/// The accounts saved under two addresses or more: each of those saved hosts,
+/// with the number of its account. The lists ask at every frame.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Accounts(BTreeMap<String, Account>);
+pub(crate) struct Accounts(BTreeMap<String, usize>);
 
 impl Accounts {
     /// Reads the pins of `saved`: a worker thread only. A host whose pins
@@ -37,9 +38,26 @@ impl Accounts {
                 .iter()
                 .map(|key| format!("{} {}", key.algorithm(), key.fingerprint()))
                 .collect::<BTreeSet<_>>();
-            (!keys.is_empty()).then(|| (target.clone(), Account { user, keys }))
+            (!keys.is_empty()).then_some(Account { user, keys })
         };
-        Self(saved.targets.iter().filter_map(account).collect())
+        let mut addresses = BTreeMap::<Account, BTreeSet<&String>>::new();
+        for target in &saved.targets {
+            if let Some(account) = account(target) {
+                addresses.entry(account).or_default().insert(target);
+            }
+        }
+        let several = addresses.into_values().filter(|hosts| hosts.len() > 1);
+        let numbered = several.enumerate();
+        Self(
+            numbered
+                .flat_map(|(number, hosts)| hosts.into_iter().map(move |h| (h.clone(), number)))
+                .collect(),
+        )
+    }
+
+    /// Whether the account of `host` is saved under another address too.
+    pub(crate) fn several(&self, host: &str) -> bool {
+        self.0.contains_key(host)
     }
 
     /// Whether `a` and `b` are two saved addresses of one account.
@@ -48,6 +66,6 @@ impl Accounts {
             && self
                 .0
                 .get(a)
-                .is_some_and(|account| self.0.get(b) == Some(account))
+                .is_some_and(|number| self.0.get(b) == Some(number))
     }
 }

@@ -2,8 +2,13 @@
 //! arrives on both connections (herdr-app#1987). It is told once. The later
 //! copy waits as a spare, for the case that the first one's connection ends
 //! before the event is shown. Only two addresses of one account count
-//! (`hosts::accounts`): no other host can silence an event by repeating it.
-use crate::notifications::{Context, Event, LIMIT, MAX_AGE};
+//! (`hosts::accounts`): no other host can silence an event by repeating it,
+//! nor push one out of this memory by telling many: each host has its own
+//! `LIMIT`, and one saved under a single address takes no place.
+use crate::{
+    hosts::accounts::Accounts,
+    notifications::{Context, Event, LIMIT, MAX_AGE},
+};
 use std::{collections::VecDeque, time::Instant};
 
 struct Heard {
@@ -21,9 +26,19 @@ pub(super) struct Repeats {
 fn matches(
     (a, a_from): (&Event, &Context),
     (b, b_from): (&Event, &Context),
-    same: &impl Fn(&str, &str) -> bool,
+    accounts: &Accounts,
 ) -> bool {
-    a.same(b) && a_from.herdr == b_from.herdr && same(&a_from.host, &b_from.host)
+    a.same(b) && a_from.herdr == b_from.herdr && accounts.same(&a_from.host, &b_from.host)
+}
+
+/// Makes room for one more entry of `host` by dropping its own oldest.
+fn make_room<T>(entries: &mut VecDeque<T>, host: &str, of: impl Fn(&T) -> Option<&Context>) {
+    let theirs = |entry: &T| of(entry).is_some_and(|from| from.host == host);
+    if entries.iter().filter(|entry| theirs(entry)).count() >= LIMIT
+        && let Some(oldest) = entries.iter().position(theirs)
+    {
+        entries.remove(oldest);
+    }
 }
 
 impl Repeats {
@@ -39,28 +54,27 @@ impl Repeats {
         &mut self,
         event: Event,
         target: Context,
-        same: impl Fn(&str, &str) -> bool,
+        accounts: &Accounts,
         now: Instant,
     ) -> Option<(Event, Context)> {
         self.expire(now);
+        if !accounts.several(&target.host) {
+            return Some((event, target));
+        }
         let told = self.heard.iter_mut().find(|heard| {
             heard.from.iter().all(|from| from.host != target.host)
                 && heard
                     .from
                     .iter()
-                    .any(|from| matches((&heard.event, from), (&event, &target), &same))
+                    .any(|from| matches((&heard.event, from), (&event, &target), accounts))
         });
         if let Some(heard) = told {
             heard.from.push(target.clone());
-            if self.spares.len() >= LIMIT {
-                self.spares.pop_front();
-            }
+            make_room(&mut self.spares, &target.host, |(_, from)| Some(from));
             self.spares.push_back((event, target));
             return None;
         }
-        if self.heard.len() >= LIMIT {
-            self.heard.pop_front();
-        }
+        make_room(&mut self.heard, &target.host, |heard| heard.from.first());
         self.heard.push_back(Heard {
             event: event.clone(),
             from: vec![target.clone()],
@@ -73,12 +87,12 @@ impl Repeats {
         &mut self,
         event: &Event,
         target: &Context,
-        same: impl Fn(&str, &str) -> bool,
+        accounts: &Accounts,
     ) -> Option<(Event, Context)> {
         let index = self
             .spares
             .iter()
-            .position(|(spare, from)| matches((spare, from), (event, target), &same))?;
+            .position(|(spare, from)| matches((spare, from), (event, target), accounts))?;
         self.spares.remove(index)
     }
 

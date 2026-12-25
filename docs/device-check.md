@@ -1449,6 +1449,8 @@ and every type below. Use a Herdr 2 terminal at a shell prompt.
 Two saved hosts are drawn as one when both were trusted, both have exactly the
 same pinned host keys and the same user, and both report the same Herdr 2 core
 id or Herdr 1 boot ID. An id alone is only the host's claim.
+A machine copied with its disk has the same keys and the same core id: it stays
+a host of its own once both list a terminal of one address with other processes.
 
 | # | Do | Expect |
 |---|---|---|

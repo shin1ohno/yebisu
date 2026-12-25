@@ -71,3 +71,38 @@ fn issue_1987_an_event_whose_connection_ends_is_told_by_the_other(cx: &mut TestA
         assert_eq!(told(this), [OTHER]);
     });
 }
+
+/// Other hosts tell more events than the memory holds: the copy of this one is
+/// still known.
+#[test]
+fn issue_1987_many_events_of_other_hosts_make_no_event_told_twice() {
+    const NOISY: &str = "x@203.0.113.1:22";
+    const NOISY_TOO: &str = "x@203.0.113.2:22";
+    const ALONE: &str = "y@203.0.113.3:22";
+    let saved = [(HOST, K1), (OTHER, K1), (NOISY, K2), (NOISY_TOO, K2)];
+    let accounts = accounts(&saved).unwrap_or_else(|error| panic!("pins: {error}"));
+    let live = ready_live();
+    let now = Instant::now();
+    let event = Event::capture(&live, semantic(&live), now)
+        .unwrap_or_else(|error| panic!("capture: {error:?}"));
+    let mut repeats = crate::notification_view::repeats::Repeats::default();
+    let mut tell = |host: &str| {
+        let target = event.context(host.into(), crate::shell::HerdrKind::Herdr1, 1);
+        repeats
+            .first(event.clone(), target, &accounts, now)
+            .is_some()
+    };
+    assert!(tell(HOST));
+    assert!(!tell(OTHER));
+    assert!(tell(HOST), "it finished again");
+    for _ in 0..2 * notifications::LIMIT {
+        assert!(tell(NOISY) && !tell(NOISY_TOO) && tell(ALONE));
+    }
+    assert!(!tell(OTHER), "told twice");
+    let target = event.context(HOST.into(), crate::shell::HerdrKind::Herdr1, 1);
+    let mut spares = 0;
+    while repeats.spare(&event, &target, &accounts).is_some() {
+        spares += 1;
+    }
+    assert_eq!(spares, 2, "another host pushed a spare out");
+}
