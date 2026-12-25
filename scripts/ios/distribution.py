@@ -279,6 +279,9 @@ def package(args):
     if not (app / executable).is_file():
         raise ValueError("bundle executable is missing")
     load_helper("icons.py").validate(info, {path.name for path in app.iterdir() if path.is_file()})
+    if args.method == "testflight":
+        # The bundle may come from another build than this script's own.
+        load_helper("gallery_absent.py").check(app)
     helper = profile_helper()
     try:
         profile = helper.decode(profile_path)
@@ -503,6 +506,8 @@ def main():
             stamp_sdk_metadata(app, metadata)
             # bundle.sh compiled the app icon (assets/app-icon) before it stopped short of signing.
             load_helper("icons.py").check_bundle(app)
+            # No feature was asked for; this looks at the program itself.
+            load_helper("gallery_absent.py").check(app)
             print(app)
         elif args.stage == "package":
             package(args)

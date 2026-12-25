@@ -20,6 +20,8 @@ Options:
                     the team needs an App ID for it, which
                     scripts/ios/provision.sh asks Xcode to create
   --dev             Build with the dev profile (default: release)
+  --features LIST   Build with these Cargo features, comma-separated
+                    (default: none)
   --app PATH        Install this signed bundle instead of building one
   --wait SECONDS    How long the app runs before the check (default: 5)
   --out DIR         Directory for the copied log and devicectl's JSON
@@ -40,6 +42,7 @@ device=${HERDR_IOS_DEVICE:-}
 team=${HERDR_IOS_TEAM:-}
 bundle_id=com.shin1ohno.yebisu
 profile_args=(--release)
+feature_args=()
 app=
 wait_seconds=5
 out=
@@ -62,6 +65,10 @@ while (($# > 0)); do
     --dev)
       profile_args=()
       shift
+      ;;
+    --features)
+      feature_args=(--features "${2:?"--features needs a list"}")
+      shift 2
       ;;
     --app)
       app=${2:?"--app needs a path"}
@@ -153,7 +160,8 @@ if [[ -z $app ]]; then
     exit 1
   }
   app=$(bash "$root/scripts/ios/bundle.sh" --package yebisu --bin yebisu \
-    --no-default-features --target aarch64-apple-ios ${profile_args[@]+"${profile_args[@]}"} \
+    --no-default-features ${feature_args[@]+"${feature_args[@]}"} \
+    --target aarch64-apple-ios ${profile_args[@]+"${profile_args[@]}"} \
     --bundle-id "$bundle_id" --team "$team" --profile "$profile" | tail -n 1) || {
     echo "error: could not build and sign the bundle for $name" >&2
     exit 1

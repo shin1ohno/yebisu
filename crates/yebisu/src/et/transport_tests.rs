@@ -256,7 +256,7 @@ fn e2a_a_core_that_does_not_start_over_et_falls_back_to_ssh_in_the_same_dial() {
     let core = core_over(
         dialed,
         |_| Err::<&str, _>(crate::Error::Ssh("hc connect did not answer".into())),
-        |stream| Ok(stream),
+        Ok,
         || {
             ssh_dials.set(ssh_dials.get() + 1);
             Ok(SSH)

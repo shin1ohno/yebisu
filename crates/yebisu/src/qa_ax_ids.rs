@@ -693,3 +693,48 @@ pub(crate) const SIDEBAR_HOST_ENTRY_ALPHA: &str = "qa.sidebar.host.entry-alpha";
     allow(dead_code, reason = "entry fixture only")
 )]
 pub(crate) const SIDEBAR_HOST_ENTRY_BETA: &str = "qa.sidebar.host.entry-beta";
+
+/// A remote window (remote_scene/): its bar, the key row and the note about a
+/// lost link.
+pub(crate) const REMOTE_PICTURE: &str = "qa.remote.picture";
+pub(crate) const REMOTE_CLOSE: &str = "qa.remote.close";
+pub(crate) const REMOTE_RETRY: &str = "qa.remote.retry";
+pub(crate) const REMOTE_KEY_ESCAPE: &str = "qa.remote.key.escape";
+pub(crate) const REMOTE_KEY_TAB: &str = "qa.remote.key.tab";
+pub(crate) const REMOTE_KEY_ENTER: &str = "qa.remote.key.enter";
+pub(crate) const REMOTE_KEY_LEFT: &str = "qa.remote.key.left";
+pub(crate) const REMOTE_KEY_UP: &str = "qa.remote.key.up";
+pub(crate) const REMOTE_KEY_DOWN: &str = "qa.remote.key.down";
+pub(crate) const REMOTE_KEY_RIGHT: &str = "qa.remote.key.right";
+pub(crate) const REMOTE_KEY_SHIFT: &str = "qa.remote.key.shift";
+pub(crate) const REMOTE_KEY_CTRL: &str = "qa.remote.key.ctrl";
+pub(crate) const REMOTE_KEY_ALT: &str = "qa.remote.key.alt";
+pub(crate) const REMOTE_KEY_CMD: &str = "qa.remote.key.cmd";
+pub(crate) const REMOTE_KEY_PASTE: &str = "qa.remote.key.paste";
+pub(crate) const REMOTE_KEY_KEYBOARD: &str = "qa.remote.key.keyboard";
+/// The gallery over a remote window (gallery.rs), in builds that have it.
+#[cfg(feature = "gallery-list")]
+pub(crate) const GALLERY_OPEN: &str = "qa.gallery.open";
+#[cfg(feature = "gallery-list")]
+pub(crate) const GALLERY_CLOSE: &str = "qa.gallery.close";
+#[cfg(feature = "gallery-list")]
+pub(crate) const GALLERY_BACK: &str = "qa.gallery.back";
+#[cfg(feature = "gallery-list")]
+pub(crate) const GALLERY_SEARCH: &str = "qa.gallery.search";
+/// The first row.
+#[cfg(feature = "gallery-list")]
+pub(crate) const GALLERY_ROW: &str = "qa.gallery.row";
+#[cfg(feature = "gallery-list")]
+pub(crate) const GALLERY_INSTALL: &str = "qa.gallery.install";
+#[cfg(feature = "gallery-list")]
+pub(crate) const GALLERY_OPEN_IT: &str = "qa.gallery.open-it";
+#[cfg(feature = "gallery-list")]
+pub(crate) const GALLERY_REMOVE: &str = "qa.gallery.remove";
+/// The two answers to a card.
+#[cfg(feature = "gallery-list")]
+pub(crate) const GALLERY_APPROVE: &str = "qa.gallery.approve";
+#[cfg(feature = "gallery-list")]
+pub(crate) const GALLERY_CANCEL: &str = "qa.gallery.cancel";
+/// Stops everything of the gallery on the host, or starts it again.
+#[cfg(feature = "gallery-list")]
+pub(crate) const GALLERY_SWITCH: &str = "qa.gallery.switch";

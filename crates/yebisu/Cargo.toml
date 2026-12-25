@@ -9,6 +9,9 @@ rust-version.workspace = true
 default = []
 test-support = ["herdr-uikit/test-support", "dep:dispatch2", "dep:libc"]
 p13-native-probe = ["herdr-uikit/test-support"]
+# The host's gallery on the screen (src/gallery.rs). Never in a build for the App
+# Store: scripts/ios/gallery_absent.py refuses one that has it.
+gallery-list = []
 
 [lints]
 workspace = true
@@ -37,6 +40,9 @@ yebisu-mod-renderer.workspace = true
 yebisu-mod-wire.workspace = true
 # The ET client of Herdr 2 links (et/client.rs, docs/et-transport.md).
 yebisu-et = { path = "../yebisu-et" }
+# Remote windows (remote_scene.rs, docs/remote-scene.md): the link and the wire.
+yebisu-scene-client = { path = "../yebisu-scene-client" }
+yebisu-scene-wire = { path = "../yebisu-scene-wire" }
 
 [target.'cfg(target_os = "ios")'.dependencies]
 gpui.workspace = true
@@ -62,6 +68,8 @@ libc = { version = "0.2", optional = true }
 sheprd-client = { workspace = true, features = ["test-support"] }
 sheprd-commands = { workspace = true, features = ["test-support"] }
 gpui = { workspace = true, features = ["test-support"] }
+# Reads the recorded frames of yebisu-scene-wire's fixture, as that crate does.
+miniz_oxide = "0.9.1"
 # The fork emulator, already built through sheprd-core-client: the pin test
 # in core/screen_tests/wrap.rs feeds it the Herdr 2 fixture (#141).
 sheprd-terminal.workspace = true

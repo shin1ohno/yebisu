@@ -87,7 +87,8 @@ fn e2a_the_default_decides_ssh_without_resolving() {
 /// changes the refusals before the answer.
 #[test]
 fn e2a_each_refusal_decides_ssh_before_resolving() {
-    let refusals: [(fn(&mut Facts<'_>), Why); 6] = [
+    type Refusal = (fn(&mut Facts<'_>), Why);
+    let refusals: [Refusal; 6] = [
         (|facts| facts.client = false, Why::Unavailable),
         (|facts| facts.jumps = true, Why::Jumps),
         (|facts| facts.history_qa = true, Why::HistoryQa),

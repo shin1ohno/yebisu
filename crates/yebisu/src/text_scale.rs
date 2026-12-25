@@ -287,7 +287,9 @@ impl Smoke {
     }
 
     fn text_scale_key(&mut self, step: Step, window: &mut Window, cx: &mut Context<Self>) {
-        if self.terminal_claims_command_keys(window) {
+        // An open remote window has a zoom of its own.
+        let remote = self.key_owner() == crate::shell::footer::keys::KeyOwner::RemoteWindow;
+        if remote || self.terminal_claims_command_keys(window) {
             return;
         }
         cx.stop_propagation();

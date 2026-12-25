@@ -1,0 +1,21 @@
+[package]
+name = "yebisu-scene-client"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+description = "The iPad's side of docs/remote-scene.md: link threads, queues, newest frame, touch and layout rules (no GPUI, no SSH, no iOS)"
+
+[lints]
+workspace = true
+
+[dependencies]
+thiserror.workspace = true
+yebisu-scene-wire = { path = "../yebisu-scene-wire" }
+
+[dev-dependencies]
+# Only to read the recorded frames of yebisu-scene-wire's fixture.
+base64.workspace = true
+miniz_oxide = "0.9.1"
+serde_json.workspace = true

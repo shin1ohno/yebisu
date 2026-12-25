@@ -69,15 +69,18 @@ fn pass_the_deadline(cx: &mut TestAppContext) {
     }
 }
 
+/// The session with its control, its owner's revisions, and the link's
+/// generation.
+type Parked = (Arc<FakeLink>, Arc<dyn Link>, FakeRevisions, u64);
+
 /// A connected `space-a` on `host`, on an iPad whose system refuses
 /// background time, carried by a fake ET session that answers `alive`.
-/// The session's control and owner revisions, and the link's generation.
 fn parked_link(
     view: &Entity<Smoke>,
     cx: &mut TestAppContext,
     host: &'static str,
     alive: bool,
-) -> Result<(Arc<FakeLink>, Arc<dyn Link>, FakeRevisions, u64), String> {
+) -> Result<Parked, String> {
     let core = backend()?;
     view.update(cx, |this, cx| {
         this.on_mac = false;

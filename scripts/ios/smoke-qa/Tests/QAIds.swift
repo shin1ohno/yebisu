@@ -194,4 +194,10 @@ enum QAIds {
     static let urlCardOpen = "qa.url-card.open"
     static let urlCardCopyPaste = "qa.url-card.copy-paste"
     static let urlCardCancel = "qa.url-card.cancel"
+    // A remote window that plays a recording (SmokeQA+RemoteScene.swift).
+    static let remotePicture = "qa.remote.picture"
+    static let remoteClose = "qa.remote.close"
+    static let remoteKeyRight = "qa.remote.key.right"
+    static let remoteKeyCtrl = "qa.remote.key.ctrl"
+    static let remoteKeyKeyboard = "qa.remote.key.keyboard"
 }

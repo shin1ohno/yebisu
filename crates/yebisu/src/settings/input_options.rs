@@ -76,6 +76,15 @@ pub(crate) const RETURN_POLICY: Field = Field {
     set: |v, on| v.reconnect_automatic = on,
 };
 
+pub(crate) const DESKTOP_WINDOWS: Field = Field {
+    key: "desktop_windows",
+    off: "off",
+    on: "on",
+    default: true,
+    get: |v| v.desktop_windows,
+    set: |v, on| v.desktop_windows = on,
+};
+
 const SHORTCUT_STYLE: Field = Field {
     key: "shortcut_style",
     off: "ipad",
@@ -103,6 +112,7 @@ pub(crate) const FIELDS: &[&Field] = &[
     &CANDIDATES,
     &RETURN_POLICY,
     &super::sidebar_density::SIDEBAR_DENSITY,
+    &DESKTOP_WINDOWS,
 ];
 
 /// Reads every field of `document` into `values`.

@@ -1,0 +1,367 @@
+# Remote scene: gallery mods and layouts on the iPad
+
+Status: proposal, 2026-12-24. The owner has not approved this contract yet. It changes what travels on the
+wire in option E (SH1-159): paint operations instead of `RenderSnapshot`. It does not change the decided
+policy: mod code runs on the host, the iPad draws and takes input, and Herdr is not modified.
+
+## Why paint operations
+
+- **Whole windows.** A gallery layout replaces the window. Option E's design covers mods in the regions M1 to M6,
+  not layouts; 951 of the 2,846 entries indexed on 2026-12-24 are layouts.
+- **One runtime, not forty components.** The host lays out, measures, scrolls, animates and opens overlays with the
+  code the official desktop app uses. The iPad needs eight kinds of paint operation instead of a port of
+  gpui-base and `materialize` (about 125,000 lines).
+- **Same fonts, same result.** Text arrives as glyph masks made by the host.
+
+What it costs: scrolling needs one round trip, the picture is not editable by the iPad, and App Review may treat
+the app as a remote desktop client (guideline 4.2.7). Regions and text travel beside the picture, so touch
+correction and VoiceOver do not depend on pixels.
+
+## Parts
+
+| Part | Where | Responsibility |
+| -- | -- | -- |
+| `yebisu-scene-wire` | this repository, no GPUI | messages, limits, frame encoder and decoder, validation, JSON for tools |
+| `yebisu-scene-client` | this repository, no GPUI | link threads, bounded queues, latest-frame mailbox, tile store |
+| `remote_scene` | crates/yebisu | paint a validated frame, touch, keys, IME, caret |
+| remote platform | yebisu-modhost | a GPUI platform whose windows paint into this wire |
+| `yebisu-modhost serve` / `attach` | yebisu-modhost | resident owner of the windows; `attach` relays stdio to it |
+
+`serve` runs once per user, on a private Unix socket. `yebisu-modhost attach --proto 2` starts it when none runs and
+relays its own stdin and stdout to it. `serve` starts the window program in an app home of its own
+(`~/.config/herdr-app-ipad`) and starts it again when it ends. The link stays open meanwhile, so `pong` and the answers
+of the gallery still come; input means nothing then. When the window is there again, `serve` closes the link without an
+`error`: the client keeps its picture and dials again. A client that comes while the window is still starting gets its
+last picture, if the size is the same, and is dialled anew in the same way. A window that ends five times within two
+minutes stays down until a client comes or something of the gallery is taken out: the client gets an `error`, and the
+link stays open for the gallery.
+
+The host program builds the unmodified herdr-app source (a pinned git submodule) and replaces two of its
+dependencies through Cargo's `[patch]`: `gpui-pre-platform` (the remote window) and `gpui-pre` (one addition:
+notes on where a pointer acts and what text is painted).
+
+## Envelope
+
+Little-endian. `u32 length` of what follows, `u8 version = 1`, `u8 type`, `u16 flags`, `u32 epoch`, body.
+Flag bit 0: the body is `u32 raw_length` and a raw deflate stream that inflates to exactly that length.
+A new epoch (new client, new scale, new window size) empties tiles, paths and the base frame on both sides.
+
+The client numbers the epochs, upwards from 1: the envelopes of `hello`, `resize` and `RESYNC` carry the new one,
+and the host answers in it. Messages of an older epoch are ignored, so what was on its way when something broke
+does not count as broken too; a higher epoch than asked for is a violation. `CONTROL` is taken in any epoch, and
+windows outlive epochs.
+
+| Type | Direction | Body |
+| -- | -- | -- |
+| 1 `TILE` | host to client | one or more of `u32 id, u8 format (0 A8, 1 BGRA8 straight), u16 width, u16 height, bytes` |
+| 2 `PATH` | host to client | one or more of id, fill rule, gradient box, contours of lines and quadratic curves, relative to a whole-pixel origin |
+| 3 `DROP` | host to client | tile ids, path ids: no window shows them any more |
+| 4 `FRAME` | host to client | window id, frame id, base frame id, width, height, scale, masks, copy and literal segments |
+| 5 `NOTES` | host to client | window id, frame id, regions (rect, kind bits), text lines (rect, UTF-8), caret, accepts-text |
+| 16 `CONTROL` | both | one JSON object, at most 64 KiB, `{"t": ...}`, unknown `t` is ignored |
+| 17 `ACK` | client to host | frame id |
+| 18 `RESYNC` | client to host | reason; the host answers with a new epoch |
+
+Paint operations: `FILL`, `QUAD`, `SHADOW`, `PATH`, `LINE`, `MASK`, `IMAGE`, `HOLE`, in paint order. Coordinates
+are device pixels of the scale the client dictates. Clip rectangles are snapped by the host
+(`ceil(v - 0.5)`), never antialiased. Colours are straight-alpha 8-bit sRGB.
+
+### Bodies
+
+The byte layouts are in the module comments of `yebisu-scene-wire` (`frame_body.rs`, `op_codec.rs`, `tile.rs`,
+`path.rs`, `notes.rs`, `message.rs`). What they decide beyond the table:
+
+- **Ids** of tiles, paths and frames ascend within an epoch and are shared by all windows.
+- **Deltas** refer to the last acknowledged frame of the same window and size. The client keeps the last two lists
+  of a window. `ACK` also acknowledges every earlier frame.
+- **Masks** are a table per frame that starts as the base's; runs replace entries. A copied operation keeps its mask
+  index and moves by whole pixels, so scrolling sends one copy and the new row.
+- **Groups.** An operation can start a draw-order group. A painter that sorts within a group (GPUI does, by kind)
+  must not sort across the mark. The host sets it where a batch of the scene begins.
+- **Matrices** of `MASK` are relative to the top-left corner of the operation, so a moved icon keeps its matrix.
+- **Sizes** are 1/16 px steps for radii, border widths and sigma; positions are whole pixels.
+- **`NOTES`** use device pixels, like the operations. They come before the `FRAME` whose id they carry and are handed
+  over with it, so the caret and the picture agree. Alone, with the id of the last frame, they replace its notes; a
+  frame without them keeps the ones before.
+- **The encoder tidies a scene first**: it joins the five pieces GPUI makes of a rounded quad, removes what paints
+  nothing and clips that cut nothing, and leaves out single operations a receiver would refuse. So one broken
+  operation of a mod costs itself, not the frame.
+
+## Control messages
+
+Client to host: `hello` (size, scale, dark, locale, reduce motion, client version), `resize`, `appearance` (dark,
+reduce motion), `press`, `release`, `move`, `leave`, `scroll` (delta, phase), `long_press`, `key_down`, `key_up`,
+`modifiers`, `commit`, `marked`, `unmark`, `paste`, `clipboard` (answer), `browse`, `picked`, `notify_open`, `visible`,
+`ping`, `gallery` (list, details, install, approve, open, close, remove, stop, start).
+
+Host to client: `hello` (host version, herdr version, wire version), `window`, `closed`, `cursor`, `scroll_edge` (a
+step moved nothing, so momentum ends), `open_url`, `open_file`, `clipboard_write`, `clipboard_read`, `notify`,
+`notify_end`, `sound`, `pick`, `folder`, `pong`, `gallery` (answers), `error`.
+
+- The fields are the serde types in `yebisu-scene-wire/src/control.rs` and `gallery.rs`. A `gallery` request has an
+  `id` that its answers repeat, and `op`. A list has at most 200 entries; the host shortens texts so that a page fits.
+- The size in `hello` and `resize` is device pixels, so a frame can be compared with it exactly.
+- `window` (title, main) comes before the first frame of a window, `closed` before the next frame of another.
+- Window numbers go up in the order in which the windows open, and are not used again. So the number says what lies
+  on top. The order of the `window` messages does not: a covered window is announced only once it is seen.
+- Coordinates in input are logical points of the window named by `win`.
+- Input is first in, first out, and never dropped; moves and scroll deltas are merged before they are queued.
+- Marked text stays on the iPad. The host is told only that a composition is open, and receives the commit
+  (option E, gate G4). The composition is painted at the caret of the frame on screen.
+- `open_url`, clipboard reads and `open_file` follow the rules decided for option E: shown to the person first,
+  https only, reads asked every time.
+
+### What the host does with them
+
+- **The pointer.** GPUI's pointer is always somewhere, a finger is not. So the host keeps a pointer per window: a touch
+  first moves it there, and there it stays until the next touch or `leave`. What shows only on hover is therefore on
+  screen after a tap, and can be tapped next. The client sends no `move` before a `press`. A press meets the picture
+  the finger saw: what appears because the pointer arrived cannot be hit before the next picture. A `release` waits
+  for the picture its `press` asked for, even if both arrive together.
+- **`long_press`** moves the pointer too. Then it is a right click where something handles the right button (region
+  bit `MENU`). Where nothing does, or nothing came of it, it is GPUI's own long press, which shows a tooltip until the
+  next touch. If nothing takes that either, it is a right click after all.
+- **Room to scroll.** The regions of scroll containers say in which directions there is more (`MORE_ABOVE`, `_BELOW`,
+  `_LEFT`, `_RIGHT`). A step of a fling with no room is answered by `scroll_edge`; the client can also see it coming.
+  Things that scroll by rules of their own have no such bits: there an unchanged picture is the edge.
+- **Text.** `commit` goes into the text field. Where none has the keyboard, a single character is a key: mods have
+  shortcuts of one letter. A `key_down` types its `text` if nothing handled the key, neither Control nor Command is
+  held and no composition is open. `paste` first becomes the host's clipboard; into a terminal it goes the terminal's
+  own way, so that several lines do not run one by one.
+- **Windows.** The newest ordinary window is `main` and covers the ones before it, which are then neither painted nor
+  active. When it closes, the one below becomes `main` again; it is announced then if this client has not heard of it
+  yet. Popups keep their own size and leave the window below visible. The front window has the keyboard.
+- **Who looks.** Without a client, and after `visible: false`, a window is hidden and inactive and paints nothing;
+  timers and terminals go on. When the client goes, buttons and keys it held are let go outside the window, so nothing
+  is clicked. The newest client wins; the one before gets an `error` as its last message and is closed.
+- **Pickers.** `pick` asks for files, folders or the place of a new file on the host. The client browses with `browse`
+  and `folder` (folders first, by name, in pages that fit a message) and answers `picked` with absolute paths, or none
+  if the person cancelled. A picker stays open while no client is there and is asked for again on the next link.
+- **Clipboard.** What the app or a program of the host copies goes to the client as `clipboard_write`. Programs that
+  read the clipboard ask the client (`clipboard_read`). The app itself has to read at once and gets what was last
+  copied on the host, answered or pasted. A picture, and a text above one message, comes as `clipboard_file`: the
+  client gets the contents with `fetch`. X11's primary selection never leaves the host.
+- **Programs of the host** (`open`, `pbcopy`, `notify-send` ...) are replaced by yebisu-modhost's shims, which connect
+  to the same socket. Without a client they run the real program. A player runs as long as its sound; stopping it sends
+  `sound_end`. Programs in a terminal are children of Herdr's core, not of the window, and are not replaced.
+- **Debug protocol.** A client whose first byte is `{` and whose third is not 0 speaks JSON lines
+  (`host/remote-window/src/debug.rs`). Its frames went through the encoder and the decoder of this wire. With such a
+  tool, and only then, the app waits (250 ms at most) until a picture has left, so an answer never overtakes it.
+
+### The gallery
+
+`yebisu-modhost serve` answers these messages itself; the windows never see them. All others pass through it unchanged.
+
+- **Reading runs nothing.** `list` is the official index, kept on the host and asked for again at most once an hour.
+  `details` fetches the entry's files at the indexed commit and says what reading them tells: the programs its code
+  starts, the hosts it names, whether it writes files, the programs its documents want on the host. The host shows the
+  command for a missing one and never installs it.
+- **Approval.** `install` answers `approval` unless the person approved exactly this content. The client shows its
+  `statement`, `needs` and `facts` and sends `approve` with their `hash`. The hash covers everything that would be
+  installed, parts from other repositories included, so an update asks again. Before that nothing of the entry is
+  copied to where the app loads code from. An approved entry has the full power of the host's user; there is no
+  sandbox, and the statement says so.
+- **Placement** follows fixed rules, without an AI. `ways` of `done` are the ways to open the entry, the best first.
+- **`stop`** takes the entry's code out of the app and ends the window's processes, so nothing of it still runs;
+  approval and files stay, and `start` brings it back without asking. Without a key it does this for all entries and
+  keeps new ones from starting. **`remove`** undoes everything the installation wrote, and forgets the approval. What
+  the entry's mods saved in the app home stays, and `notes` say where. Terminals they opened are Herdr's and stay too.
+- **Ending the window.** Herdr cannot unload code. So `stop`, `remove` and an update end the window and start it again;
+  a first installation does not. The answer comes over the link that asked, before that link closes.
+- **At every start** `serve` compares the app home with what is approved, installed and not stopped, and takes out
+  everything else before the window starts.
+- `progress` may come any number of times before the last answer. One request works at a time, others wait, but `list`
+  never does; a request goes on when the link ends, and its outcome shows in the next `list`.
+- **New entries** are read, and their mods loaded once, by `yebisu-modhost refresh`; `tried` of a `list` item says what
+  came of it. Nobody approved them, so their code runs only in an isolation without the person's files and without a
+  network (bubblewrap, or a program the person names). Where there is none, they are read and not run.
+
+## Flow and time
+
+- At most two unacknowledged frames, over all windows. After that the host keeps only the newest scene. The client
+  acknowledges a frame when it has painted it, when nobody will paint it because its window is covered or closed, and
+  not when a newer one takes its place: the `ACK` of the newer one covers it. So a screen that stands still stops the
+  host after two frames. A third unacknowledged frame is a violation.
+- Nothing is painted for a window that no client shows, and `is_active` follows the client, so a terminal shared
+  with a desktop is not resized by an iPad that is asleep.
+- `ping` every 5 s; a link without an answer for 15 s is closed and dialled again. Any byte counts as an answer: a
+  large picture on a slow link holds up the `pong`.
+
+## The client's rules
+
+`yebisu-scene-client` holds them; its tests run them over a socket pair, and `tests/host.rs` runs them by hand against
+the windows of yebisu-modhost.
+
+- **Reconnecting.** The first `hello` has epoch 1, and epochs go on counting over later connections. So an epoch and a
+  tile id name the same pixels for as long as the app runs, and textures can be cached by them. Waits double from 1 s
+  to 30 s. An untrusted or refused key, a missing host program and another wire version wait for the person instead.
+  So does a host that says `error` and closes right after it, or two devices would take the session from each other
+  for ever. When nothing can be sent any more, the client still reads to the end of the stream, for at most 2 s, so a
+  tap at that moment does not hide the `error`.
+- **Input belongs to a picture.** It goes to the connection the picture came from. What was not sent when that
+  connection ended is lost, never sent to the next one, and so are answers to questions of an earlier connection:
+  `clipboard_read` and `pick` of one that ended are not shown any more. The old picture stays on the screen, dimmed,
+  and takes no input.
+- **Queues.** 256 input messages may wait; one more ends the connection. 256 events may wait for the UI; then the
+  client reads no further. `RESYNC`, `ACK` and `ping` pass the input. A `commit` or `paste` above one message goes as
+  several.
+- **Windows.** They are stacked by number. The newest `main` window with a picture covers those below it, later ones
+  lie on top, each in the middle of the surface. Only a window that is under the finger, or in front for keys, gets
+  input. The last picture of a covered window is kept: if it looks the same when it is seen again, no new one comes.
+
+### What a finger means
+
+The regions of the picture decide, without a round trip. In herdr-app 0.1.21 the window's root, every dock and every
+bar hears raw presses, and mods build sliders, boards and dividers from raw presses, never from drags. So:
+
+- A region with raw presses only, no hover style, and something else to press inside is *ground*. It does not count as
+  hit. A terminal or a text field (wheel and focus) is never ground.
+- **Tap.** What hits a control is sent as it is. Otherwise every control counts as at least 44 points wide and high,
+  and a large one as 8 points larger; the tap goes to the one it is deepest in. It never goes into a popup from outside
+  (the tap closes it), to something covered, or to a divider.
+- **Pan.** A region that drags, a divider or track (at most 20 points thick, or up to 8 points beside it) and a region
+  with raw presses where nothing scrolls are dragged. Everything else scrolls, rows of a list included. A finger that
+  rests and then moves drags anywhere; one that rests and lifts is a `long_press`.
+- **Modifiers a finger does not have.** Shift, Control, Option and Command on yebisu's key row: one tap arms one for
+  the next tap or key, a second locks it, a third releases it. They are in `mods` of every pointer and key message
+  and are announced with `modifiers`. An armed one ends after the `release`, `long_press` or `key_up`; scrolling does
+  not use it up. Those of a hardware keyboard add to them.
+- **Keys that are held.** Escape, Tab, Return and the arrows are down while the finger is: `key_down`, repeats after
+  0.4 s every 60 ms, `key_up`. Of several held keys the last one repeats.
+- **Typing without a text field.** Where the host reports none, characters go as `key_down` and `key_up` with their
+  text. In a field they go as `commit`, except one character while a modifier is latched, which is a shortcut. Finished
+  text of more than 48 characters is no typing and goes as `commit` in any case.
+- **The keyboard by hand.** The software keyboard is up while the host reports a text field. A button puts it up where
+  there is none, for mods that listen for keys; then it stays until the person puts it away. Put away while a field
+  has it, it stays away until a field gets the keyboard anew or the person taps one. The keyboard's own key for that
+  does the same.
+- Another window, a lost link and leaving the surface let go of all of them. Only what is down on a hardware keyboard
+  is still down in the next window.
+
+## The surface in yebisu
+
+`crates/yebisu/src/remote_scene` paints and listens, `shell/remote_window.rs` puts it in place of the terminal's screen.
+What it decides:
+
+- **Opening.** "Open desktop window" in the menu of a saved host, in the menu bar or by a long press on its row, connected
+  or not: the link is one of its own. Close in the bar leads back to the terminal; the windows go on on the host. One
+  window is open at a time, and none opens over a sheet.
+- **Off.** Settings, Connection, "Desktop windows" turns all of it off, the mods in it with it: an open window closes, the
+  menu item says why it cannot be chosen, and nothing is dialled. On is the default. It stops nothing on the host.
+- **Painting.** GPUI 0.3.12 draws the operations through its public calls, each group in a layer of its own, clips a
+  quarter pixel inside the edge so that rounding never adds a pixel. Its tests paint recorded frames both ways and
+  allow one step of a colour channel.
+- **Masks.** GPUI has no public call for a tinted mask. A mask becomes a small picture for each colour, with the
+  coverage in its alpha: exact, and it can be let go of, which an SVG sprite cannot. A recorded session of herdr-app
+  needs 743 such pictures for 460 masks, 0.9 MB, at most 615 in one frame; two gallery layouts 849 and 921. Turned masks
+  are sampled on the CPU and have a budget of their own, because a spinner needs a new one for every picture. All
+  textures together may take 96 MiB; what does not fit is left out of the picture, not the picture.
+- **Outlines** are filled on the UI thread, at most 16,384 segments for one picture; the rest comes with the next one.
+- **Size.** The room below yebisu's bar and above the key row and a docked keyboard. The host is asked for another size
+  once it has been the same for 150 ms. A floating keyboard changes nothing.
+- **Fling.** The iPad computes momentum. After `scroll_edge` a step goes to an empty scroll container behind the
+  picture, which cannot move either, and GPUI ends the fling.
+- **Compositions** are painted at the caret of the picture on the screen, and candidate windows are placed from what
+  was painted. Where the host names no caret, the place is the lower left corner of the window.
+- **Keys.** While the surface has the focus, every key goes to the host, yebisu's own shortcuts too; Control-Space
+  stays the system's. Command-V and the paste key of the row send `paste` with the iPad's clipboard. A sheet of yebisu
+  above the surface has the keys until it closes. The terminal behind it gets none, and has them again afterwards.
+- **Questions of the host** are cards above the picture, which takes no input meanwhile: `open_url` (https only, the
+  address is shown, and one with characters that hide or reorder others is refused), `clipboard_read`. Four may wait; more
+  are answered with no. `clipboard_write` goes to the iPad's clipboard, `notify` to yebisu's own notice.
+- **An `error` on a link that stays open** means that the window has stopped. The picture is dimmed and the host's words
+  are shown with it until a newer picture comes. "Try Again" dials anew, which makes the host start its window again.
+- **Not yet:** choosing files. `pick` is answered with no paths, and the person is told. `open_file`, `clipboard_file`,
+  `content` and `sound` are ignored.
+- **Leaving the screen.** While iPadOS lets the links live on, the host hears `visible` off; after that the link ends and
+  the last picture stays, dimmed. On the return the link is dialled at once.
+- **The host's program** is looked for by name, then in `~/.local/bin`, `~/.cargo/bin`, `/opt/homebrew/bin` and
+  `/usr/local/bin`. Exit status 127 means that there is none, and yebisu says so; it never installs it. Another status
+  than 0 is an error, and yebisu dials again. Where the last words of the program say that it does not speak the protocol,
+  yebisu asks for an update of both and waits. Its words themselves are not shown.
+
+`YEBISU_REMOTE_SCENE_QA=<file>` in a Simulator build plays a recording from a stand-in host inside the app
+(`remote_scene/replay.rs`). `cargo run -p yebisu-scene-wire --example record-scene -- <out.scene> <out.json>` makes one
+from the fixture, and `just ios-remote-scene` runs the check.
+
+## The gallery screen in yebisu
+
+`crates/yebisu/src/gallery.rs`, only in builds with the Cargo feature `gallery-list`. It is no default, and builds for
+TestFlight and the App Store ask for no feature. `scripts/ios/gallery_absent.py` reads the finished program and refuses it
+if the module's marker is in it, or `herdr.dev` in any build; `distribution.py` asks it after the build and again before
+signing. `just ipad-gallery` builds the owner's own. Without the feature a remote window has no gallery button, and
+nothing else is different. What it decides:
+
+- **Place.** "Gallery" in the bar of a remote window is the only way in. The screen lies over that window and uses its
+  link, because the host takes one client. The window below hears neither fingers nor keys meanwhile. Close leads back,
+  and the gallery keeps its place until the window is closed.
+- **Source.** Every row, text and picture comes from the host. The app holds no catalogue and no address of one.
+- **The list** is asked for in pages of 50, only where it is looked at, one question at a time. Letters typed while the
+  host answers go into the next search. A composition is searched for once it is finished. Old rows stay, paler, until
+  newer ones are there.
+- **Reading** follows the entry on the screen: entries that were passed over while the host fetched another are not asked
+  for. The picture comes with `fetch`, at most 12 MiB, is unpacked off the UI thread and is kept no larger than shown.
+- **Deeds** (install, approve, open, close, remove, stop, start) go one at a time and are never repeated by themselves. If
+  the link ends before the answer, the person is told so, and the next list says what came of it.
+- **Approval.** The card says "runs with full power on" and yebisu's own name of the host, then everything the host said
+  about it, uncut, and the sum of the files. Only its button sends `approve`, with that very `hash`, and not within
+  0.6 s after the card came up, so a second tap on "Install" approves nothing. No key does it. Other content than
+  approved comes back as a new card that says so.
+- **Reasons.** What the entry wants and the host has not, and a try of the host that failed, stand above everything else on
+  its page, with the command from its documents. A refusal is shown in the host's words.
+- **Stop All** is always on the screen. It waits for nothing but a connection, also while something is installed.
+- **Texts of the host** are plain text. Letters that hide or reorder others are shown as a
+  replacement character (U+FFFD).
+- **Look.** The sheet of Settings, list and entry side by side from 760 points on, one of them below that. Everything a
+  finger presses is 44 points high. It has light colours too, unlike yebisu's other sheets, because the host's window
+  follows the system's appearance as well.
+
+## Limits the receiver enforces
+
+A whole message is validated before any of it is used. A violation drops the message and sends `RESYNC`; three
+within a minute close the link. An envelope whose version or length cannot be right closes it at once: the next
+message cannot be found.
+
+| Field | Bound |
+| -- | -- |
+| message | `TILE` 17 MiB, `PATH` and `FRAME` 8 MiB, `NOTES` 1 MiB, `DROP` 256 KiB, `CONTROL` 64 KiB, inflated size included |
+| windows | 16 open |
+| width, height | 1 to 8192, for the main window equal to what the client asked for; scale 0.5 to 8, for every window as asked |
+| tile | 1 to 4096 per side, 4 Mpx; 32,768 tiles and 192 MiB alive; ids are never reused within an epoch |
+| operations | 65,536 per frame after copies; 4,096 segments; 4,096 masks, inside the window |
+| path | 4,096 segments, 1,024 contours, coordinates within 2^16; 1,024 paths and 262,144 segments alive |
+| rectangles | within plus or minus 2^24; every float finite |
+| shadow | sigma 0 to 256; summed area at most 16 windows |
+| line | 1 to 256 px thick |
+| gradient | angle within 3,600 degrees; stops within 1,000 and at least 1e-4 apart |
+| pattern | stripe period and checker cell 1 to 4,096 px |
+| matrix | entries within 64, translation within 2^20, determinant at least 1e-6 |
+| notes | 8,192 regions, 16,384 lines, 4 KiB per line, inside the window |
+
+The host shrinks a picture above the tile limit and sends a path above its limits as a tile. The numbers live in
+`yebisu-scene-wire/src/limits.rs`; `tests/limits.rs` steps over each of them.
+
+For tools, `scene-json` (an example of the crate) prints a recorded stream as the JSON lines the prototype's painter
+reads.
+
+## Measured
+
+Frames recorded from herdr-app 0.1.21 in a 1194 by 834 window at scale 2, 2026-12-24 (`tests/recorded.rs`):
+
+| | Bytes |
+| -- | -- |
+| prototype, JSON, per frame | about 120,000 |
+| keyframe, 1,700 to 2,400 operations | 10,000 |
+| delta: median, largest | 180 to 350, 3,900 |
+| notes: median, largest | 1,600 to 2,300, 2,600 |
+| all tiles of one session | 50,000 to 80,000 |
+| keyframes of 711 gallery screens: median, largest | 9,900, 15,500 |
+
+Encoding took 0.7 to 1.8 ms and decoding 0.2 to 0.5 ms per frame in a release build on a loaded four-core Linux
+host; 65,000 operations took about 50 ms and 15 ms. Not measured: the iPad, and links with real delay.
+
+## Not decided
+
+1. Approval of this contract instead of `RenderSnapshot`.
+2. Whether TestFlight builds may carry the gallery list (SH1-168).
+3. Which host commands run without a question.

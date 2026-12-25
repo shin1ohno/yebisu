@@ -35,6 +35,9 @@ pub(crate) struct Values {
     // Design fidelity plan Wave 0a: Settings › Sidebar, see sidebar_density.rs.
     pub sidebar_density: sidebar_density::SidebarDensity,
     pub text_scale: crate::text_scale::TextScale,
+    /// Windows of a host's desktop app, and with them its mods, may be opened
+    /// here (shell/remote_window.rs).
+    pub desktop_windows: bool,
 }
 
 impl Default for Values {
@@ -56,6 +59,7 @@ impl Default for Values {
             reconnect_automatic: true,
             sidebar_density: sidebar_density::SidebarDensity::default(),
             text_scale: Default::default(),
+            desktop_windows: true,
         }
     }
 }

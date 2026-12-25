@@ -5,6 +5,7 @@ mod error;
 mod hosts;
 #[cfg(any(target_os = "ios", test))]
 mod keys;
+#[cfg(any(target_os = "ios", test))]
 mod layout;
 // Option E (#238) E-1 spike: mod regions drawn from yebisu-mod-renderer. The
 // line to the runner is not built yet, so its sending half is unused there.
@@ -13,6 +14,12 @@ mod layout;
 mod mod_view;
 #[cfg(any(target_os = "ios", test))]
 mod setup;
+// A window of the host on the whole window (docs/remote-scene.md).
+#[cfg(any(target_os = "ios", test))]
+mod remote_scene;
+// The gallery on that host. Only in builds that ask for it (docs/remote-scene.md).
+#[cfg(all(feature = "gallery-list", any(target_os = "ios", test)))]
+mod gallery;
 pub use error::{Error, Result};
 #[cfg(any(target_os = "ios", test))]
 mod app;

@@ -7369,6 +7369,7 @@ dependencies = [
  "herdr-uikit",
  "image",
  "libc",
+ "miniz_oxide 0.9.1",
  "objc2",
  "objc2-foundation",
  "objc2-ui-kit",
@@ -7391,6 +7392,8 @@ dependencies = [
  "yebisu-et",
  "yebisu-mod-renderer",
  "yebisu-mod-wire",
+ "yebisu-scene-client",
+ "yebisu-scene-wire",
 ]
 
 [[package]]
@@ -7422,6 +7425,28 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "url",
+]
+
+[[package]]
+name = "yebisu-scene-client"
+version = "0.1.1"
+dependencies = [
+ "base64 0.23.1",
+ "miniz_oxide 0.9.1",
+ "serde_json",
+ "thiserror 2.0.21",
+ "yebisu-scene-wire",
+]
+
+[[package]]
+name = "yebisu-scene-wire"
+version = "0.1.1"
+dependencies = [
+ "base64 0.23.1",
+ "miniz_oxide 0.9.1",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
