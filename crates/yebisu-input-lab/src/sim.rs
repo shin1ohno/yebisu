@@ -290,7 +290,7 @@ impl<M: Machine> Sim<M> {
                 let composing = !self.input.marked(&self.app).is_empty();
                 let control = self.latched && !composing && !accent;
                 self.typed_accent(cursor);
-                if !self.soft_chord(cursor, control) {
+                if !self.soft_chord(cursor, char, control) {
                     self.ghost.typed_with(What::Char(char), cursor, control);
                 }
                 self.typed_nowhere(cursor);
@@ -302,7 +302,7 @@ impl<M: Machine> Sim<M> {
                     return;
                 };
                 let control = std::mem::take(&mut self.latched);
-                if !self.soft_chord(cursor, control) {
+                if !self.soft_chord(cursor, char, control) {
                     self.ghost.typed_with(What::Char(char), cursor, control);
                 }
                 self.typed_nowhere(cursor);

@@ -129,12 +129,22 @@ impl<M: Machine> Sim<M> {
         self.ghost.loosen_last();
     }
 
-    /// The letter after the prefix key, typed without a press.
-    pub(crate) fn soft_chord(&mut self, cursor: Option<Spot>, control: bool) -> bool {
+    /// Whether the app takes this letter for its prefix key.
+    fn is_prefix(&self, char: char, control: bool) -> bool {
+        self.input.strict() && control && char == 'a'
+    }
+
+    /// The prefix key made with the band's Control, or the letter after the
+    /// prefix key, typed without a press.
+    pub(crate) fn soft_chord(&mut self, cursor: Option<Spot>, char: char, control: bool) -> bool {
         let at_terminal = matches!(cursor, Some(Spot::Terminal(_) | Spot::Switch(_)));
         let free = at_terminal && self.input.marked(&self.app).is_empty();
-        if !free || !std::mem::take(&mut self.armed) {
+        if !free {
             return false;
+        }
+        if !std::mem::take(&mut self.armed) {
+            self.armed = self.is_prefix(char, control);
+            return self.armed;
         }
         if !control {
             self.expect(Did::Chord, cursor);
@@ -208,6 +218,9 @@ impl<M: Machine> Sim<M> {
                 if key.is_letter() && !control {
                     self.expect(Did::Chord, cursor);
                 }
+            }
+            Key::Letter | Key::Second if at_terminal && self.is_prefix(char, control) => {
+                self.armed = true;
             }
             Key::Prefix => {
                 // In a composition it is the input source's.
