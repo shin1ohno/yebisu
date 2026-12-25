@@ -114,9 +114,10 @@ terminal's shown frame; a mod's text also holds what is scrolled out of sight.
 
 An OSC 8 hyperlink can be drawn as one address and open another. While
 Command is held and the pointer rests on a link whose text is not its address,
-a small box under the pointer shows the address (at most three rows; it starts
-with the host). It takes no press and no layout room. A finger has no hover,
-so its Command tap on such a link shows the link card instead of opening.
+a small box under the pointer shows the address (at most three rows). It takes
+no press and no layout room. A finger has no hover, so its Command tap on such
+a link shows the link card instead of opening; so does a click on one whose
+address is too long for the box.
 
 ## Links from the keyboard
 

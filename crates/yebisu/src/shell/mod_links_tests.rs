@@ -16,6 +16,9 @@ use gpui::{
 use std::time::{Duration, Instant};
 use yebisu_mod_wire::{Argument, Component, Node, Op, TextFormat};
 
+#[path = "mod_links_tests/shown.rs"]
+mod shown;
+
 const URL: &str = "https://other.example/a?token=1";
 /// The link's words name another address, and two styles are in them.
 const SOURCE: &str = "[https://**good**.example](https://other.example/a?token=1) and words";

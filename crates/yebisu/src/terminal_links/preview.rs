@@ -13,11 +13,12 @@ use crate::{
     shell::style::{color, metric, radius, shadow, text},
 };
 use gpui::{
-    AnyElement, Pixels, Point, Window, anchored, deferred, div, point, prelude::*, px, rgb,
+    AnyElement, Context, Pixels, Point, SharedString, Window, anchored, canvas, deferred, div,
+    point, prelude::*, px, rgb,
 };
 use sheprd_client::protocol::PaneSurfaceFrame;
 
-/// The most rows of text the box shows; an address starts with its host.
+/// The most rows of text the box shows.
 const MAX_LINES: usize = 3;
 
 /// The address `link` opens, when the pane draws something else for it.
@@ -26,6 +27,38 @@ pub(super) fn hidden_target<'a>(surface: &PaneSurfaceFrame, link: &'a Link) -> O
         Target::Web(url) if super::touch::drawn_text(surface, link).trim() != url => Some(url),
         _ => None,
     }
+}
+
+/// Notes `target` as previewed once `shown`, its text, fits the box: one that
+/// is cut there was not seen, and a press on its link asks first.
+fn seen_whole(shown: SharedString, target: String, cx: &Context<Smoke>) -> impl IntoElement {
+    let owner = cx.entity().downgrade();
+    canvas(
+        move |bounds, window, cx| {
+            let style = window.text_style();
+            let size = style.font_size.to_pixels(window.rem_size());
+            let run = style.to_run(shown.len());
+            // GPUI's cache would give back the cut text for the same width.
+            let width = bounds.size.width - px(2. * metric::SMALL_INSET) + px(0.01);
+            let system = window.text_system();
+            let text = system.shape_text(shown, size, &[run], Some(width), None);
+            let lines = text.map(|lines| {
+                let rows = lines.iter().map(|line| line.wrap_boundaries().len() + 1);
+                rows.sum::<usize>()
+            });
+            if lines.is_ok_and(|lines| lines <= MAX_LINES) {
+                // The view may be gone; nothing opens then.
+                let _ = owner.update(cx, |this, _| {
+                    this.terminal.link_hover.previewed = Some(target);
+                });
+            }
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
 }
 
 impl Smoke {
@@ -42,7 +75,11 @@ impl Smoke {
     }
 
     /// The box, or `None` while no labelled link is hovered with Command.
-    pub(super) fn render_link_preview(&mut self, window: &Window) -> Option<AnyElement> {
+    pub(super) fn render_link_preview(
+        &mut self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         self.terminal.link_hover.previewed = None;
         if self.url_card_blocker(None).is_some() {
             return None;
@@ -63,7 +100,7 @@ impl Smoke {
             }
         };
         let shown = drawn(&target);
-        self.terminal.link_hover.previewed = Some(target);
+        let seen = seen_whole(shown.clone().into(), target, cx);
         let width = (canvas.size.width - margin * 2.).max(px(0.));
         let body = div()
             .id("link-preview")
@@ -78,7 +115,8 @@ impl Smoke {
             .shadow(vec![shadow::POPOVER.box_shadow()])
             .whitespace_normal()
             .line_clamp(MAX_LINES)
-            .child(shown);
+            .child(shown)
+            .child(seen);
         Some(
             deferred(anchored().position(at).snap_to_window().child(body))
                 .with_priority(1)

@@ -121,7 +121,7 @@ impl Smoke {
     ) -> Option<AnyElement> {
         self.revalidate_url_card(window);
         let Some(card) = self.terminal.url_actions.card.clone() else {
-            return self.render_link_preview(window);
+            return self.render_link_preview(window, cx);
         };
         let (canvas, at, line) = match &card.context {
             ReadFrom::Pane(context) => (

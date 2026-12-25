@@ -26,7 +26,7 @@ pub(crate) struct Hover {
     /// The link in a mod's text under the pointer, and where it goes. A mod
     /// underlines its links itself.
     in_mod: Option<(ModLink, LinkAt)>,
-    /// The address the last draw showed beside a labelled link (`preview.rs`).
+    /// The address the last draw showed whole beside a link (`preview.rs`).
     pub(super) previewed: Option<String>,
     /// Whether the window was active at the last render.
     active: Option<bool>,
