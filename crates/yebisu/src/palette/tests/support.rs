@@ -1,5 +1,5 @@
-use crate::app::Smoke;
-use gpui::{Entity, TestAppContext, VisualTestContext, px, size};
+use crate::{app::Smoke, input_port::world::field::PALETTE};
+use gpui::{Entity, EntityInputHandler, TestAppContext, VisualTestContext, px, size};
 use sheprd_client::protocol::ClientMessage;
 use std::{
     sync::{Arc, atomic::AtomicBool, mpsc::Receiver},
@@ -45,6 +45,40 @@ impl Wire {
                 .any(|(_, bytes)| String::from_utf8_lossy(&bytes).contains(needle)),
         }
     }
+}
+
+/// Runs `f` as a callback of the window does.
+pub(super) fn on<R>(
+    view: &Entity<Smoke>,
+    cx: &mut VisualTestContext,
+    f: impl FnOnce(&mut Smoke, &mut gpui::Window, &mut gpui::Context<Smoke>) -> R,
+) -> R {
+    cx.update(|window, cx| view.update(cx, |this, cx| f(this, window, cx)))
+}
+
+/// Opens the palette with its key; it has the cursor.
+pub(super) fn open(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
+    cx.simulate_keystrokes("cmd-shift-p");
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        let state = view.read(cx).palette_qa(window);
+        assert_eq!(state["open"], true, "{state}");
+        assert_eq!(state["field_focused"], true, "{state}");
+    });
+}
+
+/// The field as the input core has it.
+pub(super) fn field(this: &Smoke) -> yebisu_input::Document {
+    let typed = this.input_port.core.field(PALETTE);
+    typed.unwrap_or_else(|| panic!("no palette field")).clone()
+}
+
+/// The software keyboard, or the end of a composition.
+pub(super) fn type_text(view: &Entity<Smoke>, cx: &mut VisualTestContext, text: &str) {
+    on(view, cx, |this, window, cx| {
+        this.replace_text_in_range(None, text, window, cx);
+    });
+    cx.run_until_parked();
 }
 
 pub(crate) fn connected(
@@ -99,16 +133,12 @@ pub(crate) fn connected_closable(
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         cx.run_until_parked();
-        let ready = cx.update(|window, cx| {
-            view.update(cx, |this, cx| {
-                this.terminal_focus.focus(window, cx);
-                this.poll_terminal(cx);
-                this.terminal.size = None;
-                this.refresh_terminal_input();
-                this.terminal.live.connected
-                    && this.terminal.live.surface.is_some()
-                    && this.terminal.input.ready
-            })
+        let ready = view.update(cx, |this, cx| {
+            this.poll_terminal(cx);
+            // The Herdr 1 peer keeps its size, so no frame has the one asked.
+            this.terminal.size = None;
+            this.sync_input(None, cx);
+            this.terminal.live.connected && this.typing_is_live()
         });
         if ready {
             break;
@@ -119,29 +149,39 @@ pub(crate) fn connected_closable(
     (view, cx, wire, close)
 }
 
-/// The host test adapter acknowledges native retirement explicitly; the
-/// Simulator tests must exercise UIKit's real acknowledgement separately.
+/// What is typed once the palette closed reaches the terminal, once and
+/// without a tap; nothing typed into the palette does.
 pub(super) fn assert_fresh_input(
     view: &Entity<Smoke>,
     cx: &mut VisualTestContext,
     wire: &Wire,
     forbidden: &str,
 ) {
-    view.update(cx, |this, _| this.controlled_text_retirement());
-    cx.run_until_parked();
     cx.simulate_input("palette-sentinel");
     cx.simulate_input("palette-fifo-fence");
     let deadline = Instant::now() + Duration::from_secs(5);
     let mut received = String::new();
     loop {
+        view.update(cx, |this, cx| {
+            this.terminal.size = None;
+            this.poll_terminal(cx);
+        });
         cx.run_until_parked();
+        view.update(cx, |this, cx| {
+            this.terminal.size = None;
+            this.sync_input(None, cx);
+        });
         wire.drain_text(&mut received);
         if received.contains("palette-fifo-fence") {
             break;
         }
+        let dest = view.read_with(cx, |this, _| {
+            let core = &this.input_port.core;
+            format!("{:?} at {:?}", core.place(), core.world().dest)
+        });
         assert!(
             Instant::now() < deadline,
-            "terminal input did not reach FIFO fence: {received:?}"
+            "terminal input did not reach FIFO fence: {received:?}, {dest}"
         );
         std::thread::sleep(Duration::from_millis(5));
     }

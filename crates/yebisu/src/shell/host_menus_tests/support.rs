@@ -55,7 +55,7 @@ pub(super) fn smoke<'a>(
             this.terminal.live = live;
             this.terminal.open = true;
             this.terminal.reconnect.target = host;
-            this.terminal_focus.focus(window, cx);
+            this.input_port.focus.focus(window, cx);
         })
     });
     (view, cx)

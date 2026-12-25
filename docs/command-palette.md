@@ -7,7 +7,14 @@ D1 behavior routes the status Shortcuts control and Command-/ to this same
 palette. D2 adds the shortcut style and host keybinding source plus a link to
 Settings › Input.
 
-A field receives query text and composition separately from the terminal.
+The query is text of the input core (`docs/input-core.md`), read from it and
+never kept by the palette. The palette is closed by what the person does:
+Escape, Return on a command, the close control, a tap outside, the same toggle,
+or opening something else; a window too small to draw it closes it too. Another
+app in front does not. If another terminal takes the place of the one under it,
+or the connection ends, it stays open, says so, runs nothing more and closes
+with Return, Escape or a tap on a row or outside.
+
 Browse groups tabs, panes, and space/app commands, and folds only the missing
 numbered-tab tail. Search ranks a full label prefix before matching word
 prefixes and then substrings; availability breaks a score tie. Disabled rows

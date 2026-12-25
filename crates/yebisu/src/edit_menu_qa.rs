@@ -42,7 +42,7 @@ impl Smoke {
                                 return;
                             }
                             this.actions.palette.retire();
-                            this.terminal_focus.focus(window, cx);
+                            this.input_port.focus.focus(window, cx);
                             if step < 5 {
                                 window.request_virtual_keyboard();
                             } else {
@@ -57,7 +57,6 @@ impl Smoke {
                                 // run 44220412031, sh1-153-check.py:57).
                                 window.on_next_frame(|window, _| window.dismiss_virtual_keyboard());
                             }
-                            this.refresh_terminal_input();
                             this.sync_handoff();
                             this.handoff.selection = None;
                             if step % 5 == 3 {

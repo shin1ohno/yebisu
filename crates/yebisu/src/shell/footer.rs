@@ -8,8 +8,6 @@ use crate::app::Smoke;
 use gpui::{AnyElement, Context, Role, Window, div, prelude::*, px, rgb};
 use sheprd_commands::Command;
 
-pub(crate) mod keys;
-
 pub(crate) const NEW_SPACE: &str = "New space";
 pub(crate) const HOSTS: &str = "Hosts";
 pub(crate) const SETTINGS: &str = "Settings";
@@ -136,8 +134,8 @@ impl Smoke {
                 }
             }
             FooterItem::Hosts => match hosts_target(self.open_hosts(cx)) {
-                HostsTarget::Sheet => self.hand_keys_to_sheet(window, cx),
-                HostsTarget::KeysAndHosts => self.return_to_keys_and_hosts(window, cx),
+                HostsTarget::Sheet => {}
+                HostsTarget::KeysAndHosts => self.return_to_keys_and_hosts(),
             },
             FooterItem::Settings => self.begin_settings_modal(window, cx),
         }
@@ -146,9 +144,7 @@ impl Smoke {
 
     /// The old toolbar Hosts button: close the terminal and show the Keys
     /// and hosts screen (the L7 first-run frame since L7).
-    pub(crate) fn return_to_keys_and_hosts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        window.blur(cx);
-        self.terminal.input.detach();
+    pub(crate) fn return_to_keys_and_hosts(&mut self) {
         self.handoff.cancel();
         self.board.selection = self.board.selection.wrapping_add(1);
         self.terminal.open = false;

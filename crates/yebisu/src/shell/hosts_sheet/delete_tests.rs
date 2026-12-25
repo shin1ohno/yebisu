@@ -30,15 +30,18 @@ fn window<'a>(
         .map(|host| (*host).to_owned())
         .collect::<Vec<_>>();
     view.update(cx, |this, cx| {
-        this.apply_setup_result(Ok(Reply::Hosts(
-            SavedHosts {
-                selected: hosts.first().cloned().unwrap_or_default(),
-                targets: hosts,
-                names: [(B.to_owned(), "Mini".to_owned())].into(),
-                ssh_options: Default::default(),
-            },
-            String::new(),
-        )));
+        this.apply_setup_result(
+            Ok(Reply::Hosts(
+                SavedHosts {
+                    selected: hosts.first().cloned().unwrap_or_default(),
+                    targets: hosts,
+                    names: [(B.to_owned(), "Mini".to_owned())].into(),
+                    ssh_options: Default::default(),
+                },
+                String::new(),
+            )),
+            cx,
+        );
         this.setup.loaded = true;
         this.shell.hosts_sheet.auto_opened = true;
         this.open_hosts(cx);
@@ -276,7 +279,7 @@ fn the_edit_sheet_deletes_the_host_it_opened_for(cx: &mut TestAppContext) {
         this.open_hosts(cx);
         this.hosts_open_add(SheetMode::Edit, B, cx);
         // Editing the field does not change which host is deleted.
-        this.setup_input.set_text("dev@elsewhere.local".into());
+        this.set_host_text("dev@elsewhere.local", cx);
     });
     cx.run_until_parked();
     click(cx, "host-edit-delete");
@@ -303,16 +306,19 @@ fn the_edit_sheet_deletes_the_host_it_opened_for(cx: &mut TestAppContext) {
             this.setup.status
         );
     });
-    view.update(cx, |this, _| {
-        this.apply_setup_result(Ok(Reply::Deleted(
-            SavedHosts {
-                targets: vec![A.into(), C.into()],
-                selected: A.into(),
-                names: Default::default(),
-                ssh_options: Default::default(),
-            },
-            B.into(),
-        )));
+    view.update(cx, |this, cx| {
+        this.apply_setup_result(
+            Ok(Reply::Deleted(
+                SavedHosts {
+                    targets: vec![A.into(), C.into()],
+                    selected: A.into(),
+                    names: Default::default(),
+                    ssh_options: Default::default(),
+                },
+                B.into(),
+            )),
+            cx,
+        );
         assert_eq!(this.setup.hosts, vec![A.to_owned(), C.to_owned()]);
         assert_eq!(this.setup.status, "Deleted Mini.");
     });
@@ -343,16 +349,19 @@ fn deleting_the_connected_host_disconnects_it_and_selects_the_next(cx: &mut Test
         hidden_active.load(Ordering::Acquire),
         "C's connection, now shown, stays"
     );
-    view.update(cx, |this, _| {
-        this.apply_setup_result(Ok(Reply::Deleted(
-            SavedHosts {
-                targets: vec![A.into(), C.into()],
-                selected: C.into(),
-                names: Default::default(),
-                ssh_options: Default::default(),
-            },
-            B.into(),
-        )));
+    view.update(cx, |this, cx| {
+        this.apply_setup_result(
+            Ok(Reply::Deleted(
+                SavedHosts {
+                    targets: vec![A.into(), C.into()],
+                    selected: C.into(),
+                    names: Default::default(),
+                    ssh_options: Default::default(),
+                },
+                B.into(),
+            )),
+            cx,
+        );
         let record = this.launch_snapshot();
         let entries = record.selected.iter().chain(&record.others);
         assert!(entries.clone().all(|entry| entry.host != B), "{record:?}");
@@ -408,7 +417,7 @@ fn deleting_the_only_host_returns_to_the_first_run_screen(cx: &mut TestAppContex
     });
     assert!(!shown.load(Ordering::Acquire));
     view.update(cx, |this, cx| {
-        this.apply_setup_result(Ok(Reply::Deleted(SavedHosts::default(), B.into())));
+        this.apply_setup_result(Ok(Reply::Deleted(SavedHosts::default(), B.into())), cx);
         assert!(this.setup.hosts.is_empty());
         assert!(!this.shell.hosts_sheet.visible());
         cx.notify();

@@ -21,10 +21,10 @@ fn h9_h10_every_consumer_revocation_rejects_before_clipboard_and_without_redraw(
                     1 => this.terminal.open = false,
                     2 => this.terminal.reconnect.suspended = true,
                     3 => {
-                        this.terminal_focus.focus(window, cx);
+                        this.input_port.focus.focus(window, cx);
                         assert!(this.toggle_palette(window, cx).is_ok());
                     }
-                    4 => this.focus.focus(window, cx),
+                    4 => this.begin_settings_modal(window, cx),
                     _ => {
                         let frame = this
                             .terminal
@@ -48,14 +48,14 @@ fn h9_h10_every_consumer_revocation_rejects_before_clipboard_and_without_redraw(
                 assert!(this.edit_menu.ticket.is_none(), "cause {cause}");
                 assert_eq!(
                     (
-                        this.handoff.clipboard_reads,
+                        this.input_port.pastes.clipboard_reads,
                         this.handoff.clipboard_writes,
-                        this.handoff.workers
+                        this.input_port.pastes.running
                     ),
                     (0, 0, 0),
                     "cause {cause}"
                 );
-                assert!(this.terminal.input.next().is_none());
+                assert!(!this.typing_waits());
             })
         });
         assert_eq!(calls.borrow().dismissed.len(), 1, "cause {cause}");
@@ -112,7 +112,7 @@ fn h11_dismissed_menu_leaves_regular_input_available(cx: &mut TestAppContext) {
     view.update(cx, |this, _| {
         assert!(this.handoff.selection.is_none());
         assert!(!this.handoff.select_mode);
-        assert!(!this.handoff.preparing);
+        assert_eq!(this.input_port.pastes.running, 0);
     });
 }
 
@@ -293,7 +293,7 @@ fn h12_menu_keeps_fresh_defaults_and_saved_selection_settings(cx: &mut TestAppCo
                     window,
                     cx,
                 );
-                assert_eq!(this.handoff.clipboard_reads, 1);
+                assert_eq!(this.input_port.pastes.clipboard_reads, 1);
             })
         });
         settle(&view, cx);

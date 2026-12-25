@@ -1,0 +1,261 @@
+//! Dead keys on an iPad, as recorded (docs/uikit-facts.md F31, F67 to F71):
+//! the dead key has no text, and the text of the next key has the accent on
+//! it, wherever the cursor is then.
+use yebisu_input::{
+    Answer, Core, Dest, Effect, Field, FieldId, Item, Layer, LayerId, Mods, Native, NoKeys,
+    Options, Phase, Stroke, Why, World,
+};
+
+const FIND: FieldId = FieldId(1);
+
+fn terminal(name: &'static str) -> World<&'static str> {
+    World {
+        dest: Dest::Live(name),
+        reach: vec!["a", "b"],
+        ..World::default()
+    }
+}
+
+fn find() -> World<&'static str> {
+    World {
+        layers: vec![Layer::with_field(LayerId(1), Field::line(FIND, 64))],
+        ..terminal("a")
+    }
+}
+
+struct Pad {
+    core: Core<&'static str>,
+    /// What the programs got, keys by name.
+    line: Vec<String>,
+    refused: Vec<Why>,
+}
+
+impl Pad {
+    fn new() -> Self {
+        Self::on(terminal("a"))
+    }
+
+    fn on(world: World<&'static str>) -> Self {
+        let mut core = Core::default();
+        core.sync(world, &mut NoKeys);
+        Self {
+            core,
+            line: Vec::new(),
+            refused: Vec::new(),
+        }
+    }
+
+    fn take(&mut self, effects: Vec<Effect<&'static str, ()>>) {
+        for effect in effects {
+            let at = |name| {
+                if name == "a" {
+                    String::new()
+                } else {
+                    format!("{name}:")
+                }
+            };
+            match effect {
+                Effect::Send(to, Item::Text(text)) => self.line.push(at(to) + &text),
+                Effect::Send(to, Item::Key(stroke, Phase::Press)) => {
+                    self.line.push(at(to) + &stroke.key);
+                }
+                Effect::Refused(why) => self.refused.push(why),
+                _ => {}
+            }
+        }
+    }
+
+    fn go(&mut self, world: World<&'static str>) {
+        let effects = self.core.sync(world, &mut NoKeys);
+        self.take(effects);
+        self.quiet();
+    }
+
+    fn down(&mut self, stroke: &Stroke) {
+        let down = |keys_down| Native {
+            responder: true,
+            keys_down,
+        };
+        self.core.observe::<()>(down(0));
+        self.core.observe::<()>(down(1));
+        let (answer, effects) = self.core.key_down(stroke, false, &mut NoKeys);
+        assert_eq!(answer, Answer::Taken, "UIKit never sees {stroke:?}");
+        self.take(effects);
+    }
+
+    fn press(&mut self, key: &str, text: Option<&str>) {
+        let mut stroke = Stroke::new(key, Mods::NONE);
+        stroke.text = text.map(Into::into);
+        self.down(&stroke);
+        let effects = self.core.key_up(key);
+        self.take(effects);
+    }
+
+    fn dead(&mut self) {
+        self.press("^", None);
+    }
+
+    fn quiet(&mut self) {
+        while !self.core.is_idle() {
+            self.core.drains();
+            let effects = self.core.quiet(&mut NoKeys);
+            self.take(effects);
+            self.core.tells();
+        }
+    }
+
+    fn query(&self) -> Option<&str> {
+        self.core.field(FIND).map(|document| document.text())
+    }
+}
+
+#[test]
+fn the_accent_waits_and_the_letter_is_typed_from_its_press() {
+    let mut pad = Pad::new();
+    pad.dead();
+    assert_eq!(pad.core.accent(), Some("^"));
+    pad.press("e", Some("\u{ea}"));
+    assert_eq!(pad.core.accent(), None);
+    pad.press("x", Some("x"));
+    assert_eq!(pad.line, ["\u{ea}", "x"]);
+}
+
+#[test]
+fn any_other_key_finds_the_accent_typed() {
+    for key in ["escape", "left", "enter", "tab"] {
+        let mut pad = Pad::new();
+        pad.dead();
+        pad.press(key, None);
+        assert_eq!(pad.line, ["^", key]);
+    }
+}
+
+/// F69. herdr-uikit names Space and gives it its own text, whatever UIKit says.
+#[test]
+fn a_space_types_the_accent_alone() {
+    for text in [" ", "^"] {
+        let mut pad = Pad::new();
+        pad.dead();
+        pad.press("space", Some(text));
+        pad.press("x", Some("x"));
+        assert_eq!(pad.line, ["^", "x"]);
+        let mut pad = Pad::on(find());
+        pad.dead();
+        pad.press("space", Some(text));
+        assert_eq!(pad.query(), Some("^"));
+    }
+}
+
+#[test]
+fn a_delete_takes_the_accent_and_nothing_else() {
+    let mut pad = Pad::new();
+    pad.dead();
+    pad.press("backspace", None);
+    assert_eq!(pad.line, Vec::<String>::new());
+    pad.press("backspace", None);
+    assert_eq!(pad.line, ["backspace"]);
+}
+
+#[test]
+fn the_dead_key_twice_types_one_accent_and_keeps_one() {
+    let mut pad = Pad::new();
+    pad.dead();
+    pad.press("^", Some("^"));
+    assert_eq!(pad.core.accent(), Some("^"));
+    pad.press("e", Some("\u{ea}"));
+    assert_eq!(pad.line, ["^", "\u{ea}"]);
+}
+
+/// The next letter has the accent on it wherever it is typed (F70). It belongs
+/// to the place its key was pressed in all the same.
+#[test]
+fn an_accent_never_goes_to_another_place() {
+    for (key, text, plain) in [("e", "\u{ea}", "e"), ("t", "^t", "t"), ("e", "\u{ca}", "E")] {
+        let mut pad = Pad::new();
+        pad.dead();
+        pad.go(find());
+        assert_eq!(pad.core.accent(), None, "it is not drawn here");
+        pad.press(key, Some(text));
+        assert_eq!(
+            (pad.line.as_slice(), pad.query()),
+            (&["^".to_owned()][..], Some(plain))
+        );
+
+        let mut pad = Pad::new();
+        pad.dead();
+        pad.go(terminal("b"));
+        pad.press(key, Some(text));
+        assert_eq!(pad.line, ["^".to_owned(), format!("b:{plain}")]);
+    }
+}
+
+#[test]
+fn an_accent_for_a_connection_that_is_gone_is_refused_aloud() {
+    let mut pad = Pad::new();
+    pad.dead();
+    pad.go(World {
+        reach: Vec::new(),
+        ..terminal("b")
+    });
+    assert_eq!(pad.refused, [Why::TerminalGone]);
+    pad.press("t", Some("^t"));
+    assert_eq!(pad.line, ["b:t"]);
+}
+
+#[test]
+fn an_accent_in_a_closed_field_does_not_come_back_with_it() {
+    let mut pad = Pad::on(find());
+    pad.dead();
+    pad.go(terminal("a"));
+    pad.go(find());
+    pad.press("left", None);
+    assert_eq!((pad.query(), pad.line.len()), (Some(""), 0));
+}
+
+#[test]
+fn a_dead_key_used_as_alt_leaves_no_accent_behind() {
+    let world = World {
+        options: Options {
+            option_is_alt: true,
+            ..Options::default()
+        },
+        ..terminal("a")
+    };
+    let mut pad = Pad::on(world);
+    pad.down(&Stroke::new("u", Mods::ALT));
+    pad.press("x", Some("\u{a8}x"));
+    pad.down(&Stroke::new("u", Mods::ALT));
+    pad.press("u", Some("\u{fc}"));
+    assert_eq!(pad.line, ["u", "x", "u", "u"]);
+}
+
+#[test]
+fn a_letter_held_after_a_dead_key_repeats_without_the_accent() {
+    let mut pad = Pad::new();
+    pad.dead();
+    pad.press("t", Some("^t"));
+    let letter = Stroke::typing("t", "^t");
+    pad.dead();
+    pad.down(&letter);
+    let (_, effects) = pad.core.key_down(&letter, true, &mut NoKeys);
+    pad.take(effects);
+    assert_eq!(pad.line, ["^t", "^t", "t"]);
+}
+
+/// Return waits for a Japanese letter that is on its way, and so does what is
+/// pressed behind it.
+#[test]
+fn an_accent_does_not_overtake_what_waits() {
+    let mut pad = Pad::new();
+    assert!(pad.core.ime_press(false, &mut NoKeys).0);
+    pad.core.key_up::<()>("k");
+    pad.press("enter", None);
+    pad.dead();
+    pad.press("left", None);
+    assert_eq!(pad.line, Vec::<String>::new());
+    assert!(pad.core.drains());
+    let effects = pad.core.insert(None, "k", &mut NoKeys);
+    pad.take(effects);
+    pad.quiet();
+    assert_eq!(pad.line, ["k", "enter", "^", "left"]);
+}

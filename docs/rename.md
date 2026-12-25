@@ -1,13 +1,10 @@
 # Rename in place (issue #143)
 
-A Herdr 1 space, tab or pane is renamed where its name is drawn. herdr-uikit
-lays one native `UITextField` over the name (`present_native_inline_field`,
-herdr-uikit `docs/native-inline-field.md`); the field shares the window's
-native modal gate with the search panel, so while it is up GPUI's views do not
-take first responder and no key, composition, Paste or menu command reaches
-the terminal. On Herdr 2 every Rename is listed and disabled with "Not
-available on Herdr 2 yet" (the official app's machine document is a separate
-issue).
+A Herdr 1 space, tab or pane is renamed where its name is drawn, and so is a
+Herdr 2 space or tab of the `herdr-app` document (#144 D3). One field of the
+input core (docs/input-core.md) lies over the name. It has the cursor from
+the moment the rename starts until the person closes it, so no key,
+composition, Paste or menu command reaches the terminal meanwhile.
 
 ## Where it starts
 
@@ -32,15 +29,19 @@ last rename is still waiting ("Wait for the last rename").
 ## The field and the name
 
 `shell/rename.rs` keeps one session: `Measuring` (the anchor has not been
-drawn yet), `Presenting`, `Open`, `Restoring`. The anchor element draws a
-slot canvas (`shell/rename/slot.rs`) that reports its rectangle and the
-visible area; each frame `rename_frame_tick` presents the field once the
-anchor was drawn, moves it when the rectangle changed (`set_frame`), scrolls
-the sidebar list to show a row's field, and closes it when the object or the
-boot went away ("This space was closed."), another host was selected ("Host
-disconnected.") or the anchor was not drawn twice in a row ("Rename
-cancelled"; never drawn: "Rename unavailable here"). The SDK is called only
-from deferred work, never inside a render.
+drawn yet), `Open`, `Ended`. The anchor element draws a slot canvas
+(`shell/rename/slot.rs`) that reports its rectangle and the visible area;
+each frame `rename_frame_tick` opens the field once the anchor was drawn,
+moves it when the rectangle changed, scrolls the sidebar list to show a row's
+field, and ends it when the object or the boot went away ("This space was
+closed."), another host was selected ("Host disconnected.") or the anchor was
+not drawn twice in a row ("Rename cancelled"). An anchor never drawn ends the
+rename at once ("Rename unavailable here"). `shell/rename/field.rs` draws the
+field, the line under it and, around them, a clear layer over the window: a
+tap beside the field closes it and does nothing else.
+
+The field opens with the name selected. It is in the core's world from
+`Measuring` on, so what is typed before the first frame with it is not lost.
 
 A reconnect to the same boot keeps the field (#270, #143 D13). Going to
 another app and back pauses the connection and dials a new one; meanwhile the
@@ -50,19 +51,17 @@ connection's snapshot arrives (`shell/rename/reconnect.rs`, read from the
 link's inbox, which is replaced with the generation), the target is checked
 against it: the same boot with the object still in it moves the target to the
 new generation, and a commit is sent there; another boot (Herdr restarted) or
-a missing object closes the field with "This … was closed.". The target keeps
+a missing object ends the field with "This … was closed.". The target keeps
 the boot it was opened on and moves only to a connection of that boot. A
 Return before that check is refused ("Rename failed: … Not connected"), and a
-Return for an object that is gone with the existing "Rename failed: … This …
-was closed."; nothing is sent later.
+Return for an object that is gone with "Rename failed: … This … was closed.";
+nothing is sent later.
 
-When the field closes under the user (its object, boot or host went away, the
-anchor was lost, or a Return was refused for one of those), the terminal takes
-no key or text after the restore until it is tapped
-(`TerminalInput::hold_until_tap`; the status reads "<reason> · tap terminal to
-type"). A native retirement receipt, a detach and a reconnect keep the hold;
-only a terminal gesture (`fresh_gesture`) ends it, so text meant as a name
-never lands in a shell.
+A field that ended under the user stays where it was, with its text and the
+cursor, and says why. What is typed goes into it, so text meant as a name
+never lands in a shell. The next Return, Escape or tap closes it and sends
+nothing; then the terminal has the cursor, and typing goes there without a
+tap.
 
 Return sends one request in herdr-gpui's own shape: `workspace.rename
 {workspace_id, label}`, `tab.rename {tab_id, label}`, `pane.rename {pane_id,
@@ -83,12 +82,10 @@ the host's name"; a disconnect or boot change drops the sent name (its answer
 cannot come back on another connection; the field itself is kept across a
 same-boot reconnect, above). The snapshot is never rewritten.
 
-The terminal gives up what it was composing before the field opens
-(`terminal.input.detach`), a Paste being prepared is cancelled, the key band
-is hidden, and no native text retirement is submitted while the field holds
-first responder (`native_field_open`, shared with the search panel). The SDK
-handle is dropped only after the commit was sent; the next key after
-`InputRestored` reaches the terminal once.
+What the terminal was composing goes to it, once, when the field opens. The
+key band is hidden while the field is open (`native_field_open`, shared with
+the search panel and the palette). Return hands the request over before the
+field closes; the next key is the terminal's.
 
 ## Tests
 
@@ -107,8 +104,7 @@ a new name and Return (one `workspace.rename`); R2 a tab's double tap (one
 `tab.rename`); R3 an outside tap (nothing sent); R4 keys, Command-V,
 Command-B and Paste from the field's edit menu while the field is up (the
 pasted word is in the field's text; nothing reaches the terminal); R5 Japanese
-romaji after Control-Space (the input source and any composition are
-recorded, not required).
+romaji after Control-Space (any composition is recorded, not required).
 
 `--suite more` runs `SmokeQA/testRenameMore`: S7 opens the field over the
 focused pane's agent row, then the wire peer (`YEBISU_RENAME_QA_INSERT`,
@@ -129,16 +125,16 @@ revealed by P12's swipe, which can flake (issue #142).
 
 | Behaviour | Where it is proved |
 |---|---|
-| Field first responder, GPUI views off its chain, GPUI keeps drawing | herdr-uikit probe; R1-R5 `rename-state` records |
-| Field frame over the label (rectangle) | herdr-uikit probe `p1-frame-matches-label-within-1pt`; S7 |
-| Field text on the label's baseline | device D1, D4 (a UIKit capture in the probe does not see GPUI's Metal layer) |
-| Return and Escape while composing keep the field | herdr-uikit probe (marked text set directly); device D2, D3 |
+| The field has the cursor while it is up | host `shell::rename::tests::terminal`; R1-R5 `rename-state` records |
+| Field frame over the label (rectangle) | host `shell::rename::tests::field`; S7 |
+| Field text on the label's baseline | device D1, D4 |
+| Return and Escape while composing keep the field | the input core's lab; device D2, D3 |
 | Japanese IME conversion | device D1-D3 (the Simulator's XCUITest typing did not compose) |
-| Escape from a hardware keyboard | device D3 (XCUITest's Escape never reaches a presented field) |
+| Escape from a hardware keyboard | device D3 |
 | Return held while the field closes, released 1 s later | device D12 (XCUITest's `typeKey` presses and releases at once; it cannot hold a key) |
-| Paste from the field's edit menu | R4 (the word in the field, none at the peer); the Simulator's long press only moves the caret, so R4 opens the menu with a double tap; the long press itself is a device check (#213) |
+| Paste from the field's edit menu (a long press, `input_port/field_menu.rs`) | host `input_port::field_menu::tests`; R4 (the word in the field, none at the peer); device check (#213) |
 | Outside tap with a finger, Pencil or trackpad | R3 (finger); device D5 |
 | Software keyboard covering a row | device D11 |
 | Home and back with the field open (Background, same-boot reconnect) | host `shell::rename::tests::reconnect`; Simulator #270 D13 run; device D13 |
-| Typing after a close for a boot change stays out of the terminal | host `reconnect::typing_after_close_waits_for_tap`; device |
+| Typing after the object went stays out of the terminal | host `reconnect::typing_after_the_end_follows_the_cursor`; device |
 | Stage Manager resize, Slide Over (Inactive only, no reconnect) | device D13 |

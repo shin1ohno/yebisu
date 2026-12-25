@@ -1,0 +1,56 @@
+name: UIKit probe
+# Records how UIKit calls a custom text view (scripts/ios/uikit-probe/README.md). It is evidence for the input
+# core's model, not a check of the app: it runs only when the probe itself changes on its pilot branch, or by
+# hand, because the account has five macOS runners.
+on:
+  push:
+    branches: [claude/bold-franklin-h02sqp]
+    paths:
+      - 'scripts/ios/uikit-probe/**'
+      - '!scripts/ios/uikit-probe/recordings/**'
+      - '!scripts/ios/uikit-probe/*.md'
+      - '.github/workflows/uikit-probe.yml'
+  workflow_dispatch:
+    inputs:
+      phases:
+        description: Phases of run.py
+        default: keyboards touch typekey
+permissions:
+  contents: read
+concurrency:
+  group: uikit-probe
+  cancel-in-progress: true
+jobs:
+  record:
+    runs-on: xcode-27
+    timeout-minutes: 45
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - name: Require Xcode 27.2 and iOS SDK 27.2
+        run: |
+          xcodebuild -version
+          sdk=$(xcrun --sdk iphoneos --show-sdk-version)
+          if [ "$sdk" != "27.2" ]; then
+            echo "::error::iphoneos SDK is $sdk, not 27.2; check DEVELOPER_DIR and the xcode-27 image"
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install xcodegen
+        run: brew install xcodegen
+      - name: Record
+        env:
+          # One job does not hold every group (scenarios.GROUPS): a push records what the input core needs next.
+          PHASES: >-
+            ${{ inputs.phases || 'hid:signs,returning' }}
+        run: python3 -u scripts/guarded.py python3 -u scripts/ios/uikit-probe/run.py --minutes 39 --phases "$PHASES"
+      - name: Upload the recordings
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: uikit-probe
+          path: |
+            target/uikit-probe/evidence/
+            target/disk.log

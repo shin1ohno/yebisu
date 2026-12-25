@@ -184,10 +184,9 @@ impl Smoke {
             if item == AgentMenuItem::Open {
                 let tap = tap.clone();
                 list = list.child(Self::open_button().on_click(cx.listener(
-                    move |this, _, window, cx| {
+                    move |this, _, _, cx| {
                         this.shell.sidebar.agent_menu = None;
                         crate::qa_ax::count("agent_menu_open");
-                        window.dismiss_virtual_keyboard();
                         if let Err(error) = this.open_core_agent(&tap, cx) {
                             this.terminal.live.status = error.to_string();
                         }
@@ -227,13 +226,13 @@ impl Smoke {
             list = match item {
                 AgentMenuItem::Open => {
                     let tap = tap.clone();
-                    list.child(Self::open_button().on_click(cx.listener(
-                        move |this, _, window, cx| {
+                    list.child(
+                        Self::open_button().on_click(cx.listener(move |this, _, _, cx| {
                             this.shell.sidebar.agent_menu = None;
                             crate::qa_ax::count("agent_menu_open");
-                            this.tap_row(tap.clone(), window, cx);
-                        },
-                    )))
+                            this.tap_row(tap.clone(), cx);
+                        })),
+                    )
                 }
                 AgentMenuItem::Pin | AgentMenuItem::Unpin => {
                     let (id, boot) = (id.clone(), boot.clone());

@@ -1,0 +1,18 @@
+{
+ "commit": "3b04ac3",
+ "rows": [
+  {"name": "端末", "all": 129, "new": 129, "old": 96, "new_stall": 129, "old_stall": 95},
+  {"name": "タブ切替", "all": 58, "new": 58, "old": 10, "new_stall": 58, "old_stall": 10},
+  {"name": "切断・背面", "all": 41, "new": 41, "old": 28, "new_stall": 41, "old_stall": 28},
+  {"name": "押しっぱなし", "all": 39, "new": 39, "old": 22, "new_stall": 39, "old_stall": 22},
+  {"name": "貼り付け", "all": 35, "new": 35, "old": 18, "new_stall": 35, "old_stall": 18},
+  {"name": "検索 ⌘F", "all": 42, "new": 42, "old": 24, "new_stall": 42, "old_stall": 24},
+  {"name": "ホスト", "all": 35, "new": 35, "old": 14, "new_stall": 35, "old_stall": 15},
+  {"name": "コマンド画面 ⌘K", "all": 24, "new": 24, "old": 19, "new_stall": 24, "old_stall": 7},
+  {"name": "名前の変更", "all": 29, "new": 29, "old": 25, "new_stall": 29, "old_stall": 17},
+  {"name": "サイドバーの検索", "all": 26, "new": 26, "old": 16, "new_stall": 26, "old_stall": 10},
+  {"name": "設定", "all": 21, "new": 21, "old": 11, "new_stall": 21, "old_stall": 9},
+  {"name": "新しいスペース", "all": 19, "new": 19, "old": 10, "new_stall": 19, "old_stall": 2},
+  {"name": "ポート転送", "all": 16, "new": 16, "old": 11, "new_stall": 16, "old_stall": 11}
+ ]
+}

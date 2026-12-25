@@ -578,7 +578,7 @@ goes away at the end of Wave 3.
   terminal focus and the keyboard (`return_keys_to_terminal`). Landed in
   Integration 2 with L2b patch 02. Every path that opens the sheet over a
   live terminal goes through `hand_keys_to_sheet`: footer Hosts, the L4
-  rail's Hosts and L6's Host > Edit. L6's `HOSTS_SHEET_FENCED` is true.
+  rail's Hosts and L6's Host > Edit. Edit needs no disconnect.
 - **Integration 2 (L4 review F1).** `ChromeState.sidebar_forced` is true
   while the width forces the rail; every sidebar toggle (status bar Show
   sidebar, rail, keyboard, Shortcuts popover, `Command::ToggleSidebar`) is
@@ -607,8 +607,8 @@ goes away at the end of Wave 3.
   `frame_layout` and the sidebar header filter slot; H owns the Herdr 2 arm of
   `render_sidebar_column`. In PR 77 the filter field takes no keyboard focus
   (owner decision 2026-11-19, after review rounds G1, H1, SF1/S1 and F1); since
-  #138 the magnifier opens herdr-uikit's native search panel (`shell/search.rs`),
-  whose UIKit field owns keys and composition while it is up.
+  #138 the magnifier opens a search panel (`shell/search.rs`), whose field is one
+  of the input core's (`docs/input-core.md`).
 
 ## 9. Design fidelity plan, Wave 1 (2026-11-20)
 

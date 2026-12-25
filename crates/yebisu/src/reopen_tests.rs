@@ -28,10 +28,9 @@ fn open_connected(cx: &mut TestAppContext, host: &Host, probe: &Probe) -> Window
     let (backend, _) = host
         .with_paste(false, probe.clone())
         .unwrap_or_else(|e| panic!("peer: {e}"));
-    let window = cx.add_window(|window, cx| {
+    let window = cx.add_window(|_, cx| {
         let mut view = Smoke::new(cx);
         view.follow_lifecycle(cx);
-        view.focus.clone().focus(window, cx);
         view
     });
     let opened = window.update(cx, |this, window, cx| {
@@ -55,7 +54,7 @@ fn open_connected(cx: &mut TestAppContext, host: &Host, probe: &Probe) -> Window
 
 #[track_caller]
 fn assert_focus_and_menus(cx: &mut TestAppContext, window: WindowHandle<Smoke>) {
-    let focused = window.update(cx, |this, window, _| this.terminal_focus.is_focused(window));
+    let focused = window.update(cx, |this, _, _| this.terminal_has_keys());
     assert!(matches!(focused, Ok(true)), "its terminal has the focus");
     let menus = cx.update(|cx| cx.get_menus()).unwrap_or_default();
     let names = menus.iter().map(|menu| &*menu.name).collect::<Vec<_>>();

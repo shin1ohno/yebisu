@@ -1,12 +1,10 @@
 //! Herdr [keys] bindings resolved to the existing iPad action catalog.
 mod host;
-mod ime;
 use gpui::{Keystroke, Modifiers};
 use sheprd_commands::Command;
 use std::sync::LazyLock;
 
 pub(crate) use host::HostKeys;
-pub(crate) use ime::TerminalInputHandler;
 
 const DEFAULT_PREFIX: &str = "ctrl+b";
 const MAX_BYTES: usize = 64 * 1024;
@@ -340,19 +338,10 @@ impl Prefix {
         self.armed = None;
     }
 
-    fn route(
-        &mut self,
-        profile: &Profile,
-        prefixes: &Profile,
-        key: &Keystroke,
-        held: bool,
-    ) -> Route {
+    fn route(&mut self, profile: &Profile, prefixes: &Profile, key: &Keystroke) -> Route {
         if key.modifiers.platform {
             self.clear();
             return Route::Terminal;
-        }
-        if held {
-            return Route::Terminal; // Earlier app-owned presses are fenced by the key handler.
         }
         if let Some(armed) = self.armed.take() {
             return if matches(&armed, key) {

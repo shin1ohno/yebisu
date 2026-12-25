@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""SH1-156: pointer click and Select after a discarded composition, judged by
+"""SH1-156: a composition that loses its place to Settings arrives once, and
+letters after it need no touch: a pointer click, Select and Settings, judged by
 the private peer's receipts; then the Add host fields raise the software keyboard
 after a dial under the sheet. Simulator UIKit typing, not physical keyboard proof."""
 import importlib.util
@@ -25,7 +26,8 @@ SHEET_TEST = "testSH1156SheetFieldsKeyboard"
 # Typed by the XCTest: after the click, after Select on and off, and after
 # Settings closed with no touch on the terminal (R7).
 EXPECTED = "clicked" + "released" + "settings"
-DISCARDED = "てすと"
+# Marked at the terminal when Settings opened over it: it arrives, first and once.
+COMPOSED = "てすと"
 
 
 def run(*args, **kwargs):
@@ -61,18 +63,18 @@ def validate(records, messages):
     if len(discarded) != 1:
         raise ValueError(f"expected one discard fixture record, got {len(discarded)}")
     fixture = discarded[0]
-    if fixture.get("marked") != DISCARDED or fixture.get("fenced") is not True:
-        raise ValueError(f"the fixture did not leave a discarded composition: {fixture}")
+    if fixture.get("marked") != COMPOSED:
+        raise ValueError(f"the fixture did not leave a composition: {fixture}")
     if fixture.get("drag_select") is not True or fixture.get("select_mode") is not False:
         raise ValueError(f"expected Start: Drag with Select off before the click: {fixture}")
     reasons = [r.get("reason") for r in records if r.get("kind") == "keyboard-request"]
     if "settings-close" not in reasons:
         raise ValueError(f"closing Settings did not ask for the keyboard: {reasons}")
     text = typed(messages)
-    if DISCARDED in text:
-        raise ValueError(f"the discarded composition reached the terminal: {text!r}")
-    if text != EXPECTED:
-        raise ValueError(f"letters after the click, Select off and Settings: expected {EXPECTED!r}, received {text!r}")
+    if text.count(COMPOSED) != 1:
+        raise ValueError(f"the composition arrived {text.count(COMPOSED)} times, not once: {text!r}")
+    if text != COMPOSED + EXPECTED:
+        raise ValueError(f"letters after the click, Select off and Settings: expected {COMPOSED + EXPECTED!r}, received {text!r}")
     print("SH1-156 PASS: letters after a pointer click, Select on/off and Settings close reached the peer", flush=True)
 
 

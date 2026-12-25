@@ -28,7 +28,6 @@ fn menu_edit_host_targets_selected_host(cx: &mut TestAppContext) {
     let (view, cx) = smoke(cx, "studio");
     cx.update(|window, cx| {
         view.update(cx, |this, cx| {
-            // Edit waits for the A6 fence over a live terminal (S2).
             this.terminal.live.connected = false;
             // Another saved host comes first; the menu must not pick it.
             this.setup.hosts = vec!["alpha".into(), "studio".into()];
@@ -41,7 +40,7 @@ fn menu_edit_host_targets_selected_host(cx: &mut TestAppContext) {
             // Edit opened the Hosts sheet (L7), which took the input.
             assert!(this.shell.hosts_sheet.visible());
             this.shell.hosts_sheet.close();
-            this.terminal_focus.focus(window, cx);
+            this.input_port.focus.focus(window, cx);
             this.terminal.reconnect.target = "alpha".into();
             this.native_command_action(&NativeCommand::named("host.edit"), window, cx);
             assert_eq!(this.shell.shortcuts.edit_host, None);
@@ -50,11 +49,10 @@ fn menu_edit_host_targets_selected_host(cx: &mut TestAppContext) {
     });
 }
 
-/// Review 50b7a636e68e4b17 SF3: with A6 in (L2b patch 02), Host › Edit is
-/// enabled over a live terminal, opens the Hosts sheet and hands it the
-/// keys, so typing goes to the sheet and not to the host.
+/// Host › Edit over a live terminal opens the Hosts sheet, which has the
+/// keys, so typing does not go to the host (review 50b7a636e68e4b17 SF3).
 #[gpui::test]
-fn edit_opens_the_fenced_hosts_sheet_over_a_live_terminal(cx: &mut TestAppContext) {
+fn edit_opens_the_hosts_sheet_over_a_live_terminal(cx: &mut TestAppContext) {
     let (view, cx) = smoke(cx, "studio");
     cx.update(|window, cx| {
         view.update(cx, |this, cx| {
@@ -64,8 +62,8 @@ fn edit_opens_the_fenced_hosts_sheet_over_a_live_terminal(cx: &mut TestAppContex
                 .into_iter()
                 .find(|e| e.item == MenuItemId::Host(HostMenuItem::Edit));
             assert!(
-                edit.is_some_and(|e| HOSTS_SHEET_FENCED && e.enabled && e.reason.is_none()),
-                "Edit is enabled once the sheet fences the terminal"
+                edit.is_some_and(|e| e.enabled && e.reason.is_none()),
+                "Edit is disabled over a live terminal"
             );
             let shown = this.current_menu_scope();
             let edit = MenuItemId::Host(HostMenuItem::Edit);
@@ -73,13 +71,8 @@ fn edit_opens_the_fenced_hosts_sheet_over_a_live_terminal(cx: &mut TestAppContex
                 .unwrap_or_else(|e| panic!("Edit over a live terminal: {e}"));
             assert!(this.shell.hosts_sheet.visible());
             assert_eq!(this.shell.shortcuts.edit_host.as_deref(), Some("studio"));
-            assert!(this.input_modal(), "the sheet fences the terminal");
-            assert!(!this.terminal_owns_text_input());
-            assert!(
-                !this.terminal_focus.is_focused(window),
-                "terminal kept focus"
-            );
-            assert!(this.focus.is_focused(window), "the sheet has no focus");
+            assert!(this.input_modal());
+            assert!(!this.terminal_has_keys(), "the terminal kept the keys");
         })
     });
 }

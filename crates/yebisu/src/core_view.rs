@@ -1,6 +1,7 @@
 use crate::{
     app::Smoke,
     core::{Command, SessionTarget},
+    input_target::Until,
     shell::HerdrKind,
     terminal_view::TerminalView,
 };
@@ -32,7 +33,7 @@ impl Smoke {
         if self.terminal.open {
             self.terminal.reconnect.target.clone()
         } else {
-            self.setup_input.text.trim().to_owned()
+            self.host_text().trim().to_owned()
         }
     }
 
@@ -71,7 +72,7 @@ impl Smoke {
         focus: Option<String>,
         cx: &mut Context<Self>,
     ) -> crate::Result<()> {
-        self.connect_core_target(
+        self.open_core_space(
             SessionTarget {
                 host,
                 name,
@@ -81,6 +82,20 @@ impl Smoke {
             },
             cx,
         )
+    }
+
+    /// `connect_core_target` for a space the person chose: what is typed
+    /// from here on is for the first terminal it shows.
+    pub(crate) fn open_core_space(
+        &mut self,
+        target: SessionTarget,
+        cx: &mut Context<Self>,
+    ) -> crate::Result<()> {
+        self.connect_core_target(target, cx)?;
+        self.terminal
+            .switch
+            .ask(Until::Frame, std::time::Instant::now());
+        Ok(())
     }
 
     pub(crate) fn connect_core_target(
@@ -111,11 +126,9 @@ impl Smoke {
         self.remember_connected_core();
         #[cfg(test)]
         if let Some(backend) = self.terminal.core_test_backend.take() {
-            return self.input_transition(|this| {
-                this.connect_core_using_inner(target, cx, move |_, _| Ok(backend))
-            });
+            return self.connect_core_using_inner(target, cx, move |_, _| Ok(backend));
         }
-        self.input_transition(|this| this.connect_core_using_inner(target, cx, dial_core))
+        self.connect_core_using_inner(target, cx, dial_core)
     }
 
     pub(crate) fn resume_hidden_core(
@@ -198,11 +211,9 @@ impl Smoke {
             expected_core_id: None,
             initial_doc_selection: None,
         };
-        let result = self.check_space_connection().and_then(|()| {
-            self.input_transition(|this| {
-                this.connect_core_using_inner(target, cx, move |host, _| connect(host))
-            })
-        });
+        let result = self
+            .check_space_connection()
+            .and_then(|()| self.connect_core_using_inner(target, cx, move |host, _| connect(host)));
         if let Err(error) = result {
             self.terminal.live.status = error.to_string();
             cx.notify();
@@ -224,20 +235,7 @@ impl Smoke {
         cx.notify();
         Ok(())
     }
-    /// Shared by the Detach control and its real-adapter regression.
-    pub(crate) fn detach_core_and_blur(
-        &mut self,
-        window: &mut gpui::Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.detach_core();
-        window.blur(cx);
-        cx.notify();
-    }
     pub(crate) fn detach_core(&mut self) {
-        self.input_transition(|this| this.detach_core_inner())
-    }
-    fn detach_core_inner(&mut self) {
         #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
         if let Some(qa) = crate::history_device::current() {
             match crate::history_device::arm_reconnect(&qa.launch_id) {
@@ -261,43 +259,9 @@ impl Smoke {
         self.terminal.reconnect.core_session_on_return = None;
         self.terminal.core.take();
         self.terminal.link.reset();
-        self.terminal.input.detach();
         self.terminal.live = crate::live::Live::default();
         self.terminal.live.status = "Detached · tap Reconnect to reattach".into();
-        self.terminal.needs_focus = false;
         self.sync_handoff();
-    }
-    pub(crate) fn paste_core(
-        &mut self,
-        destination: crate::terminal_input::Destination,
-        image_only: bool,
-        cx: &mut Context<Self>,
-    ) {
-        if self.new_space_open() {
-            return;
-        }
-        #[cfg(test)]
-        {
-            self.handoff.clipboard_reads += 1;
-        }
-        match crate::handoff_clipboard::read(image_only, cx) {
-            Ok(crate::handoff::Payload::Text(text)) if text.len() <= crate::handoff::TEXT_LIMIT => {
-                // Acquisition is bounded on the UI thread; mode-aware encoding
-                // and wire publication run in the same FIFO worker as keys.
-                self.send_terminal(crate::terminal_input::GeneratedInput {
-                    destination,
-                    event: sheprd_backend::ClientPaneInputEvent::Paste(text),
-                });
-                crate::qa_ax::core::count("pasted_texts");
-            }
-            Ok(payload @ crate::handoff::Payload::Image(_)) => self.start_core_image(payload, cx),
-            Ok(_) => {
-                self.terminal.live.status =
-                    "Herdr 2 paste needs text within the clipboard limit".into()
-            }
-            Err(error) => self.terminal.live.status = crate::core_paste_view::paste_error(error),
-        }
-        cx.notify();
     }
     pub(crate) fn core_command(&mut self, command: Command) {
         if let Err(error) = self.try_core_command(command) {
@@ -306,26 +270,27 @@ impl Smoke {
     }
 
     pub(crate) fn try_core_command(&mut self, command: Command) -> crate::Result<()> {
-        self.input_transition(|this| {
-            if this.input_modal() || this.new_space_open() || this.terminal.reconnect.suspended {
-                return Err(crate::Error::Ssh("Herdr 2 command unavailable".into()));
-            }
-            let core = this
-                .terminal
-                .core
-                .as_ref()
-                .ok_or_else(|| crate::Error::Ssh("Herdr 2 is not connected".into()))?;
-            core.invalidate_input();
-            this.terminal.input.detach();
-            this.handoff.cancel();
-            this.handoff.selection = None;
-            let sent = core.send(command);
-            // A Herdr 2 switch has no navigation to finish; restore now.
-            if sent.is_ok() {
-                this.terminal.restore_keys = true;
-            }
-            sent
-        })
+        if self.input_modal() || self.new_space_open() || self.terminal.reconnect.suspended {
+            return Err(crate::Error::Ssh("Herdr 2 command unavailable".into()));
+        }
+        let core = self
+            .terminal
+            .core
+            .as_ref()
+            .ok_or_else(|| crate::Error::Ssh("Herdr 2 is not connected".into()))?;
+        if command.moves() {
+            // What is typed from here on is for the terminal the worker shows
+            // for it.
+            let serial = core.request(command)?;
+            self.terminal
+                .switch
+                .ask(Until::Command(serial), std::time::Instant::now());
+        } else {
+            core.send(command)?;
+        }
+        self.handoff.cancel();
+        self.handoff.selection = None;
+        Ok(())
     }
 
     pub(crate) fn render_core_controls(&mut self, cx: &mut Context<Self>) -> AnyElement {
@@ -375,8 +340,9 @@ impl Smoke {
                 div()
                     .id("core-detach")
                     .child(crate::shell::herdr2_frame::panes::DETACH)
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.detach_core_and_blur(window, cx);
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.detach_core();
+                        cx.notify();
                     })),
             )
             .into_any_element()
@@ -398,15 +364,14 @@ impl TerminalView {
             .map(|core| core.retire_for_switch(&target))
             .unwrap_or_default();
         self.navigating = None;
+        self.switch.disconnected();
         let generation = self.link.reset_for_core();
         self.core_mode = true;
         self.reconnect.begin(target.host.clone());
         self.reconnect.core_session_on_return = None;
-        self.input.detach();
         self.live = crate::live::Live::default();
         self.size = None;
         self.open = true;
-        self.needs_focus = true;
         self.reconnect_pending = false;
         #[cfg(target_os = "ios")]
         let root = {

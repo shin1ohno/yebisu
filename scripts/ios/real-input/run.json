@@ -1,0 +1,5 @@
+{
+  "suite": "scripts/ios/real-input/suites/public.json",
+  "builds": {"new": "5d9b6c627a6b0af2d0cca1ab9a9aa144575336a2"},
+  "only": ""
+}

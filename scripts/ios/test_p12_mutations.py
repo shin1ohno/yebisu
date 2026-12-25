@@ -50,7 +50,6 @@ class Selection(unittest.TestCase):
 
     def test_an_extra_edit_file_selects_the_case(self):
         self.assertIn("M-F12-settings-close", self.module.select(["crates/yebisu/src/settings_sheet.rs"]))
-        self.assertIn("M-F5-close-press", self.module.select(["crates/yebisu/src/terminal_controls.rs"]))
 
     def test_rust_test_files_beside_the_source_select_its_cases(self):
         self.assertEqual(self.module.select(["crates/yebisu/src/native_menus_tests/palette_parity.rs"]),
@@ -84,13 +83,13 @@ class Selection(unittest.TestCase):
         # The B1 reproductions: before this rule each of these selected no case.
         for path, expected in (
             ("crates/yebisu/src/palette/tests/input.rs",
-             ["M-CLOSE-focus", "M-F5-escape", "M-F5-terminal-focus", "M-F3-navigate", "M-F4-duplicate", "M-F4-open",
-              "M-F12-settings-close", "M-F3-scroll", "M-F10-return"]),
-            ("crates/yebisu/src/action_tests.rs", ["M-F5-close-press"]),
+             ["M-F5-escape", "M-F5-terminal-focus", "M-F5-close-press", "M-F3-navigate", "M-F4-duplicate", "M-F4-open",
+              "M-F12-settings-close", "M-F3-scroll"]),
             ("crates/yebisu/src/native_menus_palette_tests.rs", ["M-F8-palette"]),
             ("scripts/ios/test_p12_oracle.py", ["M-P12-geometry-window"]),
-            # A test module named X_tests (input::hold_tests, SH1-420) away from input_tests.rs.
-            ("crates/yebisu/src/input_hold_tests.rs", ["M-SH1-420-off", "M-SH1-420-fence", "M-SH1-420-scope"]),
+            # The input port's tests of the terminal's place (SH1-420).
+            ("crates/yebisu/src/input_port/tests/gaps.rs", ["M-INPUT-frame-pending", "M-INPUT-link-down"]),
+            ("crates/yebisu/src/input_port/tests/switches.rs", ["M-INPUT-reach"]),
             ("crates/yebisu/src/native_menus_tests.rs",
              ["M-F8-palette", "availability", "duplicate-dispatch", "recognition-filter", "settings-availability",
               "effective-mask", "menu-focus", "M-E0"]),
@@ -99,12 +98,11 @@ class Selection(unittest.TestCase):
                 self.assertEqual(self.module.select([path]), expected)
 
     def test_a_shared_test_helper_selects_the_cases_whose_tests_use_it(self):
-        # Review M1 of PR #319: palette/tests/support.rs selected no case. Every palette::tests case,
-        # M-F8-palette (native_menus_palette_tests.rs calls crate::palette::tests::support::connected) and
-        # every input::hold_tests case (input_hold_tests.rs imports palette::tests::support, SH1-420) use it.
+        # Review M1 of PR #319: palette/tests/support.rs selected no case. Every palette::tests case and
+        # M-F8-palette (native_menus_palette_tests.rs calls crate::palette::tests::support::connected) use it.
         expected = [name for name, *_, test in self.module.CASES
-                    if test.startswith(("palette::tests::", "input::hold_tests::")) or name == "M-F8-palette"]
-        self.assertEqual(len(expected), 54)
+                    if test.startswith("palette::tests::") or name == "M-F8-palette"]
+        self.assertEqual(len(expected), 52)
         self.assertEqual(self.module.select(["crates/yebisu/src/palette/tests/support.rs"]), expected)
         self.assertEqual(self.module.select(["crates/yebisu/src/shell/host_menus_tests/support.rs"]),
                          ["menu-scope-host-space"])
@@ -296,7 +294,7 @@ class HeadChecked(FakeRun, unittest.TestCase):
 
     def test_the_two_cases_stay_head_checked(self):
         module = load()
-        self.assertEqual(module.HEAD_CHECKED, {"M-F11-stale-ticket", "M-F9-inline"})
+        self.assertEqual(module.HEAD_CHECKED, {"M-F11-answer", "M-F9-inline"})
         self.assertLessEqual(module.HEAD_CHECKED, {case[0] for case in module.CASES})
 
     def test_a_source_equal_to_head_runs_the_whole_order(self):
@@ -408,9 +406,9 @@ class PullRequestShards(unittest.TestCase):
 
     def test_seventeen_selected_cases_or_more_split_into_the_fewest_shards_of_sixteen_or_fewer(self):
         for files, size, matrix, sizes in (
-            (("palette/controller.rs",), 17, "[1,2]", [16, 1]),
+            (("palette/controller.rs", "palette.rs"), 19, "[1,2]", [16, 3]),
             (("actions.rs", "app.rs"), 17, "[1,2]", [12, 5]),
-            (("palette/tests/support.rs",), 54, "[1,2,3,4]", [15, 13, 13, 13]),
+            (("palette/tests/support.rs",), 52, "[1,2,3,4]", [16, 12, 12, 12]),
             (("mock_peer.rs",), 62, "[1,2,3,4]", [16, 16, 15, 15]),
             (("qa_ax_peer.rs",), 63, "[1,2,3,4]", [16, 16, 16, 15]),
         ):
@@ -425,9 +423,10 @@ class PullRequestShards(unittest.TestCase):
                 self.assertEqual([len(part) for part in self.partition(self.module.CASES[:size])], sizes)
 
     def test_the_count_is_the_fewest_whose_largest_shard_holds_sixteen_or_fewer(self):
-        # 32 cases fit two shards of 16; 33 do not, and 54 (palette/tests/support.rs) need four, not three.
+        # 32 cases fit two shards of 16; 33 do not, and 52 (palette/tests/support.rs) need four, not three.
         for cases in (self.module.CASES[:17], self.module.CASES[:32], self.module.CASES[:33],
-                      self.module.CASES[:40], self.cases("palette/tests/support.rs"), self.cases("palette/controller.rs")):
+                      self.module.CASES[:40], self.cases("palette/tests/support.rs"),
+                      self.cases("palette/controller.rs", "palette.rs")):
             with self.subTest(size=len(cases)):
                 count = self.module.shard_count(cases)
                 largest = lambda n: max(len(self.module.shard(cases, index, n)) for index in range(1, n + 1))
@@ -540,8 +539,8 @@ class ShardedPartialVerdict(unittest.TestCase):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
-        # palette/controller.rs selects 17 cases: two shards, 16 and 1.
-        self.selected = self.module.select(["crates/yebisu/src/palette/controller.rs"])
+        # palette/controller.rs and palette.rs select 19 cases: two shards, 16 and 3.
+        self.selected = self.module.select(["crates/yebisu/src/palette/controller.rs", "crates/yebisu/src/palette.rs"])
         cases = [case for case in self.module.CASES if case[0] in self.selected]
         self.matrix = json.loads(main(self.module, "--shards", *self.selected))
         self.assertEqual(self.matrix, [1, 2])
@@ -568,7 +567,7 @@ class ShardedPartialVerdict(unittest.TestCase):
 
     def test_two_complete_shards_of_the_selection_pass(self):
         self.write(self.shards)
-        self.assertIn("all 17 expected cases killed and restored exactly once", self.check())
+        self.assertIn("all 19 expected cases killed and restored exactly once", self.check())
 
     def test_a_cancelled_shard_fails(self):
         self.write(self.shards[:1])

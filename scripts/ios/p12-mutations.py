@@ -35,13 +35,13 @@ CASES = [
     ("core-frame-count", "qa_ax_peer.rs", "        self.inputs += 1;",
      "        self.inputs += 2;",
      "qa_ax::peer::tests::core_data_frames_count_once_and_preserve_paste_receipts"),
-    ("M-F10-offset", "palette/field.rs", "Some(Bounds::new(bounds.origin, size(px(1.), px(20.))))",
-     "Some(Bounds::new(point(px(0.), px(0.)), size(px(1.), px(20.))))",
+    ("M-F10-offset", "input_port/field_paint.rs", "        let drawn = Bounds::new(bounds.origin - point(scrolled, px(0.)), bounds.size);",
+     "        let drawn = Bounds::new(point(-scrolled, px(0.)), bounds.size);",
      "palette::tests::field::composition_bounds_follow_the_painted_field_after_resize"),
-    # Observable equivalent of sharing the field's query with terminal composition.
+    # The query typed into the terminal under the palette as well.
     ("M-F10-shared-buffer", "palette/controller.rs",
-     "                    let query = field.read(cx).query().map(str::to_owned);",
-     "                    let query = field.read(cx).query().map(str::to_owned);\n                    if let Some(text) = &query { this.terminal.input.composition.text = text.clone(); }",
+     "            FieldEvent::Changed => {\n                let rows = self.palette_catalog();",
+     "            FieldEvent::Changed => {\n                let text = self.palette_query().to_owned();\n                if let yebisu_input::Dest::Live(to) | yebisu_input::Dest::Pending(to) = self.shown_terminal().dest {\n                    let _ = self.send_input(&to, sheprd_client::protocol::ClientPaneInputEvent::TextCommit(text));\n                }\n                let rows = self.palette_catalog();",
      "palette::tests::field::native_insert_updates_results_without_keydown"),
     ("M-F7-height", "palette/view.rs", "            .debug_selector(move || format!(\"palette-row-{name}\"))\n            .min_h(px(metric::TOUCH))",
      "            .debug_selector(move || format!(\"palette-row-{name}\"))\n            .min_h(px(36.))",
@@ -49,15 +49,14 @@ CASES = [
     ("M-F8-palette", "palette/controller.rs", "                sidebar_forced: self.chrome_state().sidebar_forced,\n            },\n        )",
      "                sidebar_forced: self.chrome_state().sidebar_forced,\n            },\n        ).into_iter().map(|mut row| { row.available = true; row }).collect()",
      "native_menus::tests::palette_parity::menu_settings_palette_share_command_availability_on_both_hosts"),
-    ("M-F11-owner", "palette/retirement.rs", "            && retiring.owner == self.palette_owner()\n", "",
-     "palette::tests::retirement::retired_field_rejects_callbacks_until_owner_acknowledges"),
-    ("M-F11-stale-ticket", "input_retirement.rs",
-     "        self.retirement.pending.as_ref() == Some(ticket)\n"
-     "            && ticket.owner == self.retirement_owner(ticket.local_palette())",
-     "        let _ = ticket; true",
-     "palette::tests::retirement::stale_ticket_is_rejected_by_native_retirement_callbacks"),
-    ("M-F11-schedule", "palette/controller.rs", "                self.retire_palette_in_window(cx);\n                self.terminal.restore_keys = true;",
-     "                self.retire_palette_in_window(cx);", "palette::tests::lifecycle::inactive_palette_defers_restore_until_the_terminal_is_ready"),
+    ("M-F11-owner", "palette.rs", "            (was, asked) => was == asked && self.target == now.target,",
+     "            (was, asked) => was == asked,",
+     "palette::tests::owner::the_owner_is_the_terminal_and_what_answers_the_switch_to_it"),
+    ("M-F11-answer", "palette.rs", "            (Some(_), None) => true,\n",
+     "            (Some(_), None) => false,\n",
+     "palette::tests::owner::the_owner_is_the_terminal_and_what_answers_the_switch_to_it"),
+    ("M-F11-ends", "palette/controller.rs", "        let ended = session.ended || !session.owner.holds(&owner);",
+     "        let ended = session.ended;", "palette::tests::lifecycle::another_terminal_under_the_palette_ends_it_without_closing_it"),
     ("availability", "actions.rs", "                available,", "                available: true,",
      "native_menus::tests::recognition_survives_capability_loss_but_preserves_policy_exclusions"),
     ("duplicate-dispatch", "native_menus.rs",
@@ -90,9 +89,9 @@ CASES = [
     # D1 option A: each entry reaches a painted palette on both hosts.
     ("M-E0", "native_menus.rs", "self.toggle_palette_from(window, cx, crate::palette::Entry::Menu)",
      "Ok(())", "palette::tests::entry_points::native_menu_opens_visible_palette_on_both_hosts"),
-    ("M-E1", "terminal_controls.rs", "        if app_palette_key\n", "        if app_palette_key && (self.actions.herdr_prefix || event.keystroke.key != \"p\")\n",
+    ("M-E1", "input_port/keymap.rs", "            && is_palette_chord(key)\n        {", "            && is_palette_chord(key)\n            && (self.herdr_style || key.key != \"p\")\n        {",
      "palette::tests::entry_points::ipad_command_shift_p_opens_visible_palette_on_both_hosts"),
-    ("M-E2", "terminal_controls.rs", "        if app_palette_key\n", "        if app_palette_key && (!self.actions.herdr_prefix || event.keystroke.key != \"p\")\n",
+    ("M-E2", "input_port/keymap.rs", "            && is_palette_chord(key)\n        {", "            && is_palette_chord(key)\n            && (!self.herdr_style || key.key != \"p\")\n        {",
      "palette::tests::entry_points::prefix_command_shift_p_opens_visible_palette_on_both_hosts"),
     ("M-E3-item", "shell/overflow_menu.rs", "                reconnect,\n                entry(OverflowItem::CommandPalette, true, NOT_CONNECTED),\n                entry(OverflowItem::Detach, online, NOT_CONNECTED),",
      "                reconnect,\n                entry(OverflowItem::Detach, online, NOT_CONNECTED),",
@@ -101,7 +100,7 @@ CASES = [
      "Ok(())", "palette::tests::entry_points::overflow_opens_visible_palette_on_both_hosts"),
     ("M-E4", "shell/status_bar.rs", "this.toggle_palette_from(\n                                    window,\n                                    cx,\n                                    crate::palette::Entry::Status,\n                                )",
      "Ok::<(), crate::Error>(())", "palette::tests::entry_points::status_bar_path_opens_visible_palette_on_both_hosts"),
-    ("M-E5", "terminal_controls.rs", "        if app_palette_key\n", "        if app_palette_key && (!self.actions.herdr_prefix || event.keystroke.key != \"/\")\n",
+    ("M-E5", "input_port/keymap.rs", "            && is_palette_chord(key)\n        {", "            && is_palette_chord(key)\n            && (!self.herdr_style || key.key != \"/\")\n        {",
      "palette::tests::entry_points::command_slash_follows_owner_decision_on_both_hosts"),
     ("M-H2", "app.rs", ".children(self.render_palette(window, cx))",
      ".children((!self.terminal.core_mode).then(|| self.render_palette(window, cx)).flatten())",
@@ -112,31 +111,31 @@ CASES = [
     ("M-STATE-paint", "palette/view.rs", "        let session = self.actions.palette.session.as_ref()?;",
      "        return None;\n        let session = self.actions.palette.session.as_ref()?;",
      "palette::tests::lifecycle::every_open_session_is_painted_or_retired"),
-    ("M-STATE-owner", "palette/controller.rs", "        let invalid = session.owner != self.palette_owner()\n            || !self.terminal.open",
-     "        let invalid = !self.terminal.open", "palette::tests::lifecycle::every_open_session_is_painted_or_retired"),
-    ("M-STATE-modal", "palette/controller.rs", "            || self.input_modal()\n            || self.find.is_some()\n            || self.search_open()",
-     "            || self.find.is_some()\n            || self.search_open()", "palette::tests::lifecycle::every_open_session_is_painted_or_retired"),
-    ("M-CLOSE-session", "palette/controller.rs", "        self.actions.palette.retire();\n        self.terminal.input.fence();",
-     "        self.terminal.input.fence();", "palette::tests::view::outside_and_close_button_retire_palette"),
-    ("M-CLOSE-focus", "palette/controller.rs", "        self.terminal.restore_keys = true;\n        self.restore_terminal_keys(window, cx, \"palette-close\");",
-     "        cx.notify();", "palette::tests::input::escape_restores_terminal_for_a_fresh_input"),
-    ("M-F5-escape", "palette/controller.rs", "                    this.close_palette_for(window, cx, \"keyboard\");",
-     "                    cx.notify();", "palette::tests::input::escape_restores_terminal_for_a_fresh_input"),
-    ("M-F5-terminal-focus", "palette/controller.rs", "                    this.close_palette_for(window, cx, \"keyboard\");",
-     "                    if this.terminal_focus.is_focused(window) { this.close_palette_for(window, cx, \"keyboard\"); }",
+    ("M-STATE-owner", "palette/controller.rs", "            session.ended = ended;\n", "            let _ = ended;\n",
+     "palette::tests::lifecycle::another_terminal_under_the_palette_ends_it_without_closing_it"),
+    ("M-STATE-modal", "palette/controller.rs", "            self.input_modal() || self.find_asked()", "            self.find_asked()",
+     "palette::tests::lifecycle::every_open_session_is_painted_or_retired"),
+    ("M-CLOSE-session", "palette/controller.rs", "        self.actions.palette.retire();\n        self.sync_input(Some(window), cx);",
+     "        self.sync_input(Some(window), cx);", "palette::tests::view::outside_and_close_button_retire_palette"),
+    ("M-CLOSE-reason", "palette/controller.rs", "        self.actions.palette.last_close = Some(reason);\n", "        let _ = reason;\n",
+     "palette::tests::keyboard_requests::each_close_path_requests_the_keyboard_once_on_both_hosts"),
+    ("M-F5-escape", "palette/controller.rs", "            FieldEvent::Cancel => self.close_palette_for(window, cx, \"keyboard\"),",
+     "            FieldEvent::Cancel => {}", "palette::tests::input::escape_restores_terminal_for_a_fresh_input"),
+    ("M-F5-terminal-focus", "palette/controller.rs", "            FieldEvent::Cancel => self.close_palette_for(window, cx, \"keyboard\"),",
+     "            FieldEvent::Cancel if self.terminal_has_keys() => self.close_palette_for(window, cx, \"keyboard\"),\n            FieldEvent::Cancel => {}",
      "palette::tests::input::escape_restores_terminal_for_a_fresh_input"),
-    ("M-F5-close-press", "palette/controller.rs",
-     "        self.actions.palette.retire();\n        self.terminal.input.fence();\n        self.retirement.reason = Some(\"Text input paused · retiring palette keyboard\");",
-     "        self.actions.palette.retire();\n        if !self.actions.consumed.contains(\"escape\") { self.terminal.input.fence(); self.retirement.reason = Some(\"Text input paused · retiring palette keyboard\"); }",
-     "actions::tests::palette_escape_press_repeats_and_release_send_nothing"),
-    ("M-F9-small", "palette/controller.rs", "            || width < 192.\n            || height < 252.;",
-     ";", "palette::tests::lifecycle::unusable_viewport_retires_session"),
+    ("M-F5-close-press", "palette/controller.rs", "            FieldEvent::Cancel => self.close_palette_for(window, cx, \"keyboard\"),",
+     "            FieldEvent::Cancel => {\n                self.close_palette_for(window, cx, \"keyboard\");\n                let escape = yebisu_input::Stroke { key: \"escape\".into(), mods: yebisu_input::Mods::NONE, text: None };\n                self.tap_key(&escape, window, cx);\n            }",
+     "palette::tests::input::escape_restores_terminal_for_a_fresh_input"),
+    ("M-F9-small", "palette/controller.rs", "        if covered || !self.terminal.open {",
+     "        let small = self.palette_usable_viewport(window).3 < 252.;\n        if small || covered || !self.terminal.open {",
+     "palette::tests::lifecycle::a_small_window_keeps_the_palette"),
     ("M-F2-fold", "palette/model.rs", "            if usize::from(*number) + members.len() == 10 {",
      "            if false && usize::from(*number) + members.len() == 10 {", "palette::tests::model::browse_groups_and_missing_tabs"),
-    ("M-F3-navigate", "palette/controller.rs", "Event::Navigate(backward) => this.navigate_palette(*backward, cx),",
-     "Event::Navigate(_backward) => {},", "palette::tests::input::arrows_wrap_and_scroll_selection"),
-    ("M-F1-changed", "palette/controller.rs", "                Event::Changed => {",
-     "                Event::Changed => { return;", "palette::tests::field::native_insert_updates_results_without_keydown"),
+    ("M-F3-navigate", "palette/controller.rs", "            FieldEvent::Up => self.navigate_palette(true),",
+     "            FieldEvent::Up => {}", "palette::tests::input::arrows_wrap_and_scroll_selection"),
+    ("M-F1-changed", "palette/controller.rs", "                    session.scroll.scroll_to_item(0);\n                    session.notice = None;",
+     "                    session.scroll.scroll_to_item(0);", "palette::tests::field::native_insert_updates_results_without_keydown"),
     ("M-F4-duplicate", "palette/controller.rs", "            match self.run_command(command, cx) {",
      "            match { let _ = self.run_command(command, cx); self.run_command(command, cx) } {",
      "palette::tests::input::return_runs_local_command_once_and_closes"),
@@ -146,7 +145,7 @@ CASES = [
      "                        cx.notify();", "palette::tests::view::outside_and_close_button_retire_palette"),
     ("M-F6-inside", "palette/view.rs", "            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())\n",
      "", "palette::tests::view::outside_and_close_button_retire_palette"),
-    ("M-F9-height", "palette/view.rs", "        let max_height = (usable_height - 32.).min(780.);",
+    ("M-F9-height", "palette/view.rs", "        let max_height = (usable_height - 2. * margin).clamp(0., 780.);",
      "        let max_height = 780.;", "palette::tests::view::palette_controls_remain_inside_usable_viewport"),
     # The removed inline palette list reserved 200 px (base action_view.rs:72).
     ("M-F9-inline", "terminal_view.rs",
@@ -157,8 +156,8 @@ CASES = [
      "    let total = commands.clone().filter(|row| row.available).count();",
      "palette::tests::model::available_total_uses_unfiltered_catalog"),
     ("M-F12-settings-close", "palette/view.rs",
-     "                                this.retire_palette_in_window(cx);\n                                this.actions.palette.last_close = Some(\"settings\");",
-     "                                this.actions.palette.last_close = Some(\"settings\");",
+     "                            this.actions.palette.retire();\n                            this.actions.palette.last_close = Some(\"settings\");",
+     "                            this.actions.palette.last_close = Some(\"settings\");",
      "palette::tests::input::settings_footer_transfers_focus_to_input_page"),
     ("M-F1-rank", "palette/model.rs", "std::cmp::Reverse(*score)", "*score",
      "palette::tests::model::rank_matches_like_a"),
@@ -174,56 +173,31 @@ CASES = [
      "        let shortcuts = actions::presentation::shortcut_labels(&self.terminal, &self.actions, row);",
      "        let shortcuts = vec![String::from(\"ctrl+b c\")];",
      "palette::tests::view::palette_paints_loaded_host_shortcut_on_both_hosts"),
-    ("M-F10-return", "palette/field.rs", "        } else if key == \"enter\" && self.input.marked.is_none() {",
-     "        } else if key == \"enter\" {", "palette::tests::input::marked_keys_do_not_activate_or_leak"),
+    ("M-F11-host", "palette.rs", "        same && self.host == now.host && self.selection == now.selection",
+     "        same && self.selection == now.selection",
+     "palette::tests::owner::the_owner_is_the_terminal_and_what_answers_the_switch_to_it"),
     # SH1-157 L6 (plan v2 7.11, S-10): Host / Space picks compare the shown
     # host and space with the current ones.
     ("menu-scope-host-space", "shell/host_menus.rs",
      "        && shown.host == current.host\n        && (shown.space.is_none() || shown.space == current.space)\n",
      "        && true\n        && true\n",
      "shell::host_menus::tests::scope::host_menu_item_refused_after_host_switch"),
-    # SH1-420 (option A1): a frame pending on a live connection keeps the
-    # native text input, never over a fence, and only while one is pending.
-    ("M-SH1-420-off", "input.rs",
-     "        let hold = crate::terminal_input::frame_pending(&self.terminal.live)\n",
-     "        let hold = false && crate::terminal_input::frame_pending(&self.terminal.live)\n",
-     "input::hold_tests::a_boot_mismatch_keeps_native_text_input_on_a_live_connection"),
-    ("M-SH1-420-fence", "input.rs",
-     "        let hold = crate::terminal_input::frame_pending(&self.terminal.live)\n"
-     "            && !self.terminal.input.requires_gesture()\n",
-     "        let hold = crate::terminal_input::frame_pending(&self.terminal.live)\n",
-     "input::hold_tests::a_composition_cut_by_the_gap_fences_and_releases_as_before"),
-    ("M-SH1-420-scope", "terminal_input.rs",
-     "pub(crate) fn frame_pending(live: &Live) -> bool {\n"
-     "    live.connected\n"
-     "        && live.version_mismatch.get().is_none()\n"
-     "        && live\n"
-     "            .snapshot\n"
-     "            .as_ref()\n"
-     "            .is_some_and(|snapshot| snapshot.focused_pane_id.is_some())\n"
-     "        && match (live.snapshot.as_ref(), live.surface.as_ref()) {\n"
-     "            (Some(snapshot), Some(surface)) => !crate::live::coherent(snapshot, surface),\n"
-     "            _ => true,\n"
-     "        }\n"
-     "}\n",
-     "pub(crate) fn frame_pending(live: &Live) -> bool {\n    live.connected\n}\n",
-     "input::hold_tests::herdr2_with_no_tabs_releases_native_input"),
+    # SH1-420 in the input port (docs/input-core.md, "The place"): a frame that
+    # is on its way is waited for, a terminal that was left still gets what was
+    # typed for it, and a link that ended takes nothing.
+    ("M-INPUT-frame-pending", "input_target/dest.rs", "        Some((target, _)) => Dest::Pending(target),",
+     "        Some(_) => Dest::Gone,",
+     "input_port::tests::gaps::text_typed_while_a_frame_is_on_the_way_arrives_after_it"),
+    ("M-INPUT-reach", "input_target/dest.rs", "        all.reach.extend(Reach::of(live).targets(generation));\n",
+     "        let _ = (live, generation);\n",
+     "input_port::tests::switches::a_composition_goes_where_it_was_begun"),
+    ("M-INPUT-link-down", "input_target/dest.rs", "    if !live.link_up() {\n        return None;\n    }\n", "",
+     "input_port::tests::gaps::a_connection_that_ends_refuses_aloud_and_gives_up_the_keyboard"),
 ]
 
 EXTRA_EDITS = {
-    "M-F5-close-press": [
-        ("terminal_controls.rs",
-         "        if event.is_held && self.actions.consumed.contains(&event.keystroke.key) {",
-         "        if event.is_held && event.keystroke.key != \"escape\" && self.actions.consumed.contains(&event.keystroke.key) {"),
-        ("terminal_controls.rs",
-         "        if self.actions.palette.retiring.is_some()\n            && (self.terminal.input.requires_gesture() || self.retirement.reason.is_some())",
-         "        if event.keystroke.key != \"escape\" && self.actions.palette.retiring.is_some()\n            && (self.terminal.input.requires_gesture() || self.retirement.reason.is_some())"),
-    ],
     "M-F12-settings-close": [
         ("settings_sheet.rs", "        self.actions.palette.retire();\n", ""),
-        ("palette/controller.rs",
-         "    pub(crate) fn retire_palette_in_window(&mut self, cx: &mut Context<Self>) {\n",
-         "    pub(crate) fn retire_palette_in_window(&mut self, cx: &mut Context<Self>) {\n        if self.settings_modal { return; }\n"),
     ],
 }
 
@@ -406,7 +380,7 @@ def intended_failure(test, code, output):
 
 
 # Cases whose source must equal HEAD before the mutation and after the restore.
-HEAD_CHECKED = {"M-F11-stale-ticket", "M-F9-inline"}
+HEAD_CHECKED = {"M-F11-answer", "M-F9-inline"}
 
 
 def head_bytes(filename):

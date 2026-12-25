@@ -1,0 +1,23 @@
+{
+  "format": 1,
+  "name": "first",
+  "about": "The smallest proof that keys reach the app and bytes reach the host.",
+  "scenarios": [
+    {
+      "id": "ja.terminal.nihon",
+      "about": "Japanese: type the readings of a word, commit it with Return.",
+      "language": "ja",
+      "surface": "terminal",
+      "steps": ["type:nihonn", "press:return", "lift:return"],
+      "expect": {"terminals": {"A": [{"one-of": ["にほん", "日本"]}]}}
+    },
+    {
+      "id": "en.terminal.hello",
+      "about": "English: a line and Return.",
+      "language": "en",
+      "surface": "terminal",
+      "steps": ["type:hello", "key:return"],
+      "expect": {"terminals": {"A": ["hello", {"key": "return"}]}}
+    }
+  ]
+}

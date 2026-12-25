@@ -45,7 +45,7 @@ ONE_SELECTOR_PATHS = (
     "crates/yebisu/src/actions_tests.rs", "crates/yebisu/src/actions_tests/mask.rs", "crates/yebisu/src/actionsx.rs",
     "crates/yebisu/src/app.rs", "crates/yebisu/src/core/paste.rs", "crates/yebisu/src/core/screen.rs",
     "crates/yebisu/src/core/screening.rs", "crates/yebisu/src/find/search.rs", "crates/yebisu/src/mock_peer.rs",
-    "crates/yebisu/src/native_menus.rs", "crates/yebisu/src/palette/controller.rs",
+    "crates/yebisu/src/native_menus.rs", "crates/yebisu/src/palette.rs", "crates/yebisu/src/palette/controller.rs",
     "crates/yebisu/src/palette/controller_testsx.rs", "crates/yebisu/src/palette/model.rs",
     "crates/yebisu/src/palette/tests/input.rs", "crates/yebisu/src/palette/tests/support.rs",
     "crates/yebisu/src/palette/view.rs", "crates/yebisu/src/qa_ax_peer.rs", "crates/yebisu/src/settings_sheet.rs",
@@ -297,8 +297,7 @@ class P12SelectionTests(unittest.TestCase):
                     if "palette/controller.rs" in (filename, *extra)]
         primary = [name for name, filename, _ in p12_cases() if filename == "palette/controller.rs"]
         self.assertEqual(len(primary), 16, "positive control: palette/controller.rs holds 16 cases")
-        # M-F12-settings-close mutates palette/view.rs and also edits palette/controller.rs (EXTRA_EDITS).
-        self.assertEqual(sorted(set(expected) - set(primary)), ["M-F12-settings-close"])
+        self.assertEqual(expected, primary)
         selected, cases = p12_selection("pull_request", ["crates/yebisu/src/palette/controller.rs"])
         self.assertEqual((selected, cases.split()), ("true", expected))
 
@@ -324,8 +323,8 @@ class P12SelectionTests(unittest.TestCase):
         """Review B1 of PR #319: a diff of only the file that defines a case's named test runs the case."""
         for path, p12, layout in (
             ("crates/yebisu/src/palette/tests/input.rs",
-             "M-CLOSE-focus M-F5-escape M-F5-terminal-focus M-F3-navigate M-F4-duplicate M-F4-open "
-             "M-F12-settings-close M-F3-scroll M-F10-return", None),
+             "M-F5-escape M-F5-terminal-focus M-F5-close-press M-F3-navigate M-F4-duplicate M-F4-open "
+             "M-F12-settings-close M-F3-scroll", None),
             ("scripts/ios/test_p12_oracle.py", "M-P12-geometry-window", None),
             ("crates/yebisu/src/layout/tests/minimum.rs", None, "minimum-206"),
             ("crates/yebisu/src/palette/tests/model.rs",
@@ -356,8 +355,8 @@ class P12SelectionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             outputs, _ = filter_outputs("pull_request", ["crates/yebisu/src/palette/tests/support.rs"], tmp)
         self.assertEqual(outputs["p12-mutations"], "true")
-        # 50 palette::tests cases, M-F8-palette and the three input::hold_tests cases (SH1-420).
-        self.assertEqual(len(outputs["p12-cases"].split()), 54)
+        # 51 palette::tests cases and M-F8-palette.
+        self.assertEqual(len(outputs["p12-cases"].split()), 52)
         self.assertIn("M-F8-palette", outputs["p12-cases"].split())
         self.assertEqual((outputs["layout-mutations"], outputs["layout-cases"]), ("true", "l6-catalog-filter"))
 
@@ -406,7 +405,7 @@ class P12ShardTests(unittest.TestCase):
     def test_a_pull_request_selecting_sixteen_cases_or_fewer_is_one_job(self):
         """Owner decision 2026-12-05: the threshold is 16 cases, one shard's share of a full run."""
         for paths, size in ((["crates/yebisu/src/app.rs", "crates/yebisu/src/palette/model.rs"], 16),
-                            (["crates/yebisu/src/palette/view.rs", "crates/yebisu/src/palette/tests/input.rs"], 16),
+                            (["crates/yebisu/src/palette/view.rs", "crates/yebisu/src/palette/tests/input.rs"], 15),
                             (["crates/yebisu/src/app.rs"], 12)):
             with self.subTest(paths=paths):
                 outputs = self.outputs("pull_request", paths)
@@ -415,12 +414,13 @@ class P12ShardTests(unittest.TestCase):
 
     def test_a_pull_request_selecting_more_than_sixteen_cases_is_sharded(self):
         """Owner decision 2026-12-05: above 16 cases, the fewest file-based shards (at most four) of 16 or fewer."""
-        for paths, size, shards in ((["crates/yebisu/src/palette/controller.rs"], 17, "[1,2]"),
+        for paths, size, shards in ((["crates/yebisu/src/palette/controller.rs", "crates/yebisu/src/palette.rs"], 19,
+                                     "[1,2]"),
                                     (["crates/yebisu/src/actions.rs", "crates/yebisu/src/app.rs"], 17, "[1,2]"),
                                     # Review M1 of PR #322: the whitelist's three-shard entry, from a real selection.
                                     (["crates/yebisu/src/palette/controller.rs", "crates/yebisu/src/app.rs",
                                       "crates/yebisu/src/palette/view.rs"], 36, "[1,2,3]"),
-                                    (["crates/yebisu/src/palette/tests/support.rs"], 54, "[1,2,3,4]"),
+                                    (["crates/yebisu/src/palette/tests/support.rs"], 52, "[1,2,3,4]"),
                                     (["crates/yebisu/src/mock_peer.rs"], 62, "[1,2,3,4]"),
                                     (["crates/yebisu/src/qa_ax_peer.rs"], 63, "[1,2,3,4]")):
             with self.subTest(paths=paths), tempfile.TemporaryDirectory() as tmp:

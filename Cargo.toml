@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/yebisu", "crates/yebisu-et"]
+members = ["crates/yebisu", "crates/yebisu-et", "crates/yebisu-input", "crates/yebisu-input-lab"]
 resolver = "2"
 
 [workspace.package]
@@ -26,6 +26,7 @@ yebisu-mod-renderer = { git = "https://github.com/shin1ohno/yebisu-modhost", rev
 yebisu-mod-wire = { git = "https://github.com/shin1ohno/yebisu-modhost", rev = "eaa462b792a0a493277da78ddab531ed95166957" }
 image = { version = "0.25.10", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
 serde_json = "1"
+unicode-segmentation = "1.13"
 unicode-width = "0.2"
 thiserror = "2"
 tracing = "0.1"

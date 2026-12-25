@@ -101,7 +101,7 @@ fn t3_an_active_selection_keeps_the_edit_bar_as_its_menu(cx: &mut TestAppContext
     finger(cx, word);
     finger(cx, word);
     let before = view.update(cx, |this, _| {
-        assert!(this.handoff.blocks_input(), "the double tap did not select");
+        assert!(this.handoff.is_selecting(), "the double tap did not select");
         this.handoff.selection.as_ref().and_then(|s| s.text())
     });
     let at = target(&view, cx, "plain");
@@ -133,7 +133,7 @@ fn t3_a_passive_highlight_allows_the_card_and_stays(cx: &mut TestAppContext) {
     finger(cx, word);
     view.update(cx, |this, _| {
         assert!(this.handoff.passive_highlight, "no passive highlight");
-        assert!(!this.handoff.blocks_input());
+        assert!(!this.handoff.is_selecting());
     });
     let shown = show(&view, cx, "plain");
     assert_eq!(shown.ready_target(), Some(qa::PLAIN));
@@ -553,9 +553,13 @@ fn t7_inactive_scene(cx: &mut TestAppContext) {
     assert_eq!(cx.opened_url(), None);
 }
 
+/// The search is asked for and waits for a busy reader.
 #[gpui::test]
 fn t7_find(cx: &mut TestAppContext) {
-    revoked_by(cx, "find", |this, _| this.find_handoff.paused = true);
+    revoked_by(cx, "find", |this, _| {
+        this.find_open_retry = Some(this.find_open_target());
+        assert!(this.find_asked());
+    });
 }
 
 #[gpui::test]

@@ -3,7 +3,7 @@ use super::{DEFAULTS, Fallback, MAX_BYTES, Prefix, Profile, Route, matches, ui_k
 use crate::{
     app::Smoke, live::Live, settings_pages::Page, setup::Setup, terminal_view::TerminalView,
 };
-use gpui::{Context, KeyDownEvent, Keystroke};
+use gpui::{Context, Keystroke};
 use sheprd_commands::Command;
 use std::sync::{
     Arc, Mutex, Weak,
@@ -76,7 +76,6 @@ pub(crate) struct HostKeys {
     pending: Option<Pending>,
     result: Option<Result<Profile, Fallback>>,
     prefix: Prefix,
-    press_owner: Option<(u64, u64, u64)>,
 }
 
 impl HostKeys {
@@ -195,7 +194,6 @@ impl HostKeys {
 
     pub(crate) fn clear_press(&mut self) {
         self.prefix.clear();
-        self.press_owner = None;
     }
 
     /// The host's first Herdr prefix (its `[keys].prefix`, or Herdr's
@@ -212,36 +210,27 @@ impl HostKeys {
         self.prefix.armed.is_some()
     }
 
+    /// What `key`, a fresh press at the terminal, means for the Herdr key
+    /// bindings. The input core ends a prefix when the place changes.
     pub(crate) fn route(
         &mut self,
         terminal: &TerminalView,
-        selection: u64,
         enabled: bool,
         server: bool,
-        event: &KeyDownEvent,
+        key: &Keystroke,
     ) -> Route {
         if !enabled || !connected(terminal) {
             self.clear_press();
             return Route::Native;
         }
         let current = self.current(terminal);
-        let owner = (
-            selection,
-            terminal.link.generation,
-            terminal.input.retirement_revision(),
-        );
-        if self.press_owner != Some(owner) {
-            self.prefix.clear();
-        }
-        self.press_owner = Some(owner);
         let prefixes = if current && let Some(Ok(profile)) = &self.result {
             profile
         } else {
             &DEFAULTS
         };
         let profile = if server { prefixes } else { &DEFAULTS };
-        self.prefix
-            .route(profile, prefixes, &event.keystroke, event.is_held)
+        self.prefix.route(profile, prefixes, key)
     }
 
     fn poll(&mut self, terminal: &TerminalView, needed: bool, cx: &mut Context<Smoke>) {

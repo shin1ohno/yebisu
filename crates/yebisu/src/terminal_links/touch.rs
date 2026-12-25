@@ -165,9 +165,9 @@ impl Smoke {
             Blocker::Disconnected
         } else if window.is_some_and(|window| !window.is_window_active()) {
             Blocker::Inactive
-        } else if self.handoff.blocks_input() {
+        } else if self.handoff.is_selecting() {
             Blocker::Selecting
-        } else if self.find.is_some() || self.find_handoff.paused {
+        } else if self.find_asked() {
             Blocker::Find
         } else if self.shell.panes.close.is_some() || self.shell.panes.resize.is_some() {
             Blocker::PaneControls
@@ -175,7 +175,7 @@ impl Smoke {
             Blocker::Sheet
         } else if self.actions.palette.is_open() {
             Blocker::Palette
-        } else if self.native_field_open() {
+        } else if self.search_open() || self.rename_open() {
             Blocker::Field
         } else if self.terminal.navigating.is_some() {
             Blocker::Navigating
@@ -551,14 +551,12 @@ impl Smoke {
     }
 
     /// A key while a card is open: Escape only closes it; any other key
-    /// closes it and goes on as before. Returns whether the key was taken.
-    pub(crate) fn url_card_key(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
-        if self.terminal.url_actions.card.is_none() {
-            return false;
+    /// closes it and goes on as before (`input_port::keymap`).
+    pub(crate) fn close_url_card(&mut self, cx: &mut Context<Self>) {
+        if self.terminal.url_actions.card.is_some() {
+            self.revoke_url_card(None);
+            cx.notify();
         }
-        self.revoke_url_card(None);
-        cx.notify();
-        key == "escape"
     }
 
     /// The card's state for QA and the observation log: the token, phase

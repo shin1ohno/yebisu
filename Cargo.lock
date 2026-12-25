@@ -7389,6 +7389,8 @@ dependencies = [
  "tracing",
  "unicode-width",
  "yebisu-et",
+ "yebisu-input",
+ "yebisu-input-lab",
  "yebisu-mod-renderer",
  "yebisu-mod-wire",
 ]
@@ -7402,6 +7404,23 @@ dependencies = [
  "prost",
  "thiserror 2.0.21",
  "zeroize",
+]
+
+[[package]]
+name = "yebisu-input"
+version = "0.1.1"
+dependencies = [
+ "thiserror 2.0.21",
+ "unicode-segmentation",
+]
+
+[[package]]
+name = "yebisu-input-lab"
+version = "0.1.1"
+dependencies = [
+ "serde_json",
+ "thiserror 2.0.21",
+ "yebisu-input",
 ]
 
 [[package]]

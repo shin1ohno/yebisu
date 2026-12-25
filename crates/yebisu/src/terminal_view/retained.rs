@@ -81,6 +81,7 @@ impl TerminalView {
             (snapshot, surface),
             &panes,
             &[],
+            "",
             font,
             &ChipRename::default(),
             window,

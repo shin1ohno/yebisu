@@ -1,9 +1,5 @@
 use super::*;
-use crate::{
-    link::{HeldInput, Link},
-    mock_peer,
-    terminal::InputTarget,
-};
+use crate::{link::Link, mock_peer};
 use std::time::{Duration, Instant};
 fn snapshot(revision: u64) -> Arc<ClientShellSnapshot> {
     let mut s: ClientShellSnapshot =
@@ -147,34 +143,6 @@ fn ui_try_lock_never_waits_for_reader() {
     let link = Link::default();
     let _held = link.inbox.lock().unwrap_or_else(|e| e.into_inner());
     assert!(link.take_update().is_none());
-}
-#[test]
-fn bounded_input_has_boot_and_popup_fence() {
-    let pane = InputTarget::Pane("p".into());
-    let mut held = HeldInput::new("boot".into(), pane.clone());
-    for n in 0..64 {
-        assert!(
-            held.push(sheprd_client::protocol::ClientPaneInputEvent::TextCommit(
-                n.to_string()
-            ))
-        );
-    }
-    assert!(
-        !held.push(sheprd_client::protocol::ClientPaneInputEvent::TextCommit(
-            "overflow".into()
-        ))
-    );
-    assert!(
-        matches!(held.pop("boot",&pane),Some(sheprd_client::protocol::ClientPaneInputEvent::TextCommit(s)) if s=="0")
-    );
-    assert!(held.pop("boot", &InputTarget::Popup("p".into())).is_none());
-    assert!(held.pop("boot", &pane).is_none());
-    assert!(
-        held.push(sheprd_client::protocol::ClientPaneInputEvent::TextCommit(
-            "old".into()
-        ))
-    );
-    assert!(held.pop("new boot", &pane).is_none());
 }
 #[test]
 fn private_wire_peer_reaches_the_real_reader() {

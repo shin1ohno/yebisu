@@ -1,9 +1,9 @@
 use crate::shell::text_size::TextPoints as _;
-use crate::{input::Input, observation::Observation};
-use gpui::{
-    AnyElement, Context, Entity, FocusHandle, RenderImage, Window, canvas, div, img, prelude::*,
-    rgb,
+use crate::{
+    input_port::{InputField, InputPort, field::Look, root::InputRoot, world::field},
+    observation::Observation,
 };
+use gpui::{AnyElement, Context, Entity, RenderImage, Window, canvas, div, img, prelude::*, rgb};
 #[cfg(target_os = "ios")]
 use gpui::{App, WindowOptions};
 use std::{sync::Arc, time::Duration};
@@ -14,7 +14,6 @@ const P0_TAP_LABEL: &str = "Tap / type";
 
 pub(crate) struct Smoke {
     pub(crate) find: Option<crate::find_view::FindBar>,
-    pub(crate) find_handoff: crate::find::retirement::Handoff,
     /// A Find request the busy reader mailbox refused, submitted again from
     /// the next draw (find_view.rs `open_find`).
     pub(crate) find_open_retry: Option<crate::find_view::OpenRetry>,
@@ -35,19 +34,11 @@ pub(crate) struct Smoke {
     #[cfg(any(target_os = "ios", test))]
     pub(crate) host_entry: crate::p15_settings_view::editor::Coordinator,
     #[cfg(any(target_os = "ios", test))]
-    pub(crate) host_entry_field: Option<Entity<crate::p15_settings_view::field::PathField>>,
-    #[cfg(any(target_os = "ios", test))]
-    pub(crate) host_entry_subscription: Option<gpui::Subscription>,
-    #[cfg(any(target_os = "ios", test))]
-    pub(crate) host_entry_focus: Option<FocusHandle>,
-    #[cfg(any(target_os = "ios", test))]
     pub(crate) host_entry_fence: Option<crate::p15_settings_view::publication::Fence>,
     #[cfg(any(target_os = "ios", test))]
     pub(crate) host_entry_generation: u64,
     #[cfg(any(target_os = "ios", test))]
     pub(crate) host_entry_invalid: bool,
-    #[cfg(any(target_os = "ios", test))]
-    pub(crate) host_entry_marked: bool,
     #[cfg(any(target_os = "ios", test))]
     pub(crate) host_entry_connected: bool,
     #[cfg(any(target_os = "ios", test))]
@@ -56,8 +47,6 @@ pub(crate) struct Smoke {
     pub(crate) host_entry_diagnostic: Option<crate::host_settings::Error>,
     #[cfg(any(target_os = "ios", test))]
     pub(crate) host_entry_read_count: u64,
-    pub(crate) settings_focus: FocusHandle,
-    pub(crate) settings_shortcut: Option<gpui::Subscription>,
     pub(crate) settings_page: crate::settings_pages::Page,
     pub(crate) settings_fonts: Vec<String>,
     pub(crate) settings_fonts_loading: bool,
@@ -65,11 +54,10 @@ pub(crate) struct Smoke {
     pub(crate) local_theme: crate::theme_picker::Palette,
     pub(crate) text_scale: crate::text_scale::TextScaleState,
     pub(crate) settings_error: Option<String>,
-    pub(crate) focus: FocusHandle,
-    pub(crate) terminal_focus: FocusHandle,
-    pub(crate) input: Input,
-    pub(crate) setup_input: Input,
-    pub(crate) key: String,
+    /// Where every key and text goes (docs/input-core.md).
+    pub(crate) input_port: InputPort,
+    /// The host to connect to, as the Host field last showed it.
+    pub(crate) setup_target: String,
     pub(crate) setup: crate::setup::Setup,
     pub(crate) smoke_mode: bool,
     pub(crate) terminal: crate::terminal_view::TerminalView,
@@ -84,9 +72,6 @@ pub(crate) struct Smoke {
     pub(crate) native_menus: crate::native_menus::NativeMenus,
     #[cfg(all(target_os = "ios", target_abi = "sim"))]
     pub(crate) p12_qa: crate::native_menus_qa::MenuQa,
-    pub(crate) retirement: crate::input_retirement::Retirement,
-    /// The last `accepts_text_input` answer the diagnostics recorded.
-    pub(crate) text_gate: crate::text_gate::Recorder,
     // SH1-157 per-stream state; the streams read it from Wave 1 on.
     #[allow(dead_code)]
     pub(crate) shell: crate::shell::ShellState,
@@ -122,7 +107,6 @@ pub(crate) fn history_lifecycle(phase: gpui::AppLifecyclePhase) {
 
 impl Smoke {
     pub(crate) fn new(cx: &mut Context<Self>) -> Self {
-        let focus = cx.focus_handle();
         let on_mac = crate::reconnect::on_mac();
         let mut pixels = image::RgbaImage::from_fn(32, 32, |x, y| {
             if (x / 8 + y / 8) % 2 == 0 {
@@ -198,7 +182,6 @@ impl Smoke {
         .detach();
         Self {
             find: None,
-            find_handoff: Default::default(),
             find_open_retry: None,
             forwards: crate::forwards::Forwards::new(on_mac),
             grace: Default::default(),
@@ -212,19 +195,11 @@ impl Smoke {
             #[cfg(any(target_os = "ios", test))]
             host_entry: Default::default(),
             #[cfg(any(target_os = "ios", test))]
-            host_entry_field: None,
-            #[cfg(any(target_os = "ios", test))]
-            host_entry_subscription: None,
-            #[cfg(any(target_os = "ios", test))]
-            host_entry_focus: None,
-            #[cfg(any(target_os = "ios", test))]
             host_entry_fence: None,
             #[cfg(any(target_os = "ios", test))]
             host_entry_generation: 0,
             #[cfg(any(target_os = "ios", test))]
             host_entry_invalid: false,
-            #[cfg(any(target_os = "ios", test))]
-            host_entry_marked: false,
             #[cfg(any(target_os = "ios", test))]
             host_entry_connected: false,
             #[cfg(any(target_os = "ios", test))]
@@ -233,8 +208,6 @@ impl Smoke {
             host_entry_diagnostic: None,
             #[cfg(any(target_os = "ios", test))]
             host_entry_read_count: 0,
-            settings_focus: cx.focus_handle(),
-            settings_shortcut: None,
             settings_page: crate::settings_pages::Page::Fonts,
             settings_fonts: Vec::new(),
             settings_fonts_loading: false,
@@ -242,19 +215,14 @@ impl Smoke {
             settings_error: None,
             local_theme: crate::theme_picker::Palette::default(),
             text_scale: Default::default(),
-            focus,
-            terminal_focus: cx.focus_handle(),
-            input: Input::default(),
-            setup_input: Input::default(),
-            key: String::new(),
+            input_port: InputPort::new(cx),
+            setup_target: String::new(),
             setup: crate::setup::Setup::default(),
             smoke_mode: std::env::var_os("YEBISU_SMOKE_OBSERVE").is_some(),
             terminal: Default::default(),
             board: Default::default(),
             actions: Default::default(),
             native_menus: Default::default(),
-            retirement: Default::default(),
-            text_gate: Default::default(),
             shell: Default::default(),
             handoff: crate::handoff::Handoff {
                 drag_select: crate::qa_ax::launch_drag_select(),
@@ -295,7 +263,7 @@ impl Smoke {
                         | gpui::AppLifecyclePhase::Disconnected
                 ) {
                     this.host_entry_suspended = true;
-                    this.retire_host_entry(cx);
+                    this.retire_host_entry();
                 } else {
                     this.host_entry_suspended = false;
                 }
@@ -313,24 +281,19 @@ impl Render for Smoke {
         #[cfg(any(target_os = "ios", test))]
         self.reconcile_host_entry(cx);
         self.sync_text_scale(window);
-        self.install_text_scale_keys(window, cx);
-        self.install_settings_shortcut(window, cx);
-        #[cfg(target_os = "ios")]
-        self.bind_text_retirement(window, cx);
+        self.input_port.frames = self.input_port.frames.wrapping_add(1);
+        // What opened since the last event is told before it is drawn.
+        self.sync_input(Some(window), cx);
         // #229: where the keyboard is, and the terminal keys on its bar.
         self.sync_keyboard_keys(window, cx);
-        // A draw has begun: a retired search field is no longer GPUI's input
-        // handler, so it stops forwarding (find/field.rs).
-        self.find_handoff.frames = self.find_handoff.frames.wrapping_add(1);
-        self.actions.palette.frames = self.actions.palette.frames.wrapping_add(1);
         #[cfg(all(target_os = "ios", target_abi = "sim"))]
         self.p12_tick(window, cx);
         self.front_layers.clear();
         if self.edit_menu.activation.is_none() {
             self.edit_menu.activation =
-                Some(cx.observe_window_activation(window, |this, window, _| {
+                Some(cx.observe_window_activation(window, |this, window, cx| {
                     if !window.is_window_active() {
-                        this.drop_closing_press();
+                        this.release_held_keys(cx);
                         this.dismiss_edit_menu(window);
                         // Before any late callback: a link card never
                         // outlives the scene's activity (option B).
@@ -338,7 +301,9 @@ impl Render for Smoke {
                     }
                 }));
         }
-        self.prepare_new_space(window, cx);
+        #[cfg(all(target_os = "ios", target_abi = "sim", not(test)))]
+        self.advance_wave1_fixture(window, cx);
+        self.remember_connected_core();
         self.schedule_find_open_retry(window, cx);
         self.reconcile_palette(window, cx);
         // Check the selection against the frame this draw shows before the
@@ -353,11 +318,13 @@ impl Render for Smoke {
             .size_full()
             .child(rendered)
             .child(self.render_notification(window, cx))
+            .children(self.render_search(window, cx))
             .children(self.render_palette(window, cx))
             .children(self.render_hosts_sheet(window, cx))
             .children(self.render_forward_sheet(window, cx))
             .children(self.render_mods_overlay(window, cx))
             .children(self.render_new_space(cx))
+            .children(self.render_rename(window, cx))
             .into_any_element();
         #[cfg(all(target_os = "ios", target_abi = "sim"))]
         let screen = div()
@@ -367,66 +334,73 @@ impl Render for Smoke {
             .children(self.p12_qa_controls(cx))
             .into_any_element();
         self.install_native_menus(window, cx);
-        // Every root below draws unsized text at the canvas body size
-        // (shell/style.rs), not GPUI's 16; sized text keeps its own size.
-        let root_text = crate::shell::style::text::BASE;
+        let sheet = self
+            .settings_modal
+            .then(|| self.render_settings_sheet(window, cx));
+        // The P12 modal fixture's panel stays above the sheet, so the step
+        // that closes Settings and the tap that closes the OS menu remain
+        // reachable (native_menus_qa.rs).
+        #[cfg(all(target_os = "ios", target_abi = "sim"))]
+        let panel = self
+            .settings_modal
+            .then(|| self.p12_modal_panel(cx))
+            .flatten();
+        #[cfg(not(all(target_os = "ios", target_abi = "sim")))]
+        let panel: Option<AnyElement> = None;
+        // An open sheet names the settings error itself.
+        let error = self
+            .settings_error
+            .as_ref()
+            .filter(|_| !self.settings_modal)
+            .map(|error| self.settings_error_banner(error));
+        // Everything that opened or closed above has done so.
+        self.settle_input(window, cx);
         let screen = div()
+            .relative()
             .size_full()
-            .text_points(root_text)
-            .on_action(cx.listener(Self::native_command_action))
             .child(screen)
             // QA accessibility layer: qa.state from the first frame (qa_ax.rs).
             .children(self.qa_ax_root(cx))
+            .children(sheet)
+            .children(panel)
+            .children(error)
             .into_any_element();
-        if self.settings_modal {
-            let sheet = self.render_settings_sheet(window, cx);
-            // The P12 modal fixture's panel stays above the sheet, so the
-            // step that closes Settings and the tap that closes the OS menu
-            // remain reachable (native_menus_qa.rs).
-            #[cfg(all(target_os = "ios", target_abi = "sim"))]
-            let panel = self.p12_modal_panel(cx);
-            #[cfg(not(all(target_os = "ios", target_abi = "sim")))]
-            let panel: Option<AnyElement> = None;
-            return div()
-                .relative()
-                .size_full()
-                .text_points(root_text)
-                .child(screen)
-                .child(sheet)
-                .children(panel)
-                .into_any_element();
-        }
-        let Some(error) = self.settings_error.as_ref() else {
-            return screen;
-        };
         div()
             .size_full()
-            .relative()
-            .text_points(root_text)
-            .child(screen)
-            .child(
-                div()
-                    .id("settings-error")
-                    .occlude()
-                    .debug_selector(|| "settings-error".into())
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .right_0()
-                    .child(crate::front_layer::front_layer(
-                        div()
-                            .p_3()
-                            .bg(rgb(0x3b4252))
-                            .text_color(rgb(0xeceff4))
-                            .child(format!("Settings: {error}"))
-                            .into_any_element(),
-                        self.front_layers.clone(),
-                    )),
-            )
-            .into_any_element()
+            // Every screen draws unsized text at the canvas body size
+            // (shell/style.rs), not GPUI's 16; sized text keeps its own size.
+            .text_points(crate::shell::style::text::BASE)
+            .on_action(cx.listener(Self::native_command_action))
+            // Inside the action listener: an action goes from the focus up.
+            .child(InputRoot::new(
+                cx.entity(),
+                self.input_port.focus.clone(),
+                screen,
+            ))
     }
 }
 impl Smoke {
+    fn settings_error_banner(&self, error: &str) -> AnyElement {
+        div()
+            .id("settings-error")
+            .occlude()
+            .debug_selector(|| "settings-error".into())
+            .absolute()
+            .top_0()
+            .left_0()
+            .right_0()
+            .child(crate::front_layer::front_layer(
+                div()
+                    .p_3()
+                    .bg(rgb(0x3b4252))
+                    .text_color(rgb(0xeceff4))
+                    .child(format!("Settings: {error}"))
+                    .into_any_element(),
+                self.front_layers.clone(),
+            ))
+            .into_any_element()
+    }
+
     fn render_screen(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         if self.terminal.open {
             return self.render_terminal(window, cx);
@@ -439,7 +413,6 @@ impl Smoke {
                 .unwrap_or_else(|| div().into_any_element());
         }
         let entity = cx.entity();
-        let input_entity = entity.clone();
         div()
             .id("smoke")
             .size_full()
@@ -451,11 +424,6 @@ impl Smoke {
             .bg(rgb(0x2e3440))
             .text_color(rgb(0xeceff4))
             .text_xl()
-            .track_focus(&self.focus)
-            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
-                this.key = format!("{:?}", event.keystroke);
-                cx.notify();
-            }))
             .child(region(
                 "text",
                 div().text_3xl().child(TITLE).into_any_element(),
@@ -482,8 +450,7 @@ impl Smoke {
                     .rounded_xl()
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.taps += 1;
-                        this.focus.focus(window, cx);
-                        window.request_virtual_keyboard();
+                        this.focus_field(field::SMOKE, window, cx);
                         eprintln!("yebisu input click taps={}", this.taps);
                         cx.notify();
                     }))
@@ -504,34 +471,15 @@ impl Smoke {
             ))
             .child(region(
                 "input",
-                div()
+                InputField::new(field::SMOKE, "smoke-field", Look::default())
+                    .render(cx)
                     .w_96()
                     .h_12()
-                    .relative()
                     .bg(rgb(0x3b4252))
-                    .child(self.input.text.clone())
-                    .child(
-                        canvas(
-                            |_, _, _| (),
-                            move |bounds, _, window, cx| {
-                                let focus = input_entity.read(cx).focus.clone();
-                                window.handle_input(
-                                    &focus,
-                                    gpui::ElementInputHandler::new(bounds, input_entity),
-                                    cx,
-                                );
-                            },
-                        )
-                        .absolute()
-                        .top_0()
-                        .left_0()
-                        .size_full(),
-                    )
                     .into_any_element(),
                 entity.clone(),
             ))
-            .child(format!("Marked: {:?}", self.input.marked))
-            .child(format!("KeyDown: {}", self.key))
+            .child(format!("Marked: {:?}", self.smoke_field().marked()))
             .child(
                 div()
                     .id("setup-back")
@@ -545,6 +493,17 @@ impl Smoke {
     }
 }
 
+impl Smoke {
+    /// What the P0 field holds.
+    fn smoke_field(&self) -> yebisu_input::Document {
+        self.input_port
+            .core
+            .field(field::SMOKE)
+            .cloned()
+            .unwrap_or_default()
+    }
+}
+
 // Paint receipts describe the same region that the pixel oracle samples.
 fn region(name: &'static str, content: AnyElement, view: Entity<Smoke>) -> impl IntoElement {
     div().relative().child(content).child(canvas(|_, _, _| (), move |bounds, _, window, cx| {
@@ -554,7 +513,7 @@ fn region(name: &'static str, content: AnyElement, view: Entity<Smoke>) -> impl 
             "kind": "paint", "region": name,
             "bounds": [f32::from(bounds.origin.x), f32::from(bounds.origin.y), f32::from(bounds.size.width), f32::from(bounds.size.height)],
             "viewport": [f32::from(viewport.width), f32::from(viewport.height)],
-            "ticks": state.ticks, "input": state.input.text, "marked": state.input.marked,
+            "ticks": state.ticks, "input": state.smoke_field().text(), "marked": state.smoke_field().marked(),
             "title": TITLE
         }));
     }).absolute().top_0().left_0().size_full())
@@ -604,7 +563,7 @@ pub(crate) fn run() {
 /// process stays in `run`.
 #[cfg(target_os = "ios")]
 fn open_main_window(cx: &mut App) {
-    match cx.open_window(WindowOptions::default(), |window, cx| {
+    match cx.open_window(WindowOptions::default(), |_, cx| {
         let entity = cx.new(Smoke::new);
         let notification_owner = entity.downgrade();
         cx.on_system_notification_response(move |response, cx| {
@@ -705,7 +664,6 @@ fn open_main_window(cx: &mut App) {
                         .link
                         .install(generation, crate::mock_peer::connect_board());
                     this.terminal.open = true;
-                    this.terminal.needs_focus = true;
                     this.start_host_connection(crate::p15_settings_view::ENTRY_BETA.into(), cx);
                     cx.notify();
                     return;
@@ -731,7 +689,6 @@ fn open_main_window(cx: &mut App) {
                         .install(generation, crate::mock_peer::connect());
                 }
                 this.terminal.open = true;
-                this.terminal.needs_focus = true;
                 if std::env::var_os("YEBISU_BOARD_QA").is_some() {
                     this.terminal.link.reset();
                     this.terminal.reconnect.begin("qa-alpha".into());
@@ -753,12 +710,10 @@ fn open_main_window(cx: &mut App) {
                     return;
                 }
                 this.setup.busy = false;
-                this.setup_input.set_text("qa@private-core".into());
+                this.set_host_text("qa@private-core", cx);
                 this.connect_core(cx);
             });
         }
-        let focus = entity.read(cx).focus.clone();
-        focus.focus(window, cx);
         entity
     }) {
         Ok(_) => {
