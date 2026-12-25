@@ -7,7 +7,7 @@ use super::{
 };
 use rustix::{
     event::PollFlags,
-    fd::{AsFd as _, OwnedFd},
+    fd::{AsFd, OwnedFd},
     io::Errno,
     net::{AddressFamily, SocketAddrUnix, SocketType},
 };
@@ -61,13 +61,14 @@ fn is_private_socket(path: &Path) -> bool {
 
 /// The user at the other end of a connected socket.
 #[cfg(any(target_os = "linux", target_os = "android"))]
-fn peer(socket: &OwnedFd) -> Option<u32> {
+fn peer(socket: impl AsFd) -> Option<u32> {
     let peer = rustix::net::sockopt::socket_peercred(socket).ok()?;
     Some(peer.uid.as_raw())
 }
 
+/// Also answers after the other end has gone.
 #[cfg(target_vendor = "apple")]
-fn peer(socket: &OwnedFd) -> Option<u32> {
+pub(crate) fn peer(socket: impl AsFd) -> Option<u32> {
     let (user, _) = nix::unistd::getpeereid(socket).ok()?;
     Some(user.as_raw())
 }
@@ -153,7 +154,7 @@ impl Link {
         loop {
             match self.frames.next(MAX_FRAME) {
                 Ok(Some(frame)) => {
-                    return serde_json::from_slice(&frame).map_or(Step::Ended, Step::Order);
+                    return wire::parse(&frame).map_or(Step::Ended, Step::Order);
                 }
                 Ok(None) => {}
                 Err(wire::Garbage) => return Step::Ended,

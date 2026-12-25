@@ -21,7 +21,7 @@ use text::{Kind, Layout, New, Node};
 pub use status::{Outcome, State, Status};
 
 /// Every event that is reported, and whether it names a tool.
-const EVENTS: [(&str, bool); 7] = [
+const EVENTS: [(&str, bool); 8] = [
     ("PermissionRequest", true),
     ("PostToolUse", true),
     ("PostToolUseFailure", true),
@@ -29,6 +29,9 @@ const EVENTS: [(&str, bool); 7] = [
     ("Stop", false),
     ("SubagentStop", false),
     ("SessionEnd", false),
+    // Esc at a dialog. Needs Claude Code 2.1.335; an older one warns about an
+    // unknown event and keeps the rest.
+    ("Interrupt", false),
 ];
 /// The end of every command written here, a comment to the shell. Entries are
 /// recognised by it, wherever the program was installed at the time.

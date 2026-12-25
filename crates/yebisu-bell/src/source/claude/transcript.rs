@@ -1,10 +1,10 @@
 //! What the session's transcript says about one tool call.
 //!
-//! This is the only place where Claude Code names who decided a question: a
-//! `hook_permission_decision` record, and `permissionDecision.source` in the
+//! This is the only place where Claude Code names who decided a question, and
+//! how: a `hook_permission_decision` record, and `permissionDecision` in the
 //! result (both correct in 1,020 of 1,020 measured races). `call-started`
-//! appears within about 10 ms of a "yes", from wherever it came; the other
-//! records follow when the call has ended.
+//! appears within about 10 ms of a "yes", from wherever it came, and does not
+//! say from where; the other records follow when the call has ended.
 //!
 //! The format is not documented. Every line that does not look as expected is
 //! skipped, and what cannot be attributed to this one call proves nothing.
@@ -13,12 +13,16 @@ use serde_json::Value;
 use std::{
     io::{Read as _, Seek as _, SeekFrom},
     path::PathBuf,
+    time::{Duration, Instant},
 };
 
 /// The end of the file that is searched for the call when a question arrives.
 const TAIL: u64 = 8 * 1024 * 1024;
 /// New bytes taken in one look; the rest waits for the next one.
 const NEW: u64 = 16 * 1024 * 1024;
+/// How long the agent may take to write a call down after it has started the
+/// hook that asks about it: at most 116 ms in 234 questions on a busy machine.
+pub const WRITTEN: Duration = Duration::from_secs(1);
 /// Every record of interest contains one of these.
 const WORDS: [&str; 4] = [
     "\"tool_use\"",
@@ -30,20 +34,22 @@ const WORDS: [&str; 4] = [
 /// Who settled a call.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum By {
-    Hook,
+    /// A hook. The record does not say whose, but what it decided.
+    Hook { allowed: bool },
     /// A key at the terminal, a rule, or anything else that is not a hook.
     Other,
 }
 
+/// A call that can be the question's.
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct Call {
-    id: String,
+pub struct Call {
+    pub id: String,
     /// Its input is the question's, not only its tool.
     same: bool,
-    seen: Seen,
+    pub seen: Seen,
 }
 
-/// What the transcript knows about the question's call by now.
+/// What the transcript knows about a call by now.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Seen {
     pub started: bool,
@@ -64,11 +70,16 @@ pub struct Transcript {
     path: PathBuf,
     tool: String,
     input: Value,
+    /// When the question arrived.
+    asked: Instant,
     /// Read up to here; `None` before the first look.
     at: Option<u64>,
     /// The start of a line whose end is not written yet.
     rest: Vec<u8>,
     calls: Vec<Call>,
+    /// The question's call is one of [`Self::calls`], and no later one is.
+    complete: bool,
+    past: bool,
 }
 
 /// Whether the model's `asked` input is what the hook calls `shown`: Claude
@@ -84,9 +95,26 @@ fn same(tool: &str, asked: &Value, shown: &Value) -> bool {
     }
 }
 
+/// The two records use different words. An unknown one proves nothing.
+fn by_hook(decision: &Value) -> Option<By> {
+    let allowed = match decision.as_str()? {
+        "allow" | "accept" => true,
+        "deny" | "reject" => false,
+        _ => return None,
+    };
+    Some(By::Hook { allowed })
+}
+
 impl Transcript {
     /// `path` is the session's transcript; a subagent has one of its own.
-    pub fn new(path: PathBuf, subagent: Option<&str>, tool: String, input: Value) -> Self {
+    /// `asked` is when the question about this call arrived.
+    pub fn new(
+        path: PathBuf,
+        subagent: Option<&str>,
+        tool: String,
+        input: Value,
+        asked: Instant,
+    ) -> Self {
         let path = match subagent {
             Some(agent) => path
                 .with_extension("")
@@ -98,48 +126,65 @@ impl Transcript {
             path,
             tool,
             input,
+            asked,
             at: None,
             rest: Vec::new(),
             calls: Vec::new(),
+            complete: false,
+            past: false,
         }
     }
 
-    /// Reads what is new. Blocks on the disk.
-    pub fn look(&mut self) -> Seen {
+    /// Reads what is new and returns the calls that can be the question's:
+    /// several when equal calls are open at once, none when it is not known.
+    /// `others` are known to belong to other questions. Blocks on the disk.
+    ///
+    /// What was settled before the first look belongs to earlier questions.
+    pub fn look(&mut self, others: &[String]) -> Vec<Call> {
+        let written = self.is_written();
         let first = self.at.is_none();
         if let Some(new) = self.new_bytes() {
             self.take(&new);
         }
         if first && self.at.is_some() {
-            // What was settled before this question is about other calls.
+            let same = |calls: &[Call]| calls.iter().any(|call| call.same);
+            let before = same(&self.calls);
             self.calls.retain(|call| !call.seen.settled());
+            self.past = before && !same(&self.calls);
         }
-        self.ours()
-            .map_or_else(Seen::default, |call| call.seen.clone())
-    }
-
-    /// The calls a hook has decided, for equal calls that only their order
-    /// tells apart.
-    pub fn decided_by_hook(&self) -> impl Iterator<Item = &str> {
-        self.calls
+        let open: Vec<&Call> = self
+            .calls
             .iter()
-            .filter(|call| call.same && call.seen.by == Some(By::Hook))
-            .map(|call| call.id.as_str())
-    }
-
-    /// Whether more than one call could be the question's.
-    pub fn is_ambiguous(&self) -> bool {
-        self.calls.iter().filter(|call| call.same).count() > 1
-    }
-
-    fn ours(&self) -> Option<&Call> {
-        let mut same = self.calls.iter().filter(|call| call.same);
-        match (same.next(), same.next(), self.calls.as_slice()) {
-            (Some(call), None, _) => Some(call),
+            .filter(|call| !others.contains(&call.id))
+            .collect();
+        let candidates: Vec<Call> = if self.complete {
+            open.into_iter().cloned().collect()
+        } else if self.calls.iter().any(|call| call.same) {
+            open.into_iter().filter(|call| call.same).cloned().collect()
+        } else {
             // Only one call of this tool is open, whatever its input became.
-            (None, _, [call]) => Some(call),
-            _ => None,
+            match open.as_slice() {
+                [call] if written => vec![(*call).clone()],
+                _ => Vec::new(),
+            }
+        };
+        if written && !self.complete && !candidates.is_empty() {
+            self.complete = true;
+            self.calls.clone_from(&candidates);
         }
+        candidates
+    }
+
+    /// Whether the agent has had the time to write the question's call down.
+    /// Before that, an equal call in here can be another question's.
+    pub fn is_written(&self) -> bool {
+        self.asked.elapsed() >= WRITTEN
+    }
+
+    /// Whether every call like this one was settled before the first look. A
+    /// question that was found late is over then.
+    pub fn is_past(&self) -> bool {
+        self.past
     }
 
     fn new_bytes(&mut self) -> Option<Vec<u8>> {
@@ -198,7 +243,7 @@ impl Transcript {
     fn line(&mut self, line: &Value) {
         let word = |value: &Value| value.as_str().map(str::to_owned);
         match line["type"].as_str() {
-            Some("assistant") => {
+            Some("assistant") if !self.complete => {
                 let blocks = line["message"]["content"].as_array().into_iter().flatten();
                 for block in blocks.filter(|block| block["type"] == "tool_use") {
                     if block["name"] != self.tool.as_str() {
@@ -224,15 +269,17 @@ impl Transcript {
             Some("attachment") => {
                 let attachment = &line["attachment"];
                 if attachment["type"] == "hook_permission_decision"
+                    && let Some(by) = by_hook(&attachment["decision"])
                     && let Some(call) = self.call(&attachment["toolUseID"])
                 {
-                    call.seen.by = Some(By::Hook);
+                    call.seen.by = Some(by);
                 }
             }
             Some("user") => {
                 let results = line["message"]["content"].as_array().into_iter().flatten();
-                let by = match line["permissionDecision"]["source"].as_str() {
-                    Some("hook") => Some(By::Hook),
+                let decided = &line["permissionDecision"];
+                let by = match decided["source"].as_str() {
+                    Some("hook") => by_hook(&decided["decision"]),
                     Some(_) => Some(By::Other),
                     None => (line["toolDenialByPerson"] == true).then_some(By::Other),
                 };

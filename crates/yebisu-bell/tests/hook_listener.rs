@@ -49,8 +49,10 @@ fn an_answer_reaches_the_process_that_asked() {
 
     daemon.tell("answer 1 c1");
     assert_eq!(decision(&first.finish()), json!({"behavior": "allow"}));
-    // That the call starts shows two things at once.
+    // That the call starts does not show whose word it follows.
     agent.starts("t1");
+    daemon.quiet_for(Duration::from_millis(500));
+    agent.ends_by("t1", "hook");
     assert_eq!(daemon.line(), "settled 1 true Ok(Applied)");
     assert_eq!(daemon.line(), "resumed 1");
 
@@ -141,9 +143,10 @@ fn equal_questions_each_need_a_decision_of_their_own() {
     // The second answer is printed, but the agent takes no second decision.
     daemon.tell("answer 2 c2");
     assert!(!two.finish().stdout.is_empty());
+    daemon.quiet_for(Duration::from_millis(500));
+    // Only one call is left that can be the second question's.
     agent.ends_by("t1", "user_temporary");
-    let settled = daemon.line_within(Duration::from_secs(8));
-    assert_eq!(settled, "settled 2 true Ok(Unknown)");
+    assert_eq!(daemon.line(), "settled 2 true Ok(Lost)");
 }
 
 #[test]
@@ -259,7 +262,8 @@ fn a_yes_at_the_terminal_is_seen_before_the_command_ends() {
 fn an_answer_that_crosses_the_terminals_is_not_handed_over() {
     let (state, agent) = (State::new(), Agent::new());
     let mut daemon = Daemon::start(state.path());
-    // The next look at these files is up to 250 ms away; the answer comes at once.
+    // The next look at these files is up to 250 ms away; the answer comes at
+    // once. Whose call it is in the transcript is certain after a second.
     type Pressed = fn(&Agent);
     let pressed: [Pressed; 3] = [
         |agent| agent.says("busy"),
@@ -272,27 +276,12 @@ fn an_answer_that_crosses_the_terminals_is_not_handed_over() {
         let id = format!("t{number}");
         let hook = agent.asks(state.path(), &id, &id);
         assert_eq!(daemon.line(), format!("asked {number} once {id}"));
-        daemon.quiet_for(Duration::from_millis(400));
+        daemon.quiet_for(Duration::from_millis(1_300));
         pressed(&agent);
         daemon.tell(&format!("answer {number} c1"));
         assert_eq!(daemon.line(), format!("settled {number} true Ok(Lost)"));
         hook.finish().assert_silent();
     }
-}
-
-#[test]
-fn an_answered_agent_is_seen_working_at_once() {
-    let (state, agent) = (State::new(), Agent::new());
-    let mut daemon = Daemon::start(state.path());
-    agent.says("waiting");
-    let hook = agent.asks(state.path(), "t1", "sleep 600");
-    assert_eq!(daemon.line(), "asked 1 once sleep 600");
-    daemon.tell("answer 1 c1");
-    assert!(!hook.finish().stdout.is_empty());
-    // This call leaves no record of its start, but no dialog is left either.
-    agent.says("busy");
-    assert_eq!(daemon.line(), "settled 1 true Ok(Applied)");
-    assert_eq!(daemon.line(), "resumed 1");
 }
 
 #[test]

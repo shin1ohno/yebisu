@@ -90,8 +90,9 @@ impl Wait {
                 until.saturating_duration_since(Instant::now()).min(TICK)
             });
             let mut fds = vec![PollFd::new(&self.signals, PollFlags::IN)];
-            // Asking for nothing still reports that the other end was closed.
-            let quiet = (rustix::stdio::stdout(), PollFlags::empty());
+            // Linux reports a closed end in any case, Apple's system only to
+            // whoever asks for something.
+            let quiet = (rustix::stdio::stdout(), PollFlags::HUP);
             let output = output.then(|| push(&mut fds, quiet));
             let fd = fd.map(|fd| push(&mut fds, fd));
             match poll(&mut fds, Timespec::try_from(left).ok().as_ref()) {

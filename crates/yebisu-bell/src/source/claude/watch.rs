@@ -1,9 +1,10 @@
 //! Everything that can be seen of one question from outside the hook: the
-//! session's status file and its transcript.
+//! session's status file, its transcript, and the process that asked.
 
 use super::{
+    asker::Asker,
     status::{self, Status},
-    transcript::{Seen, Transcript},
+    transcript::{By, Call, Transcript},
 };
 use std::{
     path::PathBuf,
@@ -22,10 +23,44 @@ const FAST_LOOKS: u32 = 480;
 pub struct View {
     /// `None` when the session does not say.
     pub status: Option<Status>,
-    pub seen: Seen,
-    /// Calls of this question that a hook decided, when there are several
-    /// equal ones and `seen` cannot tell which is which.
-    pub hooked: Vec<String>,
+    /// The calls that can be the question's.
+    pub calls: Vec<Call>,
+    /// One of them is. Before, the agent may not have written it down yet.
+    pub sure: bool,
+    /// Every call like it was settled before the first look.
+    pub past: bool,
+    /// The process that asked does not exist any more.
+    pub gone: bool,
+}
+
+impl View {
+    fn all(&self, is: impl Fn(&Call) -> bool) -> bool {
+        self.sure && !self.calls.is_empty() && self.calls.iter().all(is)
+    }
+
+    /// Whether nobody is being asked about this call any more, whichever of
+    /// them it is.
+    pub fn settled(&self) -> bool {
+        self.all(|call| call.seen.settled())
+    }
+
+    /// Whether the call was let run, whoever did it.
+    pub fn started(&self) -> bool {
+        self.all(|call| call.seen.started)
+    }
+
+    /// Whether the transcript says who decided it.
+    pub fn named(&self) -> bool {
+        self.all(|call| call.seen.by.is_some())
+    }
+
+    /// The calls about which a hook has decided what `wanted` says.
+    pub fn taken(&self, wanted: Wanted) -> impl Iterator<Item = &Call> {
+        let ours = Some(By::Hook {
+            allowed: wanted.allows(),
+        });
+        self.calls.iter().filter(move |call| call.seen.by == ours)
+    }
 }
 
 struct Eyes {
@@ -36,9 +71,9 @@ struct Eyes {
 
 /// Looks on a blocking thread. The state is shared with that thread, so a look
 /// whose result nobody waits for any more does not lose its place in the file.
-#[derive(Clone)]
 pub struct Watch {
     eyes: Arc<Mutex<Eyes>>,
+    asker: Option<Asker>,
     /// The session was seen waiting for a person.
     waited: bool,
     /// The question's dialog is not drawn, so the session's status is about
@@ -48,13 +83,19 @@ pub struct Watch {
 }
 
 impl Watch {
-    pub fn new(status: Option<PathBuf>, session: String, transcript: Option<Transcript>) -> Self {
+    pub(super) fn new(
+        status: Option<PathBuf>,
+        session: String,
+        transcript: Option<Transcript>,
+        asker: Option<Asker>,
+    ) -> Self {
         Self {
             eyes: Arc::new(Mutex::new(Eyes {
                 status,
                 session,
                 transcript,
             })),
+            asker,
             waited: false,
             hidden: false,
             looks: 0,
@@ -76,12 +117,16 @@ impl Watch {
         if self.looks < FAST_LOOKS { FAST } else { SLOW }
     }
 
-    pub async fn look(&mut self) -> View {
+    /// `others` are calls that belong to other questions.
+    pub async fn look(&mut self, others: Vec<String>) -> View {
         self.looks = self.looks.saturating_add(1);
         let eyes = self.eyes.clone();
-        let view = tokio::task::spawn_blocking(move || {
+        let asker = self.asker.as_ref().map(Asker::number);
+        let mut view = tokio::task::spawn_blocking(move || {
             let mut eyes = eyes.lock().unwrap_or_else(PoisonError::into_inner);
             let mut view = View {
+                // Before the files: what a dying agent still wrote counts.
+                gone: asker.is_some_and(|number| number.is_gone()),
                 status: eyes
                     .status
                     .as_ref()
@@ -89,15 +134,19 @@ impl Watch {
                 ..View::default()
             };
             if let Some(transcript) = &mut eyes.transcript {
-                view.seen = transcript.look();
-                if transcript.is_ambiguous() {
-                    view.hooked = transcript.decided_by_hook().map(str::to_owned).collect();
-                }
+                view.sure = transcript.is_written();
+                view.calls = transcript.look(&others);
+                view.past = transcript.is_past();
             }
             view
         })
         .await
         .unwrap_or_default();
+        if let Some(asker) = &mut self.asker
+            && !view.gone
+        {
+            view.gone = asker.is_replaced().await;
+        }
         self.waited |= !self.hidden && view.status == Some(Status::Waiting);
         view
     }
@@ -106,7 +155,7 @@ impl Watch {
     /// settled, or the session waited for a person before and no longer does,
     /// so every dialog it had is closed.
     pub fn closed(&self, view: &View) -> bool {
-        view.seen.settled() || (self.waited && !matches!(view.status, None | Some(Status::Waiting)))
+        view.settled() || (self.waited && !matches!(view.status, None | Some(Status::Waiting)))
     }
 }
 
@@ -131,6 +180,11 @@ impl Wanted {
             "deny" => Some(Self::Refuse),
             _ => None,
         }
+    }
+
+    /// Whether the call may run at all.
+    pub fn allows(self) -> bool {
+        self != Self::Refuse
     }
 
     /// What it shows that the call runs. `Some(true)`: the agent does what the

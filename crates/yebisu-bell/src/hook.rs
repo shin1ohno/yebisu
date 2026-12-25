@@ -20,6 +20,7 @@ pub(crate) mod wire;
 
 use input::Input;
 use link::{Link, Step};
+use serde_json::Value;
 use std::{
     ffi::OsString,
     path::PathBuf,
@@ -33,8 +34,11 @@ use wire::{Hello, Left, MAX_FRAME, Note, Order};
 const INPUT: Duration = Duration::from_secs(5);
 const CONNECT: Duration = Duration::from_millis(200);
 const SEND: Duration = Duration::from_secs(1);
-/// The listener says at once whether it wants the client to wait.
-const FIRST_ORDER: Duration = Duration::from_secs(1);
+/// The listener says at once whether it wants the client to wait, unless the
+/// machine has no time for it. Beside a dialog that is drawn, waiting is free.
+const FIRST_ORDER: Duration = Duration::from_secs(30);
+/// The same, when this may be a run without a dialog, which waiting would stop.
+const FIRST_ORDER_UNSURE: Duration = Duration::from_secs(1);
 /// The same, while waiting hides the dialog: a stuck daemon may not cost more.
 const FIRST_ORDER_HIDDEN: Duration = Duration::from_millis(300);
 /// The listener repeats itself every second while the dialog is hidden.
@@ -77,22 +81,27 @@ fn run(arguments: impl IntoIterator<Item = OsString>) -> Option<()> {
         hello.started = process::started(hello.pid);
         hello.parents = process::parents(wait.parent());
     }
+    let hidden = input.is_hidden();
+    let first = match hello.asks_somebody() {
+        // Waiting for the listener's word would already delay a script.
+        _ if !question => None,
+        Some(false) => None,
+        _ if hidden => Some(FIRST_ORDER_HIDDEN),
+        Some(true) => Some(FIRST_ORDER),
+        None => Some(FIRST_ORDER_UNSURE),
+    };
     let mut link = Link::connect(&state, &wait, Instant::now() + CONNECT)?;
-    link.send(&hello, MAX_FRAME, &wait, Instant::now() + SEND)?;
-    // Waiting for the listener's word would already delay a script.
-    if question && hello.asks_somebody() {
-        attend(&mut link, &wait, input.is_hidden());
+    // A long question does not fit into the socket of a listener without time.
+    let patience = first.unwrap_or(SEND).max(SEND);
+    link.send(&hello, MAX_FRAME, &wait, Instant::now() + patience)?;
+    if let Some(first) = first {
+        attend(&mut link, &wait, first, hidden);
     }
     Some(())
 }
 
-/// Waits for the one order that ends this process.
-fn attend(link: &mut Link, wait: &Wait, hidden: bool) {
-    let first = if hidden {
-        FIRST_ORDER_HIDDEN
-    } else {
-        FIRST_ORDER
-    };
+/// Waits for the one order that ends this process, and at most `first` for any.
+fn attend(link: &mut Link, wait: &Wait, first: Duration, hidden: bool) {
     let mut patience = Some(Instant::now() + first);
     loop {
         match link.order(wait, patience) {
@@ -141,19 +150,11 @@ fn deliver(link: &mut Link, wait: &Wait, line: &str) {
 /// Whether `line` is one JSON object that decides a permission request. The
 /// agent ignores anything else, so printing it would only make noise.
 pub(crate) fn is_decision(line: &str) -> bool {
-    #[derive(serde::Deserialize)]
-    #[serde(rename_all = "camelCase")]
-    struct Line {
-        hook_specific_output: Specific,
+    if line.contains('\n') {
+        return false;
     }
-    #[derive(serde::Deserialize)]
-    #[serde(rename_all = "camelCase")]
-    struct Specific {
-        hook_event_name: String,
-        #[serde(rename = "decision")]
-        _decision: serde::de::IgnoredAny,
-    }
-    !line.contains('\n')
-        && serde_json::from_str::<Line>(line)
-            .is_ok_and(|line| line.hook_specific_output.hook_event_name == wire::PERMISSION_REQUEST)
+    serde_json::from_str::<Value>(line).is_ok_and(|line| {
+        let output = &line["hookSpecificOutput"];
+        output["hookEventName"] == wire::PERMISSION_REQUEST && output["decision"].is_object()
+    })
 }

@@ -11,7 +11,8 @@
 //! - the [`transcript`] says that the call started, or who decided it;
 //! - the session's own [`status`] file says that it no longer waits;
 //! - `PostToolUse` or `PostToolUseFailure` of the same call, `Stop`,
-//!   `SubagentStop`, `SessionEnd`.
+//!   `SubagentStop`, `Interrupt`, `SessionEnd`;
+//! - the process that asked is gone, which nothing else reports.
 //!
 //! After "Yes" at the terminal the waiting process is *not* stopped, and the
 //! hook events report the call only when it has finished. The two files close
@@ -24,10 +25,14 @@
 //! makes the files worth another look.
 //!
 //! That the waiting process printed an answer does not prove that the agent
-//! took it. `Applied` therefore needs a sign from the agent itself: the
-//! transcript names a hook, or the call runs as the answer allowed and nothing
-//! names anybody else. Without such a sign in time the result is unknown.
+//! took it, and that the call runs does not show who allowed it. `Applied`
+//! needs the agent's own word: the transcript says that a hook decided so, or
+//! `PostToolUse` follows although no dialog was drawn. It names somebody else,
+//! or the opposite: `Lost`. The agent writes this down when the call has
+//! ended, so the answer to a longer one is `Unknown`, and `Resumed` follows.
 
+mod answer;
+mod asker;
 mod book;
 mod connection;
 mod keep;

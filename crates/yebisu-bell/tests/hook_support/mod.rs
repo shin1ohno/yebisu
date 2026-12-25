@@ -78,6 +78,23 @@ pub fn question(command: &str) -> Value {
     event("PermissionRequest", command)
 }
 
+/// The first message of a hook, for tests that play the hook themselves. The
+/// number of `agent` is all it knows about its parent, as on macOS.
+pub fn hello(input: &Value, env: &Value, agent: u32) -> Value {
+    json!({
+        "v": 1, "event": "PermissionRequest", "payload": input, "env": env,
+        "pid": std::process::id(), "started": null,
+        "parents": [{"pid": agent, "started": null, "name": "", "print": null}],
+    })
+}
+
+/// One message with its length in front.
+pub fn framed(message: &Value) -> Vec<u8> {
+    let message = message.to_string();
+    let length = u32::try_from(message.len()).expect("a length");
+    [&length.to_be_bytes()[..], message.as_bytes()].concat()
+}
+
 /// What a hook left behind.
 #[derive(Debug)]
 pub struct Left {

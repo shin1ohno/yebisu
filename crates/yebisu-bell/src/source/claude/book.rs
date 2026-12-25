@@ -5,12 +5,18 @@
 //! parallel, and each of them asks (measured). A newer question therefore says
 //! nothing about an older one, and `PostToolUse` counts only for the call it
 //! names.
+//!
+//! Reports come from processes of their own, in whatever order the system lets
+//! them run. The report of a finished call can arrive when the next question,
+//! about an equal call, is already open. A question therefore stays in here
+//! until its turn is over, so that its late report finds it.
 
-use crate::source::Episode;
+use super::transcript::Call;
+use crate::{hook::wire, source::Episode};
 use serde::Deserialize;
 use serde_json::Value;
 use std::{
-    collections::{VecDeque, hash_map::DefaultHasher},
+    collections::hash_map::DefaultHasher,
     hash::{Hash as _, Hasher as _},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
@@ -19,7 +25,8 @@ use tokio::sync::mpsc;
 /// Reports that can be waiting for one question; more would say the same.
 const NEWS: usize = 8;
 const MAX_NAME: usize = 256;
-const MAX_CLAIMED: usize = 256;
+/// Questions kept after their end, for all sessions together.
+const MAX_OVER: usize = 256;
 
 /// The session, subagent and call that an event names.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -27,9 +34,13 @@ pub struct Subject {
     pub session: String,
     /// Set inside a subagent.
     pub agent: Option<String>,
-    /// The tool and its input, hashed. `PermissionRequest` carries no call
-    /// identifier, so equal calls are told apart only by their order.
+    /// The person's message that the agent works on.
+    pub prompt: Option<String>,
+    /// The tool and its input, hashed.
     pub call: Option<u64>,
+    /// The call itself. `PermissionRequest` does not name it; the transcript
+    /// tells which calls it can be.
+    pub id: Option<String>,
 }
 
 impl Subject {
@@ -40,20 +51,40 @@ impl Subject {
             #[serde(default)]
             agent_id: Option<String>,
             #[serde(default)]
+            prompt_id: Option<String>,
+            #[serde(default)]
+            tool_use_id: Option<String>,
+            #[serde(default)]
             tool_name: Option<String>,
             #[serde(default)]
             tool_input: Value,
         }
-        let fields: Fields = serde_json::from_slice(payload).ok()?;
+        let fields: Fields = wire::parse(payload)?;
+        let names = [&fields.agent_id, &fields.prompt_id, &fields.tool_use_id];
         let short = |text: &String| text.len() <= MAX_NAME;
-        if !short(&fields.session_id) || !fields.agent_id.as_ref().is_none_or(short) {
+        if !names.into_iter().flatten().all(short) || !short(&fields.session_id) {
             return None;
         }
         Some(Self {
             session: fields.session_id,
             agent: fields.agent_id,
+            prompt: fields.prompt_id,
             call: fields.tool_name.map(|tool| call(&tool, &fields.tool_input)),
+            id: fields.tool_use_id,
         })
+    }
+
+    fn same_agent(&self, other: &Self) -> bool {
+        self.session == other.session && self.agent == other.agent
+    }
+
+    /// Whether both can belong to one turn. A subagent can outlive the turn
+    /// that started it, and its events then name another one (measured).
+    fn same_turn(&self, other: &Self) -> bool {
+        match (&self.prompt, &other.prompt) {
+            (Some(one), Some(other)) if self.agent.is_none() => one == other,
+            _ => true,
+        }
     }
 }
 
@@ -87,22 +118,62 @@ pub enum News {
 struct Entry {
     episode: Episode,
     subject: Subject,
-    /// A device answered it, and the agent has not been seen working since.
+    /// The calls in the transcript that can be the question's; empty while
+    /// that is not known.
+    calls: Vec<String>,
+    /// A device's answer was handed over.
     answered: bool,
-    /// `Ran` was reported to it, so an equal call's report is for another one.
+    /// `Ran` was reported to it, or its call does not run at all: an equal
+    /// call's report is for another question.
     ran: bool,
+    /// Only kept for a report that is still on its way.
+    over: bool,
+    /// Its turn has ended as well, so nothing more is on its way.
+    turn_over: bool,
     news: mpsc::Sender<News>,
+}
+
+impl Entry {
+    /// Whether the report of a finished call can be about the question's.
+    fn can_have_run(&self, report: &Subject) -> bool {
+        let fits = match &report.id {
+            Some(id) if !self.calls.is_empty() => self.calls.contains(id),
+            // Without the transcript only the content is left to compare.
+            _ => self.subject.call == report.call && self.subject.same_turn(report),
+        };
+        fits && !self.ran && self.subject.same_agent(report)
+    }
+
+    /// The call, once only one is left that it can be.
+    fn known(&self) -> Option<&String> {
+        match self.calls.as_slice() {
+            [call] => Some(call),
+            _ => None,
+        }
+    }
+
+    /// Among several that a report fits, the lowest comes first, and of those
+    /// the oldest. Taking a wrong one would hide a question that is open.
+    fn rank(&self, report: &Subject) -> u8 {
+        if report.id.is_some() && self.known() == report.id.as_ref() {
+            0
+        } else if self.over {
+            1
+        } else if self.answered {
+            2
+        } else {
+            3
+        }
+    }
 }
 
 /// Every question of this source that still matters, oldest first.
 #[derive(Debug, Default)]
 pub struct Book {
     entries: Mutex<Vec<Entry>>,
-    /// Calls whose decision by a hook was already counted for one question.
-    claimed: Mutex<VecDeque<String>>,
 }
 
-/// One question's place in the book; dropping it gives the place back.
+/// One question's place in the book.
 #[derive(Debug)]
 pub struct Page {
     book: Arc<Book>,
@@ -121,8 +192,11 @@ impl Book {
         self.entries().push(Entry {
             episode,
             subject,
+            calls: Vec::new(),
             answered: false,
             ran: false,
+            over: false,
+            turn_over: false,
             news: sender,
         });
         Page {
@@ -132,39 +206,20 @@ impl Book {
         }
     }
 
-    /// Counts the decision of one call for one question. Equal questions can
-    /// be told apart only by each of them taking another decision.
-    pub fn claim(&self, call: &str) -> bool {
-        let mut claimed = self.claimed.lock().unwrap_or_else(PoisonError::into_inner);
-        if claimed.iter().any(|known| known == call) {
-            return false;
-        }
-        claimed.push_back(call.to_owned());
-        if claimed.len() > MAX_CLAIMED {
-            claimed.pop_front();
-        }
-        true
-    }
-
     /// Passes an event of the agent on to the questions it concerns.
     pub fn report(&self, event: &str, subject: &Subject) {
         let mut entries = self.entries();
-        let same_agent = |entry: &Entry| {
-            entry.subject.session == subject.session && entry.subject.agent == subject.agent
-        };
         let news = match event {
             "PostToolUse" | "PostToolUseFailure" => {
-                let concerned = |entry: &Entry| {
-                    !entry.ran && same_agent(entry) && entry.subject.call == subject.call
-                };
-                // Of two equal calls the answered one is the likelier to have
-                // run. Taking the other would hide a question that is open.
-                let index = entries
-                    .iter()
-                    .position(|entry| entry.answered && concerned(entry))
-                    .or_else(|| entries.iter().position(concerned));
-                if let Some(entry) = index.and_then(|index| entries.get_mut(index)) {
+                let entry = entries
+                    .iter_mut()
+                    .filter(|entry| entry.can_have_run(subject))
+                    .min_by_key(|entry| entry.rank(subject));
+                if let Some(entry) = entry {
                     entry.ran = true;
+                    if let Some(id) = &subject.id {
+                        entry.calls = vec![id.clone()];
+                    }
                     let _ = entry.news.try_send(News::Ran);
                 }
                 return;
@@ -174,15 +229,26 @@ impl Book {
             "UserPromptSubmit" => News::Look,
             _ => return,
         };
-        let whole_session = news == News::SessionOver;
-        for entry in entries.iter().filter(|entry| {
-            same_agent(entry) || (whole_session && entry.subject.session == subject.session)
-        }) {
+        entries.retain_mut(|entry| {
+            let concerned = match news {
+                News::SessionOver => entry.subject.session == subject.session,
+                _ => entry.subject.same_agent(subject),
+            };
+            if !concerned {
+                return true;
+            }
+            // The late end of an earlier turn says nothing about this one.
+            let news = match news {
+                News::TurnOver if !entry.subject.same_turn(subject) => News::Look,
+                news => news,
+            };
             // The hints may not take the room of the news that ends a question.
             if news != News::Look || entry.news.capacity() > NEWS / 2 {
                 let _ = entry.news.try_send(news);
             }
-        }
+            entry.turn_over |= news != News::Look;
+            !(entry.over && entry.turn_over)
+        });
     }
 }
 
@@ -191,21 +257,76 @@ impl Page {
         self.episode
     }
 
-    pub fn answered(&self) {
-        let mut entries = self.book.entries();
-        if let Some(entry) = entries
+    fn change<T>(&self, change: impl FnOnce(&mut Entry) -> T) -> Option<T> {
+        self.book
+            .entries()
             .iter_mut()
             .find(|entry| entry.episode == self.episode)
-        {
-            entry.answered = true;
+            .map(change)
+    }
+
+    /// An answer is on its way to the agent.
+    pub fn answered(&self) {
+        self.change(|entry| entry.answered = true);
+    }
+
+    /// The agent took a refusal, so no report of this call will come.
+    pub fn refused(&self) {
+        self.change(|entry| entry.ran = true);
+    }
+
+    /// Which calls the transcript leaves for this question; one of them is its
+    /// own. Once only one is left, it stays that one.
+    pub fn can_be(&self, calls: &[Call]) {
+        self.change(|entry| {
+            if entry.known().is_none() && !calls.is_empty() {
+                entry.calls = calls.iter().map(|call| call.id.clone()).collect();
+            }
+        });
+    }
+
+    /// The calls that are known to belong to other questions.
+    pub fn others(&self) -> Vec<String> {
+        self.book
+            .entries()
+            .iter()
+            .filter(|entry| entry.episode != self.episode)
+            .filter_map(|entry| entry.known().cloned())
+            .collect()
+    }
+
+    /// Counts what was decided about one call for this question; `false` when
+    /// it counts for another one already. Equal questions can be told apart
+    /// only by each of them taking another call.
+    pub fn claim(&self, call: &str) -> bool {
+        let mut entries = self.book.entries();
+        let taken = entries.iter().any(|entry| {
+            entry.episode != self.episode && entry.known().is_some_and(|known| known == call)
+        });
+        if taken {
+            return false;
         }
+        for entry in entries.iter_mut() {
+            if entry.episode == self.episode {
+                entry.calls = vec![call.to_owned()];
+            }
+        }
+        true
     }
 }
 
 impl Drop for Page {
     fn drop(&mut self) {
-        self.book
-            .entries()
-            .retain(|entry| entry.episode != self.episode);
+        let mut entries = self.book.entries();
+        entries.retain_mut(|entry| {
+            entry.over |= entry.episode == self.episode;
+            !(entry.over && entry.turn_over)
+        });
+        let over = |entry: &Entry| entry.over;
+        if entries.iter().filter(|entry| over(entry)).count() > MAX_OVER
+            && let Some(oldest) = entries.iter().position(over)
+        {
+            entries.remove(oldest);
+        }
     }
 }

@@ -4,7 +4,8 @@
 //! - `listen DIR`: the listener with a made-up adapter. It prints every event
 //!   as a line and takes `answer EPISODE CHOICE` and `drop EPISODE` on stdin;
 //! - `install CONFIG DIR`: writes this program into Claude Code's settings, to
-//!   try all of it with a real agent.
+//!   try all of it with a real agent;
+//! - with `PLAYS_AGENT` set, it only stays there, whatever its arguments are.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -33,6 +34,9 @@ impl Drop for Claim {
 }
 
 fn main() -> ExitCode {
+    if std::env::var_os("PLAYS_AGENT").is_some() {
+        std::thread::sleep(std::time::Duration::from_secs(60));
+    }
     let mut arguments = std::env::args_os().skip(1);
     match arguments.next() {
         Some(mode) if mode == "hook" => yebisu_bell::hook::main(arguments),

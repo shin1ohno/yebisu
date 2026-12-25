@@ -100,7 +100,11 @@ fn it_waits_only_while_nobody_is_there() {
     daemon.quiet_for(Duration::from_millis(600));
     daemon.tell("answer 2 c1");
     assert!(!hook.finish().stdout.is_empty());
-    // No dialog was drawn, so nobody else can have answered.
+    daemon.quiet_for(Duration::from_millis(500));
+    // No dialog was drawn, so nobody else can have let it run.
+    let mut ran = agent.event("PostToolUse", "two");
+    ran["agent_id"] = json!("a1b2");
+    Hook::start(state.path(), &ran).finish().assert_silent();
     assert_eq!(daemon.line(), "settled 2 true Ok(Applied)");
     assert_eq!(daemon.line(), "resumed 2");
 }
@@ -129,6 +133,20 @@ fn a_person_who_comes_back_gets_the_dialog() {
     done["agent_id"] = json!("a1b2");
     Hook::start(state.path(), &done).finish().assert_silent();
     assert_eq!(daemon.line(), "ended 2 AnsweredAtTerminal");
+}
+
+/// The client leaves a listener that has no time, and the dialog appears.
+#[test]
+fn a_stalled_listener_leaves_the_question_to_the_terminal() {
+    let (state, agent, seat) = (State::new(), Agent::new(), Seat::new());
+    let daemon = Daemon::start_with(state.path(), "SUBAGENTS", "always");
+    let hook = seat.asks(&agent, &state, "one");
+    assert_eq!(daemon.line(), "asked 1 once one");
+    daemon.signal("STOP");
+    hook.finish().assert_silent();
+    daemon.signal("CONT");
+    assert_eq!(daemon.line(), "ended 1 Withdrawn");
+    assert_eq!(daemon.line(), "asked 2 terminal one");
 }
 
 #[test]

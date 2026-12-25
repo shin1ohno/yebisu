@@ -2,28 +2,33 @@
 
 use super::{
     Place, Question, Shared, Subagents,
+    asker::Asker,
     book::Subject,
     keep::{self, Kept},
     presence::{Hidden, Terminal, ps},
     status,
-    transcript::Transcript,
+    transcript::{Transcript, WRITTEN},
     watch::Watch,
 };
 use crate::{
     hook::{
         process,
-        wire::{self, Frames, Hello, MAX_FRAME, MAX_NOTE, Note, Order, PERMISSION_REQUEST, Parent},
+        wire::{self, Frames, Hello, MAX_FRAME, MAX_NOTE, Note, Order, PERMISSION_REQUEST},
     },
     source::AgentKey,
 };
 use serde::Deserialize;
 use serde_json::{Value, value::RawValue};
-use std::{path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    path::PathBuf,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 use tokio::{
     io::{AsyncReadExt as _, AsyncWriteExt as _},
     net::UnixStream,
     sync::OwnedSemaphorePermit,
-    time::timeout,
+    time::{sleep, timeout},
 };
 
 /// A client writes its hello at once; anything slower is not one.
@@ -57,7 +62,7 @@ impl Client {
     /// The next note; `None` once the client is gone or talks nonsense.
     pub(super) async fn note(&mut self) -> Option<Note> {
         let frame = self.frame(MAX_NOTE).await?;
-        serde_json::from_slice(&frame).ok()
+        wire::parse(&frame)
     }
 
     /// Hands one order to the system. A client never acts on a part of one.
@@ -83,17 +88,78 @@ pub(super) enum Sent {
     Stuck,
 }
 
-fn same_user(stream: &UnixStream) -> bool {
-    stream
-        .peer_cred()
-        .is_ok_and(|peer| peer.uid() == rustix::process::geteuid().as_raw())
+/// The user at the other end and, where the system still knows it, the number
+/// of that process. Most clients have left before anybody asks.
+#[cfg(not(target_vendor = "apple"))]
+fn peer(stream: &UnixStream) -> Option<(u32, Option<u32>)> {
+    let peer = stream.peer_cred().ok()?;
+    let pid = peer.pid().and_then(|pid| u32::try_from(pid).ok());
+    Some((peer.uid(), pid))
+}
+
+/// tokio also asks for the number here, which fails once the client has left.
+#[cfg(target_vendor = "apple")]
+fn peer(stream: &UnixStream) -> Option<(u32, Option<u32>)> {
+    crate::hook::link::peer(stream).map(|user| (user, None))
+}
+
+/// What a client had to say, and what follows from it alone.
+struct Heard {
+    hello: Hello<Box<RawValue>>,
+    subject: Subject,
+    /// Only for a question.
+    transcript: Option<Transcript>,
+    folder: Option<PathBuf>,
+}
+
+/// Reads a hello. It can be megabytes long, so this runs on a blocking thread.
+fn hear(frame: &[u8]) -> Option<Heard> {
+    #[derive(Deserialize)]
+    struct Fields {
+        #[serde(default)]
+        cwd: PathBuf,
+        #[serde(default)]
+        transcript_path: PathBuf,
+        tool_name: String,
+        #[serde(default)]
+        tool_input: Value,
+    }
+    let hello: Hello<Box<RawValue>> = wire::parse(frame)?;
+    if hello.v != wire::VERSION {
+        return None;
+    }
+    let payload = hello.payload.get().as_bytes();
+    let subject = Subject::from_payload(payload)?;
+    let mut heard = Heard {
+        subject,
+        transcript: None,
+        folder: None,
+        hello,
+    };
+    if heard.hello.event == PERMISSION_REQUEST
+        && let Some(fields) = wire::parse::<Fields>(heard.hello.payload.get().as_bytes())
+    {
+        heard.folder = Some(fields.cwd).filter(|folder| folder.is_absolute());
+        heard.transcript = fields.transcript_path.is_absolute().then(|| {
+            Transcript::new(
+                fields.transcript_path,
+                heard.subject.agent.as_deref(),
+                fields.tool_name,
+                fields.tool_input,
+                Instant::now(),
+            )
+        });
+    }
+    Some(heard)
 }
 
 pub(super) async fn serve(shared: Arc<Shared>, stream: UnixStream, place: OwnedSemaphorePermit) {
     let seen_mono_ms = shared.context.clock.mono_ms();
-    if !same_user(&stream) {
+    let Some((_, pid)) =
+        peer(&stream).filter(|(user, _)| *user == rustix::process::geteuid().as_raw())
+    else {
         return;
-    }
+    };
     let mut client = Client {
         stream,
         frames: Frames::default(),
@@ -102,33 +168,43 @@ pub(super) async fn serve(shared: Arc<Shared>, stream: UnixStream, place: OwnedS
     let Ok(Some(hello)) = timeout(HELLO, client.frame(MAX_FRAME)).await else {
         return;
     };
-    let Ok(hello) = serde_json::from_slice::<Hello<Box<RawValue>>>(&hello) else {
+    let heard = tokio::task::spawn_blocking(move || hear(&hello)).await;
+    let Ok(Some(heard)) = heard else {
         return;
     };
-    let Some(subject) = Subject::from_payload(hello.payload.get().as_bytes()) else {
-        return;
-    };
-    if hello.v != wire::VERSION {
-        return;
-    }
-    if hello.event == PERMISSION_REQUEST {
-        ask(shared, client, hello, subject, seen_mono_ms).await;
+    if heard.hello.event == PERMISSION_REQUEST {
+        // In a container of its own, a client counts processes differently.
+        let same_numbers = pid.is_none_or(|pid| pid == heard.hello.pid);
+        ask(shared, client, heard, same_numbers, seen_mono_ms).await;
     } else {
-        shared.book.report(&hello.event, &subject);
+        shared.book.report(&heard.hello.event, &heard.subject);
     }
 }
 
 async fn ask(
     shared: Arc<Shared>,
     mut client: Client,
-    hello: Hello<Box<RawValue>>,
-    subject: Subject,
+    heard: Heard,
+    same_numbers: bool,
     seen_mono_ms: u64,
 ) {
+    let Heard {
+        hello,
+        subject,
+        transcript,
+        folder,
+    } = heard;
     // `claude -p` refuses the call by itself: nobody is being asked.
-    if !hello.asks_somebody() || prints(&hello).await {
+    let somebody = match hello.asks_somebody() {
+        Some(somebody) => somebody,
+        None => !prints(&hello).await,
+    };
+    if !somebody {
         return;
     }
+    let session = subject.session.clone();
+    // Entered before anything slow, so that no report is missed.
+    let page = shared.book.open(shared.episode(), subject.clone());
     let hold = holding(&shared, &hello, &subject).await;
     let place = hold.and_then(|hidden| {
         let place = shared.held.clone().try_acquire_owned().ok()?;
@@ -136,27 +212,34 @@ async fn ask(
     });
     // Before the slower part: a client that hears nothing gives up, and one
     // that may not wait can be all that delays its dialog.
-    let held = match place {
-        Some((place, hidden)) => {
-            if client.order(&Order::Hold).await != Sent::Whole {
-                return;
-            }
-            Some((client, place, hidden))
-        }
-        None => {
-            client.order(&Order::Release).await;
-            drop(client);
-            None
-        }
+    let order = match place {
+        Some(_) => Order::Hold,
+        None => Order::Release,
     };
-    let payload = hello.payload.clone();
-    let mut watch = watch(&hello, &subject);
+    let late = client.order(&order).await != Sent::Whole;
+    if late && matches!(timeout(SEND, client.note()).await, Ok(Some(_))) {
+        // It said why it left: the agent does not ask any more.
+        return;
+    }
+    // One that left without a word has only lost its patience with a listener
+    // that had no time. The agent still asks at its terminal.
+    let held = place
+        .filter(|_| !late)
+        .map(|(place, hidden)| (client, place, hidden));
+    let asker = hello.seen_agent().filter(|_| same_numbers).map(Asker::new);
+    let status = status::file(&hello.env, hello.agent());
+    let mut watch = Watch::new(status, session.clone(), transcript, asker);
+    if late {
+        // From now on the transcript can say that somebody has answered.
+        sleep(WRITTEN).await;
+    }
     // The first look tells this call from earlier ones like it.
-    watch.look().await;
-    let session = subject.session.clone();
-    // Entered before the question is shown, so that no report is missed.
-    let page = shared.book.open(shared.episode(), subject);
+    let first = watch.look(page.others()).await;
+    if late && (first.past || first.gone) {
+        return;
+    }
     let adapter = shared.context.adapter.clone();
+    let payload = hello.payload.clone();
     let understood =
         tokio::task::spawn_blocking(move || adapter.understand(payload.get().as_bytes())).await;
     let Ok(Some(Question { ask, answer })) = understood else {
@@ -165,7 +248,7 @@ async fn ask(
     let kept = Kept {
         episode: page.episode(),
         place: terminal(&shared, &hello, session).await,
-        folder: folder(&hello.payload),
+        folder,
         ask,
         page,
         watch,
@@ -198,7 +281,7 @@ async fn holding(
         Subagents::Always => None,
         Subagents::Away => {
             let terminal = Terminal::of(hello.agent()?).await?;
-            Some(terminal.is_left().then_some(terminal)?)
+            Some(terminal.is_left().await.then_some(terminal)?)
         }
     };
     Some(Some(Hidden { until_back }))
@@ -219,46 +302,12 @@ async fn terminal(shared: &Shared, hello: &Hello<Box<RawValue>>, session: String
     timeout(LOCATE, located).await.ok().flatten()
 }
 
-/// The folder the agent works in.
-fn folder(payload: &RawValue) -> Option<PathBuf> {
-    #[derive(Deserialize)]
-    struct Fields {
-        cwd: PathBuf,
-    }
-    let fields: Fields = serde_json::from_str(payload.get()).ok()?;
-    fields.cwd.is_absolute().then_some(fields.cwd)
-}
-
-fn watch(hello: &Hello<Box<RawValue>>, subject: &Subject) -> Watch {
-    #[derive(Deserialize)]
-    struct Fields {
-        transcript_path: PathBuf,
-        tool_name: String,
-        #[serde(default)]
-        tool_input: Value,
-    }
-    let transcript = serde_json::from_str::<Fields>(hello.payload.get())
-        .ok()
-        .filter(|fields| fields.transcript_path.is_absolute())
-        .map(|fields| {
-            Transcript::new(
-                fields.transcript_path,
-                subject.agent.as_deref(),
-                fields.tool_name,
-                fields.tool_input,
-            )
-        });
-    let status = status::file(&hello.env, hello.agent());
-    Watch::new(status, subject.session.clone(), transcript)
-}
-
 /// Whether the agent is a `claude -p`, where only `ps` can tell.
 async fn prints(hello: &Hello<Box<RawValue>>) -> bool {
-    let unknown = |agent: &&Parent| agent.print.is_none();
-    let Some(agent) = hello.parents.first().filter(unknown) else {
+    let Some(agent) = hello.parents.first() else {
         return false;
     };
-    ps("args=", agent.pid)
+    ps(&["args="], agent.pid)
         .await
-        .is_some_and(|line| process::prints(line.split_whitespace().skip(1)))
+        .is_some_and(|line| process::prints_joined(&line))
 }

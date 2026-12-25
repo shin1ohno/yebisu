@@ -2,7 +2,7 @@
 
 use super::{
     wait::Wait,
-    wire::{MAX_PAYLOAD, PERMISSION_REQUEST},
+    wire::{self, MAX_PAYLOAD, PERMISSION_REQUEST},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
@@ -22,6 +22,10 @@ struct Fields<'a> {
     #[serde(borrow, default, skip_serializing_if = "Option::is_none")]
     agent_id: Option<&'a RawValue>,
     #[serde(borrow, default, skip_serializing_if = "Option::is_none")]
+    prompt_id: Option<&'a RawValue>,
+    #[serde(borrow, default, skip_serializing_if = "Option::is_none")]
+    tool_use_id: Option<&'a RawValue>,
+    #[serde(borrow, default, skip_serializing_if = "Option::is_none")]
     tool_name: Option<&'a RawValue>,
     #[serde(borrow, default, skip_serializing_if = "Option::is_none")]
     tool_input: Option<&'a RawValue>,
@@ -33,7 +37,7 @@ impl Input {
     }
 
     fn fields(&self) -> Option<Fields<'_>> {
-        serde_json::from_slice(&self.0).ok()
+        wire::parse(&self.0)
     }
 
     pub fn event(&self) -> Option<String> {

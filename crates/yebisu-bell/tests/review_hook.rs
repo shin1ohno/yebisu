@@ -1,6 +1,4 @@
-//! What a review of the hook client and the listener found. A test marked
-//! `finding` fails today and describes what should happen instead. Run them
-//! with: cargo test -p yebisu-bell --test review_hook -- --ignored
+//! What a review of the hook client and the listener found.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -43,11 +41,8 @@ impl Drop for Process {
     }
 }
 
-/// tests/hook_client.rs calls this message garbage. It is refused there only
-/// when the socket closes before the hook has said that it is about to print,
-/// so that test fails now and then: 8 of 25 runs on the reviewer's machine.
+/// The derived readers would take a list with the same values for an object.
 #[test]
-#[ignore = "finding: a list is taken for an order, which makes garbage_is_never_printed fail at random"]
 fn a_list_is_not_an_order() {
     let state = State::new();
     let listener = UnixListener::bind(state.socket()).unwrap();
@@ -66,7 +61,6 @@ fn a_list_is_not_an_order() {
 /// The owner can have other hooks that decide. The record names no program, but
 /// it says what was decided.
 #[test]
-#[ignore = "finding: a refusal is Applied although the record says that a hook allowed the call"]
 fn a_decision_of_another_hook_is_not_this_answer() {
     let (state, agent) = (State::new(), Agent::new());
     let mut daemon = Daemon::start(state.path());
@@ -81,7 +75,6 @@ fn a_decision_of_another_hook_is_not_this_answer() {
 
 /// The same where only the order tells two equal calls apart.
 #[test]
-#[ignore = "finding: a refusal claims the permission that an equal question got"]
 fn an_equal_question_cannot_lend_its_opposite_decision() {
     let (state, agent) = (State::new(), Agent::new());
     let mut daemon = Daemon::start(state.path());
@@ -103,7 +96,6 @@ fn an_equal_question_cannot_lend_its_opposite_decision() {
 /// "Yes" at the terminal came first, and its command runs for a while. The name
 /// of whoever decided follows only when it ends.
 #[test]
-#[ignore = "finding: an answer that lost to the terminal's yes is Applied when the command runs longer than 0.4 s"]
 fn a_started_call_does_not_say_who_started_it() {
     let (state, agent) = (State::new(), Agent::new());
     let mut daemon = Daemon::start(state.path());
@@ -121,7 +113,6 @@ fn a_started_call_does_not_say_who_started_it() {
 
 /// Nothing at all is heard of the agent after the answer was printed.
 #[test]
-#[ignore = "finding: the answer to a subagent's question is Applied without any sign from the agent"]
 fn silence_after_a_subagents_answer_proves_nothing() {
     let (state, agent) = (State::new(), Agent::new());
     let mut daemon = Daemon::start_with(state.path(), "SUBAGENTS", "always");
@@ -139,7 +130,6 @@ fn silence_after_a_subagents_answer_proves_nothing() {
 /// Claude Code 2.1.358 the second of two equal calls asked 23 to 123 ms after
 /// the hook that reports the first one had connected.
 #[test]
-#[ignore = "finding: the late report of a finished call closes the next question about an equal one"]
 fn a_late_report_of_the_last_call_leaves_the_next_question_open() {
     let (state, agent) = (State::new(), Agent::new());
     let mut daemon = Daemon::start(state.path());
@@ -150,10 +140,10 @@ fn a_late_report_of_the_last_call_leaves_the_next_question_open() {
     assert!(!first.finish().stdout.is_empty());
     agent.starts("t1");
     agent.says("busy");
-    assert_eq!(daemon.line(), "settled 1 true Ok(Applied)");
-    assert_eq!(daemon.line(), "resumed 1");
     agent.takes("t1", "allow");
     agent.ends_by("t1", "hook");
+    assert_eq!(daemon.line(), "settled 1 true Ok(Applied)");
+    assert_eq!(daemon.line(), "resumed 1");
 
     agent.says("waiting");
     let mut second = agent.asks(state.path(), "t2", "cargo test");
@@ -169,7 +159,6 @@ fn a_late_report_of_the_last_call_leaves_the_next_question_open() {
 /// The dialog of the main session is drawn beside its hook, so waiting for a
 /// slow listener would cost nothing.
 #[test]
-#[ignore = "finding: a listener that is stalled for more than a second never shows the question"]
 fn a_question_survives_a_listener_that_was_stalled() {
     let (state, agent) = (State::new(), Agent::new());
     let daemon = Daemon::start(state.path());
@@ -185,7 +174,6 @@ fn a_question_survives_a_listener_that_was_stalled() {
 /// a waiting hook has no process that would notice it. Until it expires after a
 /// day, it stays on the devices and keeps its claim on the terminal.
 #[test]
-#[ignore = "finding: a question for the terminal outlives its killed agent"]
 fn a_question_for_the_terminal_ends_with_its_agent() {
     let state = State::new();
     let daemon = Daemon::start(state.path());
@@ -240,7 +228,6 @@ fn agent_started_with(arguments: &[&str]) -> Process {
 }
 
 #[test]
-#[ignore = "finding: on macOS a first prompt that mentions -p hides every question of the session"]
 fn a_prompt_is_not_an_argument() {
     let state = State::new();
     let daemon = Daemon::start(state.path());

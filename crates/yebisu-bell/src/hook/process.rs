@@ -45,6 +45,25 @@ pub fn prints<'a>(arguments: impl IntoIterator<Item = &'a str>) -> bool {
         .any(|argument| matches!(argument, "-p" | "--print" | "-cp" | "-pc"))
 }
 
+/// The same for a line that `ps` has joined with spaces, where a prompt can
+/// contain such a word. Only options before the prompt count. A word after an
+/// option can be its value, so it may be one of them; taking a prompt for one
+/// leaves the question at the terminal, the other mistake stops a script.
+pub fn prints_joined(line: &str) -> bool {
+    let mut after_option = false;
+    for word in line.split_whitespace().skip(1) {
+        let option = word.starts_with('-');
+        if word == "--" || !(option || after_option) {
+            return false;
+        }
+        if prints([word]) {
+            return true;
+        }
+        after_option = option;
+    }
+    false
+}
+
 /// The start of a process on the kernel's clock.
 pub fn started(pid: u32) -> Option<u64> {
     stat(pid).map(|(_, started)| started)
@@ -79,14 +98,18 @@ fn short_name(program: &str) -> String {
     name.chars().take(64).collect()
 }
 
-/// Parent and start time from `/proc`. The program's name in that line is in
+/// Parent and start time from `/proc`; `None` also for a process that has ended
+/// and only waits to be collected. The program's name in that line is in
 /// parentheses and may itself contain any character, so the fields are counted
 /// from the last one.
 #[cfg(target_os = "linux")]
 fn stat(pid: u32) -> Option<(u32, u64)> {
     let line = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
     let mut fields = line.rsplit_once(')')?.1.split_ascii_whitespace();
-    let parent = fields.nth(1)?.parse().ok()?;
+    if matches!(fields.next()?, "Z" | "X") {
+        return None;
+    }
+    let parent = fields.next()?.parse().ok()?;
     let started = fields.nth(17)?.parse().ok()?;
     Some((parent, started))
 }

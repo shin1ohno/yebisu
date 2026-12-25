@@ -119,15 +119,71 @@ fn a_full_queue_costs_at_most_the_connection_limit() {
     assert!(left.after < Duration::from_millis(900), "{:?}", left.after);
 }
 
+/// The dialog is drawn beside the hook, so a listener may take its time.
 #[test]
-fn a_daemon_that_never_answers() {
+fn a_daemon_that_is_slow_to_answer() {
     let state = State::new();
     let listener = listen(&state);
-    let hook = Hook::start(state.path(), &question("ls"));
-    let _stream = accept(&listener);
-    let left = hook.finish();
-    left.assert_silent();
-    assert!(left.after < Duration::from_secs(2), "{:?}", left.after);
+    let mut command = Hook::command(state.path());
+    command.env("CLAUDE_CODE_ENTRYPOINT", "cli");
+    let mut hook = Hook::start_with(command, question("ls").to_string().as_bytes());
+    let stream = accept(&listener);
+    std::thread::sleep(Duration::from_secs(3));
+    assert!(hook.is_running());
+    drop(stream);
+    hook.finish().assert_silent();
+}
+
+/// Longer than a socket holds, and nobody reads it for a while.
+#[test]
+fn a_long_question_waits_for_a_reader() {
+    let state = State::new();
+    let listener = listen(&state);
+    let long = question(&"x".repeat(2_000_000));
+    let mut command = Hook::command(state.path());
+    command.env("CLAUDE_CODE_ENTRYPOINT", "cli");
+    let hook = Hook::start_with(command, long.to_string().as_bytes());
+    let mut stream = accept(&listener);
+    std::thread::sleep(Duration::from_millis(1_500));
+    assert_eq!(receive(&mut stream).unwrap()["payload"], long);
+    drop(stream);
+    hook.finish().assert_silent();
+}
+
+/// Without a word about the session, waiting could stop a script.
+#[test]
+fn a_session_of_an_unknown_kind_is_not_kept_waiting() {
+    let state = State::new();
+    let listener = listen(&state);
+    // Its parent has ended, so the hook cannot see whose it is.
+    let script = r#"exec 3<&0; (sleep 0.3; exec "$0" hook claude --state "$1" <&3) &"#;
+    let mut parent = Command::new("sh")
+        .env_clear()
+        .args(["-c", script])
+        .arg(hook_support::program())
+        .arg(state.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = parent.stdin.take().unwrap();
+    let input = question("ls").to_string();
+    stdin.write_all(input.as_bytes()).unwrap();
+    drop(stdin);
+    parent.wait().unwrap();
+    let mut stream = accept(&listener);
+    let asked = Instant::now();
+    let hello = receive(&mut stream).unwrap();
+    // Some systems hand such a process to another parent than the first one.
+    if hello["parents"] == json!([]) {
+        assert_eq!(receive(&mut stream), None);
+        assert!(asked.elapsed() < Duration::from_secs(3));
+    }
+    drop(stream);
+    let mut output = Vec::new();
+    let stdout = parent.stdout.as_mut().unwrap();
+    stdout.read_to_end(&mut output).unwrap();
+    assert!(output.is_empty());
 }
 
 #[test]
@@ -146,26 +202,33 @@ fn garbage_is_never_printed() {
         bytes.truncate(bytes.len() - 1);
         bytes
     };
+    let line = |line: Value| whole(json!({"do": "write", "line": line.to_string()}));
+    let list = json!(["PermissionRequest", {"behavior": "allow"}]);
+    let undecided = json!({"hookEventName": "PermissionRequest"});
+    let vague = json!({"hookEventName": "PermissionRequest", "decision": ["allow"]});
     let cases: Vec<Vec<u8>> = vec![
-        Vec::new(),
-        b"\0\0".to_vec(),
         b"HTTP/1.1 200 OK\r\n\r\n{}".to_vec(),
         vec![0xff; 64],
         // The decision without a frame around it.
         decision.to_vec(),
         // A frame that announces 4 GiB.
         [&[0xff_u8; 4][..], decision].concat(),
-        partial,
         whole(json!({"do": "print", "line": DECISION})),
         whole(json!(["write", DECISION])),
         whole(json!({"do": "write", "line": "hello"})),
         whole(json!({"do": "write", "line": ""})),
         whole(json!({"do": "write", "line": "{}"})),
+        line(json!([list])),
+        line(json!({"hookSpecificOutput": list})),
+        line(json!({"hookSpecificOutput": undecided})),
+        line(json!({"hookSpecificOutput": vague})),
         whole(json!({"do": "write", "line": format!("{DECISION}\n{DECISION}")})),
         whole(json!({"do": "write", "line": DECISION.replace("PermissionRequest", "PreToolUse")})),
         whole(json!({"do": "release"})),
     ];
-    for bytes in cases {
+    let ends_there = [Vec::new(), b"\0\0".to_vec(), partial];
+    let cases = cases.into_iter().map(|bytes| (bytes, false));
+    for (bytes, cut) in cases.chain(ends_there.map(|bytes| (bytes, true))) {
         let state = State::new();
         let listener = listen(&state);
         let hook = Hook::start(state.path(), &question("ls"));
@@ -173,8 +236,11 @@ fn garbage_is_never_printed() {
         receive(&mut stream).unwrap();
         // The hook may be gone before the last byte.
         let _ = stream.write_all(&bytes);
-        drop(stream);
+        // Only what is incomplete may need the end of the connection: with it,
+        // a hook that was about to print would leave silently as well.
+        let open = (!cut).then_some(stream);
         hook.finish().assert_silent();
+        drop(open);
     }
 }
 
@@ -327,6 +393,8 @@ fn other_events_say_only_which_call_they_mean_and_do_not_wait() {
     let listener = listen(&state);
     let mut input = event("PostToolUse", "ls");
     input["tool_response"] = json!({"stdout": "private output"});
+    input["prompt_id"] = json!("p1");
+    input["tool_use_id"] = json!("t1");
     input["prompt"] = json!("private prompt");
     input["last_assistant_message"] = json!("private words");
     let hook = Hook::start(state.path(), &input);
@@ -335,6 +403,8 @@ fn other_events_say_only_which_call_they_mean_and_do_not_wait() {
     let expected = json!({
         "hook_event_name": "PostToolUse",
         "session_id": hook_support::SESSION,
+        "prompt_id": "p1",
+        "tool_use_id": "t1",
         "tool_name": "Bash",
         "tool_input": {"command": "ls", "description": "質問"},
     });

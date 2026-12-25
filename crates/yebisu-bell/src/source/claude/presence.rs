@@ -7,7 +7,6 @@
 //! pane's program reads it from a terminal device of its own.
 
 use std::{
-    fs,
     os::unix::fs::FileTypeExt as _,
     path::{Path, PathBuf},
     process::Stdio,
@@ -27,30 +26,33 @@ impl Terminal {
     /// The terminal of the process `pid`.
     pub async fn of(pid: u32) -> Option<Self> {
         let path = if cfg!(target_os = "linux") {
-            fs::read_link(format!("/proc/{pid}/fd/0")).ok()?
+            tokio::fs::read_link(format!("/proc/{pid}/fd/0"))
+                .await
+                .ok()?
         } else {
-            let name = ps("tty=", pid).await?;
+            let name = ps(&["tty="], pid).await?;
             Path::new("/dev").join(name.trim())
         };
-        Self::at(path)
+        Self::at(path).await
     }
 
-    pub fn at(path: PathBuf) -> Option<Self> {
-        let device = path.starts_with("/dev")
-            && path != Path::new("/dev/null")
-            && fs::metadata(&path).is_ok_and(|file| file.file_type().is_char_device());
-        device.then_some(Self(path))
+    pub async fn at(path: PathBuf) -> Option<Self> {
+        if !path.starts_with("/dev") || path == Path::new("/dev/null") {
+            return None;
+        }
+        let file = tokio::fs::metadata(&path).await.ok()?;
+        file.file_type().is_char_device().then_some(Self(path))
     }
 
     /// Time since the last key. The system rounds it to about 8 seconds.
-    pub fn idle(&self) -> Option<Duration> {
-        let read = fs::metadata(&self.0).ok()?.accessed().ok()?;
+    pub async fn idle(&self) -> Option<Duration> {
+        let read = tokio::fs::metadata(&self.0).await.ok()?.accessed().ok()?;
         // A clock that was set back must not make a busy terminal look left.
         Some(SystemTime::now().duration_since(read).unwrap_or_default())
     }
 
-    pub fn is_left(&self) -> bool {
-        self.idle().is_some_and(|idle| idle >= AWAY)
+    pub async fn is_left(&self) -> bool {
+        self.idle().await.is_some_and(|idle| idle >= AWAY)
     }
 }
 
@@ -63,17 +65,19 @@ pub struct Hidden {
 }
 
 impl Hidden {
-    pub fn is_over(&self) -> bool {
-        self.until_back
-            .as_ref()
-            .is_some_and(|terminal| !terminal.is_left())
+    pub async fn is_over(&self) -> bool {
+        match &self.until_back {
+            Some(terminal) => !terminal.is_left().await,
+            None => false,
+        }
     }
 }
 
-/// One column of `ps` for one process.
-pub(super) async fn ps(column: &str, pid: u32) -> Option<String> {
+/// Columns of `ps` for one process.
+pub(super) async fn ps(columns: &[&str], pid: u32) -> Option<String> {
     let mut ps = Command::new("ps");
-    ps.args(["-o", column, "-p", &pid.to_string()])
+    ps.args(columns.iter().flat_map(|column| ["-o", column]))
+        .args(["-p", &pid.to_string()])
         .stdin(Stdio::null())
         .kill_on_drop(true);
     let output = timeout(PS, ps.output()).await.ok()?.ok()?;

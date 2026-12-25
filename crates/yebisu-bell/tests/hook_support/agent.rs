@@ -56,7 +56,8 @@ impl Agent {
         event
     }
 
-    /// The model asks for a call; the transcript has it before the hook starts.
+    /// The model asks for a call. The real agent writes it down within about
+    /// 100 ms of starting the hook, before or after.
     pub fn calls(&self, id: &str, command: &str) {
         let input = json!({"command": command, "description": "質問"});
         self.calls_tool(id, "Bash", &input);

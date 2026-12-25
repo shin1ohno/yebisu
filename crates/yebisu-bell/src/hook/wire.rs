@@ -52,13 +52,19 @@ pub struct Parent {
 
 impl<P> Hello<P> {
     /// Whether the session has a dialog that somebody could answer. `claude -p`
-    /// and embedding programs have none, and waiting would only stop them. The
-    /// variable is the agent's own (measured with Claude Code 2.1.358); the
-    /// arguments serve versions that do not set it.
-    pub fn asks_somebody(&self) -> bool {
+    /// and embedding programs have none, and waiting would only stop them.
+    ///
+    /// The agent says it itself in a variable, also when it was started by
+    /// another agent (measured with Claude Code 2.1.358). Its arguments serve
+    /// versions that do not; `None` when they cannot be read here either.
+    pub fn asks_somebody(&self) -> Option<bool> {
         let entry = self.env.get("CLAUDE_CODE_ENTRYPOINT");
-        let printing = self.parents.first().and_then(|agent| agent.print);
-        entry.is_none_or(|entry| entry == "cli") && printing != Some(true)
+        match self.parents.first().and_then(|agent| agent.print) {
+            Some(true) => Some(false),
+            print => entry
+                .map(|entry| entry == "cli")
+                .or(print.map(|print| !print)),
+        }
     }
 
     /// Whether it is a background session. It inherited the variables of the
@@ -69,8 +75,21 @@ impl<P> Hello<P> {
 
     /// The process that asks.
     pub fn agent(&self) -> Option<u32> {
-        let named = self.env.get("CLAUDE_PID").and_then(|pid| pid.parse().ok());
-        named.or_else(|| self.parents.first().map(|agent| agent.pid))
+        self.named_agent()
+            .or_else(|| self.parents.first().map(|agent| agent.pid))
+    }
+
+    fn named_agent(&self) -> Option<u32> {
+        self.env.get("CLAUDE_PID").and_then(|pid| pid.parse().ok())
+    }
+
+    /// The same, but only if the client has seen it among its ancestors. The
+    /// variable alone can name a process that never was the agent.
+    pub fn seen_agent(&self) -> Option<&Parent> {
+        match self.named_agent() {
+            Some(pid) => self.parents.iter().find(|parent| parent.pid == pid),
+            None => self.parents.first(),
+        }
     }
 }
 
@@ -112,6 +131,16 @@ pub enum Left {
     ParentGone,
     /// The agent no longer reads the output.
     OutputClosed,
+}
+
+/// Reads one value, which is always an object. The derived readers would also
+/// take a list with the same values for one.
+pub fn parse<'a, T: Deserialize<'a>>(bytes: &'a [u8]) -> Option<T> {
+    let first = bytes.iter().find(|byte| !byte.is_ascii_whitespace());
+    if first != Some(&b'{') {
+        return None;
+    }
+    serde_json::from_slice(bytes).ok()
 }
 
 /// One frame, or `None` when the value does not fit.
