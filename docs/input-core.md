@@ -143,6 +143,21 @@ outside them has not been tried.
 | L13 | Escape, an arrow and a Control chord behind an open accent | They are lost today. The ignored test `every_key_arrives_behind_an_open_accent` shows it |
 | L14 | A repeat of a letter that UIKit types outside a composition, or of any key while text is late on an iPad | UIKit does not repeat it, and a repeat begins after 0.4 s (F37) |
 
+The search takes these orders, but its record (`ghost.rs`) reports no fault in
+them. E1 and E2 are real losses that are known. In the others either outcome
+is accepted, because it is not settled which one is right.
+
+| | Not judged | Why |
+|---|---|---|
+| E1 | Escape, an arrow, Tab or a function key behind a Delete that empties the composition | **Lost.** UIKit still counts the composition as open and uses the key up, and herdr-uikit tells nobody |
+| E2 | A Delete in a composition whose place is left before its turn comes | **It may do nothing.** UIKit has the key, and the app is not told of it |
+| E3 | Whether a letter still arrives when a Delete behind it comes before its text, or takes a Korean syllable apart | One character can stand for two letters, and the program may have it already |
+| E4 | A held letter that repeats just as its place changes | Before or after the change: nobody can tell |
+| E5 | The character of an accent key that is pressed with no first responder | What it would have typed is not known |
+| E6 | Letters in front of a Control-C that waits, once their place is left | It comes too late for what it was to stop |
+| E7 | The key after a prefix key that waited, when its place was left and came back | A command or a letter |
+| E8 | A shortcut that waited while its place was left | It may act |
+
 ## What a device reports
 
 Counts and static codes only, never a key or text: how often input was refused
