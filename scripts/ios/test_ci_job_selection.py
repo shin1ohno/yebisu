@@ -41,8 +41,7 @@ CHECKOUT_STEP = f"Verify tested commit {MERGE}"
 # OtherSelectorTests runs both real selectors on every path these tests use, and only() refuses a path missing
 # from ONE_SELECTOR_PATHS, so a new path cannot skip that run.
 ONE_SELECTOR_PATHS = (
-    ".github/workflows/ci.yml", ".github/workflows/testflight.yml", ".github/workflows/testflight-phone.yml",
-    ".github/workflows/bell-release.yml", "Cargo.lock", "crates/yebisu/src/actions.rs",
+    ".github/workflows/ci.yml", ".github/workflows/testflight.yml", "Cargo.lock", "crates/yebisu/src/actions.rs",
     "crates/yebisu/src/actions_tests.rs", "crates/yebisu/src/actions_tests/mask.rs", "crates/yebisu/src/actionsx.rs",
     "crates/yebisu/src/app.rs", "crates/yebisu/src/core/paste.rs", "crates/yebisu/src/core/screen.rs",
     "crates/yebisu/src/core/screening.rs", "crates/yebisu/src/find/search.rs", "crates/yebisu/src/mock_peer.rs",
@@ -177,7 +176,8 @@ class WorkflowSelectionTests(unittest.TestCase):
 
     def test_check_linux_is_selected_with_check_ios_on_a_pull_request(self):
         for path, expected in (("crates/yebisu/src/find/search.rs", True), ("clippy.toml", True),
-                               ("scripts/tests/test_guarded.py", True), ("docs/ci-simulator.md", False)):
+                               ("scripts/tests/test_guarded.py", True), (".github/workflows/testflight-phone.yml", True),
+                               (".github/workflows/bell-release.yml", True), ("docs/ci-simulator.md", False)):
             with self.subTest(path=path), tempfile.TemporaryDirectory() as tmp:
                 selected = decisions("pull_request", [path], tmp)
                 self.assertEqual((selected["check-ios"], selected["check-linux"], selected["check-mac-tests"]),
