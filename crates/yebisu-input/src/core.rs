@@ -21,7 +21,7 @@ use crate::{
     key::{Mods, Stroke},
     outbox::{Outbox, refuse},
     press::{Claim, Held},
-    world::{Arrival, Dest, FieldId, LayerId, Place, Slot, World},
+    world::{Arrival, Dest, FieldId, LayerId, Place, Quiet, Slot, World},
 };
 
 /// How far a wait on UIKit is: asked for in this turn of the main queue, or
@@ -166,12 +166,21 @@ pub struct Core<T> {
     /// The place that was left while UIKit was busy: what comes before it is
     /// quiet was typed there.
     pub(crate) left: Option<Place<T>>,
+    /// The part of a Korean word that the program has.
+    pub(crate) given: String,
+    /// UIKit inserted a Korean syllable and can still take it back.
+    pub(crate) syllable: bool,
+    /// Text came as UIKit was told of a place change, so it can go on with
+    /// what it has. It is told once more.
+    pub(crate) retell: bool,
     pub(crate) outbox: Outbox<T>,
     /// Modifiers tapped on the key band, for the next key.
     pub(crate) latch: Mods,
     /// UIKit holds a dead key; the next key is its too.
     pub(crate) dead: bool,
     pub(crate) native: Native,
+    /// A hardware key went down since the call before.
+    pub(crate) pressed: bool,
     /// What the hardware key that UIKit types now has typed last.
     pub(crate) typing: Option<Typed>,
     /// UIKit typed something since keys are down without a break. One of
@@ -187,8 +196,6 @@ pub struct Core<T> {
     pub(crate) muted_up: Option<Age>,
     /// A marker is on the main queue.
     pub(crate) marker: bool,
-    /// `Effect::AskTold` was asked and not answered.
-    pub(crate) telling: bool,
 }
 
 impl<T> Default for Core<T> {
@@ -209,9 +216,13 @@ impl<T> Default for Core<T> {
             said: false,
             busy: false,
             left: None,
+            retell: false,
+            syllable: false,
+            given: String::new(),
             outbox: Outbox::default(),
             latch: Mods::NONE,
             dead: false,
+            pressed: false,
             native: Native::default(),
             typing: None,
             repeats: false,
@@ -219,7 +230,6 @@ impl<T> Default for Core<T> {
             muted: None,
             muted_up: None,
             marker: false,
-            telling: false,
         }
     }
 }
@@ -387,20 +397,21 @@ impl<T: Clone + PartialEq> Core<T> {
         // The composition goes with its place, not with the press.
         self.ending = None;
         let was_quiet = self.left.is_none();
-        if self.busy && self.world.options.arrival == Arrival::AnyTime {
+        if (self.busy || self.syllable) && self.world.options.arrival == Arrival::AnyTime {
             self.left.get_or_insert_with(|| old.clone());
         }
         self.let_go(&old);
-        if self
+        let lifted = self.lift_marked(&old);
+        let back = self
             .leaving
             .as_ref()
-            .is_some_and(|leaving| leaving.owner == self.place)
-        {
+            .is_some_and(|leaving| leaving.owner == self.place);
+        if back && !self.reopen_syllable() {
             // Back before UIKit was quiet. What comes now is typed here
             // anyway, behind the text that was left.
             self.settle(None, out);
         }
-        if let Some(text) = self.lift_marked(&old) {
+        if let Some(text) = lifted {
             // A second one cannot wait behind the first: UIKit has one.
             self.settle(None, out);
             self.leaving = Some(Leaving {
@@ -409,9 +420,6 @@ impl<T: Clone + PartialEq> Core<T> {
                 rest: String::new(),
                 age: Age::Fresh,
             });
-            if self.world.options.arrival == Arrival::InPress {
-                self.settle(None, out);
-            }
         }
         self.muted = self.typing.take().or_else(|| {
             let muted = self.muted.take()?;
@@ -427,9 +435,15 @@ impl<T: Clone + PartialEq> Core<T> {
     /// Takes the composition out of `place`, if it has one.
     fn lift_marked(&mut self, place: &Place<T>) -> Option<String> {
         match place {
-            Place::Terminal(_) => {
-                let text = std::mem::take(&mut self.terminal).text().to_owned();
-                (!text.is_empty()).then_some(text)
+            Place::Terminal(slot) => {
+                let document = std::mem::take(&mut self.terminal);
+                if document.is_empty() && self.given.is_empty() {
+                    None
+                } else if document.marked().is_some() {
+                    Some(document.text().to_owned())
+                } else {
+                    self.lift_word(slot, document.text())
+                }
             }
             Place::Field(id) => {
                 let document = self.document_mut(*id)?;
@@ -480,7 +494,6 @@ impl<T: Clone + PartialEq> Core<T> {
             echo: false,
         });
         // An answer to an earlier question says nothing about this text.
-        self.telling = false;
     }
 
     pub(crate) fn send<C>(&mut self, to: Slot<T>, item: Item, ready: bool, out: &mut Out<T, C>) {
@@ -493,13 +506,6 @@ impl<T: Clone + PartialEq> Core<T> {
     /// Asks for the two signals that end a wait on UIKit.
     pub(crate) fn ask<C>(&mut self, out: &mut Out<T, C>) {
         let echo = self.settled.as_ref().map(|settled| settled.echo);
-        // On an iPad the app tells UIKit as it makes it deliver, and again
-        // until nothing came with that.
-        let tells = self.world.options.arrival == Arrival::AnyTime;
-        if echo == Some(false) && !self.telling && !tells {
-            self.telling = true;
-            out.push(Effect::AskTold);
-        }
         // Text for the place shown now can take its time as long as nothing
         // was pressed after it.
         let waits = self.awaited.iter().any(|one| one.place != self.place)
@@ -507,9 +513,11 @@ impl<T: Clone + PartialEq> Core<T> {
             || !self.late.is_empty()
             || self.ending.is_some()
             || self.left.is_some()
+            || (self.retell && !self.composing())
             || self.muted_up.is_some()
             || echo == Some(true)
-            || (echo == Some(false) && tells && !self.composing());
+            // UIKit is told until nothing comes with that.
+            || (echo == Some(false) && !self.composing());
         if self.marker || !waits {
             return;
         }
@@ -529,18 +537,20 @@ impl<T: Clone + PartialEq> Core<T> {
         out.push(Effect::AskQuiet);
     }
 
-    /// The main queue ran everything that was on it at `Effect::AskQuiet`,
-    /// so UIKit has delivered the text of every press before it. On an iPad
-    /// that is not so by itself: where `drains` says so, the app makes UIKit
-    /// deliver first, and then `delivered` is true and nothing is left.
-    pub fn quiet<M: Keymap>(&mut self, delivered: bool, keys: &mut M) -> Out<T, M::Command> {
+    /// The block that `Effect::AskQuiet` asked for runs. UIKit has delivered
+    /// the text of every press before it: on a Mac by itself, on an iPad as
+    /// it was told that the text changed.
+    pub fn quiet<M: Keymap>(&mut self, app: Quiet, keys: &mut M) -> Out<T, M::Command> {
         let mut out = Vec::new();
         if !std::mem::take(&mut self.marker) {
             return out;
         }
+        let delivered = app == Quiet::Delivered;
+        let told = app != Quiet::Ran;
         let over = |age: Age| delivered || age == Age::Marked;
         self.awaited.retain(|awaited| !over(awaited.age));
-        self.left = None;
+        let changed = self.left.take().is_some() || self.retell;
+        self.retell = changed && (!told || self.said);
         if delivered || !self.composing() {
             self.busy = false;
         }
@@ -548,7 +558,7 @@ impl<T: Clone + PartialEq> Core<T> {
         if let Some(ending) = ending
             && self.composing()
         {
-            if ending.drop {
+            if ending.drop && !self.has_open_word() {
                 self.drop_composition();
             } else {
                 self.finish(&mut out);
@@ -565,12 +575,13 @@ impl<T: Clone + PartialEq> Core<T> {
         {
             self.settle(None, &mut out);
         }
-        if delivered && !self.said {
+        if told && !self.said {
             // It had nothing to deliver, and then telling it ends its
             // composition. What it says from here on is new.
             self.settled = None;
-            self.telling = false;
             self.prefix.clear();
+            // A syllable whose text did not change stays open (F10).
+            self.syllable &= !changed;
         }
         self.run_late(keys, &mut out);
         // A key that UIKit has and repeats can always bring more.
@@ -589,7 +600,7 @@ impl<T: Clone + PartialEq> Core<T> {
 
     /// The key whose repeats are for nobody is up.
     pub(crate) fn unmute(&mut self) {
-        if self.muted.is_some() && self.world.options.arrival != Arrival::InPress {
+        if self.muted.is_some() {
             self.muted_up.get_or_insert(Age::Fresh);
         } else {
             self.muted = None;
@@ -605,14 +616,6 @@ impl<T: Clone + PartialEq> Core<T> {
         !self.composing()
             || self.ending.is_some()
             || self.awaited.iter().any(|one| one.age == Age::Marked)
-    }
-
-    /// UIKit was told that its composition is gone, after `Effect::AskTold`,
-    /// and said what it had to say.
-    pub fn told(&mut self) {
-        if std::mem::take(&mut self.telling) {
-            self.settled.take_if(|settled| !settled.echo);
-        }
     }
 
     /// The person tapped a field, or the terminal with no surface over it.
@@ -652,12 +655,17 @@ impl<T: Clone + PartialEq> Core<T> {
             // Whatever is marked next, a key had a part in it.
             self.rest.clear();
         }
+        self.pressed = native.keys_down > self.native.keys_down;
         self.native = native;
         if !native.responder {
+            if self.has_open_word() {
+                // Nobody can add to it any more.
+                self.finish(&mut out);
+            }
+            self.syllable = false;
             // UIKit's composition and its accent went with the responder.
             self.dead = false;
             self.settled = None;
-            self.telling = false;
             self.prefix.clear();
         }
         if !self.has_own_key() {
@@ -742,7 +750,7 @@ impl<T: Clone + PartialEq> Core<T> {
     /// Typed text it still holds for a terminal, a composition there
     /// included. Fields show their own.
     pub fn held_text(&self) -> String {
-        let mut text = self.terminal.text().to_owned();
+        let mut text = self.waiting().0.to_owned();
         if let Some(leaving) = &self.leaving {
             text.push_str(&leaving.text);
         }
@@ -780,6 +788,7 @@ impl<T: Clone + PartialEq> Core<T> {
         if let Some(document) = self.document_mut(id) {
             let marked = document.marked_text().to_owned();
             document.set_text(text);
+            self.edited_syllable();
             // With nothing marked here, what UIKit may still say is about the
             // place before.
             if shown && !marked.is_empty() {
@@ -795,7 +804,7 @@ impl<T: Clone + PartialEq> Core<T> {
             Place::Nowhere => None,
         }
     }
-    /// The composition at the terminal, for drawing.
+    /// The terminal's text as UIKit reads it. `waiting` is what to draw.
     pub fn composition(&self) -> &Document {
         &self.terminal
     }

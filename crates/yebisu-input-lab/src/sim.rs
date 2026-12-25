@@ -1,11 +1,12 @@
 //! One run: the app, UIKit, the input code under test and the record of what
 //! was typed, moved by one step at a time.
 
-use yebisu_input::{Item, Mods, Stroke};
+use yebisu_input::{Item, Mods, Quiet, Stroke};
 
 use crate::{
     app::{App, Link, Name, Open, Spot, Surface},
     ghost::{Fault, Ghost, What},
+    letters::Letters,
     machine::{Machine, Out, Replaced},
     step::{Key, Reset, Source, Step},
     uikit::{Job, Timing, UiKit},
@@ -27,7 +28,7 @@ pub enum Event {
 pub struct Sim<M> {
     pub app: App,
     pub uikit: UiKit,
-    pub input: M,
+    pub input: Letters<M>,
     pub ghost: Ghost,
     /// A paste the app is preparing.
     pub paste: bool,
@@ -65,7 +66,7 @@ pub(crate) fn takes_accent(cursor: Option<Spot>) -> Option<Spot> {
 impl<M: Machine> Sim<M> {
     pub fn new(mut app: App, timing: Timing) -> Self {
         app.small = app.tight && !app.hardware;
-        let input = M::new(&app, timing);
+        let input = Letters::new(&app, timing);
         Self {
             app,
             uikit: UiKit::new(timing),
@@ -132,6 +133,13 @@ impl<M: Machine> Sim<M> {
             (spot, now) => spot == now,
         };
         self.latched &= stays(before);
+        if !stays(before) {
+            for job in &mut self.uikit.queue {
+                if *job == Job::Delete {
+                    *job = Job::OldDelete;
+                }
+            }
+        }
         if std::mem::take(&mut self.uikit.again) {
             if self.uikit.types() && stays(before) {
                 self.uikit.again = true;
@@ -205,6 +213,7 @@ impl<M: Machine> Sim<M> {
     fn commit_on_resign(&mut self, events: &mut Vec<Event>, faults: &mut Vec<Fault>) {
         self.unmark(events, faults);
         self.uikit.marked.clear();
+        self.uikit.open.clear();
         self.uikit.accent = None;
     }
 
@@ -257,6 +266,7 @@ impl<M: Machine> Sim<M> {
                 };
                 let control = std::mem::take(&mut self.latched);
                 self.ghost.typed_with(What::Char(char), cursor, control);
+                self.uikit.open.clear();
                 let out = self.input.insert(&self.app, false, &char.to_string());
                 self.take(out, events, faults);
             }
@@ -302,22 +312,27 @@ impl<M: Machine> Sim<M> {
                 self.uikit.accent = None;
                 self.uikit.source = match self.uikit.source {
                     Source::Plain => Source::Composing,
-                    Source::Composing => Source::Plain,
+                    Source::Composing | Source::Syllables => Source::Plain,
                 };
+                self.uikit.open.clear();
+            }
+            Step::SwitchKorean => {
+                if !self.uikit.marked.is_empty() {
+                    self.accept(false, events, faults);
+                }
+                self.uikit.accent = None;
+                self.uikit.open.clear();
+                self.uikit.source = Source::Syllables;
             }
             Step::Accept => self.accept(false, events, faults),
             Step::AcceptTwice => self.accept(true, events, faults),
             Step::AcceptPart => {
                 let first: String = self.uikit.marked.chars().take(1).collect();
                 self.uikit.marked.drain(..first.len());
-                if self.uikit.timing == Timing::Pad {
-                    let out = self.input.mark(&self.app, &first);
-                    self.take(out, events, faults);
-                    self.unmark(events, faults);
-                } else {
-                    let out = self.input.insert(&self.app, false, &first);
-                    self.take(out, events, faults);
-                }
+                // The insertion replaces all marked text; the rest is marked
+                // again in the same turn (docs/uikit-facts.md F21).
+                let out = self.input.commit(&self.app, &first);
+                self.take(out, events, faults);
                 let out = self.input.mark(&self.app, &self.uikit.marked);
                 self.take(out, events, faults);
             }
@@ -347,12 +362,18 @@ impl<M: Machine> Sim<M> {
                         // Telling it with no key on its way ends its
                         // composition without a word.
                         self.uikit.marked.clear();
+                        self.close_syllable();
                     }
                 }
                 let queue = &mut self.uikit.queue;
                 let marker = queue.iter().position(|job| *job == Job::Marker);
                 if marker.and_then(|at| queue.remove(at)).is_some() {
-                    let out = self.input.quiet(&self.app, delivered);
+                    let did = if delivered {
+                        Quiet::Delivered
+                    } else {
+                        Quiet::Ran
+                    };
+                    let out = self.input.quiet(&self.app, did);
                     self.take(out, events, faults);
                 }
             }
@@ -369,11 +390,12 @@ impl<M: Machine> Sim<M> {
                     return;
                 }
                 if self.input.marked(&self.app).is_empty() {
+                    self.close_syllable();
                     let text = std::mem::take(&mut self.uikit.marked);
                     match reset {
                         Reset::Forgets => {}
                         Reset::Commits => {
-                            let out = self.input.insert(&self.app, false, &text);
+                            let out = self.input.commit(&self.app, &text);
                             self.take(out, events, faults);
                         }
                         Reset::Keeps => self.uikit.marked = text,
@@ -556,6 +578,7 @@ impl<M: Machine> Sim<M> {
             return Replaced::KeyHeld;
         }
         uikit.marked.clear();
+        uikit.open.clear();
         uikit.accent = None;
         uikit.queue.retain(|job| *job == Job::Marker);
         uikit.responder |= std::mem::take(&mut uikit.wanted);

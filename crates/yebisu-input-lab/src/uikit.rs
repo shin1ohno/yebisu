@@ -48,6 +48,8 @@ pub enum Job {
     Return,
     Escape,
     Delete,
+    /// A Delete whose place was left since.
+    OldDelete,
     /// A Control chord, which herdr-uikit holds back behind typed text.
     Chord(Key),
     ChordUp(Key),
@@ -79,6 +81,8 @@ pub struct UiKit {
     pub source: Source,
     /// The composition as the input source has it.
     pub marked: String,
+    /// The Korean syllable it inserted last and still works on.
+    pub open: String,
     pub accent: Option<char>,
     /// An accent key went down and the main queue has not run since. A person
     /// does not press two in that time.
@@ -112,6 +116,7 @@ impl UiKit {
             timing,
             source: Source::Plain,
             marked: String::new(),
+            open: String::new(),
             accent: None,
             accented: false,
             mixed: false,

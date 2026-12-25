@@ -2,7 +2,7 @@
 //! around it.
 use yebisu_input::{
     Accept, Answer, Arrival, Core, Dest, Effect, Field, FieldEvent, FieldId, Keymap, Layer,
-    LayerId, Mods, Native, Options, Place, Route, Stroke, Where, World,
+    LayerId, Mods, Native, Options, Place, Quiet, Route, Stroke, Where, World,
 };
 
 use crate::{
@@ -152,7 +152,6 @@ impl Fresh {
                 Effect::Field(..) | Effect::Copy(_) | Effect::EndSelection => {}
                 Effect::Refused(why) => outs.push(Out::Refused(why.code())),
                 Effect::AskQuiet => outs.push(Out::AskQuiet),
-                Effect::AskTold => outs.push(Out::AskTold),
             }
         }
         outs
@@ -164,8 +163,7 @@ impl Machine for Fresh {
         let mut core = Core::default();
         let arrival = match timing {
             Timing::Pad => Arrival::AnyTime,
-            Timing::Queued | Timing::Announced => Arrival::NextTurn,
-            Timing::AtOnce => Arrival::InPress,
+            _ => Arrival::NextTurn,
         };
         core.sync(world(app, None, arrival), &mut Self::keys(app));
         Self { core, arrival }
@@ -207,6 +205,29 @@ impl Machine for Fresh {
     fn control_down(&mut self) {
         self.core.control_down();
     }
+    fn before_caret(&self, _: &App) -> String {
+        self.core.document().map_or_else(String::new, |document| {
+            let caret = document.byte(document.selected().start);
+            document.text()[..caret].to_owned()
+        })
+    }
+    fn waiting(&self) -> String {
+        if self.core.has_open_word() {
+            self.core.waiting().0.to_owned()
+        } else {
+            String::new()
+        }
+    }
+    fn erase(&mut self, app: &App, count: usize) -> Vec<Out> {
+        let Some(document) = self.core.document() else {
+            return Vec::new();
+        };
+        let caret = document.selected().start;
+        let range = caret - count..caret;
+        self.core.select(range.clone());
+        let effects = self.core.insert(Some(range), "", &mut Self::keys(app));
+        self.outs(effects)
+    }
     fn drains(&mut self) -> bool {
         self.core.drains()
     }
@@ -245,12 +266,11 @@ impl Machine for Fresh {
         });
         self.outs(effects)
     }
-    fn quiet(&mut self, app: &App, delivered: bool) -> Vec<Out> {
-        let effects = self.core.quiet(delivered, &mut Self::keys(app));
+    fn quiet(&mut self, app: &App, did: Quiet) -> Vec<Out> {
+        let effects = self.core.quiet(did, &mut Self::keys(app));
         self.outs(effects)
     }
     fn told(&mut self, _: &App) -> Vec<Out> {
-        self.core.told();
         Vec::new()
     }
     fn paste_done(&mut self, _: &App, ok: bool) -> Vec<Out> {

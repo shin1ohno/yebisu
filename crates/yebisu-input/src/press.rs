@@ -69,6 +69,10 @@ impl<T: Clone + PartialEq> Core<T> {
         keys: &mut M,
     ) -> (Answer, Out<T, M::Command>) {
         let mut out = Vec::new();
+        if !repeat && self.takes_back(stroke) {
+            self.take_back(&mut out);
+            return (Answer::Taken, out);
+        }
         let answer = if repeat {
             let waits = self
                 .late
@@ -89,7 +93,8 @@ impl<T: Clone + PartialEq> Core<T> {
             // UIKit keeps its own order: an accent and its letter go there at
             // once.
             self.ends_composition(stroke);
-            let to_uikit = may_pass && self.late.is_empty() && self.accents(stroke);
+            let uikits = self.accents(stroke) || self.takes_syllable_apart(stroke);
+            let to_uikit = may_pass && self.late.is_empty() && uikits;
             if !to_uikit && self.must_wait(stroke.mods.has(Mods::CONTROL)) {
                 self.late.push_back(Late {
                     place: self.place.clone(),
@@ -202,7 +207,9 @@ impl<T: Clone + PartialEq> Core<T> {
         if self.world.options.arrival == Arrival::AnyTime
             && self.composing()
             && self.ending.is_none()
-            && (drop || stroke.mods.has(Mods::COMMAND))
+            && (drop
+                || stroke.mods.has(Mods::COMMAND)
+                || (self.has_open_word() && !self.takes_syllable_apart(stroke)))
         {
             self.ending = Some(Ending {
                 age: Age::Fresh,
@@ -350,7 +357,7 @@ impl<T: Clone + PartialEq> Core<T> {
     }
 
     fn repeat<C>(&mut self, stroke: &Stroke, out: &mut Out<T, C>) -> Answer {
-        if self.composing() {
+        if self.composing() && !self.has_open_word() {
             // Text typed since is not committed yet; a repeat would pass it.
             return Answer::Taken;
         }
@@ -396,8 +403,14 @@ impl<T: Clone + PartialEq> Core<T> {
             latched = std::mem::take(&mut self.latch);
             stroke.mods = stroke.mods.with(latched);
         }
+        if self.takes_syllable_apart(&stroke) && may_pass {
+            self.hold(&stroke.key, Claim::Native);
+            return Answer::Pass;
+        }
         if self.composing() {
-            if at_terminal && stroke.interrupts() {
+            if self.has_open_word() {
+                self.finish(out);
+            } else if at_terminal && stroke.interrupts() {
                 self.drop_composition();
             } else {
                 return self.press_while_composing(&stroke, may_pass, keys, out);
@@ -459,6 +472,7 @@ impl<T: Clone + PartialEq> Core<T> {
         match stroke.key.as_str() {
             "enter" => self.finish(out),
             "escape" => self.drop_composition(),
+            "backspace" if stroke.mods.is_empty() => self.shorten(out),
             _ => {
                 self.finish(out);
                 return self.press(stroke, false, keys, out);
@@ -579,6 +593,7 @@ impl<T: Clone + PartialEq> Core<T> {
     /// A field's own keys. The same in every field.
     fn edit<C>(&mut self, id: FieldId, stroke: &Stroke, repeat: bool, out: &mut Out<T, C>) {
         use crate::document::Step;
+        let before = self.field(id).cloned();
         let mods = stroke.mods;
         let command = mods.has(Mods::COMMAND);
         let step = if command {
@@ -632,6 +647,9 @@ impl<T: Clone + PartialEq> Core<T> {
                 changed.then_some(FieldEvent::Changed)
             }
         };
+        if self.field(id) != before.as_ref() {
+            self.edited_syllable();
+        }
         if let Some(event) = event {
             out.push(Effect::Field(id, event));
         }

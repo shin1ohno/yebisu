@@ -2,7 +2,7 @@
 //! new core and the version at 2c5fd08 both implement it.
 use std::hash::Hash;
 
-use yebisu_input::{Answer, Item, Stroke};
+use yebisu_input::{Answer, Item, Quiet, Stroke};
 
 use crate::{
     app::{App, Surface, Term},
@@ -74,6 +74,22 @@ pub trait Machine: Clone + Eq + Hash + Send {
     /// `whole`: UIKit names the marked range, as when it unmarks.
     fn insert(&mut self, app: &App, whole: bool, text: &str) -> Vec<Out>;
     fn mark(&mut self, app: &App, text: &str) -> Vec<Out>;
+    /// The composition ends with this insertion.
+    fn commit(&mut self, app: &App, text: &str) -> Vec<Out> {
+        self.insert(app, false, text)
+    }
+    /// The text UIKit reads before the caret.
+    fn before_caret(&self, _app: &App) -> String {
+        String::new()
+    }
+    /// Text at the terminal that waits and is not marked.
+    fn waiting(&self) -> String {
+        String::new()
+    }
+    /// UIKit selects `count` characters before the caret and deletes them.
+    fn erase(&mut self, _app: &App, _count: usize) -> Vec<Out> {
+        Vec::new()
+    }
     /// A control modifier tapped on the key band.
     fn band_control(&mut self, app: &App) -> Vec<Out>;
     fn band_key(&mut self, app: &App, stroke: &Stroke) -> Vec<Out>;
@@ -83,7 +99,7 @@ pub trait Machine: Clone + Eq + Hash + Send {
     fn observe(&mut self, _app: &App, _responder: bool, _keys_down: usize) -> Vec<Out> {
         Vec::new()
     }
-    fn quiet(&mut self, app: &App, delivered: bool) -> Vec<Out>;
+    fn quiet(&mut self, app: &App, did: Quiet) -> Vec<Out>;
     fn told(&mut self, app: &App) -> Vec<Out>;
     fn paste_done(&mut self, app: &App, ok: bool) -> Vec<Out>;
     /// The frames after a step were drawn. Called once at the end of every

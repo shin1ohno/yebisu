@@ -2,11 +2,12 @@
 //! working on it.
 use std::collections::VecDeque;
 
-use yebisu_input::{Answer, Mods};
+use yebisu_input::{Answer, Mods, Quiet};
 
 use crate::{
     app::Spot,
     ghost::{Fault, State, What},
+    letters::converted,
     machine::{Machine, Out},
     sim::{ACCENT, Event, Sim, stroke, takes_accent},
     step::{Key, Source},
@@ -117,6 +118,13 @@ impl<M: Machine> Sim<M> {
             Key::Escape if !coming.is_empty() => self.ghost.void(&coming),
             Key::Return => self.expect_key("enter", cursor, control),
             Key::Escape => self.expect_key("escape", cursor, control),
+            // It takes the syllable apart.
+            Key::Delete
+                if self.uikit.responder && (self.has_syllable() || self.waits_unmarked()) => {}
+            // Or shortens the composition that is on its way.
+            Key::Delete if !coming.is_empty() && self.uikit.timing == Timing::Pad => {
+                self.ghost.loosen(&coming);
+            }
             Key::Delete => self.expect_key("backspace", cursor, control),
             Key::Arrow => self.expect_key("left", cursor, control),
             Key::Interrupt => {
@@ -143,7 +151,7 @@ impl<M: Machine> Sim<M> {
         let printable = key.is_letter() || key == Key::Accent;
         let uikit_first = !chord
             && (app_marked
-                || (printable && self.uikit.source == Source::Composing && {
+                || (printable && self.uikit.source != Source::Plain && {
                     let (first, asks) = self.input.ime_press(&self.app);
                     out = asks;
                     first
@@ -248,7 +256,9 @@ impl<M: Machine> Sim<M> {
             Key::Accent => Job::Accent(char),
             // A key the app declined comes back as text only to end a
             // composition; it is not offered twice (herdr-uikit editing.rs).
-            Key::Return | Key::Delete if !self.uikit.accepts_control() => return,
+            Key::Return | Key::Delete if !self.uikit.accepts_control() && !self.has_syllable() => {
+                return;
+            }
             Key::Return => Job::Return,
             Key::Escape => Job::Escape,
             Key::Delete => Job::Delete,
@@ -352,7 +362,19 @@ impl<M: Machine> Sim<M> {
         let cursor = self.app.cursor();
         let composing = !self.uikit.marked.is_empty();
         let out = match job {
-            Job::Marker => self.input.quiet(&self.app, false),
+            Job::Marker => {
+                // The app tells UIKit in the same block. With a key on its
+                // way a composition survives that.
+                let mut did = Quiet::Ran;
+                if self.input.drains() {
+                    did = Quiet::Told;
+                    if !self.uikit.types() {
+                        self.uikit.marked.clear();
+                        self.close_syllable();
+                    }
+                }
+                self.input.quiet(&self.app, did)
+            }
             Job::Chord(key) => {
                 if key == Key::Interrupt {
                     self.interrupt();
@@ -373,6 +395,10 @@ impl<M: Machine> Sim<M> {
                     }
                 }
                 out
+            }
+            Job::Letter(char) if self.uikit.source == Source::Syllables => {
+                self.type_syllable(char, events, faults);
+                Vec::new()
             }
             Job::Letter(char) => {
                 let mut text: String = self.uikit.accent.take().into_iter().collect();
@@ -421,7 +447,7 @@ impl<M: Machine> Sim<M> {
                 }
             }
             Job::Escape => Vec::new(),
-            Job::Delete if composing => {
+            Job::Delete | Job::OldDelete if composing => {
                 *deleted = true;
                 let gone: String = self.uikit.marked.pop().into_iter().collect();
                 if self.input.marked(&self.app).contains(&gone) {
@@ -439,6 +465,26 @@ impl<M: Machine> Sim<M> {
                 } else {
                     self.input.mark(&self.app, &self.uikit.marked)
                 }
+            }
+            Job::Delete | Job::OldDelete if !self.uikit.open.is_empty() => {
+                *deleted = true;
+                self.shorten_syllable(events, faults);
+                Vec::new()
+            }
+            Job::OldDelete => {
+                *deleted = true;
+                self.tap(Key::Delete)
+            }
+            // The app declines it: herdr-uikit deletes the character that it
+            // reads before the caret.
+            Job::Delete if self.waits_unmarked() => {
+                *deleted = true;
+                let before = self.input.before_caret(&self.app);
+                let out = self.input.erase(&self.app, 1);
+                let after = self.input.before_caret(&self.app);
+                self.ghost
+                    .loosen(before.strip_prefix(after.as_str()).unwrap_or_default());
+                out
             }
             Job::Delete => {
                 *deleted = true;
@@ -463,7 +509,7 @@ impl<M: Machine> Sim<M> {
         let text = self.uikit.marked.clone();
         if self.uikit.timing == Timing::Pad && !twice {
             // docs/uikit-facts.md F13, F14a: marked once more, then unmarked.
-            let out = self.input.mark(&self.app, &text);
+            let out = self.input.mark(&self.app, &converted(&text));
             self.take(out, events, faults);
             self.uikit.marked.clear();
             self.unmark(events, faults);
@@ -475,7 +521,7 @@ impl<M: Machine> Sim<M> {
             self.unmark(events, faults);
         }
         self.uikit.marked.clear();
-        let out = self.input.insert(&self.app, false, &text);
+        let out = self.input.commit(&self.app, &text);
         self.take(out, events, faults);
     }
 

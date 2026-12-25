@@ -97,6 +97,8 @@ impl<M: Machine> Sim<M> {
                 Step::Lift(down.key)
             } else if !self.uikit.marked.is_empty() && !self.input.marked(&self.app).is_empty() {
                 Step::Accept
+            } else if self.waits_for_a_key() {
+                Step::Press(Key::Return)
             } else if self.uikit.tell || !self.uikit.marked.is_empty() {
                 Step::Told(Reset::Forgets)
             } else if self.app.link == Link::Down {

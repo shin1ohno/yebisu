@@ -26,6 +26,8 @@ pub enum Group {
     Accent,
     /// An input source that composes.
     Compose,
+    /// Korean, which UIKit does not mark.
+    Korean,
     /// The software keyboard, dictation and hiding it.
     Soft,
     /// The key band.
@@ -43,11 +45,12 @@ pub enum Group {
 }
 
 impl Group {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::Held,
         Self::Keys,
         Self::Accent,
         Self::Compose,
+        Self::Korean,
         Self::Soft,
         Self::Band,
         Self::Responder,
@@ -76,6 +79,7 @@ impl Group {
             | Step::AcceptPart
             | Step::Remark
             | Step::Abandon => Self::Compose,
+            Step::SwitchKorean => Self::Korean,
             Step::SoftLetter
             | Step::SoftReturn
             | Step::SoftDelete

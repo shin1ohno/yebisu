@@ -1,0 +1,152 @@
+//! Korean at a terminal, with the calls UIKit was recorded to make
+//! (docs/uikit-facts.md F14, F49, F50).
+use yebisu_input::{Answer, Core, Dest, Effect, Item, Mods, Native, NoKeys, Quiet, Stroke, World};
+
+type Effects = Vec<Effect<&'static str, ()>>;
+
+fn core() -> Core<&'static str> {
+    let mut core = Core::default();
+    core.sync(
+        World {
+            dest: Dest::Live("a"),
+            reach: vec!["b"],
+            ..World::default()
+        },
+        &mut NoKeys,
+    );
+    core.observe::<()>(Native {
+        responder: true,
+        keys_down: 0,
+    });
+    core
+}
+
+/// What a line editor shows for `effects`, typed behind `line`.
+fn edit(line: &mut String, effects: Effects) {
+    for effect in effects {
+        match effect {
+            Effect::Send(_, Item::Text(text)) => line.push_str(&text),
+            Effect::Send(_, Item::Key(stroke, _)) if stroke.key == "backspace" => {
+                line.pop();
+            }
+            Effect::Send(_, Item::Key(stroke, _)) if stroke.key == "enter" => line.push('\n'),
+            _ => {}
+        }
+    }
+}
+
+/// `한` inserts; `<2` selects two characters before the caret and deletes
+/// them.
+fn uikit(core: &mut Core<&'static str>, line: &mut String, calls: &[&str]) {
+    for call in calls {
+        let effects = if let Some(count) = call.strip_prefix('<') {
+            let count: usize = count.parse().unwrap_or(1);
+            let caret = core.document().map_or(0, |text| text.selected().start);
+            let range = caret.saturating_sub(count)..caret;
+            core.select(range.clone());
+            core.insert(Some(range), "", &mut NoKeys)
+        } else {
+            core.insert(None, call, &mut NoKeys)
+        };
+        edit(line, effects);
+    }
+}
+
+/// Return ends the word: the app makes UIKit deliver, and then it is quiet.
+fn enter(core: &mut Core<&'static str>, line: &mut String) {
+    let (_, effects) = core.key_down(&Stroke::new("enter", Mods::NONE), false, &mut NoKeys);
+    edit(line, effects);
+    assert!(core.drains());
+    edit(line, core.quiet(Quiet::Delivered, &mut NoKeys));
+    assert!(!core.composing());
+}
+
+#[test]
+fn a_word_reaches_the_program_syllable_by_syllable() {
+    let (mut core, mut line) = (core(), String::new());
+    uikit(&mut core, &mut line, &["ㅎ", "<1", "하", "<1", "한"]);
+    assert_eq!((line.as_str(), core.waiting()), ("", ("한", 0)));
+    // The next consonant waits, and a vowel takes both back and gives two.
+    uikit(&mut core, &mut line, &["ㄱ"]);
+    assert_eq!((line.as_str(), core.waiting()), ("한", ("ㄱ", 1)));
+    uikit(&mut core, &mut line, &["<2", "한", "그", "<1", "글"]);
+    assert_eq!((line.as_str(), core.waiting()), ("한", ("글", 1)));
+    enter(&mut core, &mut line);
+    assert_eq!(line, "한글\n");
+}
+
+#[test]
+fn a_consonant_that_moves_on_is_not_given_twice() {
+    let (mut core, mut line) = (core(), String::new());
+    // 간 and ㅏ make 가나.
+    uikit(&mut core, &mut line, &["간", "<1", "가", "나"]);
+    enter(&mut core, &mut line);
+    assert_eq!(line, "가나\n");
+}
+
+#[test]
+fn delete_reaches_back_into_what_the_program_has() {
+    let (mut core, mut line) = (core(), String::new());
+    uikit(&mut core, &mut line, &["안", "녕", "하", "세", "요"]);
+    assert_eq!(line, "안녕하세");
+    let delete = Stroke::new("backspace", Mods::NONE);
+    let (answer, _) = core.key_down(&delete, false, &mut NoKeys);
+    assert_eq!(answer, Answer::Pass);
+    // F50: UIKit takes the open syllable, then the one before.
+    uikit(&mut core, &mut line, &["<1", "<1", "셍"]);
+    assert_eq!((line.as_str(), core.waiting()), ("안녕하", ("셍", 3)));
+    enter(&mut core, &mut line);
+    assert_eq!(line, "안녕하셍\n");
+}
+
+#[test]
+fn delete_without_a_waiting_syllable_is_the_programs() {
+    let (mut core, mut line) = (core(), String::new());
+    uikit(&mut core, &mut line, &["하", "세", "<1"]);
+    assert_eq!((line.as_str(), core.waiting()), ("하", ("", 1)));
+    let delete = Stroke::new("backspace", Mods::NONE);
+    let (answer, effects) = core.key_down(&delete, false, &mut NoKeys);
+    assert_eq!(answer, Answer::Taken);
+    edit(&mut line, effects);
+    core.drains();
+    edit(&mut line, core.quiet(Quiet::Delivered, &mut NoKeys));
+    assert_eq!(line, "");
+}
+
+#[test]
+fn a_space_ends_the_word() {
+    let (mut core, mut line) = (core(), String::new());
+    uikit(&mut core, &mut line, &["값", "이", " "]);
+    assert_eq!((line.as_str(), core.composing()), ("값이 ", false));
+}
+
+#[test]
+fn the_syllable_stays_with_the_terminal_it_was_typed_in() {
+    let (mut core, mut line) = (core(), String::new());
+    uikit(&mut core, &mut line, &["한", "글"]);
+    let next = World {
+        dest: Dest::Live("b"),
+        reach: vec!["a"],
+        ..World::default()
+    };
+    let effects = core.sync(next, &mut NoKeys);
+    let to_b = |effects: &Effects| {
+        let mut sends = effects.iter();
+        sends.any(|effect| matches!(effect, Effect::Send("b", _)))
+    };
+    assert!(!to_b(&effects));
+    edit(&mut line, effects);
+    core.drains();
+    let effects = core.quiet(Quiet::Delivered, &mut NoKeys);
+    assert!(!to_b(&effects));
+    edit(&mut line, effects);
+    assert_eq!(line, "한글");
+}
+
+#[test]
+fn what_uikit_takes_back_for_good_is_deleted_with_the_next_key() {
+    let (mut core, mut line) = (core(), String::new());
+    uikit(&mut core, &mut line, &["한", "글", "<2"]);
+    enter(&mut core, &mut line);
+    assert_eq!(line, "\n");
+}
