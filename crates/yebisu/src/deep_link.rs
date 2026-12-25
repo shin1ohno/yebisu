@@ -30,6 +30,12 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// Whether the bundle registers the scheme. It is a contract with other apps
+/// that waits for the owner's yes: until then no link arrives and the app
+/// offers none. The registration is one change of its own: this, Info.plist
+/// and test_bundle.py.
+pub(crate) const REGISTERED: bool = false;
+
 const PREFIX: &str = "yebisu://open?";
 /// The longest link read, and the longest value in one.
 const MAX_LINK_BYTES: usize = 2048;
@@ -398,7 +404,11 @@ impl Smoke {
 }
 
 /// Copy Link, the last row of an agent row's menu.
-pub(crate) fn copy_link_row(id: AgentIdentity, cx: &mut Context<Smoke>) -> Stateful<Div> {
+pub(crate) fn copy_link_row(id: AgentIdentity, cx: &mut Context<Smoke>) -> Option<Stateful<Div>> {
+    REGISTERED.then(|| copy_row(id, cx))
+}
+
+fn copy_row(id: AgentIdentity, cx: &mut Context<Smoke>) -> Stateful<Div> {
     div()
         .id("sidebar-agent-copy-link")
         .debug_selector(|| "sidebar-agent-copy-link".into())

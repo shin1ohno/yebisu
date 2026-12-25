@@ -107,6 +107,10 @@ about a press.
 
 ## Links into yebisu
 
+Not registered yet: a URL scheme is a contract with other apps, and the owner
+has not agreed to it (`deep_link::REGISTERED`). Until then the system hands
+yebisu no link and the menu has no Copy Link.
+
 `yebisu://open?machine=<saved host>&terminal=<address or name>` brings one
 terminal to the front, for an alert, a note or a shortcut. Copy Link in an
 AGENTS row's menu makes one, by the names a person gave when each names one

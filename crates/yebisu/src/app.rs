@@ -641,7 +641,9 @@ pub(crate) fn run() {
     });
     let links = crate::deep_link::Inbox::default();
     let arriving = links.clone();
-    application.on_open_urls(move |urls| arriving.put(urls));
+    if crate::deep_link::REGISTERED {
+        application.on_open_urls(move |urls| arriving.put(urls));
+    }
     application.run(|cx: &mut App| {
         cx.set_global(links);
         // Once per process: every call adds a global listener (not in render).

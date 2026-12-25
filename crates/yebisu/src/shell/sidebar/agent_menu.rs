@@ -275,7 +275,7 @@ impl Smoke {
             });
         }
         let list = list
-            .child(copy_link_row(menu.id.clone(), cx))
+            .children(copy_link_row(menu.id.clone(), cx))
             .child(self.agent_close_item(menu, cx));
         let list = list.children(unavailable.map(|why| {
             div()

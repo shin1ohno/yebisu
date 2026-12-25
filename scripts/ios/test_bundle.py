@@ -542,8 +542,7 @@ class BundleTests(unittest.TestCase):
             info["NSLocalNetworkUsageDescription"],
             "Find nearby SSH hosts with Bonjour and connect to your Herdr hosts.",
         )
-        [link] = info["CFBundleURLTypes"]
-        self.assertEqual(link["CFBundleURLName"], "com.shin1ohno.yebisu")
+        self.assertNotIn("CFBundleURLTypes", info)
         self.assertEqual(
             self.calls("cargo")[0]["entitlements"]["application-identifier"],
             "HERDRSIM.com.shin1ohno.yebisu",
@@ -617,10 +616,8 @@ class BundleTests(unittest.TestCase):
         self.assertNotIn("BGTaskSchedulerPermittedIdentifiers", info)
 
     def test_bundle_does_not_claim_the_old_apps_url_scheme(self):
-        # Its own scheme only (parity #1826, docs/terminal-links.md).
         info = plistlib.loads((REPOSITORY / "scripts/ios/Info.plist").read_bytes())
-        schemes = [s for kind in info["CFBundleURLTypes"] for s in kind["CFBundleURLSchemes"]]
-        self.assertEqual(schemes, ["yebisu"])
+        self.assertNotIn("CFBundleURLTypes", info)
 
     def test_invalid_target_exits_before_invoking_any_build_tool(self):
         result = self.run_bundle("--bin", "yebisu", "--target", "invalid")
