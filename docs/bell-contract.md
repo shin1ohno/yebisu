@@ -83,14 +83,13 @@ A card is the question as devices show it. The origin makes it once and every de
 ```json
 { "v": 1, "question": "01010101010101010101010101010101",
   "host": "4740ae6347b0172c01254ff55bae5aff5199f4446e7f6d643d40185b3f475145",
-  "host_name": "pro-dev", "agent": "claude", "place": "yebisu",
-  "kind": "approval", "title": "Bash", "body": "git push origin main", "body_cut": false,
+  "host_name": "pro-dev", "agent": "claude", "place": "yebisu", "kind": "approval",
+  "title": "Bash", "body": "git push origin main", "body_cut": false, "asked_ms": 1798104297000,
   "parts": [ { "header": "", "text": "Allow this command?", "multi": false, "custom": false,
       "choices": [ { "id": "c1", "label": "Allow once", "effect": "allow", "need": "unlocked" },
                    { "id": "c2", "label": "Deny", "effect": "deny", "need": "locked" } ] } ],
   "reply": "unlocked", "evidence": "16f880284c51ff513ff5465f0082c75d9c7ebb186e65e98b4fa362534044846a",
-  "asked_ms": 1798104297000, "expires_ms": 1798190697000,
-  "digest": "5e06c1aa58eadd62bd808fe6c798da5f5f32d2e96753e39fa479355a73938aae" }
+  "expires_ms": 1798190697000, "digest": "5e06c1aa58eadd62bd808fe6c798da5f5f32d2e96753e39fa479355a73938aae" }
 ```
 
 | Field | Rule |
@@ -135,17 +134,15 @@ and all of them different. `everyday` (`AfterFirstUnlockThisDeviceOnly`) signs a
 sessions and receipts. `presence` (`WhenUnlockedThisDeviceOnly` with user presence) signs answers of level `presence`,
 elevations and the enrolment of a watch; a watch has none. `seal` (`AfterFirstUnlockThisDeviceOnly`) opens pushes.
 
-`unlocked` has no key of its own because a button pressed on the watch under a mirrored notice runs in the iPhone app
-while the iPhone is locked, where a stricter key would fail. The gate is the system's `.authenticationRequired`, and
-wrist detection in the watch app. Apple does not say whether an unlocked watch passes that gate while its iPhone is
-locked, so `policy.allow` is adjustable. A modified app could claim `unlocked`, so anything dangerous needs `presence`.
+The gate of `unlocked` is the system's `.authenticationRequired`, and wrist detection in the watch app. No key of its
+own proves it ([bell.md](bell.md#why-these-choices)), so anything dangerous needs `presence`.
 
 | Choice | Need |
 |---|---|
 | deny, keep planning, pick an option of an agent's own question | `locked` |
 | allow one tool call, approve a plan | `policy.allow`: `unlocked`, or what the owner has set |
 | free text (`reply`) | `unlocked`; `presence` when `policy.allow` is `presence` |
-| own words for one part (`custom`) | the need of `reply`, and at least `unlocked` |
+| own words for one part (`custom`) | the need of `reply`, and at least `unlocked`, also when `reply` is `none` |
 | allow a call that matches a high-risk rule, of which any text was cut, or whose end can be out of sight | `presence` |
 | `allow_more` | `presence`, offered in the open app only |
 
@@ -162,8 +159,7 @@ hash. An envelope claims the least level that its answer needs.
 ## Answer
 
 ```json
-{ "v": 1, "device": "82caed2779b88165098ef5fe6280e546", "level": "locked",
-  "question": "01010101010101010101010101010101",
+{ "v": 1, "device": "82caed2779b88165098ef5fe6280e546", "level": "locked", "question": "01010101010101010101010101010101",
   "host": "4740ae6347b0172c01254ff55bae5aff5199f4446e7f6d643d40185b3f475145",
   "digest": "5e06c1aa58eadd62bd808fe6c798da5f5f32d2e96753e39fa479355a73938aae",
   "answers": [ { "choices": ["c2"], "text": null } ], "reply": null,
@@ -259,9 +255,6 @@ AAD    = info = "yebisu-bell-alert-v1" or "yebisu-bell-activity-v1"
 `D` is the device's sealing point for this hub, `E` the point of a key made for this one push. A push that opens with
 `D` came from someone who was given `D` at pairing.
 
-Apple can read that yebisu sent something, its size and time, the topic, the push number, an opaque collapse identifier,
-the fixed texts below, and the number of agents per state in a Live Activity.
-
 ## Alerts
 
 ```json
@@ -343,10 +336,9 @@ often one starts and changes, and its buttons need an unlock.
 
 ```json
 { "aps": { "timestamp": 1798104297, "event": "start",
-    "attributes-type": "FleetAttributes", "attributes": { "hub": "4740ae63" },
+    "attributes-type": "FleetAttributes", "attributes": { "hub": "4740ae63" }, "stale-date": 1798105197,
     "content-state": { "seq": 1798104297018, "waiting": 1, "working": 3, "finished": 2, "sealed": "base64url" },
-    "stale-date": 1798105197, "relevance-score": 100, "input-push-token": 1,
-    "alert": { "title": "yebisu", "body": "エージェントが待っています" } } }
+    "relevance-score": 100, "input-push-token": 1, "alert": { "title": "yebisu", "body": "エージェントが待っています" } } }
 ```
 
 | `event` | Differences | `apns-expiration` |
@@ -441,14 +433,15 @@ the fields of its event. `?`: may be `null`.
 | `unreachable` | no answer from Apple | certainly not arrived: `tcp`, `dns`, `tls`, `http2`, `busy`. Perhaps arrived: `closed`. Either: `timeout` |
 | `skipped` | called back or never sent | `closed` (the question had ended); `attempt` 0 also `replaces` (see [Alerts](#alerts)) |
 
-One question can have several pushes of purpose `ask` on one device. All attempts of a push carry the same number. A
-token that Apple calls bad is tried once in Apple's other environment, as one more attempt. Every paired phone and
-tablet without an alert token gets an `attempt` 0 with `no_token` for each question.
-
-Each origin writes the lines about its own questions and answers, and the hub those about pushes, receipts, devices,
-links and `refused_unsigned`. For a question of a satellite the hub also writes `wait`, `resolved` and `resumed` into
-its own record, with the same `question` and the satellite's `host`, and one `answer_received` and one `answer_decided`
-for each press. It writes both for a press on one of its own questions, too, when the press never reached its origin.
+A new run first ends what an earlier one left open: a `committed` without a result gets `handed_over` and
+`answer_decided` with `unknown`, and every open `wait` its `resolved`. One question can have several pushes of purpose
+`ask` on one device. All attempts of a push carry the same number. A token that Apple calls bad is tried once in Apple's
+other environment, as one more attempt. Every paired phone and tablet without an alert token gets an `attempt` 0 with
+`no_token` for each question. Each origin writes the lines about its own questions and answers, and the hub those about
+pushes, receipts, devices, links and `refused_unsigned`. For a question of a satellite the hub also writes `wait`,
+`resolved` and `resumed` into its own record, with the same `question` and the satellite's `host`, and one
+`answer_received` and one `answer_decided` for each press. It writes both for a press on one of its own questions, too,
+when the press never reached its origin.
 
 ## Hub and satellites
 

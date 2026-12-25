@@ -48,6 +48,11 @@ Question text is sealed to each device's key before it leaves the hub for Apple.
 - **A waiting hook instead of typed keys for Claude Code**: the answer goes to
   the output of the one process that asked. It cannot reach another question.
   Keys typed into a terminal reach whatever has the focus at that moment.
+- **No key of its own for `unlocked`**: a button pressed on the watch under a
+  mirrored notice runs in the iPhone app while the iPhone is locked, where a
+  stricter key would fail. A modified app could therefore claim `unlocked`.
+  Apple does not say whether an unlocked watch passes the gate while its iPhone
+  is locked, so `policy.allow` is adjustable.
 - **Applied only with proof**: an answer counts as applied only when the agent's
   own records say so. A hook that has printed an answer may have lost against a
   key at the terminal, and then the devices say so.

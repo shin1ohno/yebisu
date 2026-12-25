@@ -75,10 +75,9 @@ reply is `{"v":1,"claim":"base64url","code":"256274","nonce":"base64url","expire
 big-endian, modulo 1,000,000, as six digits with leading zeros. The device computes the digits itself and stops when
 `code` differs: somebody in between has swapped a key. It shows them, and the person types them at the hub. Other digits
 deny the pairing. Example: with the private keys 32 × `01`, 32 × `02` and 32 × `03`, the token 32 × `09` and the nonce
-32 × `08`, the code is `256274`; for a watch without the second key it is `909282`.
-
-A claim waits 120 seconds for the person. A second claim of the same token denies both. The device asks for the end
-about every 1.5 s: `{"v":1,"state":"waiting"}`, `denied`, `expired`, or
+32 × `08`, the code is `256274`; for a watch without the second key it is `909282`. A claim waits 120 seconds for the
+person. A second claim of the same token denies both. The device asks for the end about every 1.5 s:
+`{"v":1,"state":"waiting"}`, `denied`, `expired`, or
 
 ```json
 { "v": 1, "state": "approved", "device": "82caed2779b88165098ef5fe6280e546",
@@ -107,10 +106,8 @@ knew. An elevation belongs to this one session and lasts 5 minutes. Time while t
 **Watch.** The iPhone sends the public keys of the watch, signed with its own `presence` key; `name` is signed as sent:
 `{"name":"Apple Watch","keys":{"everyday":"base64url"},"seal":"base64url","challenge":"base64url","signature":"base64url"}`.
 The reply is that of an approved claim without `state`, and `device` is the watch. From then on the watch signs in and
-answers with its own key, over any carrier.
-
-Revoking a device ends its sessions, long polls and pushes at once, and every later envelope of it is `unauthorized`.
-The watches it enrolled go with it.
+answers with its own key, over any carrier. Revoking a device ends its sessions, long polls and pushes at once, and
+every later envelope of it is `unauthorized`. The watches it enrolled go with it.
 
 ## Push registration
 
@@ -139,13 +136,12 @@ next change or after `wait`, at most 25 s.
       "agents": [ { "id": "5f0c1d2e3a4b5c6d7e8f901234567890", "name": "claude", "place": "yebisu", "state": "waiting",
           "since_ms": 1798104297000, "questions": ["01010101010101010101010101010101"], "terminal": true } ] } ],
   "recent": [ { "question": "02020202020202020202020202020202", "request": null, "at_ms": 1798104290000,
-      "host": "4740ae6347b0172c01254ff55bae5aff5199f4446e7f6d643d40185b3f475145",
-      "outcome": { "result": "closed", "detail": "expired" } } ] }
+      "outcome": { "result": "closed", "detail": "expired" }, "host": "4740ae6347b0172c01254ff55bae5aff5199f4446e7f6d643d40185b3f475145" } ] }
 ```
 
 | Field | Rule |
 |---|---|
-| `cards` | every open question of all hosts, oldest first |
+| `cards` | every open question of all hosts, oldest first; the example leaves its one out |
 | `reachable` | false while the host's link is down; the rest is then its last known state |
 | `state` | `working`, `waiting`, `finished` (nobody has looked yet), `idle`, `unknown`; `since_ms` since when |
 | `questions` | the open questions of this agent, oldest first |
@@ -165,7 +161,7 @@ whole card. The device checks the card, and that the SHA-256 of `evidence` is th
 around the agent's folder.
 
 ```json
-{ "v": 1, "base": "1a2b3c4d5e6f", "total": 2, "truncated": false,
+{ "v": 1, "base": "1a2b3c4d5e6f", "total": 1, "truncated": false,
   "files": [ { "path": "src/main.rs", "status": "modified", "added": 1, "removed": 1, "truncated": false,
       "lines": [ { "kind": "hunk", "old": null, "new": null, "text": "@@ -1,3 +1,3 @@" },
                  { "kind": "removed", "old": 2, "new": null, "text": "    old();" },
