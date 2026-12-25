@@ -2,6 +2,7 @@ import BellKit
 import Network
 import SwiftUI
 import UIKit
+import os
 
 /// Everything the screens show, and everything they can ask for. Get it with
 /// `@Environment(AppState.self)`.
@@ -53,6 +54,8 @@ final class AppState {
     /// All questions, with their hosts and agents.
     private(set) var inbox = QuestionInbox()
     private(set) var status: HubFeed.Status = .connecting
+    /// States of the app and its connection only, never what a question says.
+    @ObservationIgnored private let log = Logger(subsystem: "com.shin1ohno.yebisu.phone", category: "app")
     private(set) var clock: ClockSample?
     /// How the answers given in this app ended, since it was started.
     private(set) var reports: [QuestionId: AnswerReport] = [:]
@@ -167,6 +170,7 @@ final class AppState {
     private func take(_ snapshot: HubFeed.Snapshot, from hub: PairedHub) {
         guard !Task.isCancelled else { return }
         inbox = snapshot.inbox
+        if status != snapshot.status { log.notice("the hub is \(String(describing: snapshot.status), privacy: .public)") }
         status = snapshot.status
         clock = snapshot.clock
         if status == .notPaired { pairing = .lost }
@@ -254,8 +258,14 @@ final class AppState {
                 await follow(session)
                 pairingStep = .idle
                 (reports, waitingDevices) = ([:], [])
-                if scene == nil { await NoticePermissions.ask() }
+                // Before the question about notices, which may stay open for as long
+                // as the person likes.
                 if isActive { then { await Bell.shared.activate() } }
+                if scene == nil {
+                    log.notice("asks whether notices may be shown")
+                    let may = await NoticePermissions.ask()
+                    log.notice("notices may be shown: \(may)")
+                }
             } catch {
                 pairingStep = Task.isCancelled ? .idle : .failed(Strings.problem(error))
             }

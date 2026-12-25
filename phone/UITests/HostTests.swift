@@ -39,6 +39,10 @@ final class HostTests: PageTestCase {
     /// The Home Screen, the banners and the system's own questions.
     @MainActor private var springboard: XCUIApplication { XCUIApplication(bundleIdentifier: "com.apple.springboard") }
 
+    @MainActor private var allowNotices: XCUIElement {
+        springboard.buttons.matching(NSPredicate(format: "label == %@ OR label == %@", "許可", "Allow")).firstMatch
+    }
+
     @MainActor
     func testTheOwnerAnswers() throws {
         guard let path = ProcessInfo.processInfo.environment["YEBISU_DESK"] else {
@@ -142,9 +146,8 @@ final class HostTests: PageTestCase {
     /// and iOS asks the person.
     @MainActor
     private func listAfterPairing(in app: XCUIApplication) -> Seen {
-        let allow = springboard.buttons.matching(NSPredicate(format: "label == %@ OR label == %@", "許可", "Allow")).firstMatch
-        let isAsked = allow.waitForExistence(timeout: Self.patience)
-        if isAsked { allow.tap() }
+        let isAsked = allowNotices.waitForExistence(timeout: Self.patience)
+        if isAsked { allowNotices.tap() }
         see(QA.settings, in: app)
         keepScreenshot("host-list")
         return Seen(status: isAsked ? "notices allowed" : "nobody asked about notices")
@@ -154,6 +157,8 @@ final class HostTests: PageTestCase {
 
     @MainActor
     private func toList(of app: XCUIApplication) {
+        // On a slow machine iOS may ask only now.
+        if allowNotices.exists { allowNotices.tap() }
         let settings = find(QA.settings, in: app)
         for _ in 0..<4 where !(settings.exists && settings.isHittable) {
             let back = app.navigationBars.buttons.element(boundBy: 0)

@@ -43,6 +43,9 @@ from phone_lab.pretend import PretendedApp  # noqa: E402
 
 Json = dict[str, Any]
 APP = "com.shin1ohno.yebisu.phone"
+# What the app says, and what the system says about its notices and connections.
+LOGGED = (f'subsystem == "{APP}" OR (process BEGINSWITH "YebisuPhone" AND (subsystem == "com.apple.UserNotifications" '
+          'OR (subsystem == "com.apple.CFNetwork" AND messageType == error)))')
 NAMES = [*CASES, "notices"]
 # An app without a signature may not use the Keychain, where the keys of a pairing
 # live. A Simulator takes one from nobody, with the app's own entitlements in it.
@@ -128,8 +131,10 @@ class SimulatedApp:
             for source, name in simulator.pictures(json.loads(manifest.read_text())):
                 shutil.copy(exported / source, shots / name)
         with open(self.work / "app.log", "wb") as log:
-            simulator.run("xcrun", "simctl", "spawn", self.udid, "log", "show", "--last", "20m", "--info",
-                          "--predicate", f'subsystem == "{APP}"', stdout=log, limit=300)
+            # The Mac's own log has what its Simulators' processes say; inside the
+            # Simulator `log` knows no user on the runner and shows nothing.
+            simulator.run("log", "show", "--last", "30m", "--info", "--style", "compact", "--predicate", LOGGED,
+                          stdout=log, limit=300)
         simulator.run("xcrun", "simctl", "shutdown", self.udid)
         return [] if status == 0 else [f"the UI test HostTests failed ({status})"]
 
