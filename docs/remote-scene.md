@@ -29,9 +29,12 @@ correction and VoiceOver do not depend on pixels.
 
 `serve` runs once per user, on a private Unix socket. `yebisu-modhost attach --proto 2` starts it when none runs and
 relays its own stdin and stdout to it. `serve` starts the window program in an app home of its own
-(`~/.config/herdr-app-ipad`) and starts it again when it ends. Then it closes the link without an `error`: the client
-keeps its picture and dials again. A client that comes while the window is still starting gets its last picture, if
-the size is the same, and is dialled anew in the same way when the window is there.
+(`~/.config/herdr-app-ipad`) and starts it again when it ends. The link stays open meanwhile, so `pong` and the answers
+of the gallery still come; input means nothing then. When the window is there again, `serve` closes the link without an
+`error`: the client keeps its picture and dials again. A client that comes while the window is still starting gets its
+last picture, if the size is the same, and is dialled anew in the same way. A window that ends five times within two
+minutes stays down until a client comes or something of the gallery is taken out: the client gets an `error`, and the
+link stays open for the gallery.
 
 The host program builds the unmodified herdr-app source (a pinned git submodule) and replaces two of its
 dependencies through Cargo's `[patch]`: `gpui-pre-platform` (the remote window) and `gpui-pre` (one addition:
@@ -161,9 +164,17 @@ step moved nothing, so momentum ends), `open_url`, `open_file`, `clipboard_write
 - **Placement** follows fixed rules, without an AI. `ways` of `done` are the ways to open the entry, the best first.
 - **`stop`** takes the entry's code out of the app and ends the window's processes, so nothing of it still runs;
   approval and files stay, and `start` brings it back without asking. Without a key it does this for all entries and
-  keeps new ones from starting. **`remove`** undoes everything the installation wrote, and forgets the approval.
-- `progress` may come any number of times before the last answer. One request works at a time, others wait; a
-  request goes on when the link ends, and its outcome shows in the next `list`.
+  keeps new ones from starting. **`remove`** undoes everything the installation wrote, and forgets the approval. What
+  the entry's mods saved in the app home stays, and `notes` say where. Terminals they opened are Herdr's and stay too.
+- **Ending the window.** Herdr cannot unload code. So `stop`, `remove` and an update end the window and start it again;
+  a first installation does not. The answer comes over the link that asked, before that link closes.
+- **At every start** `serve` compares the app home with what is approved, installed and not stopped, and takes out
+  everything else before the window starts.
+- `progress` may come any number of times before the last answer. One request works at a time, others wait, but `list`
+  never does; a request goes on when the link ends, and its outcome shows in the next `list`.
+- **New entries** are read, and their mods loaded once, by `yebisu-modhost refresh`; `tried` of a `list` item says what
+  came of it. Nobody approved them, so their code runs only in an isolation without the person's files and without a
+  network (bubblewrap, or a program the person names). Where there is none, they are read and not run.
 
 ## Flow and time
 
