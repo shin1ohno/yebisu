@@ -120,7 +120,9 @@ impl<T: Clone + PartialEq> Core<T> {
         // A second press without a release: the release was lost.
         self.release(&stroke.key, out);
         let mut stroke = stroke.clone();
-        if pressed && self.follows_accent(&mut stroke, out) {
+        if !pressed {
+            self.leave_accent(out);
+        } else if self.follows_accent(&mut stroke, out) {
             self.hold_on(&stroke);
             return Answer::Taken;
         }
@@ -358,7 +360,15 @@ impl<T: Clone + PartialEq> Core<T> {
     ) {
         if stroke.key == "backspace" {
             self.pop_delete();
+            if let Some(accent) = &mut self.accent
+                && !accent.void
+                && accent.place == self.front
+            {
+                accent.void = true;
+                return;
+            }
         }
+        self.leave_accent(out);
         if self.front == self.place {
             let mut stroke = stroke.clone();
             let latched = self.take_latch(&mut stroke);
@@ -405,11 +415,7 @@ impl<T: Clone + PartialEq> Core<T> {
                 None => self.edit(id, stroke, false, out),
             },
             // It was pressed while no terminal was shown.
-            Place::Nowhere => {
-                if !std::mem::replace(&mut self.told_gone, true) {
-                    refuse(Why::NoCursor, out);
-                }
-            }
+            Place::Nowhere => refuse(Why::NoCursor, out),
         }
     }
 

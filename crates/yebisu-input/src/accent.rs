@@ -122,6 +122,18 @@ impl<T: Clone + PartialEq> Core<T> {
         false
     }
 
+    /// Something is typed that is no key of the keyboard: the accent goes before
+    /// it. The key translation knows nothing of that and has it still.
+    pub(crate) fn leave_accent<C>(&mut self, out: &mut Out<T, C>) {
+        if let Some(accent) = self.accent.clone().filter(|accent| !accent.void) {
+            self.end_accent(out);
+            self.accent = Some(Accent {
+                void: true,
+                ..accent
+            });
+        }
+    }
+
     fn is_alt_key(&self, stroke: &Stroke) -> bool {
         self.world.options.option_is_alt
             && stroke.mods.has(Mods::ALT)

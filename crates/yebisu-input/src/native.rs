@@ -68,6 +68,14 @@ impl<T: Clone + PartialEq> Core<T> {
             self.outbox.flush(&self.world, &mut out);
             return out;
         }
+        let whole = range.is_some() && range == self.front_document().and_then(Document::marked);
+        if self.ended && whole && text == self.front_text() {
+            // It says so again, as whenever it resigns (F44).
+            return out;
+        }
+        if !text.is_empty() {
+            self.leave_accent(&mut out);
+        }
         self.busy = true;
         self.end_ended(&mut out);
         let again = self.follows_delete(range.as_ref(), text, keys, &mut out);
@@ -110,8 +118,14 @@ impl<T: Clone + PartialEq> Core<T> {
                     }
                 }
                 Place::Nowhere => {
-                    self.scratch.insert(range, &text);
-                    self.refuse_gone(&text, &mut out);
+                    // UIKit reads what is left of the text there; new text is
+                    // for nobody.
+                    if range.is_some() {
+                        self.scratch.insert(range, "");
+                    }
+                    if !text.is_empty() {
+                        refuse(Why::NoCursor, &mut out);
+                    }
                 }
             }
         }
@@ -133,6 +147,7 @@ impl<T: Clone + PartialEq> Core<T> {
             self.ask(&mut out);
             return out;
         }
+        self.leave_accent(&mut out);
         self.busy = true;
         self.end_ended(&mut out);
         let text = self.without_old(text);
@@ -153,6 +168,10 @@ impl<T: Clone + PartialEq> Core<T> {
         if marked && text.is_empty() {
             self.end_composition(range, "", &mut out);
         } else if marked {
+            if self.front == Place::Nowhere && text != self.refused {
+                refuse(Why::NoCursor, &mut out);
+                self.refused = text.into();
+            }
             self.set_marked(range, text, selected);
         } else if !text.is_empty() {
             let goes_on = std::mem::take(&mut self.rest) == text;
@@ -219,13 +238,6 @@ impl<T: Clone + PartialEq> Core<T> {
         }
     }
 
-    /// Text for a place that is gone.
-    fn refuse_gone<C>(&mut self, text: &str, out: &mut Out<T, C>) {
-        if !text.is_empty() && !std::mem::replace(&mut self.told_gone, true) {
-            refuse(Why::NoCursor, out);
-        }
-    }
-
     /// A latch or a prefix waits for a key, and this letter is it: an input
     /// source must not take it for a word.
     fn takes_as_key<M: Keymap>(
@@ -254,7 +266,10 @@ impl<T: Clone + PartialEq> Core<T> {
         out: &mut Out<T, C>,
     ) {
         match self.front {
-            Place::Nowhere => self.refuse_gone(text, out),
+            Place::Nowhere => {
+                refuse(Why::NoCursor, out);
+                self.refused = text.into();
+            }
             Place::Terminal(_) => {
                 if self.front == self.place {
                     out.push(Effect::EndSelection);

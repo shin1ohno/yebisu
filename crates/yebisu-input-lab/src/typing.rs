@@ -474,6 +474,9 @@ impl<M: Machine> Sim<M> {
             let (answer, asks) = self.input.key_down(&self.app, &stroke, false);
             if answer == Answer::Taken {
                 route = Route::App;
+                // The key translation has the accent all the same (F67).
+                self.uikit.dead |=
+                    key == Key::Accent && self.uikit.timing == Timing::Pad && !control;
                 let after = self.input.before_caret(&self.app);
                 if korean && let Some(gone) = before.strip_prefix(after.as_str()) {
                     // The app deletes a syllable whole, and the Delete that
