@@ -145,7 +145,7 @@ outside them has not been tried.
 | L13 | A repeat of a letter that UIKit types outside a composition, or of any key while text is late on an iPad | UIKit does not repeat it, and a repeat begins after 0.4 s (F37) |
 
 The search takes these orders, but its record (`ghost.rs`) reports no fault in
-them. E1 and E2 are real losses that are known. In the others either outcome
+them. E1, E2 and E9 are real losses that are known. In the others either outcome
 is accepted, because it is not settled which one is right.
 
 | | Not judged | Why |
@@ -153,11 +153,12 @@ is accepted, because it is not settled which one is right.
 | E1 | Escape, an arrow, Tab or a function key behind a Delete that empties the composition | **Lost.** UIKit still counts the composition as open and uses the key up, and herdr-uikit tells nobody |
 | E2 | A Delete in a composition whose place is left before its turn comes | **It may do nothing.** UIKit has the key, and the app is not told of it |
 | E3 | Whether a letter still arrives when a Delete behind it comes before its text, or takes a Korean syllable apart | One character can stand for two letters, and the program may have it already |
-| E4 | A held letter that repeats just as its place changes | Before or after the change: nobody can tell |
+| E4 | A held letter that repeats just as its place changes, and Return, Escape or Delete right behind such a repeat | Before or after the change: nobody can tell. So the key may end the composition the repeat began, or act by itself |
 | E5 | The character of an accent key that is pressed with no first responder | What it would have typed is not known |
 | E6 | Letters in front of a Control-C that waits, once their place is left | It comes too late for what it was to stop |
 | E7 | The key after a prefix key that waited, when its place was left and came back | A command or a letter |
 | E8 | A shortcut that waited while its place was left | It may act |
+| E9 | A held Delete in a composition, once the text the app shows is gone | **It may do nothing.** herdr-uikit finds nothing to delete and tells nobody |
 
 Keys pressed after a stall on a Mac (`burst`) have known faults, so CI does
 not run that search. Of 1224 searches with 1000 states each, 52 showed one at
