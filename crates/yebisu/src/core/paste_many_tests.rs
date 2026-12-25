@@ -171,6 +171,22 @@ fn a_long_answer_of_the_host_hides_neither_the_file_nor_the_count(cx: &mut TestA
     assert!(!said.contains(char::is_control) && !said.contains('\u{202e}'));
 }
 
+/// The words are for a person, not the name of a call.
+#[gpui::test]
+fn a_host_without_uploads_says_so_in_plain_words(cx: &mut TestAppContext) {
+    let folder = Folder::new();
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    let probe = Probe {
+        advertise: false,
+        ..Probe::default()
+    };
+    connect(&view, cx, probe.clone(), Control::default(), "old-host");
+    copy(cx, &[folder.file("a.txt", b"a")]);
+    paste(&view, cx);
+    assert_eq!(notice(&view, cx), "Paste failed: this host takes no files");
+    assert!(inputs(&probe).is_empty());
+}
+
 /// Between two files and during the last one, for ways that differ: a
 /// selection, another tab, another host, the background, a link that ends
 /// and a program that ends.

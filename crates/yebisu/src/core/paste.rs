@@ -141,7 +141,7 @@ impl Uploads {
                 .iter()
                 .any(|method| method == "terminal.put")
         {
-            let text = "Host core lacks terminal.put";
+            let text = "Paste failed: this host takes no files";
             refuse(ticket, reply, PasteError::new(SendFailure::Upload, text));
             return;
         }
