@@ -1,5 +1,5 @@
 //! Draws the Hosts / Inbox switch, the Inbox's groups and the unread dots.
-//! The rows are the sidebar's own agent rows (`sidebar/view.rs`), so a tap,
+//! The rows are the sidebar's own agent rows (`sidebar/agent_row.rs`), so a tap,
 //! a long press, a pin and a rename work in both views.
 use super::tabs::{self, Entry, TabRow};
 use crate::{
