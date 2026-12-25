@@ -81,7 +81,15 @@ pub(crate) fn wait(
     }) {
         let state = view.read_with(cx, |this, _| {
             let search = this.find.as_ref().map(|bar| (bar.search.state, label(bar)));
-            format!("{search:?} {}", this.terminal.live.status)
+            let surface = this.terminal.live.surface.as_ref();
+            let pane = surface.and_then(|surface| surface.panes.first());
+            let view = pane.map(|pane| (pane.scroll, pane.inner_rect.height));
+            let heading = this.find.as_ref().and_then(|bar| bar.core.as_ref());
+            let heading = heading.and_then(|core| core.heading);
+            format!(
+                "{search:?} {view:?} {heading:?} {}",
+                this.terminal.live.status
+            )
         });
         assert!(Instant::now() < until, "{what}: {state}");
         cx.run_until_parked();
@@ -141,6 +149,22 @@ pub(crate) fn type_query(view: &gpui::Entity<Smoke>, cx: &mut VisualTestContext,
         });
     });
     cx.run_until_parked();
+}
+
+/// Whether the frame drawn has the size the app asked for last.
+fn fits(this: &Smoke) -> bool {
+    let frame = this.terminal.live.surface.as_ref().map(|s| &s.frame);
+    let asked = this.terminal.size.map(|size| size.surface_size);
+    frame
+        .zip(asked)
+        .is_some_and(|(frame, asked)| (frame.width, frame.height) == (asked.cols, asked.rows))
+}
+
+fn at_bottom(this: &Smoke) -> bool {
+    let surface = this.terminal.live.surface.as_ref();
+    let pane = surface.and_then(|surface| surface.panes.first());
+    pane.and_then(|pane| pane.scroll)
+        .is_some_and(|scroll| scroll.offset_from_bottom == 0)
 }
 
 fn step(view: &gpui::Entity<Smoke>, cx: &mut VisualTestContext, backward: bool) {
@@ -213,12 +237,19 @@ fn issue_89_find_sees_what_is_printed_meanwhile(cx: &mut TestAppContext) {
     let (view, _wire, cx) = printed(cx, &host, 300);
     cx.simulate_keystrokes(sheprd_commands::platform_default("cmd-f"));
     type_query(&view, cx, "99");
-    wait(&view, cx, "three", |this| reads(this, "3 / 3"));
-    // Once more at the size the open bar leaves, so only output changes.
+    // The open bar leaves fewer rows. A turn that the new size overtakes ends
+    // some rows off, and a view above the bottom does not follow the output.
+    wait(&view, cx, "three", |this| {
+        reads(this, "3 / 3") && fits(this)
+    });
     step(&view, cx, true);
-    wait(&view, cx, "a step", |this| reads(this, "2 / 3"));
+    wait(&view, cx, "a step", |this| {
+        reads(this, "2 / 3") && marked(this).as_deref() == Some("t1:0000199")
+    });
     step(&view, cx, false);
-    wait(&view, cx, "a step back", |this| reads(this, "3 / 3"));
+    wait(&view, cx, "a step back", |this| {
+        reads(this, "3 / 3") && at_bottom(this)
+    });
     host.history().print("t1", 100);
     let last = Store::marker("t1", 399);
     wait(&view, cx, "more lines", |this| shown(this).contains(&last));
