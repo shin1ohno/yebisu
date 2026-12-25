@@ -24,6 +24,7 @@ ITEM = re.compile(r'(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)')
 # A module of tests or of what only tests use, by its name.
 TEST_MODULE = re.compile(r'(?:^|_)tests?(?:_|$)|_support$|^seams$|^steps$')
 USE_OF_TESTS = re.compile(r'use\s+(?:super::|self::)*(\w*tests)::(\w+);')
+GPUI = re.compile(r'^gpui-pre = \{ git = "([^"]+)", rev = "([0-9a-f]{40})" \}$', re.M)
 SOCKET = 'os::unix::net::UnixStream'
 # Files whose test-only items stand in for UIKit or for a host: the browser
 # has neither, so it needs them too.
@@ -306,9 +307,10 @@ wasm-bindgen = "={BINDGEN}"
     lines = ''.join(f'{name} = {{ path = "{parts}/{folder}" }}\n' for name, folder in (
         ('alacritty_terminal', 'alacritty_terminal'), ('gpui-pre-web', 'gpui-web'),
         ('web-time', 'shims/web-time')))
-    if '[patch.crates-io]\n' not in text:
-        raise Misfit('Cargo.toml no longer has a [patch.crates-io] table')
-    text = text.replace('[patch.crates-io]\n', '[patch.crates-io]\n' + lines, 1)
+    fork = GPUI.search(text)
+    if not fork or '[patch.crates-io]\n' not in text[:fork.start()]:
+        raise Misfit('Cargo.toml no longer pins gpui-pre under [patch.crates-io]')
+    text = GPUI.sub(f'gpui-pre = {{ path = "{parts}/gpui-pre" }}\n{lines.rstrip()}', text)
     url = herdr_gpui(pins)[0]
     text += f'\n[patch."{url}"]\n' + ''.join(
         f'{name} = {{ path = "{parts}/herdr-gpui/crates/{name}" }}\n' for name in herdr_gpui(pins)[2])

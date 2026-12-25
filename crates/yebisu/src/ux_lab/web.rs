@@ -12,7 +12,10 @@ use crate::{
     setup::Reply,
     shell::{HerdrKind, herdr2_frame::HERDR2_SESSION},
 };
-use gpui::{App, AppContext as _, Application, Context, Entity, Window, WindowOptions};
+use gpui::{
+    App, AppContext as _, Application, Context, Entity, Window, WindowHandle, WindowOptions, point,
+    px,
+};
 use gpui_web::{CanvasFontFallback, WebBackendPreference, WebPlatform};
 use std::{
     collections::BTreeMap,
@@ -50,8 +53,13 @@ extern "C" {
     fn page_connected();
     /// New entries of the fleet's log, as a JSON list. The event `shown` is
     /// added here: the app's terminal column shows that agent from now on.
+    /// `now` is the fleet's clock, seconds, as in every entry's `at`.
     #[wasm_bindgen(js_namespace = lab, js_name = log)]
-    fn page_log(entries: String);
+    fn page_log(entries: String, now: f64);
+    /// Gives the page a way to ask which control a touch at x, y reaches: its
+    /// selector, else its id, as the lab's `Screen::control_at` names it.
+    #[wasm_bindgen(js_namespace = lab, js_name = controls)]
+    fn page_controls(name_at: &Closure<dyn Fn(f32, f32) -> String>);
 }
 
 /// Time to finish work after the app leaves the screen: a page has it always.
@@ -103,7 +111,8 @@ pub(crate) fn run() {
         if let Err(error) = cx.text_system().add_fonts(fonts) {
             failed("fonts", &error);
         }
-        let app = open(&fleet, cx).unwrap_or_else(|error| failed("window", &error));
+        let (window, app) = open(&fleet, cx).unwrap_or_else(|error| failed("window", &error));
+        tell_controls(window, cx);
         let hosts = fleet.hosts.len();
         page_ready(began.elapsed().as_secs_f64() * 1e3);
         cx.spawn(async move |cx| {
@@ -134,12 +143,25 @@ pub(crate) fn run() {
                 }
                 let news = told.news(&world);
                 if !news.is_empty() {
-                    page_log(serde_json::Value::from(news).to_string());
+                    page_log(serde_json::Value::from(news).to_string(), world.now());
                 }
             }
         })
         .detach();
     });
+}
+
+/// The page asks before the app sees the touch, never from inside the app.
+fn tell_controls(window: WindowHandle<Desk>, cx: &App) {
+    let cx = cx.to_async();
+    let name_at: Closure<dyn Fn(f32, f32) -> String> = Closure::new(move |x, y| {
+        let found = window.update(&mut cx.clone(), |_, window, _| {
+            window.drawn_name_at(point(px(x), px(y)))
+        });
+        found.ok().flatten().unwrap_or_default()
+    });
+    page_controls(&name_at);
+    name_at.forget();
 }
 
 /// The host and the terminals the terminal column shows (as in `screen.rs`).
@@ -195,7 +217,7 @@ fn listed(app: &Smoke) -> usize {
 
 /// Launches the app with the fleet's hosts saved and open, as a launch in the
 /// morning restores them (`Screen::boot` does the same without a display).
-fn open(fleet: &FleetSpec, cx: &mut App) -> gpui::Result<Entity<Smoke>> {
+fn open(fleet: &FleetSpec, cx: &mut App) -> gpui::Result<(WindowHandle<Desk>, Entity<Smoke>)> {
     let hosts: Vec<String> = fleet.hosts.iter().map(|h| h.name.clone()).collect();
     let mut entries = hosts.iter().map(|host| Entry {
         host: host.clone(),
@@ -240,5 +262,5 @@ fn open(fleet: &FleetSpec, cx: &mut App) -> gpui::Result<Entity<Smoke>> {
     window.update(cx, |_, window, cx| {
         app.update(cx, |this, cx| start(this, window, cx));
     })?;
-    Ok(app)
+    Ok((window, app))
 }

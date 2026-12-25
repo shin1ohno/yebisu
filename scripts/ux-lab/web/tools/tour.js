@@ -27,9 +27,9 @@ const { serve, open, start, log, next, asking } = require('./browser.js');
   const [first, second] = asking(fleet);
   await tap(222, 22); await shot('search-open');
   await page.keyboard.type(first.title, { delay: 30 }); await wait(900); await shot('search-typed');
-  const seen = (await log(page)).filter(e => e.event === 'opened').length;
+  const seen = (await log(page)).filter(e => e.event === 'shown').length;
   await tap(200, 216);
-  const opened = await next(page, 'opened', seen); await wait(1000); await shot('search-opened');
+  const opened = await next(page, 'shown', seen); await wait(1000); await shot('search-opened');
   check('search opens the agent it names', opened?.host === first.host && opened?.agent === first.agent, JSON.stringify([first, opened]));
 
   // The answer, typed into the terminal.

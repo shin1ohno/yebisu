@@ -230,8 +230,17 @@ python3 scripts/ux-lab/web/build.py --name web [--commit REV] [--quick] --out $W
 python3 scripts/ux-lab/web/site.py --app $W/app --out $W/site
 node scripts/ux-lab/web/tools/posters.js $W/site        # the page's two pictures
 node scripts/ux-lab/web/tools/tour.js $W/site $W/tour chromium new
+node scripts/ux-lab/web/tools/play.js $W/site $W/play    # every task on both designs
 node scripts/ux-lab/web/tools/stacks.js $W/site $W/link  # is link.py's list right?
 ```
+
+Each finished task leaves one document in `results`: seconds, taps, mistakes,
+and in `touches` at most 400 entries `[ms since the start, kind, x, y, name]`
+(`cut` counts the rest). `tap`, `key` and `scroll` say when and where, in points
+of the app, the finger came down and which control it hit, named as
+`Screen::control_at` names it; a key never says which one. `asked`, `answered`
+and `answered-wrong` carry `host/agent` as the name. They are
+meant for the fitting above, before any recording of the screen exists.
 
 - `tree.py` turns a copy of the app into the browser tree. `cfg(ux_web)` joins
   the predicates that already let host tests build the app's code. Rules do

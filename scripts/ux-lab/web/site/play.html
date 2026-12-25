@@ -7,21 +7,26 @@
 const tell = message => parent.postMessage({ yebisu: true, ...message }, '*');
 addEventListener('error', e => tell({ type: 'error', message: String(e.message || e) }));
 addEventListener('unhandledrejection', e => tell({ type: 'error', message: String(e.reason?.message || e.reason) }));
-let down = null;
-addEventListener('pointerdown', e => { if (e.isPrimary) down = [e.clientX, e.clientY]; }, true);
+// A touch is told with when and where the finger came down, and on which control.
+// Of a key only the moment is told, never which one.
+const now = () => performance.timeOrigin + performance.now();
+let down = null, wheel = 0, nameAt = () => '';
+const place = e => { let name = ''; try { name = nameAt(e.clientX, e.clientY); } catch {} return { at: now(), x: e.clientX, y: e.clientY, name }; };
+addEventListener('pointerdown', e => { if (e.isPrimary) down = place(e); }, true);
 addEventListener('pointerup', e => {
   if (!e.isPrimary || !down) return;
-  const far = Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 10;
-  tell({ type: 'touch', kind: far ? 'scroll' : 'tap' }); down = null;
+  const far = Math.hypot(e.clientX - down.x, e.clientY - down.y) > 10;
+  tell({ type: 'touch', kind: far ? 'scroll' : 'tap', ...down }); down = null;
 }, true);
-addEventListener('wheel', () => tell({ type: 'touch', kind: 'scroll' }), { capture: true, passive: true });
-addEventListener('keydown', e => { if (!e.repeat && !['Shift', 'Control', 'Alt', 'Meta', 'CapsLock'].includes(e.key)) tell({ type: 'touch', kind: 'key' }); }, true);
+addEventListener('pointercancel', () => down = null, true);
+addEventListener('wheel', e => { if (now() - wheel > 300) tell({ type: 'touch', kind: 'scroll', ...place(e) }); wheel = now(); }, { capture: true, passive: true });
+addEventListener('keydown', e => { if (!e.repeat && !['Shift', 'Control', 'Alt', 'Meta', 'CapsLock'].includes(e.key)) tell({ type: 'touch', kind: 'key', at: now() }); }, true);
 addEventListener('message', async ({ data }) => {
   if (!data?.yebisuStart) return;
   const { design, fleet, fonts, code } = data;
   globalThis.lab = {
     font: i => fonts[i] && new Uint8Array(fonts[i]), design: () => design ? JSON.stringify(design) : undefined, fleet: () => JSON.stringify(fleet),
-    webgl: () => false, note: () => {}, ready: () => tell({ type: 'ready' }), connected: () => tell({ type: 'connected' }), log: s => tell({ type: 'log', entries: JSON.parse(s) }),
+    webgl: () => false, note: () => {}, ready: () => tell({ type: 'ready' }), connected: () => tell({ type: 'connected' }), controls: f => nameAt = f, log: (s, clock) => tell({ type: 'log', entries: JSON.parse(s), zero: now() - clock * 1000 }),
   };
   const { default: init } = await import('./app/yebisu.js');
   await init({ module_or_path: code });

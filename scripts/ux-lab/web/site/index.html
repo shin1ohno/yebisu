@@ -121,6 +121,20 @@ load.watch = [];
 const mine = which => results.filter(r => r.job === job && r.which === which);
 const next = () => { const a = mine('old').length, b = mine('new').length; if (a !== b) return a < b ? 'old' : 'new'; const f = store.get('first', null) ?? (Math.random() < .5 ? 'old' : 'new'); store.set('first', f); return a % 2 ? (f === 'old' ? 'new' : 'old') : f; };
 
+// What a run did, for fitting the simulated user: [ms since the start, kind, x, y, name],
+// at most 400. Kinds: tap, key, scroll (when and where the finger came down, and the control it
+// hit), asked, answered, answered-wrong (x and y null, the name is host/agent). Agents may have
+// asked before the start: then ms is negative. `cut` counts what did not fit.
+const epoch = () => performance.timeOrigin + performance.now(), round = v => v == null ? null : Math.round(v);
+function record() {
+  const list = []; let start = 0, cut = 0;
+  return { start: at => start = at,
+    add(at, kind, x, y, name) { if (list.length < 400) list.push([at, kind, round(x), round(y), (name ?? '').slice(0, 80)]); else cut++; },
+    done: () => ({ touches: list.map(([at, ...rest]) => [Math.round(at - start), ...rest]).sort((a, b) => a[0] - b[0]), cut }) };
+}
+// This device keeps every result, but the touches only of the last 40 runs.
+const keep = () => store.set('results', results.map(({ touches, ...r }, i) => i < results.length - 40 ? r : { ...r, touches }));
+
 function pad(which) {
   const time = el('span', { className: 'n', textContent: '0.0' }), taps = el('span', { className: 'n', textContent: '0' }), left = el('span', { className: 'n', textContent: String(JOBS[job].count) });
   const glass = el('div', { className: 'glass' }), cover = el('div', { className: 'cover' });
@@ -138,7 +152,7 @@ function pad(which) {
     run.stop(); run.state = 'loading';
     const fill = el('i'), note = el('p', { textContent: 'アプリを読み込んでいます（初回だけ約' + Math.round(CONTENT.files.reduce((s, f) => s + f[1], 0) / 1e6) + 'MB）' });
     show(note, el('div', { className: 'meter' }, fill));
-    const round = mine(which).length, { fleet, marks } = makeFleet(job, round + 1), tally = { tap: 0, key: 0, scroll: 0, wrong: 0, stray: 0 }, reached = new Set();
+    const round = mine(which).length, { fleet, marks } = makeFleet(job, round + 1), tally = { tap: 0, key: 0, scroll: 0, wrong: 0, stray: 0 }, reached = new Set(), touches = record();
     let began = 0;
     const fail = why => { run.stop(); show(el('p', { className: 'big', textContent: '動かせませんでした' }), el('p', { textContent: why }), el('button', { className: 'go', textContent: 'もう一度', onclick: run.start })); };
     run.hear = async ({ source, data }) => {
@@ -147,24 +161,25 @@ function pad(which) {
       if (data.type === 'error' && !began) fail('このブラウザーでは起動できませんでした（' + data.message + '）。Safari か Chrome の新しい版で試してください。');
       if (data.type === 'error' && began && run.state === 'running' && /unreachable|RuntimeError|memory access/.test(data.message)) fail('アプリが止まりました（' + data.message + '）。この回の記録は残しません。');
       if (data.type === 'ready') note.textContent = '5台のホストにつないでいます';
-      if (data.type === 'connected' && !began) { cover.remove(); run.frame.focus(); began = performance.now(); run.state = 'running'; run.clock = setInterval(tick, 100); }
-      if (data.type === 'touch' && began) { tally[data.kind]++; taps.textContent = tally.tap + tally.key; }
+      if (data.type === 'connected' && !began) { cover.remove(); run.frame.focus(); began = epoch(); touches.start(began); run.state = 'running'; run.clock = setInterval(() => tick(), 100); }
+      if (data.type === 'touch' && began) { tally[data.kind]++; taps.textContent = tally.tap + tally.key; touches.add(data.at, data.kind, data.x, data.y, data.name); }
       if (data.type === 'log') for (const e of data.entries) {
+        const at = data.zero + e.at * 1000; // when it happened, not when it was told
         const id = e.host + '/' + e.agent;
-        if (e.event === 'phase' && e.phase === 'waiting' && job === 'one') run.asked ??= performance.now();
-        if (e.event === 'answered') { if (!e.right) tally.wrong++; if (JOBS[job].until === 'answered') reached.add(id); }
+        if (e.event === 'phase' && e.phase === 'waiting') { touches.add(at, 'asked', null, null, id); if (job === 'one') run.asked ??= at; }
+        if (e.event === 'answered') { touches.add(at, e.right ? 'answered' : 'answered-wrong', null, null, id); if (!e.right) tally.wrong++; if (JOBS[job].until === 'answered') reached.add(id); }
         if (e.event === 'stray') tally.stray++;
-        if (e.event === 'opened' && marks.failed.some(([h, a]) => h + '/' + a === id)) reached.add(id);
+        if (e.event === 'shown' && marks.failed.some(([h, a]) => h + '/' + a === id)) reached.add(id);
         left.textContent = Math.max(0, JOBS[job].count - reached.size);
-        if (reached.size >= JOBS[job].count && run.state === 'running') finish();
+        if (reached.size >= JOBS[job].count && run.state === 'running') finish(at);
       }
     };
-    const from = () => job === 'one' ? run.asked : began;
-    const tick = () => { const t = from(); time.textContent = t ? ((performance.now() - t) / 1000).toFixed(1) : '0.0'; };
-    const finish = () => {
-      run.state = 'done'; clearInterval(run.clock); tick();
-      const r = { job, which, round, seconds: +((performance.now() - from()) / 1000).toFixed(1), taps: tally.tap + tally.key, scrolls: tally.scroll, wrong: tally.wrong + tally.stray, at: new Date().toISOString(), size: glass.clientWidth + 'x' + glass.clientHeight, design: CONTENT.challenger.id };
-      results.push(r); store.set('results', results); save(r); drawResults();
+    const from = () => job !== 'one' ? began : run.asked && Math.max(run.asked, began); // nobody can answer before the screen is there
+    const tick = (at = epoch()) => { const t = from(); time.textContent = t ? ((at - t) / 1000).toFixed(1) : '0.0'; };
+    const finish = at => {
+      run.state = 'done'; clearInterval(run.clock); tick(at);
+      const r = { job, which, round, seconds: +((at - from()) / 1000).toFixed(1), taps: tally.tap + tally.key, scrolls: tally.scroll, wrong: tally.wrong + tally.stray, at: new Date().toISOString(), size: glass.clientWidth + 'x' + glass.clientHeight, design: CONTENT.challenger.id, ...touches.done() };
+      results.push(r); keep(); save(r); drawResults();
       setTimeout(() => { const other = which === 'old' ? 'new' : 'old'; run.stop();
         show(el('p', { className: 'big', textContent: r.seconds + '秒・' + r.taps + 'タップ' + (r.wrong ? '・間違い' + r.wrong : '') }), el('div', { className: 'row' }, both ? null : el('button', { className: 'go', textContent: '次は' + DESIGNS[other].name + 'で', onclick: () => { draw(other); runs[0].start(); } }), el('button', { className: 'go second', textContent: 'もう一度', onclick: run.start })), el('a', { href: '#results', textContent: '', hidden: true })); }, 900);
     };

@@ -3,8 +3,9 @@
 
   site.py --app DIR --out DIR [--images DIR]
 
-DIR of --app is what build.py wrote. The pictures `old.jpg` and `new.jpg` are
-taken by `tools/posters.js` from the finished folder, or copied from --images.
+DIR of --app is what build.py wrote. `tools/posters.js` takes the pictures
+`old.jpg` and `new.jpg` from the finished folder; they stay when the folder is
+made again, unless --images gives others.
 """
 import argparse
 import json
@@ -30,8 +31,13 @@ INTER = Path('/usr/share/doc/fonts-inter/copyright')
 
 
 def assemble(app, out, images):
-    shutil.rmtree(out, ignore_errors=True)
-    (out / 'app').mkdir(parents=True)
+    out.mkdir(parents=True, exist_ok=True)
+    for path in out.iterdir():
+        if path.is_dir() and path.name != 'img':
+            shutil.rmtree(path)
+        elif path.is_file():
+            path.unlink()
+    (out / 'app').mkdir()
     for path in sorted((HERE / 'site').iterdir()):
         shutil.copy(path, out / path.name)
     for path in [app / name for name in APP] + FONTS:
@@ -47,7 +53,7 @@ def assemble(app, out, images):
     if INTER.exists():
         shutil.copyfile(INTER, out / 'licences/LICENSE-Inter.txt')
     if images:
-        shutil.copytree(images, out / 'img')
+        shutil.copytree(images, out / 'img', dirs_exist_ok=True)
     total = sum(path.stat().st_size for path in out.rglob('*') if path.is_file())
     print(f'{out}: {total:,} bytes, wasm {sizes[0][1]:,}')
 

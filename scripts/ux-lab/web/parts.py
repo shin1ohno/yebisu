@@ -159,6 +159,8 @@ def prepare(app, folder, target):
     (version, package), = [(key[1], value) for key, value in lock.items() if key[0] == 'alacritty_terminal']
     patched(folder, 'alacritty_terminal', version,
             lambda to: crate('alacritty_terminal', version, package['checksum'], to, downloads))
+    fork = pins['patch']['crates-io']['gpui-pre']
+    patched(folder, 'gpui-pre', fork['rev'], lambda to: checkout(fork['git'], fork['rev'], to, app))
     url, revision, _ = rules.herdr_gpui(pins)
     patched(folder, 'herdr-gpui', revision, lambda to: checkout(url, revision, to, app))
     channel = toolchain(app)
