@@ -95,3 +95,33 @@ fn horizontal_notches_ignore_mouse_scroll_lines() {
         }
     );
 }
+
+/// herdr-app #142: a slow click of the wheel is one notch, and a program that
+/// reads the mouse hears all of it: three reports, not one and not none.
+#[test]
+fn issue_142_one_slow_notch_is_three_reports_for_a_program_reading_the_mouse() {
+    let mut pane = hit(InputTarget::Pane("pane".into()));
+    pane.mouse_reporting = true;
+    pane.stepwise = true;
+    let mut wheel = WheelAccumulator::default();
+    for (count, expected) in [
+        (1., ClientMouseKind::ScrollUp),
+        (-1., ClientMouseKind::ScrollDown),
+    ] {
+        let steps = wheel.steps(
+            &pane,
+            &notch(count),
+            10.,
+            CELL_HEIGHT,
+            DEFAULT_MOUSE_SCROLL_LINES,
+        );
+        let events = pane
+            .wheel_events(steps, Modifiers::default())
+            .map(|event| match event {
+                ClientPaneInputEvent::Mouse { kind, lines, .. } => (kind, lines),
+                event => panic!("unexpected wheel event {event:?}"),
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(events, [(expected, 1); 3]);
+    }
+}

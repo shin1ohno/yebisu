@@ -433,3 +433,40 @@ fn p11_escape_cancels_a_pending_key_ticket_then_closes_the_sheet(cx: &mut TestAp
     // No edit was made, so the settings directory may never have been created.
     let _ = std::fs::remove_dir_all(root);
 }
+
+/// herdr-app #990: copy on selection is a row of Settings: off at first, on
+/// and off by its two buttons, and kept in the file.
+#[gpui::test]
+fn issue_990_copy_on_selection_is_turned_on_and_off_in_settings(cx: &mut TestAppContext) {
+    use crate::settings::Values;
+    let root = directory("copy-row");
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    cx.simulate_resize(size(px(1100.), px(900.)));
+    view.update(cx, |this, _| {
+        this.settings = Some(SettingsHost::open(root.clone()).unwrap_or_else(|e| panic!("{e}")));
+    });
+    until_ready(&view, cx);
+    press(cx, "open-settings");
+    press(cx, "settings-page-input");
+    scroll_input_to_selection(cx);
+    let first = view.read_with(cx, |this, _| this.settings_values());
+    assert!(!first.copy_on_select);
+    for on in [true, false] {
+        press(cx, &format!("settings-copy-{}", u8::from(on)));
+        view.read_with(cx, |this, _| {
+            let expected = Values {
+                copy_on_select: on,
+                ..first.clone()
+            };
+            assert_eq!(this.settings_values(), expected);
+            assert_eq!(this.handoff.copy_on_select, on, "the terminal follows");
+        });
+        until_ready(&view, cx);
+        let saved = std::fs::read(root.join("yebisu-settings.json"));
+        let saved = saved.unwrap_or_else(|e| panic!("{e}"));
+        let saved: serde_json::Value =
+            serde_json::from_slice(&saved).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(saved["copy_on_select"], on);
+    }
+    std::fs::remove_dir_all(root).unwrap_or_else(|e| panic!("{e}"));
+}

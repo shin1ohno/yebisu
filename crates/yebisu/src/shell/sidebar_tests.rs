@@ -21,6 +21,8 @@ mod identity;
 mod issues;
 #[path = "sidebar_tests/long_press.rs"]
 mod long_press;
+#[path = "sidebar_tests/marks.rs"]
+mod marks;
 #[path = "sidebar_tests/menu_regression.rs"]
 mod menu_regression;
 #[path = "sidebar_tests/order.rs"]

@@ -270,3 +270,29 @@ fn legacy_eighth_blocks_fill_their_part_of_the_cell() {
         assert!(Graphic::from_symbol(font_drawn).is_none(), "{font_drawn}");
     }
 }
+
+/// herdr-app #241: rounded corners and dashed lines never take the square or
+/// solid quads of the character they resemble.
+#[test]
+fn issue_241_rounded_corners_and_dashed_lines_are_not_drawn_square_or_solid() {
+    for (symbols, twin) in [
+        ("╭", "┌"),
+        ("╮", "┐"),
+        ("╯", "┘"),
+        ("╰", "└"),
+        ("┄┈╌", "─"),
+        ("┅┉╍", "━"),
+        ("┆┊╎", "│"),
+        ("┇┋╏", "┃"),
+    ] {
+        assert!(matches!(
+            Graphic::from_symbol(twin),
+            Some(Graphic::Lines(_))
+        ));
+        for symbol in symbols.chars() {
+            // No quads stand in for it: the font draws its curve or its gaps.
+            let drawn = Graphic::from_symbol(&symbol.to_string());
+            assert!(drawn.is_none(), "{symbol} is drawn as {twin}");
+        }
+    }
+}
