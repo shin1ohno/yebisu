@@ -6,7 +6,7 @@ use yebisu_input::{
         text::{LONGEST, VERSION},
         word::{
             Class, Count, Cursor, ENTRIES, End, Entry, Gap, Held, Id, Key, Outcome, Piece, Routed,
-            Routes, Said, Script, Span, Spot, Went, Which, Word,
+            Routes, Said, Script, Span, Spot, Types, Went, Which, Word,
         },
     },
 };
@@ -57,7 +57,13 @@ impl Dice {
         Key {
             class: self.pick(&Class::ALL),
             mods: self.mods(),
-            typed: self.flag(),
+            types: match self.roll(6) {
+                0 => Types::Nothing,
+                1 => Types::Itself,
+                2 => Types::Accent,
+                3 => Types::Behind,
+                _ => Types::Other(Count::new(1 + self.roll(3))),
+            },
             which: self.which(),
         }
     }
@@ -85,7 +91,7 @@ impl Dice {
         }
     }
     fn word(&mut self) -> Word {
-        match self.roll(39) {
+        match self.roll(40) {
             0 => Word::Dest(Cursor::Gone),
             1 => Word::Dest(Cursor::Expected(self.id())),
             2 => Word::Dest(Cursor::Pending(self.id())),
@@ -139,6 +145,7 @@ impl Dice {
             35 => Word::PasteText(self.id(), self.said()),
             36 => Word::Fill(self.id(), self.said()),
             37 => Word::Before(self.said()),
+            38 => Word::Keeps(self.count()),
             _ => Word::Lost(self.count()),
         }
     }
@@ -148,7 +155,7 @@ impl Dice {
             ..Routes::default()
         };
         for at in 0..self.roll(Routes::MOST + 1) {
-            let routed = self.pick(&[Routed::Type, Routed::Run, Routed::Swallow]);
+            let routed = self.pick(&[Routed::Type, Routed::Run, Routed::RunAgain, Routed::Swallow]);
             routes.answers[at] = Some((routed, self.flag()));
         }
         let went = Went {
@@ -245,6 +252,12 @@ fn an_unknown_word_is_refused_and_not_repeated() {
         "key:letter/z",
         "key:letter/cc",
         "key:letter~~",
+        "key:letter~^",
+        "key:letter^1",
+        "key:letter^0",
+        "key:letter^x",
+        "key:letter^^^",
+        "key:~letter",
         "key:letter:x1",
         "key:letter:h",
         "key:letter:h1:h2",

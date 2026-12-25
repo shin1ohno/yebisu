@@ -22,8 +22,10 @@ type Out = Vec<Effect<Term, ()>>;
 struct Shortcuts {
     armed: bool,
     answers: VecDeque<(Routed, bool)>,
-    /// What the keys typed that the app took for itself.
-    took: Vec<char>,
+    /// The keys that the app took for itself.
+    took: Vec<Stroke>,
+    /// The last command runs again while its key is held.
+    repeats: bool,
 }
 
 impl Shortcuts {
@@ -39,18 +41,21 @@ impl Keymap for Shortcuts {
     fn route(&mut self, _: Where, stroke: &Stroke) -> Route<()> {
         let (routed, armed) = self.answers.pop_front().unwrap_or((Routed::Type, false));
         self.armed = armed;
+        self.repeats = routed == Routed::RunAgain;
         if routed != Routed::Type {
-            let text = stroke.text.as_deref().unwrap_or(&stroke.key);
-            self.took.extend(text.chars());
+            self.took.push(stroke.clone());
         }
         match routed {
             Routed::Type => Route::Type,
-            Routed::Run => Route::Run(()),
+            Routed::Run | Routed::RunAgain => Route::Run(()),
             Routed::Swallow => Route::Swallow,
         }
     }
     fn armed(&self) -> bool {
         self.armed
+    }
+    fn repeats(&self, _: &Stroke) -> bool {
+        self.repeats
     }
     fn disarm(&mut self) {
         self.armed = false;
@@ -174,6 +179,7 @@ impl Player {
                 word,
                 spelled: &spelled,
                 answer,
+                armed: entry.routes.armed,
                 took: &self.keys.took,
                 out: &out,
             },
@@ -229,8 +235,9 @@ impl Player {
                 core.control_down();
                 Out::new()
             }
-            Word::Latch(mods) => {
-                core.toggle_latch(*mods);
+            Word::Latch(mods) => core.toggle_latch(*mods).1,
+            Word::Keeps(count) => {
+                core.keep_syllables(count.get());
                 Out::new()
             }
             Word::ClearLatch => {

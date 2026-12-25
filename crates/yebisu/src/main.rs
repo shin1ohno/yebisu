@@ -19,7 +19,9 @@ mod app;
 #[cfg(any(target_os = "ios", test))]
 mod app_setup;
 #[cfg(any(target_os = "ios", test))]
-mod input;
+mod input_port;
+#[cfg(any(target_os = "ios", test))]
+mod input_target;
 
 fn main() {
     #[cfg(target_os = "ios")]
@@ -60,8 +62,6 @@ mod split_keyboard_qa;
 mod terminal_links;
 #[cfg(any(target_os = "ios", test))]
 mod terminal_view;
-#[cfg(any(target_os = "ios", test))]
-mod text_gate;
 #[cfg(any(target_os = "ios", test))]
 mod text_scale;
 
@@ -130,9 +130,6 @@ mod handoff_cjk_tests;
 
 #[cfg(test)]
 mod handoff_review_tests;
-
-#[cfg(test)]
-mod handoff_resume_tests;
 
 #[cfg(all(target_os = "ios", target_abi = "sim"))]
 mod edit_menu_qa;
@@ -218,26 +215,6 @@ mod qa_ax;
 mod theme_picker;
 #[cfg(any(target_os = "ios", test))]
 mod tunnel_end;
-
-#[cfg(test)]
-mod discard_recovery_tests;
-
-#[cfg(test)]
-mod switch_restore_tests;
-
-#[cfg(test)]
-mod discard_connection_tests;
-
-#[cfg(test)]
-mod direct_text_recovery_tests;
-
-#[cfg(any(target_os = "ios", test))]
-mod input_retirement;
-#[cfg(target_os = "ios")]
-mod native_retirement;
-
-#[cfg(test)]
-mod sh1_156_tap_tests;
 
 // SH1-157 layout skeleton (docs/layout-contracts.md). Wave 0 slots are
 // declared before their streams call them; the integrator removes this

@@ -21,7 +21,7 @@ fn footer_hosts_returns_to_keys_and_hosts(cx: &mut TestAppContext) {
             this.hosts_close(cx);
             // The declined path: back to the Keys and hosts screen.
             let selection = this.board.selection;
-            this.return_to_keys_and_hosts(window, cx);
+            this.return_to_keys_and_hosts();
             assert!(!this.terminal.open);
             assert!(!this.smoke_mode);
             assert_eq!(this.board.selection, selection.wrapping_add(1));

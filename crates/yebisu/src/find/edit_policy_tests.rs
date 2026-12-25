@@ -1,10 +1,11 @@
 //! The window-wide native Edit policy around the production search field.
 //!
 //! SH1-152 publishes an explicit terminal policy (Cut only with a terminal
-//! selection). While the search field owns focus that policy must be absent,
-//! so the SDK's default text-input rules let the field Cut its own text.
+//! selection). While the search field has the cursor that policy must be
+//! absent, so the SDK's default text-input rules let the field Cut its own
+//! text.
 #![allow(clippy::unwrap_used)]
-use super::regression_tests::install;
+use super::regression_tests::{install, on, open};
 use crate::{
     app::Smoke,
     edit_menu::{Availability, MenuPresenter, MenuToken},
@@ -44,7 +45,6 @@ fn publish(
 
 fn select_first_word(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
     view.update(cx, |this, _| {
-        this.refresh_terminal_input();
         this.sync_handoff();
         let frame = this.terminal.live.surface.as_ref().unwrap().frame.clone();
         this.handoff.selection = Some(Selection {
@@ -66,7 +66,7 @@ fn assert_terminal_cut(policy: Option<Availability>, phase: &str) {
 }
 
 #[gpui::test]
-fn search_field_focus_withdraws_the_terminal_edit_policy_only_while_it_has_focus(
+fn the_search_field_withdraws_the_terminal_edit_policy_while_it_has_the_cursor(
     cx: &mut TestAppContext,
 ) {
     let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
@@ -76,55 +76,30 @@ fn search_field_focus_withdraws_the_terminal_edit_policy_only_while_it_has_focus
         this.edit_menu.presenter = Box::new(Recorder(log.clone()));
     });
     install(&view, cx, "p13-peer", client);
-    cx.update(|window, cx| {
-        window.activate_window();
-        view.update(cx, |this, cx| this.terminal_focus.focus(window, cx));
-    });
+    cx.update(|window, _| window.activate_window());
 
     // Search closed: SH1-152's explicit terminal policy is unchanged.
     select_first_word(&view, cx);
     assert_terminal_cut(publish(&view, cx, &log), "before search");
 
-    // Search open with field focus: no window-wide policy (SDK defaults).
-    let field_focus = cx.update(|window, cx| {
-        view.update(cx, |this, cx| {
-            this.open_find(window, cx);
-            let bar = this.find.as_ref().unwrap();
-            assert!(bar.owns_text_editing(window), "open focuses the field");
-            bar.field.read(cx).focus.clone()
-        })
-    });
+    // Search open: no window-wide policy (SDK defaults), also after a press
+    // on the terminal, which leaves the cursor in the field.
+    open(&view, cx);
     assert!(
         publish(&view, cx, &log).is_none(),
-        "field focus keeps a terminal policy"
+        "the field keeps a terminal policy"
     );
-    cx.update(|window, cx| {
-        view.update(cx, |this, _| {
-            assert!(this.native_edit_availability(window).is_none());
-        })
+    let grid = view.read_with(cx, |this, _| this.terminal.geometry.grid);
+    cx.simulate_click(grid.center(), gpui::Modifiers::none());
+    on(&view, cx, |this, _, _| {
+        assert!(this.field_has_cursor(crate::input_port::world::field::FIND));
+        assert!(this.native_edit_availability().is_none());
     });
-
-    // Search open, terminal refocused: the terminal stays explicitly refused.
-    cx.update(|window, cx| view.update(cx, |this, cx| this.terminal_focus.focus(window, cx)));
-    let refused = publish(&view, cx, &log).unwrap_or_else(|| panic!("terminal policy missing"));
-    assert!(
-        !refused.copy && !refused.cut && !refused.paste && !refused.select_all,
-        "terminal edits during search"
-    );
-    cx.update(|window, cx| field_focus.focus(window, cx));
-    assert!(
-        publish(&view, cx, &log).is_none(),
-        "field refocus keeps a terminal policy"
-    );
 
     // Search closed again: the terminal policy returns with Cut-on-selection.
-    cx.update(|window, cx| {
-        view.update(cx, |this, cx| {
-            this.close_find(window, cx);
-            assert!(this.find.is_none() && this.terminal_focus.is_focused(window));
-            // Explicit controlled boundary; this is not UIKit retirement proof.
-            this.controlled_find_retirement(window);
-        })
+    on(&view, cx, |this, window, cx| {
+        this.close_find(window, cx);
+        assert!(this.find.is_none() && this.terminal_has_keys());
     });
     select_first_word(&view, cx);
     assert_terminal_cut(publish(&view, cx, &log), "after search");

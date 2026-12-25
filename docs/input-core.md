@@ -92,6 +92,8 @@ of key listeners, all at the root of the window.
   responder and does not, the app asks for it with the next frame.
 - A field is drawn by one element, `InputField`, from `Core::field(id)`. It
   records its geometry so that candidate bounds and drawing share coordinates.
+- A long press or a secondary click in a field shows UIKit's edit menu. What
+  is chosen comes back as the key it stands for, and the core handles it.
 - An open surface with a text cursor is closed by the person only. If its
   object goes away, or the connection does, it stays open, says so, and closes
   with the next Return, Escape or tap. So typing meant for a field never
@@ -111,14 +113,73 @@ by the counters below and by the owner's session.
 
 | | Assumption | Evidence |
 |---|---|---|
-| A1 | On an iPad the text of a press comes 13 to 440 ms later from a queue of UIKit's own, after blocks on the main queue, in the order typed. Return, Escape and a dead key act at once, a Delete does not | F1 to F6 |
-| A2 | Telling UIKit of a change delivers the text of every pending press before it returns. With nothing pending it ends the composition; with something pending the composition survives, so the core has it told until nothing comes | F7 to F13 |
+| A1 | On an iPad the text of a press comes later, after 13 ms in the middle and 440 ms at most, from a queue of UIKit's own, after blocks on the main queue, in the order typed. At once come: Return, Escape and Space (Japanese, Pinyin) that end or convert a composition, and the accent of a dead key. Delete does not, nor a Return outside a composition | F1 to F6 |
+| A2 | Telling UIKit of a change delivers the text of every pending press before it returns. With nothing pending it ends the composition; with something pending the composition survives, so the core has it told until nothing comes. In Korean it closes the syllable only if the text before the cursor changed or a key was pending | F7 to F13 |
 | A3 | Nobody types on the software keyboard while a hardware key is down | |
-| A4 | The app's block runs before the next key event | not recorded for a stalled main thread; searched without it as `stall` |
+| A4 | The app's block runs before the next key event | F2 for normal typing; after a stalled main thread not recorded, and searched without it as `stall` |
 | A5 | On a Mac the text of a press comes from a block on the main queue, in the order typed, and telling works as in A2 | herdr-uikit `key_queue.rs`; an iPad app on a Mac cannot be recorded in the Simulator |
-| A6 | A key held down repeats only while it is the last one pressed; letters repeat in a Japanese or Chinese composition only | F37, F38 |
-| A7 | On a Mac the main queue runs between two key events. After a stall it does not, and a key UIKit types or repeats without asking the app cannot be told from the next one | needs herdr-uikit to say when it hands UIKit such a press (`Core::forwarded_press`); searched as `burst` |
+| A6 | A key held down repeats only while it is the last one pressed. UIKit repeats letters in a Japanese or Chinese composition only; a plain letter that the app took from its press is repeated by herdr-uikit | F37, F38, herdr-uikit `keys.rs` |
+| A7 | On a Mac the main queue runs between two key events. After a stall it does not, and a key UIKit types or repeats without asking the app cannot be told from the next one | needs herdr-uikit to say when it hands UIKit such a press (`Core::forwarded_press`); searched as `burst`, which is not clean: see below |
 | A8 | While text is marked, herdr-uikit gives every key but Command and Control chords to UIKit without asking the app | `key_routing.rs` |
+| A9 | A change of input source ends a composition as Return does, when Control is released (Korean: without a callback). Caps Lock changes nothing. Escape drops a Japanese or Pinyin composition and commits a Zhuyin one | F20, F47, F48 |
+
+## What the search leaves out
+
+"No fault" holds within these limits (`choices.rs`, `explore.rs`). An order
+outside them has not been tried.
+
+| | Left out | Why |
+|---|---|---|
+| L1 | More than two characters on their way to one place, more than two keys whose text is late, more than two keys down | The states grow too many. `fast` takes three and four of the first two, and does not close |
+| L2 | A second key that types nothing while the first has not arrived | The same. Two letters and one such key are searched |
+| L3 | More than two groups of events in one search | The same. Some faults need three: the prefix key, a composition and a popup |
+| L4 | A second switch, a popup or a change by another client before a switch is answered | `World` has one open request. The second switch is still to be modelled |
+| L5 | A touch, or anything else done by hand, while something is on the main queue or the app's block is to run | A touch gets a turn of its own (A4); key presses are searched there as `stall` and `burst` |
+| L6 | On a Mac, more from the host once the place changed with something on the main queue | More than that does not fit in one turn of the queue |
+| L7 | Typing on the software keyboard with a hardware key down, and on a Mac at all | A3; a Mac has none |
+| L8 | Option with a letter in a composition, or while text is late | What an input source makes of it is not recorded |
+| L9 | A plain quote with an input source that composes, and the accent key behind the prefix key | Not recorded |
+| L10 | The prefix key after a stall (`stall`, `burst`) | The letter is given to UIKit before the shortcuts have seen the prefix key: a known fault, which the fork would have to mend |
+| L11 | A key release that is lost with the keyboard still attached | The lab takes the app's count of keys that are down as right. A keyboard that goes away is searched |
+| L12 | UIKit committing a composition when it is told, on an iPad | Never seen there (F7). Searched on a Mac |
+| L13 | A repeat of a letter that UIKit types outside a composition, or of any key while text is late on an iPad | UIKit does not repeat it, and a repeat begins after 0.4 s (F37) |
+
+`cargo run --release -p yebisu-input-lab --bin roam -- SECONDS THREADS` is for
+L3. It plays random runs of 40 to 200 steps with every group at once and every
+timing, within the other limits, and prints a short order for each kind of
+fault it meets. What it does not meet proves nothing.
+
+The search takes these orders, but its record (`ghost.rs`) reports no fault in
+them. E1 and E2 are real losses that are known. In the others either outcome
+is accepted, because it is not settled which one is right.
+
+| | Not judged | Why |
+|---|---|---|
+| E1 | Escape, an arrow, Tab or a function key behind a Delete that empties the composition | **Lost.** UIKit still counts the composition as open and uses the key up, and herdr-uikit tells nobody |
+| E2 | A Delete in a composition whose place is left before its turn comes | **It may do nothing.** UIKit has the key, and the app is not told of it |
+| E3 | Whether a letter still arrives when a Delete behind it comes before its text, or takes a Korean syllable apart | One character can stand for two letters, and the program may have it already |
+| E4 | A held letter that repeats just as its place changes | Before or after the change: nobody can tell |
+| E5 | The character of an accent key that is pressed with no first responder | What it would have typed is not known |
+| E6 | Letters in front of a Control-C that waits, once their place is left | It comes too late for what it was to stop |
+| E7 | The key after a prefix key that waited, when its place was left and came back | A command or a letter |
+| E8 | A shortcut that waited while its place was left | It may act |
+
+Keys pressed after a stall on a Mac (`burst`) have known faults, so CI does
+not run that search. Of 1224 searches with 1000 states each, 52 showed one at
+6c4ff0d. The kinds, each with a shortest order:
+
+- `press:quote press:return`, or Tab or Command-V instead: the quote goes to
+  UIKit and the key overtakes it. In a field, `press:quote press:delete` loses
+  the Delete.
+- `press:interrupt popup press:letter`: the letter goes to the wrong place.
+- `switch-source press:letter lift:letter popup press:letter`, then the word is
+  accepted: the first letter arrives in the old place and in the new one. In
+  Korean two letters before the popup give backspace, the first, then both.
+- `switch-source press:letter press:open:find lift:letter press:letter`: the
+  second letter is typed as it is and not composed.
+
+They are there although `burst` takes it that herdr-uikit announces each press
+it gives to UIKit, which it does not do yet (A7).
 
 ## What a device reports
 
@@ -162,7 +223,7 @@ stuck: the first 256 calls stay, and `lost:n` stands for the ones left out.
 |---|---|
 | `3` | time since the call before: none below 1 ms, `1` below 20 ms, `2` below 100 ms, `3` below 500 ms, `4` longer |
 | `key:letter/s:h0` | the call and its arguments |
-| `\|r` | what the app's shortcuts said: `t` type, `r` run, `s` swallow; `*` a chord waits |
+| `\|r` | what the app's shortcuts said: `t` type, `r` run, `R` run with each repeat, `s` swallow; `*` a chord waits |
 | `=y` | the answer: the app took the key, UIKit gets the press first (`ime`), the app is to tell UIKit (`drains`) |
 | `>t1.1#2` | what arrived: place, characters of text, keys; `+` another place got something too |
 | `!field` | the first refusal, without `input_refused_` |
@@ -171,15 +232,16 @@ stuck: the first 256 calls stay, and `lost:n` stands for the ones left out.
 | Call | Word |
 |---|---|
 | `sync` | what changed, then `shown`: `gone`, `expected:r1`, `pending:t1`, `live:t1`; `surfaces:n` (n stay open), `surface:s1:f1` (`f1` has the cursor), `field:f1:digits:off`; `answer:r1:t2`, `owed:r1`, `reach:t1` (each with `:off`), `options:acrn` (Option is Alt, Command is Control, releases, a Mac) |
-| `key_down`, repeat, `key_up`, `tap` | `key:`, `again:`, `up`, `tap:` with a class, `/` and modifiers `csamf`, and `:h0` or `:w0` for the key at that place among those held or waiting. `~`: a letter without its text, or a key with one |
-| `ime_press`, `forwarded_press`, `control_down`, latches | `ime`, `forwarded`, `control`, `latch:c`, `unlatch` |
+| `key_down`, repeat, `key_up`, `tap` | `key:`, `again:`, `up`, `tap:` with a class, `/` and modifiers `csamf`, and `:h0` or `:w0` for the key at that place among those held or waiting. Behind the class: `~` a letter without its text, or a key with one; `^` it types something else than its name, as an accent on it (`^2`: two characters); `^^` the accent that waits, so the dead key again; `^+` that accent and then what the key is for |
+| `ime_press`, `forwarded_press`, `control_down`, latches | `ime`, `forwarded`, `control`, `latch:c`, `unlatch`. `keeps:2` is `keep_syllables`, in the lab only |
 | `insert`, `mark`, `unmark`, `select` | `insert:RANGE:TEXT`, `mark:RANGE:TEXT:SELECTION`, `unmark`, `select:RANGE`. A range is `-`, `marked`, `back2` (before the caret) or `3+2` (start and length) |
 | `observe`, `inactive`, `drains`, `quiet` | `see:KEYS` and `:away` if not first responder, `inactive`, `drains`, `quiet:ran`, `told`, `delivered`. A look that changes nothing leaves no word |
 | `focus`, `blur`, pastes, `set_text` | `focus:f1`, `blur`, `paste:p1`, `pasted:p1`, `paste-text:f1:TEXT`, `fill:f1:TEXT` |
 
 Terminals, requests, surfaces, fields and pastes are numbered as they appear.
 A class is `letter`, `digit`, `sign`, `space`, `accent` (a sign some layout
-holds back), `dead`, or the name of a key that types nothing. Five chords are
+holds back), `dead` and `dead-letter` (Option-e: its name is not its accent),
+or the name of a key that types nothing. Five chords are
 kept for what they do: `stop` (Control-C, -D), `all`, `copy`, `cut`, `paste`.
 
 A text is told by what the core holds as it comes, because that is all the
@@ -187,8 +249,12 @@ core can compare it with: `m2+1kana` is the first two characters of the marked
 text and a new one. `m` is the marked text, `p` the old composition in front
 of it, `s`, `f`, `b` a composition that is over and what stood before and
 behind it, `l`, `k` one whose place was left and what stood behind it, `r` the
-rest of a commit in parts, `a` an accent, `q` what a key repeats for nobody,
-`g` what the program has of a Korean word. `o` is the composition UIKit spoke
+rest of a commit in parts, `d` the accent of a dead key that waits, `a` one
+that a press may bring, `q` what a key repeats for nobody, `g` what the program
+has of a Korean word. The core compares two texts more loosely, and there the
+piece says how it came out: `c3` is what is marked, shorter, with the gaps
+between its syllables not counted (a Delete), and `t2` the first two jamo of
+what UIKit took back, with more to come. `o` is the composition UIKit spoke
 of last and the core has forgotten: seeing it is a sign that A2 is wrong. The
 recorder keeps that one text in memory to compare, outside the trace
 (`before:TEXT` is its structure as a trace begins). New
@@ -221,8 +287,11 @@ It cannot say:
 - what depends on the content: a field that is full, word steps in text with
   spaces, more than 99 characters at once.
 
+It takes eight answers of the app's shortcuts for one call. More keys than that
+can wait after a long stall, and the call is `PARTED` then.
+
 `scripts/input-mutations.py --trace` puts each past fault back into the core,
-records its order there and plays the trace: 25 of the 42 show. The others
+records its order there and plays the trace: 24 of the 42 show. The others
 are the app's, take back or repeat one letter as a person can, or leave no
 letter in a wrong place.
 

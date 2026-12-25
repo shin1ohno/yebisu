@@ -1,9 +1,6 @@
 //! The key band while the panel is up: none in the normal frame and for the
-//! compact pager; back after the restore (issue AC9, AC15). The band keys
-//! themselves are guarded in `key_band::tests` (they reach the private
-//! press path).
+//! compact pager; back when it closed (issue AC9, AC15).
 use super::*;
-use crate::shell::search::{DismissReason, Restored};
 
 /// A docked software keyboard: the pager-only band above it (#229).
 fn software_keyboard(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
@@ -35,39 +32,43 @@ fn pager(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> bool {
 #[gpui::test]
 fn band_zero_while_open(cx: &mut TestAppContext) {
     let (view, _receipts, cx) = terminal_at(cx, "A", 1376.);
-    let fake = install_fake(&view, cx);
     software_keyboard(&view, cx);
     assert!(
         band(&view, cx),
         "fixture: a docked software keyboard has the pager band"
     );
     assert!(cx.debug_bounds("shell-pager-band").is_some());
-    opened(&view, &fake, cx);
+    opened(&view, cx);
     assert!(!band(&view, cx), "the band was kept while the panel is up");
     assert!(cx.debug_bounds("shell-pager-band").is_none());
-    push(&fake, cx, SearchEvent::Dismissed(DismissReason::Return));
-    assert!(!band(&view, cx), "the band came back before the restore");
-    push(&fake, cx, SearchEvent::InputRestored(Restored::Text));
+    let panel = cx
+        .debug_bounds("search-panel")
+        .unwrap_or_else(|| panic!("panel"));
+    assert!(
+        panel.bottom() <= px(1000. - 498.),
+        "the keyboard covers the panel: {panel:?}"
+    );
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
     assert!(
         band(&view, cx),
-        "the band did not come back after the restore"
+        "the band did not come back after the panel closed"
     );
 }
 
 #[gpui::test]
 fn compact_pager_band_zero(cx: &mut TestAppContext) {
     let (view, _receipts, cx) = terminal_at(cx, "A", 1376.);
-    let fake = install_fake(&view, cx);
     software_keyboard(&view, cx);
     assert!(
         pager(&view, cx),
         "fixture: the band makes the pager available"
     );
-    opened(&view, &fake, cx);
+    opened(&view, cx);
     assert!(
         !pager(&view, cx),
         "the pager still counts the band while the panel is up"
     );
-    close(&fake, cx, DismissReason::Cancel, Restored::Text);
+    tap(cx, "search-cancel");
     assert!(pager(&view, cx));
 }

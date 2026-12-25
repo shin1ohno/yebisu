@@ -10,7 +10,7 @@ use super::{
     counts::{Counted, Counts},
     word::{
         Class, Count, Cursor, ENTRIES, End, Entry, Gap, Held, Id, Key, Outcome, Piece, Routed,
-        Routes, Said, Script, Span, Spot, Went, Which, Word,
+        Routes, Said, Script, Span, Spot, Types, Went, Which, Word,
     },
 };
 use crate::{
@@ -46,6 +46,7 @@ const CLASSES: [(Class, &str); Class::ALL.len()] = [
     (Class::Space, "space"),
     (Class::Accent, "accent"),
     (Class::Dead, "dead"),
+    (Class::DeadLetter, "dead-letter"),
     (Class::Return, "return"),
     (Class::Escape, "escape"),
     (Class::Delete, "delete"),
@@ -85,9 +86,12 @@ const HELD: [(Held, &str); Held::ALL.len()] = [
     (Held::Leaving, "l"),
     (Held::LeavingBehind, "k"),
     (Held::Rest, "r"),
+    (Held::Dead, "d"),
     (Held::Accent, "a"),
     (Held::Muted, "q"),
     (Held::Given, "g"),
+    (Held::Shorter, "c"),
+    (Held::Took, "t"),
     (Held::Old, "o"),
 ];
 const MODS: [(Mods, char); 5] = [
@@ -103,9 +107,10 @@ const GAPS: [(Gap, char); 4] = [
     (Gap::Under500, '3'),
     (Gap::Longer, '4'),
 ];
-const ROUTED: [(Routed, char); 3] = [
+const ROUTED: [(Routed, char); 4] = [
     (Routed::Type, 't'),
     (Routed::Run, 'r'),
+    (Routed::RunAgain, 'R'),
     (Routed::Swallow, 's'),
 ];
 const QUIET: [(Quiet, &str); 3] = [
@@ -147,12 +152,26 @@ impl fmt::Display for Shown<Which> {
     }
 }
 
+/// What a key of `class` types if a trace does not say.
+fn plainly(class: Class) -> Types {
+    if class.types() {
+        Types::Itself
+    } else {
+        Types::Nothing
+    }
+}
+
 impl fmt::Display for Shown<Key> {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         let key = self.0;
         f.write_str(name(&CLASSES, key.class).unwrap_or_default())?;
-        if key.typed != key.class.types() {
-            f.write_str("~")?;
+        match key.types {
+            Types::Other(count) if count.get() == 1 => f.write_str("^")?,
+            Types::Other(count) => write!(f, "^{}", count.get())?,
+            Types::Accent => f.write_str("^^")?,
+            Types::Behind => f.write_str("^+")?,
+            types if types == plainly(key.class) => {}
+            _ => f.write_str("~")?,
         }
         if !key.mods.is_empty() {
             write!(f, "/{}", Shown(key.mods))?;
@@ -250,6 +269,7 @@ impl fmt::Display for Word {
             Self::ControlDown => f.write_str("control"),
             Self::Latch(mods) => write!(f, "latch:{}", Shown(mods)),
             Self::ClearLatch => f.write_str("unlatch"),
+            Self::Keeps(count) => write!(f, "keeps:{}", count.get()),
             Self::Insert(span, said) => write!(f, "insert:{}:{}", Shown(span), Shown(said)),
             Self::Mark(span, said, selected) => {
                 write!(f, "mark:{}:{}", Shown(span), Shown(said))?;
@@ -417,15 +437,21 @@ fn key(parts: &mut Parts) -> Option<Key> {
         Some((class, held)) => (class, mods(held).filter(|mods| !mods.is_empty())?),
         None => (part, Mods::NONE),
     };
-    let (class, other) = match class.strip_suffix('~') {
-        Some(class) => (class, true),
-        None => (class, false),
+    let (bare, mark) = class.split_at(class.find(['~', '^']).unwrap_or(class.len()));
+    let class = named(&CLASSES, &bare)?;
+    let types = match (mark, plainly(class)) {
+        ("", types) => types,
+        ("~", Types::Itself) => Types::Nothing,
+        ("~", _) => Types::Itself,
+        ("^", _) => Types::Other(Count::new(1)),
+        ("^^", _) => Types::Accent,
+        ("^+", _) => Types::Behind,
+        (many, _) => Types::Other(count(many.strip_prefix('^')?).filter(|one| one.get() > 1)?),
     };
-    let class = named(&CLASSES, &class)?;
     Some(Key {
         class,
         mods: held,
-        typed: class.types() != other,
+        types,
         which: which(parts.next())?,
     })
 }
@@ -546,6 +572,7 @@ fn word(text: &str) -> Option<Word> {
         "control" => Word::ControlDown,
         "latch" => Word::Latch(mods(parts.next()?)?),
         "unlatch" => Word::ClearLatch,
+        "keeps" => Word::Keeps(count(parts.next()?)?),
         "insert" => Word::Insert(span(parts.next()?)?, said(parts.next()?)?),
         "mark" => {
             let (range, text) = (span(parts.next()?)?, said(parts.next()?)?);

@@ -69,10 +69,13 @@ pub(super) fn key_input(stroke: &Stroke, repeat: bool) -> Option<Item> {
     if stroke.mods.has(Mods::COMMAND) {
         return None;
     }
+    let function = stroke.key.strip_prefix('f');
     let named = matches!(
         stroke.key.as_str(),
         "enter" | "backspace" | "escape" | "tab" | "up" | "down" | "left" | "right" | "delete"
-    );
+    ) || function
+        .and_then(|number| number.parse::<u8>().ok())
+        .is_some_and(|number| (1..=24).contains(&number));
     let control = stroke.mods.has(Mods::CONTROL)
         && (stroke.key == "space" || stroke.key.chars().count() == 1);
     (named || control).then(|| {
@@ -121,9 +124,8 @@ pub(super) fn latched_input(
     ]
 }
 
-/// terminal_input.rs:133-157. Left out: `options` (all off by default),
-/// `size_hold` (the lab's window always fits a pane) and what only
-/// diagnostics read.
+/// terminal_input.rs:133-157. Left out: `options` (all off by default) and
+/// what only diagnostics read.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub(super) struct TerminalInput {
     pub composition: Input,
@@ -137,6 +139,8 @@ pub(super) struct TerminalInput {
     retirement_revision: u16,
     pub ready: bool,
     pub report_all: bool,
+    /// The window is too small for one pane: nothing is queued or sent.
+    size_hold: bool,
     tap_hold: Option<&'static str>,
 }
 
@@ -164,9 +168,18 @@ impl TerminalInput {
             cancelled: self.cancelled,
             key_resumes: self.key_resumes,
             retirement_revision: revision,
+            size_hold: self.size_hold,
             tap_hold: self.tap_hold,
             ..Self::default()
         };
+    }
+    /// terminal_input.rs:203-216.
+    pub fn hold_for_size(&mut self, hold: bool) {
+        if hold && !self.size_hold {
+            self.pending = None;
+            self.held = HeldKeys::default();
+        }
+        self.size_hold = hold;
     }
     /// terminal_input.rs:217-226.
     pub fn hold_until_tap(&mut self, reason: &'static str) {
@@ -321,6 +334,9 @@ impl TerminalInput {
     /// terminal_input.rs:440-453.
     pub fn queue(&mut self, input: GeneratedInput) -> bool {
         const LIMIT: usize = 64;
+        if self.size_hold {
+            return false;
+        }
         let Some(target) = &self.destination else {
             return false;
         };
@@ -340,7 +356,7 @@ impl TerminalInput {
     }
     /// terminal_input.rs:454-460.
     pub fn next(&mut self) -> Option<Item> {
-        if !self.ready {
+        if !self.ready || self.size_hold {
             return None;
         }
         let target = self.destination.as_ref()?.term;
@@ -350,6 +366,12 @@ impl TerminalInput {
             return None;
         }
         pending.fifo.pop_front()
+    }
+
+    /// terminal_input.rs:461-470: ready, and nothing waits.
+    pub fn flushed(&self) -> bool {
+        let mut pending = self.pending.iter();
+        self.ready && pending.all(|pending| pending.fifo.is_empty())
     }
 
     /// The text it keeps for the terminal.

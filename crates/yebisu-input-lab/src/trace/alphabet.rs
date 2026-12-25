@@ -10,7 +10,12 @@ use yebisu_input::trace::{
 /// First and last character of each kind. Except for syllables and digits
 /// they need not be of the script they stand for.
 const HAN: (u32, u32) = (0x4e00, 0x9fff);
-const HANGUL: (u32, u32) = (0xac00, 0xd7a3);
+/// Syllables of five jamo each, so that none is the beginning of another: the
+/// core compares them by their jamo. By number, not by character.
+const HANGUL: (u32, u32) = (1, 19 * 7 * 11);
+/// The vowels and the last consonants of two jamo.
+const VOWELS: [u32; 7] = [9, 10, 11, 14, 15, 16, 19];
+const LASTS: [u32; 11] = [3, 5, 6, 9, 10, 11, 12, 13, 14, 15, 18];
 const DIGITS: (u32, u32) = (0x30, 0x39);
 /// Signs without a word in them.
 const SIGNS: (u32, u32) = (0x2190, 0x23ff);
@@ -43,7 +48,7 @@ impl Alphabet {
             Wanted::Text(Script::Control) => (CONTROLS, "control"),
             Wanted::Text(Script::Other | Script::Mixed) => (SIGNS, "sign"),
             Wanted::Key(Class::Digit) => (DIGITS, "digit"),
-            Wanted::Key(Class::Letter) => (HAN, "letter"),
+            Wanted::Key(Class::Letter | Class::DeadLetter) => (HAN, "letter"),
             Wanted::Key(Class::Accent) => ((0, ACCENTS.len() as u32 - 1), "accent"),
             Wanted::Key(_) => (SIGNS, "sign"),
         };
@@ -53,10 +58,10 @@ impl Alphabet {
         for _ in first..=last {
             let code = first + *made % (last - first + 1);
             *made += 1;
-            char = if first == 0 {
-                ACCENTS[code as usize]
-            } else {
-                char::from_u32(code).unwrap_or(' ')
+            char = match first {
+                0 => ACCENTS[code as usize],
+                1 => syllable(code - 1),
+                _ => char::from_u32(code).unwrap_or(' '),
             };
             if !used.contains(char) {
                 break;
@@ -72,4 +77,11 @@ impl Alphabet {
         let known = self.names.get(&char).cloned();
         known.unwrap_or_else(|| char.escape_debug().to_string())
     }
+}
+
+fn syllable(number: u32) -> char {
+    let vowel = VOWELS[(number / 11 % 7) as usize];
+    let last = LASTS[(number % 11) as usize];
+    let code = 0xac00 + number / 77 * 588 + vowel * 28 + last;
+    char::from_u32(code).unwrap_or(' ')
 }

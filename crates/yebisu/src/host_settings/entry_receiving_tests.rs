@@ -172,7 +172,7 @@ fn run_invalidation(
         peer.count("exec")
     );
     set_root(None);
-    view.update(cx, |this, cx| this.retire_host_entry(cx));
+    view.update(cx, |this, _| this.retire_host_entry());
     let _ = fs::remove_dir_all(root);
 }
 
@@ -268,7 +268,7 @@ fn run_page_invalidation(cx: &mut TestAppContext, case: &str, seed: u8) {
     });
     assert_eq!(peer.count("exec"), 1, "{case} caused another exec");
     set_root(None);
-    view.update(cx, |this, cx| this.retire_host_entry(cx));
+    view.update(cx, |this, _| this.retire_host_entry());
     let _ = fs::remove_dir_all(root);
 }
 

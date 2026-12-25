@@ -1,28 +1,44 @@
 //! A tapped result opens as its sidebar row would, from the identity it was
-//! drawn with; the panel closes only after the target opened (issue AC16 to
+//! drawn with; the panel closes only if the target opened (issue AC16 to
 //! AC20).
 use super::*;
 use crate::shell::{
     herdr2_frame::CoreStatus,
-    search::{DismissReason, Restored, UNAVAILABLE, results::RowTarget},
+    search::{UNAVAILABLE, results},
     sidebar::view::SidebarTap,
 };
+use results::{CoreTarget, RowTarget, SearchItem};
 
-fn select(fake: &RecordedSearch, cx: &mut VisualTestContext, revision: u64, id: u64) {
-    push(fake, cx, SearchEvent::Selected { id, revision });
+fn items(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> Vec<SearchItem> {
+    view.update(cx, |this, _| {
+        let query = this.sidebar_filter().to_owned();
+        let sections = results::build(this, &query).sections;
+        sections.into_iter().flat_map(|s| s.items).collect()
+    })
+}
+
+fn select(view: &Entity<Smoke>, cx: &mut VisualTestContext, target: &RowTarget) {
+    view.update_in(cx, |this, window, cx| {
+        this.open_search_row(target, window, cx)
+    });
+    cx.run_until_parked();
+}
+
+fn message(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> Option<&'static str> {
+    view.read_with(cx, |this, _| {
+        this.shell.search.session.as_ref().and_then(|s| s.message)
+    })
 }
 
 /// Waits until the board moved to `pane`, the input follows it and is
 /// ready. Harness: the private peer's frame after a focus change does not
-/// keep the size the view asked for, and the view asks again only once its
-/// size is unknown (as `select_host_kind_inner` does, board.rs:279).
+/// keep the size the view asked for, so the size is forgotten here.
 fn moved_to(view: &Entity<Smoke>, cx: &mut VisualTestContext, pane: &str) {
     wait(
         view,
         cx,
         "the board did not move to the selected row",
         |this| {
-            this.refresh_terminal_input();
             let live = &this.terminal.live;
             this.terminal.navigating.is_none()
                 && crate::board::snapshot(live)
@@ -39,77 +55,37 @@ fn moved_to(view: &Entity<Smoke>, cx: &mut VisualTestContext, pane: &str) {
         view,
         cx,
         "the moved pane's input did not become ready",
-        |this| {
-            this.refresh_terminal_input();
-            this.terminal.input.ready && this.terminal.size.is_some()
-        },
+        |this| this.terminal.at_size() && this.terminal.size.is_some(),
     );
 }
 
-/// Selecting a row: navigation runs, the panel is asked to close with the
-/// row's id, and the handle stays held until that dismissal arrives.
-fn select_and_close(
-    view: &Entity<Smoke>,
-    fake: &RecordedSearch,
-    receipts: &Receipts,
-    cx: &mut VisualTestContext,
-    row: impl Fn(&crate::shell::search::SearchItem) -> bool,
-    method: &str,
-    pane: &str,
-) {
-    opened(view, fake, cx);
-    let (revision, shown) = fake.shown();
-    let id = shown
-        .sections
-        .iter()
-        .flat_map(|s| &s.items)
-        .find(|item| row(item))
-        .map(|item| item.id)
-        .unwrap_or_else(|| panic!("fixture: the row is a result: {shown:?}"));
-    select(fake, cx, revision, id);
-    let sent_requests = requests(receipts);
-    assert!(
-        sent_requests.iter().any(|r| r.starts_with(method)),
-        "no {method} request: {sent_requests:?}"
-    );
-    assert_eq!(fake.0.borrow().dismissed, [id]);
-    assert!(
-        !fake.dropped(),
-        "the handle was released before the dismissal"
-    );
-    assert_eq!(phase(view, cx), Some(Phase::Closing));
-    push(
-        fake,
-        cx,
-        SearchEvent::Dismissed(DismissReason::Selected(id)),
-    );
-    assert!(fake.dropped(), "the handle outlived Dismissed(Selected)");
-    push(fake, cx, SearchEvent::InputRestored(Restored::Text));
-    moved_to(view, cx, pane);
-}
-
-/// A Herdr 1 space: the space opens, the panel closes, the filter stays, and
-/// the next key reaches the pane the space focused, once.
+/// A tap on a Herdr 1 space: the space opens, the panel closes, the filter
+/// stays, and the next key reaches the pane the space focused, once.
 #[gpui::test]
 fn select_h1_space(cx: &mut TestAppContext) {
     let (view, receipts, cx) = terminal(cx);
-    let fake = install_fake(&view, cx);
-    view.update(cx, |this, _| this.set_sidebar_filter("second"));
-    select_and_close(
-        &view,
-        &fake,
-        &receipts,
-        cx,
-        |item| item.title == "second",
-        "\"workspace.focus\"",
-        "w2:p2",
+    opened(&view, cx);
+    type_text(&view, cx, "second");
+    tap(cx, "search-row-second");
+    let asked = requests(&receipts);
+    assert!(
+        asked.iter().any(|r| r.starts_with("\"workspace.focus\"")),
+        "no workspace.focus request: {asked:?}"
     );
+    assert!(!is_open(&view, cx), "the panel stayed");
+    // Typed before the host answers: it waits for the terminal asked for.
+    type_text(&view, cx, "e");
+    moved_to(&view, cx, "w2:p2");
     assert_eq!(
         filter(&view, cx),
         "second",
         "the selection cleared the filter"
     );
-    typed_once(&view, &receipts, cx, "w2:p2", "x");
+    type_text(&view, cx, "x");
+    assert_eq!(
+        sent(&view, &receipts, cx),
+        ["w2:p2: TextCommit(\"e\")", "w2:p2: TextCommit(\"x\")"]
+    );
 }
 
 /// A Herdr 1 agent on the same host, another pane: the row, the shown
@@ -118,16 +94,19 @@ fn select_h1_space(cx: &mut TestAppContext) {
 #[gpui::test]
 fn select_h1_agent_on_the_same_host(cx: &mut TestAppContext) {
     let (view, receipts, cx) = terminal(cx);
-    let fake = install_fake(&view, cx);
-    select_and_close(
-        &view,
-        &fake,
-        &receipts,
-        cx,
-        |item| item.accessibility_label.contains("pane w2:p2"),
-        "\"pane.focus\"",
-        "w2:p2",
+    opened(&view, cx);
+    let row = items(&view, cx)
+        .into_iter()
+        .find(|item| item.accessibility_label.contains("pane w2:p2"))
+        .unwrap_or_else(|| panic!("fixture: the agent is a result"));
+    select(&view, cx, &row.target);
+    let asked = requests(&receipts);
+    assert!(
+        asked.iter().any(|r| r.starts_with("\"pane.focus\"")),
+        "no pane.focus request: {asked:?}"
     );
+    assert!(!is_open(&view, cx));
+    moved_to(&view, cx, "w2:p2");
     typed_once(&view, &receipts, cx, "w2:p2", "y");
 }
 
@@ -137,19 +116,13 @@ fn select_h1_agent_on_the_same_host(cx: &mut TestAppContext) {
 fn select_h1_space_on_another_host(cx: &mut TestAppContext) {
     let (view, receipts_a, cx) = terminal_at(cx, "A", 1200.);
     let receipts_b = connect(&view, cx, "B");
-    let fake = install_fake(&view, cx);
-    opened(&view, &fake, cx);
-    let (revision, shown) = fake.shown();
-    let id = shown
-        .sections
-        .iter()
-        .flat_map(|s| &s.items)
-        .find(|i| i.title == "second" && i.detail.starts_with("A "))
-        .map(|i| i.id)
-        .unwrap_or_else(|| panic!("fixture: host A's space is a result: {shown:?}"));
-    select(&fake, cx, revision, id);
-    assert_eq!(fake.0.borrow().dismissed, [id], "the row did not open");
-    close(&fake, cx, DismissReason::Selected(id), Restored::Text);
+    opened(&view, cx);
+    let row = items(&view, cx)
+        .into_iter()
+        .find(|item| item.title == "second" && item.detail.starts_with("A "))
+        .unwrap_or_else(|| panic!("fixture: host A's space is a result"));
+    select(&view, cx, &row.target);
+    assert!(!is_open(&view, cx), "the row did not open");
     wait(&view, cx, "host A is on screen", |this| {
         this.terminal.reconnect.target == "A"
     });
@@ -196,106 +169,78 @@ fn select_h2_space_and_agent(cx: &mut TestAppContext) {
         cx.notify();
     });
     cx.run_until_parked();
-    let fake = install_fake(&view, cx);
-    opened(&view, &fake, cx);
-    let (revision, shown) = fake.shown();
-    let targets = view.read_with(cx, |this, _| {
-        let rows = &this
-            .shell
-            .search
-            .session
-            .as_ref()
-            .unwrap_or_else(|| panic!("session"))
-            .rows;
-        shown
-            .sections
-            .iter()
-            .flat_map(|s| &s.items)
-            .filter_map(|i| rows.lookup(revision, i.id).cloned().map(|t| (i.id, t)))
-            .collect::<Vec<_>>()
-    });
-    let space = targets
+    opened(&view, cx);
+    let rows = items(&view, cx);
+    let space = rows
         .iter()
-        .find(|(_, t)| {
+        .find(|item| {
             matches!(
-                t,
+                item.target,
                 RowTarget::Herdr2 {
-                    row: crate::shell::search::results::CoreTarget::Space(_),
+                    row: CoreTarget::Space(_),
                     ..
                 }
             )
         })
-        .map(|(id, _)| *id)
-        .unwrap_or_else(|| panic!("fixture: a Herdr 2 session row: {targets:?}"));
+        .unwrap_or_else(|| panic!("fixture: a Herdr 2 session row: {rows:?}"));
     assert!(
-        targets.iter().any(|(_, t)| matches!(t, RowTarget::Herdr2 { row: crate::shell::search::results::CoreTarget::Agent(pane), host, .. } if pane == "t2" && host == "pro-dev")),
-        "the Herdr 2 agent is not a result with its drawn identity: {targets:?}"
+        rows.iter().any(|item| matches!(
+            &item.target,
+            RowTarget::Herdr2 { row: CoreTarget::Agent(pane), host, .. }
+                if pane == "t2" && host == "pro-dev"
+        )),
+        "the Herdr 2 agent is not a result with its drawn identity: {rows:?}"
     );
     // Drawn before a reconnect: refused, the panel stays with a message.
     view.update(cx, |this, _| this.terminal.link.generation += 1);
-    select(&fake, cx, revision, space);
-    assert!(
-        fake.0.borrow().dismissed.is_empty(),
-        "a stale Herdr 2 row opened"
-    );
-    assert_eq!(fake.shown().1.message.as_deref(), Some(UNAVAILABLE));
-    // Drawn on this connection: it opens and the panel is asked to close.
+    select(&view, cx, &space.target);
+    assert!(is_open(&view, cx), "a stale Herdr 2 row opened");
+    assert_eq!(message(&view, cx), Some(UNAVAILABLE));
+    // Drawn on this connection: it opens and the panel closes.
     view.update(cx, |this, _| this.terminal.link.generation -= 1);
-    select(&fake, cx, revision, space);
-    assert_eq!(fake.0.borrow().dismissed, [space]);
+    select(&view, cx, &space.target);
+    assert!(!is_open(&view, cx));
 }
 
 /// A row that can no longer open (its host reconnected, disconnected, or
-/// its space is gone): the panel stays with the same query and a message,
-/// and the terminal receives nothing.
+/// its space is gone): the panel stays with the same query and a message
+/// until the query changes, and the terminal receives nothing.
 #[gpui::test]
 fn failed_open_keeps_panel_with_message(cx: &mut TestAppContext) {
-    type Break = fn(&mut Smoke);
+    type Break = fn(&mut Smoke, &mut RowTarget);
     let cases: [(&str, Break); 3] = [
-        ("generation", |this| this.terminal.link.generation += 1),
-        ("disconnected", |this| {
+        ("generation", |this, _| this.terminal.link.generation += 1),
+        ("disconnected", |this, _| {
             if let Ok(mut live) = this.terminal.link.inbox.try_lock() {
                 live.connected = false;
             }
         }),
-        ("gone space", |this| {
-            if let Some(session) = this.shell.search.session.as_mut() {
-                let revision = 0;
-                session.rows.replace(
-                    revision,
-                    vec![(
-                        999,
-                        RowTarget::Herdr1(SidebarTap::Space {
-                            host: "A".into(),
-                            id: "gone".into(),
-                            boot: "boot-v1".into(),
-                            generation: this.terminal.link.generation,
-                        }),
-                    )],
-                );
-            }
+        ("gone space", |this, target| {
+            *target = RowTarget::Herdr1(SidebarTap::Space {
+                host: "A".into(),
+                id: "gone".into(),
+                boot: "boot-v1".into(),
+                generation: this.terminal.link.generation,
+            });
         }),
     ];
     for (name, broken) in cases {
         let (view, receipts, cx) = terminal(cx);
-        let fake = install_fake(&view, cx);
-        view.update(cx, |this, _| this.set_sidebar_filter("second"));
-        opened(&view, &fake, cx);
-        let (revision, id) = row_id(&fake, "second");
-        let id = if name == "gone space" { 999 } else { id };
+        opened(&view, cx);
+        type_text(&view, cx, "second");
+        let mut row = items(&view, cx)
+            .into_iter()
+            .find(|item| item.title == "second")
+            .unwrap_or_else(|| panic!("fixture: the space is a result"));
         let before = status(&view, cx);
-        view.update(cx, |this, _| broken(this));
-        select(&fake, cx, revision, id);
-        assert!(
-            fake.0.borrow().dismissed.is_empty(),
-            "{name}: the panel closed"
-        );
-        assert!(!fake.dropped(), "{name}: the handle was released");
-        assert_eq!(phase(&view, cx), Some(Phase::Open), "{name}");
-        let (_, shown) = fake.shown();
-        assert_eq!(shown.message.as_deref(), Some(UNAVAILABLE), "{name}");
+        view.update(cx, |this, _| broken(this, &mut row.target));
+        select(&view, cx, &row.target);
+        assert!(is_open(&view, cx), "{name}: the panel closed");
+        assert_eq!(message(&view, cx), Some(UNAVAILABLE), "{name}");
         assert_eq!(filter(&view, cx), "second", "{name}: the query changed");
         assert_eq!(status(&view, cx), before, "{name}: the status line changed");
+        type_text(&view, cx, "s");
+        assert_eq!(message(&view, cx), None, "{name}: the message stayed");
         assert!(
             sent(&view, &receipts, cx).is_empty(),
             "{name}: input was sent"
@@ -307,61 +252,13 @@ fn failed_open_keeps_panel_with_message(cx: &mut TestAppContext) {
     }
 }
 
-/// A tap on the list just replaced (UIKit had not shown the new one yet)
-/// still opens its row.
-#[gpui::test]
-fn selection_from_previous_revision_opens(cx: &mut TestAppContext) {
-    let (view, receipts, cx) = terminal(cx);
-    let fake = install_fake(&view, cx);
-    opened(&view, &fake, cx);
-    let (revision, id) = row_id(&fake, "second");
-    push(&fake, cx, SearchEvent::QueryChanged("sec".into()));
-    assert_eq!(fake.shown().0, 1, "fixture: a newer revision is shown");
-    select(&fake, cx, revision, id);
-    assert_eq!(
-        fake.0.borrow().dismissed,
-        [id],
-        "the previous list's row did not open"
-    );
-    assert!(
-        requests(&receipts)
-            .iter()
-            .any(|r| r.contains("workspace.focus"))
-    );
-}
-
-/// A row from neither the shown nor the previous list is ignored and logged.
-#[gpui::test]
-fn stale_row_ignored_and_logged(cx: &mut TestAppContext) {
-    let (view, receipts, cx) = terminal(cx);
-    let fake = install_fake(&view, cx);
-    let (sender, records) = std::sync::mpsc::sync_channel(64);
-    view.update(cx, |this, _| {
-        this.observation = crate::observation::Observation::injected(sender);
-    });
-    opened(&view, &fake, cx);
-    let (revision, id) = row_id(&fake, "second");
-    push(&fake, cx, SearchEvent::QueryChanged("sec".into()));
-    push(&fake, cx, SearchEvent::QueryChanged("seco".into()));
-    select(&fake, cx, revision, id);
-    assert!(fake.0.borrow().dismissed.is_empty(), "a stale row opened");
-    assert!(!requests(&receipts).iter().any(|r| r.contains("focus")));
-    let logged = records
-        .try_iter()
-        .any(|record| record["kind"] == "search-stale-row" && record["id"] == id);
-    assert!(logged, "the stale row was not logged");
-}
-
 /// A failure known only after the navigation was sent keeps today's status
-/// display and never presents the panel again.
+/// display and never opens the panel again.
 #[gpui::test]
 fn post_send_failure_does_not_reopen(cx: &mut TestAppContext) {
     let (view, _receipts, cx) = terminal(cx);
-    let fake = install_fake(&view, cx);
-    opened(&view, &fake, cx);
-    let (revision, id) = row_id(&fake, "second");
-    select(&fake, cx, revision, id);
-    close(&fake, cx, DismissReason::Selected(id), Restored::Text);
+    opened(&view, cx);
+    tap(cx, "search-row-second");
     view.update(cx, |this, cx| {
         this.terminal.live.status = "Navigation failed".into();
         cx.notify();
@@ -370,8 +267,7 @@ fn post_send_failure_does_not_reopen(cx: &mut TestAppContext) {
         view.update(cx, |this, cx| this.poll_terminal(cx));
         cx.run_until_parked();
     }
-    assert_eq!(fake.presents(), 1, "the panel was presented again");
-    assert!(phase(&view, cx).is_none());
+    assert!(!is_open(&view, cx), "the panel opened again");
 }
 
 /// Control for the selection tests: the same navigation from a plain

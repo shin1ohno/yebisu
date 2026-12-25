@@ -72,13 +72,7 @@ impl Action {
 }
 
 impl Smoke {
-    pub(super) fn open_rail_target(
-        &mut self,
-        target: &RailTarget,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        window.dismiss_virtual_keyboard();
+    pub(super) fn open_rail_target(&mut self, target: &RailTarget, cx: &mut Context<Self>) {
         self.dismiss_rail_menu();
         let result = match target {
             RailTarget::Host(host) => {
@@ -385,7 +379,7 @@ impl Smoke {
             return Err(crate::Error::NativeMenu(reason));
         }
         match action {
-            Action::Open => self.open_rail_target(&item.target, window, cx),
+            Action::Open => self.open_rail_target(&item.target, cx),
             Action::NewTab => {
                 let Some(RailTarget::Space {
                     host,

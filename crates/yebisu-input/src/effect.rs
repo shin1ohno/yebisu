@@ -132,6 +132,11 @@ pub trait Keymap {
     fn armed(&self) -> bool {
         false
     }
+    /// Whether the shortcut of this press runs again with each repeat, as a
+    /// zoom key does. Every other one runs once per press.
+    fn repeats(&self, _: &Stroke) -> bool {
+        false
+    }
     /// The place changed, or text came that no key types: a chord ends.
     fn disarm(&mut self) {}
 }

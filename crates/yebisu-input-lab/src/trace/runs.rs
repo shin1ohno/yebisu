@@ -4,11 +4,9 @@ use serde_json::Value;
 use yebisu_input::trace::{Record, Tape};
 
 use crate::{
-    app::{App, Surface, Term},
-    explore::{Group, Scope},
+    app::{App, Term},
     fresh::Fresh,
-    ghost::Fault,
-    sim::{Event, Sim},
+    roam::{self, Start},
     step::{Key, Reset, Source, Step},
     uikit::Timing,
     web,
@@ -16,51 +14,27 @@ use crate::{
 
 /// The input code with a recorder in it.
 pub type Taped = Fresh<Tape<Term>>;
+pub type Run = roam::Run<Taped>;
 
-pub struct Run {
-    pub sim: Sim<Taped>,
-    pub steps: Vec<Step>,
-    /// The first fault the lab saw, and the entries of the trace by then.
-    pub fault: Option<(Fault, usize)>,
+/// What a device would export after `run`.
+pub fn record(run: &Run) -> Record {
+    run.sim.input.trace().record()
 }
 
-impl Run {
-    pub fn new(app: App, timing: Timing) -> Self {
-        Self {
-            sim: Sim::new(app, timing),
-            steps: Vec::new(),
-            fault: None,
-        }
-    }
-    pub fn record(&self) -> Record {
-        self.sim.input.trace().record()
-    }
-    pub fn apply(&mut self, step: Step) {
-        self.steps.push(step);
-        for event in self.sim.apply(step) {
-            if let Event::Fault(fault) = event
-                && self.fault.is_none()
-            {
-                self.fault = Some((fault, self.record().entries.len()));
-            }
-        }
-    }
-
-    /// What UIKit and the app do by themselves, until nothing is left.
-    pub fn settle(&mut self) {
-        for _ in 0..32 {
-            let uikit = &self.sim.uikit;
-            let step = if !uikit.queue.is_empty() {
-                uikit.next_turn()
-            } else if uikit.tell || self.sim.untold() {
-                Step::Told(Reset::Forgets)
-            } else if !uikit.responder && uikit.wanted {
-                Step::Acquire
-            } else {
-                return;
-            };
-            self.apply(step);
-        }
+/// What UIKit and the app do by themselves, until nothing is left.
+fn settle(run: &mut Run) {
+    for _ in 0..32 {
+        let uikit = &run.sim.uikit;
+        let step = if !uikit.queue.is_empty() {
+            uikit.next_turn()
+        } else if uikit.tell || run.sim.untold() {
+            Step::Told(Reset::Forgets)
+        } else if !uikit.responder && uikit.wanted {
+            Step::Acquire
+        } else {
+            return;
+        };
+        run.apply(step);
     }
 }
 
@@ -86,7 +60,7 @@ pub fn past(name: &str) -> Option<Run> {
         tight: flag("tight"),
         ..App::default()
     };
-    let mut run = Run::new(app, timing);
+    let mut run = Run::new(Start { timing, app });
     for word in record["scenario"].as_array()?.iter().map(Value::as_str) {
         let word = word?;
         let (step, char) = word.split_once('=').unwrap_or((word, ""));
@@ -98,10 +72,10 @@ pub fn past(name: &str) -> Option<Run> {
             run.sim.next = None;
         }
         if !flag("exact") {
-            run.settle();
+            settle(&mut run);
         }
     }
-    run.settle();
+    settle(&mut run);
     let letter = if run.sim.app.hardware {
         Step::Press(Key::Letter)
     } else {
@@ -113,85 +87,18 @@ pub fn past(name: &str) -> Option<Run> {
         let switches = step == Step::SwitchSource && plain;
         if !switches && run.sim.steps().contains(&step) {
             run.apply(step);
-            run.settle();
+            settle(&mut run);
         }
     }
     if run.fault.is_none() {
         // Something can still be missing that never comes.
-        let after = run.sim.probe().first().copied();
-        run.fault = after.map(|fault| (fault, run.record().entries.len()));
+        run.fault = run.sim.probe().first().copied();
     }
     Some(run)
 }
 
-/// Numbers that look random, the same for the same seed.
-pub struct Dice(u64);
-
-impl Dice {
-    pub fn new(seed: u64) -> Self {
-        Self(seed)
-    }
-    /// Less than `sides`, which is not 0.
-    pub fn roll(&mut self, sides: usize) -> usize {
-        // splitmix64
-        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
-        let mut mixed = self.0;
-        mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-        mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-        ((mixed ^ (mixed >> 31)) % sides as u64) as usize
-    }
-    pub fn pick<T: Copy>(&mut self, from: &[T]) -> Option<T> {
-        (!from.is_empty()).then(|| from[self.roll(from.len())])
-    }
-}
-
-/// A random run of `length` steps with some groups of events. It ends early
-/// at a fault.
+/// A random run of the lab, recorded. What it lacks after its last step is no
+/// fault here: a trace does not show it either.
 pub fn random(seed: u64, timing: Timing, length: usize) -> Run {
-    let mut dice = Dice::new(seed);
-    let soft = !timing.is_mac() && dice.roll(4) == 0;
-    let mut groups: Vec<Group> = (0..3).filter_map(|_| dice.pick(&Group::ALL)).collect();
-    if soft {
-        groups.push(Group::Soft);
-    }
-    let surfaces = [
-        dice.pick(&Surface::ALL).unwrap_or(Surface::Find),
-        Surface::Settings,
-    ];
-    let scope = Scope {
-        name: String::new(),
-        app: App {
-            hardware: !soft,
-            tight: soft && dice.roll(3) == 0,
-            ..App::default()
-        },
-        timing,
-        groups,
-        surfaces: surfaces.to_vec(),
-        past_faults: false,
-        limit: 0,
-    };
-    let mut run = Run {
-        sim: scope.start(),
-        steps: Vec::new(),
-        fault: None,
-    };
-    while run.steps.len() < length && run.fault.is_none() {
-        let mut steps = run.sim.steps();
-        steps.retain(|step| scope.allows(*step));
-        // Typing is what it is about; the world changes less often.
-        let typed: Vec<Step> = steps
-            .iter()
-            .copied()
-            .filter(|step| step.is_uikits() || matches!(step, Step::Press(_) | Step::SoftLetter))
-            .collect();
-        let from = if dice.roll(3) > 0 && !typed.is_empty() {
-            &typed
-        } else {
-            &steps
-        };
-        let Some(step) = dice.pick(from) else { break };
-        run.apply(step);
-    }
-    run
+    roam::random(seed, timing, length, false)
 }

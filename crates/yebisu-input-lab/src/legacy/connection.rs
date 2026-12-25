@@ -64,6 +64,12 @@ impl Handoff {
         self.held.push_back(event);
         true
     }
+    pub fn waiting(&self) -> usize {
+        self.held.len()
+    }
+    pub fn preparing(&self) -> bool {
+        self.preparing
+    }
     pub fn holds(&self, all: &mut String) {
         for event in &self.held {
             hold(&event.event, all);
@@ -74,6 +80,11 @@ impl Handoff {
 impl Legacy {
     /// Something the person or the host did.
     pub(super) fn change(&mut self, step: Step, w: &mut World<'_>) {
+        self.resized = w.app.waiting && (self.resized || step == Step::Resize);
+        // `Sim::fit` also says `Frame`, for a layout and not for the host.
+        if step != Step::Frame || !w.app.waiting {
+            self.hear(step);
+        }
         match step {
             Step::TapOpen(surface) => self.open_surface(surface, w),
             Step::TapClose => self.close_surface(w),
@@ -82,18 +93,39 @@ impl Legacy {
             Step::Redial => self.start_connection(w),
             Step::Background => self.leave_front(w),
             Step::Return => self.return_front(w),
+            Step::Resize => self.view_mut().asked = false,
             // No menu of 2c5fd08 owns the keyboard (menus take no focus).
             Step::Menu | Step::MenuGone => {}
             _ => {}
         }
         self.publish(w.app);
         self.poll(w);
+        if std::mem::replace(&mut self.small, w.app.small) != w.app.small {
+            // The window was laid out again after the step's frames.
+            self.frames(w);
+        }
+    }
+
+    /// Whether the pane that the host named last has its surface.
+    fn hear(&mut self, step: Step) {
+        let view = self.view_mut();
+        match step {
+            Step::AnswerEarly => view.unframed = true,
+            Step::Answer
+            | Step::RemoteFocus(_)
+            | Step::Popup
+            | Step::PopupGone
+            | Step::Frame
+            | Step::Drop
+            | Step::Redial => view.unframed = false,
+            _ => {}
+        }
     }
 
     /// The reader's side (live.rs:61-200): the epoch moves whenever the
     /// destination it names changes, also to none and back.
     pub(super) fn publish(&mut self, app: &App) {
-        let front = app.front();
+        let front = self.front(app);
         let view = self.view_mut();
         if view.published != front {
             view.published = front;
@@ -105,7 +137,7 @@ impl Legacy {
     /// terminal_input.rs:173-179: whether the frame has the size asked for.
     fn sync_view(&mut self, app: &App) {
         let next = self.destination(app);
-        let sized = !(self.view().sized && app.waiting);
+        let sized = !(self.view().sized && self.view().asked && self.resized);
         // Live::keyboard_report_all, cleared by a disconnect (live.rs:151).
         let report_all = app.report_all && app.link == Link::Up;
         self.input_mut().sync(next, sized, report_all);
@@ -114,8 +146,12 @@ impl Legacy {
     /// The draw's own sync (terminal_view.rs:365), whatever is open, after it
     /// asked for the window's size.
     pub(super) fn paint_sync(&mut self, app: &App) {
+        if app.small {
+            return; // Its canvas is not drawn.
+        }
         if app.link != Link::Down && !self.view().navigating {
             self.view_mut().sized = true;
+            self.view_mut().asked = true;
         }
         self.sync_view(app);
     }
@@ -214,6 +250,8 @@ impl Legacy {
     /// action_view.rs:42-90, a tap on a tab.
     fn focus_tab(&mut self, w: &mut World<'_>) {
         if w.app.link != Link::Up || w.app.popup || self.view().navigating {
+            w.status("tab unavailable");
+            w.out.push(Out::NotAsked);
             return;
         }
         self.view_mut().navigating = true;
@@ -233,6 +271,8 @@ impl Legacy {
             this.input_mut().detach();
             let view = this.view_mut();
             view.sized = false;
+            // The lab comes back to the first tab, with its frame.
+            view.unframed = false;
             view.needs_focus = true;
             view.restore_keys = true;
             this.selection = this.selection.saturating_add(1);
@@ -275,6 +315,11 @@ impl Legacy {
     pub(super) fn selection_tap(&mut self, w: &mut World<'_>) {
         if self.find.is_some() {
             // terminal_view.rs:581; GPUI focuses the terminal all the same.
+            self.focus = Focus::Terminal;
+            return;
+        }
+        if w.app.small {
+            // shell/fit.rs:301: the note in its place only takes the focus.
             self.focus = Focus::Terminal;
             return;
         }

@@ -41,10 +41,9 @@ fn try_terminal_input(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
     cx.update(|window, cx| {
         view.update(cx, |this, cx| {
             // Exercise a terminal callback even if a focus change races the chooser.
-            this.terminal_focus.focus(window, cx);
+            this.input_port.focus.focus(window, cx);
             this.terminal.size = None;
-            this.terminal.input.fresh_gesture();
-            this.terminal_key_down(
+            this.input_key_down(
                 &KeyDownEvent {
                     keystroke: Keystroke::parse("up")
                         .unwrap_or_else(|error| panic!("key fixture: {error}")),
@@ -55,10 +54,9 @@ fn try_terminal_input(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
                 cx,
             );
             cx.write_to_clipboard(gpui::ClipboardItem::new_string("must stay local".into()));
-            let reads = this.handoff.clipboard_reads;
+            let reads = this.input_port.pastes.clipboard_reads;
             this.start_paste(false, cx);
-            assert_eq!(this.handoff.clipboard_reads, reads);
-            this.flush_terminal();
+            assert_eq!(this.input_port.pastes.clipboard_reads, reads);
         });
     });
 }
@@ -122,7 +120,7 @@ fn rail_new_space_blocks_keys_and_paste_on_herdr2(cx: &mut TestAppContext) {
             .as_ref()
             .unwrap_or_else(|| panic!("live core handle"))
             .send(Command::Input(
-                destination,
+                destination.into(),
                 ClientPaneInputEvent::Paste(FENCE.into()),
             ))
             .unwrap_or_else(|error| panic!("queue peer fence: {error}"));

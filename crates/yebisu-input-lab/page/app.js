@@ -12,119 +12,131 @@ const call = (request) => {
   for (let at = 0; at < length; at++) answer[at] = lab.get(at);
   return JSON.parse(reader.decode(answer));
 };
+const {show, plain, label, isKorean} = LETTERS;
 
-const SURFACES = {find: '検索', palette: 'コマンド', search: 'サイドバー検索', hosts: 'ホスト追加', forward: 'ポート転送', 'new-space': '新しいスペース', rename: '名前の変更', settings: '設定'};
 const FIELDS = {find: ['検索する文字'], palette: ['コマンド名'], search: ['絞り込み'], hosts: ['ホスト', '表示名'], forward: ['ポート番号'], 'new-space': [], rename: ['新しい名前'], settings: ['設定ファイルの場所']};
 const TERMINALS = {A: '端末 A', B: '端末 B', popup: 'ポップアップ', other: '別ホストの端末'};
-const COMPOSED = 0xe000;
-const KANA = 'kya きゃ kyu きゅ kyo きょ sha しゃ shu しゅ sho しょ cha ちゃ chu ちゅ cho ちょ nya にゃ nyu にゅ nyo にょ hya ひゃ hyo ひょ rya りゃ ryo りょ ja じゃ ju じゅ jo じょ shi し chi ち tsu つ ka か ki き ku く ke け ko こ sa さ si し su す se せ so そ ta た ti ち tu つ te て to と na な ni に nu ぬ ne ね no の ha は hi ひ fu ふ hu ふ he へ ho ほ ma ま mi み mu む me め mo も ya や yu ゆ yo よ ra ら ri り ru る re れ ro ろ wa わ wo を nn ん ga が gi ぎ gu ぐ ge げ go ご za ざ ji じ zu ず ze ぜ zo ぞ da だ de で do ど ba ば bi び bu ぶ be べ bo ぼ pa ぱ pi ぴ pu ぷ pe ぺ po ぽ a あ i い u う e え o お'.split(' ');
-const kana = (text) => {
-  let out = '';
-  while (text) {
-    let took = 0;
-    for (let at = 0; at < KANA.length; at += 2) {
-      if (text.startsWith(KANA[at])) { out += KANA[at + 1]; took = KANA[at].length; break; }
-    }
-    if (!took) {
-      const n = /^n[^aiueoyn]/.test(text);
-      out += n ? 'ん' : text[0];
-      took = 1;
-    }
-    text = text.slice(took);
-  }
-  return out;
-};
-/** Letters typed while composing are drawn as kana. */
-const show = (text) => text.replace(/[\uE000-\uE0FF]+/g, (run) => kana([...run].map((char) => String.fromCharCode(char.charCodeAt(0) - COMPOSED)).join('')));
-const plain = (char) => (char >= '\uE000' && char <= '\uE0FF' ? String.fromCharCode(char.charCodeAt(0) - COMPOSED) : char);
-const KEYS = {enter: '⏎', escape: '⎋', backspace: '⌫', left: '←', 'ctrl-c': '^C', 'ctrl-e': '^E', other: '?'};
-const LABEL = {return: '⏎', escape: '⎋', delete: '⌫', arrow: '←', interrupt: '^C', control: '^E', paste: '⌘V', accent: '^'};
-const WIRE = {return: 'enter', escape: 'escape', delete: 'backspace', arrow: 'left', interrupt: 'ctrl-c', control: 'ctrl-e'};
+const KEYS = {enter: '⏎', escape: '⎋', backspace: '⌫', left: '←', tab: '⇥', 'ctrl-c': '^C', 'ctrl-e': '^E', other: '?'};
+const WIRE = {return: 'enter', escape: 'escape', delete: 'backspace', arrow: 'left', tab: 'tab', interrupt: 'ctrl-c', control: 'ctrl-e'};
+const SOURCES = {en: '英字', ja: '日本語', zh: '中国語', ko: '韓国語'};
+/** What the lab pastes into a field (ghost.rs). */
+const PASTED = '9';
+/** How long the page lets text take from its key, in ms. */
+const DELAY = DATA.timing.delays;
 
 const SIDES = {old: 'legacy', new: 'fresh'};
 let steps = [];
 let sides;
-let timer = 0;
+let source = 'en';
+/** The input source at the first of `steps`. */
+let base = 'en';
+let word = 0;
+let timing = 'ipad';
+/** UIKit answers in the same step, as when the next key takes its time. */
+let flows = false;
+/** Keys that are down, the last one pressed at the end. */
+let held = [];
+let waits = new Set();
+let resting = 0;
 
-const place = (spot) => {
-  if (!spot) return null;
-  return spot.field ? SURFACES[spot.field] : TERMINALS[spot.terminal];
-};
 const same = (a, b) => a && b && (a.field ? a.field === b.field && a.index === b.index : a.terminal === b.terminal);
+const count = (text, char) => text.split(char).length - 1;
+/** `raw`: letters that the input source should have had and that arrived plain.
+    `syllables`: how many letters a Backspace deletes with the last of them.
+    UIKit gives 2c5fd08 a syllable whole, and the new core deletes letters. */
+const blank = (state) => ({state, raw: new Set(), syllables: new Map(), typed: [], faults: new Set(), down: null, text: {A: '$ ', B: '$ ', popup: '? ', other: '$ '}, notes: 0});
 
-const blank = (state) => ({state, typed: [], faults: new Set(), down: null, text: {A: '$ ', B: '$ ', popup: '? ', other: '$ '}, notes: []});
-
-/** What a step types, and at which place, before it is done. */
-const typing = (step, char, state) => {
+/** What a step types, and at which place. `entry` is the lab's note of it;
+    `text` is what the terminals show. The port of 2c5fd08 does not paste into
+    fields, so only a `strict` side answers for that. */
+const typing = (step, char, entry, text, strict) => {
   const [verb, object] = step.split(':');
-  const letter = step === 'press:letter' || verb === 'soft-letter' || verb === 'dictate';
-  if (letter) return {label: plain(char), char, spot: state.cursor};
-  if (state.uikit.marked || state.marked) return null;
+  const spot = entry.cursor;
+  const digits = spot?.field === 'forward';
+  if (step === 'press:letter' || verb === 'soft-letter') {
+    if (entry.accent) LETTERS.accent(char);
+    return {label: label(char), char, spot, state: digits && !/[0-9]/.test(char) ? 'refused' : 'wait'};
+  }
+  if (step === 'press:accent') return {label: '^', char: '^', spot, state: digits ? 'refused' : 'wait'};
+  if (step === 'press:paste' && spot?.field) return strict ? {label: '⌘V', char: PASTED, spot, state: 'wait'} : null;
   const key = verb === 'press' ? object : {'soft-return': 'return', 'soft-delete': 'delete', 'band-escape': 'escape'}[verb];
-  if (key === 'paste' && state.cursor?.terminal) return {label: '⌘V', paste: true, spot: state.cursor};
-  if (WIRE[key] && state.cursor?.terminal) return {label: LABEL[key], key: WIRE[key], spot: state.cursor};
-  return null;
+  // The input source takes these while it works on something.
+  if (entry.composing || !spot?.terminal) return null;
+  if (key === 'delete' && (entry.accent || entry.syllable || isKorean(text[spot.terminal].at(-1)))) return null;
+  if (key === 'paste') return {label: '⌘V', paste: true, spot, state: 'wait'};
+  return WIRE[key] ? {label: KEYS[WIRE[key]], key: WIRE[key], spot, state: 'wait'} : null;
 };
 
-const inFields = (state, char) => state.open.flatMap((open) => open.fields).join('').split(char).length - 1;
-/** Follows one answer of the lab: what arrived, and what is missing. */
-const follow = (side, step, answer, typed) => {
-  const before = side.state;
-  const repeat = step === 'repeat' && side.down;
-  if (repeat && side.down.here) typed = {label: plain(side.down.char), char: side.down.char, spot: before.cursor};
-  if (step === 'press:letter' && typed) side.down = {char: typed.char, spot: typed.spot, here: true};
-  if (step === 'lift:letter') side.down = null;
-  if (typed) side.typed.push({...typed, state: 'wait'});
-  // The lab judges; the list only puts its verdict beside the right key.
-  const faults = new Set(answer.log.flatMap(({events}) => events.map((event) => event.fault)));
-  const extra = repeat || faults.has('misrouted') ? 'wrong' : faults.has('doubled') ? 'twice' : null;
-  for (const {events} of answer.log) {
-    for (const event of events) {
-      if (event.arrived && event.kind !== 'release' && event.kind !== 'repeat') {
-        const items = event.kind === 'text' ? [...event.text].map((char) => ({char})) : event.kind === 'paste' ? [{paste: true}] : [{key: event.text}];
-        for (const item of items) {
-          side.text[event.arrived] += item.char ?? (item.paste ? '［貼付］' : item.key === 'enter' ? '⏎\n$ ' : KEYS[item.key] ?? item.key);
-          const match = side.typed.find((one) => one.state === 'wait' && (item.char ? one.char === item.char : item.paste ? one.paste : one.key === item.key || (one.char && item.key.endsWith(`-${plain(one.char)}`))));
-          if (match) {
-            match.state = same(match.spot, {terminal: event.arrived}) ? 'ok' : 'wrong';
-            match.at = event.arrived;
-          } else if (extra) side.typed.push({label: item.char ? plain(item.char) : KEYS[item.key] ?? '⌘V', state: extra, at: event.arrived});
-        }
-      }
-      if (event.arrived && event.kind === 'repeat') side.text[event.arrived] += KEYS[event.text] ?? event.text;
-      if (event.refused) side.notes.push(event.refused);
-      if (event.fault) side.faults.add(event.fault);
-    }
-  }
-  side.state = answer.state;
-  const state = side.state;
-  if (side.down && !same(side.down.spot, state.cursor)) side.down.here = false;
-  if (repeat && !typed && inFields(state, side.down.char) > inFields(before, side.down.char)) side.typed.push({label: plain(side.down.char), state: 'wrong', at: state.cursor?.field});
-  const holds = state.held + state.uikit.marked + state.marked;
-  for (const one of side.typed) {
-    if (one.state === 'field') {
-      const open = state.open.find((open) => open.surface === one.spot.field);
-      if (open && !open.fields[one.spot.index].includes(one.char)) one.state = 'gone';
+/** One thing that a terminal got. */
+const arrive = (side, event, faults) => {
+  const at = event.arrived;
+  const again = event.kind === 'repeat';
+  // Behind an accent UIKit types Return as a character.
+  const items = event.kind === 'text' ? [...event.text].map((char) => (char === '\r' ? {key: 'enter'} : {char})) : event.kind === 'paste' ? [{paste: true}] : [{key: event.text}];
+  // The syllable that was just taken back comes again, with a letter more.
+  if (event.kind === 'text' && side.back.length && event.text.startsWith(side.back.at(-1))) side.back[side.back.length - 1] = '';
+  for (const item of items) {
+    const before = side.text[at].at(-1);
+    if (item.key === 'backspace' && isKorean(before)) {
+      // UIKit takes back what it typed. That comes again in another syllable,
+      // or a person deleted it.
+      const size = side.syllables.get(before) ?? 1;
+      const back = side.text[at].slice(-size);
+      side.text[at] = side.text[at].slice(0, -size);
+      for (const one of side.typed) if (one.char && back.includes(one.char)) one.state = 'wait';
+      side.back.push(back);
       continue;
     }
-    if (one.state !== 'wait') continue;
-    if (one.char) {
-      const landed = state.open.find((open) => open.fields.some((text) => text.includes(one.char)));
-      if (landed) {
-        const index = landed.fields.findIndex((text) => text.includes(one.char));
-        const right = same(one.spot, {field: landed.surface, index});
-        if (!state.marked.includes(one.char)) {
-          one.state = right ? 'field' : 'wrong';
-          one.at = landed.surface;
-        }
-        continue;
-      }
-      if (holds.includes(one.char)) continue;
-    } else if (state.paste || state.asked || state.waiting) continue;
-    const lost = faults.has('lost') || (!one.char && state.stuck.includes('lost'));
-    one.state = !one.spot ? 'none' : lost && alive(one.spot, before, state) ? 'lost' : 'gone';
+    if (item.char && isKorean(item.char) && side !== sides.new) side.syllables.set(item.char, event.text.length);
+    if (faults.has('raw') && event.text.length === 1) side.raw.add(item.char);
+    side.text[at] += item.char ?? (item.paste ? '［貼付］' : item.key === 'enter' ? '⏎\n$ ' : KEYS[item.key] ?? item.key);
+    const match = side.typed.find((one) => ['wait', 'lost'].includes(one.state)
+      && (item.char ? one.char === item.char : item.paste ? one.paste : one.key === item.key || (one.char && item.key === one.char)));
+    if (match) {
+      match.state = same(match.spot, {terminal: at}) ? 'ok' : 'wrong';
+      match.at = at;
+    } else if (faults.has('misrouted') || faults.has('doubled')) {
+      const state = again || faults.has('misrouted') ? 'wrong' : 'twice';
+      side.typed.push({label: item.paste ? '⌘V' : KEYS[item.key] ?? label(item.char ?? item.key), state, at});
+    }
   }
 };
+
+/** Compares the letters in the open fields with the list. */
+const fields = (side) => {
+  const {state} = side;
+  for (const one of side.typed) one.shown = false;
+  for (const open of state.open) {
+    open.fields.forEach((text, index) => {
+      const here = {field: open.surface, index};
+      const left = new Map();
+      for (const char of text) left.set(char, (left.get(char) ?? 0) + 1);
+      const take = (char) => left.get(char) > 0 && left.set(char, left.get(char) - 1);
+      for (const one of side.typed) {
+        if (one.char && same(one.in, here) && !take(one.char) && one.state === 'field') one.state = 'gone';
+      }
+      for (const one of side.typed) {
+        if (!one.char || one.in || !['wait', 'lost'].includes(one.state) || !take(one.char)) continue;
+        const right = same(one.spot, here);
+        one.shown = true;
+        if (right && count(state.marked, one.char)) continue;
+        one.state = right || !side.faults.size ? 'field' : 'wrong';
+        one.in = here;
+        one.at = open.surface;
+      }
+      if (!side.faults.has('misrouted') && !side.faults.has('doubled')) return;
+      for (const [char, more] of left) {
+        for (let at = 0; at < more; at++) side.typed.push({label: label(char), char, state: 'wrong', in: here, at: open.surface});
+      }
+    });
+  }
+  for (const one of side.typed) {
+    if (one.state === 'field' && !state.open.some((open) => open.surface === one.in.field)) one.state = 'gone';
+  }
+};
+
+/** What is being typed at the cursor. */
+const shown = (state) => state.marked || state.syllable || (state.accent ? '^' : '');
 /** Whether the place still exists after the step. */
 const alive = (spot, before, state) => {
   if (spot.field) return state.open.some((open) => open.surface === spot.field);
@@ -133,10 +145,58 @@ const alive = (spot, before, state) => {
   return (spot.terminal === 'other') === (state.shown === 'other');
 };
 
+/** Follows one answer of the lab: what arrived, and what is missing. The lab
+    judges; the list only puts its verdict beside the right key. */
+const follow = (side, step, char, answer) => {
+  const before = side.state;
+  const [verb, object] = step.split(':');
+  const entry = answer.log.find((one) => one.step === step);
+  let one = entry ? typing(step, char, entry, side.text, side === sides.new) : null;
+  if (verb === 'press' && entry) side.down = {key: object, one, first: one?.state, spot: entry.cursor, here: true};
+  if (step === 'repeat' && entry && side.down?.here && side.down.one) one = {...side.down.one, state: side.down.first, in: undefined, at: undefined};
+  if (step === `lift:${side.down?.key}`) side.down = null;
+  if (one?.char && one.char !== '^' && entry.accent) {
+    // The accent of a dead key comes with the next letter, wherever that is.
+    const accent = side.typed.findLast((other) => other.char === '^' && other.state === 'wait');
+    if (accent) Object.assign(accent, {spot: one.spot, state: one.state});
+  }
+  if (one) side.typed.push(one);
+  const events = answer.log.flatMap((entry) => entry.events);
+  // The lab wants a key for Return, and for a program a character is as good.
+  const returned = events.some((event) => event.kind === 'text' && event.text.includes('\r'));
+  const faults = new Set(events.map((event) => event.fault).filter((fault) => fault && !(returned && fault === 'doubled')));
+  side.back = [];
+  for (const event of events) if (event.arrived && event.kind !== 'release') arrive(side, event, faults);
+  for (const fault of faults) {
+    // To take a syllable back and give a longer one is how 2c5fd08 types Korean
+    // (src/legacy/README.md). A Backspace without that is a fault.
+    if (fault === 'doubled' && side.back.length && !side.back.join('')) continue;
+    // A field for digits says no to a letter, and that is right.
+    if (fault !== 'lost' || !side.typed.some(({state}) => state === 'refused')) side.faults.add(fault);
+  }
+  for (const event of events) {
+    if (event.refused) side.notes++;
+  }
+  side.state = answer.state;
+  const {state} = side;
+  if (side.down && !same(side.down.spot, state.cursor)) side.down.here = false;
+  fields(side);
+  const holds = state.held + shown(state) + state.uikit.marked + state.uikit.holds;
+  for (const one of side.typed) {
+    if (one.state !== 'wait') continue;
+    if (one.char ? holds.includes(one.char) : state.paste || state.asked || state.waiting || state.uikit.queued) continue;
+    if (one.shown) continue;
+    const lost = faults.has('lost') || (!one.char && state.stuck.includes('lost'));
+    one.state = !one.spot ? 'none' : lost && alive(one.spot, before, state) ? 'lost' : 'gone';
+  }
+};
+
+const named = (at) => (TERMINALS[at] ?? DATA.surfaces[at]).replace(/[A-Z]$/, '$& ');
 const SAYS = {
-  wait: () => '届く途中', ok: (one) => `${TERMINALS[one.at]}に届いた`, field: (one) => `${SURFACES[one.at]}に入った`,
-  lost: () => '消えた', wrong: (one) => `${TERMINALS[one.at] ?? SURFACES[one.at]}へ誤配送`, twice: () => '二重に届いた',
-  none: () => '行き先なし(カーソル非表示)', gone: (one) => (one.char && one.spot?.terminal ? '取り消したか、行き先が閉じた' : '行き先が閉じた'),
+  wait: (one, state) => (one.char && state.marked.includes(one.char) ? '変換中' : one.char && state.syllable.includes(one.char) ? '組み立て中' : one.char === '^' && state.accented ? '次のキーを待っている' : '届く途中'),
+  ok: (one) => `${named(one.at)}に届いた`, field: (one) => `${named(one.at)}に入った`,
+  lost: () => '消えた', wrong: (one) => `${named(one.at)}へ誤配送`, twice: () => '二重に届いた', refused: () => '数字だけの欄なので入らない',
+  none: () => '行き先なし(カーソル非表示)', gone: (one) => (one.char && one.spot?.terminal ? '取り消したか、行き先が閉じた' : '取り消したか、欄が閉じた'),
 };
 const BAD = ['lost', 'wrong', 'twice'];
 
@@ -147,6 +207,10 @@ const element = (name, className, text) => {
   return made;
 };
 const caret = () => element('span', 'caret');
+/** Writes `text`, and the `tail` that is still being typed underlined. */
+const write = (into, side, text, tail = '') => {
+  for (const {text: drawn, open} of show(text, tail, side.raw)) into.append(open ? element('span', 'marked', drawn) : drawn);
+};
 
 const drawScreen = (id, side) => {
   const {state} = side;
@@ -154,33 +218,36 @@ const drawScreen = (id, side) => {
   screen.replaceChildren();
   const tabs = element('div', 'tabs');
   for (const name of state.shown === 'other' ? ['other'] : ['A', 'B']) tabs.append(element('span', name === state.shown ? 'on' : '', TERMINALS[name]));
-  const status = state.background ? '別のアプリを表示中' : state.link === 'down' ? '切断' : state.link === 'dialed' ? '接続中…' : state.asked ? '切り替え中…' : state.waiting ? '描画待ち' : '';
+  const frozen = timing === 'stall' && state.uikit.queued;
+  const status = state.background ? '別のアプリを表示中' : state.link === 'down' ? '切断' : state.link === 'dialed' ? '接続中…' : frozen ? 'アプリが停止中' : state.asked ? '切り替え中…' : state.waiting ? '描画待ち' : '';
   tabs.append(element('i', '', status));
-  const term = element('div', state.link === 'up' && !state.background ? 'term' : 'term veil', show(side.text[state.shown]).split('\n').slice(-7).join('\n'));
+  const term = element('div', state.link === 'up' && !state.background ? 'term' : 'term veil');
   const cursor = state.cursor;
-  const typing = cursor?.terminal && cursor.terminal === state.shown && !cursor.switching;
-  if (typing && state.marked) term.append(element('span', 'marked', show(state.marked)));
-  if (typing) term.append(caret());
+  const here = (name) => cursor?.terminal === name && !cursor.switching;
+  const tail = shown(state);
+  const lines = side.text[state.shown].split('\n').slice(-7).join('\n');
+  write(term, side, lines, here(state.shown) ? tail : '');
+  if (here(state.shown)) term.append(caret());
   screen.append(tabs, term);
   if (state.popup) {
-    const pop = element('div', 'pop', show(side.text.popup));
-    if (cursor?.terminal === 'popup') pop.append(element('span', 'marked', show(state.marked)), caret());
+    const pop = element('div', 'pop');
+    write(pop, side, side.text.popup, here('popup') ? tail : '');
+    if (here('popup')) pop.append(caret());
     screen.append(pop);
   }
   state.open.forEach((open, depth) => {
     const sheet = element('div', 'sheet');
     sheet.style.marginTop = `${depth * 26}px`;
-    sheet.append(element('b', '', SURFACES[open.surface]));
+    sheet.append(element('b', '', DATA.surfaces[open.surface]));
     open.fields.forEach((text, index) => {
-      const here = open.cursor === index && depth === state.open.length - 1;
-      const box = element('button', here ? 'box on' : 'box');
+      const on = open.cursor === index && depth === state.open.length - 1;
+      const box = element('button', on ? 'box on' : 'box');
       box.type = 'button';
-      const marked = here ? state.marked : '';
-      const settled = marked && text.endsWith(marked) ? text.slice(0, -marked.length) : text;
-      if (!text && !here) box.append(element('span', 'none', FIELDS[open.surface][index]));
-      box.append(show(settled));
-      if (marked) box.append(element('span', 'marked', show(marked)));
-      if (here) box.append(caret());
+      const marked = on && text.endsWith(state.marked) ? state.marked : '';
+      if (!text && !on) box.append(element('span', 'none', FIELDS[open.surface][index]));
+      const settled = text.slice(0, text.length - marked.length);
+      write(box, side, open.surface === 'forward' ? settled : settled.replaceAll(PASTED, '［貼付］'), marked || (on && state.accent ? '^' : ''));
+      if (on) box.append(caret());
       box.onclick = () => act(`tap-field:${index}`);
       sheet.append(box);
     });
@@ -189,14 +256,19 @@ const drawScreen = (id, side) => {
   });
 };
 
+/** Something typed is neither at its place nor shown at the cursor. */
+const pending = ({state, typed}) => typed.some((one) => one.state === 'wait' && !(one.char && shown(state).includes(one.char)));
 const judge = (side) => {
-  const bad = side.typed.filter((one) => BAD.includes(one.state));
-  const count = (state) => bad.filter((one) => one.state === state).length;
+  const many = (state) => side.typed.filter((one) => one.state === state).length;
   const parts = [];
-  if (count('lost')) parts.push(`${count('lost')} 文字が消えた`);
-  if (count('wrong')) parts.push(`${count('wrong')} 文字が別の場所へ`);
-  if (count('twice')) parts.push(`${count('twice')} 文字が二重`);
-  if (side.state.stuck.includes('dead')) parts.push('端末をタップするまで打てない');
+  if (many('lost')) parts.push(`${many('lost')} つが消えた`);
+  if (many('wrong')) parts.push(`${many('wrong')} つが別の場所へ`);
+  if (many('twice')) parts.push(`${many('twice')} つが二重`);
+  // The lab types into an open accent and takes that for a loss.
+  if (side.state.stuck.includes('dead') && !side.state.accented) parts.push('端末をタップするまで打てない');
+  if (!parts.length && side.faults.has('overtaken')) parts.push('打った順と違う順で届いた');
+  if (!parts.length && side.faults.has('raw')) parts.push('変換されずに英字のまま届いた');
+  if (!parts.length && side.faults.has('silent')) parts.push('届かなかったことを知らせていない');
   if (!parts.length && side.faults.size) parts.push('検査が違反を見つけた');
   return parts;
 };
@@ -206,278 +278,337 @@ const draw = () => {
     drawScreen(`screen-${name}`, side);
     const parts = judge(side);
     const verdict = $(`verdict-${name}`);
-    verdict.className = parts.length ? 'verdict bad' : 'verdict';
-    verdict.textContent = parts.length ? parts.join('、') : !side.typed.length ? 'まだ何も打っていません'
-      : side.typed.some((one) => one.state === 'gone') ? `取り消した文字と届け先が閉じた文字のほかは、全部カーソルのあった場所にあります${side.notes.length ? '。届かなかったことは画面で知らせます' : ''}`
-      : '打ったものは全部、カーソルのあった場所にあります';
+    const waiting = !parts.length && pending(side);
+    // Text that is only a moment late changes nothing here.
+    if (!waiting || timing !== 'ipad' || !side.state.uikit.queued) {
+      verdict.className = parts.length ? 'verdict bad' : 'verdict';
+      verdict.textContent = parts.length ? parts.join('、') : !side.typed.length ? 'まだ何も打っていません' : waiting ? '届くのを待っています'
+        : side.typed.some((one) => one.state === 'gone') ? `${side.notes ? '届かなかった分は画面で知らせ、' : '取り消した分と閉じた場所の分を除き、'}ほかは全部カーソルのあった場所です`
+        : '打ったものは全部、カーソルのあった場所にあります';
+    }
     const list = $(`keys-${name}`);
     list.replaceChildren();
     for (const one of side.typed.slice(-14)) {
-      const item = element('li', BAD.includes(one.state) ? 'bad' : one.state === 'wait' ? 'wait' : ['none', 'gone'].includes(one.state) ? 'none' : '');
-      item.append(element('b', '', one.label), SAYS[one.state](one));
+      const item = element('li', BAD.includes(one.state) ? 'bad' : one.state === 'wait' ? 'wait' : ['none', 'gone', 'refused'].includes(one.state) ? 'none' : '');
+      item.append(element('b', '', one.label), SAYS[one.state](one, side.state));
       list.append(item);
     }
   }
   const {state} = sides.new;
   const free = !state.open.length;
+  const up = state.link === 'up';
+  const idle = up && !state.asked && !state.popup;
+  const able = {
+    open: (object) => free || object === 'settings', close: () => !free, 'switch-tab': () => idle && free && state.shown !== 'other',
+    answer: () => !!state.asked, 'answer-failed': () => !!state.asked, drop: () => up, redial: () => state.link === 'down', frame: () => state.waiting || state.link === 'dialed',
+    resize: () => up && !state.waiting && !state.asked, popup: () => idle && state.shown !== 'other', 'popup-gone': () => state.popup,
+    'remote-focus': () => idle && state.shown !== 'other', background: () => !state.background, foreground: () => state.background,
+    'switch-host': () => idle && free && !state.waiting, 'paste-ready': () => state.paste, 'tap-terminal': () => free,
+    rest: () => Object.values(sides).some((side) => side.state.uikit.queued),
+  };
   for (const button of document.querySelectorAll('[data-step]')) {
-    const step = button.dataset.step;
-    const [verb, object] = step.split(':');
-    const up = state.link === 'up';
-    const able = {
-      open: free || object === 'settings', close: !free, 'switch-tab': up && free && !state.asked && !state.popup && state.shown !== 'other',
-      answer: !!state.asked, 'answer-failed': !!state.asked, drop: up, redial: state.link === 'down', frame: state.waiting || state.link === 'dialed',
-      resize: up && !state.waiting && !state.asked, popup: up && !state.popup && !state.asked && state.shown !== 'other', 'popup-gone': state.popup,
-      'remote-focus': up && !state.asked && !state.popup && state.shown !== 'other', background: !state.background, foreground: state.background,
-      'switch-host': up && free && !state.asked && !state.popup && !state.waiting, 'paste-ready': state.paste, 'tap-terminal': free,
-      turn: true, 'told': true, acquire: true,
-    }[verb];
-    button.disabled = able === false;
+    const [verb, object] = button.dataset.step.split(':');
+    button.disabled = !able[verb](object);
     if (verb === 'switch-tab' || verb === 'remote-focus') button.dataset.step = `${verb}:${state.shown === 'A' ? 'B' : 'A'}`;
   }
+  document.querySelector('[data-step=rest]').hidden = timing !== 'stall';
   $('undo').disabled = !steps.length;
+  $('down').hidden = !held.length;
+  $('down-name').textContent = held.length ? `押したまま：${held.map(({name}) => name).join('、')}` : '';
+  for (const button of $('sources').children) {
+    button.setAttribute('aria-pressed', button.value === source);
+  }
+  for (const button of $('timings').children) button.setAttribute('aria-pressed', button.value === timing);
+  $('timing-note').textContent = DATA.timing.notes[timing];
+  $('source-note').textContent = DATA.timing.sources[source] + (source === 'ko' && timing === 'mac' ? DATA.timing.sources.ko_mac
+    : source === 'en' && !state.takes_accent && !state.accented ? DATA.timing.sources.en_one : '');
+  for (const button of $('keyboard').querySelectorAll('[data-char]')) {
+    const jamo = source === 'ko' && LETTERS.JAMO.get(button.dataset.char);
+    const shifted = /[A-Z]/.test(button.dataset.char);
+    button.replaceChildren(shifted ? `⇧${button.dataset.char}` : button.dataset.char, ...(jamo ? [element('small', '', jamo)] : []));
+    if (shifted) button.parentElement.hidden = source !== 'ko';
+  }
+  for (const button of $('keyboard').querySelectorAll('[data-hard]')) button.disabled = $('soft').checked || (button.dataset.hard === 'accent' && !state.takes_accent);
 };
 
-const NEXT = {'switch-tab': 'answer', resize: 'frame', redial: 'frame'};
-const send = (step, char) => {
-  const answer = call({step, char});
+/** Steps after which the next letter starts another word. */
+const ENDS = ['accept', 'soft-return', 'band-escape', 'switch-source', 'switch-korean', 'switch-tab', 'switch-host', 'remote-focus', 'popup', 'popup-gone', 'open', 'close', 'tap-field', 'drop', 'background', 'answer-failed'];
+const send = (step, char, itself) => {
+  const answer = call(char ? {step, char, itself} : {step});
   if (answer.error) return;
-  for (const [name, key] of Object.entries(SIDES)) {
-    const side = sides[name];
-    if (answer[key]) follow(side, step, answer[key], answer[key].log.length ? typing(step, char, side.state) : null);
-  }
-  steps.push(char ? [step, char] : [step]);
+  const [verb, object] = step.split(':');
+  if (step === 'accept' || (source === 'ja' && ['press:return', 'soft-return'].includes(step))) LETTERS.choose(word);
+  for (const [name, key] of Object.entries(SIDES)) if (answer[key].log.length) follow(sides[name], step, char, answer[key]);
+  if (ENDS.includes(verb) || (verb === 'press' && !['letter', 'delete'].includes(object)) || itself) word++;
+  steps.push({step, char, itself, source, whole: verb !== 'lift' && step !== 'rest'});
 };
-/** Does a step, draws it and lets the host answer a moment later. */
-const act = (step, char) => {
-  clearTimeout(timer);
-  send(step, char);
-  draw();
+const forget = () => {
+  for (const wait of waits) clearTimeout(wait);
+  waits.clear();
+  clearTimeout(resting);
+  resting = 0;
+};
+const NEXT = {'switch-tab': 'answer', resize: 'frame', redial: 'frame'};
+/** Whether the host still has this to say. */
+const due = {answer: (state) => state.asked, frame: (state) => state.waiting || state.link === 'dialed', 'paste-ready': (state) => state.paste};
+/** Does a step, draws it and lets UIKit and the host answer a moment later. */
+const act = (step, char, itself) => {
+  send(step, char, itself);
   const next = step === 'press:paste' && sides.new.state.paste ? 'paste-ready' : NEXT[step.split(':')[0]];
-  if (next && !$('slow').checked) timer = setTimeout(() => act(next), 900);
+  if (next && !$('slow').checked) {
+    const wait = setTimeout(() => {
+      waits.delete(wait);
+      if (due[next](sides.new.state)) act(next);
+    }, 900);
+    waits.add(wait);
+  }
+  if (step === 'rest') {
+    clearTimeout(resting);
+    resting = 0;
+  } else if (DELAY[timing] && !resting && !(timing === 'stall' && $('slow').checked)) resting = setTimeout(() => act('rest'), DELAY[timing]);
+  draw();
 };
-const start = (mac) => {
-  clearTimeout(timer);
-  const answer = call({new: {hardware: !$('soft').checked, flows: true, mac: !!mac}});
-  sides = Object.fromEntries(Object.entries(SIDES).filter(([, key]) => answer[key]).map(([name, key]) => [name, blank(answer[key].state)]));
+
+/** The steps from the input source that is on to `to`. */
+const switches = (to) => {
+  const now = sides.new.state.uikit.source;
+  if (to === 'ko') return ['switch-korean'];
+  if (to === 'en') return now === 'plain' ? [] : ['switch-source'];
+  return now === 'plain' ? ['switch-source'] : ['switch-source', 'switch-source'];
+};
+/** Starts over with the input source `from`. */
+const start = (from) => {
+  forget();
+  held = [];
+  word++;
+  const answer = call({new: {hardware: !$('soft').checked, timing, flows}});
+  sides = Object.fromEntries(Object.entries(SIDES).map(([name, key]) => [name, blank(answer[key].state)]));
+  source = base = from;
+  for (const step of switches(from)) send(step);
   steps = [];
 };
+const choose = (to) => {
+  if (to === source) return;
+  const list = switches(to);
+  source = to;
+  list.forEach((step, at) => {
+    act(step);
+    steps.at(-1).whole = at === 0;
+  });
+  draw();
+};
+const tell = (story, from) => {
+  $('story').textContent = story;
+  if (from) from.after($('story'));
+  else $('presets').prepend($('story'));
+  for (const other of $('presets').querySelectorAll('button')) other.setAttribute('aria-pressed', other === from);
+};
+const restart = () => {
+  tell('');
+  flows = timing === 'mac';
+  start(source);
+  draw();
+};
 
-const letter = (char) => ($('kana').checked ? String.fromCharCode(COMPOSED + char.charCodeAt(0)) : char);
-let held = [];
+/** The code for a letter, and whether the input source leaves it alone. */
+const letter = (char) => {
+  const itself = source === 'ko' ? !/[a-z]/i.test(char) : source !== 'en' && char === ' ';
+  // A field for digits has to know them.
+  if (/[0-9]/.test(char) && sides.new.state.cursor?.field === 'forward') return [char, itself];
+  if (itself) word++;
+  return [LETTERS.encode(itself ? 'en' : source, ['ja', 'zh'].includes(source) ? char.toLowerCase() : char, word), itself];
+};
+const NAMES = {return: 'return', escape: 'esc', delete: '⌫', arrow: '←', tab: 'tab', accent: '^', interrupt: '^C', paste: '⌘V', 'open:find': '⌘F', 'open:palette': '⇧⌘P', 'open:settings': '⌘,'};
 const lift = (key) => {
-  if (!held.includes(key)) return;
-  held = held.filter((one) => one !== key);
+  if (!held.some((one) => one.key === key)) return;
+  held = held.filter((one) => one.key !== key);
   act(`lift:${key}`);
 };
+const composing = () => Object.values(sides).some(({state}) => state.uikit.source === 'composing' && (state.uikit.marked || state.uikit.holds));
 const press = (key, char, keep) => {
-  if ($('soft').checked) {
-    const soft = {letter: 'soft-letter', return: 'soft-return', delete: 'soft-delete', escape: 'band-escape'}[key];
-    if (soft) act(soft, char && letter(char));
-    else act(`press:${key}`);
+  if (char === ' ' && composing()) {
+    // It asks for candidates, and in Chinese takes the first.
+    act(source === 'zh' ? 'accept' : 'remark');
     return;
   }
-  if (held.includes(key)) lift(key);
-  held.push(key);
-  act(`press:${key}`, char && letter(char));
-  if ($('hold').checked) $('hold').checked = false;
-  else if (!keep) lift(key);
+  if ($('soft').checked) {
+    const soft = {letter: 'soft-letter', return: 'soft-return', delete: 'soft-delete', escape: 'band-escape'}[key];
+    if (soft) act(soft, ...(char ? letter(char) : []));
+    return;
+  }
+  lift(key);
+  held.push({key, char, name: char ?? NAMES[key]});
+  act(`press:${key}`, ...(char ? letter(char) : []));
+  if ($('hold').checked) {
+    $('hold').checked = false;
+    draw();
+  } else if (!keep) lift(key);
 };
 
-const ROWS = ['qwertyuiop', 'asdfghjkl', 'zxcvbnm'];
-for (const row of ROWS) {
+const ROWS = ['1234567890', 'qwertyuiop', 'asdfghjkl', 'zxcvbnm', 'QWERTOP'];
+const row = (list) => {
   const line = element('div');
-  for (const char of row) {
-    const button = element('button', '', char);
-    button.type = 'button';
-    button.onclick = () => press('letter', char);
-    line.append(button);
-  }
+  line.append(...list);
   $('keyboard').append(line);
+};
+const button = (text, click, className) => {
+  const made = element('button', className, text);
+  made.type = 'button';
+  made.onclick = click;
+  return made;
+};
+for (const chars of ROWS) {
+  row([...chars].map((char) => {
+    const made = button(char, () => press('letter', char));
+    made.dataset.char = char;
+    return made;
+  }));
 }
-const wide = element('div');
-for (const [key, name] of [['return', 'return'], ['delete', '⌫'], ['escape', 'esc'], ['arrow', '←'], ['interrupt', '^C'], ['paste', '⌘V'], ['open:find', '⌘F'], ['open:palette', '⇧⌘P']]) {
-  const button = element('button', 'wide', name);
-  button.type = 'button';
-  button.onclick = () => press(key);
-  wide.append(button);
-}
-$('keyboard').append(wide);
+const wide = ([key, name, char]) => {
+  const made = button(name, () => press(key, char), 'wide');
+  if (!char && !['return', 'delete', 'escape'].includes(key)) made.dataset.hard = key;
+  return made;
+};
+row([['letter', 'space', ' '], ['return', 'return'], ['delete', '⌫'], ['escape', 'esc']].map(wide));
+row([['tab', 'tab'], ['accent', 'アクセント ^'], ['arrow', '←'], ['interrupt', '^C']].map(wide));
+row([['paste', '⌘V'], ['open:find', '⌘F'], ['open:palette', '⇧⌘P']].map(wide));
 
 const buttons = (id, list) => {
   for (const [step, name] of list) {
-    const button = element('button', '', name);
-    button.type = 'button';
-    button.dataset.step = step;
-    button.onclick = () => act(button.dataset.step);
-    $(id).append(button);
+    const made = button(name, () => act(made.dataset.step));
+    made.dataset.step = step;
+    $(id).append(made);
   }
 };
-buttons('surfaces', [...Object.entries(SURFACES).map(([name, label]) => [`open:${name}`, label]), ['close', '閉じる']]);
+buttons('surfaces', [...Object.entries(DATA.surfaces).map(([name, text]) => [`open:${name}`, text]), ['close', '閉じる']]);
 buttons('host', [['switch-tab:B', 'もう一方のタブへ'], ['switch-host', '別のホストへ'], ['popup', 'ポップアップが出る'], ['popup-gone', 'ポップアップが消える'], ['remote-focus:B', '他の端末機から切り替わる'], ['drop', '切断する'], ['redial', 'つなぎ直す'], ['background', '別のアプリへ'], ['foreground', 'yebisu に戻る'], ['tap-terminal', '端末をタップ']]);
-buttons('time', [['answer', 'ホストが応答'], ['answer-failed', 'ホストが断る'], ['resize', 'サイズが変わる'], ['frame', '画面が届く'], ['paste-ready', '貼り付けの準備完了']]);
+buttons('time', [['answer', 'ホストが応答'], ['answer-failed', 'ホストが断る'], ['resize', 'サイズが変わる'], ['frame', '画面が届く'], ['paste-ready', '貼り付けの準備完了'], ['rest', 'アプリが動き出す']]);
+for (const [value, name] of Object.entries(SOURCES)) {
+  const made = button(name, () => choose(value));
+  made.value = value;
+  $('sources').append(made);
+}
+for (const [value, name] of Object.entries(DATA.timing.names)) {
+  const made = button(name, () => {
+    timing = value;
+    restart();
+  });
+  made.value = value;
+  $('timings').append(made);
+}
+$('again').onclick = () => act('repeat');
+$('up').onclick = () => { for (const {key} of [...held]) lift(key); };
 
 const HARD = {Enter: 'return', Escape: 'escape', Backspace: 'delete', ArrowLeft: 'arrow'};
+/** The key of an event: what it types, or its place on the keyboard when the
+    visitor's own input source is on. */
+const typed = (event) => {
+  if (/^[ -~]$/.test(event.key)) return event.key;
+  const [, letter, digit] = /^(?:Key([A-Z])|Digit([0-9]))$/.exec(event.code) ?? [];
+  if (event.code === 'Space') return ' ';
+  return letter ? (event.shiftKey ? letter : letter.toLowerCase()) : digit;
+};
 const chord = (event) => {
   const mod = event.metaKey || event.ctrlKey;
-  const key = event.key.toLowerCase();
+  const char = typed(event);
+  const key = char?.toLowerCase();
   if (event.ctrlKey && key === 'c') return ['interrupt'];
   if (mod && key === 'f') return ['open:find'];
   if (mod && event.shiftKey && key === 'p') return ['open:palette'];
   if (mod && key === 'v') return ['paste'];
-  if (mod && key === ',') return ['open:settings'];
+  if (mod && event.key === ',') return ['open:settings'];
   if (mod || event.altKey) return null;
   if (HARD[event.key]) return [HARD[event.key]];
-  return /^[a-z0-9]$/.test(key) ? ['letter', key] : null;
+  if (event.key === 'Dead') return source === 'en' ? ['accent'] : null;
+  return char ? ['letter', char] : null;
 };
-$('grab').onkeydown = (event) => {
+const grab = $('grab');
+let grabbed = false;
+grab.onkeydown = (event) => {
   const [key, char] = chord(event) ?? [];
   if (!key) return;
   event.preventDefault();
   if (event.repeat) act('repeat');
   else press(key, char, true);
 };
-$('grab').onkeyup = (event) => {
-  const [key] = chord(event) ?? [];
-  if (key) lift(key);
+grab.onkeyup = (event) => {
+  // The release of a key under ⌘ does not reach a page on Apple's systems.
+  if (['Meta', 'Control'].includes(event.key)) {
+    for (const {key} of [...held]) if (/^open:|^paste$|^interrupt$/.test(key)) lift(key);
+    return;
+  }
+  const char = typed(event)?.toLowerCase();
+  const down = held.find((one) => (one.char ? one.char.toLowerCase() === char : one.key === HARD[event.key] || one.key === chord(event)?.[0]));
+  if (down) lift(down.key);
 };
-$('grab').onfocus = () => { $('grab').textContent = 'いま、このキーボードで打っています(Esc・⌃C・⌘F・⇧⌘P・⌘V も使えます)'; };
-$('grab').onblur = () => {
-  $('grab').textContent = 'ここを押すと、お使いのキーボードで打てます';
-  for (const key of [...held]) lift(key);
+// Safari gives a button no focus when it is tapped.
+grab.onclick = () => grab.focus();
+grab.onfocus = () => {
+  grabbed = true;
+  grab.textContent = 'いま、このキーボードで打っています(Esc・⌃C・⌘F・⇧⌘P・⌘V も使えます)';
 };
+grab.onblur = () => {
+  grab.textContent = 'ここを押すと、お使いのキーボードで打てます';
+  for (const {key} of [...held]) lift(key);
+};
+// A tap on another control of the bench does not end typing.
+document.addEventListener('pointerdown', (event) => { if (!$('try').contains(event.target)) grabbed = false; });
+document.addEventListener('keydown', (event) => { if (event.key === 'Tab') grabbed = false; });
+$('try').addEventListener('click', (event) => { if (grabbed && event.detail) grab.focus({preventScroll: true}); });
 
-$('kana').onchange = () => act('switch-source');
-$('soft').onchange = () => { restart(); };
-const restart = () => {
-  held = [];
-  start();
-  if ($('kana').checked) send('switch-source');
-  $('story').textContent = '';
-  draw();
+$('soft').onchange = restart;
+$('slow').onchange = draw;
+$('reset').onclick = () => {
+  source = 'en';
+  timing = 'ipad';
+  restart();
 };
-$('reset').onclick = () => { $('kana').checked = false; restart(); };
 $('undo').onclick = () => {
-  const again = steps.slice(0, -1);
-  start();
-  held = [];
-  for (const [step, char] of again) send(step, char);
+  const again = [...steps];
+  while (again.length && !again.pop().whole);
+  start(base);
+  for (const {step, char, itself, source: then} of again) {
+    source = then;
+    send(step, char, itself);
+  }
   draw();
 };
 $('copy').onclick = async () => {
   try {
-    await navigator.clipboard.writeText(JSON.stringify(steps.map(([step, char]) => (char ? `${step}=${plain(char)}` : step))));
+    await navigator.clipboard.writeText(JSON.stringify(steps.map(({step, char}) => (char ? `${step}=${plain(char)}` : step))));
     $('copied').textContent = 'コピーしました';
   } catch { $('copied').textContent = 'コピーできませんでした'; }
 };
 
-/** Plays a prepared order step by step. */
-const play = (preset) => {
-  clearTimeout(timer);
-  $('kana').checked = false;
+/** Plays a prepared order step by step. Its story stands behind `from`, the
+    button that started it. */
+const play = (preset, from) => {
+  tell(preset.story, from);
   $('soft').checked = !!preset.soft;
-  held = [];
-  start(preset.mac);
-  if (preset.exact) call({flows: false});
-  $('story').textContent = preset.story;
+  timing = preset.timing ?? (preset.mac ? 'mac' : 'ipad');
+  flows = !preset.exact;
+  start('en');
   draw();
-  const rest = [...preset.steps];
+  const rest = [...preset.steps, ...(preset.exact ? ['rest'] : [])];
   const next = () => {
-    const step = rest.shift();
-    if (!step) return;
-    const [name, char] = step.split('=');
-    if (name === 'switch-source') $('kana').checked = !$('kana').checked;
-    send(name, char && letter(char));
+    const text = rest.shift();
+    if (!text) return;
+    const [step, char] = text.split('=');
+    if (step === 'switch-source') source = source === 'en' ? 'ja' : 'en';
+    if (step === 'switch-korean') source = 'ko';
+    send(step, ...(char ? letter(char) : []));
     draw();
-    timer = setTimeout(next, window.FAST || 420);
+    resting = setTimeout(next, window.FAST || 420);
   };
-  timer = setTimeout(next, 500);
+  resting = setTimeout(next, window.FAST || 500);
 };
 for (const preset of DATA.presets) {
-  const button = element('button', '', preset.name);
-  button.type = 'button';
-  button.onclick = () => play(preset);
-  $('presets').append(button);
+  const made = button(preset.name, () => play(preset, made));
+  $('presets').append(made);
 }
-
-// The rest of the page.
-for (const ask of DATA.asks) {
-  const item = element('li');
-  item.append(element('b', '', ask.title), ask.text);
-  if (ask.link) {
-    const link = element('a', '', ask.link);
-    link.href = ask.link;
-    item.append(' ', link);
-  }
-  $('asks').append(item);
-}
-$('map-lead').textContent = DATA.map.lead;
-$('map-note').textContent = DATA.map.note;
-{
-  const head = element('tr');
-  head.append(element('th', 'name', '開いている画面'));
-  for (const group of DATA.map.groups) head.append(element('th', '', group.label));
-  $('grid').append(head);
-  for (const row of DATA.map.rows) {
-    const line = element('tr');
-    line.append(element('th', 'name', SURFACES[row.surface]));
-    for (const cell of row.cells) line.append(element('td', cell.faults ? 'hit' : cell.closed ? 'ok' : '', cell.states.toLocaleString('ja-JP')));
-    $('grid').append(line);
-  }
-}
-for (const [name, count] of DATA.map.kinds) {
-  const item = element('li', '', `${name} `);
-  item.append(element('b', '', count.toLocaleString('ja-JP')));
-  $('kinds').append(item);
-}
-$('sealed-lead').textContent = DATA.sealed.lead;
-$('sealed-note').textContent = DATA.sealed.note;
-for (const row of DATA.sealed.rows) {
-  const line = element('tr');
-  line.append(element('th', 'name', row.name), element('td', '', row.all), element('td', row.old < row.all ? 'bad' : 'good', row.old), element('td', row.new < row.all ? 'bad' : 'good', row.new));
-  $('sealed-table').tBodies[0].append(line);
-}
-
-$('fixes-lead').textContent = DATA.fixes.lead;
-let filter = 'all';
-const drawFixes = () => {
-  const body = $('fix-table').tBodies[0];
-  body.replaceChildren();
-  for (const fix of DATA.fixes.list) {
-    if (filter !== 'all' && fix.symptom !== filter) continue;
-    const row = element('tr');
-    const what = element('td', '', fix.title);
-    const sha = element('code', '', ` ${fix.sha}`);
-    what.append(sha);
-    if (fix.scenario) {
-      const button = element('button', 'replay', '再生');
-      button.type = 'button';
-      button.setAttribute('aria-label', `${fix.id} の順番を再生`);
-      button.onclick = () => {
-        play({story: `${fix.id}：${fix.title}`, steps: fix.scenario, soft: fix.soft, exact: fix.exact, mac: fix.mac});
-        $('try').scrollIntoView();
-      };
-      what.append(' ', button);
-    }
-    row.append(element('td', '', fix.id), what, element('td', '', DATA.fixes.symptoms[fix.symptom]), element('td', fix.done ? 'good' : 'todo', fix.now));
-    [...row.cells].forEach((cell, at) => { cell.dataset.l = ['番号', '直した内容', '症状', '新しいコアでは'][at]; });
-    body.append(row);
-  }
-};
-for (const [key, name] of [['all', 'すべて'], ...Object.entries(DATA.fixes.symptoms)]) {
-  const count = key === 'all' ? DATA.fixes.list.length : DATA.fixes.list.filter((fix) => fix.symptom === key).length;
-  const button = element('button', '', `${name} ${count}`);
-  button.type = 'button';
-  button.setAttribute('aria-pressed', key === filter);
-  button.onclick = () => {
-    filter = key;
-    for (const other of $('fix-filter').children) other.setAttribute('aria-pressed', other === button);
-    drawFixes();
-  };
-  $('fix-filter').append(button);
-}
-drawFixes();
-for (const step of DATA.progress) $('progress').append(element('li', step.state, step.text));
-$('stamp').textContent = DATA.stamp;
 restart();
+window.replay = (preset) => {
+  play(preset);
+  $('try').scrollIntoView();
+};
 }

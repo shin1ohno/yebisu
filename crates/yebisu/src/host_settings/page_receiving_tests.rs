@@ -7,6 +7,7 @@ use crate::{
         service::Service,
     },
     hosts::Store,
+    input_port::tests::support::{insert, retype},
     p15_settings_view::{TEST_ROOT, editor::IoState},
     settings_pages::Page,
 };
@@ -200,7 +201,6 @@ fn qa_publisher_forgets_completed_value_after_each_invalidation(cx: &mut TestApp
 #[gpui::test]
 #[ignore = "starts private sshd receivers; set P15_RECEIVING=1"]
 fn rejected_input_during_pending_save_never_dispatches_again(cx: &mut TestAppContext) {
-    use gpui::EntityInputHandler;
     use std::sync::atomic::Ordering;
     const CHILD: &str = "YEBISU_INVALID_SAVE_CHILD";
     if std::env::var_os(CHILD).is_none() {
@@ -245,24 +245,7 @@ fn rejected_input_during_pending_save_never_dispatches_again(cx: &mut TestAppCon
         &next_path,
         b"[experimental]\npane_history = false\n",
     ));
-    let (field, focus) = view.update(cx, |this, _| {
-        (this.host_entry_field.clone(), this.host_entry_focus.clone())
-    });
-    let (Some(field), Some(focus)) = (field, focus) else {
-        panic!("path field")
-    };
-    cx.update(|window, cx| {
-        focus.focus(window, cx);
-        field.update(cx, |field, cx| {
-            field.replace_text_in_range(
-                Some(0..path.encode_utf16().count()),
-                &next_path,
-                window,
-                cx,
-            )
-        });
-    });
-    cx.run_until_parked();
+    retype(&view, cx, "host-settings-path", &next_path);
     assert!(view.update(cx, |this, _| {
         this.host_entry
             .draft
@@ -290,13 +273,7 @@ fn rejected_input_during_pending_save_never_dispatches_again(cx: &mut TestAppCon
     } else {
         "rejected\ninput".to_owned()
     };
-    cx.update(|window, cx| {
-        focus.focus(window, cx);
-        field.update(cx, |field, cx| {
-            field.replace_text_in_range(None, &text, window, cx)
-        });
-    });
-    cx.run_until_parked();
+    insert(&view, cx, &text);
     assert!(view.update(cx, |this, _| this.host_entry_invalid));
     assert!(
         view.update(cx, |this, _| {

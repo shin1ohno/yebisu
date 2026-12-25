@@ -9,6 +9,7 @@
 //! - [`recorder`]: the core as the app holds it, with a [`trace`] of the
 //!   calls that has nothing of what was typed.
 
+mod accent;
 pub mod core;
 pub mod document;
 pub mod effect;

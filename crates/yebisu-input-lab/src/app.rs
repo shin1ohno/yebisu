@@ -132,6 +132,8 @@ pub struct App {
     pub report_all: bool,
     /// It did at some time.
     pub reported: bool,
+    /// The person's setting: Option is Alt for a program.
+    pub option_is_alt: bool,
     /// A hardware keyboard is attached.
     pub hardware: bool,
     /// An in-app menu, which takes no keys.
@@ -156,6 +158,7 @@ impl Default for App {
             waiting: false,
             report_all: false,
             reported: false,
+            option_is_alt: false,
             hardware: true,
             menu: false,
             background: false,

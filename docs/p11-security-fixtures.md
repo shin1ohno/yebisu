@@ -35,7 +35,7 @@ All 26 requirements remain mandatory. This map describes authored assertions, no
 
 ## Remaining dependency and runtime gates
 
-Herdr2 `CoreTerminal::input` calls `Attachment::write`, which queues chunks into the pinned SDK transport. The consumer epoch cancels commands before its worker dispatch check only. A modal open after that check, or after the SDK has accepted bytes, is not cancelled by this source change. Do not certify full F19. The separately owned SDK proposal must supply a final-writer cancellation/barrier or a precise in-flight admission contract; SDK11 observer pin adoption is provisional and supplies no transport fence; no SDK source is edited here.
+Herdr2 input is no longer cancelled by the consumer: `docs/input-core.md` sends what was typed for a terminal to that terminal, whatever opened since, and `p11-publication-reproducers.md` records what that gave up. No SDK source is edited here.
 
 The H1 async fixture yields after UI stamp validation. On release it still runs the live target check and actual SDK publication. Modal-only cancellation leaves the live target unchanged, so the receiving barrier checks cancellation propagation rather than only a stale-target refusal. A test-only OS-thread pause is used for the separate core worker queue case. Neither seam exists in production builds.
 

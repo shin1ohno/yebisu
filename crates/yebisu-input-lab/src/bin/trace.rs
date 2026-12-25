@@ -10,7 +10,7 @@
 //! in the lab and prints its trace, and what the lab says of it to the
 //! standard error.
 //!
-//! `trace --runs ipad|stall|mac|burst COUNT [SEED [STEPS]]` records random
+//! `trace --runs ipad|fast|stall|mac|burst COUNT [SEED [STEPS]]` records random
 //! runs of the lab and compares what the lab and the trace say of each. It
 //! prints the first run of each kind in which they do not agree.
 use std::{collections::BTreeMap, io::Read, process::ExitCode};
@@ -92,10 +92,12 @@ fn say(report: &Report) -> ExitCode {
 
 fn past(name: &str) -> Result<ExitCode, Failure> {
     let run = runs::past(name).ok_or_else(|| Failure::NoOrder(name.into()))?;
-    print!("{}", run.record());
+    let record = runs::record(&run);
+    print!("{record}");
     match run.fault {
-        Some((fault, entries)) => {
-            eprintln!("the lab: {} by call {entries}", fault.name());
+        Some(fault) => {
+            let calls = record.entries.len();
+            eprintln!("the lab: {} within {calls} calls", fault.name());
             Ok(ExitCode::FAILURE)
         }
         None => {
@@ -108,6 +110,7 @@ fn past(name: &str) -> Result<ExitCode, Failure> {
 fn compare(timing: &str, count: &str, more: &[&str]) -> Result<ExitCode, Failure> {
     let timing = match timing {
         "ipad" => Timing::Pad,
+        "fast" => Timing::Fast,
         "stall" => Timing::Stalled,
         "mac" => Timing::Queued,
         "burst" => Timing::Announced,
@@ -121,9 +124,9 @@ fn compare(timing: &str, count: &str, more: &[&str]) -> Result<ExitCode, Failure
     for seed in first..first + count {
         let run = runs::random(seed as u64, timing, steps);
         // As a person pastes it.
-        let record: Record = run.record().to_string().parse()?;
+        let record: Record = runs::record(&run).to_string().parse()?;
         let report = play(&record);
-        let lab = run.fault.map_or("right", |(fault, _)| fault.name());
+        let lab = run.fault.map_or("right", |fault| fault.name());
         let trace = report.wrong.as_ref();
         let parted = if report.parted.is_some() {
             ", parted"

@@ -1,20 +1,18 @@
 #!/usr/bin/env python3
-"""#138: drive the sidebar's native search panel on the Simulator and judge each step.
+"""#138: drive the sidebar's search panel on the Simulator and judge each step.
 
-Builds the Simulator app with `test-support` (herdr-uikit's `native_search_state`, the
-`search-state` records of shell/search_qa.rs), installs it on HERDR_IOS_SIMULATOR, runs
+Builds the Simulator app with `test-support` (the `search-state` records of
+shell/search_qa.rs), installs it on HERDR_IOS_SIMULATOR, runs
 SmokeQA/testSidebarSearch, then SmokeQA/testSidebarSearchCompact (YEBISU_QA_SEARCH_COMPACT=1:
 the Simulator has no window below 352 pt). After each run it stops the app and copies
 Documents/p0-smoke.jsonl (the app's records) and Documents/p4-peer.jsonl (what the wire peer
 received). The test prints `SEARCH_STEP <name> <unix time>` before each step and types a marker
 letter into the terminal after the steps that close the panel, so the records split by time and
-the peer log by marker. XCUITest element queries may not answer while the panel is up
-(herdr-uikit scripts/native-search-qa/Tests/NativeSearch.swift:5-7), so the verdicts come from
-these files after the run, not from qa.state reads during it.
+the peer log by marker; the verdicts come from these files after the run.
 
 Prints one `SEARCH <step> PASS|FAIL <reason>` line per step, writes summary.json into --out and
 exits non-zero on any failed step. Simulator results do not prove real IME, hardware keyboard,
-Universal Clipboard, dictation, Escape, an abandoned sheet swipe or a real narrow window
+Universal Clipboard, dictation, Escape or a real narrow window
 (AGENTS.md; docs/ci-simulator.md "Sidebar search").
 """
 import argparse
@@ -63,8 +61,8 @@ def by_step(records, times):
 
 def step_events(records, times):
     """{step: [(time, event)]}: each numbered event of the records' `events` history, in the step
-    whose window holds the first record that carries it. A `Dismissed` and the `InputRestored`
-    after it can land in one frame, so `last_event` alone can skip the dismissal."""
+    whose window holds the first record that carries it. Two can land in one frame, so
+    `last_event` alone can skip one."""
     first = {}
     states = sorted((r for r in records if isinstance(r, dict) and r.get('kind') == 'search-state'
                      and isinstance(r.get('time'), (int, float))), key=lambda r: r['time'])
@@ -118,15 +116,9 @@ def split_peer(records, markers):
     return flat, steps
 
 
-def sdk(record, key):
-    return (record.get('sdk') or {}).get(key)
-
-
 def up(record):
-    """The panel's field owns first responder and neither GPUI view does."""
-    return (record.get('open') and record.get('phase') == 'Open' and sdk(record, 'field_first_responder') is True
-            and sdk(record, 'gpui_text_first_responder') is False
-            and sdk(record, 'gpui_drawing_first_responder') is False)
+    """The panel is open and its field has the cursor."""
+    return record.get('open') is True and record.get('field_cursor') is True
 
 
 def state_at(records, time):
@@ -153,9 +145,9 @@ def verdicts(windows, peer_flat, peer_steps, compact_windows, stdout, events=Non
     def seen(name, prefix):
         return any(event.startswith(prefix) for _, event in events.get(name, []))
 
-    check('T-S1', any_in('T-S1', lambda r: up(r) and sdk(r, 'presentation_style') == 7),
-          'popover (style 7) up, field first responder, GPUI views not')
-    check('T-S2', any_in('T-S2', lambda r: up(r) and sdk(r, 'field_text') == 'pro' and r.get('filter') == 'pro')
+    check('T-S1', any_in('T-S1', lambda r: up(r) and r.get('presentation') == 'Popover'),
+          'popover up, the cursor in its field')
+    check('T-S2', any_in('T-S2', lambda r: up(r) and r.get('field_text') == 'pro' and r.get('filter') == 'pro')
           and peer_steps.get('T-S3') == [],
           'field and filter "pro" while up; the peer received nothing before the T-S3 marker')
     check('T-S3', seen('T-S3', 'Dismissed(Return)')
@@ -168,30 +160,32 @@ def verdicts(windows, peer_flat, peer_steps, compact_windows, stdout, events=Non
           'Cancel and an outside tap closed it with the filter kept; nothing else reached the peer')
     s5 = windows.get('T-S5', [])
     cleared = _after(stdout, 'clear')
-    check('T-S5', any(up(r) and PASTED in str(sdk(r, 'field_text')) for r in s5)
+    check('T-S5', any(up(r) and PASTED in str(r.get('field_text')) for r in s5)
           and len({r.get('sidebar_mode') for r in s5}) <= 1 and not any(r.get('find_open') for r in s5)
           and not any(PASTED in str(i[1]) for i in peer_flat)
           and seen('T-S5', 'ClearRequested')
-          and any(up(r) and sdk(r, 'field_text') == '' and r.get('filter') == '' for r in s5
+          and any(up(r) and r.get('field_text') == '' and r.get('filter') == '' for r in s5
                   if r.get('time', 0) >= cleared),
           'Command-V into the field; Command-B and Command-F changed nothing; no paste reached the peer; '
           'Clear filter in the empty results emptied the field and the filter')
-    check('T-S6', seen('T-S6', 'Selected {') and seen('T-S6', 'Dismissed(Selected(')
+    check('T-S6', seen('T-S6', 'Dismissed(Selected)')
           and count_text(peer_flat, MARKERS['T-S6']) == 1 and not peer_steps.get('T-S6'),
           'a result row opened, the panel closed for it, the marker reached the terminal once')
-    check('T-S7', any_in('T-S7', up) and seen('T-S7', 'Dismissed(Cancel)') and not peer_steps.get('T-S7') and count_text(peer_flat, MARKERS['T-S7']) == 1,
-          'the terminal composition at open was not sent; the marker after the close arrived once')
+    composed = peer_steps.get('T-S7') or []
+    check('T-S7', any_in('T-S7', up) and seen('T-S7', 'Dismissed(Cancel)')
+          and [item[0] for item in composed] == ['text'] and count_text(peer_flat, MARKERS['T-S7']) == 1,
+          'the terminal composition at open went to the terminal once; so did the marker after the close')
     s8 = windows.get('T-S8', [])
     foreground, close = _after(stdout, 'foreground'), _after(stdout, 'close')
     hidden = state_at(s8, close)
     check('T-S8', up(state_at(s8, foreground))
-          and hidden.get('phase') == 'Open' and sdk(hidden, 'phase') == 'Presented'
+          and up(hidden)
           and not any(event.startswith('Dismissed') for time, event in events.get('T-S8', []) if time < close)
           and seen('T-S8', 'Dismissed(Cancel)') and count_text(peer_flat, MARKERS['T-S8']) == 1,
-          'after background and foreground the field is first responder; the keyboard\'s hide key '
+          'after background and foreground the field has the cursor; the keyboard\'s hide key '
           'leaves the panel up; Cancel then closes it')
-    check('T-S9', any(up(r) and sdk(r, 'presentation_style') == 1 for r in compact_windows.get('T-S9', [])),
-          'with YEBISU_QA_SEARCH_COMPACT=1 the panel is a page sheet (style 1)')
+    check('T-S9', any(up(r) and r.get('presentation') == 'Sheet' for r in compact_windows.get('T-S9', [])),
+          'with YEBISU_QA_SEARCH_COMPACT=1 the panel is a sheet')
     return result
 
 

@@ -19,11 +19,9 @@ def text(value, pane="w1:p1"):
     return {"ClientShellPaneInput": {"pane_id": pane, "events": [{"TextCommit": value}]}}
 
 
-def field(time, open_=True, first=True, language="en-US", marked=False, text=""):
-    return {"kind": "rename-state", "time": time, "open": open_,
-            "sdk": {"field_first_responder": first, "gpui_text_first_responder": False,
-                    "gpui_drawing_first_responder": False, "primary_language": language, "marked": marked,
-                    "text": text}}
+def field(time, open_=True, cursor=True, marked=False, text=""):
+    return {"kind": "rename-state", "time": time, "open": open_, "phase": "Open",
+            "field": {"cursor": cursor, "marked": marked, "text": text}}
 
 
 TIMES = [("R1", 10.0), ("R2", 20.0), ("R2b", 25.0), ("R3", 30.0), ("R4", 40.0), ("R5", 50.0), ("end", 60.0)]
@@ -41,8 +39,7 @@ def good_peer():
 
 def good_records():
     # R4's field holds the edit menu Paste's word (S6, #213).
-    return [field(t + 1, language="ja-JP" if name == "R5" else "en-US",
-                  text="qrenamepastewordrenamemenupaste" if name == "R4" else "") for name, t in TIMES[:-1]]
+    return [field(t + 1, text="qrenamepastewordrenamemenupaste" if name == "R4" else "") for name, t in TIMES[:-1]]
 
 
 class Verdicts(unittest.TestCase):
@@ -54,7 +51,6 @@ class Verdicts(unittest.TestCase):
     def test_a_clean_run_passes_every_step(self):
         result = self.verdicts(good_peer(), good_records())
         self.assertEqual({name: ok for name, (ok, _) in result.items()}, {name: True for name in check.STEPS})
-        self.assertIn("ja-JP", result["R5"][1])
 
     def test_a_second_request_fails_r1(self):
         peer = good_peer()
@@ -70,7 +66,7 @@ class Verdicts(unittest.TestCase):
 
     def test_r4_needs_the_menu_paste_in_the_field_and_not_at_the_terminal(self):
         records = good_records()
-        records[TIMES.index(("R4", 40.0))]["sdk"]["text"] = "qrenamepasteword"
+        records[TIMES.index(("R4", 40.0))]["field"]["text"] = "qrenamepasteword"
         ok, reason = self.verdicts(good_peer(), records)["R4"]
         self.assertFalse(ok)
         self.assertIn("menu_paste_in_field=False", reason)
@@ -86,10 +82,11 @@ class Verdicts(unittest.TestCase):
         peer.insert(peer.index(text("x")), rpc("workspace.rename", workspace_id="w1", label="never"))
         self.assertFalse(self.verdicts(peer, good_records())["R3"][0])
 
-    def test_a_field_never_first_responder_fails(self):
-        records = [field(t + 1, first=False) for _, t in TIMES[:-1]]
-        result = self.verdicts(good_peer(), records)
-        self.assertTrue(all(not ok for ok, _ in result.values()))
+    def test_a_field_without_the_cursor_or_not_drawn_fails(self):
+        for records in ([field(t + 1, cursor=False) for _, t in TIMES[:-1]],
+                        [dict(field(t + 1), phase="Measuring") for _, t in TIMES[:-1]]):
+            result = self.verdicts(good_peer(), records)
+            self.assertTrue(all(not ok for ok, _ in result.values()))
 
     def test_the_tab_request_must_carry_the_name(self):
         peer = [rpc("tab.rename", tab_id="w1:t1", label="other") if r == rpc("tab.rename", tab_id="w1:t1", label="build")
@@ -140,7 +137,7 @@ class Parsing(unittest.TestCase):
 def shown(time, slot, frame, anchor="AgentRow", **extra):
     record = field(time)
     record.update({"anchor": anchor, "slot": slot, **extra})
-    record["sdk"]["frame"] = frame
+    record["field"]["frame"] = frame
     return record
 
 
@@ -173,7 +170,7 @@ class More(unittest.TestCase):
 
     def test_a_field_2pt_off_its_row_fails_s7(self):
         records = self.records()
-        records[3]["sdk"]["frame"] = [16.0, 444.0, 158.0, 24.0]
+        records[3]["field"]["frame"] = [16.0, 444.0, 158.0, 24.0]
         self.assertFalse(self.verdicts(records, self.peer())["S7"][0])
 
     def test_no_insert_fails_s7(self):
@@ -182,7 +179,7 @@ class More(unittest.TestCase):
     def test_a_row_that_never_moved_fails_s7(self):
         records = self.records()
         records[0]["slot"] = [20.0, 444.0, 150.0, 20.0]
-        records[0]["sdk"]["frame"] = [16.0, 442.0, 158.0, 24.0]
+        records[0]["field"]["frame"] = [16.0, 442.0, 158.0, 24.0]
         self.assertFalse(self.verdicts(records, self.peer())["S7"][0])
 
     def test_two_renames_or_another_name_fail_s8(self):

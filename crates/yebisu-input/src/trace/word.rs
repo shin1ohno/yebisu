@@ -73,8 +73,11 @@ pub enum Class {
     Space,
     /// A sign that some layout holds back for an accent.
     Accent,
-    /// It typed nothing yet: the layout holds it back.
+    /// It typed nothing yet: the layout holds it back. It is named for its
+    /// accent.
     Dead,
+    /// The same on a letter, as Option-e.
+    DeadLetter,
     Return,
     Escape,
     /// Delete, as an Apple keyboard has it.
@@ -100,13 +103,14 @@ pub enum Class {
 }
 
 impl Class {
-    pub const ALL: [Self; 24] = [
+    pub const ALL: [Self; 25] = [
         Self::Letter,
         Self::Digit,
         Self::Sign,
         Self::Space,
         Self::Accent,
         Self::Dead,
+        Self::DeadLetter,
         Self::Return,
         Self::Escape,
         Self::Delete,
@@ -147,12 +151,26 @@ pub enum Which {
     Late(Count),
 }
 
+/// What a key event says its key types.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Types {
+    Nothing,
+    /// What the key is named by.
+    Itself,
+    /// Something else, of so many characters: a letter with an accent on it,
+    /// or a symbol.
+    Other(Count),
+    /// The accent that waits: the dead key a second time.
+    Accent,
+    /// The accent that waits, and what the key types behind it.
+    Behind,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Key {
     pub class: Class,
     pub mods: Mods,
-    /// The event says what the key types.
-    pub typed: bool,
+    pub types: Types,
     pub which: Which,
 }
 
@@ -207,19 +225,27 @@ pub enum Held {
     LeavingBehind,
     /// What was marked behind the text inserted last.
     Rest,
-    /// The accent a press may bring.
+    /// The accent of a dead key that waits for the next key.
+    Dead,
+    /// The accent a press may bring. A text ends with it.
     Accent,
     /// What a key repeats whose place was left.
     Muted,
     /// The part of a Korean word the program has, from the caret on.
     Given,
+    /// What is marked, but for the gaps between syllables, and shorter: a
+    /// Delete. The gaps move.
+    Shorter,
+    /// The jamo that UIKit took back, and more of them are to come. The count
+    /// is in jamo.
+    Took,
     /// The composition UIKit spoke of last, which the core has forgotten:
     /// for the core this text is new, and for a person it is not.
     Old,
 }
 
 impl Held {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 15] = [
         Self::Marked,
         Self::Prefix,
         Self::Settled,
@@ -228,9 +254,12 @@ impl Held {
         Self::Leaving,
         Self::LeavingBehind,
         Self::Rest,
+        Self::Dead,
         Self::Accent,
         Self::Muted,
         Self::Given,
+        Self::Shorter,
+        Self::Took,
         Self::Old,
     ];
 }
@@ -334,6 +363,8 @@ pub enum Word {
     ControlDown,
     Latch(Mods),
     ClearLatch,
+    /// `Core::keep_syllables`: how many of a Korean word can be read back.
+    Keeps(Count),
 
     // UIKit's text system.
     Insert(Span, Said),
@@ -369,6 +400,8 @@ pub enum Word {
 pub enum Routed {
     Type,
     Run,
+    /// A command that runs again with each repeat.
+    RunAgain,
     Swallow,
 }
 

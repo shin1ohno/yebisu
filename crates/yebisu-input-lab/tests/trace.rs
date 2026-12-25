@@ -10,18 +10,18 @@ use yebisu_input::{
 };
 use yebisu_input_lab::{
     fresh::Fresh,
-    sim::Sim,
+    roam::{self, Dice},
     trace::{
         Fault, Report, play,
         play::play_with,
-        runs::{Dice, Run, past, random},
+        runs::{Run, past, random, record},
     },
     uikit::Timing,
 };
 
 /// What a person pastes.
 fn pasted(run: &Run) -> Record {
-    let text = run.record().to_string();
+    let text = record(run).to_string();
     match text.parse() {
         Ok(record) => record,
         Err(error) => panic!("{error}: {text}"),
@@ -32,7 +32,7 @@ fn explain(run: &Run, report: &Report) -> String {
     format!(
         "{:?}\n{}\n{}\n{:?}",
         run.steps,
-        run.record(),
+        record(run),
         report.lines.join("\n"),
         report.wrong
     )
@@ -71,17 +71,22 @@ fn right_runs_are_right(timing: Timing, count: usize, steps: usize) {
 
 #[test]
 fn a_right_run_on_an_ipad_is_right_in_its_trace() {
-    right_runs_are_right(Timing::Pad, 1500, 40);
+    right_runs_are_right(Timing::Pad, 1000, 60);
+}
+
+#[test]
+fn a_right_run_of_fast_typing_is_right_in_its_trace() {
+    right_runs_are_right(Timing::Fast, 500, 60);
 }
 
 #[test]
 fn a_right_run_after_a_stall_is_right_in_its_trace() {
-    right_runs_are_right(Timing::Stalled, 500, 40);
+    right_runs_are_right(Timing::Stalled, 500, 60);
 }
 
 #[test]
 fn a_right_run_on_a_mac_is_right_in_its_trace() {
-    right_runs_are_right(Timing::Queued, 500, 40);
+    right_runs_are_right(Timing::Queued, 500, 60);
 }
 
 /// Longer than a trace: it begins somewhere in the middle, with the state
@@ -118,10 +123,8 @@ fn a_trace_that_lost_its_beginning_is_right_too() {
 fn a_recorder_changes_nothing() {
     for seed in 0..300 {
         let run = random(seed, Timing::Pad, 40);
-        let start = random(seed, Timing::Pad, 0).sim;
-        let mut taped = start.clone();
-        let mut plain = Sim::<Fresh>::new(start.app.clone(), Timing::Pad);
-        plain.ghost = start.ghost.clone();
+        let mut taped = Run::new(run.start.clone()).sim;
+        let mut plain = roam::Run::<Fresh>::new(run.start).sim;
         for step in run.steps {
             assert_eq!(
                 plain.apply(step),

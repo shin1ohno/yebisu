@@ -9,7 +9,7 @@
 //! wrong only where none of this explains it.
 use yebisu_input::{
     Arrival, Core, Effect, FieldId, Item, Mods, Phase, Quiet, Stroke, Why,
-    trace::word::{Class, Id, Word},
+    trace::word::{Class, Id, Key, Types, Word},
 };
 
 use super::{
@@ -96,8 +96,10 @@ pub struct Call<'c> {
     pub word: &'c Word,
     pub spelled: &'c Spelled,
     pub answer: Option<bool>,
-    /// What the keys typed that the app's shortcuts took.
-    pub took: &'c [char],
+    /// A chord of the app waited for its next key.
+    pub armed: bool,
+    /// The keys that the app's shortcuts took.
+    pub took: &'c [Stroke],
     pub out: &'c [Effect<Term, ()>],
 }
 
@@ -136,6 +138,24 @@ struct Token {
     again: usize,
 }
 
+/// A key that is down.
+#[derive(Clone, Debug)]
+struct Down {
+    key: String,
+    /// Where it was pressed.
+    spot: Option<Spot>,
+    typed: String,
+}
+
+/// A field after the last call.
+#[derive(Clone, Debug)]
+struct Shown {
+    id: FieldId,
+    text: String,
+    /// Some of it is selected: typing replaces that.
+    selected: bool,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Judge {
     tokens: Vec<Token>,
@@ -156,21 +176,32 @@ pub struct Judge {
     /// nobody.
     carried: bool,
     keys_down: usize,
-    /// The keys that are down, and the place each was pressed in.
-    down: Vec<(String, Option<Spot>)>,
+    /// A key went down and the app did not get it yet.
+    pressed: bool,
+    /// The text view is not first responder.
+    away: bool,
+    down: Vec<Down>,
+    /// The places shown since the last key went down. On a Mac herdr-uikit
+    /// keeps a Control chord behind typed text, so the app gets it later.
+    chord: Vec<Option<Spot>>,
+    /// Tab was pressed and can still move the cursor to another field.
+    tabs: bool,
+    /// A dead key went down, and UIKit is to mark its accent.
+    dead: bool,
+    /// The accent that waits for the next key.
+    accent: Option<char>,
     /// What this press must not bring to a terminal: its place was left, or
     /// it is no terminal.
     barred: Option<(What, Fault)>,
     /// The core waits for its block on the main queue.
     asked: bool,
     pastes: Vec<u16>,
-    /// The text of each field after the last call.
-    fields: Vec<(FieldId, String)>,
+    fields: Vec<Shown>,
     /// Fields whose caret moved, and whose text was edited.
     moved: Vec<FieldId>,
     edited: Vec<FieldId>,
-    /// Text was selected before this call: typing replaces it.
-    selected: bool,
+    /// What something typed later passed in this call.
+    passed: Vec<Token>,
     wrong: Option<(usize, Fault, Token)>,
 }
 
@@ -221,17 +252,26 @@ impl Judge {
         for (asked, term) in &call.spelled.answers {
             self.answered(*asked as u16, *term);
         }
+        let tab = |key: &Key| key.class == Class::Tab;
+        self.tabs |= matches!(call.word, Word::Down(key) | Word::Tap(key) if tab(key));
         if let yebisu_input::Place::Field(field) = core.place()
-            && matches!(call.word, Word::Down(key) | Word::Tap(key) if key.class == Class::Tab)
+            && self.tabs
         {
             stage.focus(*field);
         }
+        self.tabs &= !core.is_idle();
         self.look(call, stage);
         self.press(call, stage, core);
         self.say(call);
         self.app(call);
-        for char in call.took {
-            if let Some(token) = self.letter(*char) {
+        for stroke in call.took {
+            let text = stroke.text.as_deref().unwrap_or(&stroke.key);
+            let is = |what: &What| match what {
+                What::Letter(char) => text.contains(*char),
+                What::Key(key) => *key == stroke.key,
+            };
+            let waits = |token: &&mut Token| is(&token.what) && token.state == State::Way;
+            if let Some(token) = self.tokens.iter_mut().rev().find(waits) {
                 token.state = State::Over;
             }
         }
@@ -250,8 +290,9 @@ impl Judge {
 
     fn answered(&mut self, asked: u16, Term(term): Term) {
         let spots = self.tokens.iter_mut().flat_map(|token| &mut token.spots);
-        let down = self.down.iter_mut().filter_map(|(_, spot)| spot.as_mut());
-        for spot in spots.chain(self.window.iter_mut().flatten()).chain(down) {
+        let down = self.down.iter_mut().filter_map(|down| down.spot.as_mut());
+        let shown = self.window.iter_mut().chain(&mut self.chord).flatten();
+        for spot in spots.chain(shown).chain(down) {
             if *spot == Spot::Asked(asked) {
                 *spot = Spot::Term(term);
             }
@@ -268,22 +309,37 @@ impl Judge {
                 self.since = call.at;
             }
             self.window.push(cursor);
+            self.chord.push(cursor);
             self.carried |= self.keys_down > 0;
         }
+        // A place that is gone stays so, even if one of its name comes back.
+        for spot in self.window.iter_mut().chain(&mut self.chord) {
+            *spot = spot.filter(|spot| stage.exists(*spot));
+        }
         for token in &mut self.tokens {
-            let gone = token.spots.iter().all(|spot| !stage.exists(*spot));
-            if token.state == State::Way && gone {
+            let there = token.spots.iter().filter(|spot| stage.exists(**spot));
+            let there = there.count();
+            // Of two places one is gone: it may be the one it was for.
+            token.must &= there == token.spots.len();
+            if token.state == State::Way && there == 0 {
                 token.state = State::Over;
             }
         }
         match call.word {
             Word::See(responder, keys) => {
+                if keys.get() > self.keys_down {
+                    self.pressed = true;
+                    self.chord = vec![cursor];
+                }
                 self.keys_down = keys.get();
+                self.away = !responder;
                 if self.keys_down == 0 {
                     self.down.clear();
                 }
                 if !responder {
                     self.marked.clear();
+                    self.dead = false;
+                    self.loosen_accent();
                 }
             }
             Word::Inactive => {
@@ -292,7 +348,7 @@ impl Judge {
             }
             Word::Release(_) => {
                 let up = call.spelled.released.as_deref();
-                self.down.retain(|(key, _)| Some(key.as_str()) != up);
+                self.down.retain(|down| Some(down.key.as_str()) != up);
             }
             Word::Drains => self.spoke = false,
             Word::Quiet(did) => self.quiet(call, *did, stage),
@@ -345,6 +401,38 @@ impl Judge {
         }
     }
 
+    fn loosen_accent(&mut self) {
+        if let Some(token) = self.accent.and_then(|accent| self.letter(accent)) {
+            token.must = false;
+        }
+    }
+
+    /// A key goes down behind an accent that waits. The accent is on what the
+    /// key types, or it is typed before the key.
+    /// Whether it did nothing but take the accent back.
+    fn follow_accent(&mut self, key: &Key) -> bool {
+        let pressed = std::mem::take(&mut self.pressed);
+        if !pressed && key.class != Class::Delete {
+            // One tapped on the glass leaves it where it is.
+            return false;
+        }
+        let Some(accent) = self.accent.take() else {
+            return false;
+        };
+        let used =
+            matches!(key.types, Types::Other(_) | Types::Behind) || key.class == Class::Delete;
+        if let Some(token) = self.letter(accent) {
+            if key.types == Types::Accent {
+                // One is typed, and one waits on.
+                token.again += 1;
+            } else if used && token.state == State::Way {
+                token.state = State::Over;
+            }
+        }
+        self.accent = (key.types == Types::Accent).then_some(accent);
+        key.class == Class::Delete
+    }
+
     fn press(&mut self, call: &Call, stage: &Stage, core: &Core<Term>) {
         let (key, again) = match call.word {
             Word::Down(key) | Word::Tap(key) => (key, false),
@@ -364,16 +452,6 @@ impl Judge {
         let Some(stroke) = &call.spelled.stroke else {
             return;
         };
-        if matches!(
-            key.class,
-            Class::Escape | Class::Delete | Class::Stop | Class::Return
-        ) && (self.busy || !self.marked.is_empty())
-        {
-            self.taken_back = true;
-            for token in self.tokens.iter_mut().filter(|token| token.said) {
-                token.must = false;
-            }
-        }
         let field = match stage.cursor() {
             Some(Spot::Field(field)) => Some(FieldId(field)),
             _ => None,
@@ -384,34 +462,93 @@ impl Judge {
             let edits = matches!(key.class, Class::Delete | Class::Forward | Class::Cut);
             note(&mut self.edited, field, edits);
         }
+        if matches!(call.word, Word::Down(_)) && self.follow_accent(key) {
+            return;
+        }
+        let pad = stage.world.options.arrival == Arrival::AnyTime;
+        let dead = pad && matches!(key.class, Class::Dead | Class::DeadLetter);
+        if dead && call.answer == Some(true) && self.away {
+            // UIKit has nothing to say about it. The accent is on the next
+            // letter, and what it looks like alone is a guess.
+            if let Some(char) = stroke
+                .key
+                .chars()
+                .next()
+                .filter(|_| key.class == Class::Dead)
+            {
+                self.accent = Some(char);
+                self.token(
+                    What::Letter(char),
+                    stage.cursor().into_iter().collect(),
+                    call.at,
+                    false,
+                );
+            }
+            return;
+        }
+        let uikits = key.class == Class::Delete && call.answer == Some(false);
+        if matches!(
+            key.class,
+            Class::Escape | Class::Delete | Class::Stop | Class::Return
+        ) && (self.busy || uikits || !self.marked.is_empty())
+        {
+            self.taken_back = true;
+            for token in self.tokens.iter_mut().filter(|token| token.said) {
+                token.must = false;
+            }
+        }
         if call.answer == Some(false) {
             // UIKit types it.
+            self.dead = dead;
             self.busy = true;
             self.pending += 1;
             return;
         }
-        let spots: Vec<Spot> = stage.cursor().into_iter().collect();
+        let mac = stage.world.options.arrival == Arrival::NextTurn;
+        let late = mac && !again && key.mods.has(Mods::CONTROL);
+        let shown = if late {
+            std::mem::take(&mut self.chord)
+        } else {
+            vec![stage.cursor()]
+        };
+        let spots: Vec<Spot> = shown.iter().flatten().copied().collect();
+        // The key after a prefix means nothing once its place is left.
+        let sure = !shown.contains(&None) && !call.armed;
         let name = stroke.key.chars().next().filter(|_| {
             matches!(
                 key.class,
-                Class::Letter | Class::Digit | Class::Sign | Class::Accent | Class::Dead
+                Class::Letter
+                    | Class::Digit
+                    | Class::Sign
+                    | Class::Accent
+                    | Class::Dead
+                    | Class::DeadLetter
             )
         });
-        let typed = stroke.text.as_deref().filter(|_| key.class.types());
-        let letter = typed.and_then(|text| text.chars().next()).or(name);
-        let what = name.map_or_else(|| What::Key(stroke.key.clone()), What::Letter);
+        let text = stroke.text.clone().filter(|_| key.class.types());
+        let typed: Vec<char> = text.as_deref().unwrap_or_default().chars().collect();
+        // A key that types nothing here is known by its name.
+        let letters = if typed.is_empty() {
+            name.into_iter().collect()
+        } else {
+            typed.clone()
+        };
+        let what = |letter: Option<&char>| {
+            letter.map_or_else(|| What::Key(stroke.key.clone()), |char| What::Letter(*char))
+        };
         let cursor = stage.cursor();
-        let pressed = self.down.iter().find(|(key, _)| *key == stroke.key);
-        let left = pressed.is_some_and(|(_, spot)| *spot != cursor);
-        if again && left {
+        let pressed = self.down.iter().find(|down| down.key == stroke.key);
+        if let Some(down) = pressed.filter(|down| again && down.spot != cursor) {
+            let what = what(down.typed.chars().last().or(name).as_ref());
             self.barred = Some((what, Fault::GoesOn));
             return;
         }
         if again {
             // It repeats what its key typed, if it still may.
+            let typed = pressed.map(|down| down.typed.clone()).unwrap_or_default();
             for token in &mut self.tokens {
                 let same = match &token.what {
-                    What::Letter(char) => name == Some(*char),
+                    What::Letter(char) => typed.contains(*char) || name == Some(*char),
                     What::Key(key) => *key == stroke.key,
                 };
                 if same && token.spots == spots {
@@ -421,32 +558,35 @@ impl Judge {
             return;
         }
         if matches!(call.word, Word::Down(_)) {
-            self.down.retain(|(key, _)| *key != stroke.key);
-            self.down.push((stroke.key.clone(), cursor));
+            self.down.retain(|down| down.key != stroke.key);
+            self.down.push(Down {
+                key: stroke.key.clone(),
+                spot: cursor,
+                typed: typed.iter().collect(),
+            });
         }
         let options = stage.world.options;
         let command = key.mods.has(Mods::COMMAND) && !options.command_is_control;
         let chord = key.mods.has(Mods::CONTROL) || command || key.mods.has(Mods::FUNCTION);
         if field.is_some() {
-            self.barred = Some((what, Fault::Misrouted));
+            self.barred = Some((what(letters.last()), Fault::Misrouted));
         }
-        match letter {
+        if command || (field.is_some() && (chord || typed.is_empty())) {
             // A chord or a dead key types nothing in a field.
-            Some(_) if command || (field.is_some() && (chord || typed.is_none())) => {}
-            Some(char) => {
-                self.token(What::Letter(char), spots, call.at, true);
-                if let Some(token) = self.tokens.last_mut() {
-                    token.chord = typed.is_none();
-                }
+            return;
+        }
+        for char in &letters {
+            self.token(What::Letter(*char), spots.clone(), call.at, sure);
+            if let Some(token) = self.tokens.last_mut() {
+                token.chord = typed.is_empty();
             }
-            None if field.is_some() || command => {}
-            None => {
-                // Before it was quiet UIKit can make a Delete of its own.
-                let own = self.asked && key.class == Class::Delete;
-                let quiet = !self.busy && self.marked.is_empty();
-                let certain = quiet && !own && !core.has_open_word();
-                self.token(What::Key(stroke.key.clone()), spots, call.at, certain);
-            }
+        }
+        if letters.is_empty() {
+            // Before it was quiet UIKit can make a Delete of its own.
+            let own = self.asked && key.class == Class::Delete;
+            let quiet = !self.busy && self.marked.is_empty();
+            let certain = sure && quiet && !own && !core.has_open_word();
+            self.token(What::Key(stroke.key.clone()), spots, call.at, certain);
         }
     }
 
@@ -474,12 +614,19 @@ impl Judge {
         let window: Vec<Spot> = self.window.iter().flatten().copied().collect();
         for char in text.chars().filter(|char| !call.spelled.new.contains(char)) {
             let state = self.letter(char).map(|token| token.state);
-            if state.is_some_and(|state| state != State::Way) && typed {
+            let again = typed && self.accent != Some(char);
+            if state.is_some_and(|state| state != State::Way) && again {
                 self.said(char, window.clone(), call.at, false);
-            } else if let Some(token) = self.letter(char).filter(|one| one.state == State::Over) {
-                // It is back, or was never gone.
-                token.state = State::Way;
-                token.must = false;
+            } else if let Some(state) = state.filter(|_| self.accent != Some(char)) {
+                let twice = typed && !self.marked.contains(&char);
+                if let Some(token) = self.letter(char) {
+                    if state == State::Over {
+                        // It is back, or was never gone.
+                        token.state = State::Way;
+                        token.must = false;
+                    }
+                    token.again += usize::from(twice);
+                }
             }
         }
         let certain = !self.taken_back && !self.carried && !self.window.contains(&None);
@@ -508,8 +655,23 @@ impl Judge {
         if is_whole(span) {
             self.marked.clear();
         }
+        if std::mem::take(&mut self.dead) && marks {
+            self.accent = text.chars().last();
+            return;
+        }
         if marks {
             self.marked.extend(text.chars());
+        }
+    }
+
+    /// Nobody typed it, so nobody misses it.
+    fn own_text(&mut self, call: &Call, field: u16) {
+        for char in call.spelled.text.as_deref().unwrap_or_default().chars() {
+            self.token(What::Letter(char), vec![Spot::Field(field)], call.at, false);
+            if let Some(token) = self.tokens.last_mut() {
+                // Nor is it known when it was asked for.
+                token.first = 0;
+            }
         }
     }
 
@@ -523,10 +685,12 @@ impl Judge {
                 self.pastes.retain(|one| one != paste);
             }
             Word::Fill(Id(field), _) => {
+                self.own_text(call, *field);
                 note(&mut self.edited, FieldId(*field), true);
                 note(&mut self.moved, FieldId(*field), true);
             }
             Word::PasteText(Id(field), _) => {
+                self.own_text(call, *field);
                 note(&mut self.moved, FieldId(*field), true);
             }
             _ => {}
@@ -558,30 +722,38 @@ impl Judge {
         let open = stage.world.layers.iter().flat_map(|layer| &layer.fields);
         let mut fields = Vec::new();
         for field in open {
-            let text = core.field(field.id).map_or("", |document| document.text());
-            let old = self.fields.iter().find(|(id, _)| *id == field.id);
-            let old = old.map(|(_, text)| text.clone()).unwrap_or_default();
+            let document = core.field(field.id);
+            let text = document.map_or("", |document| document.text());
+            let old = self.fields.iter().find(|one| one.id == field.id);
+            let new = Shown {
+                id: field.id,
+                text: String::new(),
+                selected: false,
+            };
+            let old = old.cloned().unwrap_or(new);
             self.compare(call, field.id, &old, text);
-            fields.push((field.id, text.to_owned()));
+            fields.push(Shown {
+                id: field.id,
+                text: text.to_owned(),
+                selected: document.is_some_and(|document| !document.selected().is_empty()),
+            });
         }
         self.fields = fields;
         let open = |id: &FieldId| stage.exists(Spot::Field(id.0));
         self.moved.retain(open);
         self.edited.retain(open);
-        let selected = |document: &yebisu_input::Document| !document.selected().is_empty();
-        self.selected = core.document().is_some_and(selected);
     }
 
     /// The text of one field before and after a call.
-    fn compare(&mut self, call: &Call, field: FieldId, old: &str, new: &str) {
+    fn compare(&mut self, call: &Call, field: FieldId, old: &Shown, new: &str) {
         let spot = Spot::Field(field.0);
         let mut left: Vec<char> = new.chars().collect();
-        for char in old.chars() {
+        for char in old.text.chars() {
             if let Some(at) = left.iter().position(|one| *one == char) {
                 left.remove(at);
                 continue;
             }
-            let excused = self.selected
+            let excused = old.selected
                 || self.edited.contains(&field)
                 || matches!(call.word, Word::Insert(span, _) | Word::Mark(span, ..) if !is_whole(span));
             let mut lost = None;
@@ -664,10 +836,8 @@ impl Judge {
                     && other.spots == [spot]
                     && other.last < found.first
             };
-            let overtaken = self.tokens.iter().find(before).cloned();
-            if let Some(overtaken) = overtaken {
-                self.fault(call, Fault::Overtaken, overtaken);
-            }
+            let passed = self.tokens.iter().find(before).cloned();
+            self.passed.extend(passed);
         } else if fits(token) && token.again > 0 {
             token.again -= 1;
         } else if key && !token.must {
@@ -694,17 +864,24 @@ impl Judge {
         let said_no = |why: Why| call.out.contains(&Effect::Refused(why));
         let nothing_left = !self.asked && self.marked.is_empty() && self.pastes.is_empty();
         let idle = core.is_idle();
+        let has = |token: &Token| match &token.what {
+            What::Letter(char) if !token.chord => held.contains(*char),
+            _ => !idle,
+        };
+        for passed in std::mem::take(&mut self.passed) {
+            // One that is refused with this call was not passed.
+            let same = |token: &&Token| token.what == passed.what && token.last == passed.last;
+            let there = |token: &Token| matches!(token.state, State::Arrived(_)) || has(token);
+            if self.tokens.iter().rev().find(same).is_some_and(there) {
+                self.fault(call.at, Fault::Overtaken, passed);
+            }
+        }
         let mut found = None;
         for token in &mut self.tokens {
             if token.state != State::Way {
                 continue;
             }
-            let has = match &token.what {
-                What::Letter(char) if !token.chord => held.contains(*char),
-                _ => !idle,
-            };
-            // Of two places one is gone: it may be the one it was for.
-            let sure = token.must && token.spots.iter().all(|spot| stage.exists(*spot));
+            let has = has(token);
             let fault = if !has {
                 token.state = State::Over;
                 let edited = |spot: &Spot| matches!(spot, Spot::Field(field) if self.edited.contains(&FieldId(*field)));
@@ -730,13 +907,14 @@ impl Judge {
                 }
             } else {
                 let now = token.spots.iter().all(|spot| stage.takes_now(*spot));
-                let shown = matches!(&token.what, What::Letter(char) if open.contains(*char));
+                let shown = matches!(&token.what, What::Letter(char)
+                    if open.contains(*char) || self.accent == Some(*char));
                 if !nothing_left || !now || shown {
                     continue;
                 }
                 Fault::Kept
             };
-            if sure {
+            if token.must {
                 found.get_or_insert((fault, token.clone()));
             }
         }

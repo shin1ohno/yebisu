@@ -240,7 +240,7 @@ fn letter(view: &Entity<Smoke>, cx: &mut VisualTestContext, key: &'static str) {
     cx.update(|window, cx| {
         view.update(cx, |this, cx| {
             let keystroke = Keystroke::parse(key).unwrap_or_else(|e| panic!("key: {e}"));
-            this.terminal_key_down(
+            this.input_key_down(
                 &KeyDownEvent {
                     keystroke: keystroke.clone(),
                     is_held: false,
@@ -250,10 +250,9 @@ fn letter(view: &Entity<Smoke>, cx: &mut VisualTestContext, key: &'static str) {
                 cx,
             );
             this.terminal.size = None;
-            this.refresh_terminal_input();
+            this.sync_input(None, cx);
             this.replace_text_in_range(None, key, window, cx);
-            this.flush_terminal();
-            this.terminal_key_up(&KeyUpEvent { keystroke }, window, cx);
+            this.input_key_up(&KeyUpEvent { keystroke }, window, cx);
         })
     });
     cx.run_until_parked();
@@ -292,22 +291,12 @@ fn a_key_during_a_drag_resumes_typing_and_ends_the_stream(cx: &mut TestAppContex
 }
 
 /// T10: a finger selecting across rows sends the terminal nothing, no
-/// wheel either; text marked in Select mode is refused and never sent;
-/// after Cancel one letter arrives exactly once.
+/// wheel either; after Cancel one letter arrives exactly once.
 #[gpui::test]
 fn selecting_sends_nothing_and_cancel_restores_typing(cx: &mut TestAppContext) {
     let (view, cx, wire) = connected(cx, "touch-t10");
     let _ = received(&view, cx, &wire);
     select_on(&view, cx);
-    cx.update(|window, cx| {
-        view.update(cx, |this, cx| {
-            this.terminal_focus.focus(window, cx);
-            this.replace_and_mark_text_in_range(None, "か", None, window, cx);
-        })
-    });
-    // Select mode refuses the mark (input.rs, `blocks_input`).
-    let marked = view.read_with(cx, |this, _| this.terminal.input.composition.marked.clone());
-    assert_eq!(marked, None, "Select mode took a composition");
     let start = cell(&view, cx, 1, 3);
     let path: Vec<_> = (4..=12).map(|row| cell(&view, cx, 2, row)).collect();
     ready(&view, cx);

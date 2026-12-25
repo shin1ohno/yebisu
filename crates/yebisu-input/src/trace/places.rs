@@ -9,6 +9,7 @@ use super::{
 use crate::{
     core::Core,
     effect::Effect,
+    syllable::WORD,
     world::{Accept, Dest, FieldId, Layer, LayerId, Place, World},
 };
 
@@ -159,8 +160,12 @@ impl<T: Clone + PartialEq> Places<T> {
     /// The calls that bring a new core to the state of `core`, which holds
     /// and waits for nothing.
     pub(crate) fn state(&mut self, core: &Core<T>) -> Vec<Word> {
-        let mut words = self.change(&World::default(), &core.world);
-        if !words.is_empty() {
+        let mut words = Vec::new();
+        if core.word != WORD {
+            words.push(Word::Keeps(Count::new(core.word)));
+        }
+        words.extend(self.change(&World::default(), &core.world));
+        if core.world != World::default() {
             words.push(Word::Sync);
         }
         for layer in &core.world.layers {

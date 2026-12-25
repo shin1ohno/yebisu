@@ -19,6 +19,8 @@ struct Secrets {
     kana: &'static str,
     han: &'static str,
     hangul: &'static str,
+    /// The first three of the five jamo of `hangul`.
+    part: &'static str,
     emoji: &'static str,
     phrase: &'static str,
     terminals: [&'static str; 2],
@@ -32,6 +34,7 @@ const ONE: Secrets = Secrets {
     kana: "ぬ",
     han: "鬱",
     hangul: "뷁",
+    part: "붸",
     emoji: "🦀",
     phrase: "ζηθЖぬ鬱🦀ď",
     terminals: ["ホスト:ψ1", "ホスト:ψ2"],
@@ -44,7 +47,8 @@ const OTHER: Secrets = Secrets {
     accent: "~",
     kana: "ケ",
     han: "山",
-    hangul: "가",
+    hangul: "괅",
+    part: "과",
     emoji: "😀",
     phrase: "pa sケ山😀d",
     terminals: ["gate.example.com pane 9", "gate.example.com pane 3"],
@@ -139,10 +143,10 @@ fn type_everything(secrets: &Secrets) -> Core {
         core.tap(&stroke, keys);
     }
     core.control_down();
-    core.toggle_latch(Mods::CONTROL);
+    core.toggle_latch::<()>(Mods::CONTROL);
     core.key_down(&Stroke::typing(three, three), false, keys);
     core.key_up::<()>("never pressed");
-    core.toggle_latch(Mods::ALT);
+    core.toggle_latch::<()>(Mods::ALT);
     core.clear_latch();
     // Compositions: marked, extended, shortened, repeated, committed whole,
     // in part and with other text.
@@ -164,10 +168,31 @@ fn type_everything(secrets: &Secrets) -> Core {
         core.insert(None, &format!("{two}\n"), keys);
         quiet(&mut core);
     }
+    // A dead key, twice, and a letter with its accent on it and behind it.
+    for (key, text) in [(one, two), (one, three)] {
+        for behind in [text.to_owned(), format!("{}{text}", secrets.accent)] {
+            for typed in [None, Some(secrets.accent), Some(behind.as_str())] {
+                see(&mut core, true, 0);
+                see(&mut core, true, 1);
+                let mut stroke = Stroke::new(typed.map_or(secrets.accent, |_| key), Mods::NONE);
+                stroke.text = typed.map(Into::into);
+                core.key_down(&stroke, false, keys);
+                if typed.is_none() {
+                    core.mark(None, secrets.accent, None, keys);
+                    // As it is said again.
+                    core.mark(None, secrets.accent, None, keys);
+                }
+                core.key_up::<()>(&stroke.key);
+            }
+            quiet(&mut core);
+        }
+    }
+    core.keep_syllables(5);
     // Korean, taken back and written again.
     core.insert(None, secrets.hangul, keys);
     core.select(0..1);
     core.insert(Some(0..1), "", keys);
+    core.insert(None, secrets.part, keys);
     core.insert(None, secrets.hangul, keys);
     // Into a field with a composition open, and back.
     core.mark(None, secrets.phrase, None, keys);
@@ -259,6 +284,7 @@ fn no_secret_and_no_hash_of_one_is_in_the_trace() {
         ONE.kana,
         ONE.han,
         ONE.hangul,
+        ONE.part,
         ONE.emoji,
         ONE.phrase,
         ONE.terminals[0],
@@ -334,6 +360,7 @@ fn every_call_was_made() {
         "fill",
         "focus",
         "forwarded",
+        "keeps",
         "gone",
         "ime",
         "inactive",
@@ -360,6 +387,13 @@ fn every_call_was_made() {
         "unmark",
         "up",
     ];
+    // And so was every way to tell what is there already.
+    let text = record.to_string();
+    for piece in [
+        "^+", "^^", "letter^=", ":d1", ":t3", ":m1", ":s1", ":o", "+1latin", "+cr", "+nl",
+    ] {
+        assert!(text.contains(piece), "{piece} in {text}");
+    }
     let missing: Vec<_> = calls
         .iter()
         .filter(|call| !heads.contains(**call))

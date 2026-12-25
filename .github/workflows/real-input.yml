@@ -1,0 +1,181 @@
+name: Real input
+# Types a suite of scenarios on real UIKit, in the iPad Simulator, into the real app, and reads at the host what each
+# terminal received (docs/input-real-uikit.md). One job per build; the table compares them. It is not a check of a
+# pull request: it runs when the suite itself changes, on a branch named real-input/..., or by hand.
+on:
+  push:
+    branches: [claude/bold-franklin-h02sqp, 'real-input/**']
+    paths:
+      - 'scripts/ios/real-input/**'
+      - '.github/workflows/real-input.yml'
+  workflow_dispatch:
+    inputs:
+      suite:
+        description: The scenario file, a path in this repository (default is the one in run.json)
+        default: ''
+      suite_text:
+        description: Or the whole scenario file as text, for one that is not in the repository
+        default: ''
+      builds:
+        description: The builds to compare, name=commit (default is run.json), for example old=2c5fd08 new=HEAD
+        default: ''
+      only:
+        description: Play only scenarios with one of these in their id, comma-separated
+        default: ''
+permissions:
+  contents: read
+# A newer push replaces a run that a push started. A run by hand is never cancelled.
+concurrency:
+  group: real-input-${{ github.event_name == 'push' && github.ref || github.run_id }}
+  cancel-in-progress: true
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      suite: ${{ steps.plan.outputs.suite }}
+      builds: ${{ steps.plan.outputs.builds }}
+      only: ${{ steps.plan.outputs.only }}
+      preparation: ${{ steps.plan.outputs.preparation }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Test the runner's own code
+        run: python3 -I -B -m unittest discover -s scripts/ios/real-input -p 'test_*.py'
+      - name: Check the scenario file and name the builds
+        id: plan
+        env:
+          SUITE: ${{ inputs.suite }}
+          REAL_INPUT_SUITE_TEXT: ${{ inputs.suite_text }}
+          BUILDS: ${{ inputs.builds }}
+          ONLY: ${{ inputs.only }}
+        run: python3 scripts/ios/real-input/plan.py --out plan --suite "$SUITE" --builds "$BUILDS" --only "$ONLY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: real-input-suite
+          path: plan/suite.json
+  play:
+    needs: plan
+    name: play (${{ matrix.build.name }})
+    runs-on: xcode-27
+    timeout-minutes: 110
+    strategy:
+      fail-fast: false
+      matrix:
+        build: ${{ fromJSON(needs.plan.outputs.builds) }}
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - name: Require Xcode 27.2 and iOS SDK 27.2
+        run: |
+          xcodebuild -version
+          sdk=$(xcrun --sdk iphoneos --show-sdk-version)
+          if [ "$sdk" != "27.2" ]; then
+            echo "::error::iphoneos SDK is $sdk, not 27.2; check DEVELOPER_DIR and the xcode-27 image"
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: real-input-suite
+          path: target/real-input
+      # A build of one commit never changes, so it is made once.
+      - name: The app of this commit, if it was built before
+        id: app
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/real-input-app
+          key: real-input-app-v1-${{ matrix.build.commit }}-${{ needs.plan.outputs.preparation }}-xcode-27.2
+      - name: The app's source
+        if: steps.app.outputs.cache-hit != 'true'
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.build.commit }}
+          path: target/real-input-source
+          persist-credentials: false
+      - name: Cargo cache key
+        if: steps.app.outputs.cache-hit != 'true'
+        id: cargo
+        run: echo "xcode=$({ xcodebuild -version || echo unknown; } | shasum -a 256 | cut -c1-16)" >> "$GITHUB_OUTPUT"
+      # main's simulator-smoke job saves this entry (ci.yml); it is only read here.
+      - name: Compiled dependencies of main
+        if: steps.app.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/debug/deps/
+            target/debug/build/
+            target/debug/.fingerprint/
+            target/aarch64-apple-ios/debug/deps/
+            target/aarch64-apple-ios/debug/build/
+            target/aarch64-apple-ios/debug/.fingerprint/
+            target/aarch64-apple-ios-sim/debug/deps/
+            target/aarch64-apple-ios-sim/debug/build/
+            target/aarch64-apple-ios-sim/debug/.fingerprint/
+          key: cargo-v1-${{ runner.os }}-${{ runner.arch }}-simulator-smoke-${{ hashFiles('rust-toolchain.toml') }}-xcode-${{ steps.cargo.outputs.xcode }}-${{ hashFiles('Cargo.lock') }}-${{ hashFiles('Cargo.toml', 'crates/*/Cargo.toml', '.cargo/config.toml') }}
+          restore-keys: |
+            cargo-v1-${{ runner.os }}-${{ runner.arch }}-simulator-smoke-${{ hashFiles('rust-toolchain.toml') }}-xcode-${{ steps.cargo.outputs.xcode }}-
+      - name: Build the app
+        if: steps.app.outputs.cache-hit != 'true'
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/target
+        run: |
+          python3 scripts/ios/real-input/test_build.py target/real-input-source
+          cd target/real-input-source
+          python3 "$GITHUB_WORKSPACE/scripts/guarded.py" rustup show active-toolchain
+          app=$(python3 "$GITHUB_WORKSPACE/scripts/guarded.py" bash scripts/ios/bundle.sh --package yebisu --bin yebisu | tail -1)
+          mkdir -p "$GITHUB_WORKSPACE/target/real-input-app"
+          ditto "$app" "$GITHUB_WORKSPACE/target/real-input-app/yebisu.app"
+      - name: Keep the app for the next run
+        if: steps.app.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/real-input-app
+          key: real-input-app-v1-${{ matrix.build.commit }}-${{ needs.plan.outputs.preparation }}-xcode-27.2
+      - name: Install xcodegen
+        run: brew install xcodegen
+      - name: Play the scenarios
+        env:
+          NAME: ${{ matrix.build.name }}
+          COMMIT: ${{ matrix.build.commit }}
+          ONLY: ${{ needs.plan.outputs.only }}
+        run: >-
+          python3 -u scripts/guarded.py python3 -u scripts/ios/real-input/run.py --app target/real-input-app/yebisu.app
+          --build "$NAME" --commit "$COMMIT" --suite target/real-input/suite.json --only "$ONLY" --minutes 55
+          --out target/real-input/evidence
+      - name: Upload the evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: real-input-${{ matrix.build.name }}
+          path: |
+            target/real-input/evidence/
+            target/disk.log
+  table:
+    needs: [plan, play]
+    if: always() && needs.plan.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: One table for all builds
+        run: |
+          python3 scripts/ios/real-input/table.py --suite artifacts/real-input-suite/suite.json --out table \
+            artifacts/real-input-*/real-input/evidence/results.json \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: real-input-table
+          path: table/

@@ -753,12 +753,9 @@ inside a marked Japanese/emoji clause, then replace another partial span: the
 remaining marked span stays uncommitted and Escape cancels it without closing
 search. Repeat with a nonzero mark offset and inspect candidate bounds.
 
-The leased mutation batch is `just guarded python3 scripts/ios/p13-mutate.py
-<new-evidence-directory> --expected-head <exact-head>`. It removes D1-D4 fixes
-one at a time, requires each named runtime assertion to fail, restores bytes,
-and requires the same targeted test to pass. Compile failures do not qualify
-as runtime negative controls. Both host tests and iOS Simulator graph must
-compile before acceptance. Delayed wrong-boot socket replies with colliding
+The host tests in `crates/yebisu/src/find/` hold D1 to D6; what a key or a
+composition does is the input core's, and `scripts/input-mutations.py` removes
+its rules one at a time. Delayed wrong-boot socket replies with colliding
 connection IDs and an offscreen source-text match/scroll must also be observed.
 
 For D4, start with `pre:変😀中:post`, marked UTF-16 range `4..8` and selected
@@ -877,9 +874,9 @@ then start the next. Record device model, iPadOS version and the main SHA.
    becomes a rail and the terminal keeps at least 8 rows on the 13-inch screen.
 3. Search: in every state (no hardware keyboard, after a hardware key,
    Herdr 1 and Herdr 2) the sidebar header has the magnifier (`Search spaces
-   and agents`). Tapping it opens the native search panel (issue #138; the
-   steps are in "Sidebar search (#138)" below); the magnifier itself never
-   takes keys, and keys typed into the panel never reach the terminal.
+   and agents`). Tapping it opens the search panel (issue #138; the steps are
+   in "Sidebar search (#138)" below); keys typed into the panel never reach
+   the terminal.
 4. Terminal input after the tap: the terminal does not stay at `Text input
    paused · tap terminal to type`, and ⌘B, hiding the sidebar and narrow
    Split View change nothing about where keys go.
@@ -928,10 +925,10 @@ source and the paths, not of real IME behavior.
 | D10 | Paste a word copied on the Mac into the field (⌘V and the edit menu, Universal Clipboard) | Into the field; nothing reaches the terminal |
 | D11 | Dictate into the field | Into the field; nothing reaches the terminal |
 | D12 | Convert with a Korean or Chinese input source | Into the field; nothing reaches the terminal |
-| D13 | Tap the magnifier while composing Japanese in the terminal | That text is not sent; the next input after closing arrives once |
-| D14 | Leave for another app and return; with Stage Manager open two windows and search in one | The field stays first responder; the other window's terminal types normally |
-| D15 | ⌘B, ⌘F, ⌘W while open | Nothing happens; ⌘A, ⌘C, ⌘V work in the field |
-| D16 | Open in Slide Over or a 1/3 split (below 352 pt); swipe it down, then open it again and let a swipe go halfway | A sheet; the field stays visible with the keyboard up; swipe down closes it and keeps the filter; the abandoned swipe leaves it up |
+| D13 | Tap the magnifier while composing Japanese in the terminal | That text goes to the terminal once; the next input after closing arrives once |
+| D14 | Leave for another app and return; with Stage Manager open two windows and search in one | The field keeps the cursor; the other window's terminal types normally |
+| D15 | ⌘B, ⌘F, ⌘W while open, then ⌘, and Escape | Nothing happens; ⌘A, ⌘C, ⌘V work in the field; Settings opens over the panel and gives the field back |
+| D16 | Open in Slide Over or a 1/3 split (below 352 pt), then tap above it | A sheet; the field stays visible with the keyboard up; the tap closes it and keeps the filter |
 | D17 | Disconnect a host, then tap its result | The panel stays and shows "This space is no longer available." |
 
 

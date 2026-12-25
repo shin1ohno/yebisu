@@ -54,20 +54,15 @@ type Set = fn(&mut Smoke, bool);
 fn each_state_gate_refuses_alone(cx: &mut TestAppContext) {
     let (view, cx, _wire) = connected(cx, "touch-gate-state");
     let at = cell(&view, cx, 10, 5);
-    let cases: [(&str, Set); 2] = [
-        ("size hold", |this, on| {
-            this.terminal.input.hold_for_size(on)
-        }),
-        ("no stamp", |this, on| {
-            // Select turned on while suspended: Select is on, the stamp is
-            // not, and the destination stays ready.
-            this.terminal.reconnect.suspended = on;
-            this.sync_handoff();
-            if on {
-                this.toggle_selection();
-            }
-        }),
-    ];
+    let cases: [(&str, Set); 1] = [("no stamp", |this, on| {
+        // Select turned on while suspended: Select is on, the stamp is
+        // not, and the destination stays ready.
+        this.terminal.reconnect.suspended = on;
+        this.sync_handoff();
+        if on {
+            this.toggle_selection();
+        }
+    })];
     for (name, set) in cases {
         select_on(&view, cx);
         assert!(claims(&view, cx, at), "{name}: positive control");
@@ -109,7 +104,7 @@ fn each_state_gate_refuses_alone(cx: &mut TestAppContext) {
 #[gpui::test]
 fn sheets_find_and_palette_keep_their_touches(cx: &mut TestAppContext) {
     let cases: [(&str, Set); 2] = [
-        ("find paused", |this, on| this.find_handoff.paused = on),
+        ("sheet", |this, on| this.settings_modal = on),
         ("navigating", |this, on| {
             this.terminal.navigating = on.then(|| crate::board::Navigation {
                 boot: "boot-v1".into(),

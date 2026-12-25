@@ -3,55 +3,18 @@ use crate::{
     layout::Size,
     mock_peer,
     shell::{add_host::SheetMode, fit},
-    terminal::InputTarget,
 };
 use gpui::{
-    AnyWindowHandle, App, ClipboardItem, Edges, EntityInputHandler, Global, TestAppContext,
-    VisualTestContext, WindowInsets, size,
+    ClipboardItem, Edges, EntityInputHandler, Modifiers, TestAppContext, VisualTestContext,
+    WindowInsets, size,
 };
 use sheprd_client::protocol::{ClientKeyCode, ClientKeyKind, ClientMessage, ClientPaneInputEvent};
 use std::time::{Duration, Instant};
 
-#[derive(Default)]
-struct Dismissals(std::cell::RefCell<Vec<AnyWindowHandle>>);
+use super::dismissals::{assert_dismissals, record_dismissals};
 
-impl Global for Dismissals {}
-
-// GPUI's test platform keeps its dismissal counter private to the crate.
-pub(super) fn observe_dismissal(dismiss: fn(&Window), cx: &App) -> impl FnOnce(&Window) + '_ {
-    move |window| {
-        dismiss(window);
-        if let Some(dismissals) = cx.try_global::<Dismissals>() {
-            dismissals.0.borrow_mut().push(window.window_handle());
-        }
-    }
-}
-
-fn record_dismissals(cx: &mut VisualTestContext) -> AnyWindowHandle {
-    cx.update(|window, app| {
-        app.set_global(Dismissals::default());
-        window.window_handle()
-    })
-}
-
-fn assert_dismissals(cx: &mut VisualTestContext, expected: &[AnyWindowHandle]) {
-    cx.update(|_, app| assert_eq!(app.global::<Dismissals>().0.borrow().as_slice(), expected));
-}
-
-fn destination() -> Destination {
-    Destination {
-        generation: 1,
-        epoch: 0,
-        boot: "boot".into(),
-        target: InputTarget::Pane("w1:p1".into()),
-    }
-}
-
-fn commit(text: &str) -> GeneratedInput {
-    GeneratedInput {
-        destination: destination(),
-        event: ClientPaneInputEvent::TextCommit(text.into()),
-    }
+fn commit(text: &str) -> ClientPaneInputEvent {
+    ClientPaneInputEvent::TextCommit(text.into())
 }
 
 fn down(code: ClientKeyCode, modifiers: u8) -> ClientPaneInputEvent {
@@ -65,70 +28,6 @@ fn down(code: ClientKeyCode, modifiers: u8) -> ClientPaneInputEvent {
         tracks_release: false,
         physical_key_id: None,
         windows_record: None,
-    }
-}
-
-#[test]
-fn latch_applies_to_one_scalar_and_emits_a_balanced_report_all_pair() {
-    let mut state = State::default();
-    for action in [Action::Control, Action::Alt] {
-        state.toggle(action, destination());
-        assert!(state.pressed(action, Some(&destination())));
-    }
-    assert_eq!(
-        apply_latch(&mut state, commit("かな"), true),
-        [Some(commit("かな")), None]
-    );
-    assert!(state.is_armed());
-    let [Some(press), Some(release)] = apply_latch(&mut state, commit("a"), true) else {
-        panic!("both keyboard events should reach the same destination");
-    };
-    for (event, expected_kind) in [
-        (press, ClientKeyKind::Press),
-        (release, ClientKeyKind::Release),
-    ] {
-        assert!(matches!(event.event, ClientPaneInputEvent::Key {
-            code: ClientKeyCode::Char('a'), modifiers: 6, kind, tracks_release: true, ..
-        } if kind == expected_kind));
-        assert_eq!(event.destination, destination());
-    }
-    assert!(!state.is_armed());
-    assert_eq!(
-        apply_latch(&mut state, commit("b"), false),
-        [Some(commit("b")), None]
-    );
-}
-
-#[test]
-fn toggling_twice_and_switching_destination_both_clear_the_latch() {
-    let mut state = State::default();
-    state.toggle(Action::Alt, destination());
-    state.toggle(Action::Alt, destination());
-    assert!(!state.is_armed());
-    let mut other = destination();
-    other.epoch += 1;
-    state.toggle(Action::Control, other);
-    assert_eq!(
-        apply_latch(&mut state, commit("x"), false),
-        [Some(commit("x")), None]
-    );
-    assert!(!state.is_armed());
-}
-
-#[test]
-fn a_committed_control_character_consumes_the_latch_without_reencoding() {
-    for (modifier, text) in [(Action::Control, "\n"), (Action::Alt, "\t")] {
-        let mut state = State::default();
-        state.toggle(modifier, destination());
-        assert_eq!(
-            apply_latch(&mut state, commit(text), true),
-            [Some(commit(text)), None]
-        );
-        assert_eq!(
-            apply_latch(&mut state, commit("a"), true),
-            [Some(commit("a")), None]
-        );
-        assert!(!state.is_armed());
     }
 }
 
@@ -473,8 +372,8 @@ pub(super) fn wait_for_terminal(view: &gpui::Entity<Smoke>, cx: &mut VisualTestC
     let deadline = Instant::now() + Duration::from_secs(5);
     while !view.update(cx, |app, cx| {
         app.poll_terminal(cx);
-        app.refresh_terminal_input();
-        app.terminal.input.ready && !app.row_tabs().is_empty()
+        app.sync_input(None, cx);
+        app.typing_is_live() && !app.row_tabs().is_empty()
     }) {
         assert!(
             Instant::now() < deadline,
@@ -681,7 +580,7 @@ fn taps_use_semantic_input_on_the_current_peer(cx: &mut TestAppContext) {
     float_keyboard(&view, cx);
     wait_for_terminal(&view, cx);
     cx.update(|window, app| {
-        view.update(app, |view, cx| view.terminal_focus.focus(window, cx));
+        view.update(app, |view, cx| view.input_port.focus.focus(window, cx));
     });
     cx.run_until_parked();
     for (name, code) in [("esc", ClientKeyCode::Esc), ("tab", ClientKeyCode::Tab)] {
@@ -717,20 +616,20 @@ fn taps_use_semantic_input_on_the_current_peer(cx: &mut TestAppContext) {
         ("minus", "-"),
     ] {
         press_row_key(&view, cx, name);
-        assert_eq!(received(&replies), commit(text).event, "{name}");
+        assert_eq!(received(&replies), commit(text), "{name}");
     }
     press_row_key(&view, cx, "ctrl");
     press_row_key(&view, cx, "alt");
     press_row_key(&view, cx, "slash");
     assert_eq!(received(&replies), down(ClientKeyCode::Char('/'), 6));
     press_row_key(&view, cx, "minus");
-    assert_eq!(received(&replies), commit("-").event);
+    assert_eq!(received(&replies), commit("-"));
 
     press_row_key(&view, cx, "ctrl");
     cx.simulate_input("c");
     assert_eq!(received(&replies), down(ClientKeyCode::Char('c'), 2));
     cx.simulate_input("a");
-    assert_eq!(received(&replies), commit("a").event);
+    assert_eq!(received(&replies), commit("a"));
 
     press_row_key(&view, cx, "ctrl");
     cx.update(|window, app| {
@@ -738,9 +637,9 @@ fn taps_use_semantic_input_on_the_current_peer(cx: &mut TestAppContext) {
             app.replace_text_in_range(None, "\n", window, cx);
         });
     });
-    assert_eq!(received(&replies), commit("\n").event);
+    assert_eq!(received(&replies), commit("\n"));
     cx.simulate_input("a");
-    assert_eq!(received(&replies), commit("a").event);
+    assert_eq!(received(&replies), commit("a"));
 
     cx.write_to_clipboard(ClipboardItem::new_string("key band paste".into()));
     press_row_key(&view, cx, "paste");
@@ -751,11 +650,11 @@ fn taps_use_semantic_input_on_the_current_peer(cx: &mut TestAppContext) {
     );
 
     press_row_key(&view, cx, "alt");
-    assert!(view.update(cx, |app, _| app.shell.frame.key_band.is_armed()));
+    assert!(view.update(cx, |app, _| !app.input_port.core.latch().is_empty()));
     let window = record_dismissals(cx);
     press_row_key(&view, cx, "hide");
     assert_dismissals(cx, &[window]);
-    assert!(!view.update(cx, |app, _| app.shell.frame.key_band.is_armed()));
+    assert!(view.update(cx, |app, _| app.input_port.core.latch().is_empty()));
 }
 
 #[gpui::test]
@@ -767,10 +666,9 @@ fn hide_dismisses_the_keyboard_over_settings(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn hide_dismisses_the_keyboard_over_add_host(cx: &mut TestAppContext) {
-    hide_over_sheet(cx, "hosts-overlay", |app, window, cx| {
+    hide_over_sheet(cx, "hosts-overlay", |app, _, cx| {
         app.open_hosts(cx);
         app.shell.hosts_sheet.open_add(SheetMode::Add, "");
-        app.hand_keys_to_sheet(window, cx);
     });
 }
 
@@ -806,14 +704,13 @@ fn hide_over_sheet(
     cx.update(|window, app| {
         view.update(app, |app, cx| {
             assert!(app.input_modal());
-            app.shell
-                .frame
-                .key_band
-                .toggle(Action::Control, destination());
+            // Every other key is the terminal's, and it has no cursor.
+            app.press_key_band(Action::Control, window, cx);
             app.press_key_band(Action::Key("tab"), window, cx);
-            assert!(app.shell.frame.key_band.is_armed());
             app.press_key_band(Action::Paste, window, cx);
-            assert!(app.shell.frame.key_band.is_armed());
+            assert!(app.input_port.core.latch().is_empty());
+            assert!(!app.typing_waits());
+            assert_eq!(app.input_port.pastes.clipboard_reads, 0);
         });
     });
     assert_dismissals(cx, &[]);
@@ -821,7 +718,6 @@ fn hide_over_sheet(
     assert_dismissals(cx, &[window]);
     view.update(cx, |app, _| {
         assert!(app.input_modal());
-        assert!(!app.shell.frame.key_band.is_armed());
     });
 }
 
@@ -863,12 +759,10 @@ fn the_key_band_ignores_vertical_swipes(cx: &mut TestAppContext) {
     );
 }
 
-/// While the native search panel is up (issue #138), a band press that began
-/// on the old layout changes nothing: Hide dismisses no keyboard and keeps
-/// the latch, and a key sends no input.
+/// While the search panel is up (issue #138), its field has the keys: a band
+/// press that began on the old layout is one there, never at the terminal.
 #[gpui::test]
-fn band_presses_while_search_is_open_change_nothing(cx: &mut TestAppContext) {
-    use crate::shell::search::{SearchEvent, tests::fake::RecordedSearch};
+fn band_presses_while_search_is_open_are_the_panels(cx: &mut TestAppContext) {
     let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
     cx.simulate_resize(size(px(1376.), px(1032.)));
     let (client, replies) =
@@ -876,15 +770,6 @@ fn band_presses_while_search_is_open_change_nothing(cx: &mut TestAppContext) {
     view.update(cx, |app, _| install(app, client));
     wait_for_terminal(&view, cx);
     float_keyboard(&view, cx);
-    cx.update(|window, app| {
-        view.update(app, |view, cx| view.terminal_focus.focus(window, cx));
-    });
-    cx.run_until_parked();
-    let fake = RecordedSearch::default();
-    let presenter = fake.clone();
-    view.update(cx, |app, _| {
-        app.shell.search.set_presenter(Box::new(presenter))
-    });
     record_dismissals(cx);
     cx.update(|window, app| {
         view.update(app, |app, cx| {
@@ -892,7 +777,6 @@ fn band_presses_while_search_is_open_change_nothing(cx: &mut TestAppContext) {
             app.open_sidebar_search(anchor, window, cx);
         });
     });
-    fake.push(SearchEvent::Opened);
     cx.run_until_parked();
     assert!(
         view.update(cx, |app, _| app.search_open()),
@@ -900,16 +784,8 @@ fn band_presses_while_search_is_open_change_nothing(cx: &mut TestAppContext) {
     );
     cx.update(|window, app| {
         view.update(app, |app, cx| {
-            app.shell
-                .frame
-                .key_band
-                .toggle(Action::Control, destination());
-            app.press_key_band(Action::Hide, window, cx);
-            assert!(
-                app.shell.frame.key_band.is_armed(),
-                "Hide acted while the panel was up"
-            );
             app.press_key_band(Action::Key("escape"), window, cx);
+            assert!(!app.search_open(), "Escape is not the panel's");
         });
     });
     cx.run_until_parked();

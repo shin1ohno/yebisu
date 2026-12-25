@@ -1,13 +1,10 @@
 //! Breadth-first search over every step in every state, until no new state
 //! appears. The first path to a fault is therefore a shortest one.
-use std::{
-    collections::{HashMap, HashSet, hash_map::DefaultHasher},
-    hash::{Hash, Hasher},
-    sync::Mutex,
-};
+use std::{collections::HashMap, sync::Mutex};
 
 use crate::{
     app::{App, Surface},
+    canon::{Seen, hash},
     ghost::Fault,
     machine::Machine,
     sim::{Event, Sim},
@@ -23,10 +20,17 @@ pub enum Group {
     Held,
     /// Return, Escape, Delete, arrows, Control chords.
     Keys,
+    /// Tab and a function key.
+    Others,
     /// The program asks for key releases from the start, and can change its
     /// mind.
     Releases,
+    /// A dead key, and a quote that is none.
     Accent,
+    /// Option is Alt, and Option-b.
+    Option,
+    /// The app's prefix key.
+    Prefix,
     /// An input source that composes.
     Compose,
     /// Korean, which UIKit does not mark.
@@ -45,14 +49,19 @@ pub enum Group {
     Host,
     /// Disconnect, redial, background, another host.
     Connection,
+    /// The hardware keyboard goes away and comes back.
+    Keyboard,
 }
 
 impl Group {
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 18] = [
         Self::Held,
         Self::Keys,
+        Self::Others,
         Self::Releases,
         Self::Accent,
+        Self::Option,
+        Self::Prefix,
         Self::Compose,
         Self::Korean,
         Self::Soft,
@@ -63,6 +72,7 @@ impl Group {
         Self::Switch,
         Self::Host,
         Self::Connection,
+        Self::Keyboard,
     ];
     /// The group a step belongs to; `None` is in every search.
     pub fn of(step: Step) -> Option<Self> {
@@ -76,8 +86,12 @@ impl Group {
                 | Key::Interrupt
                 | Key::Control,
             ) => Self::Keys,
+            Step::Press(Key::Tab | Key::Function) => Self::Others,
             Step::ReportAll => Self::Releases,
-            Step::Press(Key::Accent) => Self::Accent,
+            Step::Detach | Step::Attach => Self::Keyboard,
+            Step::Press(Key::Accent | Key::Quote) => Self::Accent,
+            Step::Press(Key::Option) => Self::Option,
+            Step::Press(Key::Prefix) => Self::Prefix,
             Step::SwitchSource
             | Step::Accept
             | Step::AcceptTwice
@@ -124,8 +138,18 @@ impl Scope {
         let mut app = self.app.clone();
         app.report_all |= self.groups.contains(&Group::Releases);
         app.reported |= app.report_all;
+        app.option_is_alt |= self.groups.contains(&Group::Option);
         Sim::new(app, self.timing)
     }
+    /// A letter can still be down as another key is pressed. Any other two keys
+    /// at once are for the searches that hold keys or look at releases.
+    pub(crate) fn has_a_finger<M: Machine>(&self, sim: &Sim<M>, step: Step) -> bool {
+        let holds = [Group::Held, Group::Releases];
+        !matches!(step, Step::Press(_))
+            || holds.iter().any(|group| self.groups.contains(group))
+            || sim.uikit.down.iter().all(|down| down.key.is_letter())
+    }
+
     pub(crate) fn allows(&self, step: Step) -> bool {
         let opens = match step {
             Step::TapOpen(surface) | Step::Press(Key::Open(surface)) => {
@@ -153,12 +177,6 @@ pub struct Found {
     pub layers: Vec<usize>,
 }
 
-fn hash(value: &impl Hash) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    value.hash(&mut hasher);
-    hasher.finish()
-}
-
 struct Node<M> {
     sim: Sim<M>,
     index: usize,
@@ -172,22 +190,25 @@ struct Share<M> {
     steps: usize,
 }
 
-fn expand<M: Machine + Sync>(nodes: &[Node<M>], seen: &[HashSet<u64>], scope: &Scope) -> Share<M> {
+fn expand<M: Machine + Sync>(nodes: &[Node<M>], seen: &[Seen], scope: &Scope) -> Share<M> {
     let mut share = Share {
         new: Vec::new(),
         faults: Vec::new(),
         kinds: HashMap::new(),
         steps: 0,
     };
-    let mut local = HashSet::new();
+    let mut local = Seen::default();
     for node in nodes {
-        for fault in node.sim.probe() {
-            share.faults.push((fault, node.index, None));
-        }
-        for step in node.sim.steps() {
-            if !scope.allows(step) {
-                continue;
+        let mut steps = node.sim.steps();
+        steps.retain(|step| scope.allows(*step) && scope.has_a_finger(&node.sim, *step));
+        // Where time alone leads on, the state it leads to is probed.
+        let on = node.sim.settling();
+        if !on.is_some_and(|step| steps.contains(&step) && leads_on(&node.sim, step)) {
+            for fault in node.sim.probe() {
+                share.faults.push((fault, node.index, None));
             }
+        }
+        for step in steps {
             let mut sim = node.sim.clone();
             share.steps += 1;
             *share.kinds.entry(step.kind()).or_default() += 1;
@@ -211,11 +232,18 @@ fn expand<M: Machine + Sync>(nodes: &[Node<M>], seen: &[HashSet<u64>], scope: &S
     share
 }
 
+/// Whether `step` makes another state of it.
+fn leads_on<M: Machine>(sim: &Sim<M>, step: Step) -> bool {
+    let mut next = sim.clone();
+    next.apply(step);
+    hash(&next) != hash(sim)
+}
+
 const SHARDS: usize = 64;
 
 pub fn explore<M: Machine + Sync>(scope: &Scope, threads: usize) -> Found {
     let mut found = Found::default();
-    let mut seen = vec![HashSet::new(); SHARDS];
+    let mut seen = vec![Seen::default(); SHARDS];
     // Parent and step of every state, to spell out a path.
     let mut from: Vec<(usize, Option<Step>)> = vec![(0, None)];
     let start = scope.start::<M>();

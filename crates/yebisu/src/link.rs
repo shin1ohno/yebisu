@@ -1,8 +1,12 @@
 //! One reader per connection; reconnect replaces all mailboxes before starting.
-use crate::live::Live;
-use sheprd_client::{Client, ClientEvent, ClientHandle};
+use crate::{
+    input_target::{Backlog, Reach, Refusals, Target},
+    live::Live,
+    terminal::InputTarget,
+};
+use sheprd_client::{Client, ClientEvent, ClientHandle, SendError, protocol::ClientPaneInputEvent};
 use std::sync::{
-    Arc, Mutex, OnceLock, TryLockError,
+    Arc, Mutex, OnceLock, PoisonError, TryLockError,
     atomic::{AtomicBool, AtomicU64, Ordering},
 };
 use std::thread::JoinHandle;
@@ -28,6 +32,13 @@ pub(crate) struct Link {
     pub inbox: Arc<Mutex<Live>>,
     /// The inbox's `Live::published_epoch`; replaced with it on every pause.
     published_epoch: Arc<AtomicU64>,
+    /// The inbox's `Live::published_reach`, likewise.
+    published_reach: Arc<Mutex<Reach>>,
+    backlog: Backlog,
+    /// Input accepted by `send_to` that could not be sent after all.
+    pub refused: Refusals,
+    /// A dial was allowed and has not ended.
+    dialing: bool,
     pub drained: Arc<AtomicBool>,
     pub handle: Option<ClientHandle>,
     /// `check_liveness` calls that reached a handle.
@@ -42,6 +53,10 @@ impl Default for Link {
             generation: 0,
             stop_reason: live.version_mismatch.clone(),
             published_epoch: live.published_epoch.clone(),
+            published_reach: live.published_reach.clone(),
+            backlog: Backlog::default(),
+            refused: Refusals::default(),
+            dialing: false,
             reader: None,
             retired_readers: Vec::new(),
             #[cfg(test)]
@@ -83,10 +98,13 @@ impl Link {
         if let Some(reader) = self.reader.take() {
             self.retired_readers.push(reader);
         } // Never join on the UI thread.
+        self.refuse_backlog();
+        self.dialing = false;
         self.generation = next_generation();
         let mut live = Live::default();
         live.version_mismatch = self.stop_reason.clone();
         self.published_epoch = live.published_epoch.clone();
+        self.published_reach = live.published_reach.clone();
         live.status = "Connecting…".into();
         live.dirty = true;
         self.inbox = Arc::new(Mutex::new(live));
@@ -108,7 +126,9 @@ impl Link {
             return None;
         }
         crate::diagnostics::record("connecting");
-        Some(self.reset())
+        let generation = self.reset();
+        self.dialing = true;
+        Some(generation)
     }
     pub fn install(&mut self, generation: u64, result: crate::Result<Client>) {
         if generation != self.generation {
@@ -117,6 +137,7 @@ impl Link {
             }
             return;
         }
+        self.dialing = false;
         match result {
             Err(e) => self.startup_failed(e.to_string()),
             Ok(client) => {
@@ -208,101 +229,79 @@ impl Drop for Link {
     }
 }
 
-/// P4 input queue: a bounded FIFO tied to a boot and Pane/Popup, never replayed.
-#[allow(dead_code)]
-pub(crate) struct HeldInput {
-    pub boot: String,
-    pub target: crate::terminal::InputTarget,
-    fifo: std::collections::VecDeque<sheprd_client::protocol::ClientPaneInputEvent>,
-}
-#[allow(dead_code)]
-impl HeldInput {
-    pub fn new(boot: String, target: crate::terminal::InputTarget) -> Self {
-        Self {
-            boot,
-            target,
-            fifo: Default::default(),
-        }
-    }
-    pub fn push(&mut self, event: sheprd_client::protocol::ClientPaneInputEvent) -> bool {
-        if self.fifo.len() >= 64 {
-            return false;
-        }
-        self.fifo.push_back(event);
-        true
-    }
-    pub fn is_empty(&self) -> bool {
-        self.fifo.is_empty()
-    }
-    pub fn pop(
-        &mut self,
-        boot: &str,
-        target: &crate::terminal::InputTarget,
-    ) -> Option<sheprd_client::protocol::ClientPaneInputEvent> {
-        if self.boot != boot || &self.target != target {
-            self.fifo.clear();
-            return None;
-        }
-        self.fifo.pop_front()
-    }
-}
-
 impl Link {
-    /// Recheck the reader's state at enqueue time, not only a UI polling copy.
+    /// Hands `event` to `target` if this connection has that terminal, shown
+    /// or not: the wire names the pane. What the connection has no room for
+    /// yet stays in order here (`pump`).
     ///
-    /// When the reader is publishing, the mailbox is busy. Input must not wait
-    /// for it: a request sent meanwhile goes straight to the ordered writer
-    /// and would overtake the input (P13 D5). `Live::apply` advances
-    /// `input_epoch` and publishes it whenever the destination changes, so an
-    /// equal published epoch means the newest completed publication still has
-    /// this destination. Sending then orders the input before the publication
-    /// in progress, exactly as winning the `try_lock` an instant earlier would.
-    pub(crate) fn send_verified(
-        &self,
-        destination: &crate::terminal_input::Destination,
-        event: sheprd_client::protocol::ClientPaneInputEvent,
+    /// The reader can hold the mailbox. Input must not wait for it, or a
+    /// request sent meanwhile would overtake it on the ordered writer
+    /// (P13 D5); the newest state the reader completed answers instead.
+    pub(crate) fn send_to(
+        &mut self,
+        target: &Target,
+        event: ClientPaneInputEvent,
     ) -> crate::Result<()> {
-        let changed = || {
-            Err(crate::Error::Ssh(
-                "Input target changed; input discarded".into(),
-            ))
-        };
-        let _live = match self.inbox.try_lock() {
-            Ok(live) => {
-                if crate::terminal_input::destination(&live, self.generation).as_ref()
-                    != Some(destination)
-                {
-                    return changed();
+        if self.handle.is_none() || !self.reaches(target) {
+            return Err(crate::Error::InputGone);
+        }
+        if !self.backlog.push(target, event) {
+            return Err(crate::Error::InputQueue);
+        }
+        self.pump();
+        Ok(())
+    }
+
+    /// Sends what waits, as far as the connection has room for it.
+    pub(crate) fn pump(&mut self) {
+        while let Some(batch) = self.backlog.front() {
+            let sent = match &self.handle {
+                Some(handle) if self.reaches(&batch.target) => {
+                    let (boot, events) = (&batch.target.boot, batch.events.iter().cloned());
+                    match &batch.target.target {
+                        InputTarget::Pane(id) => handle.send_input(boot, id, events),
+                        InputTarget::Popup(id) => handle.send_popup_input(boot, id, events),
+                    }
                 }
-                Some(live)
-            }
-            Err(TryLockError::WouldBlock) => {
-                if destination.generation != self.generation
-                    || self.published_epoch.load(Ordering::Acquire) != destination.epoch
-                {
-                    return changed();
-                }
-                None
-            }
-            Err(TryLockError::Poisoned(_)) => {
-                return Err(crate::Error::Ssh(
-                    "Input state busy; input discarded".into(),
-                ));
-            }
-        };
-        let handle = self
-            .handle
-            .as_ref()
-            .ok_or_else(|| crate::Error::Ssh("Disconnected; input discarded".into()))?;
-        match &destination.target {
-            crate::terminal::InputTarget::Pane(id) => {
-                handle.send_input(&destination.boot, id, [event])
-            }
-            crate::terminal::InputTarget::Popup(id) => {
-                handle.send_popup_input(&destination.boot, id, [event])
+                _ => Err(SendError::Disconnected),
+            };
+            match sent {
+                Ok(()) => drop(self.backlog.pop()),
+                Err(SendError::Full) => return,
+                Err(_) => self.refuse_front(),
             }
         }
-        .map_err(|e| crate::Error::Ssh(e.to_string()))
+    }
+
+    fn refuse_front(&mut self) {
+        for event in self.backlog.pop().into_iter().flat_map(|b| b.events) {
+            if crate::input_target::typed(&event) {
+                self.refused.note(yebisu_input::Why::TerminalGone);
+            }
+        }
+    }
+    fn refuse_backlog(&mut self) {
+        while self.backlog.front().is_some() {
+            self.refuse_front();
+        }
+    }
+
+    fn reaches(&self, target: &Target) -> bool {
+        target.generation == self.generation
+            && match self.inbox.try_lock() {
+                Ok(live) => Reach::of(&live).holds(target),
+                Err(TryLockError::WouldBlock) => self
+                    .published_reach
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .holds(target),
+                Err(TryLockError::Poisoned(_)) => false,
+            }
+    }
+
+    /// A dial or a connection whose reader still runs.
+    pub(crate) fn coming(&self) -> bool {
+        self.dialing || (self.handle.is_some() && !self.drained.load(Ordering::Acquire))
     }
 
     /// Wheel input for `pane`, which need not be the focused pane. The
@@ -311,8 +310,8 @@ impl Link {
     pub(crate) fn send_wheel(
         &self,
         destination: &crate::terminal_input::Destination,
-        pane: &crate::terminal::InputTarget,
-        events: Vec<sheprd_client::protocol::ClientPaneInputEvent>,
+        pane: &InputTarget,
+        events: Vec<ClientPaneInputEvent>,
     ) -> crate::Result<()> {
         let changed = || {
             Err(crate::Error::Ssh(
@@ -327,11 +326,11 @@ impl Link {
                     return changed();
                 }
                 let listed = match pane {
-                    crate::terminal::InputTarget::Pane(id) => live
+                    InputTarget::Pane(id) => live
                         .surface
                         .as_ref()
                         .is_some_and(|surface| surface.panes.iter().any(|p| &p.pane_id == id)),
-                    crate::terminal::InputTarget::Popup(_) => pane == &destination.target,
+                    InputTarget::Popup(_) => pane == &destination.target,
                 };
                 if !listed {
                     return changed();
@@ -357,12 +356,8 @@ impl Link {
             .as_ref()
             .ok_or_else(|| crate::Error::Ssh("Disconnected; input discarded".into()))?;
         match pane {
-            crate::terminal::InputTarget::Pane(id) => {
-                handle.send_input(&destination.boot, id, events)
-            }
-            crate::terminal::InputTarget::Popup(id) => {
-                handle.send_popup_input(&destination.boot, id, events)
-            }
+            InputTarget::Pane(id) => handle.send_input(&destination.boot, id, events),
+            InputTarget::Popup(id) => handle.send_popup_input(&destination.boot, id, events),
         }
         .map_err(|e| crate::Error::Ssh(e.to_string()))
     }

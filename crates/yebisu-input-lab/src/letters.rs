@@ -33,38 +33,70 @@ pub fn converted(text: &str) -> String {
         .collect()
 }
 
+/// `text` without its last letter.
+pub fn but_last(text: &str) -> &str {
+    let mut chars = text.chars();
+    chars.next_back();
+    chars.as_str()
+}
+
 /// Marked text: the input source converted all but the last letter.
 pub fn marked(text: &str) -> String {
-    let last = text.chars().next_back().map_or(0, char::len_utf8);
-    let (before, last) = text.split_at(text.len() - last);
-    converted(before) + last
+    let before = but_last(text);
+    converted(before) + &text[before.len()..]
 }
+
+/// The consonants that the letters 1 to 4 begin a syllable with, and which of
+/// the first consonants of a syllable they are. As its second letter they are
+/// the first four vowels.
+const FIRST: [(char, u32); 4] = [('ㄱ', 0), ('ㄴ', 2), ('ㄷ', 3), ('ㄹ', 5)];
+const VOWELS: u32 = 28;
+const FIRSTS: u32 = 588;
 
 /// One syllable of up to two letters.
 pub fn syllable(letters: &str) -> String {
-    let code = letters
-        .chars()
-        .rev()
-        .try_fold(0, |code, char| Some(code * 5 + number(char)?));
-    code.and_then(|code| char::from_u32(HANGUL + code))
-        .map_or_else(|| letters.into(), String::from)
+    let mut digits = letters.chars().map(number);
+    let first = digits.next().flatten().and_then(|digit| {
+        let at = usize::try_from(digit).ok()?.checked_sub(1)?;
+        FIRST.get(at)
+    });
+    let made = match (first, digits.next(), digits.next()) {
+        (Some((alone, _)), None, _) => Some(*alone),
+        (Some((_, first)), Some(Some(vowel)), None) => {
+            char::from_u32(HANGUL + first * FIRSTS + (vowel - 1) * VOWELS)
+        }
+        _ => None,
+    };
+    made.map_or_else(|| letters.into(), String::from)
+}
+
+/// The letters that made one syllable.
+fn typed(char: char) -> Option<String> {
+    let name = |at: usize| {
+        u32::try_from(at + 1)
+            .ok()
+            .and_then(|at| char::from_digit(at, 10))
+    };
+    if let Some(at) = FIRST.iter().position(|(alone, _)| *alone == char) {
+        return Some(name(at)?.into());
+    }
+    let code = u32::from(char).checked_sub(HANGUL)?;
+    let at = FIRST
+        .iter()
+        .position(|(_, first)| *first == code / FIRSTS)?;
+    let vowel = char::from_digit(code % FIRSTS / VOWELS + 1, 10)?;
+    Some([name(at)?, vowel].into_iter().collect())
 }
 
 /// The letters that made `text`.
-fn letters(text: &str) -> String {
+pub(crate) fn letters(text: &str) -> String {
     let mut letters = String::new();
     for char in text.chars() {
         let code = u32::from(char);
         if (CONVERTED + 1..=CONVERTED + 4).contains(&code) {
             letters.extend(char::from_digit(code - CONVERTED, 10));
-        } else if (HANGUL + 1..HANGUL + 25).contains(&code) {
-            let code = code - HANGUL;
-            letters.extend(char::from_digit(code % 5, 10));
-            letters.extend(
-                (code >= 5)
-                    .then(|| char::from_digit(code / 5, 10))
-                    .flatten(),
-            );
+        } else if let Some(typed) = typed(char) {
+            letters += &typed;
         } else {
             letters.push(char);
         }
@@ -76,6 +108,12 @@ fn named(outs: Vec<Out>) -> Vec<Out> {
     outs.into_iter()
         .map(|out| match out {
             Out::Send(term, Item::Text(text)) => Out::Send(term, Item::Text(letters(&text))),
+            // A letter with a modifier of the key band.
+            Out::Send(term, Item::Key(mut stroke, phase)) => {
+                stroke.key = letters(&stroke.key);
+                stroke.text = stroke.text.as_deref().map(letters);
+                Out::Send(term, Item::Key(stroke, phase))
+            }
             out => out,
         })
         .collect()
@@ -120,8 +158,8 @@ impl<M: Machine> Machine for Letters<M> {
     fn forwarded_press(&mut self, repeat: bool) -> Vec<Out> {
         named(self.0.forwarded_press(repeat))
     }
-    fn ime_press(&mut self, app: &App) -> (bool, Vec<Out>) {
-        let (first, outs) = self.0.ime_press(app);
+    fn ime_press(&mut self, app: &App, alt: bool) -> (bool, Vec<Out>) {
+        let (first, outs) = self.0.ime_press(app, alt);
         (first, named(outs))
     }
     fn insert(&mut self, app: &App, whole: bool, text: &str) -> Vec<Out> {
@@ -141,6 +179,9 @@ impl<M: Machine> Machine for Letters<M> {
     fn before_caret(&self, app: &App) -> String {
         letters(&self.0.before_caret(app))
     }
+    fn accent_waits(&self) -> bool {
+        self.0.accent_waits()
+    }
     fn waiting(&self) -> String {
         letters(&self.0.waiting())
     }
@@ -152,7 +193,7 @@ impl<M: Machine> Machine for Letters<M> {
             .rev()
             .take_while(|char| {
                 let more = found < count;
-                found += letters(&char.to_string()).len();
+                found += letters(&char.to_string()).chars().count();
                 more
             })
             .count();
@@ -190,6 +231,9 @@ impl<M: Machine> Machine for Letters<M> {
     }
     fn strict(&self) -> bool {
         self.0.strict()
+    }
+    fn has_band(&self, app: &App) -> bool {
+        self.0.has_band(app)
     }
     fn marked(&self, app: &App) -> String {
         letters(&self.0.marked(app))

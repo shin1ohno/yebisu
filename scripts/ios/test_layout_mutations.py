@@ -123,7 +123,7 @@ class LayoutMutationSelection(unittest.TestCase):
             ("crates/yebisu/src/settings_pages/tests/persistence.rs", ["l1-input-options-saved"]),
             ("crates/yebisu/src/shell/sidebar_tests/order.rs", ["l3-agents-order"]),
             ("crates/yebisu/src/shell/hosts_sheet_tests/scan.rs", ["l7-double-scan"]),
-            ("crates/yebisu/src/shell/fit_tests/too_small.rs", ["l9-no-send-too-small"]),
+            ("crates/yebisu/src/input_port/tests/terminal.rs", ["l9-no-send-too-small"]),
             ("crates/yebisu/src/palette/tests/model.rs", ["l6-catalog-filter"]),
             ("crates/yebisu/src/shell/herdr2_frame_tests/session.rs", ["l8-status-less", "l8-error-order"]),
             ("crates/yebisu/src/layout/tests.rs", ["minimum-206", "pane-mode-568", "m4-then-m3"]),
@@ -146,7 +146,7 @@ class LayoutMutationSelection(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertEqual(self.module.select([path]), expected)
         # A mock built only for tests and the Simulator is a helper too (answer 1 of task 9b300954581f4554).
-        self.assertEqual(len(self.module.select(["crates/yebisu/src/mock_peer.rs"])), 16)
+        self.assertEqual(len(self.module.select(["crates/yebisu/src/mock_peer.rs"])), 15)
 
     def test_select_prints_names_or_all(self):
         with tempfile.TemporaryDirectory() as tmp:

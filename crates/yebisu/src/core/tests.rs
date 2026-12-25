@@ -1,4 +1,5 @@
 use super::*;
+use sheprd_backend::ClientPaneInputEvent;
 
 #[test]
 fn saved_workspace_rejects_another_host() -> crate::Result<()> {
@@ -125,7 +126,7 @@ fn core_wire_receives_uikit_callbacks_for_all_input_options(cx: &mut TestAppCont
         loop {
             if view.update(cx, |this, cx| {
                 this.poll_terminal(cx);
-                this.terminal.input.ready
+                this.typing_is_live()
                     && this.handoff.stamp.is_some()
                     && this.terminal.live.keyboard_report_all == report
             }) {
@@ -137,15 +138,14 @@ fn core_wire_receives_uikit_callbacks_for_all_input_options(cx: &mut TestAppCont
         cx.write_to_clipboard(gpui::ClipboardItem::new_string("core-clipboard".into()));
         cx.update(|window, cx| {
             view.update(cx, |this, cx| {
-                this.terminal_focus.focus(window, cx);
+                this.input_port.focus.focus(window, cx);
                 this.terminal.input.options.option_alt = bits & 1 != 0;
                 this.terminal.input.options.command_control = bits & 2 != 0;
                 this.terminal.input.options.caret_anchor = bits & 4 != 0;
                 this.actions.terminal_priority = bits & 8 != 0;
-                this.refresh_terminal_input();
-                this.terminal.input.fresh_gesture();
+                this.sync_input(None, cx);
                 this.replace_and_mark_text_in_range(None, "日本語", Some(1..2), window, cx);
-                assert_eq!(this.terminal.input.composition.selected, 1..2);
+                assert_eq!(this.input_port.core.composition().selected(), 1..2);
                 this.terminal.geometry = crate::input_geometry::InputGeometry {
                     grid: gpui::Bounds::new(
                         gpui::point(gpui::px(0.), gpui::px(0.)),
@@ -188,10 +188,11 @@ fn core_wire_receives_uikit_callbacks_for_all_input_options(cx: &mut TestAppCont
                 ] {
                     let keystroke = Keystroke {
                         key: key.into(),
-                        key_char: Some(key.into()),
+                        // The layout has a character of its own for Option-X.
+                        key_char: Some(if modifiers.alt { "≈" } else { key }.into()),
                         modifiers,
                     };
-                    this.terminal_key_down(
+                    this.input_key_down(
                         &KeyDownEvent {
                             keystroke: keystroke.clone(),
                             is_held: false,
@@ -200,7 +201,7 @@ fn core_wire_receives_uikit_callbacks_for_all_input_options(cx: &mut TestAppCont
                         window,
                         cx,
                     );
-                    this.terminal_key_up(&KeyUpEvent { keystroke }, window, cx);
+                    this.input_key_up(&KeyUpEvent { keystroke }, window, cx);
                 }
                 let paste = Keystroke {
                     key: "v".into(),
@@ -210,7 +211,7 @@ fn core_wire_receives_uikit_callbacks_for_all_input_options(cx: &mut TestAppCont
                         ..Modifiers::default()
                     },
                 };
-                this.terminal_key_down(
+                this.input_key_down(
                     &KeyDownEvent {
                         keystroke: paste.clone(),
                         is_held: false,
@@ -219,18 +220,23 @@ fn core_wire_receives_uikit_callbacks_for_all_input_options(cx: &mut TestAppCont
                     window,
                     cx,
                 );
-                this.terminal_key_up(&KeyUpEvent { keystroke: paste }, window, cx);
+                this.input_key_up(&KeyUpEvent { keystroke: paste }, window, cx);
+            })
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            view.update(cx, |this, cx| {
                 // The UIKit native Paste selector is routed to this same entry,
                 // independently of Command-as-Control and shortcut priority.
                 this.start_paste(false, cx);
                 assert_eq!(
-                    this.handoff.clipboard_reads,
+                    this.input_port.pastes.clipboard_reads,
                     if bits & 10 == 10 { 1 } else { 2 }
                 );
-                let reads = this.handoff.clipboard_reads;
+                let reads = this.input_port.pastes.clipboard_reads;
                 this.start_paste(true, cx);
                 assert_eq!(
-                    this.handoff.clipboard_reads,
+                    this.input_port.pastes.clipboard_reads,
                     reads + 1,
                     "image-only acquisition checks for an image even when only text is present"
                 );
@@ -258,6 +264,8 @@ fn core_wire_receives_uikit_callbacks_for_all_input_options(cx: &mut TestAppCont
             } else {
                 b"\x1bx"
             });
+        } else {
+            expected.extend_from_slice("≈".as_bytes());
         }
         if bits & 2 != 0 {
             expected.extend_from_slice(if report {
@@ -284,7 +292,7 @@ fn core_wire_receives_uikit_callbacks_for_all_input_options(cx: &mut TestAppCont
 }
 
 #[gpui::test]
-fn split_focus_and_reattach_preserve_ids_and_reject_old_input(cx: &mut TestAppContext) {
+fn split_focus_and_reattach_preserve_ids_and_keep_input_with_its_pane(cx: &mut TestAppContext) {
     let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join(format!("../../target/core-reattach-{}", std::process::id()));
     let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
@@ -347,11 +355,19 @@ fn split_focus_and_reattach_preserve_ids_and_reject_old_input(cx: &mut TestAppCo
                 core.send(Command::Orientation)
                     .unwrap_or_else(|e| panic!("layout {e}"));
                 core.send(Command::Input(
-                    old,
-                    ClientPaneInputEvent::TextCommit("STALE".into()),
+                    old.into(),
+                    ClientPaneInputEvent::TextCommit("FIRST".into()),
                 ))
                 .unwrap_or_else(|e| panic!("input {e}"));
             });
+            // Typed for the first pane, it goes there although the split
+            // before it moved the focus.
+            assert_eq!(
+                receipts
+                    .recv_timeout(Duration::from_secs(30))
+                    .unwrap_or_else(|e| panic!("wire {e}")),
+                (1, b"FIRST".to_vec())
+            );
         }
         let deadline = Instant::now() + Duration::from_secs(30);
         loop {
@@ -373,15 +389,18 @@ fn split_focus_and_reattach_preserve_ids_and_reject_old_input(cx: &mut TestAppCo
             "split must create a distinct terminal"
         );
         assert_eq!(saved.ids[0].as_str(), "t1");
-        cx.update(|window, cx| {
-            view.update(cx, |this, cx| {
-                this.terminal_focus.focus(window, cx);
-                this.terminal.size = None;
-                this.refresh_terminal_input();
-                this.terminal.input.fresh_gesture();
-                this.replace_text_in_range(None, "PANE2", window, cx);
-            })
-        });
+        loop {
+            cx.run_until_parked();
+            if view.update(cx, |this, cx| {
+                this.poll_terminal(cx);
+                this.typing_is_live()
+            }) {
+                break;
+            }
+            assert!(Instant::now() < deadline, "no terminal to type into");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        view.update(cx, |this, cx| this.type_text("PANE2", cx));
         assert_eq!(
             receipts
                 .recv_timeout(Duration::from_secs(30))

@@ -178,15 +178,21 @@ impl<T: Clone + PartialEq, K: Keep<T>> Recorder<T, K> {
             },
         );
     }
-    pub fn toggle_latch(&mut self, mods: Mods) -> Mods {
-        self.call::<()>(
+    pub fn toggle_latch<C>(&mut self, mods: Mods) -> (Mods, Out<T, C>) {
+        let out = self.call(
             |_, _| Word::Latch(mods),
+            |core| (None, core.toggle_latch(mods).1),
+        );
+        (self.core.latch(), out)
+    }
+    pub fn keep_syllables(&mut self, word: usize) {
+        self.call::<()>(
+            |_, _| Word::Keeps(Count::new(word)),
             |core| {
-                core.toggle_latch(mods);
+                core.keep_syllables(word);
                 (None, Vec::new())
             },
         );
-        self.core.latch()
     }
     pub fn clear_latch(&mut self) {
         self.call::<()>(

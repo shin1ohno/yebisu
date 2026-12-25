@@ -19,6 +19,7 @@ use crate::{
     app::{App, Link, Name, Surface, Term},
     machine::{Machine, Out, Replaced},
     step::Step,
+    uikit::Timing,
 };
 
 mod callbacks;
@@ -27,11 +28,13 @@ mod frame;
 mod gate;
 mod keys;
 mod native;
+pub mod record;
 mod retirement;
 mod surfaces;
 mod terminal;
 mod text;
 pub mod trace;
+pub mod walks;
 
 use connection::Handoff;
 use native::Native;
@@ -84,10 +87,16 @@ struct View {
     generation: u16,
     /// What the reader published last, as the destination it names.
     published: Option<Term>,
+    /// The host named another pane and its surface has not come: the reader
+    /// drops the old one (live.rs:254-277), and there is no destination.
+    unframed: bool,
     /// The mailbox is dirty: the next poll takes it.
     dirty: bool,
     /// `size`: whether a frame asked for the window's size since the dial.
     sized: bool,
+    /// A frame asked for the size the window has now. One that does not draw
+    /// the terminal asks for none.
+    asked: bool,
     needs_focus: bool,
     restore_keys: bool,
     /// `navigating`: a Herdr 1 command waits for its answer.
@@ -101,8 +110,10 @@ impl View {
             epoch: 1,
             generation: 1,
             published: None,
+            unframed: false,
             dirty: true,
             sized: false,
+            asked: true,
             needs_focus: false,
             restore_keys: false,
             navigating: false,
@@ -155,6 +166,17 @@ pub struct Legacy {
     native: Option<Native>,
     /// `Actions::consumed`: names of keys whose press the UI took.
     consumed: BTreeSet<String>,
+    /// GPUI's `pending_keyboard_down` of the focused field: Return went down
+    /// on it, and its release is a click (gpui elements/div.rs:3081-3150).
+    clicking: Option<Focus>,
+    /// The last finished draw took text, so the software keyboard is up. A
+    /// keyboard the person put away is not known here.
+    keyboard: bool,
+    /// `App::small` as of the last call.
+    small: bool,
+    /// The window's size changed and no frame has come for it. `App::waiting`
+    /// also stands for the frame after a switch.
+    resized: bool,
     band: Band,
     /// Foreground tasks and SDK events that wait on the main queue. The lab
     /// runs one per marker (`Machine::quiet`).
@@ -175,10 +197,14 @@ impl Legacy {
         &mut self.view_mut().input
     }
 
+    fn front(&self, app: &App) -> Option<Term> {
+        app.front().filter(|_| !self.view().unframed)
+    }
+
     /// terminal_input.rs:20-39 `destination`, of the state the app shows. The
     /// reader's mailbox and the drawn copy are one here (README.md).
     fn destination(&self, app: &App) -> Option<Destination> {
-        app.front().map(|term| Destination {
+        self.front(app).map(|term| Destination {
             term,
             epoch: self.view().epoch,
         })
@@ -236,7 +262,9 @@ impl Legacy {
             return None;
         }
         if self.input().held_until_tap().is_some() {
-            return Some("Rename closed · tap terminal to type");
+            // `format!("{reason} · tap terminal to type")`; the lab has one
+            // reason (native.rs).
+            return Some("Not connected · tap terminal to type");
         }
         if self.input().requires_gesture() {
             return Some(
@@ -249,7 +277,7 @@ impl Legacy {
     }
 
     /// Where the next letter from the software keyboard goes.
-    fn place(&self) -> &'static str {
+    fn place(&self, app: &App) -> &'static str {
         if let Some(native) = &self.native {
             return if native.open() {
                 native.surface.name()
@@ -261,6 +289,8 @@ impl Legacy {
             Handler::None => "nowhere (nothing has the focus)",
             Handler::Smoke if self.hosts.is_some() => "host field",
             Handler::Smoke if self.find.is_some() => "nowhere (search is open)",
+            Handler::Smoke if self.view().navigating => "nowhere (waits for the tab)",
+            Handler::Smoke if self.front(app).is_none() => "nowhere (no terminal is shown)",
             Handler::Smoke => "terminal",
             Handler::Name => "name field",
             Handler::Port => "port field",
@@ -276,7 +306,7 @@ fn host(name: Name) -> usize {
 }
 
 impl Machine for Legacy {
-    fn new(app: &App, _: crate::uikit::Timing) -> Self {
+    fn new(app: &App, _: Timing) -> Self {
         let mut legacy = Self {
             views: [View::new(), View::new()],
             at: host(app.shown),
@@ -296,6 +326,10 @@ impl Machine for Legacy {
             handoff: Handoff::default(),
             native: None,
             consumed: BTreeSet::new(),
+            clicking: None,
+            keyboard: true,
+            small: app.small,
+            resized: app.waiting,
             band: Band::default(),
             tasks: VecDeque::new(),
         };
@@ -337,7 +371,7 @@ impl Machine for Legacy {
     }
     /// actions/herdr_keys/ime.rs:154-157 and gpui input.rs:297-300: a field
     /// that takes text lets the input source see a printable key first.
-    fn ime_press(&mut self, app: &App) -> (bool, Vec<Out>) {
+    fn ime_press(&mut self, app: &App, _: bool) -> (bool, Vec<Out>) {
         (self.accepts(app), Vec::new())
     }
     fn insert(&mut self, app: &App, whole: bool, text: &str) -> Vec<Out> {
@@ -348,6 +382,14 @@ impl Machine for Legacy {
     fn mark(&mut self, app: &App, text: &str) -> Vec<Out> {
         let mut world = Self::world(app);
         self.mark_text(text, &mut world);
+        world.out
+    }
+    fn before_caret(&self, _: &App) -> String {
+        self.text_before_caret()
+    }
+    fn erase(&mut self, app: &App, count: usize) -> Vec<Out> {
+        let mut world = Self::world(app);
+        self.erase_text(count, &mut world);
         world.out
     }
     fn band_control(&mut self, app: &App) -> Vec<Out> {
@@ -361,6 +403,11 @@ impl Machine for Legacy {
         world.out
     }
 
+    /// Nothing in 2c5fd08 tells UIKit to deliver what it holds: its task
+    /// runs on the main queue while text of a key may still be on its way.
+    fn drains(&mut self) -> bool {
+        false
+    }
     fn quiet(&mut self, app: &App, _: yebisu_input::Quiet) -> Vec<Out> {
         let mut world = Self::world(app);
         if let Some(task) = self.tasks.pop_front() {
@@ -409,6 +456,10 @@ impl Machine for Legacy {
         all
     }
 
+    fn has_band(&self, app: &App) -> bool {
+        self.band_shown(app)
+    }
+
     fn describe(&self, app: &App) -> Vec<(&'static str, String)> {
         let yes = |on: bool| if on { "yes" } else { "no" }.to_owned();
         let input = self.input();
@@ -428,7 +479,7 @@ impl Machine for Legacy {
             (Some(_), Some(_)) => "yes, keys blocked".into(),
         };
         vec![
-            ("place", self.place().into()),
+            ("place", self.place(app).into()),
             ("fence", fence.into()),
             ("find handoff", find.into()),
             ("palette retiring", retiring),

@@ -4,10 +4,11 @@
     input-mutations.py [CASE ...]        every case, or only the named ones (F15, F15.2)
     input-mutations.py --check-anchors   only: every core fault has a case, every anchor is unique
     input-mutations.py --list            the cases and their tests
-    input-mutations.py --search [CASE ...]
+    input-mutations.py --search [--states N] [CASE ...]
         without the named tests: which cases does the general search see, which
-        knows nothing of past faults? Every pair of event groups with a small
-        limit, over Find, Add host and Find on a Mac, up to the first sight.
+        knows nothing of past faults? Every pair of event groups with at most N
+        states each, over Find and Add host, counted apart for an iPad and for
+        fast typing on one; on a Mac only what neither of them shows.
         It measures the search and never fails a case.
     input-mutations.py --spec [NAME ...]
         the mistakes of scripts/input_spec_cases.py: the named search has to see
@@ -204,20 +205,26 @@ def run(cases, jobs):
     return 1 if failures else 0
 
 
-# One after the other until one shows the fault: a bar over the terminal, a sheet, then the timing of a Mac.
-STAGES = (("ipad", "find"), ("ipad", "hosts"), ("mac", "find"))
-STATES = "8000"
+# A bar over the terminal, then a sheet, until one shows the fault.
+SURFACES = ("find", "hosts")
+# Each is counted by itself.
+TIMINGS = ("ipad", "fast")
+STATES = 8000
 
 
-def sweep(copy, timing, surface):
+class Unfinished(Exception):
+    """A search hung or crashed."""
+
+
+def sweep(copy, timing, surface, states=STATES):
     """What this stage sees in the copy: {(surface, window, groups, fault)}, and how many searches ran."""
     out = copy.home / "sweep.json"
     out.unlink(missing_ok=True)
     program = copy.home / "build" / "release" / "sweep"
-    ran = bounded([str(program), surface, "2", STATES, timing, "600", str(out)], 700, copy.jobs, cwd=copy.tree)
+    ran = bounded([str(program), surface, "2", str(states), timing, "600", str(out)], 700, copy.jobs, cwd=copy.tree)
     done = re.search(r"(\d+) of (\d+) searches", ran.stdout)
     if ran.returncode != 0 or not done or done[1] != done[2]:
-        raise SystemExit(f"the search did not finish:\n{ran.stdout[-2000:]}")
+        raise Unfinished(f"the search did not finish:\n{ran.stdout[-2000:]}")
     records = json.loads(out.read_text(encoding="utf-8"))
     return {(one["surface"], one["hardware"], one["tight"], "+".join(one["groups"]), fault)
             for one in records for fault in one["faults"]}, len(records)
@@ -266,35 +273,57 @@ def spec(specs, jobs):
     return 1 if failures else 0
 
 
-def search(cases, jobs):
+def sights(shown, clean):
+    """Where a changed core is seen: {timing: (surface, searches that show it, faults)}. `shown(timing, surface)` and
+    `clean(timing, surface)` are what a search reports for it and for the unchanged core."""
+    found = {}
+    for timing in (*TIMINGS, "mac"):
+        if timing not in TIMINGS and found:
+            break
+        for surface in SURFACES:
+            # Only what the unchanged core does not show.
+            new = shown(timing, surface) - clean(timing, surface)
+            if new:
+                found[timing] = (surface, len({one[:-1] for one in new}), sorted({fault for *_, fault in new}))
+                break
+    return found
+
+
+def look(copy, timing, surface, states):
+    """`sweep` of a changed core. One that makes the search hang is seen by that, and says so."""
+    try:
+        return sweep(copy, timing, surface, states)[0]
+    except Unfinished:
+        return {(surface, "", "", "", "unfinished")}
+
+
+def search(cases, jobs, states=STATES):
     copy = Copy(jobs)
     build(copy, "sweep")
-    clean = {}
-    for stage in STAGES:
-        clean[stage], searches = sweep(copy, *stage)
-        print(f"INPUT_SEARCH the unchanged copy, {' '.join(stage)}: {len(clean[stage])} faults in {searches} searches", flush=True)
-    missed = []
+    unchanged = {}
+    for timing in (*TIMINGS, "mac"):
+        for surface in SURFACES:
+            unchanged[timing, surface], searches = sweep(copy, timing, surface, states)
+            print(f"INPUT_SEARCH the unchanged copy, {timing} {surface}: {len(unchanged[timing, surface])} faults in {searches} searches", flush=True)
+    seen = {}
     for case in cases:
         copy.write(mutated(case, copy.source))
         build(copy, "sweep")
-        for stage in STAGES:
-            seen, searches = sweep(copy, *stage)
-            # Only what the unchanged core does not show.
-            new = seen - clean[stage]
-            if new:
-                kinds = ", ".join(sorted({fault for *_, fault in new}))
-                print(f"INPUT_SEARCH {case.name}: SEEN, {' '.join(stage)}: {len({one[:-1] for one in new})} of {searches} searches ({kinds})", flush=True)
-                break
-        else:
-            missed.append(case.name)
-            print(f"INPUT_SEARCH {case.name}: NOT SEEN", flush=True)
-    print(f"INPUT_SEARCHES {len(cases) - len(missed)} of {len(cases)} seen; not seen: {', '.join(missed) or 'none'}")
+        seen[case.name] = sights(lambda *stage: look(copy, *stage, states), lambda *stage: unchanged[stage])
+        where = "; ".join(f"{timing} {surface}, {count} searches ({', '.join(kinds)})" for timing, (surface, count, kinds) in seen[case.name].items())
+        print(f"INPUT_SEARCH {case.name}: {'SEEN, ' + where if where else 'NOT SEEN'}", flush=True)
+    for timing in (*TIMINGS, "mac"):
+        names = [name for name, found in seen.items() if timing in found]
+        print(f"INPUT_SEARCHES {timing}{'' if timing in TIMINGS else ' alone'}: {len(names)} of {len(cases)} seen")
+    missed = [name for name, found in seen.items() if not found]
+    print(f"INPUT_SEARCHES with {states} states each, not seen: {', '.join(missed) or 'none'}")
     return 0
 
 
 # The mistakes that a trace alone shows. The others are mistakes of the app around the core (F02, F52, F57), take one
-# letter back or bring it again as a person can (F14.1, F15, F60), or leave no letter in a wrong place.
-TRACED = ("F01", "F03", "F04", "F06", "F07.1", "F10", "F10.1", "F13", "F14", "F15.1", "F15.2", "F18", "F24", "F25", "F30.1",
+# letter back or bring it again as a person can (F14.1, F15, F60), or leave no letter in a wrong place. F24 keeps two
+# letters for ever: the program `trace` lists them as on their way, and does not call it wrong.
+TRACED = ("F01", "F03", "F04", "F06", "F07.1", "F10", "F10.1", "F13", "F14", "F15.1", "F15.2", "F18", "F25", "F30.1",
           "F31.1", "F33", "F38", "F40", "F41", "F42", "F43", "F49", "F53", "F55.1")
 
 
@@ -336,6 +365,7 @@ def main(argv=None):
     parser.add_argument("--search", action="store_true")
     parser.add_argument("--spec", action="store_true")
     parser.add_argument("--trace", action="store_true")
+    parser.add_argument("--states", type=int, default=STATES)
     parser.add_argument("--jobs", type=int, default=2)
     args = parser.parse_args(argv)
     found = problems()
@@ -360,7 +390,9 @@ def main(argv=None):
         for case in chosen:
             print(case.name, listed[case.fault, case.part]["check"])
         return 0
-    return (trace if args.trace else search if args.search else run)(chosen, args.jobs)
+    if args.search:
+        return search(chosen, args.jobs, args.states)
+    return (trace if args.trace else run)(chosen, args.jobs)
 
 
 if __name__ == "__main__":

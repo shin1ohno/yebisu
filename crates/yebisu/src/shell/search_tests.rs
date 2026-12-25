@@ -1,11 +1,8 @@
-//! Sidebar search (R24, issue #138): host tests with a recorded presenter.
-//!
-//! Every test that guards a path while the panel is up first calls
-//! `opened`: the fake presented exactly once and the session is `Open`
-//! after `Opened`. A regression that never opens fails there, not at the
-//! guarded step (issue AC24).
-use super::{Phase, SearchEvent};
-use crate::{app::Smoke, mock_peer};
+//! Sidebar search (R24, issue #138): the panel in the window, driven by its
+//! own controls and by the text callbacks. Every test that guards a path
+//! while the panel is up first calls `opened`, so a regression that never
+//! opens fails there, not at the guarded step (issue AC24).
+use crate::{app::Smoke, input_port::world::field, mock_peer};
 use gpui::{
     Entity, EntityInputHandler, Modifiers, TestAppContext, VisualTestContext, point, px, size,
 };
@@ -21,16 +18,12 @@ mod band;
 mod display;
 #[path = "search_tests/events.rs"]
 mod events;
-#[path = "search_tests/fake.rs"]
-pub(crate) mod fake;
 #[path = "search_tests/open.rs"]
 mod open;
 #[path = "search_tests/select.rs"]
 mod select;
-#[path = "search_tests/terminal.rs"]
-mod terminal;
-
-pub(crate) use fake::RecordedSearch;
+#[path = "search_tests/field.rs"]
+mod typing;
 
 pub(crate) type Receipts = Receiver<ClientMessage>;
 
@@ -132,15 +125,6 @@ pub(crate) fn requests(receipts: &Receipts) -> Vec<String> {
     seen
 }
 
-pub(crate) fn install_fake(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> RecordedSearch {
-    let fake = RecordedSearch::default();
-    let presenter = fake.clone();
-    view.update(cx, |this, _| {
-        this.shell.search.set_presenter(Box::new(presenter))
-    });
-    fake
-}
-
 /// Taps the magnifier in the sidebar header.
 pub(crate) fn tap_magnifier(cx: &mut VisualTestContext) {
     let at = cx
@@ -156,17 +140,6 @@ pub(crate) fn tap_magnifier(cx: &mut VisualTestContext) {
     cx.run_until_parked();
 }
 
-pub(crate) fn push(fake: &RecordedSearch, cx: &mut VisualTestContext, event: SearchEvent) {
-    fake.push(event);
-    cx.run_until_parked();
-}
-
-pub(crate) fn phase(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> Option<Phase> {
-    view.read_with(cx, |this, _| {
-        this.shell.search.session.as_ref().map(|s| s.phase)
-    })
-}
-
 pub(crate) fn filter(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> String {
     view.read_with(cx, |this, _| this.sidebar_filter().to_owned())
 }
@@ -175,34 +148,33 @@ pub(crate) fn status(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> String
     view.read_with(cx, |this, _| this.terminal.live.status.clone())
 }
 
-/// The precondition of every guarded step: the magnifier presented the
-/// panel once and the session is `Open`.
-pub(crate) fn opened(view: &Entity<Smoke>, fake: &RecordedSearch, cx: &mut VisualTestContext) {
-    let before = fake.presents();
+/// The precondition of every guarded step: a tap on the magnifier opened the
+/// panel and its field has the cursor.
+pub(crate) fn opened(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
     tap_magnifier(cx);
-    assert_eq!(
-        fake.presents(),
-        before + 1,
-        "the magnifier did not present the panel"
+    assert!(
+        cx.debug_bounds("search-panel").is_some(),
+        "the panel is not drawn"
     );
-    assert_eq!(phase(view, cx), Some(Phase::Presenting));
-    push(fake, cx, SearchEvent::Opened);
-    assert_eq!(
-        phase(view, cx),
-        Some(Phase::Open),
-        "the session is not open"
-    );
+    view.read_with(cx, |this, _| {
+        assert!(
+            this.search_open() && this.field_has_cursor(field::SEARCH),
+            "the magnifier did not open the panel"
+        );
+    });
 }
 
-/// Closes the panel the way UIKit does: the dismissal, then the restore.
-pub(crate) fn close(
-    fake: &RecordedSearch,
-    cx: &mut VisualTestContext,
-    reason: super::DismissReason,
-    restored: super::Restored,
-) {
-    push(fake, cx, SearchEvent::Dismissed(reason));
-    push(fake, cx, SearchEvent::InputRestored(restored));
+pub(crate) fn is_open(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> bool {
+    view.read_with(cx, |this, _| this.search_open())
+}
+
+/// Taps the middle of what draws under `selector`.
+pub(crate) fn tap(cx: &mut VisualTestContext, selector: &'static str) {
+    let at = cx
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("{selector} is not painted"));
+    cx.simulate_click(at.center(), Modifiers::none());
+    cx.run_until_parked();
 }
 
 /// Software keyboard text through the platform text input.
@@ -242,17 +214,4 @@ pub(crate) fn typed_once(
         [format!("{pane}: TextCommit({text:?})")],
         "the next key did not reach the terminal exactly once"
     );
-}
-
-/// The ids of the rows on screen titled `title`.
-pub(crate) fn row_id(fake: &RecordedSearch, title: &str) -> (u64, u64) {
-    let (revision, results) = fake.shown();
-    let id = results
-        .sections
-        .iter()
-        .flat_map(|section| &section.items)
-        .find(|item| item.title == title)
-        .map(|item| item.id)
-        .unwrap_or_else(|| panic!("no row {title:?} in {results:?}"));
-    (revision, id)
 }

@@ -359,6 +359,7 @@ impl<M: Keymap> Keymap for Listener<'_, M> {
         let route = self.keys.route(at, stroke);
         let routed = match &route {
             Route::Type => Routed::Type,
+            Route::Run(_) if self.keys.repeats(stroke) => Routed::RunAgain,
             Route::Run(_) => Routed::Run,
             Route::Swallow => Routed::Swallow,
         };
@@ -370,6 +371,9 @@ impl<M: Keymap> Keymap for Listener<'_, M> {
     }
     fn armed(&self) -> bool {
         self.keys.armed()
+    }
+    fn repeats(&self, stroke: &Stroke) -> bool {
+        self.keys.repeats(stroke)
     }
     fn disarm(&mut self) {
         self.keys.disarm();
@@ -413,13 +417,18 @@ impl<T: Clone + PartialEq> Core<T> {
             busy,
             left,
             given,
-            apart,
+            word: _,
+            took,
             syllable,
             retell,
             outbox,
             latch,
+            marked_over,
+            accent,
             dead,
             native: _,
+            hidden,
+            owed,
             pressed,
             typing,
             repeats,
@@ -441,6 +450,9 @@ impl<T: Clone + PartialEq> Core<T> {
             && ending.is_none()
             && left.is_none()
             && given.is_empty()
+            && took.is_empty()
+            && accent.is_none()
+            && owed.is_none()
             && outbox.len() == 0
             && latch.is_empty()
             && typing.is_none()
@@ -448,7 +460,15 @@ impl<T: Clone + PartialEq> Core<T> {
             && muted.is_none()
             && muted_up.is_none()
             && ![
-                *busy, *apart, *syllable, *retell, *dead, *pressed, *repeats, *marker,
+                *busy,
+                *syllable,
+                *retell,
+                *marked_over,
+                *dead,
+                *hidden,
+                *pressed,
+                *repeats,
+                *marker,
             ]
             .contains(&true)
     }
@@ -473,6 +493,7 @@ impl<T: Clone + PartialEq> Core<T> {
                 && self.ending.is_none()
                 && self.left.is_none()
                 && !self.retell
+                && !self.marked_over
                 && self.given.is_empty()
                 && self.muted_up.is_none()
                 && self.settled.is_none());

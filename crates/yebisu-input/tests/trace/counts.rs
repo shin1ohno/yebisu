@@ -163,7 +163,7 @@ fn text_nobody_waited_for_and_text_that_is_dropped_are_counted() {
 #[test]
 fn a_shortcut_of_the_app_is_not_dropped_text() {
     let mut core = core();
-    core.toggle_latch(Mods::CONTROL);
+    core.toggle_latch::<()>(Mods::CONTROL);
     core.insert(None, "k", &mut NoKeys);
     assert_eq!(counted(&core), [("input_text_unasked", 1)]);
 }
