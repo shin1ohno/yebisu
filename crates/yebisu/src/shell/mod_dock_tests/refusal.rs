@@ -107,7 +107,7 @@ fn issue_639_a_mod_that_never_drew_says_why_and_is_logged_once(cx: &mut TestAppC
     });
     assert_eq!(
         notice(&view, cx).as_deref(),
-        Some("unknown mod fixture missing")
+        Some("fixture: unknown mod fixture missing")
     );
     assert!(cx.debug_bounds("mod-node-0").is_none());
     let refusals = codes.iter().filter(|code| code.starts_with("mod_"));

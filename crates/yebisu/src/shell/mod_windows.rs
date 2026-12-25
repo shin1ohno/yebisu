@@ -9,6 +9,7 @@ mod place;
 use super::{
     disconnect::DisconnectFade,
     mod_links::{ModSurface, region},
+    mod_panels::mod_label,
     style::{color, metric, radius, shadow, text},
     text_size::TextPoints as _,
 };
@@ -77,11 +78,27 @@ pub(in crate::shell) struct Showing {
 #[derive(Debug)]
 struct Open {
     key: Key,
-    /// The mod's name, for a window without a title.
+    /// The mod's name, as the Mods list has it.
     name: String,
     window: ModWindow,
     state: ModViewState,
     refused: bool,
+}
+
+impl Open {
+    /// The mod's own words for the window, where they say more than its name.
+    fn title(&self) -> Option<&str> {
+        let title = self.window.title.trim();
+        (!title.is_empty() && title != self.name.trim()).then_some(title)
+    }
+
+    /// What a screen reader calls the window: the mod's name first.
+    fn spoken(&self) -> String {
+        match self.title() {
+            Some(title) => format!("{}: {title}", self.name),
+            None => self.name.clone(),
+        }
+    }
 }
 
 impl ModWindows {
@@ -199,7 +216,7 @@ impl ModWindows {
             let mut open = at.map_or_else(
                 || Open {
                     key: key.clone(),
-                    name: mod_view::plain_name(scene.source.name().unwrap_or_default()),
+                    name: mod_label(scene.source.name(), copy),
                     window: window.clone(),
                     state: ModViewState::default(),
                     refused: false,
@@ -382,17 +399,13 @@ fn draw(
         // The view may be gone; nothing to route then.
         let _ = weak.update(cx, |this, cx| this.mod_window_hit(&key, hit, window, cx));
     });
-    let title = if open.window.title.is_empty() {
-        open.name.clone()
-    } else {
-        open.window.title.clone()
-    };
+    let spoken = open.spoken();
     let key = open.key.clone();
     let close = div()
         .id("mod-window-close")
         .debug_selector(selector("-close"))
         .role(Role::Button)
-        .aria_label(format!("Close {title}"))
+        .aria_label(format!("Close {spoken}"))
         .flex_none()
         .h_full()
         .px(px(metric::INSET))
@@ -408,6 +421,8 @@ fn draw(
     let bar = div()
         .id("mod-window-title")
         .debug_selector(selector("-title"))
+        .role(Role::Group)
+        .aria_label(spoken.clone())
         .flex_none()
         .h(px(metric::TOUCH))
         .w_full()
@@ -422,20 +437,33 @@ fn draw(
                 .pl(px(metric::INSET))
                 .flex()
                 .items_center()
+                .gap(px(metric::INLINE_GAP))
+                // The title is the mod's own, so it only gets the room and
+                // the look that the name leaves.
                 .child(
                     div()
-                        .min_w_0()
+                        .debug_selector(selector("-mod"))
                         .truncate()
                         .text_points(text::NAME)
-                        .child(title),
-                ),
+                        .child(open.name.clone()),
+                )
+                .children(open.title().map(|title| {
+                    div()
+                        .debug_selector(selector("-words"))
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_points(text::SECONDARY)
+                        .text_color(rgb(color::MUTED))
+                        .child(title.to_owned())
+                })),
         )
         .child(close);
     let corner = open.window.resizable.then(|| {
         grip(open.key.clone(), Grip::Corner, rect, cx)
             .debug_selector(selector("-corner"))
             .role(Role::Button)
-            .aria_label("Resize")
+            .aria_label(format!("Resize {spoken}"))
             .absolute()
             .right_0()
             .bottom_0()

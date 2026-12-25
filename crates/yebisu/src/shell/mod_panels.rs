@@ -468,16 +468,21 @@ impl Smoke {
     }
 }
 
+/// What the app calls the copy `id` of a mod, everywhere.
+pub(super) fn mod_label(name: Option<&str>, id: &str) -> String {
+    let label = plain_name(name.unwrap_or(id));
+    if label.trim().is_empty() {
+        "Mod".into()
+    } else {
+        label
+    }
+}
+
 fn entry(state: &ModViewState, open: bool, room: bool) -> ModEntry {
     let name = state.scene.as_ref().and_then(|scene| scene.source.name());
-    let label = plain_name(name.unwrap_or(&state.id));
     ModEntry {
         id: state.id.clone(),
-        label: if label.trim().is_empty() {
-            "Mod".into()
-        } else {
-            label
-        },
+        label: mod_label(name, &state.id),
         off: state.off,
         open: open && !state.off,
         shown: open && !state.off && room,

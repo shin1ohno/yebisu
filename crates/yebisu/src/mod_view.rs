@@ -266,7 +266,8 @@ impl ModViewState {
     /// The line drawn while the latest publication is refused.
     pub(crate) fn notice(&self) -> Option<String> {
         let name = self.scene.as_ref().and_then(|scene| scene.source.name());
-        Some(notice::words(name, self.error.as_ref()?))
+        // One refused at first has only its ID, as in the Mods list.
+        Some(notice::words(name.or(Some(&self.id)), self.error.as_ref()?))
     }
 
     /// Routes one hit from the drawn region. Returns whether a tap or key was

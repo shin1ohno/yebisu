@@ -76,7 +76,7 @@ make yebisu draw a mod today, and the rows on mods are for the day it can.
 | 00db3d8c, c37bfaaa | A part of a mod's view that asks for keys gets them after a tap on it, until another part or the terminal is tapped. | `r7_keys_go_to_the_last_tapped_key_node_only`, `issue_2121_*` |
 | 00db3d8c, 2a549321 | A mod's pictures: only bytes the runner sends, never a file or an address. Kind, size and count are checked first. An SVG that takes too much memory or time is drawn smaller or refused (866d5f38). | `issue_1767_*`, `issue_1180_*`, `an_svg_is_drawn_no_larger_than_*`, `what_an_svg_gives_to_every_shape_counts_for_every_shape` |
 | 557c216d, 72e2732c | A mod opens up to eight windows over the terminal, never over a sheet, a question or a notice of the app. The person closes each, and it stays closed. The title is one plain line (6e801393). | `issue_849_*`, `a_windows_title_is_one_plain_line` |
-| 557c216d | A window with a title does not say which mod it is of. | none |
+| 557c216d | A window's bar has its mod's name first, then the mod's own title in the room that is left. | `a_window_names_its_mod_*`, `a_title_that_is_the_mods_name_is_said_once` |
 | ef0d8c7b, c37bfaaa | A mod's own default keys work, below the host's bindings, and it learns which space, tab and pane the person is on when they tap or press a key in it. | `issue_1806_*`, `issue_1652_*` |
 
 On disk: a marker while a mod loads (its digest and how often it ended the app), a record of the terminals that run an
