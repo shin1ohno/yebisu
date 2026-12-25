@@ -130,11 +130,14 @@ step moved nothing, so momentum ends), `open_url`, `open_file`, `clipboard_write
   if the person cancelled. A picker stays open while no client is there and is asked for again on the next link.
 - **Clipboard.** What the app or a program of the host copies goes to the client as `clipboard_write`. Programs that
   read the clipboard ask the client (`clipboard_read`). The app itself has to read at once and gets what was last
-  copied on the host, answered or pasted.
+  copied on the host, answered or pasted. A picture, and a text above one message, comes as `clipboard_file`: the
+  client gets the contents with `fetch`. X11's primary selection never leaves the host.
 - **Programs of the host** (`open`, `pbcopy`, `notify-send` ...) are replaced by yebisu-modhost's shims, which connect
-  to the same socket. Without a client they run the real program.
+  to the same socket. Without a client they run the real program. A player runs as long as its sound; stopping it sends
+  `sound_end`. Programs in a terminal are children of Herdr's core, not of the window, and are not replaced.
 - **Debug protocol.** A client whose first byte is `{` and whose third is not 0 speaks JSON lines
-  (`host/remote-window/src/debug.rs`). Its frames went through the encoder and the decoder of this wire.
+  (`host/remote-window/src/debug.rs`). Its frames went through the encoder and the decoder of this wire. With such a
+  tool, and only then, the app waits (250 ms at most) until a picture has left, so an answer never overtakes it.
 
 ## Flow and time
 
