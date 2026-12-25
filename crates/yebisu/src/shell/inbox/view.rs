@@ -183,18 +183,8 @@ impl Smoke {
         agents: &[AgentLine],
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let line_of = |row: &Row| {
-            let id = super::feed::identity(&row.key);
-            agents.iter().find(|line| line.row.identity == id)
-        };
-        let mut sections = self.inbox_sections();
-        for (_, rows) in &mut sections {
-            rows.retain(|row| line_of(row).is_some());
-        }
-        let tab = |row: &Row| {
-            let line = line_of(row).filter(|line| line.row.tab > 0)?;
-            Some((row.key.host.clone(), line.space_id.clone()?, line.row.tab))
-        };
+        let sections = self.listed_sections(agents);
+        let tab = |row: &Row| tab_of(row, agents);
         let mut drawn = Vec::new();
         for (group, entries) in tabs::entries(&sections, tab, &self.shell.inbox.open_tabs) {
             drawn.push(group_heading(group, entries.len()));
@@ -233,7 +223,40 @@ impl Smoke {
     }
 }
 
+/// The agent's line in the sidebar's list.
+fn line_of<'a>(row: &Row, agents: &'a [AgentLine]) -> Option<&'a AgentLine> {
+    let id = super::feed::identity(&row.key);
+    agents.iter().find(|line| line.row.identity == id)
+}
+
+fn tab_of(row: &Row, agents: &[AgentLine]) -> Option<tabs::TabKey> {
+    let line = line_of(row, agents).filter(|line| line.row.tab > 0)?;
+    Some((row.key.host.clone(), line.space_id.clone()?, line.row.tab))
+}
+
 impl Smoke {
+    fn listed_sections(&self, agents: &[AgentLine]) -> Vec<(Group, Vec<Row>)> {
+        let mut sections = self.inbox_sections();
+        for (_, rows) in &mut sections {
+            rows.retain(|row| line_of(row, agents).is_some());
+        }
+        sections
+    }
+
+    /// The agents with a row of their own, in the Inbox's order.
+    pub(in crate::shell) fn inbox_agents(&self, agents: &[AgentLine]) -> Vec<AgentIdentity> {
+        let sections = self.listed_sections(agents);
+        let tab = |row: &Row| tab_of(row, agents);
+        tabs::entries(&sections, tab, &self.shell.inbox.open_tabs)
+            .into_iter()
+            .flat_map(|(_, entries)| entries)
+            .filter_map(|entry| match entry {
+                Entry::Agent(row) => Some(super::feed::identity(&row.key)),
+                Entry::Tab(_) => None,
+            })
+            .collect()
+    }
+
     fn inbox_row_element(
         &self,
         row: &Row,

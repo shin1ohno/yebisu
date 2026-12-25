@@ -67,6 +67,14 @@ pub(crate) fn shortcut_rows_in_context(
         shortcut_eligible: actions::catalog_context_available(terminal)
             && !actions::command_priority_masked(terminal, state),
     });
+    rows.push(ShortcutRow {
+        command_id: None,
+        label: "Go to agent 1–9, as AGENTS lists them (hold ⌥ to see the numbers)".into(),
+        shortcuts: vec![crate::shell::agent_keys::SHORTCUTS.into()],
+        available: true,
+        reason: None,
+        shortcut_eligible: true,
+    });
     // The clipboard keys reach the program then; the menus still copy and paste.
     let to_program = actions::command_priority_masked(terminal, state);
     rows.extend([

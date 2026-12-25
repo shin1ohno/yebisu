@@ -8,6 +8,7 @@
 
 // keep-sorted start
 pub(crate) mod add_host;
+pub(crate) mod agent_keys;
 pub(crate) mod close_ask;
 pub(crate) mod close_items;
 pub(crate) mod compose_sheet;
@@ -180,6 +181,8 @@ pub(crate) struct ShellState {
     pub(crate) close: close_ask::CloseState,
     /// The key for what a tap just did.
     pub(crate) key_hint: key_hint::KeyHintState,
+    /// Option held to see the agents' numbers.
+    pub(crate) agent_keys: agent_keys::AgentKeysState,
     /// Issue #137 PR 5: the scroll thumb of each list.
     pub(crate) indicators: scroll_indicator::Indicators,
     /// The tab strip's place, and the tab it last brought into view.

@@ -452,7 +452,7 @@ impl Smoke {
             rows,
             agents,
             families,
-        } = self.sidebar_rows(&query);
+        } = self.numbered_rows(&query);
         let mut list = div()
             .id("sidebar-list")
             .debug_selector(|| "sidebar-list".into())
@@ -974,6 +974,7 @@ impl Smoke {
                 }
             }))
             .into_any_element();
+        let row = self.numbered(&line.row.identity, row);
         match self.inbox_row(&line.row.identity) {
             Some(model) => self.swipe_row(&swipe_id, target, model, height, row, cx),
             // Not read yet: it swipes from the next tick on.

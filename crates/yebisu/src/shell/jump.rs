@@ -87,13 +87,10 @@ impl Smoke {
             command,
             Command::AgentNumber(_) | Command::NextAgent | Command::PreviousAgent
         ) {
-            let agents = rows.agents;
-            let current = agents
-                .iter()
-                .position(|line| self.is_focused_agent(&line.row.identity));
+            let agents = self.drawn_agents(&rows);
+            let current = agents.iter().position(|id| self.is_focused_agent(id));
             let id = place(command, current, agents.len())
-                .and_then(|at| agents.get(at))
-                .map(|line| line.row.identity.clone())
+                .and_then(|at| agents.get(at).cloned())
                 .ok_or_else(|| unavailable(command, "agent", agents.len()))?;
             let host = rows
                 .hosts

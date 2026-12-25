@@ -342,6 +342,7 @@ impl Render for Smoke {
         self.sync_window_title(window);
         self.install_text_scale_keys(window, cx);
         self.install_settings_shortcut(window, cx);
+        self.install_agent_keys(window, cx);
         #[cfg(target_os = "ios")]
         self.bind_text_retirement(window, cx);
         // #229: where the keyboard is, and the terminal keys on its bar.
@@ -414,6 +415,8 @@ impl Render for Smoke {
                 this.note_person();
                 this.compose_key_down(event, window, cx);
             }))
+            // Whatever has the focus: Option held numbers the agents (#890).
+            .on_modifiers_changed(cx.listener(|this, event, _, cx| this.option_changed(event, cx)))
             .child(screen)
             // QA accessibility layer: qa.state from the first frame (qa_ax.rs).
             .children(self.qa_ax_root(cx))

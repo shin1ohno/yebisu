@@ -24,6 +24,8 @@ mod banner;
 mod core;
 #[path = "inbox_tests/escape.rs"]
 mod escape;
+#[path = "inbox_tests/numbers.rs"]
+mod numbers;
 #[path = "inbox_tests/pins.rs"]
 mod pins;
 #[path = "inbox_tests/screen.rs"]
