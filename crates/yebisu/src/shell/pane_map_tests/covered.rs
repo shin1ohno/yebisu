@@ -26,12 +26,14 @@ fn shows(this: &Smoke) -> usize {
         .map_or(0, |core| core.previews().latest().screens.len())
 }
 
-/// The observers still attached.
+/// The terminals still watched. One that is painted anew at its listed size
+/// has two observers until the old one's detach arrives.
 fn observers(host: &Host) -> usize {
     let viewers = host.viewers();
     let mut attaches = viewers.attaches();
     attaches.retain(|viewer| viewer.observe && !viewers.detached(viewer.channel));
-    attaches.len()
+    let watched = attaches.into_iter().map(|viewer| viewer.terminal);
+    watched.collect::<std::collections::BTreeSet<_>>().len()
 }
 
 #[cfg(not(target_os = "ios"))]

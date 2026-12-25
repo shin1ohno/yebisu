@@ -122,12 +122,38 @@ pub(super) fn herdr2<'a>(
     (view, spawned, cx)
 }
 
+/// Waits until the host has the last size of both drawn panes: the split and
+/// the way back to the first tab each send their own.
+fn sized(view: &Entity<Smoke>, cx: &mut VisualTestContext, host: &Host, panes: [&str; 2]) {
+    wait(view, cx, "the sizes of the split", |this| {
+        let Some(whole) = this.terminal.size.map(|options| options.surface_size) else {
+            return false;
+        };
+        let viewers = host.viewers();
+        let (attaches, resizes) = (viewers.attaches(), viewers.resizes());
+        let sizes = panes.map(|pane| {
+            let own = attaches.iter().rev().find(|own| own.terminal == pane)?;
+            let last = resizes.iter().rev().find(|(at, _)| *at == own.channel);
+            Some(last.map_or(own.size, |(_, size)| *size))
+        });
+        let [Some(left), Some(right)] = sizes else {
+            return false;
+        };
+        // The line between them takes one column, and an odd one stays free.
+        (1..=2).contains(&whole.cols.saturating_sub(left.0 + right.0))
+            && [left.1, right.1] == [whole.rows; 2]
+    });
+}
+
 /// (a) of the design. The map of the tab on the screen shows both panes live
 /// without an attach or a resize, and a tap on the second one goes there.
 #[gpui::test]
 fn a_tap_on_the_tabs_map_shows_its_panes_and_a_tap_on_one_goes_there(cx: &mut TestAppContext) {
     let host = Host::default();
     let (view, second, cx) = herdr2(cx, &host, 1200.);
+    let first = view.read_with(cx, |this, _| focused(this));
+    let first = first.unwrap_or_else(|| panic!("a first pane"));
+    sized(&view, cx, &host, [&first, &second]);
     let before = (
         host.viewers().attaches().len(),
         host.viewers().resizes().len(),
@@ -168,7 +194,10 @@ fn a_tap_on_the_tabs_map_shows_its_panes_and_a_tap_on_one_goes_there(cx: &mut Te
 #[gpui::test]
 fn another_tabs_panes_are_watched_without_a_resize(cx: &mut TestAppContext) {
     let host = Host::default();
-    let (view, _, cx) = herdr2(cx, &host, 1200.);
+    let (view, second, cx) = herdr2(cx, &host, 1200.);
+    let first = view.read_with(cx, |this, _| focused(this));
+    let first = first.unwrap_or_else(|| panic!("a first pane"));
+    sized(&view, cx, &host, [&first, &second]);
     let before = host.viewers().attaches().len();
     let resizes = host.viewers().resizes().len();
     tap(cx, MAP);
