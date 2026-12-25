@@ -3,9 +3,15 @@
 // by QA identifier (qa.p12.*, crates/yebisu/src/qa_ax_ids.rs) and pressed with a real touch, and
 // each press is confirmed by the app's qa.state (`p12.setup` counts the p12-setup-end records), so
 // nothing reads text off the screen or the app's files while it runs. QAAx.swift is the SmokeQA
-// helper; p12-check.py copies it next to this file. The native menu is driven through Springboard.
+// helper; p12-check.py copies it and QAIdleGuard.swift next to this file. The native menu is driven
+// through Springboard.
 import XCTest
 final class P12QA: XCTestCase {
+    override class func setUp() {
+        super.setUp()
+        _ = QAIdleGuard.missing
+    }
+
     var events: [[String: Any]] = []
     private let app = XCUIApplication(bundleIdentifier: "com.shin1ohno.yebisu")
     let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
@@ -980,17 +986,6 @@ final class P12QA: XCTestCase {
         }
     }
 
-    /// Takes the screenshot only when the check that the assertions after it make
-    /// failed, so the failure keeps its picture and a pass takes none.
-    private func screenshotOnFailure(_ name: String, _ passed: Bool) {
-        if !passed { screenshot(name) }
-    }
-    private func screenshot(_ name: String) {
-        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-        attachment.name = name
-        attachment.lifetime = .keepAlways
-        add(attachment)
-    }
     private func springboardHierarchy(_ name: String) {
         let attachment = XCTAttachment(string: "\nSPRINGBOARD\n\(springboard.debugDescription)")
         attachment.name = name + "-hierarchy"
