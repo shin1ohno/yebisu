@@ -34,6 +34,8 @@ mod sideways;
 mod slide_selection;
 #[path = "terminal_wheel_tests/smooth.rs"]
 mod smooth;
+#[path = "terminal_wheel_tests/speed.rs"]
+mod speed;
 #[path = "terminal_wheel_tests/tap.rs"]
 mod tap;
 

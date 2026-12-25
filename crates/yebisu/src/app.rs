@@ -84,6 +84,7 @@ pub(crate) struct Smoke {
     pub(crate) terminal: crate::terminal_view::TerminalView,
     pub(crate) board: crate::board::Board,
     pub(crate) handoff: crate::handoff::Handoff,
+    pub(crate) feel: crate::settings::feel::Feel,
     pub(crate) edit_menu: crate::edit_menu::EditMenu,
     #[cfg(all(target_os = "ios", target_abi = "sim"))]
     pub(crate) menu_qa: crate::edit_menu_qa_sh1_152::MenuQa,
@@ -284,6 +285,7 @@ impl Smoke {
                 drag_select: crate::qa_ax::launch_drag_select(),
                 ..Default::default()
             },
+            feel: Default::default(),
             edit_menu: Default::default(),
             #[cfg(all(target_os = "ios", target_abi = "sim"))]
             menu_qa: Default::default(),

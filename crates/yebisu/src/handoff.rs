@@ -51,6 +51,9 @@ pub(crate) struct Handoff {
     pub keep_highlight_on_key: bool,
     /// The last terminal press may be a plain tap (no Select, one click).
     pub tap_to_type: bool,
+    /// The cell of a press that hides the keyboard if released there
+    /// (handoff_view/tap_keyboard.rs).
+    pub keyboard_press: Option<(u16, u16)>,
     pub drag_select: bool,
     pub copy_on_select: bool,
     pub serial: u64,

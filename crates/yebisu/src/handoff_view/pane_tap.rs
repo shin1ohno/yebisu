@@ -8,13 +8,14 @@ use crate::app::Smoke;
 use gpui::{Context, Pixels, Point, Window};
 
 impl Smoke {
-    /// Focuses the pane drawn at `at`, its padding and its name included.
+    /// Focuses the pane drawn at `at`, its padding and its name included; true
+    /// when the focus moves.
     pub(super) fn focus_pane_at(
         &mut self,
         at: Point<Pixels>,
         window: &Window,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
         let named = self
             .terminal
             .name_bounds
@@ -31,16 +32,18 @@ impl Smoke {
             })
         });
         let Some(id) = pane else {
-            return;
+            return false;
         };
         // This is the tap that a hold ("tap terminal to type") waits for. A
         // composition that the move drops is fenced again after it.
         if !self.find_handoff.paused {
             self.terminal.input.fresh_gesture();
         }
-        if self.focus_drawn_pane(&id, cx) {
+        let moves = self.focus_drawn_pane(&id, cx);
+        if moves {
             window.request_virtual_keyboard();
         }
+        moves
     }
 
     /// Focuses the pane that a cell of the frame belongs to; true when the

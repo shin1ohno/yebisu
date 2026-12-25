@@ -88,12 +88,14 @@ impl Smoke {
         else {
             return false;
         };
+        // With "Start a selection: Drag" the press asked for no keyboard yet.
+        let selecting = self.handoff.selection.is_some();
         self.input_transition(|this| {
             this.handoff.selection = None;
             this.handoff.tap_to_type = false;
             this.terminal.input.fresh_gesture();
         });
-        window.request_virtual_keyboard();
+        self.program_tap_keyboard(selecting, event, window);
         self.refresh_terminal_input();
         self.sync_handoff();
         if self.terminal.input.ready

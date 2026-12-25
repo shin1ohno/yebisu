@@ -92,6 +92,7 @@ impl Smoke {
         if target.mouse_reporting || !sideways(event) {
             cx.stop_propagation();
         }
+        let event = &self.feel.scroll_speed.scaled(event);
         let mut steps = self.terminal.wheel.steps(
             &target,
             event,

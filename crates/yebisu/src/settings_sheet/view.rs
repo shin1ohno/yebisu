@@ -26,6 +26,7 @@ mod feedback_field;
 mod gestures;
 pub(crate) mod key_rows;
 mod look;
+mod scroll_speed;
 mod shortcut_style;
 mod terminal_font;
 mod terminal_look;
@@ -157,6 +158,7 @@ impl Smoke {
                     can_edit,
                     cx,
                 ))
+                .child(self.settings_touch(&values, can_edit, cx))
                 .into_any_element(),
             Page::Connection => {
                 self.settings_choices(&[(None, &choices::CONNECTION)], &values, can_edit, cx)

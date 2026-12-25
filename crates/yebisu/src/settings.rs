@@ -1,5 +1,6 @@
 //! Container-local draft ownership. Disk work is serialized off the UI thread.
 pub(crate) mod agent_groups;
+pub(crate) mod feel;
 pub(crate) mod font;
 pub(crate) mod input_options;
 pub(crate) mod key_memory;
@@ -41,6 +42,7 @@ pub(crate) struct Values {
     pub command_control: bool,
     pub caret_anchor: bool,
     pub reconnect_automatic: bool,
+    pub feel: feel::Feel,
     // Design fidelity plan Wave 0a: Settings › Sidebar, see sidebar_density.rs.
     pub sidebar_density: sidebar_density::SidebarDensity,
     // The Hosts / Inbox switch, see sidebar_view.rs.
@@ -73,6 +75,7 @@ impl Default for Values {
             command_control: false,
             caret_anchor: false,
             reconnect_automatic: true,
+            feel: Default::default(),
             sidebar_density: sidebar_density::SidebarDensity::default(),
             sidebar_view: sidebar_view::SidebarView::default(),
             agent_groups: Default::default(),
@@ -99,6 +102,7 @@ struct Edited {
     drag_select: bool,
     copy_on_select: bool,
     agent_groups: bool,
+    scroll_speed: bool,
     text_scale: bool,
     look: look::Edits,
     // One flag per input_options::FIELDS entry, in that order.
@@ -266,6 +270,8 @@ impl SettingsHost {
                     self.draft.agent_groups != values.agent_groups;
                 self.edited_before_load.copy_on_select |=
                     self.draft.copy_on_select != values.copy_on_select;
+                self.edited_before_load.scroll_speed |=
+                    self.draft.feel.scroll_speed != values.feel.scroll_speed;
                 for (edited, field) in self
                     .edited_before_load
                     .choices
@@ -337,6 +343,9 @@ impl SettingsHost {
                             }
                             if !self.edited_before_load.agent_groups {
                                 self.draft.agent_groups = values.agent_groups;
+                            }
+                            if !self.edited_before_load.scroll_speed {
+                                self.draft.feel.scroll_speed = values.feel.scroll_speed;
                             }
                             if !self.edited_before_load.text_scale {
                                 self.draft.text_scale = values.text_scale;
