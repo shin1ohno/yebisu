@@ -44,6 +44,17 @@ pub(crate) enum HostMenuItem {
     /// Opens the forward sheet for the host (issue 140). Unlike the others
     /// it works on any saved host's row, connected or not (owner decision 7).
     ForwardPort,
+    /// Opens the windows of the host's desktop app in place of the terminal
+    /// (docs/remote-scene.md). It has a connection of its own as well, so it
+    /// works on any saved host's row too.
+    DesktopWindow,
+}
+
+impl HostMenuItem {
+    /// Whether it runs on the host it was shown for, whichever is selected.
+    const fn has_own_link(self) -> bool {
+        matches!(self, Self::ForwardPort | Self::DesktopWindow)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,19 +68,15 @@ pub(crate) enum SpaceMenuItem {
 }
 
 /// Menu bar order of the Host menu.
-const HOST_MENU_ITEMS: [HostMenuItem; 4] = [
+const HOST_MENU_ITEMS: [HostMenuItem; 5] = [
     HostMenuItem::Reconnect,
     HostMenuItem::Detach,
     HostMenuItem::Edit,
     HostMenuItem::ForwardPort,
+    HostMenuItem::DesktopWindow,
 ];
 /// Long press of a host row (Q8: the same items as the menu bar).
-const HOST_LONG_PRESS: [HostMenuItem; 4] = [
-    HostMenuItem::Reconnect,
-    HostMenuItem::Detach,
-    HostMenuItem::Edit,
-    HostMenuItem::ForwardPort,
-];
+const HOST_LONG_PRESS: [HostMenuItem; 5] = HOST_MENU_ITEMS;
 /// Menu bar order of the Space menu.
 const SPACE_MENU_ITEMS: [SpaceMenuItem; 3] = [
     SpaceMenuItem::NewTab,
@@ -91,6 +98,7 @@ impl HostMenuItem {
             Self::Detach => "Detach",
             Self::Edit => "Edit",
             Self::ForwardPort => "Forward port…",
+            Self::DesktopWindow => "Open desktop window",
         }
     }
     /// The `NativeCommand` name of the menu bar item.
@@ -100,6 +108,7 @@ impl HostMenuItem {
             Self::Detach => "host.detach",
             Self::Edit => "host.edit",
             Self::ForwardPort => "host.forward_port",
+            Self::DesktopWindow => "host.desktop_window",
         }
     }
 }
@@ -181,8 +190,8 @@ fn host_entry(item: HostMenuItem, state: &ChromeState) -> MenuEntry {
             HerdrKind::Herdr2 => entry(id, state.connected, NOT_CONNECTED),
         },
         HostMenuItem::Edit => entry(id, HOSTS_SHEET_FENCED || !state.connected, EDIT_UNFENCED),
-        // Herdr 1 or 2, connected or not: the forward has its own connection.
-        HostMenuItem::ForwardPort => entry(id, true, SHEET_OPEN),
+        // Herdr 1 or 2, connected or not: they have their own connections.
+        HostMenuItem::ForwardPort | HostMenuItem::DesktopWindow => entry(id, true, SHEET_OPEN),
     }
 }
 
@@ -223,8 +232,8 @@ pub(crate) fn menu_bar(
             HOST_MENU_ITEMS
                 .into_iter()
                 .map(|item| match item {
-                    // The menu bar's item forwards from the selected host.
-                    HostMenuItem::ForwardPort if !state.host_selected && !state.sheet_open => {
+                    // The menu bar's items run on the selected host.
+                    item if item.has_own_link() && !state.host_selected && !state.sheet_open => {
                         entry(MenuItemId::Host(item), false, NO_HOST)
                     }
                     _ => host_entry(item, state),
@@ -258,13 +267,14 @@ pub(crate) fn space_long_press(state: &ChromeState) -> Vec<MenuEntry> {
 }
 
 /// `entries` with every item disabled for `reason`: the row pressed is not
-/// the target the items would run on. Forward port… keeps its own state: it
-/// runs on the row's host, whichever host is selected (owner decision 7).
+/// the target the items would run on. Forward port… and the desktop window keep
+/// their own state: they run on the row's host, whichever host is selected
+/// (owner decision 7).
 fn elsewhere(entries: Vec<MenuEntry>, reason: &'static str) -> Vec<MenuEntry> {
     entries
         .into_iter()
         .map(|e| match e.item {
-            MenuItemId::Host(HostMenuItem::ForwardPort) => e,
+            MenuItemId::Host(item) if item.has_own_link() => e,
             item => entry(item, false, reason),
         })
         .collect()
@@ -272,8 +282,8 @@ fn elsewhere(entries: Vec<MenuEntry>, reason: &'static str) -> Vec<MenuEntry> {
 
 /// The long-press menu of the host row for `row` while `current` is the
 /// selected target (review S4). The items run on the selected host, so a
-/// row of another host lists them disabled, with the reason; Forward port…
-/// runs on the row's own host and stays as it is.
+/// row of another host lists them disabled, with the reason; those with a
+/// connection of their own run on the row's host and stay as they are.
 pub(crate) fn host_long_press_for(
     state: &ChromeState,
     row: &str,
@@ -446,7 +456,8 @@ impl Smoke {
             herdr2_document: self.terminal.core_mode && self.doc_names().is_some(),
             sheet_open: self.settings_modal
                 || self.hosts_sheet_modal()
-                || self.forward_sheet_open(),
+                || self.forward_sheet_open()
+                || self.remote_window_open(),
             host_selected: !self.terminal.reconnect.target.is_empty(),
             ..ChromeState::default()
         }
@@ -479,8 +490,10 @@ impl Smoke {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> crate::Result<()> {
-        if item == MenuItemId::Host(HostMenuItem::ForwardPort) {
-            return self.run_forward_port(shown, window, cx);
+        if let MenuItemId::Host(item) = item
+            && item.has_own_link()
+        {
+            return self.run_on_shown_host(item, shown, window, cx);
         }
         let current = self.current_menu_scope();
         let target = match item {
@@ -549,18 +562,20 @@ impl Smoke {
                     .ok_or(crate::Error::NativeMenu("menu target changed"))?;
                 self.begin_rename(target, super::rename::RenameAnchor::SpaceRow);
             }
-            MenuItemId::Host(HostMenuItem::ForwardPort) => {
-                return self.run_forward_port(shown, window, cx);
+            MenuItemId::Host(item @ (HostMenuItem::ForwardPort | HostMenuItem::DesktopWindow)) => {
+                return self.run_on_shown_host(item, shown, window, cx);
             }
         }
         Ok(())
     }
 
-    /// Forward port… shown for `shown.host`. It is not held to the selected
-    /// host (S-10 asks the shown target to be the current one): the host
-    /// it was shown for must still be saved, and no sheet may be open.
-    fn run_forward_port(
+    /// An item with a connection of its own, shown for `shown.host`. It is not
+    /// held to the selected host (S-10 asks the shown target to be the current
+    /// one): the host it was shown for must still be saved, and no sheet may be
+    /// open.
+    fn run_on_shown_host(
         &mut self,
+        item: HostMenuItem,
         shown: &MenuScope,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -571,7 +586,14 @@ impl Smoke {
         if self.menu_chrome_state().sheet_open {
             return Err(crate::Error::NativeMenu("menu item unavailable"));
         }
-        self.open_forward_sheet(shown.host.clone(), window, cx);
+        if item == HostMenuItem::DesktopWindow {
+            self.open_remote_window(&shown.host, window, cx);
+            if !self.remote_window_open() {
+                return Err(crate::Error::NativeMenu("menu item unavailable"));
+            }
+        } else {
+            self.open_forward_sheet(shown.host.clone(), window, cx);
+        }
         Ok(())
     }
 }

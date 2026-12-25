@@ -942,7 +942,7 @@ the window; they prove none of the rows below (docs/remote-scene.md).
 
 | # | Action | Expected |
 |---|---|---|
-| RW1 | Open a host without yebisu-modhost | "yebisu-modhost is not installed on this host." and Try Again; Close leads back to the terminal |
+| RW1 | Long-press the row of a host without yebisu-modhost, Open desktop window | "yebisu-modhost is not installed on this host." and Try Again; Close leads back to the terminal |
 | RW2 | Open a host with it; tap, scroll, fling a long list to its end and tap at once | Sharp text and icons; the tap after the end of the fling is a tap |
 | RW3 | Drag a divider, a slider and a card of a board; rest a finger and lift it | They follow the finger; the menu opens |
 | RW4 | Software keyboard, Japanese kana and romaji in a text field | The composition and the candidates are at the caret; the text arrives once |

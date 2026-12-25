@@ -424,8 +424,8 @@ it (so the stream does not need to edit them).
     `pub(crate) fn popover_columns(_width: f32) -> u8`,
     `pub(crate) fn shortcuts_entry_points(_state: &ChromeState) -> Vec<EntryPoint>`,
     `impl Smoke { pub(crate) fn open_shortcuts(&mut self, _cx: &mut Context<Self>) -> bool; pub(crate) fn render_shortcuts_popover(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> Option<AnyElement> }`.
-  - `host_menus.rs`: `pub(crate) enum HostMenuItem { Reconnect, Detach, Edit, ForwardPort }`
-    (`ForwardPort`, issue 140, runs on the row's own host, docs/port-forward.md),
+  - `host_menus.rs`: `pub(crate) enum HostMenuItem { Reconnect, Detach, Edit, ForwardPort, DesktopWindow }`
+    (`ForwardPort`, issue 140, docs/port-forward.md, and `DesktopWindow`, docs/remote-scene.md, run on the row's own host),
     `pub(crate) enum SpaceMenuItem { NewTab, Detach }`,
     `pub(crate) struct MenuScope { host: String, space: Option<String> }`,
     `pub(crate) fn scope_still_valid(_shown: &MenuScope, _current: &MenuScope) -> bool`.

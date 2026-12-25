@@ -232,6 +232,9 @@ bar hears raw presses, and mods build sliders, boards and dividers from raw pres
 `crates/yebisu/src/remote_scene` paints and listens, `shell/remote_window.rs` puts it in place of the terminal's screen.
 What it decides:
 
+- **Opening.** "Open desktop window" in the menu of a saved host, in the menu bar or by a long press on its row, connected
+  or not: the link is one of its own. Close in the bar leads back to the terminal; the windows go on on the host. One
+  window is open at a time, and none opens over a sheet.
 - **Painting.** GPUI 0.3.12 draws the operations through its public calls, each group in a layer of its own, clips a
   quarter pixel inside the edge so that rounding never adds a pixel. Its tests paint recorded frames both ways and
   allow one step of a colour channel.
@@ -251,8 +254,8 @@ What it decides:
   stays the system's. Command-V and the paste key of the row send `paste` with the iPad's clipboard. A sheet of yebisu
   above the surface has the keys until it closes. The terminal behind it gets none, and has them again afterwards.
 - **Questions of the host** are cards above the picture, which takes no input meanwhile: `open_url` (https only, the
-  address is shown), `clipboard_read`. Four may wait; more are answered with no. `clipboard_write` goes to the iPad's
-  clipboard, `notify` to yebisu's own notice.
+  address is shown, and one with characters that hide or reorder others is refused), `clipboard_read`. Four may wait; more
+  are answered with no. `clipboard_write` goes to the iPad's clipboard, `notify` to yebisu's own notice.
 - **Not yet:** choosing files. `pick` is answered with no paths, and the person is told. `open_file`, `clipboard_file`,
   `content` and `sound` are ignored.
 - **Leaving the screen.** While iPadOS lets the links live on, the host hears `visible` off; after that the link ends and
