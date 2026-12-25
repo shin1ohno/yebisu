@@ -287,8 +287,12 @@ impl<M: Machine> Sim<M> {
                 self.ghost
                     .typed_with(What::Char(char), takes_accent(cursor), control);
                 if !self.latched && !self.uikit.responder {
-                    // Nobody can say what the key would have typed.
-                    self.ghost.loosen(ACCENT);
+                    if self.input.strict() {
+                        // The keyboard keeps it for the next letter.
+                        self.uikit.dead = true;
+                    } else {
+                        self.ghost.loosen(ACCENT);
+                    }
                 }
             }
             Key::Accent if !self.uikit.responder => {
@@ -321,8 +325,11 @@ impl<M: Machine> Sim<M> {
             // uses these up, and herdr-uikit tells nobody.
             Key::Escape | Key::Arrow | Key::Tab | Key::Function if app_marked => {}
             // So they are when the letter before them is only on its way.
-            Key::Return if !coming.is_empty() => {}
-            Key::Escape if !coming.is_empty() => self.ghost.void(&coming),
+            Key::Return if !coming.is_empty() => self.uikit.ended.push_str(&coming),
+            Key::Escape if !coming.is_empty() => {
+                self.ghost.void(&coming);
+                self.uikit.ended.push_str(&coming);
+            }
             Key::Return => self.expect_key("enter", cursor, control),
             Key::Escape => self.expect_key("escape", cursor, control),
             // It takes the last letter of what is there when its turn comes,
@@ -606,6 +613,9 @@ impl<M: Machine> Sim<M> {
             return String::new();
         }
         let here = |char: &char| {
+            if self.uikit.ended.contains(*char) {
+                return false;
+            }
             let what = What::Char(*char);
             let mut tokens = self.ghost.tokens.iter();
             tokens.any(|token| token.what == what && token.spot == cursor)

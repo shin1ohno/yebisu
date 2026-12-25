@@ -19,7 +19,7 @@ import sys
 
 SOURCE = "crates/yebisu/src/"
 MARK = "crate::qa_ax::mark"
-TEXTS = '''
+OLD_TEXTS = '''
 /// `qa.state`'s `texts`: what each open text field shows, a composition included, by surface and from the top down
 /// (scripts/ios/real-input).
 #[cfg(any(all(target_os = "ios", target_abi = "sim"), test))]
@@ -50,7 +50,7 @@ impl Smoke {
     }
 }
 '''
-NAME = '''impl HostsSheetState {
+OLD_NAME = '''impl HostsSheetState {
     #[cfg(any(all(target_os = "ios", target_abi = "sim"), test))]
     pub(crate) fn qa_name(&self, cx: &gpui::App) -> String {
         let field = self.name.as_ref();
@@ -58,26 +58,38 @@ NAME = '''impl HostsSheetState {
     }
 
     pub(crate) fn open_list('''
+NEW_TEXTS = '''
+/// `qa.state`'s `texts`: what each open text field shows, a composition included, by surface and from the top down
+/// (scripts/ios/real-input).
+#[cfg(any(all(target_os = "ios", target_abi = "sim"), test))]
+impl Smoke {
+    pub(crate) fn qa_texts(&self) -> serde_json::Value {
+        use crate::input_port::world::field;
+        let surfaces: [(&str, &[yebisu_input::FieldId]); 7] = [
+            ("find", &[field::FIND]),
+            ("palette", &[field::PALETTE]),
+            ("search", &[field::SEARCH]),
+            ("add-host", &[field::HOST, field::HOST_NAME]),
+            ("forward", &[field::PORT]),
+            ("rename", &[field::RENAME]),
+            ("settings", &[field::SETTINGS_PATH]),
+        ];
+        let mut texts = serde_json::Map::new();
+        for (surface, fields) in surfaces {
+            let shown: Vec<&str> = fields.iter().filter_map(|id| self.field_text(*id)).collect();
+            if !shown.is_empty() {
+                texts.insert(surface.into(), serde_json::json!(shown));
+            }
+        }
+        texts.into()
+    }
+}
+'''
 # (file, what is there once, what stands there afterwards)
-EDITS = (
+COMMON = (
     ("launch_restore.rs", '''        && qa_environment(std::env::vars_os()''',
      '''        && std::env::var_os("YEBISU_REAL_INPUT").is_none()
         && qa_environment(std::env::vars_os()'''),
-    ("qa_ax_root.rs", '''                fields.extend(this.qa_ax_window_fields(window));
-''', '''                fields.extend(this.qa_ax_window_fields(window));
-                fields.push(("texts", this.qa_texts(cx)));
-'''),
-    ("shell/hosts_sheet.rs", '''impl HostsSheetState {
-    pub(crate) fn open_list(''', NAME),
-    ("shell/hosts_sheet/name_field.rs", '''    pub fn name_to_save(''',
-     '''    #[cfg(any(all(target_os = "ios", target_abi = "sim"), test))]
-    pub fn qa_text(&self) -> &str {
-        &self.input.text
-    }
-
-    pub fn name_to_save('''),
-    ("p15_settings_view/field.rs", "    pub(super) fn text(&self) -> &str {",
-     "    pub(crate) fn text(&self) -> &str {"),
     ("shell/sidebar/view.rs", '''        (_, "forward-qa") =>''',
      f'''        (_, "qa-one") => {MARK}("qa.input.host.one", "qa-one"),
         (_, "qa-two") => {MARK}("qa.input.host.two", "qa-two"),
@@ -107,6 +119,32 @@ EDITS = (
             _ => None,
         }})
 '''),
+    ("find_view.rs", '''                            .on_click(cx.listener(Self::close_find_click)),
+''', f'''                            .on_click(cx.listener(Self::close_find_click))
+                            .children({MARK}("qa.input.find.close", "Close")),
+'''),
+    ("shell/hosts_sheet/view.rs", '''        let close = button("hosts-close", "Close", true, false)
+''', f'''        let close = button("hosts-close", "Close", true, false)
+            .children({MARK}("qa.input.hosts.close", "Close"))
+'''),
+)
+# The fields of 2c5fd08: each surface has an entity of its own.
+OLD = (
+    ("qa_ax_root.rs", '''                fields.extend(this.qa_ax_window_fields(window));
+''', '''                fields.extend(this.qa_ax_window_fields(window));
+                fields.push(("texts", this.qa_texts(cx)));
+'''),
+    ("shell/hosts_sheet.rs", '''impl HostsSheetState {
+    pub(crate) fn open_list(''', OLD_NAME),
+    ("shell/hosts_sheet/name_field.rs", '''    pub fn name_to_save(''',
+     '''    #[cfg(any(all(target_os = "ios", target_abi = "sim"), test))]
+    pub fn qa_text(&self) -> &str {
+        &self.input.text
+    }
+
+    pub fn name_to_save('''),
+    ("p15_settings_view/field.rs", "    pub(super) fn text(&self) -> &str {",
+     "    pub(crate) fn text(&self) -> &str {"),
     ("find_view.rs", '''            .child(div().flex_1().min_w_0().child(bar.field.clone()))
 ''', f'''            .child(
                 div()
@@ -115,14 +153,6 @@ EDITS = (
                     .child(bar.field.clone())
                     .children({MARK}("qa.input.find.field", "Find")),
             )
-'''),
-    ("find_view.rs", '''                            .on_click(cx.listener(Self::close_find_click)),
-''', f'''                            .on_click(cx.listener(Self::close_find_click))
-                            .children({MARK}("qa.input.find.close", "Close")),
-'''),
-    ("shell/hosts_sheet/view.rs", '''        let close = button("hosts-close", "Close", true, false)
-''', f'''        let close = button("hosts-close", "Close", true, false)
-            .children({MARK}("qa.input.hosts.close", "Close"))
 '''),
     ("shell/hosts_sheet/view.rs", '''        let cancel = header_text_button("hosts-add-cancel", "Cancel", true).on_click(cx.listener(
             |this, _, window, cx| {
@@ -138,6 +168,33 @@ EDITS = (
             }}));
 '''),
 )
+# The builds on the input core: every field is the core's.
+NEW = (
+    ("qa_ax_root.rs", '''                fields.extend(this.qa_ax_window_fields(window));
+''', '''                fields.extend(this.qa_ax_window_fields(window));
+                fields.push(("texts", this.qa_texts()));
+'''),
+    ("find_view.rs", '''                InputField::new(field::FIND, "terminal-search-field", look)
+                    .render(cx)
+''', f'''                InputField::new(field::FIND, "terminal-search-field", look)
+                    .render(cx)
+                    .children({MARK}("qa.input.find.field", "Find"))
+'''),
+    ("shell/hosts_sheet/view.rs", '''        let cancel = header_text_button("hosts-add-cancel", "Cancel", true).on_click(cx.listener(
+            |this, _, window, cx| {
+                this.hosts_close(cx);
+                this.sync_input(Some(window), cx);
+            },
+        ));
+''', f'''        let cancel = header_text_button("hosts-add-cancel", "Cancel", true)
+            .children({MARK}("qa.input.hosts.cancel", "Cancel"))
+            .on_click(cx.listener(|this, _, window, cx| {{
+                this.hosts_close(cx);
+                this.sync_input(Some(window), cx);
+            }}));
+'''),
+)
+KINDS = {"old": (COMMON + OLD, OLD_TEXTS), "new": (COMMON + NEW, NEW_TEXTS)}
 
 
 class PlaceError(Exception):
@@ -151,9 +208,20 @@ def ready(root):
 
 
 def edited(root):
-    """{path: new text}; raises PlaceError with every edit that does not fit."""
+    """{path: new text}, by the kind of build that fits; raises PlaceError with what does not fit in each."""
+    reasons = []
+    for kind in KINDS:
+        try:
+            return edited_as(root, kind)
+        except PlaceError as error:
+            reasons.append(f"as the {kind} build:\n{error}")
+    raise PlaceError("\n".join(reasons))
+
+
+def edited_as(root, kind):
+    edits, added = KINDS[kind]
     texts, misfits = {}, []
-    for name, old, new in EDITS:
+    for name, old, new in edits:
         path = root / SOURCE / name
         if path not in texts:
             texts[path] = path.read_text(encoding="utf-8") if path.is_file() else ""
@@ -164,7 +232,7 @@ def edited(root):
     if misfits:
         raise PlaceError("\n".join(misfits))
     path = root / SOURCE / "qa_ax_root.rs"
-    texts[path] += TEXTS
+    texts[path] += added
     return texts
 
 

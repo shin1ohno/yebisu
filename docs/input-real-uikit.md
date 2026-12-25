@@ -20,7 +20,16 @@ order can happen.
 | Some scenarios only | `only`: parts of their ids, for example `ja.,find` |
 | Without the button | change `scripts/ios/real-input/run.json` (the same three settings) and push to `claude/bold-franklin-h02sqp` or a branch named `real-input/...` |
 
-GitHub offers the button once the workflow is on the default branch. Until then use the last way.
+GitHub shows the button once the workflow is on the default branch. The API starts it on any branch that has it:
+
+```sh
+gh api -X POST repos/shin1ohno/yebisu/actions/workflows/real-input.yml/dispatches \
+  -f ref=claude/bold-franklin-h02sqp -f 'inputs[builds]=old=2c5fd08 new=HEAD' \
+  -f "inputs[suite_text]=$(cat my-suite.json)"
+```
+
+`HEAD` is the commit of `ref`. The inputs of a run hold 65,535 characters together; put a larger file on a branch. A run
+by hand is not cancelled by a push.
 
 The job summary has the table. The artifact `real-input-table` has it as `table.json` for a page, and
 `real-input-<build>` has the evidence: `results.json`, `host.jsonl` (every byte with its time and connection),

@@ -23,15 +23,16 @@ OPEN = {
 CLOSE = {
     "find": "qa.input.find.close", "palette": "qa.palette.close", "hosts": "qa.input.hosts.cancel",
     "forward": "qa.forward.close", "new-space": "qa.input.new-space.cancel", "settings": "qa.settings.close",
+    "search": "qa.search.cancel",
 }
 FIELDS = {
     "find": ("qa.input.find.field",), "palette": ("qa.palette.field",),
     "hosts": ("qa.hosts.host-field", "qa.hosts.name-field"), "forward": ("qa.forward.field",),
-    "settings": ("qa.settings.host-file.path",),
+    "settings": ("qa.settings.host-file.path",), "search": ("qa.search.field",), "rename": ("qa.rename.field",),
 }
 # The name of a surface in `qa.state`'s `texts`.
 TEXTS = {"hosts": "add-host"}
-# Surfaces whose field is UIKit's own: their text is in the accessibility tree.
+# Surfaces whose field was UIKit's own in 2c5fd08: without `texts` of it, its text is in the accessibility tree.
 NATIVE = ("search", "rename")
 TERMINAL = "qa.terminal.input"
 RETURN_LABELS = ("確定", "Return", "return", "改行")
@@ -103,14 +104,21 @@ class Screen:
 
     # Surfaces
 
+    @staticmethod
+    def drawn(surface, state):
+        """The texts of a surface whose fields the app draws itself, or None."""
+        return (state.get("texts") or {}).get(TEXTS.get(surface, surface))
+
     def is_open(self, surface, state):
+        if self.drawn(surface, state):
+            return True
         if surface in NATIVE:
             return self.native_field(surface) is not None
         if surface == "new-space":
             return CLOSE[surface] in state.get("frames", {})
         if surface == "settings":
             return state.get("sheet") == "settings"
-        return bool((state.get("texts") or {}).get(TEXTS.get(surface, surface)))
+        return False
 
     def wait_open(self, surface, limit=10.0):
         self.bench.wait(f"{surface} is open", lambda state: self.is_open(surface, state), limit)
@@ -126,11 +134,11 @@ class Screen:
                 self.touch(control, sure=sure)
 
     def close(self, surface, sure=True):
-        if surface in CLOSE:
+        frames = self.bench.state().get("frames", {})
+        if surface not in NATIVE or CLOSE.get(surface) in frames:
             return self.touch(CLOSE[surface], sure=sure)
-        # A touch beside UIKit's own panel or field dismisses it; the app does not get it as a press.
-        x, y, width, height = self.bench.wait("the terminal", lambda state: TERMINAL in state.get("frames", {}))[
-            "frames"][TERMINAL]
+        # A touch beside a panel or a name that is being edited dismisses it; the app counts it as no press.
+        x, y, width, height = frames[TERMINAL]
         return self.touch_at(x + width * 0.7, y + height * 0.7)
 
     def native_field(self, surface):
@@ -141,24 +149,25 @@ class Screen:
         return fields[-1] if fields else None
 
     def tap_field(self, surface, number, sure=True):
-        if surface in NATIVE:
+        control = FIELDS[surface][number]
+        if surface in NATIVE and control not in self.bench.state().get("frames", {}):
             field = self.native_field(surface)
             if not field:
                 raise BenchError(f"{surface} has no field on the screen")
             x, y, width, height = field["frame"]
             return self.touch_at(x + width / 2, y + height / 2)
-        return self.touch(FIELDS[surface][number], sure=sure)
+        return self.touch(control, sure=sure)
 
     def text_of(self, surface, number):
         """What a field shows now, or None when it is not there."""
-        if surface in NATIVE:
+        texts = self.drawn(surface, self.bench.state())
+        if texts is None and surface in NATIVE:
             field = self.native_field(surface)
             if not field:
                 return None
             # UIKit reports the placeholder as the value of an empty field.
             return "" if field["value"] == field["placeholder"] else field["value"]
-        texts = (self.bench.state().get("texts") or {}).get(TEXTS.get(surface, surface)) or []
-        return texts[number] if number < len(texts) else None
+        return texts[number] if texts and number < len(texts) else None
 
     # The terminal and its menu
 

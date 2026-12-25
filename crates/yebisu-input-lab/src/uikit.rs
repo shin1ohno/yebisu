@@ -121,6 +121,9 @@ pub struct UiKit {
     /// The place changed while something was on the main queue of a Mac. Not
     /// more than that fits in one turn of it.
     pub moved: bool,
+    /// Letters on their way whose composition a Return or an Escape behind
+    /// them ends: the next key finds none.
+    pub ended: String,
     /// Several keys are down, or were since one was.
     pub mixed: bool,
     /// A repeat of a held key is on its way.
@@ -161,6 +164,7 @@ impl UiKit {
             accented: false,
             told_early: false,
             moved: false,
+            ended: String::new(),
             mixed: false,
             again: false,
             queue: VecDeque::new(),
