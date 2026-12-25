@@ -75,10 +75,6 @@ async fn no_line_of_the_record_can_go_missing() {
         for index in 0..whole.record.len() {
             let mut less = whole.clone();
             let line = less.record.remove(index);
-            // It counts what has no line of its own, at most once an hour.
-            if line.event() == "refused_unsigned" {
-                continue;
-            }
             // One is enough: the hub may count the copies of a press or not.
             let is_copy = |other: &Line| {
                 line.event() == "answer_received"

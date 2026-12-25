@@ -5,7 +5,7 @@
 use crate::evidence::{Attempt, Evidence, Line, Micros, Span};
 
 use super::super::closing::closers;
-use super::super::facts::{ask, episode};
+use super::super::facts::{ask, episode, result};
 use super::Book;
 
 /// Milliseconds by which the two may differ all the same.
@@ -149,16 +149,21 @@ fn request<'a>(evidence: &'a Evidence, line: &Line) -> Option<&'a crate::evidenc
         .flatten()
 }
 
-/// From the first copy of the press until the last reply. A press without a
-/// reply may have been under way until the program ended.
+/// From the first copy of the press until the last reply.
 fn press(evidence: &Evidence, line: &Line) -> Option<Span> {
     let copies: Vec<&Attempt> = evidence
         .attempts
         .iter()
         .filter(|attempt| attempt.envelope.request == line.text("request"))
         .collect();
+    // What a killed program had only committed, the next one ends.
+    let is_cut = copies.iter().any(|copy| result(copy).is_empty());
     Some(Span {
         from: copies.iter().map(|copy| copy.span.from).min()?,
-        to: copies.iter().map(|copy| copy.span.to).max()?,
+        to: if is_cut {
+            u64::MAX / 2
+        } else {
+            copies.iter().map(|copy| copy.span.to).max()?
+        },
     })
 }

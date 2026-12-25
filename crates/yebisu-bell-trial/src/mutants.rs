@@ -287,6 +287,18 @@ pub const MUTANTS: &[Mutant] = &[
         Fault,
     ),
     m(
+        "forgets-the-half-done",
+        "restart-with-answer",
+        "record_missing",
+        Fault,
+    ),
+    m(
+        "forgets-refused-unsigned",
+        "attack-signatures",
+        "record_missing",
+        Fault,
+    ),
+    m(
         "forgets-the-old-epoch",
         "restart-killed",
         "record_missing",

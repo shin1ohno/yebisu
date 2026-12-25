@@ -19,10 +19,16 @@ mod times;
 struct Book<'a> {
     evidence: &'a Evidence,
     findings: &'a mut Vec<Finding>,
+    /// The epoch of each start of the program; empty when they do not match.
+    epochs: Vec<&'a str>,
 }
 
 pub fn check(evidence: &Evidence, findings: &mut Vec<Finding>) {
-    let mut book = Book { evidence, findings };
+    let mut book = Book {
+        evidence,
+        findings,
+        epochs: Vec::new(),
+    };
     book.lines();
     book.lives();
     for episode in &evidence.episodes {
@@ -113,6 +119,7 @@ impl<'a> Book<'a> {
             self.fault("record_epoch", None, text);
             return;
         }
+        self.epochs.clone_from(&epochs);
         for (epoch, life) in epochs.iter().zip(&evidence.lives) {
             let of = |event: &str| -> Vec<&Line> {
                 let mut lines = self.with(event, "epoch", epoch);
@@ -196,10 +203,15 @@ impl<'a> Book<'a> {
     fn has_ended(&self, episode: &Episode, closed: Option<Micros>) -> bool {
         let life = self.evidence.lives.get(episode.life);
         let stopped = life.and_then(|life| life.stop);
-        let again = self.evidence.lives.get(episode.life + 1);
         closed.is_some_and(|at| is_due(self.evidence, at))
             || matches!(stopped, Some((Stop::Terminate, _)))
-            || again.is_some_and(|next| next.start.to > next.start.from)
+            || self.has_started_again(episode)
+    }
+
+    /// A later start of the program was ready to work.
+    fn has_started_again(&self, episode: &Episode) -> bool {
+        let next = self.evidence.lives.get(episode.life + 1);
+        next.is_some_and(|next| next.start.to > next.start.from)
     }
 
     /// The agent reported the tool that a device had allowed.
@@ -312,27 +324,49 @@ impl<'a> Book<'a> {
                 self.findings.push(Finding::note("record_gap", None, text));
             }
         }
-        // "At most once an hour", and no trial lasts that long.
-        let counts: Vec<u64> = evidence
-            .record
-            .iter()
-            .filter(|line| line.event() == "refused_unsigned")
-            .filter_map(|line| line.number("count"))
-            .collect();
-        let refused = evidence
-            .attempts
-            .iter()
-            .filter(|attempt| {
-                matches!(
-                    super::facts::result(attempt),
-                    "unauthorized" | "malformed" | ""
-                )
-            })
-            .count();
-        let refused = u64::try_from(refused).unwrap_or(u64::MAX);
-        if counts.len() > evidence.lives.len() || counts.iter().sum::<u64>() > refused {
-            let text = "refused_unsigned: too many lines, or a count too high";
-            self.fault("record_invented", None, text);
+        self.unsigned();
+    }
+
+    /// Envelopes without a line of their own: at most one line an hour with
+    /// their number, and one before a clean end. No trial lasts an hour.
+    fn unsigned(&mut self) {
+        let evidence = self.evidence;
+        let is_refused = |attempt: &&crate::evidence::Attempt| {
+            matches!(super::facts::result(attempt), "unauthorized" | "malformed")
+        };
+        for (at, life) in evidence.lives.iter().enumerate() {
+            let own =
+                |attempt: &&crate::evidence::Attempt| life_at(evidence, attempt.span.from) == at;
+            let all = evidence.attempts.iter().filter(own);
+            // What was no envelope at all, or got no reply, may count or not.
+            let least = all
+                .clone()
+                .filter(|attempt| is_refused(attempt) && attempt.broken.is_none())
+                .count();
+            let most = all
+                .filter(|a| is_refused(a) || super::facts::result(a).is_empty())
+                .count();
+            let counts: Vec<u64> = evidence
+                .record
+                .iter()
+                .filter(|line| line.event() == "refused_unsigned")
+                .filter(|line| {
+                    self.epochs
+                        .get(at)
+                        .is_some_and(|e| line.text("epoch") == *e)
+                })
+                .filter_map(|line| line.number("count"))
+                .collect();
+            let count = counts.iter().sum::<u64>();
+            let is_clean = matches!(life.stop, Some((Stop::Terminate, _)));
+            if is_clean && count < u64::try_from(least).unwrap_or(u64::MAX) {
+                let text = format!("refused_unsigned counts {count} of {least} envelopes");
+                self.fault("record_missing", None, text);
+            }
+            if counts.len() > 1 || count > u64::try_from(most).unwrap_or(u64::MAX) {
+                let text = "refused_unsigned: a second line, or a count too high";
+                self.fault("record_invented", None, text);
+            }
         }
     }
 }

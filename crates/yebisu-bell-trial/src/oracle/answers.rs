@@ -213,7 +213,9 @@ fn honest_or_forged(evidence: &Evidence, attempt: &Attempt, findings: &mut Vec<F
             ),
         ));
     }
-    if let Some(ask) = question.and_then(|question| ask(evidence, question)) {
+    if let Some(ask) = question.and_then(|question| ask(evidence, question))
+        && truth::after_a_cut(evidence, ask, attempt).is_none()
+    {
         truth::check(evidence, ask, attempt, findings);
     }
     if !by_status {
@@ -304,7 +306,7 @@ fn decided(evidence: &Evidence, attempt: &Attempt) -> Expected {
     if let Some(words) = ask.and_then(|ask| truth::after_a_cut(evidence, ask, attempt)) {
         return Expected {
             results: words,
-            reasons: vec!["unknown_question", "withdrawn", "answered"],
+            reasons: vec!["unknown_question"],
             code: "outdated_applied",
             why: "the program was killed while it handed over this answer",
             is_open: false,
