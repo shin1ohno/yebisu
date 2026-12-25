@@ -120,8 +120,8 @@ step moved nothing, so momentum ends), `open_url`, `open_file`, `clipboard_write
   held and no composition is open. `paste` first becomes the host's clipboard; into a terminal it goes the terminal's
   own way, so that several lines do not run one by one.
 - **Windows.** The newest ordinary window is `main` and covers the ones before it, which are then neither painted nor
-  active. When it closes, the one below becomes `main` again and is announced again. Popups keep their own size and
-  leave the window below visible. The front window has the keyboard.
+  active. When it closes, the one below becomes `main` again; it is announced then if this client has not heard of it
+  yet. Popups keep their own size and leave the window below visible. The front window has the keyboard.
 - **Who looks.** Without a client, and after `visible: false`, a window is hidden and inactive and paints nothing;
   timers and terminals go on. When the client goes, buttons and keys it held are let go outside the window, so nothing
   is clicked. The newest client wins; the one before gets an `error` as its last message and is closed.
