@@ -12,6 +12,8 @@ mod field;
 mod fixture;
 #[path = "compose_sheet_tests/media.rs"]
 mod media;
+#[path = "compose_sheet_tests/old_drafts.rs"]
+mod old_drafts;
 #[path = "compose_sheet_tests/photos.rs"]
 mod photos;
 #[path = "compose_sheet_tests/room.rs"]
