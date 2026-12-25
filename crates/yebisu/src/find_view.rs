@@ -55,6 +55,14 @@ impl FindBar {
         self.focus.is_focused(window)
     }
 }
+/// An arrow alone is a small mark: it is pressed anywhere in a finger's room.
+fn arrow_target(arrow: Stateful<Div>) -> Stateful<Div> {
+    arrow
+        .flex()
+        .items_center()
+        .justify_center()
+        .size(px(crate::shell::style::metric::TOUCH))
+}
 /// Where a refused Find request was aimed. The retry runs only while the
 /// host, its link generation and the board selection are unchanged, so a
 /// request never opens search on a destination the owner did not ask for.
@@ -423,6 +431,7 @@ impl Smoke {
             .flex()
             .items_center()
             .gap_3()
+            .when(compact, |bar| bar.px_2().gap_1())
             .child(div().flex_1().min_w_0().child(bar.field.clone()))
             .child(div().flex_none().whitespace_nowrap().child(label))
             .child(
@@ -430,10 +439,13 @@ impl Smoke {
                     .flex()
                     .flex_none()
                     .gap_3()
+                    .when(compact, |controls| controls.gap_1())
                     .child(
                         div()
                             .id("search-previous")
+                            .debug_selector(|| "search-previous".into())
                             .aria_label("Previous")
+                            .when(compact, arrow_target)
                             .child(previous)
                             .on_click(cx.listener(|this, _, _, cx| {
                                 if let Some(bar) = &mut this.find {
@@ -446,6 +458,7 @@ impl Smoke {
                         div()
                             .id("search-next")
                             .aria_label("Next")
+                            .when(compact, arrow_target)
                             .child(next)
                             .on_click(cx.listener(|this, _, _, cx| {
                                 if let Some(bar) = &mut this.find {

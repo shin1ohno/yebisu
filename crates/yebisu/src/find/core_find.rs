@@ -14,7 +14,7 @@ use gpui::Context;
 use sheprd_backend::Size;
 use sheprd_client::{
     protocol::{
-        ClientMouseKind, ClientMousePosition, ClientPaneInputEvent, PaneSurfaceFrame,
+        CellData, ClientMouseKind, ClientMousePosition, ClientPaneInputEvent, PaneSurfaceFrame,
         PaneSurfacePane,
     },
     scrollback::{CopySearchResult, TextPoint, TextRange},
@@ -26,6 +26,8 @@ use std::{
 
 /// The history travels before the first answer.
 pub(crate) const PATIENCE: Duration = Duration::from_secs(12);
+/// How long a turn sent may take to be drawn.
+const ARRIVES: Duration = Duration::from_secs(1);
 /// The reader's rows do not change under an answer, as Herdr 1's do.
 const REVISION: u64 = 0;
 
@@ -35,8 +37,12 @@ pub(crate) struct CoreFind {
     /// The reader ends when this is dropped with the bar.
     answers: Arc<Answers>,
     asked: u64,
-    /// The rows searched for the answer shown.
-    searched: u64,
+    /// Where the current match was when it was answered, in the pane's rows,
+    /// and the text of its row.
+    current: Option<(TextPoint, String)>,
+    /// Where the last turn sent leads, until the pane is drawn there: a turn
+    /// is relative, so the next one counts from there.
+    heading: Option<(u64, Instant)>,
 }
 
 /// The rows of `pane`, history and screen.
@@ -53,36 +59,32 @@ fn shifted(row: u32, searched: u64, rows: u64) -> Option<u32> {
 }
 
 /// The wheel turn that shows `row` in the middle of `pane`, when it is
-/// outside. A program that reads the wheel would take it: none for it.
-fn wheel_to(pane: &PaneSurfacePane, row: u32) -> Option<ClientPaneInputEvent> {
+/// outside, and the offset from the bottom it leads to. `offset` is where the
+/// pane is, or will be after the turns sent. A program that reads the wheel
+/// would take it: none for it.
+fn wheel_to(pane: &PaneSurfacePane, offset: u64, row: u32) -> Option<(ClientPaneInputEvent, u64)> {
     let scroll = pane.scroll.filter(|_| !pane.mouse_reporting)?;
     let (row, height) = (u64::from(row), u64::from(pane.inner_rect.height));
-    let top = scroll
-        .max_offset_from_bottom
-        .saturating_sub(scroll.offset_from_bottom);
+    let top = scroll.max_offset_from_bottom.saturating_sub(offset);
     if (top..top + height).contains(&row) {
         return None;
     }
     let middle = row.saturating_sub(height / 2);
-    let offset = scroll.max_offset_from_bottom.saturating_sub(middle);
-    let (kind, lines) = if offset > scroll.offset_from_bottom {
-        (
-            ClientMouseKind::ScrollUp,
-            offset - scroll.offset_from_bottom,
-        )
+    let next = scroll.max_offset_from_bottom.saturating_sub(middle);
+    let kind = if next > offset {
+        ClientMouseKind::ScrollUp
     } else {
-        (
-            ClientMouseKind::ScrollDown,
-            scroll.offset_from_bottom - offset,
-        )
+        ClientMouseKind::ScrollDown
     };
-    (lines > 0).then(|| ClientPaneInputEvent::Mouse {
+    let lines = next.abs_diff(offset);
+    let event = ClientPaneInputEvent::Mouse {
         kind,
         position: ClientMousePosition::Cell { column: 0, row: 0 },
         geometry: None,
         modifiers: 0,
         lines: u16::try_from(lines).unwrap_or(u16::MAX),
-    })
+    };
+    (lines > 0).then_some((event, next))
 }
 
 /// The answer as the bar keeps it: only the current match, by the pane's id.
@@ -98,6 +100,17 @@ fn result(pane: String, found: &Found) -> CopySearchResult {
     }
 }
 
+/// The cells of row `row` of the ones drawn of `pane`.
+fn cells_of<'a>(surface: &'a PaneSurfaceFrame, pane: &PaneSurfacePane, row: u16) -> &'a [CellData] {
+    let rect = pane.inner_rect;
+    let start = usize::from(rect.y + row) * usize::from(surface.frame.width);
+    let start = start + usize::from(rect.x);
+    let cells = &surface.frame.cells;
+    cells
+        .get(start..start + usize::from(rect.width))
+        .unwrap_or_default()
+}
+
 /// The matches in the rows drawn of `pane`, in the pane's rows, with the
 /// number of the current one.
 pub(crate) fn drawn(
@@ -107,30 +120,35 @@ pub(crate) fn drawn(
     core: &CoreFind,
 ) -> (Vec<TextRange>, Option<usize>) {
     let mut matcher = Matcher::new(&search.query);
-    let rect = pane.inner_rect;
-    let width = usize::from(surface.frame.width).max(1);
     let top = crate::find_view::viewport_top(pane);
-    for row in 0..rect.height {
-        let start = usize::from(rect.y + row) * width + usize::from(rect.x);
-        let cells = surface
-            .frame
-            .cells
-            .get(start..start + usize::from(rect.width));
-        matcher.row(top + u32::from(row), cells.unwrap_or_default());
+    for row in 0..pane.inner_rect.height {
+        matcher.row(top + u32::from(row), cells_of(surface, pane, row));
     }
     let found = matcher.finish();
-    let at = search.result.as_ref().and_then(|r| r.current_match());
-    let at = at.and_then(|at| {
-        Some(TextPoint {
-            row: shifted(at.start.row, core.searched, all_rows(pane))?,
-            ..at.start
-        })
+    // The reader can be some rows ahead of what is drawn, so the row's text
+    // tells which match it is, and the place only between equal rows.
+    let current = core.current.as_ref().and_then(|(at, line)| {
+        let same = found.iter().enumerate().filter(|(_, range)| {
+            range.start.col == at.col
+                && u16::try_from(range.start.row - top)
+                    .is_ok_and(|row| super::rows::text(cells_of(surface, pane, row)) == *line)
+        });
+        same.min_by_key(|(_, range)| range.start.row.abs_diff(at.row))
+            .map(|(index, _)| index)
     });
-    let current = found.iter().position(|range| Some(range.start) == at);
     (found, current)
 }
 
 impl CoreFind {
+    /// How far `pane` is from its bottom once the turns sent are drawn.
+    fn offset(&mut self, pane: &PaneSurfacePane) -> u64 {
+        let drawn = pane.scroll.map_or(0, |scroll| scroll.offset_from_bottom);
+        self.heading = self
+            .heading
+            .filter(|(offset, sent)| *offset != drawn && sent.elapsed() < ARRIVES);
+        self.heading.map_or(drawn, |(offset, _)| offset)
+    }
+
     fn ask(
         &mut self,
         terminal: &TerminalView,
@@ -195,30 +213,36 @@ impl Smoke {
         if bar.search.expire(Instant::now()) {
             cx.notify();
         }
+        let offset = core.offset(&pane);
         if let Some((id, answer)) = core.answers.take() {
             let scope = bar.search.scope.clone();
-            let found = answer.as_ref().ok().copied();
+            let found = answer.as_ref().ok().cloned();
             let answer = answer.map(|found| result(scope.pane.clone(), &found));
             if bar.search.answer(&scope, &id, answer) {
-                if let Some((found, (_, at))) = found.and_then(|f| Some((f, f.current?))) {
-                    core.searched = found.rows;
-                    let wheel = shifted(at.start.row, found.rows, all_rows(&pane))
-                        .and_then(|row| wheel_to(&pane, row));
+                if let Some((found, (_, at))) =
+                    found.and_then(|f| f.current.map(|current| (f, current)))
+                {
+                    let row = shifted(at.start.row, found.rows, all_rows(&pane));
+                    core.current = row.map(|row| (TextPoint { row, ..at.start }, found.line));
+                    let wheel = row.and_then(|row| wheel_to(&pane, offset, row));
                     let destination = crate::terminal_input::destination(
                         &terminal.live,
                         terminal.link.generation,
                     );
-                    if let (Some(event), Some(destination), Some(session)) =
+                    if let (Some((event, next)), Some(destination), Some(session)) =
                         (wheel, destination, &terminal.core)
-                        && session
+                    {
+                        core.heading = Some((next, Instant::now()));
+                        if session
                             .send(Command::Wheel {
                                 destination,
                                 pane: scope.pane,
                                 event,
                             })
                             .is_err()
-                    {
-                        bar.search.state = super::State::SendFailed;
+                        {
+                            bar.search.state = super::State::SendFailed;
+                        }
                     }
                 }
                 cx.notify();

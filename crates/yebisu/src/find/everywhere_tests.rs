@@ -141,6 +141,9 @@ fn issue_1633_the_bar_and_its_list_fit_a_narrow_window(cx: &mut TestAppContext) 
         let (left, right) = (f32::from(bounds.left()), f32::from(bounds.right()));
         assert!(left >= 0. && right <= 320., "{id}: {left} to {right}");
     }
+    let arrow = cx.debug_bounds("search-previous").map(|b| b.size);
+    let room = gpui::size(gpui::px(44.), gpui::px(44.));
+    assert_eq!(arrow, Some(room), "a finger's room");
     let field = cx
         .debug_bounds("terminal-search-field")
         .map(|b| f32::from(b.size.width));
@@ -148,4 +151,54 @@ fn issue_1633_the_bar_and_its_list_fit_a_narrow_window(cx: &mut TestAppContext) 
         field.is_some_and(|width| width >= 60.),
         "the field is {field:?} wide"
     );
+}
+
+/// What the person does after choosing a row is not taken over by its search.
+#[gpui::test]
+fn issue_1633_typing_or_moving_on_ends_the_waiting_search(cx: &mut TestAppContext) {
+    let host = host();
+    let (view, _wire, cx) = printed(cx, &host, 300);
+    let jump = |this: &mut Smoke| {
+        this.find_jump = Some(super::Jump {
+            host: "pro-dev".into(),
+            address: "t2".into(),
+            query: "t2".into(),
+            until: std::time::Instant::now() + super::JUMP,
+        });
+    };
+    view.update(cx, |this, _| jump(this));
+    cx.simulate_input("x");
+    settle(&view, cx);
+    assert!(
+        view.read_with(cx, |this, _| this.find_jump.is_none()),
+        "typed"
+    );
+    view.update(cx, |this, _| {
+        jump(this);
+        this.core_command(crate::core::Command::FocusAddress("t1".into()));
+        assert!(this.find_jump.is_none(), "moved on");
+    });
+}
+
+/// A host that lost its connection is named, not left out.
+#[gpui::test]
+fn issue_1633_a_host_that_is_not_connected_is_named(cx: &mut TestAppContext) {
+    let host = host();
+    let (view, _wire, cx) = printed(cx, &host, 300);
+    view.update(cx, |this, _| {
+        let mut off = crate::terminal_view::TerminalView::default();
+        off.reconnect.target = "away".into();
+        off.core_mode = true;
+        this.board.hidden_core.insert("away".into(), off);
+    });
+    find(cx);
+    type_query(&view, cx, "nowhere");
+    settle(&view, cx);
+    click(cx, "search-everywhere");
+    wait(&view, cx, "every terminal searched", searched);
+    view.read_with(cx, |this, _| {
+        let missed = list(this).map(|list| list.missed().join(", "));
+        let missed = missed.unwrap_or_default();
+        assert!(missed.contains("away (not connected)"), "{missed}");
+    });
 }

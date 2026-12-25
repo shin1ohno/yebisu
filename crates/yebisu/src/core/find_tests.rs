@@ -44,9 +44,9 @@ fn issue_89_the_reader_ends_with_its_find_bar() {
     let gone = Arc::new(Answers::default());
     let until = Instant::now() + Duration::from_secs(10);
     let (_, queue) = finder.reader.clone().unwrap_or_else(|| panic!("reader"));
-    let dead = {
-        let bar = Arc::new(Answers::default());
-        move || ask(&bar, "2", "99")
+    let dead = || Ask {
+        answers: Weak::new(),
+        ..ask(&gone, "2", "99")
     };
     while !matches!(queue.try_send(dead()), Err(TrySendError::Disconnected(_))) {
         assert!(Instant::now() < until, "the reader goes on");
@@ -99,4 +99,22 @@ fn issue_89_a_part_of_the_history_is_no_answer() {
     assert!(arrived(9_000, 9_000, Some(short), short));
     assert!(arrived(400, 9_000, Some(QUIET), QUIET), "that is all of it");
     assert!(arrived(24, 9_000, None, FIRST_READ));
+}
+
+/// More rows than are asked for: the count waits for the last of them.
+#[test]
+fn issue_89_the_first_answer_has_the_newest_rows_over_a_slow_link() {
+    let host = Host::default();
+    host.history().enable(100_000);
+    host.history().print("t1", 12_000);
+    host.history().pace(Duration::from_millis(50));
+    let (backend, _wire) = host.recorded(false).unwrap_or_else(|e| panic!("{e}"));
+    let bar = Arc::new(Answers::default());
+    let all = Ask {
+        rows: 12_000,
+        ..ask(&bar, "1", "t1:")
+    };
+    Finder::default().ask(&backend, all);
+    let found = answer(&bar).1.unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!((found.total, found.line.as_str()), (10_024, "t1:0011999"));
 }

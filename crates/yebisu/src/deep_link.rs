@@ -17,7 +17,7 @@ use crate::{
     board::{Target, rows, snapshot},
     shell::{
         HerdrKind,
-        herdr2_frame::{HERDR2_SESSION, sidebar::CoreRow},
+        herdr2_frame::{HERDR2_SESSION, session::has_tab, sidebar::CoreRow},
         menu_hover::MenuHover as _,
         sidebar::{AgentIdentity, view::SidebarTap},
         style::metric,
@@ -163,8 +163,10 @@ fn written(link: &DeepLink) -> String {
 enum Found {
     /// The row whose tap shows the terminal.
     Terminal(SidebarTap, HerdrKind),
-    /// The host, or its list of terminals, is not there yet.
+    /// The host is not connected yet.
     NotYet,
+    /// The host is connected; its list of terminals is on its way.
+    Loading,
     Refused(String),
 }
 
@@ -238,8 +240,17 @@ impl Smoke {
             Found::NotYet if now < until && !self.terminal.live.connected => {
                 self.deep_links.waiting = Some((link, until));
             }
+            Found::Loading if now < until => {
+                self.deep_links.waiting = Some((link, until));
+            }
             Found::NotYet => {
-                self.refuse_deep_link(format!("{} is not connected", link.machine), cx);
+                let machine = &link.machine;
+                let says = format!("{machine} is not connected; open the link again when it is");
+                self.refuse_deep_link(says, cx);
+            }
+            Found::Loading => {
+                let says = format!("{} did not list its terminals", link.machine);
+                self.refuse_deep_link(says, cx);
             }
             Found::Refused(reason) => self.refuse_deep_link(reason, cx),
         }
@@ -275,6 +286,7 @@ impl Smoke {
         };
         let mut connected = false;
         let mut loading = false;
+        let mut untabbed = false;
         // An address is exact; a name only counts where no address is.
         let (mut addressed, mut named) = (Vec::new(), Vec::new());
         for kind in [HerdrKind::Herdr1, HerdrKind::Herdr2] {
@@ -327,11 +339,21 @@ impl Smoke {
                 Some(session) => format!("{session}\0{address}"),
                 None => address.to_owned(),
             };
-            if terminals.title(&link.terminal).is_some() {
+            // Showing a terminal that has no tab would make one.
+            let sessions = core.sessions(view.live.input_epoch);
+            let session = sessions.iter().find(|row| row.name == core.name());
+            let mut in_tab = |address: &str| {
+                let tab = session.is_some_and(|row| has_tab(row, address));
+                untabbed |= !tab;
+                tab
+            };
+            if terminals.title(&link.terminal).is_some() && in_tab(&link.terminal) {
                 addressed.push(tap(pane(&link.terminal)));
             }
             for address in terminals.named(&link.terminal) {
-                named.push(tap(pane(&address)));
+                if in_tab(&address) {
+                    named.push(tap(pane(&address)));
+                }
             }
         }
         let found = if addressed.is_empty() {
@@ -345,7 +367,12 @@ impl Smoke {
                 "more than one terminal is named {} on {}",
                 link.terminal, link.machine
             )),
-            Err(false) if !connected || loading => Found::NotYet,
+            Err(false) if !connected => Found::NotYet,
+            Err(false) if loading => Found::Loading,
+            Err(false) if untabbed => Found::Refused(format!(
+                "{} is in no tab; open it from yebisu",
+                link.terminal
+            )),
             Err(false) => {
                 Found::Refused(format!("no terminal {} on {}", link.terminal, link.machine))
             }

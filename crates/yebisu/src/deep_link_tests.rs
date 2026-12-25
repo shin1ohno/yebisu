@@ -66,10 +66,15 @@ fn ready(
         this.setup.hosts = vec![HOST.into(), "me@other.example".into()];
         this.setup.loaded = true;
         list(this, &[("t1", None), ("t2", Some("review"))]);
-        this.try_core_command(Command::FocusAddress("t1".into()))
-            .unwrap_or_else(|error| panic!("{error}"));
     });
-    wait_focused(&view, cx, "t1");
+    // Both have a tab, as a person opened them.
+    for address in ["t2", "t1"] {
+        view.update(cx, |this, _| {
+            this.try_core_command(Command::FocusAddress(address.into()))
+                .unwrap_or_else(|error| panic!("{error}"));
+        });
+        wait_focused(&view, cx, address);
+    }
     (view, cx, wire)
 }
 
@@ -134,7 +139,7 @@ fn issue_1826_a_link_that_leads_nowhere_changes_nothing(cx: &mut TestAppContext)
         // Saved, but not connected: a link never connects it.
         (
             link("machine=other&terminal=t2"),
-            "Link not opened: other is not connected",
+            "Link not opened: other is not connected; open the link again when it is",
         ),
         // Another session of a connected host would need a connection too.
         (
@@ -221,7 +226,8 @@ fn issue_1826_a_link_waits_only_while_nothing_can_be_typed_in(cx: &mut TestAppCo
     assert_eq!(poll(&view, cx, Duration::ZERO), (false, String::new()));
     view.update(cx, |this, _| this.setup.loaded = true);
     assert_eq!(poll(&view, cx, Duration::ZERO), (true, String::new()));
-    let missed = "Link not opened: private-core is not connected".to_owned();
+    let missed =
+        "Link not opened: private-core is not connected; open the link again when it is".to_owned();
     assert_eq!(poll(&view, cx, WAIT), (false, missed), "waited on");
     // Connected in time: it goes there.
     connect(&view, cx, false);
@@ -230,6 +236,40 @@ fn issue_1826_a_link_waits_only_while_nothing_can_be_typed_in(cx: &mut TestAppCo
     connect(&view, cx, true);
     assert_eq!(poll(&view, cx, WAIT / 2), (false, String::new()));
     wait_focused(&view, cx, "t2");
+}
+
+/// The host is connected but has not listed its terminals: the link waits for
+/// the list, and says what is wrong when none comes.
+#[gpui::test]
+fn issue_1826_a_link_waits_for_the_list_of_terminals(cx: &mut TestAppContext) {
+    let (view, cx, _wire) = ready(cx);
+    let url = "yebisu://open?machine=private-core&terminal=review";
+    let start = Instant::now();
+    view.update(cx, |this, cx| {
+        if let Some(core) = this.terminal.core.as_ref() {
+            core.statuses_mailbox().clear();
+        }
+        this.deep_links.arrived.put(vec![url.into()]);
+        this.poll_deep_link_at(start, cx);
+        assert!(this.deep_links.waiting.is_some(), "given up at once");
+        list(this, &[("t1", None), ("t2", Some("review"))]);
+        this.poll_deep_link_at(start, cx);
+    });
+    wait_focused(&view, cx, "t2");
+}
+
+/// A terminal in no tab would get one: a link changes no layout.
+#[gpui::test]
+fn issue_1826_a_link_makes_no_tab(cx: &mut TestAppContext) {
+    let (view, cx, _wire) = ready(cx);
+    view.update(cx, |this, _| {
+        list(this, &[("t1", None), ("t77", Some("loose"))]);
+    });
+    for terminal in ["loose", "t77"] {
+        let url = format!("yebisu://open?machine=private-core&terminal={terminal}");
+        let said = deliver(&view, cx, &url);
+        assert!(said.contains("is in no tab"), "{said}");
+    }
 }
 
 /// Copy Link gives a link that leads back: names where they are clear, and

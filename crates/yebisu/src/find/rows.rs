@@ -4,7 +4,7 @@
 //!
 //! A row the terminal wrapped is read on into the next one, a wide glyph is
 //! one letter, and letter case counts only when the query has a capital.
-use crate::terminal_links::SOFT_WRAP;
+use crate::{terminal::HIDDEN, terminal_links::SOFT_WRAP};
 use sheprd_client::{
     protocol::CellData,
     scrollback::{SearchDirection, TextPoint, TextRange},
@@ -59,7 +59,7 @@ impl Matcher {
                 col,
                 last: col,
             });
-            self.line.push_str(&fold(&cell.symbol, self.exact));
+            self.line.push_str(&fold(shown(cell), self.exact));
         }
         let wrapped = cells.last().is_some_and(|c| c.modifier & SOFT_WRAP != 0);
         if !wrapped || self.line.len() >= MAX_LINE_BYTES {
@@ -98,6 +98,21 @@ impl Matcher {
         self.line.clear();
         self.glyphs.clear();
     }
+}
+
+/// What a cell shows. Concealed text is a blank, as it is on the screen.
+fn shown(cell: &CellData) -> &str {
+    if cell.modifier & HIDDEN == 0 {
+        &cell.symbol
+    } else {
+        " "
+    }
+}
+
+/// The text a row shows, without the blanks after it.
+pub(crate) fn text(cells: &[CellData]) -> String {
+    let text = cells.iter().filter(|cell| !cell.skip).map(shown);
+    text.collect::<String>().trim_end().to_owned()
 }
 
 fn fold(text: &str, exact: bool) -> String {

@@ -62,6 +62,11 @@ fn show(view: &Entity<Smoke>, cx: &mut VisualTestContext, text: &str, live: &[(&
         };
         let mut surface = (**shown).clone();
         let row = usize::from(surface.frame.width) * 2;
+        // Nothing of the fixture's own row follows the text.
+        let end = row + usize::from(surface.frame.width);
+        for cell in &mut surface.frame.cells[row..end] {
+            cell.symbol = " ".into();
+        }
         for (index, ch) in text.chars().enumerate() {
             surface.frame.cells[row + 1 + index].symbol = ch.to_string();
         }

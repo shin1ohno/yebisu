@@ -8,7 +8,7 @@ use sheprd_core_client::{
     CoreBackend,
     wire::{Terminal, TerminalState},
 };
-use sheprd_terminal::{Emulator, Scroll};
+use sheprd_terminal::Emulator;
 use std::{
     sync::{Mutex, Weak},
     time::{Duration, Instant},
@@ -143,7 +143,8 @@ fn read(backend: &CoreBackend, terminal: &Terminal, ask: &AskAll) -> Option<Outc
             drop(emulator.take_events());
             heard = Some(Instant::now());
         }
-        let all = super::find::rows(&emulator) >= u64::from(replay);
+        // The history comes first, then the screen with the newest rows.
+        let all = super::find::rows(&emulator) >= u64::from(replay) + u64::from(size.rows());
         if chunk.end.is_some() || heard.is_some_and(|at| all || at.elapsed() >= QUIET) {
             break;
         }
@@ -155,23 +156,8 @@ fn read(backend: &CoreBackend, terminal: &Terminal, ask: &AskAll) -> Option<Outc
     let newest = found.last()?;
     Some(Outcome::Found {
         total: found.len() as u64,
-        line: row_text(&mut emulator, newest.start.row),
+        line: one_line(&super::find::row_text(&mut emulator, newest.start.row)),
     })
-}
-
-/// The text of history row `row`, as one short line.
-fn row_text(emulator: &mut Emulator, row: u32) -> String {
-    let metrics = emulator.scroll_metrics();
-    let row = row as usize;
-    let offset = metrics.history.saturating_sub(row);
-    emulator.scroll(Scroll::Bottom);
-    emulator.scroll(Scroll::Lines(i32::try_from(offset).unwrap_or(i32::MAX)));
-    let frame = emulator.frame();
-    let line = row - (metrics.history - offset).min(row);
-    let width = usize::from(frame.width).max(1);
-    let cells = frame.cells.chunks(width).nth(line).unwrap_or_default();
-    let text = cells.iter().map(|cell| cell.symbol.as_str());
-    one_line(text.collect::<String>().trim())
 }
 
 fn label(terminal: &Terminal) -> String {

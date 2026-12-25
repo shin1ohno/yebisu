@@ -227,3 +227,61 @@ fn issue_89_find_sees_what_is_printed_meanwhile(cx: &mut TestAppContext) {
         reads(this, "4 / 4") && marked(this).as_deref() == Some(last.as_str())
     });
 }
+
+/// The mark stays on its match while the terminal prints on.
+#[gpui::test]
+fn issue_89_the_current_match_keeps_its_mark_while_output_goes_on(cx: &mut TestAppContext) {
+    let host = Host::default();
+    let (view, _wire, cx) = printed(cx, &host, 300);
+    cx.simulate_keystrokes(sheprd_commands::platform_default("cmd-f"));
+    type_query(&view, cx, "99");
+    wait(&view, cx, "the newest", |this| reads(this, "3 / 3"));
+    step(&view, cx, true);
+    let on_199 = |this: &Smoke| marked(this).as_deref() == Some("t1:0000199");
+    wait(&view, cx, "the match before", on_199);
+    let rows = |this: &Smoke| {
+        let pane = this
+            .terminal
+            .live
+            .surface
+            .as_ref()
+            .map(|s| s.panes[0].clone());
+        pane.map_or(0, |pane| all_rows(&pane))
+    };
+    let before = view.read_with(cx, |this, _| rows(this));
+    host.history().print("t1", 5);
+    wait(&view, cx, "five more rows", |this| rows(this) == before + 5);
+    view.read_with(cx, |this, _| {
+        assert!(shown(this).contains("t1:0000199"), "fixture: still drawn");
+        assert!(on_199(this), "the mark is on {:?}", marked(this));
+    });
+}
+
+/// Two quick steps: the second counts from where the first one leads, not
+/// from the view still drawn.
+#[gpui::test]
+fn issue_89_a_step_before_the_last_one_is_drawn_still_arrives(cx: &mut TestAppContext) {
+    let host = Host::default();
+    let (view, _wire, cx) = printed(cx, &host, 300);
+    let pane = view.read_with(cx, |this, _| {
+        let surface = this.terminal.live.surface.as_ref();
+        surface.map(|surface| surface.panes[0].clone())
+    });
+    let pane = pane.unwrap_or_else(|| panic!("no pane"));
+    let last = u32::try_from(all_rows(&pane)).unwrap_or(0) - 1;
+    let mut find = CoreFind::default();
+    let offset = find.offset(&pane);
+    let (_, up) = wheel_to(&pane, offset, 20).unwrap_or_else(|| panic!("row 20 is far up"));
+    find.heading = Some((up, Instant::now()));
+    // Still drawn at the bottom, where the last row is; it will not stay.
+    let offset = find.offset(&pane);
+    let down = wheel_to(&pane, offset, last);
+    assert!(
+        matches!(&down, Some((ClientPaneInputEvent::Mouse {
+            kind: ClientMouseKind::ScrollDown, lines, ..
+        }, 0)) if u64::from(*lines) == up),
+        "{down:?} from {up}"
+    );
+    find.heading = Some((offset, Instant::now() - ARRIVES));
+    assert_eq!(find.offset(&pane), 0, "a turn that never came");
+}

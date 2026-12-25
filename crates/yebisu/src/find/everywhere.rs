@@ -127,10 +127,13 @@ impl Smoke {
         };
         for view in self.board.terminals(&self.terminal) {
             let host = &view.reconnect.target;
+            let name = || self.setup.host_name(host).display().to_owned();
             if !view.live.connected {
+                if !host.is_empty() {
+                    list.missed.push(format!("{} (not connected)", name()));
+                }
                 continue;
             }
-            let name = || self.setup.host_name(host).display().to_owned();
             let Some(core) = &view.core else {
                 list.missed.push(format!("{} (Herdr 1)", name()));
                 continue;
@@ -150,6 +153,15 @@ impl Smoke {
                         session: core.name().to_owned(),
                     };
                     list.waiting.push((source, report));
+                    // One connection serves one session of the host.
+                    let sessions = core.sessions(view.live.input_epoch);
+                    let others = sessions.iter().filter(|row| row.name != core.name());
+                    let others = others.count();
+                    if others > 0 {
+                        let noun = if others == 1 { "session" } else { "sessions" };
+                        list.missed
+                            .push(format!("{others} other {noun} on {}", name()));
+                    }
                 }
                 _ => list.missed.push(name()),
             }

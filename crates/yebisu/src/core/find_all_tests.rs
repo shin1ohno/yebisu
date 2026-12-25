@@ -99,3 +99,25 @@ fn issue_1633_a_terminal_shown_twice_is_read_once() {
     let read = open(&listed).map(|terminal| terminal.address.as_str());
     assert_eq!(read.collect::<Vec<_>>(), ["t1"]);
 }
+
+/// Over a slow link the screen comes after the history, frame by frame. The
+/// newest rows are the ones that matter most.
+#[test]
+fn issue_1633_the_newest_rows_are_read_over_a_slow_link() {
+    let host = Host::default();
+    host.history().enable(100_000);
+    host.history().print("t1", 3_000);
+    host.history().pace(Duration::from_millis(50));
+    host.set_live(&["t1"]);
+    let (backend, _wire) = host.recorded(false).unwrap_or_else(|e| panic!("{e}"));
+    let found = |total, line: &str| {
+        let line = line.into();
+        [Outcome::Found { total, line }]
+    };
+    let outcomes = |query| {
+        let entries = run_all(&backend, query).into_iter();
+        entries.map(|entry| entry.outcome).collect::<Vec<_>>()
+    };
+    assert_eq!(outcomes("0002999"), found(1, "t1:0002999"));
+    assert_eq!(outcomes("t1:"), found(2_024, "t1:0002999"));
+}

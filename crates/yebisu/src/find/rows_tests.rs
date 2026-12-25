@@ -55,3 +55,13 @@ fn issue_89_steps_go_past_the_current_match_and_round_the_ends() {
     assert_eq!(step(Forward, Some(at(199))), Some(0));
     assert_eq!(choose(&[], Forward, None, cursor(0)), None);
 }
+
+/// What a program conceals, a password it echoes for one, is not found.
+#[test]
+fn issue_89_concealed_text_is_not_searched() {
+    assert_eq!(matches(20, "a\x1b[8msecret\x1b[0mb", "secret"), []);
+    let size = Size::new(12, 1).unwrap_or_else(|e| panic!("{e}"));
+    let mut emulator = Emulator::new(size, 0);
+    emulator.feed("a\x1b[8mbc\x1b[0m日 d".as_bytes());
+    assert_eq!(text(&emulator.frame().cells), "a  日 d");
+}

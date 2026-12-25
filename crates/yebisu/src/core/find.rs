@@ -72,13 +72,15 @@ impl Ask {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Found {
     pub(crate) total: u64,
     /// The chosen match and its number, 0 at the top; `None` without any.
     pub(crate) current: Option<(u64, TextRange)>,
     /// The rows searched, history and screen.
     pub(crate) rows: u64,
+    /// The text of the row the chosen match starts in.
+    pub(crate) line: String,
 }
 
 /// The worker's way to the reader of the terminal searched last.
@@ -149,7 +151,7 @@ fn read(backend: &CoreBackend, first: Ask, asks: &Receiver<Ask>) -> crate::Resul
             return Err(error.into());
         }
     };
-    let bar = first.answers.clone();
+    let mut bar = first.answers.clone();
     let mut emulator = Emulator::new(size, CORE_SCROLLBACK_LINES);
     let mut found: Option<(String, Vec<TextRange>)> = None;
     let mut waiting = Some(first);
@@ -158,6 +160,8 @@ fn read(backend: &CoreBackend, first: Ask, asks: &Receiver<Ask>) -> crate::Resul
     let mut painted = false;
     loop {
         if let Some(ask) = asks.try_iter().last() {
+            // A bar opened again over the same terminal goes on with it.
+            bar = ask.answers.clone();
             waiting = Some(ask);
         }
         if waiting.is_none() && bar.strong_count() == 0 {
@@ -186,7 +190,8 @@ fn read(backend: &CoreBackend, first: Ask, asks: &Receiver<Ask>) -> crate::Resul
             found = None;
         }
         // The first search waits for the history to be here.
-        let whole = ask.rows.min(u64::from(replay));
+        // The screen, with the newest rows, follows the history.
+        let whole = ask.rows.min(u64::from(replay) + u64::from(size.rows()));
         painted |= arrived(
             rows(&emulator),
             whole,
@@ -218,10 +223,12 @@ fn read(backend: &CoreBackend, first: Ask, asks: &Receiver<Ask>) -> crate::Resul
         let current = choose(found, ask.direction, ask.previous, cursor)
             .and_then(|index| Some((index as u64, *found.get(index)?)));
         let total = found.len() as u64;
+        let line = current.map(|(_, range)| row_text(&mut emulator, range.start.row));
         ask.answer(Ok(Found {
             total,
             current,
             rows,
+            line: line.unwrap_or_default(),
         }));
     }
 }
@@ -235,6 +242,21 @@ fn arrived(rows: u64, whole: u64, quiet: Option<Duration>, waited: Duration) -> 
 pub(super) fn rows(emulator: &Emulator) -> u64 {
     let metrics = emulator.scroll_metrics();
     metrics.history as u64 + u64::from(metrics.rows)
+}
+
+/// The text of row `row`, history included.
+pub(super) fn row_text(emulator: &mut Emulator, row: u32) -> String {
+    let metrics = emulator.scroll_metrics();
+    let row = row as usize;
+    let offset = metrics.history.saturating_sub(row);
+    emulator.scroll(Scroll::Bottom);
+    emulator.scroll(Scroll::Lines(i32::try_from(offset).unwrap_or(i32::MAX)));
+    let frame = emulator.frame();
+    emulator.scroll(Scroll::Bottom);
+    let line = row - (metrics.history - offset).min(row);
+    let width = usize::from(frame.width).max(1);
+    let cells = frame.cells.chunks(width).nth(line).unwrap_or_default();
+    crate::find::rows::text(cells)
 }
 
 /// Every match in the history and the screen. The view moves over them page

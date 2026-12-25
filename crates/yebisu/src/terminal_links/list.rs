@@ -2,11 +2,21 @@
 //! a hardware keyboard reaches a link without a pointer or a finger.
 use super::{Target, pane_link_at, preview::hidden_target};
 use crate::terminal_view::TerminalView;
-use sheprd_client::protocol::PaneSurfaceFrame;
+use sheprd_client::protocol::{CellData, PaneSurfaceFrame};
 use std::collections::HashSet;
 
 /// The most links listed; a screen with more is no list to choose from.
 const MAX_LINKS: usize = 100;
+
+/// The most cells asked for a link, whatever a program fills the screen with.
+const MAX_READS: usize = 400;
+
+/// Whether `cells`, up to the end of their row, start with `http` or as much
+/// of it as fits there.
+fn scheme_starts(cells: &[CellData]) -> bool {
+    let mut letters = cells.iter().zip(["h", "t", "t", "p"]);
+    !cells.is_empty() && letters.all(|(cell, want)| cell.symbol.eq_ignore_ascii_case(want))
+}
 
 /// One web link on the screen.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -23,20 +33,28 @@ fn screen_links(surface: &PaneSurfaceFrame, marked: bool) -> Vec<ScreenLink> {
     let frame = &surface.frame;
     let mut links: Vec<ScreenLink> = Vec::new();
     let mut read = HashSet::new();
+    let mut reads = 0;
     for row in 0..frame.height {
         for column in 0..frame.width {
             if links.len() == MAX_LINKS {
                 return links;
             }
             let at = usize::from(row) * usize::from(frame.width) + usize::from(column);
+            let row_end = (usize::from(row) + 1) * usize::from(frame.width);
             // Reading a link reads its rows, so only a cell that can start
-            // one is asked: an explicit hyperlink's, or the h of http.
+            // one is asked, an explicit hyperlink's or the h of http, and
+            // only so many of them.
             let starts = frame
                 .cells
                 .get(at)
-                .is_some_and(|cell| cell.hyperlink.is_some() || matches!(&*cell.symbol, "h" | "H"));
+                .is_some_and(|cell| cell.hyperlink.is_some())
+                || scheme_starts(frame.cells.get(at..row_end).unwrap_or_default());
             if !starts || read.contains(&(column, row)) {
                 continue;
+            }
+            reads += 1;
+            if reads > MAX_READS {
+                return links;
             }
             let Some(link) = pane_link_at(surface, column, row, marked) else {
                 continue;
