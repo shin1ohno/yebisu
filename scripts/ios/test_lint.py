@@ -81,7 +81,7 @@ class LintTests(unittest.TestCase):
             self.assertIn("--workspace", call)
             # The host program is left out, and nothing else is.
             excluded = [call[at + 1] for at, word in enumerate(call) if word == "--exclude"]
-            self.assertEqual(excluded, ["yebisu-bell"])
+            self.assertEqual(excluded, ["yebisu-bell", "yebisu-bell-trial"])
             self.assertIn("--all-targets", call)
             self.assertEqual(call[call.index("--target") + 1], target)
             self.assertEqual(call[-3:], ["--", "-D", "warnings"])
