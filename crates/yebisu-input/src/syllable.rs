@@ -249,7 +249,10 @@ impl<T: Clone + PartialEq> Core<T> {
     /// way, and with that key UIKit takes the syllable of the old place back.
     /// It finds no text to select there and sends the key.
     pub(crate) fn takes_back(&self, stroke: &Stroke) -> bool {
-        self.left.is_some() && stroke.key == "backspace" && stroke.mods == Mods::NONE
+        self.left.is_some()
+            && !self.pressed
+            && stroke.key == "backspace"
+            && stroke.mods == Mods::NONE
     }
 
     pub(crate) fn take_back<C>(&mut self, out: &mut Out<T, C>) {

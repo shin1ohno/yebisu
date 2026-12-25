@@ -154,6 +154,9 @@ impl<M: Machine> Sim<M> {
             (spot, now) => spot == now,
         };
         self.latched &= stays(before);
+        if self.uikit.queue.is_empty() {
+            self.uikit.ended.clear();
+        }
         self.uikit.moved |= !stays(before);
         self.uikit.moved &= self.uikit.timing.is_mac() && !self.uikit.queue.is_empty();
         if stays(before) && before != cursor {
@@ -357,6 +360,9 @@ impl<M: Machine> Sim<M> {
                 if self.uikit.marked.is_empty() && self.input.has_band(&self.app) {
                     let control = std::mem::take(&mut self.latched);
                     self.expect_key("escape", cursor, control);
+                    if self.uikit.dead {
+                        self.ghost.accent_waits_on();
+                    }
                     let out = self.input.band_key(&self.app, &stroke(Key::Escape, ' '));
                     self.take(out, events, faults);
                     self.closed_by_key("escape", cursor);
