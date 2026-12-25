@@ -98,21 +98,19 @@ impl Smoke {
             return;
         };
         // One preparation at a time: cancelled workers keep their slot until exit.
-        if self
-            .handoff
-            .core_ticket
-            .as_ref()
-            .is_some_and(|ticket| !ticket.is_finished())
-            || self.handoff.workers != 0
-            || self
-                .handoff
-                .cancellation
-                .as_ref()
-                .is_some_and(|c| !c.is_finished())
-            || self.terminal.input.holds_back()
-        {
+        let ticket = self.handoff.core_ticket.as_ref();
+        let upload = self.handoff.cancellation.as_ref();
+        let unfinished = self.handoff.workers != 0
+            || ticket.is_some_and(|ticket| !ticket.is_finished())
+            || upload.is_some_and(|upload| !upload.is_finished());
+        if unfinished || self.terminal.input.holds_back() {
             self.terminal.live.status = "Paste refused: preparation busy or frame pending".into();
-            self.refuse_paste("Paste refused: the one before is not finished", cx);
+            let reason = if unfinished {
+                "Paste refused: the one before is not finished"
+            } else {
+                "Paste refused: the terminal is not ready"
+            };
+            self.refuse_paste(reason, cx);
             self.handoff.refused_tail = self.handoff.preparing;
             cx.notify();
             return;
@@ -137,11 +135,12 @@ impl Smoke {
             }
         };
         let Some(handle) = self.terminal.link.handle.as_ref() else {
-            return;
+            return self.refuse_paste("Paste failed: connection lost", cx);
         };
         let upload = match handle.reserve_clipboard_input(&stamp.destination.boot, target) {
             Ok(upload) => upload,
             Err(e) => {
+                self.refuse_paste(&e.to_string(), cx);
                 self.terminal.live.status = e.to_string();
                 cx.notify();
                 return;

@@ -49,6 +49,7 @@ pub(crate) mod rail;
 pub(crate) mod rail_badges;
 pub(crate) mod rename;
 pub(crate) mod resume_offer;
+pub(crate) mod same_host;
 pub(crate) mod scroll_indicator;
 pub(crate) mod search;
 #[cfg(all(target_os = "ios", target_abi = "sim", feature = "test-support"))]

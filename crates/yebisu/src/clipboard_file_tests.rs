@@ -33,7 +33,7 @@ fn a_file_is_told_from_a_link_by_its_types_alone() {
     let kind = |types: &[&str]| {
         let found = file_types(&[item(types)])?;
         assert_eq!(found[0].0, 0);
-        Some(found[0].1.clone())
+        found[0].1.clone()
     };
     assert_eq!(
         kind(&["com.adobe.pdf", FILE_URL]).as_deref(),
@@ -53,8 +53,8 @@ fn a_file_is_told_from_a_link_by_its_types_alone() {
         item(&["public.zip-archive"]),
     ];
     let found = [
-        (0, "com.adobe.pdf".to_owned()),
-        (2, "public.zip-archive".to_owned()),
+        (0, Some("com.adobe.pdf".to_owned())),
+        (2, Some("public.zip-archive".to_owned())),
     ];
     assert_eq!(file_types(&several).as_deref(), Some(&found[..]));
     // Text and pictures are pasted as before.
@@ -95,4 +95,30 @@ fn the_name_comes_from_the_address_or_the_type() {
         "pasted-file.sheet"
     );
     assert_eq!(unnamed("com.example.something"), "pasted-file");
+}
+
+/// herdr-app#629: a file whose type iPadOS does not know cannot be read. It is
+/// named in the refusal, never left out while the others are pasted.
+#[test]
+fn issue_629_a_file_of_an_unknown_type_is_refused_and_not_left_out() {
+    let item = |types: &[&str]| types.iter().map(|t| (*t).to_owned()).collect::<Vec<_>>();
+    let pdf = item(&["com.adobe.pdf"]);
+    let known = Some("com.adobe.pdf".to_owned());
+    for odd in [&["dyn.ah62d4"][..], &[FILE_URL, "dyn.ah62d4"], &[FILE_URL]] {
+        assert_eq!(
+            file_types(&[pdf.clone(), item(odd)]),
+            Some(vec![(0, known.clone()), (1, None)]),
+            "{odd:?}"
+        );
+    }
+    // Alone, only the address says that it is a file.
+    assert_eq!(
+        file_types(&[item(&[FILE_URL, "dyn.ah62d4"])]),
+        Some(vec![(0, None)])
+    );
+    assert_eq!(file_types(&[item(&["dyn.ah62d4"])]), None);
+    assert_eq!(
+        unknown_type("notes.xyz").to_string(),
+        "SSH operation failed: Paste refused: iPadOS does not offer the contents of notes.xyz"
+    );
 }

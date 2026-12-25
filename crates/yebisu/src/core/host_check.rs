@@ -42,8 +42,8 @@ done
 "#;
 
 /// The Herdr programs that are on a host, whether or not they answer.
-#[cfg(target_os = "ios")]
-#[derive(Default)]
+#[cfg(any(target_os = "ios", test))]
+#[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Found {
     pub(crate) herdr1: bool,
     pub(crate) herdr2: bool,
@@ -52,10 +52,17 @@ pub(crate) struct Found {
 /// What is installed on `host`. Blocks: call it off the UI thread.
 #[cfg(target_os = "ios")]
 pub(crate) fn found(host: &str) -> Result<Found> {
-    let herdr2 = installed(host)?;
+    found_by(installed(host), || check(host, HERDR1_CHECK))
+}
+
+/// The same from the check for Herdr 2 and the one for Herdr 1, which runs
+/// only when it is needed.
+#[cfg(any(target_os = "ios", test))]
+fn found_by(herdr2: Result<bool>, herdr1: impl FnOnce() -> Result<bool>) -> Result<Found> {
+    let herdr2 = herdr2?;
     Ok(Found {
         // Herdr 2 opens without it, so its failure hides no Herdr 2.
-        herdr1: !herdr2 && check(host, HERDR1_CHECK)?,
+        herdr1: !herdr2 && herdr1()?,
         herdr2,
     })
 }

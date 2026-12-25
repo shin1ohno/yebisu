@@ -20,7 +20,7 @@ or links. Host keys are as strict as before: only a trusted key passes, and a ne
 | b48d3578 | After the redials are used up, a network that returns starts them again, only with Return: Automatic. | `issue_1349_*` |
 | 083bc731 | Open on a forward of port 3389 opens an `rdp://` address on 127.0.0.1. Terminal links still take only http and https. | `review_9678141781_*` |
 | b466a770 | "telnet address port" in the palette runs telnet on the host, unencrypted from there on; the row says so. Options are refused. | `review_8293375600_*` |
-| 59d38290, 7585c558 | Terminals of machines that only a host's core reaches open through that host, and a tap asks connected hosts for machines. A suggestion only fills the form. | `issue_1702_*`, `issue_1761_*`, `issue_1380_*` |
+| 59d38290, 7585c558 | Terminals of machines that only a host's core reaches open through that host, and a tap on one saved host looks there for machines. A suggestion only fills the form; a complete one also reads the host key, which the person still compares. | `issue_1702_*`, `issue_1761_*`, `issue_1380_*` |
 | d1175817 | Programs started over EternalTerminal get the user's own umask, not 077. The log folder stays private. | `issue_1104_*` |
 | f29c2a38 | Naming a space may run git from Homebrew, `~/.local/bin` or `/usr/local/bin`. | `issue_227_*` |
 

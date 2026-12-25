@@ -47,6 +47,21 @@ pub(super) struct Banners {
     posted: VecDeque<(String, AgentKey, String)>,
 }
 
+impl Banners {
+    /// The same daemon is listed under `to` now: a tap opens it there.
+    pub(super) fn hand_over(&mut self, from: &str, to: &str, herdr: Herdr, epoch: &str) {
+        let shown = self.shown.iter_mut();
+        let shown = shown.map(|shown| (&mut shown.banner.key, &shown.epoch));
+        let posted = self.posted.iter_mut();
+        let posted = posted.map(|(_, key, epoch)| (key, &*epoch));
+        for (key, of) in shown.chain(posted) {
+            if key.herdr == herdr && key.host == from && of == epoch {
+                key.host = to.to_owned();
+            }
+        }
+    }
+}
+
 fn title(news: News) -> &'static str {
     match news {
         News::NeedsYou => "Agent needs attention",
@@ -63,6 +78,9 @@ impl Smoke {
     /// Whether the Inbox tells of this Herdr 1 pane, so that the unnamed
     /// toast for the same event would be a second one.
     pub(crate) fn inbox_tells_of(&self, host: &str, pane: &str) -> bool {
+        // The Inbox may list the pane under another address of the machine.
+        let folds = self.same_host_folds();
+        let host = folds.lead(host, HerdrKind::Herdr1);
         self.notifications.policy.route == Route::Toast
             && self
                 .shell

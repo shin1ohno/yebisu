@@ -34,9 +34,12 @@ pub(crate) struct Host {
     history: history::Store,
     viewers: viewers::Viewers,
     sizes: sizes::Store,
+    /// The id its hello gives.
+    core_id: String,
     #[cfg(test)]
     faults: faults::Faults,
 }
+const CORE_ID: &str = "c0ffee";
 impl Default for Host {
     fn default() -> Self {
         let doc = doc::Store::qa();
@@ -55,6 +58,7 @@ impl Default for Host {
             history: history::Store::default(),
             viewers: viewers::Viewers::default(),
             sizes: sizes::Store::default(),
+            core_id: CORE_ID.into(),
             #[cfg(test)]
             faults: faults::Faults::default(),
         }
@@ -166,6 +170,7 @@ impl Host {
         let viewers = self.viewers.clone();
         let connection = viewers.connect();
         let sizes = self.sizes.clone();
+        let core_id = self.core_id.clone();
         #[cfg(test)]
         let faults = self.faults.clone();
         let (client, mut server) = UnixStream::pair()?;
@@ -198,7 +203,7 @@ impl Host {
                     line.push(byte[0]);
                 }
                 let hello: Value = serde_json::from_slice(&line)?;
-                let reply = json!({"jsonrpc":"2.0","id":hello["id"],"result":{"generation":1,"version":"0.1.13","framed":true,"features":[],"core":{"id":"c0ffee","name":"private-peer"},"methods":Method::ALL.iter().filter(|m| probe.advertise || **m != Method::TerminalPut).map(|m|m.as_str()).collect::<Vec<_>>()}});
+                let reply = json!({"jsonrpc":"2.0","id":hello["id"],"result":{"generation":1,"version":"0.1.13","framed":true,"features":[],"core":{"id":core_id,"name":"private-peer"},"methods":Method::ALL.iter().filter(|m| probe.advertise || **m != Method::TerminalPut).map(|m|m.as_str()).collect::<Vec<_>>()}});
                 server.write_all(format!("{reply}\n").as_bytes())?;
                 let mut decoder = Decoder::default();
                 let mut buffer = [0; 8192];
@@ -743,12 +748,22 @@ pub(crate) fn named(
         history: history::Store::default(),
         viewers: viewers::Viewers::default(),
         sizes: sizes::Store::default(),
+        core_id: CORE_ID.into(),
         faults: faults::Faults::default(),
     };
     host.with_paste(false, probe)
 }
 #[cfg(test)]
 impl Host {
+    /// A core that calls itself `id`.
+    #[cfg(not(target_os = "ios"))]
+    pub(crate) fn with_core_id(id: &str) -> Self {
+        Self {
+            core_id: id.to_owned(),
+            ..Self::default()
+        }
+    }
+
     /// The opt-in server-history fixture (`core_mock/history.rs`).
     pub(crate) fn history(&self) -> &history::Store {
         &self.history

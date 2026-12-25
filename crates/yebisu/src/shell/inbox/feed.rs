@@ -3,6 +3,7 @@
 //! A list is one daemon: a Herdr 1 host, or one session of a Herdr 2 host.
 //! Each session has its own core with its own id, so the model knows it as
 //! `host\0session`; a saved host's name holds no NUL.
+use super::InboxState;
 use crate::{
     app::Smoke,
     board::snapshot,
@@ -11,6 +12,7 @@ use crate::{
         herdr2_frame::{
             CoreStatus, HERDR2_SESSION, session::split_pane_identity, sidebar::herdr2_hosts,
         },
+        same_host::Folds,
         sidebar::{
             AgentIdentity,
             model::{AgentLine, HostLink, blocked_reason, host_link, snapshot_content},
@@ -104,13 +106,39 @@ fn describe(report: &mut Report, status: Option<&CoreStatus>) {
     }
 }
 
+impl InboxState {
+    /// Leaves one list of a machine that is connected under two addresses
+    /// (herdr-app#1987), and moves what is known of its agents to the address
+    /// that leads now, with the banners that open them.
+    fn follow_routes(&mut self, folds: &Folds, batches: &mut Vec<Batch>) -> Vec<Effect> {
+        let kind = |herdr| match herdr {
+            Herdr::One => HerdrKind::Herdr1,
+            Herdr::Two => HerdrKind::Herdr2,
+        };
+        batches.retain(|batch| folds.lists(saved_host(&batch.host), kind(batch.herdr)));
+        let mut effects = Vec::new();
+        for batch in &*batches {
+            let lead = saved_host(&batch.host);
+            for host in folds.routes(lead, kind(batch.herdr)) {
+                let from = format!("{host}{}", &batch.host[lead.len()..]);
+                let (to, epoch) = (&batch.host, &batch.epoch);
+                effects.extend(self.model.hand_over(&from, to, batch.herdr, epoch));
+                self.banners.hand_over(&from, to, batch.herdr, epoch);
+            }
+        }
+        effects
+    }
+}
+
 impl Smoke {
     /// Reads every connected host's agents into the model. A list that is
     /// not here now has no rows until it is back.
     pub(super) fn read_hosts(&mut self, now_ms: u64, viewed: &BTreeSet<AgentKey>) -> Vec<Effect> {
         let mut batches = self.daemon_batches(now_ms);
         batches.extend(self.core_batches(now_ms));
+        let folds = self.same_host_folds();
         let state = &mut self.shell.inbox;
+        let handed = state.follow_routes(&folds, &mut batches);
         let live = batches
             .iter()
             .map(|batch| ((batch.host.clone(), batch.herdr), batch.epoch.clone()))
@@ -120,10 +148,10 @@ impl Smoke {
         }
         state.known.extend(live.keys().cloned());
         state.live = live;
-        batches
+        let news = batches
             .into_iter()
-            .flat_map(|batch| state.model.observe(batch, viewed))
-            .collect()
+            .flat_map(|batch| state.model.observe(batch, viewed));
+        handed.into_iter().chain(news).collect()
     }
 
     /// Every connected Herdr 2 session's terminals, with their shared pins.

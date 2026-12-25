@@ -146,6 +146,59 @@ impl Inbox {
         }
     }
 
+    /// The same daemon is listed under `to` from now on: another address of
+    /// one machine. What is known of its agents, and what was read, moves
+    /// over, so nothing is news or unread twice. A list `to` that is connected
+    /// knows it already. Call it before the first list from `to`.
+    pub fn hand_over(&mut self, from: &str, to: &str, herdr: Herdr, epoch: &str) -> Vec<Effect> {
+        if from == to || epoch.is_empty() || !named(to) {
+            return Vec::new();
+        }
+        let ours = |key: &AgentKey, epoch_of: &str| {
+            key.herdr == herdr && key.host == from && epoch_of == epoch
+        };
+        let known = self.host(from, herdr).is_some_and(|h| h.epoch == epoch);
+        if !known && !self.marks.iter().any(|mark| ours(&mark.key, &mark.epoch)) {
+            return Vec::new();
+        }
+        let there = self.host(to, herdr).is_some_and(|host| host.live);
+        let hosts = self.hosts.entry(herdr).or_default();
+        let host = if known { hosts.remove(from) } else { None };
+        let mut moved = BTreeMap::new();
+        if known {
+            let others = |key: &AgentKey| key.herdr != herdr || key.host != from;
+            let (agents, rest) = std::mem::take(&mut self.agents)
+                .into_iter()
+                .partition(|(key, _)| !others(key));
+            moved = agents;
+            self.agents = rest;
+            self.looked.retain(|key, _| others(key));
+        }
+        let mut save = false;
+        if let Some(host) = host.filter(|_| !there) {
+            hosts.insert(
+                to.to_owned(),
+                Host {
+                    live: false,
+                    ..host
+                },
+            );
+            let there = |key: &AgentKey| key.herdr == herdr && key.host == to;
+            self.agents.retain(|key, _| !there(key));
+            save |= self.marks.retain(|mark| !there(&mark.key));
+            for (key, mut agent) in moved {
+                let key = AgentKey {
+                    host: to.to_owned(),
+                    ..key
+                };
+                agent.report.key = key.clone();
+                self.agents.insert(key, agent);
+            }
+        }
+        save |= self.marks.rename(from, to, herdr, epoch, !there);
+        done(Vec::new(), save)
+    }
+
     /// The host was deleted: nothing of it stays.
     pub fn forget(&mut self, host: &str, herdr: Herdr) -> Vec<Effect> {
         let others = |key: &AgentKey| key.herdr != herdr || key.host != host;
