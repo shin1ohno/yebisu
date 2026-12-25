@@ -188,6 +188,9 @@ impl<M: Machine> Machine for Letters<M> {
     fn reclaims(&self) -> bool {
         self.0.reclaims()
     }
+    fn strict(&self) -> bool {
+        self.0.strict()
+    }
     fn marked(&self, app: &App) -> String {
         letters(&self.0.marked(app))
     }

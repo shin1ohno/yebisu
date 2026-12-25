@@ -5,10 +5,10 @@ use std::collections::VecDeque;
 use yebisu_input::{Answer, Mods, Quiet};
 
 use crate::{
-    app::Spot,
+    app::{Spot, Surface},
     ghost::{Fault, State, What},
     letters::converted,
-    machine::{Machine, Out},
+    machine::{Did, Machine, Out},
     sim::{ACCENT, Event, Sim, stroke, takes_accent},
     step::{Key, Source},
     uikit::{Down, Job, Route, Timing},
@@ -52,23 +52,51 @@ impl<M: Machine> Sim<M> {
         }
     }
 
-    /// A key for the terminal is expected to arrive there.
+    /// A key is to arrive at the terminal, to edit the field, or to be told
+    /// to the surface.
     pub(crate) fn expect_key(&mut self, key: &'static str, cursor: Option<Spot>, control: bool) {
-        if matches!(cursor, Some(Spot::Terminal(_) | Spot::Switch(_))) {
-            self.ghost.typed_with(What::Key(key), cursor, control);
+        match (cursor, key) {
+            (Some(Spot::Terminal(_) | Spot::Switch(_)), _) => {
+                self.ghost.typed_with(What::Key(key), cursor, control);
+            }
+            (Some(Spot::Field(surface, field)), "enter") => {
+                self.expect(Did::Submit(surface, field), cursor);
+            }
+            (Some(Spot::Field(surface, field)), "escape") => {
+                self.expect(Did::Cancel(surface, field), cursor);
+            }
+            (Some(Spot::Field(..)), "backspace") => self.ghost.typed(What::Erase, cursor),
+            (Some(spot @ Spot::Field(..)), "left") => {
+                if !self.ghost.moved.contains(&spot) {
+                    self.ghost.moved.push(spot);
+                }
+            }
+            (None, "escape") if self.app.top().is_some() => self.expect(Did::Close, cursor),
+            _ => {}
+        }
+    }
+
+    fn expect(&mut self, did: Did, cursor: Option<Spot>) {
+        if self.input.strict() {
+            self.ghost.due.push((did, cursor));
+        }
+    }
+
+    /// What a shortcut for `surface` does with what is open now.
+    fn shortcut(&self, surface: Surface) -> Option<Did> {
+        match self.app.top().map(|top| top.surface) {
+            None => Some(Did::Open(surface)),
+            // The palette's own shortcut closes it.
+            Some(Surface::Palette) if surface == Surface::Palette => Some(Did::Close),
+            Some(top) if surface == Surface::Settings && top != surface => Some(Did::Open(surface)),
+            Some(_) => None,
         }
     }
 
     /// The app may use Escape, or a closing Return, for itself.
     pub(crate) fn closed_by_key(&mut self, _: &'static str, _: Option<Spot>) {}
 
-    pub(crate) fn press(
-        &mut self,
-        key: Key,
-        deleted: &mut bool,
-        events: &mut Vec<Event>,
-        faults: &mut Vec<Fault>,
-    ) {
+    pub(crate) fn press(&mut self, key: Key, events: &mut Vec<Event>, faults: &mut Vec<Fault>) {
         let cursor = self.app.cursor();
         let char = match key {
             Key::Letter | Key::Second => match self.letter() {
@@ -88,6 +116,7 @@ impl<M: Machine> Sim<M> {
         // A Control chord means what it means when its turn comes.
         let waits = self.uikit.timing.is_mac() && matches!(key, Key::Interrupt | Key::Control);
         let control = self.latched && !app_marked;
+        let at_terminal = matches!(cursor, Some(Spot::Terminal(_) | Spot::Switch(_)));
         match key {
             Key::Letter | Key::Second => {
                 self.ghost.typed_with(What::Char(char), cursor, control);
@@ -128,7 +157,8 @@ impl<M: Machine> Sim<M> {
             Key::Delete => self.expect_key("backspace", cursor, control),
             Key::Arrow => self.expect_key("left", cursor, control),
             Key::Interrupt => {
-                if !waits {
+                // In a field it says nothing about the composition.
+                if !waits && at_terminal {
                     if !(self.accent_open() && self.uikit.types()) {
                         self.interrupt();
                     }
@@ -140,9 +170,14 @@ impl<M: Machine> Sim<M> {
             Key::Control if app_marked && !waits => {}
             Key::Control => self.expect_key("e", cursor, true),
             Key::Paste => self.ghost.paste_key(cursor),
-            Key::Open(_) => {}
+            Key::Open(surface) => {
+                // With Control latched it is another key.
+                let latched = self.latched && at_terminal;
+                if let Some(did) = self.shortcut(surface).filter(|_| !latched) {
+                    self.expect(did, cursor);
+                }
+            }
         }
-        *deleted |= key == Key::Delete;
         // The input source's keys do not use the latch up.
         self.latched &= app_marked && !chord;
         // herdr-uikit's routing (key_routing.rs).
@@ -182,7 +217,7 @@ impl<M: Machine> Sim<M> {
                 .queue
                 .retain(|job| !matches!(job, Job::Chord(_) | Job::ChordUp(_)));
             for chord in chords {
-                self.run(chord, deleted, events, faults);
+                self.run(chord, events, faults);
             }
         }
         if chord && stroke.mods.has(Mods::CONTROL) {
@@ -205,7 +240,7 @@ impl<M: Machine> Sim<M> {
             if key.is_letter() {
                 self.typed_accent(cursor);
             }
-            self.type_key(key, char, deleted, events, faults);
+            self.type_key(key, char, events, faults);
             if app_marked && uikit_first {
                 self.announce(false, events, faults);
             }
@@ -224,12 +259,7 @@ impl<M: Machine> Sim<M> {
     }
 
     /// UIKit delivers all it holds, in order. Markers stay.
-    pub(crate) fn drain(
-        &mut self,
-        deleted: &mut bool,
-        events: &mut Vec<Event>,
-        faults: &mut Vec<Fault>,
-    ) {
+    pub(crate) fn drain(&mut self, events: &mut Vec<Event>, faults: &mut Vec<Fault>) {
         if self.uikit.timing != Timing::Pad {
             return;
         }
@@ -238,19 +268,12 @@ impl<M: Machine> Sim<M> {
             queue.into_iter().partition(|job| *job == Job::Marker);
         self.uikit.queue = markers;
         for job in jobs {
-            self.run(job, deleted, events, faults);
+            self.run(job, events, faults);
         }
     }
 
     /// UIKit's text system gets a press.
-    fn type_key(
-        &mut self,
-        key: Key,
-        char: char,
-        deleted: &mut bool,
-        events: &mut Vec<Event>,
-        faults: &mut Vec<Fault>,
-    ) {
+    fn type_key(&mut self, key: Key, char: char, events: &mut Vec<Event>, faults: &mut Vec<Fault>) {
         let job = match key {
             Key::Letter | Key::Second => Job::Letter(char),
             Key::Accent => Job::Accent(char),
@@ -265,29 +288,23 @@ impl<M: Machine> Sim<M> {
             _ => return,
         };
         match self.uikit.timing {
-            Timing::AtOnce => self.run(job, deleted, events, faults),
+            Timing::AtOnce => self.run(job, events, faults),
             // UIKit ends a composition inside the press, and what was typed
             // before comes first.
             Timing::Pad if matches!(job, Job::Return | Job::Escape | Job::Accent(_)) => {
-                self.drain(deleted, events, faults);
-                self.run(job, deleted, events, faults);
+                self.drain(events, faults);
+                self.run(job, events, faults);
             }
             _ => self.uikit.queue.push_back(job),
         }
     }
 
-    pub(crate) fn repeat(
-        &mut self,
-        deleted: &mut bool,
-        events: &mut Vec<Event>,
-        faults: &mut Vec<Fault>,
-    ) {
+    pub(crate) fn repeat(&mut self, events: &mut Vec<Event>, faults: &mut Vec<Fault>) {
         let Some(down) = self.repeating() else {
             return;
         };
         let cursor = self.app.cursor();
         let stroke = stroke(down.key, down.char);
-        *deleted |= down.key == Key::Delete;
         // Only the place the key went down in gets its repeats.
         let expected = down.spot.is_some();
         match down.route {
@@ -297,7 +314,7 @@ impl<M: Machine> Sim<M> {
                 if expected && down.key.is_letter() {
                     self.ghost
                         .typed_with(What::Char(down.char), cursor, down.control);
-                } else if expected && self.key_repeats(down.key) {
+                } else if expected && self.key_repeats(down.key, cursor) {
                     let control = down.control || stroke.mods.has(Mods::CONTROL);
                     self.expect_key(crate::ghost::name(&stroke.key), cursor, control);
                 }
@@ -313,7 +330,7 @@ impl<M: Machine> Sim<M> {
                         self.ghost.excuse(down.char, cursor);
                     }
                 }
-                self.type_key(down.key, down.char, deleted, events, faults);
+                self.type_key(down.key, down.char, events, faults);
                 self.announce(true, events, faults);
             }
             Route::UiKit => {}
@@ -322,11 +339,15 @@ impl<M: Machine> Sim<M> {
 
     /// Keys a program is told of again while they are held. The app's own
     /// and the input source's are not among them.
-    fn key_repeats(&self, key: Key) -> bool {
-        matches!(
-            key,
-            Key::Arrow | Key::Delete | Key::Control | Key::Return | Key::Escape | Key::Interrupt
-        )
+    fn key_repeats(&self, key: Key, cursor: Option<Spot>) -> bool {
+        match key {
+            Key::Arrow | Key::Delete => true,
+            // A field and its surface hear of these once.
+            Key::Return | Key::Escape | Key::Control | Key::Interrupt => {
+                matches!(cursor, Some(Spot::Terminal(_) | Spot::Switch(_)))
+            }
+            _ => false,
+        }
     }
 
     /// Letters typed at the cursor that the input source has not marked yet.
@@ -352,13 +373,7 @@ impl<M: Machine> Sim<M> {
     }
 
     /// The input source works on one key.
-    pub(crate) fn run(
-        &mut self,
-        job: Job,
-        deleted: &mut bool,
-        events: &mut Vec<Event>,
-        faults: &mut Vec<Fault>,
-    ) {
+    pub(crate) fn run(&mut self, job: Job, events: &mut Vec<Event>, faults: &mut Vec<Fault>) {
         let cursor = self.app.cursor();
         let composing = !self.uikit.marked.is_empty();
         let out = match job {
@@ -376,7 +391,9 @@ impl<M: Machine> Sim<M> {
                 self.input.quiet(&self.app, did)
             }
             Job::Chord(key) => {
-                if key == Key::Interrupt {
+                if key == Key::Interrupt
+                    && matches!(cursor, Some(Spot::Terminal(_) | Spot::Switch(_)))
+                {
                     self.interrupt();
                 }
                 let name = crate::ghost::name(&stroke(key, ' ').key);
@@ -448,7 +465,6 @@ impl<M: Machine> Sim<M> {
             }
             Job::Escape => Vec::new(),
             Job::Delete | Job::OldDelete if composing => {
-                *deleted = true;
                 let gone: String = self.uikit.marked.pop().into_iter().collect();
                 if self.input.marked(&self.app).contains(&gone) {
                     self.ghost.void(&gone);
@@ -467,18 +483,13 @@ impl<M: Machine> Sim<M> {
                 }
             }
             Job::Delete | Job::OldDelete if !self.uikit.open.is_empty() => {
-                *deleted = true;
                 self.shorten_syllable(events, faults);
                 Vec::new()
             }
-            Job::OldDelete => {
-                *deleted = true;
-                self.tap(Key::Delete)
-            }
+            Job::OldDelete => self.tap(Key::Delete),
             // The app declines it: herdr-uikit deletes the character that it
             // reads before the caret.
             Job::Delete if self.waits_unmarked() => {
-                *deleted = true;
                 let before = self.input.before_caret(&self.app);
                 let out = self.input.erase(&self.app, 1);
                 let after = self.input.before_caret(&self.app);
@@ -487,7 +498,6 @@ impl<M: Machine> Sim<M> {
                 out
             }
             Job::Delete => {
-                *deleted = true;
                 let control = std::mem::take(&mut self.latched);
                 self.expect_key("backspace", cursor, control);
                 self.tap(Key::Delete)

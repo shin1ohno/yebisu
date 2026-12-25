@@ -333,6 +333,7 @@ impl<M: Machine> Side<M> {
                 let (kind, text) = match token.what {
                     What::Char(char) => ("text", char.to_string()),
                     What::Key(key) => ("key", key.into()),
+                    What::Erase => ("key", "backspace".into()),
                     What::Paste => ("paste", String::new()),
                     What::PasteKey => return None,
                 };

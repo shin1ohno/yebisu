@@ -41,6 +41,12 @@ class InputMutationsTests(unittest.TestCase):
             broken = Case(first.fault, first.part, (edit,))
             self.assertTrue(any(line.startswith(f"{first.name}: ") for line in module.problems([broken, *rest])), edit)
 
+    def test_a_mistake_that_no_longer_fits_the_source_is_reported(self):
+        first = module.SPECS[0]
+        broken = type(first)("broken", first.search, first.faults, ((first.edits[0][0], "no such text", "x"),))
+        self.assertTrue(any(line.startswith("broken: ") for line in module.problems(specs=[broken])))
+        self.assertEqual(len({case.name for case in module.SPECS}), len(module.SPECS))
+
     def test_only_a_failure_of_the_named_test_is_a_catch(self):
         self.assertEqual(module.verdict(FAILED, 101, TEST), ("CAUGHT", "F01 part 0: lost"))
         for output, code, word in (
@@ -106,6 +112,7 @@ class InputMutationsTests(unittest.TestCase):
         result = subprocess.run([sys.executable, str(path), "--check-anchors"], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         records = json.loads((module.ROOT / module.RECORDS).read_text())
+        self.assertIn(f"and {len(module.SPECS)} mistakes", result.stdout)
         core = sum(part["layer"] == "core" for record in records for part in [record, *record.get("more", [])])
         self.assertIn(f"{core} cases", result.stdout)
 

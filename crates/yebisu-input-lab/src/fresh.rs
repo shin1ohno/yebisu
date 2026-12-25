@@ -7,7 +7,7 @@ use yebisu_input::{
 
 use crate::{
     app::{App, Link, Name, Open, Surface, Term},
-    machine::{Machine, Out},
+    machine::{Did, Machine, Out},
     step::Step,
     uikit::Timing,
 };
@@ -64,6 +64,9 @@ fn field_id(surface: Surface, field: u8) -> FieldId {
 }
 fn surface(id: FieldId) -> Option<Surface> {
     Surface::ALL.get(usize::from(id.0 / FIELDS)).copied()
+}
+fn place(id: FieldId) -> Option<(Surface, u8)> {
+    Some((surface(id)?, u8::try_from(id.0 % FIELDS).ok()?))
 }
 fn request(name: Name) -> u64 {
     name as u64
@@ -133,8 +136,12 @@ impl Fresh {
         for effect in effects {
             match effect {
                 Effect::Send(term, item) => outs.push(Out::Send(term, item)),
-                Effect::Run(Command::Open(surface), _) => outs.push(Out::Open(surface)),
-                Effect::Run(Command::Close, _) => outs.push(Out::Close),
+                Effect::Run(Command::Open(surface), _) => {
+                    outs.extend([Out::Did(Did::Open(surface)), Out::Open(surface)]);
+                }
+                Effect::Run(Command::Close, _) => {
+                    outs.extend([Out::Did(Did::Close), Out::Close]);
+                }
                 Effect::Run(Command::Paste, _) => {
                     let (taken, effects) = self.core.paste(1, false);
                     if taken {
@@ -143,12 +150,20 @@ impl Fresh {
                     let rest = self.outs(effects);
                     outs.extend(rest);
                 }
-                Effect::Field(id, FieldEvent::Submit(_)) => {
-                    if surface(id).is_some_and(Surface::return_closes) {
+                Effect::Field(id, event @ (FieldEvent::Submit(_) | FieldEvent::Cancel)) => {
+                    let Some((surface, field)) = place(id) else {
+                        continue;
+                    };
+                    let submit = event != FieldEvent::Cancel;
+                    outs.push(Out::Did(if submit {
+                        Did::Submit(surface, field)
+                    } else {
+                        Did::Cancel(surface, field)
+                    }));
+                    if !submit || surface.return_closes() {
                         outs.push(Out::Close);
                     }
                 }
-                Effect::Field(_, FieldEvent::Cancel) => outs.push(Out::Close),
                 Effect::Field(..) | Effect::Copy(_) | Effect::EndSelection => {}
                 Effect::Refused(why) => outs.push(Out::Refused(why.code())),
                 Effect::AskQuiet => outs.push(Out::AskQuiet),
@@ -291,6 +306,9 @@ impl Machine for Fresh {
         app.hardware || hidden || self.core.place().is_text()
     }
     fn reclaims(&self) -> bool {
+        true
+    }
+    fn strict(&self) -> bool {
         true
     }
     fn marked(&self, _: &App) -> String {
