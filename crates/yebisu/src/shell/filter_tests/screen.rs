@@ -5,7 +5,8 @@
 //! back.
 use crate::{app::Smoke, mock_peer};
 use gpui::{
-    Entity, EntityInputHandler, Keystroke, Modifiers, TestAppContext, VisualTestContext, px, size,
+    Entity, EntityInputHandler, KeyUpEvent, Keystroke, Modifiers, PlatformInput, TestAppContext,
+    VisualTestContext, px, size,
 };
 use sheprd_client::protocol::{ClientMessage, ClientPaneInputEvent};
 use std::{
@@ -143,7 +144,10 @@ fn inputs() -> Vec<Input> {
 fn send(input: &Input, view: &Entity<Smoke>, cx: &mut VisualTestContext) {
     match input.clone() {
         Input::Key(keystroke) => {
-            cx.update(|window, cx| window.dispatch_keystroke(keystroke, cx));
+            cx.update(|window, cx| {
+                window.dispatch_keystroke(keystroke.clone(), cx);
+                window.dispatch_event(PlatformInput::KeyUp(KeyUpEvent { keystroke }), cx);
+            });
         }
         Input::Text(text) => {
             let view = view.clone();

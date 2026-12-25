@@ -188,6 +188,7 @@ impl Smoke {
         self.handoff.selection = None;
         self.handoff.select_mode = false;
         self.actions.palette.session = Some(PaletteSession {
+            #[cfg(any(all(target_os = "ios", target_abi = "sim"), test))]
             entry,
             owner,
             ended: false,

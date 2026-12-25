@@ -31,6 +31,7 @@ impl Owner {
 
 /// An open palette. Its query is text of the input core, not kept here.
 pub(crate) struct PaletteSession {
+    #[cfg(any(all(target_os = "ios", target_abi = "sim"), test))]
     pub entry: Entry,
     pub owner: Owner,
     /// Another terminal took the owner's place. The palette stays open, so
