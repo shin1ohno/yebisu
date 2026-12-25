@@ -23,6 +23,9 @@ pub(crate) enum KeyOwner {
     NewSpaceSheet,
     SettingsSheet,
     ForwardSheet,
+    /// A window of a host in place of the terminal (`shell/remote_window.rs`).
+    /// A sheet over it owns the keys before it does.
+    RemoteWindow,
 }
 
 impl Smoke {
@@ -35,24 +38,27 @@ impl Smoke {
             KeyOwner::ForwardSheet
         } else if self.new_space_open() {
             KeyOwner::NewSpaceSheet
+        } else if self.remote_window_open() {
+            KeyOwner::RemoteWindow
         } else {
             KeyOwner::Terminal
         }
     }
 
-    /// Whether a sheet owns input over the terminal.
+    /// Whether a sheet or a remote window owns input over the terminal.
     pub(crate) fn input_modal(&self) -> bool {
         self.key_owner() != KeyOwner::Terminal
     }
 
     /// Whether typed text (IME, `insertText:`) belongs to the terminal: a
-    /// terminal is open and neither Hosts, the forward sheet nor New space
-    /// covers it.
+    /// terminal is open and neither Hosts, the forward sheet, New space nor a
+    /// remote window covers it.
     pub(crate) fn terminal_owns_text_input(&self) -> bool {
         self.terminal.open
             && !self.hosts_sheet_modal()
             && !self.forward_sheet_open()
             && !self.new_space_open()
+            && !self.remote_window_open()
     }
 
     /// Footer Hosts opened the sheet: give it the window focus and take the
@@ -82,6 +88,38 @@ impl Smoke {
         window.notify_text_input_changed(&self.terminal_focus);
     }
 
+    /// A remote window opened in place of the terminal: it holds the window
+    /// focus and hears every key.
+    pub(crate) fn hand_keys_to_remote(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.key_owner() != KeyOwner::RemoteWindow || self.terminal_owns_text_input() {
+            return;
+        }
+        self.take_terminal_input();
+        self.focus_remote_window(window, cx);
+        window.notify_text_input_changed(&self.terminal_focus);
+    }
+
+    /// Gives the remote window the focus, and the keyboard if it wants it.
+    fn focus_remote_window(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(surface) = self.remote_surface().cloned() {
+            surface.update(cx, |surface, cx| surface.take_keys(window, cx));
+        }
+    }
+
+    /// A sheet over a remote window closed: the window has the keys again.
+    /// False when none is open, or another sheet still has them.
+    pub(crate) fn return_keys_to_remote(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let owns = self.key_owner() == KeyOwner::RemoteWindow;
+        if owns {
+            self.focus_remote_window(window, cx);
+        }
+        owns
+    }
+
     /// What every sheet over a terminal does before it takes the keys.
     fn take_terminal_input(&mut self) {
         if let Some(core) = &self.terminal.core {
@@ -100,7 +138,7 @@ impl Smoke {
     /// The Hosts sheet over a terminal closed: the terminal gets the focus
     /// and the keyboard back, as after `end_settings_modal` (A6 item 3).
     pub(crate) fn return_keys_to_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.key_owner() != KeyOwner::Terminal {
+        if self.return_keys_to_remote(window, cx) || self.key_owner() != KeyOwner::Terminal {
             return;
         }
         self.refresh_terminal_input();

@@ -258,6 +258,11 @@ impl Keys {
         Some(down)
     }
 
+    /// How to draw a key of the row.
+    pub fn is_held(&self, key: RowKey) -> bool {
+        self.held.contains(&key)
+    }
+
     /// The finger lifted, slid off, or was taken away by the system.
     pub fn lift(&mut self, key: RowKey) -> Vec<ClientControl> {
         let Some(at) = self.held.iter().position(|held| *held == key) else {

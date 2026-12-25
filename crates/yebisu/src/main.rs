@@ -13,6 +13,9 @@ mod layout;
 mod mod_view;
 #[cfg(any(target_os = "ios", test))]
 mod setup;
+// A window of the host on the whole window (docs/remote-scene.md).
+#[cfg(any(target_os = "ios", test))]
+mod remote_scene;
 pub use error::{Error, Result};
 #[cfg(any(target_os = "ios", test))]
 mod app;

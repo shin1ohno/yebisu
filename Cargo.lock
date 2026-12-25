@@ -7391,6 +7391,8 @@ dependencies = [
  "yebisu-et",
  "yebisu-mod-renderer",
  "yebisu-mod-wire",
+ "yebisu-scene-client",
+ "yebisu-scene-wire",
 ]
 
 [[package]]

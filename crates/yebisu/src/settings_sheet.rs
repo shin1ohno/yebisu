@@ -1,7 +1,7 @@
 mod view;
 pub(crate) use view::button;
 // Modal adapter shared by production sheet and nested confirmation.
-use crate::app::Smoke;
+use crate::{app::Smoke, shell::footer::keys::KeyOwner};
 use gpui::{Context, Window};
 
 impl Smoke {
@@ -19,6 +19,10 @@ impl Smoke {
                 return;
             }
             let _ = view.update(app, |this, cx| {
+                // Every key belongs to an open remote window.
+                if this.key_owner() == KeyOwner::RemoteWindow {
+                    return;
+                }
                 // If the terminal owns the key path, its handler opens Settings once.
                 let terminal_receives_key = this.terminal.open
                     && this.shell.fit.too_small.is_none()
@@ -135,6 +139,10 @@ impl Smoke {
         self.retire_host_entry(cx);
         self.poll_settings(cx);
         self.settings_modal = false;
+        if self.return_keys_to_remote(window, cx) {
+            cx.notify();
+            return;
+        }
         // Recompute from current live state. No opening-time destination is retained.
         self.refresh_terminal_input();
         if self.terminal.open && self.terminal.input.ready {

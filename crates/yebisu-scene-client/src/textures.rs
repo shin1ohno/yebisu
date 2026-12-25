@@ -52,7 +52,7 @@ impl<K: Eq + Hash + Clone, V> Textures<K, V> {
     /// this picture alone fills the budget: leave the operation out. `make` is
     /// then not called.
     pub fn get_or_make(&mut self, key: K, bytes: usize, make: impl FnOnce() -> V) -> Option<&V> {
-        if !self.entries.contains_key(&key) {
+        if !self.contains(&key) {
             if !self.has_room(bytes) && self.full != self.picture {
                 self.evict(bytes);
             }
@@ -74,6 +74,11 @@ impl<K: Eq + Hash + Clone, V> Textures<K, V> {
         let entry = self.entries.get_mut(&key)?;
         entry.used = self.picture;
         Some(&entry.value)
+    }
+
+    /// Whether `key` can be had without making it.
+    pub fn contains(&self, key: &K) -> bool {
+        self.entries.contains_key(key)
     }
 
     fn has_room(&self, bytes: usize) -> bool {

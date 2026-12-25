@@ -140,7 +140,9 @@ impl Smoke {
             }
         }
         self.shell.frame.key_bar.layout = layout.or(self.shell.frame.key_bar.layout);
-        let model = bar::model(layout, self.drawn_latch());
+        // A remote window has a key row of its own; these keys are the terminal's.
+        let shown = layout.filter(|_| !self.remote_window_open());
+        let model = bar::model(shown, self.drawn_latch());
         if self.shell.frame.key_bar.last.as_ref() == Some(&model) {
             return;
         }
