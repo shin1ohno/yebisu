@@ -154,6 +154,9 @@ impl<M: Machine> Sim<M> {
             (spot, now) => spot == now,
         };
         self.latched &= stays(before);
+        if self.uikit.queue.is_empty() {
+            self.uikit.ended.clear();
+        }
         self.uikit.moved |= !stays(before);
         self.uikit.moved &= self.uikit.timing.is_mac() && !self.uikit.queue.is_empty();
         if stays(before) && before != cursor {
