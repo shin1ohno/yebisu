@@ -98,7 +98,6 @@ impl Smoke {
         if !self.terminal.geometry.contains(event.position) {
             return;
         }
-        self.dismiss_ended_rename();
         self.input_port.focus.focus(window, cx);
         self.handoff.passive_highlight = false;
         if self.handoff.stamp.is_some()

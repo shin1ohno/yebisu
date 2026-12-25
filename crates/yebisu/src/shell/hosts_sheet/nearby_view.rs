@@ -165,11 +165,8 @@ impl Smoke {
             self.setup.fingerprints.clear();
         }
         let name = chosen.name.clone();
-        let sheet = &mut self.shell.hosts_sheet;
-        sheet.nearby.chosen = Some(chosen);
-        if let Some(field) = &sheet.name {
-            field.update(cx, |field, cx| field.suggest(address, name, cx));
-        }
+        self.shell.hosts_sheet.nearby.chosen = Some(chosen);
+        self.suggest_host_name(address, name);
         cx.notify();
     }
 

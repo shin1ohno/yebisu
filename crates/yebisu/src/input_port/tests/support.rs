@@ -269,6 +269,13 @@ impl Desk<'_> {
             .simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
         self.cx.run_until_parked();
     }
+    pub(crate) fn click_on(&mut self, element: &'static str) {
+        let bounds = self
+            .cx
+            .debug_bounds(element)
+            .unwrap_or_else(|| panic!("{element} is not drawn"));
+        self.click(bounds.center());
+    }
     pub(crate) fn click_terminal(&mut self) {
         let g = self.view.update(self.cx, |this, _| this.terminal.geometry);
         self.click(g.grid.origin + point(px(3.5 * g.cell_width), px(2.5 * g.cell_height)));
@@ -330,6 +337,52 @@ impl Desk<'_> {
                 Err(error) => panic!("the peer stopped at {all:?}: {error}"),
             }
         }
+    }
+}
+
+/// Taps `element`, as a finger does.
+#[track_caller]
+pub(crate) fn tap(cx: &mut VisualTestContext, element: &'static str) {
+    let bounds = cx
+        .debug_bounds(element)
+        .unwrap_or_else(|| panic!("{element} is not drawn"));
+    cx.simulate_click(bounds.center(), Modifiers::default());
+    cx.run_until_parked();
+}
+
+/// The software keyboard types `text` where the cursor is.
+pub(crate) fn insert(view: &Entity<Smoke>, cx: &mut VisualTestContext, text: &str) {
+    cx.update(|window, cx| {
+        view.update(cx, |this, cx| {
+            this.replace_text_in_range(None, text, window, cx)
+        });
+    });
+    cx.run_until_parked();
+}
+
+/// Marked text: a step of a composition.
+pub(crate) fn mark(view: &Entity<Smoke>, cx: &mut VisualTestContext, text: &str) {
+    let end = text.encode_utf16().count();
+    cx.update(|window, cx| {
+        view.update(cx, |this, cx| {
+            this.replace_and_mark_text_in_range(None, text, Some(end..end), window, cx)
+        });
+    });
+    cx.run_until_parked();
+}
+
+/// Taps the field drawn as `element` and types `text` over what it holds.
+#[track_caller]
+pub(crate) fn retype(
+    view: &Entity<Smoke>,
+    cx: &mut VisualTestContext,
+    element: &'static str,
+    text: &str,
+) {
+    tap(cx, element);
+    cx.simulate_keystrokes("cmd-a backspace");
+    if !text.is_empty() {
+        insert(view, cx, text);
     }
 }
 

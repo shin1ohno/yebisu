@@ -5,7 +5,11 @@ use yebisu_input::{Dest, Place};
 
 impl Smoke {
     pub(crate) fn publish_native_edits(&mut self, window: &Window) {
-        let availability = self.native_edit_availability();
+        self.check_field_menu(window);
+        let availability = match self.edit_menu.field {
+            Some(_) => self.field_edits(),
+            None => self.native_edit_availability(),
+        };
         self.edit_menu_check(window);
         self.edit_menu
             .presenter

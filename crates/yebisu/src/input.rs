@@ -10,7 +10,7 @@ pub(crate) struct Input {
 }
 
 impl Input {
-    #[cfg(any(target_os = "ios", test))]
+    #[cfg(any(all(target_os = "ios", target_abi = "sim"), test))]
     pub(crate) fn set_text(&mut self, text: String) {
         let end = text.encode_utf16().count();
         self.text = text;

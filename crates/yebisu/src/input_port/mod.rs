@@ -6,10 +6,12 @@
 //! - `root`: one focus handle, one set of key listeners and one text input
 //!   handler, at the root of the window; `keys` and `handler` behind them;
 //! - `keymap`: the app's shortcuts; `effects`: what the core asks for;
-//! - `paste`: the terminal's clipboard; `field`: every text field, drawn.
+//! - `paste`: the terminal's clipboard; `field`: every text field, drawn;
+//!   `field_menu`: UIKit's edit menu over one.
 mod drain;
 mod effects;
 pub(crate) mod field;
+mod field_menu;
 mod field_paint;
 mod foreign;
 mod handler;
@@ -87,7 +89,7 @@ impl Smoke {
             self.input_port.window = Some(window.window_handle());
             // In order: what waited comes before what is new.
             self.carry_out(effects::Effects::new(), Some(window), cx);
-            self.input_port.foreign = self.foreign_field(window, cx).is_some();
+            self.input_port.foreign = self.foreign_field().is_some();
         }
         // A host switch must not encode keys with the new view's defaults.
         self.sync_input_settings();
@@ -108,6 +110,9 @@ impl Smoke {
             let text = self.field_opens_with(id).to_owned();
             if !text.is_empty() {
                 self.input_port.core.set_text(id, &text);
+                if Self::field_opens_selected(id) && self.field_has_cursor(id) {
+                    self.input_port.core.select(0..usize::MAX);
+                }
             }
         }
         self.carry_out(effects, window, cx);
@@ -128,7 +133,7 @@ impl Smoke {
     pub(crate) fn settle_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.before_input(window, cx);
         let focus = self
-            .foreign_field(window, cx)
+            .foreign_field()
             .unwrap_or_else(|| self.input_port.focus.clone());
         if !focus.is_focused(window) {
             focus.focus(window, cx);
@@ -161,6 +166,34 @@ impl Smoke {
     /// Whether `id` shows the cursor.
     pub(crate) fn field_has_cursor(&self, id: FieldId) -> bool {
         !self.input_port.foreign && *self.input_port.core.place() == Place::Field(id)
+    }
+
+    /// Whether `id` shows the cursor and takes what is typed: no job reads
+    /// it now.
+    pub(crate) fn field_takes_text(&self, id: FieldId) -> bool {
+        self.field_has_cursor(id)
+            && self
+                .input_port
+                .core
+                .world()
+                .field(id)
+                .is_some_and(|field| field.enabled)
+    }
+
+    /// Whether a composition is open in `id`.
+    pub(crate) fn field_is_composing(&self, id: FieldId) -> bool {
+        self.input_port
+            .core
+            .field(id)
+            .is_some_and(|field| field.marked().is_some())
+    }
+
+    /// Puts `text` in an open field for the person, as a picked chip or a
+    /// job's reply does. It is no edit, so no `Changed` follows.
+    pub(crate) fn set_field_text(&mut self, id: FieldId, text: &str) {
+        if self.field_text(id).is_some_and(|shown| shown != text) {
+            self.input_port.core.set_text(id, text);
+        }
     }
 
     /// The text of a field of an open surface, marked text included.

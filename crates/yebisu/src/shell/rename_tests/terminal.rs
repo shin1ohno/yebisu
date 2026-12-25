@@ -1,137 +1,100 @@
-#![cfg(any())] // PORTING: not adapted to the input port yet
-//! The terminal around a rename (issue AC5): what it was composing is
-//! dropped before the field opens, nothing reaches it while the field is up,
-//! the next key after the restore arrives once, and the SDK handle is
-//! released only after the commit was sent.
+//! The terminal around a rename (issue AC5): what it was composing goes to
+//! it once, nothing reaches it while the field is up, and what is typed
+//! after the field closed is the terminal's again, without a tap.
 use super::*;
-use crate::shell::search::tests::{mark_text, type_text, typed_once};
+use crate::input_port::tests::support::{self, Desk};
+use gpui::{ClipboardItem, EntityInputHandler};
+
+fn over_a_space(desk: &mut Desk<'_>) {
+    opened(
+        &desk.view.clone(),
+        desk.cx,
+        space("w1"),
+        RenameAnchor::SpaceRow,
+    );
+}
 
 #[gpui::test]
-fn detach_before_open(cx: &mut gpui::TestAppContext) {
-    let (view, receipts, cx) = terminal(cx);
-    let fake = install_fake(&view, cx);
-    sent(&view, &receipts, cx);
-    mark_text(&view, cx, "にほ");
-    opened(&view, &fake, cx, space("w1"), RenameAnchor::SpaceRow);
-    view.read_with(cx, |this, _| {
-        assert!(
-            this.terminal.input.composition.text.is_empty(),
-            "the composition survived the open"
-        );
+fn a_composition_stays_with_the_terminal(cx: &mut gpui::TestAppContext) {
+    let mut desk = support::terminal(cx);
+    desk.mark("にほ");
+    desk.update(|this, window, cx| {
+        let target = this
+            .rename_target(space("w1"))
+            .unwrap_or_else(|| panic!("fixture: no rename target"));
+        this.begin_rename(target, RenameAnchor::SpaceRow);
+        // UIKit ends the composition it still has.
+        this.replace_text_in_range(None, "にほ", window, cx);
+        assert!(this.field_has_cursor(RENAME));
     });
-    assert!(
-        sent(&view, &receipts, cx).is_empty(),
-        "the composition reached the peer"
-    );
+    assert_eq!(desk.received(), ["w1:p1:にほ"], "once, and to its pane");
+    let view = desk.view.clone();
+    assert_eq!(typed(&view, desk.cx).as_deref(), Some("repo"));
 }
 
 #[gpui::test]
 fn nothing_reaches_peer_while_open(cx: &mut gpui::TestAppContext) {
-    let (view, receipts, cx) = terminal(cx);
-    let fake = install_fake(&view, cx);
-    sent(&view, &receipts, cx);
-    // On the host there is no SDK gate (the probe in herdr-uikit proves it
-    // keeps GPUI's input handler empty); what yebisu owns is the detach's
-    // fence over the composition it dropped.
-    mark_text(&view, cx, "にほ");
-    opened(&view, &fake, cx, space("w1"), RenameAnchor::SpaceRow);
-    type_text(&view, cx, "x");
-    mark_text(&view, cx, "ぷ");
-    assert!(
-        sent(&view, &receipts, cx).is_empty(),
-        "input reached the peer while the field was up"
+    let mut desk = support::terminal(cx);
+    over_a_space(&mut desk);
+    desk.cx
+        .write_to_clipboard(ClipboardItem::new_string("paste".into()));
+    desk.press("q");
+    desk.insert("x");
+    desk.press("cmd-v");
+    desk.press("cmd-b");
+    desk.press("ctrl-c");
+    desk.mark("ぷ");
+    desk.insert("プ");
+    assert_eq!(desk.received(), [""; 0], "input reached the peer");
+    let view = desk.view.clone();
+    assert_eq!(typed(&view, desk.cx).as_deref(), Some("qxpasteプ"));
+}
+
+/// Escape gives the cursor back to the terminal: the next key is its own.
+#[gpui::test]
+fn first_key_after_close_once(cx: &mut gpui::TestAppContext) {
+    let mut desk = support::terminal(cx);
+    over_a_space(&mut desk);
+    desk.mark("ship");
+    // The input source's own Escape ends the composition first.
+    desk.unmark();
+    desk.press("escape");
+    let view = desk.view.clone();
+    assert_eq!(phase(&view, desk.cx), None);
+    desk.press("z");
+    desk.mark("か");
+    desk.insert("か");
+    assert_eq!(desk.received(), ["w1:p1:z", "w1:p1:か"]);
+}
+
+/// Return sends the name; the same press does nothing in the terminal, also
+/// when it repeats, and what is typed next is the terminal's.
+#[gpui::test]
+fn return_sends_the_name_and_ends_there(cx: &mut gpui::TestAppContext) {
+    let mut desk = support::terminal(cx);
+    over_a_space(&mut desk);
+    desk.insert("ship");
+    desk.down("enter");
+    desk.held("enter");
+    desk.up("enter");
+    let view = desk.view.clone();
+    assert_eq!(phase(&view, desk.cx), None);
+    assert_eq!(
+        renames(&view, &desk.wire, desk.cx),
+        [r#"workspace.rename {"workspace_id":"w1","label":"ship"}"#]
     );
-    push(&fake, cx, FieldEvent::Dismissed(FieldDismiss::Escape));
-    type_text(&view, cx, "y");
-    assert!(
-        sent(&view, &receipts, cx).is_empty(),
-        "input reached the peer before the restore"
-    );
-}
-
-#[gpui::test]
-fn first_key_after_restore_once(cx: &mut gpui::TestAppContext) {
-    let (view, receipts, cx) = terminal(cx);
-    let fake = install_fake(&view, cx);
-    sent(&view, &receipts, cx);
-    mark_text(&view, cx, "にほ");
-    opened(&view, &fake, cx, space("w1"), RenameAnchor::SpaceRow);
-    close(&fake, cx, FieldDismiss::Escape, FieldRestored::Text);
-    assert_eq!(phase(&view, cx), None);
-    typed_once(&view, &receipts, cx, "w1:p1", "z");
-}
-
-#[gpui::test]
-fn order_committed_dismissed_restored(cx: &mut gpui::TestAppContext) {
-    let (view, receipts, cx) = terminal(cx);
-    let fake = install_fake(&view, cx);
-    renames(&view, &receipts, cx);
-    opened(&view, &fake, cx, space("w1"), RenameAnchor::SpaceRow);
-    push(&fake, cx, FieldEvent::Committed("ship".into()));
-    assert!(!fake.dropped(), "the handle went before Dismissed");
-    assert_eq!(phase(&view, cx), Some(Phase::Open));
-    push(&fake, cx, FieldEvent::Dismissed(FieldDismiss::Committed));
-    assert!(fake.dropped(), "the handle was kept after Dismissed");
-    assert_eq!(phase(&view, cx), Some(Phase::Restoring));
-    push(&fake, cx, FieldEvent::InputRestored(FieldRestored::Text));
-    assert_eq!(phase(&view, cx), None);
-    assert_eq!(renames(&view, &receipts, cx).len(), 1);
-}
-
-#[gpui::test]
-fn drop_after_send(cx: &mut gpui::TestAppContext) {
-    let (view, receipts, cx) = terminal(cx);
-    let fake = install_fake(&view, cx);
-    renames(&view, &receipts, cx);
-    opened(&view, &fake, cx, space("w1"), RenameAnchor::SpaceRow);
-    push(&fake, cx, FieldEvent::Committed("ship".into()));
-    // The request was handed to the client before the handle went.
-    let sent_before_drop = view.read_with(cx, |this, _| this.shell.rename.pending.is_some());
-    push(&fake, cx, FieldEvent::Dismissed(FieldDismiss::Committed));
-    assert!(
-        sent_before_drop && fake.dropped(),
-        "the handle went before the send"
-    );
-    assert_eq!(renames(&view, &receipts, cx).len(), 1);
-}
-
-/// Issue #143 widened #138's gate: while the rename field holds first
-/// responder, a transition submits no native text retirement (the host
-/// path, `input_retirement.rs`); after the restore the next one does.
-#[gpui::test]
-fn no_retirement_while_rename_open(cx: &mut gpui::TestAppContext) {
-    let (view, _receipts, cx) = terminal(cx);
-    let fake = install_fake(&view, cx);
-    mark_text(&view, cx, "にほ");
-    opened(&view, &fake, cx, space("w1"), RenameAnchor::SpaceRow);
-    view.update(cx, |this, _| {
-        this.retirement.reason = None;
-        assert!(
-            this.terminal.input.requires_gesture(),
-            "fixture: a fence to retire"
-        );
-        let _ = this.sidebar_tap(crate::shell::sidebar::view::SidebarTap::Host("A".into()));
-        assert_eq!(
-            this.retirement.reason, None,
-            "a retirement was requested while the rename field was up"
-        );
+    desk.until("answer to the rename", |this| {
+        this.shell.rename.pending.is_none()
     });
-    close(&fake, cx, FieldDismiss::Escape, FieldRestored::Drawing);
-    view.update(cx, |this, _| {
-        let _ = this.sidebar_tap(crate::shell::sidebar::view::SidebarTap::Host("A".into()));
-        assert!(
-            this.retirement.reason.is_some(),
-            "fixture: after the restore a transition requests retirement"
-        );
-    });
+    desk.press("z");
+    assert_eq!(desk.received(), ["w1:p1:z"]);
 }
 
-/// The key band (none while the field owns the keyboard) and its presses.
+/// The key band (none while the field has the keyboard) and its presses.
 #[gpui::test]
 fn key_band_gone_while_open(cx: &mut gpui::TestAppContext) {
     let (view, _receipts, cx) = terminal(cx);
-    let fake = install_fake(&view, cx);
-    opened(&view, &fake, cx, space("w1"), RenameAnchor::SpaceRow);
+    opened(&view, cx, space("w1"), RenameAnchor::SpaceRow);
     view.read_with(cx, |this, _| {
         assert!(this.native_field_open());
         let ime = gpui::Edges::default();

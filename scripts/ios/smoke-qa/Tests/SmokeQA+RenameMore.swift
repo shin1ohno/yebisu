@@ -4,7 +4,7 @@ import XCTest
 // `--suite herdr2`), which judges each step after the run from the app's `rename-state` records
 // and the wire peer's log, as for testRenameInPlace (SmokeQA+Rename.swift). Controls are pressed
 // by QA identifier and confirmed through qa.state; inside the field the test acts on a fixed
-// schedule (the field's own queries may not answer).
+// schedule.
 extension SmokeQA {
     /// The rename's object in qa.state (shell/rename/qa.rs).
     func renameState(_ state: QAState) -> [String: Any] {

@@ -1,7 +1,11 @@
 //! What is open, as one value for the input core. Everything here is a pure
 //! function of the app's state: a surface takes part by appearing in
 //! `open_surfaces`, and a field by appearing in its layer.
-use crate::{app::Smoke, input_target::Target};
+use crate::{
+    app::Smoke,
+    input_target::Target,
+    shell::{forward_sheet, rename},
+};
 use yebisu_input::{Arrival, Field, FieldId, Layer, LayerId, Options, World};
 
 /// The surfaces that cover the terminal's cursor, in the order they are
@@ -37,6 +41,13 @@ pub(crate) mod field {
 
     pub(crate) const SMOKE: FieldId = FieldId(1);
     pub(crate) const HOST: FieldId = FieldId(2);
+    // The rest of the Add host sheet (`shell/hosts_sheet/fields.rs`).
+    pub(crate) const HOST_OPTIONS: FieldId = FieldId(11);
+    pub(crate) const HOST_ET: FieldId = FieldId(12);
+    pub(crate) const HOST_NAME: FieldId = FieldId(13);
+    pub(crate) const PORT: FieldId = FieldId(14);
+    pub(crate) const SETTINGS_PATH: FieldId = FieldId(15);
+    pub(crate) const RENAME: FieldId = FieldId(16);
 }
 
 /// `user@host:port` of a saved name; the flow parses it.
@@ -54,10 +65,7 @@ impl Smoke {
             (Surface::Smoke, self.smoke_mode && !self.terminal.open),
             (Surface::Find, self.find.is_some()),
             (Surface::Search, self.search_open()),
-            (
-                Surface::Rename,
-                self.rename_open() || self.rename_ended().is_some(),
-            ),
+            (Surface::Rename, self.rename_open()),
             (Surface::Palette, self.actions.palette.is_open()),
             (Surface::Hosts, hosts && sheet.list_open),
             (Surface::AddHost, hosts && sheet.add.is_some()),
@@ -131,15 +139,23 @@ impl Smoke {
                 // edited. The field keeps the cursor meanwhile, so a job's
                 // reply never makes the keyboard come or go (YT-13).
                 let enabled = self.host_editable() && !self.setup.busy;
+                let host = Field {
+                    enabled,
+                    ..Field::line(field::HOST, HOST_BYTES)
+                };
                 Layer {
                     id,
-                    fields: vec![Field {
-                        enabled,
-                        ..Field::line(field::HOST, HOST_BYTES)
-                    }],
+                    fields: std::iter::once(host).chain(self.host_fields()).collect(),
                     start: enabled.then_some(field::HOST),
                 }
             }
+            Surface::Forward => Layer::with_field(id, forward_sheet::PORT_FIELD),
+            Surface::Rename => Layer::with_field(id, rename::NAME_FIELD),
+            Surface::Settings => Layer {
+                id,
+                fields: self.host_entry_input().into_iter().collect(),
+                start: None,
+            },
             _ => Layer::without_text(id),
         }
     }
@@ -154,7 +170,16 @@ impl Smoke {
     pub(super) fn field_opens_with(&self, id: FieldId) -> &str {
         match id {
             field::HOST => &self.setup_target,
+            field::HOST_OPTIONS | field::HOST_ET | field::HOST_NAME => self.host_field_opens(id),
+            field::SETTINGS_PATH => self.host_entry_path(),
+            field::RENAME => self.rename_opens_with(),
             _ => "",
         }
+    }
+
+    /// Whether the text a field opens with is selected, so that typing
+    /// replaces it.
+    pub(super) const fn field_opens_selected(id: FieldId) -> bool {
+        id.0 == field::RENAME.0
     }
 }

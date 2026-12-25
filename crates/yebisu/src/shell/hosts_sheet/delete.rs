@@ -4,6 +4,7 @@
 //! left: the first-run screen) and starts `Job::Delete`, which forgets the
 //! records on disk (`hosts/delete.rs`). The rules live here; `delete_view`
 //! draws them.
+use super::fields::NameEdit;
 use crate::{
     app::Smoke,
     hosts::{SavedHosts, next_selection, pin_owners, routes},
@@ -194,7 +195,7 @@ impl Smoke {
         // The Edit sheet's host is going: back to the list under it.
         if sheet.add.take().is_some() {
             sheet.list_open = true;
-            sheet.name = None;
+            sheet.name = NameEdit::default();
             // As Cancel: a device-key read that waits for the sheet is dropped.
             self.setup.epoch = self.setup.epoch.wrapping_add(1);
         }

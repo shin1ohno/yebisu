@@ -31,7 +31,7 @@ impl Smoke {
     /// did it may have put the keyboard away.
     pub(super) fn settle_keyboard(&mut self, window: &Window) {
         // UIKit gives the view back itself after a field of its own.
-        if !window.is_window_active() || self.search_open() || self.rename_open() {
+        if !window.is_window_active() || self.search_open() {
             return;
         }
         let switch = self.terminal.switch.newest();
@@ -63,6 +63,15 @@ impl Smoke {
         }
         if let Some(reason) = reason {
             self.request_terminal_keyboard(window, reason);
+        }
+    }
+
+    /// Return or Escape in a field that keeps its cursor: the software
+    /// keyboard goes down, until a tap or a key. A hardware keyboard keeps
+    /// the text view, as there is nothing to lower.
+    pub(crate) fn lower_keyboard(&self, window: &Window) {
+        if !self.hardware_keyboard_attached() {
+            window.dismiss_virtual_keyboard();
         }
     }
 

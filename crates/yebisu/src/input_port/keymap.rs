@@ -24,7 +24,6 @@ pub(crate) enum AppCommand {
     Copy {
         one_line: bool,
     },
-    DismissRename,
     OpenSettings,
     Palette,
     Paste {
@@ -156,12 +155,6 @@ impl Keymap for Keys<'_> {
             }
             (Where::Nowhere, Some(Surface::NewSpace)) if key.key == "escape" => {
                 Route::Run(AppCommand::CloseNewSpace)
-            }
-            // The field closed under the person (#270).
-            (Where::Nowhere, Some(Surface::Rename))
-                if matches!(key.key.as_str(), "enter" | "escape") =>
-            {
-                Route::Run(AppCommand::DismissRename)
             }
             (Where::Field(_) | Where::Nowhere, _) => Route::Type,
         }

@@ -18,17 +18,13 @@ mod connect_errors;
 pub(crate) mod connect_scan;
 pub(crate) mod delete;
 mod delete_view;
-mod field_paint;
-mod field_selection;
-mod job_focus;
+mod fields;
 mod jump_lines_view;
 pub(crate) mod jump_rows;
-mod name_field;
 #[path = "../nearby/mod.rs"]
 mod nearby;
 mod nearby_view;
 mod options_et;
-mod options_field;
 pub(crate) mod options_summary;
 mod options_view;
 mod view;
@@ -61,9 +57,8 @@ pub(crate) struct HostsSheetState {
     pub(crate) list_open: bool,
     /// The Add host sheet, when open. It sits over the list.
     pub(crate) add: Option<AddHostSession>,
-    name: Option<gpui::Entity<name_field::NameField>>,
-    /// The SSH options field of the open Add host or Edit host sheet.
-    options: Option<gpui::Entity<options_field::OptionsField>>,
+    /// The open sheet's Name field.
+    name: fields::NameEdit,
     /// The open Edit host sheet's Herdr 2 transport (E2b).
     et: options_et::EtEdit,
     /// The jump hosts' lines the worker made for the open sheet.
@@ -92,8 +87,7 @@ impl HostsSheetState {
     pub(crate) fn open_add(&mut self, mode: SheetMode, host: &str) {
         self.delete = None;
         self.swipes.close_all();
-        self.name = None;
-        self.options = None;
+        self.name = fields::NameEdit::default();
         self.et.reset();
         self.lines.forget();
         self.nearby = nearby_view::NearbySheet::default();
@@ -105,8 +99,7 @@ impl HostsSheetState {
         self.add = None;
         self.delete = None;
         self.swipes.close_all();
-        self.name = None;
-        self.options = None;
+        self.name = fields::NameEdit::default();
         self.et.reset();
         self.lines.forget();
         self.nearby = nearby_view::NearbySheet::default();
@@ -123,23 +116,6 @@ impl HostsSheetState {
         if self.visible() && !self.over_terminal {
             self.close();
         }
-    }
-
-    /// TEMPORARY (`input_port::foreign`): the focus of the Name, SSH options
-    /// or ET destination field, if one has it.
-    pub(crate) fn focused_entity_field(
-        &self,
-        window: &Window,
-        cx: &gpui::App,
-    ) -> Option<gpui::FocusHandle> {
-        let name = self.name.as_ref().map(|field| field.read(cx).focus());
-        let options = self.options.as_ref().map(|field| field.read(cx).focus());
-        let et = self.et.field.as_ref().map(|field| field.read(cx).focus());
-        [name, options, et]
-            .into_iter()
-            .flatten()
-            .find(|focus| focus.is_focused(window))
-            .cloned()
     }
 
     pub(crate) fn visible(&self) -> bool {
@@ -239,7 +215,6 @@ impl Smoke {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        self.release_focus_during_job(window, cx);
         self.draw_hosts_sheet(window, cx)
     }
 

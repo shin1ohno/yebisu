@@ -1,26 +1,24 @@
-//! In-place rename of a Herdr 1 space, tab or pane (issue #143).
+//! In-place rename of a Herdr 1 space, tab or pane (issue #143), and of a
+//! Herdr 2 space or tab (`herdr2.rs`).
 //!
-//! herdr-uikit lays one native `UITextField` over the name
-//! (`present_native_inline_field`). While its session exists the SDK's
-//! native modal gate keeps keys, composition, Paste and menu commands away
-//! from GPUI, as for the search panel; this file is the thin layer around
-//! it: when a rename may start (the refusal texts), the rectangle the field
-//! covers (`slot`), the session's ordered events, the request (`send`) and
+//! One field of the input core lies over the name (`field.rs`). This file
+//! says when a rename may start (the refusal texts) and keeps the session;
+//! `slot` finds where the name is drawn, `send` sends the request and keeps
 //! the name shown until the host confirms it.
 //!
-//! Host builds never name `herdr_uikit` (an iOS-only dependency): the types
-//! below mirror the SDK's, and `native` converts them on iOS.
+//! The field has the cursor from the moment the rename starts until the
+//! person closes it, with Return, Escape or a tap beside it. If the name's
+//! object goes away meanwhile the field stays, says so, and closes with the
+//! next of these (#270): what is typed for a name never reaches a shell.
 use super::HerdrKind;
 use crate::{app::Smoke, board::snapshot};
-use gpui::{AnyWindowHandle, Bounds, Context, Pixels, Window};
+use gpui::{Context, Window};
 use sheprd_client::{Method, protocol::ClientShellSnapshot};
-use std::task::{Context as TaskContext, Poll};
 
 pub(crate) mod entry;
+pub(crate) mod field;
 pub(crate) mod herdr2;
 pub(crate) mod labels;
-#[cfg(target_os = "ios")]
-mod native;
 pub(crate) mod normalize;
 #[cfg(any(
     test,
@@ -31,9 +29,11 @@ pub(crate) mod reconnect;
 pub(crate) mod send;
 pub(crate) mod slot;
 
+pub(crate) use field::NAME_FIELD;
 pub(crate) use send::{PendingLabel, RenameTicket};
 
 // keep-sorted start
+pub(crate) const ANOTHER_FIELD: &str = "Rename could not open (another field is open)";
 pub(crate) const AUTOMATIC_NAME: &str = "Automatic name";
 pub(crate) const CANCELLED: &str = "Rename cancelled";
 pub(crate) const DISCONNECTED: &str = "Host disconnected.";
@@ -166,181 +166,42 @@ impl RenameTarget {
     }
 }
 
-/// Why the field closed (the SDK's `NativeInlineDismissReason`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum FieldDismiss {
-    // keep-sorted start
-    Committed,
-    Escape,
-    Failed,
-    OutsideTap,
-    Requested,
-    Unchanged,
-    WindowClosed,
-    // keep-sorted end
-}
-
-/// Which GPUI view took first responder back (`RestoredResponder`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum FieldRestored {
-    Text,
-    Drawing,
-    WindowClosed,
-    None,
-}
-
-/// One event of a session, in the order the SDK sent it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum FieldEvent {
-    Opened,
-    Committed(String),
-    Dismissed(FieldDismiss),
-    InputRestored(FieldRestored),
-}
-
-/// Why `present` or a later call was refused (`NativeInlineFieldError`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum FieldError {
-    NotMainThread,
-    WindowUnavailable,
-    AlreadyPresented,
-    RetirementInProgress,
-    Ended,
-}
-
-impl FieldError {
-    pub(crate) fn reason(self) -> &'static str {
-        match self {
-            Self::NotMainThread => "Rename could not open (not on the main thread)",
-            Self::WindowUnavailable => "Rename could not open (window unavailable)",
-            Self::AlreadyPresented => "Rename could not open (another field is open)",
-            Self::RetirementInProgress => "Rename could not open (text input is settling)",
-            Self::Ended => "Rename ended",
-        }
-    }
-}
-
-/// What yebisu asks of the field; the look is the SDK default's (yebisu's
-/// colors), the size the label's.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct FieldRequest {
-    pub(crate) frame: Bounds<Pixels>,
-    pub(crate) clip: Option<Bounds<Pixels>>,
-    pub(crate) text: String,
-    pub(crate) placeholder: String,
-    pub(crate) accessibility_label: String,
-    pub(crate) allow_empty: bool,
-    pub(crate) font_size: f32,
-    /// UIKit's `UIFontWeight`: 0 regular, 0.4 bold.
-    pub(crate) font_weight: f32,
-}
-
-/// A presented session: its control and its event stream.
-pub(crate) type Presented = (Box<dyn FieldControl>, Box<dyn FieldEvents>);
-
-pub(crate) trait FieldPresenter {
-    fn present(
-        &mut self,
-        window: AnyWindowHandle,
-        request: FieldRequest,
-    ) -> Result<Presented, FieldError>;
-}
-
-/// The consumer's hold on a session; dropping it ends the session.
-pub(crate) trait FieldControl {
-    fn set_frame(
-        &self,
-        frame: Bounds<Pixels>,
-        clip: Option<Bounds<Pixels>>,
-    ) -> Result<(), FieldError>;
-    fn dismiss(&self) -> Result<(), FieldError>;
-}
-
-/// The session's events; ends after `InputRestored`.
-pub(crate) trait FieldEvents {
-    fn poll_next(&mut self, cx: &mut TaskContext<'_>) -> Poll<Option<FieldEvent>>;
-}
-
-/// The SDK's field (iOS); off iOS there is no window to present over.
-#[derive(Default)]
-pub(crate) struct NativeFieldPresenter;
-
-impl FieldPresenter for NativeFieldPresenter {
-    fn present(
-        &mut self,
-        window: AnyWindowHandle,
-        request: FieldRequest,
-    ) -> Result<Presented, FieldError> {
-        #[cfg(target_os = "ios")]
-        {
-            native::present(window, request)
-        }
-        #[cfg(not(target_os = "ios"))]
-        {
-            let _ = (window, request);
-            Err(FieldError::WindowUnavailable)
-        }
-    }
-}
-
-/// Where a session is. The SDK gate is shut from `Presenting` until
-/// `InputRestored`; `Measuring` waits for the anchor's first drawn frame.
+/// Where a session is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Phase {
+    /// The name's label was not drawn yet, so the field has no place. It has
+    /// the cursor already.
     Measuring,
-    Presenting,
     Open,
-    /// Dismissed or failed: waiting for UIKit to give first responder back.
-    Restoring,
+    /// The object, its host or its label went away, for this reason. Nothing
+    /// can be sent any more.
+    Ended(&'static str),
 }
 
+#[derive(Debug)]
 pub(crate) struct RenameSession {
-    /// yebisu's own counter: an event of an older session is ignored.
-    pub(crate) id: u64,
     pub(crate) target: RenameTarget,
     pub(crate) anchor: RenameAnchor,
     pub(crate) phase: Phase,
-    /// Dropped after `Dismissed`, once a commit has been sent.
-    pub(crate) control: Option<Box<dyn FieldControl>>,
+    /// The name the field opened with.
+    pub(crate) initial: String,
+    /// The field's spoken name.
+    pub(crate) accessibility_label: String,
+    pub(crate) hint: Option<field::Hint>,
     /// Renders in a row that did not draw the anchor (Q-R5).
     pub(crate) missed: u8,
-    /// A commit was sent: a session sends at most one request.
-    pub(crate) committed: bool,
-    /// yebisu asked the field to close; the frame tick waits for `Dismissed`.
-    pub(crate) closing: bool,
-    /// The field closed under the user (its object, connection or boot
-    /// went, #270), with that text: after the restore the terminal takes no
-    /// key or text until it is tapped, so a name never lands in a shell.
-    pub(crate) held: Option<&'static str>,
-    /// The rectangle and clip the field was last given.
+    /// Where the label was drawn last: the field goes there.
     pub(crate) placed: Option<slot::Placed>,
-    /// The one FIFO receiver of the session's events.
-    pub(crate) events: Option<gpui::Task<()>>,
-}
-
-impl std::fmt::Debug for RenameSession {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("RenameSession")
-            .field("id", &self.id)
-            .field("target", &self.target)
-            .field("anchor", &self.anchor)
-            .field("phase", &self.phase)
-            .field("holds_control", &self.control.is_some())
-            .field("missed", &self.missed)
-            .finish_non_exhaustive()
-    }
 }
 
 #[derive(Default)]
 pub(crate) struct RenameState {
-    /// Why the field closed under the person, until they saw it (#270).
-    ended: Option<&'static str>,
     pub(crate) session: Option<RenameSession>,
     /// The name sent and shown until the host confirms or refuses it.
     pub(crate) pending: Option<PendingLabel>,
-    /// `None` means `NativeFieldPresenter`.
-    presenter: Option<Box<dyn FieldPresenter>>,
-    next_session: u64,
+    /// How many were started: a document write has no request id, and takes
+    /// one from here.
+    started: u64,
     /// Where each anchor was drawn, frame by frame.
     pub(crate) slots: slot::Slots,
     /// The tab long-press menu, when open (`tab_row/menu.rs`).
@@ -359,21 +220,12 @@ impl std::fmt::Debug for RenameState {
 }
 
 impl RenameState {
-    #[cfg(test)]
-    pub(crate) fn set_presenter(&mut self, presenter: Box<dyn FieldPresenter>) {
-        self.presenter = Some(presenter);
-    }
-
     /// The pane chips' rename state on `boot`, for the terminal painter.
     pub(crate) fn chip(&self, boot: &str) -> labels::ChipRename {
         let editing = self
             .session
             .as_ref()
-            .filter(|s| {
-                s.anchor == RenameAnchor::PaneChip
-                    && s.phase != Phase::Restoring
-                    && s.target.boot == boot
-            })
+            .filter(|s| s.anchor == RenameAnchor::PaneChip && s.target.boot == boot)
             .and_then(|s| match &s.target.object {
                 RenameObject::Pane(id) => Some(id.clone()),
                 _ => None,
@@ -406,31 +258,24 @@ impl RenameState {
         self.session
             .as_ref()
             .is_some_and(|s| s.anchor == anchor && &s.target.object == object)
-            && self
-                .session
-                .as_ref()
-                .is_some_and(|s| s.phase != Phase::Restoring)
     }
 }
 
 impl Smoke {
-    /// From `begin_rename` until `InputRestored`, as the SDK gate.
     pub(crate) fn rename_open(&self) -> bool {
         self.shell.rename.session.is_some()
     }
 
-    /// The field closed under the person: why, until a Return, an Escape or
-    /// a tap says that they saw it.
+    /// Why the open field can send nothing any more (`Phase::Ended`).
     pub(crate) fn rename_ended(&self) -> Option<&'static str> {
-        self.shell.rename.ended
+        match self.shell.rename.session.as_ref()?.phase {
+            Phase::Ended(reason) => Some(reason),
+            Phase::Measuring | Phase::Open => None,
+        }
     }
 
-    pub(crate) fn dismiss_ended_rename(&mut self) {
-        self.shell.rename.ended = None;
-    }
-
-    /// A native field (the search panel's or the rename field) holds first
-    /// responder: keys, retirement and the key band leave the terminal alone.
+    /// A field over the terminal has the keys: the search panel's, the
+    /// rename's or the palette's. The key band is not for them.
     pub(crate) fn native_field_open(&self) -> bool {
         self.search_open() || self.rename_open() || self.actions.palette.is_open()
     }
@@ -498,250 +343,83 @@ impl Smoke {
         })
     }
 
+    /// The first text and the spoken name of `target`'s field, while the
+    /// host has the object.
+    fn rename_texts(&self, target: &RenameTarget) -> Option<(String, String)> {
+        let object = &target.object;
+        match target.kind {
+            // Herdr 2's names are the document's (`herdr2.rs`), not the
+            // synthesized snapshot's, which holds no spaces or tabs.
+            HerdrKind::Herdr2 => {
+                let doc = self.doc_names().filter(|doc| doc.holds(object))?;
+                Some((doc.name(object), doc.accessibility_label(object)))
+            }
+            HerdrKind::Herdr1 => {
+                let shown = snapshot(&self.terminal.live)?;
+                Some((object.host_name(shown), object.accessibility_label(shown)))
+            }
+        }
+    }
+
     /// Starts a rename of `target` over `anchor`; a refusal goes to the
-    /// status bar's detail. The field is presented once the anchor has been
-    /// drawn (`rename_frame_tick`); the caller asks for that frame.
+    /// status bar's detail. The field has the cursor at once and is drawn
+    /// when the anchor has been (`rename_frame_tick`); the caller asks for
+    /// that frame.
     pub(crate) fn begin_rename(&mut self, target: RenameTarget, anchor: RenameAnchor) {
         if let Some(reason) = self.rename_unavailable(&target) {
             self.terminal.live.status = reason.into();
             return;
         }
         if self.native_field_open() {
-            self.terminal.live.status = FieldError::AlreadyPresented.reason().into();
+            self.terminal.live.status = ANOTHER_FIELD.into();
             return;
         }
+        let Some((initial, accessibility_label)) = self.rename_texts(&target) else {
+            self.terminal.live.status = target.object.closed_text().into();
+            return;
+        };
         self.actions.palette.retire();
-        self.shell.rename.next_session += 1;
+        self.shell.rename.started += 1;
         self.shell.rename.session = Some(RenameSession {
-            id: self.shell.rename.next_session,
             target,
             anchor,
             phase: Phase::Measuring,
-            control: None,
+            initial,
+            accessibility_label,
+            hint: None,
             missed: 0,
-            committed: false,
-            closing: false,
-            held: None,
             placed: None,
-            events: None,
         });
         self.handoff.sync(None);
         self.handoff.select_mode = false;
     }
 
-    /// Presents the field over `placed` (deferred out of the render that
-    /// first drew the anchor).
-    pub(crate) fn present_rename(
-        &mut self,
-        id: u64,
-        placed: slot::Placed,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(session) = self
-            .shell
-            .rename
-            .session
-            .as_ref()
-            .filter(|s| s.id == id && s.phase == Phase::Measuring)
-        else {
-            return;
-        };
-        let target = session.target.clone();
-        let anchor = session.anchor;
-        let Some(shown) = snapshot(&self.terminal.live) else {
-            self.end_rename(id, Some(target.object.closed_text()), cx);
-            return;
-        };
-        let (font_size, font_weight) = slot::font(anchor);
-        // Herdr 2's names are the document's (`herdr2.rs`), not the
-        // synthesized snapshot's, which holds no spaces or tabs.
-        let (text, accessibility_label) = match target.kind {
-            HerdrKind::Herdr2 => {
-                let Some(doc) = self.doc_names().filter(|doc| doc.holds(&target.object)) else {
-                    self.end_rename(id, Some(target.object.closed_text()), cx);
-                    return;
-                };
-                (
-                    doc.name(&target.object),
-                    doc.accessibility_label(&target.object),
-                )
-            }
-            HerdrKind::Herdr1 => (
-                target.object.host_name(shown),
-                target.object.accessibility_label(shown),
-            ),
-        };
-        let request = FieldRequest {
-            frame: placed.frame,
-            clip: placed.clip,
-            placeholder: if target.allows_empty() {
-                AUTOMATIC_NAME.into()
-            } else {
-                text.clone()
-            },
-            text,
-            accessibility_label,
-            allow_empty: target.allows_empty(),
-            font_size,
-            font_weight,
-        };
-        let presented = match self.shell.rename.presenter.as_mut() {
-            Some(presenter) => presenter.present(window.window_handle(), request),
-            None => NativeFieldPresenter.present(window.window_handle(), request),
-        };
-        let (control, mut events) = match presented {
-            Ok(session) => session,
-            Err(error) => {
-                self.end_rename(id, Some(error.reason()), cx);
-                return;
-            }
-        };
-        let receiver = cx.spawn_in(window, async move |this, cx| {
-            while let Some(event) = std::future::poll_fn(|task| events.poll_next(task)).await {
-                if this
-                    .update_in(cx, |app, window, cx| {
-                        app.on_rename_event(id, event, window, cx);
-                    })
-                    .is_err()
-                {
-                    break;
-                }
-            }
-        });
-        if let Some(session) = self.shell.rename.session.as_mut() {
-            session.control = Some(control);
-            session.phase = Phase::Presenting;
-            session.placed = Some(placed);
-            session.events = Some(receiver);
-        }
-        cx.notify();
-    }
-
-    /// Ends a session that never reached the SDK, with `reason` shown.
-    fn end_rename(&mut self, id: u64, reason: Option<&'static str>, cx: &mut Context<Self>) {
-        if self.shell.rename.session.as_ref().map(|s| s.id) == Some(id) {
-            self.shell.rename.session = None;
-            if let Some(reason) = reason {
-                self.terminal.live.status = reason.into();
-            }
-        }
-        cx.notify();
-    }
-
-    pub(crate) fn on_rename_event(
-        &mut self,
-        id: u64,
-        event: FieldEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.shell.rename.session.as_ref().map(|s| s.id) != Some(id) {
-            return;
-        }
-        match event {
-            FieldEvent::Opened => self.with_rename(|s| s.phase = Phase::Open),
-            FieldEvent::Committed(text) => {
-                let first = self
-                    .shell
-                    .rename
-                    .session
-                    .as_mut()
-                    .is_some_and(|s| !std::mem::replace(&mut s.committed, true));
-                // A Return right after coming back: the target is checked
-                // against the new connection before anything is sent (#270).
-                let refused = if !first {
-                    None
-                } else if self.terminal.reconnect.target
-                    != self
-                        .shell
-                        .rename
-                        .session
-                        .as_ref()
-                        .map_or("", |s| &s.target.host)
-                {
-                    Some(DISCONNECTED)
-                } else {
-                    match self.rebind_rename() {
-                        reconnect::Bound::Current | reconnect::Bound::Rebound => None,
-                        reconnect::Bound::Waiting => Some(NOT_CONNECTED),
-                        reconnect::Bound::Gone(reason) => Some(reason),
-                    }
-                };
-                if let Some(reason) = refused {
-                    self.terminal.live.status =
-                        format!("Rename failed: {}", crate::Error::Ssh(reason.into()));
-                    self.with_rename(|s| s.held = Some(reason));
-                } else if let Some(target) = self
-                    .shell
-                    .rename
-                    .session
-                    .as_ref()
-                    .filter(|_| first)
-                    .map(|s| s.target.clone())
-                {
-                    self.send_rename(&target, &text, cx);
-                }
-            }
-            FieldEvent::Dismissed(reason) => {
-                if reason == FieldDismiss::Failed {
-                    self.terminal.live.status = "Rename could not open".into();
-                }
-                // The handle goes after the commit was sent (`Committed`
-                // came first), so the terminal never takes a key between.
-                self.with_rename(|s| {
-                    s.control = None;
-                    s.phase = Phase::Restoring;
-                });
-            }
-            FieldEvent::InputRestored(restored) => {
-                let Some(session) = self.shell.rename.session.take() else {
-                    return;
-                };
-                // The rail menu stayed open for its header; it closes now.
-                if session.anchor == RenameAnchor::RailHeader {
-                    self.dismiss_rail_menu();
-                }
-                tracing::debug!(?restored, "the rename field gave the keyboard back");
-                // #270: what the person still types was meant for the field.
-                self.shell.rename.ended = session.held;
-                self.sync_input(Some(window), cx);
-            }
-        }
-        cx.notify();
-    }
-
-    fn with_rename(&mut self, change: impl FnOnce(&mut RenameSession)) {
-        if let Some(session) = self.shell.rename.session.as_mut() {
-            change(session);
-        }
-    }
-
-    /// Closes the open field (the consumer's dismissal); nothing is sent.
-    pub(crate) fn dismiss_rename(&mut self, reason: &'static str) {
-        let Some(session) = self.shell.rename.session.as_ref() else {
-            return;
-        };
-        let id = session.id;
-        if session.phase == Phase::Measuring {
-            self.shell.rename.session = None;
-            self.terminal.live.status = reason.into();
-            return;
-        }
-        if session.closing {
-            return;
-        }
-        if let Some(control) = session.control.as_ref()
-            && let Err(error) = control.dismiss()
-        {
-            tracing::warn!(?error, id, "rename field not dismissed");
-        }
-        // The frame tick closes it: the user did not ask for it (#270).
-        self.with_rename(|s| {
-            s.closing = true;
-            s.held = Some(reason);
-        });
+    /// The field can send nothing any more, for `reason`. The person closes
+    /// it; one that was never drawn goes at once.
+    pub(crate) fn end_rename(&mut self, reason: &'static str) {
         self.terminal.live.status = reason.into();
+        match self.shell.rename.session.as_mut() {
+            Some(session) if session.placed.is_some() => session.phase = Phase::Ended(reason),
+            Some(_) => {
+                self.shell.rename.session = None;
+                self.dismiss_rail_menu();
+            }
+            None => {}
+        }
+    }
+
+    /// The person closes the field; nothing is sent. The cursor is where it
+    /// was before.
+    pub(crate) fn close_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(session) = self.shell.rename.session.take() else {
+            return;
+        };
+        // The rail menu stayed open for its header; it closes now.
+        if session.anchor == RenameAnchor::RailHeader {
+            self.dismiss_rail_menu();
+        }
+        self.sync_input(Some(window), cx);
+        cx.notify();
     }
 }
 
