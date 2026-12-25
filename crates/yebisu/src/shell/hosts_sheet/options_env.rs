@@ -54,7 +54,7 @@ impl Smoke {
     /// Reads the variables of `host` for its Edit host sheet.
     pub(super) fn env_open(&mut self, mode: SheetMode, host: &str, cx: &mut Context<Self>) {
         self.shell.hosts_sheet.env.reset();
-        if mode != SheetMode::Edit {
+        if mode != SheetMode::Edit || !host_env::offered(host) {
             return;
         }
         self.shell.hosts_sheet.env.host = Some(host.to_owned());

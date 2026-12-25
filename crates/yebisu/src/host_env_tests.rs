@@ -5,6 +5,34 @@ use crate::{
 };
 use gpui::TestAppContext;
 use serde_json::{Value, json};
+use std::sync::{Mutex, PoisonError};
+
+/// The hosts whose tests turn variables on, and those the Keychain was
+/// asked about.
+static ALLOWED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+static TOUCHED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+fn put(list: &Mutex<Vec<String>>, host: &str) {
+    let mut list = list.lock().unwrap_or_else(PoisonError::into_inner);
+    list.push(host.to_owned());
+}
+
+fn is_in(list: &Mutex<Vec<String>>, host: &str) -> bool {
+    let list = list.lock().unwrap_or_else(PoisonError::into_inner);
+    list.iter().any(|known| known == host)
+}
+
+fn allow(host: &str) {
+    put(&ALLOWED, host);
+}
+
+pub(super) fn allowed(host: &str) -> bool {
+    is_in(&ALLOWED, host)
+}
+
+pub(super) fn touch(host: &str) {
+    put(&TOUCHED, host);
+}
 
 #[test]
 fn an_edit_sets_and_removes_by_name() {
@@ -34,6 +62,7 @@ fn an_edit_sets_and_removes_by_name() {
 #[gpui::test]
 fn issue_1309_new_terminals_get_the_hosts_variables(cx: &mut TestAppContext) {
     let host = "variables-host";
+    allow(host);
     let set = Variables::default().edited("GIT_CONFIG_COUNT=1 API_TOKEN=s3cret");
     save(host, &set.unwrap_or_else(|e| panic!("{e}"))).unwrap_or_else(|e| panic!("{e}"));
     let doc = json!({"spaces": [{"id": "sp1", "tabs": [tab("tb1", "row", vec![block("t1")])]}]});
@@ -87,6 +116,7 @@ fn issue_1309_new_terminals_get_the_hosts_variables(cx: &mut TestAppContext) {
 fn issue_1309_the_edit_sheet_keeps_a_hosts_variables(cx: &mut TestAppContext) {
     use crate::{app::Smoke, shell::add_host::SheetMode};
     let host = "dev@variables.home.local";
+    allow(host);
     let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
     cx.simulate_resize(gpui::size(gpui::px(1376.), gpui::px(1032.)));
     view.update(cx, |this, cx| {
@@ -130,6 +160,7 @@ fn issue_1309_the_edit_sheet_keeps_a_hosts_variables(cx: &mut TestAppContext) {
 fn issue_1309_a_deleted_host_takes_its_variables_along(cx: &mut TestAppContext) {
     use crate::{app::Smoke, hosts::SavedHosts, setup::Reply, shell::add_host::SheetMode};
     let host = "dev@variables-gone.home.local";
+    allow(host);
     let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
     cx.simulate_resize(gpui::size(gpui::px(1376.), gpui::px(1032.)));
     view.update(cx, |this, cx| {
@@ -166,4 +197,57 @@ fn issue_1309_a_deleted_host_takes_its_variables_along(cx: &mut TestAppContext) 
     let gone = Ok(Reply::Deleted(SavedHosts::default(), host.into()));
     forget_deleted(&gone);
     assert!(names().is_empty());
+}
+
+/// Until the owner accepts the Keychain service there is no way to save a
+/// variable, and nothing looks for one: not a new terminal, not a delete.
+#[gpui::test]
+fn issue_1309_variables_are_off_and_the_keychain_is_left_alone(cx: &mut TestAppContext) {
+    use crate::{hosts::SavedHosts, setup::Reply, shell::add_host::SheetMode};
+    let host = "dev@variables-off.home.local";
+    assert!(!offered(host));
+    let doc = json!({"spaces": [{"id": "sp1", "tabs": [tab("tb1", "row", vec![block("t1")])]}]});
+    let (shared, cx) = Shared::open(cx, host, doc, &["t1"]);
+    for (index, command) in [
+        Command::NewTab,
+        Command::SplitInDirection(false),
+        Command::NewDocSpace,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        // As `start` above: past the check of the pane drawn now.
+        shared.view.update(cx, |this, _| {
+            let sent = this.terminal.core.as_ref().map(|core| core.send(command));
+            assert!(matches!(sent, Some(Ok(()))));
+        });
+        shared.until(cx, "terminal.run", |_| {
+            shared.host.doc().runs().len() == index + 1
+        });
+    }
+    assert!(
+        shared
+            .host
+            .doc()
+            .runs()
+            .iter()
+            .all(|run| run.get("env").is_none())
+    );
+    cx.simulate_resize(gpui::size(gpui::px(1376.), gpui::px(1032.)));
+    shared.view.update(cx, |this, cx| {
+        this.setup.loaded = true;
+        this.setup.hosts = vec![host.into()];
+        this.open_hosts(cx);
+        this.hosts_open_add(SheetMode::Edit, host, cx);
+    });
+    cx.run_until_parked();
+    assert!(
+        cx.debug_bounds("host-edit-delete").is_some(),
+        "the sheet is open"
+    );
+    assert!(cx.debug_bounds("host-variables-open").is_none());
+    let some = Variables::default().edited("API_TOKEN=s3cret");
+    assert!(save(host, &some.unwrap_or_else(|e| panic!("{e}"))).is_err());
+    forget_deleted(&Ok(Reply::Deleted(SavedHosts::default(), host.into())));
+    assert!(!is_in(&TOUCHED, host), "the Keychain was asked");
 }

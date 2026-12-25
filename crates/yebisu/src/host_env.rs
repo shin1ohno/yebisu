@@ -8,6 +8,11 @@ use std::collections::BTreeMap;
 /// The Keychain service of these entries; the account is the saved host.
 #[cfg(all(target_os = "ios", not(target_abi = "sim")))]
 const SERVICE: &str = "com.shin1ohno.yebisu.host-variables";
+/// Off: the owner has not accepted this Keychain service yet, and secrets
+/// are kept nowhere without that yes. While it is off the Edit host sheet has
+/// no Variables, and the Keychain is not read, written or cleared for them.
+/// Turning it on is this one line.
+const OFFERED: bool = false;
 const MOST: usize = 64;
 pub(crate) const MOST_BYTES: usize = 16 * 1024;
 
@@ -74,8 +79,23 @@ fn unreadable() -> crate::Error {
     crate::Error::Settings("the host's variables cannot be read".into())
 }
 
+/// Whether `host` may have variables: `OFFERED`, or a test that asks for it.
+pub(crate) fn offered(host: &str) -> bool {
+    #[cfg(test)]
+    if tests::allowed(host) {
+        return true;
+    }
+    let _ = host;
+    OFFERED
+}
+
 /// The variables of saved host `host`.
 pub(crate) fn load(host: &str) -> crate::Result<Variables> {
+    if !offered(host) {
+        return Ok(Variables::default());
+    }
+    #[cfg(test)]
+    tests::touch(host);
     match vault::read(host)? {
         Some(text) => Variables::decode(&text),
         None => Ok(Variables::default()),
@@ -84,6 +104,11 @@ pub(crate) fn load(host: &str) -> crate::Result<Variables> {
 
 /// Keeps `variables` for `host`; none removes the entry.
 pub(crate) fn save(host: &str, variables: &Variables) -> crate::Result<()> {
+    if !offered(host) {
+        return Err(crate::Error::Settings("variables are off".into()));
+    }
+    #[cfg(test)]
+    tests::touch(host);
     let text = (!variables.0.is_empty()).then(|| variables.encode());
     vault::write(host, text)
 }
@@ -92,6 +117,7 @@ pub(crate) fn save(host: &str, variables: &Variables) -> crate::Result<()> {
 /// delete that failed keeps the host, and them.
 pub(crate) fn forget_deleted(result: &crate::Result<crate::setup::Reply>) {
     if let Ok(crate::setup::Reply::Deleted(_, host)) = result
+        && offered(host)
         && let Err(error) = save(host, &Variables::default())
     {
         tracing::warn!(%error, "variables of a deleted host stay in the Keychain");
