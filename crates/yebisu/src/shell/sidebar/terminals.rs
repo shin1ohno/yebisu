@@ -89,6 +89,9 @@ impl HostTerminal {
 /// document). A terminal in no tab has none. The core lists those too: one
 /// another client runs, and every terminal of the machines it added
 /// (`box/t7`).
+///
+/// One pass over the tabs: looking every agent up in every space of a large
+/// host takes agents x panes steps on each rebuild (issue 486).
 pub(crate) fn places(session: &SessionInfo) -> HashMap<&str, Place> {
     let mut places = HashMap::new();
     if let Some(doc) = &session.doc
@@ -97,6 +100,7 @@ pub(crate) fn places(session: &SessionInfo) -> HashMap<&str, Place> {
         for space in spaces {
             for (index, tab) in space.tabs.iter().enumerate() {
                 for pane in &tab.panes {
+                    pane_read();
                     places.entry(pane.as_str()).or_insert_with(|| Place {
                         space_id: space_identity(&space.id),
                         space: space.name.clone(),
@@ -115,6 +119,7 @@ pub(crate) fn places(session: &SessionInfo) -> HashMap<&str, Place> {
     };
     for (index, panes) in own.into_iter().enumerate() {
         for pane in panes {
+            pane_read();
             places.entry(pane.as_str()).or_insert_with(|| Place {
                 space_id: session.name.clone(),
                 space: one_line(&session.name),
@@ -126,13 +131,26 @@ pub(crate) fn places(session: &SessionInfo) -> HashMap<&str, Place> {
     places
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many panes `places` read or `placed` looked up on this thread.
+    pub(crate) static PANES_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Counts for the test of issue 486; nothing in the app.
+fn pane_read() {
+    #[cfg(test)]
+    PANES_READ.with(|read| read.set(read.get() + 1));
+}
+
 /// The place `address` counts in, and whether its own tab is there: a
 /// terminal in no tab counts where the nearest one that started it has a tab.
-pub(crate) fn placed(
+fn placed(
     places: &HashMap<&str, Place>,
     facts: &kin::Facts,
     address: &str,
 ) -> Option<(Place, bool)> {
+    pane_read();
     if let Some(place) = places.get(address) {
         return Some((place.clone(), true));
     }
@@ -142,20 +160,33 @@ pub(crate) fn placed(
         .map(|place| (place.clone(), false))
 }
 
-/// The terminals of one confirmed Herdr 2 session.
+/// `placed` for each of `statuses`, in their order.
+pub(crate) fn placed_all(
+    session: &SessionInfo,
+    statuses: &[CoreStatus],
+    facts: &kin::Facts,
+) -> Vec<Option<(Place, bool)>> {
+    let places = places(session);
+    statuses
+        .iter()
+        .map(|entry| placed(&places, facts, &entry.address))
+        .collect()
+}
+
+/// The terminals of one confirmed Herdr 2 session; `placed` is `placed_all`'s.
 pub(crate) fn herdr2(
     session: &SessionInfo,
     statuses: &[CoreStatus],
     facts: &kin::Facts,
-    places: &HashMap<&str, Place>,
+    placed: &[Option<(Place, bool)>],
 ) -> Vec<HostTerminal> {
     let unknown = kin::Fact::default();
     statuses
         .iter()
-        .map(|entry| {
+        .zip(placed)
+        .map(|(entry, place)| {
             let address = entry.address.as_str();
             let fact = facts.get(address).unwrap_or(&unknown);
-            let place = placed(places, facts, address);
             let own = place.as_ref().filter(|(_, own)| *own).map(|(p, _)| p);
             let title = entry
                 .status
@@ -179,7 +210,8 @@ pub(crate) fn herdr2(
                     .and_then(|place| place.named.clone())
                     .unwrap_or_default(),
                 space: place
-                    .map(|(place, _)| place.space)
+                    .as_ref()
+                    .map(|(place, _)| place.space.clone())
                     .or_else(|| other_machine(address).map(|(machine, _)| one_line(machine))),
             }
         })

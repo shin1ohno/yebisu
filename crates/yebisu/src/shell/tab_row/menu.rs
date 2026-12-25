@@ -102,7 +102,7 @@ impl Smoke {
             .into_any_element()
     }
 
-    /// Whether the tab `id` is being renamed (it widens to `MAX_TAB_WIDTH`).
+    /// Whether the tab `id` is being renamed (it widens to at least `MAX_TAB_WIDTH`).
     pub(super) fn tab_editing(&self, id: &str) -> bool {
         self.shell
             .rename

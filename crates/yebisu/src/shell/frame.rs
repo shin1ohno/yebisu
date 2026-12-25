@@ -393,6 +393,7 @@ impl Smoke {
                         tab_row_leading,
                         layout.controls.tab_row_trailing,
                         geometry.tab_row.width,
+                        window,
                         cx,
                     ))
                     .child(rule()),

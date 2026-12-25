@@ -1,5 +1,5 @@
 use super::nearby::{Device, Search, Snapshot, Status};
-use crate::shell::text_size::TextPoints as _;
+use crate::shell::text_size::{TextPoints as _, text_width};
 use crate::{
     app::Smoke,
     shell::{
@@ -7,13 +7,16 @@ use crate::{
         style::{color, metric, radius, text, tint, weight},
     },
 };
-use gpui::{Context, Rgba, Role, Task, div, prelude::*, px, rgb};
+use gpui::{Context, Rgba, Role, Task, Window, div, prelude::*, px, rgb};
 use herdr_ssh::Target;
 use std::time::Duration;
 use yebisu_parity::machines::Suggestion;
 
 // Canvas v18 canvas.json notes.nearby, and the 56 pt row in fork 6c4b06eaa.
 const ROW_HEIGHT: f32 = 56.;
+/// What a device's name keeps, when it needs it, beside an address too long
+/// for the row; otherwise the name takes all the room the address leaves.
+const NAME_ROOM: f32 = 164.;
 const SELECTION_MARK: f32 = text::PAGE_TITLE;
 const POLL_INTERVAL: Duration = Duration::from_millis(150);
 
@@ -190,7 +193,11 @@ impl Smoke {
         sheet.sources.suggestions(devices, &self.setup.hosts)
     }
 
-    pub(super) fn nearby_list(&mut self, cx: &mut Context<Self>) -> Option<gpui::Div> {
+    pub(super) fn nearby_list(
+        &mut self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::Div> {
         if self.shell.hosts_sheet.add.as_ref()?.mode != SheetMode::Add {
             return None;
         }
@@ -266,6 +273,7 @@ impl Smoke {
             .max_h(px(ROW_HEIGHT * 4.5))
             .overflow_y_scroll()
             .track_scroll(self.shell.indicators.nearby.handle())
+            .on_scroll(self.shell.indicators.nearby.contain())
             .children(
                 machines
                     .rows
@@ -283,6 +291,7 @@ impl Smoke {
                         let target = self.filled(&machine).host;
                         let sources = machine.sources_text();
                         let name = machine.name.clone();
+                        let name_width = text_width(&name, weight::REGULAR, window);
                         div()
                             .id(gpui::SharedString::from(format!(
                                 "nearby-device-{address}-{route}"
@@ -301,10 +310,19 @@ impl Smoke {
                             .when(editable, |row| {
                                 row.cursor_pointer().hover(|row| row.bg(rgb(color::RAISED)))
                             })
-                            .child(div().max_w(px(164.)).truncate().child(name))
                             .child(
                                 div()
-                                    .flex_1()
+                                    .debug_selector(move || format!("nearby-name-{index}"))
+                                    // Gives way before the address does.
+                                    .flex_shrink(1000.)
+                                    .min_w(px(name_width.min(NAME_ROOM)))
+                                    .truncate()
+                                    .child(name),
+                            )
+                            .child(
+                                div()
+                                    .debug_selector(move || format!("nearby-address-{index}"))
+                                    .flex_auto()
                                     .min_w_0()
                                     .truncate()
                                     .text_color(rgb(color::MUTED))

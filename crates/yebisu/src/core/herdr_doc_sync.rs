@@ -258,6 +258,19 @@ impl DocSync {
         inbox: Arc<Mutex<Live>>,
         control: impl Into<DocControl>,
     ) -> std::io::Result<Option<(Self, DocWriter)>> {
+        let namer = names::host_namer();
+        Self::start_naming(plan, (backend, host), mailbox, inbox, control, namer)
+    }
+
+    /// `start` with the way unnamed spaces' folders get their names.
+    fn start_naming(
+        plan: DocPlan,
+        (backend, host): (&CoreBackend, &str),
+        mailbox: DocMailbox,
+        inbox: Arc<Mutex<Live>>,
+        control: impl Into<DocControl>,
+        namer: Option<names::Namer>,
+    ) -> std::io::Result<Option<(Self, DocWriter)>> {
         let DocControl {
             stop: session_stop,
             writes_ready,
@@ -283,7 +296,8 @@ impl DocSync {
             live: Vec::new(),
             busy: Vec::new(),
             names: BTreeMap::new(),
-            asked: None,
+            asked: names::Asked::default(),
+            namer,
             period: plan.period,
             stats: WriteStats::default(),
             reported: None,
@@ -378,7 +392,6 @@ impl Drop for DocSync {
 
 struct Reader {
     backend: CoreBackend,
-    #[cfg_attr(not(all(target_os = "ios", not(test))), allow(dead_code))]
     host: String,
     mailbox: DocMailbox,
     inbox: Arc<Mutex<Live>>,
@@ -390,9 +403,9 @@ struct Reader {
     live: Vec<String>,
     busy: Vec<String>,
     names: BTreeMap<String, String>,
-    /// The folders last asked about, and when.
-    #[cfg_attr(not(all(target_os = "ios", not(test))), allow(dead_code))]
-    asked: Option<(Vec<String>, Instant)>,
+    asked: names::Asked,
+    /// `None` where there is no host to ask.
+    namer: Option<names::Namer>,
     period: Duration,
     stats: WriteStats,
     /// The diagnostics code of the last read's result, recorded on change.
@@ -497,37 +510,17 @@ impl Reader {
         }
     }
 
-    /// Asks the host for the automatic names when the folders of unnamed
-    /// spaces changed, at most once per poll period. Never in tests or in
-    /// the Simulator QA mode, which have no host to ask.
-    #[cfg_attr(not(all(target_os = "ios", not(test))), allow(unused_variables))]
+    /// Asks the host for the automatic names when `Asked::next` says so. One
+    /// request at a time: it runs on this reader's thread.
     fn name_spaces(&mut self, view: &View, stopped: &impl Fn() -> bool) {
-        #[cfg(all(target_os = "ios", not(test)))]
-        {
-            if cfg!(target_abi = "sim") && std::env::var_os("YEBISU_CORE_QA").is_some() {
-                return;
-            }
-            let mut folders = view
-                .spaces
-                .iter()
-                .filter(|space| space.name.trim().is_empty() && !space.folder.is_empty())
-                .map(|space| space.folder.clone())
-                .collect::<Vec<_>>();
-            folders.sort();
-            folders.dedup();
-            let fresh = self
-                .asked
-                .as_ref()
-                .is_some_and(|(asked, at)| *asked == folders || at.elapsed() < self.period);
-            if folders.is_empty() || fresh {
-                return;
-            }
-            self.asked = Some((folders.clone(), Instant::now()));
-            if let Some(names) =
-                crate::shell::herdr2_frame::names::ask(&self.host, &folders, stopped)
-            {
-                self.names = names;
-            }
+        let Some(namer) = &self.namer else {
+            return;
+        };
+        let Some(folders) = self.asked.next(view, Instant::now(), self.period) else {
+            return;
+        };
+        if let Some(names) = namer(&self.host, &folders, stopped) {
+            self.names = names;
         }
     }
 }
@@ -666,6 +659,9 @@ fn wait(period: Duration, stopped: &impl Fn() -> bool) {
         waited += step;
     }
 }
+
+#[path = "herdr_doc_names.rs"]
+mod names;
 
 #[cfg(all(test, unix))]
 #[path = "herdr_doc_ended_live_tests.rs"]

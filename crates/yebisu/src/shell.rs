@@ -16,6 +16,8 @@ pub(crate) mod disconnect;
 pub(crate) mod edit_bar;
 pub(crate) mod entry_move;
 pub(crate) mod entry_points;
+#[cfg(test)]
+pub(crate) mod field_mark_tests;
 pub(crate) mod filter;
 pub(crate) mod fit;
 pub(crate) mod footer;

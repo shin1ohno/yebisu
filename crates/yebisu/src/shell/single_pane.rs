@@ -12,6 +12,7 @@ use crate::{
     shell::herdr2_frame::panes::pane_rects,
 };
 use gpui::{Bounds, Context, Point, Window, px, size};
+use sheprd_backend::Size as TerminalSize;
 use sheprd_client::protocol::ClientShellSnapshot;
 use sheprd_commands::Command;
 use std::{
@@ -283,20 +284,7 @@ impl ColumnMetrics {
     /// panes side by side and stacked (`equal_pane_viewport`). A flat row
     /// of N is exactly `equal_panes_fit(N, false)`.
     pub(crate) fn tree_fits(&self, tree: &crate::core::pane_tree::Node) -> bool {
-        let (across_x, across_y) = crate::core::pane_tree::across(tree);
-        let geometry = InputGeometry::from_canvas(
-            Bounds::new(Point::default(), size(px(self.width), px(self.height))),
-            self.cell_width,
-            self.cell_height,
-        );
-        let width = geometry.equal_pane_viewport(across_x, false).width;
-        let height = geometry.equal_pane_viewport(across_y, true).height;
-        let budget = crate::terminal::viewport(
-            width.into(),
-            height.into(),
-            self.cell_width,
-            self.cell_height,
-        );
+        let budget = self.room(tree);
         let laid = crate::core::pane_tree::layout(
             tree,
             budget.cols,
@@ -309,6 +297,61 @@ impl ColumnMetrics {
                 (rect.cols >= budget.cols.max(1) || rect.cols >= least_cols)
                     && (rect.rows >= budget.rows.max(1) || rect.rows >= least_rows)
             })
+    }
+
+    /// The cells the panes of `tree` and their lines share, less the room
+    /// for every pane's chrome, as paint asks for once a frame shows them.
+    fn room(
+        &self,
+        tree: &crate::core::pane_tree::Node,
+    ) -> sheprd_client::protocol::ClientSurfaceSize {
+        let (across_x, across_y) = crate::core::pane_tree::across(tree);
+        let geometry = InputGeometry::from_canvas(
+            Bounds::new(Point::default(), size(px(self.width), px(self.height))),
+            self.cell_width,
+            self.cell_height,
+        );
+        crate::terminal::viewport(
+            geometry.equal_pane_viewport(across_x, false).width.into(),
+            geometry.equal_pane_viewport(across_y, true).height.into(),
+            self.cell_width,
+            self.cell_height,
+        )
+    }
+
+    /// `room` as the size to attach a split with; `None` until the font was
+    /// measured.
+    pub(crate) fn split_size(&self, tree: &crate::core::pane_tree::Node) -> Option<TerminalSize> {
+        if self.cell_width <= 0. || self.cell_height <= 0. {
+            return None;
+        }
+        let cells = self.room(tree);
+        TerminalSize::new(cells.cols, cells.rows).ok()
+    }
+
+    /// The cells of one terminal over the whole column, as paint asks for;
+    /// `None` until the column and the font were measured.
+    fn whole(&self) -> Option<TerminalSize> {
+        if self.cell_width <= 0. || self.cell_height <= 0. {
+            return None;
+        }
+        let grid = InputGeometry::from_canvas(
+            Bounds::new(Point::default(), size(px(self.width), px(self.height))),
+            self.cell_width,
+            self.cell_height,
+        )
+        .grid
+        .size;
+        if grid.width < px(self.cell_width) || grid.height < px(self.cell_height) {
+            return None;
+        }
+        let cells = crate::terminal::viewport(
+            grid.width.into(),
+            grid.height.into(),
+            self.cell_width,
+            self.cell_height,
+        );
+        TerminalSize::new(cells.cols, cells.rows).ok()
     }
 
     /// The least columns and rows one pane may be given.
@@ -332,8 +375,14 @@ impl ColumnMetrics {
 /// (`Session::start`), and the worker reads only that one. Production code
 /// uses the one process-wide mailbox. In tests each view has its own: tests
 /// run side by side, and another one's column would rearrange the panes.
+///
+/// Each connection has its own `viewport` beside the shared column: the size
+/// its worker attaches with, known before the first frame (`first_size`).
 #[derive(Clone, Debug)]
-pub(crate) struct Mailbox(Arc<Mutex<Option<ColumnMetrics>>>);
+pub(crate) struct Mailbox {
+    column: Arc<Mutex<Option<ColumnMetrics>>>,
+    viewport: Arc<Mutex<Option<TerminalSize>>>,
+}
 
 impl Mailbox {
     #[cfg(not(test))]
@@ -343,15 +392,40 @@ impl Mailbox {
     }
 
     pub(crate) fn detached() -> Self {
-        Self(Arc::new(Mutex::new(None)))
+        Self {
+            column: Arc::new(Mutex::new(None)),
+            viewport: Arc::new(Mutex::new(None)),
+        }
+    }
+
+    /// The mailbox of a new connection: the same column, and a viewport of
+    /// its own that starts at the size its view sent last, if any.
+    pub(crate) fn for_connection(&self, last: Option<TerminalSize>) -> Self {
+        Self {
+            column: self.column.clone(),
+            viewport: Arc::new(Mutex::new(last)),
+        }
+    }
+
+    /// The view asked for `size`.
+    pub(crate) fn note_size(&self, size: TerminalSize) {
+        *self.viewport.lock().unwrap_or_else(PoisonError::into_inner) = Some(size);
+    }
+
+    /// The size to attach with: the one the view asked for, or the whole
+    /// column's for a view that has not been drawn. A terminal attached at
+    /// any other size reflows twice, on the computer too.
+    pub(crate) fn first_size(&self) -> Option<TerminalSize> {
+        let asked = *self.viewport.lock().unwrap_or_else(PoisonError::into_inner);
+        asked.or_else(|| self.latest()?.whole())
     }
 
     pub(crate) fn publish(&self, metrics: Option<ColumnMetrics>) {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = metrics;
+        *self.column.lock().unwrap_or_else(PoisonError::into_inner) = metrics;
     }
 
     pub(crate) fn latest(&self) -> Option<ColumnMetrics> {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        *self.column.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 

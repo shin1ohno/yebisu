@@ -2,7 +2,7 @@
 //! placeholder, selection and caret, and the same coordinates for the IME.
 use crate::{
     input::Input,
-    shell::style::{color, text},
+    shell::style::{color, text, tint},
 };
 use gpui::{
     App, Bounds, Pixels, Point, ShapedLine, TextAlign, TextRun, Window, fill, point, px, rgb, size,
@@ -79,7 +79,8 @@ impl FieldPaint {
                     bounds.size.height - px(2. * CARET_INSET),
                 ),
             );
-            window.paint_quad(fill(caret, rgb(color::ACCENT)));
+            let selected = !input.text.is_empty() && !input.selected.is_empty();
+            window.paint_quad(fill(caret, tint::field_mark(selected)));
         }
         let _ = line.paint(
             text_bounds.origin,

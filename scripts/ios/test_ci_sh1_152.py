@@ -277,6 +277,8 @@ UNRELATED = {
                          "which only testKeyboardSplitInset (SmokeQA+SplitInset.swift) sets; no edit-menu check runs it",
     "suspend": "the Background teardown from reconnect.rs; it also keeps the selected view's last frame "
                "(A2). Called from reconnect.rs and background_grace.rs (same decision as reconnect)",
+    "terminal_contrast": "moves a terminal cell's text colour to a readable contrast in the painter; it "
+                         "reads and changes nothing that the edit menu uses",
     "terminal_links": "L66 Command + press on a link; it returns at once unless Command is held, which no edit-menu "
                       "check does. Its hook is in terminal_view.rs, which the pattern matches",
     "tunnel_end": "ends a tunnel with the SDK teardown receipt: called from core.rs when a link is dropped and from host_settings",

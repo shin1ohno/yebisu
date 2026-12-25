@@ -7,6 +7,7 @@ pub(crate) mod paste;
 mod qa_tick_tests;
 #[cfg(test)]
 mod records;
+pub(crate) mod sizes;
 #[cfg(test)]
 pub(crate) mod transport;
 pub(crate) mod viewers;
@@ -30,6 +31,7 @@ pub(crate) struct Host {
     doc: doc::Store,
     history: history::Store,
     viewers: viewers::Viewers,
+    sizes: sizes::Store,
 }
 impl Default for Host {
     fn default() -> Self {
@@ -48,6 +50,7 @@ impl Default for Host {
             doc,
             history: history::Store::default(),
             viewers: viewers::Viewers::default(),
+            sizes: sizes::Store::default(),
         }
     }
 }
@@ -145,6 +148,7 @@ impl Host {
         let history = self.history.connect();
         let viewers = self.viewers.clone();
         let connection = viewers.connect();
+        let sizes = self.sizes.clone();
         let (client, mut server) = UnixStream::pair()?;
         client.set_read_timeout(Some(Duration::from_millis(10)))?;
         client.set_write_timeout(Some(Duration::from_secs(5)))?;
@@ -269,8 +273,14 @@ impl Host {
                         if frame.kind == Kind::Close {
                             subscriptions.remove(&frame.channel);
                             // A detached channel gets no more live output.
-                            channels.remove(&frame.channel);
+                            let _detached = channels.remove(&frame.channel);
                             viewers.detach(frame.channel);
+                            #[cfg(test)]
+                            if _detached.is_some() {
+                                probe
+                                    .detached
+                                    .fetch_add(1, std::sync::atomic::Ordering::Release);
+                            }
                         }
                         if frame.kind == Kind::Resize {
                             viewers.resize(connection, frame.channel, &frame.payload);
@@ -280,6 +290,14 @@ impl Host {
                             && let Some(terminal) = channels.get(&frame.channel)
                         {
                             doc.record_resize(terminal, &frame.payload);
+                        }
+                        if frame.kind == Kind::Resize
+                            && !viewers.observes(connection, frame.channel)
+                            && let [a, b, c, d] = frame.payload[..]
+                            && let Some(terminal) = channels.get(&frame.channel)
+                        {
+                            let size = (u16::from_le_bytes([a, b]), u16::from_le_bytes([c, d]));
+                            sizes.ask(terminal, size, false);
                         }
                         if frame.kind == Kind::Data {
                             probe.lock().inputs.push((
@@ -348,7 +366,7 @@ impl Host {
                     );
                     let mut channel = None;
                     let terminal = |id: &str| {
-                        let mut t = json!({"address":id,"labels":doc.labels(id),"argv":["sh"],"cwd":"/tmp","state":"live","created_ms":1,"pid":100,"screen":"","cols":80,"rows":24});
+                        let mut t = json!({"address":id,"labels":doc.labels(id),"argv":["sh"],"cwd":"/tmp","state":"live","created_ms":1,"pid":100,"screen":"","cols":sizes.of(id).0,"rows":sizes.of(id).1});
                         if qa_statuses()
                             && let Some(status) = qa_status(id)
                         {
@@ -470,6 +488,17 @@ impl Host {
                             let number = next_channel;
                             next_channel += 1;
                             channels.insert(number, id.to_owned());
+                            let side = |name: &str| {
+                                let cells = request["params"][name].as_u64().unwrap_or(0);
+                                u16::try_from(cells).unwrap_or(u16::MAX)
+                            };
+                            if request["params"]["observe"] != json!(true) {
+                                sizes.ask(id, (side("cols"), side("rows")), true);
+                            }
+                            #[cfg(test)]
+                            probe
+                                .attached
+                                .fetch_add(1, std::sync::atomic::Ordering::Release);
                             channel = Some(number);
                             viewers.attach(connection, number, &request["params"]);
                             let mut t = terminal(id);
@@ -648,6 +677,7 @@ pub(crate) fn named(
         doc: doc::Store::default(),
         history: history::Store::default(),
         viewers: viewers::Viewers::default(),
+        sizes: sizes::Store::default(),
     };
     host.with_paste(false, probe)
 }
@@ -661,6 +691,11 @@ impl Host {
     /// Who attached, resized and detached, and what each terminal is.
     pub(crate) fn viewers(&self) -> &viewers::Viewers {
         &self.viewers
+    }
+
+    /// The terminals' sizes and who asked for them (`core_mock/sizes.rs`).
+    pub(crate) fn sizes(&self) -> &sizes::Store {
+        &self.sizes
     }
 
     /// The host's documents, for tests to change and read.

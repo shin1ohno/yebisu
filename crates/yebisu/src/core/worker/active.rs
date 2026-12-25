@@ -6,7 +6,7 @@ use crate::core::{
     screen::{self, Screen},
     store::{Saved, Workspace},
 };
-use sheprd_backend::{Backend as _, Role, Size, SurfaceUpdate, Terminal as _};
+use sheprd_backend::{Backend as _, Role, Size, SurfaceUpdate, Terminal as _, TerminalId};
 use sheprd_core_client::{CoreBackend, CoreTerminal};
 use std::time::{Duration, Instant};
 
@@ -67,10 +67,23 @@ impl Active {
                 (vec![Some(fixed); saved.ids.len()], fixed)
             } else {
                 // Each pane starts at its own rect; a pane hidden by the
-                // one-pane rule starts at the drawn pane's size.
+                // one-pane rule keeps the size its terminal has.
                 let sizes = screen::sizes(size, saved, column)?;
                 let drawn = sizes.get(saved.active).copied().flatten().unwrap_or(size);
                 (sizes, drawn)
+            };
+            // An observer changes no size, so it needs none.
+            let listed = if !watching && sizes.contains(&None) {
+                backend.core().list(false)?.terminals
+            } else {
+                Vec::new()
+            };
+            let kept = |id: &TerminalId| {
+                listed
+                    .iter()
+                    .find(|terminal| terminal.address == id.as_str())
+                    .and_then(|terminal| Size::new(terminal.cols, terminal.rows).ok())
+                    .unwrap_or(drawn)
             };
             let mut terminals = Vec::with_capacity(saved.ids.len());
             let mut gone = None;
@@ -85,7 +98,7 @@ impl Active {
                     .keep
                     .listed(id.as_str())
                     .filter(|_| fixed_columns.is_none());
-                let size = listed.or(*initial).unwrap_or(drawn);
+                let size = listed.or(*initial).unwrap_or_else(|| kept(id));
                 match backend.attach(id, size, role) {
                     Ok(terminal) => {
                         terminals.push(terminal);
@@ -249,7 +262,7 @@ impl Active {
     pub(in crate::core) fn drive(
         &mut self,
         backend: &CoreBackend,
-        id: &sheprd_backend::TerminalId,
+        id: &TerminalId,
         index: usize,
     ) -> crate::Result<()> {
         if self.driven.is_some_and(|(driven, _)| driven == index) {

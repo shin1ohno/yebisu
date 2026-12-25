@@ -8,7 +8,9 @@
 
 use crate::terminal::{BOLD, ITALIC};
 use gpui::{Font, FontStyle, ShapedLine};
+use sheprd_client::protocol::CellData;
 use std::collections::HashMap;
+use unicode_width::UnicodeWidthStr;
 
 pub(super) const CACHE_LIMIT: usize = 4096;
 // A cell holds one grapheme, not a line. 128 UTF-8 bytes allows 32
@@ -60,6 +62,19 @@ impl Default for GlyphCache {
 /// The modifier bits that change shaping, as an index.
 pub(super) fn style(modifier: u16) -> usize {
     usize::from(modifier & BOLD != 0) | usize::from(modifier & ITALIC != 0) << 1
+}
+
+/// The style a cell's symbol shapes in. Bold CJK keeps the configured weight:
+/// the terminal face has no CJK glyphs, and the system face that stands in for
+/// its bold is so heavy that the strokes run together.
+pub(super) fn cell_style(cell: &CellData) -> usize {
+    let bold = cell.modifier & BOLD != 0 && !falls_back(&cell.symbol);
+    style(cell.modifier & !BOLD) | usize::from(bold)
+}
+
+/// Two-column symbols, and the halfwidth kana and Hangul of the same scripts.
+fn falls_back(symbol: &str) -> bool {
+    symbol.width() > 1 || symbol.starts_with(|c| matches!(c, '\u{ff61}'..='\u{ffdc}'))
 }
 
 pub(super) fn style_modifier(style: usize) -> u16 {

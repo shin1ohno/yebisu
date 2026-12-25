@@ -442,6 +442,7 @@ impl TerminalView {
         let root = root.filter(|_: &std::path::PathBuf| !crate::shell::demo::is(&target.host));
         let host = target.host.clone();
         let name = target.name.clone();
+        let column = column.for_connection(self.last_core_size(&host, &name));
         self.core = Some(crate::core::Session::start_named(
             target,
             generation,

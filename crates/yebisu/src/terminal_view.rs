@@ -1,6 +1,8 @@
 pub(crate) mod copies;
+mod core_size;
 #[cfg(all(target_os = "ios", target_abi = "sim"))]
 mod input_mode_qa;
+mod loading;
 mod own_size;
 mod pane_names;
 pub(crate) mod retained;
@@ -27,11 +29,16 @@ pub(crate) struct TerminalView {
     pub test_client: Option<sheprd_client::Client>,
     pub reconnect: crate::reconnect::Reconnect,
     pub live: Live,
+    /// What the lists drew last while this terminal was not on screen; `None`
+    /// once it was drawn itself.
+    pub(crate) drawn: Option<crate::board::Drawn>,
     pub painter: TerminalPainter,
     pub open: bool,
     pub font: crate::settings::font::TerminalFont,
     pub compact: bool,
     pub size: Option<ConnectOptions>,
+    /// The size a Herdr 2 space's worker was sent last (`core_size.rs`).
+    pub(crate) core_size: Option<core_size::CoreSize>,
     /// Last focus report, scoped to the connection generation and server boot.
     pub(crate) surface_focus: Option<(u64, String, bool)>,
     pub(crate) surface_reclaim: Option<surface::Reclaim>,
@@ -39,6 +46,8 @@ pub(crate) struct TerminalView {
     /// Background (`retained.rs`).
     pub(crate) retained: Option<retained::RetainedFrame>,
     pub input: crate::terminal_input::TerminalInput,
+    /// The pane this view waits for while it has no frame (`loading.rs`).
+    pub(crate) loading: Option<loading::Loading>,
     pub geometry: crate::input_geometry::InputGeometry,
     /// The cell at the font's own size, while the tab is drawn smaller.
     pub(crate) own_size: own_size::OwnSize,
@@ -92,7 +101,10 @@ impl TerminalView {
                 sheprd_backend::Size::new(options.surface_size.cols, options.surface_size.rows)
             {
                 match core.send(crate::core::Command::Resize(size)) {
-                    Ok(()) => self.size = Some(options),
+                    Ok(()) => {
+                        self.size = Some(options);
+                        self.note_core_size(options);
+                    }
                     Err(e) => self.live.status = e.to_string(),
                 }
             }
@@ -298,13 +310,11 @@ impl Smoke {
             // The Hosts list does not disconnect the current host. Keep draining its
             // reader exactly as a hidden host is, so a notification that arrives
             // while the terminal is closed is delivered now instead of aging out.
-            if let Some(mut live) = self.terminal.link.take_update() {
-                live.clipboard.clear();
-                self.terminal.live = live;
-                self.terminal.note_listed();
-                crate::board::finish_navigation(&mut self.terminal);
+            if let Some(changed) = self.terminal.take_undrawn_update() {
                 self.record_board(&self.terminal.reconnect.target, &self.terminal.live);
-                cx.notify();
+                if changed {
+                    cx.notify();
+                }
             }
             return;
         }
@@ -315,6 +325,7 @@ impl Smoke {
                 .input
                 .sync(&live, self.terminal.link.generation, self.terminal.size);
             self.terminal.live = live;
+            self.terminal.drawn = None;
             self.terminal.note_listed();
             crate::board::finish_navigation(&mut self.terminal);
             self.record_board(&self.terminal.reconnect.target, &self.terminal.live);
@@ -323,6 +334,7 @@ impl Smoke {
         } else if self.terminal.input.stalled() {
             self.flush_terminal();
         }
+        self.poll_loading(std::time::Instant::now(), cx);
     }
     pub(crate) fn terminal_paint_callback(
         &self,
@@ -350,6 +362,7 @@ impl Smoke {
                     let theme_key = this.theme_key();
                     let owns_text = !this.settings_modal && this.terminal_owns_text_input();
                     let keys_elsewhere = this.keys_elsewhere(window, cx);
+                    let cursor_active = window.is_window_active() && this.terminal_focus.is_focused(window);
                     let theme = this.terminal_theme();
                     let ground = theme.background;
                     let terminal = &mut this.terminal;
@@ -357,6 +370,7 @@ impl Smoke {
                     terminal.painter.set_appearance(font_size,line_height,theme);
                     terminal.painter.set_face_options(terminal.font.options());
                     terminal.painter.keys_elsewhere = keys_elsewhere;
+                    terminal.painter.set_cursor_active(cursor_active);
                     let cell_width = terminal.painter.cell_width(&face,window,cx);
                     terminal.geometry = crate::input_geometry::InputGeometry::from_canvas(bounds, cell_width, line_height);
                     terminal.canvas_bounds = Some(bounds);
@@ -375,12 +389,13 @@ impl Smoke {
                         cell_width_px: (own_width*window.scale_factor()).round() as u32,
                         cell_height_px: (own_height*window.scale_factor()).round() as u32,
                     };
+                    let (options, exact) = terminal.core_options(options, shown.is_some());
                     if viewport.width >= gpui::px(own_width)
                         && viewport.height >= gpui::px(own_height)
                     {
                         let resized = terminal.size != Some(options);
                         // A step of the app zoom sends one size, once the last step settled.
-                        if terminal.size.is_none() || !this.text_scale.holds_resize() {
+                        if exact && (terminal.size.is_none() || !this.text_scale.holds_resize()) {
                             terminal.resize_if_ready(options);
                         }
                         if let Some((snapshot, surface)) = shown.as_ref()
@@ -669,6 +684,7 @@ impl Smoke {
                     .child(crate::shell::swipe::coast_stop("terminal-coast"))
                     .child(self.terminal_wheel_canvas(cx))
                     .children(self.jump_to_bottom_buttons(cx))
+                    .children(self.loading_notice(cx))
                     // Last, so no other child's hitbox lies over it.
                     .children(crate::qa_ax::mark(
                         crate::qa_ax::ids::TERMINAL_INPUT,
@@ -694,3 +710,7 @@ impl Smoke {
 #[cfg(test)]
 #[path = "terminal_view_tests/design.rs"]
 mod design_tests;
+
+#[cfg(test)]
+#[path = "terminal_view_tests/loading.rs"]
+mod loading_tests;

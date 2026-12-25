@@ -154,7 +154,13 @@ pub(super) fn run(
     {
         return Err(crate::Error::Ssh(TERMINAL_GONE.into()));
     }
-    let size = Size::new(80, 24)?;
+    let size = match column.first_size() {
+        Some(size) => size,
+        None => Size::new(80, 24)?,
+    };
+    let size = active_layout(&workspace).map_or(size, |saved| {
+        screen::first_size(size, saved, column.latest())
+    });
     #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
     let size = {
         let mut initial = size;
@@ -169,6 +175,11 @@ pub(super) fn run(
     writes_ready.store(true, Ordering::Release);
     // Attaching first drops what finished while no client was attached.
     workspace.keep = Keep::new(&host, &available);
+    if column.first_size().is_some() {
+        // The view knows its size: a first attach at the old one would reflow
+        // the terminal twice (herdr-app #1276).
+        workspace.keep.attached();
+    }
     let mut active = Active::attach(&backend, &mut workspace, size, column.latest())?;
     workspace.keep.attached();
     if workspace.tabs.is_empty() && !doc.drawing_space() {

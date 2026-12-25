@@ -714,7 +714,7 @@ impl Smoke {
                 .clone();
             name.update(cx, |field, _| field.set_enabled(!self.setup.busy));
             check = check
-                .children(self.nearby_list(cx))
+                .children(self.nearby_list(window, cx))
                 .children(self.source_controls(cx))
                 .child(div().text_color(rgb(color::MUTED)).child("Name"))
                 .child(name);

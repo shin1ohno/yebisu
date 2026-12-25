@@ -18,6 +18,8 @@ pub(crate) use draw::{Hit, Route, slot};
 pub(crate) use events::{EventKind, EventQueue, ModEvent};
 pub(crate) use fixtures::Fixture;
 pub(crate) use notice::CODES;
+#[cfg(test)]
+pub(crate) use scene::DECODED;
 pub(crate) use scene::{Kind, Scene, SceneNode, Style};
 pub(crate) use tables::tables;
 

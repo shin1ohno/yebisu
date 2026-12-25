@@ -189,11 +189,11 @@ fn issue_357_a_drawing_keeps_its_color_in_a_selection() {
     let frame = row(vec![line.clone(), hidden.clone()]);
     let selection = over_all(&frame, &[Tint::Selection]);
     let inks = Inks::new(&frame, &selection, &whole(&frame), &theme);
-    assert_eq!(inks.drawing(0, &line, &theme), theme.palette[8]);
+    assert_eq!(inks.of(0, &line, &theme), theme.palette[8]);
     let ground = blend(theme.background, Tint::Selection.color(&theme));
-    assert_eq!(inks.drawing(1, &hidden, &theme), ground);
+    assert_eq!(inks.of(1, &hidden, &theme), ground);
     theme.selected.foreground = Some(0xffffff);
-    assert_eq!(inks.drawing(0, &line, &theme), 0xffffff, "the theme's own");
+    assert_eq!(inks.of(0, &line, &theme), 0xffffff, "the theme's own");
 }
 
 /// The colours that reach the window: the glyphs, and an underline with them.

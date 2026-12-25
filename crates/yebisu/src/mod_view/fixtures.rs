@@ -22,6 +22,9 @@ pub(crate) enum Fixture {
     Nested,
     /// A list of 30 rows.
     List,
+    /// 600 rows of a label and a value (issue 1024); not in `ALL`.
+    #[cfg(test)]
+    Large,
 }
 
 impl Fixture {
@@ -40,10 +43,16 @@ impl Fixture {
             Fixture::Form => "form",
             Fixture::Nested => "nested",
             Fixture::List => "list",
+            #[cfg(test)]
+            Fixture::Large => "large",
         }
     }
 
     pub(crate) fn from_name(name: &str) -> Result<Self> {
+        #[cfg(test)]
+        if name == Fixture::Large.name() {
+            return Ok(Fixture::Large);
+        }
         Self::ALL
             .into_iter()
             .find(|f| f.name() == name)
@@ -138,6 +147,19 @@ impl Fixture {
                     let label = format!("Row {row}");
                     with(Component::Text, Some(&label), &[], vec![dim("h", LIST_ROW)])
                 }));
+                nodes
+            }
+            #[cfg(test)]
+            Fixture::Large => {
+                let rows = (0..600).map(|row| 1 + row * 3).collect::<Vec<_>>();
+                let column = vec![style("size_full")?];
+                let mut nodes = vec![with(Component::VFlex, None, &rows, column)];
+                for row in rows {
+                    let line = vec![dim("h", 28.)];
+                    nodes.push(with(Component::HFlex, None, &[row + 1, row + 2], line));
+                    nodes.push(cell("label"));
+                    nodes.push(cell("value"));
+                }
                 nodes
             }
         })

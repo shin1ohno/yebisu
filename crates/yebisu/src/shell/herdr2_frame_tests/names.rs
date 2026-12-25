@@ -77,3 +77,38 @@ fn the_script_is_valid_python() {
         .unwrap_or_else(|e| panic!("python3: {e}"));
     assert!(checked.success());
 }
+
+/// A git that speaks Chinese says "not a repository" in words no program can
+/// look for; its exit code is enough.
+#[cfg(unix)]
+#[test]
+fn issue_1561_a_translated_git_still_names_a_plain_folder() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let root = std::env::temp_dir().join(format!("yebisu-issue-1561-{}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap_or_else(|e| panic!("dir: {e}"));
+    let runs = root.join("runs");
+    let git = root.join("git");
+    std::fs::write(
+        &git,
+        format!(
+            "#!/bin/sh\necho run >> '{}'\necho 'fatal: 不是 Git 仓库（或者任何父目录）：.git' >&2\nexit 128\n",
+            runs.display()
+        ),
+    )
+    .and_then(|()| std::fs::set_permissions(&git, std::fs::Permissions::from_mode(0o755)))
+    .unwrap_or_else(|e| panic!("git: {e}"));
+    let path = std::env::var("PATH").unwrap_or_default();
+    let answer = std::process::Command::new("sh")
+        .args(["-c", &command(&["/tmp/plain".into()])])
+        .env("PATH", format!("{}:{path}", root.display()))
+        .env("LANG", "zh_CN.UTF-8")
+        .output()
+        .unwrap_or_else(|e| panic!("sh: {e}"));
+    assert!(answer.status.success());
+    assert_eq!(answer.stderr, b"", "git's words are not ours to show");
+    let names = parse(&answer.stdout);
+    assert_eq!(names.get("/tmp/plain").map(String::as_str), Some("plain"));
+    let runs = std::fs::read_to_string(runs).unwrap_or_else(|e| panic!("runs: {e}"));
+    let _ = std::fs::remove_dir_all(&root);
+    assert_eq!(runs.lines().count(), 1, "git ran once for the folder");
+}

@@ -463,3 +463,52 @@ fn sh1_155_inactive_keeps_core_identity_input_and_paint(cx: &mut TestAppContext)
         });
     }
 }
+
+/// Each switch attaches the tab's terminals again: the channels of the tab
+/// left behind must close, or every switch leaves one open for good.
+#[gpui::test]
+fn issue_751_switching_tabs_all_day_leaves_one_open_channel(cx: &mut TestAppContext) {
+    use super::live_core_tests::{tabs, wait_tab};
+    use std::sync::atomic::Ordering;
+    const ROUND_TRIPS: usize = 200;
+    let probe = crate::core_mock::paste::Probe::default();
+    let (backend, _wire) = crate::core_mock::Host::default()
+        .with_paste(false, probe.clone())
+        .unwrap_or_else(|e| panic!("peer: {e}"));
+    let view = cx.new(Smoke::new);
+    let cx = cx.add_empty_window();
+    view.update(cx, |this, cx| {
+        this.select_host("private-core");
+        this.connect_core_using(cx, move |_| Ok(backend));
+    });
+    wait_frame(&view, cx, |live| live.connected);
+    let first = tabs(&view, cx)[0].id.clone();
+    command(&view, cx, Command::NewTab);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while tabs(&view, cx).len() != 2 {
+        view.update(cx, |this, cx| this.poll_terminal(cx));
+        assert!(Instant::now() < deadline, "second tab not listed");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let second = tabs(&view, cx)[1].id.clone();
+    assert_ne!(first, second);
+    let before = probe.attached.load(Ordering::Acquire);
+    for _ in 0..ROUND_TRIPS {
+        for id in [&first, &second] {
+            command(&view, cx, Command::SelectTab(id.clone()));
+            wait_tab(&view, cx, id);
+        }
+    }
+    let attached = probe.attached.load(Ordering::Acquire);
+    assert_eq!(attached - before, 2 * ROUND_TRIPS, "one attach per switch");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let open = || attached - probe.detached.load(Ordering::Acquire);
+    while open() != 1 {
+        assert!(Instant::now() < deadline, "{} channels still open", open());
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(tabs(&view, cx).len(), 2);
+    view.update(cx, |this, _| {
+        this.terminal.core.take();
+    });
+}

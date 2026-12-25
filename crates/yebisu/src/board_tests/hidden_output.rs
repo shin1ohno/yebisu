@@ -1,0 +1,258 @@
+//! Issue 1064: output of a host that is not on screen draws no frame, while
+//! everything the lists show of that host still does.
+use super::*;
+use gpui::{Entity, TestAppContext, VisualTestContext};
+
+/// Runs the application's own poll for `steps` periods.
+fn polls(cx: &mut VisualTestContext, steps: usize) {
+    for _ in 0..steps {
+        cx.executor().advance_clock(Duration::from_millis(33));
+        cx.run_until_parked();
+    }
+}
+
+fn frames(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> u64 {
+    view.read_with(cx, |this, _| this.find_handoff.frames)
+}
+
+/// Polls until no answer of a peer has drawn a frame for a while.
+fn settle(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut quiet = 0;
+    while quiet < 30 {
+        assert!(
+            Instant::now() < deadline,
+            "the window keeps redrawing without news"
+        );
+        let before = frames(view, cx);
+        polls(cx, 1);
+        std::thread::sleep(Duration::from_millis(5));
+        quiet = if frames(view, cx) == before {
+            quiet + 1
+        } else {
+            0
+        };
+    }
+}
+
+fn connect(view: &Entity<Smoke>, cx: &mut VisualTestContext, host: &str) -> impl Sized + use<> {
+    let (client, receipts) =
+        crate::mock_peer::connect_quiet().unwrap_or_else(|e| panic!("peer: {e}"));
+    view.update(cx, |this, _| {
+        this.select_host(host);
+        let generation = this.terminal.link.reset();
+        this.terminal.link.install(generation, Ok(client));
+        this.terminal.open = true;
+    });
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !view.update(cx, |this, cx| {
+        this.poll_terminal(cx);
+        this.terminal.live.surface.is_some()
+    }) {
+        assert!(Instant::now() < deadline, "{host} has no surface");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    receipts
+}
+
+/// Gives the reader's mailbox of `terminal` the next frame of its output.
+fn print(terminal: &TerminalView) -> u64 {
+    let mut live = terminal
+        .link
+        .inbox
+        .lock()
+        .unwrap_or_else(|e| panic!("inbox: {e}"));
+    let mut surface = live
+        .surface
+        .as_deref()
+        .cloned()
+        .unwrap_or_else(|| panic!("surface"));
+    surface.surface_revision += 1;
+    let revision = surface.surface_revision;
+    live.apply(ClientEvent::Surface(Arc::new(surface)));
+    revision
+}
+
+fn shown_revision(terminal: &TerminalView) -> Option<u64> {
+    let surface = terminal.live.surface.as_ref();
+    surface.map(|surface| surface.surface_revision)
+}
+
+#[gpui::test]
+fn issue_1064_output_of_a_hidden_host_draws_no_frame(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    cx.simulate_resize(gpui::size(gpui::px(1200.), gpui::px(1000.)));
+    let _a = connect(&view, cx, "A");
+    let _b = connect(&view, cx, "B");
+    settle(&view, cx);
+    let idle = frames(&view, cx);
+    polls(cx, 91);
+    assert_eq!(frames(&view, cx), idle, "3 s without news");
+
+    // The first update after the switch may draw once: it says what the
+    // lists show of A from now on.
+    view.read_with(cx, |this, _| print(&this.board.hidden["A"]));
+    settle(&view, cx);
+    let quiet = frames(&view, cx);
+    for _ in 0..30 {
+        let revision = view.read_with(cx, |this, _| print(&this.board.hidden["A"]));
+        polls(cx, 1);
+        view.read_with(cx, |this, _| {
+            let live = shown_revision(&this.board.hidden["A"]);
+            assert_eq!(live, Some(revision), "the output is still kept");
+        });
+    }
+    assert_eq!(frames(&view, cx), quiet, "one second of hidden output");
+
+    // Its agent's status is in the lists, output in the same poll or not.
+    view.read_with(cx, |this, _| {
+        let hidden = &this.board.hidden["A"];
+        print(hidden);
+        let mut live = hidden
+            .link
+            .inbox
+            .lock()
+            .unwrap_or_else(|e| panic!("inbox: {e}"));
+        let mut newer = live
+            .snapshot
+            .as_deref()
+            .cloned()
+            .unwrap_or_else(|| panic!("snapshot"));
+        newer.agents[0].agent_status = AgentStatus::Done;
+        newer.revision += 1;
+        live.apply(ClientEvent::Snapshot(Arc::new(newer)));
+    });
+    polls(cx, 1);
+    let drawn = frames(&view, cx);
+    assert!(drawn > quiet, "a hidden agent's new status is drawn");
+
+    // So is the end of its connection.
+    view.read_with(cx, |this, _| {
+        this.board.hidden["A"]
+            .link
+            .inbox
+            .lock()
+            .unwrap_or_else(|e| panic!("inbox: {e}"))
+            .apply(ClientEvent::Disconnected {
+                reason: "gone".into(),
+                ssh: None,
+            });
+    });
+    polls(cx, 1);
+    assert!(frames(&view, cx) > drawn, "a lost hidden host is drawn");
+
+    // The selected host's own output is drawn as before.
+    let before = frames(&view, cx);
+    view.read_with(cx, |this, _| print(&this.terminal));
+    polls(cx, 1);
+    assert!(frames(&view, cx) > before, "the shown terminal's output");
+
+    // With the Hosts list over it, the selected terminal is not drawn either.
+    view.update(cx, |this, cx| {
+        this.terminal.open = false;
+        cx.notify();
+    });
+    view.read_with(cx, |this, _| print(&this.terminal));
+    settle(&view, cx);
+    let listed = frames(&view, cx);
+    view.read_with(cx, |this, _| print(&this.terminal));
+    polls(cx, 2);
+    assert_eq!(frames(&view, cx), listed, "output under the Hosts list");
+}
+
+/// Herdr 2 publishes a new snapshot with every output, and its lists come
+/// from mailboxes beside it.
+#[gpui::test]
+fn issue_1064_output_of_a_hidden_herdr_2_host_draws_no_frame(cx: &mut TestAppContext) {
+    let peer = crate::core_mock::Host::default();
+    let (backend, _wire) = peer.recorded(false).unwrap_or_else(|e| panic!("peer: {e}"));
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    cx.simulate_resize(gpui::size(gpui::px(1200.), gpui::px(1000.)));
+    view.update(cx, |this, cx| {
+        this.select_host("A");
+        this.connect_core_using(cx, move |_| Ok(backend));
+    });
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !view.update(cx, |this, cx| {
+        this.poll_terminal(cx);
+        this.terminal.live.connected && this.terminal.live.surface.is_some()
+    }) {
+        assert!(Instant::now() < deadline, "the core has no surface");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let address = view.read_with(cx, |this, _| {
+        let terminal = &this.terminal;
+        let core = terminal.core.as_ref().unwrap_or_else(|| panic!("core"));
+        core.sessions(terminal.live.input_epoch)[0].tabs[0].panes[0].clone()
+    });
+    let _b = connect(&view, cx, "B");
+    settle(&view, cx);
+    let revision = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |this, _| {
+            let live = &this.board.hidden_core["A"].live;
+            live.surface.as_ref().map(|s| s.projection_revision)
+        })
+    };
+    // Real output from here on: the worker composes and publishes it.
+    let print = |cx: &mut VisualTestContext| {
+        let before = revision(cx);
+        peer.history().deliver_fixture(&address, b"x");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while revision(cx) == before {
+            assert!(Instant::now() < deadline, "the output never arrived");
+            polls(cx, 1);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    print(cx);
+    settle(&view, cx);
+    let quiet = frames(&view, cx);
+    for _ in 0..10 {
+        print(cx);
+    }
+    assert_eq!(frames(&view, cx), quiet, "hidden Herdr 2 output");
+
+    // A status the poll lists marks the same mailbox as the output does.
+    view.read_with(cx, |this, _| {
+        let hidden = &this.board.hidden_core["A"];
+        let core = hidden.core.as_ref().unwrap_or_else(|| panic!("core"));
+        let status = serde_json::from_value(serde_json::json!({
+            "app": "claude", "state": "blocked", "title": "asks"
+        }))
+        .unwrap_or_else(|e| panic!("status: {e}"));
+        core.statuses_mailbox()
+            .publish(vec![crate::shell::herdr2_frame::CoreStatus {
+                address: address.clone(),
+                status: Some(status),
+            }]);
+        hidden
+            .link
+            .inbox
+            .lock()
+            .unwrap_or_else(|e| panic!("inbox: {e}"))
+            .dirty = true;
+    });
+    polls(cx, 2);
+    assert!(frames(&view, cx) > quiet, "a hidden agent now asks");
+
+    // A terminal that turns into a viewer of an agent, or a process that
+    // tells two rows are one agent, takes a row from the list while every
+    // status stays the same.
+    for what in ["views", "pids"] {
+        settle(&view, cx);
+        let before = frames(&view, cx);
+        view.read_with(cx, |this, _| {
+            let core = this.board.hidden_core["A"].core.as_ref();
+            let mailbox = core.unwrap_or_else(|| panic!("core")).statuses_mailbox();
+            if what == "views" {
+                mailbox.publish_views(&[("viewer", &address)]);
+            } else {
+                mailbox.publish_pids(&[(&address, 7)]);
+            }
+        });
+        print(cx);
+        polls(cx, 1);
+        assert!(frames(&view, cx) > before, "the agents' {what} changed");
+    }
+    view.update(cx, |this, _| this.board.hidden_core.clear());
+}

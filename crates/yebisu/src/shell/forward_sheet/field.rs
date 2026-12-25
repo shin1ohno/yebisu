@@ -6,7 +6,7 @@
 use crate::shell::text_size::TextPoints as _;
 use crate::{
     input::Input,
-    shell::style::{color, metric, radius, text},
+    shell::style::{color, metric, radius, text, tint},
 };
 use gpui::{prelude::*, *};
 use std::ops::Range;
@@ -181,7 +181,7 @@ impl PortField {
                         bounds.size.height - px(24.),
                     ),
                 ),
-                rgb(color::ACCENT),
+                tint::field_mark(!placeholder && !self.input.selected.is_empty()),
             ));
         }
         let _ = line.paint(

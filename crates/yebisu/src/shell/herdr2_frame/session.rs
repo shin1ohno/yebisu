@@ -1,7 +1,5 @@
 //! Translate the worker's session catalog and terminal statuses to sidebar rows.
 use super::{CoreStatus, HERDR2_SESSION, core_status_to_sidebar};
-#[cfg(test)]
-use crate::core::TabInfo;
 use crate::{
     core::{
         DocRows, SessionInfo,
@@ -18,7 +16,7 @@ use crate::{
         },
     },
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 /// The legacy shared tab strip continues to use this until C2 connects
 /// `Smoke::core_tabs` and the shared command entry points.
@@ -95,13 +93,17 @@ const IPAD_ONLY: &str = "iPad only";
 /// The `default` row of a document the official app could not read (Q1).
 const UNREADABLE: &str = "Can't read the herdr-app layout";
 
-/// The agents whose tab is in the space row `id`.
-fn agents_in(lines: &[AgentLine], id: &str) -> Vec<AgentRow> {
-    lines
-        .iter()
-        .filter(|line| line.space_id.as_deref() == Some(id))
-        .map(|line| line.row.clone())
-        .collect()
+/// The agents of each space row, by its id.
+type SpaceAgents<'a> = HashMap<&'a str, Vec<AgentRow>>;
+
+fn agents_by_space(lines: &[AgentLine]) -> SpaceAgents<'_> {
+    let mut spaces = SpaceAgents::new();
+    for line in lines {
+        if let Some(id) = &line.space_id {
+            spaces.entry(id).or_default().push(line.row.clone());
+        }
+    }
+    spaces
 }
 
 fn batch_key(generation: u64) -> String {
@@ -163,12 +165,11 @@ pub(crate) fn content(
             .facts
             .get(&session.name)
             .map_or(&nothing, |facts| facts.as_ref());
-        let places = terminals::places(session);
-        all.extend(terminals::herdr2(session, statuses, facts, &places));
-        for entry in statuses {
+        let placed = terminals::placed_all(session, statuses, facts);
+        all.extend(terminals::herdr2(session, statuses, facts, &placed));
+        for (entry, place) in statuses.iter().zip(placed) {
             let status = core_status_to_sidebar(Some(entry));
             if status.is_agent() {
-                let place = terminals::placed(&places, facts, &entry.address);
                 let fact = facts.get(&entry.address);
                 reported.push((session, entry, status, fact, place));
             }
@@ -244,11 +245,13 @@ fn project_spaces(current: &str, catalog: &[SessionInfo], lines: &[AgentLine]) -
     let documented = catalog
         .iter()
         .find(|entry| entry.name == HERDR2_SESSION && entry.doc.is_some());
+    let agents = agents_by_space(lines);
+    let agents_in = |id: &str| agents.get(id).map_or(&[][..], Vec::as_slice);
     catalog
         .iter()
         .flat_map(|entry| {
             if let Some(doc) = &entry.doc {
-                return doc_rows(entry, doc, lines, entry.name == current);
+                return doc_rows(entry, doc, &agents_in, entry.name == current);
             }
             let mut space = space_entry(
                 HerdrKind::Herdr2,
@@ -259,7 +262,7 @@ fn project_spaces(current: &str, catalog: &[SessionInfo], lines: &[AgentLine]) -
                     branch: None,
                     current: entry.name == current,
                 },
-                &agents_in(lines, &entry.name),
+                agents_in(&entry.name),
             );
             if !entry.confirmed {
                 space.detail = "Session unconfirmed".into();
@@ -274,10 +277,10 @@ fn project_spaces(current: &str, catalog: &[SessionInfo], lines: &[AgentLine]) -
 /// The `default` session's rows when it read the document (Design F): one
 /// per document space in its order, then the iPad-only tabs as `default`
 /// while there are any. An unreadable document is one `default` row.
-fn doc_rows(
+fn doc_rows<'a>(
     entry: &SessionInfo,
     doc: &crate::core::DocCatalog,
-    lines: &[AgentLine],
+    agents_in: &impl Fn(&str) -> &'a [AgentRow],
     current: bool,
 ) -> Vec<SpaceEntry> {
     let local = |tabs: usize, detail: &str| {
@@ -290,7 +293,7 @@ fn doc_rows(
                 branch: None,
                 current: current && doc.selected.is_none(),
             },
-            &agents_in(lines, &entry.name),
+            agents_in(&entry.name),
         );
         space.detail = detail.into();
         space
@@ -302,7 +305,7 @@ fn doc_rows(
         .iter()
         .map(|space| {
             let id = space_identity(&space.id);
-            let agents = agents_in(lines, &id);
+            let agents = agents_in(&id);
             space_entry(
                 HerdrKind::Herdr2,
                 SpaceInput {
@@ -312,7 +315,7 @@ fn doc_rows(
                     branch: None,
                     current: current && doc.selected.as_deref() == Some(space.id.as_str()),
                 },
-                &agents,
+                agents,
             )
         })
         .collect::<Vec<_>>();
@@ -332,7 +335,7 @@ pub(super) fn bootstrap_catalog(name: &str, statuses: &[CoreStatus]) -> Vec<Sess
         created: 0,
         statuses: Vec::new(),
         doc: None,
-        tabs: vec![TabInfo {
+        tabs: vec![crate::core::TabInfo {
             id: name.to_owned(),
             label: name.to_owned(),
             active: true,

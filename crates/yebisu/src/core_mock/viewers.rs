@@ -101,6 +101,16 @@ impl Viewers {
         }
     }
 
+    /// Whether `channel` only looks: its size is nobody's.
+    pub(super) fn observes(&self, connection: u64, channel: u32) -> bool {
+        self.lock()
+            .attaches
+            .iter()
+            .rev()
+            .find(|attached| attached.connection == connection && attached.channel == channel)
+            .is_some_and(|attached| attached.observe)
+    }
+
     pub(super) fn detach(&self, channel: u32) {
         self.lock().detached.insert(channel);
     }

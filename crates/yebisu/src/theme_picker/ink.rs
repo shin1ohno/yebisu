@@ -2,13 +2,11 @@
 //! search match, the copy cursor) either has a colour of its own or tints the
 //! cell; the cell's text must stay readable on it (Herdr issue 357).
 use crate::{
-    terminal::{HIDDEN, cell_colors},
+    terminal::{cell_colors, concealed},
+    terminal_contrast::{MINIMUM, is_drawing, ratio},
     theme::{Selected, Theme},
 };
 use sheprd_client::protocol::CellData;
-
-/// The least contrast of highlighted text (WCAG's limit for large text).
-const READABLE: f32 = 3.;
 
 fn channels(colour: u32) -> [f32; 3] {
     [16, 8, 0].map(|shift| ((colour >> shift) & 0xff) as f32)
@@ -21,24 +19,6 @@ pub(crate) fn mix(base: u32, over: u32, alpha: f32) -> u32 {
         let channel = (base + (over - base) * alpha).round().clamp(0., 255.);
         (mixed << 8) | channel as u32
     })
-}
-
-fn luminance(colour: u32) -> f32 {
-    let [r, g, b] = channels(colour).map(|channel| {
-        let channel = channel / 255.;
-        if channel <= 0.040_45 {
-            channel / 12.92
-        } else {
-            ((channel + 0.055) / 1.055).powf(2.4)
-        }
-    });
-    0.2126 * r + 0.7152 * g + 0.0722 * b
-}
-
-/// The WCAG contrast ratio of two colours, 1 to 21.
-pub(crate) fn contrast(a: u32, b: u32) -> f32 {
-    let (a, b) = (luminance(a), luminance(b));
-    (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }
 
 /// What a highlighted cell shows under its text.
@@ -60,7 +40,7 @@ impl Theme {
         };
         // Highlighting concealed text must not show it: on a tint even the
         // cell's own background can be seen.
-        if cell.modifier & HIDDEN != 0 {
+        if concealed(cell, self) {
             return ground;
         }
         let Selected {
@@ -78,14 +58,18 @@ impl Theme {
             return text;
         }
         let wanted = foreground.unwrap_or(own);
+        // It meets the backgrounds beside it, so it is not moved to be read.
+        if is_drawing(&cell.symbol) {
+            return wanted;
+        }
         if let Some(ink) = [wanted, self.foreground, self.background]
             .into_iter()
-            .find(|ink| contrast(*ink, ground) >= READABLE)
+            .find(|ink| ratio(*ink, ground) >= MINIMUM)
         {
             return ink;
         }
         // One of the two always has at least 4.5:1.
-        if contrast(0xffffff, ground) >= contrast(0, ground) {
+        if ratio(0xffffff, ground) >= ratio(0, ground) {
             0xffffff
         } else {
             0
