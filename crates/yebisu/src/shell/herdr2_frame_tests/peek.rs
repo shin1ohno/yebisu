@@ -281,3 +281,120 @@ fn issue_170_a_former_look_asks_before_its_agent_ends(cx: &mut TestAppContext) {
     }
     end_herdr2(&view, cx, &root);
 }
+
+/// The same in a compact window, which closes from the tab list, the drawer
+/// and the menu.
+#[gpui::test]
+fn issue_170_a_former_look_asks_in_a_compact_window(cx: &mut TestAppContext) {
+    use crate::shell::close_ask::tests::{hold, list, tap};
+    let core = crate::core_mock::Host::default();
+    let (view, _receipts, root, cx) = herdr2_on(cx, "peek-compact", &[], &core);
+    view.update(cx, |this, _| this.shell.close.shells_at_once = true);
+    look(&view, cx);
+    click(cx, "shell-tab-1");
+    wait_for(&view, cx, "t1 is shown", |this| {
+        focused(this).as_deref() == Some("t1")
+    });
+    click(cx, H2_ROW);
+    wait_for(&view, cx, "t2 is shown", |this| {
+        focused(this).as_deref() == Some("t2")
+    });
+    // The narrowest window with a rail and tabs, then the compact layout.
+    for (width, ways) in [
+        (420., ["x", "tab menu", "Close tab", "Close pane"]),
+        (340., ["tab list", "drawer", "Close tab", "Close pane"]),
+    ] {
+        cx.simulate_resize(gpui::size(gpui::px(width), gpui::px(900.)));
+        settle(&view, cx);
+        let compact = view.read_with(cx, |this, _| this.compact_active());
+        assert_eq!(compact, width < 400.);
+        let all = [("t1", "shell"), ("t2", "agent"), ("t3", "shell")];
+        list(&view, cx, &all);
+        settle(&view, cx);
+        let at = tabs(&view, cx).iter().position(|tab| tab == &["t2"]);
+        let at = at.unwrap_or_else(|| panic!("the tab of t2"));
+        for way in ways {
+            match way {
+                "x" => close_t2(&view, cx),
+                "tab menu" => {
+                    hold(&view, cx, &format!("shell-tab-{at}"));
+                    tap(&view, cx, "shell-tab-menu-close");
+                }
+                "tab list" => {
+                    tap(&view, cx, "shell-compact-tab-switcher");
+                    hold(&view, cx, &format!("shell-compact-tab-{at}"));
+                    tap(&view, cx, "shell-tab-menu-close");
+                }
+                "drawer" => {
+                    view.update(cx, |this, _| assert!(this.toggle_compact_sidebar()));
+                    hold(&view, cx, H2_ROW);
+                    tap(&view, cx, "sidebar-agent-close");
+                }
+                "Close tab" if compact => {
+                    tap(&view, cx, "shell-compact-more-actions");
+                    tap(&view, cx, "shell-overflow-item-Close tab");
+                }
+                _ => view.update(cx, |this, _| {
+                    let command = match way {
+                        "Close tab" => Command::CloseTab,
+                        _ => Command::ClosePane,
+                    };
+                    this.run_action(command)
+                        .unwrap_or_else(|error| panic!("{way}: {error}"));
+                }),
+            }
+            settle(&view, cx);
+            view.update(cx, |this, _| {
+                assert!(this.close_question_open(), "{width} {way}: asked");
+            });
+            cx.simulate_keystrokes("escape");
+            settle(&view, cx);
+            view.update(cx, |this, _| {
+                assert!(!this.close_question_open(), "{width} {way}: cancelled");
+                this.close_list_over_terminal();
+            });
+            settle(&view, cx);
+            assert!(core.live().contains(&"t2".to_owned()), "{way}: t2 runs on");
+        }
+    }
+    end_herdr2(&view, cx, &root);
+}
+
+/// A helper opened from the sheet that looks at it is a tab: its close asks,
+/// and closing the sheet ends nothing.
+#[gpui::test]
+fn a_helper_opened_from_its_sheet_asks_before_it_ends(cx: &mut TestAppContext) {
+    use crate::core::kin::{Fact, Facts};
+    let core = crate::core_mock::Host::default();
+    let (view, _receipts, root, cx) = herdr2_on(cx, "peek-sheet", &[], &core);
+    view.update(cx, |this, cx| {
+        this.shell.close.shells_at_once = true;
+        let session = this.terminal.core.as_ref();
+        let mailbox = session.unwrap_or_else(|| panic!("core")).statuses_mailbox();
+        let parent = Some("t1".into());
+        let helper = Fact {
+            parent,
+            ..Fact::default()
+        };
+        mailbox.publish_facts(Facts::from([("t2".to_owned(), helper)]));
+        cx.notify();
+    });
+    settle(&view, cx);
+    for button in ["pane-map-close", "pane-map-open-tab"] {
+        click(cx, H2_ROW);
+        settle(&view, cx);
+        assert!(view.read_with(cx, |this, _| this.pane_map_open()));
+        click(cx, button);
+        settle(&view, cx);
+        assert!(core.live().contains(&"t2".to_owned()), "{button}");
+    }
+    wait_for(&view, cx, "t2 is a tab", |this| {
+        focused(this).as_deref() == Some("t2")
+    });
+    settle(&view, cx);
+    close_t2(&view, cx);
+    settle(&view, cx);
+    assert!(view.read_with(cx, |this, _| this.close_question_open()));
+    assert!(core.live().contains(&"t2".to_owned()));
+    end_herdr2(&view, cx, &root);
+}
