@@ -35,18 +35,46 @@ struct Loopback<'a> {
     after: &'a str,
 }
 
+/// The IPv4 address a browser reads in a host of numbers, as the URL standard
+/// does: `127.1`, `0x7f000001` and `0` are addresses too.
+fn ipv4(name: &str) -> Option<Ipv4Addr> {
+    let parts = name.split('.').map(|part| {
+        let hex = part.strip_prefix("0x");
+        let octal = part.strip_prefix('0').filter(|rest| !rest.is_empty());
+        let (digits, radix) = match (hex, octal) {
+            (Some(""), _) => return Some(0),
+            (Some(hex), _) => (hex, 16),
+            (None, Some(octal)) => (octal, 8),
+            (None, None) => (part, 10),
+        };
+        let digits = Some(digits).filter(|digits| !digits.starts_with('+'))?;
+        u32::from_str_radix(digits, radix).ok()
+    });
+    let parts = parts.collect::<Option<Vec<_>>>()?;
+    let (last, before) = parts.split_last().filter(|(_, before)| before.len() < 4)?;
+    let mut address = 0;
+    for (part, shift) in before.iter().zip([24, 16, 8]) {
+        address |= u32::from(u8::try_from(*part).ok()?) << shift;
+    }
+    let room = u32::MAX >> (8 * before.len());
+    (*last <= room).then(|| Ipv4Addr::from(address | last))
+}
+
+/// Whether the machine that opens `name` finds itself there.
+fn itself(name: &str) -> bool {
+    let own = |ip: Ipv4Addr| ip.is_loopback() || ip.is_unspecified();
+    name == "localhost"
+        || name.ends_with(".localhost")
+        || ipv4(name).is_some_and(own)
+        || name.parse::<Ipv6Addr>().is_ok_and(|ip| {
+            ip.is_loopback() || ip.is_unspecified() || ip.to_ipv4_mapped().is_some_and(own)
+        })
+}
+
 fn loopback(url: &str) -> Option<Loopback<'_>> {
     let host = plain::host(url)?;
     let name = host.trim_end_matches('.').to_ascii_lowercase();
-    let own = name == "localhost"
-        || name.ends_with(".localhost")
-        || name
-            .parse::<Ipv4Addr>()
-            .is_ok_and(|ip| ip.is_loopback() || ip.is_unspecified())
-        || name
-            .parse::<Ipv6Addr>()
-            .is_ok_and(|ip| ip.is_loopback() || ip.is_unspecified());
-    if !own {
+    if !itself(&name) {
         return None;
     }
     let start = url.find("://")? + 3;

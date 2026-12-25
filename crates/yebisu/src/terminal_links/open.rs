@@ -162,9 +162,10 @@ impl Smoke {
     /// Opens the address of a link in a mod's text, with the checks and the
     /// status line of a link in a pane.
     pub(crate) fn open_mod_link(&mut self, url: &str, cx: &mut Context<Self>) {
-        match plain::web(url) {
-            Some(url) => self.open_web_link(&url, None, cx),
-            None => self.refuse_link(&Refusal::Malformed),
+        match plain::web(url).map(plain::target) {
+            Some(Target::Web(url)) => self.open_web_link(&url, None, cx),
+            Some(Target::Refused(refusal)) => self.refuse_link(&refusal),
+            Some(Target::Terminal(_)) | None => self.refuse_link(&Refusal::Malformed),
         }
     }
 
