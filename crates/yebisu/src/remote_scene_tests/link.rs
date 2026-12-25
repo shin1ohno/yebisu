@@ -336,7 +336,12 @@ fn a_window_that_has_stopped_says_so_and_can_be_started_again() -> Outcome {
     assert!(!dimmed(&mut stage));
 
     stop(&mut stage)?;
+    let connection = |this: &RemoteSurface| Some(this.link.as_ref()?.uplink()?.connection());
+    let before = stage.read(connection);
+    assert!(before.is_some());
     click(&mut stage, "remote-retry")?;
+    // At once, not when the silent host is given up.
+    assert_ne!(stage.read(connection), before);
     stage.host = support::arrival(&stage.hosts)?;
     stage.host.greet()?;
     stage.show(1, 3, Notes::default())?;

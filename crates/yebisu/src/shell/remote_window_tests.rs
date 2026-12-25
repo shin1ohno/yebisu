@@ -186,11 +186,15 @@ fn the_terminal_hears_nothing_while_a_remote_window_is_open() -> Outcome {
     app.letter("a");
     app.typed_until("a")?;
 
+    let fenced = |app: &mut App| app.act(|this, _, _| this.terminal.input.requires_gesture());
+    assert!(!fenced(&mut app));
     let mut host = app.open()?;
     assert_eq!(
         app.act(|this, _, _| (this.key_owner(), this.terminal_owns_text_input())),
         (KeyOwner::RemoteWindow, false)
     );
+    // What was half typed there is over, and a late end of it is refused.
+    assert!(fenced(&mut app));
     app.typed();
     app.letter("b");
     app.cx.simulate_keystrokes("ctrl-c enter");
@@ -312,6 +316,8 @@ fn zoom_and_settings_keys_go_to_the_host() -> Outcome {
     let mut cx = TestAppContext::single();
     let mut app = App::new(&mut cx)?;
     let mut host = app.open()?;
+    // With this option yebisu listens for Settings' key before anything else.
+    app.act(|this, _, _| this.actions.herdr_prefix = true);
     for key in ["=", "-", ","] {
         app.cx.simulate_keystrokes(&format!("cmd-{key}"));
         let heard = loop {
