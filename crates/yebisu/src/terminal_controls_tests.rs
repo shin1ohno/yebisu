@@ -6,9 +6,8 @@
 use crate::{
     app::Smoke,
     core_mock::{self, paste::Probe, transport::Control},
-    terminal_input::GeneratedInput,
 };
-use gpui::{ClipboardItem, Entity, TestAppContext};
+use gpui::{ClipboardItem, Context, Entity, TestAppContext};
 use sheprd_client::{
     ClientEvent,
     protocol::{ClientMessage, ClientPaneInputEvent},
@@ -19,14 +18,18 @@ use std::{
 };
 
 #[track_caller]
-fn wait(view: &Entity<Smoke>, cx: &mut TestAppContext, mut ready: impl FnMut(&mut Smoke) -> bool) {
+fn wait(
+    view: &Entity<Smoke>,
+    cx: &mut TestAppContext,
+    mut ready: impl FnMut(&mut Smoke, &mut Context<Smoke>) -> bool,
+) {
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         crate::core::paste_test_support::pump();
         cx.run_until_parked();
         if view.update(cx, |this, cx| {
             this.poll_terminal(cx);
-            ready(this)
+            ready(this, cx)
         }) {
             return;
         }
@@ -43,10 +46,10 @@ fn link_peer(view: &Entity<Smoke>, cx: &mut TestAppContext) -> Receiver<ClientMe
         let generation = this.terminal.link.reset();
         this.terminal.link.install(generation, Ok(client));
     });
-    wait(view, cx, |this| {
+    wait(view, cx, |this, cx| {
         this.terminal.size = None;
-        this.refresh_terminal_input();
-        this.terminal.input.ready && this.terminal.link.inbox.try_lock().is_ok()
+        this.sync_input(None, cx);
+        this.typing_is_live() && this.terminal.link.inbox.try_lock().is_ok()
     });
     receipts
 }
@@ -54,14 +57,14 @@ fn link_peer(view: &Entity<Smoke>, cx: &mut TestAppContext) -> Receiver<ClientMe
 /// The UI observes a ready target on the frame before the gesture. A draw
 /// resizes the request to the test window, which the fixture surface does
 /// not match, so observe it in the same update that sends.
-fn observe_ready_target(this: &mut Smoke) {
+fn observe_ready_target(this: &mut Smoke, cx: &mut Context<Smoke>) {
     this.terminal.size = None;
-    this.refresh_terminal_input();
+    this.sync_input(None, cx);
     this.sync_handoff();
     assert!(
-        this.terminal.input.ready && this.handoff.stamp.is_some(),
+        this.typing_is_live() && this.handoff.stamp.is_some(),
         "no ready target before the gesture: destination={:?}",
-        this.terminal.input.destination
+        this.terminal.destination()
     );
 }
 
@@ -111,23 +114,17 @@ fn before_barrier(receipts: &Receiver<ClientMessage>, label: &str) -> Vec<Client
 fn input_sent_while_the_reader_publishes_stays_ahead_of_a_later_request(cx: &mut TestAppContext) {
     let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
     let receipts = link_peer(&view, cx);
-    view.update(cx, |this, _| {
-        observe_ready_target(this);
+    view.update(cx, |this, cx| {
+        observe_ready_target(this, cx);
         let inbox = this.terminal.link.inbox.clone();
         // The reader holds the mailbox while it applies an event, as it did
         // with the scroll surface for the previous barrier on the Mac mini.
         let publishing = inbox.lock().unwrap();
-        let destination = this.terminal.input.destination.clone().unwrap();
-        this.send_terminal(GeneratedInput {
-            destination: destination.clone(),
-            event: ClientPaneInputEvent::TextCommit("typed".into()),
-        });
+        let destination = this.terminal.destination().clone().unwrap();
+        this.type_text("typed", cx);
         barrier(this, &destination.boot, "after-typed");
         drop(publishing);
-        assert!(
-            this.terminal.input.ready,
-            "a busy mailbox made input unready"
-        );
+        assert!(this.typing_is_live(), "a busy mailbox made input unready");
         assert!(
             !this.terminal.live.status.contains("input discarded"),
             "{}",
@@ -145,31 +142,21 @@ fn input_sent_while_the_reader_publishes_stays_ahead_of_a_later_request(cx: &mut
 fn a_target_change_published_during_contention_still_discards_input(cx: &mut TestAppContext) {
     let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
     let receipts = link_peer(&view, cx);
-    view.update(cx, |this, _| {
-        observe_ready_target(this);
+    view.update(cx, |this, cx| {
+        observe_ready_target(this, cx);
         let inbox = this.terminal.link.inbox.clone();
         let mut publishing = inbox.lock().unwrap();
-        let destination = this.terminal.input.destination.clone().unwrap();
+        let destination = this.terminal.destination().clone().unwrap();
         // The reader completes a publication that ends this destination and
         // keeps the mailbox; the UI has not observed the change.
         publishing.apply(ClientEvent::Disconnected {
             reason: "test".into(),
             ssh: None,
         });
-        this.send_terminal(GeneratedInput {
-            destination: destination.clone(),
-            event: ClientPaneInputEvent::TextCommit("stale".into()),
-        });
+        this.type_text("stale", cx);
         barrier(this, &destination.boot, "after-stale");
         drop(publishing);
-        assert!(
-            this.terminal
-                .live
-                .status
-                .ends_with("Input target changed; input discarded"),
-            "{}",
-            this.terminal.live.status
-        );
+        assert!(this.actions.key_status.is_some(), "nobody was told");
     });
     assert_eq!(
         before_barrier(&receipts, "after-stale"),
@@ -184,38 +171,38 @@ fn paste_during_a_core_publication_is_admitted(cx: &mut TestAppContext) {
     let probe = Probe::default();
     let (backend, _) = core_mock::controlled(probe.clone(), Control::default()).unwrap();
     view.update(cx, |this, cx| {
-        this.setup_input.text = "l14-host".into();
+        this.setup_target = "l14-host".into();
         this.terminal.open = false;
         this.connect_core_using(cx, move |_| Ok(backend));
     });
     // The UI observed the target on an earlier frame, as rendering does.
-    wait(&view, cx, |this| {
+    wait(&view, cx, |this, cx| {
         this.terminal.size = None;
-        this.refresh_terminal_input();
+        this.sync_input(None, cx);
         this.sync_handoff();
         this.terminal.live.connected
-            && this.terminal.input.ready
+            && this.typing_is_live()
             && this.handoff.stamp.is_some()
             && this.terminal.link.inbox.try_lock().is_ok()
     });
     cx.write_to_clipboard(ClipboardItem::new_string("l14-paste".into()));
     let (reads, status) = view.update(cx, |this, cx| {
-        observe_ready_target(this);
+        observe_ready_target(this, cx);
         let inbox = this.terminal.link.inbox.clone();
         // The core worker holds the mailbox while it publishes an echo
         // (core/worker.rs), which start_paste used to read as "frame pending".
         let publishing = inbox.lock().unwrap();
-        let before = this.handoff.clipboard_reads;
+        let before = this.input_port.pastes.clipboard_reads;
         this.start_paste(false, cx);
         drop(publishing);
         (
-            this.handoff.clipboard_reads - before,
+            this.input_port.pastes.clipboard_reads - before,
             this.terminal.live.status.clone(),
         )
     });
     assert_eq!(reads, 1, "paste refused during a publication: {status}");
     assert!(!status.contains("Paste refused"), "{status}");
-    wait(&view, cx, |_| {
+    wait(&view, cx, |_, _| {
         probe
             .lock()
             .inputs

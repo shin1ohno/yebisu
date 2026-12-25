@@ -199,7 +199,7 @@ impl Smoke {
                         crate::qa_ax::ids::TAB_MENU_CLOSE,
                         "Close tab",
                     ))
-                    .on_click(cx.listener(move |this, _, window, cx| {
+                    .on_click(cx.listener(move |this, _, _, cx| {
                         this.shell.rename.tab_menu = None;
                         let result = if close.core {
                             this.core_tab_action(&close.host, close.generation, &close.id, true)
@@ -214,7 +214,6 @@ impl Smoke {
                         if let Err(error) = result {
                             this.terminal.live.status = error.to_string();
                         }
-                        window.dismiss_virtual_keyboard();
                         cx.notify();
                     })),
             );

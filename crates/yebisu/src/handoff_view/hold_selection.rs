@@ -111,20 +111,17 @@ impl Smoke {
         // The menu the hold showed offered nothing for this range.
         self.edit_menu.gesture = None;
         self.dismiss_edit_menu(window);
-        self.input_transition(|this| {
-            this.handoff.cancel();
-            this.handoff.passive_highlight = false;
-            this.handoff.tap_to_type = false;
-            this.terminal.input.detach();
-            this.terminal_focus.focus(window, cx);
-            this.handoff.selection = Some(Selection {
-                frame: Arc::new(frame),
-                anchor: held,
-                end,
-                dragging: true,
-            });
-            this.handoff.hold = Some(Hold::Selecting);
+        self.handoff.cancel();
+        self.handoff.passive_highlight = false;
+        self.handoff.tap_to_type = false;
+        self.input_port.focus.focus(window, cx);
+        self.handoff.selection = Some(Selection {
+            frame: Arc::new(frame),
+            anchor: held,
+            end,
+            dragging: true,
         });
+        self.handoff.hold = Some(Hold::Selecting);
         cx.notify();
     }
 

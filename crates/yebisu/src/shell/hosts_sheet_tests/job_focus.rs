@@ -1,28 +1,28 @@
-//! YT-13 (docs/ssh-options.md): a job started from the Add host sheet leaves
-//! no sheet field with the text focus, and its reply gives none back
-//! (`shell/hosts_sheet/job_focus.rs`). A field that took text before a job
-//! and again after its reply made herdr-uikit resign and then take back its
-//! text view; on an iPad UIKit crashed while taking it back. NC:
-//! `JobKeepsFocus` leaves the focus where it was, and the rows fail.
+//! YT-13 (docs/ssh-options.md): a job started from the Add host sheet and
+//! its reply make no text input come or go. A field that took text before a
+//! job and again after its reply made herdr-uikit resign and then take back
+//! its text view; on an iPad UIKit crashed while taking it back. Now the
+//! field keeps the cursor, refuses text while the job runs and takes it
+//! again after the reply, and UIKit's text view is wanted all along.
 use super::*;
 use crate::{
-    hosts::{
-        SavedHosts,
-        mutants::{self, Mutant},
+    hosts::SavedHosts,
+    input_port::{
+        tests::support::{insert, retype, tap},
+        world::field,
     },
     setup::Reply,
     shell::hosts_sheet::jump_lines_view::LineError,
 };
-use gpui::{EntityInputHandler, Modifiers, px, size};
+use gpui::{EntityInputHandler, px, size};
 use herdr_ssh::PermitSet;
 use sheprd_client::ssh::{HostKeyFingerprint, NewHostKey};
 use std::path::PathBuf;
+use yebisu_input::FieldId;
 
 /// The owner's host and jump when the iPad crashed.
 const TARGET: &str = "sh1@claude.local:2222";
 const JUMP: &str = "sh1@work-pro.home.local";
-
-type Row = Result<(), String>;
 
 /// An iPad-sized window whose one saved host is `JUMP`, with the Add host
 /// sheet open on `TARGET`.
@@ -63,184 +63,108 @@ fn pending_key() -> NewHostKey {
     )
 }
 
-/// Types `text` into the SSH options field and draws a frame.
-fn type_options(view: &Entity<Smoke>, cx: &mut VisualTestContext, text: &str) -> Row {
-    let field = view
-        .update(cx, |this, _| this.shell.hosts_sheet.options.clone())
-        .ok_or("the SSH options field is drawn")?;
-    cx.update(|window, cx| {
-        field.update(cx, |field, _| field.set_text(text.to_owned()));
-        window.refresh();
-    });
-    cx.run_until_parked();
-    Ok(())
-}
-
-/// Taps the element drawn with `selector`, as a finger does.
-fn tap(cx: &mut VisualTestContext, selector: &'static str) -> Row {
-    let bounds = cx
-        .debug_bounds(selector)
-        .ok_or_else(|| format!("{selector} is drawn"))?;
-    cx.simulate_click(bounds.center(), Modifiers::none());
-    Ok(())
-}
-
-/// The sheet field that holds the window focus and takes typed text: the
-/// one GPUI reports to herdr-uikit as its text input.
-fn text_owner(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> Option<&'static str> {
+/// What GPUI would tell herdr-uikit in this frame: whether a text input is
+/// wanted, and the field that takes what is typed.
+fn text_input(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> (bool, Option<FieldId>) {
     cx.update(|window, cx| {
         view.update(cx, |this, cx| {
-            let options = this.shell.hosts_sheet.options.clone();
-            let name = this.shell.hosts_sheet.name.clone();
-            if this.focus.is_focused(window) && this.accepts_text_input(window, cx) {
-                Some("host")
-            } else if options.is_some_and(|field| field.read(cx).active(window)) {
-                Some("options")
-            } else if name.is_some_and(|field| field.read(cx).active(window)) {
-                Some("name")
-            } else {
-                None
-            }
+            this.sync_input(Some(window), cx);
+            let taking = [field::HOST, field::HOST_OPTIONS, field::HOST_NAME]
+                .into_iter()
+                .find(|id| this.field_takes_text(*id));
+            (this.accepts_text_input(window, cx), taking)
         })
     })
 }
 
-/// The typed host and options can be scanned, so a Scan tap starts a job.
-fn ready_to_scan(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> Row {
-    let flow = view.update(cx, |this, _| {
-        let session = this.shell.hosts_sheet.add.as_ref()?;
-        Some((session.flow.can_scan(), session.flow.options.qa_code()))
-    });
-    match flow {
-        Some((true, _)) => Ok(()),
-        Some((false, options)) => Err(format!("Scan is not ready: options {options}")),
-        None => Err("the Add host sheet is open".into()),
-    }
-}
-
 /// The job ran and its reply arrived: host tests answer every job with
 /// "native setup is unavailable" (`setup.rs` `execute`).
-fn answered(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> Row {
+#[track_caller]
+fn answered(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
     let (busy, status) = view.update(cx, |this, _| (this.setup.busy, this.setup.status.clone()));
-    if busy || !status.contains("native setup is unavailable") {
-        return Err(format!("no reply: busy={busy}, status={status:?}"));
-    }
-    Ok(())
+    assert!(
+        !busy && status.contains("native setup is unavailable"),
+        "no reply: busy={busy}, status={status:?}"
+    );
 }
 
-/// The text owners seen frame by frame are `expected`.
-fn frames(seen: Vec<Option<&'static str>>, expected: &[Option<&'static str>]) -> Row {
-    if seen.as_slice() == expected {
-        Ok(())
-    } else {
-        Err(format!("text owner per frame: {seen:?}"))
-    }
-}
-
-/// 13a, the owner's steps: the host and `-J` typed, then Scan tapped.
-fn row_13a(cx: &mut TestAppContext) -> Row {
+/// 13a, the owner's steps: the host and `-J` typed, then Scan tapped. What
+/// is typed after the reply goes on in the same field.
+#[gpui::test]
+fn yt_13a_scan_from_the_ssh_options_field_keeps_the_cursor_there(cx: &mut TestAppContext) {
     let (view, cx) = add_host_window(cx);
-    type_options(&view, cx, &format!("-J {JUMP}"))?;
-    ready_to_scan(&view, cx)?;
-    tap(cx, "host-options-field")?;
-    let before = text_owner(&view, cx);
+    retype(&view, cx, "host-options-field", &format!("-J {JUMP}"));
+    let ready = view.update(cx, |this, _| {
+        let session = this.shell.hosts_sheet.add.as_ref();
+        session.is_some_and(|session| session.flow.can_scan())
+    });
+    assert!(ready, "the typed host and options can be scanned");
+    assert_eq!(text_input(&view, cx), (true, Some(field::HOST_OPTIONS)));
     // The tap runs the scan to its reply (host tests park after each event).
-    tap(cx, "host-scan")?;
-    answered(&view, cx)?;
-    frames(
-        vec![before, text_owner(&view, cx)],
-        &[Some("options"), None],
-    )
+    tap(cx, "host-scan");
+    answered(&view, cx);
+    assert_eq!(text_input(&view, cx), (true, Some(field::HOST_OPTIONS)));
+    insert(&view, cx, "2");
+    view.read_with(cx, |this, _| {
+        assert_eq!(
+            this.field_text(field::HOST_OPTIONS),
+            Some(format!("-J {JUMP}2").as_str())
+        );
+    });
 }
 
 /// 13b: Scan from the Host field, seen in the frame that shows the job too.
-fn row_13b(cx: &mut TestAppContext) -> Row {
+/// What is typed while it runs is refused aloud, for the job reads the host.
+#[gpui::test]
+fn yt_13b_a_field_refuses_text_while_a_job_reads_it(cx: &mut TestAppContext) {
     let (view, cx) = add_host_window(cx);
-    tap(cx, "target-field")?;
-    let before = text_owner(&view, cx);
+    tap(cx, "target-field");
+    assert_eq!(text_input(&view, cx), (true, Some(field::HOST)));
     view.update(cx, |this, cx| this.hosts_scan(cx));
-    let during = text_owner(&view, cx);
+    assert_eq!(text_input(&view, cx), (true, None), "during the job");
+    cx.update(|window, cx| {
+        view.update(cx, |this, cx| {
+            assert!(this.setup.busy, "fixture: the job runs");
+            this.replace_text_in_range(None, "x", window, cx);
+            assert_eq!(this.field_text(field::HOST), Some(TARGET));
+            assert!(this.actions.key_status.is_some(), "refused in silence");
+        })
+    });
     cx.run_until_parked();
-    answered(&view, cx)?;
-    let after = text_owner(&view, cx);
-    frames(vec![before, during, after], &[Some("host"), None, None])
+    answered(&view, cx);
+    assert_eq!(text_input(&view, cx), (true, Some(field::HOST)));
 }
 
+/// 13c: a tap on another field while the job runs moves the cursor there.
+/// It takes text when the reply is in, without another tap.
 #[gpui::test]
-fn yt_13a_scan_from_the_ssh_options_field_gives_no_text_focus_back(cx: &mut TestAppContext) {
-    assert_eq!(row_13a(cx), Ok(()));
-}
-
-#[gpui::test]
-fn yt_13a_nc_a_field_that_keeps_the_focus_takes_text_again_at_the_reply(cx: &mut TestAppContext) {
-    assert_eq!(
-        mutants::with(Mutant::JobKeepsFocus, || row_13a(cx)),
-        Err(r#"text owner per frame: [Some("options"), Some("options")]"#.into())
-    );
-}
-
-#[gpui::test]
-fn yt_13b_scan_from_the_host_field_takes_the_focus_while_it_runs(cx: &mut TestAppContext) {
-    assert_eq!(row_13b(cx), Ok(()));
-}
-
-#[gpui::test]
-fn yt_13b_nc_the_host_field_stops_and_starts_taking_text(cx: &mut TestAppContext) {
-    // FocusLost when the job starts, FocusGained at its reply: the round trip
-    // that crashed on the iPad.
-    assert_eq!(
-        mutants::with(Mutant::JobKeepsFocus, || row_13b(cx)),
-        Err(r#"text owner per frame: [Some("host"), None, Some("host")]"#.into())
-    );
-}
-
-/// 13c: a field focused while the job runs (a tap, or Hosts handing the keys
-/// to the sheet) does not hold the focus at the reply either.
-#[gpui::test]
-fn yt_13c_a_field_focused_while_the_job_runs_does_not_keep_the_focus(cx: &mut TestAppContext) {
+fn yt_13c_a_field_tapped_while_the_job_runs_takes_text_after_it(cx: &mut TestAppContext) {
     let (view, cx) = add_host_window(cx);
+    tap(cx, "target-field");
     view.update(cx, |this, cx| this.hosts_scan(cx));
-    cx.update(|window, cx| view.update(cx, |this, cx| this.focus.focus(window, cx)));
-    let during = text_owner(&view, cx);
+    cx.update(|window, cx| {
+        view.update(cx, |this, cx| {
+            this.focus_field(field::HOST_NAME, window, cx);
+        })
+    });
+    assert_eq!(text_input(&view, cx), (true, None), "during the job");
     cx.run_until_parked();
-    assert_eq!(answered(&view, cx), Ok(()));
-    assert_eq!(
-        frames(vec![during, text_owner(&view, cx)], &[None, None]),
-        Ok(())
-    );
+    answered(&view, cx);
+    assert_eq!(text_input(&view, cx), (true, Some(field::HOST_NAME)));
 }
 
-/// 13d: after the reply a tap gives a field the focus and the text again.
+/// 13e: Trust and its reply leave the text input as Scan does. A host that
+/// is being trusted keeps the cursor in its field.
 #[gpui::test]
-fn yt_13d_after_the_reply_a_tap_takes_a_field_again(cx: &mut TestAppContext) {
-    let (view, cx) = add_host_window(cx);
-    assert_eq!(tap(cx, "target-field"), Ok(()));
-    view.update(cx, |this, cx| this.hosts_scan(cx));
-    cx.run_until_parked();
-    assert_eq!(answered(&view, cx), Ok(()));
-    assert_eq!(text_owner(&view, cx), None);
-    assert_eq!(tap(cx, "target-field"), Ok(()));
-    assert_eq!(text_owner(&view, cx), Some("host"));
-    assert_eq!(tap(cx, "host-options-field"), Ok(()));
-    assert_eq!(text_owner(&view, cx), Some("options"));
-}
-
-/// 13e: Trust releases the focus as Scan does.
-#[gpui::test]
-fn yt_13e_trust_releases_the_focus_too(cx: &mut TestAppContext) {
+fn yt_13e_trust_leaves_the_text_input_alone(cx: &mut TestAppContext) {
     let (view, cx) = window(cx);
     let compare = |this: &mut Smoke| {
         this.shell.hosts_sheet.add = Some(comparing());
-        this.setup_input.set_text(HOST.into());
+        this.set_host_text(HOST);
         this.setup.pending = Some((HOST.into(), pending_key()));
     };
-    cx.update(|window, cx| {
-        view.update(cx, |this, cx| {
-            compare(this);
-            this.focus.focus(window, cx);
-        })
-    });
-    let before = text_owner(&view, cx);
+    view.update(cx, |this, _| compare(this));
+    let (before, _) = text_input(&view, cx);
     let started = view.update(cx, |this, cx| {
         // The same session again: Trust starts from what the test set.
         compare(this);
@@ -248,26 +172,24 @@ fn yt_13e_trust_releases_the_focus_too(cx: &mut TestAppContext) {
         this.setup.busy
     });
     assert!(started, "the Trust job started");
-    let during = text_owner(&view, cx);
+    assert_eq!(text_input(&view, cx), (before, None), "during the job");
     cx.run_until_parked();
-    assert_eq!(answered(&view, cx), Ok(()));
-    let seen = vec![before, during, text_owner(&view, cx)];
-    assert_eq!(frames(seen, &[Some("host"), None, None]), Ok(()));
+    answered(&view, cx);
+    assert_eq!(text_input(&view, cx).0, before, "after the reply");
 }
 
-/// 13e: Sign in on a saved host (Open) releases the focus as Scan does.
+/// 13e: Sign in on a saved host (Open) has no field to type in: no text
+/// input is wanted before, during or after the job.
 #[gpui::test]
-fn yt_13e_sign_in_releases_the_focus_too(cx: &mut TestAppContext) {
+fn yt_13e_sign_in_wants_no_text_input(cx: &mut TestAppContext) {
     let (view, cx) = window(cx);
-    cx.update(|window, cx| view.update(cx, |this, cx| this.focus.focus(window, cx)));
     let started = view.update(cx, |this, cx| {
         this.hosts_open_add(SheetMode::Open, HOST, cx);
         this.setup.busy
     });
     assert!(started, "the sign-in job started");
-    let during = text_owner(&view, cx);
+    assert_eq!(text_input(&view, cx), (false, None), "during the job");
     cx.run_until_parked();
-    assert_eq!(answered(&view, cx), Ok(()));
-    let seen = vec![during, text_owner(&view, cx)];
-    assert_eq!(frames(seen, &[None, None]), Ok(()));
+    answered(&view, cx);
+    assert_eq!(text_input(&view, cx), (false, None));
 }

@@ -23,7 +23,7 @@ fn is_hangul(char: char) -> bool {
 }
 
 /// The syllables of a word that are kept to read back.
-const WORD: usize = 32;
+pub(crate) const WORD: usize = 32;
 
 /// The bytes that `one` and `other` begin with alike.
 fn common(one: &str, other: &str) -> usize {
@@ -166,12 +166,18 @@ impl<T: Clone + PartialEq> Core<T> {
         }
     }
 
+    /// How many syllables of a word stay to read back. A search that is to
+    /// come to an end takes few.
+    pub fn keep_syllables(&mut self, word: usize) {
+        self.word = word.max(2);
+    }
+
     /// Text without a space can go on for ever. UIKit does not miss what is
     /// forgotten at the front (F49).
     fn forget_front(&mut self) {
         let chars = self.given.chars().count();
-        if chars > WORD
-            && let Some((at, _)) = self.given.char_indices().nth(chars - WORD / 2)
+        if chars > self.word
+            && let Some((at, _)) = self.given.char_indices().nth(chars - self.word / 2)
         {
             let rest = self.terminal.text()[at..].to_owned();
             self.terminal.set_text(&rest);

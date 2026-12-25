@@ -4,7 +4,7 @@
 //! frame"), which ended every Simulator check that shrinks the terminal under
 //! 15 rows: an iPad mini in landscape with a docked keyboard (#265, #276).
 
-use sheprd_client::protocol::FrameData;
+use sheprd_client::protocol::{CellData, FrameData};
 
 /// Moves `frame`'s cursor onto its last column and row when it lies beyond
 /// them.
@@ -14,6 +14,29 @@ pub(super) fn keep_cursor(frame: &mut FrameData) {
         cursor.x = cursor.x.min(cols.saturating_sub(1));
         cursor.y = cursor.y.min(rows.saturating_sub(1));
     }
+}
+
+/// The frame at `cols` x `rows`, its cells kept where they fit, its cursor on it.
+pub(super) fn resize_frame(frame: &mut FrameData, cols: u16, rows: u16) {
+    let old = frame.clone();
+    frame.width = cols;
+    frame.height = rows;
+    let blank = CellData {
+        symbol: " ".into(),
+        fg: 0,
+        bg: 0,
+        modifier: 0,
+        skip: false,
+        hyperlink: None,
+    };
+    frame.cells = vec![blank; usize::from(cols) * usize::from(rows)];
+    for y in 0..old.height.min(rows) {
+        for x in 0..old.width.min(cols) {
+            frame.cells[usize::from(y) * usize::from(cols) + usize::from(x)] =
+                old.cells[usize::from(y) * usize::from(old.width) + usize::from(x)].clone();
+        }
+    }
+    keep_cursor(frame);
 }
 
 #[cfg(test)]

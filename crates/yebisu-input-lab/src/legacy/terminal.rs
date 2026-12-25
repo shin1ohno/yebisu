@@ -69,10 +69,13 @@ pub(super) fn key_input(stroke: &Stroke, repeat: bool) -> Option<Item> {
     if stroke.mods.has(Mods::COMMAND) {
         return None;
     }
+    let function = stroke.key.strip_prefix('f');
     let named = matches!(
         stroke.key.as_str(),
         "enter" | "backspace" | "escape" | "tab" | "up" | "down" | "left" | "right" | "delete"
-    );
+    ) || function
+        .and_then(|number| number.parse::<u8>().ok())
+        .is_some_and(|number| (1..=24).contains(&number));
     let control = stroke.mods.has(Mods::CONTROL)
         && (stroke.key == "space" || stroke.key.chars().count() == 1);
     (named || control).then(|| {

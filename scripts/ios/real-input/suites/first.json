@@ -8,7 +8,7 @@
       "about": "Japanese: type the readings of a word, commit it with Return.",
       "language": "ja",
       "surface": "terminal",
-      "steps": ["type:nihon", "press:return", "lift:return"],
+      "steps": ["type:nihonn", "press:return", "lift:return"],
       "expect": {"terminals": {"A": ["にほん"]}}
     },
     {

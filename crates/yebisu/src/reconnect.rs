@@ -75,8 +75,9 @@ impl Smoke {
         // since `lifecycle_inner` returns early while suspended.
         if phase != AppLifecyclePhase::Active && phase != AppLifecyclePhase::Foreground {
             self.abort_touch_selection(cx);
+            self.release_held_keys(cx);
         }
-        self.input_transition(|this| this.lifecycle_inner(phase, connections, cx));
+        self.lifecycle_inner(phase, connections, cx);
         // Outside `lifecycle_inner`: its early return for a second Background
         // or a Disconnected while already suspended must not skip the flush.
         self.flush_before_suspension(phase);

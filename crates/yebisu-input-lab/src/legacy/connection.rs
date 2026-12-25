@@ -80,6 +80,8 @@ impl Handoff {
 impl Legacy {
     /// Something the person or the host did.
     pub(super) fn change(&mut self, step: Step, w: &mut World<'_>) {
+        self.resized = w.app.waiting && (self.resized || step == Step::Resize);
+        self.hear(step);
         match step {
             Step::TapOpen(surface) => self.open_surface(surface, w),
             Step::TapClose => self.close_surface(w),
@@ -101,10 +103,26 @@ impl Legacy {
         }
     }
 
+    /// What the host said last names one pane, or leaves the old one.
+    fn hear(&mut self, step: Step) {
+        let view = self.view_mut();
+        match step {
+            Step::AnswerEarly => view.behind = view.behind.or(view.published),
+            Step::Answer
+            | Step::RemoteFocus(_)
+            | Step::Popup
+            | Step::PopupGone
+            | Step::Frame
+            | Step::Drop
+            | Step::Redial => view.behind = None,
+            _ => {}
+        }
+    }
+
     /// The reader's side (live.rs:61-200): the epoch moves whenever the
     /// destination it names changes, also to none and back.
     pub(super) fn publish(&mut self, app: &App) {
-        let front = app.front();
+        let front = self.front(app);
         let view = self.view_mut();
         if view.published != front {
             view.published = front;
@@ -116,7 +134,7 @@ impl Legacy {
     /// terminal_input.rs:173-179: whether the frame has the size asked for.
     fn sync_view(&mut self, app: &App) {
         let next = self.destination(app);
-        let sized = !(self.view().sized && self.view().asked && app.waiting);
+        let sized = !(self.view().sized && self.view().asked && self.resized);
         // Live::keyboard_report_all, cleared by a disconnect (live.rs:151).
         let report_all = app.report_all && app.link == Link::Up;
         self.input_mut().sync(next, sized, report_all);
@@ -250,6 +268,8 @@ impl Legacy {
             this.input_mut().detach();
             let view = this.view_mut();
             view.sized = false;
+            // The lab comes back to the first tab, with its frame.
+            view.behind = None;
             view.needs_focus = true;
             view.restore_keys = true;
             this.selection = this.selection.saturating_add(1);

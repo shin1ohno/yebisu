@@ -607,8 +607,8 @@ goes away at the end of Wave 3.
   `frame_layout` and the sidebar header filter slot; H owns the Herdr 2 arm of
   `render_sidebar_column`. In PR 77 the filter field takes no keyboard focus
   (owner decision 2026-11-19, after review rounds G1, H1, SF1/S1 and F1); since
-  #138 the magnifier opens herdr-uikit's native search panel (`shell/search.rs`),
-  whose UIKit field owns keys and composition while it is up.
+  #138 the magnifier opens a search panel (`shell/search.rs`), whose field is one
+  of the input core's (`docs/input-core.md`).
 
 ## 9. Design fidelity plan, Wave 1 (2026-11-20)
 

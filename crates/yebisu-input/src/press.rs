@@ -236,11 +236,16 @@ impl<T: Clone + PartialEq> Core<T> {
             && (self.left.is_some()
                 || self.leaving.is_some()
                 || self.ending.is_some()
-                || self.settled.is_some())
+                // One that UIKit ended itself it does not go on with.
+                || self.settled.as_ref().is_some_and(|settled| !settled.echo))
     }
 
     fn await_text(&mut self, accent: Option<String>, dead: bool) {
         self.busy = true;
+        if self.world.options.arrival != Arrival::AnyTime {
+            // The accents of several dead keys come with the last of them.
+            self.awaited.retain(|one| !(dead && one.dead));
+        }
         self.awaited.push_back(Awaited {
             place: self.place.clone(),
             accent,

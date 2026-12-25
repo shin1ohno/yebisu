@@ -54,6 +54,7 @@ enum QAIds {
     static let offlineDocSecond = "qa.sidebar.offline-doc-second"
     // Issue #143 rename in place (SmokeQA+Rename.swift).
     static let sidebarCurrentSpace = "qa.sidebar.current-space"
+    static let renameField = "qa.rename.field"
     static let sidebarSpaceRename = "qa.sidebar.space-rename"
     static let sidebarSpaceClose = "qa.sidebar.space-close"
     static let sidebarSpaceCloseConfirm = "qa.sidebar.space-close-confirm"
@@ -181,6 +182,10 @@ enum QAIds {
     static let sidebarHostAlpha = "qa.sidebar.host.qa-alpha"
     static let sidebarHostBeta = "qa.sidebar.host.qa-beta"
     static let sidebarSearch = "qa.sidebar.search"
+    static let searchField = "qa.search.field"
+    static let searchCancel = "qa.search.cancel"
+    static let searchClear = "qa.search.clear"
+    static let searchRowFirst = "qa.search.row-first"
     static let sidebarFilterClear = "qa.sidebar.filter-clear"
     static let sidebarHostForwardQA = "qa.sidebar.host.forward-qa"
     static let forwardField = "qa.forward.field"

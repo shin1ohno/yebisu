@@ -28,7 +28,8 @@ import suite as suites  # noqa: E402
 
 def chosen(scenarios, only):
     parts = [part for part in only.split(",") if part]
-    return [entry for entry in scenarios if not parts or any(part in entry["id"] for part in parts)]
+    found = [entry for entry in scenarios if not parts or any(part in entry["id"] for part in parts)]
+    return sorted(found, key=lambda entry: not suites.by_touch(entry))
 
 
 class Report:

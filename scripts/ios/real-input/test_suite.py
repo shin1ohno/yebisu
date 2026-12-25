@@ -6,6 +6,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import layouts  # noqa: E402
 import play  # noqa: E402
+import run  # noqa: E402
 import suite  # noqa: E402
 
 
@@ -38,6 +39,8 @@ class SuiteTest(unittest.TestCase):
                 ("a composition ends by a key", {"steps": ["accept"]}),
                 ("no key 'nothing' on the en keyboard", {"steps": ["press:nothing"]}),
                 ("the en keyboard has no key for に", {"steps": ["type:に"]}),
+                ("one scenario uses either", {"steps": ["soft:a", "type:a"]}),
+                ("the en software keyboard has no key for さ", {"steps": ["soft:さ"]}),
                 ("no shortcut opens 'rename'", {"steps": ["press:open:rename"]}),
                 ("takes nothing after it", {"steps": ["drop:now"]}),
                 ("needs `\"host\": \"herdr1\"`", {"steps": ["open:find"]}),
@@ -58,10 +61,15 @@ class SuiteTest(unittest.TestCase):
         self.assertEqual(set(layouts.SOURCES), set(layouts.TABLES))
 
 
+    def test_the_software_keyboard_is_played_first(self):
+        entries = [{"id": "b", "steps": ["type:a"]}, {"id": "a", "steps": [{"field": "find:0"}, "soft:a"]}]
+        self.assertEqual([entry["id"] for entry in run.chosen(entries, "")], ["a", "b"])
+
+
 class LayoutTest(unittest.TestCase):
     def test_the_character_on_the_cap_finds_the_key(self):
         for language, character, key in (("ko", "ㅎ", ("g", False)), ("ko", "ㅆ", ("t", True)),
-                                         ("zh-zhuyin", "ㄋ", ("s", False)), ("ja-kana", "に", ("i", False)),
+                                         ("zh-zhuyin", "ㄋ", ("s", False)), ("ja-kana", "k", ("k", False)),
                                          ("fr", "q", ("a", False)), ("fr", "^", ("[", False)),
                                          ("fr", "1", ("1", True)), ("en", "?", ("/", True)), ("ja", "n", ("n", False))):
             self.assertEqual(layouts.key_for(character, language), key, character)

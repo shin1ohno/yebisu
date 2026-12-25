@@ -324,7 +324,7 @@ impl Smoke {
             return Err(crate::Error::Ssh(CLOSE_TARGET_CHANGED.into()));
         }
         match target.kind {
-            HerdrKind::Herdr1 => self.input_transition(|this| this.close_workspace(target))?,
+            HerdrKind::Herdr1 => self.close_workspace(target)?,
             HerdrKind::Herdr2 => match self.doc_space(&target.space) {
                 Some(space) => {
                     self.try_core_command(crate::core::Command::CloseDocSpace(space.id))?;
@@ -416,6 +416,8 @@ impl Smoke {
             return Err(crate::Error::Ssh(CLOSE_TARGET_CHANGED.into()));
         }
         let revision = shown.revision;
+        // Closing another space leaves the focus where it is.
+        let moves = shown.focused_workspace_id.as_ref() == Some(&target.space);
         let handle = terminal
             .link
             .handle
@@ -428,16 +430,14 @@ impl Smoke {
                 serde_json::json!({ "workspace_id": target.space }),
             )
             .map_err(|e| crate::Error::Ssh(e.to_string()))?;
-        terminal.navigating = Some(crate::board::Navigation {
+        let navigation = crate::board::Navigation {
             boot: target.boot.clone(),
             revision,
             target: crate::board::Target::Command,
-            request: request.clone(),
-        });
-        terminal.input.detach();
-        live.pending_request = Some(request);
-        live.completed_request = None;
-        live.failed_request = None;
+            request,
+        };
+        let state = (&mut terminal.navigating, &mut terminal.switch);
+        navigation.begin(handle, &mut live, state, moves);
         Ok(())
     }
 

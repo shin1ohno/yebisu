@@ -18,23 +18,18 @@ mod connect_errors;
 pub(crate) mod connect_scan;
 pub(crate) mod delete;
 mod delete_view;
-mod field_paint;
-mod field_selection;
-mod job_focus;
+mod fields;
 mod jump_lines_view;
 pub(crate) mod jump_rows;
-mod name_field;
 #[path = "../nearby/mod.rs"]
 mod nearby;
 mod nearby_view;
 mod options_et;
-mod options_field;
 pub(crate) mod options_summary;
 mod options_view;
 mod view;
 
 pub(crate) use connect_errors::{connect_error, saved_chain};
-pub(crate) use field_paint::FieldPaint;
 
 /// Developer controls live in the Hosts sheet and only in a Simulator build.
 pub(crate) const fn developer_buttons_allowed(ios: bool, simulator: bool) -> bool {
@@ -62,15 +57,12 @@ pub(crate) struct HostsSheetState {
     pub(crate) list_open: bool,
     /// The Add host sheet, when open. It sits over the list.
     pub(crate) add: Option<AddHostSession>,
-    name: Option<gpui::Entity<name_field::NameField>>,
-    /// The SSH options field of the open Add host or Edit host sheet.
-    options: Option<gpui::Entity<options_field::OptionsField>>,
+    /// The open sheet's Name field.
+    name: fields::NameEdit,
     /// The open Edit host sheet's Herdr 2 transport (E2b).
     et: options_et::EtEdit,
     /// The jump hosts' lines the worker made for the open sheet.
     pub(crate) lines: jump_lines_view::LineCache,
-    /// The Host field as last drawn; its text is `Smoke::setup_input`.
-    pub(crate) host_field: FieldPaint,
     nearby: nearby_view::NearbySheet,
     /// The first-run auto-open already happened (it happens once).
     pub(crate) auto_opened: bool,
@@ -95,8 +87,7 @@ impl HostsSheetState {
     pub(crate) fn open_add(&mut self, mode: SheetMode, host: &str) {
         self.delete = None;
         self.swipes.close_all();
-        self.name = None;
-        self.options = None;
+        self.name = fields::NameEdit::default();
         self.et.reset();
         self.lines.forget();
         self.nearby = nearby_view::NearbySheet::default();
@@ -108,8 +99,7 @@ impl HostsSheetState {
         self.add = None;
         self.delete = None;
         self.swipes.close_all();
-        self.name = None;
-        self.options = None;
+        self.name = fields::NameEdit::default();
         self.et.reset();
         self.lines.forget();
         self.nearby = nearby_view::NearbySheet::default();
@@ -210,13 +200,12 @@ impl Smoke {
     pub(crate) fn open_hosts(&mut self, cx: &mut Context<Self>) -> bool {
         self.shell.hosts_sheet.open_list();
         self.shell.hosts_sheet.over_terminal = self.terminal.open;
-        self.hosts_sheet_takes_input();
+        self.actions.palette.retire();
         cx.notify();
         true
     }
 
-    /// The Hosts or Add host sheet is on screen. Integrator files that guard
-    /// terminal input with `settings_modal` should guard with this too.
+    /// The Hosts or Add host sheet is on screen over a terminal.
     pub(crate) fn hosts_sheet_modal(&self) -> bool {
         self.shell.hosts_sheet.visible() && self.terminal.open
     }
@@ -226,7 +215,6 @@ impl Smoke {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        self.release_focus_during_job(window, cx);
         self.draw_hosts_sheet(window, cx)
     }
 
@@ -247,7 +235,7 @@ impl Smoke {
         };
         if let Some(session) = &self.shell.hosts_sheet.add {
             let host = session.flow.typed_host.trim().to_owned();
-            self.setup_input.set_text(host);
+            self.set_host_text(&host);
         }
         self.shell.hosts_sheet.close();
         match kind {

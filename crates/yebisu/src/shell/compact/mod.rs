@@ -113,7 +113,7 @@ impl Smoke {
                 ..CompactState::default()
             };
             self.shell.frame.overflow_open = false;
-            self.shell.frame.key_band.clear();
+            self.input_port.core.clear_latch();
         }
     }
 

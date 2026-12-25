@@ -4,6 +4,7 @@
 //! left: the first-run screen) and starts `Job::Delete`, which forgets the
 //! records on disk (`hosts/delete.rs`). The rules live here; `delete_view`
 //! draws them.
+use super::fields::NameEdit;
 use crate::{
     app::Smoke,
     hosts::{SavedHosts, next_selection, pin_owners, routes},
@@ -144,7 +145,6 @@ pub(crate) fn settle(offset: f32, width: f32) -> f32 {
 fn disconnect(view: &mut TerminalView) {
     view.core.take();
     view.link.pause();
-    view.input.detach();
     view.open = false;
 }
 
@@ -195,7 +195,7 @@ impl Smoke {
         // The Edit sheet's host is going: back to the list under it.
         if sheet.add.take().is_some() {
             sheet.list_open = true;
-            sheet.name = None;
+            sheet.name = NameEdit::default();
             // As Cancel: a device-key read that waits for the sheet is dropped.
             self.setup.epoch = self.setup.epoch.wrapping_add(1);
         }
@@ -235,7 +235,7 @@ impl Smoke {
                 // hidden ones and is closed below.
                 self.select_host(&next);
             } else {
-                self.input_transition(Self::clear_selected_terminal);
+                self.clear_selected_terminal();
             }
         }
         for mut view in [
@@ -255,7 +255,6 @@ impl Smoke {
     fn clear_selected_terminal(&mut self) {
         self.handoff.cancel();
         self.handoff.selection = None;
-        self.terminal.input.detach();
         let mut next = TerminalView::default();
         self.carry_terminal_settings(&mut next);
         let mut previous = std::mem::replace(&mut self.terminal, next);
@@ -266,8 +265,8 @@ impl Smoke {
 
     /// Reply hook (`apply_setup_result`): the host is gone from disk.
     pub(crate) fn hosts_after_delete(&mut self, hosts: &SavedHosts, deleted: &str) {
-        if self.setup_input.text.trim() == deleted {
-            self.setup_input.set_text(hosts.selected.clone());
+        if self.host_text().trim() == deleted {
+            self.set_host_text(&hosts.selected);
         }
         let sheet = &mut self.shell.hosts_sheet;
         sheet.swipes.retain(&hosts.targets);

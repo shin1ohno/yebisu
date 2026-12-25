@@ -93,14 +93,13 @@ impl Smoke {
         {
             return;
         }
-        self.refresh_terminal_input();
         self.sync_handoff();
         if !self.handoff.select_mode
             // Select can be turned on while no stamp exists (suspended,
-            // find paused); a range then belongs to no destination.
+            // covered); a range then belongs to no destination.
             || self.handoff.stamp.is_none()
-            || !self.terminal.input.ready
-            || self.terminal.input.holds_size()
+            || !self.terminal.at_size()
+            || !self.terminal_send_allowed()
         {
             return;
         }
@@ -123,22 +122,19 @@ impl Smoke {
                 this.abort_touch_selection(cx);
             }
         });
-        self.input_transition(|this| {
-            this.handoff.cancel();
-            this.handoff.passive_highlight = false;
-            this.handoff.tap_to_type = false;
-            this.terminal.input.detach();
-            this.terminal_focus.focus(window, cx);
-            this.handoff.selection = Some(Selection {
-                frame: Arc::new(frame),
-                anchor: cell,
-                end: cell,
-                dragging: true,
-            });
-            this.handoff.touch_owner = Some(TouchOwner {
-                geometry,
-                _activation: activation,
-            });
+        self.handoff.cancel();
+        self.handoff.passive_highlight = false;
+        self.handoff.tap_to_type = false;
+        self.input_port.focus.focus(window, cx);
+        self.handoff.selection = Some(Selection {
+            frame: Arc::new(frame),
+            anchor: cell,
+            end: cell,
+            dragging: true,
+        });
+        self.handoff.touch_owner = Some(TouchOwner {
+            geometry,
+            _activation: activation,
         });
         crate::qa_ax::count("touch_selection_claimed");
         window.prevent_default();

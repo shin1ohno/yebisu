@@ -1,14 +1,7 @@
-//! Too-small window: the message replaces the terminal and nothing is sent
-//! (Q1, D2).
+//! Too-small window: the message replaces the terminal (Q1). What is typed
+//! then is in `input_port/tests/terminal.rs` (D2).
 use super::super::*;
-use crate::{
-    layout::{self, Insets, TERMINAL_MIN_HEIGHT, TERMINAL_MIN_WIDTH},
-    live::Live,
-    mock_peer,
-    terminal_input::TerminalInput,
-};
-use sheprd_client::{ClientEvent, protocol::ClientShellSnapshot};
-use std::sync::Arc;
+use crate::layout::{self, Insets, TERMINAL_MIN_HEIGHT, TERMINAL_MIN_WIDTH};
 
 fn layout_for(window: Size) -> layout::Layout {
     layout::compute(&layout::Input {
@@ -19,33 +12,8 @@ fn layout_for(window: Size) -> layout::Layout {
     })
 }
 
-fn ready_input() -> TerminalInput {
-    let mut live = Live::default();
-    live.connected = true;
-    let snapshot: ClientShellSnapshot =
-        serde_json::from_str(mock_peer::SNAPSHOT).unwrap_or_else(|e| panic!("fixture: {e}"));
-    live.apply(ClientEvent::Snapshot(Arc::new(snapshot)));
-    live.apply(ClientEvent::Surface(Arc::new(mock_peer::surface(7))));
-    let mut input = TerminalInput::default();
-    input.sync(&live, 1, None);
-    input
-}
-
-/// Presses `keys` one by one and queues what the input generates.
-fn type_keys(input: &mut TerminalInput, keys: &[&'static str]) -> usize {
-    let mut queued = 0;
-    for name in keys {
-        if let Some(generated) = input.commit(name)
-            && input.queue(generated)
-        {
-            queued += 1;
-        }
-    }
-    queued
-}
-
 #[test]
-fn too_small_window_message_and_no_send() {
+fn too_small_window_and_its_message() {
     // L0's verdict decides: a window that cannot hold 280×206 is too small,
     // a full iPad window is not.
     let small = too_small(layout_for(Size::new(320.0, 300.0)).terminal)
@@ -82,45 +50,4 @@ fn too_small_window_message_and_no_send() {
         "{message}"
     );
     assert_eq!(TOO_SMALL_TITLE, "Window too small");
-
-    // No input reaches the terminal while the window is too small.
-    let mut input = ready_input();
-    assert_eq!(type_keys(&mut input, &["a", "b"]), 2);
-    input.hold_for_size(true);
-    assert!(
-        input.next().is_none(),
-        "queued input left a too-small window"
-    );
-    assert_eq!(
-        type_keys(&mut input, &["c", "d"]),
-        0,
-        "input queued while too small"
-    );
-    assert!(input.next().is_none());
-    // Growing the window releases new input; what was typed while too small
-    // was never queued.
-    let mut input = ready_input();
-    input.hold_for_size(true);
-    input.hold_for_size(false);
-    assert_eq!(type_keys(&mut input, &["e"]), 1);
-    assert!(
-        input.next().is_some(),
-        "input stays blocked after the window grew"
-    );
-}
-
-#[test]
-fn hold_survives_detach() {
-    let mut input = ready_input();
-    input.hold_for_size(true);
-    input.detach();
-    let mut live = Live::default();
-    live.connected = true;
-    let snapshot: ClientShellSnapshot =
-        serde_json::from_str(mock_peer::SNAPSHOT).unwrap_or_else(|e| panic!("fixture: {e}"));
-    live.apply(ClientEvent::Snapshot(Arc::new(snapshot)));
-    live.apply(ClientEvent::Surface(Arc::new(mock_peer::surface(7))));
-    input.sync(&live, 2, None);
-    assert_eq!(type_keys(&mut input, &["x"]), 0);
-    assert!(input.next().is_none());
 }

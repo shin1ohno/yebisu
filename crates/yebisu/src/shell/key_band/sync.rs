@@ -4,12 +4,12 @@
 //! keys as the compact row's taps.
 
 use super::{
-    Action,
     bar::{self, Layout, Surface},
     keys,
 };
 use crate::{app::Smoke, layout::Size};
 use gpui::{Context, Edges, Modifiers, Pixels, Window};
+use yebisu_input::Mods;
 
 /// What the last frame put on the row and the bar, and the press reader.
 #[derive(Debug, Default)]
@@ -50,12 +50,11 @@ impl Smoke {
 
     /// The latch the band and the bar draw selected.
     fn drawn_latch(&self) -> Modifiers {
-        let destination = self.terminal.input.destination.as_ref();
-        let state = &self.shell.frame.key_band;
+        let latch = self.input_port.core.latch();
         Modifiers {
-            control: state.pressed(Action::Control, destination),
-            alt: state.pressed(Action::Alt, destination),
-            platform: state.pressed(Action::Command, destination),
+            control: latch.has(Mods::CONTROL),
+            alt: latch.has(Mods::ALT),
+            platform: latch.has(Mods::COMMAND),
             ..Modifiers::default()
         }
     }
@@ -223,7 +222,7 @@ impl Smoke {
         let (sample, language): (Option<String>, Option<String>) = (None, None);
         let frame = self.frame_layout(window);
         let rect = |rect: crate::layout::Rect| [rect.x, rect.y, rect.width, rect.height];
-        let composition = &self.terminal.input.composition;
+        let composition = self.input_port.core.composition();
         serde_json::json!({
             "surface": surface,
             "layout": layout,
@@ -235,13 +234,13 @@ impl Smoke {
             "inset": f32::from(self.platform_insets(window).ime.bottom),
             "terminal": frame.terminal.rect().map(rect),
             "status_bar": rect(frame.status_bar),
-            "composition": composition.text,
-            "marked": composition.marked.is_some(),
+            "composition": self.composition_shown().0,
+            "marked": composition.marked().is_some(),
             "language": language,
             "presses": self.shell.frame.key_bar.presses,
             "changes": self.shell.frame.key_bar.changes,
-            "destination": self.terminal.input.destination.is_some(),
-            "focused": self.terminal_focus.is_focused(window),
+            "destination": self.terminal.destination().is_some(),
+            "focused": self.terminal_has_keys(),
         })
     }
 }

@@ -31,7 +31,7 @@ const HERDR2_NO_CLOSE: &str = crate::core::NO_CLOSE_DOCUMENT;
 /// Whether the Hosts sheet fences terminal input while it is open (A6 of
 /// the 2026-11-18 contract amendments, L2b patch 02). Integration 2 landed
 /// A6 with L2b, so Host › Edit opens the sheet over a live terminal and
-/// hands it the keys (`hand_keys_to_sheet`), as footer Hosts does.
+/// takes the keys, as footer Hosts does.
 pub(crate) const HOSTS_SHEET_FENCED: bool = true;
 /// Host and space names longer than this end in "…" in menu items.
 pub(crate) const MENU_NAME_MAX: usize = 24;
@@ -516,17 +516,13 @@ impl Smoke {
                 self.connect_terminal(cx);
             }
             MenuItemId::Host(HostMenuItem::Detach) | MenuItemId::Space(SpaceMenuItem::Detach) => {
-                self.detach_core_and_blur(window, cx);
+                self.detach_core();
             }
             MenuItemId::Host(HostMenuItem::Edit) => {
                 let host = edit_target(shown, &current)
                     .ok_or(crate::Error::NativeMenu("menu target changed"))?;
                 self.shell.shortcuts.edit_host = Some(host);
-                if self.open_hosts(cx) {
-                    // The footer's path (L2b): the sheet takes the keys from
-                    // a live terminal (A6 item 2, review 9714 F1).
-                    self.hand_keys_to_sheet(window, cx);
-                } else {
+                if !self.open_hosts(cx) {
                     // Without the Hosts sheet, Settings holds the hosts page.
                     self.begin_settings_modal(window, cx);
                 }

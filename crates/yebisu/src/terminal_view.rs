@@ -40,13 +40,13 @@ pub(crate) struct TerminalView {
     pub geometry: crate::input_geometry::InputGeometry,
     pub(crate) canvas_bounds: Option<gpui::Bounds<gpui::Pixels>>,
     pub show_options: bool,
-    pub needs_focus: bool,
-    /// A switch (host, tab, space, pane) or navigation finished: the next
-    /// render gives the terminal its focus, text responder and input
-    /// destination back (`Smoke::restore_pending_terminal_keys`).
-    pub(crate) restore_keys: bool,
     pub reconnect_pending: bool,
     pub navigating: Option<crate::board::Navigation>,
+    /// The switch the person asked for: what is typed until it is answered
+    /// is for its answer (`input_target`).
+    pub(crate) switch: crate::input_target::Switch,
+    /// What the Herdr 2 workers of this view refused (`input_target`).
+    pub(crate) refusals: Vec<std::sync::Arc<crate::input_target::Refusals>>,
     /// L66: the pointer's rest over the terminal, for the Command underline.
     pub(crate) link_hover: crate::terminal_links::Hover,
     /// Touch and hold a link: the card and its ticket (option B).
@@ -108,9 +108,6 @@ impl TerminalView {
 }
 impl Smoke {
     pub(crate) fn connect_terminal(&mut self, cx: &mut Context<Self>) {
-        self.input_transition(|this| this.connect_terminal_inner(cx))
-    }
-    fn connect_terminal_inner(&mut self, cx: &mut Context<Self>) {
         if self.setup.busy || self.terminal.reconnect.suspended {
             return;
         }
@@ -118,7 +115,7 @@ impl Smoke {
         let target = if self.terminal.open {
             self.terminal.reconnect.target.clone()
         } else {
-            self.setup_input.text.trim().to_owned()
+            self.host_text().trim().to_owned()
         };
         if from_setup {
             self.select_host_kind(&target, crate::shell::HerdrKind::Herdr1);
@@ -145,9 +142,6 @@ impl Smoke {
         }
     }
     pub(crate) fn start_herdr1_connection(&mut self, target: String, cx: &mut Context<Self>) {
-        self.input_transition(|this| this.start_herdr1_connection_inner(target, cx))
-    }
-    fn start_herdr1_connection_inner(&mut self, target: String, cx: &mut Context<Self>) {
         let selected = self.terminal.reconnect.target == target && !self.terminal.core_mode;
         let terminal = if selected {
             &mut self.terminal
@@ -167,16 +161,12 @@ impl Smoke {
         terminal.reconnect_pending = false;
         let host_generation = terminal.reconnect.begin(target.clone());
         let host = target.clone();
-        terminal.input.discard();
-        terminal
-            .input
-            .sync(&Live::default(), terminal.link.generation, None);
         self.observation.record(serde_json::json!({"kind":"reconnect","host":host,"selected":selected,"generation":generation,"automatic":terminal.reconnect.automatic}));
         terminal.live = Live::default();
         terminal.navigating = None;
+        terminal.switch.disconnected();
         terminal.size = None;
         terminal.open = true;
-        terminal.needs_focus = true;
         #[cfg(test)]
         let test_client = terminal.test_client.take();
         let hops = crate::shell::hosts_sheet::saved_chain(&self.setup, &target);
@@ -238,6 +228,15 @@ impl Smoke {
         cx.notify();
     }
     pub(crate) fn poll_terminal(&mut self, cx: &mut Context<Self>) {
+        self.poll_connections(cx);
+        self.poll_input_transport(std::time::Instant::now());
+        // What waited for this state goes out before it is drawn.
+        if !self.input_port.core.is_idle() {
+            self.sync_input(None, cx);
+        }
+    }
+
+    fn poll_connections(&mut self, cx: &mut Context<Self>) {
         // #139: UIKit showed or hid the input mode indicator, which draws
         // no GPUI frame; ask for one so qa.state carries it (QA only).
         #[cfg(all(target_os = "ios", target_abi = "sim"))]
@@ -297,14 +296,10 @@ impl Smoke {
             for text in live.clipboard.drain(..) {
                 cx.write_to_clipboard(ClipboardItem::new_string(text));
             }
-            self.terminal
-                .input
-                .sync(&live, self.terminal.link.generation, self.terminal.size);
             self.terminal.live = live;
             self.terminal.note_listed();
             crate::board::finish_navigation(&mut self.terminal);
             self.record_board(&self.terminal.reconnect.target, &self.terminal.live);
-            self.flush_terminal();
             cx.notify();
         }
     }
@@ -313,7 +308,6 @@ impl Smoke {
         cx: &Context<Self>,
     ) -> impl FnOnce(gpui::Bounds<gpui::Pixels>, (), &mut gpui::Window, &mut gpui::App) + 'static + use<>
     {
-        let input_entity = cx.entity();
         let entity = cx.entity();
         let generation = self.terminal.link.generation;
         let compact = self.terminal.compact;
@@ -322,15 +316,16 @@ impl Smoke {
             // The canvas can extend past an ancestor's clip. Use the same
             // visible rectangle for the wire size, painting and input.
             let bounds = bounds.intersect(&window.content_mask().bounds);
-            let (current, moved) = entity.update(cx,|this,cx| {
-                    if !this.terminal.open || this.board.selection != selection || !this.terminal.link.current(generation) { return (false, false); }
+            let moved = entity.update(cx,|this,cx| {
+                    if !this.terminal.open || this.board.selection != selection || !this.terminal.link.current(generation) { return false; }
                     let (font_size,line_height) = this.terminal_font_metrics(window);
                     let face = font(this.terminal.font.family.clone());
                     let search_highlights = this.find_highlights();
                     let search_highlight_count = search_highlights.len();
                     let search_receipt = this.find.as_ref().map(|bar|serde_json::json!({"query":bar.search.query,"state":format!("{:?}",bar.search.state),"result_revision":bar.search.result.as_ref().map(|r|r.content_revision),"current":bar.search.result.as_ref().and_then(|r|r.current),"pane":bar.search.scope.pane}));
                     // #139: GPUI can report the caret only when bounds_for_range answers.
-                    let owns_text = !this.settings_modal && this.terminal_owns_text_input();
+                    let owns_text = this.terminal_has_keys();
+                    let (composition, selected) = this.composition_shown();
                     let terminal = &mut this.terminal;
                     terminal.painter.set_appearance(font_size,line_height,Theme::from_palette(this.local_theme));
                     let cell_width = terminal.painter.cell_width(&face,window,cx);
@@ -362,39 +357,29 @@ impl Smoke {
                             terminal.update_surface_focus(window.is_window_active(), resized, options, snapshot, surface);
                         }
                     }
-                    terminal.input.sync(&terminal.live, generation, terminal.size);
                     // A move while bounds_for_range cannot answer is not recorded, so
                     // the next frame that can answer reports it.
                     let moved = owns_text
-                        && terminal.input.destination.is_some()
+                        && terminal.destination().is_some()
                         && terminal.input_indicator.moved(terminal.geometry.cursor(terminal.live.surface.as_deref()));
                     #[cfg(all(target_os = "ios", target_abi = "sim"))]
-                    input_mode_qa::report(terminal, &face, window);
+                    input_mode_qa::report(terminal, (&composition, selected.clone()), &face, window);
                     if let Some((snapshot, surface)) = shown.as_ref() {
                         let mut highlights = this.handoff.selection.as_ref()
                             .map(|selection| selection.surface_highlights(surface))
                             .unwrap_or_default();
                         highlights.extend(search_highlights);
                         let chip = this.shell.rename.chip(&snapshot.boot_id);
-                        terminal.paint_surface((snapshot, surface), &panes, &highlights, &face, &chip, window, cx);
+                        terminal.paint_surface((snapshot, surface), &panes, &highlights, &composition, &face, &chip, window, cx);
                         terminal.paint_link_hover(surface, &panes, window);
-                        this.observation.record(serde_json::json!({"kind":"terminal","p13_search":search_receipt,"p13_highlights":search_highlight_count,"settings_modal":this.settings_modal,"theme":this.local_theme.key(),"image_assets":terminal.live.surface_images.len(),"image_placements":surface.graphics.placements.len(),"host":terminal.reconnect.target,"pane":snapshot.focused_pane_id,"tab":snapshot.focused_tab_id,"tab_count":snapshot.tabs.iter().filter(|t|Some(&t.workspace_id)==snapshot.focused_workspace_id.as_ref()).count(),"pane_count":snapshot.panes.iter().filter(|p|Some(&p.tab_id)==snapshot.focused_tab_id.as_ref()).count(),"surface_marker":surface.frame.cells.first().map(|c|c.symbol.as_str()),"input_pane":terminal.input.destination.as_ref().and_then(|d|match &d.target { crate::terminal::InputTarget::Pane(id)=>Some(id), _=>None }),"generation":generation,"select_mode":this.handoff.select_mode,"selection_blocks_input":this.handoff.blocks_input(),"text_input_paused":terminal.input.requires_gesture(),"input_ready":terminal.input.ready,"boot":snapshot.boot_id,"projection":snapshot.revision,"surface":surface.surface_revision,"cols":surface.frame.width,"rows":surface.frame.height,"compact":compact,"cell_size":[options.cell_width_px,options.cell_height_px],"font_size":font_size,"line_height":line_height,"font_family":terminal.font.family,"marked":terminal.input.composition.text,"selected":[terminal.input.composition.selected.start,terminal.input.composition.selected.end],"viewport":[f32::from(bounds.size.width),f32::from(bounds.size.height)]}));
+                        this.observation.record(serde_json::json!({"kind":"terminal","p13_search":search_receipt,"p13_highlights":search_highlight_count,"settings_modal":this.settings_modal,"theme":this.local_theme.key(),"image_assets":terminal.live.surface_images.len(),"image_placements":surface.graphics.placements.len(),"host":terminal.reconnect.target,"pane":snapshot.focused_pane_id,"tab":snapshot.focused_tab_id,"tab_count":snapshot.tabs.iter().filter(|t|Some(&t.workspace_id)==snapshot.focused_workspace_id.as_ref()).count(),"pane_count":snapshot.panes.iter().filter(|p|Some(&p.tab_id)==snapshot.focused_tab_id.as_ref()).count(),"surface_marker":surface.frame.cells.first().map(|c|c.symbol.as_str()),"input_pane":terminal.destination().and_then(|d|match d.target { crate::terminal::InputTarget::Pane(id)=>Some(id), crate::terminal::InputTarget::Popup(_)=>None }),"generation":generation,"select_mode":this.handoff.select_mode,"selection_blocks_input":this.handoff.is_selecting(),"input_ready":terminal.at_size(),"boot":snapshot.boot_id,"projection":snapshot.revision,"surface":surface.surface_revision,"cols":surface.frame.width,"rows":surface.frame.height,"compact":compact,"cell_size":[options.cell_width_px,options.cell_height_px],"font_size":font_size,"line_height":line_height,"font_family":terminal.font.family,"marked":composition,"selected":[selected.start,selected.end],"viewport":[f32::from(bounds.size.width),f32::from(bounds.size.height)]}));
                         #[cfg(all(target_os = "ios", target_abi = "sim"))]
                         this.sh1_152_advance_e1_text(window, cx);
                     } else if let Some(frame) = retained.as_ref() {
                         terminal.paint_retained(frame, &face, bounds, window, cx);
                     }
-                    (true, moved)
+                    moved
                 });
-            if !current {
-                return;
-            }
-            let focus = input_entity.read(cx).terminal_focus.clone();
-            window.handle_input(
-                &focus,
-                crate::actions::herdr_keys::TerminalInputHandler::new(bounds, input_entity),
-                cx,
-            );
             if moved {
                 entity.update(cx, |this, _| this.terminal.notify_cursor_moved(window));
             }
@@ -405,18 +390,6 @@ impl Smoke {
         window: &mut gpui::Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        if self.terminal.needs_focus && self.find.is_none() && !self.input_modal() {
-            self.terminal_focus.focus(window, cx);
-            self.terminal.needs_focus = false;
-        }
-        self.restore_pending_terminal_keys(window, cx);
-        // Submit once when an invalidated search hands focus back, again after
-        // a NativeCallbackInFlight refusal, and again while the owner is busy
-        // or moved (begin/complete_find_retirement); other refusals stay fenced.
-        if self.find_handoff.needs_request && self.find.is_none() {
-            self.refresh_terminal_input();
-            self.request_find_retirement(window, cx);
-        }
         self.enforce_pane_mode(window, cx);
         let too_small = self.render_too_small(window, cx);
         if !window.is_window_active() || too_small.is_some() {
@@ -450,13 +423,6 @@ impl Smoke {
             .flex_col()
             .bg(rgb(crate::shell::style::color::BACKGROUND))
             .text_color(rgb(crate::shell::style::color::TEXT))
-            .track_focus(&self.terminal_focus)
-            .on_key_down(cx.listener(Self::terminal_key_down))
-            .on_key_up(cx.listener(Self::terminal_key_up))
-            // L66: on the focused terminal, where a hardware Command arrives.
-            .on_modifiers_changed(
-                cx.listener(|this, event, _, cx| this.terminal_modifiers_changed(event, cx)),
-            )
             .when(legacy.toolbar, |view| {
                 view.child(
                     div()
@@ -473,9 +439,7 @@ impl Smoke {
                                 .py_2()
                                 .bg(rgb(0x3b4252))
                                 .child("Hosts")
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    window.blur(cx);
-                                    this.terminal.input.detach();
+                                .on_click(cx.listener(|this, _, _, cx| {
                                     this.handoff.cancel();
                                     this.board.selection = this.board.selection.wrapping_add(1);
                                     this.terminal.open = false;
@@ -578,7 +542,7 @@ impl Smoke {
                     .on_mouse_down(
                         gpui::MouseButton::Left,
                         cx.listener(|this, event: &gpui::MouseDownEvent, window, cx| {
-                            if this.find.is_some() {
+                            if this.find.is_some() && !this.close_ended_find(window, cx) {
                                 return;
                             }
                             // A press outside an open link card only closes

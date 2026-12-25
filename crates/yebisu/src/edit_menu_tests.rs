@@ -66,7 +66,7 @@ fn fixture(cx: &mut TestAppContext) -> (Entity<Smoke>, &mut VisualTestContext, R
     loop {
         let ready = view.update(cx, |this, cx| {
             this.poll_terminal(cx);
-            this.refresh_terminal_input();
+            this.sync_input(None, cx);
             this.sync_handoff();
             this.terminal.live.surface.is_some() && this.handoff.stamp.is_some()
         });
@@ -79,13 +79,8 @@ fn fixture(cx: &mut TestAppContext) -> (Entity<Smoke>, &mut VisualTestContext, R
         );
         std::thread::sleep(Duration::from_millis(5));
     }
-    cx.update(|window, cx| {
-        window.activate_window();
-        view.update(cx, |this, cx| {
-            this.focus.focus(window, cx);
-            cx.notify();
-        });
-    });
+    cx.update(|window, _| window.activate_window());
+    view.update(cx, |_, cx| cx.notify());
     cx.run_until_parked();
     // Initial paint requests a real resize. Wait for its matching frame rather
     // than treating the earlier handshake surface as input-ready.
@@ -94,8 +89,8 @@ fn fixture(cx: &mut TestAppContext) -> (Entity<Smoke>, &mut VisualTestContext, R
         cx.run_until_parked();
         if view.update(cx, |this, cx| {
             this.poll_terminal(cx);
-            this.refresh_terminal_input();
-            this.terminal.input.ready && this.terminal.geometry.grid.size.width > px(0.)
+            this.sync_input(None, cx);
+            this.typing_is_live() && this.terminal.geometry.grid.size.width > px(0.)
         }) {
             break;
         }
@@ -139,13 +134,11 @@ fn h1_long_press_focuses_publishes_and_never_selects(cx: &mut TestAppContext) {
         calls.borrow().presented,
         vec![(MenuToken::Recorded(1), true)]
     );
-    cx.update(|window, cx| {
-        view.update(cx, |this, _| {
-            assert!(this.terminal_focus.is_focused(window));
-            assert!(this.handoff.selection.is_none());
-            assert!(!this.handoff.select_mode);
-            assert!(this.terminal.input.next().is_none());
-        })
+    view.update(cx, |this, _| {
+        assert!(this.terminal_has_keys());
+        assert!(this.handoff.selection.is_none());
+        assert!(!this.handoff.select_mode);
+        assert!(!this.typing_waits());
     });
 }
 
@@ -236,9 +229,9 @@ fn h13_inactive_ticket_does_not_return_and_h15_sdk_revocation_is_final(cx: &mut 
                 assert!(this.edit_menu.ticket.is_none());
                 assert_eq!(
                     (
-                        this.handoff.clipboard_reads,
+                        this.input_port.pastes.clipboard_reads,
                         this.handoff.clipboard_writes,
-                        this.handoff.workers
+                        this.input_port.pastes.running
                     ),
                     (0, 0, 0)
                 );
@@ -257,7 +250,7 @@ fn h13_inactive_ticket_does_not_return_and_h15_sdk_revocation_is_final(cx: &mut 
                     window,
                     cx,
                 );
-                assert_eq!(this.handoff.clipboard_reads, 1);
+                assert_eq!(this.input_port.pastes.clipboard_reads, 1);
             })
         });
     }
@@ -269,20 +262,17 @@ fn h14_ordinary_native_paste_counts_one_read(cx: &mut TestAppContext) {
     cx.write_to_clipboard(gpui::ClipboardItem::new_string("ordinary-paste".into()));
     cx.update(|window, cx| {
         view.update(cx, |this, cx| {
-            this.terminal_focus.focus(window, cx);
+            this.input_port.focus.focus(window, cx);
             this.native_menu_action(EditAction::Paste, None, window, cx);
-            assert_eq!(this.handoff.clipboard_reads, 1);
+            assert_eq!(this.input_port.pastes.clipboard_reads, 1);
         })
     });
 }
 
-/// SH1-156 review F2: a token-bearing native Edit command while the terminal is
-/// unfocused (Detach and Hosts blur the window). The base route (cfc3832
-/// terminal_controls.rs) handed it to `native_menu_action`, whose ticket check
-/// refuses it once the terminal lost focus; so the early unfocused return in
-/// `terminal_key_down_inner` loses no edit the base would have performed.
+/// SH1-156 review F2: a token-bearing native Edit command once a sheet covers
+/// the terminal the menu was for.
 #[gpui::test]
-fn sh1_156_unfocused_terminal_refuses_token_edit_on_the_base_route(cx: &mut TestAppContext) {
+fn sh1_156_covered_terminal_refuses_token_edit(cx: &mut TestAppContext) {
     let (view, cx, calls) = fixture(cx);
     let at = position(&view, cx);
     hold(cx, at);
@@ -291,18 +281,18 @@ fn sh1_156_unfocused_terminal_refuses_token_edit_on_the_base_route(cx: &mut Test
     cx.write_to_clipboard(gpui::ClipboardItem::new_string("must-not-paste".into()));
     cx.update(|window, cx| {
         view.update(cx, |this, cx| {
-            assert!(this.terminal_focus.is_focused(window), "the menu focuses");
+            assert!(this.terminal_has_keys(), "the menu focuses");
             assert!(this.edit_menu.ticket.is_some());
-            window.blur(cx);
+            this.begin_settings_modal(window, cx);
             for action in [EditAction::Paste, EditAction::Copy, EditAction::Cut] {
                 this.native_menu_action(action, Some(MenuToken::Recorded(1)), window, cx);
             }
             assert!(this.edit_menu.ticket.is_none());
             assert_eq!(
                 (
-                    this.handoff.clipboard_reads,
+                    this.input_port.pastes.clipboard_reads,
                     this.handoff.clipboard_writes,
-                    this.handoff.workers
+                    this.input_port.pastes.running
                 ),
                 (0, 0, 0)
             );

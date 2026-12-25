@@ -2,6 +2,7 @@ use super::nearby::{Device, Search, Snapshot, Status};
 use crate::shell::text_size::TextPoints as _;
 use crate::{
     app::Smoke,
+    input_port::world::field,
     shell::{
         add_host::{AddHostStep, SheetMode},
         style::{color, metric, radius, text, tint, weight},
@@ -79,7 +80,7 @@ fn fill(typed: &str, address: &str) -> String {
 
 impl Smoke {
     pub(super) fn nearby_needs_username(&self) -> bool {
-        let typed = self.setup_input.text.trim();
+        let typed = self.host_text().trim();
         self.shell.hosts_sheet.nearby.chosen_is_current(typed) && Target::parse(typed).is_err()
     }
 
@@ -151,23 +152,21 @@ impl Smoke {
             // The row can vanish between paint and pointer up.
             return;
         };
-        let typed = fill(&self.setup_input.text, &chosen.address);
-        let changed = typed != self.setup_input.text;
+        let typed = fill(self.host_text(), &chosen.address);
+        let changed = typed != self.host_text();
         if changed {
-            self.setup_input.set_text(typed);
-            if Target::parse(&self.setup_input.text).is_err() {
-                self.setup_input.selected = 0..0;
+            self.set_host_text(&typed);
+            if Target::parse(&typed).is_err() && self.field_has_cursor(field::HOST) {
+                // The user name goes before the address.
+                self.input_port.core.select(0..0);
             }
             self.hosts_sync_field();
             self.setup.pending = None;
             self.setup.fingerprints.clear();
         }
         let name = chosen.name.clone();
-        let sheet = &mut self.shell.hosts_sheet;
-        sheet.nearby.chosen = Some(chosen);
-        if let Some(field) = &sheet.name {
-            field.update(cx, |field, cx| field.suggest(address, name, cx));
-        }
+        self.shell.hosts_sheet.nearby.chosen = Some(chosen);
+        self.suggest_host_name(address, name);
         cx.notify();
     }
 
@@ -242,11 +241,10 @@ impl Smoke {
             .track_scroll(self.shell.indicators.nearby.handle())
             .children(rows.into_iter().enumerate().map(|(index, device)| {
                 let selected = nearby.chosen.as_ref().is_some_and(|chosen| {
-                    chosen.address == device.address
-                        && nearby.chosen_is_current(&self.setup_input.text)
+                    chosen.address == device.address && nearby.chosen_is_current(self.host_text())
                 });
                 let address = device.address;
-                let target = fill(&self.setup_input.text, &address);
+                let target = fill(self.host_text(), &address);
                 div()
                     .id(gpui::SharedString::from(format!("nearby-device-{address}")))
                     .debug_selector(move || format!("nearby-device-{index}"))

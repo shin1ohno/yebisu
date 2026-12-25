@@ -59,7 +59,7 @@ fn docked_terminal(
     set_insets(&view, cx, 498., false);
     wait_for_terminal(&view, cx);
     cx.update(|window, app| {
-        view.update(app, |view, cx| view.terminal_focus.focus(window, cx));
+        view.update(app, |view, cx| view.input_port.focus.focus(window, cx));
     });
     cx.run_until_parked();
     (view, cx, replies)
@@ -168,16 +168,11 @@ fn the_bars_command_latch_runs_the_shortcut_a_hardware_chord_runs(cx: &mut TestA
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
     wait_for_terminal(&view, cx);
-    view.update(cx, |app, _| {
-        if app.terminal.input.requires_gesture() {
-            app.controlled_text_retirement();
-        }
-    });
     cx.run_until_parked();
     cx.update(|window, cx| {
         view.read_with(cx, |app, _| {
             assert!(
-                app.terminal_focus.is_focused(window),
+                app.terminal_has_keys(),
                 "terminal focus after palette close: {}",
                 app.qa_key_bar_field(window)
             );
@@ -186,7 +181,7 @@ fn the_bars_command_latch_runs_the_shortcut_a_hardware_chord_runs(cx: &mut TestA
                 "palette still open after Escape"
             );
             assert!(
-                app.terminal.input.ready,
+                app.typing_is_live(),
                 "terminal destination unavailable after palette close"
             );
         });
@@ -207,11 +202,11 @@ fn the_bars_command_latch_runs_the_shortcut_a_hardware_chord_runs(cx: &mut TestA
 fn the_latch_survives_on_the_bar_and_ends_with_the_keyboard(cx: &mut TestAppContext) {
     let (view, cx, _replies) = docked_terminal(cx);
     press(&view, cx, "alt");
-    assert!(view.read_with(cx, |app, _| app.shell.frame.key_band.is_armed()));
+    assert!(view.read_with(cx, |app, _| !app.input_port.core.latch().is_empty()));
     // Floating keeps it (the row shows the same keys).
     float_keyboard(&view, cx);
-    assert!(view.read_with(cx, |app, _| app.shell.frame.key_band.is_armed()));
+    assert!(view.read_with(cx, |app, _| !app.input_port.core.latch().is_empty()));
     // A hardware keyboard alone shows no keys: the latch is spent.
     set_insets(&view, cx, 498., true);
-    assert!(!view.read_with(cx, |app, _| app.shell.frame.key_band.is_armed()));
+    assert!(view.read_with(cx, |app, _| app.input_port.core.latch().is_empty()));
 }

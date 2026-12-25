@@ -84,13 +84,14 @@ class Selection(unittest.TestCase):
         # The B1 reproductions: before this rule each of these selected no case.
         for path, expected in (
             ("crates/yebisu/src/palette/tests/input.rs",
-             ["M-CLOSE-focus", "M-F5-escape", "M-F5-terminal-focus", "M-F3-navigate", "M-F4-duplicate", "M-F4-open",
-              "M-F12-settings-close", "M-F3-scroll", "M-F10-return"]),
+             ["M-F5-escape", "M-F5-terminal-focus", "M-F5-close-press", "M-F3-navigate", "M-F4-duplicate", "M-F4-open",
+              "M-F12-settings-close", "M-F3-scroll"]),
             ("crates/yebisu/src/action_tests.rs", ["M-F5-close-press"]),
             ("crates/yebisu/src/native_menus_palette_tests.rs", ["M-F8-palette"]),
             ("scripts/ios/test_p12_oracle.py", ["M-P12-geometry-window"]),
-            # A test module named X_tests (input::hold_tests, SH1-420) away from input_tests.rs.
-            ("crates/yebisu/src/input_hold_tests.rs", ["M-SH1-420-off", "M-SH1-420-fence", "M-SH1-420-scope"]),
+            # The input port's tests of the terminal's place (SH1-420).
+            ("crates/yebisu/src/input_port/tests/gaps.rs", ["M-INPUT-frame-pending", "M-INPUT-link-down"]),
+            ("crates/yebisu/src/input_port/tests/switches.rs", ["M-INPUT-reach"]),
             ("crates/yebisu/src/native_menus_tests.rs",
              ["M-F8-palette", "availability", "duplicate-dispatch", "recognition-filter", "settings-availability",
               "effective-mask", "menu-focus", "M-E0"]),
@@ -99,12 +100,11 @@ class Selection(unittest.TestCase):
                 self.assertEqual(self.module.select([path]), expected)
 
     def test_a_shared_test_helper_selects_the_cases_whose_tests_use_it(self):
-        # Review M1 of PR #319: palette/tests/support.rs selected no case. Every palette::tests case,
-        # M-F8-palette (native_menus_palette_tests.rs calls crate::palette::tests::support::connected) and
-        # every input::hold_tests case (input_hold_tests.rs imports palette::tests::support, SH1-420) use it.
+        # Review M1 of PR #319: palette/tests/support.rs selected no case. Every palette::tests case and
+        # M-F8-palette (native_menus_palette_tests.rs calls crate::palette::tests::support::connected) use it.
         expected = [name for name, *_, test in self.module.CASES
-                    if test.startswith(("palette::tests::", "input::hold_tests::")) or name == "M-F8-palette"]
-        self.assertEqual(len(expected), 54)
+                    if test.startswith("palette::tests::") or name == "M-F8-palette"]
+        self.assertEqual(len(expected), 52)
         self.assertEqual(self.module.select(["crates/yebisu/src/palette/tests/support.rs"]), expected)
         self.assertEqual(self.module.select(["crates/yebisu/src/shell/host_menus_tests/support.rs"]),
                          ["menu-scope-host-space"])
@@ -296,7 +296,7 @@ class HeadChecked(FakeRun, unittest.TestCase):
 
     def test_the_two_cases_stay_head_checked(self):
         module = load()
-        self.assertEqual(module.HEAD_CHECKED, {"M-F11-stale-ticket", "M-F9-inline"})
+        self.assertEqual(module.HEAD_CHECKED, {"M-F11-answer", "M-F9-inline"})
         self.assertLessEqual(module.HEAD_CHECKED, {case[0] for case in module.CASES})
 
     def test_a_source_equal_to_head_runs_the_whole_order(self):

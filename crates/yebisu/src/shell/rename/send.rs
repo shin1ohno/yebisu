@@ -228,7 +228,7 @@ impl Smoke {
             .ok_or_else(|| crate::Error::Ssh(super::herdr2::NOT_IN_DOCUMENT.into()))?;
         self.try_core_command(command)?;
         // No request id answers a document write: the timer keys on this.
-        let request = format!("doc-{}-{}", doc.version, self.shell.rename.next_session);
+        let request = format!("doc-{}-{}", doc.version, self.shell.rename.started);
         self.shell.rename.pending = Some(PendingLabel {
             boot: target.boot.clone(),
             object: target.object.clone(),

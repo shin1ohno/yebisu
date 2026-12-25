@@ -226,6 +226,7 @@ impl Fresh {
 impl Machine for Fresh {
     fn new(app: &App, timing: Timing) -> Self {
         let mut core = Core::default();
+        core.keep_syllables(2);
         let mut armed = false;
         let arrival = match timing {
             Timing::Pad | Timing::Fast | Timing::Stalled => Arrival::AnyTime,
