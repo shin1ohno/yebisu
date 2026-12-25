@@ -952,6 +952,19 @@ the window; they prove none of the rows below (docs/remote-scene.md).
 | RW8 | Stage Manager: change the window's size; split and float the keyboard | The picture follows once the size stands still; a floating keyboard covers it |
 | RW9 | Leave a spinner and a terminal with output running for ten minutes | No stutter; memory and temperature stay as with a terminal |
 
+### The gallery (`just ipad-gallery`)
+
+| # | Action | Expected |
+|---|---|---|
+| GA1 | Remote window, Gallery; fling to the end of the list, search in Japanese, choose each kind | Rows follow within a second; the candidates are at the field; no keyboard after a tap on a row |
+| GA2 | Choose an entry with a picture; read what it does; turn on Dark Mode and back | Text and picture are sharp and readable in both |
+| GA3 | Install one: read the card, tap Cancel; again, Approve and Install; Open | Nothing runs before the approval; the window shows the entry |
+| GA4 | Tap Install twice quickly | The card stays; nothing is approved |
+| GA5 | An entry that wants a program the host lacks | The page says which, and the command for it |
+| GA6 | Stop All while an entry is open; Start Again | Its processes are gone on the host (`ps`), and come back |
+| GA7 | Remove it; switch the network off meanwhile | The page says what happened; the list tells the truth after the return |
+| GA8 | Slide Over, a third of the screen, the software keyboard up | One column; every button in reach |
+
 ## #277 — the terminal's bottom inset with a split keyboard (owner, physical iPad mini)
 
 A split keyboard is full width and Undocked, a little above the screen's bottom edge (in the

@@ -282,6 +282,38 @@ What it decides:
 (`remote_scene/replay.rs`). `cargo run -p yebisu-scene-wire --example record-scene -- <out.scene> <out.json>` makes one
 from the fixture, and `just ios-remote-scene` runs the check.
 
+## The gallery screen in yebisu
+
+`crates/yebisu/src/gallery.rs`, only in builds with the Cargo feature `gallery-list`. It is no default, and builds for
+TestFlight and the App Store ask for no feature. `scripts/ios/gallery_absent.py` reads the finished program and refuses it
+if the module's marker is in it, or `herdr.dev` in any build; `distribution.py` asks it after the build and again before
+signing. `just ipad-gallery` builds the owner's own. Without the feature a remote window has no gallery button, and
+nothing else is different. What it decides:
+
+- **Place.** "Gallery" in the bar of a remote window is the only way in. The screen lies over that window and uses its
+  link, because the host takes one client. The window below hears neither fingers nor keys meanwhile. Close leads back,
+  and the gallery keeps its place until the window is closed.
+- **Source.** Every row, text and picture comes from the host. The app holds no catalogue and no address of one.
+- **The list** is asked for in pages of 50, only where it is looked at, one question at a time. Letters typed while the
+  host answers go into the next search. A composition is searched for once it is finished. Old rows stay, paler, until
+  newer ones are there.
+- **Reading** follows the entry on the screen: entries that were passed over while the host fetched another are not asked
+  for. The picture comes with `fetch`, at most 12 MiB, is unpacked off the UI thread and is kept no larger than shown.
+- **Deeds** (install, approve, open, close, remove, stop, start) go one at a time and are never repeated by themselves. If
+  the link ends before the answer, the person is told so, and the next list says what came of it.
+- **Approval.** The card says "runs with full power on" and yebisu's own name of the host, then everything the host said
+  about it, uncut, and the sum of the files. Only its button sends `approve`, with that very `hash`, and not within
+  0.6 s after the card came up, so a second tap on "Install" approves nothing. No key does it. Other content than
+  approved comes back as a new card that says so.
+- **Reasons.** What the entry wants and the host has not, and a try of the host that failed, stand above everything else on
+  its page, with the command from its documents. A refusal is shown in the host's words.
+- **Stop All** is always on the screen. It waits for nothing but a connection, also while something is installed.
+- **Texts of the host** are plain text. Letters that hide or reorder others are shown as a
+  replacement character (U+FFFD).
+- **Look.** The sheet of Settings, list and entry side by side from 760 points on, one of them below that. Everything a
+  finger presses is 44 points high. It has light colours too, unlike yebisu's other sheets, because the host's window
+  follows the system's appearance as well.
+
 ## Limits the receiver enforces
 
 A whole message is validated before any of it is used. A violation drops the message and sends `RESYNC`; three
