@@ -315,6 +315,7 @@ fn issue_2103_the_hosts_program_prints_lists_until_the_connection_ends() -> crat
             .args(["-c", &script])
             .env_clear()
             .env("HOME", &home)
+            .env("SHELL", "/bin/sh")
             .env("PATH", "/usr/bin:/bin")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -327,10 +328,13 @@ fn issue_2103_the_hosts_program_prints_lists_until_the_connection_ends() -> crat
             .stdout
             .take()
             .ok_or(io::Error::from(io::ErrorKind::NotFound))?;
-        let start = Instant::now();
+        // Timed from the first list: a Mac's python3 looks for itself in Xcode
+        // when it first runs, which takes up to 5 s.
+        let mut first = None;
         for more in [true, true, false] {
             let mut read = vec![0; list.len()];
             output.read_exact(&mut read)?;
+            first.get_or_insert_with(Instant::now);
             assert_eq!(
                 String::from_utf8_lossy(&read),
                 String::from_utf8_lossy(list)
@@ -339,6 +343,7 @@ fn issue_2103_the_hosts_program_prints_lists_until_the_connection_ends() -> crat
                 input.write_all(b"\n")?;
             }
         }
+        let start = first.unwrap_or_else(Instant::now);
         assert!(start.elapsed() < Duration::from_secs(4), "it was not asked");
         // With python3 the end of our side is enough; else the next list finds
         // that nothing reads it.
