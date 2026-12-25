@@ -13,14 +13,14 @@ use crate::{
     origin::{self, task::OriginParts},
     push::{self, Notices, Pace},
     source::{
-        SourceEvent,
+        SourceEvent, codex,
         herdr::{HerdrSource, Settings},
     },
 };
 use std::{future::Future, sync::Arc, time::Duration};
 use tokio::{
     sync::{mpsc, oneshot, watch},
-    task::{JoinError, JoinHandle},
+    task::{JoinError, JoinHandle, JoinSet},
     time::timeout,
 };
 
@@ -43,6 +43,9 @@ pub(super) struct Engine {
     end_news: oneshot::Sender<()>,
     announcing: JoinHandle<Result<()>>,
     pushing: JoinHandle<()>,
+    /// Ends when this is dropped, after the origin: an answer that was accepted
+    /// is still written.
+    _codex: JoinSet<()>,
 }
 
 impl Engine {
@@ -83,6 +86,19 @@ impl Engine {
             ..Settings::default()
         };
         let herdr = HerdrSource::start(settings, clock.clone(), sources.clone());
+        let mut following = JoinSet::new();
+        if let Some(home) = codex::home_of(|name| std::env::var_os(name)) {
+            let parts = codex::Parts {
+                events: sources.clone(),
+                clock: clock.clone(),
+                policy: opened.config.policy.clone(),
+                directory: herdr.directory(),
+                claims: herdr.claims(),
+                lifetime_ms: origin::task::millis(opened.config.lifetime()),
+            };
+            let context = codex::Context::new(home, codex::of_this_host(), parts);
+            following.spawn(codex::run(context));
+        }
         let (end_origin, stop) = watch::channel(false);
         let parts = OriginParts {
             host,
@@ -110,6 +126,7 @@ impl Engine {
             end_news,
             announcing,
             pushing: running.task,
+            _codex: following,
         })
     }
 
