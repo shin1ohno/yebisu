@@ -450,3 +450,28 @@ fn issue_1128_a_control_j_key_of_the_bar_is_still_sent(cx: &mut TestAppContext) 
     assert_eq!(received(&replies), down(ClientKeyCode::Char('j'), CTRL));
     assert_eq!(received(&replies), down(ClientKeyCode::Enter, 0));
 }
+
+/// The copy chord of a PC keyboard copies a selection from the key bar as it
+/// does from the keyboard; without a selection it is the program's.
+#[gpui::test]
+fn issue_1502_a_copy_chord_of_the_bar_copies_the_selection(cx: &mut TestAppContext) {
+    let (view, cx, replies) = docked_terminal(cx);
+    let (rows, ids) = custom([chord("ctrl+shift+c")]);
+    install_rows(&view, cx, rows);
+    let selected = view.update(cx, |app, cx| {
+        app.select_shown(cx);
+        let selection = app.handoff.selection.as_ref();
+        selection.and_then(|selection| app.selection_text(selection, false))
+    });
+    let selected = selected.unwrap_or_else(|| panic!("nothing selected"));
+    assert!(!selected.trim().is_empty(), "fixture: no text");
+    press(&view, cx, ids[0]);
+    let copied = cx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(copied, Some(selected));
+    view.update(cx, |app, _| app.end_selection());
+    press(&view, cx, ids[0]);
+    assert_eq!(
+        received(&replies),
+        down(ClientKeyCode::Char('c'), CTRL | SHIFT)
+    );
+}
