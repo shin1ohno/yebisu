@@ -187,12 +187,14 @@ fn issue_1407_shift_click_with_nothing_to_extend_is_an_ordinary_press(cx: &mut T
         panic!("no selection in the left pane");
     };
     assert_ne!(anchor, end);
-    click(cx, right, SHIFT);
+    // Read before the lift: a tap on another pane then focuses that pane.
+    down(cx, right, SHIFT);
     let Some((anchor, end, _)) = range(&view, cx) else {
         panic!("no press in the right pane");
     };
     assert_eq!(anchor, end, "extended across panes");
     assert!(anchor.0 >= 40, "not in the right pane: {anchor:?}");
+    cx.simulate_mouse_up(right, MouseButton::Left, SHIFT);
 }
 
 #[gpui::test]

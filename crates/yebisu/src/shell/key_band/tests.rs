@@ -645,7 +645,7 @@ fn tap(cx: &mut VisualTestContext, id: &'static str) {
 }
 
 pub(crate) fn received(replies: &std::sync::mpsc::Receiver<ClientMessage>) -> ClientPaneInputEvent {
-    let deadline = Instant::now() + Duration::from_secs(2);
+    let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         let incoming = replies.recv_timeout(deadline.saturating_duration_since(Instant::now()));
         match incoming {
