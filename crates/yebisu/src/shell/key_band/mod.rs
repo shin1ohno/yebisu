@@ -488,13 +488,16 @@ impl Smoke {
 
     /// A press of a key on a compact window's own row, which is there without
     /// a keyboard too. Then the terminal needs no focus, as for the quick
-    /// keys beside it; only the prefix goes through the focused element.
+    /// keys beside it.
     fn press_compact_key(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>) {
-        let alone = self.key_surface_now(window) == bar::Surface::None
-            && action != Action::Prefix
-            && self.quick_keys_usable();
-        let reaches = alone || self.terminal_focus.is_focused(window);
+        let reaches = self.compact_row_alone(window) || self.terminal_focus.is_focused(window);
         self.press_key(action, reaches, window, cx);
+    }
+
+    /// No keyboard shows, and a press on the window's own keys can reach the
+    /// terminal, with the focus or without.
+    pub(crate) fn compact_row_alone(&self, window: &Window) -> bool {
+        self.key_surface_now(window) == bar::Surface::None && self.quick_keys_usable()
     }
 
     /// Does what `action` does if the press `reaches` the terminal.
@@ -548,7 +551,7 @@ impl Smoke {
                 Action::Prefix => {
                     app.shell.frame.key_band.clear();
                     if let Some(prefix) = app.actions.host_keys.prefix_keystroke(&app.terminal) {
-                        app.dispatch_chord(prefix, window, cx);
+                        app.press_prefix(prefix, window, cx);
                     }
                 }
                 Action::Paste => {

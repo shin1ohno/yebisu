@@ -100,6 +100,9 @@ pub(crate) struct HostKeys {
     result: Option<Result<Profile, Fallback>>,
     prefix: Prefix,
     press_owner: Option<(u64, u64, u64)>,
+    /// The key that `prefix` waits after was pressed on a compact window's
+    /// row while the terminal had no focus.
+    unfocused: bool,
 }
 
 impl HostKeys {
@@ -228,6 +231,17 @@ impl HostKeys {
     pub(crate) fn clear_press(&mut self) {
         self.prefix.clear();
         self.press_owner = None;
+        self.unfocused = false;
+    }
+
+    /// Whether the last key came while the terminal had no focus.
+    pub(crate) fn waits_unfocused(&mut self, unfocused: bool) {
+        self.unfocused = unfocused;
+    }
+
+    /// The next key may come without the focus, as the last one did.
+    pub(super) fn is_unfocused(&self) -> bool {
+        self.unfocused
     }
 
     /// Who a prefix belongs to: any change ends it.
