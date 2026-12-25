@@ -17,7 +17,7 @@ mod links;
 mod receipts;
 
 pub use answers::{DecidedPress, Signed};
-pub use receipts::{MAX_RECEIPTS, ReceiptKey};
+pub use receipts::{REMEMBERED_RECEIPTS, ReceiptKey};
 
 use crate::{
     Error, Result,

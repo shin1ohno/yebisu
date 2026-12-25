@@ -24,7 +24,7 @@ use std::{
 use tokio::sync::{mpsc, oneshot};
 use yebisu_bell_core::{id::Epoch, record::Event};
 
-pub use reader::{Damage, Fault, Item, Reader, read};
+pub use reader::{Damage, Fault, Item, Reader, contents, read};
 pub use recover::{Decided, Recovered};
 
 /// The directory inside the state directory.
@@ -37,6 +37,8 @@ const QUEUE: usize = 256;
 pub struct Append {
     pub events: Vec<Event>,
     pub done: oneshot::Sender<Result<()>>,
+    /// Nothing may be written after these.
+    pub last: bool,
 }
 
 /// The way to the writer. Clones share one record.
@@ -80,8 +82,18 @@ impl RecordHandle {
         if events.is_empty() {
             return Ok(());
         }
+        self.send(events, false).await
+    }
+
+    /// Writes the last line of this run and closes the record. Whatever still
+    /// comes from other tasks is refused, so `stop` is really the end.
+    pub async fn finish(&self) -> Result<()> {
+        self.send(vec![Event::Stop {}], true).await
+    }
+
+    async fn send(&self, events: Vec<Event>, last: bool) -> Result<()> {
         let (done, written) = oneshot::channel();
-        let result = match self.queue.send(Append { events, done }).await {
+        let result = match self.queue.send(Append { events, done, last }).await {
             Ok(()) => written.await.unwrap_or(Err(Error::Stopped("the record"))),
             Err(_) => Err(Error::Stopped("the record")),
         };

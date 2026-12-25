@@ -2,27 +2,26 @@
 //! files that are replaced whole. File names encode the address and nothing a
 //! user or a peer controls; `leaf.pem` is the certificate for local names.
 
-use super::{Names, Result, authority::file, files};
+use super::{Names, Result, authority::MAX_PEM, file};
+use crate::paths::StateDir;
 use rustls::{
-    crypto::ring,
     pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject},
     sign::CertifiedKey,
 };
 use std::{
     net::IpAddr,
-    path::{Path, PathBuf},
     sync::Arc,
     time::{Duration, SystemTime},
 };
 use x509_parser::{certificate::X509Certificate, extensions::ParsedExtension};
 
 /// The leaf certificate then its private key, as PEM, in one 0600 file.
-pub(super) fn path(dir: &Path, address: Option<IpAddr>) -> PathBuf {
-    dir.join(match address.map(|ip| ip.to_canonical()) {
+pub(super) fn name(address: Option<IpAddr>) -> String {
+    match address.map(|ip| ip.to_canonical()) {
         None => "leaf.pem".into(),
         Some(IpAddr::V4(ip)) => format!("leaf-ip4-{:08x}.pem", u32::from(ip)),
         Some(IpAddr::V6(ip)) => format!("leaf-ip6-{:032x}.pem", u128::from(ip)),
-    })
+    }
 }
 
 /// A leaf read back from the state directory.
@@ -34,24 +33,24 @@ pub(super) struct Stored {
 
 /// Saves the leaf `cert_pem` and its `key_pem` in `dir`. Blocking.
 pub(super) fn save(
-    dir: &Path,
+    dir: &StateDir,
     address: Option<IpAddr>,
     cert_pem: &str,
     key_pem: &str,
 ) -> Result<()> {
-    let path = path(dir, address);
-    files::write_private(&path, format!("{cert_pem}{key_pem}").as_bytes())
-        .map_err(file("write", &path))
+    let pem = format!("{cert_pem}{key_pem}");
+    dir.write_private(&name(address), pem.as_bytes())
+        .map_err(file)
 }
 
 /// The leaf saved in `dir`, when there is one this CA (`ca_der`) issued and
 /// its key matches; anything else is ignored and replaced. Blocking.
 pub(super) fn load(
-    dir: &Path,
+    dir: &StateDir,
     address: Option<IpAddr>,
     ca_der: &CertificateDer<'_>,
 ) -> Option<Stored> {
-    let pem = std::fs::read(path(dir, address)).ok()?;
+    let pem = dir.read(&name(address), MAX_PEM).ok()??;
     let leaf = CertificateDer::pem_slice_iter(&pem).next()?.ok()?;
     let key_der = PrivateKeyDer::from_pem_slice(&pem).ok()?;
     let (_, ca) = x509_parser::parse_x509_certificate(ca_der).ok()?;
@@ -67,7 +66,7 @@ pub(super) fn load(
     let key = CertifiedKey::from_der(
         vec![leaf.clone(), ca_der.clone().into_owned()],
         key_der,
-        &ring::default_provider(),
+        &super::provider(),
     )
     .ok()?;
     Some(Stored {

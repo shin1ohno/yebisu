@@ -3,7 +3,7 @@
 //! already happened is owed: it is written before the next line that can be.
 
 use crate::{Result, record::RecordHandle};
-use yebisu_bell_core::record::Event;
+use yebisu_bell_core::{record::Event, report::RECORD_GAP};
 
 const MAX_OWED: usize = 1_024;
 
@@ -39,6 +39,13 @@ impl Journal {
         }
     }
 
+    /// Tries once more to write what is owed.
+    pub(super) async fn settle(&mut self) {
+        if !self.owed.is_empty() {
+            self.note(Vec::new()).await;
+        }
+    }
+
     /// Keeps what has happened for the next line that can be written.
     pub(super) fn owe(&mut self, events: Vec<Event>) {
         self.owed.extend(events);
@@ -48,7 +55,7 @@ impl Journal {
             self.owed.insert(
                 0,
                 Event::Gap {
-                    source: "record".to_owned(),
+                    source: RECORD_GAP.to_owned(),
                 },
             );
         }

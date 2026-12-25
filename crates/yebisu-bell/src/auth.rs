@@ -19,7 +19,7 @@ pub use pairing::{Claim, ClaimState, Claimant, MATCHING_LABEL, Stage};
 pub use qr::PairingCode;
 pub use session::{Challenge, Session, SignedIn};
 
-use crate::{clock::SharedClock, origin::Roster};
+use crate::{clock::SharedClock, origin::Roster, random};
 use age::Age;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use limits::RateLimiter;
@@ -223,7 +223,7 @@ impl Auth {
 
     /// Opens a pairing and returns its token; an older one stops working.
     pub fn open_pairing(&self) -> Result<String> {
-        let token = random::<SECRET>()?;
+        let token = random::bytes::<SECRET>()?;
         let mut state = self.lock();
         state.pairings.open(&token, self.now())?;
         self.show(&state);
@@ -248,7 +248,7 @@ impl Auth {
         let now = self.now();
         let mut state = self.lock();
         limited(state.claims.allow(client, now))?;
-        let (nonce, claim) = (random()?, random()?);
+        let (nonce, claim) = (random::bytes()?, random::bytes()?);
         let claimed = state.pairings.claim(token, claimant, nonce, claim, now);
         self.show(&state);
         let mut claim = claimed?;
@@ -295,7 +295,7 @@ impl Auth {
     pub fn challenge(&self, client: IpAddr, device: &DeviceId) -> Result<Challenge> {
         let now = self.now();
         let paired = self.roster.borrow().contains_key(device);
-        let (id, nonce) = (random()?, random()?);
+        let (id, nonce) = (random::bytes()?, random::bytes()?);
         let mut state = self.lock();
         limited(state.challenges.allow(client, now))?;
         if paired {
@@ -327,7 +327,7 @@ impl Auth {
 
     pub fn sign_in(&self, challenge: &str, signature: &str) -> Result<SignedIn> {
         let device = self.prove(challenge, signature, Purpose::SignIn)?;
-        let token = random()?;
+        let token = random::bytes()?;
         self.lock().sessions.start(device, &token, self.now());
         Ok(SignedIn::new(device, &token, self.clock.wall_ms()))
     }
@@ -401,13 +401,6 @@ impl std::fmt::Debug for Auth {
 
 fn limited(allowed: Result<(), u64>) -> Result<(), Error> {
     allowed.map_err(|retry_ms| Error::RateLimited { retry_ms })
-}
-
-/// Fresh random bytes from the operating system.
-pub(crate) fn random<const N: usize>() -> Result<[u8; N]> {
-    let mut bytes = [0; N];
-    getrandom::fill(&mut bytes).map_err(|_| crate::Error::Random)?;
-    Ok(bytes)
 }
 
 pub(crate) fn encode(bytes: &[u8]) -> String {

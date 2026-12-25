@@ -31,6 +31,9 @@ pub const RECORD_GAP: &str = "record";
 /// The `source` of a `gap` that is about every source: all of them are gone, and
 /// the program withdrew every question.
 pub const SOURCES_GAP: &str = "sources";
+/// Apple's place in the line of a push that was left out on purpose: the question
+/// follows another one of the same agent that only the terminal can answer now.
+pub const REPLACES: &str = "replaces";
 /// The build part of a version, as in `0.1.1+trial`, of a run under the test runner.
 pub const TRIAL_BUILD: &str = "trial";
 

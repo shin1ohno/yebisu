@@ -11,12 +11,14 @@
 use crate::{
     Error, Result,
     origin::Roster,
-    tls::files::{read_optional, write_private},
+    paths::{self, StateDir},
+    push::{PushDevice, PushDevices},
+    random,
 };
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
-    path::{Path, PathBuf},
+    path::Path,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 use tokio::sync::watch;
@@ -27,9 +29,11 @@ use yebisu_bell_core::{
 
 mod push;
 
-pub use push::{ApnsToken, PushEnvironment, PushTarget, PushTokens, Registration};
+pub use push::{PushEnvironment, PushTokens, Registration};
 
 const FILE: &str = "devices.json";
+/// Far more than [`MAX_DEVICES`] need, about two kilobytes each.
+const MAX_FILE: usize = 1024 * 1024;
 /// One person's devices, with room for replaced ones. Every push goes to all.
 pub const MAX_DEVICES: usize = 32;
 /// How old the last contact on disk may grow before it is written again.
@@ -114,13 +118,13 @@ struct Live {
 
 #[derive(Debug)]
 pub struct Devices {
-    path: PathBuf,
+    state: StateDir,
     live: Mutex<Live>,
     /// Held while writing, so the last writer writes the newest state. Never
     /// taken while holding `live`.
     disk: Mutex<()>,
     roster: watch::Sender<Arc<HashMap<DeviceId, DeviceKeys>>>,
-    push: watch::Sender<Arc<Vec<PushTarget>>>,
+    push: watch::Sender<Arc<Vec<PushDevice>>>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -133,14 +137,14 @@ impl Devices {
     /// one is an error: starting without the devices would look like a
     /// revocation of all of them. Blocking.
     pub fn load(state_dir: &Path) -> Result<Self> {
-        let path = state_dir.join(FILE);
-        let bytes = read_optional(&path).map_err(file("read", &path))?;
+        let state = StateDir::open(state_dir)?;
+        let bytes = state.read(FILE, MAX_FILE)?;
         let devices = match bytes {
             None => Vec::new(),
             Some(bytes) => {
                 let stored: Stored = serde_json::from_slice(&bytes)
                     .map_err(std::io::Error::from)
-                    .map_err(file("understand", &path))?;
+                    .map_err(paths::failed("understand", &state.path().join(FILE)))?;
                 if stored.v != 1 {
                     return Err(yebisu_bell_core::Error::Version.into());
                 }
@@ -148,7 +152,7 @@ impl Devices {
             }
         };
         let store = Self {
-            path,
+            state,
             live: Mutex::new(Live {
                 saved_contact: contacts(&devices),
                 devices,
@@ -166,9 +170,9 @@ impl Devices {
         self.roster.subscribe()
     }
 
-    /// The devices that get alerts, with their tokens and sealing keys. It
-    /// changes with every registration, also one with the same tokens.
-    pub fn push_devices(&self) -> watch::Receiver<Arc<Vec<PushTarget>>> {
+    /// The devices that should get alerts, with their tokens and sealing keys.
+    /// It changes with every registration, also one with the same tokens.
+    pub fn push_devices(&self) -> PushDevices {
         self.push.subscribe()
     }
 
@@ -216,7 +220,7 @@ impl Devices {
         }
         let device = match again {
             Some(device) => device,
-            None => DeviceId::from_bytes(crate::auth::random()?),
+            None => random::device()?,
         };
         enter(&mut devices, &new, device, now_ms);
         self.write(&devices)?;
@@ -301,20 +305,6 @@ impl Devices {
         Ok(())
     }
 
-    /// Drops one token Apple called dead, unless the device has replaced it
-    /// meanwhile; call [`Devices::save`] next.
-    pub fn drop_push_token(&self, device: &DeviceId, token: &ApnsToken) {
-        let mut live = lock(&self.live);
-        for known in &mut live.devices {
-            if &known.device == device
-                && let Some(push) = &mut known.push
-            {
-                push.tokens.drop_token(token);
-            }
-        }
-        self.publish(&live);
-    }
-
     /// Notes that `device` proved itself just now. Returns whether it is time to
     /// call [`Devices::save`]; only one caller a minute is told so.
     pub fn contact(&self, device: &DeviceId, now_ms: u64) -> bool {
@@ -349,9 +339,8 @@ impl Devices {
             v: 1,
             devices: devices.to_vec(),
         })
-        .map_err(std::io::Error::from)
-        .and_then(|content| write_private(&self.path, &content));
-        content.map_err(file("write", &self.path))?;
+        .map_err(|_| yebisu_bell_core::Error::Json)?;
+        self.state.write_private(FILE, &content)?;
         lock(&self.live).saved_contact = contacts(devices);
         Ok(())
     }
@@ -369,7 +358,7 @@ impl Devices {
             }
             changed
         });
-        let push: Vec<PushTarget> = live.devices.iter().filter_map(PushTarget::of).collect();
+        let push: Vec<PushDevice> = live.devices.iter().filter_map(push::push_device).collect();
         self.push.send_if_modified(|current| {
             let changed = **current != push;
             if changed {
@@ -414,15 +403,6 @@ fn contacts(devices: &[Device]) -> HashMap<DeviceId, u64> {
         .iter()
         .filter_map(|known| Some((known.device, known.last_contact_ms?)))
         .collect()
-}
-
-fn file(action: &'static str, path: &Path) -> impl FnOnce(std::io::Error) -> Error {
-    let path = path.to_owned();
-    move |source| Error::File {
-        action,
-        path,
-        source,
-    }
 }
 
 #[cfg(test)]

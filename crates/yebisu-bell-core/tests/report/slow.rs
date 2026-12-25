@@ -189,11 +189,12 @@ impl Slow<'_> {
             return false;
         };
         (wait + 1..self.0.len()).any(|at| {
-            let near = self.0[at].epoch == self.0[end].epoch
-                && self.0[at].mono_ms.abs_diff(self.0[end].mono_ms) <= 1_000;
-            near && match &self.0[at].event {
-                Event::Stop {} => true,
-                Event::Gap { source } => source == of || source == "sources",
+            let away = self.0[at].mono_ms.abs_diff(self.0[end].mono_ms);
+            let near = away <= 1_000;
+            let run = self.0[at].epoch == self.0[end].epoch;
+            run && match &self.0[at].event {
+                Event::Stop {} => near || (at > end && away <= 10_000),
+                Event::Gap { source } => near && (source == of || source == "sources"),
                 _ => false,
             }
         })

@@ -13,8 +13,13 @@ use crate::{
     Error, Result,
     apns::{DeviceToken, Sender, Verdict},
     clock::SharedClock,
+    random,
 };
-use std::{collections::HashMap, sync::Arc, time::Duration};
+use std::{
+    collections::{HashMap, VecDeque},
+    sync::Arc,
+    time::Duration,
+};
 use tokio::{
     sync::{mpsc, watch},
     task::{Id, JoinSet},
@@ -22,20 +27,26 @@ use tokio::{
 };
 use yebisu_bell_core::{
     card::Card,
-    desk::MAX_OPEN,
+    desk::{Closed, MAX_OPEN},
     fleet::MAX_HOSTS,
-    id::{DeviceId, PushId, QuestionId},
+    id::{DeviceId, QuestionId},
     record::PushStatus,
+    report::REPLACES,
 };
 
 /// Open questions of all hosts together; the desks and the link keep to it too.
 const MAX_QUESTIONS: usize = MAX_OPEN * MAX_HOSTS;
+/// A question that only the terminal can answer, and that takes the place of
+/// another one of the same agent so soon, is the same one to a person: they came
+/// back to the terminal. It alerts nobody a second time.
+const REPLACED: Duration = Duration::from_secs(5);
 /// After Apple called one device's activity updates too many.
 const ACTIVITY_LIMITED: Duration = Duration::from_secs(60);
 
-/// Starts the planner on the current runtime.
+/// Starts the planner on the current runtime. Without a sender it still writes
+/// down whom it could not tell.
 pub fn start<R: PushRecord, B: PushBodies>(
-    apns: Arc<Sender>,
+    apns: impl Into<Option<Arc<Sender>>>,
     record: R,
     bodies: B,
     clock: SharedClock,
@@ -47,13 +58,14 @@ pub fn start<R: PushRecord, B: PushBodies>(
     let (news, news_seen) = mpsc::channel(NEWS);
     let planner = Planner {
         ways: Arc::new(Ways {
-            apns,
+            apns: apns.into(),
             record,
             bodies,
             clock,
             pace,
         }),
         open: Vec::new(),
+        withdrawn: VecDeque::new(),
         lines: HashMap::new(),
         fleet: None,
         running: JoinSet::new(),
@@ -97,6 +109,8 @@ struct Planner<R, B> {
     ways: Arc<Ways<R, B>>,
     /// Open questions of all hosts, oldest first.
     open: Vec<Arc<Card>>,
+    /// Questions that were withdrawn a moment ago, and when.
+    withdrawn: VecDeque<(Arc<Card>, Instant)>,
     lines: HashMap<DeviceId, Line>,
     fleet: Option<Fleet>,
     running: JoinSet<Delivered>,
@@ -154,21 +168,29 @@ impl<R: PushRecord, B: PushBodies> Planner<R, B> {
                 if room {
                     self.open.push(card.clone());
                 }
+                let quiet = room && self.replaces(&card, now);
                 let mut untold = Vec::new();
                 for line in self.lines.values_mut() {
                     line.activity.question_changed(true, now, &self.ways.pace);
-                    let told =
-                        line.device.alert.is_none() || (room && line.queue.ask(card.clone()));
-                    if !told {
+                    if quiet || !(room && line.queue.ask(card.clone())) {
                         untold.push(line.device.device);
                     }
                 }
+                let (status, reason) = if quiet {
+                    (PushStatus::Skipped, REPLACES)
+                } else {
+                    (PushStatus::Limited, "queue_full")
+                };
                 for device in untold {
-                    self.note(device, card.clone(), PushStatus::Limited, "queue_full");
+                    self.note(device, card.clone(), status, reason);
                 }
             }
             PushEvent::Closed { question, reason } => {
-                self.open.retain(|open| open.question != question);
+                let ended = self.open.iter().position(|open| open.question == question);
+                let ended = ended.map(|at| self.open.remove(at));
+                if let Some(card) = ended.filter(|_| reason == Closed::Withdrawn) {
+                    self.withdrawn.push_back((card, now));
+                }
                 let mut never_sent = Vec::new();
                 for line in self.lines.values_mut() {
                     line.activity.question_changed(false, now, &self.ways.pace);
@@ -181,6 +203,19 @@ impl<R: PushRecord, B: PushBodies> Planner<R, B> {
                 }
             }
         }
+    }
+
+    fn replaces(&mut self, card: &Card, now: Instant) -> bool {
+        while let Some((_, at)) = self.withdrawn.front()
+            && now.saturating_duration_since(*at) >= REPLACED
+        {
+            self.withdrawn.pop_front();
+        }
+        !card.takes_answers()
+            && self.withdrawn.iter().any(|(earlier, _)| {
+                (earlier.host, &earlier.agent, &earlier.place)
+                    == (card.host, &card.agent, &card.place)
+            })
     }
 
     /// A device that is gone from the list gets nothing more, and no further
@@ -208,7 +243,8 @@ impl<R: PushRecord, B: PushBodies> Planner<R, B> {
     /// Nothing while this process knows nothing yet: an activity that says "all
     /// quiet" right after a restart would be wrong for a moment.
     fn view(&self) -> Option<ActivityView> {
-        if self.fleet.is_none() && self.open.is_empty() {
+        let unknown = self.fleet.is_none() && self.open.is_empty();
+        if unknown || self.ways.apns.is_none() {
             return None;
         }
         Some(ActivityView {
@@ -254,7 +290,7 @@ impl<R: PushRecord, B: PushBodies> Planner<R, B> {
             self.settle(device, &next.question, end);
             return true;
         };
-        let how = if usable {
+        let how = if usable && self.ways.apns.is_some() {
             How::Send {
                 attempts: if next.repeated {
                     1
@@ -263,8 +299,12 @@ impl<R: PushRecord, B: PushBodies> Planner<R, B> {
                 },
                 stop: next.stop,
             }
-        } else {
+        } else if usable {
+            How::Note(PushStatus::Rejected, "no_key")
+        } else if delivery.to.alert.is_some() {
             How::Note(PushStatus::Gone, "token_gone")
+        } else {
+            How::Note(PushStatus::Gone, "no_token")
         };
         self.spawn(delivery, About::Notice(next.question), how);
         true
@@ -317,11 +357,10 @@ impl<R: PushRecord, B: PushBodies> Planner<R, B> {
             .lines
             .get_mut(&device)
             .ok_or(Error::NotFound("device"))?;
-        let mut id = [0; PushId::LENGTH];
-        getrandom::fill(&mut id).map_err(|_| Error::Random)?;
+        let id = random::push()?;
         line.seq += 1;
         Ok(Delivery {
-            id: PushId::from_bytes(id),
+            id,
             to: line.device.clone(),
             token,
             seq: line.seq,

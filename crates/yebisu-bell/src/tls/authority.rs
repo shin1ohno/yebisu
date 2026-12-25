@@ -2,34 +2,35 @@
 //! directory, and used to issue server certificates.
 
 use super::{
-    Error, Names, Result, files,
+    Error, Names, Result, file,
     names::{self, LOCAL_DOMAINS, PRIVATE_NETWORKS},
     stored::{self, Stored},
 };
+use crate::paths::StateDir;
 use rcgen::{
     BasicConstraints, CertificateParams, CidrSubnet, DistinguishedName, DnType,
     ExtendedKeyUsagePurpose, GeneralSubtree, IsCa, Issuer, KeyPair, KeyUsagePurpose,
     NameConstraints, PKCS_ECDSA_P256_SHA256, SanType, string::Ia5String,
 };
 use rustls::{
-    crypto::ring,
     pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, pem::PemObject},
     sign::CertifiedKey,
 };
 use sha2::{Digest, Sha256};
 use std::{
-    io,
     net::IpAddr,
-    path::{Path, PathBuf},
+    path::Path,
     sync::Arc,
     time::{Duration, SystemTime},
 };
 use time::OffsetDateTime;
 
 /// Subdirectory of the state directory holding the CA.
-const TLS_DIR: &str = "tls";
+pub(super) const TLS_DIR: &str = "tls";
 const CA_CERT_FILE: &str = "ca.pem";
 const CA_KEY_FILE: &str = "ca-key.pem";
+/// A certificate and its key are about two kilobytes.
+pub(super) const MAX_PEM: usize = 64 * 1024;
 /// About ten years: devices pin the authority once, at pairing.
 const CA_LIFETIME: Duration = Duration::from_secs(3653 * 24 * 60 * 60);
 /// Well under the 398 days Apple accepts; the resolver renews it early.
@@ -44,7 +45,7 @@ const COMMON_NAME: &str = "yebisu-bell";
 pub struct Authority {
     ca_der: CertificateDer<'static>,
     /// Where issued leaves are kept; none for a CA only held in memory.
-    dir: Option<PathBuf>,
+    dir: Option<StateDir>,
     fingerprint: [u8; 32],
     issuer: Issuer<'static, KeyPair>,
 }
@@ -53,11 +54,12 @@ impl Authority {
     /// Loads the CA from `state_dir/tls/`, creating it there first if there is
     /// none. Blocking.
     pub fn load_or_create(state_dir: &Path) -> Result<Self> {
-        let dir = state_dir.join(TLS_DIR);
-        files::private_dir(&dir).map_err(file("create", &dir))?;
-        let key_path = dir.join(CA_KEY_FILE);
-        let cert_path = dir.join(CA_CERT_FILE);
-        match (read(&key_path)?, read(&cert_path)?) {
+        let dir = StateDir::open(state_dir)
+            .and_then(|state| state.directory(TLS_DIR))
+            .map_err(file)?;
+        let key_path = dir.path().join(CA_KEY_FILE);
+        let cert_path = dir.path().join(CA_CERT_FILE);
+        match (read(&dir, CA_KEY_FILE)?, read(&dir, CA_CERT_FILE)?) {
             (Some(key_pem), Some(cert_pem)) => {
                 let authority = Self::from_pem(&key_pem, &key_path, &cert_pem, &cert_path)?;
                 return Ok(Self {
@@ -73,8 +75,8 @@ impl Authority {
         let host = names::host_name();
         let (authority, key_pem, ca_pem) = Self::create(host.as_deref(), SystemTime::now())?;
         // The key first, so a certificate on disk always has its key.
-        for (path, pem) in [(&key_path, &key_pem), (&cert_path, &ca_pem)] {
-            files::write_private(path, pem.as_bytes()).map_err(file("write", path))?;
+        for (name, pem) in [(CA_KEY_FILE, &key_pem), (CA_CERT_FILE, &ca_pem)] {
+            dir.write_private(name, pem.as_bytes()).map_err(file)?;
         }
         Ok(Self {
             dir: Some(dir),
@@ -146,7 +148,7 @@ impl Authority {
     /// A leaf this CA issued and saved before; `None` selects the one for
     /// names. Blocking.
     pub(super) fn stored(&self, address: Option<IpAddr>) -> Option<Stored> {
-        stored::load(self.dir.as_deref()?, address, &self.ca_der)
+        stored::load(self.dir.as_ref()?, address, &self.ca_der)
     }
 
     /// A new server certificate for `names`, valid from `now` for
@@ -184,7 +186,7 @@ impl Authority {
             stored::save(dir, address, &leaf.pem(), &key.serialize_pem())?;
         }
         let key_der = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key.serialize_der()));
-        let signing_key = ring::default_provider()
+        let signing_key = super::provider()
             .key_provider
             .load_private_key(key_der)
             .map_err(Error::InvalidIdentity)?;
@@ -225,17 +227,8 @@ fn validity(now: SystemTime, lifetime: Duration) -> (OffsetDateTime, OffsetDateT
     (start.into(), end.into())
 }
 
-fn read(path: &Path) -> Result<Option<String>> {
-    let bytes = files::read_optional(path).map_err(file("read", path))?;
+fn read(dir: &StateDir, name: &str) -> Result<Option<String>> {
+    let bytes = dir.read(name, MAX_PEM).map_err(file)?;
     // What is not text is not PEM either; the parser says which file it was.
     Ok(bytes.map(|bytes| String::from_utf8_lossy(&bytes).into_owned()))
-}
-
-pub(super) fn file(action: &'static str, path: &Path) -> impl FnOnce(io::Error) -> Error {
-    let path = path.to_owned();
-    move |source| Error::File {
-        action,
-        path,
-        source,
-    }
 }

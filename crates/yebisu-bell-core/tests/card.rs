@@ -292,6 +292,20 @@ fn an_end_out_of_sight_raises_what_allowing_needs() {
     assert_eq!(needs(&several), [Level::Unlocked, Level::Locked]);
 }
 
+/// Approving a plan runs nothing: every later call of the agent still asks.
+#[test]
+fn a_plan_needs_no_more_when_it_is_long() {
+    for body in ["x".repeat(2_000), "- a\n".repeat(40)] {
+        let plan = Draft {
+            kind: Kind::Plan,
+            body,
+            ..approval()
+        };
+        let card = plan.finish().unwrap();
+        assert_eq!(needs(&card), [Level::Unlocked, Level::Locked]);
+    }
+}
+
 #[test]
 fn a_lasting_permission_always_needs_presence() {
     let more = |need| Draft {

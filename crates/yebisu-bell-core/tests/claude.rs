@@ -375,6 +375,12 @@ fn a_plan_is_approved_by_echoing_it() {
         json!({ "behavior": "deny", "message": "テストを先に" })
     );
 
+    // A long one says that there is more of it, and may be approved all the same.
+    let long = "1. 直す\n".repeat(400);
+    let (_, card) = ready(&call("ExitPlanMode", json!({ "plan": long })));
+    assert!(card.body_cut && card.parts[0].text.contains("計画の全文はアプリにあります"));
+    assert_eq!(choice(&card, Effect::Allow).unwrap().1, Level::Unlocked);
+
     // A plan nobody can see cannot be approved from here.
     let (prepared, card) = ready(&call("ExitPlanMode", json!({})));
     assert_eq!(choice(&card, Effect::Allow), None);
@@ -692,6 +698,7 @@ fn one_field_may_fill_the_whole_input() {
             let (prepared, card) = ready(&call(tool, input));
             assert!(card.body_cut);
             assert!(prepared.ask.evidence.contains(" … "));
+            // The plan too, but only because its tool has other arguments here.
             assert_eq!(choice(&card, Effect::Allow).unwrap().1, Level::Presence);
         }
         let option = json!({ "label": text });

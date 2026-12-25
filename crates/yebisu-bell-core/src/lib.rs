@@ -16,7 +16,6 @@
 //! - [`ask`]: what an agent adapter hands over; [`fleet`]: what all agents do;
 //! - [`agent`]: the adapters of single agents;
 //! - [`policy`]: what an answer must prove, by what it allows;
-//! - [`record`]: the lines of the host record.
 //! - [`record`]: the lines of the host record;
 //! - [`report`]: compares those lines with what the devices received.
 
@@ -29,8 +28,8 @@ mod error;
 pub mod fleet;
 pub mod framed;
 pub mod id;
-pub mod policy;
 pub mod notice;
+pub mod policy;
 pub mod receipt;
 pub mod record;
 pub mod report;

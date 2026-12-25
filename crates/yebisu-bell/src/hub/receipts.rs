@@ -8,11 +8,9 @@ use yebisu_bell_core::{
     record::{Event, Seen},
 };
 
-/// Receipts in one batch at most.
-pub const MAX_RECEIPTS: usize = 256;
 /// Receipts remembered. A device drops what was acknowledged, so only recent
 /// ones come again.
-const REMEMBERED: usize = 16_384;
+pub const REMEMBERED_RECEIPTS: usize = 16_384;
 
 /// What makes a receipt the same one: the device, the push and what it says.
 pub type ReceiptKey = (DeviceId, PushId, Seen);
@@ -60,7 +58,7 @@ impl Receipts {
             return;
         }
         self.order.push_back(key);
-        if self.order.len() > REMEMBERED
+        if self.order.len() > REMEMBERED_RECEIPTS
             && let Some(oldest) = self.order.pop_front()
         {
             self.known.remove(&oldest);

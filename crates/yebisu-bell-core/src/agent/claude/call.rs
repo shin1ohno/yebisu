@@ -5,9 +5,9 @@ use crate::{
     agent::{
         Arguments, EXPLANATION, FOLDER, Facts, Permission, compact,
         diff::{self, Scope},
-        pretty, shown_path,
+        pretty, shown_path, trimmed,
     },
-    card::{Effect, Kind},
+    card::{Effect, Kind, MAX_BODY},
     policy::{Policy, Risk},
     text,
 };
@@ -336,18 +336,23 @@ impl<'a> Call<'a, '_> {
             minor: &["allowedPrompts"],
         };
         let unknown = facts.rest(self.input, arguments);
+        let evidence = facts.before(body);
+        let body = unknown.clone().unwrap_or_default() + body;
+        let shown = trimmed(&body);
+        // A long plan may still be approved anywhere, because every later call
+        // asks again. Whoever does so should know that there is more of it.
+        let question = if shown.len() > MAX_BODY || text::hides_its_end(&shown) {
+            "この計画で進めてよいですか。計画の全文はアプリにあります"
+        } else {
+            "この計画で進めてよいですか"
+        };
         Permission {
             kind: Kind::Plan,
             title: "計画".to_owned(),
             allow: "計画どおり進める",
             deny: "計画を練り直す",
             can_allow: plan.is_some() && !self.payload.mended,
-            ..self.permission(
-                "この計画で進めてよいですか",
-                unknown.clone().unwrap_or_default() + body,
-                facts.before(body),
-                unfamiliar(&unknown),
-            )
+            ..self.permission(question, body, evidence, unfamiliar(&unknown))
         }
     }
 

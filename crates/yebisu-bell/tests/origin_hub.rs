@@ -55,8 +55,8 @@ async fn a_question_and_its_terminal_are_one_agent() {
     assert_eq!(agents.len(), 1);
     let id = agents[0].id.clone();
     assert_eq!(
-        (agents[0].state, agents[0].question),
-        (AgentState::Working, None)
+        (agents[0].state, agents[0].questions.len()),
+        (AgentState::Working, 0)
     );
 
     let mut question = rig
@@ -66,7 +66,7 @@ async fn a_question_and_its_terminal_are_one_agent() {
     assert_eq!(agents.len(), 1);
     assert_eq!(agents[0].id, id);
     assert_eq!(agents[0].state, AgentState::Waiting);
-    assert_eq!(agents[0].question, Some(question.card.question));
+    assert_eq!(agents[0].questions, [question.card.question]);
     assert!(agents[0].terminal);
 
     // The same list again is no news.
@@ -76,8 +76,8 @@ async fn a_question_and_its_terminal_are_one_agent() {
     assert!(matches!(rig.any_event().await, OriginEvent::Closed { .. }));
     let agents = rig.agents().await;
     assert_eq!(
-        (agents[0].state, agents[0].question),
-        (AgentState::Working, None)
+        (agents[0].state, agents[0].questions.len()),
+        (AgentState::Working, 0)
     );
 }
 

@@ -5,32 +5,26 @@ use super::{
     fit,
     listener::Peer,
     places::Place,
-    reply::{MAX_JSON, Refusal, Reply, json, parse},
+    reply::{MAX_JSON, MAX_LONG, Refusal, Reply, json, parse},
 };
-use crate::{auth::Session, hub::MAX_RECEIPTS, origin::Changes};
+use crate::{auth::Session, origin::Changes};
 use axum::{
     Extension,
     body::Body,
     extract::{Path, Query, State},
 };
-use serde::{Deserialize, Serialize, de::IgnoredAny};
-use serde_json::value::RawValue;
+use serde::{Deserialize, Serialize};
 use std::{sync::Arc, time::Duration};
 use yebisu_bell_core::{
     answer::Answer,
-    ask::MAX_EVIDENCE,
     card::Card,
-    framed::{Framed, RECEIPT, sha256},
-    id::{DeviceId, PushId, QuestionId, RequestId},
-    record::{Event, Seen},
+    id::{QuestionId, RequestId},
+    receipt::ReceiptBatch,
 };
 
 /// The longest a poll is held. Mobile networks drop quiet connections soon
 /// after, and a revoked device is told at once anyway.
 pub(super) const MAX_WAIT: Duration = Duration::from_secs(25);
-/// JSON may write a line feed or a quote of the evidence as two bytes.
-const MAX_EVIDENCE_REPLY: usize = 2 * MAX_EVIDENCE + MAX_JSON;
-const MAX_SURFACE: usize = 16;
 
 #[derive(Deserialize)]
 pub(super) struct Poll {
@@ -96,7 +90,7 @@ pub(super) async fn evidence(
             evidence,
             now_ms: app.clock.wall_ms(),
         };
-        json(&reply, MAX_EVIDENCE_REPLY)
+        json(&reply, MAX_LONG)
     };
     app.guarded(&session, work).await
 }
@@ -110,7 +104,7 @@ pub(super) async fn changes(
 ) -> Reply {
     let work = async {
         let changes: Changes = app.hub.changes(&question_id(&question)?).await?;
-        fit::changes(changes, MAX_JSON)
+        fit::changes(changes, MAX_LONG)
     };
     app.guarded(&session, work).await
 }
@@ -165,50 +159,6 @@ pub(super) async fn answer(
     )
 }
 
-#[derive(Deserialize)]
-struct Batch<'a> {
-    v: u8,
-    device: DeviceId,
-    #[serde(borrow)]
-    receipts: &'a RawValue,
-    clock: ClockSample,
-    signature: String,
-}
-
-/// One comparison of the clocks: the device sent a request at `sent_ms`, the
-/// hub's reply said `hub_ms`, and it was there after `round_trip_ms`.
-#[derive(Deserialize)]
-struct ClockSample {
-    sent_ms: u64,
-    hub_ms: u64,
-    round_trip_ms: u64,
-}
-
-impl ClockSample {
-    /// What to add to the device's time to get the hub's. The hub replied at
-    /// some moment of the round trip; its middle is the best guess.
-    fn offset_ms(&self) -> Option<i64> {
-        let middle = i128::from(self.sent_ms) + i128::from(self.round_trip_ms / 2);
-        i64::try_from(i128::from(self.hub_ms) - middle).ok()
-    }
-
-    /// The most that guess can be wrong.
-    const fn error_ms(&self) -> u64 {
-        self.round_trip_ms.div_ceil(2)
-    }
-}
-
-#[derive(Deserialize)]
-struct Receipt {
-    push: PushId,
-    #[serde(default)]
-    question: Option<QuestionId>,
-    event: Seen,
-    at_ms: u64,
-    opened: bool,
-    surface: String,
-}
-
 #[derive(Serialize)]
 struct Acknowledged {
     v: u8,
@@ -224,61 +174,20 @@ pub(super) async fn receipts(
     Extension(place): Extension<Place>,
     body: Body,
 ) -> Reply {
-    let body = app.body(body).await?;
-    let batch: Batch<'_> = serde_json::from_slice(&body).map_err(|_| Refusal::MALFORMED)?;
-    let raw = batch.receipts.get().as_bytes();
-    let signed = Framed::new(RECEIPT)
-        .bytes(app.hub.host().as_bytes())
-        .bytes(batch.device.as_bytes())
-        .bytes(&sha256(raw))
-        .finish();
-    let known = app.devices.get(&batch.device).is_some_and(|device| {
-        device
-            .keys
-            .everyday
-            .verify(&signed, &batch.signature)
-            .is_ok()
-    });
-    if !known {
+    let batch = ReceiptBatch::from_json(&app.body(body).await?).map_err(|_| Refusal::MALFORMED)?;
+    let device = batch.device;
+    let keys = app.devices.get(&device).map(|device| device.keys);
+    let lines = keys.and_then(|keys| batch.accept(&app.hub.host(), &keys).ok());
+    let Some(lines) = lines else {
         return Err(app.unsigned(peer));
-    }
-    app.proved(&batch.device, &place);
-    // Counted before anything is kept of them.
-    let count = parse::<Vec<IgnoredAny>>(raw)?.len();
-    if batch.v != 1 || count > MAX_RECEIPTS {
-        return Err(Refusal::MALFORMED);
-    }
-    let receipts: Vec<Receipt> = parse(raw)?;
-    let plain = |surface: &str| {
-        (1..=MAX_SURFACE).contains(&surface.len())
-            && surface
-                .bytes()
-                .all(|byte| byte.is_ascii_lowercase() || byte == b'_')
     };
-    if !receipts.iter().all(|receipt| plain(&receipt.surface)) {
-        return Err(Refusal::MALFORMED);
-    }
-    let offset_ms = batch.clock.offset_ms().ok_or(Refusal::MALFORMED)?;
-    let error_ms = batch.clock.error_ms();
-    let lines = receipts
-        .into_iter()
-        .map(|receipt| Event::Receipt {
-            push: receipt.push,
-            question: receipt.question,
-            device: batch.device,
-            seen: receipt.event,
-            device_ms: receipt.at_ms,
-            offset_ms,
-            error_ms,
-            opened: receipt.opened,
-            surface: receipt.surface,
-        })
-        .collect();
-    app.hub.receipts(batch.device, lines).await?;
+    app.proved(&device, &place);
+    let accepted = lines.len();
+    app.hub.receipts(device, lines).await?;
     json(
         &Acknowledged {
             v: 1,
-            accepted: count,
+            accepted,
             now_ms: app.clock.wall_ms(),
         },
         MAX_JSON,

@@ -1,18 +1,10 @@
 //! The glue between the planner and the pushes of `yebisu_bell_core::notice`.
-//!
-//! NOT IN THE MODULE TREE YET: that module comes with another branch. Once both
-//! are together, add these lines to `push.rs`; the test beside this file then
-//! runs too:
-//!
-//! ```text
-//! mod bodies;
-//! pub use bodies::Notices;
-//! ```
 
 use super::{ActivityStep, ActivityView, Addressed, PushBodies};
 use crate::{
-    Error, Result,
+    Result,
     apns::{Priority, Push, PushType},
+    random,
 };
 use yebisu_bell_core::{
     card::Card,
@@ -68,8 +60,7 @@ fn sealed(
     to: &Addressed<'_>,
     build: impl FnOnce(&Recipient<'_>) -> yebisu_bell_core::Result<notice::Push>,
 ) -> Result<Push> {
-    let mut random = [0; RANDOM_LEN];
-    getrandom::fill(&mut random).map_err(|_| Error::Random)?;
+    let random = random::bytes::<RANDOM_LEN>()?;
     let push = build(&Recipient {
         seal: to.seal,
         push: to.push,

@@ -129,6 +129,9 @@ pub(super) fn why(reason: Reason, row: &Row) -> String {
         Reason::EndedBeforeSent => "the question ended before Apple had the push",
         Reason::EndedOnTheWay => "the question ended while the push was on its way",
         Reason::DeviceRevoked => "the device was removed right after the question",
+        Reason::Replaces => {
+            "it took the place of a question that the device already had, when somebody came back to the terminal"
+        }
     };
     fixed.to_owned()
 }

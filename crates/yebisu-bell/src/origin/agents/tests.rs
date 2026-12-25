@@ -75,7 +75,7 @@ fn a_question_wins_over_every_state() {
             panic!("{:?}", agents.list());
         };
         assert_eq!(agent.state, AgentState::Waiting);
-        assert_eq!(agent.question, Some(QuestionId::from_bytes([7; 16])));
+        assert_eq!(agent.questions, [QuestionId::from_bytes([7; 16])]);
         assert_eq!((agent.name.as_str(), agent.since_ms), ("claude", 7));
     }
 }
@@ -153,10 +153,11 @@ fn questions_without_a_known_terminal_stand_for_themselves() {
     assert!(list.iter().all(|agent| {
         agent.state == AgentState::Waiting && !agent.terminal && agent.name == "asked"
     }));
-    // Two questions of one agent: the older one is shown.
+    // Two questions of one agent, which has waited since the older one.
     let one = list.iter().find(|agent| agent.id == id(&session));
-    let question = one.and_then(|agent| agent.question);
-    assert_eq!(question, Some(QuestionId::from_bytes([3; 16])));
+    let asked = one.map(|agent| (agent.since_ms, agent.questions.clone()));
+    let both = [3, 4].map(|seed| QuestionId::from_bytes([seed; 16]));
+    assert_eq!(asked, Some((3, both.to_vec())));
 }
 
 #[test]
@@ -180,7 +181,7 @@ fn too_many_agents_never_hide_a_waiting_one() {
     agents.merge(std::iter::once(asking(1, None)), 1);
     let list = agents.list();
     assert_eq!(list.len(), MAX_AGENTS);
-    assert!(list[0].question.is_some());
+    assert_eq!(list[0].questions.len(), 1);
     assert_eq!(list[1].id, id(&key("900")));
     assert!(list[2..].iter().all(|agent| {
         agent.state == AgentState::Working

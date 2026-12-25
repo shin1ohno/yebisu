@@ -32,7 +32,7 @@ pub use audit::{Audit, Broken, Violation};
 pub use clock::{HOST_CLOCK_MS, Span};
 pub use faults::{Coverage, Fault, What};
 pub use input::{
-    MAX_LINE, MAX_LINES, RECORD_GAP, Record, Role, SOURCES_GAP, TEST_SOURCE, TRIAL_BUILD,
+    MAX_LINE, MAX_LINES, RECORD_GAP, REPLACES, Record, Role, SOURCES_GAP, TEST_SOURCE, TRIAL_BUILD,
 };
 pub use print::text;
 pub use row::{Class, End, Ended, Reason, Row};

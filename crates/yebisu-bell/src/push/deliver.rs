@@ -23,7 +23,8 @@ const RECORD_WAIT: Duration = Duration::from_secs(1);
 
 /// What every delivery uses.
 pub(super) struct Ways<R, B> {
-    pub(super) apns: Arc<Sender>,
+    /// `None` while the owner has not given this hub a push key.
+    pub(super) apns: Option<Arc<Sender>>,
     pub(super) record: R,
     pub(super) bodies: B,
     pub(super) clock: SharedClock,
@@ -71,6 +72,7 @@ pub(super) struct Delivery {
 
 /// Where one attempt goes, and what calls it back.
 struct Way<'a> {
+    apns: &'a Sender,
     token: &'a DeviceToken,
     environment: Host,
     stop: &'a Stop,
@@ -144,6 +146,9 @@ impl<R: PushRecord, B: PushBodies> Ways<R, B> {
         let Some(token) = delivery.to.token(delivery.token) else {
             return self.unsent(delivery, PushStatus::Gone, "no_token").await;
         };
+        let Some(apns) = &self.apns else {
+            return self.unsent(delivery, PushStatus::Rejected, "no_key").await;
+        };
         if stop.is_requested() {
             return self.unsent(delivery, PushStatus::Skipped, "closed").await;
         }
@@ -152,6 +157,7 @@ impl<R: PushRecord, B: PushBodies> Ways<R, B> {
         };
         let started = Instant::now();
         let mut way = Way {
+            apns,
             token,
             environment: delivery.to.environment,
             stop,
@@ -173,7 +179,7 @@ impl<R: PushRecord, B: PushBodies> Ways<R, B> {
                 reached = false;
                 // Dead, or named with the wrong environment? The other one knows.
                 let elsewhere = other(way.environment);
-                if !self.apns.serves(elsewhere) {
+                if !apns.serves(elsewhere) {
                     return Delivered::after(reply, reached, TokenFate::Unclear);
                 }
                 if attempt < self.pace.attempts {
@@ -215,7 +221,7 @@ impl<R: PushRecord, B: PushBodies> Ways<R, B> {
         let began_ms = self.clock.mono_ms();
         let now_s = self.clock.wall_ms() / 1_000;
         let stop = way.stop.requested();
-        let reply = self
+        let reply = way
             .apns
             .attempt(way.environment, way.token, push, now_s, limit, stop)
             .await;

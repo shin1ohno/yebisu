@@ -4,7 +4,7 @@
 use super::{
     app::App,
     questions::Poll,
-    reply::{MAX_JSON, Refusal, Reply, json},
+    reply::{MAX_JSON, MAX_LONG, Refusal, Reply, json},
 };
 use crate::{
     auth::Session,
@@ -18,7 +18,6 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use yebisu_bell_core::id::{HostId, RequestId};
 
-const MAX_SCREEN: usize = 512 * 1024;
 const MAX_KEYS: usize = 64;
 const MAX_KEY: usize = 32;
 const MAX_TEXT: usize = 16 * 1024;
@@ -55,7 +54,7 @@ pub(super) async fn screen(
             screen,
             now_ms: app.clock.wall_ms(),
         };
-        json(&reply, MAX_SCREEN)
+        json(&reply, MAX_LONG)
     };
     app.guarded(&session, work).await
 }

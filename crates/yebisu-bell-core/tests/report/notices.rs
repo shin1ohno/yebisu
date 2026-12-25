@@ -415,6 +415,42 @@ fn a_program_that_gave_up_does_not_make_a_notice_unneeded() {
         judged(&book.row(1)),
         (Class::Never, Some(Reason::ProgramStopped))
     );
+    // In between it may tell many devices about the end.
+    let mut book = Book::hub();
+    book.wait(10_000, 1)
+        .end(10_060, 1, EndedBy::AgentGone, Closed::Withdrawn);
+    for number in 0..40 {
+        let push = 100 + number;
+        book.kept(
+            10_100 + u64::from(number),
+            push,
+            1,
+            PHONE,
+            PushStatus::Skipped,
+            "closed",
+        );
+    }
+    book.stop(12_000);
+    assert_eq!(book.row(1).ended.unwrap().by, Ended::Program);
+    // An agent that was gone long before is another matter.
+    let mut book = Book::hub();
+    book.wait(10_000, 1)
+        .end(10_060, 1, EndedBy::AgentGone, Closed::Withdrawn)
+        .stop(20_061);
+    assert_eq!(book.row(1).ended.unwrap().by, Ended::AgentGone);
+}
+
+/// Somebody came back to a subagent's terminal: the question they can see there
+/// is the one their phone already showed.
+#[test]
+fn a_question_that_takes_the_place_of_another_needs_no_notice() {
+    let mut book = Book::hub();
+    book.wait(10_000, 1)
+        .kept(10_010, 9, 1, PHONE, PushStatus::Skipped, "replaces")
+        .terminal(40_000, 1);
+    let row = book.row(1);
+    assert_eq!(judged(&row), (Class::NotNeeded, Some(Reason::Replaces)));
+    assert_eq!(row.push_reason.as_deref(), Some("replaces"));
 }
 
 #[test]

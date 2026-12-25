@@ -138,7 +138,7 @@ pub fn hosts(count: usize, name: &str, states: &[AgentState]) -> Vec<Host> {
             place: "yebisu".to_owned(),
             state: *state,
             since_ms: 0,
-            question: None,
+            questions: Vec::new(),
             terminal: true,
         };
         states.iter().map(agent).collect()

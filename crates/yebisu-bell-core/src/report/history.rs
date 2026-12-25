@@ -14,6 +14,10 @@ use crate::{
 };
 use std::collections::HashSet;
 
+/// After its questions ended, a program still tells the devices before it writes
+/// that it stopped.
+const STOPPING_MS: i64 = 10_000;
+
 /// Something that made the program give up its questions.
 struct Break {
     position: usize,
@@ -21,6 +25,7 @@ struct Break {
     epoch: Epoch,
     /// The source that missed changes; `None` for a stop, and when all did.
     source: Option<String>,
+    stop: bool,
 }
 
 /// What a record says about its own program.
@@ -70,6 +75,7 @@ impl<'i, 'a> History<'i, 'a> {
                         mono: At::new(0, position, line).mono,
                         epoch: line.epoch,
                         source,
+                        stop: matches!(line.event, Event::Stop {}),
                     });
                 }
                 runs
@@ -161,11 +167,17 @@ impl<'i, 'a> History<'i, 'a> {
     }
 
     /// Whether the program itself withdrew the question: a gap of the same
-    /// source or of all, or a stop, lies within a second of the end.
+    /// source or of all lies within a second of the end, or it stopped then.
     fn gave_up(&self, wait: &Wait<'_>, at: &At) -> bool {
         const NEAR: usize = 16;
         let breaks = &self.runs[at.record].breaks;
         let next = breaks.partition_point(|held| held.position < at.position);
+        let stopped = breaks[next..].iter().find(|held| held.stop);
+        if stopped.is_some_and(|stop| {
+            stop.epoch == at.epoch && (0..=STOPPING_MS).contains(&(stop.mono - at.mono))
+        }) {
+            return true;
+        }
         breaks[next.saturating_sub(NEAR)..]
             .iter()
             .take(2 * NEAR)

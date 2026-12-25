@@ -74,14 +74,14 @@ impl Agents {
                     .entry(asking.question)
                     .or_insert_with(|| blank(question_id(&asking.question))),
             };
-            // Several questions of one agent: the oldest is the one it shows.
-            if agent.question.is_some() {
+            agent.questions.push(asking.question);
+            // It has waited since the oldest of them.
+            if agent.questions.len() > 1 {
                 continue;
             }
             // A question that can be answered is better knowledge than a
             // screen, which may lag behind.
             agent.state = AgentState::Waiting;
-            agent.question = Some(asking.question);
             agent.since_ms = asking.asked_ms;
             if agent.name.is_empty() {
                 agent.name = shown(&asking.name);
@@ -131,7 +131,7 @@ impl Agents {
             .map(|agent| (agent.id.as_str(), agent))
             .collect();
         for agent in list {
-            if agent.question.is_none() {
+            if agent.questions.is_empty() {
                 agent.since_ms = before
                     .get(agent.id.as_str())
                     .filter(|before| before.state == agent.state)
@@ -148,7 +148,7 @@ fn blank(id: String) -> Agent {
         place: String::new(),
         state: AgentState::Unknown,
         since_ms: 0,
-        question: None,
+        questions: Vec::new(),
         terminal: false,
     }
 }
@@ -160,7 +160,7 @@ fn shown(name: &str) -> String {
 /// What a person wants to see first, and what survives when there are too many.
 fn rank(agent: &Agent) -> u8 {
     match agent.state {
-        AgentState::Waiting if agent.question.is_some() => 0,
+        AgentState::Waiting if !agent.questions.is_empty() => 0,
         AgentState::Waiting => 1,
         AgentState::Finished => 2,
         AgentState::Working => 3,

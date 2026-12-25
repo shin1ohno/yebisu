@@ -71,7 +71,7 @@ pub fn agent(id: &str) -> Agent {
         place: "yebisu".to_owned(),
         state: AgentState::Working,
         since_ms: 1,
-        question: None,
+        questions: Vec::new(),
         terminal: true,
     }
 }

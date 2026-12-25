@@ -1,6 +1,7 @@
 //! What earlier runs left behind. Questions never survive a restart, so every
 //! wait that is still open in the record ends with the start of the next run.
 
+use crate::hub::{REMEMBERED_RECEIPTS, ReceiptKey};
 use std::collections::{BTreeMap, VecDeque};
 use yebisu_bell_core::{
     desk::{Closed, Outcome},
@@ -28,6 +29,9 @@ pub struct Recovered {
     /// The lines that end every wait of earlier runs, to be written before the
     /// first question of this run.
     pub closing: Vec<Event>,
+    /// The newest receipts, oldest first. Devices repeat those whose
+    /// acknowledgement got lost.
+    pub receipts: Vec<ReceiptKey>,
 }
 
 #[derive(Default)]
@@ -42,6 +46,7 @@ struct Unfinished {
 pub(super) struct Recovery {
     open: BTreeMap<QuestionId, Unfinished>,
     decided: VecDeque<Decided>,
+    receipts: VecDeque<ReceiptKey>,
 }
 
 impl Recovery {
@@ -87,6 +92,14 @@ impl Recovery {
             }
             Event::Resolved { question, .. } => {
                 self.open.remove(question);
+            }
+            Event::Receipt {
+                push, device, seen, ..
+            } => {
+                self.receipts.push_back((*device, *push, *seen));
+                if self.receipts.len() > REMEMBERED_RECEIPTS {
+                    self.receipts.pop_front();
+                }
             }
             _ => {}
         }
@@ -151,6 +164,7 @@ impl Recovery {
         Recovered {
             decided: self.decided.into(),
             closing,
+            receipts: self.receipts.into(),
         }
     }
 }

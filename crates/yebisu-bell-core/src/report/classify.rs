@@ -7,6 +7,7 @@ use super::{
     device::Device,
     history::History,
     index::{Note, Question, Wait},
+    input::REPLACES,
     row::{Class, End, Ended, Reason},
 };
 use crate::{
@@ -220,6 +221,9 @@ fn not_needed(
         if history.to(scene.wait, &at).high_ms <= LIMIT_MS {
             return Some(Reason::DeviceRevoked);
         }
+    }
+    if pushed.count == 0 && pushed.reason.as_deref() == Some(REPLACES) {
+        return Some(Reason::Replaces);
     }
     let (end, at) = scene.end.as_ref()?;
     if end.by == Ended::Program || end.after.high_ms > LIMIT_MS {

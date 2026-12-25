@@ -30,6 +30,7 @@ use yebisu_bell_core::{
     desk::{Closed, Desk, HandOver},
     id::{DeviceId, Epoch, HostId, QuestionId, RequestId},
     record::{EndedBy, Event},
+    report::SOURCES_GAP,
 };
 
 /// Source events waiting for the owner task; a good size for their channel.
@@ -42,6 +43,8 @@ const MAX_FOLDER: usize = 4_096;
 pub struct OriginParts {
     pub host: HostId,
     pub name: String,
+    /// What the `start` line says; see [`crate::config::Config::version`].
+    pub version: String,
     pub clock: SharedClock,
     pub record: RecordHandle,
     /// What [`crate::record::open`] found; its open waits end first.
@@ -62,6 +65,8 @@ pub struct Limits {
     pub patience: Duration,
     /// How long a source may take to say what became of an answer.
     pub hand_over: Duration,
+    /// The same when the program ends. The service manager does not wait long.
+    pub farewell: Duration,
     /// How often sources that went away without a word are looked for.
     pub sweep: Duration,
     /// How long evidence stays readable after its question ended.
@@ -76,6 +81,7 @@ impl Default for Limits {
             // A phone waits 15 s in all, and five of them belong to the agent.
             patience: Duration::from_secs(10),
             hand_over: Duration::from_secs(5),
+            farewell: Duration::from_millis(1_500),
             sweep: Duration::from_secs(5),
             keep_evidence: Duration::from_secs(10 * 60),
             events: 256,
@@ -86,8 +92,9 @@ impl Default for Limits {
 /// Starts the owner task. The first event is always a snapshot.
 ///
 /// The task ends when `stop` turns true or every handle is gone: it waits for
-/// running hand-overs, withdraws what is open and writes `stop`. It ends with an
-/// error only when the record cannot take the lines of the start; then no
+/// running hand-overs for a moment and withdraws what is open. The `stop` line is
+/// up to the caller, because pushes about these ends have lines too. It ends with
+/// an error only when the record cannot take the lines of the start; then no
 /// question was opened.
 pub fn spawn(
     parts: OriginParts,
@@ -104,6 +111,7 @@ pub fn spawn(
     let owner = Owner {
         host: parts.host,
         name: parts.name,
+        version: parts.version,
         epoch: parts.record.epoch(),
         clock: parts.clock,
         roster: parts.roster,
@@ -127,6 +135,7 @@ pub fn spawn(
 pub(super) struct Owner {
     pub(super) host: HostId,
     name: String,
+    version: String,
     epoch: Epoch,
     pub(super) clock: SharedClock,
     pub(super) roster: Roster,
@@ -196,7 +205,7 @@ impl Owner {
                 Step::Source(None) => {
                     // Nobody is left who would report an end.
                     listening = false;
-                    self.gap("sources", |_| true).await;
+                    self.gap(SOURCES_GAP, |_| true).await;
                 }
                 Step::Request(Some(request)) => self.serve(request).await,
                 Step::Room => self.send_due(),
@@ -213,7 +222,7 @@ impl Owner {
     async fn begin(&mut self, recovered: Recovered) -> Result<()> {
         let mut lines = vec![Event::Start {
             host: self.host,
-            version: env!("CARGO_PKG_VERSION").to_owned(),
+            version: self.version.clone(),
         }];
         lines.extend(recovered.closing);
         self.journal.require(lines).await?;
@@ -235,15 +244,27 @@ impl Owner {
                 self.observe(event).await;
             }
         }
-        while let Some(done) = self.handing.join_next_with_id().await {
-            match done {
-                Ok((id, result)) => self.handed(id, result).await,
-                Err(lost) => self.handed(lost.id(), HandOver::Unknown).await,
+        let until = tokio::time::Instant::now() + self.limits.farewell;
+        while !self.handing.is_empty() {
+            let next = self.handing.join_next_with_id();
+            match tokio::time::timeout_at(until, next).await {
+                Ok(Some(Ok((id, result)))) => self.handed(id, result).await,
+                Ok(Some(Err(lost))) => self.handed(lost.id(), HandOver::Unknown).await,
+                Ok(None) => break,
+                // The agent may still take these answers. Nobody will see it.
+                Err(_) => {
+                    self.handing.abort_all();
+                    let late: Vec<Id> = self.handing_to.keys().copied().collect();
+                    for id in late {
+                        self.handed(id, HandOver::Unknown).await;
+                    }
+                    break;
+                }
             }
         }
         let open = self.desk.withdraw_all();
         self.ended_all(open, Closed::Withdrawn).await;
-        self.journal.note(vec![Event::Stop {}]).await;
+        self.journal.settle().await;
     }
 
     async fn observe(&mut self, event: SourceEvent) {

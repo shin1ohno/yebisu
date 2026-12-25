@@ -23,10 +23,12 @@ fn a_missing_file_means_every_default() {
     assert_eq!(config.role, Role::Hub);
     assert_eq!(config.listen.unwrap().to_string(), "0.0.0.0:7444");
     assert_eq!(config.policy.allow, Level::Unlocked);
-    assert_eq!(config.policy.lifetime, Duration::from_secs(24 * 60 * 60));
+    assert_eq!(config.lifetime(), Duration::from_secs(24 * 60 * 60));
     assert!(!config.policy.screen_channel);
     assert!(config.policy.high_risk.is_empty());
+    assert_eq!(config.policy.present_delay_seconds, 20);
     assert_eq!(config.trial, None);
+    assert_eq!(config.version(), env!("CARGO_PKG_VERSION"));
     let host = rustix::system::uname();
     let host = host.nodename().to_str().unwrap();
     assert!(!config.name.is_empty() && host.starts_with(&config.name));
@@ -43,6 +45,7 @@ fn the_example_of_the_documentation_loads() {
     let config = config(&temp.state(), example).unwrap();
     assert_eq!(config.role, Role::Hub);
     assert_eq!(config.name, "pro-dev");
+    assert!(config.version().ends_with("+trial"));
     assert_eq!(config.trial.unwrap().apns_endpoint, "http://127.0.0.1:9000");
 }
 
@@ -66,7 +69,7 @@ fn reads_every_key() {
     assert_eq!(config.name, "作業機");
     assert_eq!(config.listen, None);
     assert_eq!(config.policy.allow, Level::Presence);
-    assert_eq!(config.policy.lifetime, Duration::from_secs(90 * 60));
+    assert_eq!(config.lifetime(), Duration::from_secs(90 * 60));
     assert!(config.policy.screen_channel);
     assert_eq!(config.policy.high_risk.len(), 2);
 }
@@ -91,6 +94,16 @@ fn a_mistake_is_an_error_that_names_the_key() {
         ("[policy]\nallow = \"always\"", "always"),
         ("[policy]\nlifetime_minutes = 0", "lifetime_minutes"),
         ("[policy]\nlifetime_minutes = 10081", "lifetime_minutes"),
+        (
+            "[policy]\npresent_delay_seconds = 601",
+            "present_delay_seconds",
+        ),
+        ("[policy]\nsubagents = \"maybe\"", "maybe"),
+        ("[policy]\nturn_end = \"\"", "line 2"),
+        (
+            "[trial]\napns_endpoint = \"http://127.0.0.1:1\"\nlifetime_ms = 999",
+            "lifetime_ms",
+        ),
         ("[policy]\nhigh_risk = [\" \"]", "high_risk"),
         (many.as_str(), "high_risk"),
         ("name = \"\"", "name"),
@@ -131,6 +144,16 @@ fn a_trial_never_leaves_this_machine() {
     ] {
         assert!(trial(endpoint).is_err(), "{endpoint}");
     }
+}
+
+#[test]
+fn a_trial_may_count_lifetimes_in_milliseconds() {
+    let temp = Temp::new();
+    let text = "[policy]\nlifetime_minutes = 5\n[trial]\napns_endpoint = \"http://127.0.0.1:1\"";
+    let minutes = config(&temp.state(), text).unwrap();
+    assert_eq!(minutes.lifetime(), Duration::from_secs(300));
+    let short = config(&temp.state(), &format!("{text}\nlifetime_ms = 2500")).unwrap();
+    assert_eq!(short.lifetime(), Duration::from_millis(2_500));
 }
 
 #[test]

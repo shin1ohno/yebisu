@@ -43,7 +43,7 @@
       "topic_suffix": ""
     },
     {
-      "body": "{\"aps\":{\"alert\":{\"title\":\"yebisu\",\"body\":\"エージェントが待っています\"},\"mutable-content\":1,\"thread-id\":\"yebisu\",\"interruption-level\":\"passive\"},\"push\":\"abababababababababababababababab\",\"sealed\":\"BKKOONyrFom5wvQTFBk5QW_qncyOatdqihNCK7TBHm4yaVsaDRQAM-fg6qVjT7Xm02vu3LxnrT7rWot_R3pZv9onKCkqKywtLi8wMTK_EKjLdgdZwSb4jBemXrViy3LIPChBD9WzM8pUJLjy0I3CT8Ii1EZTns0wh5O_ngUP8jAFTSm8Uu0Sa8pHHH2pFBSwb3RR2TxhTQUKtN1gzkFblEfvbWvAEi_lpf1Eqxg3aJbXImRshBIljBAQK1OSULO4OnQdt-yFdunI0UaJQVSKsi-txXRYfp0uCITJxc2crgizCeDVE9xXtOMnNR3oKiabcHYOJ0Y63OUDJQ13t69afSJGe_OaQtEEGorfy7zojr0JVmk-Gk-fwA9NGfTmx3duTWkEVHHwgrD8o66h12Ci3IZ6BXANhBdR_xAO-VUCXd2HrE__Oba-mxorKCmGvzTYdeNgalve6ra6zQxsb8sQami6v-06fZzetQop2cRFzk6J3TDZYquorosPvn1i3x5gnvHutp5zmFCP-bFGhl3lnC0TzwQ3swqGOhbhMT9QjklmXA-c11MTp1aCDBNwrO7SDA4SV1ZbIc34dALZgl6-chgoS5kPWvkmm90hy8yGEQQdFt6oUJs1sp-ZS1cOdPfJ9ryYDhN7KA\"}",
+      "body": "{\"aps\":{\"alert\":{\"title\":\"yebisu\",\"body\":\"更新があります\"},\"mutable-content\":1,\"thread-id\":\"yebisu\",\"interruption-level\":\"passive\"},\"push\":\"abababababababababababababababab\",\"sealed\":\"BKKOONyrFom5wvQTFBk5QW_qncyOatdqihNCK7TBHm4yaVsaDRQAM-fg6qVjT7Xm02vu3LxnrT7rWot_R3pZv9onKCkqKywtLi8wMTK_EKjLdgdZwSb4jBemXrViy3LIPChBD9WzM8pUJLjy0I3CT8Ii1EZTns0wh5O_ngUP8jAFTSm8Uu0Sa8pHHH2pFBSwb3RR2TxhTQUKtN1gzkFblEfvbWvAEi_lpf1Eqxg3aJbXImRshBIljBAQK1OSULO4OnQdt-yFdunI0UaJQVSKsi-txXRYfp0uCITJxc2crgizCeDVE9xXtOMnNR3oKiabcHYOJ0Y63OUDJQ13t69afSJGe_OaQtEEGorfy7zojr0JVmk-Gk-fwA9NGfTmx3duTWkEVHHwgrD8o66h12Ci3IZ6BXANhBdR_xAO-VUCXd2HrE__Oba-mxorKCmGvzTYdeNgalve6ra6zQxsb8sQami6v-06fZzetQop2cRFzk6J3TDZYquorosPvn1i3x5gnvHutp5zmFCP-bFGhl3lnC0TzwQ3swqGOhbhMT9QjklmXA-c11MTp1aCDBNwrO7SDA4SV1ZbIc34dALZgl6-chgoS5kPWvkmm90hy8yGEQQdFt6oUJs1sp-ZS1cOdPfJ9ryYDhN7KA\"}",
       "collapse_id": "b0UOhKv0hkFyw2MeoR137FSiWB4Y1Z_Y",
       "expiration_s": 1798190697,
       "name": "gone",
@@ -53,7 +53,7 @@
       "topic_suffix": ""
     },
     {
-      "body": "{\"aps\":{\"alert\":{\"title\":\"yebisu\",\"body\":\"エージェントが待っています\"},\"mutable-content\":1,\"thread-id\":\"yebisu\",\"interruption-level\":\"passive\"},\"push\":\"abababababababababababababababab\",\"sealed\":\"BKKOONyrFom5wvQTFBk5QW_qncyOatdqihNCK7TBHm4yaVsaDRQAM-fg6qVjT7Xm02vu3LxnrT7rWot_R3pZv9onKCkqKywtLi8wMTK_EKjLdgdZwSb4jBemXrViy3LIPChBD9WzM8pUJLjy0I3CT8Ii1EZTns0wh5O_ngUP8jAFTSm8Uu0Sa8pHHH2pFBSwb3RR2TxhTQUKtN1gzkFblEfvfmzMBD2u8OhE5VNzNcPEKHe0BojxKa4CNkHBD-bxKX4OZF0lo2ZkBNohlfMuc91ZVYCd6T66yXAnUiZEP-t7hEFg0jCbMg-87KxW7PVL5Kjnt-W-DlOj_r3MbCH8FnmVyx6zFhWCBWD1uDU0kD_YZ85j\"}",
+      "body": "{\"aps\":{\"alert\":{\"title\":\"yebisu\",\"body\":\"更新があります\"},\"mutable-content\":1,\"thread-id\":\"yebisu\",\"interruption-level\":\"passive\"},\"push\":\"abababababababababababababababab\",\"sealed\":\"BKKOONyrFom5wvQTFBk5QW_qncyOatdqihNCK7TBHm4yaVsaDRQAM-fg6qVjT7Xm02vu3LxnrT7rWot_R3pZv9onKCkqKywtLi8wMTK_EKjLdgdZwSb4jBemXrViy3LIPChBD9WzM8pUJLjy0I3CT8Ii1EZTns0wh5O_ngUP8jAFTSm8Uu0Sa8pHHH2pFBSwb3RR2TxhTQUKtN1gzkFblEfvfmzMBD2u8OhE5VNzNcPEKHe0BojxKa4CNkHBD-bxKX4OZF0lo2ZkBNohlfMuc91ZVYCd6T66yXAnUiZEP-t7hEFg0jCbMg-87KxW7PVL5Kjnt-W-DlOj_r3MbCH8FnmVyx6zFhWCBWD1uDU0kD_YZ85j\"}",
       "collapse_id": "b0UOhKv0hkFyw2MeoR137FSiWB4Y1Z_Y",
       "expiration_s": 1798190697,
       "name": "gone after the card was forgotten",

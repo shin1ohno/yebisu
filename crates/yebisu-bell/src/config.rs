@@ -13,19 +13,22 @@ use std::{
 };
 use yebisu_bell_core::{
     card::MAX_NAME,
-    framed,
     id::HostId,
-    text,
-    trust::{self, Level, PublicKey},
+    policy::Policy,
+    report::TRIAL_BUILD,
+    session, text,
+    trust::{self, PublicKey},
 };
 
 const FILE: &str = "config.toml";
 const MAX_FILE: usize = 64 * 1024;
 const IDENTITY: &str = "identity.key";
 const DEFAULT_PORT: u16 = 7444;
-const DEFAULT_LIFETIME_MINUTES: u32 = 24 * 60;
 /// Longer than a week and nobody remembers what the question was about.
 const MAX_LIFETIME_MINUTES: u32 = 7 * 24 * 60;
+/// Somebody who is at the terminal answers there. A longer wait would only
+/// keep the question from somebody who has left.
+const MAX_PRESENT_DELAY_SECONDS: u32 = 10 * 60;
 const MAX_PATTERNS: usize = 64;
 const MAX_PATTERN: usize = 256;
 
@@ -50,24 +53,14 @@ pub struct Config {
     pub trial: Option<Trial>,
 }
 
-/// What the owner decided about answers.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Policy {
-    /// What allowing one ordinary tool call must prove.
-    pub allow: Level,
-    /// How long a question may be answered.
-    pub lifetime: Duration,
-    /// Whether answers may be typed into terminals.
-    pub screen_channel: bool,
-    /// Patterns of dangerous calls, in addition to the built-in ones.
-    pub high_risk: Vec<String>,
-}
-
 /// Set by the test runner only.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Trial {
     /// A stand-in for Apple's server on this machine: `http://127.0.0.1:PORT`.
     pub apns_endpoint: String,
+    /// In place of `lifetime_minutes`: nobody wants to test an expiry by the
+    /// minute.
+    pub lifetime: Option<Duration>,
 }
 
 #[derive(Deserialize)]
@@ -77,37 +70,37 @@ struct File {
     role: Role,
     name: Option<String>,
     listen: Option<SocketAddr>,
-    policy: FilePolicy,
+    policy: Policy,
     trial: Option<FileTrial>,
-}
-
-#[derive(Deserialize)]
-#[serde(default, deny_unknown_fields)]
-struct FilePolicy {
-    allow: Level,
-    lifetime_minutes: u32,
-    screen_channel: bool,
-    high_risk: Vec<String>,
-}
-
-impl Default for FilePolicy {
-    fn default() -> Self {
-        Self {
-            allow: Level::Unlocked,
-            lifetime_minutes: DEFAULT_LIFETIME_MINUTES,
-            screen_channel: false,
-            high_risk: Vec::new(),
-        }
-    }
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct FileTrial {
     apns_endpoint: String,
+    lifetime_ms: Option<u64>,
 }
 
 impl Config {
+    /// How long a question may be answered.
+    pub fn lifetime(&self) -> Duration {
+        let minutes = u64::from(self.policy.lifetime_minutes);
+        self.trial
+            .as_ref()
+            .and_then(|trial| trial.lifetime)
+            .unwrap_or(Duration::from_secs(minutes * 60))
+    }
+
+    /// The version of a run under this configuration. The report leaves out
+    /// every question of a run that calls itself a trial.
+    pub fn version(&self) -> String {
+        let version = env!("CARGO_PKG_VERSION");
+        match self.trial {
+            Some(_) => format!("{version}+{TRIAL_BUILD}"),
+            None => version.to_owned(),
+        }
+    }
+
     /// Reads `config.toml`; without one, every default applies.
     pub fn load(state: &StateDir) -> Result<Self> {
         let bytes = state.read(FILE, MAX_FILE)?.unwrap_or_default();
@@ -146,6 +139,11 @@ impl Config {
                 "lifetime_minutes: must be from 1 to {MAX_LIFETIME_MINUTES}"
             ));
         }
+        if policy.present_delay_seconds > MAX_PRESENT_DELAY_SECONDS {
+            return Err(format!(
+                "present_delay_seconds: must be from 0 to {MAX_PRESENT_DELAY_SECONDS}"
+            ));
+        }
         let fits = policy.high_risk.len() <= MAX_PATTERNS
             && policy
                 .high_risk
@@ -160,12 +158,7 @@ impl Config {
             role: file.role,
             name,
             listen,
-            policy: Policy {
-                allow: policy.allow,
-                lifetime: Duration::from_secs(u64::from(policy.lifetime_minutes) * 60),
-                screen_channel: policy.screen_channel,
-                high_risk: policy.high_risk,
-            },
+            policy,
             trial: file.trial.map(checked_trial).transpose()?,
         })
     }
@@ -190,13 +183,20 @@ fn checked_trial(trial: FileTrial) -> std::result::Result<Trial, String> {
         .strip_prefix("http://")
         .and_then(|rest| rest.trim_end_matches('/').parse::<SocketAddr>().ok())
         .is_some_and(|address| address.ip().is_loopback());
-    if loopback {
-        Ok(Trial {
-            apns_endpoint: trial.apns_endpoint.trim_end_matches('/').to_owned(),
-        })
-    } else {
-        Err("apns_endpoint: must be http://127.0.0.1:PORT on this machine".to_owned())
+    if !loopback {
+        return Err("apns_endpoint: must be http://127.0.0.1:PORT on this machine".to_owned());
     }
+    let most = u64::from(MAX_LIFETIME_MINUTES) * 60_000;
+    if trial
+        .lifetime_ms
+        .is_some_and(|ms| !(1_000..=most).contains(&ms))
+    {
+        return Err(format!("lifetime_ms: must be from 1000 to {most}"));
+    }
+    Ok(Trial {
+        apns_endpoint: trial.apns_endpoint.trim_end_matches('/').to_owned(),
+        lifetime: trial.lifetime_ms.map(Duration::from_millis),
+    })
 }
 
 /// The host's own name without its domain.
@@ -264,7 +264,7 @@ impl Identity {
     }
 
     pub fn host(&self) -> HostId {
-        HostId::from_bytes(framed::sha256(&self.public.point()))
+        session::host_id(&self.public)
     }
 
     pub fn public(&self) -> &PublicKey {

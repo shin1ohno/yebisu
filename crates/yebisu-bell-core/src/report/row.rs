@@ -56,6 +56,8 @@ pub enum Reason {
     /// The note that it had ended replaced the notice on the way.
     EndedOnTheWay,
     DeviceRevoked,
+    /// The device was alerted for the question that this one replaced.
+    Replaces,
 }
 
 /// How a wait ended.

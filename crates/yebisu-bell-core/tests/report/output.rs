@@ -256,6 +256,7 @@ fn every_word_of_the_json_is_documented() {
             Reason::EndedBeforeSent,
             Reason::EndedOnTheWay,
             Reason::DeviceRevoked,
+            Reason::Replaces,
         ]),
         serde_json::to_value([
             Ended::Device,

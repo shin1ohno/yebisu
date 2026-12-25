@@ -5,7 +5,7 @@ use std::sync::Arc;
 use yebisu_bell_core::{
     Result,
     ask::{Ask, MAX_EVIDENCE, Stamp},
-    card::{Card, Effect, Part, Reply},
+    card::{Card, Effect, Kind, Part, Reply},
     text,
     trust::Level,
 };
@@ -23,7 +23,8 @@ pub(super) struct Admitted {
 pub(super) fn admit(mut ask: Ask, takes_answers: bool, stamp: Stamp<'_>) -> Result<Admitted> {
     let (evidence, cut) = text::cut(&text::clean(&ask.evidence), MAX_EVIDENCE);
     ask.evidence = evidence;
-    if cut {
+    // Approving a plan runs nothing: every later call still asks.
+    if cut && ask.kind != Kind::Plan {
         for choice in ask.parts.iter_mut().flat_map(|part| &mut part.choices) {
             if matches!(choice.effect, Effect::Allow | Effect::AllowMore) {
                 choice.need = Level::Presence;

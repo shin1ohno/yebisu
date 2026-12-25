@@ -158,7 +158,8 @@ impl Draft {
     /// A choice that would allow something whose text was cut, or whose end can
     /// be out of sight, needs presence: only the app, which loads the complete
     /// evidence, may then allow it. The title counts, because it names the tool
-    /// that would run.
+    /// that would run. A plan is excepted: approving it runs nothing, because
+    /// every later call still asks.
     pub fn finish(self) -> Result<Card> {
         let (body, body_cut) = text::cut(&text::clean(&self.body), MAX_BODY);
         let line = |value: &str, limit| text::cut(&text::clean_line(value), limit);
@@ -178,7 +179,7 @@ impl Draft {
                 unseen |= cut;
             }
         }
-        if unseen {
+        if unseen && self.kind != Kind::Plan {
             for choice in parts.iter_mut().flat_map(|part| &mut part.choices) {
                 if matches!(choice.effect, Effect::Allow) {
                     choice.need = Level::Presence;
@@ -256,6 +257,12 @@ impl Card {
             .finish()
     }
 
+    /// Whether a device has any way to answer. If not, only the terminal does.
+    pub fn takes_answers(&self) -> bool {
+        let offers = |part: &Part| part.custom || !part.choices.is_empty();
+        self.reply != Reply::None || self.parts.iter().any(offers)
+    }
+
     /// Refuses a card that breaks the contract, whoever made it.
     pub fn check(&self) -> Result<()> {
         if self.v != 1 {
@@ -278,6 +285,7 @@ impl Card {
         if one_part && self.parts.len() != 1 {
             return Err(Error::Shape("parts"));
         }
+        let cut_call = self.body_cut && self.kind != Kind::Plan;
         let mut seen: Vec<&str> = Vec::new();
         for part in &self.parts {
             shown_line("header", &part.header, MAX_HEADER)?;
@@ -288,7 +296,7 @@ impl Card {
             for choice in &part.choices {
                 shown_line("label", &choice.label, MAX_LABEL)?;
                 let presence = matches!(choice.effect, Effect::AllowMore)
-                    || (self.body_cut && matches!(choice.effect, Effect::Allow));
+                    || (cut_call && matches!(choice.effect, Effect::Allow));
                 if presence && choice.need != Level::Presence {
                     return Err(Error::Shape("need"));
                 }

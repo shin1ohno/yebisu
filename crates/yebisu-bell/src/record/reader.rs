@@ -52,6 +52,22 @@ pub fn read(state: &StateDir) -> Result<Reader> {
     Ok(reader)
 }
 
+/// The files of the record as they are on disk, oldest first, for a report that
+/// judges their damage itself. Blocks on the disk.
+pub fn contents(state: &StateDir) -> Result<impl Iterator<Item = Result<Vec<u8>>>> {
+    let folder = state.directory(FOLDER)?;
+    let names = names(&folder)?;
+    Ok(names.into_iter().map(move |name| {
+        let path = folder.path().join(name);
+        let mut bytes = Vec::new();
+        paths::no_links(OpenOptions::new().read(true))
+            .open(&path)
+            .and_then(|mut file| file.read_to_end(&mut bytes))
+            .map_err(paths::failed("read", &path))?;
+        Ok(bytes)
+    }))
+}
+
 /// The names of the record's files in the order of their lines.
 pub(super) fn names(folder: &StateDir) -> Result<Vec<String>> {
     let failed = || paths::failed("list", folder.path());

@@ -21,6 +21,11 @@ const COVER: Cover = Cover {
     title: "yebisu",
     body: "エージェントが待っています",
 };
+/// The same for the end of a question: nobody need be waiting any more.
+const GONE_COVER: Cover = Cover {
+    title: "yebisu",
+    body: "更新があります",
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PushType {
@@ -39,7 +44,7 @@ impl PushType {
 }
 
 #[derive(Clone, Copy, Serialize)]
-struct Cover {
+pub(super) struct Cover {
     title: &'static str,
     body: &'static str,
 }
@@ -82,6 +87,7 @@ impl Numbers {
 pub(super) enum Frame<'a> {
     Alert {
         push: PushId,
+        cover: Cover,
         level: &'static str,
         sound: Option<&'static str>,
     },
@@ -161,6 +167,7 @@ impl<'a> Frame<'a> {
     pub(super) const fn ask(push: PushId) -> Self {
         Self::Alert {
             push,
+            cover: COVER,
             level: "time-sensitive",
             sound: Some("default"),
         }
@@ -169,6 +176,7 @@ impl<'a> Frame<'a> {
     pub(super) const fn gone(push: PushId) -> Self {
         Self::Alert {
             push,
+            cover: GONE_COVER,
             level: "passive",
             sound: None,
         }
@@ -193,9 +201,14 @@ impl<'a> Frame<'a> {
         'a: 'b,
     {
         match *self {
-            Self::Alert { push, level, sound } => Payload {
+            Self::Alert {
+                push,
+                cover,
+                level,
+                sound,
+            } => Payload {
                 aps: Aps::Alert(AlertAps {
-                    alert: COVER,
+                    alert: cover,
                     mutable_content: 1,
                     thread_id: "yebisu",
                     interruption_level: level,

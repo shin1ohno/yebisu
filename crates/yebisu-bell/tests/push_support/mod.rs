@@ -258,7 +258,7 @@ pub fn fleet(working: u32) -> Fleet {
         place: "place".to_owned(),
         state: AgentState::Working,
         since_ms: 0,
-        question: None,
+        questions: Vec::new(),
         terminal: true,
     };
     let computer = Computer {

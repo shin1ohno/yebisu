@@ -1,11 +1,11 @@
 //! What a device registers so that Apple can reach it.
 
 use super::{Device, DeviceKind};
-use serde::{Deserialize, Deserializer, Serialize};
-use yebisu_bell_core::{Error, id::DeviceId, trust::PublicKey};
-
-/// Apple calls its tokens variable in length; today they are 32 to 80 bytes.
-const TOKEN_HEX: std::ops::RangeInclusive<usize> = 32..=512;
+use crate::{
+    apns::{DeviceToken, Host},
+    push::{LiveActivity, PushDevice},
+};
+use serde::{Deserialize, Serialize};
 
 /// Which of Apple's two services the app was signed for, named as in the
 /// `aps-environment` entitlement.
@@ -16,36 +16,12 @@ pub enum PushEnvironment {
     Production,
 }
 
-/// One token of Apple's push service, as hex. It becomes a part of a request
-/// path, so nothing else is accepted.
-#[derive(Clone, PartialEq, Eq, Hash, Serialize)]
-#[serde(transparent)]
-pub struct ApnsToken(String);
-
-impl ApnsToken {
-    pub fn parse(text: &str) -> Result<Self, Error> {
-        let hex = TOKEN_HEX.contains(&text.len())
-            && text.len().is_multiple_of(2)
-            && text.bytes().all(|byte| byte.is_ascii_hexdigit());
-        hex.then(|| Self(text.to_ascii_lowercase()))
-            .ok_or(Error::Encoding("push token"))
-    }
-
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
-
-impl std::fmt::Debug for ApnsToken {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str("ApnsToken(..)")
-    }
-}
-
-impl<'de> Deserialize<'de> for ApnsToken {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let text = String::deserialize(deserializer)?;
-        Self::parse(&text).map_err(serde::de::Error::custom)
+impl From<PushEnvironment> for Host {
+    fn from(environment: PushEnvironment) -> Self {
+        match environment {
+            PushEnvironment::Development => Self::Sandbox,
+            PushEnvironment::Production => Self::Production,
+        }
     }
 }
 
@@ -55,17 +31,17 @@ pub struct PushTokens {
     pub environment: PushEnvironment,
     /// For alerts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub alert: Option<ApnsToken>,
+    pub alert: Option<DeviceToken>,
     /// Starts the Live Activity while the app is closed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub activity_start: Option<ApnsToken>,
+    pub activity_start: Option<DeviceToken>,
     /// Updates the Live Activity that is running.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub activity: Option<ApnsToken>,
+    pub activity: Option<DeviceToken>,
 }
 
 impl PushTokens {
-    pub(super) fn all(&self) -> impl Iterator<Item = &ApnsToken> {
+    pub(super) fn all(&self) -> impl Iterator<Item = &DeviceToken> {
         [&self.alert, &self.activity_start, &self.activity]
             .into_iter()
             .flatten()
@@ -75,7 +51,7 @@ impl PushTokens {
         self.all().next().is_none()
     }
 
-    pub(super) fn drop_token(&mut self, token: &ApnsToken) {
+    pub(super) fn drop_token(&mut self, token: &DeviceToken) {
         for slot in [
             &mut self.alert,
             &mut self.activity_start,
@@ -114,28 +90,33 @@ impl Registration {
     }
 }
 
-/// Where and how one device is pushed to.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PushTarget {
-    pub device: DeviceId,
-    pub kind: DeviceKind,
-    /// Notices are sealed to this key.
-    pub seal: PublicKey,
-    pub push: Registration,
-}
-
-impl PushTarget {
-    /// `None` for a device that takes no alerts, such as a watch that shows
-    /// those of its phone.
-    pub(super) fn of(device: &Device) -> Option<Self> {
-        Some(Self {
-            device: device.device,
-            kind: device.kind,
-            seal: device.seal.clone(),
-            push: device
-                .push
-                .clone()
-                .filter(|push| push.tokens.alert.is_some())?,
-        })
-    }
+/// What the push side knows of `device`. `None` for a watch that shows the
+/// notices of its phone; a phone or tablet without a token is listed, because
+/// the record has to say that it could not be told.
+pub(super) fn push_device(device: &Device) -> Option<PushDevice> {
+    let alone = PushDevice {
+        device: device.device,
+        environment: Host::Production,
+        seal: device.seal.clone(),
+        alert: None,
+        activity_start: None,
+        activity: None,
+        registered_ms: 0,
+    };
+    let Some(push) = &device.push else {
+        return (device.kind != DeviceKind::Watch).then_some(alone);
+    };
+    let tokens = &push.tokens;
+    let token = tokens.activity.clone();
+    (device.kind != DeviceKind::Watch || tokens.alert.is_some()).then(|| PushDevice {
+        environment: tokens.environment.into(),
+        alert: tokens.alert.clone(),
+        activity_start: tokens.activity_start.clone(),
+        activity: token.map(|token| LiveActivity {
+            token,
+            since_ms: push.activity_since_ms.unwrap_or(push.registered_ms),
+        }),
+        registered_ms: push.registered_ms,
+        ..alone
+    })
 }

@@ -13,7 +13,6 @@
 //! Adapted from the pinned fork's remote control (see PROVENANCE.tsv).
 
 mod authority;
-pub(crate) mod files;
 mod names;
 mod resolver;
 mod stored;
@@ -23,7 +22,11 @@ pub(crate) use names::is_private;
 pub use names::{Names, host_name};
 pub use resolver::Resolver;
 
-use rustls::{ServerConfig, crypto::ring, version};
+use rustls::{
+    ServerConfig,
+    crypto::{CryptoProvider, ring},
+    version,
+};
 use std::{io, path::PathBuf, sync::Arc};
 
 /// The server speaks HTTP/1.1 only.
@@ -66,10 +69,40 @@ pub enum Error {
 
 pub type Result<T> = std::result::Result<T, Error>;
 
+/// The cryptography of every TLS connection, to devices and to Apple.
+///
+/// `ring` is marked deprecated only because it has no post-quantum key
+/// exchange. The alternative needs a C and assembly toolchain on every host.
+/// What matters after today is sealed to the device before TLS.
+#[allow(deprecated)]
+pub(crate) fn provider() -> CryptoProvider {
+    ring::default_provider()
+}
+
+/// What the state directory refused, as an error of this module.
+fn file(error: crate::Error) -> Error {
+    match error {
+        crate::Error::File {
+            action,
+            path,
+            source,
+        } => Error::File {
+            action,
+            path,
+            source,
+        },
+        other => Error::File {
+            action: "use",
+            path: PathBuf::from(authority::TLS_DIR),
+            source: io::Error::other(other),
+        },
+    }
+}
+
 /// TLS 1.2 and 1.3 with ring, no client certificates (devices prove themselves
 /// with their own keys), HTTP/1.1, and the certificate `resolver` picks.
 pub fn server_config(resolver: Arc<Resolver>) -> Result<ServerConfig> {
-    let mut config = ServerConfig::builder_with_provider(Arc::new(ring::default_provider()))
+    let mut config = ServerConfig::builder_with_provider(Arc::new(provider()))
         .with_protocol_versions(&[&version::TLS13, &version::TLS12])
         .map_err(Error::ServerConfig)?
         .with_no_client_auth()

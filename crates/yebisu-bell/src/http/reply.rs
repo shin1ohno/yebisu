@@ -16,9 +16,12 @@ use axum::{
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::time::Duration;
+pub(crate) use yebisu_bell_core::MAX_JSON;
 
-/// JSON in either direction, unless a call says otherwise.
-pub(crate) const MAX_JSON: usize = 64 * 1024;
+/// Bytes of a complete evidence, a list of changes or a terminal screen as JSON,
+/// which may write a line feed or a quote as two. Everything else has
+/// [`MAX_JSON`].
+pub(crate) const MAX_LONG: usize = 12 * 1024 * 1024 / 10;
 
 pub(crate) type Reply = Result<Response, Refusal>;
 

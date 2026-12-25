@@ -20,12 +20,14 @@ pub mod device;
 pub mod seam;
 
 mod activity;
+mod bodies;
 mod deliver;
 mod line;
 mod planner;
 mod queue;
 mod stop;
 
+pub use bodies::Notices;
 pub use device::{LiveActivity, PushDevice, TokenKind};
 pub use planner::start;
 pub use seam::{ActivityStep, ActivityView, Addressed, Fleet, PushBodies, PushRecord};

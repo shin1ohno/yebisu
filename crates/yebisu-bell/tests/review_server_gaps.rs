@@ -114,7 +114,7 @@ fn a_device_revoked_while_it_pairs_again_does_not_come_back() {
 fn receipt(number: u8) -> Event {
     Event::Receipt {
         push: PushId::from_bytes([number; 16]),
-        question: None,
+        questions: Vec::new(),
         device: DEVICE,
         seen: Seen::Received,
         device_ms: 1,

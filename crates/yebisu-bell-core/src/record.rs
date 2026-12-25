@@ -144,6 +144,12 @@ pub enum Event {
         by: EndedBy,
         reason: Closed,
     },
+    /// Envelopes that no paired device had signed, or that were no envelopes at
+    /// all, since the last such line. They are counted and not written one by
+    /// one, or whoever can reach the port could fill the disk.
+    RefusedUnsigned {
+        count: u64,
+    },
     /// The agent was seen working again.
     Resumed {
         question: QuestionId,

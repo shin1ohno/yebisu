@@ -95,7 +95,7 @@ began. An *alert* is a `received` receipt for a push that asked this question.
 | `arrived` | one alert, and it was certainly within the limit |
 | `late` | one alert, and it was certainly after the limit |
 | `uncertain` | one alert, but its possible error reaches across the limit (`clock`); or a receipt names a push whose line is missing (`push_line_missing`) |
-| `not_needed` | no alert, and one of the three rules below |
+| `not_needed` | no alert, and one of the four rules below |
 | `never` | everything else |
 
 Two alerts are different when their push or their time on the device differs. A
@@ -116,12 +116,18 @@ both cannot be told apart from one that alerted once.
    push, and the device reported only the later note that the question was gone.
    Apple keeps one notice per question and replaced the first with the second.
 3. `device_revoked`: the device was removed within the limit.
+4. `replaces`: somebody came back to the terminal of a subagent. Its question
+   ended there and then for the devices, and the same question, which now only
+   the terminal can answer, took its place. The hub does not alert for it again
+   and says so in the record (`attempt` 0, `skipped`, `replaces`).
 
 "By itself" means answered (at the terminal or on another device), expired, or
 the agent is gone. It does not include a program that stopped, restarted, or
 missed changes: then the agent may still have waited, and nobody was told. A
-withdrawn question counts as the program's doing when the program stopped, or
-noted a `gap` of the same source or of all of them (`sources`), within a second.
+withdrawn question counts as the program's doing when the program noted a `gap`
+of the same source or of all of them (`sources`) within a second, or stopped
+within the next ten seconds: `stop` is the last line of a run, and before it the
+hub still tells the devices that their questions ended.
 
 | Example | Class |
 |---|---|

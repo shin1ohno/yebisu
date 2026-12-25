@@ -20,6 +20,7 @@ use tokio::sync::mpsc;
 use yebisu_bell_core::{
     id::Epoch,
     record::{Event, Line},
+    report::RECORD_GAP,
 };
 
 const LOCK: &str = "lock";
@@ -83,7 +84,7 @@ impl Writer {
         }
         if damaged_end {
             writer.append(&[Event::Gap {
-                source: "record".to_owned(),
+                source: RECORD_GAP.to_owned(),
             }])?;
         }
         Ok((writer, recovery.finish()))
@@ -91,13 +92,19 @@ impl Writer {
 
     pub(super) fn run(mut self, mut appends: mpsc::Receiver<Append>) {
         while let Some(first) = appends.blocking_recv() {
+            let mut last = first.last;
             let mut together = vec![first];
-            while together.len() < TOGETHER
+            while !last
+                && together.len() < TOGETHER
                 && let Ok(next) = appends.try_recv()
             {
+                last = next.last;
                 together.push(next);
             }
             self.write(together);
+            if last {
+                return;
+            }
         }
     }
 

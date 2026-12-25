@@ -46,7 +46,7 @@ fn view(open: u32, working: u32) -> ActivityView {
         place: "place".to_owned(),
         state: AgentState::Working,
         since_ms: 0,
-        question: None,
+        questions: Vec::new(),
         terminal: true,
     };
     let computer = Computer {

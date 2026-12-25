@@ -187,6 +187,7 @@ struct Permission<'a> {
 impl Permission<'_> {
     fn ask(self, policy: &Policy) -> Ask {
         let (evidence, cut) = evidence(&self.evidence);
+        let unseen = cut && self.kind != Kind::Plan;
         let mut choices = Vec::new();
         if self.can_allow {
             let need = policy.need_for(self.effect, self.risk);
@@ -194,7 +195,7 @@ impl Permission<'_> {
                 id: id(0),
                 label: self.allow.to_owned(),
                 effect: self.effect,
-                need: if cut { Level::Presence } else { need },
+                need: if unseen { Level::Presence } else { need },
             });
         }
         choices.push(Choice {

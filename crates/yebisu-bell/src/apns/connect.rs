@@ -12,7 +12,7 @@ use hyper::{
     client::conn::http2::{self, SendRequest},
 };
 use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
-use rustls::{ClientConfig, RootCertStore, crypto::ring, pki_types::ServerName};
+use rustls::{ClientConfig, RootCertStore, pki_types::ServerName};
 use sheprd_apns::Host;
 use std::{
     future::poll_fn,
@@ -131,13 +131,8 @@ impl Dialer {
 }
 
 /// HTTP/2 over TLS 1.2 or later to a host that `roots` vouch for.
-///
-/// `ring` is marked deprecated only because it has no post-quantum key
-/// exchange. The alternative needs a C and assembly toolchain on every host.
-/// What matters after today is sealed to the device before TLS.
-#[allow(deprecated)]
 pub(super) fn tls(roots: RootCertStore) -> Result<ClientConfig> {
-    let mut tls = ClientConfig::builder_with_provider(Arc::new(ring::default_provider()))
+    let mut tls = ClientConfig::builder_with_provider(Arc::new(crate::tls::provider()))
         .with_safe_default_protocol_versions()
         .map_err(Error::Tls)?
         .with_root_certificates(roots)
