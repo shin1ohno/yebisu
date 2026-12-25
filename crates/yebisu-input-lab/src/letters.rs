@@ -33,11 +33,17 @@ pub fn converted(text: &str) -> String {
         .collect()
 }
 
+/// `text` without its last letter.
+pub fn but_last(text: &str) -> &str {
+    let mut chars = text.chars();
+    chars.next_back();
+    chars.as_str()
+}
+
 /// Marked text: the input source converted all but the last letter.
 pub fn marked(text: &str) -> String {
-    let last = text.chars().next_back().map_or(0, char::len_utf8);
-    let (before, last) = text.split_at(text.len() - last);
-    converted(before) + last
+    let before = but_last(text);
+    converted(before) + &text[before.len()..]
 }
 
 /// One syllable of up to two letters.
@@ -152,7 +158,7 @@ impl<M: Machine> Machine for Letters<M> {
             .rev()
             .take_while(|char| {
                 let more = found < count;
-                found += letters(&char.to_string()).len();
+                found += letters(&char.to_string()).chars().count();
                 more
             })
             .count();
