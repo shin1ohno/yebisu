@@ -1,0 +1,47 @@
+<section><div class="in"><div class="tab"></div>
+<h2>目標まで、いまどこにいるか</h2>
+<p class="lead">合格と言えるのは、あなたの実際の夜と実機の iPad で測ったときだけです。下の数字は開発用の環境で測った途中の値で、合格の根拠には使いません。</p>
+<table><thead><tr><th>目標</th><th>いまの値</th><th>足りないこと</th></tr></thead><tbody>
+<tr><td>20 体の一晩を 1 分で正しく把握（正答 95% 以上）</td><td><strong>未測定</strong>報告は自動で作れます。上の画面が本物の例です。ただし端末にいるのは、私が動かしている開発エージェントです</td><td>査読で、失敗や質問を「完了」と出す誤りが見つかり、直しています。採点には実際の夜が必要です</td></tr>
+<tr><td>報告の各行から、その瞬間を再生</td><td><strong class="yes">動いています</strong>証拠の画面を再現できない行は、報告に載せません</td><td>iPad の画面はこれから作ります</td></tr>
+<tr><td>画面に出た語句の 99.9% 以上が見つかる</td><td><strong>99.97%</strong>自作の記録で 40,896 語句のうち 12 が見つからず</td><td>この採点が見落としていた種類の漏れ（表の行、200 ミリ秒だけ出た文字など）を、査読が見つけました。直して測り直します</td></tr>
+<tr><td>1 年分を圏外の iPad で 0.1 秒以内に検索</td><td><strong>未測定</strong>試作の索引では、5 GB の文章に対する 572 件のうち 569 件が 86 ミリ秒以内（4 コアのサーバー）</td><td>製品版の索引と iPad への組み込み。このページの検索は、まだ索引を使わない全走査です</td></tr>
+<tr><td>7 日間の連続記録に、報告されない欠落がない</td><td><strong>未測定</strong>5 分間の無作為な故障（接続先の停止・再起動など 88 回）では 0 件</td><td>そのあとの査読が、欠けを「欠けなし」と申告する場合を 6 種類見つけました。直しています</td></tr>
+<tr><td>エージェントを遅くしない</td><td><strong>1 コアの 2.5–3.0%</strong>20 端末がそれぞれ毎秒 64 KB を出したときの記録側の負荷</td><td>全速で印字し続けるプログラムだけは、見る人がもう 1 人つながったときと同じく 19–34% 長くかかります。herdr-core 側の性質です</td></tr>
+<tr><td>端末の大きさを変えない</td><td><strong class="no">未達</strong>core が再起動したあとの特定の順序で、大きさが変わる場合が残っています</td><td>直るまで、あなたのホストには入れないでください</td></tr>
+<tr><td>秘密の値を隠して保存</td><td><strong class="no">漏れあり</strong>偽の鍵を仕込んだ本物のプログラム 12 種の記録では 0 件。攻撃役の試験では 8 通りのうち 7 通りで鍵が残りました</td><td>入力行の右端に時計などが出ている画面で、隠し忘れが起きます。原因は 1 か所と分かり、直しています</td></tr>
+</tbody></table></div></section>
+<section id="asks"><div class="in"><div class="tab"></div>
+<h2>お願いしたいこと</h2>
+<p class="lead"><b>いま要るのは、下の欄への回答だけです。</b>導入のコマンドは、端末の大きさが変わる問題を直してから、ここに載せます。</p>
+<form id="answers"><div class="form">
+<label>記録したいホスト（名前と macOS／Linux）<input id="hosts" type="text" autocomplete="off" placeholder="例：mini（macOS）、box（Linux）"></label>
+<label>再生できる期間<select id="replay"><option value="30">30 日（既定）</option><option value="90">90 日</option><option value="365">1 年</option></select></label>
+<label>1 台あたりの容量の上限<select id="limit"><option value="50">50 GB（既定）</option><option value="20">20 GB</option><option value="100">100 GB</option><option value="300">300 GB</option></select></label>
+<label class="wide">記録してはいけないホスト・フォルダ・端末名<textarea id="never" rows="2" placeholder="例：~/private、名前が secret- で始まる端末"></textarea></label>
+<fieldset class="wide"><legend>読んでよいもの（チェックしたものだけ読みます）</legend>
+<label><input id="past" type="checkbox">過去の Claude Code と Codex の記録を取り込み、検索できるようにする</label>
+<label><input id="ledger" type="checkbox">作業の台帳とコミット・PR・終了コードを、報告の採点に使う</label></fieldset>
+</div><button class="save" type="submit">回答を保存</button> <span id="saved" class="note" role="status"></span></form>
+<ol class="asks">
+<li><h3>各ホストへの導入<em>直り次第、1 台につきコマンド 1 行</em></h3><p>管理者権限は不要です。文章は 400 日ぶん残すのが既定です。検索を 1 年分そろえるためで、再生より場所を取りません。</p></li>
+<li><h3>ふだんどおりの一晩<em>導入のあと</em></h3><p>記録を動かしたまま、いつもの作業を続けてください。採点用の夜は別のプログラムが封をし、作業しているエージェントには中身を見せません。</p></li>
+<li><h3>実機の iPad で数分<em>画面ができたあと</em></h3><p>機内モードで日本語を検索し、時間軸を指で動かしていただきます。Simulator ではどちらも確かめられません。</p></li>
+<li><h3>session-search のマスク規則<em>判断のお願い</em></h3><p>すでに動いている session-search は、<code>トークンはghp_…</code> のように日本語の直後に続く鍵を隠しません。今回の記録では追加の規則で隠しますが、session-search 側は触っていません。別の PR で直してよいか、教えてください。</p></li>
+</ol></div></section>
+<section><div class="in"><div class="tab"></div>
+<h2>決めたこと</h2>
+<ul class="cols">
+<li>記録プログラムは見るだけです。キー入力は送らず、入力したキーそのものも記録しません。</li>
+<li>herdr-core は、読むのが約 4 MB 遅れると黙って出力を捨てます。そのため、欠けは記録側が自分で見つけて申告します。</li>
+<li>秘密の値は、同じ幅の <code>*</code> に置き換えてから保存します。隠すための鍵がなければ記録を始めません。</li>
+<li>保存するファイルはすべて暗号化します。端末を「忘れる」と、その端末の鍵を消し、検索の索引からも消します。</li>
+<li>Herdr 1 には生の出力を渡す口がありません。1 秒に最大 4 回の問い合わせで記録し、その間に消えた画面は残らないと明記します。</li>
+<li>報告は事実だけを並べます。証拠の瞬間を再生できない文は出しません。</li>
+</ul></div></section>
+<section><div class="in"><div class="tab"></div>
+<h2>更新の記録</h2>
+<dl id="log">
+<dt>12 月 25 日</dt><dd>最初の版を公開。記録、報告、再生、検索が、本物の端末の記録で一通り動きます。利用上限で 12 月 24 日 12 時 41 分から約 19 時間、作業と開発用ホストが止まりました（時刻は UTC）。その空白は、記録プログラムが自分で「ホストが止まっていました」と申告しています。</dd>
+</dl></div></section>
+<script src="answers.js"></script>

@@ -3,3 +3,6 @@
 .DS_Store
 
 scripts/ios/smoke-qa/*.xcodeproj/
+
+# The try-it page engine is a cargo workspace of its own.
+/web/recall/target/
