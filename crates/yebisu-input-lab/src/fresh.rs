@@ -2,12 +2,12 @@
 //! around it.
 use yebisu_input::{
     Accept, Answer, Arrival, Core, Dest, Effect, Field, FieldEvent, FieldId, Keymap, Layer,
-    LayerId, Mods, Native, Options, Place, Route, Stroke, Where, World,
+    LayerId, Mods, Native, Options, Place, Quiet, Route, Stroke, Where, World,
 };
 
 use crate::{
     app::{App, Link, Name, Open, Surface, Term},
-    machine::{Machine, Out},
+    machine::{Did, Machine, Out},
     step::Step,
     uikit::Timing,
 };
@@ -64,6 +64,9 @@ fn field_id(surface: Surface, field: u8) -> FieldId {
 }
 fn surface(id: FieldId) -> Option<Surface> {
     Surface::ALL.get(usize::from(id.0 / FIELDS)).copied()
+}
+fn place(id: FieldId) -> Option<(Surface, u8)> {
+    Some((surface(id)?, u8::try_from(id.0 % FIELDS).ok()?))
 }
 fn request(name: Name) -> u64 {
     name as u64
@@ -133,8 +136,12 @@ impl Fresh {
         for effect in effects {
             match effect {
                 Effect::Send(term, item) => outs.push(Out::Send(term, item)),
-                Effect::Run(Command::Open(surface), _) => outs.push(Out::Open(surface)),
-                Effect::Run(Command::Close, _) => outs.push(Out::Close),
+                Effect::Run(Command::Open(surface), _) => {
+                    outs.extend([Out::Did(Did::Open(surface)), Out::Open(surface)]);
+                }
+                Effect::Run(Command::Close, _) => {
+                    outs.extend([Out::Did(Did::Close), Out::Close]);
+                }
                 Effect::Run(Command::Paste, _) => {
                     let (taken, effects) = self.core.paste(1, false);
                     if taken {
@@ -143,16 +150,23 @@ impl Fresh {
                     let rest = self.outs(effects);
                     outs.extend(rest);
                 }
-                Effect::Field(id, FieldEvent::Submit(_)) => {
-                    if surface(id).is_some_and(Surface::return_closes) {
+                Effect::Field(id, event @ (FieldEvent::Submit(_) | FieldEvent::Cancel)) => {
+                    let Some((surface, field)) = place(id) else {
+                        continue;
+                    };
+                    let submit = event != FieldEvent::Cancel;
+                    outs.push(Out::Did(if submit {
+                        Did::Submit(surface, field)
+                    } else {
+                        Did::Cancel(surface, field)
+                    }));
+                    if !submit || surface.return_closes() {
                         outs.push(Out::Close);
                     }
                 }
-                Effect::Field(_, FieldEvent::Cancel) => outs.push(Out::Close),
                 Effect::Field(..) | Effect::Copy(_) | Effect::EndSelection => {}
                 Effect::Refused(why) => outs.push(Out::Refused(why.code())),
                 Effect::AskQuiet => outs.push(Out::AskQuiet),
-                Effect::AskTold => outs.push(Out::AskTold),
             }
         }
         outs
@@ -164,8 +178,7 @@ impl Machine for Fresh {
         let mut core = Core::default();
         let arrival = match timing {
             Timing::Pad => Arrival::AnyTime,
-            Timing::Queued | Timing::Announced => Arrival::NextTurn,
-            Timing::AtOnce => Arrival::InPress,
+            _ => Arrival::NextTurn,
         };
         core.sync(world(app, None, arrival), &mut Self::keys(app));
         Self { core, arrival }
@@ -207,6 +220,29 @@ impl Machine for Fresh {
     fn control_down(&mut self) {
         self.core.control_down();
     }
+    fn before_caret(&self, _: &App) -> String {
+        self.core.document().map_or_else(String::new, |document| {
+            let caret = document.byte(document.selected().start);
+            document.text()[..caret].to_owned()
+        })
+    }
+    fn waiting(&self) -> String {
+        if self.core.has_open_word() {
+            self.core.waiting().0.to_owned()
+        } else {
+            String::new()
+        }
+    }
+    fn erase(&mut self, app: &App, count: usize) -> Vec<Out> {
+        let Some(document) = self.core.document() else {
+            return Vec::new();
+        };
+        let caret = document.selected().start;
+        let range = caret - count..caret;
+        self.core.select(range.clone());
+        let effects = self.core.insert(Some(range), "", &mut Self::keys(app));
+        self.outs(effects)
+    }
     fn drains(&mut self) -> bool {
         self.core.drains()
     }
@@ -245,12 +281,11 @@ impl Machine for Fresh {
         });
         self.outs(effects)
     }
-    fn quiet(&mut self, app: &App, delivered: bool) -> Vec<Out> {
-        let effects = self.core.quiet(delivered, &mut Self::keys(app));
+    fn quiet(&mut self, app: &App, did: Quiet) -> Vec<Out> {
+        let effects = self.core.quiet(did, &mut Self::keys(app));
         self.outs(effects)
     }
     fn told(&mut self, _: &App) -> Vec<Out> {
-        self.core.told();
         Vec::new()
     }
     fn paste_done(&mut self, _: &App, ok: bool) -> Vec<Out> {
@@ -271,6 +306,9 @@ impl Machine for Fresh {
         app.hardware || hidden || self.core.place().is_text()
     }
     fn reclaims(&self) -> bool {
+        true
+    }
+    fn strict(&self) -> bool {
         true
     }
     fn marked(&self, _: &App) -> String {

@@ -112,6 +112,11 @@ impl<M: Machine> Sim<M> {
                 step => !step.is_by_hand(),
             });
         }
+        if self.uikit.told_early {
+            // What the host says comes over the main queue as well, behind
+            // the block.
+            steps.retain(|step| step.is_uikits());
+        }
         if self.uikit.overdue && (self.uikit.tell || self.untold()) {
             steps.retain(|step| !step.is_by_hand() || matches!(step, Step::Lift(_)));
         }
@@ -120,7 +125,11 @@ impl<M: Machine> Sim<M> {
 
     /// UIKit has a composition that the app ended.
     pub(crate) fn untold(&self) -> bool {
-        !self.uikit.marked.is_empty() && self.input.marked(&self.app).is_empty()
+        (!self.uikit.marked.is_empty() && self.input.marked(&self.app).is_empty())
+            || !self
+                .input
+                .before_caret(&self.app)
+                .ends_with(&self.uikit.open)
     }
 
     /// Presses whose text is still on the main queue.
@@ -239,6 +248,10 @@ impl<M: Machine> Sim<M> {
         }
         if !self.uikit.types() {
             steps.push(Step::SwitchSource);
+            // Not recorded on a Mac.
+            if self.uikit.timing == Timing::Pad {
+                steps.push(Step::SwitchKorean);
+            }
         }
     }
 
@@ -264,7 +277,7 @@ impl<M: Machine> Sim<M> {
         // A letter UIKit types does not repeat outside a composition
         // (docs/uikit-facts.md F21).
         if self.uikit.timing == Timing::Pad
-            && self.uikit.source == Source::Plain
+            && self.uikit.source != Source::Composing
             && down.key.is_letter()
             && down.route == Route::UiKit
         {

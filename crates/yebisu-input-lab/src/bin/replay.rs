@@ -44,6 +44,15 @@ fn play<M: Machine + std::fmt::Debug>(timing: Timing, steps: &[String]) {
             sim.uikit.queue,
             sim.probe()
         );
+        for token in &sim.ghost.tokens {
+            println!(
+                "    typed {:?} at {:?}: {:?}",
+                token.what, token.spot, token.state
+            );
+        }
+        if !sim.ghost.due.is_empty() {
+            println!("    due {:?}", sim.ghost.due);
+        }
         if std::env::var_os("YEBISU_LAB_STATE").is_some() {
             println!("    {:?}", sim.input);
         }

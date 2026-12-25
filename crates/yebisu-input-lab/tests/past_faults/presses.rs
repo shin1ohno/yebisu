@@ -99,7 +99,7 @@ impl Keymap for Chord {
 fn only_the_command(out: Vec<Effect<u8, &'static str>>) {
     let out: Vec<_> = out
         .into_iter()
-        .filter(|effect| !matches!(effect, Effect::AskQuiet | Effect::AskTold))
+        .filter(|effect| !matches!(effect, Effect::AskQuiet))
         .collect();
     assert_eq!(out, [Effect::Run("tab.create", Where::Terminal)]);
 }

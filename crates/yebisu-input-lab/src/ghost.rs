@@ -2,7 +2,10 @@
 //! looks at what reaches terminals and fields, never at how.
 use yebisu_input::{Item, Mods, Phase};
 
-use crate::app::{App, Spot, Surface, Term};
+use crate::{
+    app::{App, Spot, Surface, Term},
+    machine::Did,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Fault {
@@ -14,6 +17,9 @@ pub enum Fault {
     Misrouted,
     /// Arrived before something typed earlier.
     Overtaken,
+    /// Typed for the input source and arrived as the plain key: a Latin
+    /// letter in the middle of a Japanese word.
+    Raw,
     /// The program was told of a press and never of its release.
     Stuck,
     /// Typing does nothing until the terminal is tapped, or the software
@@ -22,11 +28,12 @@ pub enum Fault {
 }
 
 impl Fault {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Lost,
         Self::Doubled,
         Self::Misrouted,
         Self::Overtaken,
+        Self::Raw,
         Self::Stuck,
         Self::Dead,
     ];
@@ -36,6 +43,7 @@ impl Fault {
             Self::Doubled => "doubled",
             Self::Misrouted => "misrouted",
             Self::Overtaken => "overtaken",
+            Self::Raw => "raw",
             Self::Stuck => "stuck",
             Self::Dead => "dead",
         }
@@ -46,6 +54,8 @@ impl Fault {
 pub enum What {
     Char(char),
     Key(&'static str),
+    /// Delete in a field: it takes the character before it.
+    Erase,
     Paste,
     /// The paste shortcut was pressed: what it pastes comes before anything
     /// typed later, even if the app gets to it later.
@@ -74,6 +84,8 @@ pub struct Token {
     /// It was typed with Control, or with Control latched on the key band,
     /// and is to arrive the same way.
     pub control: bool,
+    /// The input source is to have it and has not had it yet.
+    pub composes: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
@@ -81,6 +93,31 @@ pub struct Ghost {
     pub tokens: Vec<Token>,
     /// Keys whose press a program was told of and whose release it is owed.
     pub owed: Vec<(Term, &'static str)>,
+    /// What the app has to be told of a key.
+    pub due: Vec<Due>,
+    /// Fields in which an arrow moved the caret: what is typed next stands
+    /// anywhere.
+    pub moved: Vec<Spot>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Due {
+    pub did: Did,
+    /// Where the key was pressed.
+    pub spot: Option<Spot>,
+    /// The place was left while the key waited: it may still act, or not.
+    pub excused: bool,
+}
+
+/// What is known of the text on its way when fields are compared.
+#[derive(Clone, Copy, Debug)]
+pub struct Way<'a> {
+    /// Text the input code or UIKit still holds.
+    pub held: &'a str,
+    /// UIKit has nothing left to deliver and the app nothing to ask.
+    pub quiet: bool,
+    /// The input code is held to the new contract (`Machine::strict`).
+    pub strict: bool,
 }
 
 /// Key names are few and fixed.
@@ -116,7 +153,23 @@ impl Ghost {
             spot,
             state,
             control,
+            composes: false,
         });
+    }
+
+    /// The letter typed last is for the input source.
+    pub fn composes(&mut self) {
+        if let Some(token) = self.tokens.last_mut() {
+            token.composes = true;
+        }
+    }
+
+    /// The input source got the letter.
+    pub fn composed(&mut self, char: char) {
+        let waits = |token: &&mut Token| token.what == What::Char(char) && token.composes;
+        if let Some(token) = self.tokens.iter_mut().find(waits) {
+            token.composes = false;
+        }
     }
 
     /// The switch to `term` happened: it is a terminal like any other now.
@@ -126,16 +179,35 @@ impl Ghost {
                 token.spot = Some(Spot::Terminal(term));
             }
         }
+        for due in &mut self.due {
+            if due.spot == Some(Spot::Switch(term)) {
+                due.spot = Some(Spot::Terminal(term));
+            }
+        }
+    }
+
+    /// The app was told what a key came to.
+    pub fn did(&mut self, did: Did, faults: &mut Vec<Fault>) {
+        match self.due.iter().position(|due| due.did == did) {
+            Some(at) => {
+                self.due.remove(at);
+            }
+            // Nobody pressed a key for it, or once only.
+            None => faults.push(Fault::Doubled),
+        }
     }
 
     /// A surface closed. What was typed there goes with it, also when the same
     /// step opens it again.
     pub fn closed(&mut self, surface: Surface) {
+        let of = |spot: &Spot| matches!(spot, Spot::Field(of, _) if *of == surface);
         for token in &mut self.tokens {
-            if matches!(token.spot, Some(Spot::Field(of, _)) if of == surface) {
+            if token.spot.as_ref().is_some_and(of) {
                 token.state = State::Void;
             }
         }
+        self.moved.retain(|spot| !of(spot));
+        self.due.retain(|due| !due.spot.as_ref().is_some_and(of));
     }
 
     /// The person takes back what `text` names.
@@ -169,6 +241,7 @@ impl Ghost {
                     spot,
                     state,
                     control: true,
+                    composes: false,
                 },
             );
         }
@@ -182,6 +255,13 @@ impl Ghost {
                 token.spot = spot;
                 token.state = State::Loose;
             }
+        }
+    }
+
+    /// What was recorded last may happen, and may not.
+    pub fn loosen_last(&mut self) {
+        if let Some(token) = self.tokens.last_mut() {
+            token.state = State::Loose;
         }
     }
 
@@ -204,6 +284,7 @@ impl Ghost {
                 spot,
                 state: State::Void,
                 control: false,
+                composes: false,
             });
         }
     }
@@ -242,7 +323,9 @@ impl Ghost {
             if overtaken {
                 faults.push(Fault::Overtaken);
             }
-            self.tokens.remove(at);
+            if self.tokens.remove(at).composes {
+                faults.push(Fault::Raw);
+            }
         } else if let Some(at) = self
             .tokens
             .iter()
@@ -300,78 +383,172 @@ impl Ghost {
         }
     }
 
-    /// Compares the text of every open field, `held` by the input code and
-    /// by UIKit, with what was typed. `deleted`: the step may take a
-    /// character out of a field.
+    /// Compares the text of every open field with what was typed there, and
+    /// forgets what can no longer arrive.
     pub fn check(
         &mut self,
         app: &App,
         fields: &[((Surface, u8), String)],
-        held: &str,
-        deleted: bool,
+        way: Way,
         faults: &mut Vec<Fault>,
     ) {
+        for token in &mut self.tokens {
+            if token.spot.is_none_or(|spot| !app.exists(spot)) {
+                token.state = State::Void;
+            }
+        }
         for ((surface, field), text) in fields {
-            let spot = Some(Spot::Field(*surface, *field));
-            for (index, char) in text.char_indices() {
-                let before = text[..index].matches(char).count();
-                let known = self
-                    .tokens
-                    .iter()
-                    .filter(|token| token.what == What::Char(char) && token.spot == spot)
-                    .count();
-                if before >= known {
-                    let elsewhere = self
-                        .tokens
-                        .iter()
-                        .any(|token| token.what == What::Char(char) && token.spot != spot);
-                    faults.push(if elsewhere {
-                        Fault::Misrouted
-                    } else {
-                        Fault::Doubled
-                    });
-                }
+            self.check_field(Spot::Field(*surface, *field), text, way, faults);
+        }
+        for token in &mut self.tokens {
+            if token.state == State::Landed && std::mem::take(&mut token.composes) {
+                faults.push(Fault::Raw);
             }
         }
         let mut kept = Vec::new();
-        for mut token in std::mem::take(&mut self.tokens) {
-            let gone = token.spot.is_none_or(|spot| !app.exists(spot));
-            if gone {
-                token.state = State::Void;
-            }
-            let What::Char(char) = token.what else {
+        for token in std::mem::take(&mut self.tokens) {
+            let keep = match (token.what, token.state) {
                 // Keys and pastes are either sent or in the input code; the
                 // settled probe finds one that never comes.
-                if token.state != State::Void || token.what == What::PasteKey {
-                    kept.push(token);
+                (What::PasteKey, _) => true,
+                (What::Key(_) | What::Paste | What::Erase, state) => state != State::Void,
+                // `check_field` decided on these.
+                (What::Char(_), State::Landed) => true,
+                (What::Char(char), State::Void | State::Loose) => {
+                    way.held.contains(char) || shows(fields, token.spot, char)
                 }
-                continue;
-            };
-            let landed = fields.iter().any(|((surface, field), text)| {
-                token.spot == Some(Spot::Field(*surface, *field)) && text.contains(char)
-            });
-            if landed && !matches!(token.state, State::Void | State::Loose) {
-                token.state = State::Landed;
-                kept.push(token);
-                continue;
-            }
-            let held = held.contains(char);
-            match token.state {
-                State::Void if held || landed => kept.push(token),
-                State::Loose if held || landed => kept.push(token),
-                State::Void | State::Loose => {}
-                // A deletion that waited can take a letter that waited too.
-                State::Open if deleted && !held && matches!(token.spot, Some(Spot::Field(..))) => {}
-                State::Landed if deleted || held => {
-                    if held {
-                        kept.push(token);
+                (What::Char(char), State::Open) => {
+                    let held = way.held.contains(char);
+                    if !held {
+                        faults.push(Fault::Lost);
                     }
+                    held
                 }
-                State::Open if held => kept.push(token),
-                State::Open | State::Landed => faults.push(Fault::Lost),
+            };
+            if keep {
+                kept.push(token);
             }
         }
         self.tokens = kept;
         self.owed.retain(|(term, _)| app.alive(*term));
+        for due in &mut self.due {
+            due.excused |= due.spot != app.cursor();
+        }
+        self.due.retain(|due| !(due.excused && way.quiet));
     }
+
+    /// One field: every character there was typed there, in this order, and
+    /// one that is missing was deleted or is on its way.
+    fn check_field(&mut self, spot: Spot, text: &str, way: Way, faults: &mut Vec<Fault>) {
+        let mut left: Vec<char> = text.chars().collect();
+        let mut take = |char: char| {
+            let at = left.iter().position(|left| *left == char);
+            at.map(|at| left.remove(at)).is_some()
+        };
+        let here = |token: &Token| token.spot == Some(spot);
+        let mut missing = Vec::new();
+        for (at, token) in self
+            .tokens
+            .iter_mut()
+            .enumerate()
+            .filter(|(_, one)| here(one))
+        {
+            let What::Char(char) = token.what else {
+                continue;
+            };
+            if matches!(token.state, State::Void | State::Loose) {
+                continue;
+            }
+            if take(char) {
+                token.state = State::Landed;
+            } else {
+                token.state = State::Open;
+                if !way.held.contains(char) {
+                    missing.push(at);
+                }
+            }
+        }
+        // What was taken back can still be shown until UIKit has heard of it.
+        let mut hidden = Vec::new();
+        for (at, token) in self.tokens.iter().enumerate().filter(|(_, one)| here(one)) {
+            if let What::Char(char) = token.what
+                && matches!(token.state, State::Void | State::Loose)
+                && !take(char)
+            {
+                hidden.push(at);
+            }
+        }
+        for char in left {
+            let elsewhere = |token: &Token| token.what == What::Char(char) && !here(token);
+            faults.push(if self.tokens.iter().any(elsewhere) {
+                Fault::Misrouted
+            } else {
+                Fault::Doubled
+            });
+        }
+        let moved = self.moved.contains(&spot);
+        let mut gone = Vec::new();
+        for at in missing.iter().rev().copied() {
+            // The Delete that took it: typed after it, with nothing between
+            // them that is still there or on its way.
+            let stays = |index: usize| {
+                let token = &self.tokens[index];
+                let typed = matches!(token.what, What::Char(_));
+                let there = matches!(token.state, State::Landed | State::Open);
+                typed && there && here(token) && !missing.contains(&index)
+            };
+            let delete = (at + 1..self.tokens.len()).find(|index| {
+                self.tokens[*index].what == What::Erase
+                    && here(&self.tokens[*index])
+                    && !gone.contains(index)
+                    && (moved || !(at + 1..*index).any(stays))
+            });
+            match delete {
+                Some(delete) => gone.extend([at, delete]),
+                None => {
+                    faults.push(Fault::Lost);
+                    gone.push(at);
+                }
+            }
+        }
+        if way.quiet {
+            for (at, token) in self.tokens.iter().enumerate() {
+                if token.what != What::Erase || !here(token) || gone.contains(&at) {
+                    continue;
+                }
+                gone.push(at);
+                // It took a letter that was taken back already, or it had
+                // nothing to take, or it did nothing.
+                if let Some(taken) = hidden.iter().rposition(|hidden| *hidden < at) {
+                    hidden.remove(taken);
+                    continue;
+                }
+                let before = |token: &Token| here(token) && token.state == State::Landed;
+                if way.strict && !moved && self.tokens[..at].iter().any(before) {
+                    faults.push(Fault::Lost);
+                }
+            }
+        }
+        let mut at = 0;
+        self.tokens.retain(|_| {
+            at += 1;
+            !gone.contains(&(at - 1))
+        });
+        if !moved {
+            let mut shown = text.chars();
+            let typed = |token: &&Token| here(token) && token.state == State::Landed;
+            let in_order = self.tokens.iter().filter(typed).all(
+                |token| matches!(token.what, What::Char(char) if shown.any(|shown| shown == char)),
+            );
+            if !in_order {
+                faults.push(Fault::Overtaken);
+            }
+        }
+    }
+}
+
+fn shows(fields: &[((Surface, u8), String)], spot: Option<Spot>, char: char) -> bool {
+    fields.iter().any(|((surface, field), text)| {
+        spot == Some(Spot::Field(*surface, *field)) && text.contains(char)
+    })
 }

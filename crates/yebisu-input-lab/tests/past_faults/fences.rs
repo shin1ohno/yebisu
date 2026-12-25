@@ -3,8 +3,9 @@
 //!
 //! On an iPad UIKit says old text again when a key was on its way as the
 //! composition ended here: it lives on, and 0.4 s later UIKit marks it once
-//! more in the new place (docs/uikit-facts.md F9). The orders below hold such
-//! a key back.
+//! more in the new place (docs/uikit-facts.md F9). The app then asks again
+//! before it takes the next key. On a Mac UIKit hears of the change with the
+//! next frame, and a key can come before that.
 use yebisu_input::{Core, Dest, Effect, Item, Mods, NoKeys, Stroke, World};
 
 use yebisu_input_lab::app::Surface;
@@ -48,7 +49,7 @@ fn f07_a_paste_ends_the_composition_and_keeps_its_text() {
 
 #[test]
 fn f15_a_key_does_not_let_old_text_through() {
-    arrives("F15", 0, &["A:ki", "B:<ctrl-e>"]);
+    arrives("F15", 0, &["A:k", "B:<ctrl-e>"]);
 }
 
 #[test]
@@ -99,7 +100,7 @@ fn f27_every_way_of_typing_ends_a_selection() {
 
 #[test]
 fn f31_a_fresh_key_does_not_wait_for_old_text() {
-    arrives("F31", 0, &["A:ki", "B:<enter>"]);
+    arrives("F31", 0, &["A:k", "B:<enter>"]);
 }
 
 #[test]
