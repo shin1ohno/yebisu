@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -60,4 +61,11 @@ def start(run: Path, scripts: Path, programs: dict[str, Path], arguments: list[s
     (run / "scripts").mkdir()
     shutil.copy(scripts / "e2e.py", run / "scripts")
     shutil.copytree(scripts / "e2e_lab", run / "scripts" / "e2e_lab", ignore=shutil.ignore_patterns("__pycache__"))
-    return subprocess.run(command(run, programs, arguments), stdin=subprocess.DEVNULL, check=False).returncode
+    # A plain SIGTERM would end this process and leave the inner half running.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+    inner = subprocess.Popen(command(run, programs, arguments), stdin=subprocess.DEVNULL)
+    try:
+        return inner.wait()
+    finally:
+        # `unshare` ignores gentler signals; the whole process tree ends with it.
+        inner.kill()

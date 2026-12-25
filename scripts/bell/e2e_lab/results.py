@@ -40,6 +40,8 @@ def timed(rows: list[Json]) -> dict[str, Json | None]:
     found = {}
     for name, _, start, end in TIMES:
         chosen = [row for row in fair if name == "terminal_gone" or row["by"] == "device" or start != "pressed"]
+        if end == "resumed":  # Results of parallel calls travel together, after the last one.
+            chosen = [row for row in chosen if not row.get("together")]
         if name == "drawn_pushed":
             # After typing, Claude Code keeps a dialog back for half a second.
             chosen = [row for row in chosen if not row["first"]]
@@ -47,6 +49,22 @@ def timed(rows: list[Json]) -> dict[str, Json | None]:
     return found
 
 
+CASES = {
+    "kinds": "every kind of question, with every way to answer it",
+    "measured": "ten different questions in one turn, answered 0.05 to 0.35 s after they were seen",
+    "identical": "the same command again and again; while one is open, the phone also answers the one before",
+    "terminal first": "Enter at the terminal, then a late answer from the phone",
+    "race": "Enter and the phone within 40 ms",
+    "two panes": "two agents ask the same at the same time and get opposite answers",
+    "three at once": "three calls of one message ask at the same time and are answered in any order",
+    "stopped by SIGTERM": "yebisu-bell stops while a question waits, and later starts again",
+    "stopped by SIGKILL": "the same without a warning",
+    "restarted while a question waits": "the phone hears again that the agent waits; the terminal answers",
+    "somebody at the terminal": "`present_delay_seconds = 3`: pushed later, or not at all",
+    "without Herdr": "Claude Code in a plain terminal",
+    "program deleted": "the entries in Claude Code's settings point to a program that is gone",
+    "hooks uninstalled": "after `yebisu-bell hooks uninstall`",
+}
 WANTED = ("wait", "push_sent", "push_result", "answer_received", "committed", "handed_over", "answer_decided", "resolved")
 
 
@@ -69,7 +87,7 @@ def recorded(rows: list[Json], record: list[Json]) -> tuple[list[float], list[st
         missing += [f"{row['case']}: {event}" for event in WANTED if event not in events]
         if events.get("handed_over", {}).get("result", "applied") != "applied":
             missing.append(f"{row['case']}: handed_over says {events['handed_over']['result']}")
-        if "answer_received" in events and row.get("resumed"):
+        if "answer_received" in events and row.get("resumed") and not row.get("together"):
             times.append(row["resumed"] / 1e6 - events["answer_received"]["at_ms"])
     return times, missing
 
@@ -156,18 +174,19 @@ def page(about: Json, result: Json) -> str:
         "\"Wrong\" is judged by the tool result that the model receives and by the files that the",
         "tool wrote or left alone, not by what yebisu-bell says about itself.", "",
         "## Times", "", *table(result), "",
-        "- The times run from the last byte of the model's message, from the first look at the",
-        f"  screen that shows the dialog (a pause of 4 ms between looks; one took {_look(result)}),",
-        "  and from the first byte of the phone's request on an open connection.",
+        "- They run from the last byte of the model's message, from the last look at the screen",
+        "  that did not show the dialog yet, and from the first byte of the phone's request on an",
+        f"  open connection. A look took {_look(result)}.",
         "- A result is at the model after the tool has run, so the small command is included.",
         "- A negative time means that the push was first. The first question after typing is left",
         "  out there, because Claude Code holds its dialog back for half a second after a key.",
-        "- Races and questions that were held back on purpose are left out.", "",
+        "- Races and questions that were held back on purpose are left out. So are the results of",
+        "  calls that asked at the same time: the model gets them together, after the last answer.", "",
         "## What was asked", "",
         _cells("Kind", "Questions"), _cells("---", "---:"),
         *(_cells(kind, number) for kind, number in result["kinds"].items()), "",
-        _cells("Case", "Questions"), _cells("---", "---:"),
-        *(_cells(case, number) for case, number in result["cases"].items()), "",
+        _cells("Case", "Questions", "What happens"), _cells("---", "---:", "---"),
+        *(_cells(case, number, CASES.get(case, "")) for case, number in result["cases"].items()), "",
         "Races, terminal and phone within 40 ms: "
         + "; ".join(f"{number} times {text}" for text, number in sorted(result["race"].items())) + ".", "",
         *about.get("notes", []),

@@ -35,7 +35,7 @@ from e2e_lab.cases import Trial  # noqa: E402
 from e2e_lab.host import Claude, Host, copy_program  # noqa: E402
 
 PROGRAMS = {"claude": "YEBISU_E2E_CLAUDE", "herdr": "YEBISU_E2E_HERDR", "bell": "YEBISU_E2E_BELL"}
-CASES = ("kinds", "measured", "identical", "terminal", "race", "panes", "stopped", "present", "plain", "uninstalled")
+CASES = ("kinds", "measured", "identical", "terminal", "race", "panes", "parallel", "stopped", "present", "plain", "uninstalled")
 
 
 def arguments(line: list[str] | None = None) -> argparse.Namespace:
@@ -157,6 +157,7 @@ def play(host: Host, options: argparse.Namespace) -> Trial:
     run("terminal", lambda: trial.terminal_first(one, options.rounds))
     run("race", lambda: trial.race(one, 2 * options.rounds))
     run("panes", lambda: trial.two_panes(Claude(host, "left"), Claude(host, "right"), options.rounds))
+    run("parallel", lambda: trial.at_once(one, options.rounds))
     run("stopped", lambda: trial.stopped(one, 15), lambda: trial.stopped(one, 9), lambda: trial.restarted(one))
     run("present", lambda: trial.present(one, 3))
     run("plain", lambda: trial.without_herdr(4))

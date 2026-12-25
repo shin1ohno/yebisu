@@ -13,12 +13,15 @@ from typing import Any
 from .host import Claude, Failed, Host, is_dialog
 from .model import tool_id
 from .phone import Pick, choose
-from .questions import Question, Way, bash, edit, multi, plan, same_command, several, single, write
+from .questions import Question, Way, bash, edit, multi, plan, read, same_command, several, single, write
 from .terminal import Terminal
 
 Json = dict[str, Any]
 Asked = tuple[Question, str]  # a question and the name of the way that answers it
 BY_ENTER = "enter"
+# Claude Code ignores keys for about the first 150 ms of a dialog, and the screen
+# is seen with a delay. An earlier Enter would be no answer at all.
+KEYS_IGNORED = 0.35
 
 
 class Trial:
@@ -67,6 +70,8 @@ class Trial:
                "by": "terminal" if name == BY_ENTER else "device"}
         row["sent"] = self.host.model.wait_sent(ident, 20)
         row["drawn"] = agent.wait_dialog(question.marker)
+        if not row["drawn"]:
+            self.check(case, f"the terminal shows the dialog of {question.kind}", False, agent.screen())
         shown = self.card(question, agent.folder.name)
         row["pushed"], row["question"] = (shown["t"], shown["card"]["question"]) if shown else (None, None)
         return row, shown
@@ -91,6 +96,7 @@ class Trial:
         time.sleep(self.random.uniform(0.05, 0.35))
         if name == BY_ENTER:
             assert question.enter is not None
+            time.sleep(KEYS_IGNORED)
             row["pressed"] = agent.keys("enter")
             return self.settle(row, question.enter, None), shown
         if not shown:
@@ -154,8 +160,9 @@ class Trial:
                 old, by = before
                 other = "deny" if name == "allow" else "allow"
                 self.press_late("identical", old, choose(other), by)
-            time.sleep(self.random.uniform(0.2, 0.4))  # A dialog ignores keys for its first 150 ms.
+            time.sleep(self.random.uniform(0.05, 0.35))
             if name == BY_ENTER:
+                time.sleep(KEYS_IGNORED)
                 row["pressed"] = agent.keys("enter")
                 self.settle(row, question.ways["allow"], None)
             else:
@@ -189,7 +196,7 @@ class Trial:
                 raise Failed("race: no notice")
             way, offset = question.ways["words"], self.random.uniform(-0.04, 0.04)
             envelope = self.host.phone.envelope(shown["card"], *way.pick(shown["card"]))
-            time.sleep(0.3)
+            time.sleep(KEYS_IGNORED)
             press = threading.Timer(max(offset, 0), agent.keys, ["enter"])
             press.start()
             time.sleep(max(-offset, 0))
@@ -229,6 +236,33 @@ class Trial:
                 press.join()
             for agent, name in turns:
                 agent.wait_finished(name)
+
+    def at_once(self, agent: Claude, count: int) -> None:
+        """One message with three calls that ask at the same time. The phone
+        answers them in any order; the terminal shows one of them at a time."""
+        for _ in range(count):
+            asked = [(read(self.next(), agent.folder), self.random.choice(["allow", "deny", "words"])) for _ in range(3)]
+            name = f"{agent.name}-{self.next()}"
+            agent.play(name, [question.ask for question, _ in asked])
+            open_now = []
+            for at, (question, way) in enumerate(asked):
+                row = {"case": "three at once", "kind": question.kind, "way": way, "by": "device", "first": at == 0,
+                       "id": tool_id(name, 0, at), "drawn": None}
+                row["sent"] = self.host.model.wait_sent(row["id"], 20)
+                shown = self.card(question, agent.folder.name)
+                if not shown:
+                    raise Failed(f"three at once: no notice; the screen:\n{agent.screen()}")
+                row["pushed"], row["question"] = shown["t"], shown["card"]["question"]
+                open_now.append((question.ways[way], row, shown["card"]))
+            self.random.shuffle(open_now)
+            verdicts = []
+            for way, _, card in open_now:
+                verdicts.append(self.host.phone.press(card, way.pick))
+                time.sleep(self.random.uniform(0, 0.2))
+            # The model gets the three results together, after the last answer.
+            for (way, row, _), verdict in zip(open_now, verdicts):
+                self.settle(row, way, verdict)["together"] = True
+            agent.wait_finished(name)
 
     def _press(self, asked: Asked, row: Json, shown: Json) -> None:
         way = asked[0].ways[asked[1]]
@@ -292,7 +326,7 @@ class Trial:
         row["drawn"] = agent.wait_dialog(question.marker)
         self.check(case, "a new question appears at the terminal", row["drawn"], agent.screen())
         self.check(case, "without an error message", "hook error" not in agent.screen().lower(), agent.screen())
-        time.sleep(0.3)
+        time.sleep(KEYS_IGNORED)
         row["pressed"] = agent.keys("enter")
         self.settle(row, question.ways["allow"], None)
         agent.wait_finished(self.turn)

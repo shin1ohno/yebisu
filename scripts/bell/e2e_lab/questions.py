@@ -91,6 +91,16 @@ def edit(number: int, folder: Path) -> Question:
         before=[tool("Read", {"file_path": str(path)})])
 
 
+def read(number: int, folder: Path) -> Question:
+    """A file outside the working folder. Claude Code asks for several of these
+    at the same time, which it does with no other tool here."""
+    path, text = folder.parent.parent / "tmp" / f"outside-{number}.txt", f"content {number}"
+    path.write_text(text + "\n")
+    return Question("Read", path.name, tool("Read", {"file_path": str(path)}),
+                    ways(Way("allow", choose("allow"), lambda got: text in got.splitlines()[0]),
+                         *_refusals(number, lambda: True)))
+
+
 def option(label: str, description: str) -> Json:
     return {"label": label, "description": description}
 

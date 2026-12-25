@@ -22,7 +22,7 @@ from .terminal import Terminal
 
 Json = dict[str, Any]
 DUMMY_KEY = "sk-ant-dummy-0000000000000000000000000000"
-DIALOG = re.compile(r"Do you want to |enter to select|Would you like to proceed\?")
+DIALOG = re.compile(r"Do you want to |↑/↓ to navigate|Would you like to proceed\?")
 PROMPT = re.compile(r"^\s*❯", re.M)
 
 
@@ -241,15 +241,15 @@ class Claude:
         return self.herdr.screen(self.pane)
 
     def wait(self, test: Any, timeout: float) -> int | None:
-        """The time of the first look at which ``test(screen)`` held (ns)."""
-        end = time.monotonic() + timeout
-        while True:
-            screen = self.screen()
-            if test(screen):
-                return time.time_ns()
+        """Looks until ``test(screen)`` holds. The time (ns) is that of the last
+        look at which it did not: what is counted from it is never too short."""
+        end, before = time.monotonic() + timeout, time.time_ns()
+        while not test(self.screen()):
             if time.monotonic() > end:
                 return None
+            before = time.time_ns()
             time.sleep(0.004)
+        return before
 
     def wait_dialog(self, marker: str = "", timeout: float = 6.0) -> int | None:
         return self.wait(lambda screen: is_dialog(screen, marker), timeout)
