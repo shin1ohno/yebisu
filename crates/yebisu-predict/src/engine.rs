@@ -560,10 +560,12 @@ impl Engine {
                 .any(|pending| pending.edit.is_some() && self.proves(now, pending));
         if let Some(lock) = self.lock.as_mut().filter(|_| proof) {
             lock.proven = true;
-            lock.owes = lock.owes.saturating_sub(1);
             if lock.prompt.trust != Some(Trust::Never) {
                 self.learned.echoed(id);
             }
+        }
+        if let Some(lock) = self.lock.as_mut().filter(|_| timely && count > 0) {
+            lock.owes = lock.owes.saturating_sub(1);
         }
         self.cook(count);
         for pending in self.pending.drain(..count) {
@@ -780,7 +782,7 @@ impl Engine {
     /// Whether an answer to the first `count` keys can be here. On a line the
     /// result of an unknown key may look like that of a later one.
     fn in_time(&self, now: Duration, count: usize) -> bool {
-        let trip = self.rtt.least() * 9 / 10;
+        let trip = self.rtt.quickest() * 9 / 10;
         let last = count.checked_sub(1).and_then(|last| self.pending.get(last));
         !self.on_line() || last.is_none_or(|last| last.at + trip <= now)
     }

@@ -138,6 +138,12 @@ impl Front {
         self.is_shell() && !self.renamed || !self.used && !text.trim().is_empty()
     }
 
+    /// Another program came to the front, and bracketed paste is still as the
+    /// one before left it.
+    pub(crate) fn doubtful(&self) -> bool {
+        self.renamed
+    }
+
     /// A line editor at the other end of a connection reads. After a loss of
     /// the connection bracketed paste stays on, so that alone says nothing.
     pub(crate) fn remote(&self) -> bool {

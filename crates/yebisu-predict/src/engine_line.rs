@@ -750,8 +750,9 @@ impl Engine {
         let until = self.own_keys(now);
         // A line editor has a prompt: what stands on its own is that.
         let typed = self.behind_unread(until, &found.line);
-        let own = self.front.editing() && typed.is_some_and(|(_, floor)| floor == 0);
-        let typed = typed.filter(|_| !own);
+        let alone = self.front.editing() && typed.is_some_and(|(_, floor)| floor == 0);
+        let typed = typed.filter(|_| !alone);
+        let own = alone && (self.editor().is_none() || self.front.doubtful());
         let (count, floor) = typed.unwrap_or((0, found.line.caret));
         self.front.wary |= self.pending.iter().take(count).any(submits);
         self.cook(count);
