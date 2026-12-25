@@ -341,7 +341,7 @@ fn issue_1107_new_worktree_opens_as_a_space(cx: &mut TestAppContext) {
     let question = (host.to_owned(), command("/src/app", "fix", None));
     assert_eq!(
         asked.lock().map(|a| a.clone()).unwrap_or_default(),
-        [question.clone()]
+        std::slice::from_ref(&question)
     );
     // Both are on the sheet, whole.
     for id in ["prompt-folder", "prompt-runs"] {
