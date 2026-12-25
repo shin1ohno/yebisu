@@ -176,6 +176,18 @@ fn issue_1826_a_link_that_leads_nowhere_changes_nothing(cx: &mut TestAppContext)
         "Link not opened: close the open panel first"
     );
     view.update(cx, |this, _| this.settings_modal = false);
+    cx.update(|window, cx| {
+        view.update(cx, |this, cx| {
+            this.terminal_focus.focus(window, cx);
+            this.toggle_palette(window, cx)
+                .unwrap_or_else(|error| panic!("{error}"));
+        });
+    });
+    assert_eq!(
+        deliver(&view, cx, &link("machine=private-core&terminal=t2")),
+        "Link not opened: close the open panel first",
+        "the palette"
+    );
     // The worker did nothing for any of them.
     for _ in 0..20 {
         view.update(cx, |this, cx| {
@@ -386,4 +398,53 @@ fn issue_1826_a_link_is_read_as_untrusted_text() {
             terminal: "b".into(),
         })
     );
+}
+
+/// The view is connected while the link waits for a list: what the person
+/// does there meanwhile is not taken away by a link of before.
+#[gpui::test]
+fn issue_1826_typing_or_another_host_ends_a_waiting_link(cx: &mut TestAppContext) {
+    let (view, cx, wire) = ready(cx);
+    let url = "yebisu://open?machine=private-core&terminal=review";
+    let wait = |view: &Entity<Smoke>, cx: &mut VisualTestContext| {
+        view.update(cx, |this, cx| {
+            if let Some(core) = this.terminal.core.as_ref() {
+                core.statuses_mailbox().clear();
+            }
+            this.deep_links.arrived.put(vec![url.into()]);
+            this.poll_deep_link(cx);
+            assert!(this.deep_links.waiting.is_some(), "fixture");
+        });
+    };
+    let listed = |view: &Entity<Smoke>, cx: &mut VisualTestContext, why: &str| {
+        view.update(cx, |this, cx| {
+            list(this, &[("t1", None), ("t2", Some("review"))]);
+            this.poll_deep_link(cx);
+            assert!(this.deep_links.waiting.is_none(), "{why}: waits on");
+        });
+        for _ in 0..20 {
+            view.update(cx, |this, cx| this.poll_terminal(cx));
+            cx.run_until_parked();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        view.read_with(cx, |this, _| {
+            assert_eq!(focused(this).as_deref(), Some("t1"), "{why}: moved");
+        });
+    };
+    wait(&view, cx);
+    cx.update(|window, cx| view.read(cx).terminal_focus.clone().focus(window, cx));
+    cx.simulate_input("x");
+    cx.run_until_parked();
+    listed(&view, cx, "typed");
+    let mut typed = String::new();
+    wire.drain_text(&mut typed);
+    assert_eq!(typed, "x", "fixture");
+    // The link came over another host, and the person went to this one.
+    wait(&view, cx);
+    view.update(cx, |this, cx| {
+        let over = this.deep_links.over.replace("me@other.example".into());
+        assert_eq!(over.as_deref(), Some(HOST), "fixture");
+        this.poll_deep_link(cx);
+    });
+    listed(&view, cx, "elsewhere");
 }

@@ -724,12 +724,12 @@ fn explicit_destination(surface: &PaneSurfaceFrame, cell: (u16, u16)) -> Option<
 }
 
 fn hyperlink(surface: &PaneSurfaceFrame, (column, row): (u16, u16)) -> Option<&String> {
+    let (columns, _) = super::pane_area(surface, column, row)?;
     let frame = &surface.frame;
-    let width = usize::from(frame.width);
-    let cell = frame
-        .cells
-        .get(usize::from(row) * width + usize::from(column))?;
-    let index = cell.hyperlink?;
+    let (cells, selected, source) =
+        super::link_cell(frame, column, row, columns.start, columns.end)?;
+    // As `frame_link`: a wide glyph's second cell may not carry the link.
+    let index = cells[selected].hyperlink.or(cells[source].hyperlink)?;
     frame.hyperlinks.get(index as usize)
 }
 

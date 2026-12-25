@@ -37,6 +37,7 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = [
     "NSData",
     "NSEnumerator",
     "NSError",
+    "NSIndexSet",
     "NSItemProvider",
     "NSLocale",
     "NSObject",
@@ -44,11 +45,13 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = [
     "NSProgress",
     "NSSet",
     "NSString",
+    "NSURL",
     "block2",
     "std",
 ] }
 objc2-ui-kit = { version = "0.3.2", default-features = false, features = [
     "UIImage",
+    "UIPasteboard",
     "UIPresentationController",
     "UIResponder",
     "UIViewController",

@@ -536,7 +536,7 @@ impl Smoke {
             return;
         }
         if action == Action::Compose {
-            self.open_compose(window, cx);
+            self.open_compose_by_tap(window, cx);
             return;
         }
         self.input_transition(|app| {

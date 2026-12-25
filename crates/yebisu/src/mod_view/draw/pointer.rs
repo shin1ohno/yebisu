@@ -89,7 +89,7 @@ impl Pointer {
             }
             if event.pressed_button != Some(MouseButton::Left) {
                 // Its release was lost, for example to another app.
-                moved.hit(TextHit::Release, window, cx);
+                moved.hit(TextHit::Cancel, window, cx);
             } else if let Some(spot) = moved.nearest(event.position, Some(origin)) {
                 moved.hit(TextHit::Drag(spot), window, cx);
             }
@@ -209,11 +209,13 @@ impl Target {
                         target.hit(TextHit::Drag(spot), window, cx);
                     }
                 }
-                TouchPhase::Ended | TouchPhase::Cancelled => {
-                    if origin.is_some() {
-                        target.hit(TextHit::Release, window, cx);
-                    }
+                TouchPhase::Ended if origin.is_some() => {
+                    target.hit(TextHit::Release, window, cx);
                 }
+                TouchPhase::Cancelled if origin.is_some() => {
+                    target.hit(TextHit::Cancel, window, cx);
+                }
+                TouchPhase::Ended | TouchPhase::Cancelled => {}
             }
         });
     }

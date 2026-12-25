@@ -150,6 +150,12 @@ impl ModWindows {
         }
     }
 
+    pub(in crate::shell) fn end_unfinished_selections(&mut self) {
+        for open in &mut self.open {
+            open.state.end_unfinished_selection();
+        }
+    }
+
     pub(in crate::shell) fn any(&self) -> bool {
         !self.open.is_empty()
     }

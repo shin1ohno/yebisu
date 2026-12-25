@@ -6,10 +6,15 @@
 //! while the connected host lists a live terminal with exactly that address,
 //! and only a tap on the card moves the view. It sends the terminal nothing.
 use super::{
-    Link, Refusal, Target, link_cell, pane_area, pane_hyperlink_at, pane_link_at, shown,
-    touch::{CHANGED, Card, Proof},
+    Link, Refusal, Target, link_cell, pane_area, pane_hyperlink_at, pane_line_at, pane_link_at,
+    shown,
+    touch::{CHANGED, Card, Proof, ReadFrom},
 };
-use crate::{app::Smoke, core::Command, terminal_view::TerminalView};
+use crate::{
+    app::Smoke,
+    shell::herdr2_frame::{session::pane_identity, sidebar::CoreRow},
+    terminal_view::TerminalView,
+};
 use gpui::{Context, Window};
 use sheprd_client::protocol::PaneSurfaceFrame;
 use std::ops::Range;
@@ -21,10 +26,26 @@ fn belongs(c: char) -> bool {
     c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/')
 }
 
+/// Whether the terminal wrapped a word at the end of the row above into `row`.
+fn goes_on_from_above(surface: &PaneSurfaceFrame, column: u16, row: u16) -> bool {
+    let Some((columns, rows)) = pane_line_at(surface, column, row, true) else {
+        return false;
+    };
+    let width = usize::from(surface.frame.width);
+    let last = (usize::from(row) * width + usize::from(columns.end)).checked_sub(width + 1);
+    let last = last.and_then(|at| surface.frame.cells.get(at));
+    *rows.start() < row && last.is_some_and(|cell| shown(cell).chars().any(belongs))
+}
+
 /// The word at frame cell (`column`, `row`) that an address could be, and its
 /// columns. One that touches the pane's right edge may go on in the next row,
-/// so it is none.
-fn word_at(surface: &PaneSurfaceFrame, column: u16, row: u16) -> Option<(String, Range<u16>)> {
+/// and the end of a word that the row above began is a part of it: they are
+/// none.
+pub(super) fn word_at(
+    surface: &PaneSurfaceFrame,
+    column: u16,
+    row: u16,
+) -> Option<(String, Range<u16>)> {
     let (columns, rows) = pane_area(surface, column, row)?;
     if !rows.contains(&row) {
         return None;
@@ -39,7 +60,7 @@ fn word_at(surface: &PaneSurfaceFrame, column: u16, row: u16) -> Option<(String,
     let start = (0..=selected).rev().take_while(|&i| letter(i).is_some());
     let end = (selected..cells.len()).take_while(|&i| letter(i).is_some());
     let (start, end) = (start.last()?, end.last()? + 1);
-    if end == cells.len() {
+    if end == cells.len() || start == 0 && goes_on_from_above(surface, column, row) {
         return None;
     }
     let word: String = (start..end).filter_map(letter).collect();
@@ -133,9 +154,17 @@ impl Smoke {
         if !self.url_card_current(&card, Some(window)) {
             self.link_status(CHANGED.into());
             self.url_card_receipt("revoked");
-        } else if let Some(address) = card.ready_terminal() {
+        } else if let (Some(address), ReadFrom::Pane(context)) =
+            (card.ready_terminal(), &card.context)
+        {
             crate::qa_ax::count("url_card_go");
-            if let Err(error) = self.try_core_command(Command::FocusAddress(address.to_owned())) {
+            // A row's tap, not a bare focus: that would make a tab for a
+            // helper that has none and give it this iPad's size.
+            let session = self.terminal.core.as_ref().map(|core| core.name());
+            let row = CoreRow::Agent(pane_identity(session.unwrap_or_default(), address));
+            let went =
+                self.open_herdr2_row(&context.host, &context.boot, context.generation, row, cx);
+            if let Err(error) = went {
                 self.link_status(error.to_string());
             }
             self.url_card_receipt("went");

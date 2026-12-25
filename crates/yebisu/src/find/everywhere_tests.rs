@@ -177,6 +177,17 @@ fn issue_1633_typing_or_moving_on_ends_the_waiting_search(cx: &mut TestAppContex
         jump(this);
         this.core_command(crate::core::Command::FocusAddress("t1".into()));
         assert!(this.find_jump.is_none(), "moved on");
+        // The same address on another host is another terminal.
+        jump(this);
+        if let Some(jump) = this.find_jump.as_mut() {
+            jump.host = "other".into();
+        }
+    });
+    view.update(cx, |_, cx| cx.notify());
+    settle(&view, cx);
+    view.read_with(cx, |this, _| {
+        assert!(this.find_jump.is_none(), "another host");
+        assert!(this.find.is_none(), "searched on another host");
     });
 }
 

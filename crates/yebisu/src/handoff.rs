@@ -7,7 +7,14 @@ use sheprd_client::{
     clipboard::ClipboardImageCancellation,
     protocol::{ClientPaneInputEvent, FrameData, PaneSurfaceFrame},
 };
-use std::{collections::VecDeque, ops::Range, sync::Arc};
+use std::{
+    collections::VecDeque,
+    ops::Range,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 
 #[path = "handoff_cells.rs"]
 pub(crate) mod cells;
@@ -62,6 +69,9 @@ pub(crate) struct Handoff {
     pub core_test: Option<Arc<crate::handoff_ticket::TestHooks>>,
     pub core_ticket: Option<crate::handoff_ticket::PasteTicket>,
     pub cancellation: Option<ClipboardImageCancellation>,
+    /// Set when a paste of files to a Herdr 1 host ends early: its worker
+    /// reads and uploads no more of them.
+    pub stop: Option<Arc<AtomicBool>>,
     pub held: VecDeque<GeneratedInput>,
     pub refused_tail: bool,
     /// `preparing` is for a message of the compose sheet, which ends by its
@@ -104,6 +114,9 @@ impl Handoff {
         }
         if let Some(c) = self.cancellation.take() {
             c.cancel();
+        }
+        if let Some(stop) = self.stop.take() {
+            stop.store(true, Ordering::Release);
         }
         self.serial = self.serial.wrapping_add(1);
         self.preparing = false;
@@ -380,25 +393,9 @@ pub(crate) fn prepare(payload: Payload, limit: usize) -> crate::Result<Prepared>
     match payload {
         Payload::Text(text) if text.len() <= TEXT_LIMIT => Ok(Prepared::Text(text)),
         Payload::Text(_) => Err(fail("text exceeds 2 MiB")),
-        Payload::Image(bytes) => {
-            let (mut image, _) = pictures::decode(bytes).map_err(|refused| fail(refused.text()))?;
-            loop {
-                let mut out = std::io::Cursor::new(Vec::new());
-                image
-                    .write_to(&mut out, image::ImageFormat::Png)
-                    .map_err(|_| fail("image encode"))?;
-                let bytes = out.into_inner();
-                if bytes.len() <= limit {
-                    return Ok(Prepared::Image(bytes));
-                }
-                let w = (image.width() / 2).max(1);
-                let h = (image.height() / 2).max(1);
-                if w == 1 && h == 1 {
-                    return Err(fail("image cannot fit wire limit"));
-                }
-                image = image.resize(w, h, image::imageops::FilterType::Triangle);
-            }
-        }
+        Payload::Image(bytes) => pictures::png(bytes, limit)
+            .map(Prepared::Image)
+            .map_err(fail),
     }
 }
 impl Prepared {

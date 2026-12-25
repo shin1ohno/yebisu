@@ -18,6 +18,8 @@ pub(crate) enum TextHit {
     Word(Spot),
     Drag(Spot),
     Release,
+    /// The press was taken away: its end was not the person's.
+    Cancel,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -56,6 +58,7 @@ impl Selection {
                 }
                 Some(selection)
             }
+            TextHit::Cancel => now.filter(|selection| !selection.dragging),
             TextHit::Release => {
                 let mut selection = now?;
                 selection.dragging = false;

@@ -16,6 +16,8 @@ pub(crate) mod touch_selection;
 #[cfg(any(test, all(target_os = "ios", target_abi = "sim")))]
 #[path = "handoff_view/touch_selection_qa.rs"]
 mod touch_selection_qa;
+const NO_LINK: &str = "Paste failed: connection lost";
+
 impl Smoke {
     pub(crate) fn sync_handoff(&mut self) {
         let stamp = if !self.input_modal()
@@ -126,27 +128,27 @@ impl Smoke {
             self.paste_core(stamp.destination, image_only, cx);
             return;
         }
-        let target = match &stamp.destination.target {
-            crate::terminal::InputTarget::Pane(id) => {
-                sheprd_client::protocol::ClientClipboardImageTarget::Pane(id.clone())
-            }
-            crate::terminal::InputTarget::Popup(id) => {
-                sheprd_client::protocol::ClientClipboardImageTarget::Popup(id.clone())
+        if self.terminal.link.handle.is_none() {
+            return self.refuse_paste(NO_LINK, cx);
+        }
+        let files = crate::clipboard_file::copied(cx);
+        let sends_files = files.is_some();
+        // The place in the line of input is held for a minute, and everything
+        // after it waits. Files can take longer, so they get theirs when they
+        // are on the host.
+        let reserved = if sends_files {
+            None
+        } else {
+            match self.reserve_paste(&stamp.destination) {
+                Ok(upload) => Some(upload),
+                Err(reason) => {
+                    self.refuse_paste(&reason, cx);
+                    self.terminal.live.status = reason;
+                    cx.notify();
+                    return;
+                }
             }
         };
-        let Some(handle) = self.terminal.link.handle.as_ref() else {
-            return self.refuse_paste("Paste failed: connection lost", cx);
-        };
-        let upload = match handle.reserve_clipboard_input(&stamp.destination.boot, target) {
-            Ok(upload) => upload,
-            Err(e) => {
-                self.refuse_paste(&e.to_string(), cx);
-                self.terminal.live.status = e.to_string();
-                cx.notify();
-                return;
-            }
-        };
-        self.handoff.cancellation = Some(upload.cancellation_handle());
         self.handoff.preparing = true;
         self.handoff.workers += 1;
         let serial = self.handoff.serial;
@@ -156,17 +158,29 @@ impl Smoke {
         {
             self.handoff.clipboard_reads += 1;
         }
-        let payload = crate::terminal_controls::clipboard::read(image_only, cx);
         #[cfg(test)]
         let publication_gate = self.handoff.publication_gate.take();
-        let work = cx.background_executor().spawn(async move {
-            payload.and_then(|payload| {
-                crate::handoff::prepare(
-                    payload,
-                    sheprd_client::protocol::MAX_CLIPBOARD_IMAGE_PAYLOAD,
-                )
+        let work = if let Some(files) = files {
+            self.terminal.live.status = crate::core_file_paste::STATUS.into();
+            let ssh = crate::core_file_paste::Ssh {
+                put: self.host_files(),
+                host: self.terminal.reconnect.target.clone(),
+            };
+            let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            self.handoff.stop = Some(stop.clone());
+            cx.background_executor()
+                .spawn(async move { ssh.send(files, &stop) })
+        } else {
+            let payload = crate::terminal_controls::clipboard::read(image_only, cx);
+            cx.background_executor().spawn(async move {
+                payload.and_then(|payload| {
+                    crate::handoff::prepare(
+                        payload,
+                        sheprd_client::protocol::MAX_CLIPBOARD_IMAGE_PAYLOAD,
+                    )
+                })
             })
-        });
+        };
         #[cfg(test)]
         let completion_gate = self.handoff.completion_gate.take();
         cx.spawn(async move |weak, cx| {
@@ -175,38 +189,45 @@ impl Smoke {
             if let Some(gate) = completion_gate {
                 gate.await;
             }
-            let current = weak
+            let failed = |reason: String| crate::Error::Ssh(reason);
+            let admitted = weak
                 .update(cx, |this, _| {
                     this.sync_handoff();
-                    this.handoff.serial == serial && this.handoff.stamp.as_ref() == Some(&stamp)
+                    if this.handoff.serial != serial || this.handoff.stamp.as_ref() != Some(&stamp)
+                    {
+                        return Err(failed("Paste cancelled: target changed".into()));
+                    }
+                    let prepared = prepared?;
+                    let upload = match reserved {
+                        Some(upload) => upload,
+                        None => this.reserve_paste(&stamp.destination).map_err(failed)?,
+                    };
+                    Ok((prepared, upload))
                 })
-                .unwrap_or(false);
-            let result = if current {
+                .unwrap_or_else(|_| Err(failed(NO_LINK.into())));
+            let result = match admitted {
                 // Publication may encode a large wire payload: never run on UI.
-                cx.background_executor()
+                Ok((prepared, upload)) => cx.background_executor()
                     .spawn(async move {
                         // This seam is after UI stamp admission. The live target
                         // check and SDK cancellation gate still run on release.
                         #[cfg(test)]
                         if let Some(gate) = publication_gate { gate.await; }
-                        prepared.and_then(|p| {
-                            let live = inbox
-                                .lock()
-                                .map_err(|_| crate::Error::Ssh("Paste state unavailable".into()))?;
-                            if crate::terminal_input::destination(&live, destination.generation)
-                                .as_ref()
-                                != Some(&destination)
-                            {
-                                return Err(crate::Error::Ssh("Paste target changed".into()));
-                            }
-                            p.publish(upload)
-                                .map_err(|e| crate::Error::Ssh(e.to_string()))
-                        })
+                        let live = inbox
+                            .lock()
+                            .map_err(|_| crate::Error::Ssh("Paste state unavailable".into()))?;
+                        if crate::terminal_input::destination(&live, destination.generation)
+                            .as_ref()
+                            != Some(&destination)
+                        {
+                            return Err(crate::Error::Ssh("Paste target changed".into()));
+                        }
+                        prepared
+                            .publish(upload)
+                            .map_err(|e| crate::Error::Ssh(e.to_string()))
                     })
-                    .await
-            } else {
-                drop(upload);
-                Err(crate::Error::Ssh("Paste cancelled: target changed".into()))
+                    .await,
+                Err(error) => Err(error),
             };
             let _ = weak.update(cx, |this, cx| {
                 this.observation.record(serde_json::json!({"kind":"p8-paste-result","serial":serial,"current":this.handoff.serial==serial,"result":result.as_ref().map(|_|"queued").map_err(|e|e.to_string())}));
@@ -215,6 +236,10 @@ impl Smoke {
                 cx.notify();
                 this.sync_handoff();
                 if this.handoff.serial != serial {
+                    // Some of the files can be on the host by now.
+                    if sends_files && result.is_err() {
+                        this.refuse_paste(crate::clipboard_file::CANCELLED, cx);
+                    }
                     return;
                 }
                 this.handoff.preparing = false;
@@ -238,6 +263,23 @@ impl Smoke {
         })
         .detach();
         cx.notify();
+    }
+    /// Takes a place for a paste in the line of input to a Herdr 1 host.
+    fn reserve_paste(
+        &mut self,
+        destination: &crate::terminal_input::Destination,
+    ) -> Result<sheprd_client::clipboard::ClipboardImageUpload, String> {
+        use sheprd_client::protocol::ClientClipboardImageTarget as Target;
+        let target = match &destination.target {
+            crate::terminal::InputTarget::Pane(id) => Target::Pane(id.clone()),
+            crate::terminal::InputTarget::Popup(id) => Target::Popup(id.clone()),
+        };
+        let handle = self.terminal.link.handle.as_ref().ok_or(NO_LINK)?;
+        let upload = handle
+            .reserve_clipboard_input(&destination.boot, target)
+            .map_err(|error| error.to_string())?;
+        self.handoff.cancellation = Some(upload.cancellation_handle());
+        Ok(upload)
     }
     pub(crate) fn toggle_selection(&mut self) {
         self.input_transition(|this| this.toggle_selection_inner())

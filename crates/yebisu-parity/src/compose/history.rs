@@ -14,7 +14,7 @@ const MAX_BYTES: usize = 2 * MAX_TEXT_BYTES;
 pub(super) enum Cause {
     /// One typed character: a word is one step.
     Typed,
-    /// A key that removes text: a run of them is one step.
+    /// A key that removes one character: a run of them is one step.
     Removed,
     /// More of a composition or a dictation, which is one step.
     More,
