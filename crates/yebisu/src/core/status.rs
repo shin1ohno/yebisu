@@ -141,9 +141,15 @@ pub(crate) struct StatusMailbox {
     agents: Arc<Mutex<Remembered>>,
     /// The titles listed last, and how often they changed.
     titles: Arc<Mutex<(u64, super::seen::Seen)>>,
-    /// How many new spaces were asked for, and which one was refused last
-    /// and why, until the sheet takes it.
-    spaces: Arc<Mutex<(u64, Option<(u64, String)>)>>,
+    spaces: Arc<Mutex<Spaces>>,
+}
+
+#[derive(Default)]
+struct Spaces {
+    /// How many new spaces were asked for.
+    asked: u64,
+    /// Which one was refused last and why, until the sheet takes it.
+    refused: Option<(u64, String)>,
 }
 
 #[derive(Default)]
@@ -307,25 +313,33 @@ impl StatusMailbox {
 
     /// A New space command was queued.
     pub(crate) fn ask_space(&self) {
-        self.spaces.lock().unwrap_or_else(PoisonError::into_inner).0 += 1;
+        self.spaces
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .asked += 1;
     }
 
     /// The number of the New space asked for last.
     pub(crate) fn asked_space(&self) -> u64 {
-        self.spaces.lock().unwrap_or_else(PoisonError::into_inner).0
+        self.spaces
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .asked
     }
 
     /// The New space of number `ask` was refused: the worker counts them in
     /// the order they were queued.
     pub(super) fn refuse_space(&self, ask: u64, reason: &str) {
-        self.spaces.lock().unwrap_or_else(PoisonError::into_inner).1 =
-            Some((ask, reason.to_owned()));
+        self.spaces
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .refused = Some((ask, reason.to_owned()));
     }
 
     /// Why New space `ask` was refused, once; another's reason is not told.
     pub(crate) fn take_space_refusal(&self, ask: u64) -> Option<String> {
         let mut spaces = self.spaces.lock().unwrap_or_else(PoisonError::into_inner);
-        let (_, reason) = spaces.1.take_if(|(refused, _)| *refused == ask)?;
+        let (_, reason) = spaces.refused.take_if(|(refused, _)| *refused == ask)?;
         Some(reason)
     }
 

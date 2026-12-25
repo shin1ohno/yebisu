@@ -296,7 +296,7 @@ fn issue_747_the_list_keeps_the_names_given_and_tells_a_rename() {
     assert_eq!(names, [("t1".to_owned(), "review".to_owned())]);
     assert!(read(None) && mailbox.names().is_empty());
     // So is a pane without a name once another program runs in it.
-    let mut runs = |program: &str| {
+    let runs = |program: &str| {
         let mut terminals = list(None);
         terminals[0].argv = vec![program.to_owned()];
         let statuses = mailbox.note(Instant::now(), &terminals, ("", ""));
