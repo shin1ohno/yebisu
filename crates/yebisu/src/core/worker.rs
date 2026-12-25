@@ -1,7 +1,7 @@
 use super::{
-    Command, Observations, Queued, SessionInfo, SessionList, SessionTarget,
+    Command, Observations, Queued, SessionList, SessionTarget,
     doc_tabs::{self, DocTabs},
-    find, herdr_doc,
+    find,
     herdr_doc_sync::{DocMailbox, DocWriter},
     keep::{self, Keep},
     screen, sort_sessions,
@@ -13,7 +13,7 @@ use crate::{live::Live, shell::single_pane::Mailbox};
 use sheprd_backend::Size;
 use sheprd_core_client::{CoreBackend, wire::Terminal as ListedTerminal};
 use std::{
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -29,17 +29,18 @@ mod panes;
 pub(super) mod pass_timing;
 mod poll;
 mod removal;
+mod rows;
 mod tab_commands;
 mod tab_names;
 mod viewer;
 pub(super) use tab_commands::catalog_sessions;
-use tab_commands::session_info;
 pub(super) use tab_names::label;
 use tab_names::{new_tab, spawn_tab};
 
 pub(super) use active::Active;
 use panes::{Done, Panes};
 use removal::{Vacated, clear_notice, forget_space, notice, set_notice, vacate_space};
+use rows::{current_info, publish_sessions, refresh, save};
 
 /// Why a terminal is not opened: it ended.
 const TERMINAL_GONE: &str = "Herdr 2 terminal no longer exists";
@@ -467,20 +468,18 @@ pub(super) fn run(
                         command_error = Some(error.to_string());
                     }
                 }
-                Command::NewDocSpace(ticket) => {
+                Command::NewDocSpace(_)
+                | Command::RenameSpace { .. }
+                | Command::CloseDocSpace(_)
+                | Command::RenameTab { .. } => {
                     let writer = doc_writer.as_ref();
-                    if let Err(error) = doc.new_space(ticket, &backend, writer, &mut workspace) {
-                        command_error = Some(error.to_string());
-                    }
-                }
-                Command::RenameSpace { id, name } => {
-                    let intent = herdr_doc::Intent::RenameSpace { id, name };
-                    if let Err(error) = doc.rename(doc_writer.as_ref(), intent) {
-                        command_error = Some(error.to_string());
-                    }
-                }
-                Command::CloseDocSpace(id) => {
-                    if let Err(error) = doc.close_space(&backend, doc_writer.as_ref(), &id) {
+                    let done = tab_commands::in_document(
+                        command.command,
+                        &backend,
+                        (&mut doc, writer),
+                        &mut workspace,
+                    );
+                    if let Err(error) = done {
                         command_error = Some(error.to_string());
                     }
                 }
@@ -505,12 +504,6 @@ pub(super) fn run(
                         stop,
                     );
                     if let Err(error) = spawned {
-                        command_error = Some(error.to_string());
-                    }
-                }
-                Command::RenameTab { id, name } => {
-                    let intent = herdr_doc::Intent::RenameTab { id, name };
-                    if let Err(error) = doc.rename(doc_writer.as_ref(), intent) {
                         command_error = Some(error.to_string());
                     }
                 }
@@ -625,16 +618,7 @@ pub(super) fn run(
                 | Command::MoveDivider { .. }
                 | Command::ClosePane(_)
                 | Command::CloseTerminal(_) => {
-                    // Whoever lays the tab out here works here, so it takes the
-                    // size. Zoom only changes what this iPad draws.
-                    if !matches!(
-                        command.command,
-                        Command::ToggleZoom | Command::ClosePane(_) | Command::CloseTerminal(_)
-                    ) {
-                        let room = (size, column.latest());
-                        keep::take(&backend, &mut workspace, &mut active, room)?;
-                    }
-                    let mut panes = Panes {
+                    let panes = Panes {
                         backend: &backend,
                         doc: &mut doc,
                         writer: doc_writer.as_ref(),
@@ -642,43 +626,12 @@ pub(super) fn run(
                         column: column.latest(),
                         place: (&host, &name),
                     };
-                    let done = match command.command {
-                        Command::SplitInDirection(vertical) => {
-                            panes.split(&mut workspace, &mut active, Some(vertical))?
-                        }
-                        Command::Split => panes.split(&mut workspace, &mut active, None)?,
-                        Command::ToggleZoom => panes.zoom(&mut workspace),
-                        Command::Orientation => panes.turn(&mut workspace)?,
-                        Command::ResizePane(direction) => panes.resize(&mut workspace, direction),
-                        Command::MoveDivider { path, index, at } => {
-                            panes.drag(&mut workspace, (&path, index, at))
-                        }
-                        Command::CloseTerminal(address) if !panes::drawn(&workspace, &address) => {
-                            panes.close_elsewhere(&mut workspace, &address)
-                        }
-                        Command::ClosePane(address) | Command::CloseTerminal(address) => {
-                            match panes.close(&mut workspace, &mut active, &address)? {
-                                Some(done) => done,
-                                // The last pane: Close Tab.
-                                None => {
-                                    let Some(tab) = workspace.tabs.get(workspace.active) else {
-                                        continue;
-                                    };
-                                    let place = (tab.id.clone(), size, column.latest());
-                                    let closed = panes::close_tab(
-                                        &backend,
-                                        &mut workspace,
-                                        &mut doc,
-                                        &mut active,
-                                        (&place.0, place.1, place.2),
-                                        &mut command_error,
-                                    )?;
-                                    if closed { Done::Changed } else { Done::Nothing }
-                                }
-                            }
-                        }
-                        _ => Done::Nothing,
-                    };
+                    let done = panes.carry_out(
+                        command.command,
+                        &mut workspace,
+                        &mut active,
+                        &mut command_error,
+                    )?;
                     match done {
                         Done::Nothing => {}
                         Done::Changed => {
@@ -845,14 +798,7 @@ pub(super) fn run(
         if changed {
             revision += 1;
             let mut live = active_layout(&workspace).map_or_else(
-                || {
-                    let mut live = Live::default();
-                    live.connected = true;
-                    live.dirty = true;
-                    live.status = "Herdr 2 · No tabs".into();
-                    live.input_epoch = epoch;
-                    live
-                },
+                || screen::no_tabs(epoch),
                 |saved| {
                     screen::publish(
                         &active.screens,
@@ -905,38 +851,6 @@ pub(super) fn run(
     Ok(())
 }
 
-/// Saves the layout and refreshes the session's catalog row. False when the
-/// connection was retired meanwhile: nothing may be saved for it then.
-fn save(
-    stop: &AtomicBool,
-    (root, host, name): (Option<&Path>, &str, &str),
-    (workspace, doc): (&Workspace, &DocTabs),
-    sessions: &mut [SessionInfo],
-) -> crate::Result<bool> {
-    let _storage = store::LOCK
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if stop.load(Ordering::Acquire) {
-        return Ok(false);
-    }
-    store::save_workspace(root, host, name, &doc.saved(workspace))?;
-    refresh(sessions, name, workspace, doc);
-    Ok(true)
-}
-
-/// The session's own catalog row, with the document's spaces (#144 D2).
-fn current_info(name: String, workspace: &Workspace, doc: &DocTabs) -> SessionInfo {
-    let mut info = session_info(name, workspace, true, Vec::new());
-    doc.fill(&mut info, workspace);
-    info
-}
-
-fn refresh(sessions: &mut [SessionInfo], name: &str, workspace: &Workspace, doc: &DocTabs) {
-    if let Some(entry) = sessions.iter_mut().find(|session| session.name == name) {
-        *entry = current_info(name.to_owned(), workspace, doc);
-    }
-}
-
 fn active_layout(workspace: &Workspace) -> Option<&Saved> {
     workspace.tabs.get(workspace.active).map(|tab| &tab.layout)
 }
@@ -946,10 +860,4 @@ fn active_layout_mut(workspace: &mut Workspace) -> Option<&mut Saved> {
         .tabs
         .get_mut(workspace.active)
         .map(|tab| &mut tab.layout)
-}
-
-fn publish_sessions(list: &SessionList, epoch: u64, sessions: &[SessionInfo]) {
-    list.lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .publish(epoch, sessions.to_vec());
 }

@@ -1,8 +1,8 @@
 //! Existing tab commands kept separate from the worker loop.
 use super::{Active, DocTabs, ListedTerminal, Workspace, failure, label, new_tab, spawn_tab};
 use crate::core::{
-    Command, Observations, SessionInfo, TabInfo, folder, sort_sessions, store,
-    tab_program::TabProgram,
+    Command, Observations, SessionInfo, TabInfo, folder, herdr_doc::Intent,
+    herdr_doc_sync::DocWriter, sort_sessions, store, tab_program::TabProgram,
 };
 use crate::shell::single_pane::ColumnMetrics;
 use sheprd_backend::Size;
@@ -15,6 +15,23 @@ pub(super) fn program(command: &Command) -> TabProgram {
     match command {
         Command::RunTab(program) => program.clone(),
         _ => TabProgram::default(),
+    }
+}
+
+/// New space, Rename Space, Close Space or Rename Tab: a change of the
+/// `herdr-app` document, drawn once a read after the write has it.
+pub(super) fn in_document(
+    command: Command,
+    backend: &CoreBackend,
+    (doc, writer): (&mut DocTabs, Option<&DocWriter>),
+    workspace: &mut Workspace,
+) -> crate::Result<()> {
+    match command {
+        Command::NewDocSpace(ticket) => doc.new_space(ticket, backend, writer, workspace),
+        Command::RenameSpace { id, name } => doc.rename(writer, Intent::RenameSpace { id, name }),
+        Command::CloseDocSpace(id) => doc.close_space(backend, writer, &id),
+        Command::RenameTab { id, name } => doc.rename(writer, Intent::RenameTab { id, name }),
+        _ => Ok(()),
     }
 }
 

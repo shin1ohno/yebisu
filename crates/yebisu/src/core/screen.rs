@@ -313,6 +313,15 @@ pub(super) fn pane_sizes(
 ) -> crate::Result<Vec<Option<Size>>> {
     sizes(size, &flat(count, vertical, active)?, column)
 }
+/// The view of a session with no tab to draw.
+pub(super) fn no_tabs(epoch: u64) -> Live {
+    let mut live = Live::default();
+    live.connected = true;
+    live.dirty = true;
+    live.status = "Herdr 2 · No tabs".into();
+    live.input_epoch = epoch;
+    live
+}
 pub(super) fn publish(
     screens: &[Screen],
     saved: &Saved,
