@@ -9,8 +9,14 @@ public struct PairedHub: Codable, Hashable, Sendable {
     /// SHA-256 of the hub's certificate authority, the only one accepted.
     public let fingerprint: Fingerprint
     public var addresses: AddressBook
+    /// Digits of this device's own keys (`DevicePoints.check`), which the owner
+    /// compares when another device vouches for it.
+    public let keyCheck: String?
 
-    public init(hub: HostId, device: DeviceId, fingerprint: Fingerprint, addresses: AddressBook) {
+    public init(
+        hub: HostId, device: DeviceId, fingerprint: Fingerprint, addresses: AddressBook, keyCheck: String? = nil
+    ) {
+        self.keyCheck = keyCheck
         self.hub = hub
         self.device = device
         self.fingerprint = fingerprint

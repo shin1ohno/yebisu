@@ -19,6 +19,10 @@ struct SettingsScreen: View {
                     LabeledContent(Strings.deviceNumber) {
                         Text(verbatim: number(hub)).font(.body.monospaced())
                     }
+                    if let digits = hub.keyCheck { KeyCheckRow(digits: digits) }
+                    NavigationLink(value: AppState.Route.devices) {
+                        LabeledContent(Strings.waitingDevices, value: Strings.devices(state.waitingDevices.count))
+                    }
                 } header: {
                     Text(verbatim: Strings.thisDevice)
                 } footer: {

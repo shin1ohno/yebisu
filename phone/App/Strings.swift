@@ -164,6 +164,34 @@ enum Strings {
     static let thisDevice = "このデバイス"
     static let deviceNumber = "登録番号"
     static let deviceNumberHint = "番号の先頭の8文字です。ホストで「yebisu-bell devices」を実行すると、登録されているデバイスを確認できます。"
+    static let keyCheck = "鍵の確認番号"
+    static let waitingDevices = "承認待ちのデバイス"
+    static let noWaitingDevices = "承認を待っているデバイスはありません。"
+    static let devicesWaitDetail = "承認するまで、一部のホストはそのデバイスからの回答を受け付けません。"
+    static let thisDeviceWaits = "このデバイスは承認待ちです"
+    static let thisDeviceWaitsDetail = "一部のホストには、まだ回答できません。"
+    static let ownDeviceWaits = "このデバイスは承認待ちです。先に登録したiPhoneかiPadのこのアプリで承認するか、各ホストで「yebisu-bell devices accept」を実行してください。"
+    static let deviceName = "名前"
+    static let deviceKind = "種類"
+    static let pairedAt = "登録した時期"
+    static let waitingHosts = "承認を待っているホスト"
+    static let acceptDevice = "このデバイスを承認する"
+
+    static func devices(_ count: Int) -> String { "\(count)台" }
+    static func devicesWait(_ count: Int) -> String { "承認待ちのデバイスが\(count)台あります" }
+    static func deviceAccepted(_ name: String) -> String { "「\(name)」を承認しました。" }
+    static func compareDevice(_ number: String) -> String {
+        "新しいデバイスで「設定」を開き、登録番号と鍵の確認番号がどちらも同じことを確かめてから承認してください。違うときや心当たりがないときは承認せず、ホストで「yebisu-bell revoke \(number)」を実行してください。"
+    }
+
+    static func kind(_ kind: DeviceKind) -> String {
+        switch kind {
+        case .phone: "iPhone"
+        case .tablet: "iPad"
+        case .watch: "Apple Watch"
+        }
+    }
+
     static let watch = "Apple Watch"
     static let watchNone = "このiPhoneとペアリングされているApple Watchはありません。"
     static let watchNoApp = "Apple Watchにこのアプリが入っていません。iPhoneの「Watch」アプリからインストールしてください。"

@@ -25,5 +25,7 @@ enum QA {
 
     static let delivery = "settings.delivery"
     static let unpair = "settings.unpair"
+    static let waitingDevices = "devices.waiting"
+    static let acceptDevice = "devices.accept"
     static let lastPush = "delivery.lastPush"
 }

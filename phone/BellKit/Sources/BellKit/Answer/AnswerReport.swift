@@ -86,7 +86,8 @@ public struct AnswerReport: Hashable, Sendable {
         case .changed: "質問の内容が変わりました。アプリで確認してください。"
         case .notOffered: "この質問では選べない回答です。"
         case .needsMoreTrust: "この回答にはアプリでの本人確認が必要です。"
-        case .unauthorized: "このデバイスは登録されていません。ペアリングをやり直してください。"
+        // A host behind the hub refuses a new device until a known one vouches for it.
+        case .unauthorized: "エージェントのホストがこのデバイスを認めていません。登録済みのデバイスで承認するか、ペアリングをやり直してください。"
         case .malformed: "回答の形式が正しくありません。アプリを更新してください。"
         case .hostUnreachable: "エージェントのホストに接続できません。回答は届いていません。"
         }

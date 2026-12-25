@@ -36,6 +36,26 @@ extension AppState {
         try await Bell.shared.session().client.enrol(watch)
     }
 
+    // MARK: New devices
+
+    /// This device and its hub, as far as there is one.
+    var ownDevice: DeviceId? { if case let .paired(hub) = pairing { hub.device } else { nil } }
+    var hub: HostId? { if case let .paired(hub) = pairing { hub.hub } else { nil } }
+
+    /// Asks which devices wait until a known one vouches for them. When the hub
+    /// cannot say, the last answer stays.
+    func loadWaitingDevices() async {
+        guard let session = await Bell.shared.current().session,
+              let devices = try? await session.client.waitingDevices(), session.paired.device == ownDevice
+        else { return }
+        waitingDevices = devices
+    }
+
+    /// Vouches for a new device. iOS asks for Face ID, Touch ID or the code.
+    func endorse(_ device: WaitingDevice) async throws {
+        try await Bell.shared.session().client.endorse(device)
+    }
+
     /// The agent that asked a question, for the way to its terminal.
     func agent(asking question: QuestionId) -> (host: FleetHost, agent: Agent)? {
         for host in inbox.hosts {

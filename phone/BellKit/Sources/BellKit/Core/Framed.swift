@@ -15,6 +15,8 @@ public struct Framed: Sendable {
         case session = "yebisu-bell-session-v1"
         /// The six digits a person compares while pairing.
         case pair = "yebisu-bell-pair-v1"
+        /// The keys of a new device, for the hosts behind the hub.
+        case endorse = "yebisu-bell-endorse-v1"
     }
 
     public private(set) var data: Data

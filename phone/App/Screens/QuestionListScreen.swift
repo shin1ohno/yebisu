@@ -17,7 +17,10 @@ struct QuestionListScreen: View {
     var body: some View {
         list
             .listStyle(.insetGrouped)
-            .refreshable { await state.refresh() }
+            .refreshable {
+                await state.refresh()
+                await state.loadWaitingDevices()
+            }
             .navigationTitle(Strings.questions)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -42,6 +45,12 @@ struct QuestionListScreen: View {
 
     @ViewBuilder private var rows: some View {
         FeedNoticeRow(isSlow: isSlow)
+        if !state.waitingDevices.isEmpty {
+            Section {
+                WaitingDevicesLabel().opens(.devices, beside: selection != nil)
+                    .accessibilityIdentifier(QA.waitingDevices)
+            }
+        }
         waiting
         ForEach(state.inbox.hosts) { host in agents(of: host) }
         let ended = state.inbox.ended.prefix(10)

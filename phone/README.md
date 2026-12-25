@@ -45,6 +45,8 @@ A target's texts are in its `Strings.swift`; permission questions are in `projec
   WatchConnectivity deliver later, and an answer must not. After a lost reply only the same
   envelope may go out again.
 - No `WKNotificationScene`: with one, watchOS was seen to lose the text of a reply.
+- A device vouches for a new one with `HubClient.endorse`. The format, the two calls and the digits
+  that the person compares are in `BellKit/Pairing/Endorsement.swift` and nowhere else.
 - A button that answers holds the card it was drawn for, never "the current one", and takes
   presses only after that card has been on the screen for half a second (`QuestionScreen`).
 - Text of an agent is drawn with `Text(verbatim:)`: it is never markup. The page of a question

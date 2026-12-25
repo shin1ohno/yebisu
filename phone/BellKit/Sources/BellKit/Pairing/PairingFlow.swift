@@ -182,7 +182,8 @@ public struct PairingFlow: Sendable {
                 var addresses = AddressBook()
                 addresses.update(welcome.addresses, from: link.address)
                 return PairedHub(
-                    hub: welcome.hub, device: welcome.device, fingerprint: link.fingerprint, addresses: addresses
+                    hub: welcome.hub, device: welcome.device, fingerprint: link.fingerprint, addresses: addresses,
+                    keyCheck: DevicePoints(keys).check(hub: welcome.hub)
                 )
             }
         }

@@ -6,7 +6,7 @@ final class LaunchTests: XCTestCase {
     /// The names of `SampleScene` in BellKit, which a UI test cannot import.
     private static let scenes = [
         "list", "empty", "approval", "diff", "highrisk", "choice", "parts", "plan", "text", "closed", "offline", "pairing",
-        "delivery", "terminal", "changes",
+        "delivery", "terminal", "changes", "devices",
     ]
 
     override func setUp() {
