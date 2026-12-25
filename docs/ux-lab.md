@@ -238,6 +238,7 @@ owners with known numbers:
 | `a` and `b` of the hand (log) | 0.19, 0.16 | 0.21, 0.17 |
 | seconds of a run of `ten`, fitted without `ten` | 8 % (the true numbers: 5 %) | 14 % |
 | seconds of a run of `one`, fitted without `one` | 23 % (22 %) | 25 % |
+| seconds in the lab when the person file plays all of it itself, 5 owners | 11 % | 22 % |
 
 The 90 % intervals held the truth in 81 to 100 % of the owners. The page hardly
 shows the hand: a gap of seconds holds less than half a second of finger. A
