@@ -553,7 +553,10 @@ impl Host {
                             channel = Some(number);
                             viewers.attach(connection, number, &request["params"]);
                             let mut t = terminal(id);
-                            if !viewers.tracks_sizes() {
+                            // An observer is told the size the list says too.
+                            if !viewers.tracks_sizes()
+                                && request["params"]["observe"] != json!(true)
+                            {
                                 t["cols"] = request["params"]["cols"].clone();
                                 t["rows"] = request["params"]["rows"].clone();
                             }

@@ -70,7 +70,10 @@ impl Reclaim {
             return Ok(());
         }
         self.seen = lists;
-        let returned = self.returned.take_if(|at| lists > *at).is_some();
+        // Not a list that was on its way when the panes were sized here.
+        let after = self.settled;
+        let returned = self.returned.take_if(|at| lists > (*at).max(after));
+        let returned = returned.is_some();
         let take = returned && !workspace.took_size();
         self.compare(active, saved, room, take)
     }
