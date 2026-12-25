@@ -372,7 +372,8 @@ async fn a_phone_answers_codex_only_while_a_terminal_shows_the_question() {
     let running = host.serve();
     let phone = paired(&host, 1).await;
     let mut server = codex_support::meet(&listener).await;
-    server.call("thread/loaded/list").await;
+    let list = server.call("thread/loaded/list").await;
+    server.reply(&list, json!({ "data": [] })).await;
     server.waits(true).await;
     let resume = server.call("thread/resume").await;
     server.reply(&resume, json!({ "cwd": work })).await;

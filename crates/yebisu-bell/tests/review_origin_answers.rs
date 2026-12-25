@@ -297,14 +297,20 @@ async fn lines_owed_to_a_broken_disk_are_bounded_and_the_loss_is_admitted() {
         };
         rig.send(SourceEvent::Gap { source }).await;
         let append = soon(disk.recv()).await.unwrap();
-        assert_eq!(append.events.len(), number.min(OWED));
+        // After the first failure the devices are told, which is a line as well.
+        let notice = usize::from(number > 1);
+        assert_eq!(append.events.len(), (number + notice).min(OWED));
         append.done.send(Err(Error::Stopped("the disk"))).unwrap();
     }
     rig.stop.send(true).unwrap();
     let last = write(&mut disk).await;
     assert_eq!(last.len(), OWED);
     assert_eq!(last[0], gap("record"));
-    assert_eq!(last[OWED - 1], gap("codex"));
+    assert_eq!(last[OWED - 2], gap("codex"));
+    assert!(
+        matches!(last[OWED - 1], Event::Resolved { .. }),
+        "the notice ends"
+    );
     let newest = last.iter().filter(|event| **event == gap("codex")).count();
     assert_eq!(newest, 10, "the newest lines are the ones to keep");
     soon(rig.task).await.unwrap().unwrap();
