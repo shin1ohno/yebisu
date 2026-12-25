@@ -23,8 +23,10 @@ fn uploading_1(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> mpsc::Sender
     view.update(cx, |this, _| {
         this.shell.compose.host_files = Some(Arc::new(move |_: HostFile<'_>, _| {
             let finished = finished.lock().unwrap_or_else(|error| error.into_inner());
+            // Without a limit: the test can take long to type. One that ends
+            // early drops the sender, which ends this too.
             finished
-                .recv_timeout(WAIT)
+                .recv()
                 .map(|()| "/tmp/photo.png".into())
                 .map_err(|_| SendFailure::TimedOut)
         }));
