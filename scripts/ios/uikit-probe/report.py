@@ -7,6 +7,7 @@ One block per scenario. A line is: sequence number, run loop turn since the last
 what was on the stack (`P` sendEvent > pressesBegan, and so on), what ran the turn, the callback, the text after it.
 """
 import argparse
+import gzip
 import json
 from pathlib import Path
 import sys
@@ -14,13 +15,14 @@ import sys
 CHANGES = {"insertText", "setMarkedText", "unmarkText", "deleteBackward", "replaceRange", "setSelectedTextRange",
            "insertDictationResult"}
 SHORT = {"sendEvent": "S", "pressesBegan": "B", "pressesChanged": "C", "pressesEnded": "E", "pressesCancelled": "X",
-         "becomeFirstResponder": "become", "resignFirstResponder": "resign", "act": "act", "act.late": "late"}
+         "becomeFirstResponder": "become", "resignFirstResponder": "resign", "act": "act", "act.late": "late", "act.told": "told"}
 QUIET = {"pressesBegan.return", "pressesEnded.return", "pressesChanged.return", "pressesCancelled.return",
          "sendEvent.return", "act.return", "calls", "becomeFirstResponder.return", "query"}
 
 
 def lines(path):
-    with Path(path).open(encoding="utf-8") as stream:
+    opened = gzip.open if Path(path).suffix == ".gz" else open
+    with opened(path, "rt", encoding="utf-8") as stream:
         for text in stream:
             yield json.loads(text)
 
@@ -60,10 +62,13 @@ def detail(line):
     if event == "notification":
         return line["name"].replace("UIKeyboard", "").replace("Notification", "") + (
             f" {line['object']['identifier']}" if "object" in line else f" {line['frame']}")
+    if event == "sent":
+        return f"{line['string']!r} after {line['after']}"
     if event == "marker":
         return f"{line['kind']} of {line['of']}"
     return " ".join(f"{name}={line[name]}" for name in ("action", "note", "result", "mode", "characters", "input",
-                                                       "leaving") if name in line)
+                                                       "leaving", "visible", "activity", "timestamp")
+                    if name in line)
 
 
 def evidence(block):
@@ -74,19 +79,19 @@ def evidence(block):
     foreign = [text for text in inserts if any(ord(letter) > 0x2FF for letter in text)]
     ready = next((line for line in block if line["event"] == "scenario.ready"), {})
     return {"marked": marks, "inserted": inserts, "composed": bool(marks) or bool(foreign),
-            "final": block[-1].get("text"), "source": (ready.get("mode") or {}).get("identifier")}
+            "final": block[-1].get("text"), "visible": block[-1].get("visible"), "source": (ready.get("mode") or {}).get("identifier")}
 
 
 def block_text(name, block, markers):
     facts = evidence(block)
     out = [f"## {name}  source={facts['source']}  composed={'yes' if facts['composed'] else 'NO'}  "
-           f"final={facts['final']!r}"]
+           f"final={facts['final']!r}  visible={facts['visible']!r}"]
     start = next((index for index, line in enumerate(block) if line["event"] == "scenario.ready"), 0)
     turn, clock = block[start]["turn"], block[start]["t"]
     language = None
     for line in block[start:]:
         event = line["event"]
-        if event in QUIET or (event == "marker" and not markers):
+        if event in QUIET or (event in ("marker", "loop") and not markers):
             continue
         if event == "note":
             turn, clock = line["turn"], line["t"]

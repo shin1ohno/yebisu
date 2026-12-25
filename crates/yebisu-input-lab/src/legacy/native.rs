@@ -3,6 +3,8 @@
 //! the SDK's modal gate keeps every press and every text callback from GPUI
 //! (herdr-uikit window/native_modal), from the moment the app asks for it
 //! until the app's text view has first responder back.
+use std::ops::Range;
+
 use yebisu_input::{Mods, Stroke};
 
 use super::{Legacy, World, retirement::Task, text::Input};
@@ -44,16 +46,16 @@ impl Native {
     pub fn closing(&self) -> bool {
         self.phase == Phase::Restoring
     }
-    pub fn insert(&mut self, text: &str) {
+    pub fn insert(&mut self, range: Option<Range<usize>>, text: &str) {
         if self.open() {
             self.edited = true;
-            self.text.replace(None, text, false, None);
+            self.text.replace(range, text, false, None);
         }
     }
-    pub fn mark(&mut self, text: &str) {
+    pub fn mark(&mut self, range: Option<Range<usize>>, text: &str) {
         if self.open() {
             self.edited = true;
-            self.text.replace(None, text, true, None);
+            self.text.replace(range, text, true, None);
         }
     }
 }

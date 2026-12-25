@@ -1,4 +1,4 @@
-//! `cargo run --release -p yebisu-input-lab --bin replay ipad|mac|burst|once new|old step...`
+//! `cargo run --release -p yebisu-input-lab --bin replay ipad|stall|mac|burst|once new|old step...`
 //!
 //! Plays one order, step names as in `web::step`, and prints what arrived,
 //! what went wrong and what the state says after each step. With
@@ -12,6 +12,7 @@ fn main() {
     let word = |at: usize| args.get(at).map(String::as_str).unwrap_or_default();
     let timing = match word(0) {
         "mac" => Timing::Queued,
+        "stall" => Timing::Stalled,
         "burst" => Timing::Announced,
         "once" => Timing::AtOnce,
         _ => Timing::Pad,
@@ -44,6 +45,15 @@ fn play<M: Machine + std::fmt::Debug>(timing: Timing, steps: &[String]) {
             sim.uikit.queue,
             sim.probe()
         );
+        for token in &sim.ghost.tokens {
+            println!(
+                "    typed {:?} at {:?}: {:?}",
+                token.what, token.spot, token.state
+            );
+        }
+        if !sim.ghost.due.is_empty() {
+            println!("    due {:?}", sim.ghost.due);
+        }
         if std::env::var_os("YEBISU_LAB_STATE").is_some() {
             println!("    {:?}", sim.input);
         }

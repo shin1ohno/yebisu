@@ -55,6 +55,7 @@ pub fn step(name: &str) -> Option<Step> {
         "dictate" => Step::Dictate,
         "hide-keyboard" => Step::HideKeyboard,
         "switch-source" => Step::SwitchSource,
+        "switch-korean" => Step::SwitchKorean,
         "accept" => Step::Accept,
         "accept-part" => Step::AcceptPart,
         "accept-twice" => Step::AcceptTwice,
@@ -122,6 +123,7 @@ pub fn step_name(step: Step) -> String {
         Step::Dictate => "dictate".into(),
         Step::HideKeyboard => "hide-keyboard".into(),
         Step::SwitchSource => "switch-source".into(),
+        Step::SwitchKorean => "switch-korean".into(),
         Step::Accept => "accept".into(),
         Step::AcceptPart => "accept-part".into(),
         Step::AcceptTwice => "accept-twice".into(),
@@ -285,7 +287,7 @@ impl<M: Machine> Side<M> {
             Step::SwitchHost => {
                 up && app.asked.is_none() && app.top().is_none() && !app.popup && !app.waiting
             }
-            Step::SwitchSource | Step::ReportAll => true,
+            Step::SwitchSource | Step::SwitchKorean | Step::ReportAll => true,
         }
     }
 
@@ -331,6 +333,7 @@ impl<M: Machine> Side<M> {
                 let (kind, text) = match token.what {
                     What::Char(char) => ("text", char.to_string()),
                     What::Key(key) => ("key", key.into()),
+                    What::Erase => ("key", "backspace".into()),
                     What::Paste => ("paste", String::new()),
                     What::PasteKey => return None,
                 };

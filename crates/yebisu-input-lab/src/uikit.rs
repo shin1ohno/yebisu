@@ -22,6 +22,9 @@ pub enum Timing {
     /// resigning, makes it deliver what it holds.
     #[default]
     Pad,
+    /// As `Pad`, after a stall: several key events come before the main queue
+    /// runs. A simulation that starts with it has `Pad` and `stalled`.
+    Stalled,
     /// The text comes from a block on the main queue, as in an iPad app on
     /// a Mac. Each key event finds the main queue empty.
     Queued,
@@ -48,6 +51,10 @@ pub enum Job {
     Return,
     Escape,
     Delete,
+    /// A Delete that was offered to the app and that the app left to UIKit.
+    Declined,
+    /// A Delete whose place was left since.
+    OldDelete,
     /// A Control chord, which herdr-uikit holds back behind typed text.
     Chord(Key),
     ChordUp(Key),
@@ -79,10 +86,17 @@ pub struct UiKit {
     pub source: Source,
     /// The composition as the input source has it.
     pub marked: String,
+    /// The Korean syllable it inserted last and still works on.
+    pub open: String,
     pub accent: Option<char>,
     /// An accent key went down and the main queue has not run since. A person
     /// does not press two in that time.
     pub accented: bool,
+    /// UIKit heard of a change from a frame, with the app's block still on
+    /// the main queue.
+    pub told_early: bool,
+    /// Key events do not wait for the app's block on the main queue.
+    pub stalled: bool,
     /// Several keys are down, or were since one was.
     pub mixed: bool,
     /// A repeat of a held key is on its way.
@@ -108,12 +122,16 @@ pub struct UiKit {
 
 impl UiKit {
     pub fn new(timing: Timing) -> Self {
+        let stalled = timing == Timing::Stalled;
         Self {
-            timing,
+            timing: if stalled { Timing::Pad } else { timing },
+            stalled,
             source: Source::Plain,
             marked: String::new(),
+            open: String::new(),
             accent: None,
             accented: false,
+            told_early: false,
             mixed: false,
             again: false,
             queue: VecDeque::new(),

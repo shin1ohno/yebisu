@@ -4,6 +4,11 @@ import UIKit
 /// or after that hand-over.
 final class ProbeApplication: UIApplication {
     override func sendEvent(_ event: UIEvent) {
+        if Recorder.shared.traceLoop, let touch = event.allTouches?.first {
+            Recorder.shared.write(
+                "sendEvent.touch",
+                ["phase": touch.phase.rawValue, "timestamp": (touch.timestamp * 1000).rounded()], quiet: true)
+        }
         guard event.type == .presses else { return super.sendEvent(event) }
         Recorder.shared.inside("sendEvent") { super.sendEvent(event) }
         Recorder.shared.write("sendEvent.return")

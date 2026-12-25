@@ -9,6 +9,9 @@
         knows nothing of past faults? Every pair of event groups with a small
         limit, over Find, Add host and Find on a Mac, up to the first sight.
         It measures the search and never fails a case.
+    input-mutations.py --spec [NAME ...]
+        the mistakes of scripts/input_spec_cases.py: the named search has to see
+        each of them, and has to see nothing in the unchanged copy.
 
 crates/yebisu-input-lab/past-faults.json names the faults and the test that
 has to catch each one. A case (scripts/input_mutation_cases.py) is the change
@@ -33,6 +36,7 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from input_mutation_cases import CASES  # noqa: E402
+from input_spec_cases import SPECS  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 CRATES = ("crates/yebisu-input", "crates/yebisu-input-lab")
@@ -63,7 +67,20 @@ def mutated(case, root=ROOT):
     return texts
 
 
-def problems(cases=CASES, root=ROOT):
+def misplaced(cases, root=ROOT):
+    """Changes that no longer fit the source, or change nothing."""
+    found = []
+    for case in cases:
+        try:
+            if all(before == after for _, before, after in case.edits):
+                raise ValueError("changes nothing")
+            mutated(case, root)
+        except (OSError, ValueError) as error:
+            found.append(f"{case.name}: {error}")
+    return found
+
+
+def problems(cases=CASES, specs=SPECS, root=ROOT):
     """What keeps the list and the cases from being complete."""
     listed = parts(root)
     core = {key for key, part in listed.items() if part["layer"] == "core"}
@@ -77,14 +94,7 @@ def problems(cases=CASES, root=ROOT):
         tests = re.findall(rf"#\[test\]\s+fn {re.escape(function)}\(", source.read_text(encoding="utf-8")) if source.is_file() else []
         if len(tests) != 1:
             found.append(f"{fault} part {part}: no test {module}::{function}")
-    for case in cases:
-        try:
-            if all(before == after for _, before, after in case.edits):
-                raise ValueError("changes nothing")
-            mutated(case, root)
-        except (OSError, ValueError) as error:
-            found.append(f"{case.name}: {error}")
-    return found
+    return found + misplaced((*cases, *specs), root)
 
 
 def bounded(command, timeout, cpus=None, **options):
@@ -141,7 +151,9 @@ class Copy:
         self.changed = set(texts)
 
     def cargo(self, *args, timeout=600):
-        environment = os.environ | {"CARGO_TARGET_DIR": str(self.home / "build"), "CARGO_INCREMENTAL": "1", "CARGO_TERM_COLOR": "never"}
+        environment = os.environ | {"CARGO_TARGET_DIR": str(self.home / "build"), "CARGO_INCREMENTAL": "1", "CARGO_TERM_COLOR": "never",
+                                    # A change is judged by tests, not by lints.
+                                    "RUSTFLAGS": "--cap-lints warn"}
         return bounded(["cargo", *args], timeout, cwd=self.tree, env=environment)
 
     def test(self, *names):
@@ -205,15 +217,52 @@ def sweep(copy, timing, surface):
             for one in records for fault in one["faults"]}, len(records)
 
 
-def build_sweep(copy):
-    built = copy.cargo("build", "--release", "-j", str(copy.jobs), "-p", "yebisu-input-lab", "--bin", "sweep")
+def build(copy, program):
+    built = copy.cargo("build", "--release", "-j", str(copy.jobs), "-p", "yebisu-input-lab", "--bin", program)
     if built.returncode != 0:
         raise SystemExit(built.stdout)
 
 
+def explore(copy, search):
+    """The faults one search of the lab reports: {fault: steps of a shortest path}."""
+    program = copy.home / "build" / "release" / "explore"
+    ran = bounded([str(program), *search.split()], 600, copy.jobs, cwd=copy.tree)
+    if ran.returncode != 0 or not re.search(r" states \d+ steps \d+ ", ran.stdout):
+        raise SystemExit(f"explore {search} did not finish:\n{ran.stdout[-2000:]}")
+    found, steps = {}, 0
+    for line in ran.stdout.splitlines():
+        if head := re.match(r"  ([a-z]+) x\d+$", line):
+            fault, steps = head[1], 0
+        elif " -> " in line:
+            steps += 1
+        elif line.startswith("    probe"):
+            found[fault] = steps
+    return found
+
+
+def spec(specs, jobs):
+    copy = Copy(jobs)
+    build(copy, "explore")
+    failures = 0
+    for one in dict.fromkeys(case.search for case in specs):
+        if found := explore(copy, one):
+            failures += 1
+            print(f"INPUT_SPEC the unchanged copy, {one}: FAULTS {', '.join(found)}", flush=True)
+    for case in specs:
+        copy.write(mutated(case, copy.source))
+        build(copy, "explore")
+        found = explore(copy, case.search)
+        seen = [f"{fault} after {found[fault]} steps" for fault in case.faults if fault in found]
+        failures += not seen
+        print(f"INPUT_SPEC {case.name}: " + (f"SEEN by {case.search}: {', '.join(seen)}" if seen else
+              f"NOT SEEN by {case.search}, which reports {', '.join(found) or 'nothing'}"), flush=True)
+    print(f"INPUT_SPECS {'FAIL' if failures else 'OK'}: {len(specs)} mistakes, {failures} failures")
+    return 1 if failures else 0
+
+
 def search(cases, jobs):
     copy = Copy(jobs)
-    build_sweep(copy)
+    build(copy, "sweep")
     clean = {}
     for stage in STAGES:
         clean[stage], searches = sweep(copy, *stage)
@@ -221,7 +270,7 @@ def search(cases, jobs):
     missed = []
     for case in cases:
         copy.write(mutated(case, copy.source))
-        build_sweep(copy)
+        build(copy, "sweep")
         for stage in STAGES:
             seen, searches = sweep(copy, *stage)
             # Only what the unchanged core does not show.
@@ -243,6 +292,7 @@ def main(argv=None):
     parser.add_argument("--check-anchors", action="store_true")
     parser.add_argument("--list", action="store_true")
     parser.add_argument("--search", action="store_true")
+    parser.add_argument("--spec", action="store_true")
     parser.add_argument("--jobs", type=int, default=2)
     args = parser.parse_args(argv)
     found = problems()
@@ -250,8 +300,13 @@ def main(argv=None):
         print("\n".join(found), file=sys.stderr)
         return 1
     if args.check_anchors:
-        print(f"{len(CASES)} cases: every core fault has one, every anchor is unique, every test exists")
+        print(f"{len(CASES)} cases and {len(SPECS)} mistakes: every core fault has a case, every anchor is unique, every test exists")
         return 0
+    if args.spec:
+        specs = [case for case in SPECS if not args.cases or case.name in args.cases]
+        if len(specs) < len(set(args.cases)):
+            parser.error("no such mistake")
+        return spec(specs, args.jobs)
     names = set(args.cases)
     chosen = [case for case in CASES if not names or {case.name, case.fault} & names]
     unknown = names - {name for case in chosen for name in (case.name, case.fault)}

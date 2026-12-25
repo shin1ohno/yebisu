@@ -3,7 +3,7 @@
 //! type the key.
 use yebisu_input::{Mods, Stroke};
 
-use super::{Focus, Handler, Legacy, World};
+use super::{Focus, Legacy, World};
 use crate::{app::Surface, machine::Out};
 
 /// terminal_controls.rs:11-13.
@@ -41,18 +41,7 @@ impl Legacy {
             (clickable && stroke.key == "enter" && stroke.mods.is_empty()).then_some(self.focus);
         match self.focus {
             // The Host field and the Hosts list have no key listener. UIKit
-            // then deletes in the handler (herdr-uikit editing.rs:80-95),
-            // which is all a declined Backspace does.
-            Focus::App if self.handler == Handler::Smoke && stroke.key == "backspace" => {
-                if let Some(hosts) = &mut self.hosts
-                    && hosts.host.marked.is_none()
-                {
-                    let range = hosts.host.before_caret();
-                    hosts.host.replace(Some(range), "", false, None);
-                    return true;
-                }
-                false
-            }
+            // then deletes in the handler (`erase_text`).
             Focus::Nobody | Focus::App | Focus::RetiredPalette => false,
             // shell/fit.rs:295-341: the note "Window too small" keeps the
             // terminal's focus and handler, but has no key listener.

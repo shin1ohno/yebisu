@@ -161,9 +161,10 @@ pub fn random(count: usize, seed: u64, longest: usize) -> Vec<String> {
             };
             let mut sim = Sim::<Legacy>::new(start.app(), start.timing);
             let mut steps = Vec::new();
-            if random.below(2) == 0 {
-                sim.apply(Step::SwitchSource);
-                steps.push(Step::SwitchSource);
+            let source = [Step::SwitchSource, Step::SwitchSource, Step::SwitchKorean];
+            if let Some(step) = source.get(random.below(5)) {
+                sim.apply(*step);
+                steps.push(*step);
             }
             for _ in 0..4 + random.below(longest) {
                 let mut offered = sim.steps();

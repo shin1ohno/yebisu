@@ -2,7 +2,7 @@
 //! state after it. A test in a checkout of 2c5fd08 repeats the calls on the
 //! real application and compares (README.md).
 use serde_json::{Value, json};
-use yebisu_input::{Answer, Item, Mods, Phase, Stroke};
+use yebisu_input::{Answer, Item, Mods, Phase, Quiet, Stroke};
 
 use super::{Legacy, native::Phase as Field, retirement::Task};
 use crate::{
@@ -93,6 +93,7 @@ impl Recorded {
         json!({
             "accepts": legacy.gate_takes_text(app),
             "marked": legacy.native.is_none().then(|| legacy.marked(app)),
+            "before": legacy.native.is_none().then(|| legacy.before_caret(app)),
             "native": legacy.native.as_ref().map(|native| match native.phase {
                 Field::Presenting => "presenting",
                 Field::Open => "open",
@@ -221,6 +222,14 @@ impl Machine for Recorded {
         self.add(json!({"call": "mark", "text": text}), app, &out);
         out
     }
+    fn before_caret(&self, app: &App) -> String {
+        self.legacy.before_caret(app)
+    }
+    fn erase(&mut self, app: &App, count: usize) -> Vec<Out> {
+        let out = self.legacy.erase(app, count);
+        self.add(json!({"call": "erase", "count": count}), app, &out);
+        out
+    }
     fn band_control(&mut self, app: &App) -> Vec<Out> {
         let out = self.legacy.band_control(app);
         self.add(json!({"call": "band_control"}), app, &out);
@@ -239,7 +248,7 @@ impl Machine for Recorded {
     fn drains(&mut self) -> bool {
         self.legacy.drains()
     }
-    fn quiet(&mut self, app: &App, delivered: bool) -> Vec<Out> {
+    fn quiet(&mut self, app: &App, did: Quiet) -> Vec<Out> {
         let task = self.legacy.tasks.front().map(|task| match task {
             Task::Retire => "retire",
             Task::FieldOpened => "field_opened",
@@ -248,7 +257,7 @@ impl Machine for Recorded {
         // `Restored::Text` is the SDK's to say: whether the text view took
         // first responder.
         let text = self.legacy.gate_takes_text(app);
-        let out = self.legacy.quiet(app, delivered);
+        let out = self.legacy.quiet(app, did);
         let call = json!({
             "call": "quiet",
             "task": task,

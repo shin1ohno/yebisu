@@ -4,6 +4,8 @@ import UIKit
 final class ProbeController: UIViewController {
     private struct Armed {
         let hook: String
+        /// How often the hook still passes before the action runs.
+        var skip: Int
         let action: String
         let when: String
     }
@@ -20,6 +22,9 @@ final class ProbeController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .systemBackground
+        let pad = TapPad(frame: CGRect(x: 40, y: 320, width: 800, height: 120))
+        pad.touched = { [weak self] in self?.fire("touch") }
+        view.addSubview(pad)
         UIApplicationLanguage.launched = true
     }
 
@@ -51,16 +56,26 @@ final class ProbeController: UIViewController {
         case "act":
             guard act(command["name"] as? String ?? "") else { return ["error": "unknown action"] }
         case "arm":
+            // `pressBegan.after#3` is the third press from now.
+            let hook = (command["hook"] as? String ?? "").split(separator: "#").map(String.init)
             armed.append(
                 Armed(
-                    hook: command["hook"] as? String ?? "", action: command["name"] as? String ?? "",
-                    when: command["when"] as? String ?? "inline"))
+                    hook: hook.first ?? "", skip: (hook.count > 1 ? Int(hook[1]) ?? 1 : 1) - 1,
+                    action: command["name"] as? String ?? "", when: command["when"] as? String ?? "inline"))
         case "note":
             recorder.write("note", ["note": command["text"] ?? ""], quiet: true)
         case "want":
             current?.wantedMode = command["mode"] as? String
         case "consume":
             current?.consume = ProbeTextView.Consume(rawValue: command["mode"] as? String ?? "") ?? .off
+        case "keep":
+            current?.keep = Keep(command["mode"] as? String ?? "")
+        case "stall":
+            // Keys that come meanwhile wait in the system, so that several are pending at once.
+            let seconds = (command["ms"] as? Double ?? 0) / 1000
+            DispatchQueue.main.async { Thread.sleep(forTimeInterval: seconds) }
+        case "trace":
+            recorder.traceLoop = true
         case "queries":
             recorder.logQueries = command["on"] as? Bool ?? false
         case "modes":
@@ -112,6 +127,10 @@ final class ProbeController: UIViewController {
 
     private func fire(_ hook: String) {
         guard let index = armed.firstIndex(where: { $0.hook == hook }) else { return }
+        if armed[index].skip > 0 {
+            armed[index].skip -= 1
+            return
+        }
         let next = armed.remove(at: index)
         switch next.when {
         case "async": DispatchQueue.main.async { [weak self] in _ = self?.act(next.action) }
@@ -138,7 +157,23 @@ final class ProbeController: UIViewController {
             case "replace": told(current, how) { current.document.reset(to: "XYZ") }
             case "unmark": told(current, how) { current.document.marked = nil }
             case "nothing": told(current, how) {}
+            case "drain": drain(current, how)
             case "place": told(current, how) { self.nextPlace(current) }
+            case "empty": told(current, how) { self.nextPlace(current, text: "") }
+            case "stall": Thread.sleep(forTimeInterval: (Double(how) ?? 0) / 1000)
+            case "leave":
+                // The core's own order: drain, hand everything over, change the place and tell.
+                drain(current)
+                telling(current) {
+                    current.finish()
+                    self.nextPlace(current)
+                }
+            case "terminal":
+                // From a field to a terminal: an empty document that keeps the open syllable only.
+                told(current, how) {
+                    self.nextPlace(current, text: "")
+                    current.keep = .syllable
+                }
             case "resign": _ = current.resignFirstResponder()
             case "become": _ = current.becomeFirstResponder()
             case "reload": current.reloadInputViews()
@@ -162,13 +197,10 @@ final class ProbeController: UIViewController {
     }
 
     /// Runs `change` and tells UIKit about it in the way `how` says.
-    private func told(_ view: ProbeTextView, _ how: String, _ change: () -> Void) {
+    private func told(_ view: ProbeTextView, _ how: String, _ change: @escaping () -> Void) {
         let delegate = view.inputDelegate
         switch how {
-        case "text":
-            delegate?.textWillChange(view)
-            change()
-            delegate?.textDidChange(view)
+        case "text": telling(view, change)
         case "selection":
             delegate?.selectionWillChange(view)
             change()
@@ -181,23 +213,78 @@ final class ProbeController: UIViewController {
             delegate?.textDidChange(view)
         case "late":
             change()
-            DispatchQueue.main.async {
-                Recorder.shared.inside("act.late") {
-                    view.inputDelegate?.textWillChange(view)
-                    view.inputDelegate?.textDidChange(view)
-                }
-                Recorder.shared.write("act.late")
-            }
+            tellLater(view, 0)
+        case "twice":
+            drain(view)
+            telling(view, change)
+        case "hop":
+            // The change itself waits for the next main queue turn.
+            drain(view)
+            DispatchQueue.main.async { [weak self] in self?.telling(view, change) }
+        case "hopTell":
+            drain(view)
+            change()
+            tellLater(view, 0)
+        case "waitTell":
+            drain(view)
+            change()
+            tellLater(view, 0.5)
+        case "again":
+            telling(view, change)
+            tellLater(view, 0)
+        case "againLate":
+            // Once more after UIKit's delayed candidate refresh had time to come.
+            telling(view, change)
+            tellLater(view, 0.7)
         default:
             change()
         }
         view.setNeedsDisplay()
     }
 
+    private func telling(_ view: ProbeTextView, _ change: () -> Void) {
+        view.inputDelegate?.textWillChange(view)
+        change()
+        view.inputDelegate?.textDidChange(view)
+        view.setNeedsDisplay()
+        recorder.write("act.changed")
+    }
+
+    /// Tells UIKit of a change that did not happen: it hands over the text of all keys it still holds.
+    private func drain(_ view: ProbeTextView, _ how: String = "text") {
+        let delegate = view.inputDelegate
+        switch how {
+        case "willText": delegate?.textWillChange(view)
+        case "willSelection": delegate?.selectionWillChange(view)
+        case "selection":
+            delegate?.selectionWillChange(view)
+            delegate?.selectionDidChange(view)
+        default:
+            delegate?.textWillChange(view)
+            delegate?.textDidChange(view)
+        }
+        recorder.write("act.drained")
+    }
+
+    private func tellLater(_ view: ProbeTextView, _ seconds: Double) {
+        let tell = {
+            Recorder.shared.inside("act.late") {
+                view.inputDelegate?.textWillChange(view)
+                view.inputDelegate?.textDidChange(view)
+            }
+            Recorder.shared.write("act.late")
+        }
+        if seconds == 0 {
+            DispatchQueue.main.async(execute: tell)
+        } else {
+            DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: tell)
+        }
+    }
+
     /// The same view answers from another document, which has other text and no marked range.
-    private func nextPlace(_ view: ProbeTextView) {
+    private func nextPlace(_ view: ProbeTextView, text: String? = nil) {
         let next = ProbeDocument(id: documents.count + 1)
-        next.reset(to: "p\(next.id):")
+        next.reset(to: text ?? "p\(next.id):")
         documents.append(next)
         view.document = next
     }

@@ -29,8 +29,10 @@ pub enum Key {
 pub enum Source {
     /// Types letters as they are.
     Plain,
-    /// Composes: Japanese, Chinese, Korean.
+    /// Composes with marked text: Japanese, Chinese.
     Composing,
+    /// Korean: takes back what it inserted.
+    Syllables,
 }
 
 /// What UIKit does with a composition when it hears that the text changed.
@@ -57,6 +59,7 @@ pub enum Step {
     HideKeyboard,
     // The input source.
     SwitchSource,
+    SwitchKorean,
     /// The composition is accepted (Return, a candidate, a space).
     Accept,
     /// As `Accept`, with UIKit's unmark followed by the same insertion.
@@ -144,6 +147,7 @@ impl Step {
             Self::Dictate => "dictate",
             Self::HideKeyboard => "hide-keyboard",
             Self::SwitchSource => "switch-source",
+            Self::SwitchKorean => "switch-korean",
             Self::Accept => "compose-accept",
             Self::AcceptTwice => "compose-accept-twice",
             Self::AcceptPart => "compose-accept-part",
@@ -177,6 +181,21 @@ impl Step {
             Self::Return => "foreground",
             Self::SwitchHost => "switch-host",
         }
+    }
+
+    /// UIKit's own doing, or a moment of time.
+    pub fn is_uikits(self) -> bool {
+        matches!(
+            self,
+            Self::Repeat
+                | Self::Turn
+                | Self::Quiet
+                | Self::Remark
+                | Self::Told(_)
+                | Self::Acquire
+                | Self::Resign
+                | Self::Lift(_)
+        )
     }
 
     /// Whether a person does it.

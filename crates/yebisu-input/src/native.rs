@@ -1,7 +1,7 @@
 //! Text from UIKit: typed by the software keyboard, an input source, a dead
 //! key or dictation. A callback names neither the key nor the composition it
 //! comes from, so the core tells them apart by what it knows was pressed.
-use std::ops::Range;
+use std::{borrow::Cow, ops::Range};
 
 use crate::{
     core::{Age, Awaited, Core, Leaving, Out, Typed},
@@ -9,14 +9,17 @@ use crate::{
     effect::{Effect, FieldEvent, Item, Keymap, Phase, Why},
     key::{Mods, Stroke},
     outbox::refuse,
+    syllable::ends_in_syllable,
     world::{Accept, Arrival, FieldId, Place, Slot},
 };
 
 impl<T: Clone + PartialEq> Core<T> {
-    /// The place shown now has marked text.
+    /// The place shown now has marked text, or a syllable that waits.
     pub fn composing(&self) -> bool {
-        self.document()
-            .is_some_and(|document| document.marked().is_some())
+        self.has_open_word()
+            || self
+                .document()
+                .is_some_and(|document| document.marked().is_some())
     }
 
     /// `insertText:`, `replaceRange:withText:`, the end of a composition, or
@@ -51,9 +54,29 @@ impl<T: Clone + PartialEq> Core<T> {
         self.dead = false;
         self.busy = true;
         self.said = true;
+        self.apart &= !text.is_empty();
         self.repeats |= self.has_own_key();
+        if let (Some(range), Place::Field(id), true, false) = (
+            &range,
+            self.place.clone(),
+            text.is_empty(),
+            self.composing(),
+        ) {
+            // A deletion in the text it reads here. It types nothing, so it
+            // is not what a press waits for.
+            self.insert_in_field(id, Some(range.clone()), "", &mut out);
+            self.ask(&mut out);
+            return out;
+        }
+        self.syllable = ends_in_syllable(text);
         self.part_ways(&mut out);
-        if self.composing() {
+        if self.has_open_word() {
+            self.note_typing(text);
+            if !text.is_empty() {
+                self.awaited.pop_front();
+            }
+            self.edit_word(range, text, &mut out);
+        } else if self.composing() {
             self.note_typing(text);
             self.awaited.pop_front();
             // Without a range the text is the input source's own; with one it
@@ -84,7 +107,23 @@ impl<T: Clone + PartialEq> Core<T> {
             self.mute_elsewhere(&place);
             let text = self.without_old(text);
             match place {
-                Place::Terminal(_) if place == self.place => self.type_text(&text, keys, &mut out),
+                Place::Terminal(_) if place == self.place => {
+                    if self.opens_syllable(&text) && !keys.armed() {
+                        self.edit_word(None, &text, &mut out);
+                    } else {
+                        self.type_text(&text, keys, &mut out);
+                    }
+                }
+                Place::Terminal(_) if ends_in_syllable(&text) => {
+                    // The next key can take it back.
+                    self.settle(None, &mut out);
+                    self.leaving = Some(Leaving {
+                        owner: place,
+                        text,
+                        rest: String::new(),
+                        age: Age::Fresh,
+                    });
+                }
                 Place::Terminal(to) => self.send(to, Item::Text(text), true, &mut out),
                 Place::Field(id) => self.insert_in_field(id, range, &text, &mut out),
                 Place::Nowhere => {
@@ -114,6 +153,10 @@ impl<T: Clone + PartialEq> Core<T> {
         self.said = true;
         self.repeats |= self.has_own_key();
         self.part_ways(&mut out);
+        if self.has_open_word() {
+            // Another input source.
+            self.finish(&mut out);
+        }
         let only_old = self.composing()
             && !text.is_empty()
             && !self.prefix.is_empty()
@@ -137,7 +180,12 @@ impl<T: Clone + PartialEq> Core<T> {
             self.ask(&mut out);
             return out;
         } else {
-            let owner = self.leaving.as_ref().map(|leaving| &leaving.owner);
+            // A Korean syllable is no part of it.
+            let owner = self
+                .leaving
+                .as_ref()
+                .filter(|leaving| !ends_in_syllable(&leaving.text))
+                .map(|leaving| &leaving.owner);
             if owner.is_some() && self.awaited.front().map(|one| &one.place) == owner {
                 // Another letter for the composition that left. It can have
                 // changed the ones before it.
@@ -231,7 +279,9 @@ impl<T: Clone + PartialEq> Core<T> {
     /// The clipboard's text, for the field that asked with `FieldEvent::Paste`.
     pub fn paste_text<C>(&mut self, id: FieldId, text: &str) -> Out<T, C> {
         let mut out = Vec::new();
+        self.edited_syllable();
         self.insert_in_field(id, None, text, &mut out);
+        self.ask(&mut out);
         out
     }
 
@@ -270,7 +320,7 @@ impl<T: Clone + PartialEq> Core<T> {
             }
             Place::Terminal(_) => out.push(Effect::EndSelection),
             Place::Field(id) => {
-                if !self.takes(id, text) {
+                if !self.takes(id, &self.as_taken(id, text)) {
                     refuse(Why::FieldRefused, out);
                     self.remember(text);
                     return;
@@ -445,8 +495,9 @@ impl<T: Clone + PartialEq> Core<T> {
                 return;
             }
             Some(field) if field.accept == Accept::Digits => {
-                digits = text.chars().filter(char::is_ascii_digit).collect();
-                if digits.trim() != text.trim() {
+                let half = self.as_taken(id, text);
+                digits = half.chars().filter(char::is_ascii_digit).collect();
+                if digits.trim() != half.trim() {
                     refuse(Why::FieldRefused, out);
                 }
                 &digits
@@ -469,6 +520,7 @@ impl<T: Clone + PartialEq> Core<T> {
     /// Composed text takes the place of the marked text. One the field cannot
     /// hold is refused, and the composition is over all the same.
     pub(crate) fn commit_in_field<C>(&mut self, id: FieldId, text: &str, out: &mut Out<T, C>) {
+        let text = &*self.as_taken(id, text);
         let marked = self.field(id).map_or(0, |doc| doc.marked_text().len());
         let fits = self.fits(id, marked, text);
         if let Some(document) = self.document_mut(id) {
@@ -481,6 +533,20 @@ impl<T: Clone + PartialEq> Core<T> {
         }
         if !fits {
             refuse(Why::FieldRefused, out);
+        }
+    }
+
+    pub(crate) fn wants_digits(&self, id: FieldId) -> bool {
+        let field = self.world.field(id);
+        field.is_some_and(|field| field.accept == Accept::Digits)
+    }
+
+    /// `text` as the field takes it. What is marked stays as UIKit has it.
+    fn as_taken<'t>(&self, id: FieldId, text: &'t str) -> Cow<'t, str> {
+        if self.wants_digits(id) {
+            half_width(text).into()
+        } else {
+            text.into()
         }
     }
 
@@ -572,7 +638,7 @@ impl<T: Clone + PartialEq> Core<T> {
             && self.muted.as_ref().is_some_and(|muted| {
                 // Before UIKit was quiet it can be for the place that was left.
                 (self.left.is_none() || muted.before)
-                    && (!muted.emptied || text.chars().all(|char| muted.text.contains(char)))
+                    && (!muted.emptied || text.ends_with(&muted.text))
             })
     }
 
@@ -663,8 +729,8 @@ impl<T: Clone + PartialEq> Core<T> {
             let old = std::mem::replace(&mut leaving.text, text);
             let text = &leaving.text;
             if own_key
-                && let Some(more) = text.strip_prefix(old.as_str())
-                && let Some(last) = more.chars().next_back()
+                && text.chars().count() > old.chars().count()
+                && let Some(last) = text.chars().next_back()
             {
                 // The key that typed it is down and repeats for nobody.
                 self.muted = Some(last.into());
@@ -698,4 +764,15 @@ impl<T: Clone + PartialEq> Core<T> {
     fn without_prefix(&self, text: &str) -> String {
         text.strip_prefix(&self.prefix).unwrap_or(text).into()
     }
+}
+
+/// An East Asian input source types the digits of a port as wide ones.
+fn half_width(text: &str) -> String {
+    let half = |char: char| match char {
+        '\u{ff10}'..='\u{ff19}' => char::from_digit(u32::from(char) - 0xff10, 10),
+        _ => None,
+    };
+    text.chars()
+        .map(|char| half(char).unwrap_or(char))
+        .collect()
 }

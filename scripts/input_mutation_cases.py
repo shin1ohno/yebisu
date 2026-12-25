@@ -40,10 +40,10 @@ RELEASED = ("            for held in std::mem::take(&mut self.held) {\n"
 # With every callback and frame.
 ASKED_AGAIN = ("            self.outbox.flush(&self.world, &mut out);\n        }\n"
                "        self.ask(&mut out);\n        out\n    }\n")
-QUIET_FORGETS = "            self.settled = None;\n            self.telling = false;\n            self.prefix.clear();\n        }\n        self.run_late"
+QUIET_FORGETS = "            self.settled = None;\n            self.prefix.clear();\n            // A syllable whose text"
 # A flag as the old code had one: typed text is dropped while it is up.
-FENCE = ((CORE, "    pub(crate) telling: bool,\n}\n", "    pub(crate) telling: bool,\n    pub(crate) fence: bool,\n}\n"),
-         (CORE, "            telling: false,\n        }\n", "            telling: false,\n            fence: false,\n        }\n"))
+FENCE = ((CORE, "    pub(crate) marker: bool,\n}\n", "    pub(crate) marker: bool,\n    pub(crate) fence: bool,\n}\n"),
+         (CORE, "            marker: false,\n        }\n", "            marker: false,\n            fence: false,\n        }\n"))
 LET_GO = "                    .push(to, Item::Key(stroke, Phase::Release), true);\n            }\n        }\n"
 TYPED = ("            let text = text.to_owned();\n            self.hold(\n                &stroke.key,\n"
          "                Claim::Typed {\n                    place: Place::Terminal(to.clone()),\n")
@@ -68,9 +68,7 @@ CASES = (
          "            self.held = spent;\n"
          "            for held in held {\n                self.lift(held.claim, &mut out);\n            }\n"),
         (PRESS, ANSWER, SPENT + "        let answer = if repeat || spent {\n"))),
-    Case("F06", 0, (
-        (CORE, "            self.settled.take_if(|settled| !settled.echo);\n", ""),
-        (CORE, QUIET_FORGETS, QUIET_FORGETS.replace("            self.settled = None;\n", "")))),
+    Case("F06", 0, ((CORE, QUIET_FORGETS, QUIET_FORGETS.replace("            self.settled = None;\n", "")),)),
     Case("F07", 1, (
         (CORE, "        self.finish(&mut out);\n        out.push(Effect::EndSelection);\n",
          "        self.drop_composition();\n        out.push(Effect::EndSelection);\n"),
@@ -96,9 +94,8 @@ CASES = (
     Case("F15", 1, (*FENCE,
         (CORE, "        self.let_go(&old);\n", "        self.fence = old != Place::Nowhere;\n        self.let_go(&old);\n"),
         (PRESS, ANSWER, "        self.fence = false;\n" + ANSWER),
-        (NATIVE, "        self.part_ways(&mut out);\n        if self.composing() {\n",
-         "        if self.fence {\n            return out;\n        }\n"
-         "        self.part_ways(&mut out);\n        if self.composing() {\n"))),
+        (NATIVE, "        self.syllable = ends_in_syllable(text);\n",
+         "        if self.fence {\n            return out;\n        }\n        self.syllable = ends_in_syllable(text);\n"))),
     Case("F15", 2, ((CORE, NEW_WORLD,
         "        if self.world.dest == Dest::Gone && world.dest != Dest::Gone {\n            self.settled = None;\n        }\n" + NEW_WORLD),)),
     Case("F18", 0, ((CORE, PLACE_SHOWN,
@@ -109,7 +106,7 @@ CASES = (
     Case("F25", 0, ((PRESS, LET_GO, LET_GO + "        self.held.clear();\n"), UNKNOWN_IS_NEW)),
     Case("F26", 0, (
         (CORE, "        let echo = self.settled.as_ref().map(|settled| settled.echo);\n",
-         "        if self.native.keys_down {\n            return;\n        }\n"
+         "        if self.native.keys_down > 0 {\n            return;\n        }\n"
          "        let echo = self.settled.as_ref().map(|settled| settled.echo);\n"),
         (CORE, ASKED_AGAIN, ASKED_AGAIN.replace("        self.ask(&mut out);\n", "")))),
     Case("F27", 0, (
@@ -178,7 +175,7 @@ CASES = (
     Case("F57", 0, ((ADAPTER, "        app.hardware || hidden || self.core.place().is_text()\n",
         "        app.hardware || hidden || (self.core.place().is_text() && !app.waiting)\n"),)),
     Case("F60", 0, (
-        (PRESS, "            if at_terminal && stroke.interrupts() {\n", "            if false {\n"),
+        (PRESS, "            } else if at_terminal && stroke.interrupts() {\n", "            } else if false {\n"),
         (PRESS, "        let drop = matches!(self.place, Place::Terminal(_)) && stroke.interrupts();\n", "        let drop = false;\n"))),
     Case("F60", 1, ((NATIVE, "        self.muted = self.typing.take().or(self.muted.take());\n        self.remember(&text);\n",
         "        self.muted = self.typing.take().or(self.muted.take());\n        let _ = text;\n"),)),

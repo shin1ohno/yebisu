@@ -64,7 +64,7 @@ fn f52_no_order_makes_the_keyboard_come_and_go() {
             tight: true,
             ..App::default()
         },
-        timing: Timing::AtOnce,
+        timing: Timing::Pad,
         groups: vec![Group::Soft, Group::Compose, Group::Connection],
         surfaces: vec![Surface::Find, Surface::Settings],
         past_faults: false,

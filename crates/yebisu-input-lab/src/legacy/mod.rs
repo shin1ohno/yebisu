@@ -370,6 +370,14 @@ impl Machine for Legacy {
         self.mark_text(text, &mut world);
         world.out
     }
+    fn before_caret(&self, _: &App) -> String {
+        self.text_before_caret()
+    }
+    fn erase(&mut self, app: &App, count: usize) -> Vec<Out> {
+        let mut world = Self::world(app);
+        self.erase_text(count, &mut world);
+        world.out
+    }
     fn band_control(&mut self, app: &App) -> Vec<Out> {
         let mut world = Self::world(app);
         self.press_key_band(None, &mut world);
@@ -386,7 +394,7 @@ impl Machine for Legacy {
     fn drains(&mut self) -> bool {
         false
     }
-    fn quiet(&mut self, app: &App, _delivered: bool) -> Vec<Out> {
+    fn quiet(&mut self, app: &App, _: yebisu_input::Quiet) -> Vec<Out> {
         let mut world = Self::world(app);
         if let Some(task) = self.tasks.pop_front() {
             self.run_task(task, &mut world);
