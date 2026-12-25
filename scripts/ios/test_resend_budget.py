@@ -4,6 +4,7 @@ import importlib.util
 import io
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -86,7 +87,53 @@ class JudgeTests(unittest.TestCase):
         resends = budget.record("sh1-152-check", "no resend here\n", ledger=self.ledger)
         self.assertEqual(resends, [])
         rows = [json.loads(row) for row in self.ledger.read_text().splitlines()]
-        self.assertEqual(rows, [{"check": "sh1-152-check", "count": 0, "resends": []}])
+        self.assertEqual(rows, [{"check": "sh1-152-check", "count": 0, "resends": [], "stuck": []}])
+
+    def stuck_output(self, count):
+        """What xcodebuild prints for `count` caught processes, in the format QAIdleGuard.swift prints."""
+        guard = (HERE / "smoke-qa/Tests/QAIdleGuard.swift").read_text()
+        template = re.search(r'format: "(QA-IDLE-.*)",\n', guard)[1].replace('\\"', '"')
+        self.assertIn('late ? "LATE" : "STUCK"', guard)
+        lines = [template.replace("%d", str(46036 + n)).replace("%.1f", "10.0").replace("%@", "STUCK", 1).replace("%@", "true")
+                 for n in range(count)]
+        return "\n".join(["    t =     1.00s Tap", *lines, lines[0].replace("STUCK", "LATE") if lines else "", ""])
+
+    def test_a_stuck_animation_count_is_a_warning_and_not_a_resend(self):
+        printed = io.StringIO()
+        with contextlib.redirect_stdout(printed):
+            resends = budget.record("sh1-152-check", self.stuck_output(budget.STUCK_LIMIT), ledger=self.ledger)
+        self.assertEqual(resends, [])
+        self.assertIn("QA-IDLE ledger: sh1-152-check 3 app process(es) with a stuck animation count", printed.getvalue())
+        self.assertIn("[46036, 46037, 46038]", printed.getvalue())
+        code, message = budget.judge(self.ledger)
+        self.assertEqual(code, 0, "one check run")
+        self.assertIn("Simulator input resends in this job: 0 (limit 3)", message)
+        found = budget.warnings(self.ledger)
+        self.assertEqual(len(found), 3)
+        self.assertTrue(found[0].startswith("::warning title=idle-stuck::sh1-152-check: "), found[0])
+        self.assertIn("app process 46036", found[0])
+
+    def judged(self, *counts):
+        """judge() for a job whose check runs caught `counts` processes each."""
+        self.ledger.unlink(missing_ok=True)
+        for index, count in enumerate(counts):
+            budget.record(f"check-{index}", self.stuck_output(count), ledger=self.ledger)
+        return budget.judge(self.ledger)
+
+    def test_an_animation_that_never_ends_fails_the_job(self):
+        """It is caught in every process, over all of the job's checks; UIKit's own fault never was."""
+        code, message = self.judged(3, 0, 1)
+        self.assertEqual(code, 1)
+        self.assertTrue(message.startswith("App animation never ends: "), message)
+        self.assertIn("4 app processes of this job, in 2 of 3 check runs (limit 3 processes", message)
+        self.assertIn("check-2: 46036", message)
+
+    def test_a_job_with_few_launches_fails_when_every_check_run_caught_one(self):
+        """layout-smoke: P2, P3 and P10 each have one process that gets an event after its launch."""
+        self.assertEqual(self.judged(1, 1, 1)[0], 1)
+        for allowed in ((1, 1, 0), (3, 0), (1,)):
+            with self.subTest(caught=allowed):
+                self.assertEqual(self.judged(*allowed)[0], 0)
 
     def test_the_command_line_exit_code_is_the_verdict(self):
         self.ledger_with(4)
