@@ -58,7 +58,7 @@ pub(crate) fn slot(
         };
         // The root fills the region; one that needs more is as tall as it
         // needs, which is what the region scrolls over.
-        let tall = height.filter(|height| *height > region.height);
+        let tall = scroller.whole().filter(|height| *height > region.height);
         let root = painter.node(scene.root, Room::REGION, Some(0.))?;
         Some(root.when_some(tall, |root, height| root.flex_none().h(px(height))))
     });
@@ -188,7 +188,7 @@ impl Painter<'_> {
             }
             None => {
                 let top = top.map(|top| top + node.style.padding);
-                element.children(self.children(node, room.inside(node), top))
+                element.children(self.children(index, room.inside(node), top))
             }
         };
         if !self.inert && (node.click.is_some() || node.key.is_some()) {
@@ -213,15 +213,29 @@ impl Painter<'_> {
 
     /// The children of `node`, the first of which is at `top`. A stack builds
     /// only those in sight, with empty boxes for the others.
-    fn children(&self, node: &SceneNode, room: Room, top: Option<f32>) -> Vec<AnyElement> {
+    fn children(&self, index: usize, room: Room, top: Option<f32>) -> Vec<AnyElement> {
         let build = |child: usize, top: Option<f32>| {
             self.node(child, room, top)
                 .map(IntoElement::into_any_element)
         };
+        let Some(node) = self.scene.node(index) else {
+            return Vec::new();
+        };
         let view = self.view.filter(|_| node.kind != Kind::Row);
         let (Some((view, length)), Some(top)) = (view, top) else {
+            // A centred row's child is lower by half of what it leaves free.
+            let inner = self
+                .height(index)
+                .filter(|_| node.kind == Kind::Row && node.style.center)
+                .map(|height| height - 2. * node.style.padding);
+            let below = |child| match inner.zip(self.height(child)) {
+                Some((inner, child)) => (inner - child) / 2.,
+                None => 0.,
+            };
             let children = node.children.iter();
-            return children.filter_map(|&child| build(child, top)).collect();
+            return children
+                .filter_map(|&child| build(child, top.map(|top| top + below(child))))
+                .collect();
         };
         let gap = if node.kind == Kind::Column {
             node.style.gap

@@ -440,7 +440,51 @@ fn issue_512_rows_as_tall_as_their_text_scroll_too(cx: &mut TestAppContext) {
     let row = |_| with(Component::Text, Some("row"), &[], vec![]);
     let (view, cx) = scene_host(cx, column(1000, 0., row));
     let height = frame(cx, 1).3;
-    view.update(cx, |_, cx| cx.notify());
-    cx.run_until_parked();
+    // The region draws itself again once its texts are measured.
+    next_frame(cx);
     reaches_the_end(cx, 1000, height, height);
+    // The program's next scene, whose texts are not measured yet, keeps the
+    // place, before and after they are.
+    let mut next = column(1000, 0., row);
+    next.pub_rev = 2;
+    install(&view, cx, next);
+    let last = frame(cx, 1000);
+    assert_eq!(last.1 + last.3, SLOT_H, "an update jumps to the top");
+    next_frame(cx);
+    let last = frame(cx, 1000);
+    assert_eq!(last.1 + last.3, SLOT_H);
+    assert!(drawn(cx, 1).is_none(), "and builds the rows in sight again");
+}
+
+fn next_frame(cx: &mut VisualTestContext) {
+    cx.update(|window, cx| window.simulate_next_frame(cx));
+    cx.run_until_parked();
+}
+
+/// A short column centred beside a long one starts far down: its rows are
+/// built where they are drawn.
+#[gpui::test]
+fn issue_512_a_centred_column_builds_the_rows_in_sight(cx: &mut TestAppContext) {
+    const LONG: usize = 1000;
+    const SHORT: usize = 100;
+    let text = |_| with(Component::Text, Some("row"), &[], vec![dim("h", 28.)]);
+    let (long, short) = (3..3 + LONG, 3 + LONG..3 + LONG + SHORT);
+    let stack = |rows: std::ops::Range<usize>| {
+        let rows = rows.collect::<Vec<_>>();
+        with(Component::VFlex, None, &rows, vec![dim("w", 100.)])
+    };
+    let center = style("items_center").unwrap_or_else(|e| panic!("{e}"));
+    let mut nodes = vec![with(Component::HFlex, None, &[1, 2], vec![center])];
+    nodes.extend([stack(long), stack(short.clone())]);
+    nodes.extend((0..LONG + SHORT).map(text));
+    let scene = publication(1, 1, nodes)
+        .and_then(|publish| Session::new()?.adopt(publish))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let (_view, cx) = scene_host(cx, scene);
+    assert!(drawn(cx, short.start).is_none());
+    // The short column begins 450 rows down.
+    scroll(cx, 450. * 28.);
+    assert_eq!(frame(cx, short.start).1, 0.);
+    assert!(drawn(cx, short.start + 20).is_some());
+    assert!(drawn(cx, short.end - 1).is_none());
 }

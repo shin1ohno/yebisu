@@ -25,6 +25,9 @@ type Key = (Source, u64, u64, u32);
 struct Measured {
     key: Option<Key>,
     texts: BTreeMap<usize, f32>,
+    /// The scene's height when it was last known: an update whose texts are
+    /// not measured yet keeps the scroll offset with it.
+    whole: Option<f32>,
 }
 
 /// What a region keeps between draws: its scroll offset and its texts.
@@ -38,6 +41,7 @@ impl Scroller {
     /// Another program's scene starts at its top.
     pub(super) fn to_top(&self) {
         self.indicator.handle().set_offset(Default::default());
+        self.measured.borrow_mut().whole = None;
     }
 
     /// The height of every node of `scene`; `None` for one that holds a text
@@ -54,17 +58,19 @@ impl Scroller {
             *measured = Measured {
                 key: Some(key),
                 texts: BTreeMap::new(),
+                whole: measured.whole,
             };
         }
         let mut heights = vec![None; scene.nodes.len()];
-        height(
-            scene,
-            scene.root,
-            Room::REGION,
-            &measured.texts,
-            &mut heights,
-        );
+        let texts = &measured.texts;
+        let whole = height(scene, scene.root, Room::REGION, texts, &mut heights);
+        measured.whole = whole.or(measured.whole);
         heights
+    }
+
+    /// The scene's height, or the last one while its texts are measured.
+    pub(super) fn whole(&self) -> Option<f32> {
+        self.measured.borrow().whole
     }
 
     /// A child of text `index` that notes how tall the text is, and draws
