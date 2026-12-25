@@ -35,11 +35,14 @@ scripts/ux-lab/tournament.py     a night, or two commits compared: the commands
   genome.py space.json designs/  what a design is, its values, the written-down ones
   jobs.py night.py               lab processes; rounds, shards, ranking
   stats.py report.py             bounds, veto, effects; Markdown and JSON
+scripts/ux-lab/web/              the same app in a browser; the comparison page
 .github/workflows/ux-lab.yml     the night on 20 machines; before/after on a pull request
 crates/yebisu/src/ux_lab/        compiled only with cfg(ux_lab)
   fleet.rs agent.rs face.rs      agents on a plan, their keys and their looks
   world.rs host.rs               the machines and the log; a machine on a socket
   screen.rs sight.rs hands.rs    launch and pictures; what is visible; touch and keys
+  search_view.rs                 stand-in for UIKit's search panel
+  web.rs                         the browser's entry, compiled only there
   person/                        timing, noticing, reading, slips, decisions
   tasks/                         fleets from a seed, tasks, one run, its score
   catchup.rs                     checks of the summary, the finder and lost hosts
@@ -214,3 +217,43 @@ it costs: answers stand only beside a question the card shows whole.
 
 `lab.py build --tests` keeps the app's own tests in the lab's program; run it
 without the virtual clock. `ux_lab/cards.rs` tests the cards against hosts.
+
+## In a browser
+
+The complete app also runs as WebAssembly in a page, with the same simulated
+fleet in the same module, so that the owner can try two designs on an iPad.
+
+```
+export YEBISU_UX_WORK=/somewhere/with/10/GB  NODE_PATH=$(npm root -g)
+W=$YEBISU_UX_WORK/web
+python3 scripts/ux-lab/web/build.py --name web [--commit REV] [--quick] --out $W/app
+python3 scripts/ux-lab/web/site.py --app $W/app --out $W/site
+node scripts/ux-lab/web/tools/posters.js $W/site        # the page's two pictures
+node scripts/ux-lab/web/tools/tour.js $W/site $W/tour chromium new
+node scripts/ux-lab/web/tools/play.js $W/site $W/play    # every task on both designs
+node scripts/ux-lab/web/tools/stacks.js $W/site $W/link  # is link.py's list right?
+```
+
+Each finished task leaves one document in `results`: seconds, taps, mistakes,
+and in `touches` at most 400 entries `[ms since the start, kind, x, y, name]`
+(`cut` counts the rest). `tap`, `key` and `scroll` say when and where, in points
+of the app, the finger came down and which control it hit, named as
+`Screen::control_at` names it; a key never says which one. `asked`, `answered`
+and `answered-wrong` carry `host/agent` as the name. They are
+meant for the fitting above, before any recording of the screen exists.
+
+- `tree.py` turns a copy of the app into the browser tree. `cfg(ux_web)` joins
+  the predicates that already let host tests build the app's code. Rules do
+  that, and the few edits stop the build when they no longer fit.
+- `parts.py` prepares patched copies of std, GPUI's browser platform,
+  herdr-gpui and alacritty_terminal at the versions the app pins
+  (`web/NOTICE.md`), and downloads wasm-bindgen and Binaryen by sha256.
+- The app blocks real threads; a page has one. The patched std makes every
+  thread a coroutine that Asyncify can take off its stack while it waits.
+- `link.py` leaves drawing code out of Asyncify, or the file is too large. That
+  list is judged by name, and a wrong entry corrupts memory without a message.
+  Run `tools/stacks.js` after changes to threads or to the list.
+- Different from the iPad: UIKit's parts are missing or stand-ins (search panel,
+  edit menu, key row, rename field), Inter stands in for SF, and the browser
+  has its own keyboard. The page is for trying a design, not for IME, hardware
+  keyboards or final times.

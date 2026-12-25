@@ -80,6 +80,11 @@ fn an_agent_is_found_by_name_and_opened() {
     tap(&mut screen, "sidebar-search");
     assert!(reads(&mut screen, "Search spaces and agents"));
     assert!(screen.hands.keyboard.is_up(), "the field has no keyboard");
+    // A terminal that takes the focus meanwhile does not take the keys.
+    screen
+        .app(|this, window, cx| this.terminal_focus.clone().focus(window, cx))
+        .unwrap_or_else(|error| panic!("{error}"));
+    screen.hands.wait(Duration::from_millis(100));
     let all = rows(&mut screen);
     assert!(screen.hands.insert("cold"));
     screen.hands.wait(Duration::from_millis(100));
@@ -92,9 +97,11 @@ fn an_agent_is_found_by_name_and_opened() {
     tap(&mut screen, "search-result-0");
     screen.hands.wait(Duration::from_secs(2));
     assert!(control(&mut screen, "search-field").is_none());
-    let opened = ("mini".to_owned(), "t2".to_owned(), "opened".to_owned());
-    let news = reached(&screen).split_off(before);
-    assert_eq!(news, [opened], "only the agent it names was opened");
+    let shown = screen.world.shown().pop().unwrap_or_default();
+    assert_eq!(
+        (shown.host, shown.terminals),
+        ("mini".into(), vec!["t2".into()])
+    );
     assert_eq!(screen.hands.keyboard.is_up(), keyboard);
 
     // Japanese: the query follows the committed text, not the composition.
@@ -111,5 +118,5 @@ fn an_agent_is_found_by_name_and_opened() {
     assert!(control(&mut screen, "search-field").is_none());
 
     // Nothing typed into the search reached an agent.
-    assert_eq!(reached(&screen).len(), before + 1);
+    assert_eq!(reached(&screen).len(), before);
 }

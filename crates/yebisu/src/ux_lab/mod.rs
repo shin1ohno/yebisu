@@ -24,6 +24,8 @@ mod screen;
 mod search_view;
 mod sight;
 mod tasks;
+#[cfg(ux_web)]
+pub(crate) mod web;
 mod world;
 
 use sheprd_core_client::CoreBackend;

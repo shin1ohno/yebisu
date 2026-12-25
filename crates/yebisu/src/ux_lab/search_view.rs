@@ -11,7 +11,9 @@
 //! swipe, the edit menu, dictation and VoiceOver.
 //!
 //! One difference reaches the app: UIKit's field takes the keys without
-//! moving GPUI's focus; here GPUI's focus moves to the field and back.
+//! moving GPUI's focus; here GPUI's focus moves to the field and back. When
+//! the app moves it meanwhile (a host that connects focuses its terminal),
+//! the field takes it again and remembers the app's choice for the end.
 use crate::{
     app::Smoke,
     input::Input,
@@ -170,6 +172,7 @@ pub(crate) struct Desk {
     /// The line the field drew, and where, for the IME and the caret.
     painted: Option<(ShapedLine, Bounds<Pixels>)>,
     _app: Subscription,
+    _keys: Subscription,
 }
 
 impl Desk {
@@ -177,14 +180,16 @@ impl Desk {
         let app = cx.new(Smoke::new);
         let panels = Panels::default();
         let presenter = Box::new(panels.clone());
+        let focus = cx.focus_handle();
         app.update(cx, |app, _| app.shell.search.set_presenter(presenter));
         Self {
             // The app notifies after every step of a session.
             _app: cx.observe_in(&app, window, |this, _, window, cx| this.follow(window, cx)),
+            _keys: cx.on_blur(&focus, window, Self::keep_keys),
             app,
             panels,
             field: Input::default(),
-            focus: cx.focus_handle(),
+            focus,
             list: ScrollHandle::new(),
             told: String::new(),
             before: None,
@@ -233,6 +238,18 @@ impl Desk {
             session.ended = true;
             session.send(SearchEvent::InputRestored(Restored::Text));
         }
+    }
+
+    /// The panel has the keys as long as it is up.
+    fn keep_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.shown().is_none() {
+            return;
+        }
+        if let Some(focus) = window.focused(cx).filter(|focus| *focus != self.focus) {
+            let up = self.before.take().is_some_and(|(_, up)| up);
+            self.before = Some((focus, up));
+        }
+        self.focus.focus(window, cx);
     }
 
     /// Takes the panel away and gives the keys back.
