@@ -116,7 +116,7 @@ impl Client {
     /// `None` accepts every certificate; it is used only to see whether the
     /// program is up, and nothing secret is sent then.
     pub fn new(address: SocketAddr, pin: Option<[u8; 32]>, limit: Duration) -> Result<Self> {
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let provider = Arc::new(provider());
         let config = ClientConfig::builder_with_provider(provider.clone())
             .with_protocol_versions(&[&rustls::version::TLS13, &rustls::version::TLS12])?
             .dangerous()
@@ -290,4 +290,12 @@ impl ServerCertVerifier for Pinned {
             .signature_verification_algorithms
             .supported_schemes()
     }
+}
+
+/// The cryptography of every connection of a trial. `ring` is marked deprecated
+/// only because it has no post-quantum key exchange, and the program under test
+/// uses it as well.
+#[allow(deprecated)]
+pub fn provider() -> CryptoProvider {
+    rustls::crypto::ring::default_provider()
 }

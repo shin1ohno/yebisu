@@ -127,7 +127,7 @@ pub async fn run() -> Result<()> {
         config.listen,
         hex(&sha256(&chain.authority))
     );
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = Arc::new(yebisu_bell_trial::client::provider());
     let tls = rustls::ServerConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()?
         .with_no_client_auth()

@@ -286,7 +286,7 @@ async fn calls_of(how: Probe) -> Vec<String> {
     let directory = Directory::new(&format!("{how:?}"));
     let (authority, leaf) = (Key::new().unwrap(), Key::new().unwrap());
     let chain = der::chain(&authority, &leaf, Ipv4Addr::LOCALHOST.into()).unwrap();
-    let ring = Arc::new(rustls::crypto::ring::default_provider());
+    let ring = Arc::new(yebisu_bell_trial::client::provider());
     let tls = rustls::ServerConfig::builder_with_provider(ring)
         .with_safe_default_protocol_versions()
         .unwrap()
