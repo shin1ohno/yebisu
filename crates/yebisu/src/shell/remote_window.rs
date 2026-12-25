@@ -32,6 +32,8 @@ type Dialler = Box<dyn Fn(&str) -> Dial>;
 #[derive(Default)]
 pub(crate) struct RemoteWindowState {
     open: Option<Open>,
+    /// The person wants none (Settings, Connection).
+    pub(crate) is_off: bool,
     /// What dials instead of SSH; tests set their own.
     pub(crate) dial: Option<Dialler>,
     /// Everything this module did, so a test can see that it does nothing.
@@ -75,8 +77,8 @@ impl Smoke {
     }
 
     /// Opens the windows that the saved host `host` runs, on this whole window.
-    /// Another sheet or remote window open, or a host no longer saved, opens
-    /// nothing.
+    /// Another sheet or remote window open, a host no longer saved, or Settings
+    /// against it, opens nothing.
     pub(crate) fn open_remote_window(
         &mut self,
         host: &str,
@@ -84,7 +86,7 @@ impl Smoke {
         cx: &mut Context<Self>,
     ) {
         let saved = self.setup.hosts.iter().any(|saved| saved == host);
-        if !saved || self.input_modal() {
+        if !saved || self.input_modal() || self.shell.remote_window.is_off {
             return;
         }
         let dial = match &self.shell.remote_window.dial {
@@ -145,6 +147,10 @@ impl Smoke {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        if self.shell.remote_window.is_off {
+            self.close_remote_window(window, cx);
+            return None;
+        }
         let surface = self.shell.remote_window.open.as_ref()?.surface.clone();
         #[cfg(test)]
         {

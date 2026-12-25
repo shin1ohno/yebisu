@@ -19,6 +19,8 @@ const HERDR2_NO_NEW_TAB: &str = "New tab is not available on Herdr 2";
 const NO_SPACE: &str = "No space selected";
 const SHEET_OPEN: &str = "Close the sheet first";
 const EDIT_UNFENCED: &str = "Disconnect first: the Hosts sheet does not hold the keyboard yet";
+/// Settings, Connection.
+const DESKTOP_OFF: &str = "Turned off in Settings";
 const OTHER_HOST: &str = "Select this host first";
 /// The menu bar's Forward port… with no selected host to forward from.
 pub(crate) const NO_HOST: &str = "Select a host first";
@@ -191,7 +193,8 @@ fn host_entry(item: HostMenuItem, state: &ChromeState) -> MenuEntry {
         },
         HostMenuItem::Edit => entry(id, HOSTS_SHEET_FENCED || !state.connected, EDIT_UNFENCED),
         // Herdr 1 or 2, connected or not: they have their own connections.
-        HostMenuItem::ForwardPort | HostMenuItem::DesktopWindow => entry(id, true, SHEET_OPEN),
+        HostMenuItem::ForwardPort => entry(id, true, SHEET_OPEN),
+        HostMenuItem::DesktopWindow => entry(id, !state.desktop_windows_off, DESKTOP_OFF),
     }
 }
 
@@ -459,6 +462,7 @@ impl Smoke {
                 || self.forward_sheet_open()
                 || self.remote_window_open(),
             host_selected: !self.terminal.reconnect.target.is_empty(),
+            desktop_windows_off: self.shell.remote_window.is_off,
             ..ChromeState::default()
         }
     }

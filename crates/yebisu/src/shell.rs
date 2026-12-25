@@ -83,6 +83,8 @@ pub(crate) struct ChromeState {
     /// A host is selected: the menu bar's and the popover's Forward port…
     /// have a host to forward from.
     pub(crate) host_selected: bool,
+    /// Settings allow no windows of a host's desktop app.
+    pub(crate) desktop_windows_off: bool,
 }
 
 impl ChromeState {

@@ -246,6 +246,8 @@ What it decides:
 - **Opening.** "Open desktop window" in the menu of a saved host, in the menu bar or by a long press on its row, connected
   or not: the link is one of its own. Close in the bar leads back to the terminal; the windows go on on the host. One
   window is open at a time, and none opens over a sheet.
+- **Off.** Settings, Connection, "Desktop windows" turns all of it off, the mods in it with it: an open window closes, the
+  menu item says why it cannot be chosen, and nothing is dialled. On is the default. It stops nothing on the host.
 - **Painting.** GPUI 0.3.12 draws the operations through its public calls, each group in a layer of its own, clips a
   quarter pixel inside the edge so that rounding never adds a pixel. Its tests paint recorded frames both ways and
   allow one step of a colour channel.

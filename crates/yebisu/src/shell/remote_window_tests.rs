@@ -399,3 +399,61 @@ fn the_phases_of_the_app_reach_the_link() -> Outcome {
     host.greet()?;
     app.show(&mut host, 4)
 }
+
+/// Settings, Connection: a window that is open goes at once, none opens, and the
+/// menu says why.
+#[test]
+fn settings_can_turn_desktop_windows_off() -> Outcome {
+    use crate::shell::host_menus::{HostMenuItem, MenuItemId, host_long_press};
+    let mut cx = TestAppContext::single();
+    let mut app = App::new(&mut cx)?;
+    app.open()?;
+    app.act(|this, window, cx| this.begin_settings_modal(window, cx));
+    app.act(|this, _, cx| {
+        this.shell.remote_window.is_off = true;
+        cx.notify();
+    });
+    assert!(!app.act(|this, _, _| this.remote_window_open()));
+    app.act(|this, window, cx| this.end_settings_modal(window, cx));
+    assert!(app.act(|this, window, _| this.terminal_focus.is_focused(window)));
+    app.act(|this, window, cx| this.open_remote_window(HOST, window, cx));
+    assert!(!app.act(|this, _, _| this.remote_window_open()));
+    let entry = app.act(|this, _, _| {
+        let entries = host_long_press(&this.menu_chrome_state());
+        let desktop = MenuItemId::Host(HostMenuItem::DesktopWindow);
+        entries.into_iter().find(|entry| entry.item == desktop)
+    });
+    let entry = entry.ok_or("no menu item")?;
+    assert_eq!(
+        (entry.enabled, entry.reason),
+        (false, Some("Turned off in Settings"))
+    );
+    Ok(())
+}
+
+/// A sheet over the gallery gives the keys back to it, not to the window below.
+#[cfg(feature = "gallery-list")]
+#[test]
+fn a_sheet_over_the_gallery_gives_the_keys_back_to_it() -> Outcome {
+    let mut cx = TestAppContext::single();
+    let mut app = App::new(&mut cx)?;
+    let mut host = app.open()?;
+    let at = app.cx.debug_bounds("remote-gallery").ok_or("no button")?;
+    app.cx.simulate_click(at.center(), Modifiers::default());
+    assert!(app.cx.debug_bounds("gallery-panel").is_some());
+    app.act(|this, window, cx| this.begin_settings_modal(window, cx));
+    app.act(|this, window, cx| this.end_settings_modal(window, cx));
+    app.cx.simulate_keystrokes("x");
+    app.cx.simulate_keystrokes("escape");
+    assert!(app.cx.debug_bounds("gallery-panel").is_none());
+    app.cx.simulate_keystrokes("y");
+    let heard = loop {
+        if let control @ ClientControl::KeyDown { .. } = host.control()? {
+            break key_of(control)?;
+        }
+    };
+    assert_eq!(heard, "y", "x was for the gallery");
+    app.act(|this, window, cx| this.close_remote_window(window, cx));
+    assert!(app.act(|this, window, _| this.terminal_focus.is_focused(window)));
+    Ok(())
+}
