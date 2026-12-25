@@ -21,6 +21,8 @@ mod marked;
 mod menu;
 #[path = "terminal_links_tests/resolve.rs"]
 mod resolve;
+#[path = "terminal_links_tests/resolve_busy.rs"]
+mod resolve_busy;
 #[path = "terminal_links_tests/resolve_end.rs"]
 mod resolve_end;
 #[path = "terminal_links_tests/shapes.rs"]

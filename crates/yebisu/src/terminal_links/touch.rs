@@ -35,6 +35,8 @@ pub(crate) struct UrlActions {
     /// A tap outside the card dismissed it: its matching release is
     /// consumed too, so neither half reaches selection or the terminal.
     pub(crate) swallow_up: bool,
+    /// A press still to be asked about (`resolve.rs`).
+    pub(super) ask: Option<super::resolve::Ask>,
     /// Addresses the card opened, and actions refused as stale: receipts
     /// for QA and tests (`qa.state` carries them as `url_card`).
     pub(crate) opened: u64,
@@ -506,6 +508,10 @@ impl Smoke {
         else {
             return;
         };
+        let asking = self.terminal.url_actions.ask.as_ref();
+        if asking.is_some_and(|ask| ask.purpose == Purpose::CardPreview(token)) {
+            return;
+        }
         let waiting = self
             .terminal
             .link
