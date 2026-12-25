@@ -6,7 +6,7 @@ import { Lab } from "./lab.js";
 import { fetchAll } from "./load.js";
 import { FONT, Renderer } from "./render.js";
 import { Player, parse } from "./replay.js";
-import { showAsks, showNumbers } from "./report.js";
+import { showAsks, showNumbers, showSealed } from "./report.js";
 import { Machine } from "./vm.js";
 import { TRIES, perform } from "./tries.js";
 
@@ -458,6 +458,7 @@ function measureRefresh() {
 async function start() {
   const reports = Promise.all([
     load("data/numbers.json").then((data) => showNumbers($("numbers"), data)),
+    load("data/sealed.json").then((data) => showSealed($("sealed"), data)),
     load("data/asks.json").then((data) => showAsks($("asks"), data)),
     load("sessions/index.json").then(({ sessions }) => {
       for (const session of sessions) {

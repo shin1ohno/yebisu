@@ -20,7 +20,7 @@ for path in files:
 if sum(path.stat().st_size for path in files) > 60 * MIB:
     problems.append("the site is over 60 MiB")
 
-wanted = {"LICENSES.txt", "css/page.css", "data/asks.json", "data/numbers.json", "term/term.js", "term/term_bg.wasm"}
+wanted = {"LICENSES.txt", "css/page.css", "data/asks.json", "data/numbers.json", "data/sealed.json", "term/term.js", "term/term_bg.wasm"}
 manifest = json.loads((site / "manifest.json").read_text())
 wanted |= {manifest["script"], manifest["v86"]["path"], manifest["state"]["path"]}
 for part in ("v86", "state"):
@@ -37,6 +37,7 @@ for script in (site / "js").glob("*.js"):
         wanted.add(str((script.parent / name).resolve().relative_to(site.resolve())))
 problems += [f"{name} is missing" for name in sorted(wanted) if not (site / name).is_file()]
 json.loads((site / "data/numbers.json").read_text())
+json.loads((site / "data/sealed.json").read_text())
 json.loads((site / "data/asks.json").read_text())
 
 if problems:

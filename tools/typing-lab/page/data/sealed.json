@@ -1,0 +1,21 @@
+{
+  "judging": 1,
+  "of": 6,
+  "date": "2026-12-25",
+  "commit": "ea6b7dc",
+  "old_commit": "2c5fd08",
+  "sessions": 129,
+  "networks": 12,
+  "input_keys": 836808,
+  "programs_rated": 35,
+  "programs_below_90": 21,
+  "groups": [
+    { "id": "all", "visible": 82.85, "wrong": 5.95, "leaked": 0, "secret": 72336, "final": 0, "median": 8.3, "old_median": 479 },
+    { "id": "agents", "visible": 91.98, "wrong": 2.16, "leaked": 0, "final": 0, "median": 8.3, "old_median": 483 },
+    { "id": "editors", "visible": 79.51, "wrong": 24.76, "leaked": 0, "final": 0, "median": 8.3, "old_median": 475 },
+    { "id": "shells", "visible": 83.41, "wrong": 1.92, "leaked": 0, "final": 0, "median": 8.3, "old_median": 477 },
+    { "id": "programs", "visible": 37.49, "wrong": 6.26, "leaked": 0, "final": 0, "median": 440, "old_median": 480 },
+    { "id": "japanese", "visible": 88.26, "wrong": 5.07, "leaked": 0, "final": 0, "median": 8.3, "old_median": 480 },
+    { "id": "passwords", "visible": 70.15, "wrong": 0.33, "leaked": 0, "secret": 72336, "final": 0, "median": 8.3, "old_median": 476 }
+  ]
+}

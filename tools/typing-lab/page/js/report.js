@@ -1,6 +1,7 @@
 // The measured results and the list of requests: both come from files that can
 // be changed without touching the page (data/numbers.json as the lab writes
-// it, and data/asks.json).
+// it, data/sealed.json with the last judging on recordings no developer has
+// seen, and data/asks.json).
 
 const TARGETS = { visible: 95, wrong: 1, leaked: 0, final: 0 };
 
@@ -13,6 +14,9 @@ const PROGRAMS = {
   others: "ほかのエディターと入力欄",
   japanese: "日本語の確定文字",
   passwords: "パスワード入力の前後",
+  agents: "Claude Code、Codexなど",
+  editors: "vimなどのエディター",
+  programs: "ほかのプログラム",
 };
 const KINDS = { lossy: "、揺れと損失1%", stall: "、ときどき停止" };
 
@@ -147,6 +151,16 @@ function listOf(groups) {
   return list;
 }
 
+const phone = matchMedia("(max-width: 679px)");
+
+/** Shows the groups in the form that fits the screen, now and when it turns. */
+function drawGroups(place, groupsNow) {
+  const draw = () => place.replaceChildren(phone.matches ? listOf(groupsNow()) : tableOf(groupsNow()));
+  phone.addEventListener("change", draw);
+  draw();
+  return draw;
+}
+
 /** What the numbers say, in one sentence made from them. */
 function finding(groups) {
   const all = groups.find((group) => group.id === "all") ?? groups[0];
@@ -176,23 +190,43 @@ export function showNumbers(place, data) {
   field.append(make("label", "回線", { for: "numbers-net" }), select);
   const said = make("p", "", { class: "finding", role: "status" });
   const results = make("div");
-  const phone = matchMedia("(max-width: 679px)");
+  const chosen = () => choices.find(([id]) => id === select.value)[2];
+  const draw = drawGroups(results, chosen);
   const show = () => {
-    const [, , groups] = choices.find(([id]) => id === select.value);
-    said.textContent = finding(groups);
-    results.replaceChildren(phone.matches ? listOf(groups) : tableOf(groups));
+    said.textContent = finding(chosen());
+    draw();
   };
   select.addEventListener("change", show);
-  phone.addEventListener("change", show);
   show();
 
   const all = data.nets[0].groups.find((group) => group.id === "all");
   const notes = [
-    `これは開発用の録画${number(data.sessions)}本(入力欄の${number(all.new.input_keys)}打)での結果で、最後の確認に使う未公開の録画の結果ではありません。`,
+    `開発に使った録画${number(data.sessions)}本(入力欄の${number(all.new.input_keys)}打)での結果です。合わせ込んだ相手なので、上の判定より良く出ます。`,
     `同じ録画を、前の版(${data.old.commit})と新しい版(${data.new.engine_commit})に流して比べました。前の版で10ミリ秒以内に見えた打鍵は最大${share(Math.max(...data.nets.map(({ groups }) => groups.find(({ id }) => id === "all").old.visible_percent)))}%です。`,
     "棒の縦線が目標の95%です。時間には、画面1回分の書き換え(8.3ミリ秒)を含みます。",
   ];
   place.append(said, field, results, make("p", notes.join(""), { class: "note" }));
+}
+
+/** The last judging on recordings that nobody who writes the engine has seen. */
+export function showSealed(place, data) {
+  const groups = data.groups.map(({ id, median, old_median, ...measured }) => ({
+    id,
+    old: { median: old_median },
+    new: { ...measured, median },
+  }));
+  const results = make("div");
+  const notes = [
+    `開発する側に見せていない録画${number(data.sessions)}本を、${number(data.networks)}種類の回線に流した合計(入力欄の${number(data.input_keys)}打)です。`,
+    `${number(data.programs_rated)}個のプログラムのうち${number(data.programs_below_90)}個で、見えた割合が90%を下回りました。`,
+    `判定した版は${data.commit}、比べた前の版は${data.old_commit}です。中央値は、一番悪い回線での値です。`,
+  ];
+  place.replaceChildren(
+    make("p", `${number(data.judging)}回目の判定(全${number(data.of)}回まで)。${finding(groups)}`, { class: "finding" }),
+    results,
+    make("p", notes.join(""), { class: "note" }),
+  );
+  drawGroups(results, () => groups);
 }
 
 export function showAsks(place, data) {

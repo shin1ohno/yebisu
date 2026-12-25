@@ -155,6 +155,9 @@ details[open] > summary::after { margin-top: 4px; transform: rotate(225deg); }
 .groups .bar { width: 100%; }
 .groups dl { grid-template-columns: 1fr 1fr; gap: 8px 12px; margin: 12px 0 14px; }
 .groups dd { font-size: 16px; }
+.results { min-width: 0; }
+.results h3 { margin-bottom: 8px; }
+.results h3:not(:first-child) { margin-top: 36px; }
 .finding { font-size: 19px; line-height: 1.55; max-width: 40em; }
 #numbers .field { max-width: 320px; margin: 14px 0 8px; }
 .note { margin-top: 10px; color: var(--quiet); font-size: 14px; max-width: 44em; }
