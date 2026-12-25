@@ -106,6 +106,8 @@ fn issue_631_a_host_whose_first_shell_cannot_start_still_opens() {
     wait_until("the reason", || {
         worker.live().status.contains("cannot start pwsh")
     });
+    // The same words are the status of a connection that ended.
+    assert!(worker.live().connected, "the host is open");
     assert!(tabs(&worker).is_empty());
     assert!(!worker.session.finished());
     worker.host.doc().refuse_runs(None);
