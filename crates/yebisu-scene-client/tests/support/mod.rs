@@ -167,7 +167,12 @@ pub struct Host {
 impl Host {
     /// The next message; pings are answered on the way.
     pub fn next(&mut self) -> Outcome<ClientMessage> {
+        let end = Instant::now() + PATIENCE;
         loop {
+            // A client that has nothing to say still pings.
+            if Instant::now() > end {
+                return Err("the client says nothing".into());
+            }
             let message = read_message(&mut self.stream)?.ok_or("the client left")?;
             let read = ClientMessage::read(&message)?;
             let starts = match &read {

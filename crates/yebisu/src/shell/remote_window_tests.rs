@@ -152,6 +152,21 @@ impl<'a> App<'a> {
         events
     }
 
+    /// Everything up to this text, which has to come. The peer gets it in the
+    /// order it was sent, so what is not among it was never sent before it.
+    fn typed_until(&mut self, text: &str) -> Outcome<Vec<ClientPaneInputEvent>> {
+        let wanted = ClientPaneInputEvent::TextCommit(text.into());
+        let end = Instant::now() + PATIENCE;
+        let mut events = Vec::new();
+        while !events.contains(&wanted) {
+            if Instant::now() > end {
+                return Err(format!("no {text} for the terminal: {events:?}").into());
+            }
+            events.extend(self.typed());
+        }
+        Ok(events)
+    }
+
     fn phase(&mut self, phase: AppLifecyclePhase) {
         self.act(|this, _, cx| this.lifecycle(phase, cx));
     }
@@ -169,10 +184,7 @@ fn the_terminal_hears_nothing_while_a_remote_window_is_open() -> Outcome {
     let mut cx = TestAppContext::single();
     let mut app = App::new(&mut cx)?;
     app.letter("a");
-    assert!(
-        !app.typed().is_empty(),
-        "the terminal has the keys at first"
-    );
+    app.typed_until("a")?;
 
     let mut host = app.open()?;
     assert_eq!(
@@ -201,11 +213,11 @@ fn the_terminal_hears_nothing_while_a_remote_window_is_open() -> Outcome {
     // The fence of the takeover opens with a fresh key press, as after a sheet.
     app.cx.simulate_keystrokes("left");
     app.letter("c");
-    let typed = app.typed();
-    assert!(
-        typed.contains(&ClientPaneInputEvent::TextCommit("c".into())),
-        "{typed:?}"
-    );
+    let typed = app.typed_until("c")?;
+    let texts = typed
+        .iter()
+        .filter(|event| matches!(event, ClientPaneInputEvent::TextCommit(_)));
+    assert_eq!(texts.count(), 1, "{typed:?}");
     // The link has ended.
     let end = loop {
         if let Err(error) = host.next() {
@@ -224,7 +236,7 @@ fn typing_in_a_terminal_costs_nothing_while_no_remote_window_is_open() -> Outcom
     for _ in 0..30 {
         app.letter("x");
     }
-    assert!(!app.typed().is_empty());
+    app.typed_until("x")?;
     let state = |this: &mut Smoke| {
         let remote = &this.shell.remote_window;
         (remote.work, remote.open.is_some())
@@ -239,11 +251,13 @@ fn typing_in_a_terminal_costs_nothing_while_no_remote_window_is_open() -> Outcom
 }
 
 /// A notice of the host is for a moment above the picture, not above the keys.
+/// In a narrow window they take more room than the terminal's status bar.
 #[test]
 fn a_notice_does_not_cover_the_key_row() -> Outcome {
     let mut cx = TestAppContext::single();
     let mut app = App::new(&mut cx)?;
     let _host = app.open()?;
+    app.cx.simulate_resize(size(px(400.0), px(1000.0)));
     let surface = app.surface()?;
     surface.update(app.cx, |_, cx| {
         let text = "The host's window asked for a file.".to_owned();

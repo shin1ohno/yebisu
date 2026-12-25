@@ -85,6 +85,7 @@ fn the_candidates_are_where_the_composition_is_painted() -> Outcome {
             .ok_or("no composition painted at the caret")?;
         let whole = candidates(&mut stage, 0, 3).ok_or("no candidates")?;
         let twice = |length: Pixels| f32::from(length) * 2.0;
+        assert!(close(back.origin.x.as_f32(), twice(whole.origin.x)));
         assert!(close(back.origin.y.as_f32(), twice(whole.origin.y)));
         assert!((back.size.width.as_f32() - twice(whole.size.width)).abs() <= 1.0);
         assert!(close(back.size.height.as_f32(), twice(whole.size.height)));
