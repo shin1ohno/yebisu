@@ -90,24 +90,13 @@ fn serve(listener: &UnixListener, terminals: &Value) -> std::io::Result<()> {
     Ok(())
 }
 
-/// The other sessions of a host come from `discover.py`; an agent there reads
-/// the same as one in the session on screen.
-#[test]
-fn the_other_sessions_say_as_much_about_their_agents() -> Outcome {
-    let home = std::env::temp_dir().join(format!("ag{:x}", std::process::id()));
+/// What `discover.py` prints on a host whose session `work` lists
+/// `terminals`; `test` names its folder.
+fn discovered(test: &str, terminals: Value) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    let home = std::env::temp_dir().join(format!("ag{:x}{test}", std::process::id()));
     let folder = home.join("state/herdr-core/work");
     std::fs::create_dir_all(&folder)?;
     let listener = UnixListener::bind(folder.join("work.sock"))?;
-    let hermes = "from hermes_cli import main; main()";
-    let terminals = json!([
-        {"address": "t1", "state": "live", "labels": {"herdr.name": "Fix login"},
-         "foreground": {"pid": 2, "name": "python3.14", "argv": ["python3", "-I", "-c", hermes]}},
-        {"address": "t2", "state": "live", "parent": "c0ffee/t1", "name": "api",
-         "status": {"state": "working", "app": "claude"},
-         "foreground": {"pid": 3, "name": "bash", "argv": ["bash", "/x/run.sh"]}},
-        {"address": "t3", "state": "live", "pid": 4, "status": {"state": "idle", "app": "agy"},
-         "foreground": {"pid": 4, "name": "zsh", "argv": ["-zsh"]}},
-    ]);
     let core = std::thread::spawn(move || serve(&listener, &terminals));
     let mut script = Command::new("python3")
         .args(["-I", "-"])
@@ -124,9 +113,27 @@ fn the_other_sessions_say_as_much_about_their_agents() -> Outcome {
     let output = script.wait_with_output()?;
     core.join().map_err(|_| "the fake core panicked")??;
     std::fs::remove_dir_all(&home)?;
+    Ok(output.stdout)
+}
+
+/// The other sessions of a host come from `discover.py`; an agent there reads
+/// the same as one in the session on screen.
+#[test]
+fn the_other_sessions_say_as_much_about_their_agents() -> Outcome {
+    let hermes = "from hermes_cli import main; main()";
+    let terminals = json!([
+        {"address": "t1", "state": "live", "labels": {"herdr.name": "Fix login"},
+         "foreground": {"pid": 2, "name": "python3.14", "argv": ["python3", "-I", "-c", hermes]}},
+        {"address": "t2", "state": "live", "parent": "c0ffee/t1", "name": "api",
+         "status": {"state": "working", "app": "claude"},
+         "foreground": {"pid": 3, "name": "bash", "argv": ["bash", "/x/run.sh"]}},
+        {"address": "t3", "state": "live", "pid": 4, "status": {"state": "idle", "app": "agy"},
+         "foreground": {"pid": 4, "name": "zsh", "argv": ["-zsh"]}},
+    ]);
+    let output = discovered("facts", terminals)?;
 
     let lists = SessionList::default();
-    record_discovery(&lists, None, "host", Some(&output.stdout))?;
+    record_discovery(&lists, None, "host", Some(&output))?;
     let lists = lists.lock().map_err(|e| e.to_string())?;
     let row = lists
         .discovery
@@ -158,4 +165,50 @@ fn the_other_sessions_say_as_much_about_their_agents() -> Outcome {
     let parent = facts.get("t2").and_then(|facts| facts.parent.as_deref());
     assert_eq!(parent, Some("t1"));
     Ok(())
+}
+
+/// A mute set in another session of the host reaches the agent's row here:
+/// its menu offers to take it back (herdr-app issue 1601).
+#[gpui::test]
+fn issue_1601_a_mute_in_another_session_reaches_its_row(cx: &mut gpui::TestAppContext) {
+    use crate::shell::sidebar::tests::agent_menu::{Input, end_herdr2, herdr2, menu, send};
+    let agent = |address: &str, labels: Value| {
+        json!({"address": address, "state": "live", "labels": labels,
+            "status": {"state": "working", "app": "claude", "title": address}})
+    };
+    let terminals = json!([
+        agent("t1", json!({"herdr.mute": "1", "other": "x"})),
+        agent("t2", json!({"herdr.mute": ""})),
+    ]);
+    let output = discovered("mute", terminals).unwrap_or_else(|e| panic!("discover.py: {e}"));
+    let (view, _receipts, root, cx) = herdr2(cx, "mute-elsewhere");
+    view.update(cx, |this, cx| {
+        let core = this.terminal.core.as_ref();
+        let core = core.unwrap_or_else(|| panic!("a Herdr 2 session"));
+        record_discovery(&core.sessions, None, "pro-dev", Some(&output))
+            .unwrap_or_else(|e| panic!("record: {e}"));
+        this.note_inbox_update();
+        this.poll_inbox(cx);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    for (row, offer) in [
+        (r"sidebar-core-agent-pro-dev-work\u{0}t1", "unmute"),
+        (r"sidebar-core-agent-pro-dev-work\u{0}t2", "mute"),
+    ] {
+        send(cx, row, Input::LongPress);
+        let items = menu(&view, cx)["items"].clone();
+        let offers = |item: &str| {
+            items
+                .as_array()
+                .is_some_and(|all| all.contains(&json!(item)))
+        };
+        assert!(offers(offer), "{row}: {items}");
+        view.update(cx, |this, cx| {
+            this.shell.sidebar.close_menus();
+            cx.notify();
+        });
+        cx.run_until_parked();
+    }
+    end_herdr2(&view, cx, &root);
 }

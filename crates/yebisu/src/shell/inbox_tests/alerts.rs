@@ -420,3 +420,32 @@ fn issue_1601_a_herdr2_row_offers_mute(cx: &mut TestAppContext) {
         (false, vec!["Needs you: agent t2".to_owned()])
     );
 }
+
+/// A tap on Herdr 2 news before its host is back after the background waits
+/// for it (review 14508582021), unless the person goes on by hand.
+#[gpui::test]
+fn a_tapped_herdr2_notification_waits_for_its_host(cx: &mut TestAppContext) {
+    let (view, _receipts, root, cx) = herdr2(cx, "inbox-tapped");
+    route(&view, cx, Route::System);
+    for (goes_on, opened) in [(true, "t1"), (false, "t2")] {
+        state(&view, cx, "working");
+        state(&view, cx, "blocked");
+        view.update(cx, |this, cx| {
+            let posted = this.shell.inbox.banners.posted_to();
+            let (tag, _) = posted.unwrap_or_else(|| panic!("nothing to open"));
+            // The host is not listed yet.
+            this.shell.inbox.live.clear();
+            this.notifications.set_status("");
+            assert!(this.open_posted_banner(&tag, cx));
+            assert_eq!(this.notifications.status, "", "no refusal");
+            if goes_on {
+                this.note_person();
+            }
+        });
+        state(&view, cx, "blocked");
+        wait_for(&view, cx, "the agent in front", |this| {
+            focused(this).as_deref() == Some(opened)
+        });
+    }
+    end_herdr2(&view, cx, &root);
+}
