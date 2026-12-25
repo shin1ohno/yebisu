@@ -104,21 +104,36 @@ fn issue_1399_a_middle_click_closes_the_tab_under_it(cx: &mut TestAppContext) {
     assert_eq!(live(&shared), ["t1"]);
 }
 
-/// The tab's menu moves that tab, in use or not.
+/// The tab's menu moves that tab, in use or not. With three tabs, a move of
+/// the one in use would give another order.
 #[gpui::test]
 fn issue_1003_the_tab_menu_moves_its_tab(cx: &mut TestAppContext) {
-    let (shared, cx) = two_tabs(cx, "tab-move");
-    let at = center(cx, "shell-tab-body-1");
-    cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
-    cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
-    crate::shell::shared_doc_rig::redraw(cx);
-    let at = center(cx, "shell-tab-menu-left");
-    cx.simulate_click(at, Modifiers::none());
-    shared.until(cx, "b before a", |this| {
-        let tabs = this.core_tabs();
-        tabs.len() == 2 && tabs[0].id == "b" && tabs[1].active
-    });
-    assert_eq!(shared.doc()["spaces"][0]["tabs"][0]["id"], json!("b"));
+    let row = |id, terminal| tab(id, "row", vec![block(terminal)]);
+    let doc = json!({"spaces": [{"id": "sp1", "name": "One",
+        "tabs": [row("a", "t1"), row("b", "t2"), row("c", "t3")]}]});
+    let (shared, cx) = Shared::open(cx, "tab-move", doc, &["t1", "t2", "t3"]);
+    cx.simulate_resize(size(px(1200.), px(1000.)));
+    shared.until(cx, "three tabs", |this| this.core_tabs().len() == 3);
+    for (tab, item, order) in [
+        ("shell-tab-body-2", "shell-tab-menu-left", ["a", "c", "b"]),
+        ("shell-tab-body-1", "shell-tab-menu-right", ["a", "b", "c"]),
+    ] {
+        let at = center(cx, tab);
+        cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
+        cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
+        crate::shell::shared_doc_rig::redraw(cx);
+        let at = center(cx, item);
+        cx.simulate_click(at, Modifiers::none());
+        shared.until(cx, item, |this| {
+            let tabs = this.core_tabs();
+            let ids = tabs.iter().map(|tab| tab.id.as_str());
+            ids.eq(order) && tabs[0].active
+        });
+        let doc = shared.doc();
+        for (place, id) in order.iter().enumerate() {
+            assert_eq!(doc["spaces"][0]["tabs"][place]["id"], json!(id));
+        }
+    }
 }
 
 /// Reopen is off with the reason until something closed, then brings it
