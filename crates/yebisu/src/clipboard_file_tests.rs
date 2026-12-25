@@ -138,6 +138,11 @@ fn a_file_name_from_another_app_is_cleaned() {
         ("dir/", UNNAMED),
         ("\u{200b}", UNNAMED),
         ("", UNNAMED),
+        // Blank letters and signs hide a part of a name as well.
+        ("a\u{e0041}\u{fff9}b\u{3164}.txt", "ab.txt"),
+        ("a\u{ad}b\u{2800}\u{34f}.txt", "ab.txt"),
+        ("a\u{115f}\u{1160}\u{180e}\u{ffa0}\u{feff}\u{2066}b", "ab"),
+        ("\u{3164}\u{e0020}", UNNAMED),
         // No host path is a Windows one, so its device names are no danger.
         ("con.txt", "con.txt"),
     ] {

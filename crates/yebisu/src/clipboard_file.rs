@@ -128,19 +128,20 @@ fn admit_count(count: usize) -> Result<()> {
     Ok(())
 }
 
-/// `name` as it goes to a host: its last component without control, joining,
-/// line or direction characters, short enough for every file system. It comes from
-/// another app.
+/// Whether `c` draws nothing, turns the text around it or ends a line.
+fn hides(c: char) -> bool {
+    c.is_control()
+        || matches!(c, '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{180e}'
+            | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}'
+            | '\u{2800}' | '\u{3164}' | '\u{feff}' | '\u{ffa0}' | '\u{fff9}'..='\u{fffb}'
+            | '\u{e0000}'..='\u{e007f}')
+}
+
+/// `name` as it goes to a host: its last component without a character that
+/// `hides`, short enough for every file system. It comes from another app.
 fn clean_name(name: &str) -> String {
     let last = name.rsplit(['/', '\\']).next().unwrap_or_default();
-    let shown: String = last
-        .chars()
-        .filter(|c| {
-            !c.is_control()
-                && !matches!(c, '\u{61c}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
-                    | '\u{2060}'..='\u{206f}' | '\u{feff}')
-        })
-        .collect();
+    let shown: String = last.chars().filter(|c| !hides(*c)).collect();
     let shown = shown.trim();
     if shown.trim_matches('.').is_empty() {
         return UNNAMED.to_owned();
