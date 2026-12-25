@@ -89,8 +89,14 @@ fn issue_873_a_core_gets_the_login_shells_path() -> crate::Result<()> {
     // Between them is what the machine's own /etc/profile adds.
     let wanted = format!("{}/.local/bin:", host.0.display());
     let path = env.get("PATH").cloned().unwrap_or_default();
+    // sshd's own folders stay, in their order; some systems add one behind them
+    // (Ubuntu's snaps, `/snap/bin`).
+    let own: Vec<_> = path
+        .split(':')
+        .filter(|folder| ["/usr/bin", "/bin"].contains(folder))
+        .collect();
     assert!(
-        path.starts_with(&wanted) && path.ends_with("/usr/bin:/bin"),
+        path.starts_with(&wanted) && own.ends_with(&["/usr/bin", "/bin"]),
         "{path}"
     );
     // A Herdr 2 that only the login shell's PATH names is found.
