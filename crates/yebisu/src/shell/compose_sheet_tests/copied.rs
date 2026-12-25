@@ -22,7 +22,7 @@ fn a_message_takes_a_tiff_and_says_where_a_file_goes(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("compose-thumbnail-0").is_some());
     let paths = gpui::ExternalPaths([path].into_iter().collect());
     cx.write_to_clipboard(ClipboardItem {
-        entries: vec![ClipboardEntry::ExternalPaths(paths)],
+        entries: vec![ClipboardEntry::ExternalPaths(paths.clone())],
     });
     tap(cx, "compose-paste");
     assert_eq!((photos(cx), text(&view, cx)), (1, String::new()));
@@ -34,5 +34,14 @@ fn a_message_takes_a_tiff_and_says_where_a_file_goes(cx: &mut TestAppContext) {
             .and_then(|open| open.notice.clone())
     });
     assert_eq!(notice.as_deref(), Some(crate::handoff::files::NOTICE));
+    // Its name beside it is text, which a message takes.
+    cx.write_to_clipboard(ClipboardItem {
+        entries: vec![
+            ClipboardEntry::String("report.pdf".to_owned().into()),
+            ClipboardEntry::ExternalPaths(paths),
+        ],
+    });
+    tap(cx, "compose-paste");
+    assert_eq!(text(&view, cx), "report.pdf");
     assert_eq!(peer.received(&view, cx), [""; 0]);
 }

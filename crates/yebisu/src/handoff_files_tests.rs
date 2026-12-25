@@ -50,6 +50,15 @@ pub(crate) fn heic(width: u32, height: u32) -> Vec<u8> {
     bytes
 }
 
+/// A clipboard with a file that is still to come, for the next paste.
+pub(crate) fn coming() -> Arc<AtomicBool> {
+    let stopped = Arc::new(AtomicBool::new(false));
+    let files = Files::new(vec![Source::Coming(stopped.clone())]);
+    crate::handoff_clipboard::INJECTED
+        .with(|slot| *slot.borrow_mut() = Some(Ok(Payload::Files(files))));
+    stopped
+}
+
 fn files(paths: &[PathBuf]) -> Payload {
     Payload::Files(Files::new(
         paths.iter().cloned().map(Source::Path).collect(),
@@ -100,7 +109,9 @@ fn issue_1867_the_ipads_items_are_files_by_their_types() {
         &[&["public.file-url", "public.utf8-plain-text", "public.tiff"]],
         &[(0, Kind::Address { place: 0, of: 1 })],
     );
-    check(&[&["public.folder", MARK]], &[(0, Kind::Folder)]);
+    for folder in ["public.folder", "public.directory", "public.volume"] {
+        check(&[&[folder, MARK]], &[(0, Kind::Folder)]);
+    }
     check(
         &[&["public.file-url", "public.folder"]],
         &[(0, Kind::Folder)],
@@ -135,6 +146,9 @@ fn text_pictures_and_web_addresses_are_no_files() {
         &["public.html", "public.rtf"],
         &["com.adobe.pdf", "public.png"],
         &["com.apple.uikit.color"],
+        &["com.apple.flat-rtfd"],
+        &["com.apple.rtfd"],
+        &["com.apple.webarchive"],
         &[],
     ] {
         assert_eq!(file_items(&items(&[types])), [], "{types:?}");
@@ -155,6 +169,7 @@ fn a_file_goes_whole_under_a_name_that_yebisu_makes() {
         ("x.p f", "file-1"),
         ("x.$(id)", "file-1"),
         ("x.報告", "file-1"),
+        ("x.abcdefghij", "file-1.abcdefghij"),
         ("x.abcdefghijk", "file-1"),
         ("Makefile", "file-1"),
         (".env", "file-1"),
@@ -252,6 +267,11 @@ fn a_file_that_is_not_here_says_why() {
         "the file is still in iCloud; open it in Files first",
     );
     refused(&[folder.file("empty.txt", b"")], "the file is empty");
+    // Another error than that there is no file.
+    refused(
+        &[folder.file("no-folder", b"x").join("a.txt")],
+        "the file cannot be read",
+    );
     // One bad file refuses the others with it, and says which it is.
     let good = folder.file("good.txt", b"good");
     refused(
@@ -382,6 +402,82 @@ fn a_folder_or_a_ninth_file_refuses_all_before_one_is_loaded() {
         Err(error) => assert_eq!(
             paste_error(error),
             "Paste refused: file 2: a folder cannot be pasted"
+        ),
+        Ok(_) => panic!("accepted"),
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_file_swapped_after_the_check_is_not_read() {
+    let folder = Folder::new();
+    let path = folder.file("a.txt", b"mine");
+    let secret = folder.file("secret", b"key!");
+    let seen = fs::symlink_metadata(&path).unwrap_or_else(|e| panic!("{e}"));
+    assert!(open(&path, &seen).is_ok());
+    // The first file stays, so that its number is not used again.
+    fs::rename(&path, folder.path("away")).unwrap_or_else(|e| panic!("{e}"));
+    std::os::unix::fs::symlink(&secret, &path).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(open(&path, &seen).err(), Some(Refused::Changed));
+}
+
+/// The limit of a file, 5 MiB on Herdr 1, is not that of one picture, which
+/// its bridge takes up to 16 MiB. Among other files a picture is a file.
+#[test]
+fn a_picture_alone_stays_exact_where_one_among_files_must_fit() {
+    let mut state = 1_u32;
+    let noise = image::RgbImage::from_fn(1500, 1300, |_, _| {
+        state ^= state << 13;
+        state ^= state >> 17;
+        state ^= state << 5;
+        let [a, b, c, _] = state.to_le_bytes();
+        image::Rgb([a, b, c])
+    });
+    let mut out = std::io::Cursor::new(Vec::new());
+    noise
+        .write_to(&mut out, image::ImageFormat::Png)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(out.get_ref().len() > pictures::FILE_LIMIT);
+    let folder = Folder::new();
+    let picture = folder.file("noise.png", out.get_ref());
+    let most = sheprd_client::protocol::MAX_CLIPBOARD_IMAGE_PAYLOAD;
+    let width = |png: &[u8]| {
+        image::load_from_memory(png)
+            .unwrap_or_else(|e| panic!("{e}"))
+            .width()
+    };
+    match prepare(files(std::slice::from_ref(&picture)), most) {
+        Ok(Prepared::Image(png)) => assert_eq!(width(&png), 1500),
+        _ => panic!("no picture"),
+    }
+    match prepare(files(&[picture, folder.file("a.txt", b"a")]), most) {
+        Ok(Prepared::Files(files)) => {
+            assert!(files[0].1.len() <= pictures::FILE_LIMIT);
+            assert_eq!(width(&files[0].1), 750);
+        }
+        _ => panic!("no files"),
+    }
+}
+
+#[test]
+fn a_file_that_shrinks_while_it_is_read_is_refused() {
+    let folder = Folder::new();
+    let path = folder.file("log.txt", &vec![b'x'; CHUNK]);
+    let asked = Cell::new(0);
+    let shrink = || {
+        asked.set(asked.get() + 1);
+        if asked.get() == 2 {
+            let file = File::options().write(true).open(&path);
+            file.and_then(|file| file.set_len(100))
+                .unwrap_or_else(|e| panic!("{e}"));
+        }
+        false
+    };
+    let files = files(std::slice::from_ref(&path));
+    match prepare_until(files, CORE_IMAGE_LIMIT, &shrink) {
+        Err(error) => assert_eq!(
+            paste_error(error),
+            "Paste refused: the file changed while it was read"
         ),
         Ok(_) => panic!("accepted"),
     }

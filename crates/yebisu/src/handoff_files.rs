@@ -33,6 +33,11 @@ pub(crate) struct Files {
 pub(crate) enum Source {
     #[cfg(any(not(target_os = "ios"), test))]
     Path(std::path::PathBuf),
+    /// A file that is still to come, in tests: it keeps whether its worker
+    /// knew that nobody waits any more. On the iPad a worker that does not
+    /// know waits on, and refuses every other paste until then.
+    #[cfg(test)]
+    Coming(Arc<AtomicBool>),
     #[cfg(target_os = "ios")]
     Copied(yebisu_native::copied::Copied),
 }
@@ -302,6 +307,11 @@ impl Source {
         match self {
             #[cfg(any(not(target_os = "ios"), test))]
             Self::Path(path) => Ok((read_path(&path, most, stop)?, extension(&path))),
+            #[cfg(test)]
+            Self::Coming(stopped) => {
+                stopped.store(stop(), Ordering::Release);
+                Err(Refused::Cloud)
+            }
             #[cfg(target_os = "ios")]
             Self::Copied(file) => {
                 use yebisu_native::copied::Missing;
