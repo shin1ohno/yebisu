@@ -46,14 +46,26 @@ fn sheet(
     Log,
     &mut VisualTestContext,
 ) {
+    sheet_on(cx, HOST)
+}
+
+fn sheet_on<'a>(
+    cx: &'a mut TestAppContext,
+    target: &str,
+) -> (
+    Entity<Smoke>,
+    crate::core_mock::Host,
+    Log,
+    &'a mut VisualTestContext,
+) {
     let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
     cx.simulate_resize(size(px(1376.), px(1600.)));
     let host = crate::core_mock::Host::default();
     let backend = host.recorded(false).unwrap_or_else(|e| panic!("{e}")).0;
     view.update(cx, |this, cx| {
-        this.setup.hosts = vec![HOST.into()];
+        this.setup.hosts = vec![target.into()];
         this.terminal.core_test_backend = Some(backend);
-        this.connect_named_core(HOST.into(), "default".into(), None, cx)
+        this.connect_named_core(target.into(), "default".into(), None, cx)
             .unwrap_or_else(|e| panic!("{e}"));
     });
     pump(&view, cx, |this| this.terminal.live.connected);
@@ -130,6 +142,26 @@ fn issue_1761_a_distro_opens_a_terminal_through_the_host_that_knows_it(cx: &mut 
         assert!(this.setup.started.is_empty());
         this.terminal.core.take();
     });
+}
+
+/// herdr-app#2076: `hc machine ls` could start a server, so a host that takes
+/// only a running one is asked for Herdr's machines only while it runs.
+#[gpui::test]
+fn issue_2076_asking_for_machines_starts_no_server(cx: &mut TestAppContext) {
+    let root = std::env::temp_dir().join(format!("yebisu-only-ask-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    const ONLY: &str = "me@only-ask.invalid";
+    running_only::set(&root, ONLY, true).unwrap_or_else(|e| panic!("{e}"));
+    let (view, _host, log, cx) = sheet_on(cx, ONLY);
+    for (spaces, session) in [(&[][..], None), (&["default"][..], Some("default"))] {
+        let answer = move |_: &str| Ok(spaces.iter().map(|s| (*s).to_owned()).collect());
+        running_only::fake::answer(ONLY, root.clone(), Arc::new(answer));
+        tap(cx, "host-suggestions-ask");
+        pump(&view, cx, |this| !this.shell.hosts_sheet.suggestions.busy);
+        let script = suggestions::script(session).unwrap_or_default();
+        assert_eq!(asked(&log).pop(), Some((ONLY.to_owned(), script)));
+    }
+    let _ = std::fs::remove_dir_all(root);
 }
 
 #[gpui::test]

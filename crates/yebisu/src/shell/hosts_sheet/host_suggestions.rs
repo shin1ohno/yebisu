@@ -4,7 +4,7 @@
 use super::{nearby::Device, nearby_view::fill, view::button};
 use crate::{
     app::Smoke,
-    core::{Command, tab_program::TabProgram},
+    core::{Command, running_only, tab_program::TabProgram},
     hosts::suggestions::{self, Reach, Source, Suggestion},
     shell::{
         HerdrKind,
@@ -123,7 +123,11 @@ impl Smoke {
         let runner = asked.runner.clone();
         let work = cx.background_executor().spawn(async move {
             let ask = |asker: &Asker| {
-                let script = suggestions::script(asker.session.as_deref())?;
+                // `hc` may start a server that stopped under its connection:
+                // a host that takes only a running one is checked first, and
+                // else asked for its tailnet alone (herdr-app#2076).
+                let running = |session: &&str| running_only::admit(&asker.host, session).is_ok();
+                let script = suggestions::script(asker.session.as_deref().filter(running))?;
                 #[cfg(test)]
                 if let Some(runner) = &runner {
                     return runner(&asker.host, &script);

@@ -48,7 +48,8 @@ pub(crate) enum Reach {
 }
 
 /// The script for `/bin/sh`: Herdr's machines when a Herdr 2 `session` of the
-/// host is connected (its server runs, so none is started), then Tailscale's.
+/// host is connected (its server runs, so none is started; the caller checks that
+/// again for a host that takes only a running one), then Tailscale's.
 pub(crate) fn script(session: Option<&str>) -> Result<String> {
     let machines = session
         .map(|session| remote_core::machines_script(session, MACHINES_LIMIT))
@@ -119,6 +120,8 @@ fn machines(json: &Value, saved: &[Target]) -> Vec<Suggestion> {
             !raw.is_empty()
                 && raw.len() <= NAME_LIMIT
                 && !raw.contains(|c: char| c == '/' || c.is_whitespace() || c.is_control())
+                // What is shown is what a tap opens.
+                && name(raw) == *raw
         }) else {
             continue;
         };

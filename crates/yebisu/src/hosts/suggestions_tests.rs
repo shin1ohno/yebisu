@@ -31,6 +31,7 @@ fn issue_1761_a_wsl_distro_is_opened_through_its_host_and_never_dialed() {
         {"name": "job-7", "target": "me@job", "temporary": true},
         {"name": "a/b", "target": "me@c"},
         {"name": "", "target": "me@d"},
+        {"name": "xob\u{202e}", "target": "sh", "via": true},
     ]});
     let saved = ["old@work.lan:2222".to_owned()];
     let found = parse(&output(&list.to_string(), ""), &saved);
