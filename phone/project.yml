@@ -211,6 +211,8 @@ targets:
     platform: iOS
     sources:
       - path: UITests
+      # The names of the controls, shared with the pages.
+      - path: App/Screens/QA.swift
     dependencies:
       - target: YebisuPhone
     settings:

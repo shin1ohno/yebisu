@@ -24,6 +24,8 @@ python3 -I tools/app-icons.py --check                # icons still match assets/
 | `Widgets` | its own | the Live Activity, and the number of waiting questions |
 | `Watch` | its own | the watch app; `WatchDesk` in BellKit decides for it |
 | `UITests` | its own | |
+| `App/Screens` | app | the pages; what they allow is decided in `BellKit/Pages` |
+| `Notifications`, `Widgets`, `Watch`, `UITests` | their own | |
 
 A target's texts are in its `Strings.swift`; permission questions are in `project.yml`.
 
@@ -40,6 +42,10 @@ A target's texts are in its `Strings.swift`; permission questions are in `projec
   WatchConnectivity deliver later, and an answer must not. After a lost reply only the same
   envelope may go out again.
 - No `WKNotificationScene`: with one, watchOS was seen to lose the text of a reply.
+- A button that answers holds the card it was drawn for, never "the current one", and takes
+  presses only after that card has been on the screen for half a second (`QuestionScreen`).
+- Text of an agent is drawn with `Text(verbatim:)`: it is never markup. The page of a question
+  shows all of it, in the lines of `ShownText`.
 - A new file API or `UserDefaults` in a target needs a line in that target's
   `PrivacyInfo.xcprivacy`.
 
@@ -49,3 +55,17 @@ A target's texts are in its `Strings.swift`; permission questions are in `projec
 `SampleScene`. The hub behind it is `SampleHub`, which speaks the real API, so everything above
 the transport runs as it does for the owner. The watch app knows the same scenes.
 `-pairLink URL` pairs at once.
+the transport runs as it does for the owner. `-pairLink URL` pairs at once.
+
+## UI tests
+
+`UITests` run the pages against the scenes, on an iPhone and an iPad, and keep a named
+screenshot of each (`iphone-list`, `ipad-detail-approval`, ...) in the result bundle:
+
+```sh
+xcodebuild test -project YebisuPhone.xcodeproj -scheme YebisuPhone \
+  -destination 'platform=iOS Simulator,name=NAME' -resultBundlePath out.xcresult
+xcrun xcresulttool export attachments --path out.xcresult --output-path screenshots
+```
+
+They say nothing about a real host, Face ID, a real input method or the camera.
