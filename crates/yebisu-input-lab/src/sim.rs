@@ -345,7 +345,7 @@ impl<M: Machine> Sim<M> {
                 if !self.soft_chord(cursor, char, control) {
                     self.ghost.typed_with(What::Char(char), cursor, control);
                 }
-                if self.uikit.source == Source::Syllables && !control {
+                if self.uikit.source == Source::Syllables && !control && cursor.is_some() {
                     self.ghost.joins();
                 }
                 self.typed_nowhere(cursor);

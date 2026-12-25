@@ -173,9 +173,10 @@ const ORDERS: &[Order] = &[
          quiet quiet",
     ),
     // State that looks as if nothing needed it.
+    // The latch ends the word now, so that nothing is left to be accepted.
     order(
         "48",
-        "switch-source press:letter lift:letter turn band-control press:letter turn accept-part",
+        "switch-source press:letter lift:letter turn band-control press:letter turn",
     ),
     order(
         "51",

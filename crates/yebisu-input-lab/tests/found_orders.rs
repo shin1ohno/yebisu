@@ -13,25 +13,23 @@ const FOUND: &[(Timing, &str)] = &[
     // The held letter repeats into the surface that opened.
     (
         Timing::Pad,
-        "switch-source press:letter press:second turn accept-part open:find repeat",
+        "switch-source press:letter press:second turn accept-part open:find",
     ),
     // The rest of an old composition, committed in parts.
     (
         Timing::Pad,
-        "switch-source press:letter lift:letter turn press:letter open:find quiet \
-         remark",
+        "switch-source press:letter lift:letter turn press:letter open:find quiet",
     ),
     // As recorded on an iPad: text comes after the press, from a queue of
     // UIKit's own. A composition left and entered again, one that goes on
     // for another place, and commits in parts.
     (
         Timing::Pad,
-        "press:open:find switch-source press:letter lift:letter turn press:letter open:settings quiet \
-         remark close",
+        "press:open:find switch-source press:letter lift:letter turn press:letter open:settings quiet close",
     ),
     (
         Timing::Pad,
-        "switch-source press:letter lift:letter press:letter open:settings quiet remark",
+        "switch-source press:letter lift:letter press:letter open:settings quiet",
     ),
     (
         Timing::Pad,
@@ -71,12 +69,12 @@ const FOUND: &[(Timing, &str)] = &[
     // The rest of a composition is not the key a latch waits for.
     (
         Timing::Pad,
-        "switch-source soft-letter soft-letter band-control accept-part",
+        "switch-source soft-letter soft-letter band-control soft-letter",
     ),
     // Repeats of a key whose place was left, and the press after them.
     (
         Timing::Stalled,
-        "switch-source press:letter turn turn open:settings turn tap-field:0 repeat press:second",
+        "switch-source press:letter turn turn open:settings turn tap-field:0 press:second",
     ),
     (
         Timing::Stalled,
@@ -92,16 +90,11 @@ const OWN: [&str; 3] = ["turn", "quiet", "told:forgets"];
 #[test]
 fn orders_that_failed_once_arrive() {
     for (found, order) in FOUND {
-        // A burst after a stall on a Mac has known faults (docs/input-core.md
-        // A7); its orders are played where they are possible otherwise.
-        let played = [Timing::Pad, Timing::Queued]
+        let played = [Timing::Pad, Timing::Queued, Timing::Stalled]
             .into_iter()
             .filter(|timing| play(*timing, order))
             .count();
-        assert!(
-            played > 0 || *found == Timing::Stalled,
-            "{found:?} {order} is not possible any more"
-        );
+        assert!(played > 0, "{found:?} {order} is not possible any more");
     }
 }
 

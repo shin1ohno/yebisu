@@ -6,7 +6,7 @@ use yebisu_input::{Item, Phase};
 use crate::{
     app::{App, Link, Name, Spot, Surface, Term},
     fresh::Fresh,
-    ghost::{PASTED, State, Token, What},
+    ghost::{PASTED, State, Token, What, Word},
     legacy::Legacy,
     machine::Machine,
     sim::{Event, Sim},
@@ -246,6 +246,7 @@ impl<M: Machine> Side<M> {
             if typed.itself {
                 // As in a layout that composes nothing. It ends the syllable.
                 self.sim.uikit.forget_word();
+                self.sim.ghost.word = Word::Begins;
                 self.sim.uikit.source = Source::Plain;
             }
             self.sim.next = typed.char;
