@@ -1377,7 +1377,7 @@ the lookup on iPadOS needs a real device.
 |---|---|---|---|
 | PC1 | Forward port 3389 of a Windows host with Windows App installed and tap the forward's row | Windows App opens a connection to `127.0.0.1`; the status line names an RDP app. Without Windows App nothing opens and the line still says so | Pending |
 | PC2 | Restore the iPad's backup onto another iPad and open Hosts | "This iPad's key is new" names the saved hosts beside the key line; a host leaves the text once it accepts the key | Pending |
-| PC3 | Edit a host, turn on "Connect only to a running Herdr 2", stop herdr-core there and tap Reconnect | The status says the space is not running; no `herdr-core` process appears on the host. Started by hand, Reconnect connects | Pending |
+| PC3 | Edit a host, turn on "Connect only to a running Herdr 2", stop herdr-core there and tap Reconnect | The status says the space is not running; no `herdr-core` process appears on the host. Started by hand, Reconnect connects; the status also names the switch in Edit host | Pending |
 | PC4 | Add a Linux or Mac host without any Herdr | The notice is followed by text that names the host, `~/.local/bin` and the installer command to run there yourself; no button installs anything | Pending |
 | PC5 | On a host whose core has a `--via` machine with a plain shell, connect | `machine/t…` has a row under the host and in Search; a tap opens it in that host's session | Pending |
 | PC6 | Connected to a host with Tailscale and added machines, open Add host and tap "Ask … for machines" | Machines and their state are listed; an SSH row only fills the Host field, a `--via` row opens a shell on it | Pending |

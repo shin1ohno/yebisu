@@ -49,7 +49,8 @@ pub enum Error {
     /// The host takes only a running Herdr 2 (`core/running_only.rs`).
     #[error(
         "{space} is not running on {host}, and this iPad may not start it. \
-         Start it there, then tap Reconnect."
+         Start it there and tap Reconnect, or turn off \"Connect only to a running Herdr 2\" \
+         in Edit host."
     )]
     SpaceNotRunning { space: String, host: String },
     #[error("invalid saved Herdr 2 workspace")]

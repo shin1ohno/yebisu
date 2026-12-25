@@ -5,9 +5,9 @@
 //!
 //! The choice lives in its own file beside the hosts file. It fails closed: a
 //! file that cannot be read counts as on, so a damaged choice never starts a
-//! server. A server that stops between the answer and the connection is still
+//! server; a tap in Edit host repairs it ([`choose`]). A server that stops between the answer and the connection is still
 //! started by `hc connect`; only an option of `hc` could close that gap.
-use crate::{Error, Result};
+use crate::{Error, Result, hosts::Store};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeSet,
@@ -19,6 +19,10 @@ use std::{
 
 const FILE: &str = "yebisu-running-only.json";
 const PENDING: &str = "yebisu-running-only.pending";
+/// A damaged list, kept beside the new one.
+const DAMAGED: &str = "yebisu-running-only.damaged";
+/// The toggle's name in Edit host.
+pub(crate) const LABEL: &str = "Connect only to a running Herdr 2";
 const MAX_FILE_BYTES: u64 = 128 * 1024;
 
 /// Two sheets, or a sheet and a delete, may change the file.
@@ -45,22 +49,72 @@ fn load(root: &Path) -> Result<BTreeSet<String>> {
         .collect()
 }
 
+/// What Edit host shows for a host.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Choice {
+    pub(crate) on: bool,
+    /// The list is damaged, so every host counts as on.
+    pub(crate) damaged: bool,
+}
+
+pub(crate) fn choice(root: &Path, host: &str) -> Choice {
+    match load(root) {
+        Ok(hosts) => Choice {
+            on: hosts.contains(host),
+            damaged: false,
+        },
+        Err(error) => {
+            tracing::warn!(%error, "no Herdr 2 server is started");
+            Choice {
+                on: true,
+                damaged: is_damage(&error),
+            }
+        }
+    }
+}
+
 /// Whether `host` takes only a running Herdr 2.
 pub(crate) fn is_on(root: &Path, host: &str) -> bool {
-    load(root).map_or_else(
-        |error| {
-            tracing::warn!(%error, "no Herdr 2 server is started");
-            true
-        },
-        |hosts| hosts.contains(host),
-    )
+    choice(root, host).on
+}
+
+/// The list was read and is not one; any other failure may pass.
+fn is_damage(error: &Error) -> bool {
+    matches!(error, Error::Settings(_))
+}
+
+/// As [`set`], for the person's own tap in Edit host: it also repairs a
+/// damaged list. Which hosts that held is not known, so every other saved host
+/// is on in the new one. The damaged file stays in place until the new one
+/// replaces it: with no list, every host would be off.
+pub(crate) fn choose(root: &Path, host: &str, on: bool) -> Result<()> {
+    let _held = CHANGE.lock().unwrap_or_else(PoisonError::into_inner);
+    match load(root) {
+        Err(error) if is_damage(&error) => {
+            let store = Store {
+                root: root.to_owned(),
+            };
+            let mut hosts: BTreeSet<_> = store.load_hosts()?.targets.into_iter().collect();
+            fs::copy(root.join(FILE), root.join(DAMAGED))?;
+            if on {
+                hosts.insert(host.to_owned());
+            } else {
+                hosts.remove(host);
+            }
+            save(root, &hosts)
+        }
+        loaded => change(root, loaded?, host, on),
+    }
 }
 
 /// Turns the choice for `host` on or off. A file that cannot be read is not
 /// replaced: that would turn the choice off for the hosts it held.
 pub(crate) fn set(root: &Path, host: &str, on: bool) -> Result<()> {
     let _held = CHANGE.lock().unwrap_or_else(PoisonError::into_inner);
-    let mut hosts = load(root)?;
+    change(root, load(root)?, host, on)
+}
+
+fn change(root: &Path, mut hosts: BTreeSet<String>, host: &str, on: bool) -> Result<()> {
     let changed = if on {
         hosts.insert(host.to_owned())
     } else {
@@ -69,6 +123,10 @@ pub(crate) fn set(root: &Path, host: &str, on: bool) -> Result<()> {
     if !changed {
         return Ok(());
     }
+    save(root, &hosts)
+}
+
+fn save(root: &Path, hosts: &BTreeSet<String>) -> Result<()> {
     let text = json!({"version": 1, "hosts": hosts}).to_string();
     crate::persist::write_atomic(root, FILE, PENDING, text.as_bytes())?;
     Ok(())
