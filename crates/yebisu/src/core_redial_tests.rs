@@ -369,7 +369,7 @@ fn issue_126_a_core_the_host_cannot_start_is_not_dialed_on_and_on(cx: &mut TestA
             }
         });
     }
-    assert_eq!(dials, NOT_STARTED_ATTEMPTS);
+    assert_eq!(dials, 3, "as many as after a lost network");
     let mut redial = Redial::default();
     let day = Duration::from_secs(86_400);
     let mut tries = |redial: &mut Redial, not_started: bool| {
@@ -384,7 +384,10 @@ fn issue_126_a_core_the_host_cannot_start_is_not_dialed_on_and_on(cx: &mut TestA
         }
         due
     };
-    assert!(tries(&mut redial, true) && tries(&mut redial, true));
+    for _ in 0..3 {
+        assert!(tries(&mut redial, true));
+    }
+    assert!(!tries(&mut redial.clone(), true), "a fourth in a row");
     assert!(tries(&mut redial, false), "the network failed in between");
     assert!(tries(&mut redial, true), "the count did not start over");
 }
