@@ -54,7 +54,8 @@ impl<M: Machine> Sim<M> {
             _ => ' ',
         };
         let mut stroke = stroke(key, char);
-        let app_marked = self.input.holds_press(&self.app);
+        let app_marked = self.input.composes(&self.app);
+        let unasked = self.input.holds_press(&self.app);
         // Whatever the key is, it uses the accent up. A letter has it in its
         // characters, wherever it is typed (F67, F70).
         let dead = std::mem::take(&mut self.uikit.dead);
@@ -279,7 +280,7 @@ impl<M: Machine> Sim<M> {
                 Key::Accent | Key::Option | Key::AltDead | Key::Space | Key::Comma
             );
         let uikit_first = !chord
-            && (app_marked
+            && (unasked
                 || (printable && self.uikit.source != Source::Plain && {
                     let (first, asks) = {
                         let alt = matches!(key, Key::Option | Key::AltDead);

@@ -185,10 +185,7 @@ impl<T: Clone + PartialEq> Core<T> {
         let coming = self.world.options.arrival == Arrival::AnyTime
             && self.late.is_empty()
             && pressed
-            && self
-                .coming
-                .iter()
-                .any(|one| matches!(one, Coming::Text | Coming::Hidden));
+            && self.awaits_text();
         if coming || !self.untold_word().is_empty() {
             return true;
         }
@@ -206,6 +203,13 @@ impl<T: Clone + PartialEq> Core<T> {
             .map_or("", |document| {
                 &document.text()[..document.byte(document.selected().start)]
             })
+    }
+
+    /// UIKit has a press whose text did not come yet.
+    pub(crate) fn awaits_text(&self) -> bool {
+        self.coming
+            .iter()
+            .any(|one| matches!(one, Coming::Text | Coming::Hidden))
     }
 
     pub(crate) fn awaits_delete(&self) -> bool {

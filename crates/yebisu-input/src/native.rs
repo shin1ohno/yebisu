@@ -23,9 +23,15 @@ impl<T: Clone + PartialEq> Core<T> {
     /// Whether a press that goes down now is UIKit's without asking, because it
     /// has marked text at the cursor. The document can have marked text that a
     /// press is not for: of the place before, or one that a key which waits is
-    /// to end. The app answers `markedTextRange` with nothing then, as long as
-    /// herdr-uikit asks where to send a press.
+    /// to end. And while letters are on their way the core has to hear of a
+    /// Return (`Core::must_wait`). The app answers `markedTextRange` with
+    /// nothing then, as long as herdr-uikit asks where to send a press.
     pub fn holds_press(&self) -> bool {
+        self.composes() && !self.awaits_text()
+    }
+
+    /// A composition at the cursor goes on, and the next key is for it.
+    pub fn composes(&self) -> bool {
         let here = self.front == self.place && self.place.is_text();
         here && self.is_marked() && self.late.is_empty()
     }
