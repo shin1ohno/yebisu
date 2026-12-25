@@ -1,9 +1,18 @@
 //! A terminal that comes back to the screen after the window changed behind
-//! another host's: herdr-app #756.
+//! another host's (herdr-app #756), or in a window that was behind another
+//! while a computer sized it (#1493, `core/worker/reclaim.rs`).
 use crate::{
-    app::Smoke, core_mock::Host, mock_peer, shell::HerdrKind, terminal_view::settle::settled,
+    app::Smoke,
+    core::{
+        Session,
+        status::{PollPlan, StatusSource},
+    },
+    core_mock::Host,
+    mock_peer,
+    shell::HerdrKind,
+    terminal_view::settle::settled,
 };
-use gpui::{Entity, TestAppContext, VisualTestContext, px, size};
+use gpui::{Entity, TestAppContext, VisualTestContext, prelude::*, px, size};
 use sheprd_client::protocol::ClientMessage;
 use std::{
     sync::mpsc::Receiver,
@@ -161,4 +170,74 @@ fn core(view: &Entity<Smoke>, cx: &mut VisualTestContext, name: &str) -> (Host, 
         surface.panes[0].pane_id.clone()
     });
     (host, terminal)
+}
+
+/// Stage Manager: the window stays on screen, so no lifecycle phase says it is
+/// back; only its being the active one again does.
+#[gpui::test]
+fn issue_1493_a_window_active_again_takes_its_size_back(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    cx.simulate_resize(size(px(1200.), px(900.)));
+    cx.update(|window, _| window.activate_window());
+    let host = Host::default();
+    let (backend, _wire) = host.recorded(false).unwrap_or_else(|e| panic!("peer: {e}"));
+    view.update(cx, |this, _| {
+        this.select_host("window-core");
+        let generation = this.terminal.link.reset_for_core();
+        this.terminal.core_mode = true;
+        this.terminal.open = true;
+        let session = Session::start_with(
+            "window-core".into(),
+            generation,
+            this.terminal.link.inbox.clone(),
+            move || Ok(backend),
+            None,
+            crate::shell::single_pane::Mailbox::detached(),
+            PollPlan {
+                source: StatusSource::Core,
+                period: Duration::from_millis(10),
+            },
+        );
+        this.terminal.core = Some(session.unwrap_or_else(|e| panic!("start: {e}")));
+    });
+    until(&view, cx, "the first size", fits);
+    let (terminal, own) = view.read_with(cx, |this, _| {
+        let surface = this.terminal.live.surface.as_ref();
+        let surface = surface.unwrap_or_else(|| panic!("no frame"));
+        (surface.panes[0].pane_id.clone(), shown(this).1)
+    });
+    until(&view, cx, "its own size", |_| {
+        Some(host.sizes().of(&terminal)) == own
+    });
+    let draw = |cx: &mut VisualTestContext| {
+        view.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+    };
+    draw(cx);
+    // Lists asked for before a size was sent tell nothing; let them pass.
+    std::thread::sleep(Duration::from_millis(200));
+
+    cx.update(|_, app| {
+        app.open_window(gpui::WindowOptions::default(), |window, app| {
+            window.activate_window();
+            app.new(|_| gpui::Empty)
+        })
+        .unwrap_or_else(|e| panic!("second window: {e}"));
+    });
+    cx.run_until_parked();
+    assert!(!cx.update(|window, _| window.is_window_active()));
+    draw(cx);
+    host.sizes().clear();
+    host.sizes().set(&terminal, (211, 70));
+    std::thread::sleep(Duration::from_millis(200));
+    draw(cx);
+    assert_eq!(host.sizes().sent(&terminal), [], "behind another window");
+
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    draw(cx);
+    until(&view, cx, "the size is taken back", |_| {
+        Some(host.sizes().of(&terminal)) == own
+    });
+    assert_eq!(host.sizes().sent(&terminal).len(), 1, "asked for once");
 }
