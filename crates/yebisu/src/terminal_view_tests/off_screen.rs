@@ -239,7 +239,11 @@ fn issue_1493_a_window_active_again_takes_its_size_back(cx: &mut TestAppContext)
     until(&view, cx, "the size is taken back", |_| {
         Some(host.sizes().of(&terminal)) == own
     });
-    assert_eq!(host.sizes().sent(&terminal).len(), 1, "asked for once");
+    // With one attach, whose size is sent once more after it.
+    let sent = host.sizes().sent(&terminal);
+    let attaches = sent.iter().filter(|sent| sent.attach).count();
+    assert_eq!(attaches, 1, "asked for once: {sent:?}");
+    assert!(sent.iter().all(|sent| Some(sent.size) == own), "{sent:?}");
 }
 
 /// herdr-app #66: a hidden host's rows follow the line height as they follow
