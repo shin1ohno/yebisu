@@ -46,6 +46,7 @@ pub(crate) struct Handoff {
     pub select_mode: bool,
     pub passive_highlight: bool,
     pub keep_highlight_on_key: bool,
+    pub second_press: crate::terminal_view::second_press::SecondPress,
     /// The last terminal press may be a plain tap (no Select, one click).
     pub tap_to_type: bool,
     pub drag_select: bool,
@@ -82,6 +83,7 @@ impl Handoff {
     }
     /// Only a fresh terminal-owned key exits selection; paste FIFO is untouched.
     pub fn resume_typing(&mut self) {
+        self.second_press.forget();
         self.touch_owner = None;
         self.hold = None;
         self.select_mode = false;

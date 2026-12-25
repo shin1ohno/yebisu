@@ -271,6 +271,7 @@ impl Smoke {
     /// (`toggle_selection_inner`), also when a selection exists without Select
     /// mode (drag or double-tap start), where toggling would turn Select on.
     pub(crate) fn end_selection(&mut self) {
+        self.handoff.second_press.forget();
         self.handoff.passive_highlight = false;
         self.handoff.select_mode = false;
         self.handoff.yield_to_touch();
