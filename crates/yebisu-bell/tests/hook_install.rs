@@ -18,7 +18,7 @@ use yebisu_bell::{
     hooks_install::{Hooks, Outcome, State as Entry},
 };
 
-const EVENTS: [&str; 8] = [
+const EVENTS: [&str; 7] = [
     "PermissionRequest",
     "PostToolUse",
     "PostToolUseFailure",
@@ -26,7 +26,6 @@ const EVENTS: [&str; 8] = [
     "Stop",
     "SubagentStop",
     "SessionEnd",
-    "Interrupt",
 ];
 
 fn hooks(directory: &State) -> Hooks {
@@ -68,7 +67,6 @@ fn a_new_file_has_exactly_these_entries() {
             "Stop": [{"hooks": [quiet]}],
             "SubagentStop": [{"hooks": [quiet]}],
             "SessionEnd": [{"hooks": [quiet]}],
-            "Interrupt": [{"hooks": [quiet]}],
         }})
     );
     let start = "{\n  \"hooks\": {\n    \"PermissionRequest\": [\n      {\n        \"matcher\": \"*\",\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n";

@@ -224,6 +224,8 @@ impl Book {
                 }
                 return;
             }
+            // `StopFailure` and `Interrupt` come only from entries that the
+            // owner has added; the installer says why it leaves the latter out.
             "Stop" | "StopFailure" | "SubagentStop" | "Interrupt" => News::TurnOver,
             "SessionEnd" => News::SessionOver,
             "UserPromptSubmit" => News::Look,

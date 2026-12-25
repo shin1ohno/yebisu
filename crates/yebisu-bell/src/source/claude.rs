@@ -11,7 +11,7 @@
 //! - the [`transcript`] says that the call started, or who decided it;
 //! - the session's own [`status`] file says that it no longer waits;
 //! - `PostToolUse` or `PostToolUseFailure` of the same call, `Stop`,
-//!   `SubagentStop`, `Interrupt`, `SessionEnd`;
+//!   `SubagentStop`, `SessionEnd`, and `Interrupt` where it is installed;
 //! - the process that asked is gone, which nothing else reports.
 //!
 //! After "Yes" at the terminal the waiting process is *not* stopped, and the
