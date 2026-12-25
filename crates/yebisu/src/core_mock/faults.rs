@@ -10,7 +10,7 @@ use std::{
 struct State {
     /// By method and terminal; an empty terminal is every one.
     refused: BTreeMap<(String, String), String>,
-    closing: Vec<(String, String)>,
+    closing: Vec<(String, Value)>,
     pids: BTreeMap<String, i32>,
     paints: BTreeMap<String, String>,
 }
@@ -39,7 +39,14 @@ impl Faults {
 
     /// The streams of `terminal` close for `reason`; it stays as it is.
     pub(crate) fn close_streams(&self, terminal: &str, reason: &str) {
-        self.lock().closing.push((terminal.into(), reason.into()));
+        let close = json!({"reason": reason});
+        self.lock().closing.push((terminal.into(), close));
+    }
+
+    /// The same after the program of `terminal` ended with `code`.
+    pub(crate) fn exit_streams(&self, terminal: &str, code: i32) {
+        let close = json!({"reason": "exited", "exit_code": code});
+        self.lock().closing.push((terminal.into(), close));
     }
 
     /// The process of `terminal` from now on, and what an attach paints.
@@ -58,7 +65,7 @@ impl Faults {
         Some(json!({"code": -32000, "message": message, "data": {"kind": "failed"}}))
     }
 
-    pub(super) fn take_closing(&self) -> Vec<(String, String)> {
+    pub(super) fn take_closing(&self) -> Vec<(String, Value)> {
         std::mem::take(&mut self.lock().closing)
     }
 

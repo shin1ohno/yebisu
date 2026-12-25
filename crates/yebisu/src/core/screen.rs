@@ -606,9 +606,10 @@ fn ending(exit: Exit) -> String {
 }
 
 /// What to say of the panes of a split that close because their program
-/// failed: nothing else would tell that it did. When every pane ended, the
+/// failed: nothing else would tell that it did. `own` tells whether pane
+/// `index` ran a command or an agent; a plain shell closes silently. When every pane ended, the
 /// last one stays (`Active::close_ended`) and its status says it.
-pub(super) fn failures(screens: &[Screen]) -> Option<String> {
+pub(super) fn failures(screens: &[Screen], own: impl Fn(usize) -> bool) -> Option<String> {
     let failed = |screen: &Screen| screen.exit.filter(|exit| exit.code.is_some_and(|c| c != 0));
     let all = screens.iter().all(|screen| screen.ended);
     let said = screens
@@ -616,6 +617,7 @@ pub(super) fn failures(screens: &[Screen]) -> Option<String> {
         .enumerate()
         .filter(|(index, _)| index + 1 < screens.len() || !all)
         .filter_map(|(index, screen)| Some((index, failed(screen)?)))
+        .filter(|(index, _)| own(*index))
         .map(|(index, exit)| format!("Pane {} closed: {}", index + 1, ending(exit)))
         .collect::<Vec<_>>();
     (!said.is_empty()).then(|| said.join(", "))

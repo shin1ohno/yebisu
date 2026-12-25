@@ -267,8 +267,8 @@ impl Host {
                             }
                         }
                         #[cfg(test)]
-                        for (terminal, reason) in faults.take_closing() {
-                            let close = json!({"reason": reason}).to_string();
+                        for (terminal, close) in faults.take_closing() {
+                            let close = close.to_string();
                             for (channel, attached) in &channels {
                                 if *attached == terminal {
                                     let end = encode(*channel, Kind::Close, close.as_bytes())?;

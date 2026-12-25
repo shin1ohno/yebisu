@@ -173,6 +173,24 @@ pub(crate) fn runs_program(terminal: &Terminal) -> bool {
         .is_some_and(|name| !name.is_empty() && !is_shell(name))
 }
 
+/// Whether the process of `terminal` is a command or an agent, so
+/// that its exit code is theirs. A shell leaves with the status of the last
+/// command it ran, and so does the login shell that the official app runs an
+/// agent in, once the agent has quit.
+pub(crate) fn own_command(terminal: &Terminal) -> bool {
+    let argv = &terminal.argv;
+    if argv.is_empty() || waits(argv) {
+        // `exec claude` typed into a shell.
+        let foreground = terminal.foreground.as_ref();
+        return foreground.is_some_and(|now| Some(now.pid) == terminal.pid)
+            && command(terminal)
+                .first()
+                .is_some_and(|name| !is_shell(name));
+    }
+    let bare = unwrapped(argv).len() == argv.len();
+    bare || (terminal.foreground.is_some() && !at_prompt(terminal))
+}
+
 /// The addresses of the live terminals in `terminals` that run a program or
 /// an agent: what Close Space asks about (#231, #249).
 pub(crate) fn busy(terminals: &[Terminal]) -> Vec<String> {

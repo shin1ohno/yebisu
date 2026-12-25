@@ -207,6 +207,9 @@ struct Listing {
     /// left out of a later one. Another machine's (`box/t7`) can be left out
     /// only because that machine does not answer.
     ended: BTreeSet<String>,
+    /// The terminals whose process is a command or an agent
+    /// (`running::own_command`), as they were when last seen alive.
+    commands: BTreeSet<String>,
 }
 
 /// What a list says about one terminal.
@@ -225,6 +228,8 @@ pub(crate) type Lives = (BTreeSet<String>, BTreeSet<String>);
 
 /// The most ended terminals remembered; past it one asks again.
 const ENDED_BOUND: usize = 1024;
+/// The most terminals known to run a command of their own, live and ended.
+const COMMANDS_BOUND: usize = 4096;
 
 impl Listing {
     /// The lives of `terminals`, one list, after those of this one.
@@ -253,6 +258,16 @@ impl Listing {
         );
         while ended.len() > ENDED_BOUND {
             ended.pop_first();
+        }
+        self.commands.retain(|address| !live.contains(address));
+        self.commands.extend(
+            terminals
+                .iter()
+                .filter(|terminal| super::running::own_command(terminal))
+                .map(|terminal| terminal.address.clone()),
+        );
+        while self.commands.len() > COMMANDS_BOUND {
+            self.commands.pop_first();
         }
         (self.live, self.ended) = (live, ended);
     }
@@ -291,6 +306,13 @@ impl StatusMailbox {
         } else {
             Seen::Live
         })
+    }
+
+    /// Whether a command or an agent of its own ran in `address`, not a shell
+    /// alone, when it was last seen alive.
+    pub(super) fn ran_command(&self, address: &str) -> bool {
+        let listing = self.listing.lock().unwrap_or_else(PoisonError::into_inner);
+        listing.commands.contains(address)
     }
 
     pub(crate) fn latest(&self) -> Option<Vec<CoreStatus>> {

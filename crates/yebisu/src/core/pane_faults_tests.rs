@@ -399,3 +399,47 @@ fn attaches(host: &Host, terminal: &str) -> usize {
         .filter(|address| *address == terminal)
         .count()
 }
+
+/// herdr-app issue 1981: a pane that closes after a failure says so when the
+/// command or agent it was started for ended. A plain shell leaves with the
+/// status of its last command, which failed long ago or never mattered.
+#[test]
+fn issue_1981_only_a_command_of_its_own_says_how_it_ended() {
+    let wrapped = ["zsh", "-lic", "\"$@\"; exec \"$0\" -li", "zsh", "claude"];
+    let shell = serde_json::json!({"pid": 100, "name": "zsh", "argv": ["zsh", "-li"]});
+    let claude = serde_json::json!({"pid": 140, "name": "claude", "argv": ["claude"]});
+    let told = Some("Pane 2 closed: exit code 3");
+    for (argv, foreground, notice) in [
+        (&["zsh"][..], &shell, None),
+        (&["zsh"][..], &claude, None),
+        (&[][..], &shell, None),
+        (&wrapped[..], &shell, None),
+        (&wrapped[..], &claude, told),
+        (&["make", "test"][..], &serde_json::Value::Null, told),
+        (&["sh", "-c", "exit 3"][..], &serde_json::Value::Null, told),
+    ] {
+        let host = host(&[]);
+        let rig = Rig::start(&host);
+        rig.until("the first tab", |live| text(live).contains('$'));
+        rig.send(Command::Split);
+        rig.until("the split", |live| drawn(live) == ["t1", "t2"]);
+        let listed = serde_json::json!({"argv": argv, "foreground": foreground});
+        host.doc().describe("t2", listed);
+        let list = |seen| {
+            let (since, statuses) = (Instant::now(), rig.session.statuses_mailbox());
+            rig.until("a newer list", |_| {
+                statuses.seen_since("t2", since) == Some(seen)
+            });
+        };
+        list(status::Seen::Live);
+        // The list can say that it ended before its stream does.
+        host.end("t2", "exited");
+        list(status::Seen::Gone);
+        host.faults().exit_streams("t2", 3);
+        rig.until("the pane closes", |live| drawn(live) == ["t1"]);
+        std::thread::sleep(Duration::from_millis(50));
+        let lists = rig.session.sessions.lock();
+        let said = lists.unwrap_or_else(PoisonError::into_inner).notice.clone();
+        assert_eq!(said.as_deref(), notice, "{argv:?} {foreground}");
+    }
+}

@@ -786,7 +786,12 @@ pub(super) fn run(
             changed |= active.note_sizes(saved);
         }
         // A pane whose program ended closes at once; the session goes on.
-        let failed = screen::failures(&active.screens);
+        let failed = active_layout(&workspace).and_then(|saved| {
+            screen::failures(&active.screens, |index| {
+                let statuses = statuses.as_ref().zip(saved.ids.get(index));
+                statuses.is_some_and(|(statuses, id)| statuses.ran_command(id.as_str()))
+            })
+        });
         if let Some(saved) = active_layout_mut(&mut workspace)
             && active.close_ended(saved, statuses.as_ref())?
         {

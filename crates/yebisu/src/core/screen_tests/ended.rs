@@ -20,7 +20,11 @@ fn issue_1981_the_status_names_the_exit_code() -> crate::Result<()> {
         let live = publish(&screens, &layout, size(90, 26)?, 1, 1, 1, None);
         assert!(live.status.ends_with(said), "{}", live.status);
         assert!(live.connected);
-        assert_eq!(failures(&screens), None, "its screen stays and says it");
+        assert_eq!(
+            failures(&screens, |_| true),
+            None,
+            "its screen stays and says it"
+        );
     }
     Ok(())
 }
@@ -31,7 +35,7 @@ fn issue_1981_a_pane_that_closes_after_a_failure_says_so() -> crate::Result<()> 
     let end = |code| {
         let mut screens = [screen("a", 90, 26), screen("b", 90, 26)];
         screens[1].apply(SurfaceUpdate::Ended(Exit { code }));
-        failures(&screens)
+        failures(&screens, |_| true)
     };
     assert_eq!(end(Some(3)).as_deref(), Some("Pane 2 closed: exit code 3"));
     assert_eq!(end(Some(0)), None);
@@ -58,7 +62,7 @@ fn a_notice_names_only_the_panes_that_close() {
         for (screen, code) in screens.iter_mut().zip(codes) {
             screen.apply(SurfaceUpdate::Ended(Exit { code }));
         }
-        failures(&screens)
+        failures(&screens, |_| true)
     };
     let first = "Pane 1 closed: exit code 1";
     assert_eq!(end([Some(1), Some(2)]).as_deref(), Some(first));
