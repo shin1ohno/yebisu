@@ -9,7 +9,7 @@
 //! state) and reads the last screens. A preview that fails stays a plain tile
 //! and never ends the session; nothing is attached while nothing is wanted.
 use super::{observer::Observer, screen::Screen};
-use crate::live::Live;
+use crate::{live::Live, settings::pictures::Switch};
 use sheprd_backend::{FrameData, Size, Terminal as _, TerminalId};
 use sheprd_core_client::CoreBackend;
 use std::{
@@ -205,6 +205,7 @@ impl PreviewThread {
         mailbox: PreviewMailbox,
         inbox: Arc<Mutex<Live>>,
         session_stop: Arc<AtomicBool>,
+        pictures: Switch,
     ) -> std::io::Result<Self> {
         let backend = backend.clone();
         let stop = Arc::new(AtomicBool::new(false));
@@ -216,7 +217,7 @@ impl PreviewThread {
             .name("yebisu-core-preview".into())
             .spawn(move || {
                 let _ended = ended_tx;
-                run(&backend, &shared, &inbox, &stopped);
+                run(&backend, &shared, &inbox, &stopped, &pictures);
             })?;
         Ok(Self {
             stop,
@@ -251,6 +252,7 @@ fn run(
     mailbox: &PreviewMailbox,
     inbox: &Mutex<Live>,
     stopped: &dyn Fn() -> bool,
+    pictures: &Switch,
 ) {
     let mut watched = BTreeMap::<String, Watched>::new();
     let mut failed = BTreeSet::<String>::new();
@@ -296,7 +298,7 @@ fn run(
         }
         let mut gone = Vec::new();
         for (address, preview) in &mut watched {
-            if let Err(error) = read(preview) {
+            if let Err(error) = read(preview, pictures) {
                 tracing::debug!(%error, %address, "Herdr 2 preview ended");
                 gone.push(address.clone());
             }
@@ -361,7 +363,7 @@ fn follow(backend: &CoreBackend, watched: &mut BTreeMap<String, Watched>) {
 
 /// Reads what one terminal sent, bounded so that a busy one does not hold
 /// the others.
-fn read(preview: &mut Watched) -> crate::Result<()> {
+fn read(preview: &mut Watched, pictures: &Switch) -> crate::Result<()> {
     if preview.screen.ended {
         return Ok(());
     }
@@ -371,7 +373,10 @@ fn read(preview: &mut Watched) -> crate::Result<()> {
         if updates.is_empty() {
             break;
         }
-        for update in updates {
+        for mut update in updates {
+            if pictures.on() {
+                super::pictures::hide_placeholders(&mut update);
+            }
             preview.screen.apply(update);
         }
         preview.fresh = true;

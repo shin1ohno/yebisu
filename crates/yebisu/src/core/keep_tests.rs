@@ -242,6 +242,29 @@ fn fit_to_ipad_takes_the_size_without_a_key() -> Outcome {
     Ok(())
 }
 
+/// A watched tab shows a program's pictures and answers nothing. The first key
+/// attaches it anew: the host paints the text again but no picture, so the
+/// old one goes, and the status says why.
+#[test]
+fn f39_a_watched_tab_shows_pictures_until_a_key_attaches_it_anew() -> Outcome {
+    let host = host()?;
+    host.viewers().alone();
+    let fixture = Fixture::on(host, "keep-pictures", true, THERE)?;
+    let picture = b"\x1b[9;1HA LINE OF ITS OWN\r\n\x1b_Ga=T,i=1,f=24,s=1,v=1,c=2,r=2;AAAA\x1b\\";
+    std::thread::sleep(Duration::from_millis(400));
+    fixture.host.history().deliver_fixture("t1", picture);
+    wait("the picture", || fixture.live().pictures.len() == 1);
+    fixture.settle();
+    assert!(fixture.wire.try_recv().is_err(), "an observer answered");
+
+    fixture.type_text("a")?;
+    wait("the iPad's size", || fixture.frame() == Some(HERE));
+    wait("no old picture", || fixture.live().pictures.is_empty());
+    let (_, typed) = fixture.wire.recv_timeout(Duration::from_secs(5))?;
+    assert_eq!(typed, b"a");
+    Ok(())
+}
+
 /// Whoever used the terminal last had its size: now the computer gets it back
 /// and keeps it while this iPad only looks.
 #[test]

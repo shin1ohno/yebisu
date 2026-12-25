@@ -91,7 +91,7 @@ fn only_checked_web_addresses_are_links() {
         "https://g.com/a_b_c",
     ];
     assert_eq!(links, expected);
-    let link = |offset| piece.link_at(offset).map(|link| &**link);
+    let link = |offset| piece.link_at(offset).map(|(link, _)| &**link);
     assert_eq!(link(0), Some(expected[0]));
     assert_eq!(link(4), None);
     assert_eq!(link(8), Some(expected[1]));
@@ -366,10 +366,11 @@ fn nothing_in_the_text_hides_or_turns_what_is_read() {
     ];
     assert_eq!(texts(&read(source)), expected);
     assert_eq!(texts(&Document::plain("a\u{202e}b")), ["a\u{fffd}b"]);
-    // Joined emoji and right-to-left words stay as they are.
+    // Joined emoji and right-to-left words stay as they are; a mark that
+    // turns what is after it does not.
     assert_eq!(
         texts(&read("👩\u{200d}💻 שלום\u{200f}")),
-        ["👩\u{200d}💻 שלום\u{200f}"]
+        ["👩\u{200d}💻 שלום\u{fffd}"]
     );
 }
 

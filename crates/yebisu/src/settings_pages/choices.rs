@@ -16,6 +16,7 @@ pub(crate) enum Choice {
     TypingPulse,
     Return,
     IdleShell,
+    Pictures,
     KeyHints,
     PrefixRepeat,
     VimMoves,
@@ -53,6 +54,9 @@ pub(crate) const CONNECTION: [Choice; 1] = [Choice::Return];
 /// The Sidebar page's rows under the board's density.
 pub(crate) const CLOSING: [Choice; 1] = [Choice::IdleShell];
 
+/// The Display page's last row.
+pub(crate) const TERMINAL: [Choice; 1] = [Choice::Pictures];
+
 impl Choice {
     pub(crate) const fn id(self) -> &'static str {
         match self {
@@ -67,6 +71,7 @@ impl Choice {
             Self::ClipboardReads => "clipboard-reads",
             Self::Return => "return",
             Self::IdleShell => "idle-shell",
+            Self::Pictures => "pictures",
             Self::KeyHints => "key-hints",
             Self::PrefixRepeat => "prefix-repeat",
             Self::VimMoves => "vim-moves",
@@ -87,6 +92,7 @@ impl Choice {
             Self::ClipboardReads => "Programs read the clipboard",
             Self::Return => "Return",
             Self::IdleShell => "Close an idle shell",
+            Self::Pictures => "Pictures in Herdr 2 terminals",
             Self::KeyHints => "Shortcut hints",
             Self::PrefixRepeat => "After the Herdr prefix",
             Self::VimMoves => "Pane keys in Vim",
@@ -111,6 +117,7 @@ impl Choice {
             }
             Self::Return => "When the app returns, reconnect automatically or wait for a tap.",
             Self::IdleShell => "Closing anything that runs always asks first.",
+            Self::Pictures => "Applies to a tab when it is opened again.",
             Self::KeyHints => "After a tap, the status bar shows the key that does the same.",
             Self::PrefixRepeat => {
                 "Repeat keeps the prefix for half a second after a move or resize, so its key works again."
@@ -137,6 +144,7 @@ impl Choice {
             Self::ClipboardReads => ["Never", "Allow"],
             Self::Return => ["Tap", "Automatic"],
             Self::IdleShell => ["At once", "Ask first"],
+            Self::Pictures => ["Off", "On"],
             Self::KeyHints => ["Off", "On"],
             Self::PrefixRepeat => ["One key", "Repeat"],
             Self::VimMoves => ["Herdr", "Vim"],
@@ -165,6 +173,7 @@ impl Choice {
             Self::ClipboardReads => values.clipboard_reads,
             Self::Return => values.reconnect_automatic,
             Self::IdleShell => values.ask_idle_shell,
+            Self::Pictures => values.pictures,
             Self::KeyHints => values.key_hints,
             Self::PrefixRepeat => values.prefix_repeat,
             Self::VimMoves => values.vim_moves,
@@ -187,6 +196,7 @@ impl Choice {
             Self::ClipboardReads => values.clipboard_reads = value,
             Self::Return => values.reconnect_automatic = value,
             Self::IdleShell => values.ask_idle_shell = value,
+            Self::Pictures => values.pictures = value,
             Self::KeyHints => values.key_hints = value,
             Self::PrefixRepeat => values.prefix_repeat = value,
             Self::VimMoves => values.vim_moves = value,

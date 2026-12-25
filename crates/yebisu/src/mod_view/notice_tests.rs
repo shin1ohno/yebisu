@@ -29,6 +29,17 @@ fn issue_2112_the_refused_method_is_named_from_the_bytes_of_the_runner() -> Resu
     Ok(())
 }
 
+/// Nothing was ever drawn of it, so nothing else says which mod it is.
+#[test]
+fn a_mod_refused_at_first_is_named_by_its_id() {
+    let mut state = ModViewState::of("build-log");
+    state.install(Err(Error::NoView));
+    assert_eq!(
+        state.notice().as_deref(),
+        Some("build-log: the publication has no view")
+    );
+}
+
 #[test]
 fn issue_1643_untrusted_words_are_bounded_and_plain() {
     let long = words(Some(&"n".repeat(5_000)), &"r".repeat(200_000));

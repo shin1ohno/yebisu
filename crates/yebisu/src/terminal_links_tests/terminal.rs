@@ -3,7 +3,7 @@
 use super::{
     core_open::at,
     tap::{command, press},
-    touch::{card, hold, lift, tap_button},
+    touch::{card, hold, lift, pane_context, tap_button},
 };
 use crate::{app::Smoke, palette::tests::support::connected, terminal_links::Target};
 use gpui::{Entity, TestAppContext, VisualTestContext};
@@ -128,10 +128,10 @@ fn issue_15_a_held_address_that_ended_goes_nowhere(cx: &mut TestAppContext) {
     let held = card(&view, cx).unwrap_or_else(|| panic!("no card"));
     assert_eq!(held.ready_terminal(), None, "ready while held");
     assert!(
-        matches!(&held.context.link, Some(link)
+        matches!(&pane_context(&held).link, Some(link)
             if link.target == Target::Terminal("box/t2".into()) && link.columns == (5..11)),
         "{:?}",
-        held.context.link
+        pane_context(&held).link
     );
     lift(cx, point);
     let token = held.token;

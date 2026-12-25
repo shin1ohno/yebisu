@@ -8,7 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-fn open_sheet(
+pub(super) fn open_sheet(
     cx: &mut TestAppContext,
     settings: Option<SettingsHost>,
 ) -> (Entity<Smoke>, &mut VisualTestContext) {
@@ -30,19 +30,19 @@ fn bounds(cx: &mut VisualTestContext, selector: &'static str) -> Bounds<Pixels> 
         .unwrap_or_else(|| panic!("missing {selector}"))
 }
 
-fn press(cx: &mut VisualTestContext, selector: &'static str) {
+pub(super) fn press(cx: &mut VisualTestContext, selector: &'static str) {
     let center = bounds(cx, selector).center();
     cx.simulate_click(center, Default::default());
     cx.run_until_parked();
 }
 
-fn store(name: &str) -> PathBuf {
+pub(super) fn store(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../target")
         .join(format!("wave-one-{name}-{}", std::process::id()))
 }
 
-fn wait_for_save(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
+pub(super) fn wait_for_save(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
     let until = Instant::now() + Duration::from_secs(5);
     while !view.update(cx, |this, cx| {
         this.poll_settings(cx);
@@ -56,7 +56,7 @@ fn wait_for_save(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
     cx.run_until_parked();
 }
 
-fn document(root: &Path) -> serde_json::Value {
+pub(super) fn document(root: &Path) -> serde_json::Value {
     serde_json::from_slice(
         &std::fs::read(root.join("yebisu-settings.json")).unwrap_or_else(|error| panic!("{error}")),
     )

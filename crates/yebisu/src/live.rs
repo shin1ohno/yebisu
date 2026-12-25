@@ -25,6 +25,8 @@ pub(crate) struct Live {
     pub surface: Option<Arc<PaneSurfaceFrame>>,
     pub surface_images: Arc<sheprd_client::SurfaceImages>,
     pub pending_surface_images: Option<Arc<sheprd_client::SurfaceImages>>,
+    /// Herdr 2: the pictures on `surface`, read by this app itself.
+    pub pictures: Arc<[crate::terminal_painter::PlacedReady]>,
     future_surface: Option<Arc<PaneSurfaceFrame>>,
     pub keyboard_report_all: bool,
     pub status: String,

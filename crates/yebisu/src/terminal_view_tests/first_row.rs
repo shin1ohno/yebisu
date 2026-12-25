@@ -52,7 +52,7 @@ fn issue_1105_the_name_chip_leaves_a_fresh_prompt_in_sight(cx: &mut TestAppConte
                             10.,
                             &font("Menlo"),
                             &[],
-                            &assets,
+                            (&assets, &[]),
                             None,
                             0.,
                             window,

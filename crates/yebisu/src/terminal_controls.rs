@@ -252,7 +252,7 @@ impl Smoke {
             self.terminal.live.status = "Input refused: disconnected or queue full".into();
             return false;
         }
-        self.shell.resume_offer.sent(&sent);
+        self.note_resume_input(&sent);
         if let Some(pane) = typed {
             let now = std::time::Instant::now();
             self.terminal.typing_pulse.typed(pane, now);

@@ -108,6 +108,7 @@ impl Pane {
                         &[],
                         None,
                         Some(PlacedImages {
+                            ready: &[],
                             placements: &placements,
                             images: &images,
                             target: ImageTarget::Main,

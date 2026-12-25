@@ -10,20 +10,23 @@
 use super::Active;
 use crate::{
     core::{
-        history,
-        observer::{Attached, Observer},
-        other_machine, screen,
+        observer::Attached,
+        other_machine,
+        pictures::{Item, PictureTerminal},
+        screen,
         status::{Seen, StatusMailbox},
         store::Saved,
     },
+    settings::pictures::Switch,
     shell::single_pane::ColumnMetrics,
 };
-use sheprd_backend::{
-    Backend as _, ClientPaneInputEvent, Role, Size, SurfaceUpdate, Terminal, TerminalId,
-};
-use sheprd_core_client::{CoreBackend, CoreTerminal, Error, Result};
+use sheprd_backend::{ClientPaneInputEvent, Role, Size, SurfaceUpdate, Terminal, TerminalId};
+use sheprd_core_client::{CoreBackend, Error, Result};
 use std::{
-    sync::mpsc::{self, TryRecvError},
+    sync::{
+        Arc,
+        mpsc::{self, TryRecvError},
+    },
     time::{Duration, Instant},
 };
 
@@ -47,9 +50,9 @@ pub(in crate::core) struct Viewer {
 }
 
 impl Viewer {
-    pub(super) fn new(terminal: impl Into<Attached>) -> Self {
+    pub(super) fn new(terminal: Attached) -> Self {
         Self {
-            terminal: Some(terminal.into()),
+            terminal: Some(terminal),
             tries: 0,
             ..Self::absent()
         }
@@ -71,12 +74,34 @@ impl Viewer {
     }
 
     /// The terminal when this iPad can type in it.
-    pub(super) fn own(&mut self) -> Option<&mut CoreTerminal> {
+    pub(super) fn own(&mut self) -> Option<&mut Attached> {
         self.attached()?.own()
     }
 
-    pub(super) fn watched(&mut self) -> Option<&mut Observer> {
+    pub(super) fn watched(&mut self) -> Option<&mut Attached> {
         self.attached()?.watched()
+    }
+
+    /// The pictures on its screen, when they changed since the last call.
+    pub(super) fn pictures(&mut self) -> Option<Arc<[Item]>> {
+        self.attached()?.pictures()?.pictures()
+    }
+
+    /// Whether it was attached again and lacks pictures it showed before.
+    pub(super) fn lacks_pictures(&mut self) -> bool {
+        let terminal = self.attached().and_then(Attached::pictures);
+        terminal.is_some_and(PictureTerminal::lacks_pictures)
+    }
+
+    pub(super) fn set_cell(&mut self, cell: (u32, u32)) -> Result<()> {
+        let terminal = self.attached().and_then(Attached::pictures);
+        terminal.map_or(Ok(()), |terminal| terminal.set_cell(cell))
+    }
+
+    pub(super) fn set_answering(&mut self, answering: bool) {
+        if let Some(terminal) = self.attached().and_then(Attached::pictures) {
+            terminal.set_answering(answering);
+        }
     }
 
     /// When this ended pane's stream stopped: `now` when first asked.
@@ -136,8 +161,8 @@ fn wait(tries: u32) -> Duration {
 fn attach_apart(
     backend: &CoreBackend,
     id: &TerminalId,
-    size: Size,
-    watching: bool,
+    (size, watching): (Size, bool),
+    pictures: Switch,
 ) -> Option<Attempt> {
     let (backend, id) = (backend.clone(), id.clone());
     let (send, attempt) = mpsc::sync_channel(1);
@@ -145,12 +170,12 @@ fn attach_apart(
         .name("yebisu-core-attach".into())
         .spawn(move || {
             // A pane closed meanwhile drops the receiver: this detaches.
-            let _ = send.send(if watching {
-                let lines = history::CORE_ATTACH_HISTORY_LINES;
-                Observer::attach(&backend, id.as_str(), size, lines).map(Attached::from)
+            let role = if watching {
+                Role::Observer
             } else {
-                backend.attach(&id, size, Role::Active).map(Attached::from)
-            });
+                Role::Active
+            };
+            let _ = send.send(Attached::attach(&backend, &id, (size, role), &pictures));
         })
         .inspect_err(|error| tracing::warn!(%error, "Herdr 2 attach thread"))
         .ok()
@@ -199,7 +224,8 @@ pub(super) fn rejoin(
         {
             let sizes = screen::sizes(size, saved, column)?;
             let initial = sizes.get(index).copied().flatten().unwrap_or(size);
-            viewer.attempt = attach_apart(backend, id, initial, watching);
+            viewer.attempt =
+                attach_apart(backend, id, (initial, watching), active.pictures.clone());
             if viewer.attempt.is_none() {
                 viewer.failed(now);
             }

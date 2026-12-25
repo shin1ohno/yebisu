@@ -182,6 +182,7 @@ pub(crate) const FIELDS: &[&Field] = &[
     &crate::terminal_view::typing_pulse::TYPING_PULSE,
     &super::nav_order::NAV_ORDER,
     &super::after_copy::AFTER_COPY,
+    &super::pictures::PICTURES,
     &KEY_HINTS,
     &PREFIX_REPEAT,
     &VIM_MOVES,
