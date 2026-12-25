@@ -281,6 +281,7 @@ UNRELATED = {
                       "check does. Its hook is in terminal_view.rs, which the pattern matches",
     "tunnel_end": "ends a tunnel with the SDK teardown receipt: called from core.rs when a link is dropped and from host_settings",
     "upstream": "referenced only by settings_pages/INTEGRATION.md",
+    "ux_lab": "the headless UX lab (docs/ux-lab.md): compiled only on Linux with cfg(ux_lab), never for iOS or its Simulator",
 }
 
 

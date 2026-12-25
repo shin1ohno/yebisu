@@ -2,7 +2,7 @@
 //! `rail.rs` and `rail_badges.rs`; this file only draws them.
 use super::{
     DIVIDER_WIDTH, EDGE_PAD, FOOTER_BUTTON_HEIGHT, HOST_DIVIDER_MARGIN, ITEM_GAP,
-    RAIL_FOOTER_HEIGHT, RailHost, RailItem, RailItemKind, RailMetrics, RailSpace,
+    RAIL_FOOTER_HEIGHT, RailHost, RailItem, RailItemKind, RailMetrics, RailSpace, RailTarget,
     icons::{RailIcon, icon},
     menu::long_press_layer,
     rail_items, rail_metrics,
@@ -13,7 +13,7 @@ use crate::{
     board::snapshot,
     layout::RAIL_WIDTH,
     shell::{
-        HerdrKind,
+        HerdrKind, design,
         rail_badges::{
             BADGE_MIN_WIDTH, BUTTON_WIDTH, BadgeTexts, DOT_SIZE, RailBadges, badge_spans,
             badge_texts, rail_badges,
@@ -153,6 +153,15 @@ impl Smoke {
         let metrics = rail_metrics(1.0);
         let mut items = rail_items(&self.rail_hosts(), &self.setup);
         let mut agents = self.rail_agent_items();
+        let design = design::current();
+        if design.counts {
+            Self::count_rail_needs(&mut items, &mut agents);
+        }
+        if design.oldest_first {
+            let now = std::time::Instant::now();
+            agents = self.shell.attention.rows(agents, RailItem::agent, now);
+        }
+        let count = self.render_rail_count(cx);
         self.rail_names(&mut items);
         self.rail_names(&mut agents);
         let measure = badge_measure(cx, metrics.badge_pt);
@@ -168,23 +177,32 @@ impl Smoke {
             .w_full()
             .overflow_y_scroll()
             .track_scroll(self.shell.indicators.rail.handle())
-            .children(items.iter().enumerate().flat_map(|(index, item)| {
-                let divider =
-                    (index > 0 && item.kind == RailItemKind::Host).then(|| host_divider(index));
-                divider.into_iter().chain(std::iter::once(rail_item(
-                    index + 1,
-                    item,
-                    &metrics,
-                    &measure,
-                    cx,
-                )))
-            }))
-            .when(!agents.is_empty(), |list| {
-                list.child(divider())
-                    .children(agents.iter().enumerate().map(|(index, item)| {
-                        rail_item(items.len() + index + 1, item, &metrics, &measure, cx)
-                    }))
+            .map(|list| {
+                let agents = agents.iter().enumerate();
+                let agents = agents.map(|(index, item)| {
+                    let id = match &item.target {
+                        RailTarget::Agent { id, .. } => Some(id),
+                        _ => None,
+                    };
+                    let row = rail_item(items.len() + index + 1, item, &metrics, &measure, cx);
+                    self.mark_rail_item(id, row)
+                });
+                let agents: Vec<_> = agents.collect();
+                let hosts = items.iter().enumerate().flat_map(|(index, item)| {
+                    let divider =
+                        (index > 0 && item.kind == RailItemKind::Host).then(|| host_divider(index));
+                    let item = rail_item(index + 1, item, &metrics, &measure, cx);
+                    divider.into_iter().chain(std::iter::once(item))
+                });
+                let hosts: Vec<_> = hosts.collect();
+                let rule = (!agents.is_empty()).then(divider);
+                if design.agents_first {
+                    list.children(agents).children(rule).children(hosts)
+                } else {
+                    list.children(hosts).children(rule).children(agents)
+                }
             })
+            .children(self.lost_rail_items(cx))
             .child(self.shell.indicators.rail.thumb());
         let expand_reason =
             super::expand_unavailable(self.sidebar_user_mode(), self.shell.frame.sidebar_collapsed);
@@ -214,6 +232,9 @@ impl Smoke {
                     .items_center()
                     .gap(px(ITEM_GAP))
                     .child(header_control)
+                    .children(self.digest_button(cx))
+                    .children(self.finder_button(cx))
+                    .children(count)
                     .child(divider().debug_selector(|| "rail-header-rule".to_owned())),
             )
             .child(list)

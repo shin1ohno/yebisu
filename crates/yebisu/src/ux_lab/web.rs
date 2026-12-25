@@ -4,7 +4,7 @@
 //!
 //! Only `scripts/ux-lab/web/build.py` sets `cfg(ux_web)`; it also gives this
 //! file its browser dependencies and a std whose threads take turns.
-use super::{WORLD, fleet::FleetSpec, host::World, search_view::Desk};
+use super::{ROOT, WORLD, fleet::FleetSpec, search_view::Desk, world::World};
 use crate::{
     app::Smoke,
     hosts::SavedHosts,
@@ -15,6 +15,7 @@ use crate::{
 use gpui::{App, AppContext as _, Application, Context, Entity, Window, WindowOptions};
 use gpui_web::{CanvasFontFallback, WebBackendPreference, WebPlatform};
 use std::{
+    collections::BTreeMap,
     rc::Rc,
     sync::{Arc, PoisonError},
     time::{Duration, Instant},
@@ -25,6 +26,8 @@ use wasm_bindgen::prelude::*;
 /// for how long at once, so that a frame of 16 ms is still drawn in time.
 const TURN: Duration = Duration::from_millis(4);
 const TURN_AT_MOST: Duration = Duration::from_millis(6);
+/// How often the page is told what happened.
+const NEWS: Duration = Duration::from_millis(32);
 
 #[wasm_bindgen]
 extern "C" {
@@ -45,7 +48,8 @@ extern "C" {
     /// Every host has told its agents' states: the fleet is on the screen.
     #[wasm_bindgen(js_namespace = lab, js_name = connected)]
     fn page_connected();
-    /// New entries of the fleet's log, as a JSON list.
+    /// New entries of the fleet's log, as a JSON list. The event `shown` is
+    /// added here: the app's terminal column shows that agent from now on.
     #[wasm_bindgen(js_namespace = lab, js_name = log)]
     fn page_log(entries: String);
 }
@@ -87,6 +91,11 @@ pub(crate) fn run() {
         Ok(fleet) => fleet,
         Err(error) => failed("fleet", &error),
     };
+    // The app keeps its layouts in the memory of the page.
+    let layouts = std::env::temp_dir().join("layouts");
+    if std::fs::create_dir_all(&layouts).is_ok() {
+        *ROOT.lock().unwrap_or_else(PoisonError::into_inner) = Some(layouts);
+    }
     let world = World::new(&fleet);
     *WORLD.lock().unwrap_or_else(PoisonError::into_inner) = Some(world.clone());
     Application::with_platform(platform).run(move |cx: &mut App| {
@@ -98,7 +107,8 @@ pub(crate) fn run() {
         let hosts = fleet.hosts.len();
         page_ready(began.elapsed().as_secs_f64() * 1e3);
         cx.spawn(async move |cx| {
-            let (mut told, mut connected) = (0, false);
+            let (mut told, mut connected) = (Told::default(), false);
+            let mut last = Instant::now();
             loop {
                 cx.background_executor().timer(TURN).await;
                 // Each round runs every thread that may go on, once.
@@ -109,19 +119,67 @@ pub(crate) fn run() {
                         break;
                     }
                 }
-                if !connected && app.read_with(cx, |app, _| listed(app) == hosts) {
+                if last.elapsed() < NEWS {
+                    continue;
+                }
+                last = Instant::now();
+                let (hosts_listed, shown) =
+                    app.read_with(cx, |app, _| (listed(app), shown_terminals(app)));
+                if !connected && hosts_listed == hosts {
                     connected = true;
                     page_connected();
                 }
-                let log = world.log();
-                if let Some(news) = log.get(told..).filter(|news| !news.is_empty()) {
-                    page_log(serde_json::to_string(news).unwrap_or_default());
-                    told = log.len();
+                if let Some((host, terminals)) = shown {
+                    world.shows(&host, terminals);
+                }
+                let news = told.news(&world);
+                if !news.is_empty() {
+                    page_log(serde_json::Value::from(news).to_string());
                 }
             }
         })
         .detach();
     });
+}
+
+/// The host and the terminals the terminal column shows (as in `screen.rs`).
+fn shown_terminals(app: &Smoke) -> Option<(String, Vec<String>)> {
+    let surface = app.terminal.live.surface.as_ref()?;
+    let panes = surface.panes.iter().map(|pane| pane.pane_id.clone());
+    Some((app.terminal.reconnect.target.clone(), panes.collect()))
+}
+
+/// What the page was told: how many events of each host, and how many views.
+/// By host, because one host's clock may be read a little before another's.
+#[derive(Default)]
+struct Told {
+    events: BTreeMap<String, usize>,
+    views: usize,
+}
+
+impl Told {
+    fn news(&mut self, world: &World) -> Vec<serde_json::Value> {
+        let mut news = Vec::new();
+        let mut seen: BTreeMap<String, usize> = BTreeMap::new();
+        for entry in world.log() {
+            let count = seen.entry(entry.host.clone()).or_default();
+            *count += 1;
+            let told = self.events.get(&entry.host).copied().unwrap_or_default();
+            if *count > told {
+                news.extend(serde_json::to_value(entry).ok());
+            }
+        }
+        self.events = seen;
+        let shown = world.shown();
+        for view in shown.iter().skip(self.views) {
+            news.extend(view.terminals.iter().map(|agent| {
+                serde_json::json!({"at": view.at, "host": view.host, "agent": agent,
+                    "event": "shown"})
+            }));
+        }
+        self.views = shown.len();
+        news
+    }
 }
 
 /// How many hosts are connected and have told their agents' states.

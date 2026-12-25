@@ -6,7 +6,7 @@
 
 A lab is built in its own tree, `target/ux-lab/<name>/tree`: a copy of the
 working tree, or of any commit. A commit older than the lab gets the lab's
-own files and its three seams from this checkout, so that commit 2c5fd08 and
+own files and its seams (`seams()`) from this checkout, so that commit 2c5fd08 and
 a new design run through exactly the same laboratory. GPUI is the pinned
 revision plus `gpui-lab.patch`, which only exposes what a frame drew.
 """
@@ -30,7 +30,9 @@ PIN = re.compile(r'^gpui-pre = \{ git = "([^"]+)", rev = "([0-9a-f]{40})" \}$', 
 # Test modules the lab does not need: without them the app builds in half the time.
 TESTS = re.compile(r'#\[cfg\((test|all\(test, unix\))\)\]((?:\s*#\[[^\n]*\])*\s*mod (?:\w+_)?tests;)')
 KEEP = ('/ux_lab/', '/shell/search.rs', '/shell/rename.rs',  # the lab uses their stand-ins
-        '/src/forwards.rs', '/src/settings.rs', '/shell/key_band/mod.rs')  # their code names them
+        '/src/forwards.rs', '/src/settings.rs', '/shell/key_band/mod.rs',  # their code names them
+        '/shell/advance', '/shell/answer_pad',  # their tests need no peer
+        '/core/ask', '/shell/attention', '/shell/sidebar/need.rs')  # run in the lab, which shapes them
 PROFILE = '''
 # The lab: dependencies fast, the app quick to build again; the debug
 # selectors that name controls need debug assertions.
@@ -92,10 +94,14 @@ def seams(tree):
     """Adds the lab to a commit that does not have it yet."""
     app = tree / APP
     if (app / 'src/ux_lab').exists():
+        # A commit with a lab of its own gets this one's files as well: two
+        # commits are only comparable when the same tasks and people meet them.
+        sync(ROOT / APP / 'src/ux_lab', app / 'src/ux_lab')
         return
     sync(ROOT / APP / 'src/ux_lab', app / 'src/ux_lab')
     if not (app / 'src/shell/design.rs').exists():
-        replace(app / 'src/ux_lab/mod.rs', '#[cfg(not(ux_lab_plain))]', '#[cfg(any())]')
+        module = app / 'src/ux_lab/mod.rs'
+        module.write_text(module.read_text().replace('#[cfg(not(ux_lab_plain))]', '#[cfg(any())]'))
     main = app / 'src/main.rs'
     main.write_text(main.read_text() + '\n#[cfg(all(test, ux_lab))]\nmod ux_lab;\n')
     ours = (ROOT / APP / 'Cargo.toml').read_text()
@@ -106,13 +112,25 @@ def seams(tree):
     replace(app / 'src/core_view.rs', '    #[cfg(not(target_os = "ios"))]\n    {\n        Err(',
             '    #[cfg(all(test, ux_lab))]\n    if let Some(backend) = crate::ux_lab::dial(host) {\n'
             '        return backend;\n    }\n    #[cfg(not(target_os = "ios"))]\n    {\n        Err(')
+    # The iPad keeps the open space and tab in a folder; so does each lab run.
+    replace(app / 'src/core_view.rs', '        #[cfg(not(target_os = "ios"))]\n        let root = None;\n',
+            '        let root = crate::ux_lab::root();\n')
+    # Only the cost of a run: what the worker composed there without an upload
+    # was thrown away. Every later commit has it as product code.
+    if 'fn waiting(&self)' not in (app / 'src/core/paste.rs').read_text():
+        replace(app / 'src/core/paste.rs', 'impl Uploads {\n',
+                'impl Uploads {\n    pub fn waiting(&self) -> bool {\n        !self.pending.is_empty()\n    }\n')
+        replace(app / 'src/core/worker.rs',
+                '        if let Some(saved) = active_layout(&workspace) {\n            let current = screen::publish(',
+                '        if uploads.waiting()\n            && let Some(saved) = active_layout(&workspace)\n        {\n'
+                '            let current = screen::publish(')
     for name, kind in (('status.rs', 'Status'), ('herdr_doc_sync.rs', 'Doc')):
         replace(app / 'src/core' / name, f'            #[cfg(test)]\n            source: {kind}Source::Off,',
                 f'            #[cfg(test)]\n            source: if cfg!(ux_lab) {{ {kind}Source::Core }}'
                 f' else {{ {kind}Source::Off }},')
 
 
-def prepare(name, commit, app_level):
+def prepare(name, commit, app_level, tests=False):
     base = WORK / name
     tree = base / 'tree'
     if not (base / 'build').exists():
@@ -132,7 +150,7 @@ def prepare(name, commit, app_level):
             sys.exit(f'no such commit: {commit}')
         seams(fresh)
     for path in (fresh / APP / 'src').rglob('*.rs'):
-        if not any(kept in str(path) for kept in KEEP):
+        if not tests and not any(kept in str(path) for kept in KEEP):
             text = path.read_text()
             slim = TESTS.sub(r'#[cfg(all(test, not(ux_lab)))]\2', text)
             if slim != text:
@@ -172,7 +190,7 @@ def build(arguments):
         ['git', 'rev-parse', '--verify', f'{arguments.commit}^{{commit}}'], cwd=ROOT, text=True).strip()
     name = arguments.name or ('work' if commit is None else commit[:12])
     (WORK / name).mkdir(parents=True, exist_ok=True)
-    base, tree = prepare(name, commit, 2 if arguments.fast else 0)
+    base, tree = prepare(name, commit, 2 if arguments.fast else 0, arguments.tests)
     environment = dict(os.environ, RUSTFLAGS='--cfg ux_lab', CARGO_TARGET_DIR=str(base / 'build'))
     action = ['check', '--tests'] if arguments.check else ['test', '--no-run']
     command = ['python3', ROOT / 'scripts/guarded.py', 'cargo', *action, '-p', 'yebisu', '--bin', 'yebisu',
@@ -195,13 +213,13 @@ def build(arguments):
     print(program)
 
 
-def start(lab, variables, **options):
+def start(lab, variables, test='ux_lab::tests::lab', **options):
     """One lab process: the program under the virtual clock, nothing inherited
     that could change what it draws."""
     environment = {key: os.environ[key] for key in ('PATH', 'HOME') if key in os.environ}
     environment.update(LD_PRELOAD=str(lab / 'virtual_clock.so'), TZ='Asia/Tokyo', LANG='C.UTF-8')
     environment.update(variables)
-    command = [str(lab / 'lab'), 'ux_lab::tests::lab', '--exact', '--ignored', '--nocapture',
+    command = [str(lab / 'lab'), test, '--exact', '--ignored', '--nocapture',
                '--test-threads=1']
     return subprocess.Popen(command, env=environment, cwd=str(lab), **options)
 
@@ -219,6 +237,7 @@ def main():
     command.add_argument('--name', help='the folder under target/ux-lab')
     command.add_argument('--fast', action='store_true', help='optimise the app too, for long runs')
     command.add_argument('--check', action='store_true', help='type-check only')
+    command.add_argument('--tests', action='store_true', help="keep all of the app's own tests, to run them")
     command.set_defaults(run=build)
     command = commands.add_parser('run')
     command.add_argument('--lab', required=True)

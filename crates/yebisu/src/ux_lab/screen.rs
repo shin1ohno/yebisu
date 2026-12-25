@@ -1,12 +1,12 @@
 //! The app on a simulated iPad: launch, pictures and what a person can see.
 use super::{
-    WORLD,
+    ROOT, WORLD,
     fleet::FleetSpec,
     fonts,
     hands::Hands,
-    host::World,
     search_view::Desk,
-    sight::{self, ReadingAtlas, ReadingRenderer, ReadingText, SeenText},
+    sight::{self, ReadingAtlas, ReadingRenderer, ReadingText, SeenMark, SeenText},
+    world::World,
 };
 use crate::{
     app::Smoke,
@@ -18,10 +18,17 @@ use crate::{
 use gpui::{AppContext as _, Bounds, HeadlessAppContext, Pixels, Point, px, size};
 use std::{
     cell::RefCell,
+    path::PathBuf,
     rc::Rc,
-    sync::{Arc, PoisonError},
+    sync::{
+        Arc, PoisonError,
+        atomic::{AtomicUsize, Ordering},
+    },
     time::Duration,
 };
+
+/// How often the lab notes what the app shows, for the score.
+const NOTE: Duration = Duration::from_millis(50);
 
 /// An iPad window as UIKit reports it, in points.
 #[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
@@ -41,7 +48,7 @@ pub(crate) struct Device {
 impl Default for Device {
     fn default() -> Self {
         Self {
-            name: "13-inch landscape".into(),
+            name: "pro13".into(),
             width: 1376.0,
             height: 1032.0,
             safe_top: 24.0,
@@ -50,6 +57,44 @@ impl Default for Device {
             hardware_keyboard: false,
             points_per_mm: 5.197,
         }
+    }
+}
+
+impl Device {
+    /// The devices a job can name. Sizes and safe areas are iPadOS's; the
+    /// keyboard heights other than `pro13`'s are estimates.
+    pub(crate) fn named(name: &str) -> Option<Self> {
+        let pro13 = Self::default();
+        let size = |width, height, keyboard| Self {
+            width,
+            height,
+            keyboard,
+            ..Self::default()
+        };
+        let device = match name {
+            "pro13" => pro13,
+            // The same iPad with a hardware keyboard.
+            "pro13-keys" => Self {
+                hardware_keyboard: true,
+                ..pro13
+            },
+            "pro13-portrait" => size(1032.0, 1376.0, 340.0),
+            "pro11" => size(1210.0, 834.0, 398.0),
+            "pro11-portrait" => size(834.0, 1210.0, 313.0),
+            "mini" => Self {
+                points_per_mm: 6.417,
+                ..size(1133.0, 744.0, 380.0)
+            },
+            "mini-portrait" => Self {
+                points_per_mm: 6.417,
+                ..size(744.0, 1133.0, 300.0)
+            },
+            _ => return None,
+        };
+        Some(Self {
+            name: name.into(),
+            ..device
+        })
     }
 }
 
@@ -70,7 +115,8 @@ fn failed(what: &str, error: impl std::fmt::Display) -> crate::Error {
 /// A drawn control: what a touch at its visible part reaches.
 #[derive(Clone, Debug, serde::Serialize)]
 pub(crate) struct Control {
-    /// The app's debug selector; a practised user knows what it does.
+    /// The app's debug selector, else the element's own id (a tab's body, a
+    /// host's title); a practised user knows what it does.
     pub(crate) name: String,
     /// The visible part, points.
     #[serde(serialize_with = "as_rect")]
@@ -87,6 +133,48 @@ fn as_rect<S: serde::Serializer>(b: &Bounds<Pixels>, s: S) -> Result<S::Ok, S::E
 pub(crate) struct Look {
     pub(crate) texts: Vec<SeenText>,
     pub(crate) controls: Vec<Control>,
+    /// Status dots and other small coloured marks without words.
+    pub(crate) marks: Vec<SeenMark>,
+}
+
+/// What a person can call a control by: its selector, else its last id.
+fn name_of(target: &gpui::DrawnTarget) -> Option<String> {
+    let id = || target.element.as_ref()?.last().map(ToString::to_string);
+    target.selector.clone().or_else(id)
+}
+
+/// The folder of one run; the next run must not find its layouts.
+struct Folder(PathBuf);
+
+impl Folder {
+    fn new() -> crate::Result<Self> {
+        static RUNS: AtomicUsize = AtomicUsize::new(0);
+        let run = RUNS.fetch_add(1, Ordering::Relaxed);
+        // Memory, where there is some: the app syncs every layout to disk.
+        let memory = PathBuf::from("/dev/shm");
+        let base = if memory.is_dir() {
+            memory
+        } else {
+            std::env::temp_dir()
+        };
+        let path = base.join(format!("yebisu-ux-{}-{run}", std::process::id()));
+        std::fs::create_dir_all(&path)?;
+        *ROOT.lock().unwrap_or_else(PoisonError::into_inner) = Some(path.clone());
+        Ok(Self(path))
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// The host and the terminals the terminal column shows now.
+fn shown(app: &Smoke) -> Option<(String, Vec<String>)> {
+    let surface = app.terminal.live.surface.as_ref()?;
+    let panes = surface.panes.iter().map(|pane| pane.pane_id.clone());
+    Some((app.terminal.reconnect.target.clone(), panes.collect()))
 }
 
 pub(crate) struct Screen {
@@ -95,12 +183,15 @@ pub(crate) struct Screen {
     pub(crate) world: World,
     text: Arc<ReadingText>,
     atlas: Arc<ReadingAtlas>,
+    /// Dropped after the app that writes into it.
+    _folder: Folder,
 }
 
 impl Screen {
     /// Launches the app with the fleet's hosts saved and open, as a launch in
     /// the morning restores them.
     pub(crate) fn boot(fleet: &FleetSpec, device: Device) -> crate::Result<Self> {
+        let folder = Folder::new()?;
         let world = World::new(fleet);
         *WORLD.lock().unwrap_or_else(PoisonError::into_inner) = Some(world.clone());
         let text = ReadingText::new(Arc::new(
@@ -149,7 +240,9 @@ impl Screen {
             world,
             text,
             atlas,
+            _folder: folder,
         };
+        screen.note();
         screen.app(|this, window, cx| {
             this.follow_lifecycle(cx);
             this.setup.apply(Ok(Reply::Hosts(saved, String::new())));
@@ -163,6 +256,33 @@ impl Screen {
             this.focus.clone().focus(window, cx);
         })?;
         Ok(screen)
+    }
+
+    /// Notes, beside the app, what it shows and which link it opened, and
+    /// wakes a picture paste, whose answer a test build waits for on a thread.
+    fn note(&mut self) {
+        let world = self.world.clone();
+        let view = self.hands.app.downgrade();
+        self.hands.cx.update(|cx| {
+            cx.spawn(async move |cx| {
+                loop {
+                    cx.background_executor().timer(NOTE).await;
+                    crate::core::paste_test_support::pump();
+                    let noted = view.update(cx, |this, _| {
+                        if let Some((host, terminals)) = shown(this) {
+                            world.shows(&host, terminals);
+                        }
+                        if let Some(status) = &this.actions.key_status {
+                            world.says(&status.text);
+                        }
+                    });
+                    if noted.is_err() {
+                        return;
+                    }
+                }
+            })
+            .detach();
+        });
     }
 
     /// Works on the root view, as an event handler of the app would.
@@ -189,6 +309,8 @@ impl Screen {
     pub(crate) fn look(&mut self) -> crate::Result<Look> {
         let (atlas, text) = (self.atlas.clone(), self.text.clone());
         let window = self.hands.window;
+        // The software keyboard is UIKit's and lies over the app.
+        let bottom = px(self.device.height - self.hands.keyboard.inset());
         let look = self.hands.cx.update_window(window, |_, window, _| {
             let glyphs = sight::glyphs(window.drawn_scene(), window.scale_factor(), &atlas, &text);
             let mut controls = Vec::new();
@@ -196,19 +318,25 @@ impl Screen {
                 let Some(target) = window.drawn_target(hitbox.id) else {
                     continue;
                 };
-                let Some(name) = target.selector.clone() else {
+                let Some(name) = name_of(target) else {
                     continue;
                 };
-                let at = hitbox.bounds.intersect(&hitbox.content_mask.bounds);
+                let mut at = hitbox.bounds.intersect(&hitbox.content_mask.bounds);
+                at.size.height = at.size.height.min(bottom - at.origin.y);
                 // Covered controls are not there for a finger.
                 let open = !at.is_empty() && window.drawn_hits_at(at.center()).contains(&hitbox.id);
                 if (target.click || target.press) && open {
                     controls.push(Control { name, at });
                 }
             }
+            let mut texts = sight::runs(glyphs, 0.5);
+            texts.retain(|text| text.bounds.center().y < bottom);
+            let mut marks = sight::marks(window.drawn_scene(), window.scale_factor());
+            marks.retain(|mark| mark.at.center().y < bottom);
             Look {
-                texts: sight::runs(glyphs, 0.5),
+                texts,
                 controls,
+                marks,
             }
         });
         look.map_err(|e| failed("look", e))
@@ -221,7 +349,7 @@ impl Screen {
             window.drawn_hits_at(at).iter().find_map(|id| {
                 let target = window.drawn_target(*id)?;
                 (target.click || target.press)
-                    .then(|| target.selector.clone())
+                    .then(|| name_of(target))
                     .flatten()
             })
         });

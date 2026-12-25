@@ -243,7 +243,7 @@ impl Smoke {
             self.shell.shortcuts.status_detail_open = None;
         }
         let show_details = self.shell.shortcuts.status_detail_open.is_some();
-        let shortcuts_selected = self.actions.palette.is_open();
+        let shortcuts_selected = self.actions.palette.is_open() && !self.finder_open();
         Some(
             div()
                 .id("shell-status-bar")

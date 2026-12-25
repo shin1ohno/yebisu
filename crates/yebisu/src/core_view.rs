@@ -319,6 +319,11 @@ impl Smoke {
                 .core
                 .as_ref()
                 .ok_or_else(|| crate::Error::Ssh("Herdr 2 is not connected".into()))?;
+            // An agent was named where its row was opened; anything else ends
+            // the way to it.
+            if !matches!(command, Command::FocusAddress(_)) {
+                this.shell.advance.asks_for(None);
+            }
             core.invalidate_input();
             this.terminal.input.detach();
             this.handoff.cancel();
@@ -425,7 +430,9 @@ impl TerminalView {
                 crate::core::workspace_root()
             }
         };
-        #[cfg(not(target_os = "ios"))]
+        #[cfg(all(test, ux_lab))]
+        let root = crate::ux_lab::root();
+        #[cfg(not(any(target_os = "ios", all(test, ux_lab))))]
         let root = None;
         let host = target.host.clone();
         let name = target.name.clone();

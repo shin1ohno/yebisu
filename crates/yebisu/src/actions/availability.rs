@@ -1,5 +1,8 @@
 use super::{catalog_context_available, core_action, local, rename};
-use crate::{board::snapshot, core::SessionInfo, terminal_view::TerminalView, text_scale::Step};
+use crate::{
+    board::snapshot, core::SessionInfo, shell::advance::keys::is_agent_command,
+    terminal_view::TerminalView, text_scale::Step,
+};
 use sheprd_commands::Command;
 use std::fmt;
 
@@ -22,6 +25,7 @@ pub(crate) enum UnavailableReason {
     AlreadyFocused,
     ForcedSidebar,
     Rename(&'static str),
+    Agent(&'static str),
 }
 
 impl fmt::Display for UnavailableReason {
@@ -46,7 +50,7 @@ impl fmt::Display for UnavailableReason {
             Self::WrongOrientation => "No pane in that direction",
             Self::AlreadyFocused => "That pane is already focused",
             Self::ForcedSidebar => crate::shell::rail::WINDOW_TOO_NARROW,
-            Self::Rename(reason) => reason,
+            Self::Rename(reason) | Self::Agent(reason) => reason,
         })
     }
 }
@@ -67,7 +71,7 @@ pub(super) fn evaluate(
     if terminal.core_mode && core.is_none() {
         return Err(R::CoreSession);
     }
-    if local(command) {
+    if local(command) || is_agent_command(command) {
         return Ok(());
     }
     if terminal.core_mode && matches!(command, Command::Find | Command::Workspace) {

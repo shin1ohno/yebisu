@@ -4,17 +4,19 @@
 //! herdr-core reports that an agent is blocked, not what its choices are. A
 //! thread of its own attaches as an observer (which never resizes the
 //! program), reads one screen and lets go. An answer attaches once more,
-//! compares the screen with the one the user read, and only then types: an
-//! agent that asks something else by now gets nothing.
+//! compares the question with the one the user read, and only then types: an
+//! agent that asks something else by now gets nothing. After typing it looks
+//! whether the question went away, so that "sent" never hides an agent that
+//! still waits.
 //!
-//! Terminal text is untrusted: it is cut to `LINES` lines of `COLUMNS`
-//! characters without control characters, and a choice is only ever sent as
-//! the key its own line names.
-use super::status::StatusMailbox;
+//! Terminal text is untrusted: rows are bounded and free of control
+//! characters, `parse` offers only keys that a real prompt at the bottom of
+//! the screen names, and a key is only ever sent for a choice of the
+//! question it came with.
+use super::{screen::Screen, status::StatusMailbox};
 use crate::live::Live;
-use sheprd_backend::{
-    Backend as _, FrameData, Role, Size, SurfaceUpdate, Terminal as _, TerminalId,
-};
+use gpui::{KeyDownEvent, Keystroke, Modifiers};
+use sheprd_backend::{Backend as _, FrameData, Role, Size, Terminal as _, TerminalId};
 use sheprd_client::{protocol::ClientPaneInputEvent, text::safe_text};
 use sheprd_core_client::{CoreBackend, CoreTerminal, wire::StatusState};
 use std::{
@@ -26,30 +28,33 @@ use std::{
     time::{Duration, Instant},
 };
 
-const LINES: usize = 14;
-const COLUMNS: usize = 160;
-const CHOICES: usize = 9;
+mod parse;
+pub(crate) use parse::{Ask, Choice, Press, Shown, names_a_tool, parse as parse_screen};
+
+/// The most characters read of one row, or of one wrapped line.
+const COLUMNS: usize = 1000;
+/// `SOFT_WRAP` of a row's last cell: the terminal wrapped the line there.
+const WRAPPED: u16 = 1 << 9;
 /// How often the thread looks for agents that began to wait.
 const LOOK: Duration = Duration::from_millis(100);
 /// A question on screen is read again this often; one per look.
 const REFRESH: Duration = Duration::from_secs(3);
 /// The longest wait for a terminal's first screen.
-const PAINT: Duration = Duration::from_secs(3);
+pub(super) const PAINT: Duration = Duration::from_secs(3);
+/// A screen is complete when nothing came for this long.
+const QUIET: Duration = Duration::from_millis(40);
+/// How long a screen that never rests is followed.
+const RESTLESS: Duration = Duration::from_millis(400);
+/// How long a typed key may take to change the screen.
+const EFFECT: Duration = Duration::from_millis(1500);
+/// An agent still reported as waiting this long after an answer asks again:
+/// two status polls have passed.
+const STILL: Duration = Duration::from_millis(2500);
 
-/// One answer the terminal offers: the key to press and its words.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Choice {
-    pub(crate) key: String,
-    pub(crate) label: String,
-}
-
-/// A question as its terminal shows it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Ask {
-    /// The last lines above the choices, without blank ones.
-    pub(crate) lines: Vec<String>,
-    pub(crate) choices: Vec<Choice>,
-}
+const CHANGED: &str = "The question changed; read it again";
+const NOTHING: &str = "The key was typed, but the question is still there";
+const NO_ECHO: &str = "The prompt did not take the key; open the agent";
+const NOT_SENT: &str = "The connection was too slow; nothing was typed";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Sent {
@@ -58,176 +63,335 @@ pub(crate) enum Sent {
     Refused(String),
 }
 
+/// How far an answer got, and the question it was for.
+struct Answer {
+    sent: Sent,
+    to: Ask,
+    at: Instant,
+}
+
 #[derive(Default)]
-struct Slots {
-    asks: BTreeMap<String, (Ask, Instant)>,
-    sent: BTreeMap<String, Sent>,
+struct Slot {
+    ask: Option<(Ask, Instant)>,
+    answer: Option<Answer>,
 }
 
 /// The questions of one session, latest state only.
 #[derive(Clone, Default)]
-pub(crate) struct Asks(Arc<Mutex<Slots>>);
+pub(crate) struct Asks(Arc<Mutex<BTreeMap<String, Slot>>>);
 
 impl Asks {
-    fn lock(&self) -> MutexGuard<'_, Slots> {
+    fn lock(&self) -> MutexGuard<'_, BTreeMap<String, Slot>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     pub(crate) fn get(&self, address: &str) -> Option<Ask> {
-        self.lock().asks.get(address).map(|(ask, _)| ask.clone())
+        let slots = self.lock();
+        slots.get(address)?.ask.as_ref().map(|(ask, _)| ask.clone())
     }
 
     pub(crate) fn sent(&self, address: &str) -> Option<Sent> {
-        self.lock().sent.get(address).cloned()
+        let slots = self.lock();
+        slots.get(address)?.answer.as_ref().map(|a| a.sent.clone())
     }
 
-    /// Types `key` for the question the user read, on a thread of its own.
+    /// Notes a screen just read; whether anything a card shows changed.
+    fn note(&self, address: &str, ask: Ask, now: Instant) -> bool {
+        let mut slots = self.lock();
+        let slot = slots.entry(address.to_owned()).or_default();
+        // Answered, and it waits again: with another question, or with the
+        // same one for so long that the answer cannot be on its way.
+        let again = slot.answer.as_ref().is_some_and(|answer| {
+            answer.sent == Sent::Delivered
+                && (now.saturating_duration_since(answer.at) >= STILL
+                    || (!ask.choices.is_empty() && !ask.same(&answer.to)))
+        });
+        if again {
+            slot.answer = None;
+        }
+        let known = slot.ask.replace((ask.clone(), now));
+        again || known.is_none_or(|(known, _)| known != ask)
+    }
+
+    /// The terminal to read next: one never read, then one answered a moment
+    /// ago, then the one read longest ago. Forgets who waits no more.
+    fn next(&self, blocked: &[String], now: Instant) -> Option<String> {
+        let mut slots = self.lock();
+        slots.retain(|address, slot| {
+            let sending = slot
+                .answer
+                .as_ref()
+                .is_some_and(|a| a.sent == Sent::Sending);
+            sending || blocked.contains(address)
+        });
+        let read = |address: &String| slots.get(address)?.ask.as_ref().map(|(_, at)| *at);
+        if let Some(unread) = blocked.iter().find(|address| read(address).is_none()) {
+            return Some(unread.clone());
+        }
+        let due = |address: &&String| {
+            let after = |at: Instant| now.saturating_duration_since(at);
+            let answer = slots.get(*address).and_then(|slot| slot.answer.as_ref());
+            let every = match answer.map(|answer| &answer.sent) {
+                Some(Sent::Sending) => return false,
+                Some(Sent::Delivered) => LOOK * 3,
+                _ => REFRESH,
+            };
+            read(address).is_some_and(|at| after(at) >= every)
+        };
+        let oldest = blocked
+            .iter()
+            .filter(due)
+            .min_by_key(|address| read(address));
+        oldest.cloned()
+    }
+
+    fn settle(&self, address: &str, sent: Sent) {
+        if let Some(answer) = self.lock().get_mut(address).and_then(|s| s.answer.as_mut()) {
+            answer.sent = sent;
+            answer.at = Instant::now();
+        }
+    }
+
+    /// Types `choice` for the question the user read, on a thread of its own.
+    /// A second tap while one is on its way does nothing.
     pub(super) fn answer(
         &self,
         backend: CoreBackend,
         inbox: Arc<Mutex<Live>>,
         address: String,
-        (read, key): (Ask, String),
+        (read, choice): (Ask, Choice),
     ) -> std::io::Result<()> {
-        if self.lock().sent.get(&address) == Some(&Sent::Sending) {
-            return Ok(());
+        {
+            let mut slots = self.lock();
+            let slot = slots.entry(address.clone()).or_default();
+            if slot
+                .answer
+                .as_ref()
+                .is_some_and(|a| a.sent == Sent::Sending)
+            {
+                return Ok(());
+            }
+            slot.answer = Some(Answer {
+                sent: Sent::Sending,
+                to: read.clone(),
+                at: Instant::now(),
+            });
         }
-        self.lock().sent.insert(address.clone(), Sent::Sending);
         let asks = self.clone();
-        std::thread::Builder::new()
+        let failed = (self.clone(), address.clone());
+        let typing = std::thread::Builder::new()
             .name("yebisu-core-answer".into())
             .spawn(move || {
-                let sent = match type_answer(&backend, &address, &read, &key) {
-                    Ok(None) => Sent::Delivered,
-                    Ok(Some(now)) => {
-                        let slot = (now, Instant::now());
-                        asks.lock().asks.insert(address.clone(), slot);
-                        Sent::Refused("The question changed; read it again".into())
-                    }
-                    Err(error) => Sent::Refused(error.to_string()),
+                let delivered = || {
+                    asks.settle(&address, Sent::Delivered);
+                    mark(&inbox);
                 };
-                asks.lock().sent.insert(address, sent);
+                let why = match type_answer(&backend, &address, (&read, &choice), delivered) {
+                    Ok(Typed::Done) => return,
+                    Ok(Typed::Changed(now)) => {
+                        asks.note(&address, now, Instant::now());
+                        CHANGED.to_owned()
+                    }
+                    Ok(Typed::Not(why)) => why.to_owned(),
+                    // A refusal carries the host's own words.
+                    Err(error) => safe_text(&error.to_string(), 160),
+                };
+                asks.settle(&address, Sent::Refused(why));
                 mark(&inbox);
-            })
-            .map(drop)
+            });
+        if let Err(error) = &typing {
+            let (asks, address) = failed;
+            asks.settle(&address, Sent::Refused(error.to_string()));
+        }
+        typing.map(drop)
     }
 }
 
-fn mark(inbox: &Mutex<Live>) {
+pub(super) fn mark(inbox: &Mutex<Live>) {
     if let Ok(mut live) = inbox.lock() {
         live.dirty = true;
     }
 }
 
-fn attach(backend: &CoreBackend, address: &str, role: Role) -> crate::Result<CoreTerminal> {
-    // Its own size, so that the program is never made to draw again.
+pub(super) fn attach(
+    backend: &CoreBackend,
+    address: &str,
+    role: Role,
+) -> crate::Result<CoreTerminal> {
+    // Its own size, so that the program is never made to draw again, and
+    // only its screen: the 10,000 lines above it are not part of a question.
     let terminal = backend.core().get(address)?;
     let size = Size::new(terminal.cols.max(1), terminal.rows.max(1))?;
+    let backend = backend.clone().with_attach_history(0);
     Ok(backend.attach(&TerminalId::new(address)?, size, role)?)
 }
 
-fn read(terminal: &mut CoreTerminal) -> crate::Result<Option<Ask>> {
+/// Follows the terminal until its screen rests, at most `limit` for the
+/// first one. `None` when nothing was drawn.
+fn follow(
+    terminal: &mut CoreTerminal,
+    screen: &mut Screen,
+    limit: Duration,
+) -> crate::Result<Option<Ask>> {
     let start = Instant::now();
-    while start.elapsed() < PAINT {
-        for update in terminal.next(Duration::from_millis(50))? {
-            if let SurfaceUpdate::Frame(frame) = update {
-                return Ok(Some(parse(&rows(&frame))));
-            }
+    let mut drawn: Option<Instant> = None;
+    loop {
+        let wait = if drawn.is_some() { QUIET } else { LOOK };
+        let updates = terminal.next(wait)?;
+        let quiet = updates.is_empty();
+        for update in updates {
+            screen.apply(update);
+        }
+        match drawn {
+            _ if screen.ended => return Ok(None),
+            Some(first) if quiet || first.elapsed() >= RESTLESS => break,
+            None if screen.frame.is_some() => drawn = Some(Instant::now()),
+            None if start.elapsed() >= limit => return Ok(None),
+            _ => {}
         }
     }
-    Ok(None)
+    Ok(screen.frame.as_ref().map(ask))
 }
 
-/// `Ok(None)` when the key was typed; `Ok(Some(ask))` when the terminal asks
-/// something else now and nothing was typed.
+enum Typed {
+    Done,
+    /// The terminal asks something else now; nothing was typed.
+    Changed(Ask),
+    Not(&'static str),
+}
+
+/// Writes one event; false when it certainly did not leave this device.
+fn write(terminal: &mut CoreTerminal, event: &ClientPaneInputEvent) -> crate::Result<bool> {
+    let Some(gate) = terminal.input_gated(event)? else {
+        return Ok(false);
+    };
+    let start = Instant::now();
+    while !gate.is_finished() && start.elapsed() < PAINT {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    // Too late to be meant: a key that is still queued must not go out later.
+    Ok(gate.cancel() != sheprd_core_client::Delivery::Dropped)
+}
+
+fn key(name: &str) -> Option<ClientPaneInputEvent> {
+    let event = KeyDownEvent {
+        keystroke: Keystroke {
+            key: name.into(),
+            modifiers: Modifiers::default(),
+            key_char: None,
+        },
+        is_held: false,
+        prefer_character_input: false,
+    };
+    crate::terminal::key_input(&event, true)
+}
+
+/// Types the answer when the terminal still asks what the user read, calls
+/// `delivered`, and then looks whether the question went away.
 fn type_answer(
     backend: &CoreBackend,
     address: &str,
-    expected: &Ask,
-    key: &str,
-) -> crate::Result<Option<Ask>> {
+    (read, choice): (&Ask, &Choice),
+    delivered: impl Fn(),
+) -> crate::Result<Typed> {
     let mut terminal = attach(backend, address, Role::Active)?;
-    let now = read(&mut terminal)?.ok_or(crate::Error::CoreState)?;
-    if now != *expected {
-        return Ok(Some(now));
+    let mut screen = Screen::default();
+    let now = follow(&mut terminal, &mut screen, PAINT)?.ok_or(crate::Error::CoreState)?;
+    if !read.same(&now) {
+        return Ok(Typed::Changed(now));
     }
-    let typed = terminal.input_gated(&ClientPaneInputEvent::TextCommit(key.to_owned()))?;
-    if let Some(gate) = typed {
-        let start = Instant::now();
-        while !gate.is_finished() && start.elapsed() < PAINT {
-            std::thread::sleep(Duration::from_millis(5));
+    let text = || Some(ClientPaneInputEvent::TextCommit(choice.key.clone()));
+    let event = match choice.press {
+        Press::Key | Press::Line => text(),
+        Press::Return => key("enter"),
+        Press::Escape => key("escape"),
+    };
+    let before = whole(&screen);
+    let event = event.ok_or(crate::Error::CoreState)?;
+    if !write(&mut terminal, &event)? {
+        return Ok(Typed::Not(NOT_SENT));
+    }
+    if choice.press == Press::Line {
+        // Return goes only into the prompt that shows the typed key and
+        // nothing else new: a program that takes a single key has gone on,
+        // and Return would answer whatever it asks next.
+        let echoed = format!("{before}{}", choice.key);
+        if !changes(&mut terminal, &mut screen, |now| whole(now) != before)? {
+            return Ok(Typed::Not(NO_ECHO));
+        }
+        if whole(&screen) == echoed {
+            let enter = key("enter").ok_or(crate::Error::CoreState)?;
+            if !write(&mut terminal, &enter)? {
+                return Ok(Typed::Not(NOT_SENT));
+            }
         }
     }
-    Ok(None)
+    delivered();
+    let gone = |now: &Screen| now.frame.as_ref().is_none_or(|f| !ask(f).same(read));
+    match changes(&mut terminal, &mut screen, gone) {
+        Ok(false) => Ok(Typed::Not(NOTHING)),
+        // The key was written; what the link did after that is not its fault.
+        Ok(true) | Err(_) => Ok(Typed::Done),
+    }
 }
 
-/// The rows of a frame as text; the second half of a wide cell is skipped.
-fn rows(frame: &FrameData) -> Vec<String> {
+/// Follows the terminal until `done`, at most `EFFECT` long.
+fn changes(
+    terminal: &mut CoreTerminal,
+    screen: &mut Screen,
+    done: impl Fn(&Screen) -> bool,
+) -> crate::Result<bool> {
+    let start = Instant::now();
+    while start.elapsed() < EFFECT {
+        for update in terminal.next(QUIET)? {
+            screen.apply(update);
+        }
+        if screen.ended || done(screen) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Every character of the screen, without white space.
+fn whole(screen: &Screen) -> String {
+    let rows = screen.frame.as_ref().map(rows).unwrap_or_default();
+    let text = rows.iter().flat_map(|row| row.chars());
+    text.filter(|c| !c.is_whitespace()).collect()
+}
+
+fn ask(frame: &FrameData) -> Ask {
+    parse::parse(&rows(frame), usize::from(frame.width))
+}
+
+/// The lines of a frame as text: rows the terminal wrapped are one line, and
+/// the second half of a wide cell is skipped.
+pub(super) fn rows(frame: &FrameData) -> Vec<String> {
     let width = usize::from(frame.width).max(1);
-    frame
-        .cells
-        .chunks(width)
-        .map(|row| {
-            let text: String = row
-                .iter()
-                .filter(|cell| !cell.skip)
-                .map(|cell| {
-                    if cell.symbol.is_empty() {
-                        " "
-                    } else {
-                        &cell.symbol
-                    }
-                })
-                .collect();
-            safe_text(&text, COLUMNS).trim_end().to_owned()
-        })
-        .collect()
-}
-
-/// `❯ 1. Yes`, `  2) No`: the number and the words after it.
-fn choice(line: &str) -> Option<Choice> {
-    let text = line.trim_start_matches(|c: char| c.is_whitespace() || "❯>›│•".contains(c));
-    let digits = text.chars().take_while(char::is_ascii_digit).count();
-    let label = text.get(digits..)?;
-    let label = label
-        .strip_prefix(". ")
-        .or_else(|| label.strip_prefix(") "))?;
-    let label = label.trim_end_matches(|c: char| c.is_whitespace() || c == '│');
-    (digits == 1 && !label.is_empty()).then(|| Choice {
-        key: text[..digits].to_owned(),
-        label: label.to_owned(),
-    })
-}
-
-/// The last block of choices numbered from 1 on the screen, and the lines
-/// above it.
-pub(crate) fn parse(rows: &[String]) -> Ask {
-    let mut start = rows.len();
-    let mut choices: Vec<Choice> = Vec::new();
-    for (index, row) in rows.iter().enumerate() {
-        let Some(found) = choice(row) else { continue };
-        if found.key == "1" {
-            choices.clear();
-            start = index;
+    let mut lines: Vec<String> = Vec::new();
+    let mut wrapped = false;
+    for row in frame.cells.chunks(width) {
+        let cells = row.iter().filter(|cell| !cell.skip);
+        let text: String = cells
+            .map(|cell| match cell.symbol.as_str() {
+                "" => " ",
+                symbol => symbol,
+            })
+            .collect();
+        let text = safe_text(&text, COLUMNS);
+        match lines
+            .last_mut()
+            .filter(|line| wrapped && line.len() < COLUMNS)
+        {
+            Some(line) => line.push_str(&text),
+            None => lines.push(text),
         }
-        if found.key == (choices.len() + 1).to_string() && choices.len() < CHOICES {
-            choices.push(found);
-        }
+        wrapped = row.last().is_some_and(|cell| cell.modifier & WRAPPED != 0);
     }
-    if choices.len() < 2 {
-        choices.clear();
-        start = rows.len();
+    for line in &mut lines {
+        line.truncate(line.trim_end().len());
     }
-    let lines: Vec<String> = rows[..start]
-        .iter()
-        .map(|row| row.trim().to_owned())
-        .filter(|row| !row.is_empty())
-        .collect();
-    let skip = lines.len().saturating_sub(LINES);
-    Ask {
-        lines: lines[skip..].to_vec(),
-        choices,
-    }
+    lines
 }
 
 /// Reads the questions of the agents `statuses` reports as blocked, until
@@ -242,46 +406,26 @@ pub(super) fn start(
 ) -> std::io::Result<()> {
     let look = move || {
         while !stop.load(Ordering::Acquire) {
-            let blocked: Vec<String> = statuses
-                .latest()
-                .unwrap_or_default()
-                .into_iter()
-                .filter(|s| {
-                    s.status
-                        .as_ref()
-                        .is_some_and(|s| s.state == StatusState::Blocked)
-                })
-                .map(|s| s.address)
-                .collect();
-            let next = {
-                let mut slots = asks.lock();
-                slots.asks.retain(|address, _| blocked.contains(address));
-                slots.sent.retain(|address, _| blocked.contains(address));
-                let known = |a: &&String| slots.asks.contains_key(a.as_str());
-                blocked.iter().find(|a| !known(a)).cloned().or_else(|| {
-                    let due = |at: &Instant| at.elapsed() >= REFRESH;
-                    let old = slots.asks.iter().filter(|(_, (_, at))| due(at));
-                    old.min_by_key(|(_, (_, at))| *at).map(|(a, _)| a.clone())
-                })
+            let blocked = |status: &sheprd_core_client::CoreStatus| {
+                let state = status.status.as_ref().map(|status| status.state);
+                state == Some(StatusState::Blocked)
             };
-            let Some(address) = next else {
+            let listed = statuses.latest().unwrap_or_default().into_iter();
+            let waiting: Vec<String> = listed.filter(blocked).map(|s| s.address).collect();
+            let Some(address) = asks.next(&waiting, Instant::now()) else {
                 std::thread::sleep(LOOK);
                 continue;
             };
-            let ask = attach(&backend, &address, Role::Observer).and_then(|mut t| read(&mut t));
-            let changed = match ask {
+            let read = attach(&backend, &address, Role::Observer)
+                .and_then(|mut terminal| follow(&mut terminal, &mut Screen::default(), PAINT));
+            match read {
                 Ok(Some(ask)) => {
-                    let slot = (ask.clone(), Instant::now());
-                    asks.lock().asks.insert(address, slot).map(|(old, _)| old) != Some(ask)
+                    if asks.note(&address, ask, Instant::now()) {
+                        mark(&inbox);
+                    }
                 }
                 // It ended or was answered meanwhile; the next list says so.
-                Ok(None) | Err(_) => {
-                    std::thread::sleep(LOOK);
-                    false
-                }
-            };
-            if changed {
-                mark(&inbox);
+                Ok(None) | Err(_) => std::thread::sleep(LOOK),
             }
         }
     };
@@ -296,18 +440,21 @@ impl super::Session {
     pub(crate) fn ask(&self, address: &str) -> Option<Ask> {
         self.asks.get(address)
     }
+
     /// How far the last answer to `address` got.
     pub(crate) fn answered(&self, address: &str) -> Option<Sent> {
         self.asks.sent(address)
     }
-    /// Answers the question the user read at `address` with `key`.
+
+    /// Answers the question the user read at `address` with its choice `key`.
     pub(crate) fn answer(&self, address: &str, read: Ask, key: &str) -> crate::Result<()> {
         let backend = self.connection.get().cloned();
         let backend = backend.ok_or(crate::Error::CoreState)?;
+        let choice = read.choices.iter().find(|choice| choice.key == key);
+        let choice = choice.cloned().ok_or(crate::Error::CoreState)?;
         let address = address.to_owned();
-        let answer = (read, key.to_owned());
         self.asks
-            .answer(backend, self.inbox.clone(), address, answer)?;
+            .answer(backend, self.inbox.clone(), address, (read, choice))?;
         Ok(())
     }
 }
