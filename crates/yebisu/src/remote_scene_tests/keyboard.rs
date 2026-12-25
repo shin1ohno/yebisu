@@ -297,7 +297,18 @@ fn the_software_keyboard_follows_the_field_and_the_hand() -> Outcome {
     };
     stage.act(|this, window, cx| this.set_around(up, window, cx));
     assert!(takes_text(&mut stage));
+    // It is away for a moment while it changes to a floating one.
     stage.act(|this, window, cx| this.set_around(Around::default(), window, cx));
+    stage.wait(Duration::from_millis(200));
+    let floating = Around {
+        software_keyboard: true,
+        ..Around::default()
+    };
+    stage.act(|this, window, cx| this.set_around(floating, window, cx));
+    stage.wait(Duration::from_secs(1));
+    assert!(takes_text(&mut stage));
+    stage.act(|this, window, cx| this.set_around(Around::default(), window, cx));
+    stage.wait(Duration::from_millis(600));
     assert!(!takes_text(&mut stage));
     // The size changed twice on the way and is the old one again.
     stage.show(1, 4, field(10, 10))?;

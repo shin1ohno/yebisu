@@ -41,6 +41,9 @@ use crate::shell::style::{color, tint};
 /// How long a size must stay the same before the host is asked for it.
 const CALM: Duration = Duration::from_millis(150);
 
+/// A software keyboard that is away for this long was put away.
+const KEYBOARD_GONE: Duration = Duration::from_millis(500);
+
 /// The language yebisu speaks; the host's windows speak it too.
 const LOCALE: &str = "en-US";
 
@@ -110,6 +113,8 @@ pub(crate) struct RemoteSurface {
     repeat: Option<Task<()>>,
     /// What the keyboard was last asked for.
     keyboard_wanted: bool,
+    /// Runs while the keyboard is away without a known reason.
+    keyboard_gone: Option<Task<()>>,
     pointer: pointer::Pointer,
     ime: ime::Composition,
     notice: notice::Notice,
@@ -156,6 +161,7 @@ impl RemoteSurface {
             down: Vec::new(),
             repeat: None,
             keyboard_wanted: false,
+            keyboard_gone: None,
             pointer: pointer::Pointer::default(),
             ime: ime::Composition::default(),
             notice: notice::Notice::default(),
@@ -167,7 +173,7 @@ impl RemoteSurface {
     pub(crate) fn set_around(
         &mut self,
         around: Around,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
         if self.around == around {
@@ -175,19 +181,33 @@ impl RemoteSurface {
         }
         let gone = self.around.software_keyboard && !around.software_keyboard;
         self.around = around;
-        // The person put it away with its own key. Where the app or the system
-        // took it, the surface has lost the focus, the window or the field.
-        if gone
-            && !around.hardware_keyboard
+        if around.software_keyboard {
+            self.keyboard_gone = None;
+        } else if gone && self.misses_keyboard(window) {
+            // It also goes for a moment when it is split or begins to float.
+            self.keyboard_gone = Some(cx.spawn_in(window, async move |weak, cx| {
+                cx.background_executor().timer(KEYBOARD_GONE).await;
+                let _closed = weak.update_in(cx, |this, window, cx| {
+                    if this.misses_keyboard(window) {
+                        this.keys.keyboard_dismissed();
+                        this.keyboard_wanted = this.takes_text();
+                        cx.notify();
+                    }
+                });
+            }));
+        }
+        true
+    }
+
+    /// The software keyboard is away although nothing here wants that: then the
+    /// person put it away with its own key. Where the app or the system took it,
+    /// the surface has lost the focus, the window or the field.
+    fn misses_keyboard(&self, window: &Window) -> bool {
+        !self.around.software_keyboard
+            && !self.around.hardware_keyboard
             && window.is_window_active()
             && self.focus.is_focused(window)
             && self.keyboard_wanted
-        {
-            self.keys.keyboard_dismissed();
-            self.keyboard_wanted = self.takes_text();
-            cx.notify();
-        }
-        true
     }
 
     /// Puts the picture where there is room, and tells the host its size once it

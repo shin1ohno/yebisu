@@ -5,7 +5,7 @@ use super::{
     support::{self, Outcome},
 };
 use crate::{
-    remote_scene::{Around, Dial, SurfaceEvent, dial::fault_of},
+    remote_scene::{Around, Dial, RemoteSurface, SurfaceEvent, dial::fault_of},
     shell::style::tint,
 };
 use gpui::{ClipboardItem, CursorStyle};
@@ -101,9 +101,8 @@ fn a_host_without_the_program_says_so_and_waits_for_the_person() -> Outcome {
     let (dial, hosts) = failing(vec![missing]);
     let mut app = app();
     app.executor().allow_parking();
-    let (surface, cx) = app.add_window_view(|_, cx| {
-        crate::remote_scene::RemoteSurface::new("a host", dial, support::quick(), cx)
-    });
+    let (surface, cx) =
+        app.add_window_view(|_, cx| RemoteSurface::new("a host", dial, support::quick(), cx));
     let end = std::time::Instant::now() + support::PATIENCE;
     while surface.read_with(cx, |this, _| this.status) != Status::Failed(Fault::NotInstalled) {
         cx.run_until_parked();
@@ -344,5 +343,32 @@ fn closing_ends_the_link_and_the_textures() -> Outcome {
         stage.read(|this| (this.store.len(), this.link.is_none())),
         (0, true)
     );
+    Ok(())
+}
+
+/// A window too small for a picture asks no host for one, and says why.
+#[test]
+fn without_room_nobody_is_dialled() -> Outcome {
+    let (dial, hosts) = network();
+    let mut app = app();
+    app.executor().allow_parking();
+    let mut held = None;
+    let (surface, cx) = app.add_window_view(|_, cx| {
+        let mut surface = RemoteSurface::new("a host", dial, support::quick(), cx);
+        held = surface.dial.take();
+        surface
+    });
+    cx.simulate_resize(gpui::size(gpui::px(100.0), gpui::px(700.0)));
+    surface.update(cx, |this, cx| {
+        this.fit = None;
+        this.dial = held;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let trouble = surface.read_with(cx, |this, _| this.trouble());
+    assert!(trouble.is_some_and(|(words, again)| words.contains("no room") && !again));
+    assert!(hosts.try_recv().is_err());
+    cx.simulate_resize(gpui::size(gpui::px(900.0), gpui::px(700.0)));
+    support::arrival(&hosts)?;
     Ok(())
 }

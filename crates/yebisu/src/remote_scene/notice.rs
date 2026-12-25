@@ -169,6 +169,9 @@ impl RemoteSurface {
         if self.screen.is_live() {
             return None;
         }
+        if self.fit.is_none() {
+            return Some(("There is no room for the host's window here.".into(), false));
+        }
         let again = matches!(self.status, Status::Waiting { .. } | Status::Failed(_));
         let words = match self.status {
             Status::Online | Status::Stalled { .. } => {
