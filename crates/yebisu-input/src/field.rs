@@ -4,23 +4,50 @@ use std::{borrow::Cow, ops::Range};
 
 use crate::{
     core::{Core, Out},
-    document::{Document, Step},
+    document::Step,
     effect::{Effect, FieldEvent, Why},
     key::{Mods, Stroke},
     outbox::refuse,
     world::{Accept, FieldId},
 };
 
+/// What a field made of a text. Unless it is `Whole`, the text at the cursor
+/// is not what UIKit takes it to be, and UIKit has to be told.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Taken {
+    /// The field has the text as it was given.
+    Whole,
+    /// It has another one: a plain digit for a wide one, `1` for `1k`.
+    Changed,
+    /// It has nothing of it.
+    Refused,
+}
+
 impl<T: Clone + PartialEq> Core<T> {
     /// The clipboard's text, for the field that asked with `FieldEvent::Paste`.
+    /// It goes in as a whole or not at all, but for the line end that a
+    /// copied line often has.
     pub fn paste_text<C>(&mut self, id: FieldId, text: &str) -> Out<T, C> {
         let mut out = Vec::new();
+        let line = text.trim_end_matches(ends_line);
+        let half = self.as_taken(id, line);
+        let mut text = &*half;
+        if self.wants_digits(id) {
+            text = text.trim();
+            let number = !text.is_empty() && text.chars().all(|char| char.is_ascii_digit());
+            if !number && !line.is_empty() {
+                refuse(Why::FieldRefused, &mut out);
+                return out;
+            }
+        }
         self.edited_syllable();
         self.insert_in_field(id, None, text, &mut out);
         self.ask(&mut out);
         out
     }
 
+    /// `try_insert`, for a caller that has nothing to tell UIKit itself. In
+    /// Korean the next key would take back what the field does not have.
     pub(crate) fn insert_in_field<C>(
         &mut self,
         id: FieldId,
@@ -28,51 +55,92 @@ impl<T: Clone + PartialEq> Core<T> {
         text: &str,
         out: &mut Out<T, C>,
     ) {
-        let digits: String;
-        let text = match self.world.field(id) {
-            None => {
-                refuse(Why::FieldClosed, out);
-                return;
-            }
-            Some(field) if field.accept == Accept::Digits => {
-                let half = self.as_taken(id, text);
-                digits = half.chars().filter(char::is_ascii_digit).collect();
-                if digits.trim() != half.trim() {
-                    refuse(Why::FieldRefused, out);
-                }
-                &digits
-            }
-            Some(_) => text,
-        };
-        if text.is_empty() && range.is_none() {
-            return;
+        if self.try_insert(id, range, text, out) != Taken::Whole {
+            self.edited_syllable();
         }
-        if !self.takes(id, text) {
+    }
+
+    /// Typed text takes the place of `range`, else of what is marked or
+    /// selected. Without text that is a deletion.
+    pub(crate) fn try_insert<C>(
+        &mut self,
+        id: FieldId,
+        range: Option<Range<usize>>,
+        text: &str,
+        out: &mut Out<T, C>,
+    ) -> Taken {
+        if self.world.field(id).is_none() {
+            refuse(Why::FieldClosed, out);
+            return Taken::Refused;
+        }
+        if text.is_empty() && range.is_none() {
+            return Taken::Whole;
+        }
+        let given = text;
+        let text = &*self.kept(id, given);
+        let nothing = text.is_empty() && !given.is_empty();
+        if nothing || !self.takes_at(id, range.clone(), text) {
             refuse(Why::FieldRefused, out);
-            return;
+            return Taken::Refused;
+        }
+        if is_cut(text, given) {
+            refuse(Why::FieldRefused, out);
         }
         if let Some(document) = self.document_mut(id) {
             document.insert(range, text);
             out.push(Effect::Field(id, FieldEvent::Changed));
         }
+        if text == given {
+            Taken::Whole
+        } else {
+            Taken::Changed
+        }
     }
 
-    /// Composed text takes the place of the marked text. One the field cannot
-    /// hold is refused, and the composition is over all the same.
+    /// `try_commit`, for a caller that tells UIKit in any case.
     pub(crate) fn commit_in_field<C>(&mut self, id: FieldId, text: &str, out: &mut Out<T, C>) {
-        let text = &*self.as_taken(id, text);
-        let marked = self.field(id).map_or(0, |doc| doc.marked_text().len());
-        let fits = self.fits(id, marked, text);
+        self.try_commit(id, text, out);
+    }
+
+    /// Composed text takes the place of the marked text. The composition is
+    /// over in any case: if the field cannot hold the text, it has again what
+    /// it had before. Without text the person took the composition back, and
+    /// what it had replaced stays away.
+    pub(crate) fn try_commit<C>(&mut self, id: FieldId, text: &str, out: &mut Out<T, C>) -> Taken {
+        let (Some(field), Some(document)) = (self.world.field(id), self.field(id)) else {
+            refuse(Why::FieldClosed, out);
+            return Taken::Refused;
+        };
+        let shown = document.marked_text();
+        // A job reads what the field shows, so that is what stays.
+        let last = if field.enabled { text } else { shown }.to_owned();
+        let other = last != text;
+        if last.is_empty() && shown.is_empty() {
+            if other {
+                refuse(Why::FieldRefused, out);
+                return Taken::Refused;
+            }
+            return Taken::Whole;
+        }
+        let kept = self.kept(id, &last).into_owned();
+        let holds = kept.is_empty() == last.is_empty() && self.holds(id, None, &kept);
         if let Some(document) = self.document_mut(id) {
-            if fits {
-                document.insert(None, text);
+            if holds {
+                document.insert(None, &kept);
             } else {
-                document.cancel();
+                document.give_back();
             }
             out.push(Effect::Field(id, FieldEvent::Changed));
         }
-        if !fits {
+        if !holds || other || is_cut(&kept, &last) {
             refuse(Why::FieldRefused, out);
+        }
+        if !holds || other {
+            Taken::Refused
+        } else if kept == last {
+            Taken::Whole
+        } else {
+            Taken::Changed
         }
     }
 
@@ -90,23 +158,45 @@ impl<T: Clone + PartialEq> Core<T> {
         }
     }
 
-    /// Whether the field takes `text` over its selection.
-    pub(crate) fn takes(&self, id: FieldId, text: &str) -> bool {
-        let selected = self.field(id).and_then(Document::selected_text);
-        self.fits(id, selected.map_or(0, str::len), text)
+    /// The part of typed text that the field keeps: of `1k` a port keeps `1`.
+    /// Every other field takes all of a text or nothing.
+    fn kept<'t>(&self, id: FieldId, text: &'t str) -> Cow<'t, str> {
+        let mut text = self.as_taken(id, text);
+        if self.wants_digits(id) {
+            text.to_mut().retain(|char| char.is_ascii_digit());
+        }
+        text
     }
 
-    /// Whether the field takes `text` in place of `replaced` bytes.
-    fn fits(&self, id: FieldId, replaced: usize, text: &str) -> bool {
+    /// Whether the field takes `text` over its selection.
+    pub(crate) fn takes(&self, id: FieldId, text: &str) -> bool {
+        self.takes_at(id, None, text)
+    }
+
+    /// Whether the field takes `text` over `range`, else over what is marked
+    /// or selected.
+    pub(crate) fn takes_at(&self, id: FieldId, range: Option<Range<usize>>, text: &str) -> bool {
+        let enabled = self.world.field(id).is_some_and(|field| field.enabled);
+        enabled && self.holds(id, range, text)
+    }
+
+    /// Whether `text` is of the kind the field takes, and all of its text has
+    /// room then. A name that is too long already may change and get shorter,
+    /// but not longer.
+    fn holds(&self, id: FieldId, range: Option<Range<usize>>, text: &str) -> bool {
         let (Some(field), Some(document)) = (self.world.field(id), self.field(id)) else {
             return false;
         };
-        field.enabled
-            && document.text().len() - replaced + text.len() <= field.limit
-            && match field.accept {
-                Accept::Line => !text.chars().any(char::is_control),
-                Accept::Digits => text.chars().all(|char| char.is_ascii_digit()),
-            }
+        let fits = || {
+            let mut after = document.clone();
+            after.insert(range, text);
+            after.text().len() <= field.limit.max(document.settled_text().len())
+        };
+        let kind = match field.accept {
+            Accept::Line => !text.contains(|char: char| char.is_control() || ends_line(char)),
+            Accept::Digits => text.chars().all(|char| char.is_ascii_digit()),
+        };
+        kind && fits()
     }
 
     /// A field's own keys. The same in every field.
@@ -217,4 +307,14 @@ fn half_width(text: &str) -> String {
     text.chars()
         .map(|char| half(char).unwrap_or(char))
         .collect()
+}
+
+/// Whether something was left out of `text`. A digit counts, wide or not.
+fn is_cut(kept: &str, text: &str) -> bool {
+    kept.chars().count() < text.chars().count()
+}
+
+/// The line ends of every system and of Unicode.
+fn ends_line(char: char) -> bool {
+    matches!(char, '\n'..='\r' | '\u{85}' | '\u{2028}' | '\u{2029}')
 }
