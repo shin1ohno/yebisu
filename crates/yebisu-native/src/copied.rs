@@ -16,6 +16,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
     sync::{
+        Once,
         atomic::{AtomicU64, Ordering},
         mpsc::{Receiver, RecvTimeoutError, sync_channel},
     },
@@ -23,6 +24,8 @@ use std::{
 };
 
 const POLL: Duration = Duration::from_millis(50);
+/// How the names of yebisu's folders for copies begin.
+const PREFIX: &str = "yebisu-copied-";
 
 /// The type identifiers of every item on the clipboard, and the number of the
 /// change that brought them. iPadOS asks no question for them.
@@ -85,18 +88,43 @@ impl Kept {
     fn take(file: &Path) -> Option<Self> {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let number = NEXT.fetch_add(1, Ordering::Relaxed);
-        let name = format!("yebisu-copied-{}-{number}", std::process::id());
-        let folder = std::env::temp_dir().join(name);
-        // One that an earlier run left.
-        let _ = fs::remove_dir_all(&folder);
+        let name = format!("{PREFIX}{}-{number}", std::process::id());
+        let temporary = std::env::temp_dir();
+        // The files are the person's: none stays for longer than its paste.
+        static SWEPT: Once = Once::new();
+        SWEPT.call_once(|| sweep(&temporary));
+        let folder = temporary.join(name);
         fs::create_dir(&folder).ok()?;
         let mut path = folder.join("file");
         if let Some(extension) = file.extension() {
             path.set_extension(extension);
         }
         let kept = Self { folder, path };
-        fs::rename(file, &kept.path).ok()?;
+        if fs::rename(file, &kept.path).is_err() {
+            // Another volume. A copy follows a link, which a rename does not.
+            if !fs::symlink_metadata(file).ok()?.is_file() {
+                return None;
+            }
+            fs::copy(file, &kept.path).ok()?;
+        }
         Some(kept)
+    }
+}
+
+/// Removes what earlier runs left that ended in the middle of a paste. This
+/// run has no folder yet.
+fn sweep(temporary: &Path) {
+    let Ok(entries) = fs::read_dir(temporary) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if entry
+            .file_name()
+            .as_encoded_bytes()
+            .starts_with(PREFIX.as_bytes())
+        {
+            let _ = fs::remove_dir_all(entry.path());
+        }
     }
 }
 
