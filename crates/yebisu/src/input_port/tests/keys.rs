@@ -172,6 +172,9 @@ fn uikit_edits_and_cancels_the_marked_text(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_latch_is_for_one_character_at_this_terminal(cx: &mut TestAppContext) {
     let mut desk = terminal(cx);
+    // The band goes with the software keyboard, and takes its latch along.
+    crate::shell::key_band::tests::float_keyboard(&desk.view, desk.cx);
+    desk.fit();
     reports(&mut desk, true);
     let latch = |desk: &mut Desk<'_>, mods: Mods| {
         desk.update(|this, window, cx| this.latch_modifier(mods, window, cx));

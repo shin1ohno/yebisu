@@ -19,6 +19,10 @@ impl Smoke {
     ) {
         #[cfg(all(target_os = "ios", target_abi = "sim", feature = "test-support"))]
         self.observe_key("down");
+        if event.keystroke.key.is_empty() {
+            // A key GPUI has no name for: it is nobody's here.
+            return;
+        }
         self.before_input(window, cx);
         if self.input_port.foreign {
             // TEMPORARY (`foreign`): only the shortcuts of every surface.

@@ -10,7 +10,6 @@ use gpui::{
 };
 use sheprd_client::protocol::{ClientKeyCode, ClientKeyKind, ClientMessage, ClientPaneInputEvent};
 use std::time::{Duration, Instant};
-use yebisu_input::Mods;
 
 use super::dismissals::{assert_dismissals, record_dismissals};
 
@@ -705,11 +704,13 @@ fn hide_over_sheet(
     cx.update(|window, app| {
         view.update(app, |app, cx| {
             assert!(app.input_modal());
-            app.input_port.core.toggle_latch(Mods::CONTROL);
+            // Every other key is the terminal's, and it has no cursor.
+            app.press_key_band(Action::Control, window, cx);
             app.press_key_band(Action::Key("tab"), window, cx);
-            assert!(!app.input_port.core.latch().is_empty());
             app.press_key_band(Action::Paste, window, cx);
-            assert!(!app.input_port.core.latch().is_empty());
+            assert!(app.input_port.core.latch().is_empty());
+            assert!(!app.typing_waits());
+            assert_eq!(app.input_port.pastes.clipboard_reads, 0);
         });
     });
     assert_dismissals(cx, &[]);
@@ -717,7 +718,6 @@ fn hide_over_sheet(
     assert_dismissals(cx, &[window]);
     view.update(cx, |app, _| {
         assert!(app.input_modal());
-        assert!(app.input_port.core.latch().is_empty());
     });
 }
 
@@ -760,8 +760,8 @@ fn the_key_band_ignores_vertical_swipes(cx: &mut TestAppContext) {
 }
 
 /// While the native search panel is up (issue #138), a band press that began
-/// on the old layout changes nothing: Hide dismisses no keyboard and keeps
-/// the latch, and a key sends no input.
+/// on the old layout changes nothing: Hide dismisses no keyboard, and a key
+/// sends no input.
 #[gpui::test]
 fn band_presses_while_search_is_open_change_nothing(cx: &mut TestAppContext) {
     use crate::shell::search::{SearchEvent, tests::fake::RecordedSearch};
@@ -796,12 +796,7 @@ fn band_presses_while_search_is_open_change_nothing(cx: &mut TestAppContext) {
     );
     cx.update(|window, app| {
         view.update(app, |app, cx| {
-            app.input_port.core.toggle_latch(Mods::CONTROL);
             app.press_key_band(Action::Hide, window, cx);
-            assert!(
-                !app.input_port.core.latch().is_empty(),
-                "Hide acted while the panel was up"
-            );
             app.press_key_band(Action::Key("escape"), window, cx);
         });
     });

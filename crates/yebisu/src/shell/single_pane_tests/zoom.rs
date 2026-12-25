@@ -55,7 +55,9 @@ fn herdr1_zoom_waits_for_surfaces_selections_and_compositions(cx: &mut TestAppCo
     assert!(zoom_requests(&peer).is_empty(), "nothing is sent meanwhile");
     // The surface is still resizing.
     peer.view.update(cx, |this, _| {
-        this.terminal.size = Some(sheprd_client::ConnectOptions::default());
+        let mut other = sheprd_client::ConnectOptions::default();
+        other.surface_size.cols += 1;
+        this.terminal.size = Some(other);
         assert!(!this.terminal.at_size());
         this.enforce_herdr1(400.0);
     });

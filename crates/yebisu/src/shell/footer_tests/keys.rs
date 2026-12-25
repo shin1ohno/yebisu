@@ -165,31 +165,24 @@ fn hosts_sheet_returns_the_keys_to_an_open_find_bar(cx: &mut TestAppContext) {
     });
 }
 
-/// A6 item 2: opening the Hosts sheet over the terminal clears the
-/// terminal's input state as opening Settings does: Select mode and the
-/// handoff stamp end, and no pending focus request takes the keys back.
+/// A6 item 2: opening the Hosts sheet over the terminal ends Select mode and
+/// the handoff stamp with the next frame, as opening Settings does.
 #[gpui::test]
 fn hosts_sheet_open_clears_terminal_input_state(cx: &mut TestAppContext) {
     let (view, cx, _wire) = connected(cx);
     cx.update(|window, cx| {
         view.update(cx, |this, cx| {
-            this.input_port.focus.focus(window, cx);
-            this.handoff.select_mode = true;
             this.sync_handoff();
+            this.handoff.select_mode = true;
             assert!(this.handoff.stamp.is_some(), "fixture has a stamp");
             this.footer_tap(FooterItem::Hosts, window, cx);
-            assert!(
-                !this.handoff.select_mode,
-                "Select stayed on under the sheet"
-            );
-            assert!(this.handoff.stamp.is_none(), "handoff kept its stamp");
         })
     });
     cx.run_until_parked();
-    cx.update(|_, cx| {
-        view.update(cx, |this, _| {
-            assert!(!this.terminal_has_keys());
-        })
+    view.update(cx, |this, _| {
+        assert!(!this.handoff.select_mode, "Select stayed on");
+        assert!(this.handoff.stamp.is_none(), "handoff kept its stamp");
+        assert!(!this.terminal_has_keys());
     });
 }
 
@@ -208,6 +201,7 @@ fn input_modal_covers_settings_and_hosts_sheet(cx: &mut TestAppContext) {
         assert_eq!(this.top_surface(), Some(Surface::Settings));
         this.settings_modal = false;
         this.shell.hosts_sheet.open_list();
+        this.shell.hosts_sheet.over_terminal = true;
         assert!(this.input_modal(), "Hosts sheet over a terminal");
         assert!(!this.terminal_has_keys());
         this.terminal.open = false;

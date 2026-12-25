@@ -5,7 +5,8 @@ use view::SidebarTap;
 fn a_row_tap_gives_the_host_that_is_left_its_composition(cx: &mut gpui::TestAppContext) {
     let mut desk = crate::input_port::tests::support::terminal(cx);
     desk.mark("のこり");
-    desk.update(|this, _, _| {
+    desk.update(|this, _, cx| {
+        cx.notify();
         assert!(this.sidebar_tap(SidebarTap::Host("B".into())).is_ok());
         assert_eq!(this.terminal.reconnect.target, "B");
         assert!(this.board.hidden.contains_key("sandbox"));

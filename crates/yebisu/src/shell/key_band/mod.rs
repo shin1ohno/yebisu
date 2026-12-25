@@ -303,4 +303,4 @@ mod dismissals;
 #[cfg(test)]
 mod pager_room_tests;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
