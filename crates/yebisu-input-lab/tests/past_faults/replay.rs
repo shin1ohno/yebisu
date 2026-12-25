@@ -101,9 +101,7 @@ pub fn play(name: &str, record: &Value) -> Run {
         tight: flag("tight"),
         ..App::default()
     };
-    let timing = if flag("burst") {
-        Timing::Announced
-    } else if flag("mac") {
+    let timing = if flag("burst") || flag("mac") {
         Timing::Queued
     } else {
         Timing::Pad
@@ -124,6 +122,25 @@ pub fn play(name: &str, record: &Value) -> Run {
             panic!("{name}: no step {word}");
         };
         run.sim.next = char;
+        // They name a moment, and the core need not have asked for one.
+        let by_itself =
+            ["turn", "quiet", "remark"].contains(&word.as_str()) || word.starts_with("told");
+        // The app's block comes before the next thing a person does.
+        for _ in 0..6 {
+            let steps = run.sim.steps();
+            let next = [Step::Quiet, Step::Turn]
+                .into_iter()
+                .find(|own| steps.contains(own));
+            if let Some(own) = next.filter(|_| !by_itself && !steps.contains(&step)) {
+                let typed = run.sim.next.take();
+                run.apply(name, &format!("before {word}, {own:?}"), own);
+                run.sim.next = typed;
+            }
+        }
+        if !run.sim.steps().contains(&step) && by_itself {
+            run.sim.next = None;
+            continue;
+        }
         if !run.sim.steps().contains(&step) {
             // Mostly the keyboard is gone, or something typed never arrived.
             let UiKit { responder, .. } = run.sim.uikit;

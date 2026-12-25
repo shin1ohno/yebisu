@@ -7,6 +7,7 @@
 pub mod app;
 mod canon;
 mod choices;
+mod expect;
 pub mod explore;
 pub mod fresh;
 pub mod ghost;
@@ -15,9 +16,11 @@ pub mod legacy;
 pub mod letters;
 pub mod machine;
 mod probe;
+pub mod roam;
 pub mod sim;
 pub mod step;
 mod tell;
+pub mod trace;
 mod typing;
 pub mod uikit;
 #[cfg(target_arch = "wasm32")]

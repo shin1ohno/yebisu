@@ -8,7 +8,7 @@ use crate::{
     ghost::Fault,
     machine::Machine,
     sim::{Event, Sim},
-    step::{Key, Step},
+    step::{Key, Step, Tongue},
     uikit::Timing,
 };
 
@@ -29,10 +29,17 @@ pub enum Group {
     Accent,
     /// Option is Alt, and Option-b.
     Option,
+    /// Command is Control, and Command-e.
+    Command,
     /// Fields that hold text when they open.
     Filled,
     /// The app's prefix key.
     Prefix,
+    /// Space, and in Pinyin the comma.
+    Words,
+    /// As `Compose`, in Pinyin and in Zhuyin.
+    Pinyin,
+    Zhuyin,
     /// An input source that composes.
     Compose,
     /// Korean, which UIKit does not mark.
@@ -56,16 +63,20 @@ pub enum Group {
 }
 
 impl Group {
-    pub const ALL: [Self; 19] = [
+    pub const ALL: [Self; 23] = [
         Self::Held,
         Self::Keys,
         Self::Others,
         Self::Releases,
         Self::Accent,
         Self::Option,
+        Self::Command,
         Self::Filled,
         Self::Prefix,
+        Self::Words,
         Self::Compose,
+        Self::Pinyin,
+        Self::Zhuyin,
         Self::Korean,
         Self::Soft,
         Self::Band,
@@ -93,14 +104,13 @@ impl Group {
             Step::ReportAll => Self::Releases,
             Step::Detach | Step::Attach => Self::Keyboard,
             Step::Press(Key::Accent | Key::Quote) => Self::Accent,
-            Step::Press(Key::Option) => Self::Option,
+            Step::Press(Key::Option | Key::AltDead) => Self::Option,
+            Step::Press(Key::Command) => Self::Command,
             Step::Press(Key::Prefix) => Self::Prefix,
-            Step::SwitchSource
-            | Step::Accept
-            | Step::AcceptTwice
-            | Step::AcceptPart
-            | Step::Remark
-            | Step::Abandon => Self::Compose,
+            Step::Press(Key::Space | Key::Comma) => Self::Words,
+            Step::SwitchSource | Step::Accept | Step::AcceptPart | Step::Remark | Step::Abandon => {
+                Self::Compose
+            }
             Step::SwitchKorean => Self::Korean,
             Step::SoftLetter
             | Step::SoftReturn
@@ -143,25 +153,36 @@ impl Scope {
         app.reported |= app.report_all;
         app.option_is_alt |= self.groups.contains(&Group::Option);
         app.filled |= self.groups.contains(&Group::Filled);
+        app.command_is_control |= self.groups.contains(&Group::Command);
+        if self.groups.contains(&Group::Pinyin) {
+            app.tongue = Tongue::Pinyin;
+        } else if self.groups.contains(&Group::Zhuyin) {
+            app.tongue = Tongue::Zhuyin;
+        }
         Sim::new(app, self.timing)
     }
     /// A letter can still be down as another key is pressed. Any other two keys
     /// at once are for the searches that hold keys or look at releases.
-    fn has_a_finger<M: Machine>(&self, sim: &Sim<M>, step: Step) -> bool {
+    pub(crate) fn has_a_finger<M: Machine>(&self, sim: &Sim<M>, step: Step) -> bool {
         let holds = [Group::Held, Group::Releases];
         !matches!(step, Step::Press(_))
             || holds.iter().any(|group| self.groups.contains(group))
             || sim.uikit.down.iter().all(|down| down.key.is_letter())
     }
 
-    fn allows(&self, step: Step) -> bool {
+    pub(crate) fn allows(&self, step: Step) -> bool {
         let opens = match step {
             Step::TapOpen(surface) | Step::Press(Key::Open(surface)) => {
                 self.surfaces.contains(&surface)
             }
             _ => true,
         };
-        opens && Group::of(step).is_none_or(|group| self.groups.contains(&group))
+        let takes = |group| {
+            let composes = [Group::Pinyin, Group::Zhuyin];
+            self.groups.contains(&group)
+                || group == Group::Compose && composes.iter().any(|one| self.groups.contains(one))
+        };
+        opens && Group::of(step).is_none_or(takes)
     }
 }
 

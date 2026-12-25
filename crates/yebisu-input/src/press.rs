@@ -157,11 +157,12 @@ impl<T: Clone + PartialEq> Core<T> {
                 stroke: waits,
                 lifted: false,
                 repeats,
+                left,
                 ..
             } = late
                 && waits.key == stroke.key
             {
-                *repeats = repeats.saturating_add(u8::from(here));
+                *repeats = repeats.saturating_add(u8::from(here && !*left));
                 return Answer::Taken;
             }
         }
@@ -196,8 +197,8 @@ impl<T: Clone + PartialEq> Core<T> {
     pub fn toggle_latch<C>(&mut self, mods: Mods) -> (Mods, Out<T, C>) {
         let mut out = Vec::new();
         if matches!(self.place, Place::Terminal(_)) {
-            if self.front == self.place && self.has_open_word() {
-                // The next letter is a key, and no part of a syllable.
+            if self.composing() {
+                // The next letter is a key, and no part of a word.
                 self.late.push_back(Late::End);
                 self.ask(&mut out);
             }
@@ -264,10 +265,13 @@ impl<T: Clone + PartialEq> Core<T> {
             // herdr-uikit held it back itself until that text came.
             return false;
         }
-        if self.is_marked() {
+        if self.composes() {
+            // UIKit loses letters that are still on their way when it gets a
+            // Return, or commits nothing (F74, F75).
             return !may_pass
                 || !latched.is_empty()
                 || stroke.mods.has(Mods::COMMAND)
+                || (stroke.key == "enter" && self.awaits_text())
                 || (stroke.interrupts() && matches!(self.place, Place::Terminal(_)));
         }
         self.busy || self.front_composing()
@@ -283,25 +287,30 @@ impl<T: Clone + PartialEq> Core<T> {
             lifted: false,
             armed,
             repeats: 0,
+            left: false,
         });
     }
 
     /// Runs what waited, in order, as far as it can go. UIKit has delivered
     /// all that was typed before.
     pub(crate) fn run_late<M: Keymap>(&mut self, keys: &mut M, out: &mut Out<T, M::Command>) {
+        // Behind a shortcut that means nothing any more: it was for the place
+        // the shortcut would have led to.
+        let mut astray = false;
         while let Some(late) = self.late.pop_front() {
-            if std::mem::take(&mut self.ended) && self.native.responder {
+            if std::mem::take(&mut self.ended) {
                 // UIKit ended it for a key before this one.
                 self.finish(out);
             }
-            let (stroke, latched, lifted, armed, repeats) = match late {
+            let (stroke, latched, lifted, armed, repeats, left) = match late {
                 Late::Key {
                     stroke,
                     latched,
                     lifted,
                     armed,
                     repeats,
-                } => (stroke, latched, lifted, armed, repeats),
+                    left,
+                } => (stroke, latched, lifted, armed, repeats, left),
                 Late::Paste { id, ready } => {
                     self.finish(out);
                     match self.front.clone() {
@@ -321,17 +330,29 @@ impl<T: Clone + PartialEq> Core<T> {
                     continue;
                 }
             };
-            if self.front != self.place {
-                // An app's chord that began there means nothing here.
-                if !armed {
+            if left {
+                // An app's chord that began there means nothing any more.
+                if astray {
+                    refuse(Why::NoCursor, out);
+                } else if !armed {
+                    let front = self.front.clone();
+                    let routed = self.is_apps(&front, &stroke, keys);
                     for _ in 0..=repeats {
-                        self.press_elsewhere(self.front.clone(), &stroke, latched, keys, out);
+                        self.press_elsewhere(front.clone(), &stroke, latched, keys, out);
                     }
+                    astray = routed;
                 }
                 continue;
             }
             if armed && !keys.armed() {
                 // The place was left in between, and that ended the command.
+                continue;
+            }
+            if self.is_marked()
+                && self.is_sources(&stroke, latched)
+                && !stroke.edits()
+                && self.edits_next()
+            {
                 continue;
             }
             let before = out.len();
@@ -351,6 +372,37 @@ impl<T: Clone + PartialEq> Core<T> {
         }
     }
 
+    /// Whether an input source would have this key to itself while it composes.
+    fn is_sources(&self, stroke: &Stroke, latched: Mods) -> bool {
+        let stops = stroke.interrupts() && matches!(self.front, Place::Terminal(_));
+        latched.is_empty() && !stroke.mods.has(Mods::COMMAND) && !stops && stroke.text.is_none()
+    }
+
+    /// Whether Return, Escape or Delete comes next of the keys that wait, or
+    /// after others of an input source. It ends the composition, and those
+    /// before it do nothing.
+    fn edits_next(&self) -> bool {
+        let next = self.late.iter().find_map(|late| match late {
+            Late::Key { stroke, .. } if stroke.edits() => Some(true),
+            Late::Key {
+                stroke, latched, ..
+            } if self.is_sources(stroke, *latched) => None,
+            _ => Some(false),
+        });
+        next.unwrap_or_default()
+    }
+
+    /// Whether the app has a shortcut for this key in `place`, which may lead
+    /// somewhere else.
+    fn is_apps<M: Keymap>(&self, place: &Place<T>, stroke: &Stroke, keys: &mut M) -> bool {
+        let chord = stroke.mods.has(Mods::CONTROL) || stroke.mods.has(Mods::COMMAND);
+        let runs = chord && matches!(keys.route(place.kind(), stroke), Route::Run(_));
+        if chord {
+            keys.disarm();
+        }
+        runs
+    }
+
     /// A key that UIKit made itself works where UIKit does.
     fn press_at_front<M: Keymap>(
         &mut self,
@@ -360,11 +412,7 @@ impl<T: Clone + PartialEq> Core<T> {
     ) {
         if stroke.key == "backspace" {
             self.pop_delete();
-            if let Some(accent) = &mut self.accent
-                && !accent.void
-                && accent.place == self.front
-            {
-                accent.void = true;
+            if self.deletes_accent() {
                 return;
             }
         }
@@ -401,8 +449,11 @@ impl<T: Clone + PartialEq> Core<T> {
         let chord = stroke.mods.has(Mods::CONTROL) || stroke.mods.has(Mods::COMMAND);
         if chord && !matches!(keys.route(place.kind(), stroke), Route::Type) {
             // The program there never gets it, and a prefix means nothing in
-            // another place.
+            // another place. The composition ends with it all the same.
             keys.disarm();
+            if place == self.front {
+                self.finish(out);
+            }
             return;
         }
         if place == self.front && self.front_composing() && self.ends_with(stroke, out) {
@@ -425,6 +476,11 @@ impl<T: Clone + PartialEq> Core<T> {
     fn ends_with<C>(&mut self, stroke: &Stroke, out: &mut Out<T, C>) -> bool {
         if self.has_open_word() {
             self.finish(out);
+            return false;
+        }
+        if self.front == Place::Nowhere {
+            // It was for nobody, and the person sees none.
+            self.drop_composition();
             return false;
         }
         let plain = stroke.mods.is_empty();
@@ -480,8 +536,9 @@ impl<T: Clone + PartialEq> Core<T> {
     pub(crate) fn let_go(&mut self, old: &Place<T>) {
         self.rest.clear();
         for late in &mut self.late {
-            if let Late::Key { lifted, .. } = late {
-                *lifted = true;
+            if let Late::Key { left, .. } = late {
+                // What waits behind a key that led here is for this place.
+                *left |= !self.moving;
             }
         }
         for held in &mut self.held {
@@ -572,19 +629,21 @@ impl<T: Clone + PartialEq> Core<T> {
                 self.coming.push_back(Coming::Delete);
                 return Answer::Pass;
             }
-            if self.is_marked() {
-                if stroke.mods.has(Mods::CONTROL) && may_pass {
-                    if self.world.options.arrival == Arrival::AnyTime {
-                        // It is for the composition as it is.
-                        self.hold(&stroke.key, Claim::Native);
-                        return Answer::Pass;
-                    }
-                    // herdr-uikit would unmark the text and use the key up.
-                    self.over = self.front_text().to_owned();
-                } else if may_pass {
+            if self.composes() && may_pass {
+                let control = stroke.mods.has(Mods::CONTROL);
+                if !control || self.world.options.arrival == Arrival::AnyTime {
+                    // It is for the composition as it is.
                     self.hold(&stroke.key, Claim::Native);
+                    self.busy = true;
+                    self.coming.push_back(if stroke.key == "backspace" {
+                        Coming::Delete
+                    } else {
+                        Coming::Hidden
+                    });
                     return Answer::Pass;
                 }
+                // herdr-uikit would unmark the text and use the key up.
+                self.over = self.front_text().to_owned();
             }
             if self.front_composing() && self.ends_with(&stroke, out) {
                 self.hold_on(&stroke);

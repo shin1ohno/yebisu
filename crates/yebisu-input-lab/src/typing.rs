@@ -2,21 +2,21 @@
 //! working on it.
 use std::collections::VecDeque;
 
-use yebisu_input::{Answer, Mods, Stroke};
+use yebisu_input::{Answer, Mods};
 
 use crate::{
-    app::{Spot, Surface},
-    ghost::{Due, Fault, PASTED, State, Token, What},
-    letters::{but_last, converted},
+    app::Spot,
+    ghost::{Fault, PASTED, State, Token, What},
+    letters::{COMMA, converted},
     machine::{Did, Machine, Out},
     sim::{ACCENT, Event, QUOTE, SYMBOL, Sim, stroke, takes_accent},
-    step::{Key, Source},
+    step::{Key, Source, Tongue},
     uikit::{Down, Job, Route, Timing},
 };
 
 impl<M: Machine> Sim<M> {
     /// UIKit gets a letter and puts the accent on it that it held back.
-    pub(crate) fn typed_accent(&mut self, cursor: Option<Spot>) {
+    pub(crate) fn typed_accent(&mut self) {
         let accent = self.uikit.accent.is_some()
             || self
                 .uikit
@@ -26,7 +26,8 @@ impl<M: Machine> Sim<M> {
         if accent && self.uikit.source == Source::Plain && !self.accent_used() {
             // It stands before its letter.
             let at = self.ghost.tokens.len();
-            self.ghost.typed(What::Char('^'), takes_accent(cursor));
+            self.ghost
+                .typed(What::Char('^'), self.uikit.accent_spot.take());
             if let Some(letter) = at.checked_sub(1)
                 && self.ghost.tokens[letter].state == State::Open
                 && self
@@ -40,177 +41,8 @@ impl<M: Machine> Sim<M> {
         }
     }
 
-    /// Control-C: the person takes the composition back, and a letter still
-    /// held was part of it.
-    fn interrupt(&mut self) {
-        let text = self.input.marked(&self.app);
-        if !text.is_empty() {
-            self.ghost.void(&text);
-            for down in self
-                .uikit
-                .down
-                .iter_mut()
-                .filter(|down| down.key.is_letter())
-            {
-                down.spot = None;
-            }
-        }
-    }
-
-    /// A key is to arrive at the terminal, to edit the field, or to be told
-    /// to the surface.
-    pub(crate) fn expect_key(&mut self, key: &'static str, cursor: Option<Spot>, control: bool) {
-        match (cursor, key) {
-            // The second key of a chord, and no command.
-            (Some(Spot::Terminal(_) | Spot::Switch(_)), _) if self.armed => self.armed = false,
-            (Some(Spot::Terminal(_) | Spot::Switch(_)), _) => {
-                self.ghost.typed_with(What::Key(key), cursor, control);
-            }
-            (Some(Spot::Field(surface, field)), "enter") => {
-                self.expect(Did::Submit(surface, field), cursor);
-            }
-            (Some(Spot::Field(surface, field)), "escape") => {
-                self.expect(Did::Cancel(surface, field), cursor);
-            }
-            (Some(Spot::Field(..)), "backspace") => self.ghost.typed(What::Erase, cursor),
-            (Some(Spot::Field(surface, field)), "tab") => {
-                let count = surface.fields();
-                if count > 1 {
-                    self.expect(Did::Focus(surface, (field + 1) % count), cursor);
-                }
-            }
-            (Some(spot @ Spot::Field(..)), "left") => {
-                self.ghost.selected.retain(|selected| *selected != spot);
-                if !self.ghost.moved.contains(&spot) {
-                    self.ghost.moved.push(spot);
-                }
-            }
-            (None, "escape") if self.app.top().is_some() => self.expect(Did::Close, cursor),
-            _ => {}
-        }
-    }
-
-    /// A Control key; `waits`: what it means is decided when its turn comes.
-    fn expect_chord(&mut self, key: &'static str, cursor: Option<Spot>, waits: bool) {
-        if !waits {
-            self.expect_key(key, cursor, true);
-        } else if matches!(cursor, Some(Spot::Terminal(_) | Spot::Switch(_))) {
-            self.ghost.typed_with(What::Key(key), cursor, true);
-        }
-    }
-
-    /// All of `letters` are repeats of a key whose place was left: whether they
-    /// compose anything here is not judged.
-    fn may_not_be_here(&self, letters: &str, cursor: Option<Spot>) -> bool {
-        letters.chars().all(|char| {
-            let here = |token: &&Token| token.what == What::Char(char) && token.spot == cursor;
-            let mut tokens = self.ghost.tokens.iter().filter(here);
-            tokens.all(|token| token.state == State::Loose)
-        })
-    }
-
-    /// What `expect` records may happen, and may not.
-    fn either(&mut self, expect: impl FnOnce(&mut Self)) {
-        let (tokens, dues) = (self.ghost.tokens.len(), self.ghost.due.len());
-        expect(self);
-        for token in self.ghost.tokens.iter_mut().skip(tokens) {
-            token.state = State::Loose;
-        }
-        for due in self.ghost.due.iter_mut().skip(dues) {
-            due.excused = true;
-        }
-    }
-
-    /// The key may be the command of a chord, and may be typed.
-    fn excuse_chord(
-        &mut self,
-        key: Key,
-        char: char,
-        cursor: Option<Spot>,
-        stroke: &Stroke,
-        control: bool,
-    ) {
-        if key.is_letter() {
-            if self.input.strict() {
-                self.ghost.due.push(Due {
-                    did: Did::Chord,
-                    spot: cursor,
-                    excused: true,
-                });
-            }
-            self.ghost.typed_with(What::Char(char), cursor, control);
-        } else if let Key::Open(surface) = key {
-            if let Some(did) = self.shortcut(surface) {
-                self.ghost.due.push(Due {
-                    did,
-                    spot: cursor,
-                    excused: true,
-                });
-            }
-            return;
-        } else {
-            let name = crate::ghost::name(&stroke.key);
-            let control = control || stroke.mods.has(Mods::CONTROL);
-            self.ghost.typed_with(What::Key(name), cursor, control);
-        }
-        self.ghost.loosen_last();
-    }
-
-    /// Whether the app takes this letter for its prefix key.
-    fn is_prefix(&self, char: char, control: bool) -> bool {
-        self.input.strict() && control && char == 'a'
-    }
-
-    /// The prefix key made with the band's Control, or the letter after the
-    /// prefix key, typed without a press.
-    pub(crate) fn soft_chord(&mut self, cursor: Option<Spot>, char: char, control: bool) -> bool {
-        let at_terminal = matches!(cursor, Some(Spot::Terminal(_) | Spot::Switch(_)));
-        let free = at_terminal && self.input.marked(&self.app).is_empty();
-        if !free {
-            return false;
-        }
-        if !std::mem::take(&mut self.armed) {
-            self.armed = self.is_prefix(char, control);
-            return self.armed;
-        }
-        if !control {
-            self.expect(Did::Chord, cursor);
-        }
-        true
-    }
-
-    /// With no cursor on the screen the person has to be told. An open
-    /// surface that waits for a tap on a field shows that by itself.
-    pub(crate) fn typed_nowhere(&mut self, cursor: Option<Spot>) {
-        self.ghost.unsaid |= self.input.strict() && cursor.is_none() && self.app.top().is_none();
-    }
-
-    fn expect(&mut self, did: Did, cursor: Option<Spot>) {
-        if self.input.strict() {
-            self.ghost.due.push(Due {
-                did,
-                spot: cursor,
-                excused: false,
-            });
-        }
-    }
-
-    /// What a shortcut for `surface` does with what is open now.
-    fn shortcut(&self, surface: Surface) -> Option<Did> {
-        match self.app.top().map(|top| top.surface) {
-            None => Some(Did::Open(surface)),
-            // The palette's own shortcut closes it.
-            Some(Surface::Palette) if surface == Surface::Palette => Some(Did::Close),
-            Some(top) if surface == Surface::Settings && top != surface => Some(Did::Open(surface)),
-            Some(_) => None,
-        }
-    }
-
-    /// The app may use Escape, or a closing Return, for itself.
-    pub(crate) fn closed_by_key(&mut self, _: &'static str, _: Option<Spot>) {}
-
     pub(crate) fn press(&mut self, key: Key, events: &mut Vec<Event>, faults: &mut Vec<Fault>) {
-        let cursor = self.app.cursor();
+        let cursor = self.place_to_be();
         let char = match key {
             Key::Letter | Key::Second => match self.letter() {
                 Some(char) => char,
@@ -218,12 +50,15 @@ impl<M: Machine> Sim<M> {
             },
             Key::Accent => '^',
             Key::Quote => QUOTE,
+            Key::Comma => ',',
             _ => ' ',
         };
         let mut stroke = stroke(key, char);
-        let app_marked = self.input.holds_press(&self.app);
-        // Whatever the key is, it uses the accent up.
-        let dead = std::mem::take(&mut self.uikit.dead) && !self.latched;
+        let app_marked = self.input.composes(&self.app);
+        let unasked = self.input.holds_press(&self.app);
+        // Whatever the key is, it uses the accent up. A letter has it in its
+        // characters, wherever it is typed (F67, F70).
+        let dead = std::mem::take(&mut self.uikit.dead);
         let types = matches!(key, Key::Option)
             && !(self.app.option_is_alt
                 && matches!(cursor, Some(Spot::Terminal(_) | Spot::Switch(_))));
@@ -231,24 +66,19 @@ impl<M: Machine> Sim<M> {
         if accented {
             let typed = stroke.text.take().unwrap_or_default();
             stroke.text = Some(format!("{ACCENT}{typed}"));
-            self.ghost.accent_follows(takes_accent(cursor));
-        } else if dead {
-            self.ghost.accent_stays(&self.app);
-            if key == Key::Tab && matches!(cursor, Some(Spot::Field(..))) {
-                // Tab selects what is in the field it goes to.
-                self.ghost.loosen(ACCENT);
-            }
+        }
+        if dead && key == Key::Tab && matches!(cursor, Some(Spot::Field(..))) {
+            // Tab selects what is in the field it goes to.
+            self.ghost.loosen(ACCENT);
         }
         let chord = stroke.mods.has(Mods::COMMAND) || stroke.mods.has(Mods::CONTROL);
-        let coming = self.coming(cursor, String::new());
         let composes = self.uikit.source == Source::Composing && self.uikit.responder;
-        let marked = if app_marked {
-            self.uikit.marked.clone()
+        let coming = if self.uikit.source == Source::Composing {
+            self.coming(cursor, String::new())
         } else {
             String::new()
         };
-        let left = self.coming(cursor, marked);
-        let korean = self.uikit.source == Source::Syllables;
+        let left = self.composition_left(cursor);
         for char in self.uikit.holds().chars() {
             self.ghost.excuse(char, cursor);
         }
@@ -258,6 +88,9 @@ impl<M: Machine> Sim<M> {
         let control = self.latched && !app_marked;
         let at_terminal = matches!(cursor, Some(Spot::Terminal(_) | Spot::Switch(_)));
         let back = cursor.is_some() && self.maybe_armed == cursor;
+        // Whether it accepts the composition before it.
+        let mut accepts = false;
+        let zhuyin = self.app.tongue == Tongue::Zhuyin;
         let chorded = at_terminal && !app_marked && !waits && key != Key::Prefix && self.armed;
         match key {
             // One that came after makes it no clearer.
@@ -268,7 +101,8 @@ impl<M: Machine> Sim<M> {
             }
             _ if chorded => {
                 self.armed = false;
-                if key.is_letter() && !control {
+                let types = key.is_letter() || matches!(key, Key::Space | Key::Comma);
+                if types && !control {
                     self.expect(Did::Chord, cursor);
                 }
             }
@@ -281,12 +115,32 @@ impl<M: Machine> Sim<M> {
                     self.armed = !self.armed;
                 }
             }
+            // The accent is used up with the key, and the key translation puts
+            // it on the next letter all the same (F67, F70).
+            Key::AltDead => {
+                self.uikit.dead = self.uikit.timing == Timing::Pad;
+                self.expect_key("alt-u", cursor, control);
+            }
+            Key::Command => self.expect_key("e", cursor, true),
             Key::Option if at_terminal && self.app.option_is_alt => {
                 self.expect_key("alt-b", cursor, control);
             }
             Key::Option => {
                 let symbol = SYMBOL.chars().next().unwrap_or_default();
                 self.ghost.typed(What::Char(symbol), takes_accent(cursor));
+            }
+            Key::Space | Key::Comma => {
+                let used = !left.is_empty();
+                let accents = dead && self.ghost.accent_at(takes_accent(cursor));
+                if used && self.app.tongue == Tongue::Pinyin {
+                    accepts = true;
+                }
+                // Behind a dead key a space is the accent alone (F69).
+                let nothing = key == Key::Space && (used || accents && !self.latched);
+                if !nothing {
+                    self.ghost
+                        .typed_with(What::Char(char), takes_accent(cursor), control);
+                }
             }
             Key::Quote => {
                 self.ghost
@@ -299,30 +153,34 @@ impl<M: Machine> Sim<M> {
                 let digits = matches!(cursor, Some(Spot::Field(surface, _)) if surface.digits());
                 let source = self.uikit.source == Source::Composing && !digits;
                 let free = self.uikit.responder && !self.latched;
-                if source && free && cursor.is_some() {
+                // For a place that a shortcut is still to open it may come as
+                // it is typed: UIKit works on the old one.
+                let shown = cursor.is_some() && cursor == self.app.cursor();
+                // After a stall it can come before UIKit was told.
+                let told = !self.uikit.queue.contains(&Job::Marker);
+                if self.uikit.source == Source::Syllables && free && shown && told && !digits {
+                    self.ghost.joins();
+                }
+                if source && free && shown && told {
                     self.ghost.composes();
                 }
             }
-            // With a latched modifier it is a key like any other. On an iPad
-            // it is text from the start: an accent, marked.
+            // With a latched modifier it is a key like any other. It belongs
+            // to the place it is pressed in, whatever comes next and where.
             Key::Accent if self.latched || self.uikit.timing == Timing::Pad => {
                 self.ghost
                     .typed_with(What::Char(char), takes_accent(cursor), control);
-                if !self.latched && !self.uikit.responder {
-                    if self.input.strict() {
-                        // The keyboard keeps it for the next letter.
-                        self.uikit.dead = true;
-                    } else {
-                        self.ghost.loosen(ACCENT);
-                    }
+                self.uikit.dead = self.uikit.timing == Timing::Pad;
+                if !self.latched && !self.uikit.responder && !self.input.strict() {
+                    self.ghost.loosen(ACCENT);
                 }
             }
             Key::Accent if !self.uikit.responder => {
                 self.ghost.typed(What::Char(char), takes_accent(cursor));
                 self.ghost.loosen(ACCENT);
             }
-            // It types nothing before its letter.
-            Key::Accent => {}
+            // UIKit has it on a Mac, and types it with its letter.
+            Key::Accent => self.uikit.accent_spot = takes_accent(cursor),
             // With marked text these are the input source's; it uses them up.
             Key::Return if app_marked && self.accent_open() && !self.uikit.types() => {
                 self.expect_key("enter", cursor, control);
@@ -338,11 +196,14 @@ impl<M: Machine> Sim<M> {
                 let name = crate::ghost::name(&stroke.key);
                 self.expect_key(name, cursor, control || key == Key::Control);
             }
-            Key::Delete if app_marked && !composes => {}
+            Key::Delete if app_marked && self.uikit.source == Source::Plain => {}
             Key::Delete if dead && self.ghost.accent_at(takes_accent(cursor)) => {
                 self.ghost.void(ACCENT);
             }
             Key::Return if app_marked && !(composes && left.is_empty()) => {}
+            Key::Escape if zhuyin && composes && !(left.is_empty() && !app_marked) => {
+                accepts = true;
+            }
             // Known loss: behind a Delete that empties the composition UIKit
             // uses these up, and herdr-uikit tells nobody.
             Key::Escape | Key::Arrow | Key::Tab | Key::Function if app_marked => {}
@@ -362,29 +223,7 @@ impl<M: Machine> Sim<M> {
             }
             Key::Return => self.expect_key("enter", cursor, control),
             Key::Escape => self.expect_key("escape", cursor, control),
-            // It takes the last letter of what is there when its turn comes,
-            // and the character before it when nothing is.
-            Key::Delete if composes => match left.chars().next_back() {
-                Some(last) => {
-                    if !app_marked && self.may_not_be_here(&left, cursor) {
-                        self.either(|sim| sim.expect_key("backspace", cursor, control));
-                    }
-                    self.ghost.loosen(&last.to_string());
-                }
-                None => self.expect_key("backspace", cursor, control),
-            },
-            // Behind another one it may take the syllable apart or find it
-            // gone.
-            Key::Delete if self.uikit.responder && korean && self.deletes_coming() => {
-                self.expect_key("backspace", cursor, control);
-                self.ghost.loosen_last();
-                self.ghost.loosen(&self.input.waiting());
-                self.ghost.loosen(&self.uikit.holds());
-            }
-            // It takes the syllable apart.
-            Key::Delete
-                if self.uikit.responder && (self.has_syllable() || self.waits_unmarked()) => {}
-            Key::Delete => self.expect_key("backspace", cursor, control),
+            Key::Delete => self.expect_delete(cursor, control),
             Key::Arrow => self.expect_key("left", cursor, control),
             Key::Tab => self.expect_key("tab", cursor, control),
             Key::Function => self.expect_key("f1", cursor, control),
@@ -408,8 +247,13 @@ impl<M: Machine> Sim<M> {
             }
             Key::Paste => self.ghost.paste_key(cursor),
             Key::Open(surface) => {
-                // With Control latched it is another key.
+                // With Control latched it is another key. Where Command is
+                // Control, that is one for the program.
                 let latched = self.latched && at_terminal;
+                if latched && self.app.command_is_control {
+                    let name = crate::ghost::name(&stroke.key);
+                    self.expect_key(name, cursor, true);
+                }
                 if let Some(did) = self.shortcut(surface).filter(|_| !latched) {
                     self.expect(did, cursor);
                 }
@@ -418,16 +262,30 @@ impl<M: Machine> Sim<M> {
         if !waits && !matches!(key, Key::Open(_) | Key::Paste | Key::Accent) {
             self.typed_nowhere(cursor);
         }
+        accepts |= chord && key != Key::Interrupt && !(app_marked && key == Key::Control);
+        for char in left.chars().filter(|_| accepts) {
+            // It ended the composition before it.
+            if !self.uikit.ended.contains(char) {
+                self.uikit.ended.push(char);
+            }
+        }
         // The input source's keys do not use the latch up.
         self.latched &= app_marked && !chord;
         // herdr-uikit's routing (key_routing.rs).
         let mut route = Route::UiKit;
         let mut out = Vec::new();
-        let printable = key.is_letter() || matches!(key, Key::Accent | Key::Option);
+        let printable = key.is_letter()
+            || matches!(
+                key,
+                Key::Accent | Key::Option | Key::AltDead | Key::Space | Key::Comma
+            );
         let uikit_first = !chord
-            && (app_marked
+            && (unasked
                 || (printable && self.uikit.source != Source::Plain && {
-                    let (first, asks) = self.input.ime_press(&self.app, key == Key::Option);
+                    let (first, asks) = {
+                        let alt = matches!(key, Key::Option | Key::AltDead);
+                        self.input.ime_press(&self.app, alt)
+                    };
                     out = asks;
                     first
                 }));
@@ -440,7 +298,8 @@ impl<M: Machine> Sim<M> {
             key,
             char,
             route,
-            spot: cursor.filter(|_| !chorded),
+            // For a surface that is still to open it does not repeat.
+            spot: cursor.filter(|_| !chorded && cursor == self.app.cursor()),
             control,
             accented,
         });
@@ -461,32 +320,15 @@ impl<M: Machine> Sim<M> {
                 self.run(chord, events, faults);
             }
         }
-        if chord && stroke.mods.has(Mods::CONTROL) {
-            self.input.control_down();
-        }
         if waits {
             route = Route::App;
             self.uikit.queue.push_back(Job::Chord(key));
         } else if !uikit_first {
-            let before = self.input.before_caret(&self.app);
-            let korean = key == Key::Delete && self.uikit.source == Source::Syllables;
-            let syllable = korean && self.has_syllable();
+            let shown = self.shown();
             let (answer, asks) = self.input.key_down(&self.app, &stroke, false);
+            self.took_whole(&shown);
             if answer == Answer::Taken {
                 route = Route::App;
-                // The key translation has the accent all the same (F67).
-                self.uikit.dead |=
-                    key == Key::Accent && self.uikit.timing == Timing::Pad && !control;
-                let after = self.input.before_caret(&self.app);
-                if korean && let Some(gone) = before.strip_prefix(after.as_str()) {
-                    // The app deletes a syllable whole, and the Delete that
-                    // was expected stands for one letter of it.
-                    self.ghost
-                        .loosen(if syllable { gone } else { but_last(gone) });
-                }
-            } else if key == Key::Delete {
-                // It counts when UIKit does it.
-                self.ghost.tokens.pop_if(|token| token.what == What::Erase);
             }
             out.extend(asks);
         }
@@ -495,15 +337,12 @@ impl<M: Machine> Sim<M> {
         }
         if route == Route::UiKit && self.uikit.responder {
             if key.is_letter() {
-                self.typed_accent(cursor);
+                self.typed_accent();
             }
             if accented {
                 self.uikit.queue.push_back(Job::Accented(char));
             } else {
                 self.type_key(key, char, events, faults);
-            }
-            if app_marked && uikit_first {
-                self.announce(false, events, faults);
             }
         } else if route == Route::UiKit && !self.uikit.hidden {
             self.uikit.wanted = true;
@@ -518,14 +357,6 @@ impl<M: Machine> Sim<M> {
         let prefix = key == Key::Prefix && at_terminal && (waits || !app_marked);
         if prefix && !self.uikit.queue.is_empty() {
             self.prefix_waits = cursor;
-        }
-    }
-
-    /// The app hears of a press that UIKit gets without asking it.
-    fn announce(&mut self, repeat: bool, events: &mut Vec<Event>, faults: &mut Vec<Fault>) {
-        if self.uikit.timing == Timing::Announced {
-            let out = self.input.forwarded_press(repeat);
-            self.take(out, events, faults);
         }
     }
 
@@ -553,6 +384,8 @@ impl<M: Machine> Sim<M> {
             Key::Return if !self.uikit.accepts_control() => return,
             Key::Return => Job::Return,
             Key::Escape => Job::Escape,
+            Key::Space => Job::Space,
+            Key::Comma => Job::Comma,
             // Outside a composition the app was asked, and declined it.
             Key::Delete if self.input.marked(&self.app).is_empty() => Job::Declined,
             Key::Delete => Job::Delete,
@@ -562,7 +395,10 @@ impl<M: Machine> Sim<M> {
             Timing::AtOnce => self.run(job, events, faults),
             // UIKit ends a composition inside the press, and what was typed
             // before comes first.
-            Timing::Pad if matches!(job, Job::Return | Job::Escape | Job::Accent(_)) => {
+            Timing::Pad
+                if matches!(job, Job::Return | Job::Escape | Job::Accent(_))
+                    || (job == Job::Space && self.converts_at_once()) =>
+            {
                 // An accent is marked only then.
                 let accent = matches!(job, Job::Accent(_));
                 let is_it = |token: &mut Token| accent && token.what == What::Char(char);
@@ -590,9 +426,6 @@ impl<M: Machine> Sim<M> {
             Route::App => {
                 // A repeat may not pass text that is still being composed.
                 let expected = expected && self.input.marked(&self.app).is_empty();
-                if expected && down.accented {
-                    self.ghost.typed(What::Char('^'), takes_accent(cursor));
-                }
                 if expected && down.key.is_letter() {
                     self.ghost
                         .typed_with(What::Char(down.char), cursor, down.control);
@@ -613,62 +446,16 @@ impl<M: Machine> Sim<M> {
                     }
                 }
                 if down.key == Key::Delete {
+                    if expected {
+                        self.expect_delete(cursor, down.control);
+                    }
                     self.uikit.queue.push_back(Job::Again);
                 } else {
                     self.type_key(down.key, down.char, events, faults);
                 }
-                self.announce(true, events, faults);
             }
             Route::UiKit => {}
         }
-    }
-
-    /// Keys a program is told of again while they are held. The app's own
-    /// and the input source's are not among them.
-    fn key_repeats(&self, key: Key, cursor: Option<Spot>) -> bool {
-        match key {
-            Key::Arrow | Key::Delete => true,
-            // A field and its surface hear of these once.
-            Key::Return
-            | Key::Escape
-            | Key::Tab
-            | Key::Function
-            | Key::Control
-            | Key::Interrupt => {
-                matches!(cursor, Some(Spot::Terminal(_) | Spot::Switch(_)))
-            }
-            _ => false,
-        }
-    }
-
-    /// What becomes of `letters` with the keys typed at the cursor that the
-    /// input source has not worked on yet.
-    fn coming(&self, cursor: Option<Spot>, mut letters: String) -> String {
-        if cursor.is_none() {
-            return String::new();
-        }
-        if self.uikit.source != Source::Composing {
-            return String::new();
-        }
-        let here = |char: &char| {
-            if self.uikit.ended.contains(*char) {
-                return false;
-            }
-            let what = What::Char(*char);
-            let mut tokens = self.ghost.tokens.iter();
-            tokens.any(|token| token.what == what && token.spot == cursor)
-        };
-        for job in &self.uikit.queue {
-            match job {
-                Job::Letter(char) if here(char) => letters.push(*char),
-                // It takes the last one of them away.
-                Job::Delete | Job::Again | Job::Declined => {
-                    letters.pop();
-                }
-                _ => {}
-            }
-        }
-        letters
     }
 
     /// The composition as UIKit marks it.
@@ -688,21 +475,23 @@ impl<M: Machine> Sim<M> {
     /// The input source works on one key.
     pub(crate) fn run(&mut self, job: Job, events: &mut Vec<Event>, faults: &mut Vec<Fault>) {
         let cursor = self.app.cursor();
-        let digits = matches!(cursor, Some(Spot::Field(surface, _)) if surface.digits());
+        // UIKit types a letter in the place it was typed in, whatever is shown
+        // by now.
+        let typed_in = match job {
+            Job::Letter(char) => self.ghost.spot_of(char).or(cursor),
+            _ => cursor,
+        };
+        let digits = matches!(typed_in, Some(Spot::Field(surface, _)) if surface.digits());
         let composing = !self.uikit.marked.is_empty();
+        if job == Job::Tapped {
+            let control = std::mem::take(&mut self.latched);
+            self.expect_delete(cursor, control);
+        }
+        let shown = self.shown();
         let out = match job {
             Job::Marker => {
-                // The app tells UIKit in the same block. With a key on its
-                // way a composition survives that.
-                let mut did = crate::machine::Quiet::Ran;
-                if self.input.drains() {
-                    did = crate::machine::Quiet::Told;
-                    if !self.uikit.has_key() {
-                        self.uikit.marked.clear();
-                        self.close_syllable();
-                    }
-                }
-                self.input.quiet(&self.app, did)
+                self.block(events, faults);
+                Vec::new()
             }
             Job::Chord(key) => {
                 if key == Key::Interrupt
@@ -767,7 +556,6 @@ impl<M: Machine> Sim<M> {
             }
             Job::Accent(char) if self.uikit.timing == Timing::Pad => {
                 self.uikit.marked = char.into();
-                self.uikit.dead = true;
                 self.input.mark(&self.app, &self.uikit.marked)
             }
             Job::Accent(char) => {
@@ -786,20 +574,36 @@ impl<M: Machine> Sim<M> {
                 Vec::new()
             }
             Job::Return | Job::TappedReturn if composing => {
-                self.accept(false, events, faults);
+                self.accept(events, faults);
                 Vec::new()
             }
             Job::Return | Job::TappedReturn => {
+                // It ends a Korean word (F27).
+                self.uikit.forget_word();
                 // A lone control character is a key (herdr-uikit editing.rs).
                 // Of a composing source it is expected since the press.
                 if job == Job::TappedReturn || self.uikit.source != Source::Composing {
                     let control = std::mem::take(&mut self.latched);
                     self.expect_key("enter", cursor, control);
-                    if self.input.accent_waits() {
-                        self.ghost.accent_waits_on();
-                    }
                 }
                 self.tap(Key::Return)
+            }
+            Job::Space => {
+                self.space(events, faults);
+                Vec::new()
+            }
+            Job::Comma => {
+                if composing {
+                    self.accept(events, faults);
+                }
+                self.input.insert(&self.app, false, &COMMA.to_string())
+            }
+            Job::Escape if composing && self.app.tongue == Tongue::Zhuyin => {
+                // It commits by an insertion (F20).
+                let text = converted(&std::mem::take(&mut self.uikit.marked));
+                let out = self.input.commit(&self.app, &text);
+                self.take(out, events, faults);
+                self.input.mark(&self.app, "")
             }
             Job::Escape if composing => {
                 self.uikit.marked.clear();
@@ -813,20 +617,10 @@ impl<M: Machine> Sim<M> {
                 }
             }
             Job::Escape => Vec::new(),
-            Job::Tapped
-                if self.input.accent_waits() && self.ghost.accent_at(takes_accent(cursor)) =>
-            {
-                self.uikit.marked.clear();
-                self.uikit.dead = false;
-                self.ghost.void(ACCENT);
-                self.tap(Key::Delete)
-            }
-            Job::Delete | Job::Again | Job::Tapped | Job::Declined | Job::OldDelete
-                if composing =>
-            {
+            Job::Delete | Job::Again | Job::Tapped | Job::Declined if composing => {
                 let gone: String = self.uikit.marked.pop().into_iter().collect();
                 if self.input.marked(&self.app).contains(&gone) {
-                    self.ghost.void(&gone);
+                    self.ghost.taken_back(&gone);
                 } else {
                     // herdr-uikit has nobody to tell.
                     self.ghost.loosen(&gone);
@@ -842,73 +636,38 @@ impl<M: Machine> Sim<M> {
                     self.input.mark(&self.app, &self.says())
                 }
             }
-            Job::Delete | Job::Again | Job::Tapped | Job::Declined | Job::OldDelete
+            Job::Delete | Job::Again | Job::Tapped | Job::Declined
                 if !self.uikit.open.is_empty() =>
             {
-                self.shorten_syllable(events, faults);
+                self.shorten_syllable(job, events, faults);
                 Vec::new()
             }
-            Job::OldDelete => {
-                // It acts where it was pressed, if that is still there.
-                let before = self.fields();
-                let held = self.input.holds();
-                let out = self.tap(Key::Delete);
-                let holds = self.input.holds();
-                let gone = held.chars().filter(|char| !holds.contains(*char));
-                self.ghost.loosen(&gone.collect::<String>());
-                for ((_, before), (_, after)) in before.iter().zip(self.fields()) {
-                    let gone = before.chars().filter(|char| !after.contains(*char));
-                    self.ghost.loosen(&gone.collect::<String>());
-                }
-                out
-            }
-            // herdr-uikit deletes the character that it reads before the
-            // caret. One can stand for two letters.
-            Job::Declined => self.erase_before_caret(true),
-            Job::Again => self.erase_before_caret(false),
-            Job::Delete | Job::Tapped
-                if self.waits_unmarked() || !self.input.marked(&self.app).is_empty() =>
-            {
-                self.erase_before_caret(true)
-            }
-            Job::Delete | Job::Tapped => {
-                // Of a composing source it is expected since the press.
-                if job == Job::Tapped || self.uikit.source != Source::Composing {
-                    let control = std::mem::take(&mut self.latched);
-                    self.expect_key("backspace", cursor, control);
-                    self.before_the_rest();
-                }
-                // Of two letters in one character the Delete stands for one.
-                let before = self.input.before_caret(&self.app);
-                let delete = stroke(Key::Delete, ' ');
-                let (answer, mut out) = self.input.key_down(&self.app, &delete, false);
-                out.extend(self.input.key_up(&self.app, &delete.key));
-                if answer == Answer::Pass && !before.is_empty() {
-                    // herdr-uikit deletes what it reads before the caret.
-                    out.extend(self.input.erase(&self.app, 1));
-                }
-                let after = self.input.before_caret(&self.app);
-                if let Some(gone) = before.strip_prefix(after.as_str()) {
-                    self.ghost.loosen(but_last(gone));
-                }
-                out
-            }
+            Job::Delete | Job::Again | Job::Tapped | Job::Declined => self.delete_before_caret(job),
         };
+        self.took_whole(&shown);
         self.take(out, events, faults);
     }
 
-    /// UIKit made the last token of a key in its queue: it was pressed before
-    /// the letters that are still there.
-    pub(crate) fn before_the_rest(&mut self) {
-        let coming: Vec<char> = self.uikit.holds().chars().collect();
-        let tokens = &mut self.ghost.tokens;
-        let first = tokens
-            .iter()
-            .position(|token| matches!(token.what, What::Char(char) if coming.contains(&char)));
-        if let Some(first) = first
-            && let Some(last) = tokens.pop()
-        {
-            tokens.insert(first, last);
+    /// A space ends a composition of Japanese and Pinyin inside its press. In
+    /// Zhuyin it is a key like any other (F5).
+    fn converts_at_once(&self) -> bool {
+        self.uikit.source == Source::Composing
+            && self.app.tongue != Tongue::Zhuyin
+            && self.uikit.accepts_control()
+    }
+
+    fn space(&mut self, events: &mut Vec<Event>, faults: &mut Vec<Fault>) {
+        if self.uikit.marked.is_empty() {
+            // It ends a Korean word (F27).
+            self.uikit.forget_word();
+            let out = self.input.insert(&self.app, false, " ");
+            self.take(out, events, faults);
+        } else if self.app.tongue == Tongue::Pinyin {
+            self.accept(events, faults);
+        } else {
+            self.uikit.whole = true;
+            let out = self.input.mark(&self.app, &self.says());
+            self.take(out, events, faults);
         }
     }
 
@@ -919,28 +678,13 @@ impl<M: Machine> Sim<M> {
         out
     }
 
-    /// The composition is accepted: UIKit inserts its text, and at times
-    /// unmarks it first and then inserts the same text.
-    pub(crate) fn accept(&mut self, twice: bool, events: &mut Vec<Event>, faults: &mut Vec<Fault>) {
-        let text = self.uikit.marked.clone();
-        if self.uikit.timing == Timing::Pad && !twice {
-            // docs/uikit-facts.md F13, F14a: marked once more, then unmarked.
-            let out = self.input.mark(&self.app, &converted(&text));
-            self.take(out, events, faults);
-            self.uikit.marked.clear();
-            self.unmark(events, faults);
-            return;
-        }
-        // F14b: Escape in Zhuyin inserts the text. On a Mac an unmark can
-        // come before the same insertion.
-        if twice && self.uikit.timing != Timing::Pad {
-            let out = self.input.mark(&self.app, &converted(&text));
-            self.take(out, events, faults);
-            self.unmark(events, faults);
-        }
-        self.uikit.marked.clear();
-        let out = self.input.commit(&self.app, &text);
+    /// The composition is accepted: marked once more as it is to be, and then
+    /// unmarked (docs/uikit-facts.md F18, F19).
+    pub(crate) fn accept(&mut self, events: &mut Vec<Event>, faults: &mut Vec<Fault>) {
+        let text = std::mem::take(&mut self.uikit.marked);
+        let out = self.input.mark(&self.app, &converted(&text));
         self.take(out, events, faults);
+        self.unmark(events, faults);
     }
 
     /// `unmarkText`: herdr-uikit reads the app's marked text and commits it.

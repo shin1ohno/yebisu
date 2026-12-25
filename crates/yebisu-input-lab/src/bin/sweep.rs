@@ -1,4 +1,4 @@
-//! `cargo run --release -p yebisu-input-lab --bin sweep surfaces size limit ipad|fast|stall|mac|burst|once [seconds] [out.json] [old]`
+//! `cargo run --release -p yebisu-input-lab --bin sweep surfaces size limit ipad|fast|stall|mac|once [seconds] [out.json] [old]`
 //!
 //! Searches every surface with every combination of `size` groups of events,
 //! and reports each fault once with a shortest path to it. The JSON file has
@@ -35,8 +35,24 @@ fn combinations(size: usize) -> Vec<Vec<Group>> {
         all.extend(more);
     }
     all.retain(|picked| picked.len() == size);
+    if size == 2 {
+        all.extend(TRIPLES.iter().map(|triple| triple.to_vec()));
+    }
     all
 }
+
+/// Three groups in which a fault was found that no two of them show.
+const TRIPLES: &[[Group; 3]] = &[
+    [Group::Prefix, Group::Compose, Group::Host],
+    [Group::Keys, Group::Compose, Group::Host],
+    [Group::Keys, Group::Compose, Group::Responder],
+    [Group::Held, Group::Keys, Group::Compose],
+    [Group::Held, Group::Compose, Group::Connection],
+    [Group::Compose, Group::Soft, Group::Connection],
+    [Group::Keys, Group::Korean, Group::Host],
+    [Group::Soft, Group::Band, Group::Host],
+    [Group::Option, Group::Soft, Group::Host],
+];
 
 fn main() {
     if std::env::args().nth(7).is_some_and(|word| word == "old") {
@@ -59,13 +75,22 @@ fn run<M: Machine + Sync>(past_faults: bool) {
         "mac" => Timing::Queued,
         "fast" => Timing::Fast,
         "stall" => Timing::Stalled,
-        "burst" => Timing::Announced,
         "once" => Timing::AtOnce,
         _ => Timing::Pad,
     };
     let seconds = word(4).parse().unwrap_or(55);
     let mut scopes = Vec::new();
     for groups in combinations(size) {
+        // One language at a time.
+        let tongues = [Group::Compose, Group::Pinyin, Group::Zhuyin];
+        if groups
+            .iter()
+            .filter(|group| tongues.contains(group))
+            .count()
+            > 1
+        {
+            continue;
+        }
         for surface in Surface::ALL {
             if word(0) != "all" && !word(0).split(',').any(|name| name == surface.name()) {
                 continue;

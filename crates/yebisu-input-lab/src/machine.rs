@@ -91,8 +91,6 @@ pub trait Machine: Clone + Eq + Hash + Send {
     /// A press UIKit offers to the app first.
     fn key_down(&mut self, app: &App, stroke: &Stroke, repeat: bool) -> (Answer, Vec<Out>);
     fn key_up(&mut self, app: &App, key: &str) -> Vec<Out>;
-    /// The Control key went down.
-    fn control_down(&mut self) {}
     /// Whether the app makes UIKit deliver what it holds before `quiet`.
     fn drains(&mut self) -> bool {
         true
@@ -106,10 +104,6 @@ pub trait Machine: Clone + Eq + Hash + Send {
     /// `selected`: typing replaces it. Whether it can.
     fn fill(&mut self, _: &App, _: Surface, _field: u8, _text: &str, _selected: bool) -> bool {
         false
-    }
-    /// `Timing::Announced`: UIKit got a press the app was not asked about.
-    fn forwarded_press(&mut self, _repeat: bool) -> Vec<Out> {
-        Vec::new()
     }
     /// Whether a printable press goes to the input source first.
     /// `alt`: Option is down.
@@ -177,6 +171,10 @@ pub trait Machine: Clone + Eq + Hash + Send {
     /// Whether a press goes to UIKit unasked, because text is marked.
     fn holds_press(&self, app: &App) -> bool {
         !self.marked(app).is_empty()
+    }
+    /// Whether a press is for the composition that is open.
+    fn composes(&self, app: &App) -> bool {
+        self.holds_press(app)
     }
     /// The text a field shows, marked text included.
     fn field(&self, surface: Surface, field: u8) -> String;

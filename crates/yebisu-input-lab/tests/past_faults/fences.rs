@@ -36,7 +36,10 @@ fn f07_a_paste_ends_the_composition_and_keeps_its_text() {
     arrives("F07", 1, &["A:k", "A:<paste>", "A:a"]);
     let mut core = at_terminal();
     core.mark(None, "か", None, &mut NoKeys);
-    let (_, out) = core.paste::<()>(1, true);
+    // It waits for the block in which UIKit gives what it still has.
+    let (_, mut out) = core.paste::<()>(1, true);
+    core.drains();
+    out.extend(core.quiet(&mut NoKeys));
     let sent: Vec<_> = out
         .into_iter()
         .filter_map(|effect| match effect {

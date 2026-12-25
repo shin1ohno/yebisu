@@ -6,7 +6,7 @@ use yebisu_input::{Item, Phase};
 use crate::{
     app::{App, Link, Name, Spot, Surface, Term},
     fresh::Fresh,
-    ghost::{PASTED, State, Token, What},
+    ghost::{PASTED, State, Token, What, Word},
     legacy::Legacy,
     machine::Machine,
     sim::{Event, Sim},
@@ -34,7 +34,11 @@ fn key(name: &str) -> Option<Key> {
         "arrow" => Key::Arrow,
         "quote" => Key::Quote,
         "option" => Key::Option,
+        "alt-dead" => Key::AltDead,
+        "command" => Key::Command,
         "prefix" => Key::Prefix,
+        "space" => Key::Space,
+        "comma" => Key::Comma,
         "tab" => Key::Tab,
         "function" => Key::Function,
         "interrupt" => Key::Interrupt,
@@ -62,7 +66,6 @@ pub fn step(name: &str) -> Option<Step> {
         "switch-korean" => Step::SwitchKorean,
         "accept" => Step::Accept,
         "accept-part" => Step::AcceptPart,
-        "accept-twice" => Step::AcceptTwice,
         "abandon" => Step::Abandon,
         "turn" => Step::Turn,
         "quiet" => Step::Quiet,
@@ -114,7 +117,11 @@ pub fn step_name(step: Step) -> String {
         Key::Arrow => "arrow".into(),
         Key::Quote => "quote".into(),
         Key::Option => "option".into(),
+        Key::AltDead => "alt-dead".into(),
+        Key::Command => "command".into(),
         Key::Prefix => "prefix".into(),
+        Key::Space => "space".into(),
+        Key::Comma => "comma".into(),
         Key::Tab => "tab".into(),
         Key::Function => "function".into(),
         Key::Interrupt => "interrupt".into(),
@@ -138,7 +145,6 @@ pub fn step_name(step: Step) -> String {
         Step::SwitchKorean => "switch-korean".into(),
         Step::Accept => "accept".into(),
         Step::AcceptPart => "accept-part".into(),
-        Step::AcceptTwice => "accept-twice".into(),
         Step::Abandon => "abandon".into(),
         Step::Turn => "turn".into(),
         Step::Quiet => "quiet".into(),
@@ -240,6 +246,7 @@ impl<M: Machine> Side<M> {
             if typed.itself {
                 // As in a layout that composes nothing. It ends the syllable.
                 self.sim.uikit.forget_word();
+                self.sim.ghost.word = Word::Begins;
                 self.sim.uikit.source = Source::Plain;
             }
             self.sim.next = typed.char;
@@ -299,7 +306,6 @@ impl<M: Machine> Side<M> {
         let source = matches!(
             step,
             Step::Accept
-                | Step::AcceptTwice
                 | Step::AcceptPart
                 | Step::Abandon
                 | Step::SwitchSource
@@ -375,7 +381,7 @@ impl<M: Machine> Side<M> {
             | Step::BandEscape
             | Step::Dictate
             | Step::HideKeyboard => soft && !app.background,
-            Step::Accept | Step::AcceptTwice | Step::Abandon => !sim.uikit.marked.is_empty(),
+            Step::Accept | Step::Abandon => !sim.uikit.marked.is_empty(),
             Step::AcceptPart => sim.uikit.marked.chars().nth(1).is_some(),
             Step::Turn => !sim.uikit.queue.is_empty(),
             Step::Quiet => sim.uikit.queue.contains(&Job::Marker),

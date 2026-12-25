@@ -32,21 +32,35 @@ host against a stand-in for the two retirement calls of herdr-uikit.
 
 | Runs | Agree | Calls compared |
 |---|---|---|
-| A shortest run to each distinct outcome of a search, and to each fault at a person's pace, all on `Timing::Pad` | 3922 of 3922 | 36167 |
-| Random, 4 to 25 steps, on a seed the port was not corrected with; 2675 on `Pad`, 658 on `Queued`, 667 on `AtOnce` | 3998 of 4000 | 113110 |
+| A shortest run to each distinct outcome of a search, all on `Timing::Pad` | 4738 of 4738 | 42051 |
+| Random, 4 to 25 steps; 2694 on `Pad`, 643 on `Queued`, 663 on `AtOnce` | 3997 of 4000 | 113017 |
+| Random, on a seed first used after the last correction | 1497 of 1500 | 43111 |
 
-The two that differ:
+The six that differ:
 
-- Command-V is held while the palette opens. The application pastes into its
-  field with each repeat, and the lab has no paste into a field.
-- Two resizes while the window has no room for the terminal. A resize in the
-  lab always gives a new size; the test's window has two heights and came back
-  to the first, which the host knew. With one or three resizes they agree.
+- Three times Command-V is held while a field opens. The application pastes
+  into the field with each repeat, and the lab has no paste into a field.
+- Two resizes before a switch to the other host. A resize in the lab always
+  gives a new size; the test's window has two heights and came back to the one
+  the other host knew. With one or three resizes they agree.
+- A name is sent while a tab switch has no answer. The client library keeps a
+  second request, and all input behind it, until the first is answered
+  (sheprd-client/src/session.rs:458-466), so the test cannot read on. All calls
+  up to there agree. The port knows nothing of that wait.
+- Text goes to the other host while a paste given up for the switch is still
+  being prepared. The test does not read a host's input during that, and the run
+  had gone back by then. With the paste answered first they agree.
 
-`legacy record <steps>`, `legacy walks <count> <seed> <longest>` and `legacy outcomes <limit>` print the
-runs (4000 4711 20, and 30000). The checkout is not part of the repository.
+`legacy record <steps>`, `legacy walks <count> <seed> <longest>` and
+`legacy outcomes <limit>` print the runs: `walks 4000 90210 20`,
+`walks 1500 555001 20` and `outcomes 30000`. The numbers belong to the lab as of
+adebfb8; another lab makes other runs. The checkout is not part of the
+repository.
 
-@MUTANTS@
+The test sees small mistakes. Thirteen wrong versions of the port, each with
+one rule of 2c5fd08 left out or changed (the fence, the refused view, the held
+paste, the tap hold, the consumed Escape and others), were compared on 600 runs
+each. Every one was caught, by 1 to 19 of the 600.
 
 ## What the comparison corrected
 
@@ -59,6 +73,9 @@ runs (4000 4711 20, and 30000). The checkout is not part of the repository.
 - The palette refuses a text with a line break whole and the port field submits
   on one. UIKit inserts such a text for Return after a dead key.
 - A window too small for the terminal asks the host for no size.
+- A snapshot that names another tab drops the frame of the old one. Keys until
+  the new frame are refused and never sent; the port had sent them to the old
+  tab.
 
 Two mistakes of the lab made this version look wrong or right where it is not,
 and are repaired: `Letters` offered the key band although a hardware keyboard
@@ -101,8 +118,12 @@ anything about it.
 - The app asking to hide the software keyboard: Return or Escape in the name
   and path fields, a tap on a tab, New space. The latch of the key band also
   outlives a keyboard the person puts away, which it does not in the app.
-- The answer to a tab switch comes with its frame. In the app a command's
-  answer alone ends the wait, so keys can reach the old pane until the frame.
+- An answer to a tab switch that comes before the snapshot. `answer` brings
+  snapshot and frame, `answer-early` the snapshot. After the answer alone the
+  app has the old tab as its place again and is ready to send to it. Which order
+  a host uses is not recorded.
+- Option, the prefix key and the quote key, which the lab offers only to the
+  new core.
 - The size the app asks for when the Find bar opens or closes is answered at
   once.
 - Background keeps the link, as inside the 20 s grace on an iPad.

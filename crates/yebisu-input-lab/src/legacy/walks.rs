@@ -91,12 +91,7 @@ fn topic(step: Step) -> usize {
         }
         Step::Press(_) | Step::Repeat | Step::SoftReturn | Step::SoftDelete => 1,
         Step::Lift(_) => 2,
-        Step::Accept
-        | Step::AcceptTwice
-        | Step::AcceptPart
-        | Step::Abandon
-        | Step::Remark
-        | Step::Told(_) => 3,
+        Step::Accept | Step::AcceptPart | Step::Abandon | Step::Remark | Step::Told(_) => 3,
         Step::TapOpen(_) | Step::Menu | Step::MenuGone => 4,
         Step::TapClose | Step::TapField(_) | Step::TapTerminal => 5,
         Step::BandControl | Step::BandEscape => 6,
@@ -286,12 +281,11 @@ pub struct Typist {
 impl Typist {
     fn does(self, step: Step) -> bool {
         match step {
-            // Whether UIKit ever does the last two is not known.
+            // Whether UIKit ever does the last is not known.
             Step::Press(Key::Accent)
             | Step::HideKeyboard
             | Step::Resign
-            | Step::Told(Reset::Commits)
-            | Step::AcceptTwice => false,
+            | Step::Told(Reset::Commits) => false,
             // A field for digits takes none of the lab's letters.
             Step::TapOpen(Surface::Forward) => false,
             Step::Press(_) | Step::Repeat | Step::Lift(_) => self.hardware,

@@ -4,7 +4,7 @@ use crate::{
     ghost::{FILLED, PASTED, Token, What},
     machine::{Did, Machine},
     sim::{QUOTE, SYMBOL, Sim},
-    step::{Key, Reset, Source, Step},
+    step::{Key, Reset, Source, Step, Tongue},
     uikit::{Down, Job, Route, Timing},
 };
 
@@ -27,15 +27,9 @@ impl<M: Machine> Sim<M> {
         let chord = |job: &Job| matches!(job, Job::Chord(_));
         let behind = self.uikit.types() || self.uikit.queue.iter().any(chord);
         if self.uikit.timing.is_mac() && behind {
-            // After a stall several key events reach the app before the main
-            // queue runs. Taps come in their turn.
+            // The next key and a tap come in a turn of their own.
             self.typing_steps(&mut steps);
-            let burst = self.uikit.timing == Timing::Announced;
-            steps.retain(|step| match step {
-                Step::Press(_) | Step::Repeat => burst,
-                Step::Lift(_) => true,
-                _ => false,
-            });
+            steps.retain(|step| matches!(step, Step::Lift(_)));
             // What the host says can be on the queue before the text.
             if !self.uikit.moved {
                 self.host_steps(&mut steps);
@@ -85,14 +79,18 @@ impl<M: Machine> Sim<M> {
                 step => !step.is_by_hand(),
             });
         } else if !self.uikit.queue.is_empty() && self.uikit.timing != Timing::Pad {
-            // Presses can come in a burst after a stall; a touch gets a turn
-            // of its own.
-            let burst = self.uikit.timing != Timing::Queued;
+            // A key and a touch get a turn of their own.
+            let at_once = self.uikit.timing != Timing::Queued;
             steps.retain(|step| match step {
-                Step::Press(_) => burst,
+                Step::Press(_) => at_once,
                 Step::Lift(_) => true,
                 step => !step.is_by_hand(),
             });
+        }
+        if self.ghost.due.iter().any(|due| due.excused) {
+            // A shortcut that waits may act or not, since its place was left:
+            // nobody can say what a key behind it is for.
+            steps.retain(|step| !matches!(step, Step::Press(_)));
         }
         if self.uikit.told_early {
             // What the host says comes over the main queue as well, behind
@@ -270,7 +268,11 @@ impl<M: Machine> Sim<M> {
             && !self.uikit.types()
             && self.uikit.down.is_empty()
         {
-            if room {
+            // Whether a field for digits takes Zhuyin's letters is not recorded.
+            let digits = matches!(cursor, Some(Spot::Field(surface, _)) if surface.digits());
+            let zhuyin = self.app.tongue == Tongue::Zhuyin;
+            let foreign = digits && zhuyin && self.uikit.source == Source::Composing;
+            if room && !foreign {
                 steps.push(Step::SoftLetter);
                 if !composing && self.uikit.accent.is_none() {
                     steps.push(Step::Dictate);
@@ -297,9 +299,11 @@ impl<M: Machine> Sim<M> {
         }
         if composing && !self.uikit.types() {
             if self.uikit.source == Source::Composing {
-                steps.extend([Step::Accept, Step::AcceptTwice, Step::Abandon]);
+                steps.extend([Step::Accept, Step::Abandon]);
             }
-            if self.uikit.marked.chars().nth(1).is_some() {
+            // Recorded in Japanese only (F21).
+            let japanese = self.app.tongue == Tongue::Japanese;
+            if japanese && self.uikit.marked.chars().nth(1).is_some() {
                 steps.push(Step::AcceptPart);
             }
             if self.uikit.timing == Timing::Pad {
@@ -324,6 +328,15 @@ impl<M: Machine> Sim<M> {
         if room && plain && free(Key::Quote) && !typed(QUOTE) {
             steps.push(Step::Press(Key::Quote));
         }
+        let composes = self.uikit.source == Source::Composing;
+        let ready = idle && self.ahead() < self.most_ahead();
+        if ready && free(Key::Space) && !typed(' ') {
+            steps.push(Step::Press(Key::Space));
+        }
+        let pinyin = composes && self.app.tongue == Tongue::Pinyin;
+        if ready && pinyin && free(Key::Comma) && !typed(',') {
+            steps.push(Step::Press(Key::Comma));
+        }
         // What an input source makes of Option in a composition is not known.
         let cursor = self.app.cursor();
         let at_terminal = matches!(cursor, Some(Spot::Terminal(_) | Spot::Switch(_)));
@@ -333,11 +346,19 @@ impl<M: Machine> Sim<M> {
         if idle && alone && (plain || at_terminal) && free(Key::Option) && !symbol {
             steps.push(Step::Press(Key::Option));
         }
+        let used = at_terminal && self.app.option_is_alt && !self.uikit.dead;
+        // What becomes of the accent in a composing source is not recorded.
+        if idle && alone && used && plain && free(Key::AltDead) {
+            steps.push(Step::Press(Key::AltDead));
+        }
+        if ready && at_terminal && self.app.command_is_control && free(Key::Command) {
+            steps.push(Step::Press(Key::Command));
+        }
         // After a stall the letter comes before the shortcuts have seen the
         // prefix key.
-        let burst = self.uikit.timing == Timing::Announced || self.uikit.stalled;
+        let stalled = self.uikit.stalled;
         let chord = self.ghost.due.iter().any(|due| due.did == Did::Chord);
-        if idle && !burst && !chord && self.ahead() < self.most_ahead() && free(Key::Prefix) {
+        if idle && !stalled && !chord && self.ahead() < self.most_ahead() && free(Key::Prefix) {
             steps.push(Step::Press(Key::Prefix));
         }
     }
@@ -358,7 +379,7 @@ impl<M: Machine> Sim<M> {
     fn repeats(&self, down: &Down) -> bool {
         // A key repeats after 0.4 s, when the text of its press has come.
         // The app's block does not leave room for one either.
-        if self.uikit.timing == Timing::Pad && !self.uikit.queue.is_empty() {
+        if self.uikit.timing != Timing::AtOnce && !self.uikit.queue.is_empty() {
             return false;
         }
         // A letter UIKit types does not repeat outside a composition
@@ -395,7 +416,13 @@ impl<M: Machine> Sim<M> {
                     .any(|token| matches!(token.what, What::Key(_)))
                     && self.ahead() < self.most_ahead()
             }
-            Key::Accent | Key::Option | Key::Prefix => false,
+            Key::Accent
+            | Key::Option
+            | Key::AltDead
+            | Key::Command
+            | Key::Prefix
+            | Key::Space
+            | Key::Comma => false,
             _ => self.ahead() < self.most_ahead(),
         }
     }

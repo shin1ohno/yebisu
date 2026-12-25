@@ -23,10 +23,17 @@ impl<T: Clone + PartialEq> Core<T> {
     /// Whether a press that goes down now is UIKit's without asking, because it
     /// has marked text at the cursor. The document can have marked text that a
     /// press is not for: of the place before, or one that a key which waits is
-    /// to end. The app answers `markedTextRange` with nothing then, as long as
-    /// herdr-uikit asks where to send a press.
+    /// to end. And while letters are on their way the core has to hear of a
+    /// Return (`Core::must_wait`). The app answers `markedTextRange` with
+    /// nothing then, as long as herdr-uikit asks where to send a press.
     pub fn holds_press(&self) -> bool {
-        self.front == self.place && self.is_marked() && self.late.is_empty()
+        self.composes() && !self.awaits_text()
+    }
+
+    /// A composition at the cursor goes on, and the next key is for it.
+    pub fn composes(&self) -> bool {
+        let here = self.front == self.place && self.place.is_text();
+        here && self.is_marked() && self.late.is_empty()
     }
 
     /// The same where UIKit works.
@@ -87,6 +94,15 @@ impl<T: Clone + PartialEq> Core<T> {
         }
         if !text.is_empty() {
             self.leave_accent(&mut out);
+        } else if !self.awaits_delete() && !self.front_composing() && self.deletes_accent() {
+            // UIKit does not know of it and selected the character before it.
+            if let Some(document) = self.front_document_mut() {
+                let end = document.selected().end;
+                document.select(end..end);
+            }
+            self.stale = true;
+            self.ask(&mut out);
+            return out;
         }
         self.busy = true;
         self.end_ended(&mut out);
@@ -103,9 +119,12 @@ impl<T: Clone + PartialEq> Core<T> {
             text.to_owned()
         };
         if !text.is_empty() && !again {
-            self.coming.pop_front_if(|one| *one != Coming::Delete);
+            self.pop_text();
         }
-        self.syllable = ends_in_syllable(&text);
+        if !text.is_empty() {
+            // Behind a deletion UIKit still is in the word (F50).
+            self.syllable = ends_in_syllable(&text);
+        }
         if self.has_open_word() {
             self.edit_word(range, &text, &mut out);
         } else if self.is_marked() {
@@ -126,11 +145,9 @@ impl<T: Clone + PartialEq> Core<T> {
                     self.stale |= self.try_insert(id, range, &text, &mut out) != Taken::Whole;
                 }
                 Place::Nowhere => {
-                    // UIKit reads what is left of the text there; new text is
-                    // for nobody.
-                    if range.is_some() {
-                        self.scratch.insert(range, "");
-                    }
+                    // UIKit reads it back until it is told.
+                    self.scratch.insert(range, &text);
+                    self.keep_the_end();
                     if !text.is_empty() {
                         refuse(Why::NoCursor, &mut out);
                     }
@@ -160,12 +177,16 @@ impl<T: Clone + PartialEq> Core<T> {
         self.end_ended(&mut out);
         let text = self.without_old(text);
         let marked = self.is_marked();
-        if marked && is_shorter(text, self.front_text()) {
+        let deletes = self.coming.front() == Some(&Coming::Delete);
+        if marked && text == self.front_text() {
+            // Only its candidates are new (F16).
+        } else if marked && (deletes || is_shorter(text, self.front_text())) {
+            // What it makes of the rest can be written in another way.
             self.pop_delete();
         } else {
             self.idle_deletes(keys, &mut out);
             if !text.is_empty() {
-                self.coming.pop_front_if(|one| *one == Coming::Text);
+                self.pop_text();
             }
         }
         self.took.clear();
@@ -229,6 +250,16 @@ impl<T: Clone + PartialEq> Core<T> {
         }
         self.ask(&mut out);
         out
+    }
+
+    /// Text for nobody can go on for ever; UIKit reads only its end.
+    fn keep_the_end(&mut self) {
+        let text = self.scratch.text();
+        let much = text.chars().count().saturating_sub(self.word);
+        if much > 0 {
+            let end: String = text.chars().skip(much).collect();
+            self.scratch.set_text(&end);
+        }
     }
 
     /// `text` without what UIKit still has marked and is over here.
@@ -331,9 +362,10 @@ impl<T: Clone + PartialEq> Core<T> {
         }
         if marked == text && !self.late.is_empty() {
             // A key waits that can be meant for this composition.
-            self.ended = true;
+            self.ended = self.native.responder;
             return;
         }
+        self.coming.pop_front_if(|one| *one == Coming::Hidden);
         self.over.clear();
         if marked != text {
             let rest = marked.strip_prefix(text).filter(|_| !text.is_empty());
@@ -358,7 +390,7 @@ impl<T: Clone + PartialEq> Core<T> {
         self.ended = false;
         if self.has_open_word() {
             self.give_word(out);
-            self.edited();
+            self.stale = true;
         } else if self.is_marked() {
             let text = self.front_text().to_owned();
             self.commit(&text, out);
@@ -453,7 +485,7 @@ impl<T: Clone + PartialEq> Core<T> {
 /// Whether a Delete makes `new` of the composition `old`. A letter can make
 /// it shorter as well, but then its end is another one (`sh` and `し`). Pinyin
 /// moves the gaps between its syllables.
-fn is_shorter(new: &str, old: &str) -> bool {
+pub(crate) fn is_shorter(new: &str, old: &str) -> bool {
     let bare = |text: &str| text.replace([' ', '\'', crate::core::GAP], "");
     let (new, old) = (bare(new), bare(old));
     new != old && old.starts_with(&new)

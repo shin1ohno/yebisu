@@ -10,13 +10,20 @@ use yebisu_input::{Answer, Item, Stroke};
 use crate::{
     app::{App, Surface},
     machine::{Machine, Out, Quiet, Replaced},
-    step::Step,
+    step::{Step, Tongue},
     uikit::Timing,
 };
 
 /// `１`: a letter that the input source converted.
 const CONVERTED: u32 = 0xff10;
 const HANGUL: u32 = 0xac00;
+/// One before `\u{3105}`, the first letter of Zhuyin.
+const BOPOMOFO: u32 = 0x3104;
+/// Pinyin's marked text has it between syllables, and nothing that UIKit
+/// commits (docs/uikit-facts.md F19).
+pub const GAP: char = '\u{2006}';
+/// The comma that Pinyin types.
+pub const COMMA: char = '\u{ff0c}';
 
 fn number(char: char) -> Option<u32> {
     char.to_digit(10).filter(|digit| (1..=4).contains(digit))
@@ -44,6 +51,37 @@ pub fn but_last(text: &str) -> &str {
 pub fn marked(text: &str) -> String {
     let before = but_last(text);
     converted(before) + &text[before.len()..]
+}
+
+/// Pinyin's marked text: letters as they are, each a syllable of its own.
+fn gapped(text: &str) -> String {
+    let mut gapped = String::new();
+    for char in text.chars() {
+        let letter = number(char).is_some();
+        if letter
+            && gapped
+                .chars()
+                .next_back()
+                .is_some_and(|last| number(last).is_some())
+        {
+            gapped.push(GAP);
+        }
+        gapped.push(char);
+    }
+    gapped
+}
+
+/// Zhuyin's marked text: its own letters, until a space or a tone converts them.
+fn zhuyin(text: &str) -> String {
+    let letter = |char| char::from_u32(BOPOMOFO + number(char)?);
+    text.chars()
+        .map(|char| letter(char).unwrap_or(char))
+        .collect()
+}
+
+/// Marked text as the person reads it.
+fn read(text: &str) -> String {
+    letters(text).replace(GAP, "")
 }
 
 /// The consonants that the letters 1 to 4 begin a syllable with, and which of
@@ -95,10 +133,12 @@ pub(crate) fn letters(text: &str) -> String {
         let code = u32::from(char);
         if (CONVERTED + 1..=CONVERTED + 4).contains(&code) {
             letters.extend(char::from_digit(code - CONVERTED, 10));
+        } else if (BOPOMOFO + 1..=BOPOMOFO + 4).contains(&code) {
+            letters.extend(char::from_digit(code - BOPOMOFO, 10));
         } else if let Some(typed) = typed(char) {
             letters += &typed;
         } else {
-            letters.push(char);
+            letters.push(if char == COMMA { ',' } else { char });
         }
     }
     letters
@@ -149,9 +189,6 @@ impl<M: Machine> Machine for Letters<M> {
     fn key_up(&mut self, app: &App, key: &str) -> Vec<Out> {
         named(self.0.key_up(app, key))
     }
-    fn control_down(&mut self) {
-        self.0.control_down();
-    }
     fn drains(&mut self) -> bool {
         self.0.drains()
     }
@@ -161,11 +198,11 @@ impl<M: Machine> Machine for Letters<M> {
     fn holds_press(&self, app: &App) -> bool {
         self.0.holds_press(app)
     }
+    fn composes(&self, app: &App) -> bool {
+        self.0.composes(app)
+    }
     fn fill(&mut self, app: &App, of: Surface, field: u8, text: &str, selected: bool) -> bool {
         self.0.fill(app, of, field, text, selected)
-    }
-    fn forwarded_press(&mut self, repeat: bool) -> Vec<Out> {
-        named(self.0.forwarded_press(repeat))
     }
     fn ime_press(&mut self, app: &App, alt: bool) -> (bool, Vec<Out>) {
         let (first, outs) = self.0.ime_press(app, alt);
@@ -183,16 +220,21 @@ impl<M: Machine> Machine for Letters<M> {
         named(self.0.insert(app, false, &converted(text)))
     }
     fn mark(&mut self, app: &App, text: &str) -> Vec<Out> {
-        named(self.0.mark(app, &marked(text)))
+        let shown = match app.tongue {
+            Tongue::Japanese => marked(text),
+            Tongue::Pinyin => gapped(text),
+            Tongue::Zhuyin => zhuyin(text),
+        };
+        named(self.0.mark(app, &shown))
     }
     fn before_caret(&self, app: &App) -> String {
-        letters(&self.0.before_caret(app))
+        read(&self.0.before_caret(app))
     }
     fn accent_waits(&self) -> bool {
         self.0.accent_waits()
     }
     fn waiting(&self) -> String {
-        letters(&self.0.waiting())
+        read(&self.0.waiting())
     }
     fn erase(&mut self, app: &App, count: usize) -> Vec<Out> {
         named(self.0.erase(app, count))
@@ -234,13 +276,13 @@ impl<M: Machine> Machine for Letters<M> {
         self.0.has_band(app)
     }
     fn marked(&self, app: &App) -> String {
-        letters(&self.0.marked(app))
+        read(&self.0.marked(app))
     }
     fn field(&self, surface: Surface, field: u8) -> String {
         letters(&self.0.field(surface, field))
     }
     fn holds(&self) -> String {
-        letters(&self.0.holds())
+        read(&self.0.holds())
     }
     fn describe(&self, app: &App) -> Vec<(&'static str, String)> {
         let words = self.0.describe(app).into_iter();

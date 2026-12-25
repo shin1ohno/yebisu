@@ -3,6 +3,8 @@
 //! against the same model, so the place that shows the cursor is decided
 //! here and by neither of them.
 
+use crate::step::Tongue;
+
 /// A surface over the terminal.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Surface {
@@ -144,6 +146,10 @@ pub struct App {
     pub reported: bool,
     /// The person's setting: Option is Alt for a program.
     pub option_is_alt: bool,
+    /// The person's setting: Command is Control for a program.
+    pub command_is_control: bool,
+    /// The language of the input source that composes.
+    pub tongue: Tongue,
     /// Some fields hold text when they open.
     pub filled: bool,
     /// A hardware keyboard is attached.
@@ -171,6 +177,8 @@ impl Default for App {
             report_all: false,
             reported: false,
             option_is_alt: false,
+            command_is_control: false,
+            tongue: Tongue::Japanese,
             filled: false,
             hardware: true,
             menu: false,

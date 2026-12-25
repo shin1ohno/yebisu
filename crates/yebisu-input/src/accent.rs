@@ -39,8 +39,12 @@ impl<T: Clone + PartialEq> Core<T> {
     }
 
     fn is_here(&self, accent: &Accent<T>) -> bool {
-        let digits = matches!(accent.place, Place::Field(id) if self.wants_digits(id));
+        let digits = self.wants_digits_at(&accent.place);
         accent.place == self.place && !accent.void && !digits
+    }
+
+    fn wants_digits_at(&self, place: &Place<T>) -> bool {
+        matches!(place, Place::Field(id) if self.wants_digits(*id))
     }
 
     /// One waits, here or in a place that was left.
@@ -57,8 +61,10 @@ impl<T: Clone + PartialEq> Core<T> {
         armed: bool,
         out: &mut Out<T, C>,
     ) -> bool {
+        let mut alone = stroke.clone();
+        alone.mods = alone.mods.without(latched);
         if stroke.text.is_some()
-            || !stroke.may_be_dead()
+            || !alone.may_be_dead()
             || self.world.options.arrival != Arrival::AnyTime
         {
             return false;
@@ -67,13 +73,16 @@ impl<T: Clone + PartialEq> Core<T> {
             && stroke.mods.has(Mods::ALT)
             && matches!(self.place, Place::Terminal(_));
         let void = alt_key || armed || !latched.is_empty();
-        if !void && matches!(self.place, Place::Terminal(_)) {
+        let nobody = !self.place.is_text();
+        if !void && nobody {
+            refuse(Why::NoCursor, out);
+        } else if !void && matches!(self.place, Place::Terminal(_)) {
             out.push(Effect::EndSelection);
         }
         self.accent = Some(Accent {
             place: self.place.clone(),
-            text: stroke.accent(),
-            void,
+            text: alone.accent(),
+            void: void || nobody,
         });
         !void
     }
@@ -88,7 +97,7 @@ impl<T: Clone + PartialEq> Core<T> {
         };
         let here = self.is_here(accent);
         let plain = stroke.mods.is_empty();
-        if here && plain && stroke.key == "backspace" {
+        if here && plain && stroke.key == "backspace" && self.latch.is_empty() {
             self.accent = None;
             return true;
         }
@@ -120,6 +129,21 @@ impl<T: Clone + PartialEq> Core<T> {
             stroke.text = alone;
         }
         false
+    }
+
+    /// A Delete that is no key of the keyboard takes away the accent that waits
+    /// where it works.
+    pub(crate) fn deletes_accent(&mut self) -> bool {
+        let front = self.front.clone();
+        if self.wants_digits_at(&front) {
+            // There it is not drawn and nothing to delete.
+            return false;
+        }
+        self.accent
+            .as_mut()
+            .filter(|accent| !accent.void && accent.place == front)
+            .map(|accent| accent.void = true)
+            .is_some()
     }
 
     /// Something is typed that is no key of the keyboard: the accent goes before

@@ -15,8 +15,17 @@ pub enum Key {
     Quote,
     /// Option-b: Alt-b for a program, or the symbol it types.
     Option,
+    /// Option-u, a dead key, where Option is Alt: Alt-u for the program, and
+    /// the accent is on the next letter all the same.
+    AltDead,
+    /// Command-e where Command is Control: Control-e for the program.
+    Command,
     /// Control-A as the app's prefix: the next letter is a command.
     Prefix,
+    /// Types a space, converts or accepts a composition, ends a syllable.
+    Space,
+    /// `,` in Pinyin: accepts the composition and types a comma behind it.
+    Comma,
     Return,
     Escape,
     Delete,
@@ -43,6 +52,19 @@ pub enum Source {
     Composing,
     /// Korean: takes back what it inserted.
     Syllables,
+}
+
+/// The language of `Source::Composing`. They differ in what ends a
+/// composition (docs/uikit-facts.md F5, F18 to F20).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Tongue {
+    /// Space converts, Escape clears.
+    #[default]
+    Japanese,
+    /// Space accepts, Escape clears. Marked text has gaps between syllables.
+    Pinyin,
+    /// Space converts, but later than the press. Escape accepts.
+    Zhuyin,
 }
 
 /// What UIKit does with a composition when it hears that the text changed.
@@ -75,8 +97,6 @@ pub enum Step {
     SwitchKorean,
     /// The composition is accepted (Return, a candidate, a space).
     Accept,
-    /// As `Accept`, with UIKit's unmark followed by the same insertion.
-    AcceptTwice,
     /// UIKit commits the first part and goes on composing the rest, as when
     /// a converted word is followed by more letters.
     AcceptPart,
@@ -150,7 +170,11 @@ impl Step {
             Self::Press(Key::Arrow) => "key-arrow",
             Self::Press(Key::Quote) => "key-quote",
             Self::Press(Key::Option) => "key-option",
+            Self::Press(Key::AltDead) => "key-alt-dead",
+            Self::Press(Key::Command) => "key-command",
             Self::Press(Key::Prefix) => "key-prefix",
+            Self::Press(Key::Space) => "key-space",
+            Self::Press(Key::Comma) => "key-comma",
             Self::Press(Key::Tab) => "key-tab",
             Self::Press(Key::Function) => "key-function",
             Self::Press(Key::Interrupt) => "key-interrupt",
@@ -169,7 +193,6 @@ impl Step {
             Self::SwitchSource => "switch-source",
             Self::SwitchKorean => "switch-korean",
             Self::Accept => "compose-accept",
-            Self::AcceptTwice => "compose-accept-twice",
             Self::AcceptPart => "compose-accept-part",
             Self::Abandon => "compose-abandon",
             Self::Turn => "late-callback",
