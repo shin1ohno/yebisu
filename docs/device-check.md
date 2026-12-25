@@ -499,7 +499,7 @@ large-image acceptance. No physical checks above have been marked complete.
 3. In each combination of **Command: Ctrl / Local** and **Shortcuts: App / Terminal
    priority**, use native Paste and Copy. Paste must send clipboard text once;
    Copy must copy the selection. Neither may send Ctrl-V/C. Native Cut copies the
-   selection; native Select All does nothing. Physical Command-C/V still follow
+   selection; native Select All outside an edit menu does nothing. Physical Command-C/V still follow
    the precedence rules above.
 4. An explicit Paste or Select-off ends the old composition. Any commit UIKit
    delivers afterward is accepted as new input, including a late prior commit.
@@ -662,7 +662,7 @@ is part of this check.
    Open the command palette, switch target, disconnect, or background before
    choosing Paste: no old-destination input, no replay on return. Refocus the
    terminal and confirm fresh Paste works.
-4. Cut retains D3 copy-only semantics; Select All stays disabled (unimplemented).
+4. Cut retains D3 copy-only semantics; Select All is offered only while an edit menu is open.
    Setup fields retain the SDK default policy. Long-press UI itself (SH1-152)
    remains outside this task; it can reuse the standard selectors and policy.
 5. On a quiet terminal, begin a large image paste, then select cells before
@@ -1293,6 +1293,18 @@ reports for a trackpad with a hardware keyboard.
 - [ ] #1407: drag over some words with the trackpad, then hold Shift and click a
       few lines below. The selection grows to the click, its start stays, and
       Command-C copies all of it.
+- [ ] #1732, #1552, #1221: double-click `localhost:3000`, drag on with the button
+      held, and triple-click a wrapped line. Repeat the double and triple press
+      with a finger. Words and whole lines are selected.
+- [ ] #1343: hold Option and drag over one column of `ls -l`. Command-C copies
+      that column only.
+- [ ] #2100: touch and hold the terminal, choose Select All, then Copy in the
+      edit bar. Command-A without a menu still goes to the program.
+- [ ] #2064: with Herdr 1's setting for right clicks to the pane, right-click a
+      selection with a trackpad. It is copied and no menu opens.
+- [ ] #373: on Herdr 2 allow Settings > Input > Programs read the clipboard, copy
+      a word in Safari and run Neovim's `"+p` with its osc52 provider. Note
+      whether iPadOS asks each time. With Never, nothing is pasted.
 - [ ] #465: in a shell type a line with Japanese in it, then hold Option and
       click a character with the trackpad. The caret goes there.
 
