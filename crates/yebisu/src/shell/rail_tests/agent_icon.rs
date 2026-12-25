@@ -39,6 +39,41 @@ fn bounds(cx: &mut VisualTestContext, selector: &str) -> Bounds<Pixels> {
     drawn(cx, selector).unwrap_or_else(|| panic!("{selector} was not drawn"))
 }
 
+/// herdr-app 919: the agent in use is marked on the rail and in AGENTS.
+#[gpui::test]
+fn issue_919_the_agent_in_use_is_marked_when_collapsed(cx: &mut TestAppContext) {
+    let (view, cx) = collapsed(cx);
+    let marked = |focus: &str, cx: &mut VisualTestContext| {
+        view.update(cx, |this, _| {
+            let mut snap = fixture();
+            let mut other = snap.agents[0].clone();
+            other.pane_id = "w1:p2".into();
+            snap.agents.push(other);
+            let mut pane = snap.panes[0].clone();
+            pane.pane_id = "w1:p2".into();
+            snap.panes.push(pane);
+            snap.focused_pane_id = Some(focus.into());
+            this.terminal.live.snapshot = Some(Arc::new(snap));
+            let items = this.rail_agent_items();
+            assert_eq!(items.len(), 2);
+            items
+                .iter()
+                .filter(|item| {
+                    let spoken = item.accessibility_label().ends_with(", current");
+                    assert_eq!(spoken, item.current);
+                    item.current
+                })
+                .map(|item| match &item.target {
+                    RailTarget::Agent { id, .. } => id.pane.clone(),
+                    _ => String::new(),
+                })
+                .collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(marked("w1:p1", cx), ["w1:p1"]);
+    assert_eq!(marked("w1:p2", cx), ["w1:p2"]);
+}
+
 #[gpui::test]
 fn the_rail_agent_row_draws_the_icon_before_its_label(cx: &mut TestAppContext) {
     let (view, cx) = collapsed(cx);

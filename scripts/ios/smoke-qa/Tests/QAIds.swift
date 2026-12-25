@@ -63,8 +63,14 @@ enum QAIds {
     // SH1-347: the AGENTS row menu's Open and Pin, the Herdr 2 mock's agent row, the AGENTS heading.
     static let sidebarAgentOpen = "qa.sidebar.agent-open"
     static let sidebarAgentPin = "qa.sidebar.agent-pin"
+    static let sidebarAgentRead = "qa.sidebar.agent-read"
+    static let sidebarAgentEsc = "qa.sidebar.agent-esc"
     static let sidebarCoreAgent = "qa.sidebar.core-agent"
     static let sidebarAgentsHeading = "qa.sidebar.agents-heading"
+    static let sidebarViewHosts = "qa.sidebar.view-hosts"
+    static let sidebarViewInbox = "qa.sidebar.view-inbox"
+    static let inboxBanner = "qa.inbox.banner"
+    static let railInbox = "qa.rail.inbox"
     static let railCurrentSpace = "qa.rail.current-space"
     static let railMenuRename = "qa.rail.menu-rename"
     static let tabMenuRename = "qa.tab.menu-rename"
@@ -117,6 +123,8 @@ enum QAIds {
     static let footerSettings = "qa.footer.settings"
     static let railSettings = "qa.rail.settings"
     static let hostsAdd = "qa.hosts.add"
+    static let demoTry = "qa.demo.try"
+    static let demoLeave = "qa.demo.leave"
     static let hostsHostField = "qa.hosts.host-field"
     static let hostsNameField = "qa.hosts.name-field"
     // U1: SSH options (SmokeQA+SshOptions.swift).

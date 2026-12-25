@@ -149,7 +149,8 @@ impl Smoke {
             find_available: crate::find_view::available(&self.terminal),
             // The rail is on screen when the user chose it or the width forces it.
             sidebar_hidden: self.actions.board_hidden || self.shell.frame.sidebar_collapsed,
-            sidebar_forced: self.sidebar_forced_rail(),
+            // A compact window has its drawer instead of a rail.
+            sidebar_forced: self.sidebar_forced_rail() && !self.compact_active(),
             host_selected: !self.terminal.reconnect.target.is_empty(),
         }
     }
@@ -335,6 +336,7 @@ impl Smoke {
         // #238 E-1 spike: the QA fixture for M2, read once.
         self.mod_view_tick(cx);
         if self.compact_window_at(window) {
+            self.shell.inbox.close_drawer();
             return self.render_compact_frame(body, window, cx);
         }
         let layout = self.frame_layout(window);
@@ -432,6 +434,7 @@ impl Smoke {
         }
         // #238 E-1 spike: the mod scene at L0's M2 rectangle.
         let dock = self.render_mod_dock(layout.m2, cx);
+        let inbox = self.render_inbox_drawer(&layout, cx);
         div()
             .id("shell-frame")
             .size_full()
@@ -443,6 +446,7 @@ impl Smoke {
             .relative()
             .child(columns)
             .children(dock)
+            .children(inbox)
             .when_some(layout.key_band, |frame, band| {
                 let pager = self.render_pane_pager(cx);
                 frame.child(key_band::render_pager_band(band.height, pager))
@@ -501,6 +505,7 @@ impl Smoke {
                 .flex_col()
                 .bg(rgb(color::SURFACE))
                 .child(self.render_sidebar_header(layout.controls.header_leading, cx))
+                .child(self.render_sidebar_switch(cx))
                 .child(
                     div()
                         .id("shell-sidebar-list")
@@ -508,6 +513,8 @@ impl Smoke {
                         .flex_1()
                         .min_h_0()
                         // A rename's row scrolls into view (issue #143 B-5).
+                        // A sideways swipe on a row must not scroll the list.
+                        .restrict_scroll_to_axis()
                         .overflow_y_scroll()
                         .track_scroll(&self.shell.rename.sidebar_scroll)
                         // A sideways swipe on a row is the row's own.

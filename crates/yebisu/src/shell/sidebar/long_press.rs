@@ -162,6 +162,7 @@ impl Smoke {
                     .id(gpui::ElementId::Name(
                         format!("sidebar-long-press-{}", item.name()).into(),
                     ))
+                    .debug_selector(move || format!("sidebar-long-press-{}", item.name()))
                     .min_h(px(ITEM_HEIGHT))
                     .px(px(metric::INSET))
                     .flex()
@@ -237,6 +238,16 @@ impl Smoke {
 /// SH1-347), through the same opener as a secondary click.
 pub(super) fn agent_press_layer(menu: AgentMenu, cx: &mut Context<Smoke>) -> impl IntoElement {
     row_press_layer(cx, move |app, at| app.open_agent_menu(menu.clone(), at))
+}
+
+/// Where a Control-click was pressed: iPadOS treats it as a secondary click,
+/// so it opens the menu of what it is on.
+pub(crate) fn control_click(event: &gpui::ClickEvent) -> Option<Point<Pixels>> {
+    let gpui::ClickEvent::Mouse(click) = event else {
+        return None;
+    };
+    crate::edit_menu_gestures::secondary_press(click.down.button, &click.down.modifiers)
+        .then_some(click.down.position)
 }
 
 /// Handles a native long press without forwarding it to the terminal.

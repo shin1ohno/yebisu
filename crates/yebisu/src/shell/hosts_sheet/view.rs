@@ -50,7 +50,7 @@ pub(super) const HOST_PLACEHOLDER: &str = "user@host[:port]";
 const ADD_HOST_LABEL: &str = "Add host";
 const HOST_OPEN_LABEL: &str = "Open";
 
-pub(super) fn button(
+pub(crate) fn button(
     id: impl Into<SharedString>,
     label: impl Into<SharedString>,
     enabled: bool,
@@ -162,6 +162,9 @@ impl Smoke {
         if self.terminal.open {
             return None;
         }
+        if self.setup.load_failed {
+            self.shell.hosts_sheet.auto_open_failed();
+        }
         let opened = self
             .shell
             .hosts_sheet
@@ -178,7 +181,8 @@ impl Smoke {
             .flex()
             .flex_col()
             .gap_1()
-            .p(px(metric::SMALL_INSET));
+            .p(px(metric::SMALL_INSET))
+            .children(self.hosts_load_failed("first-run-load-failed", "first-run-retry", cx));
         for (index, host) in hosts.into_iter().enumerate() {
             let target = host.clone();
             let label = self
@@ -245,6 +249,7 @@ impl Smoke {
                             }),
                         ),
                     )
+                    .child(self.first_run_demo(cx))
                     .child(self.settings_button(cx)),
             );
         Some(
@@ -358,7 +363,7 @@ impl Smoke {
             .into_any_element()
     }
 
-    fn hosts_key_line(&self) -> Option<&str> {
+    pub(super) fn hosts_key_line(&self) -> Option<&str> {
         if self.hosts_open_signing_in() {
             return None;
         }
@@ -437,11 +442,7 @@ impl Smoke {
                                 KEY_COPY_LABEL,
                             )),
                     )
-                    .child(
-                        div()
-                            .text_color(rgb(color::MUTED))
-                            .child("Add it to ~/.ssh/authorized_keys on the host."),
-                    ),
+                    .children(self.setup_command(copy_enabled, cx)),
             )
             .when(key_needs_attention, |block| {
                 block.child(
@@ -463,8 +464,14 @@ impl Smoke {
             .flex_col()
             .gap(px(metric::INLINE_GAP));
         let hosts = self.setup.hosts.clone();
-        if hosts.is_empty() {
-            rows = rows.child(div().text_color(rgb(color::MUTED)).child("No hosts yet."));
+        rows = rows.children(self.hosts_load_failed("hosts-load-failed", "hosts-retry", cx));
+        if hosts.is_empty() && !self.setup.load_failed {
+            rows = rows.child(
+                div()
+                    .debug_selector(|| "hosts-none".into())
+                    .text_color(rgb(color::MUTED))
+                    .child("No hosts yet."),
+            );
         }
         let saved = options_summary::saved_hosts(&self.setup);
         for (index, host) in hosts.into_iter().enumerate() {
@@ -503,6 +510,7 @@ impl Smoke {
                 .into_any_element();
             rows = rows.child(self.hosts_list_row(index, &host, label, [open, edit], cx));
         }
+        rows = rows.children(self.demo_row(cx));
         let mut developer = div().flex().flex_col().gap(px(metric::INLINE_GAP));
         for label in developer_items(DEVELOPER_BUTTONS) {
             developer = developer.child(button(label, label, !busy, false).on_click(cx.listener(
@@ -701,6 +709,7 @@ impl Smoke {
             name.update(cx, |field, _| field.set_enabled(!self.setup.busy));
             check = check
                 .children(self.nearby_list(cx))
+                .children(self.source_controls(cx))
                 .child(div().text_color(rgb(color::MUTED)).child("Name"))
                 .child(name);
         }
@@ -761,6 +770,7 @@ impl Smoke {
         }
         if let Some(notice) = session.notice.as_ref().filter(|_| !host_done) {
             check = check.child(self.notice_block(notice.lines(), "notice-host-key"));
+            check = check.children(self.reach_through(cx));
         }
         let mut sign_in = div()
             .ml(px(STEP_INDENT))
@@ -834,6 +844,7 @@ impl Smoke {
                             "Connect to a computer that runs Herdr over SSH. This iPad checks the host key before it signs in.",
                         ),
                     )
+                    .children((session.mode == SheetMode::Add).then(|| self.demo_offer(cx)).flatten())
                     .child(
                         step()
                             .child(step_title(1, key_ready, !key_ready, "Allow this iPad on the host"))

@@ -8,7 +8,7 @@ use super::{SaveStatus, worker::Request};
 use crate::{Error, Result};
 use std::{
     fs,
-    io::{Read as _, Write as _},
+    io::Read as _,
     path::Path,
     sync::{Arc, mpsc},
 };
@@ -175,20 +175,7 @@ pub(super) fn load(root: &Path) -> Result<KeyRows> {
 
 pub(super) fn save(root: &Path, rows: &KeyRows) -> Result<()> {
     let bytes = encode(rows).map_err(refused)?;
-    fs::create_dir_all(root)?;
-    let pending = root.join(PENDING);
-    let result = (|| -> Result<()> {
-        let mut file = fs::File::create(&pending)?;
-        file.write_all(&bytes)?;
-        file.sync_all()?;
-        fs::rename(&pending, root.join(FILE))?;
-        fs::File::open(root)?.sync_all()?;
-        Ok(())
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(pending);
-    }
-    result
+    Ok(crate::persist::write_atomic(root, FILE, PENDING, &bytes)?)
 }
 
 /// The crate's errors have no text from the file.

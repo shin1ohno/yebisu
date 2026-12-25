@@ -2,7 +2,7 @@
 use super::*;
 
 #[path = "sidebar_tests/agent_menu.rs"]
-mod agent_menu;
+pub(crate) mod agent_menu;
 #[path = "sidebar_tests/agent_menu_gates.rs"]
 mod agent_menu_gates;
 #[path = "sidebar_tests/agent_menu_propagation.rs"]
@@ -15,6 +15,8 @@ mod forward;
 mod hosts_rows;
 #[path = "sidebar_tests/identity.rs"]
 mod identity;
+#[path = "sidebar_tests/issues.rs"]
+mod issues;
 #[path = "sidebar_tests/long_press.rs"]
 mod long_press;
 #[path = "sidebar_tests/menu_regression.rs"]

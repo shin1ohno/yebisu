@@ -1,4 +1,5 @@
 //! Herdr 2 workspace. Each connection owns an immutable mailbox and bounded FIFO.
+pub(crate) mod agent_labels;
 mod attach;
 #[cfg(test)]
 mod attach_tests;
@@ -19,12 +20,16 @@ mod ended;
 mod ended_spaces;
 #[cfg(test)]
 mod ended_spaces_tests;
+pub(crate) mod escape;
 #[cfg(test)]
 mod initial_selection_doc_sync_tests;
 #[cfg(test)]
 mod initial_selection_tests;
+mod session_lists;
+use session_lists::{SessionList, SessionLists, merged_sessions, sort_sessions};
 mod start_selection;
 // The document write path (#144 D4) uses `apply`, `check_write` and `new_id`.
+mod folder;
 #[cfg_attr(not(test), allow(dead_code))]
 mod herdr_doc;
 #[cfg(test)]
@@ -38,6 +43,8 @@ pub(crate) mod herdr_doc_sync;
 #[cfg(test)]
 mod herdr_doc_tests;
 mod herdr_doc_tree;
+#[cfg_attr(not(test), allow(dead_code))]
+mod herdr_doc_twins;
 pub(crate) mod history;
 #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
 #[allow(dead_code)]
@@ -64,6 +71,7 @@ pub(crate) mod liveness;
 mod named_close;
 #[cfg(all(test, unix))]
 mod named_close_live_tests;
+mod openers;
 #[cfg(test)]
 mod pane_store_tests;
 pub(crate) mod pane_tree;
@@ -83,6 +91,8 @@ pub(crate) mod preview;
 pub(crate) mod publication_probe;
 #[cfg(test)]
 mod regression_tests;
+#[cfg(any(target_os = "ios", test))]
+pub(crate) mod remote;
 mod running;
 #[cfg(all(test, unix))]
 mod saved_space_tests;
@@ -128,6 +138,12 @@ pub(crate) enum Command {
         destination: Destination,
         pane: String,
         event: ClientPaneInputEvent,
+    },
+    /// Esc to a terminal of this session, drawn or not (`escape.rs`). No
+    /// input epoch cancels it: it is aimed at an address, not at the focus.
+    SendEscape {
+        address: String,
+        reply: escape::Reply,
     },
     PutImage {
         destination: Destination,
@@ -320,63 +336,6 @@ pub(crate) struct SessionTarget {
     pub(crate) initial_doc_selection: Option<InitialDocSelection>,
 }
 
-type SessionList = Arc<Mutex<SessionLists>>;
-
-/// Publications a view may still be drawing. The worker publishes the catalog
-/// with the Live of the same epoch, but the view keeps drawing the Live it
-/// took last until its next poll (every 33 ms, app.rs), so it can be several
-/// publications behind. Each publication is one epoch change (a command or an
-/// ended pane), so 64 covers far more than any view lags between two polls.
-const PUBLICATION_BOUND: usize = 64;
-
-#[derive(Default)]
-struct SessionLists {
-    /// Oldest first; epochs only increase within one session.
-    published: std::collections::VecDeque<(u64, Vec<SessionInfo>)>,
-    discovery: Discovery,
-    /// The session the worker serves: its layout and row are the worker's own.
-    current: String,
-    /// A failed stop, shown until the space is removed or the user acts: the
-    /// worker puts it over every screen it publishes (`worker.rs`).
-    notice: Option<String>,
-    /// The live screens of the pane map and the peek (`preview.rs`).
-    previews: preview::PreviewMailbox,
-    statuses: status::StatusMailbox,
-}
-
-impl SessionLists {
-    fn latest(&self) -> Option<&[SessionInfo]> {
-        self.published.back().map(|(_, rows)| rows.as_slice())
-    }
-
-    /// Rows for a new epoch, or new rows for the epoch already published:
-    /// a document read that changes no drawn pane keeps its epoch (#144), so
-    /// input aimed at that surface is not dropped as stale.
-    fn publish(&mut self, epoch: u64, rows: Vec<SessionInfo>) {
-        if let Some((latest, current)) = self.published.back_mut()
-            && *latest == epoch
-        {
-            *current = rows;
-            return;
-        }
-        if self.published.len() == PUBLICATION_BOUND {
-            self.published.pop_front();
-        }
-        self.published.push_back((epoch, rows));
-    }
-
-    /// The rows published with `viewed_epoch`. A view only takes a newer Live
-    /// after drawing this one, so older publications are dropped.
-    fn viewed(&mut self, viewed_epoch: u64) -> Option<&[SessionInfo]> {
-        let index = self
-            .published
-            .iter()
-            .position(|(epoch, _)| *epoch == viewed_epoch)?;
-        self.published.drain(..index);
-        self.published.front().map(|(_, rows)| rows.as_slice())
-    }
-}
-
 #[derive(Clone, Default)]
 pub(crate) struct Discovery {
     rows: Option<Vec<SessionInfo>>,
@@ -394,6 +353,8 @@ pub(crate) struct Discovery {
     listed: std::collections::BTreeMap<String, Listed>,
     /// What the last list of each answering space says of its terminals.
     facts: kin::SessionFacts,
+    /// The answering sessions' terminals that a Herdr client pinned.
+    pinned: std::collections::BTreeMap<String, agent_labels::Pinned>,
 }
 
 pub(crate) struct Session {
@@ -510,7 +471,13 @@ impl Session {
         discovery: Discovery,
     ) -> crate::Result<Self> {
         let mut doc = herdr_doc_sync::DocPlan::default();
-        if target.initial_doc_selection.is_some() {
+        let mut poll = status::PollPlan::default();
+        // As the application does everywhere: a test's demo is the real one.
+        let demo = crate::shell::demo::is(&target.host);
+        if demo {
+            poll.source = status::StatusSource::Core;
+        }
+        if demo || target.initial_doc_selection.is_some() {
             doc.source = herdr_doc_sync::DocSource::Core;
         }
         Self::start_worker(
@@ -519,7 +486,7 @@ impl Session {
             connect,
             root,
             column,
-            (status::PollPlan::default(), doc),
+            (poll, doc),
             discovery,
         )
     }
@@ -647,7 +614,7 @@ impl Session {
                     #[cfg(all(target_os = "ios", not(test), not(target_abi = "sim")))]
                     let skip_discovery = skip_discovery || crate::history_device::active().is_some();
                     #[cfg(all(target_os = "ios", not(test)))]
-                    let _discovery = if skip_discovery {
+                    let _discovery = if skip_discovery || crate::shell::demo::is(&target.host) {
                         None
                     } else {
                         start_discovery(
@@ -783,6 +750,13 @@ impl Session {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut discovery = lists.discovery.clone();
+        // The poll is up to 5 s older than what this session showed last.
+        if let Some(statuses) = self.statuses.latest()
+            && let Some(rows) = &mut discovery.rows
+            && let Some(row) = rows.iter_mut().find(|row| row.name == self.name)
+        {
+            row.statuses = statuses;
+        }
         // The old current session may have been saved after the last poll.
         if let Some(rows) = &mut discovery.rows
             && !rows.iter().any(|row| row.name == self.name)
@@ -863,7 +837,7 @@ for bin in "$(command -v hc 2>/dev/null || true)" "$(command -v herdr-core 2>/de
 done
 "#;
     let (exit, output) =
-        sheprd_client::run_ssh_command(host, COMMAND, Duration::from_secs(3), 16_384, cancelled)
+        remote::run_ssh_command(host, COMMAND, Duration::from_secs(3), 16_384, cancelled)
             .map_err(|error| crate::Error::Ssh(error.to_string()))?;
     if !exit.success() {
         return Err(crate::Error::Ssh("Herdr 2 discovery did not finish".into()));
@@ -891,7 +865,7 @@ pub(crate) fn probe_running_spaces(
 
 #[cfg(target_os = "ios")]
 fn discovery_output(host: &str) -> crate::Result<Vec<u8>> {
-    let (exit, output) = sheprd_client::run_ssh_command(
+    let (exit, output) = remote::run_ssh_command(
         host,
         DISCOVER,
         std::time::Duration::from_secs(3),
@@ -971,28 +945,4 @@ fn ended_code(dialed: bool, error: &crate::Error) -> &'static str {
         crate::Error::Core(sheprd_core_client::Error::Lost) => "herdr2_ended_lost",
         _ => "herdr2_ended_error",
     }
-}
-
-fn merged_sessions(lists: &SessionLists, own: &str, rows: &[SessionInfo]) -> Vec<SessionInfo> {
-    let Some(external) = &lists.discovery.rows else {
-        return rows.to_vec();
-    };
-    let mut merged = rows
-        .iter()
-        .filter(|row| row.name == own)
-        .chain(external.iter().filter(|row| row.name != own))
-        .cloned()
-        .collect::<Vec<_>>();
-    sort_sessions(&mut merged);
-    merged
-}
-
-fn sort_sessions(rows: &mut [SessionInfo]) {
-    rows.sort_by(|left, right| {
-        (left.created == 0, left.created, &left.name).cmp(&(
-            right.created == 0,
-            right.created,
-            &right.name,
-        ))
-    });
 }

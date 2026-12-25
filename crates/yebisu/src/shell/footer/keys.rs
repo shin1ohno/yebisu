@@ -13,7 +13,7 @@
 //! `input_modal` is the guard the integrator patch puts where input code
 //! checked only `settings_modal` (A6 item 1).
 use crate::app::Smoke;
-use gpui::{Context, Window};
+use gpui::{App, Context, Window};
 
 /// Who receives a hardware key now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,6 +49,19 @@ impl Smoke {
     /// Whether a sheet owns input over the terminal.
     pub(crate) fn input_modal(&self) -> bool {
         self.key_owner() != KeyOwner::Terminal
+    }
+
+    /// Whether something other than the terminal has the keyboard: a sheet,
+    /// Find, the search, rename or palette field, or a mod. No pane is drawn
+    /// as the one typing goes to then (herdr-app #362). `focus` belongs to
+    /// the sheets; without one it has no keys, and the terminal is next.
+    pub(crate) fn keys_elsewhere(&self, window: &Window, cx: &App) -> bool {
+        self.input_modal()
+            || self.find.is_some()
+            || self.native_field_open()
+            || window
+                .focused(cx)
+                .is_some_and(|focus| focus != self.terminal_focus && focus != self.focus)
     }
 
     /// Whether typed text (IME, `insertText:`) belongs to the terminal: a

@@ -5,7 +5,6 @@ use super::{Entry, Record};
 use crate::shell::HerdrKind;
 use std::{
     fs,
-    io::Write,
     path::{Path, PathBuf},
     sync::mpsc,
 };
@@ -120,13 +119,12 @@ pub(super) fn load(root: &Path) -> crate::Result<Option<Record>> {
 }
 
 pub(super) fn save(root: &Path, record: &Record) -> crate::Result<()> {
-    fs::create_dir_all(root)?;
-    let pending = root.join(PENDING);
-    let mut file = fs::File::create(&pending)?;
-    file.write_all(&encode(record))?;
-    file.sync_all()?;
-    fs::rename(&pending, root.join(FILE))?;
-    Ok(())
+    Ok(crate::persist::write_atomic(
+        root,
+        FILE,
+        PENDING,
+        &encode(record),
+    )?)
 }
 
 /// The one thread that writes the record; a burst of changes writes once.

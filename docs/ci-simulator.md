@@ -701,13 +701,13 @@ reads `qa.state.rename`, which only that build publishes, `shell/rename/qa.rs`),
 
 - S1 (Herdr 1 wire peer, the rename suite's launch): the focused pane's agent row
   (`qa.sidebar.current-agent`) opens its menu by a long press and by `rightClick()`, listing
-  `open`, `pin`, `rename` (`qa.state.agent_menu.items`); Pin Agent and Unpin Agent
+  `open`, `pin`, `rename`, `send-esc` (`qa.state.agent_menu.items`); Pin Agent and Unpin Agent
   (`qa.sidebar.agent-pin`) switch the item, Rename… (`qa.sidebar.agent-rename`) opens the field over
   the agent row (`qa.state.rename.anchor == "AgentRow"`), and Open (`qa.sidebar.agent-open`) closes
   the menu with `agent_menu_open == 1`.
 - S2 (`YEBISU_CORE_QA=1`, `YEBISU_CORE_DOC_QA=two-spaces`, `YEBISU_AGENT_MENU_QA=1`): t2's agent row
   (`qa.sidebar.core-agent`; only t2 reports a status, `core_mock.rs` `qa_status`) opens a menu with
-  `open` only by both inputs; Open moves `qa.state.pane` from t1 to t2. A press on
+  `open`, `pin` and `send-esc` by both inputs; Open moves `qa.state.pane` from t1 to t2. A press on
   `qa.sidebar.agents-heading` dismisses a menu.
 - Receiving side: the wire peer's `Documents/p4-peer.jsonl` must hold exactly one `pane.focus`, for
   S1's pane; the core's `Documents/agent-menu-core.jsonl` (written only by a Simulator build with

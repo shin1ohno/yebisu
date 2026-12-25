@@ -6,6 +6,8 @@ pub(crate) mod paste;
 #[cfg(test)]
 mod qa_tick_tests;
 #[cfg(test)]
+mod records;
+#[cfg(test)]
 pub(crate) mod transport;
 pub(crate) mod viewers;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -178,7 +180,7 @@ impl Host {
                 let mut decoder = Decoder::default();
                 let mut buffer = [0; 8192];
                 let mut next_channel = 1;
-                let mut channels = std::collections::BTreeMap::new();
+                let mut channels = std::collections::BTreeMap::<u32, String>::new();
                 let mut pending = std::collections::BTreeMap::<usize, Value>::new();
                 #[cfg(test)]
                 let mut pending_doc: Option<Value> = None;
@@ -273,6 +275,12 @@ impl Host {
                         if frame.kind == Kind::Resize {
                             viewers.resize(connection, frame.channel, &frame.payload);
                         }
+                        #[cfg(test)]
+                        if frame.kind == Kind::Resize
+                            && let Some(terminal) = channels.get(&frame.channel)
+                        {
+                            doc.record_resize(terminal, &frame.payload);
+                        }
                         if frame.kind == Kind::Data {
                             probe.lock().inputs.push((
                                 channels.get(&frame.channel).cloned().unwrap_or_default(),
@@ -347,6 +355,8 @@ impl Host {
                             t["status"] = status;
                         }
                         viewers.describe_into(id, &mut t);
+                        #[cfg(test)]
+                        doc.dress(id, &mut t);
                         t
                     };
                     if request["method"] == "terminal.put" {
@@ -429,6 +439,8 @@ impl Host {
                                 .unwrap_or_else(|| format!("t{next}"));
                             ids.push(id.clone());
                             doc.record_labels(&id, &request["params"]["labels"]);
+                            #[cfg(test)]
+                            doc.record_run(&id, &request["params"]);
                             terminal(&id)
                         }
                         Some("terminal.kill") => {

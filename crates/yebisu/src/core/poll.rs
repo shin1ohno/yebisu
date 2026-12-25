@@ -90,6 +90,13 @@ pub(super) fn record_discovery_at(
             Some((name.clone(), Arc::new(facts)))
         })
         .collect::<super::kin::SessionFacts>();
+    let pinned = observed
+        .iter()
+        .filter_map(|(name, row)| {
+            let pinned = super::agent_labels::pinned(&row.as_ref()?.terminals);
+            Some((name.clone(), pinned))
+        })
+        .collect::<BTreeMap<_, _>>();
     let listed = observed
         .keys()
         .cloned()
@@ -174,6 +181,8 @@ pub(super) fn record_discovery_at(
         })
         .collect();
     discovery.vacancies.observe(now, vacant);
+    let repinned = discovery.pinned != pinned;
+    discovery.pinned = pinned;
     let changed = discovery.rows.as_ref() != Some(&rows) || discovery.facts != facts;
     if changed {
         discovery.rows = Some(rows);
@@ -190,7 +199,7 @@ pub(super) fn record_discovery_at(
             }
         }
     }
-    Ok(changed || !gone.is_empty())
+    Ok(changed || repinned || !gone.is_empty())
 }
 
 /// A failed poll (transport error or timeout) deletes nothing and forgets
@@ -207,6 +216,7 @@ fn record_failure(lists: &SessionList) -> bool {
     }
     // Nothing is known of any space now: none closes from the menu.
     discovery.listed.clear();
+    discovery.pinned.clear();
     let Some(rows) = &mut discovery.rows else {
         return false;
     };

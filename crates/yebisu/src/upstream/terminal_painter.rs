@@ -138,6 +138,9 @@ pub(crate) struct TerminalPainter {
     cell_width: Option<f32>,
     diagnostics: PaintDiagnostics,
     images: ImageCache,
+    /// Typing goes to something other than the terminal: no pane is drawn
+    /// as focused (`Smoke::keys_elsewhere`).
+    pub(crate) keys_elsewhere: bool,
     /// Each image painted, with its z, in paint order.
     #[cfg(test)]
     painted_images: Vec<(i32, Bounds<Pixels>)>,
@@ -153,6 +156,7 @@ impl Default for TerminalPainter {
             theme: Theme::default(),
             config: None,
             glyphs: GlyphCache::default(),
+            keys_elsewhere: false,
             cell_width: None,
             diagnostics: PaintDiagnostics::new(Instant::now()),
             images: ImageCache::default(),

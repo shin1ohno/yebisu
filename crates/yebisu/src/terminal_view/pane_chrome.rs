@@ -28,7 +28,9 @@ impl TerminalPainter {
     ) -> Bounds<Pixels> {
         let pane = placement.pane;
         let outline = placement.outline;
-        let edge = if pane.focused {
+        // The accent says where typing goes.
+        let focused = pane.focused && !self.keys_elsewhere;
+        let edge = if focused {
             style::color::ACCENT
         } else {
             style::color::SLATE
@@ -103,7 +105,7 @@ impl TerminalPainter {
             },
         );
 
-        paint_name(label, outline, pane.focused, chip, window, cx)
+        paint_name(label, outline, focused, chip, window, cx)
     }
 
     /// A chip for the single pane while its rename is open (issue #143):

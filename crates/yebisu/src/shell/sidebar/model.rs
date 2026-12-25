@@ -213,6 +213,8 @@ pub(crate) struct AgentLine {
     /// The space row (`SpaceEntry::id`) whose status it counts in; `None`
     /// for an agent in no tab of this host.
     pub(crate) space_id: Option<String>,
+    /// The name of its tab, for a row that stands for the whole tab.
+    pub(crate) tab_name: Option<String>,
 }
 
 impl AgentLine {
@@ -310,7 +312,7 @@ pub(crate) fn agents_list(hosts: &[HostEntry]) -> Vec<AgentLine> {
 impl SidebarState {
     /// The same AGENTS order for surfaces outside the sidebar.
     pub(crate) fn ordered_agents(&self, hosts: &[HostEntry]) -> Vec<AgentLine> {
-        agents_list_with_pins(hosts, &|id, boot| self.pins.borrow().index(id, boot))
+        agents_list_with_pins(hosts, &|id, boot| self.pin_index(id, boot))
     }
 }
 
@@ -402,6 +404,15 @@ pub(crate) fn observed(snapshot: &ClientShellSnapshot) -> Vec<Observed> {
         .collect()
 }
 
+/// What a blocked Herdr 1 agent says it waits for.
+pub(crate) fn blocked_reason(agent: &ClientShellAgent) -> Option<String> {
+    agent
+        .state_labels
+        .iter()
+        .filter(|(state, _)| state == "blocked")
+        .find_map(|(_, reason)| safe_caption(reason))
+}
+
 pub(super) fn space_name(number: usize, label: &str) -> String {
     safe_caption(label).unwrap_or_else(|| format!("Space {number}"))
 }
@@ -435,6 +446,11 @@ pub(crate) fn snapshot_content(
             icon: AgentIcon::of_agent(agent),
         }
     };
+    let tab_name = |number: u64, space: &str| {
+        let mut tabs = snapshot.tabs.iter().filter(|t| t.workspace_id == space);
+        tabs.find(|t| t.number as u64 == number)
+            .and_then(|tab| safe_caption(&tab.label))
+    };
     let mut spaces = Vec::new();
     let mut lines = Vec::new();
     for space in &snapshot.workspaces {
@@ -450,6 +466,7 @@ pub(crate) fn snapshot_content(
                 shown: display_name(row, &rows),
                 space: Some(name.clone()),
                 space_id: Some(space.workspace_id.clone()),
+                tab_name: tab_name(row.tab, &space.workspace_id),
                 row: row.clone(),
             });
         }
@@ -470,11 +487,8 @@ pub(crate) fn snapshot_content(
                 .iter()
                 .find(|agent| {
                     agent.pane_id == lead.identity.pane && agent.workspace_id == space.workspace_id
-                })?
-                .state_labels
-                .iter()
-                .filter(|(state, _)| state == "blocked")
-                .find_map(|(_, reason)| safe_caption(reason))
+                })
+                .and_then(blocked_reason)
         }));
     }
     // An agent whose workspace the snapshot omits still reaches AGENTS.
@@ -489,6 +503,7 @@ pub(crate) fn snapshot_content(
             shown: row.name.clone(),
             space: None,
             space_id: None,
+            tab_name: None,
             row,
         });
     }

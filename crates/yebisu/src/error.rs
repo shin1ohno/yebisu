@@ -18,6 +18,11 @@ pub enum Error {
     SettingsFilePath,
     #[error("native menu refused: {0}")]
     NativeMenu(&'static str),
+    /// The key left, and the connection ended before the host confirmed it.
+    #[error("Esc may have arrived; check the agent before sending another")]
+    EscUnsure,
+    #[error(transparent)]
+    Parity(#[from] yebisu_parity::Error),
     #[error("invalid settings: {0}")]
     Settings(String),
     #[error("Herdr 2: {0}")]

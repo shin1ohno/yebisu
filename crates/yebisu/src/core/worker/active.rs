@@ -2,7 +2,7 @@
 //! out of `worker.rs` to keep it under the 1,000-line rule (#144 D2).
 use super::active_layout;
 use crate::core::{
-    ended,
+    ended, escape,
     screen::{self, Screen},
     store::{Saved, Workspace},
 };
@@ -129,6 +129,26 @@ impl Active {
             // Each pass removes one pane, so this ends.
             drop(terminals);
             ended::remove_terminal(workspace, &id);
+        }
+    }
+
+    /// Esc to `address`: written to its pane when `saved`, the drawn tab,
+    /// has it and can type, else sent without drawing it.
+    pub(super) fn escape(
+        &mut self,
+        backend: &CoreBackend,
+        saved: Option<&Saved>,
+        address: String,
+        reply: escape::Reply,
+    ) {
+        let pane = saved
+            .and_then(|saved| saved.ids.iter().position(|id| id.as_str() == address))
+            .filter(|index| self.screens.get(*index).is_some_and(|s| !s.ended))
+            // A watched pane types nothing: its client drops the key.
+            .filter(|index| !self.watching || self.sent(*index).is_some());
+        match pane.and_then(|index| self.terminals.get_mut(index)) {
+            Some(terminal) => reply.finish(terminal.input(&escape::key()).map_err(Into::into)),
+            None => escape::undrawn(backend, address, reply),
         }
     }
 

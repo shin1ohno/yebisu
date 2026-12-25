@@ -31,6 +31,7 @@ fn host(name: &str, terminals: Vec<HostTerminal>) -> (HostEntry, Vec<AgentLine>)
             shown: terminal.title.clone(),
             space: None,
             space_id: None,
+            tab_name: None,
             row: AgentRow {
                 identity: AgentIdentity {
                     host: name.into(),
@@ -160,4 +161,56 @@ fn folded_helpers_leave_the_list_until_a_query_names_one() {
     assert_eq!(drawn(&rows), [("t1", 0), ("t2", 1)]);
     state.forget_host("pro-dev");
     assert_eq!(families(&hosts, lines, "", &state).len(), 3);
+}
+
+/// Under headings a helper stays with the agent that started it, also when
+/// its own row would have another heading.
+#[test]
+fn headings_keep_a_helper_under_its_parent() {
+    let (mut entry, mut lines) = host(
+        "pro-dev",
+        vec![
+            terminal("t1", None, Idle),
+            terminal("t2", None, Working),
+            terminal("t3", Some("t1"), Working),
+        ],
+    );
+    for line in &mut lines {
+        let space = if line.row.identity.pane == "t1" {
+            "billing"
+        } else {
+            "docs"
+        };
+        line.space = Some(space.into());
+    }
+    entry.agents = lines.clone();
+    let hosts = [entry];
+    let rows = families(&hosts, lines, "", &SidebarState::default());
+    let shown = |by| {
+        let name = |host: &str| HostName::new(host);
+        grouped(rows.clone(), by, &hosts, name)
+            .into_iter()
+            .map(|(heading, rows)| {
+                let rows = drawn(&rows);
+                (
+                    heading.is_some(),
+                    rows.into_iter()
+                        .map(|(pane, depth)| format!("{pane}/{depth}"))
+                        .collect::<Vec<_>>()
+                        .join(" "),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let mut by_space = shown(AgentGroups::Space);
+    by_space.sort();
+    assert_eq!(
+        by_space,
+        [(true, "t1/0 t3/1".to_owned()), (true, "t2/0".to_owned())]
+    );
+    for by in [AgentGroups::None, AgentGroups::Machine] {
+        let all = shown(by);
+        assert_eq!(all.len(), 1, "{all:?}");
+        assert!(all[0].1.contains("t1/0 t3/1"), "{all:?}");
+    }
 }

@@ -131,7 +131,12 @@ impl Smoke {
             self.select_host(&target);
         }
         self.reset_redials();
+        let demo = crate::shell::demo::is(&target);
         self.start_host_connection(target, cx);
+        // Nothing done in the demo reaches for the network.
+        if demo {
+            return;
+        }
         for host in self.setup.hosts.clone() {
             if host != self.terminal.reconnect.target
                 && !self.board.hidden.contains_key(&host)
@@ -153,6 +158,10 @@ impl Smoke {
         self.input_transition(|this| this.start_herdr1_connection_inner(target, cx))
     }
     fn start_herdr1_connection_inner(&mut self, target: String, cx: &mut Context<Self>) {
+        // The demo speaks Herdr 2 only, and never over SSH.
+        if crate::shell::demo::is(&target) {
+            return;
+        }
         let selected = self.terminal.reconnect.target == target && !self.terminal.core_mode;
         let terminal = if selected {
             &mut self.terminal
@@ -329,6 +338,7 @@ impl Smoke {
             let bounds = bounds.intersect(&window.content_mask().bounds);
             let (current, moved) = entity.update(cx,|this,cx| {
                     if !this.terminal.open || this.board.selection != selection || !this.terminal.link.current(generation) { return (false, false); }
+                    this.shell.inbox.note_window(window.is_window_active());
                     let (font_size,line_height) = this.terminal_font_metrics(window);
                     let face = font(this.terminal.font.family.clone());
                     let search_highlights = this.find_highlights();
@@ -336,9 +346,11 @@ impl Smoke {
                     let search_receipt = this.find.as_ref().map(|bar|serde_json::json!({"query":bar.search.query,"state":format!("{:?}",bar.search.state),"result_revision":bar.search.result.as_ref().map(|r|r.content_revision),"current":bar.search.result.as_ref().and_then(|r|r.current),"pane":bar.search.scope.pane}));
                     // #139: GPUI can report the caret only when bounds_for_range answers.
                     let owns_text = !this.settings_modal && this.terminal_owns_text_input();
+                    let keys_elsewhere = this.keys_elsewhere(window, cx);
                     let terminal = &mut this.terminal;
                     let (font_size, line_height) = terminal.drawn_font(bounds, (font_size, line_height), &face, window);
                     terminal.painter.set_appearance(font_size,line_height,Theme::from_palette(this.local_theme));
+                    terminal.painter.keys_elsewhere = keys_elsewhere;
                     let cell_width = terminal.painter.cell_width(&face,window,cx);
                     terminal.geometry = crate::input_geometry::InputGeometry::from_canvas(bounds, cell_width, line_height);
                     terminal.canvas_bounds = Some(bounds);

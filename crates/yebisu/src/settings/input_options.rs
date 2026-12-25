@@ -103,6 +103,8 @@ pub(crate) const FIELDS: &[&Field] = &[
     &CANDIDATES,
     &RETURN_POLICY,
     &super::sidebar_density::SIDEBAR_DENSITY,
+    &super::sidebar_view::SIDEBAR_VIEW,
+    &super::sidebar_view::HOSTS_SECTION,
 ];
 
 /// Reads every field of `document` into `values`.

@@ -95,7 +95,12 @@ impl RailItem {
         if let (RailItemKind::Agent, Some(status)) = (self.kind, self.status) {
             let prefix = if self.pinned { "Pinned: " } else { "" };
             let place = self.space.as_ref().unwrap_or(&self.host);
-            return format!("{prefix}{}, {place}, {}", self.name, status.label());
+            let current = if self.current { ", current" } else { "" };
+            return format!(
+                "{prefix}{}, {place}, {}{current}",
+                self.name,
+                status.label()
+            );
         }
         let mut parts = vec![self.name.clone()];
         match (self.kind, self.status) {

@@ -4,7 +4,7 @@ use super::*;
 use crate::{
     app::Smoke,
     core::{
-        Command, Discovery, Session, SessionTarget,
+        Command, Discovery, Session, SessionTarget, escape,
         herdr_doc_sync::{DocPlan, DocSource},
         status::{PollPlan, StatusSource},
     },
@@ -94,8 +94,17 @@ struct Fixture {
 impl Fixture {
     /// `keep` is the host's rule; `name` must be the test's own.
     fn new(name: &str, keep: bool) -> Result<Self, Box<dyn std::error::Error>> {
+        Self::on(host()?, name, keep, THERE)
+    }
+
+    /// The first tab of `host` is `there` cells on the computer.
+    fn on(
+        host: Host,
+        name: &str,
+        keep: bool,
+        there: (u16, u16),
+    ) -> Result<Self, Box<dyn std::error::Error>> {
         rule(name).store(keep, Ordering::Release);
-        let host = host()?;
         let inbox = Arc::new(Mutex::new(Live::default()));
         let (session, wire) = session(&host, name, &inbox, 1, Mailbox::detached())?;
         let fixture = Self {
@@ -105,7 +114,7 @@ impl Fixture {
             wire,
         };
         wait("t1 on the screen", || {
-            (!keep || fixture.frame() == Some(THERE)) && fixture.focused().as_deref() == Some("t1")
+            (!keep || fixture.frame() == Some(there)) && fixture.focused().as_deref() == Some("t1")
         });
         fixture
             .session
@@ -250,6 +259,66 @@ fn issue_1852_another_screen_gets_the_size_back() -> Outcome {
     Ok(())
 }
 
+/// A tab of two panes, one above the other, `t1` with `share` of three parts.
+fn stacked(share: f64) -> serde_json::Value {
+    let block = |id: &str, terminal: &str, size: f64| {
+        serde_json::json!({"id": id, "type": "block", "size": {"weight": size},
+            "content": {"terminal": terminal}})
+    };
+    serde_json::json!({"spaces": [{"id": "sp1", "name": "Build", "folder": "", "tabs": [
+        {"id": "tb1", "name": "job", "root": {"id": "root", "type": "column", "children": [
+            block("p1", "t1", share), block("p2", "t2", 3.0 - share)]}}]}]})
+}
+
+/// The computer moves the line between two panes: a watched tab is drawn with
+/// their new sizes and changes none; one this iPad took is laid out anew at
+/// this iPad's size.
+#[test]
+fn a_line_moved_on_the_computer_moves_here_too() -> Outcome {
+    let host = Host::default();
+    host.set_live(&["t1", "t2"]);
+    host.doc().set_silent(stacked(2.0));
+    let sizes = |host: &Host, t1, t2| {
+        host.viewers().size_elsewhere("t1", (80, t1));
+        host.viewers().size_elsewhere("t2", (80, t2));
+    };
+    sizes(&host, 40, 20);
+    let fixture = Fixture::on(host, "keep-line", true, (80, 61))?;
+    let heights = |fixture: &Fixture| {
+        let live = fixture.live();
+        let surface = live.surface.as_ref()?;
+        let height = |pane: &str| {
+            let mut panes = surface.panes.iter();
+            Some(panes.find(|p| p.pane_id == pane)?.rect.height)
+        };
+        Some((height("t1")?, height("t2")?))
+    };
+    wait("both panes", || heights(&fixture) == Some((40, 20)));
+    fixture.host.doc().set_external(stacked(1.0));
+    sizes(&fixture.host, 20, 40);
+    wait("the moved line", || heights(&fixture) == Some((20, 40)));
+    assert_eq!(fixture.frame(), Some((80, 61)));
+    assert!(fixture.host.viewers().resizes().is_empty());
+    assert!(fixture.live().watching);
+
+    fixture.session.send(Command::TakeSize)?;
+    wait("the iPad's size", || fixture.frame() == Some(HERE));
+    let taken = heights(&fixture).ok_or("two panes")?;
+    assert!(taken.0 < taken.1, "{taken:?}");
+    fixture.host.doc().set_external(stacked(2.0));
+    wait("the line moved back", || {
+        let viewers = fixture.host.viewers();
+        heights(&fixture).is_some_and(|(first, second)| {
+            first > second
+                && viewers.size("t1") == Some((HERE.0, first))
+                && viewers.size("t2") == Some((HERE.0, second))
+        })
+    });
+    assert_eq!(fixture.frame(), Some(HERE));
+    assert!(!fixture.live().watching);
+    Ok(())
+}
+
 /// The computer's window changes while this iPad looks: the tab follows it.
 #[test]
 fn a_watched_tab_follows_the_computers_size() -> Outcome {
@@ -299,6 +368,32 @@ fn a_tab_made_on_the_ipad_has_its_size_at_once() -> Outcome {
     wait("the split", || {
         !fixture.live().watching && fixture.frame() == Some(HERE)
     });
+    Ok(())
+}
+
+/// The inbox's Esc reaches an agent whose tab is only watched, and leaves
+/// that tab the computer's.
+#[test]
+fn an_esc_from_the_inbox_reaches_a_watched_tab() -> Outcome {
+    let fixture = Fixture::new("keep-esc", true)?;
+    let (outcomes, answers) = std::sync::mpsc::sync_channel(1);
+    let agent = yebisu_parity::inbox::AgentKey {
+        host: "keep-esc".into(),
+        herdr: yebisu_parity::inbox::Herdr::Two,
+        pane: "t1".into(),
+    };
+    fixture.session.send(Command::SendEscape {
+        address: "t1".into(),
+        reply: escape::Reply::new(agent, outcomes),
+    })?;
+    let (_, typed) = fixture.wire.recv_timeout(Duration::from_secs(5))?;
+    assert_eq!(typed, b"\x1b");
+    let (_, answer) = answers.recv_timeout(Duration::from_secs(5))?;
+    answer?;
+    fixture.settle();
+    assert!(fixture.live().watching);
+    assert_eq!(fixture.host.viewers().size("t1"), Some(THERE));
+    assert!(fixture.host.viewers().resizes().is_empty());
     Ok(())
 }
 

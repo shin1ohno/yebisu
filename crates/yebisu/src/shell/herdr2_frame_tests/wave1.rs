@@ -403,3 +403,92 @@ fn herdr2_discovery_refreshes_external_tabs_and_agents_and_survives_switch(
     });
     std::fs::remove_dir_all(root).unwrap_or_else(|error| panic!("clean fixtures: {error}"));
 }
+
+/// Closing a tab just opened with ⌘T goes back to the tab it was opened
+/// from, not to its neighbour.
+#[gpui::test]
+fn issue_1536_closing_a_new_tab_shows_the_tab_it_was_opened_from(cx: &mut TestAppContext) {
+    let root = fixture_root("opened-from");
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    let _receipts = open_session(&view, cx, "setup", &root);
+    for count in 2..=3 {
+        run_action(&view, cx, Command::Tab);
+        wait_for(&view, cx, "another tab", |this| {
+            this.core_tabs().len() == count
+        });
+    }
+    let tabs = view.read_with(cx, |this, _| {
+        this.core_tabs()
+            .into_iter()
+            .map(|tab| tab.id)
+            .collect::<Vec<_>>()
+    });
+    let active = |this: &Smoke| {
+        this.core_tabs()
+            .into_iter()
+            .find(|tab| tab.active)
+            .map(|tab| tab.id)
+    };
+    let select = |cx: &mut VisualTestContext, id: &str| {
+        view.update(cx, |this, _| {
+            let generation = this.terminal.link.generation;
+            this.core_tab_action("pro-dev", generation, id, false)
+                .unwrap_or_else(|error| panic!("select {id}: {error}"));
+        });
+        wait_for(&view, cx, "selected", |this| {
+            active(this).as_deref() == Some(id)
+        });
+    };
+    // From A: open D, close D.
+    select(cx, &tabs[0]);
+    run_action(&view, cx, Command::Tab);
+    wait_for(&view, cx, "D", |this| this.core_tabs().len() == 4);
+    run_action(&view, cx, Command::CloseTab);
+    wait_for(&view, cx, "D closed", |this| this.core_tabs().len() == 3);
+    assert_eq!(
+        view.read_with(cx, |this, _| active(this)),
+        Some(tabs[0].clone())
+    );
+    // From A: open D, open E from D, close both: D, then A.
+    run_action(&view, cx, Command::Tab);
+    wait_for(&view, cx, "D again", |this| this.core_tabs().len() == 4);
+    let d = view.read_with(cx, |this, _| active(this));
+    run_action(&view, cx, Command::Tab);
+    wait_for(&view, cx, "E", |this| this.core_tabs().len() == 5);
+    run_action(&view, cx, Command::CloseTab);
+    wait_for(&view, cx, "E closed", |this| this.core_tabs().len() == 4);
+    assert_eq!(view.read_with(cx, |this, _| active(this)), d);
+    // B is in use when D closes: B stays.
+    select(cx, &tabs[1]);
+    view.update(cx, |this, _| {
+        let generation = this.terminal.link.generation;
+        let d = d.clone().unwrap_or_default();
+        this.core_tab_action("pro-dev", generation, &d, true)
+            .unwrap_or_else(|error| panic!("close D: {error}"));
+    });
+    wait_for(&view, cx, "D closed", |this| this.core_tabs().len() == 3);
+    assert_eq!(
+        view.read_with(cx, |this, _| active(this)),
+        Some(tabs[1].clone())
+    );
+    // Its opener is gone: the tab before it.
+    select(cx, &tabs[0]);
+    run_action(&view, cx, Command::Tab);
+    wait_for(&view, cx, "F", |this| this.core_tabs().len() == 4);
+    view.update(cx, |this, _| {
+        let generation = this.terminal.link.generation;
+        this.core_tab_action("pro-dev", generation, &tabs[0], true)
+            .unwrap_or_else(|error| panic!("close A: {error}"));
+    });
+    wait_for(&view, cx, "A closed", |this| this.core_tabs().len() == 3);
+    run_action(&view, cx, Command::CloseTab);
+    wait_for(&view, cx, "F closed", |this| this.core_tabs().len() == 2);
+    assert_eq!(
+        view.read_with(cx, |this, _| active(this)),
+        Some(tabs[2].clone())
+    );
+    view.update(cx, |this, _| {
+        this.terminal.core.take();
+    });
+    std::fs::remove_dir_all(root).unwrap_or_else(|error| panic!("clean fixtures: {error}"));
+}
