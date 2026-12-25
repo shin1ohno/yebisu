@@ -3,7 +3,7 @@
 
 use super::{
     discover::{Session, Settings},
-    frame,
+    frame, tty,
     wire::{self, Version},
 };
 use crate::{Error, Result};
@@ -18,7 +18,7 @@ use std::{
         Mutex, MutexGuard, PoisonError,
         atomic::{AtomicU64, Ordering},
     },
-    time::{Duration, Instant},
+    time::Duration,
 };
 use yebisu_recall::model::Moment;
 
@@ -29,7 +29,8 @@ pub(crate) const ALL_HISTORY: u32 = 1_000_000;
 /// Asking for more than the core gives (1000) makes `complete` mean what it
 /// says; with 1000 a cut history is called complete.
 const LEFTOVER: u32 = 1_000_000;
-/// The last version whose attach I know to resize for an observer.
+/// The last version whose rule for sizes I know to be the old one: any viewer
+/// that comes or goes applies it.
 const OBSERVERS_RESIZE: Version = Version(0, 1, 13);
 /// The first one that lets only a typing viewer claim the size.
 const TYPING_CLAIMS: Version = Version(0, 1, 23);
@@ -48,8 +49,6 @@ pub(crate) enum Opening {
     First,
     /// Its stream was interrupted.
     Again,
-    /// An observer takes the place of a guest.
-    Replace,
     /// The recorder's screen seems to differ from the core's.
     Check,
 }
@@ -61,33 +60,16 @@ pub(crate) enum Reading {
     Leftover,
     /// To compare the last screen of one that ended.
     Last,
-}
-
-/// How to sit down without moving anything.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Seat {
-    Observer,
-    /// A viewer that could type but never does, for terminals that an observer
-    /// would resize.
-    Guest {
-        cols: u16,
-        rows: u16,
-    },
+    /// It runs, and a viewer would resize it: the screen is all there is.
+    Glance,
 }
 
 #[derive(Debug, Clone)]
 pub(crate) enum Ask {
     Status,
     Subscribe,
-    Attach {
-        address: String,
-        opening: Opening,
-        guest: bool,
-    },
-    Read {
-        address: String,
-        reading: Reading,
-    },
+    Attach { address: String, opening: Opening },
+    Read { address: String, reading: Reading },
 }
 
 /// A core this recorder is connected to.
@@ -102,7 +84,6 @@ pub(crate) struct Core {
     pub features: Vec<String>,
     pub link: Link,
     config: PathBuf,
-    settings: Mutex<Option<(Instant, Settings)>>,
 }
 
 impl Core {
@@ -114,6 +95,8 @@ impl Core {
         status: wire::ServerStatus,
         now: Moment,
     ) -> Self {
+        // It may read another file than this recorder's environment names.
+        let config = tty::core_config(status.pid).unwrap_or(config);
         Self {
             id: hello.core.id,
             session,
@@ -123,7 +106,6 @@ impl Core {
             features: hello.features,
             link,
             config,
-            settings: Mutex::default(),
         }
     }
 
@@ -131,39 +113,40 @@ impl Core {
         self.features.iter().any(|offered| offered == feature)
     }
 
-    /// Its settings, read again at most once a second.
-    pub fn settings(&self) -> Settings {
-        let mut kept = lock(&self.settings);
-        match &*kept {
-            Some((read, settings)) if read.elapsed() < Duration::from_secs(1) => *settings,
-            _ => {
-                let settings = Settings::load(&self.config);
-                *kept = Some((Instant::now(), settings));
-                settings
-            }
-        }
+    /// Whether an observer may join the terminal of this size and leave it, in
+    /// whatever way, without a change of its size. `applied`: a moment at which
+    /// this core gave the terminal the size of its typing viewer, or the
+    /// headless one for want of any.
+    pub fn may_watch(&self, size: (u16, u16), applied: Option<Moment>) -> bool {
+        let settings = Settings::load(&self.config);
+        self.version.is_some_and(|v| v >= TYPING_CLAIMS)
+            || self.offers("size_control")
+            || size == settings.headless
+            // Another size than the headless one has a typing viewer behind it
+            // then. When that one goes the core changes the size itself.
+            || applied.is_some_and(|at| settings.changed.is_some_and(|changed| changed < at))
     }
 
-    pub fn seat(&self, cols: u16, rows: u16, created: Moment) -> Seat {
-        seat(
-            self.version,
-            self.offers("size_control"),
-            self.started,
-            &self.settings(),
-            (cols, rows),
-            created,
+    /// When this core gave a new terminal its first size, if it is the one that
+    /// made it and has the size rule I know.
+    pub fn made(&self, created: Moment) -> Option<Moment> {
+        let since = self.started.0.saturating_add(2000);
+        let known = self.version.is_some_and(|v| v <= OBSERVERS_RESIZE);
+        (known && created.0 > since).then_some(created)
+    }
+
+    /// Whether the reader attaches a terminal as soon as it hears of it.
+    pub fn welcomes(&self, terminal: &wire::Terminal) -> bool {
+        self.may_watch(
+            (terminal.cols, terminal.rows),
+            self.made(terminal.created()),
         )
     }
 
     /// Asks for a terminal's stream, with up to `history` rows before its screen.
-    pub fn attach(&self, address: &str, seat: Seat, history: u32, opening: Opening) -> Result<()> {
-        let (observe, cols, rows) = match seat {
-            Seat::Observer => (true, 0, 0),
-            Seat::Guest { cols, rows } => (false, cols, rows),
-        };
+    pub fn attach(&self, address: &str, history: u32, opening: Opening) -> Result<()> {
         let mut params = json!({
-            "terminal": address, "observe": observe, "resumed": !observe,
-            "cols": cols, "rows": rows, "history": history,
+            "terminal": address, "observe": true, "cols": 0, "rows": 0, "history": history,
         });
         if self.offers("size_control") {
             params["size_control"] = Value::Bool(true);
@@ -171,7 +154,6 @@ impl Core {
         let ask = Ask::Attach {
             address: address.to_owned(),
             opening,
-            guest: !observe,
         };
         self.link.call("terminal.attach", &params, ask)
     }
@@ -181,41 +163,12 @@ impl Core {
     pub fn read(&self, address: &str, reading: Reading) -> Result<()> {
         let lines = match reading {
             Reading::Leftover => LEFTOVER,
-            Reading::Last => 0,
+            Reading::Last | Reading::Glance => 0,
         };
         let params = json!({"terminal": address, "lines": lines});
         let address = address.to_owned();
         self.link
             .call("terminal.read", &params, Ask::Read { address, reading })
-    }
-}
-
-/// How to attach so that nothing is resized (docs/night-replay.md).
-fn seat(
-    version: Option<Version>,
-    size_control: bool,
-    started: Moment,
-    settings: &Settings,
-    size: (u16, u16),
-    created: Moment,
-) -> Seat {
-    if size_control || version.is_some_and(|v| v >= TYPING_CLAIMS) || size == settings.headless {
-        return Seat::Observer;
-    }
-    let known = version.is_some_and(|v| v <= OBSERVERS_RESIZE);
-    // There every terminal starts at the headless size and returns to it when
-    // the last viewer leaves. Another size on a core that has run since the
-    // terminal was made therefore has a viewer behind it, who keeps it.
-    let led = created.0 > started.0.saturating_add(2000)
-        && settings.changed.is_none_or(|changed| changed < created);
-    if known && led {
-        Seat::Observer
-    } else if known {
-        // It ignores a viewer without a size, even one that is alone.
-        Seat::Guest { cols: 0, rows: 0 }
-    } else {
-        let (cols, rows) = size;
-        Seat::Guest { cols, rows }
     }
 }
 

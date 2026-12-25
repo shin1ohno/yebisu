@@ -2,10 +2,11 @@
 
 use super::{
     boxes::{self, Piece},
-    keys,
+    context, decode,
+    keys::{self, Before},
     page::{Page, is_frame},
     qr::{self, CodeRow},
-    rules::{KEY_BLOCK, Rules, Shape, Span},
+    rules::{CONTEXT, KEY_BLOCK, Rules, Shape, Span, Wants},
     scan::{COLOURFUL, Scanner},
     shape,
     t1::{lone_secret, public_prefix},
@@ -13,6 +14,11 @@ use super::{
 };
 use std::ops::Range;
 use zeroize::Zeroizing;
+
+/// Rows that a value in a column goes on for.
+const REST_ROWS: usize = 8;
+/// The kind of what was recognised because it was found before.
+pub(super) const KNOWN: &str = "known-value";
 
 /// A value on a page.
 pub(super) struct Find {
@@ -32,6 +38,10 @@ pub(super) struct Verdict {
     pub codes: Vec<CodeRow>,
     /// A private key began on this page and did not end, or ended.
     pub key_open: Option<bool>,
+    /// The page ends inside a private key; what stands before each line of it.
+    pub key_lead: Option<String>,
+    /// Lines of a private key are on this page.
+    pub key_lines: bool,
 }
 
 impl Find {
@@ -102,11 +112,12 @@ fn lessons(kind: &'static str, shape: Shape, value: &str) -> Vec<(Zeroizing<Stri
     }
 }
 
-/// Judges `page`. `continues` says that a private key began on an earlier page
-/// of the same full-screen program.
-pub(super) fn judge(page: &Page, rules: &Rules, scanner: &Scanner, continues: bool) -> Verdict {
+/// Judges `page`. `before` says whether a private key began on an earlier one.
+pub(super) fn judge(page: &Page, rules: &Rules, scanner: &Scanner, before: &Before) -> Verdict {
     let mut verdict = Verdict::default();
-    let key_block = lines(page, rules, &mut verdict);
+    let named = lines(page, rules, &mut verdict);
+    let key_block = named.key_block;
+    other_readings(page, rules, &mut verdict);
     let mut known = Vec::new();
     rules.memory().find(&page.text, |range, key_line| {
         let line = page.line_around(&range);
@@ -123,7 +134,7 @@ pub(super) fn judge(page: &Page, rules: &Rules, scanner: &Scanner, continues: bo
         verdict.finds.push(Find {
             lessons,
             key_line,
-            ..Find::known("known-value", whole)
+            ..Find::known(KNOWN, whole)
         });
     });
     if page.prose {
@@ -134,9 +145,22 @@ pub(super) fn judge(page: &Page, rules: &Rules, scanner: &Scanner, continues: bo
         boxes::pieces(page, row, &mut pieces);
     }
     broken(page, rules, &pieces, &mut verdict);
-    if key_block || continues || !known.is_empty() {
-        let keys = keys::find(page, &pieces, continues, &known);
+    if !named.asked.is_empty() {
+        // A value in a column begins in a row that some rule asked for.
+        let end = (named.asked.end + REST_ROWS).min(page.rows.len());
+        let columns = boxes::columns(page, named.asked.start..end);
+        broken(page, rules, &columns, &mut verdict);
+    }
+    let mut below = Vec::new();
+    context::find(page, &named.rows, &mut below);
+    for place in below {
+        verdict.finds.push(named_elsewhere(page, place));
+    }
+    if key_block || before.on_a_page || before.lead.is_some() || !known.is_empty() {
+        let keys = keys::find(page, &pieces, before, &known);
         verdict.key_open = keys.open;
+        verdict.key_lead = keys.lead;
+        verdict.key_lines = !keys.lines.is_empty() || !known.is_empty();
         for (line, first) in keys.lines {
             let value = Zeroizing::new(page.text[line.clone()].to_owned());
             verdict.finds.push(Find {
@@ -176,24 +200,40 @@ fn has_picture(page: &Page, scanner: &Scanner) -> bool {
     })
 }
 
-/// Values inside one line. The answer is whether a private key may be here.
-fn lines(page: &Page, rules: &Rules, verdict: &mut Verdict) -> bool {
+/// What the lines of a page say about the lines next to them.
+#[derive(Default)]
+struct Named {
+    /// A private key may be here.
+    key_block: bool,
+    /// Rows with words that can name a value in another row, in order.
+    rows: Vec<usize>,
+    /// From the first row that asked for a rule to the last one.
+    asked: Range<usize>,
+}
+
+/// Values inside one line.
+fn lines(page: &Page, rules: &Rules, verdict: &mut Verdict) -> Named {
     // Which rules each line asks for; most lines ask for none.
-    let mut asked: Vec<(usize, u64)> = Vec::new();
-    let mut key_block = false;
+    let mut asked: Vec<(usize, Wants)> = Vec::new();
+    let mut named = Named::default();
     rules.anchors(&page.text, |end, wants| {
-        key_block |= wants & KEY_BLOCK != 0;
+        named.key_block |= wants & KEY_BLOCK != 0;
         let row = page.rows.partition_point(|row| row.end < end);
         match asked.last_mut() {
             Some((last, all)) if *last == row => *all |= wants,
             _ => asked.push((row, wants)),
         }
     });
+    // Not every kind of anchor is found from top to bottom.
+    asked.sort_by_key(|(row, _)| *row);
+    let context = asked.iter().filter(|(_, wants)| wants & CONTEXT != 0);
+    named.rows = context.map(|(row, _)| *row).collect();
+    named.rows.dedup();
+    if let (Some((first, _)), Some((last, _))) = (asked.first(), asked.last()) {
+        named.asked = *first..last + 1;
+    }
     let mut asked = asked.into_iter().peekable();
-    // A random value on a line of its own is found when the next line is known:
-    // a column of long words is data.
-    let mut lone: Option<Range<usize>> = None;
-    let mut after_word = false;
+    let mut column = Column::default();
     for rows in page.lines() {
         let bytes = page.bytes_of(&rows);
         let line = &page.text[bytes.clone()];
@@ -212,21 +252,91 @@ fn lines(page: &Page, rules: &Rules, verdict: &mut Verdict) -> bool {
             }
         }
         if page.prose {
+            // A notification or a title that is nothing else.
+            let start = line.rfind([';', ' ']).map_or(0, |at| at + 1);
+            if let Some(range) = lone_secret(&line[start..]) {
+                let range = start + range.start..start + range.end;
+                verdict.finds.push(alone(page, shift(&range)));
+            }
             continue;
         }
-        let is_word = shape::is_long_word(line);
-        if let Some(last) = lone.take().filter(|_| !is_word) {
-            verdict.finds.push(alone(page, last));
-        }
-        if !after_word {
-            lone = lone_secret(line).map(|range| shift(&range));
-        }
-        after_word = is_word;
+        column.push(line, bytes.start, &mut |place| {
+            verdict.finds.push(alone(page, place))
+        });
     }
-    if let Some(last) = lone.filter(|_| !page.goes_on) {
-        verdict.finds.push(alone(page, last));
+    if !page.goes_on {
+        column.end(&mut |place| verdict.finds.push(alone(page, place)));
     }
-    key_block
+    named
+}
+
+/// Values that show when a line is read in another way: percent-encoded, in
+/// base64, as a dump.
+fn other_readings(page: &Page, rules: &Rules, verdict: &mut Verdict) {
+    let mut look = |reading: &decode::Reading, shift: usize| {
+        let line = reading.text.as_str();
+        for span in rules.spans_of(line) {
+            let places = reading.places(&span.range, shift);
+            let value = &line[span.range.clone()];
+            verdict.finds.push(Find {
+                lessons: lessons(span.kind, span.shape, value),
+                places,
+                ..Find::known(span.kind, 0..0)
+            });
+        }
+        rules.memory().find(line, |range, _| {
+            let places = reading.places(&range, shift);
+            verdict.finds.push(Find {
+                places,
+                ..Find::known(KNOWN, 0..0)
+            });
+        });
+    };
+    for rows in page.lines() {
+        let bytes = page.bytes_of(&rows);
+        decode::each(&page.text[bytes.clone()], |reading| {
+            look(&reading, bytes.start);
+        });
+    }
+    for dump in decode::dumps(page) {
+        look(&dump, 0);
+    }
+}
+
+/// Lines in a row that are one long word each. A few random values are what a
+/// person asked for; a long column, or one with other words in it, is data, and
+/// what follows a `-----BEGIN ` is for everybody unless `keys` knows it.
+#[derive(Default)]
+struct Column {
+    values: Vec<Range<usize>>,
+    words: usize,
+    is_public: bool,
+}
+
+/// Lines of the longest column that is not data.
+const MAX_COLUMN: usize = 4;
+
+impl Column {
+    fn push(&mut self, line: &str, start: usize, found: &mut impl FnMut(Range<usize>)) {
+        let value = lone_secret(line);
+        if value.is_none() && !shape::is_long_word(line) {
+            self.end(found);
+            self.is_public = line.contains("-----BEGIN ");
+            return;
+        }
+        self.words += 1;
+        if self.words <= MAX_COLUMN {
+            self.values
+                .extend(value.map(|value| start + value.start..start + value.end));
+        }
+    }
+
+    fn end(&mut self, found: &mut impl FnMut(Range<usize>)) {
+        let column = std::mem::take(self);
+        if column.words == column.values.len() && !column.is_public {
+            column.values.into_iter().for_each(found);
+        }
+    }
 }
 
 fn alone(page: &Page, place: Range<usize>) -> Find {
@@ -237,6 +347,17 @@ fn alone(page: &Page, place: Range<usize>) -> Find {
     }
 }
 
+/// A value that another row names. Only its place is sure; it is learned if it
+/// looks like nothing else.
+fn named_elsewhere(page: &Page, place: Range<usize>) -> Find {
+    let value = &page.text[place.clone()];
+    let learned = shape::is_random(value).then(|| (Zeroizing::new(value.to_owned()), 0));
+    Find {
+        lessons: learned.into_iter().collect(),
+        ..Find::known("named-elsewhere", place)
+    }
+}
+
 /// Values that a program broke over rows.
 fn broken(page: &Page, rules: &Rules, pieces: &[Piece], verdict: &mut Verdict) {
     for chain in boxes::chains(page, pieces) {
@@ -244,8 +365,12 @@ fn broken(page: &Page, rules: &Rules, pieces: &[Piece], verdict: &mut Verdict) {
             let Some(full) = chain.crosses(&span.range) else {
                 continue; // found on its own row
             };
-            if full || span.shape == Shape::Known {
-                let places = chain.in_page(&span.range);
+            let places = chain.in_page(&span.range);
+            // In a box that is not full, a label is enough when nothing but
+            // the rest of a random value stands in the next row.
+            let first = places.first().map_or("", |place| &page.text[place.clone()]);
+            let rest = || shape::is_no_word(first) && chain.is_whole(&places);
+            if full || span.shape == Shape::Known || rest() {
                 let parts: Vec<&str> = places
                     .iter()
                     .map(|place| &page.text[place.clone()])
@@ -267,7 +392,8 @@ pub(super) struct Open {
 }
 
 /// Looks at the ends of the lines of `page`. `cursor` is the position in the
-/// text right before the cursor.
+/// text right before the cursor. A value ends where its line ends, at the
+/// cursor, or before a gap: a clock at the right does not finish it.
 pub(super) fn unfinished(page: &Page, rules: &Rules, cursor: Option<usize>) -> Vec<Open> {
     let mut open = Vec::new();
     let mut check = |place: Range<usize>| {
@@ -282,17 +408,37 @@ pub(super) fn unfinished(page: &Page, rules: &Rules, cursor: Option<usize>) -> V
             });
         }
     };
+    let mut ends = |place: Range<usize>| {
+        let text = &page.text[place.clone()];
+        let mut from = 0;
+        while let Some(gap) = text[from..].find("  ") {
+            let end = from + gap;
+            // Far from the cursor only the last word says something.
+            let word = text[..end].rfind(' ').map_or(0, |at| at + 1);
+            if end > word && cursor != Some(place.start + end) {
+                check(place.start + word..place.start + end);
+            }
+            from = end + text[end..].len() - text[end..].trim_start_matches(' ').len();
+        }
+        if let Some(cursor) = cursor
+            && place.start < cursor
+            && cursor < place.end
+        {
+            check(place.start..cursor);
+        }
+        check(place);
+    };
     let mut pieces = Vec::new();
     for rows in page.lines() {
         if rows.len() > 1 {
             let bytes = page.bytes_of(&rows);
             let text = page.text[bytes.clone()].trim_end_matches(|c: char| c == ' ' || is_frame(c));
-            check(bytes.start..bytes.start + text.len());
+            ends(bytes.start..bytes.start + text.len());
         } else {
             pieces.clear();
             boxes::pieces(page, rows.start, &mut pieces);
             for piece in &pieces {
-                check(piece.text.clone());
+                ends(piece.text.clone());
             }
         }
     }

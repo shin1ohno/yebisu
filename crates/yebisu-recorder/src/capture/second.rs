@@ -1,14 +1,13 @@
 //! A second stream beside the main one, for as long as it takes to see that
-//! both say the same. It serves two ends: an observer takes the place of a
-//! guest without a byte lost or recorded twice, and the core's own drawing of
-//! the screen is compared with the recorded one.
+//! both say the same: then the core's own drawing of the screen is compared
+//! with the recorded one.
 
 use super::{
-    screen::{Screen, compare},
+    screen::{Screen, compare, is_reflowed},
     terminal::{Desk, Stream, Tracked},
 };
 use crate::core::{
-    link::{Channel, Opening, Seat},
+    link::{Channel, Opening},
     paint::Piece,
     wire::{Attached, Refusal},
 };
@@ -16,24 +15,24 @@ use std::time::{Duration, Instant};
 use yebisu_recall::model::{Event, Gap, GapCause, PaintReason};
 
 /// Output goes to both streams in one step, so after a silence both have the
-/// same. A comparison that was too quick is only made again ([`DOUBT`]). A
-/// change of streams would record something twice: it takes this much output
-/// that is the same on both, or a longer silence.
+/// same, and also when this much output is the same on both. A comparison that
+/// was too quick is only made again ([`DOUBT`]).
 const SILENCE: Duration = Duration::from_millis(8);
-const LONG_SILENCE: Duration = Duration::from_millis(50);
 const SAME: usize = 64;
 /// Screens have to differ for so long before it counts.
 const DOUBT: Duration = Duration::from_millis(500);
-/// How long to wait for such a silence.
+/// How long to wait for such a moment.
 const PATIENCE: Duration = Duration::from_secs(3);
-/// Output kept for the comparison; more than this is no silence.
+/// Output kept for the comparison.
 const MOST: usize = 1 << 20;
-/// After an attempt that never found a silence.
+/// After an attempt that never found one.
 const PAUSE: Duration = Duration::from_secs(20);
+/// A screen that changes and cannot be compared for so many intervals, or for
+/// so long, is said to be unaudited.
+const INTERVALS: u32 = 3;
+const OVERDUE: Duration = Duration::from_secs(30);
 
 pub(super) struct Second {
-    /// It replaces the main stream; otherwise it is only compared with it.
-    replaces: bool,
     since: Instant,
     stream: Option<Stream>,
     size: (u16, u16),
@@ -51,14 +50,14 @@ impl Second {
         self.stream.as_ref().is_some_and(|s| s.channel == channel)
     }
 
-    pub fn beside(&mut self, bytes: &[u8]) {
-        if self.stream.is_some() {
-            self.beside.extend_from_slice(bytes);
-        }
+    /// Bytes held for it, the paint apart, which the detector has bounded.
+    #[cfg(test)]
+    pub fn holds(&self) -> usize {
+        self.beside.len() + self.fresh.len()
     }
 
-    fn is_too_long(&self) -> bool {
-        self.beside.len().max(self.fresh.len()) > MOST || self.since.elapsed() > PATIENCE
+    fn is_too_much(&self) -> bool {
+        self.beside.len().max(self.fresh.len()) > MOST
     }
 
     /// Both streams have brought the same since the core drew.
@@ -84,19 +83,13 @@ impl Tracked {
     }
 
     pub fn check(&mut self, desk: &mut Desk<'_>) {
-        self.open_second(desk, false);
-    }
-
-    fn open_second(&mut self, desk: &mut Desk<'_>, replaces: bool) {
-        let Some(core) = desk.core else { return };
-        let (seat, opening) = if replaces {
-            (Seat::Observer, Opening::Replace)
-        } else {
-            (self.seat(core), Opening::Check)
+        // Even a second observer that comes and goes may move something.
+        let Some(core) = desk.core.filter(|core| self.may_watch(core)) else {
+            self.paused = Some(Instant::now() + PAUSE);
+            return;
         };
-        if core.attach(&self.address, seat, 0, opening).is_ok() {
+        if core.attach(&self.address, 0, Opening::Check).is_ok() {
             self.second = Some(Second {
-                replaces,
                 since: Instant::now(),
                 stream: None,
                 size: self.size,
@@ -119,13 +112,13 @@ impl Tracked {
             (Some(second), Some(channel), Ok(attached))
                 if second.stream.is_none() && size(&attached) == second.size =>
             {
-                let stream = Stream::new(channel, false, attached.size_control, desk.at);
+                let stream = Stream::new(channel, attached.size_control, desk.at);
                 second.stream = Some(stream);
             }
             // It came too late, or in the middle of a change of size.
             (_, channel, _) => {
                 if let Some(channel) = channel {
-                    desk.leave(channel);
+                    self.leave(desk, channel);
                 }
                 self.drop_second(desk);
             }
@@ -134,7 +127,18 @@ impl Tracked {
 
     pub fn drop_second(&mut self, desk: &mut Desk<'_>) {
         if let Some(stream) = self.second.take().and_then(|second| second.stream) {
-            desk.leave(stream.channel);
+            self.leave(desk, stream.channel);
+        }
+    }
+
+    /// What came on the main stream since the second one was opened.
+    pub fn beside(&mut self, desk: &mut Desk<'_>, bytes: &[u8]) {
+        let Some(second) = self.second.as_mut().filter(|s| s.stream.is_some()) else {
+            return;
+        };
+        second.beside.extend_from_slice(bytes);
+        if second.is_too_much() {
+            self.put_off(desk);
         }
     }
 
@@ -158,6 +162,9 @@ impl Tracked {
                 }
             }
         }
+        if second.is_too_much() {
+            self.put_off(desk);
+        }
     }
 
     /// It did not come about, and is tried again before long.
@@ -166,45 +173,44 @@ impl Tracked {
         self.paused = Some(Instant::now() + PAUSE);
     }
 
-    /// Looks whether the two streams agree by now. Everything that has arrived
-    /// has been worked through.
-    pub fn second_tick(&mut self, desk: &mut Desk<'_>) {
-        let guest = self.main.as_ref().is_some_and(|main| main.guest);
-        if guest && self.led && self.is_steady() {
-            self.open_second(desk, true);
-            return;
-        }
+    /// Looks whether the two streams agree by now. `waits`: output of a stream
+    /// is still in the queue.
+    pub fn second_tick(&mut self, desk: &mut Desk<'_>, waits: &dyn Fn(Channel) -> bool) {
+        self.own_up(desk);
         let (Some(second), Some(main)) = (&self.second, &self.main) else {
             return;
         };
-        let enough = if second.replaces && second.fresh.len() < SAME {
-            LONG_SILENCE
-        } else {
-            SILENCE
-        };
-        let silent =
-            |stream: &Stream| stream.arrived.elapsed() > enough && !stream.detector.holds();
-        let quiet = silent(main) && second.stream.as_ref().is_some_and(silent);
+        let silent = |stream: &Stream| stream.arrived.elapsed() > SILENCE;
+        let level = second.stream.as_ref().is_some_and(|stream| {
+            [main, stream]
+                .iter()
+                .all(|one| !one.detector.holds() && !waits(one.channel))
+                && (second.fresh.len() >= SAME || silent(main) && silent(stream))
+        });
         let settled = second.differs.is_none_or(|since| since.elapsed() > DOUBT);
-        if quiet && settled && second.agrees() {
-            if second.replaces {
-                self.hand_over(desk);
-            } else {
-                self.judge(desk);
-            }
-        } else if second.is_too_long() {
+        if level && settled && second.agrees() {
+            self.judge(desk);
+        } else if second.since.elapsed() > PATIENCE {
             self.put_off(desk);
         }
     }
 
-    /// The second stream goes on exactly where the main one stands.
-    fn hand_over(&mut self, desk: &mut Desk<'_>) {
-        let stream = self.second.take().and_then(|second| second.stream);
-        if let (Some(mut stream), Some(main)) = (stream, self.main.take()) {
-            desk.leave(main.channel);
-            stream.painted = true;
-            stream.heard = main.heard;
-            self.main = Some(stream);
+    /// Says that a screen which changes has not been compared for a long time.
+    fn own_up(&mut self, desk: &mut Desk<'_>) {
+        let overdue = (desk.shared.compare_every * INTERVALS).max(OVERDUE);
+        if self.touched
+            && self.checked.elapsed() > overdue
+            && self.told.elapsed() > overdue
+            && self.lost.is_none()
+            && self.main.is_some()
+        {
+            self.told = Instant::now();
+            desk.count(|c| &c.unaudited);
+            let nothing = Event::Compared {
+                rows: 0,
+                differed: 0,
+            };
+            self.put(desk, nothing);
         }
     }
 
@@ -217,10 +223,14 @@ impl Tracked {
         let mut theirs = Screen::new(second.size.0, second.size.1);
         theirs.feed(&second.paint);
         theirs.feed(&second.fresh);
-        let (rows, mut differed) = compare(&ours.rows(), &theirs.rows());
-        if ours.is_full_screen() != theirs.is_full_screen() {
+        let (our_rows, their_rows) = (ours.rows(), theirs.rows());
+        let (rows, mut differed) = compare(&our_rows, &their_rows);
+        let full = [ours.is_full_screen(), theirs.is_full_screen()];
+        if full[0] != full[1] {
             differed = differed.max(1);
         }
+        // A full screen is not wrapped anew: its program draws it.
+        let is_moved = self.resized && full == [false; 2] && is_reflowed(&our_rows, &their_rows);
         if differed > 0 && second.differs.is_none() {
             second.differs = Some(Instant::now());
             return;
@@ -236,8 +246,11 @@ impl Tracked {
             self.checked = Instant::now();
             return;
         }
-        let reason = if self.resized {
+        let reason = if is_moved {
             // Rows move differently in the two emulators; the core's count.
+            if !self.put(desk, Event::Compared { rows, differed: 0 }) {
+                return;
+            }
             PaintReason::Redrawn
         } else {
             desk.count(|c| &c.differed);

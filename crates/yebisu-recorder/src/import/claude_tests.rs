@@ -226,7 +226,7 @@ fn names_do_not_multiply_a_list() {
     // A name longer than any is a text of its own, and its end stays a name.
     let name = "k".repeat(500) + "_token";
     let (lines, ..) = told(&format!("{{\"{name}\":[\"one\",\"abcdefgh\"]}}"));
-    let end = &name[name.len() - 128..];
+    let end = &name[name.len() - 40..];
     assert_eq!(
         lines,
         [
@@ -235,8 +235,12 @@ fn names_do_not_multiply_a_list() {
             format!("{end}: abcdefgh")
         ]
     );
+    // One of many words is as long as people ask, and is not cut in the middle.
+    let name = "Which of the databases should this project use";
+    let (lines, ..) = told(&format!("{{\"{name}\":\"the first\"}}"));
+    assert_eq!(lines, [format!("{name}: the first")]);
 
-    for (name, items) in [(50_000, 4000), (128, 30_000)] {
+    for (name, items) in [(50_000, 4000), (40, 90_000)] {
         for item in ["\"a\"", "\"abcd\"", "[\"a\"]", "{\"a\":\"b\"}"] {
             let list = vec![item; items].join(",");
             let input = format!("{{\"{}\":[{list}]}}", "k".repeat(name));

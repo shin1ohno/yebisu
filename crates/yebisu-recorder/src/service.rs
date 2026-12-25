@@ -30,6 +30,10 @@ use std::{
 const BINARY: &str = "yebisu-recorder";
 /// How long a new service gets to find the terminals.
 const PATIENCE: Duration = Duration::from_secs(30);
+/// How long a recorder may take to end: it lets the masks go and closes its files.
+const ENDS: Duration = Duration::from_secs(20);
+/// A service manager starts a recorder that has ended again after three seconds.
+const AGAIN: Duration = Duration::from_secs(5);
 /// Settings of this shell without which the service would look elsewhere.
 const VARIABLES: [&str; 3] = ["XDG_STATE_HOME", "XDG_CONFIG_HOME", "CODEX_HOME"];
 
@@ -130,12 +134,14 @@ pub fn install(dry_run: bool) -> Result<()> {
 /// Stops the service and removes it. Recordings stay unless they are to go too.
 pub fn uninstall(forget_everything: bool) -> Result<()> {
     let places = Places::find()?;
+    let stopped = match (places.unit.exists(), cfg!(target_os = "macos")) {
+        (false, _) => Err("it is not installed as a service".to_owned()),
+        (true, true) => launchd::stop(),
+        (true, false) => systemd::stop(),
+    };
+    // Before anything is removed that helps to stop it.
+    end_recorder(&places.root, stopped, AGAIN)?;
     if places.unit.exists() {
-        if cfg!(target_os = "macos") {
-            launchd::stop(&places);
-        } else {
-            systemd::stop();
-        }
         disk::remove(&places.unit).map_err(Error::io("the service"))?;
         if !cfg!(target_os = "macos") {
             systemd::reload();
@@ -162,6 +168,57 @@ pub fn uninstall(forget_everything: bool) -> Result<()> {
     }
     say("removed, and every recording with it");
     Ok(())
+}
+
+/// Makes sure that no recorder runs. One that went on would record what its owner
+/// believes to be over. `stopped` is what the service manager said; it may start
+/// the recorder `again` after that time.
+fn end_recorder(
+    root: &Path,
+    stopped: std::result::Result<(), String>,
+    again: Duration,
+) -> Result<()> {
+    if stopped.is_ok() {
+        ends(root, ENDS);
+    }
+    if !root::is_locked(root) {
+        return Ok(());
+    }
+    // It was started by hand, or its service did not stop it.
+    let asked = control::ask_to_stop(root);
+    if matches!(asked, Ok(true)) && ends(root, ENDS) && !starts(root, again) {
+        return Ok(());
+    }
+    let why = stopped.err().or(asked.err().map(|error| error.to_string()));
+    let why = why.map_or(String::new(), |why| format!(" ({why})"));
+    Err(Error::refused(format!(
+        "a recorder still runs, and it goes on recording{why}. Nothing was removed.\n\
+         End it and uninstall once more:\n  pkill -f '{BINARY} run'"
+    )))
+}
+
+/// Waits for the end of the recorder. False when it does not come.
+fn ends(root: &Path, patience: Duration) -> bool {
+    let start = Instant::now();
+    while root::is_locked(root) {
+        if start.elapsed() > patience {
+            return false;
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+    true
+}
+
+/// Whether a recorder starts within this time.
+fn starts(root: &Path, patience: Duration) -> bool {
+    let start = Instant::now();
+    while start.elapsed() < patience {
+        if root::is_locked(root) {
+            return true;
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+    false
 }
 
 /// The keys first: without them the rest cannot be read, however far this gets.

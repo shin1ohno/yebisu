@@ -9,10 +9,14 @@
 mod life;
 #[path = "herdr1/load.rs"]
 mod load;
+#[path = "herdr1/loss.rs"]
+mod loss;
 #[path = "herdr1/oracle.rs"]
 mod oracle;
 #[path = "herdr1/output.rs"]
 mod output;
+#[path = "herdr1/owner.rs"]
+mod owner;
 #[path = "herdr1/quiet.rs"]
 mod quiet;
 #[path = "herdr1/replay.rs"]

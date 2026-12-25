@@ -6,10 +6,10 @@
 //! adds what a crash left out.
 
 use super::disk::{self, Disk};
-use crate::{Error, Result};
+use crate::{Error, Result, journal::whole_lines};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{BTreeMap, VecDeque},
+    collections::{BTreeMap, HashSet, VecDeque},
     fs::File,
     io,
     path::{Path, PathBuf},
@@ -39,6 +39,13 @@ struct Line {
 #[derive(Serialize, Deserialize)]
 struct Floor {
     floor: u64,
+    /// The number of the last change, whose line may be gone.
+    #[serde(default)]
+    last: u64,
+}
+
+fn is_old(line: &Line, now: Moment) -> bool {
+    now.since(line.at) > REMEMBER
 }
 
 /// The list as read from the file, for those who only read.
@@ -51,6 +58,8 @@ pub struct Listing {
     lines: Vec<Line>,
     /// Files that are there, by the number they came under.
     files: BTreeMap<FileName, u64>,
+    /// Terminals of which only the line that says so is left.
+    forgotten: HashSet<TerminalUid>,
 }
 
 impl Listing {
@@ -66,9 +75,9 @@ impl Listing {
             }
             if let Ok(line) = serde_json::from_slice::<Line>(line) {
                 listing.take(line);
-            } else if let Ok(Floor { floor }) = serde_json::from_slice(line) {
+            } else if let Ok(Floor { floor, last }) = serde_json::from_slice(line) {
                 listing.floor = floor;
-                listing.last = listing.last.max(floor);
+                listing.last = listing.last.max(floor).max(last);
             }
         }
         Ok(listing)
@@ -77,28 +86,57 @@ impl Listing {
     fn take(&mut self, line: Line) {
         self.last = self.last.max(line.n);
         match &line.change {
+            Change::Added(info) if self.is_of_forgotten(&info.name) => {}
             Change::Added(info) => {
                 self.files.insert(info.name.clone(), line.n);
             }
             Change::Gone(name) => {
                 self.files.remove(name);
             }
-            Change::Forgotten(uid) => self.drop_terminal(*uid),
+            Change::Forgotten(uid) => {
+                self.forgotten.insert(*uid);
+                self.files.retain(
+                    |name, _| !matches!(name, FileName::Segment { uid: of, .. } if of == uid),
+                );
+            }
         }
         self.lines.push(line);
     }
 
-    fn drop_terminal(&mut self, uid: TerminalUid) {
-        self.files
-            .retain(|name, _| !matches!(name, FileName::Segment { uid: of, .. } if *of == uid));
+    fn is_of_forgotten(&self, name: &FileName) -> bool {
+        matches!(name, FileName::Segment { uid, .. } if self.forgotten.contains(uid))
     }
 
     /// Whether a line still says something.
     fn counts(&self, line: &Line) -> bool {
         match &line.change {
             Change::Added(info) => self.files.get(&info.name) == Some(&line.n),
-            Change::Gone(_) | Change::Forgotten(_) => true,
+            // The other line says more.
+            Change::Gone(name) => !self.is_of_forgotten(name),
+            Change::Forgotten(_) => true,
         }
+    }
+
+    /// Whether a line has to stay when the file is written anew.
+    fn keeps(&self, line: &Line, now: Moment) -> bool {
+        self.counts(line) && !(matches!(line.change, Change::Gone(_)) && is_old(line, now))
+    }
+
+    /// Whether a line names a forgotten terminal and is not the one that says so.
+    fn is_trace(&self, line: &Line) -> bool {
+        match &line.change {
+            Change::Added(FileInfo { name, .. }) | Change::Gone(name) => self.is_of_forgotten(name),
+            Change::Forgotten(_) => false,
+        }
+    }
+
+    pub fn is_forgotten(&self, uid: TerminalUid) -> bool {
+        self.forgotten.contains(&uid)
+    }
+
+    /// Whether the file is there, as far as the list knows.
+    pub fn has(&self, name: &FileName) -> bool {
+        self.files.contains_key(name)
     }
 
     /// The number of the next change.
@@ -172,12 +210,7 @@ impl Catalog {
 
     fn reopen(&mut self) -> io::Result<()> {
         let file = disk::open_append(&self.path)?;
-        let bytes = disk::read(&self.path, MAX_FILE)?.unwrap_or_default();
-        let whole = bytes
-            .iter()
-            .rposition(|byte| *byte == b'\n')
-            .map_or(0, |at| at + 1);
-        file.set_len(whole as u64)?;
+        file.set_len(whole_lines(&file)?)?;
         self.file = Some(file);
         Ok(())
     }
@@ -187,10 +220,14 @@ impl Catalog {
     }
 
     /// Adds changes. While the disk refuses they wait; a crash meanwhile costs
-    /// nothing, for the next start finds the files.
-    pub fn change(&mut self, changes: impl IntoIterator<Item = Change>) {
+    /// nothing, for the next start finds the files. False says that they wait.
+    pub fn change(&mut self, changes: impl IntoIterator<Item = Change>) -> bool {
         let at = (self.clock)();
         for change in changes {
+            // Whoever adds it did not know yet.
+            if matches!(&change, Change::Added(info) if self.listing.is_of_forgotten(&info.name)) {
+                continue;
+            }
             let line = Line {
                 n: self.listing.next_number(),
                 at,
@@ -199,9 +236,31 @@ impl Catalog {
             self.waiting.push_back(line.clone());
             self.listing.take(line);
         }
-        if self.write().is_err() {
+        let written = self.write().is_ok();
+        if !written {
             self.file = None;
         }
+        written
+    }
+
+    /// Says that a terminal was forgotten, unless that was said before, and takes
+    /// out every other line about it: they name its files and their times.
+    pub fn forget(&mut self, uid: TerminalUid) -> Result<()> {
+        let new = !self.listing.is_forgotten(uid);
+        if !self.change(new.then_some(Change::Forgotten(uid))) {
+            let full = io::ErrorKind::StorageFull.into();
+            return Err(Error::io("the list of files")(full));
+        }
+        self.clear_traces()
+    }
+
+    /// Takes out what is still said of forgotten terminals.
+    pub fn clear_traces(&mut self) -> Result<()> {
+        let mut lines = self.listing.lines.iter();
+        if lines.any(|line| self.listing.is_trace(line)) {
+            self.rewrite()?;
+        }
+        Ok(())
     }
 
     fn write(&mut self) -> io::Result<()> {
@@ -228,25 +287,24 @@ impl Catalog {
     /// Writes the file anew when most of it says nothing any more.
     pub fn shorten(&mut self) -> Result<()> {
         let now = (self.clock)();
-        let old = |line: &Line| now.since(line.at) > REMEMBER;
-        let keeps = |listing: &Listing, line: &Line| match line.change {
-            Change::Added(_) => listing.counts(line),
-            Change::Gone(_) => !old(line),
-            Change::Forgotten(_) => true,
-        };
-        let kept = self
-            .listing
-            .lines
-            .iter()
-            .filter(|line| keeps(&self.listing, line));
-        if self.listing.lines.len() < kept.count() + SPARE {
+        let mut kept = 0;
+        for line in &self.listing.lines {
+            kept += usize::from(self.listing.keeps(line, now));
+        }
+        if self.listing.lines.len() < kept + SPARE {
             return Ok(());
         }
+        self.rewrite()
+    }
+
+    /// Writes the file anew with what still says something.
+    fn rewrite(&mut self) -> Result<()> {
+        let now = (self.clock)();
         let mut listing = std::mem::take(&mut self.listing);
         let dropped = listing
             .lines
             .iter()
-            .filter(|line| matches!(line.change, Change::Gone(_)) && old(line));
+            .filter(|line| matches!(line.change, Change::Gone(_)) && is_old(line, now));
         listing.floor = dropped
             .map(|line| line.n)
             .max()
@@ -255,13 +313,14 @@ impl Catalog {
         let lines = std::mem::take(&mut listing.lines);
         listing.lines = lines
             .iter()
-            .filter(|line| keeps(&listing, line))
+            .filter(|line| listing.keeps(line, now))
             .cloned()
             .collect();
         self.listing = listing;
         let mut bytes = Vec::new();
         let floor = Floor {
             floor: self.listing.floor,
+            last: self.listing.last,
         };
         let failed = || Error::io("the list of files");
         serde_json::to_writer(&mut bytes, &floor).map_err(|error| failed()(error.into()))?;

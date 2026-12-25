@@ -136,6 +136,25 @@ fn a_last_line_without_an_end_is_told_when_nobody_writes_it() {
 }
 
 #[test]
+fn a_last_line_without_an_end_is_told_when_only_time_has_passed() {
+    let home = Home::new();
+    let path = main_file(&home);
+    home.write(&path, [&typed(1, "one"), "{\"type\":\"us"].concat());
+    // Its writer was killed 9 seconds ago; at 10 the line counts as left.
+    let killed = SystemTime::now() - Duration::from_secs(9);
+    dated(&path, killed);
+    let mut importer = home.importer();
+    let mut kept = Kept::default();
+    ok(importer.pass(&StandIn, &mut kept, whole()));
+    assert_eq!(human(&kept), ["one"]);
+    while ok(killed.elapsed()) < Duration::from_millis(10_100) {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    ok(importer.pass(&StandIn, &mut kept, whole()));
+    assert_eq!(kept.unread().len(), 1);
+}
+
+#[test]
 fn a_last_line_that_is_read_twice_counts_once() {
     let said = json!([{ "type": "text", "text": "done" }]);
     let rows = [

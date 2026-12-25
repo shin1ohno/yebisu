@@ -52,7 +52,7 @@ fn anchors_never_hide_a_match() {
     ];
     for (kind, value) in samples {
         let sample = [kind, value].concat();
-        assert_eq!(values(&rules, &format!("a {sample} b")), [sample.clone()]);
+        assert_eq!(values(&rules, &format!("a {sample} b")), [sample.as_str()]);
         assert_eq!(
             values(&rules, &format!("鍵は{sample}です")),
             [sample],

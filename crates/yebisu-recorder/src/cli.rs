@@ -10,11 +10,7 @@ pub use print::time;
 
 use crate::{
     Error, Result, control, serve, service,
-    store::{
-        reader::Reader,
-        root::Root,
-        verify::{is_forgotten, verify},
-    },
+    store::{reader::Reader, root::Root, verify::verify},
 };
 use std::{ffi::OsString, io::Write, path::Path, process::ExitCode};
 use yebisu_recall::sync::Action;
@@ -70,17 +66,13 @@ fn perform(command: Command) -> Result<bool> {
 fn act(action: Action, terminal: &str) -> Result<()> {
     let reader = Reader::new(root()?);
     let uid = reader.find(terminal)?;
-    if action == Action::Forget && is_forgotten(&reader, uid)? && reader.terminal(uid)?.is_none() {
-        say(&format!(
-            "{uid} was forgotten before; nothing of it is left"
-        ));
-        return Ok(());
-    }
-    control::command(root()?, action, uid)?;
-    say(&match action {
-        Action::Pause => format!("{uid} is paused; nothing it shows is recorded"),
-        Action::Resume => format!("{uid} is recorded again, from what is on its screen now"),
-        Action::Forget => format!("{uid} is forgotten: its key and files are gone"),
+    // Only who has the right to write can tell that nothing of it is left.
+    let changed = control::command(root()?, action, uid)?;
+    say(&match (action, changed) {
+        (Action::Pause, _) => format!("{uid} is paused; nothing it shows is recorded"),
+        (Action::Resume, _) => format!("{uid} is recorded again, from what is on its screen now"),
+        (Action::Forget, true) => format!("{uid} is forgotten: its key, files and text are gone"),
+        (Action::Forget, false) => format!("{uid} was forgotten before; nothing of it is left"),
     });
     Ok(())
 }

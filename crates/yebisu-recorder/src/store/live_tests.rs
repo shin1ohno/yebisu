@@ -9,6 +9,7 @@ fn start() -> Start {
         seq: 7,
         previous: Some([5; 32]),
         rules: "rules".to_owned(),
+        placed: true,
     }
 }
 
@@ -49,11 +50,8 @@ fn a_cut_file_keeps_every_whole_append() {
             continue;
         }
         let content = ok(content);
-        assert_eq!(
-            (content.whole, content.cursor().seq),
-            (whole, seq),
-            "at {len}"
-        );
+        let end = some(content.end.as_ref()).whole;
+        assert_eq!((end, content.cursor().seq), (whole, seq), "at {len}");
         assert_eq!(content.start, start());
         ok(fs::write(&path, &bytes[..len as usize]));
         let mut live = ok(Live::resume(&path, content));

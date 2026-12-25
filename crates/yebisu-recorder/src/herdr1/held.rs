@@ -2,7 +2,7 @@
 
 use super::{
     api::{PaneInfo, Program},
-    pane::Pane,
+    pane::{Before, Pane, Step, told},
     read::Columns,
     tape::Tape,
 };
@@ -13,13 +13,19 @@ use std::{
 use yebisu_recall::model::{Event, Foreground, GapCause, Moment, Origin, Record, TerminalUid};
 
 /// Said once in every record: what this kind of recording cannot hold.
-const LIMITS: &str = "no exit codes; screens between two looks are not kept; \
-                      output after the last look at a pane that ended is unverified; \
-                      popups are not recorded";
+const LIMITS: &str = "no exit codes; what a program writes over or clears between two looks \
+                      is not kept, and is a gap of its own unless the pane looks as if there \
+                      were only more lines since, or fewer than four rows changed; output \
+                      after the last look at a pane that ended is unverified; popups are not \
+                      recorded";
 
 /// Looks without a change after which a pane is looked at half as often, and
 /// a quarter as often.
 const QUIET: [u32; 2] = [8, 40];
+/// An event is recorded after the look that found it began, by the time the
+/// server took to answer, in milliseconds. What was shown in between is not in
+/// the recording.
+const LATE: u64 = 4_000;
 /// How long a pane is left alone when its events are not kept.
 const REFUSED_FOR: Duration = Duration::from_secs(5);
 
@@ -32,9 +38,16 @@ pub struct Held {
     pub shell: Option<u32>,
     /// The owner excluded it: nothing of it is read.
     pub paused: bool,
+    /// Its title when an exclusion ended: it was set where nothing is kept.
+    pub hushed: Option<String>,
+    /// What its agent says first after an exclusion is about the time before.
+    pub hush: bool,
     /// Its record is in the recording as it is here.
     pub told: bool,
     pub revision: Option<u64>,
+    /// The revision was still the same at this moment. A pane's id is used
+    /// again after a restart, so it counts once a list says whose it is.
+    pub still: Option<Moment>,
     /// A row the pane has, for asking its revision.
     pub row: u64,
     pub due: Instant,
@@ -44,8 +57,12 @@ pub struct Held {
     pub program_due: Instant,
     /// The recording has begun.
     begun: bool,
+    /// When an exclusion began that is not in the recording yet.
+    unsaid: Option<Moment>,
     /// The sink refused an event; the others wait until then.
     refused: Option<Instant>,
+    /// The moment of the last event the sink took.
+    kept: Moment,
     /// How often the clock had stepped back when the last event was written.
     steps: u64,
     quiet: u32,
@@ -62,15 +79,20 @@ impl Held {
             columns: Columns::default(),
             shell: None,
             paused: false,
+            hushed: None,
+            hush: false,
             told: false,
             revision: None,
+            still: None,
             row: 0,
             due: now,
             title: None,
             foreground: None,
             program_due: now,
             begun: false,
+            unsaid: None,
             refused: None,
+            kept: Moment(0),
             steps: 0,
             quiet: 0,
             failures: 0,
@@ -91,11 +113,12 @@ impl Held {
             kept = tape.write(self.uid, at, Event::Clock(wall));
         }
         kept = kept && tape.write(self.uid, at, event);
-        if !kept {
+        if kept {
+            self.kept = self.kept.max(at);
+        } else {
             let again = Instant::now() + REFUSED_FOR;
             self.refused = Some(again);
             (self.due, self.program_due) = (again, again);
-            self.pane.refused();
             // Names and titles are said again too.
             (self.title, self.foreground, self.revision) = (None, None, None);
             self.told = false;
@@ -103,11 +126,87 @@ impl Held {
         kept
     }
 
+    /// Writes what a look found. It counts once all of it is recorded: what is
+    /// not is found again by the next look.
+    pub fn take(&mut self, tape: &mut Tape, at: Moment, step: Step) -> bool {
+        let kept = step
+            .events
+            .into_iter()
+            .all(|event| self.write(tape, at, event));
+        if kept {
+            self.pane.keep(step.next);
+        }
+        kept
+    }
+
+    /// Takes the pane up again when the pause after a refusal is over.
+    pub fn take_up(&mut self, tape: &mut Tape, now: Instant) {
+        if self.refused.is_none_or(|again| now < again) {
+            return;
+        }
+        // The sink may have lost events that it took before this one.
+        let Ok(known) = tape.known(self.uid) else {
+            self.refused = Some(now + REFUSED_FOR);
+            return;
+        };
+        self.refused = None;
+        (self.due, self.program_due) = (now, now);
+        if self.pane.is_excluded() {
+            if let Some(known) = known.filter(|known| known.last.at < self.kept) {
+                self.pane.lost_since(read_until(known.last.at));
+                self.unsaid.get_or_insert(self.kept);
+            }
+            self.say_pause(tape);
+            return;
+        }
+        match known {
+            Some(known) if known.last.at < self.kept => {
+                let before = Before {
+                    cause: GapCause::StorageFull,
+                    since: read_until(known.last.at),
+                    again: true,
+                };
+                self.pane.take_up(before, known.tail);
+            }
+            _ if self.begun => self.pane.interrupted(GapCause::StorageFull),
+            _ => self.pane.never_kept(),
+        }
+    }
+
+    /// The owner excludes the pane from `at` on.
+    pub fn pause(&mut self, tape: &mut Tape, at: Moment) {
+        self.pane.exclude();
+        // Its history may be a shorter one when it is read again.
+        (self.revision, self.still, self.row) = (None, None, 0);
+        (self.paused, self.unsaid) = (true, Some(at));
+        self.say_pause(tape);
+    }
+
+    /// The exclusion is over. `title` is from that time, and so is what the
+    /// agent said last: they follow when they change.
+    pub fn resume(&mut self, title: Option<String>) {
+        (self.paused, self.unsaid) = (false, None);
+        (self.hushed, self.title, self.hush) = (title, None, true);
+    }
+
+    /// Says that an exclusion began, and what was not read before it.
+    fn say_pause(&mut self, tape: &mut Tape) {
+        let Some(from) = self.unsaid.filter(|_| self.begun) else {
+            return;
+        };
+        let at = tape.now();
+        let mut events = self.pane.unread(from);
+        events.push(Event::Paused);
+        if events.into_iter().all(|event| self.write(tape, at, event)) {
+            self.pane.said_until(from);
+            self.unsaid = None;
+        }
+    }
+
     /// Ends the pause after a refusal early.
     #[cfg(test)]
     pub fn reopen(&mut self) {
-        let now = Instant::now();
-        (self.refused, self.program_due) = (self.refused.map(|_| now), now);
+        self.refused = self.refused.map(|_| Instant::now());
     }
 
     /// Writes the record as it is now.
@@ -131,6 +230,7 @@ impl Held {
             signal: None,
             reason: reason.to_owned(),
         };
+        self.say_pause(tape);
         let gaps = if self.paused {
             Vec::new()
         } else {
@@ -138,6 +238,7 @@ impl Held {
         };
         let kept = gaps
             .into_iter()
+            .map(Event::Gap)
             .chain([ended])
             .all(|event| self.write(tape, at, event));
         // Without its end the recording stays open, and the next run of the
@@ -147,12 +248,29 @@ impl Held {
         }
     }
 
-    /// Whether events may be written; a pane that was refused is taken up
-    /// again when its time has come.
-    pub fn is_open(&mut self, now: Instant) -> bool {
-        if self.refused.is_some_and(|again| now >= again) {
+    /// The recorder stops, the pane goes on. `since`: when that was decided.
+    pub fn part(&mut self, tape: &mut Tape, cause: GapCause, since: Moment) {
+        if self.paused || !self.begun {
             self.refused = None;
+            self.say_pause(tape);
+            return;
         }
+        let at = tape.now();
+        // What the sink refused is not in the recording, and the next run
+        // starts from its last event.
+        let events = if self.pane.is_read(since) && self.refused.is_none() {
+            self.pane.part()
+        } else {
+            told(self.pane.close(cause, at))
+        };
+        self.refused = None;
+        for event in events {
+            self.write(tape, at, event);
+        }
+    }
+
+    /// Whether events may be written.
+    pub fn is_open(&self) -> bool {
         self.refused.is_none() && !self.paused
     }
 
@@ -257,6 +375,11 @@ pub fn foreground(program: &Program) -> Option<Foreground> {
         argv: process.argv.clone().unwrap_or_default(),
         cwd: process.cwd.clone().unwrap_or_default(),
     })
+}
+
+/// Until when a pane was surely read whose last event is from `last`.
+pub fn read_until(last: Moment) -> Moment {
+    Moment(last.0.saturating_sub(LATE))
 }
 
 /// When a terminal was made: its id starts with the microseconds since 1970

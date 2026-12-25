@@ -116,11 +116,16 @@ impl Out<'_> {
         }
     }
 
-    /// Whether the rules let any value pass behind this name.
-    pub(super) fn is_harmless(&self, name: &str) -> bool {
-        // As random as a password, and no known kind of token.
-        const PROBE: &str = "q7Xv2mZ9rT4kWb8LpN3s";
-        self.mask.mask(&format!("{name}{PROBE}")).contains(PROBE)
+    /// Whether the rules hide something of this value only because its name stands
+    /// before it. It is asked with the value itself: a rule on codes looks for
+    /// digits, and one on passwords for a line.
+    pub(super) fn needs_name(&self, prefix: &str, mut value: Text<'_>) -> bool {
+        let mut start = String::new();
+        value.fill(&mut start, CLIP_FROM);
+        let alone = readable(&start).into_owned();
+        let named = self.mask.mask(&readable(&format!("{prefix}{start}")));
+        let named = named.strip_prefix(&*readable(prefix));
+        named != Some(&alone) && named != Some(&self.mask.mask(&alone))
     }
 
     /// Whether the receiver wants what happened where this line was written:

@@ -3,8 +3,9 @@
 
 use super::{
     overlap::Text,
-    screen::compare_text,
-    terminal::{Desk, Lost, Tracked},
+    screen::{compare_text, is_reflowed},
+    settle::PROMPT,
+    terminal::{Desk, Tracked},
 };
 use crate::core::{
     discover::{self, Counted},
@@ -15,7 +16,7 @@ use std::time::{Duration, Instant};
 use yebisu_recall::model::{Event, Gap, GapCause, MAX_PAYLOAD, Moment, PaintReason};
 
 /// Texts read from a core at one time; each is taken from its disk.
-const AT_ONCE: usize = 2;
+pub(super) const AT_ONCE: usize = 2;
 /// How long the core gets to answer, and to write its registry.
 const ANSWER: Duration = Duration::from_secs(10);
 const REGISTRY: Duration = Duration::from_secs(2);
@@ -81,16 +82,17 @@ impl Tracked {
     }
 
     fn read_rest(&mut self, desk: &mut Desk<'_>) {
-        let Some(core) = desk.core.filter(|_| *desk.reading < AT_ONCE) else {
+        let Some(core) = desk.core.filter(|_| desk.reads.open < AT_ONCE) else {
             return;
         };
-        let reading = if self.lost.is_some() || self.screen.is_none() {
+        self.aside = None;
+        let reading = if self.lost.is_some() {
             Reading::Leftover
         } else {
             Reading::Last
         };
         if core.read(&self.address, reading).is_ok() {
-            *desk.reading += 1;
+            desk.reads.open += 1;
             self.rest = Rest::Asked(Instant::now());
         }
     }
@@ -101,6 +103,10 @@ impl Tracked {
         reading: Reading,
         result: Result<ReadText, Refusal>,
     ) {
+        if reading == Reading::Glance {
+            self.glimpse(desk, result);
+            return;
+        }
         if !matches!(self.rest, Rest::Asked(_)) {
             return;
         }
@@ -110,10 +116,10 @@ impl Tracked {
         self.rest = Rest::read(reading == Reading::Last && result.is_ok());
         match (reading, result) {
             (Reading::Leftover, Ok(read)) => self.leftover(desk, &read),
-            (Reading::Last, Ok(read)) => self.last_screen(desk, &read.text),
+            (_, Ok(read)) => self.last_screen(desk, &read.text),
             // Removed as it ended (`--rm`). What was recorded stands.
-            (Reading::Last, Err(_)) => {}
-            (Reading::Leftover, Err(_)) => self.rest = Rest::Gone,
+            (_, Err(_)) if reading == Reading::Last => {}
+            (_, Err(_)) => self.rest = Rest::Gone,
         }
         self.advance(desk);
     }
@@ -126,79 +132,44 @@ impl Tracked {
             .map_or(desk.at, |ms| Moment(ms).min(desk.at))
     }
 
-    /// The text of a terminal whose end nobody watched.
+    /// The text of a terminal whose end nobody watched. What it drew over is
+    /// not in it, and nothing says that there was nothing of the kind.
     fn leftover(&mut self, desk: &mut Desk<'_>, read: &ReadText) {
         let lines: Vec<&str> = read.text.lines().collect();
         let mut theirs = Text::default();
         lines.iter().for_each(|line| theirs.row(line));
+        let Some(lost) = &self.lost else { return };
         let to = desk.at;
-        let lost = self.lost.take();
-        let Lost { cause, from, tail } = lost.unwrap_or(Lost {
-            cause: GapCause::BeforeRecording,
-            from: self.created,
-            tail: None,
-        });
-        let (known, whole) = match &tail {
-            Some(tail) => {
-                let found = tail.find(&theirs, true);
-                (found.known, found.proven && read.complete)
-            }
-            // The core says whether it still has every line, but not whether
-            // some were erased; its count does.
-            None => {
-                let printed = self.counted(desk).map(|counted| counted.printed);
-                let all = printed.is_some_and(|printed| printed <= lines.len() as u64);
-                (0, read.complete && all)
-            }
+        let known = match &lost.tail {
+            Some(tail) => tail.find(&theirs).known,
+            None => 0,
         };
-        self.count.whole = false;
+        // One that lived for a moment has shown nobody anything but this, if
+        // the core still has every line and counts no more of them.
+        let whole = self.fresh
+            && to >= self.created
+            && to.since(self.created) <= PROMPT
+            && read.complete
+            && self
+                .counted(desk)
+                .is_some_and(|counted| counted.printed <= lines.len() as u64);
         let gap = Gap {
-            cause,
-            from: from.min(to),
+            cause: lost.cause,
+            from: lost.from.min(to),
             to,
             lines: whole.then_some(0),
         };
         // Lines already recorded are left out, but the last screen stays whole.
         let screen = lines.len().saturating_sub(usize::from(self.size.1));
-        let start = known.min(screen);
-        let reason = match &tail {
-            Some(_) => PaintReason::AttachedAgain,
-            None => PaintReason::Attached,
-        };
-        let bytes = typed(&lines[start..]);
-        let kept = self.gap(desk, gap)
-            && self.put_size(desk)
-            && (known == lines.len() || self.put(desk, Event::Paint { reason, bytes }));
-        if kept {
-            self.shown = true;
-        } else {
-            // The refusal has opened an interruption; the older one covers it.
-            self.lost = Some(Lost { cause, from, tail });
-        }
-    }
-
-    /// Says that nobody will ever know what an open interruption has cost, or
-    /// what a terminal showed that nobody saw.
-    pub fn declare(&mut self, desk: &mut Desk<'_>) {
-        if self.lost.is_none() && !self.shown {
-            self.unseen();
-        }
-        let Some(lost) = self.lost.take() else {
-            return;
-        };
+        let paint = (known < lines.len()).then(|| Event::Paint {
+            reason: match &lost.tail {
+                Some(_) => PaintReason::AttachedAgain,
+                None => PaintReason::Attached,
+            },
+            bytes: typed(&lines[known.min(screen)..]),
+        });
         self.count.whole = false;
-        let gap = Gap {
-            cause: lost.cause,
-            from: lost.from.min(desk.at),
-            to: desk.at,
-            lines: None,
-        };
-        if self.gap(desk, gap) {
-            self.shown = true;
-        } else {
-            // It has to be said later; the older interruption covers the new one.
-            self.lost = Some(lost);
-        }
+        self.close(desk, Some(gap), paint);
     }
 
     /// Compares the last screens.
@@ -206,10 +177,14 @@ impl Tracked {
         let Some(ours) = &mut self.screen else {
             return;
         };
-        let (rows, differed) = compare_text(&ours.rows(), text);
+        let (ours, full) = (ours.rows(), ours.is_full_screen());
+        let (rows, mut differed) = compare_text(&ours, text);
+        if self.resized && !full && is_reflowed(&ours, &[text]) {
+            differed = 0;
+        }
         desk.count(|c| &c.compared);
         self.put(desk, Event::Compared { rows, differed });
-        if differed > 0 && !self.resized {
+        if differed > 0 {
             desk.count(|c| &c.differed);
             self.count.whole = false;
             let to = desk.at;
@@ -231,7 +206,7 @@ impl Tracked {
     }
 
     /// The core's own count of what the program printed.
-    fn counted(&self, desk: &Desk<'_>) -> Option<Counted> {
+    pub fn counted(&self, desk: &Desk<'_>) -> Option<Counted> {
         let state = &desk.core?.session.state;
         // Private to the core and gone or changed at its will: no count, no audit.
         discover::counted(state, &self.address, self.created)
@@ -271,7 +246,7 @@ impl Tracked {
             return;
         };
         // Whatever happened, no terminal ends with a question open.
-        if self.lost.is_some() || !self.shown {
+        if self.lost.is_some() {
             self.declare(desk);
         }
         // The holder died with whatever it had read and not passed on.
@@ -334,7 +309,7 @@ impl Tracked {
 }
 
 /// Lines of plain text as a program would print them.
-fn typed(lines: &[&str]) -> Vec<u8> {
+pub(super) fn typed(lines: &[&str]) -> Vec<u8> {
     let mut bytes = Vec::new();
     for (at, line) in lines.iter().enumerate() {
         if at > 0 {

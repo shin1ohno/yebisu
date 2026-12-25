@@ -26,13 +26,24 @@ pub fn text(places: &Places) -> String {
          NoNewPrivileges=true\n\
          # Gives the memory of a large segment back at once (glibc).\n\
          Environment=MALLOC_ARENA_MAX=2 MALLOC_MMAP_THRESHOLD_=262144\n\
-         # Far above what it needs; it must never take the host down.\n\
-         MemoryMax=1G\n\
+         # An open terminal takes about 3 MB, so a host with 4 GB has room for\n\
+         # some 300. The recorder must never take the host down.\n\
+         MemoryMax=25%\n\
          \n\
          [Install]\n\
          WantedBy=default.target\n",
         quoted(&places.binary.display().to_string()),
     )
+}
+
+/// One word of a command for a shell.
+pub(super) fn for_shell(word: &str) -> String {
+    let plain = |c: char| c.is_ascii_alphanumeric() || "/._-+:@".contains(c);
+    if word.chars().all(plain) {
+        word.to_owned()
+    } else {
+        format!("'{}'", word.replace('\'', r"'\''"))
+    }
 }
 
 /// One word of a unit file.
@@ -42,7 +53,7 @@ fn quoted(word: &str) -> String {
         match c {
             '"' | '\\' => out.extend(['\\', c]),
             '%' => out.push_str("%%"),
-            '$' => out.push_str("$$"),
+            // `$` stands for itself in the program's path and in `Environment=`.
             // No path that somebody made on purpose has one.
             c if c.is_control() => {}
             c => out.push(c),
@@ -62,7 +73,7 @@ fn systemctl(arguments: &[&str]) -> Option<(bool, String)> {
 pub fn start(places: &Places) -> Result<()> {
     let there = systemctl(&["show-environment"]);
     if !there.as_ref().is_some_and(|(works, _)| *works) {
-        let run = places.binary.display();
+        let run = for_shell(&places.binary.display().to_string());
         return Err(Error::refused(format!(
             "everything is in place, but this account has no running systemd to start it.\n\
              On a host with systemd, run this and then install again:\n  \
@@ -118,9 +129,13 @@ fn user() -> String {
     rustix::process::getuid().as_raw().to_string()
 }
 
-/// Errors only mean that it was not running.
-pub fn stop() {
-    systemctl(&["disable", "--now", UNIT]);
+/// The error says why it may still run.
+pub fn stop() -> std::result::Result<(), String> {
+    match systemctl(&["disable", "--now", UNIT]) {
+        Some((true, _)) => Ok(()),
+        Some((false, why)) => Err(format!("systemctl --user disable --now failed: {why}")),
+        None => Err("systemctl is not there".to_owned()),
+    }
 }
 
 pub fn reload() {

@@ -302,6 +302,12 @@ impl<'a> Drawing<'a> {
         }
     }
 
+    /// Whether there is a drawing at all, and not nothing in the place of one
+    /// that never came.
+    pub fn is_whole(&self) -> bool {
+        self.bytes.starts_with(PREFIX)
+    }
+
     /// Rows of history before the screen.
     pub fn history(&self) -> usize {
         self.rows.len()
@@ -377,7 +383,8 @@ fn pen(bytes: &[u8], out: &mut Vec<u8>) {
     out.extend_from_slice(&link);
 }
 
-fn plain(bytes: &[u8]) -> String {
+/// The characters among `bytes` that are not blank and no part of a sequence.
+pub(crate) fn plain(bytes: &[u8]) -> String {
     let mut text = Vec::with_capacity(bytes.len());
     let mut at = 0;
     while at < bytes.len() {

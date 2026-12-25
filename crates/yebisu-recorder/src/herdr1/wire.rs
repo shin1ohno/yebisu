@@ -24,6 +24,11 @@ pub struct Asked {
 }
 
 impl Asked {
+    /// The connection itself, for the one question whose answer goes on.
+    pub fn into_stream(self) -> UnixStream {
+        self.stream
+    }
+
     /// Waits for the line that answers it, and returns it without its end.
     pub fn answer(mut self, limit: usize) -> Result<Vec<u8>> {
         let mut answer = Vec::new();

@@ -9,4 +9,5 @@ pub mod frame;
 pub(crate) mod link;
 pub mod paint;
 pub(crate) mod queue;
+pub(crate) mod tty;
 pub mod wire;

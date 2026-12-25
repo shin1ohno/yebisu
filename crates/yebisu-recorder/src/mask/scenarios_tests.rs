@@ -26,7 +26,7 @@ pub(super) const PEM: [&str; 4] = [
     "Aq7Rb2Sc9Td4Ue1Vf6Wg3Xh8Yi5Zj0Ak==",
 ];
 
-fn boxed(text: &str, width: usize) -> String {
+pub(super) fn boxed(text: &str, width: usize) -> String {
     let characters: Vec<char> = text.chars().collect();
     characters
         .chunks(width)
@@ -37,17 +37,17 @@ fn boxed(text: &str, width: usize) -> String {
         .collect()
 }
 
-fn pem() -> String {
+pub(super) fn pem() -> String {
     format!(
         "-----BEGIN OPENSSH PRIVATE KEY-----\r\n{}\r\n-----END OPENSSH PRIVATE KEY-----\r\n",
         PEM.join("\r\n")
     )
 }
 
-struct List(Vec<Scenario>);
+pub(super) struct List(Vec<Scenario>);
 
 impl List {
-    fn add(
+    pub fn add(
         &mut self,
         name: &str,
         cols: u16,
@@ -57,7 +57,7 @@ impl List {
         self.typed(name, cols, vec![text.into()], secrets)
     }
 
-    fn typed(
+    pub fn typed(
         &mut self,
         name: &str,
         cols: u16,
@@ -79,17 +79,17 @@ impl List {
 }
 
 impl Scenario {
-    fn keeps(&mut self, text: &[&'static str]) -> &mut Self {
+    pub fn keeps(&mut self, text: &[&'static str]) -> &mut Self {
         self.keeps.extend(text);
         self
     }
 
-    fn at_once(&mut self) -> &mut Self {
+    pub fn at_once(&mut self) -> &mut Self {
         self.at_once = true;
         self
     }
 
-    fn rows(&mut self, rows: u16) -> &mut Self {
+    pub fn rows(&mut self, rows: u16) -> &mut Self {
         self.rows = rows;
         self
     }
@@ -107,6 +107,7 @@ pub(super) fn all() -> Vec<Scenario> {
     labelled(&mut list);
     keys(&mut list);
     unseen(&mut list);
+    super::layouts::add(&mut list);
     list.0
 }
 

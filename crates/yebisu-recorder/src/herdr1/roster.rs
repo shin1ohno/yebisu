@@ -6,7 +6,7 @@ use super::{
     error::Result,
     held::{self, Held},
     pane::{Before, Pane, SURELY_KEPT},
-    session::{Changed, Session},
+    session::{Change, Changed, Session},
 };
 use std::{
     collections::BTreeSet,
@@ -18,6 +18,8 @@ use yebisu_recall::model::{Event, GapCause, Moment, TerminalUid};
 const NAMES_EVERY: Duration = Duration::from_secs(30);
 /// Columns assumed for that before the width is known.
 const WIDE: u64 = 250;
+/// Terminals remembered after their end.
+const PAST: usize = 1024;
 
 impl Session {
     /// Brings the panes held in line with the panes there are.
@@ -31,7 +33,16 @@ impl Session {
             .iter()
             .any(|info| !self.workspaces.contains_key(&info.workspace_id));
         if unknown || Instant::now() >= self.names_due {
-            self.workspaces = self.api.workspaces()?;
+            let mut names = self.api.workspaces()?;
+            // One that is closed already is only known from the word of its
+            // birth, which may have come just now.
+            self.is_stirred();
+            for info in list.iter().chain(&self.born) {
+                if let Some((id, name)) = self.workspaces.remove_entry(&info.workspace_id) {
+                    names.entry(id).or_insert(name);
+                }
+            }
+            self.workspaces = names;
             self.names_due = Instant::now() + NAMES_EVERY;
         }
         let alive: BTreeSet<&str> = list.iter().map(|info| info.terminal_id.as_str()).collect();
@@ -39,7 +50,16 @@ impl Session {
             if !self.panes.contains_key(&info.terminal_id) {
                 self.arrived(info, &alive, listed)?;
             }
+            self.confirm(info, changed);
             self.refresh(info, changed)?;
+        }
+        for born in std::mem::take(&mut self.born) {
+            let known = alive.contains(born.terminal_id.as_str())
+                || self.panes.contains_key(&born.terminal_id)
+                || self.past.contains(&born.terminal_id);
+            if !known {
+                self.missed(&born, listed);
+            }
         }
         let gone: Vec<String> = self
             .panes
@@ -82,42 +102,95 @@ impl Session {
             self.panes.insert(info.terminal_id.clone(), held);
             return Ok(());
         }
+        if let Some(mut held) = self.admit(info, listed) {
+            held.shell = shell;
+            let at = self.tape.now();
+            if held.paused || held.tell(&mut self.tape, at) {
+                self.panes.insert(info.terminal_id.clone(), held);
+            }
+        }
+        Ok(())
+    }
+
+    /// What a new terminal is recorded as. `None` when the store cannot say
+    /// what it has of it; it is asked again.
+    fn admit(&mut self, info: &PaneInfo, listed: Moment) -> Option<Held> {
         let created = held::created(&info.terminal_id, listed);
         let since = created.unwrap_or(listed);
-        let Ok((uid, known)) = self.identify(info, created.unwrap_or_default()) else {
-            // The store cannot say what it has; it is asked again.
-            return Ok(());
-        };
+        let (uid, known) = self.identify(info, created.unwrap_or_default()).ok()?;
         let pane = if let Some(known) = known {
-            Pane::found(
-                Before {
-                    cause: GapCause::RecorderDown,
-                    since: known.at.max(known.last.at),
-                    again: true,
-                },
-                known.tail,
-            )
+            let before = Before {
+                cause: GapCause::RecorderDown,
+                since: held::read_until(known.at.max(known.last.at)).max(since),
+                again: true,
+            };
+            Pane::found(before, known.tail)
         } else if self.listed.is_some_and(|listed| since >= listed) && surely_kept(info) {
             Pane::new(since)
         } else {
-            Pane::found(
-                Before {
-                    cause: GapCause::BeforeRecording,
-                    since,
-                    again: false,
-                },
-                Vec::new(),
-            )
+            let before = Before {
+                cause: GapCause::BeforeRecording,
+                since,
+                again: false,
+            };
+            Pane::found(before, Vec::new())
         };
         let record = held::record(&self.name, info, &self.workspaces, since);
         let paused = !(self.wanted)(&record);
         let mut held = Held::new(uid, record, pane, Instant::now());
-        (held.shell, held.paused) = (shell, paused);
-        let at = self.tape.now();
-        if paused || held.tell(&mut self.tape, at) {
-            self.panes.insert(info.terminal_id.clone(), held);
+        held.paused = paused;
+        if paused {
+            held.pane.exclude();
         }
-        Ok(())
+        Some(held)
+    }
+
+    /// A pane that came and went between two lists: that it was there is all
+    /// that can be said.
+    fn missed(&mut self, info: &PaneInfo, listed: Moment) {
+        let Some(mut held) = self.admit(info, listed) else {
+            return;
+        };
+        self.forget(&info.terminal_id);
+        let at = self.tape.now();
+        if !held.paused && held.tell(&mut self.tape, at) {
+            held.close(&mut self.tape, GapCause::FellBehind, "closed");
+        }
+    }
+
+    /// Remembers that a terminal is over.
+    fn forget(&mut self, terminal: &str) {
+        self.agents.forget(terminal);
+        self.past.push_back(terminal.to_owned());
+        if self.past.len() > PAST {
+            self.past.pop_front();
+        }
+    }
+
+    /// The pane whose revision had not changed is still the same terminal.
+    fn confirm(&mut self, info: &PaneInfo, changed: &mut Changed) {
+        let Some(held) = self.panes.get_mut(&info.terminal_id) else {
+            return;
+        };
+        let Some(asked) = held.still.take() else {
+            return;
+        };
+        if held.pane_id() != info.pane_id || !held.is_open() {
+            return;
+        }
+        held.pane.unchanged(asked);
+        if let Some(step) = held.pane.rest() {
+            let at = self.tape.now();
+            held.take(&mut self.tape, at, step);
+        }
+        if let (Some(revision), true) = (held.revision, held.pane.is_in_doubt()) {
+            let change = Change {
+                asked,
+                revision,
+                still: true,
+            };
+            changed.entry(info.terminal_id.clone()).or_insert(change);
+        }
     }
 
     /// The identity a terminal is recorded under. Ids of panes are used again
@@ -146,21 +219,21 @@ impl Session {
             return Ok(());
         };
         let record = held::record(&self.name, info, &self.workspaces, held.record.created);
-        let open = held.is_open(Instant::now());
+        let open = held.is_open();
         if held.record != record || (open && !held.told) {
             self.renamed(info, record);
         }
         let Some(held) = self.panes.get_mut(&info.terminal_id) else {
             return Ok(());
         };
-        if !held.is_open(Instant::now()) {
+        if !held.is_open() {
             return Ok(());
         }
-        let title = info
-            .title
-            .as_ref()
-            .or(info.terminal_title_stripped.as_ref());
-        if held.title.as_ref() != title {
+        let title = title_of(info);
+        if held.hushed.as_ref() != title {
+            held.hushed = None;
+        }
+        if held.hushed.is_none() && held.title.as_ref() != title {
             held.title = title.cloned();
             let at = self.tape.now();
             let title = Event::Title(title.cloned().unwrap_or_default());
@@ -176,7 +249,12 @@ impl Session {
             let reply = self.api.ask_revision(&info.pane_id, held.row)?;
             match self.api.revision(reply) {
                 Ok(revision) => {
-                    changed.insert(info.terminal_id.clone(), (asked, revision));
+                    let change = Change {
+                        asked,
+                        revision,
+                        still: false,
+                    };
+                    changed.insert(info.terminal_id.clone(), change);
                 }
                 Err(error) if error.is_link() => return Err(error),
                 // A pane that is gone is not in the next list.
@@ -195,19 +273,20 @@ impl Session {
         let at = self.tape.now();
         let wanted = (self.wanted)(&record);
         if !wanted && !held.paused {
-            held.write(&mut self.tape, at, Event::Paused);
-            held.pane.interrupted(GapCause::Paused);
-            held.revision = None;
+            held.pause(&mut self.tape, at);
         }
         let resumes = wanted && held.paused;
-        (held.paused, held.record, held.told) = (!wanted, record, false);
-        if held.is_open(Instant::now()) && held.tell(&mut self.tape, at) && resumes {
+        if resumes {
+            held.resume(title_of(info).cloned());
+        }
+        (held.record, held.told) = (record, false);
+        if held.is_open() && held.tell(&mut self.tape, at) && resumes {
             held.write(&mut self.tape, at, Event::Resumed);
         }
     }
 
     fn end(&mut self, terminal: &str, reason: &str, cause: GapCause) {
-        self.agents.forget(terminal);
+        self.forget(terminal);
         if let Some(held) = self.panes.remove(terminal) {
             held.close(&mut self.tape, cause, reason);
         }
@@ -220,6 +299,12 @@ impl Session {
         self.listed = None;
         self.agents.restart();
     }
+}
+
+fn title_of(info: &PaneInfo) -> Option<&String> {
+    info.title
+        .as_ref()
+        .or(info.terminal_title_stripped.as_ref())
 }
 
 /// Whether a new pane's history is too short for Herdr to have dropped any.

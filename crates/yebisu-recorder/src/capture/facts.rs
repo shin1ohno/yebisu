@@ -2,7 +2,7 @@
 
 use super::terminal::{Desk, Tracked};
 use crate::core::wire::{Change, Terminal};
-use yebisu_recall::model::{Event, Foreground, Record, Status};
+use yebisu_recall::model::{Event, Foreground, GapCause, Record, Status};
 
 /// The facts a recording has; `None` when nobody can say what it has.
 pub(super) struct Facts {
@@ -44,6 +44,7 @@ impl Tracked {
         let mut record = listed.record(&self.facts.record.session, &self.facts.record.core);
         // Sizes are events of their own.
         (record.cols, record.rows) = (self.facts.record.cols, self.facts.record.rows);
+        self.pid = listed.pid;
         self.note(desk, record);
         self.title(desk, listed.title.clone());
         self.status(desk, listed.status.as_ref().map(|report| report.status()));
@@ -54,6 +55,7 @@ impl Tracked {
 
     /// One fact that has changed.
     pub fn change(&mut self, desk: &mut Desk<'_>, change: Change) {
+        self.hurry();
         match change {
             Change::Title(title) => self.title(desk, title),
             Change::Status(report) => self.status(desk, report.map(|report| report.status())),
@@ -67,16 +69,22 @@ impl Tracked {
                 self.note(desk, record);
             }
             Change::Size { cols, rows } => {
+                self.led = Some(desk.at);
                 // A stream that carries its own sizes says when they happened.
                 if self.main.as_ref().is_none_or(|main| !main.sizes) {
-                    self.led = true;
                     self.resize(desk, cols, rows);
+                }
+                if self.aside.is_some() {
+                    self.open(desk);
                 }
             }
             Change::Lost(end) => self.end = Some((end, false)),
             Change::Finished(end) => self.end = Some((end, true)),
             Change::Removed => self.removed(),
-            Change::Restarted(listed) => self.restarted(desk, &listed),
+            Change::Restarted(listed) => {
+                self.restarted(desk, &listed, GapCause::BeforeRecording);
+                self.sit_down(desk, &listed, true);
+            }
             // The worker has made it.
             Change::Created(_) => {}
         }
@@ -85,14 +93,25 @@ impl Tracked {
     // What the sink refuses is forgotten, and comes again when the terminal is
     // taken up again: so each is kept as recorded only after it was.
 
-    /// Records the terminal's own record unless the recording has it. False when
-    /// it was not kept.
-    pub fn note(&mut self, desk: &mut Desk<'_>, record: Record) -> bool {
-        if self.facts.unsure || record != self.facts.record {
+    /// Records the terminal's own record unless the recording has it.
+    fn note(&mut self, desk: &mut Desk<'_>, record: Record) {
+        if self.fresh {
+            // The first event of a recording waits for the first gap or drawing.
+            self.facts.record = record;
+        } else if self.facts.unsure || record != self.facts.record {
             self.facts.record = record.clone();
             self.facts.unsure = !self.put(desk, Event::Record(Box::new(record)));
         }
-        !self.facts.unsure
+    }
+
+    /// Starts the recording with what the terminal is. False when that was not
+    /// kept.
+    pub fn introduce(&mut self, desk: &mut Desk<'_>) -> bool {
+        let record = self.facts.record.clone();
+        let kept = self.write(desk, Event::Record(Box::new(record)));
+        self.facts.unsure = !kept;
+        self.fresh = !kept;
+        kept
     }
 
     fn title(&mut self, desk: &mut Desk<'_>, title: String) {

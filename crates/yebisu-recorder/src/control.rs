@@ -4,11 +4,15 @@
 
 use crate::{
     Error, Result,
-    capture::Stats,
+    capture::{Clock, Stats},
     config::Config,
     journal::{self, Line},
     mask::Rules,
-    store::{Store, Surroundings, reader::Reader, root::Root},
+    store::{
+        Store, Surroundings,
+        reader::Reader,
+        root::{Lock, Root},
+    },
 };
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use serde::{Deserialize, Serialize};
@@ -20,7 +24,7 @@ use std::{
         fs::PermissionsExt,
         net::{UnixListener, UnixStream},
     },
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -49,7 +53,12 @@ const DAY: u64 = 86_400_000;
 #[serde(rename_all = "snake_case")]
 pub enum Request {
     Status,
-    Act { action: Action, uid: TerminalUid },
+    Act {
+        action: Action,
+        uid: TerminalUid,
+    },
+    /// The recorder ends, as if the service manager had said so.
+    Stop,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -60,6 +69,8 @@ pub enum Reply {
     Done {
         changed: bool,
     },
+    /// Nobody recorded the terminal.
+    NoSuchTerminal,
     Refused(String),
 }
 
@@ -127,6 +138,7 @@ pub struct TerminalStatus {
     /// `recording`, `paused`, `excluded` or `unseen`.
     pub state: String,
     pub from: Moment,
+    /// Until when its recording can be read. What came later is still in memory.
     pub to: Moment,
 }
 
@@ -220,7 +232,11 @@ fn status_of_files(reader: &mut Reader, now: Moment) -> Result<Status> {
                 .filter(|terminal| terminal.meta.paused.is_some())
                 .count() as u32,
             gaps_today: losses.values().sum(),
-            stored_bytes: terminals.iter().map(|terminal| terminal.stored()).sum(),
+            stored_bytes: terminals
+                .iter()
+                .map(|terminal| terminal.stored())
+                .sum::<u64>()
+                + reader.aside_bytes(),
             limit_bytes: limit,
         },
         host: reader.root().host().to_string(),
@@ -238,6 +254,9 @@ fn act(store: &Store, action: Action, uid: TerminalUid) -> Result<bool> {
     }
 }
 
+/// Ends the recorder.
+pub type Stop = Arc<AtomicBool>;
+
 /// The socket of a running recorder.
 pub struct Listener {
     stop: Arc<AtomicBool>,
@@ -246,9 +265,11 @@ pub struct Listener {
 }
 
 impl Listener {
-    /// `status` is asked for every time.
+    /// `status` is asked for every time. `end` is set when somebody wants the
+    /// recorder to stop.
     pub fn start(
         store: Arc<Store>,
+        end: Stop,
         status: impl Fn() -> Result<Status> + Send + 'static,
     ) -> Result<Self> {
         const WHAT: &str = "the control socket";
@@ -268,7 +289,7 @@ impl Listener {
                 // One after the other: they are short, and the owner's.
                 while let Ok((stream, _)) = listener.accept() {
                     // Whoever hung up does not hear about it.
-                    let _ = answer(&store, &status, stream);
+                    let _ = answer(&store, &end, &status, stream);
                 }
             }
         };
@@ -289,6 +310,7 @@ impl Listener {
 
 fn answer(
     store: &Store,
+    end: &AtomicBool,
     status: &impl Fn() -> Result<Status>,
     mut stream: UnixStream,
 ) -> std::io::Result<()> {
@@ -298,9 +320,16 @@ fn answer(
         Ok(Request::Act { action, uid }) => {
             act(store, action, uid).map(|changed| Reply::Done { changed })
         }
+        Ok(Request::Stop) => {
+            end.store(true, Ordering::Relaxed);
+            Ok(Reply::Done { changed: true })
+        }
         Err(error) => Err(error),
     };
-    let reply = reply.unwrap_or_else(|error| Reply::Refused(error.to_string()));
+    let reply = reply.unwrap_or_else(|error| match error {
+        Error::NoSuchTerminal => Reply::NoSuchTerminal,
+        error => Reply::Refused(error.to_string()),
+    });
     say(&mut stream, &reply)
 }
 
@@ -325,9 +354,9 @@ fn hear<T: for<'de> Deserialize<'de>>(stream: &UnixStream, limit: u64) -> Result
 }
 
 /// Asks the running recorder; `None` when there is none.
-fn ask(root: &Root, request: &Request) -> Result<Option<Reply>> {
+fn ask(root: &Path, request: &Request) -> Result<Option<Reply>> {
     const WHAT: &str = "the recorder's control socket";
-    let mut stream = match UnixStream::connect(root.path().join(SOCKET)) {
+    let mut stream = match UnixStream::connect(root.join(SOCKET)) {
         Ok(stream) => stream,
         Err(error)
             if matches!(
@@ -345,22 +374,15 @@ fn ask(root: &Root, request: &Request) -> Result<Option<Reply>> {
 
 /// Pauses, resumes or forgets a terminal. Returns whether that changed anything.
 pub fn command(root: Root, action: Action, uid: TerminalUid) -> Result<bool> {
-    match ask(&root, &Request::Act { action, uid })? {
+    match ask(root.path(), &Request::Act { action, uid })? {
         Some(Reply::Done { changed }) => Ok(changed),
+        Some(Reply::NoSuchTerminal) => Err(Error::NoSuchTerminal),
         Some(Reply::Refused(why)) => Err(Error::refused(why)),
         Some(Reply::Status(_)) => Err(Error::Protocol("control answer")),
         None => {
             // It may be starting or stopping; the lock says when it is gone.
             let lock = root.lock_soon()?;
-            let config = Config::load(&root)?;
-            let rules = Arc::new(Rules::load(root.mask_key())?);
-            let store = Store::open(
-                root,
-                lock,
-                &config,
-                rules,
-                Surroundings::real(Arc::new(now)),
-            )?;
+            let store = open(root, lock, action, Arc::new(now))?;
             let changed = act(&store, action, uid)?;
             store.settle_all();
             Ok(changed)
@@ -368,12 +390,35 @@ pub fn command(root: Root, action: Action, uid: TerminalUid) -> Result<bool> {
     }
 }
 
+/// The store for one command without a recorder.
+fn open(root: Root, lock: Lock, action: Action, clock: Clock) -> Result<Store> {
+    let (config, rules) = if action == Action::Forget {
+        // Nothing is masked or recorded, so neither settings that do not read nor
+        // a lost key may keep the owner from it.
+        (Config::default(), Rules::load(b"nothing is masked")?)
+    } else {
+        (Config::load(&root)?, Rules::load(root.mask_key())?)
+    };
+    let around = Surroundings::real(clock);
+    Store::open(root, lock, &config, Arc::new(rules), around)
+}
+
+/// Asks the recorder of the folder at `root` to end. False when none answers.
+pub fn ask_to_stop(root: &Path) -> Result<bool> {
+    match ask(root, &Request::Stop)? {
+        Some(Reply::Done { .. }) => Ok(true),
+        Some(Reply::Refused(why)) => Err(Error::refused(why)),
+        Some(_) => Err(Error::Protocol("control answer")),
+        None => Ok(false),
+    }
+}
+
 /// The status from the running recorder, or from its files.
 pub fn ask_status(reader: &mut Reader) -> Result<Status> {
-    match ask(reader.root(), &Request::Status)? {
+    match ask(reader.root().path(), &Request::Status)? {
         Some(Reply::Status(status)) => Ok(*status),
         Some(Reply::Refused(why)) => Err(Error::refused(why)),
-        Some(Reply::Done { .. }) => Err(Error::Protocol("control answer")),
+        Some(_) => Err(Error::Protocol("control answer")),
         None => status_of_files(reader, now()),
     }
 }

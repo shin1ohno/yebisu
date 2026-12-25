@@ -132,6 +132,8 @@ impl Host {
             go.display().to_string(),
             "--linger".to_owned(),
             plan.linger.to_string(),
+            "--style".to_owned(),
+            plan.style.to_owned(),
         ];
         if plan.winch {
             argv.extend(["--winch".to_owned(), winch.display().to_string()]);
@@ -163,6 +165,8 @@ pub struct Plan {
     /// Seconds it stays after the last line.
     pub linger: u32,
     pub winch: bool,
+    /// How the lines are drawn; see `printer.py`.
+    pub style: &'static str,
 }
 
 impl Default for Plan {
@@ -174,6 +178,7 @@ impl Default for Plan {
             pause: 16,
             linger: 0,
             winch: false,
+            style: "plain",
         }
     }
 }
@@ -194,6 +199,11 @@ impl Print {
     pub fn sizes(&self) -> Vec<String> {
         let text = fs::read_to_string(&self.winch).unwrap_or_default();
         text.lines().map(str::to_owned).collect()
+    }
+
+    /// Whether the terminal has been given the last line.
+    pub fn is_done(&self) -> bool {
+        self.copy.with_added_extension("done").exists()
     }
 
     pub fn printed(&self) -> u64 {

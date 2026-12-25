@@ -21,7 +21,14 @@ fn snapshot(lines: &[&str], above: usize) -> Snapshot {
         whole: true,
         depth: above as u64,
         screen,
+        owners: (above..above + 3).collect(),
     }
+}
+
+/// The rows after a place, as they are written.
+fn rows_after(snapshot: &Snapshot, place: Place) -> Vec<Row> {
+    let rows = rows_new(snapshot, &New::After(place)).into_iter();
+    rows.map(|placed| placed.row).collect()
 }
 
 fn numbers(from: usize, to: usize) -> Vec<String> {
@@ -45,57 +52,39 @@ fn what_follows_the_known_lines_is_new() {
     let place = tail.in_place(&next).unwrap_or_else(|| panic!("in place"));
     assert_eq!(place, Place { line: 17, skip: 0 });
     assert_eq!(text(&rows_after(&next, place)), numbers(17, 30));
-    assert_eq!(tail.search(&next), Found::One(place));
 }
 
 #[test]
 fn only_the_last_rows_are_kept() {
     let tail = Tail::of(&of(&numbers(0, 1000), 997));
     assert_eq!((tail.base(), tail.start()), (997, 917));
-    // Older lines were dropped: found by its lines, not by its place.
+    assert_eq!(tail.whole_lines(), 80);
+    // Older lines were dropped: they are not where they were.
     let next = of(&numbers(900, 1100), 197);
     assert_eq!(tail.in_place(&next), None);
-    assert_eq!(tail.search(&next), Found::One(Place { line: 97, skip: 0 }));
-    // Only four of them are left, which could be any four.
-    assert_eq!(tail.search(&of(&numbers(993, 1100), 104)), Found::Nowhere);
+}
+
+#[test]
+fn lines_that_are_all_alike_do_not_tell_their_place() {
+    assert!(Tail::of(&of(&vec!["y".to_owned(); 300], 297)).is_alike());
+    assert!(!Tail::of(&of(&numbers(0, 300), 297)).is_alike());
+}
+
+#[test]
+fn new_lines_are_taken_from_where_they_stand() {
+    let mut next = of(&numbers(0, 20), 17);
+    let rows = rows_new(&next, &New::Lines(vec![2, 5]));
+    let rows: Vec<Row> = rows.into_iter().map(|placed| placed.row).collect();
     assert_eq!(
-        tail.search(&of(&numbers(992, 1100), 105)),
-        Found::One(Place { line: 5, skip: 0 })
+        text(&rows),
+        ["line 2", "line 5", "line 17", "line 18", "line 19"]
     );
-}
-
-#[test]
-fn the_first_line_there_is_may_have_lost_its_start() {
-    let tail = Tail::of(&of(&numbers(0, 40), 37));
-    let mut lines = numbers(20, 60);
-    lines[0] = "20".to_owned();
-    assert_eq!(
-        tail.search(&of(&lines, 37)),
-        Found::One(Place { line: 17, skip: 0 })
-    );
-}
-
-#[test]
-fn a_block_that_occurs_again_is_not_the_known_one() {
-    let block: Vec<String> = numbers(0, 8);
-    let mut lines = numbers(100, 150);
-    lines.extend(block.iter().cloned());
-    let tail = Tail::of(&of(&[lines.clone(), numbers(200, 203)].concat(), 58));
-    // The same eight lines come once more, after other ones.
-    lines.extend(numbers(300, 310));
-    lines.extend(block);
-    lines.extend(numbers(400, 410));
-    let next = of(&lines[10..], lines.len() - 13);
-    assert_eq!(tail.search(&next), Found::One(Place { line: 48, skip: 0 }));
-}
-
-#[test]
-fn equal_lines_prove_nothing() {
-    let same = vec!["y".to_owned(); 300];
-    let tail = Tail::of(&of(&same, 297));
-    let mut dropped = of(&same[..250], 247);
-    dropped.whole = true;
-    assert!(matches!(tail.search(&dropped), Found::Several(_)));
+    // A line that reaches the screen gives only its part above it.
+    next.lines[17] = "0123456789abc".to_owned();
+    next.open = 10;
+    let rows = rows_new(&next, &New::Lines(vec![17]));
+    assert_eq!(rows[0].row.text(), "0123456789");
+    assert_eq!((rows[1].line, rows[1].before), (17, 10));
 }
 
 #[test]
@@ -112,14 +101,4 @@ fn a_line_half_above_the_screen_goes_on() {
     let rows = rows_after(&next, place);
     assert_eq!(text(&rows), ["abcdefghij", "klmno", "two", "three", "$"]);
     assert!(rows[0].wrapped && !rows[1].wrapped);
-}
-
-#[test]
-fn lines_pulled_back_to_the_screen_are_not_history() {
-    let tail = Tail::of(&of(&numbers(0, 20), 17));
-    let higher = of(&numbers(0, 20), 10);
-    let Found::One(place) = tail.search(&higher) else {
-        panic!("found")
-    };
-    assert_eq!(rows_after(&higher, place).len(), 3, "the screen alone");
 }

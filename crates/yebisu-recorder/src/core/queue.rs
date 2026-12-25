@@ -36,7 +36,6 @@ pub(crate) enum Item {
         at: Moment,
         address: String,
         opening: Opening,
-        guest: bool,
         result: Result<Box<Attached>, Refusal>,
     },
     Read {
@@ -63,7 +62,7 @@ pub(crate) enum Item {
         channel: Channel,
         end: Option<End>,
     },
-    /// Nothing more was kept of this stream for want of room; it is closed.
+    /// Nothing more is kept of this stream for want of room.
     Dropped {
         at: Moment,
         channel: Channel,
@@ -82,6 +81,25 @@ pub(crate) enum Item {
     Down {
         at: Moment,
     },
+}
+
+impl Item {
+    /// When it was read from the socket.
+    pub fn at(&self) -> Option<Moment> {
+        match self {
+            Self::Up { at, .. }
+            | Self::Notice { at, .. }
+            | Self::Attached { at, .. }
+            | Self::Read { at, .. }
+            | Self::Data { at, .. }
+            | Self::Size { at, .. }
+            | Self::Closed { at, .. }
+            | Self::Dropped { at, .. }
+            | Self::Clock { at, .. }
+            | Self::Down { at } => Some(*at),
+            Self::Away { .. } => None,
+        }
+    }
 }
 
 pub(crate) enum Popped {
@@ -238,6 +256,11 @@ impl Queue {
     /// Bytes waiting for the worker.
     pub fn waiting(&self) -> usize {
         self.lock().bytes
+    }
+
+    /// Whether output of this stream still waits.
+    pub fn holds(&self, channel: Channel) -> bool {
+        self.lock().streams.contains_key(&channel)
     }
 
     /// Nothing more will come; what is queued is still handed out.

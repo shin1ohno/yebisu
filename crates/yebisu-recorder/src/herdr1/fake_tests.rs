@@ -4,7 +4,7 @@
 use serde_json::{Value, json};
 use std::{
     io::{BufRead, BufReader, Write},
-    os::unix::net::UnixListener,
+    os::unix::net::{UnixListener, UnixStream},
     path::PathBuf,
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
@@ -29,6 +29,9 @@ pub struct Pane {
     pub offset: usize,
     pub label: Option<String>,
     pub title: Option<String>,
+    pub cwd: String,
+    /// A full-screen program has the screen.
+    pub full: bool,
 }
 
 impl Pane {
@@ -44,6 +47,8 @@ impl Pane {
             offset: 0,
             label: None,
             title: None,
+            cwd: "/tmp".to_owned(),
+            full: false,
         }
     }
 
@@ -77,11 +82,16 @@ impl Pane {
         text.trim_end().to_owned()
     }
 
+    /// What the server says when it makes this pane.
+    pub fn birth(&self) -> Value {
+        json!({"event": "pane_created", "data": {"type": "pane_created", "pane": self.info()}})
+    }
+
     fn info(&self) -> Value {
         json!({
             "pane_id": self.id, "terminal_id": self.terminal, "workspace_id": "w1",
-            "tab_id": "w1:t1", "focused": true, "cwd": "/tmp", "agent_status": "unknown",
-            "label": self.label, "title": self.title, "revision": 0,
+            "tab_id": "w1:t1", "focused": true, "agent_status": "unknown",
+            "cwd": self.cwd, "label": self.label, "title": self.title, "revision": 0,
             "scroll": {
                 "offset_from_bottom": self.offset,
                 "max_offset_from_bottom": self.above(),
@@ -101,6 +111,8 @@ pub struct World {
     pub asked: Vec<Value>,
     /// Runs before each answer with the method's name.
     pub before: Option<Hook>,
+    /// Connections on which births are said.
+    followers: Vec<UnixStream>,
 }
 
 impl World {
@@ -117,6 +129,7 @@ impl World {
         }
         let params = &question["params"];
         match method.as_str() {
+            "events.subscribe" => json!({"result": {"type": "subscription_started"}}),
             "ping" => json!({"result": {"type": "pong", "version": "0.9.5", "protocol": 22}}),
             "pane.list" => {
                 let panes: Vec<Value> = self.panes.iter().map(Pane::info).collect();
@@ -167,9 +180,11 @@ fn about(pane: &Pane, method: &str, params: &Value) -> Value {
             };
             let end = match params["source"].as_str() {
                 Some("visible") => pane.lines.len() - pane.offset,
+                _ if pane.full => pane.lines.len(),
                 _ => last(&pane.lines),
             };
-            let rows = &pane.lines[end.saturating_sub(pane.rows)..end];
+            let count = number(&params["lines"]).min(pane.rows);
+            let rows = &pane.lines[end.saturating_sub(count)..end];
             let rows: Vec<&str> = rows[..last(rows)]
                 .iter()
                 .map(|(row, _)| row.as_str())
@@ -238,12 +253,35 @@ impl Fake {
                 let mut world = world.lock().unwrap_or_else(PoisonError::into_inner);
                 let answer = world.answer(&question);
                 let _ = reader.get_mut().write_all(format!("{answer}\n").as_bytes());
+                if question["method"] == "events.subscribe" {
+                    world.followers.push(reader.into_inner());
+                }
             }
         }));
     }
 
+    /// Says an event to everybody who follows them.
+    pub fn say(&self, event: &Value) {
+        let mut followers = Vec::new();
+        for _ in 0..400 {
+            let streams = &self.world().followers;
+            followers = streams
+                .iter()
+                .filter_map(|one| one.try_clone().ok())
+                .collect();
+            if !followers.is_empty() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        for mut stream in followers {
+            let _ = stream.write_all(format!("{event}\n").as_bytes());
+        }
+    }
+
     /// The server is gone; its socket refuses connections.
     pub fn end(&mut self) {
+        self.world().followers.clear();
         self.stop.store(true, Ordering::Relaxed);
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();

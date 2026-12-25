@@ -7,22 +7,29 @@
 //! still; what the rules find is overwritten in the waiting bytes. A value is
 //! found however it came to the screen, and its drafts with it.
 //!
-//! - `rules`, `r1`, `t1`: which texts are secrets;
+//! - `rules`, `r1`, `t1`, `vendors`, `labels`, `cli`, `ja`: which texts are
+//!   secrets;
 //! - `taint`: values found before, in pieces;
 //! - `watch`, `page`: rows as text with the origin of every character;
 //! - `plain`: long output without the detour over the screen;
-//! - `judge`, `boxes`, `keys`, `qr`: the rules applied to a page;
+//! - `judge`, `boxes`, `keys`, `context`, `decode`, `qr`: the rules applied to
+//!   a page;
 //! - `scan`, `facts`: titles, links, clipboards, arguments;
 //! - `held`: the events that wait;
 //! - `text`: imported texts, which wait for nothing;
 //! - [`leak`]: proof, for tests, that nothing survived.
 
 mod boxes;
+mod cli;
+mod context;
+mod decode;
 mod error;
 mod facts;
 mod held;
+mod ja;
 mod judge;
 mod keys;
+mod labels;
 pub mod leak;
 mod page;
 mod plain;
@@ -34,6 +41,7 @@ mod shape;
 mod t1;
 mod taint;
 mod text;
+mod vendors;
 mod watch;
 
 pub use error::{Error, Result};
@@ -41,6 +49,7 @@ pub use rules::{RULES, Rules};
 
 use held::Held;
 use judge::{Open, Verdict};
+use keys::Before;
 use page::Page;
 use qr::CodeRow;
 use scan::{Scanner, Strings};
@@ -69,12 +78,20 @@ const PACE_MS: u64 = 500;
 /// released at once; at `FULL` everything is, with unfinished values covered.
 const CROWDED: usize = 4 << 20;
 const FULL: usize = 24 << 20;
+/// Bytes of output between two looks when it comes faster than the pace.
+const LOOK: usize = 256 << 10;
 /// Bytes given to the emulator between two looks at what it reported.
 const SLICE: usize = 16 << 10;
+/// How often waiting pages are searched again because the last search found
+/// more of a value that grew.
+const PASSES: usize = 4;
 /// Drafts remembered, and pages of a full-screen program for which a private
 /// key that began stays open.
 const MAX_DRAFTS: usize = 32;
 const KEY_PAGES: u32 = 1_000;
+/// Pages without a line of it after which a private key that did not end is
+/// over, on the screen where one command follows another.
+const KEY_REST: u32 = 16;
 
 /// How many values were covered, by kind.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -119,9 +136,18 @@ pub struct Masker {
     drafts: VecDeque<Draft>,
     /// Drafts ever remembered; the last ones are in `drafts`.
     drafts_known: u64,
-    /// Pages for which a private key stays open.
+    /// Pages of a full-screen program for which a private key stays open.
     key_pages: u32,
+    /// The last page ended inside a private key, and for how many more pages
+    /// that counts.
+    key_rest: u32,
+    key: Before,
     settled: Option<Moment>,
+    /// Bytes of output since then.
+    unseen: usize,
+    /// The line that a change of the size cut through, and what came of the
+    /// word at its end since.
+    cut: Option<Page>,
     /// The last output did not end inside a character.
     ends_whole: bool,
     /// Whether long output may pass the emulator by; tests compare both ways.
@@ -163,7 +189,11 @@ impl Masker {
             drafts: VecDeque::new(),
             drafts_known: 0,
             key_pages: 0,
+            key_rest: 0,
+            key: Before::default(),
             settled: None,
+            unseen: 0,
+            cut: None,
             ends_whole: true,
             short_way: true,
             slice: Vec::new(),
@@ -208,6 +238,9 @@ impl Masker {
             }
             Event::Size { cols, rows } => {
                 self.held.push(at, event);
+                // A smaller screen loses what the next letters belong to.
+                let line = self.tap.observer().line_here(self.tap.grid());
+                self.cut = line.text.ends_with(is_token).then_some(line);
                 self.tap.resize(cols, rows);
                 self.judge_ready();
             }
@@ -236,14 +269,19 @@ impl Masker {
         let Some((at, _)) = self.held.front() else {
             return;
         };
-        let crowded = self.weight() > CROWDED;
+        let weight = self.weight();
+        let crowded = weight > CROWDED;
         let rested = self
             .settled
             .is_none_or(|settled| now < settled || now.since(settled) >= PACE_MS);
-        if !crowded && (now < at.plus(SETTLE_MS) || !rested) {
+        // What waits is searched as a whole, so not for every few bytes.
+        let due = now >= at.plus(SETTLE_MS) && rested;
+        let pressed = crowded && (rested || self.unseen >= LOOK || weight > FULL);
+        if !due && !pressed {
             return;
         }
         self.settled = Some(now);
+        self.unseen = 0;
         self.settle();
         let mut open = self.unfinished();
         let mut wait_from = self.waits_from(&open);
@@ -303,6 +341,7 @@ impl Masker {
             self.feed(&slice, start + at as u64);
             at += slice.len();
         }
+        self.unseen += at;
         self.slice = slice;
     }
 
@@ -310,9 +349,28 @@ impl Masker {
     /// emulator lost.
     fn feed(&mut self, bytes: &[u8], offset: u64) {
         self.scan(bytes, offset);
+        self.go_on(bytes, offset);
+        self.tap.observer_mut().fed += bytes.len();
         self.tap.feed(bytes);
         self.judge_ready();
         self.ends_whole = bytes.last().is_none_or(u8::is_ascii);
+    }
+
+    /// Judges the word that a change of the size cut through.
+    fn go_on(&mut self, bytes: &[u8], offset: u64) {
+        let Some(mut line) = self.cut.take() else {
+            return;
+        };
+        let is_part = |byte: &&u8| is_token(char::from(**byte));
+        let length = bytes.iter().take_while(is_part).count();
+        line.go_on(&String::from_utf8_lossy(&bytes[..length]), offset);
+        line.prose = true;
+        if length == bytes.len() && line.weight() < SLICE {
+            self.cut = Some(line.clone());
+        }
+        if length > 0 {
+            self.judge(line, false);
+        }
     }
 
     fn scan(&mut self, bytes: &[u8], offset: u64) {
@@ -332,13 +390,7 @@ impl Masker {
         for (at, text) in said.texts {
             // Broken characters are no part of any secret; what matters is
             // that every byte keeps its place.
-            let text = String::from_utf8(text).unwrap_or_else(|error| {
-                let bytes = error.into_bytes();
-                let ascii = bytes
-                    .iter()
-                    .map(|byte| if byte.is_ascii() { *byte } else { b'?' });
-                ascii.map(char::from).collect()
-            });
+            let text = decode::text_of(text);
             let mut page = Page::prose();
             page.push_text(&text, at);
             self.judge(page, false);
@@ -353,31 +405,43 @@ impl Masker {
 
     /// Applies the rules to a page and keeps it while its bytes wait.
     fn judge(&mut self, page: Page, drawn: bool) {
-        let continues = self.key_pages > 0 && page.full_screen;
-        let verdict = judge::judge(&page, &self.rules, &self.scanner, continues);
+        self.key.on_a_page = self.key_pages > 0 && page.full_screen;
+        let memory = self.rules.memory().generation();
+        let verdict = judge::judge(&page, &self.rules, &self.scanner, &self.key);
+        if !page.prose {
+            self.follow_key(&verdict);
+        }
+        self.apply(&page, verdict);
+        if self.held.is_past(page.newest) {
+            return;
+        }
+        self.judged_bytes += page.weight();
+        // What was found here or before is looked for when the screen settles,
+        // for all pages at once.
+        self.judged.push_back(Judged {
+            page,
+            drawn,
+            memory,
+            drafts: 0,
+        });
+    }
+
+    /// Remembers whether a private key goes on on the next page.
+    fn follow_key(&mut self, verdict: &Verdict) {
         self.key_pages = match verdict.key_open {
             Some(true) => KEY_PAGES,
             Some(false) => 0,
             None => self.key_pages.saturating_sub(1),
         };
-        let found = !verdict.finds.is_empty();
-        self.apply(&page, verdict);
-        if self.held.is_past(page.newest) {
+        if verdict.key_lead.is_some() {
+            self.key.lead.clone_from(&verdict.key_lead);
+            self.key_rest = KEY_REST;
             return;
         }
-        let mut judged = Judged {
-            page,
-            drawn,
-            memory: 0,
-            drafts: 0,
-        };
-        if found || !self.drafts.is_empty() {
-            self.look_again(&mut judged);
+        self.key_rest = self.key_rest.saturating_sub(1);
+        if verdict.key_lines || verdict.key_open.is_some() || self.key_rest == 0 {
+            self.key.lead = None;
         }
-        judged.memory = self.rules.memory().generation();
-        judged.drafts = self.drafts_known;
-        self.judged_bytes += judged.page.weight();
-        self.judged.push_back(judged);
     }
 
     fn apply(&mut self, page: &Page, verdict: Verdict) {
@@ -396,6 +460,9 @@ impl Masker {
                 let mut memory = self.rules.memory_mut();
                 for (value, public) in &find.lessons {
                     memory.learn(value, *public, find.key_line);
+                    if !find.key_line && find.kind != judge::KNOWN {
+                        memory.learn_encoded(value, *public);
+                    }
                 }
             }
         }
@@ -483,8 +550,14 @@ impl Masker {
     fn settle(&mut self) {
         self.look_at_screen();
         let mut judged = std::mem::take(&mut self.judged);
-        for page in &mut judged {
-            self.look_again(page);
+        for _ in 0..PASSES {
+            let known = (self.drafts_known, self.rules.memory().generation());
+            for page in &mut judged {
+                self.look_again(page);
+            }
+            if known == (self.drafts_known, self.rules.memory().generation()) {
+                break;
+            }
         }
         self.judged = judged;
     }
@@ -586,6 +659,10 @@ impl Masker {
     }
 }
 
+fn is_token(character: char) -> bool {
+    u8::try_from(character).is_ok_and(shape::is_token_byte)
+}
+
 /// The bytes of a value that may not be released yet.
 struct Waiting {
     bytes: Vec<(u64, String)>,
@@ -602,8 +679,21 @@ fn find_draft(
     mut each: impl FnMut(&str, &Echo),
     places: &mut Vec<Range<usize>>,
 ) {
-    for rows in page.lines() {
-        let bytes = page.bytes_of(&rows);
+    // Only lines with the words before the value, its start or its end.
+    let mut lines: Vec<Range<usize>> = Vec::new();
+    for sign in draft.signs() {
+        for (at, _) in page.text.match_indices(sign) {
+            if lines
+                .last()
+                .is_none_or(|line| line.end <= at || at < line.start)
+            {
+                lines.push(page.line_around(&(at..at + sign.len())));
+            }
+        }
+    }
+    lines.sort_unstable_by_key(|line| line.start);
+    lines.dedup();
+    for bytes in lines {
         let line = &page.text[bytes.clone()];
         draft.find(line, |echo| {
             each(line, &echo);
@@ -621,5 +711,13 @@ mod tests;
 mod load;
 
 #[cfg(test)]
+#[path = "mask/cost_tests.rs"]
+mod cost;
+
+#[cfg(test)]
 #[path = "mask/scenarios_tests.rs"]
 mod scenarios;
+
+#[cfg(test)]
+#[path = "mask/layouts_tests.rs"]
+mod layouts;

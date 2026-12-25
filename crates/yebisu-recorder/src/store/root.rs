@@ -93,6 +93,11 @@ impl Root {
             ));
         }
         disk::own_folder(path)?;
+        for name in ["host.json", "key", "mask.key", "config.toml"] {
+            // The folder lets nobody else in, so a file that stays as it is, on a
+            // disk that takes nothing, is no reason to stop.
+            let _ = disk::own_file(&path.join(name));
+        }
         let host: Host = serde_json::from_slice(&small(path, "host.json")?)
             .map_err(|_| Error::refused("host.json is damaged"))?;
         if host.version != VERSION {
@@ -156,14 +161,7 @@ impl Root {
 
     /// The right to write, or `None` while another process has it.
     pub fn lock(&self) -> Result<Option<Lock>> {
-        // This file is written once and never replaced, so everybody locks the
-        // same one.
-        let file = File::open(self.file("host.json")).map_err(Error::io("host.json"))?;
-        match flock(&file, FlockOperation::NonBlockingLockExclusive) {
-            Ok(()) => Ok(Some(Lock(file))),
-            Err(Errno::WOULDBLOCK) => Ok(None),
-            Err(error) => Err(Error::io("the recorder's lock")(error.into())),
-        }
+        lock(&self.path)
     }
 
     /// [`Self::lock`], waiting for another process that is about to end.
@@ -179,9 +177,25 @@ impl Root {
 
     /// Whether a recorder runs, by its lock.
     pub fn is_locked(&self) -> bool {
-        // Only a try tells. It is over at once, and a starting recorder waits.
-        matches!(self.lock(), Ok(None))
+        is_locked(&self.path)
     }
+}
+
+fn lock(path: &Path) -> Result<Option<Lock>> {
+    // This file is written once and never replaced, so everybody locks the same
+    // one.
+    let file = File::open(path.join("host.json")).map_err(Error::io("host.json"))?;
+    match flock(&file, FlockOperation::NonBlockingLockExclusive) {
+        Ok(()) => Ok(Some(Lock(file))),
+        Err(Errno::WOULDBLOCK) => Ok(None),
+        Err(error) => Err(Error::io("the recorder's lock")(error.into())),
+    }
+}
+
+/// Whether a recorder runs on the folder at `path`, whatever else is wrong there.
+pub fn is_locked(path: &Path) -> bool {
+    // Only a try tells. It is over at once, and a starting recorder waits.
+    matches!(lock(path), Ok(None))
 }
 
 /// `$XDG_STATE_HOME`, or its default.

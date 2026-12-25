@@ -23,8 +23,9 @@ use yebisu_recall::{
     sync::{Ask, Change, Frames, Tell, VERSION, ask, read_tell},
 };
 
-/// A made-up token of a known shape.
-const TOKEN: &str = "ghp_Zq3vK8sWn1TbYx6LrD0mPf5HcJ7uAe2GiO9k";
+/// A made-up token of a known shape, in two parts so that nobody takes this file
+/// for a leak.
+const TOKEN: &str = concat!("ghp", "_Zq3vK8sWn1TbYx6LrD0mPf5HcJ7uAe2GiO9k");
 
 /// The core keeps the last 20 seconds of it, much longer than any recorder is
 /// away here.
@@ -39,6 +40,9 @@ fn plan(count: u32) -> Plan {
 }
 
 /// Everything drawn and printed, and the gaps in which something may be missing.
+/// It is what the disk has at this moment: after a restart that ends before it
+/// for seconds, and for longer on a busy host. Whoever compares it with what was
+/// printed waits for the last line first.
 fn read_export(installed: &Installed, terminal: &str) -> (String, Vec<Gap>) {
     let to = installed.host.path("export");
     let _ = fs::remove_dir_all(&to);

@@ -36,6 +36,24 @@ fn number(name: &str, default: u64) -> u64 {
     given.unwrap_or(default)
 }
 
+/// Says all there is to know of a recording that does not come to its end.
+fn failed(client: &mut Client, recorder: &Outside, print: &Print) {
+    println!(
+        "{} has no end: {}",
+        print.address,
+        client.terminal(&print.address)
+    );
+    let Some(tape) = Tape::find(&recorder.tapes, &print.address) else {
+        println!("  it is not recorded at all");
+        return;
+    };
+    println!("  {:?}", tape.gaps());
+    for entry in tape.entries.iter().rev().take(6) {
+        let event = format!("{:?}", entry.event);
+        println!("  {} {} {:.200}", entry.at.0, entry.seq, event);
+    }
+}
+
 #[test]
 #[ignore = "takes minutes"]
 fn faults_at_random() {
@@ -60,15 +78,25 @@ fn faults_at_random() {
             .count()
             < 8
         {
-            let lines = 1 + u32::try_from(dice.roll(400)).unwrap_or(1);
+            // Half of them do more than to append plain lines, and each of theirs
+            // costs ten or sixty times as much.
+            let style = ["plain", "plain", "plain", "rich", "cells", "frames"]
+                [usize::try_from(dice.roll(6)).unwrap_or(0)];
+            let (most, writes) = if style == "plain" {
+                (400, 900)
+            } else {
+                (10, 300)
+            };
+            let lines = 1 + u32::try_from(dice.roll(most)).unwrap_or(1);
             let pause = 5 + u32::try_from(dice.roll(20)).unwrap_or(1);
             let plan = Plan {
-                count: lines * (100 + u32::try_from(dice.roll(900)).unwrap_or(1)),
+                count: lines * (100 + u32::try_from(dice.roll(writes)).unwrap_or(1)),
                 width: 30 + u32::try_from(dice.roll(170)).unwrap_or(1),
                 lines,
                 pause,
                 linger: u32::try_from(dice.roll(3)).unwrap_or(0),
                 winch: false,
+                style,
             };
             let print = host.print(&mut client, &plan);
             print.go();
@@ -117,13 +145,26 @@ fn faults_at_random() {
             });
         }
     }
-    until("the programs to end", 60, || {
+    until("the programs to end", 120, || {
         prints.iter().all(|print| client.ended(&print.address))
     });
-    crate::recorder::ended(&recorder.tapes, prints.len());
-    let mut total = [0; 7];
+    let open = || {
+        let is_open = |print: &&Print| {
+            let tape = Tape::find(&recorder.tapes, &print.address);
+            tape.is_none_or(|tape| !tape.ended)
+        };
+        prints.iter().filter(is_open).collect::<Vec<_>>()
+    };
+    let since = Instant::now();
+    while !open().is_empty() && since.elapsed().as_secs() < 90 {
+        thread::sleep(Duration::from_secs(1));
+    }
+    for print in open() {
+        failed(&mut client, &recorder, print);
+    }
+    let mut total = [0; 8];
     let mut causes = std::collections::BTreeMap::<GapCause, (usize, usize)>::new();
-    let mut failed = 0;
+    let mut faulty = open().len();
     for print in &prints {
         let tape = Tape::of(&recorder.tapes, &print.address);
         let v = judge(&tape, print);
@@ -136,7 +177,7 @@ fn faults_at_random() {
             }
         }
         if (v.undeclared, v.repeated, v.wrong) != (0, 0, 0) {
-            failed += 1;
+            faulty += 1;
             println!(
                 "{}: {v} {:?} {:?}",
                 print.address,
@@ -153,6 +194,7 @@ fn faults_at_random() {
             v.wrong,
             v.covered,
             needless,
+            v.late,
         ];
         total
             .iter_mut()
@@ -168,14 +210,15 @@ fn faults_at_random() {
         wrong,
         covered,
         needless,
+        late,
     ] = total;
     println!(
         "{} terminals, {} faults, {printed} lines: lost {lost}, undeclared {undeclared}, repeated \
          {repeated}, wrong {wrong}; {covered} interruptions without a loss, {needless} terminals \
-         with an open gap though nothing was lost",
+         with an open gap though nothing was lost, {late} attached late",
         prints.len(),
         faults.len(),
     );
     println!("gaps by cause (covered, open): {causes:?}");
-    assert_eq!(failed, 0);
+    assert_eq!(faulty, 0);
 }

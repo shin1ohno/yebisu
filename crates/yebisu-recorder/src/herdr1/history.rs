@@ -1,15 +1,14 @@
-//! Finding the last lines known in a pane's history, so that what follows
-//! them is new and nothing between is missing.
+//! What is new in a history: the rows after the last ones known. The ones
+//! known are found by their place, and [`super::ledger`] compares the rest.
 
 use super::{
-    row::{Row, cells, fold},
+    ledger::{are_alike, marks},
+    row::{Row, cells, fold, ink},
     snapshot::{Snapshot, height},
 };
 
-/// Rows of history kept to be found again.
+/// Rows of history read again at every look.
 const KEPT_ROWS: u64 = 80;
-/// Lines that have to be found for the history to count as continuous.
-const PROOF: usize = 5;
 
 /// The last lines above the screen that the recording holds.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -20,8 +19,9 @@ pub struct Tail {
     /// The absolute row after the last stored one.
     base: u64,
     rows: u64,
-    /// These are all the lines the history had.
-    all: bool,
+    /// They end as they begin: their place alone does not tell that none was
+    /// dropped before them.
+    alike: bool,
 }
 
 /// Where new text starts in a snapshot.
@@ -32,13 +32,17 @@ pub struct Place {
     pub skip: usize,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Found {
-    One(Place),
-    /// The same lines stand in several places; this is the last.
-    Several(Place),
-    Nowhere,
+/// What of a snapshot is not recorded; the screen always counts as new.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum New {
+    /// Everything from there on.
+    After(Place),
+    /// These lines above the screen.
+    Lines(Vec<usize>),
 }
+
+/// The start of a history.
+pub const TOP: Place = Place { line: 0, skip: 0 };
 
 impl Tail {
     pub fn of(snapshot: &Snapshot) -> Self {
@@ -59,16 +63,21 @@ impl Tail {
         }
         kept.reverse();
         Self {
+            alike: are_alike(&marks(&kept)),
             lines: kept,
             open,
             base: snapshot.base,
             rows,
-            all: at == 0 && snapshot.whole && !snapshot.cut,
         }
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.lines.is_empty()
+    pub fn is_alike(&self) -> bool {
+        self.alike
+    }
+
+    /// Kept lines that are wholly above the screen.
+    pub fn whole_lines(&self) -> usize {
+        self.lines.len() - usize::from(self.open)
     }
 
     /// The absolute row after the last stored one.
@@ -87,30 +96,6 @@ impl Tail {
             .then(|| self.after(self.lines.len()))
     }
 
-    /// Looks for the kept lines anywhere. A place counts when every kept line
-    /// that the snapshot reaches is there: history does not change, so a
-    /// place where only the last few agree is another one.
-    pub fn search(&self, snapshot: &Snapshot) -> Found {
-        if self.is_empty() {
-            return Found::One(Place { line: 0, skip: 0 });
-        }
-        if self.all && snapshot.whole && !snapshot.cut && self.stands_first(snapshot) {
-            return Found::One(self.after(self.lines.len()));
-        }
-        let mut found = Found::Nowhere;
-        for end in 1..=snapshot.lines.len() {
-            if !self.ends_at(&snapshot.lines[..end]) {
-                continue;
-            }
-            let place = self.after(end);
-            found = match found {
-                Found::Nowhere => Found::One(place),
-                _ => Found::Several(place),
-            };
-        }
-        found
-    }
-
     /// Whether the kept lines are the first of the snapshot.
     fn stands_first(&self, snapshot: &Snapshot) -> bool {
         let lines = snapshot.lines.get(..self.lines.len());
@@ -119,28 +104,6 @@ impl Tail {
                 .enumerate()
                 .all(|(at, line)| self.agrees(at, line))
         })
-    }
-
-    /// Whether `lines`, a snapshot up to some line, ends with the kept ones,
-    /// or with as many of them as it has if that is proof enough.
-    fn ends_at(&self, lines: &[String]) -> bool {
-        let count = lines.len().min(self.lines.len());
-        let skipped = self.lines.len() - count;
-        let here = &lines[lines.len() - count..];
-        let mut whole = 0;
-        for (at, line) in here.iter().enumerate().rev() {
-            if self.agrees(skipped + at, line) {
-                whole += 1;
-            } else if at > 0
-                || count < lines.len()
-                || !self.lines[skipped].ends_with(line.trim_end())
-            {
-                return false;
-            }
-            // Otherwise it is the first line the pane still has, which lost
-            // its beginning when older rows were dropped.
-        }
-        whole >= PROOF.min(self.lines.len())
     }
 
     fn agrees(&self, at: usize, line: &str) -> bool {
@@ -163,51 +126,81 @@ impl Tail {
     }
 }
 
-/// The rows that follow `place`: what scrolled out since, then the screen.
-pub fn rows_after(snapshot: &Snapshot, place: Place) -> Vec<Row> {
+/// A row and the line of the snapshot it belongs to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Placed {
+    pub line: usize,
+    /// Characters of that line before this row, blanks left out.
+    pub before: usize,
+    pub row: Row,
+}
+
+/// The rows that are new: what scrolled out since, then the screen.
+pub fn rows_new(snapshot: &Snapshot, new: &New) -> Vec<Placed> {
     let mut rows = Vec::new();
-    for (at, line) in snapshot
-        .lines
-        .iter()
-        .enumerate()
-        .take(snapshot.above)
-        .skip(place.line)
-    {
-        let skip = if at == place.line { place.skip } else { 0 };
-        push(line.get(skip..).unwrap_or(""), snapshot.cols, &mut rows);
-    }
-    if snapshot.open > 0 && place.line <= snapshot.above {
-        let skip = if place.line == snapshot.above {
-            place.skip
-        } else {
-            0
+    let mut take = |at: usize, skip: usize| {
+        let Some(line) = snapshot.lines.get(at) else {
+            return;
         };
-        let line = &snapshot.lines[snapshot.above];
-        if let Some(part) = line
-            .get(skip..snapshot.open)
-            .filter(|part| !part.is_empty())
-        {
-            push(part, snapshot.cols, &mut rows);
-            goes_on(rows.last_mut(), snapshot);
+        let whole = at < snapshot.above;
+        let end = if whole { line.len() } else { snapshot.open };
+        let part = line.get(skip..end).unwrap_or("");
+        if whole || !part.is_empty() {
+            let before = line.get(..skip).unwrap_or("");
+            push((before, part), snapshot.cols, at, &mut rows);
+            if !whole {
+                goes_on(rows.last_mut(), snapshot);
+            }
+        }
+    };
+    let end = snapshot.above + usize::from(snapshot.open > 0);
+    match new {
+        New::After(place) => {
+            for at in place.line..end {
+                take(at, if at == place.line { place.skip } else { 0 });
+            }
+        }
+        New::Lines(lines) => {
+            for at in lines.iter().copied().filter(|at| *at < end) {
+                take(at, 0);
+            }
         }
     }
-    rows.extend(snapshot.screen.iter().cloned());
+    let open = snapshot.lines.get(snapshot.above);
+    let open = open
+        .and_then(|line| line.get(..snapshot.open))
+        .unwrap_or("");
+    let (mut last, mut before) = (snapshot.above, ink(open.chars()).count());
+    for (at, row) in snapshot.screen.iter().enumerate() {
+        let line = *snapshot.owners.get(at).unwrap_or(&snapshot.lines.len());
+        if line != last {
+            (last, before) = (line, 0);
+        }
+        let row = row.clone();
+        let characters = ink(row.chars()).count();
+        rows.push(Placed { line, before, row });
+        before += characters;
+    }
     rows
 }
 
-fn push(line: &str, cols: u16, rows: &mut Vec<Row>) {
-    let parts = fold(line, cols);
+/// Adds the rows of a part of a line; `before` is what comes before it.
+fn push((before, part): (&str, &str), cols: u16, line: usize, rows: &mut Vec<Placed>) {
+    let mut before = ink(before.chars()).count();
+    let parts = fold(part, cols);
     let last = parts.len() - 1;
     for (at, part) in parts.into_iter().enumerate() {
-        rows.push(Row::plain(part, at < last));
+        let row = Row::plain(part, at < last);
+        rows.push(Placed { line, before, row });
+        before += ink(part.chars()).count();
     }
 }
 
 /// Marks the last row above the screen as wrapping into the first row on it,
 /// when the replaying emulator can do the same.
-fn goes_on(row: Option<&mut Row>, snapshot: &Snapshot) {
+fn goes_on(row: Option<&mut Placed>, snapshot: &Snapshot) {
     let first = snapshot.screen.first().and_then(|row| row.chars().next());
-    if let Some(row) = row {
+    if let Some(Placed { row, .. }) = row {
         row.wrapped = first.map_or(0, cells) > 0 && row.width() <= usize::from(snapshot.cols);
     }
 }

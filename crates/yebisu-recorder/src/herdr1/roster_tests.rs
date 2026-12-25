@@ -18,6 +18,9 @@ use std::{
 };
 use yebisu_recall::model::HostId;
 
+#[path = "witness_tests.rs"]
+mod witness;
+
 #[derive(Default)]
 struct Store {
     events: BTreeMap<TerminalUid, Vec<Event>>,
@@ -25,6 +28,8 @@ struct Store {
     known: BTreeMap<TerminalUid, Known>,
     ended: Vec<TerminalUid>,
     refuse: usize,
+    /// How often it was asked what it knows.
+    asked: usize,
 }
 
 #[derive(Clone, Default)]
@@ -38,6 +43,7 @@ impl Memory {
 
 impl Sink for Memory {
     fn known(&mut self, uid: TerminalUid) -> crate::Result<Option<Known>> {
+        self.lock().asked += 1;
         Ok(self.lock().known.get(&uid).cloned())
     }
     fn append(&mut self, uid: TerminalUid, _: Moment, event: Event) -> crate::Result<()> {
@@ -135,6 +141,14 @@ fn causes(events: &[Event]) -> Vec<(GapCause, Option<u64>)> {
         _ => None,
     });
     gaps.collect()
+}
+
+fn written(events: &[Event]) -> String {
+    let bytes = events.iter().flat_map(|event| match event {
+        Event::Output(bytes) | Event::Paint { bytes, .. } => bytes.clone(),
+        _ => Vec::new(),
+    });
+    String::from_utf8_lossy(&bytes.collect::<Vec<u8>>()).into_owned()
 }
 
 fn kinds(events: &[Event]) -> Vec<&'static str> {
@@ -340,6 +354,137 @@ fn a_refused_event_ends_the_batch_and_nothing_is_lost() {
         ["record", "size", "gap", "paint", "foreground"]
     );
     assert_eq!(causes(&after), [(GapCause::StorageFull, Some(0))]);
+}
+
+#[test]
+fn a_refused_title_costs_no_line() {
+    let mut bench = Bench::new(vec![pane()]);
+    bench.round();
+    let first = bench.events(0).len();
+    bench.fake.world().pane().title = Some("new title".to_owned());
+    bench.memory.lock().refuse = 1;
+    bench.round();
+    for held in bench.session.panes.values_mut() {
+        held.reopen();
+    }
+    bench.round();
+    let after = bench.events(0).split_off(first);
+    assert!(after.contains(&Event::Title("new title".to_owned())));
+    assert_eq!(causes(&after), [(GapCause::StorageFull, Some(0))]);
+    // Only the screen is drawn again, not what scrolled out before.
+    let written = written(&after);
+    assert!(
+        written.contains("line 19") && !written.contains("line 1\r"),
+        "{written:?}"
+    );
+    assert!(!written.contains("line 5"), "{written:?}");
+}
+
+#[test]
+fn a_pane_in_no_list_is_recorded_as_having_been_there() {
+    let mut bench = Bench::new(vec![pane()]);
+    bench.round();
+    // Its id says when it was made: after the last list.
+    bench.wall.fetch_add(10_000, Ordering::Relaxed);
+    let made = bench.wall.load(Ordering::Relaxed) * 1000;
+    let mut short = FakePane::new("w1:p2", &format!("term_{made:x}2"));
+    short.label = Some("short".to_owned());
+    // It is gone when the panes are listed next.
+    bench.fake.say(&short.birth());
+    let end = Instant::now() + Duration::from_secs(20);
+    while bench.terminals() < 2 {
+        assert!(Instant::now() < end, "nobody heard of it");
+        bench.round();
+    }
+    let events = bench.events(1);
+    assert_eq!(kinds(&events), ["record", "gap", "ended"]);
+    assert_eq!(causes(&events), [(GapCause::FellBehind, None)]);
+    let Event::Record(record) = &events[0] else {
+        panic!("{:?}", events[0]);
+    };
+    assert_eq!(record.name.as_deref(), Some("short"));
+    // Said twice, it is still one.
+    bench.fake.say(&short.birth());
+    std::thread::sleep(Duration::from_millis(50));
+    bench.round();
+    assert_eq!(bench.terminals(), 2);
+}
+
+#[test]
+fn a_revision_counts_only_for_the_terminal_that_had_it() {
+    let mut bench = Bench::new(vec![pane()]);
+    bench.round();
+    bench.round();
+    // The last words, then a restart: the pane's id and number come again.
+    let said = Moment(bench.wall.fetch_add(1000, Ordering::Relaxed));
+    {
+        let mut world = bench.fake.world();
+        let mut next = pane();
+        next.terminal = "term_6635e2f8bafff3".to_owned();
+        next.shell = 101;
+        assert_eq!(next.revision, world.pane().revision);
+        world.panes = vec![next];
+    }
+    bench.round();
+    let old = bench.events(0);
+    let gap = old.iter().rev().find_map(|event| match event {
+        Event::Gap(gap) => Some(*gap),
+        _ => None,
+    });
+    let gap = gap.unwrap_or_else(|| panic!("no gap: {:?}", kinds(&old)));
+    assert!(
+        gap.from <= said && said <= gap.to,
+        "{gap:?} said at {said:?}"
+    );
+}
+
+#[test]
+fn the_recorder_looks_once_more_before_it_stops() {
+    let mut bench = Bench::new(vec![pane()]);
+    bench.round();
+    let first = bench.events(0).len();
+    bench.fake.world().pane().print("last words");
+    bench.session.stop();
+    let after = bench.events(0).split_off(first);
+    assert_eq!(kinds(&after), ["output", "compared"]);
+    assert!(written(&after).contains("last words"));
+    // Nobody answers: from the last look on nothing is known.
+    let mut bench = Bench::new(vec![pane()]);
+    bench.round();
+    let first = bench.events(0).len();
+    bench.fake.end();
+    bench.session.stop();
+    let after = bench.events(0).split_off(first);
+    assert_eq!(causes(&after), [(GapCause::LinkLost, None)]);
+}
+
+#[test]
+fn an_exclusion_says_what_was_not_read_before_it() {
+    let mut bench = Bench::new(vec![pane()]);
+    bench.round();
+    let first = bench.events(0).len();
+    let said = Moment(bench.wall.load(Ordering::Relaxed));
+    bench.fake.world().pane().print("not read");
+    bench.wanted.store(false, Ordering::Relaxed);
+    bench.fake.world().pane().label = Some("secret".to_owned());
+    // The sink refuses it at first, and the exclusion goes on.
+    bench.memory.lock().refuse = 1;
+    bench.round();
+    for held in bench.session.panes.values_mut() {
+        held.reopen();
+    }
+    bench.round();
+    let after = bench.events(0).split_off(first);
+    assert_eq!(kinds(&after), ["gap", "output", "paused"]);
+    let Event::Gap(gap) = after[0] else {
+        panic!("{:?}", after[0]);
+    };
+    assert!(gap.from <= said && said <= gap.to && gap.lines.is_none());
+    // The pane ends before the exclusion does: nothing more is said of it.
+    bench.fake.world().panes.clear();
+    bench.round();
+    let after = bench.events(0).split_off(first + 3);
+    assert_eq!(kinds(&after), ["ended"]);
 }
 
 #[test]

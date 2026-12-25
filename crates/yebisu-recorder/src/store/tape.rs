@@ -7,11 +7,11 @@
 //! the recording says so as soon as it can.
 
 mod hold;
-mod load;
+pub(super) mod load;
 
 use super::{
-    Shared, disk,
-    live::{self, Live, Mark, Saved, Start},
+    Shared, aside, disk,
+    live::{self, Content, Live, Mark, Saved, Start},
     meta::{self, Meta},
     shown::Shown,
 };
@@ -23,6 +23,7 @@ use crate::{
 };
 use hold::Hold;
 use std::{
+    collections::VecDeque,
     fs::{self, File},
     path::PathBuf,
     sync::{Arc, atomic::Ordering},
@@ -53,6 +54,8 @@ const RETRY: Duration = Duration::from_secs(1);
 const RETRY_CLOSE: Duration = Duration::from_secs(30);
 /// Output is cut into events of this size at most.
 const PIECE: usize = 1 << 20;
+/// A screen on which nothing was drawn for this long rests.
+pub(super) const QUIET: u64 = 10_000;
 
 /// The recording owes a gap, or the drawing after one. Until that has come
 /// nothing is saved: a crash in between would leave entries that look as if
@@ -75,11 +78,17 @@ pub(super) struct Tape {
     pub meta: Meta,
     meta_stale: bool,
     shown: Shown,
-    masker: Masker,
-    /// No event older than this waits in the masker; `None` when none does.
-    held_from: Option<Moment>,
+    /// Made when the first event comes: it takes much of a terminal's memory.
+    masker: Option<Masker>,
+    /// The moments of the events that wait in the masker, which measures its
+    /// times with a clock that is never set.
+    held: VecDeque<Moment>,
+    /// The last time given to the masker.
+    pushed: Moment,
     masked: u64,
     live: Option<Live>,
+    /// When its segment was begun or taken up, by the steady clock.
+    opened: Moment,
     hold: Option<Hold>,
     /// Where the program works, as far as exclusions go.
     program: String,
@@ -124,7 +133,6 @@ impl Tape {
         meta: Meta,
         mut shown: Shown,
     ) -> Self {
-        let (cols, rows) = shown.size();
         let hold = meta.paused.map(|since| Hold::new(since, &mut shown));
         Self {
             uid,
@@ -138,10 +146,12 @@ impl Tape {
             meta,
             meta_stale: false,
             shown,
-            masker: Masker::new(cx.rules.clone(), cols, rows),
-            held_from: None,
+            masker: None,
+            held: VecDeque::new(),
+            pushed: Moment(0),
             masked: 0,
             live: None,
+            opened: cx.steady(),
             hold,
             program: String::new(),
             excluded: false,
@@ -158,6 +168,13 @@ impl Tape {
 
     pub fn cursor(&self) -> Cursor {
         self.live.as_ref().map_or(self.meta.cursor(), Live::cursor)
+    }
+
+    /// Until when a reader finds the recording now. The cursor can be seconds
+    /// ahead of it: after a restart entries wait for the drawing they need.
+    pub fn stored(&self) -> Moment {
+        let live = self.live.as_ref().and_then(Live::saved);
+        live.unwrap_or(self.meta.at)
     }
 
     pub fn known(&mut self, cx: &Shared) -> Known {
@@ -196,7 +213,9 @@ impl Tape {
         // What waits for a gap would be said again after a crash.
         let live = self.live.as_ref().filter(|_| self.owes.is_none());
         let live = live.and_then(Live::unsafe_from);
-        self.held_from
+        self.held
+            .front()
+            .copied()
             .into_iter()
             .chain(live)
             .chain(self.dropped)
@@ -213,9 +232,17 @@ impl Tape {
             return Err(Error::NotKept);
         }
         self.look_at(cx, at, &event);
-        self.held_from.get_or_insert(at);
-        self.masker.push(at, event);
-        self.release(cx, at)
+        // Since when it was read, not since it came here: on a busy host that is
+        // seconds, and what waits is what a kill costs.
+        let now = cx.steady_at(at).max(self.pushed);
+        self.pushed = now;
+        self.held.push_back(at);
+        let (cols, rows) = self.shown.size();
+        self.masker
+            .get_or_insert_with(|| Masker::new(cx.rules.clone(), cols, rows))
+            .push(now, event);
+        self.shown.fed = cx.steady();
+        self.release(cx, now)
     }
 
     /// Whether an exclusion rule has begun or ceased to apply.
@@ -242,28 +269,38 @@ impl Tape {
         }
     }
 
-    /// Stores what the masker lets go of at `now`.
+    /// Stores what the masker lets go of at `now`, by the steady clock.
     fn release(&mut self, cx: &Shared, now: Moment) -> Result<()> {
-        let mut out = Vec::new();
-        self.masker
-            .poll(now, &mut |at, event| out.push((at, event)));
-        self.take(cx, out)
+        self.let_go(cx, |masker, out| {
+            masker.poll(now, &mut |at, event| out(at, event));
+        })
     }
 
     /// Stores everything, finished or not.
     fn flush(&mut self, cx: &Shared) -> Result<()> {
-        let mut out = Vec::new();
-        self.masker.finish(&mut |at, event| out.push((at, event)));
-        self.take(cx, out)
+        self.let_go(cx, |masker, out| {
+            masker.finish(&mut |at, event| out(at, event));
+        })
     }
 
-    fn take(&mut self, cx: &Shared, events: Vec<(Moment, Event)>) -> Result<()> {
-        self.held_from = match (self.masker.next_due(), events.last()) {
-            (None, _) => None,
-            (Some(_), Some((at, _))) => Some(*at),
-            (Some(_), None) => self.held_from,
+    fn let_go(
+        &mut self,
+        cx: &Shared,
+        ask: impl FnOnce(&mut Masker, &mut dyn FnMut(Moment, Event)),
+    ) -> Result<()> {
+        let Some(masker) = &mut self.masker else {
+            return Ok(());
         };
-        let masked = self.masker.counts().total();
+        let (held, mut out) = (&mut self.held, Vec::new());
+        // They come out one for one, in their order.
+        ask(masker, &mut |_, event| {
+            out.push((held.pop_front().unwrap_or_default(), event));
+        });
+        let masked = masker.counts().total();
+        self.take(cx, out, masked)
+    }
+
+    fn take(&mut self, cx: &Shared, events: Vec<(Moment, Event)>, masked: u64) -> Result<()> {
         let mut new = masked - self.masked;
         self.masked = masked;
         for (at, event) in events {
@@ -330,9 +367,12 @@ impl Tape {
             self.weigh(cx);
         }
         self.dropped.get_or_insert(self.cursor().at);
-        let (cols, rows) = self.shown.size();
-        self.masker = Masker::new(cx.rules.clone(), cols, rows);
-        self.held_from = None;
+        self.unmask();
+    }
+
+    fn unmask(&mut self) {
+        self.masker = None;
+        self.held.clear();
         self.masked = 0;
     }
 
@@ -426,12 +466,14 @@ impl Tape {
             seq: self.meta.seq,
             previous: self.meta.digest,
             rules: RULES.to_owned(),
+            placed: true,
         });
         let (cols, rows) = self.shown.size();
         live.push(at, &Event::Record(Box::new(self.meta.record.clone())))?;
         live.push(at, &Event::Size { cols, rows })?;
         live.push(at, &self.shown.keyframe())?;
         self.live = Some(live);
+        self.opened = cx.steady();
         self.weigh(cx);
         Ok(())
     }
@@ -557,15 +599,37 @@ impl Tape {
         saved
     }
 
-    /// `live` does not read back. It is put aside for whoever wants to look, and
-    /// the recording goes on after the last segment.
+    /// `live` does not read back, or no segment can be made of it. It is put aside
+    /// for whoever wants to look, and the recording goes on after what can still
+    /// be read of it.
     fn give_up_live(&mut self, cx: &Shared) {
-        if self.live.take().is_some() {
-            load::set_aside(cx, self.uid, &live::path(&self.folder), self.meta.next);
-            self.lose(cx);
-            self.dropped = Some(self.meta.at);
-            self.owes_refusal = true;
+        let Some(live) = &self.live else {
+            return;
+        };
+        let written_to = live.written_to();
+        let path = live::path(&self.folder);
+        aside::copy_live(cx, self.uid, self.meta.next);
+        let bytes = live::read(&path).unwrap_or_default();
+        // One that is whole failed for another reason, and would again.
+        let whole = Content::read(&self.key, self.uid, &bytes)
+            .is_ok_and(|content| content.cursor() == written_to);
+        let content = (!whole)
+            .then(|| load::salvage(self.uid, &self.folder, &self.key, &self.meta, &bytes))
+            .flatten();
+        self.lose(cx);
+        self.live = None;
+        if let Some(content) = content {
+            load::note_gaps(cx, self.uid, &content);
+            self.shown = Shown::after(&content.entries);
+            self.live = Live::resume(&path, content).ok();
         }
+        if self.live.is_none() {
+            // A start would find it again.
+            let _ = disk::remove(&path);
+        }
+        self.weigh(cx);
+        self.dropped = Some(self.cursor().at);
+        self.owes_refusal = true;
     }
 
     /// After the disk refused: saves what waits, and says what that cost. A gap
@@ -625,7 +689,7 @@ impl Tape {
         if self.over || self.forgotten {
             return None;
         }
-        if self.release(cx, now).is_err() {
+        if self.release(cx, cx.steady()).is_err() {
             // The next event is refused, so that the capture draws anew.
             self.owes_refusal = true;
         }
@@ -647,7 +711,10 @@ impl Tape {
         } else if self.ending {
             self.end_now(cx);
         } else if let Some(live) = &self.live {
-            let old = live.began.is_some_and(|began| now.since(began) >= MAX_AGE);
+            // By either clock: one can be set back, and the other knows nothing of
+            // the time before a start.
+            let old = live.began.is_some_and(|began| now.since(began) >= MAX_AGE)
+                || cx.steady().since(self.opened) >= MAX_AGE;
             if old || self.doubtful {
                 let _ = self.try_to(cx, Self::close);
             } else if live.is_torn() || live.waits_since().is_some_and(|at| at.elapsed() >= SAVE) {
@@ -665,7 +732,7 @@ impl Tape {
         let released = if all {
             self.flush(cx)
         } else {
-            self.release(cx, now)
+            self.release(cx, cx.steady())
         };
         if released.is_err() {
             self.owes_refusal = true;
@@ -679,6 +746,20 @@ impl Tape {
             };
         }
         self.live.as_mut()?.sync()
+    }
+
+    /// Since when nothing was drawn on a screen that takes much memory.
+    pub fn quiet_since(&self) -> Option<Moment> {
+        let held = self.hold.as_ref().is_some_and(Hold::is_awake);
+        (self.shown.is_awake() || held).then_some(self.shown.fed)
+    }
+
+    /// Gives back the memory of its screens until something is drawn again.
+    pub fn rest(&mut self) {
+        self.shown.rest();
+        if let Some(hold) = &mut self.hold {
+            hold.rest();
+        }
     }
 
     /// The system could not bring written bytes to the disk, and does not try
@@ -757,12 +838,12 @@ impl Tape {
 
     /// Nothing of it stays in memory, and nothing more is written.
     pub fn forget(&mut self, cx: &Shared) {
-        let (cols, rows) = (80, 24);
         self.forgotten = true;
         self.live = None;
         self.hold = None;
-        self.masker = Masker::new(cx.rules.clone(), cols, rows);
-        self.shown = Shown::new(cols, rows);
+        self.unmask();
+        self.shown = Shown::new(80, 24);
+        self.shown.rest();
         self.meta = Meta::default();
         self.named = Record::default();
         self.program.clear();

@@ -10,10 +10,12 @@ mod ends;
 mod faults;
 mod host;
 mod interruptions;
+mod losses;
 mod measure;
 mod oracle;
 mod presence;
 mod recorder;
+mod steady;
 mod tape;
 
 /// Not a test: the recorder that others kill, stop and measure.

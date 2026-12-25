@@ -3,22 +3,24 @@
 
 use super::{
     Known, Shared, Sink,
+    aside::{Aside, Reads},
     ending::Rest,
     facts::Facts,
     overlap::{Tail, Text},
     screen::Screen,
     second::Second,
+    settle::{Count, Lost},
 };
 use crate::core::{
-    link::{ALL_HISTORY, Channel, Core, Opening, Seat},
-    paint::{Detector, Drawing, Piece},
+    link::{ALL_HISTORY, Channel, Core, Opening},
+    paint::{Detector, Piece},
     wire::{self, Attached, End, Refusal},
 };
 use std::{
     sync::atomic::Ordering,
     time::{Duration, Instant},
 };
-use yebisu_recall::model::{Event, Gap, GapCause, Moment, PaintReason, Record, TerminalUid};
+use yebisu_recall::model::{Event, Gap, GapCause, Moment, Record, TerminalUid};
 
 /// How much history to ask for. A first paint above 4 MiB (many colours) never
 /// arrives, so less is asked for the next time.
@@ -37,8 +39,8 @@ const REFUSED: Duration = Duration::from_secs(5);
 const REFUSED_MOST: Duration = Duration::from_secs(60);
 /// An attach that is not answered for so long is asked for again.
 const UNANSWERED: Duration = Duration::from_secs(30);
-/// An unchanged screen with next to no text proves something only for so long.
-const BRIEF: u64 = 10_000;
+/// Events that may wait behind an open interruption.
+const LATER: usize = 32;
 
 /// What a terminal needs of its surroundings while one item is worked through.
 pub(super) struct Desk<'a> {
@@ -46,18 +48,10 @@ pub(super) struct Desk<'a> {
     pub core: Option<&'a Core>,
     pub shared: &'a Shared,
     pub at: Moment,
-    /// Texts being read from the core.
-    pub reading: &'a mut usize,
+    pub reads: &'a mut Reads,
 }
 
 impl Desk<'_> {
-    pub fn leave(&self, channel: Channel) {
-        if let Some(core) = self.core {
-            // An error means that the connection has ended, and the stream with it.
-            let _ = core.link.leave(channel);
-        }
-    }
-
     pub fn count(&self, counter: impl FnOnce(&super::Counters) -> &std::sync::atomic::AtomicU64) {
         counter(&self.shared.counters).fetch_add(1, Ordering::Relaxed);
     }
@@ -67,7 +61,6 @@ impl Desk<'_> {
 pub(super) struct Stream {
     pub channel: Channel,
     pub detector: Detector,
-    pub guest: bool,
     /// Its size changes come in order with its output.
     pub sizes: bool,
     pub painted: bool,
@@ -86,11 +79,10 @@ pub(super) struct Stream {
 const UNDER_WAY: usize = 1 << 20;
 
 impl Stream {
-    pub fn new(channel: Channel, guest: bool, sizes: bool, at: Moment) -> Self {
+    pub fn new(channel: Channel, sizes: bool, at: Moment) -> Self {
         Self {
             channel,
             detector: Detector::opening(),
-            guest,
             sizes,
             painted: false,
             stale: false,
@@ -110,67 +102,50 @@ impl Stream {
     }
 
     /// The last moment at which nothing was missing yet for certain.
-    fn whole_until(&self) -> Moment {
+    pub fn whole_until(&self) -> Moment {
         self.held_up
             .map_or(self.heard, |(from, _)| from.min(self.heard))
     }
-}
-
-/// An interruption that has not been accounted for yet.
-pub(super) struct Lost {
-    pub cause: GapCause,
-    pub from: Moment,
-    /// What was recorded last; `None` when nothing was.
-    pub tail: Option<Tail>,
-}
-
-/// Line feeds seen, to hold against the core's own count.
-#[derive(Default)]
-pub(super) struct Count {
-    /// At most so many: in text that came back from history a wrapped row
-    /// counts as one.
-    pub most: u64,
-    /// The count covers the program's whole life, and no loss was declared.
-    pub whole: bool,
-}
-
-/// What a paint means after what was recorded before it.
-struct Account {
-    gap: Option<(GapCause, Moment, Option<u64>)>,
-    reason: PaintReason,
-    /// Rows of its history that are recorded already.
-    known: usize,
-    count: Count,
 }
 
 pub(super) struct Tracked {
     pub uid: TerminalUid,
     pub address: String,
     pub created: Moment,
+    /// Its program, by the core's word.
+    pub pid: Option<u32>,
     pub facts: Facts,
     pub size: (u16, u16),
     /// The recording knows of this size.
     sized: bool,
     /// The moment of the last event kept.
     pub last: Moment,
-    /// The sink has accepted the first event.
+    /// The sink has said what it knows of it.
     begun: bool,
-    /// Seen from its first moment, so that nothing came before.
-    prompt: Option<Moment>,
+    /// Nothing is recorded yet, not even that it exists.
+    pub fresh: bool,
+    /// Its program was started in front of the recorder, not before this, and
+    /// nothing has gone wrong since.
+    pub prompt: Option<Moment>,
     /// The recorded screen; `None` until something was drawn.
     pub screen: Option<Screen>,
-    /// The recording says what the program showed, or that nobody knows.
-    pub shown: bool,
     pub main: Option<Stream>,
     pub second: Option<Second>,
+    /// No viewer may join it now, so there is no stream.
+    pub aside: Option<Aside>,
     /// A stream was asked for and not answered yet.
-    asked: Option<Instant>,
+    pub asked: Option<Instant>,
     history: usize,
     /// When to ask for a stream again.
     reopen: Option<Instant>,
     /// When history was last asked for because something was lost.
     again: Option<Instant>,
+    /// What may be missing up to now. Open from the start until the first
+    /// drawing, and while it is open only its gap may be recorded: a recorder
+    /// that dies then leaves a recording that ends before the interruption.
     pub lost: Option<Lost>,
+    /// Events that came meanwhile.
+    pub later: Vec<Event>,
     pub count: Count,
     /// How the program ended, and whether that is the terminal's end too.
     pub end: Option<(End, bool)>,
@@ -192,9 +167,11 @@ pub(super) struct Tracked {
     pub checked: Instant,
     /// No second stream before this.
     pub paused: Option<Instant>,
-    /// The size changed while this core ran, so whoever set it leads or has left
-    /// it at the headless size: an observer moves nothing any more.
-    pub led: bool,
+    /// When it was last said that no comparison comes about.
+    pub told: Instant,
+    /// When this core last changed its size: whoever set it leads, or has left
+    /// it at the headless size.
+    pub led: Option<Moment>,
 }
 
 impl Tracked {
@@ -206,21 +183,24 @@ impl Tracked {
             uid,
             address: record.address.clone(),
             created,
+            pid: None,
             size: (record.cols, record.rows),
             sized: false,
             facts: Facts::new(record),
             last: Moment(0),
             begun: false,
+            fresh: false,
             prompt: prompt.then_some(created),
             screen: None,
-            shown: false,
             main: None,
             second: None,
+            aside: None,
             asked: None,
             history: 0,
             reopen: None,
             again: None,
             lost: None,
+            later: Vec::new(),
             count: Count::default(),
             end: None,
             rest: Rest::Unread,
@@ -233,7 +213,8 @@ impl Tracked {
             verified: created,
             checked: Instant::now(),
             paused: None,
-            led: false,
+            told: Instant::now(),
+            led: None,
         }
     }
 
@@ -251,24 +232,35 @@ impl Tracked {
                 return true;
             }
         };
-        if let Some(known) = known {
-            self.resume(known, desk.shared.booted);
-        } else if self.prompt.is_none() {
-            self.lost = Some(Lost {
-                cause: GapCause::BeforeRecording,
-                from: self.created,
-                tail: None,
-            });
+        self.begun = true;
+        match known {
+            Some(known) => self.resume(known, desk.shared.booted),
+            None => {
+                self.fresh = true;
+                self.unseen();
+            }
         }
-        let record = self.facts.record.clone();
-        self.begun = self.note(desk, record) && self.put_size(desk);
         true
+    }
+
+    /// Nothing that it showed since the last event is recorded, unless more is
+    /// known of that already.
+    fn unseen(&mut self) {
+        let from = self.last.max(self.created);
+        self.lost.get_or_insert(Lost::unseen(from));
     }
 
     fn resume(&mut self, known: Known, booted: Option<Moment>) {
         self.prompt = None;
         self.facts.forget();
         self.last = known.last.at;
+        let is_blank = |line: &String| line.trim().is_empty();
+        if known.last.seq <= 2 && known.tail.iter().all(is_blank) {
+            // Its recorder died before it had recorded more than that there is
+            // a terminal of this size: its whole past is still open.
+            self.lost = Some(Lost::unseen(self.created));
+            return;
+        }
         let from = known.at.max(known.last.at);
         let mut text = Text::default();
         for line in &known.tail {
@@ -288,11 +280,25 @@ impl Tracked {
             },
             from,
             tail: Some(tail),
+            drawn: None,
         });
     }
 
-    /// Gives an event to the sink. False when it was not kept.
+    /// Records an event, now or behind the interruption that is open. False
+    /// when it was not kept.
     pub fn put(&mut self, desk: &mut Desk<'_>, event: Event) -> bool {
+        if self.lost.is_none() || self.refused.is_some() {
+            return self.write(desk, event);
+        }
+        if self.later.len() >= LATER && !self.so_far(desk, None) {
+            return false;
+        }
+        self.later.push(event);
+        true
+    }
+
+    /// Gives an event to the sink. False when it was not kept.
+    pub fn write(&mut self, desk: &mut Desk<'_>, event: Event) -> bool {
         if self.refused.is_some() {
             return false;
         }
@@ -308,7 +314,7 @@ impl Tracked {
     }
 
     pub fn gap(&mut self, desk: &mut Desk<'_>, gap: Gap) -> bool {
-        let kept = self.put(desk, Event::Gap(gap));
+        let kept = self.write(desk, Event::Gap(gap));
         if kept {
             desk.count(|c| {
                 if gap.lines == Some(0) {
@@ -325,10 +331,13 @@ impl Tracked {
     /// keeps on doing until then is an interruption like any other.
     fn refuse(&mut self, desk: &mut Desk<'_>) {
         self.lose(GapCause::StorageFull, self.last.max(self.created));
+        self.prompt = None;
+        self.later.clear();
         if let Some(main) = self.main.take() {
-            desk.leave(main.channel);
+            self.leave(desk, main.channel);
         }
         self.drop_second(desk);
+        self.aside = None;
         // Of a program that has ended the rest is read once more, and of what
         // else is known nobody can say any more what the recording has.
         self.rest = Rest::Unread;
@@ -349,7 +358,26 @@ impl Tracked {
     pub fn lose(&mut self, cause: GapCause, from: Moment) {
         if self.lost.is_none() {
             let tail = self.screen.as_mut().map(Screen::tail);
-            self.lost = Some(Lost { cause, from, tail });
+            self.lost = Some(Lost {
+                cause,
+                from,
+                tail,
+                drawn: None,
+            });
+        }
+    }
+
+    /// Whether a viewer may join and leave it without moving anything.
+    pub fn may_watch(&self, core: &Core) -> bool {
+        core.may_watch(self.size, self.led.or_else(|| core.made(self.created)))
+    }
+
+    /// Gives up a stream. Where that would resize the terminal, because the
+    /// owner has changed the headless size meanwhile, it stays open unheard.
+    pub fn leave(&self, desk: &Desk<'_>, channel: Channel) {
+        if let Some(core) = desk.core.filter(|core| self.may_watch(core)) {
+            // An error means that the connection has ended, and the stream with it.
+            let _ = core.link.leave(channel);
         }
     }
 
@@ -367,18 +395,20 @@ impl Tracked {
         self.asked = Some(Instant::now());
     }
 
-    /// Asks for a stream to record from.
+    /// Asks for a stream to record from, or for no more than its text.
     pub fn open(&mut self, desk: &mut Desk<'_>) {
         self.reopen = None;
         let Some(core) = desk.core.filter(|_| self.runs()) else {
             return;
         };
+        self.unseen();
+        if !self.may_watch(core) {
+            self.stay_aside();
+            return;
+        }
+        self.aside = None;
         let history = HISTORY[self.history.min(HISTORY.len() - 1)];
-        let seat = self.seat(core);
-        if core
-            .attach(&self.address, seat, history, Opening::Again)
-            .is_ok()
-        {
+        if core.attach(&self.address, history, Opening::Again).is_ok() {
             self.asked = Some(Instant::now());
         }
     }
@@ -387,7 +417,6 @@ impl Tracked {
         &mut self,
         desk: &mut Desk<'_>,
         generation: u32,
-        guest: bool,
         result: Result<Box<Attached>, Refusal>,
     ) {
         self.asked = None;
@@ -398,17 +427,18 @@ impl Tracked {
                     number: attached.channel,
                 };
                 if let Some(old) = self.main.take() {
-                    desk.leave(old.channel);
+                    self.leave(desk, old.channel);
                     if old.painted && !old.stale {
                         // Asked for twice. The history joins the two.
                         self.lose(GapCause::LinkLost, old.heard);
                     }
                 }
                 if self.refused.is_some() {
-                    desk.leave(channel);
+                    self.leave(desk, channel);
                     return;
                 }
-                let stream = Stream::new(channel, guest, attached.size_control, desk.at);
+                self.aside = None;
+                let stream = Stream::new(channel, attached.size_control, desk.at);
                 self.main = Some(stream);
                 self.resize(desk, attached.terminal.cols, attached.terminal.rows);
                 self.know(desk, &attached.terminal);
@@ -451,9 +481,7 @@ impl Tracked {
             None => Some(Instant::now()),
             since => since,
         };
-        if let Some(second) = &mut self.second {
-            second.beside(bytes);
-        }
+        self.beside(desk, bytes);
         self.pieces(desk, pieces);
         if let Some(main) = &mut self.main {
             main.heard = desk.at;
@@ -469,7 +497,7 @@ impl Tracked {
                 Piece::Output(bytes) if main.painted => self.output(desk, bytes),
                 // Without a first paint there is nothing to draw on.
                 Piece::Output(_) => {}
-                Piece::Paint(paint) if main.painted => self.behind(desk, &paint),
+                Piece::Paint(paint) if main.painted => self.behind(desk, paint),
                 Piece::Paint(paint) => self.settle(desk, &paint),
                 Piece::Unpainted => self.unpainted(desk),
                 Piece::LatePaint => {
@@ -482,9 +510,13 @@ impl Tracked {
     }
 
     fn output(&mut self, desk: &mut Desk<'_>, bytes: Vec<u8>) {
+        if self.lost.is_some() {
+            // Output is never held back.
+            self.declare(desk);
+        }
         // First the sink, then the screen: after a refusal the screen is what
         // was recorded.
-        if !self.put(desk, Event::Output(bytes.clone())) {
+        if !self.write(desk, Event::Output(bytes.clone())) {
             return;
         }
         self.count.most += bytes.iter().filter(|byte| **byte == b'\n').count() as u64;
@@ -496,6 +528,8 @@ impl Tracked {
 
     /// The first paint was larger than the core keeps for a viewer.
     fn unpainted(&mut self, desk: &mut Desk<'_>) {
+        // Whatever comes instead of it has less than there was.
+        self.prompt = None;
         if self.history + 1 < HISTORY.len() {
             self.history += 1;
             self.replace(desk);
@@ -505,21 +539,25 @@ impl Tracked {
         }
     }
 
-    /// The core dropped or withheld output and drew the screen instead. With
-    /// history it may still turn out that nothing is missing.
-    fn behind(&mut self, desk: &mut Desk<'_>, paint: &[u8]) {
+    /// The core dropped or withheld output and drew the screen instead. History
+    /// may bring back some of it. What was drawn is kept until then: it may be
+    /// the program's own doing, and history has nothing of it.
+    fn behind(&mut self, desk: &mut Desk<'_>, paint: Vec<u8>) {
         let from = self.main.as_ref().map_or(desk.at, Stream::whole_until);
         self.lose(GapCause::FellBehind, from);
         self.drop_second(desk);
         let mut drawn = Screen::new(self.size.0, self.size.1);
-        drawn.feed(paint);
+        drawn.feed(&paint);
         // The core has no history for a full screen, and asking costs it time.
         let asks = !drawn.is_full_screen() && self.again.is_none_or(|at| at.elapsed() > AGAIN);
-        if asks && desk.core.is_some() {
+        if asks && desk.core.is_some_and(|core| self.may_watch(core)) {
             self.again = Some(Instant::now());
+            if let Some(lost) = &mut self.lost {
+                lost.drawn = Some(paint);
+            }
             self.replace(desk);
         } else {
-            self.settle(desk, paint);
+            self.settle(desk, &paint);
         }
     }
 
@@ -532,116 +570,23 @@ impl Tracked {
         self.open(desk);
     }
 
-    /// The core's drawing takes the place of the screen. What was lost before
-    /// it is accounted for here.
-    fn settle(&mut self, desk: &mut Desk<'_>, paint: &[u8]) {
-        let mut screen = Screen::new(self.size.0, self.size.1);
-        screen.feed(paint);
-        let drawing = Drawing::read(paint);
-        let account = self.account(desk, &mut screen, &drawing, !paint.is_empty());
-        let to = desk.at;
-        let gap = account.gap.map(|(cause, from, lines)| Gap {
-            cause,
-            from: from.min(to),
-            to,
-            lines,
-        });
-        let paint = Event::Paint {
-            reason: account.reason,
-            bytes: drawing.without(account.known),
-        };
-        let lost = self.lost.take();
-        if !(gap.is_none_or(|gap| self.gap(desk, gap))
-            && self.put_size(desk)
-            && self.put(desk, paint))
-        {
-            // The refusal has opened an interruption; an older one covers it.
-            self.lost = lost.or(self.lost.take());
-            return;
-        }
+    /// A paint is on record: the stream goes on from it.
+    pub fn is_painted(&mut self, count: Count) {
         if let Some(main) = &mut self.main {
             main.painted = true;
         }
-        self.count = account.count;
+        self.count = count;
         self.patience = REFUSED;
         self.prompt = None;
-        self.redrawn(screen, to);
     }
 
     /// The recorded screen is the one the core drew at `at`.
     pub fn redrawn(&mut self, screen: Screen, at: Moment) {
         self.screen = Some(screen);
-        self.shown = true;
         self.touched = false;
         self.resized = false;
         self.verified = at;
         self.checked = Instant::now();
-    }
-
-    /// Weighs a paint against what was recorded before it.
-    fn account(
-        &self,
-        desk: &Desk<'_>,
-        screen: &mut Screen,
-        drawing: &Drawing<'_>,
-        drawn: bool,
-    ) -> Account {
-        // Rows above the cursor have ended, each in a line feed or in a wrap.
-        let ended = drawing.history() + screen.cursor();
-        // A full screen hides what is behind it.
-        let shows_all = drawn && !screen.is_full_screen();
-        match &self.lost {
-            None => {
-                // Seen from the start: only rows that left the history are gone.
-                let sure = desk.core.map_or(0, |c| c.settings().sure_rows(self.size.0));
-                let whole = shows_all && drawing.history() < sure.max(1);
-                let from = self.prompt.unwrap_or(self.created);
-                Account {
-                    gap: (!whole).then_some((GapCause::BeforeRecording, from, None)),
-                    reason: PaintReason::Attached,
-                    known: 0,
-                    count: Count {
-                        most: ended as u64,
-                        whole,
-                    },
-                }
-            }
-            Some(Lost {
-                cause,
-                from,
-                tail: None,
-            }) => Account {
-                gap: Some((*cause, *from, None)),
-                reason: PaintReason::Attached,
-                known: 0,
-                count: Count::default(),
-            },
-            Some(Lost {
-                cause,
-                from,
-                tail: Some(tail),
-            }) => {
-                let mut theirs = Text::default();
-                (0..drawing.history()).for_each(|row| theirs.row(&drawing.row(row)));
-                screen.draw(&mut theirs);
-                let found = tail.find(&theirs, desk.at.since(*from) < BRIEF);
-                let proven = found.proven && shows_all;
-                let new = ended.saturating_sub(found.last + tail.below);
-                Account {
-                    gap: Some((*cause, *from, proven.then_some(0))),
-                    reason: match (*cause == GapCause::FellBehind, proven) {
-                        (true, true) => PaintReason::Redrawn,
-                        (true, false) => PaintReason::FellBehind,
-                        (false, _) => PaintReason::AttachedAgain,
-                    },
-                    known: found.known.min(drawing.history()),
-                    count: Count {
-                        most: self.count.most + new as u64,
-                        whole: self.count.whole && proven,
-                    },
-                }
-            }
-        }
     }
 
     pub fn resize(&mut self, desk: &mut Desk<'_>, cols: u16, rows: u16) {
@@ -651,7 +596,9 @@ impl Tracked {
         self.size = (cols, rows);
         self.sized = false;
         self.drop_second(desk);
-        if self.put_size(desk)
+        // Behind an interruption the size comes with the next drawing.
+        if self.lost.is_none()
+            && self.put_size(desk)
             && let Some(screen) = &mut self.screen
         {
             screen.resize(cols, rows);
@@ -663,12 +610,13 @@ impl Tracked {
     /// Records the size unless the recording has it. False when it was not kept.
     pub fn put_size(&mut self, desk: &mut Desk<'_>) -> bool {
         let (cols, rows) = self.size;
-        self.sized = self.sized || self.put(desk, Event::Size { cols, rows });
+        self.sized = self.sized || self.write(desk, Event::Size { cols, rows });
         self.sized
     }
 
-    /// A kept terminal has a new program on a new screen.
-    pub fn restarted(&mut self, desk: &mut Desk<'_>, listed: &wire::Terminal) {
+    /// A kept terminal has a new program on a new screen. When that started the
+    /// core does not say; its device may.
+    pub fn restarted(&mut self, desk: &mut Desk<'_>, listed: &wire::Terminal, cause: GapCause) {
         self.conclude(desk);
         if self.lost.is_some() {
             self.declare(desk);
@@ -678,10 +626,13 @@ impl Tracked {
         self.over = false;
         self.main = None;
         self.screen = None;
-        self.shown = false;
-        self.prompt = Some(desk.at);
+        // Of one that started unseen nobody knows whether it is the next one.
+        self.prompt = (cause == GapCause::BeforeRecording).then_some(Moment(0));
+        self.lost = Some(Lost {
+            cause,
+            ..Lost::unseen(self.last.max(self.created))
+        });
         self.know(desk, listed);
-        self.expect();
     }
 
     pub fn closed(&mut self, desk: &mut Desk<'_>, channel: Channel, end: Option<End>) {
@@ -697,7 +648,7 @@ impl Tracked {
             return;
         }
         self.flush(desk);
-        let painted = self.main.take().is_some_and(|main| main.painted);
+        self.main = None;
         self.drop_second(desk);
         match end {
             Some(end) => {
@@ -710,18 +661,6 @@ impl Tracked {
                 self.reopen = Some(Instant::now() + AGAIN);
             }
         }
-        if !painted && self.lost.is_none() && !self.shown {
-            self.unseen();
-        }
-    }
-
-    /// Nothing of it was seen while it ran.
-    pub fn unseen(&mut self) {
-        self.lost = Some(Lost {
-            cause: GapCause::BeforeRecording,
-            from: self.created,
-            tail: None,
-        });
     }
 
     /// A core lists it after a connection was made, or after it dropped events.
@@ -730,20 +669,10 @@ impl Tracked {
         if listed.has_program() {
             if self.over || self.end.is_some() {
                 // It got a new program while nobody listened.
-                self.restarted(desk, listed);
-                let from = self.last;
-                self.lost.get_or_insert(Lost {
-                    cause: GapCause::LinkLost,
-                    from,
-                    tail: None,
-                });
+                self.restarted(desk, listed, GapCause::LinkLost);
             }
             self.know(desk, listed);
-            if asked {
-                self.expect();
-            } else if self.main.is_none() && !self.is_asking() {
-                self.open(desk);
-            }
+            self.sit_down(desk, listed, asked);
         } else if !self.over && self.end.is_none() {
             let end = End {
                 exit_code: listed.exit_code,
@@ -753,6 +682,16 @@ impl Tracked {
             };
             self.end = Some((end, !listed.is_live()));
             self.advance(desk);
+        }
+    }
+
+    /// Joins it, unless the reader has done so. `asked`: it was told of
+    /// terminals like this one and asks for the streams it may have.
+    pub fn sit_down(&mut self, desk: &mut Desk<'_>, listed: &wire::Terminal, asked: bool) {
+        if asked && desk.core.is_some_and(|core| core.welcomes(listed)) {
+            self.expect();
+        } else if self.main.is_none() && !self.is_asking() {
+            self.open(desk);
         }
     }
 
@@ -768,11 +707,12 @@ impl Tracked {
         self.pieces(desk, pieces);
     }
 
-    /// The reader's queue was full and the stream is closed.
+    /// The reader's queue was full, and the rest of the stream is not kept.
     pub fn dropped(&mut self, desk: &mut Desk<'_>, channel: Channel) {
         if self.second.as_ref().is_some_and(|s| s.is_on(channel)) {
-            self.second = None;
+            self.drop_second(desk);
         } else if let Some(main) = self.main.take_if(|main| main.channel == channel) {
+            self.leave(desk, main.channel);
             self.lose(GapCause::FellBehind, main.heard);
             self.drop_second(desk);
             self.again = Some(Instant::now());
@@ -786,20 +726,16 @@ impl Tracked {
         self.second = None;
         self.reopen = None;
         self.rest.interrupt();
-        let asked = self.asked.take().is_some();
-        let main = self.main.take();
-        if main.is_none() && !asked {
-            return;
-        }
-        if self.screen.is_some() {
+        self.aside = None;
+        self.asked = None;
+        if self.main.take().is_some() {
             self.lose(GapCause::LinkLost, heard.max(self.last));
-        } else if self.lost.is_none() {
-            self.unseen();
         }
     }
 
     /// The core that is there now is not the one the connection was to.
     pub fn core_restarted(&mut self) {
+        self.led = None;
         if let Some(lost) = &mut self.lost
             && lost.cause == GapCause::LinkLost
         {
@@ -807,8 +743,9 @@ impl Tracked {
         }
     }
 
-    /// What time alone brings about. `idle`: nothing waits in the queue.
-    pub fn tick(&mut self, desk: &mut Desk<'_>, idle: bool) {
+    /// What time alone brings about. `waits`: output of a stream is still in the
+    /// queue. `late`: so much is in it that an answer may be, too.
+    pub fn tick(&mut self, desk: &mut Desk<'_>, waits: &dyn Fn(Channel) -> bool, late: bool) {
         if self.refused.is_some_and(|until| until <= Instant::now()) {
             self.refused = None;
             if self.begun || self.begin(desk) {
@@ -819,7 +756,7 @@ impl Tracked {
             return;
         }
         if self.reopen.is_some_and(|at| at <= Instant::now())
-            || (idle && self.asked.is_some_and(|at| at.elapsed() > UNANSWERED))
+            || (!late && self.asked.is_some_and(|at| at.elapsed() > UNANSWERED))
         {
             self.open(desk);
         }
@@ -832,9 +769,8 @@ impl Tracked {
             Some(main) if !main.stale && main.arrived.elapsed() > STUCK => self.unpainted(desk),
             _ => {}
         }
-        if idle {
-            self.second_tick(desk);
-        }
+        self.aside_tick(desk);
+        self.second_tick(desk, waits);
         self.advance(desk);
     }
 
@@ -846,13 +782,5 @@ impl Tracked {
                 .main
                 .as_ref()
                 .is_some_and(|main| main.holding.is_some())
-    }
-
-    pub fn seat(&self, core: &Core) -> Seat {
-        if self.led {
-            Seat::Observer
-        } else {
-            core.seat(self.size.0, self.size.1, self.created)
-        }
     }
 }

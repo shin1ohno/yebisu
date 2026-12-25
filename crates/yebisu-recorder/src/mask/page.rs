@@ -78,6 +78,11 @@ pub(super) fn fingerprint(cells: &[Cell], blanks: bool) -> Option<(u64, u64)> {
             continue;
         }
         let Some(origin) = tap::origin(cell) else {
+            // The run ends here. Without its length the row would look judged
+            // when it grows up to text that stands further to the right.
+            if expected != NOWHERE {
+                hash = mix(hash, expected);
+            }
             expected = NOWHERE;
             continue;
         };
@@ -105,6 +110,18 @@ pub(super) fn wraps(cells: &[Cell]) -> bool {
         .is_some_and(|cell| cell.flags.contains(Flags::WRAPLINE))
 }
 
+/// Whether nothing is shown on a row.
+pub(super) fn is_empty(cells: &[Cell]) -> bool {
+    cells.iter().all(is_blank)
+}
+
+/// Characters that nobody sees. One inside a value must not part it.
+fn is_invisible(character: char) -> bool {
+    matches!(character,
+        '\u{ad}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}'
+        | '\u{2060}'..='\u{206f}' | '\u{feff}')
+}
+
 /// Where a row ends; with `blanks`, printed ones at its end count.
 fn content_end(cells: &[Cell], blanks: bool) -> usize {
     if wraps(cells) {
@@ -119,6 +136,12 @@ fn content_end(cells: &[Cell], blanks: bool) -> usize {
 /// Characters that frame text; a value broken inside a box has them on both
 /// sides of every piece.
 pub(super) fn is_frame(character: char) -> bool {
+    character == '|' || is_drawn_frame(character)
+}
+
+/// Frames that are nothing else. The ASCII bar is also a pipe, and a sign in
+/// passwords.
+pub(super) fn is_drawn_frame(character: char) -> bool {
     matches!(
         character,
         '│' | '┃'
@@ -135,7 +158,6 @@ pub(super) fn is_frame(character: char) -> bool {
             | '▌'
             | '▐'
             | '▕'
-            | '|'
     )
 }
 
@@ -207,7 +229,7 @@ impl Page {
         let mut expected = None;
         let mut blocks = 0;
         for cell in cells {
-            if is_spacer(cell) {
+            if is_spacer(cell) || is_invisible(cell.c) {
                 continue;
             }
             let origin = tap::origin(cell);
@@ -269,7 +291,8 @@ impl Page {
     }
 
     fn push_part(&mut self, text: &str, origin: u64) {
-        let simple = |c: char| c != '\t' && (c.is_ascii() || c.width() != Some(0));
+        let simple =
+            |c: char| c != '\t' && (c.is_ascii() || (c.width() != Some(0) && !is_invisible(c)));
         let mut at = 0;
         while let Some(rest) = text.get(at..).filter(|rest| !rest.is_empty()) {
             let end = rest.find(|c| !simple(c)).unwrap_or(rest.len());
@@ -317,10 +340,19 @@ impl Page {
     /// Adds a text whose bytes lie in one piece from `origin` on.
     pub fn push_text(&mut self, text: &str, origin: u64) {
         let start = self.text.len();
-        if !text.is_empty() {
-            self.widen(origin, origin + text.len() as u64);
-            self.runs.push(Run { at: start, origin });
-            self.text.push_str(text);
+        let mut from = 0;
+        for part in text.split(is_invisible) {
+            let at = origin + from as u64;
+            if !part.is_empty() {
+                self.widen(at, at + part.len() as u64);
+                self.runs.push(Run {
+                    at: self.text.len(),
+                    origin: at,
+                });
+                self.text.push_str(part);
+            }
+            from += part.len();
+            from += text[from..].chars().next().map_or(0, char::len_utf8);
         }
         self.rows.push(Row {
             start,
@@ -328,6 +360,22 @@ impl Page {
             wraps: false,
             blocks: false,
         });
+    }
+
+    /// Adds ASCII that goes on in the last row.
+    pub fn go_on(&mut self, text: &str, origin: u64) {
+        if text.is_empty() {
+            return;
+        }
+        self.widen(origin, origin + text.len() as u64);
+        self.runs.push(Run {
+            at: self.text.len(),
+            origin,
+        });
+        self.text.push_str(text);
+        if let Some(row) = self.rows.last_mut() {
+            row.end = self.text.len();
+        }
     }
 
     /// Adds `rows` of another page.

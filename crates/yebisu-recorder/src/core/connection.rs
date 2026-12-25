@@ -282,10 +282,8 @@ impl Open<'_> {
             counters
                 .dropped
                 .fetch_add(u64::from(len), Ordering::Relaxed);
+            // The worker leaves it, if that moves nothing.
             self.dropped.insert(number);
-            if let Some(link) = self.link() {
-                link.leave(channel)?;
-            }
             self.push(
                 Item::Dropped {
                     at: self.at,
@@ -376,11 +374,10 @@ impl Open<'_> {
 
     fn attach(&self, core: &Core, terminal: &Terminal) -> Result<()> {
         let record = terminal.record(&core.session.name, &core.id);
-        if !(self.reader.shared.wanted)(&record) {
+        if !(self.reader.shared.wanted)(&record) || !core.welcomes(terminal) {
             return Ok(());
         }
-        let seat = core.seat(terminal.cols, terminal.rows, terminal.created());
-        core.attach(&terminal.address, seat, ALL_HISTORY, Opening::First)
+        core.attach(&terminal.address, ALL_HISTORY, Opening::First)
     }
 
     fn answer(&mut self, message: &[u8]) -> Result<()> {
@@ -433,17 +430,12 @@ impl Open<'_> {
                     self.attach(&core, terminal)?;
                 }
             }
-            Ask::Attach {
-                address,
-                opening,
-                guest,
-            } => {
+            Ask::Attach { address, opening } => {
                 let result = read(result, "attach")?;
                 let item = Item::Attached {
                     at,
                     address,
                     opening,
-                    guest,
                     result,
                 };
                 self.push(item, message.len())?;

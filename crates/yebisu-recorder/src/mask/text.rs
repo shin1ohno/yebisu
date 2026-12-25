@@ -3,6 +3,7 @@
 use super::{
     held::substitute,
     judge::{Verdict, judge},
+    keys::Before,
     page::Page,
     rules::Rules,
     scan::Scanner,
@@ -19,10 +20,16 @@ impl Rules {
         let mut page = Page::default();
         let mut offset = 0;
         for line in text.split_inclusive('\n') {
-            page.push_text(line.trim_end_matches(['\n', '\r']), offset);
+            let shown = line.trim_end_matches(['\n', '\r']);
+            if shown.contains('\x1b') {
+                // Colours are no part of a value.
+                page.push_line(shown, offset, true);
+            } else {
+                page.push_text(shown, offset);
+            }
             offset += line.len() as u64;
         }
-        let Verdict { finds, .. } = judge(&page, self, &Scanner::default(), false);
+        let Verdict { finds, .. } = judge(&page, self, &Scanner::default(), &Before::default());
         if finds.is_empty() {
             return text.to_owned();
         }

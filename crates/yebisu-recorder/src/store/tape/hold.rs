@@ -32,6 +32,14 @@ impl Hold {
         }
     }
 
+    pub fn is_awake(&self) -> bool {
+        self.shown.is_awake()
+    }
+
+    pub fn rest(&mut self) {
+        self.shown.rest();
+    }
+
     /// What changed meanwhile and still holds. After an exclusion that is only
     /// what says nothing about the excluded place; the rest follows when it
     /// changes again.
@@ -61,6 +69,8 @@ impl Hold {
 
 impl Tape {
     pub fn pause(&mut self, cx: &Shared, now: Moment) -> Result<()> {
+        // A clock that was set back is behind the recording.
+        let now = now.max(self.cursor().at);
         if self.meta.paused.is_none() {
             self.hold(cx, now);
             self.meta.paused = self.hold.as_ref().map(|hold| hold.since);
@@ -75,6 +85,7 @@ impl Tape {
     }
 
     pub fn resume(&mut self, cx: &Shared, now: Moment) -> Result<()> {
+        let now = now.max(self.cursor().at);
         if self.meta.paused.take().is_some() {
             self.meta_stale = true;
             self.unhold(cx, now);

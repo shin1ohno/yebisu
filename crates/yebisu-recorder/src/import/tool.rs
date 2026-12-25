@@ -30,9 +30,11 @@ pub(super) fn input_beside_command(raw: &Raw, out: &mut Out<'_>) {
     });
 }
 
-/// Characters of a name that are written before a value. The rules look no
-/// further back.
+/// Characters of a name that are written before a value, and of its last word:
+/// the rules on names look at no more than 40 around the word that says it is a
+/// secret, and know no longer one.
 const MAX_NAME: usize = 128;
+const MAX_WORD: usize = 40;
 /// Shorter values are no secrets, for any rule.
 const SHORT: usize = 4;
 
@@ -50,7 +52,12 @@ struct Input<'i, 'o> {
 
 impl Input<'_, '_> {
     fn name(&mut self, name: &str, raw: &Raw, depth: usize) {
-        let start = name.char_indices().rev().nth(MAX_NAME - 1);
+        let mut limit = MAX_NAME;
+        let word = name.rsplit(char::is_whitespace).next().unwrap_or(name);
+        if word.chars().nth(MAX_WORD).is_some() {
+            limit = MAX_WORD;
+        }
+        let start = name.char_indices().rev().nth(limit - 1);
         let start = start.map_or(0, |(at, _)| at);
         if start > 0 {
             // Too long for a name: it is a text of its own, and its end is what
@@ -78,25 +85,24 @@ impl Input<'_, '_> {
             });
             return;
         }
-        let string = inside(raw);
-        let Some(prefix) = self.prefix(name, string.unwrap_or(text)) else {
-            self.out.left_out = true;
-            return;
+        let (Name::First(own) | Name::Again(own)) = name;
+        let is_said = !own.is_empty() && !is_plain(own) && !matches!(text, "null" | "[]");
+        let (value, length) = match inside(raw) {
+            Some(string) => (Text::escaped(string), string.len()),
+            None if nested => (Text::escaped(text), text.len()),
+            None if is_said => (Text::plain(text), text.len()),
+            None => return,
         };
-        if let Some(string) = string {
-            self.say(&prefix, Text::escaped(string));
-        } else if nested {
-            self.say(&prefix, Text::escaped(text));
-        } else if matches!(name, Name::First(name) | Name::Again(name) if !name.is_empty() && !is_plain(name))
-            && !matches!(text, "null" | "[]")
-        {
-            self.say(&prefix, Text::plain(text));
+        if let Some(prefix) = self.prefix(name, &value, length) {
+            self.say(&prefix, value);
+        } else {
+            self.out.left_out = true;
         }
     }
 
     /// What stands before a value, or `None` when the value has to be left out:
-    /// its name says that it is a secret, and there is no more room for names.
-    fn prefix(&mut self, name: Name<'_>, value: &str) -> Option<String> {
+    /// only its name says that it is a secret, and there is no more room for names.
+    fn prefix(&mut self, name: Name<'_>, value: &Text<'_>, length: usize) -> Option<String> {
         let (Name::First(text) | Name::Again(text)) = name;
         if text.is_empty() || is_plain(text) {
             return Some(String::new());
@@ -109,8 +115,8 @@ impl Input<'_, '_> {
             self.out.spare = spare;
             return Some(prefix);
         }
-        let is_harmless = value.len() < SHORT || self.out.is_harmless(&prefix);
-        is_harmless.then(String::new)
+        let can_stand_alone = length < SHORT || !self.out.needs_name(&prefix, value.clone());
+        can_stand_alone.then(String::new)
     }
 
     fn say(&mut self, prefix: &str, text: Text<'_>) {

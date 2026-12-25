@@ -4,19 +4,22 @@
 
 use super::{
     agent::Agents,
-    api::{AgentInfo, Api, Reply, Revision, View},
+    api::{self, AgentInfo, Api, PaneInfo, Reply, Revision, View},
     error::{Error, Result},
     find::Found,
     held::{self, Held},
+    lifecycle::{Lifecycle, News},
+    pane::{Doubt, Step},
     read::{Look, Seen},
     tape::Tape,
 };
 use crate::capture::Wanted;
 use std::{
-    collections::BTreeMap,
+    cmp::Reverse,
+    collections::{BTreeMap, VecDeque},
     time::{Duration, Instant},
 };
-use yebisu_recall::model::{Event, HostId, Moment};
+use yebisu_recall::model::{Event, GapCause, HostId, Moment, Status};
 
 /// How often the panes and agents are listed when nothing changes.
 const LIST_EVERY: Duration = Duration::from_millis(500);
@@ -33,6 +36,18 @@ const LONGEST_PAUSE: Duration = Duration::from_secs(2);
 /// Work of the server that may be saved up, so that a burst is followed at
 /// full speed: half a minute at the default share.
 const SAVED: Duration = Duration::from_secs(2);
+/// The part of that work that goes into reading whole histories again, to see
+/// whether they are still the recorded ones; and how much of it is saved up.
+const AUDITS: u32 = 6;
+const AUDITS_SAVED: Duration = Duration::from_millis(200);
+/// A history that only might have changed is read again this often, in
+/// milliseconds; one that most likely did, as soon as the budget allows.
+const AUDIT_EVERY: u64 = 10_000;
+/// The last looks when the recorder stops: all of them, and each answer.
+const LAST_LOOKS: Duration = Duration::from_millis(2500);
+const LAST_ANSWER: Duration = Duration::from_millis(800);
+/// Panes that were made and not listed yet.
+const MAX_BORN: usize = 1024;
 
 /// How a server is watched.
 #[derive(Debug, Clone, Copy)]
@@ -62,10 +77,22 @@ struct Planned<'a> {
     revision: u64,
     /// Reads of the program's output since the last look, as far as known.
     reads: u64,
+    /// Reads the whole history.
+    audit: bool,
 }
 
-/// Panes to look at: when their revision was asked for, and what it was.
-pub(super) type Changed = BTreeMap<String, (Moment, u64)>;
+/// A pane to look at.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Change {
+    /// When its revision was asked for, and what it was.
+    pub asked: Moment,
+    pub revision: u64,
+    /// Nothing changed since the last look, but that one left a doubt.
+    pub still: bool,
+}
+
+/// Panes to look at, by terminal.
+pub(super) type Changed = BTreeMap<String, Change>;
 
 pub struct Session {
     pub(super) host: HostId,
@@ -83,6 +110,11 @@ pub struct Session {
     /// its start.
     pub(super) listed: Option<Moment>,
     pub(super) list_due: Instant,
+    lifecycle: Lifecycle,
+    /// Panes that the server said it made since the last list.
+    pub(super) born: Vec<PaneInfo>,
+    /// Terminals that ended lately: word of their birth may still come.
+    pub(super) past: VecDeque<String>,
     pace: Pace,
     /// When this round began: the next looks are planned from here, so that
     /// the time a round takes does not add up.
@@ -90,6 +122,9 @@ pub struct Session {
     /// Work the server may still be given, and the work it was given too much.
     credit: Duration,
     debt: Duration,
+    audits: Duration,
+    /// Nothing is asked after this moment.
+    until: Option<Instant>,
     /// Since when the server refuses connections.
     silent: Option<Instant>,
     /// Rounds that failed one after the other.
@@ -115,10 +150,15 @@ impl Session {
             names_due: now,
             listed: None,
             list_due: now,
+            lifecycle: Lifecycle::new(now),
+            born: Vec::new(),
+            past: VecDeque::new(),
             pace,
             round: now,
             credit: SAVED,
             debt: Duration::ZERO,
+            audits: AUDITS_SAVED,
+            until: None,
             silent: None,
             failed: 0,
         }
@@ -134,6 +174,27 @@ impl Session {
 
     pub fn tape(&self) -> &Tape {
         &self.tape
+    }
+
+    /// Whether the server says when it makes a pane, and how often that was
+    /// interrupted: a pane that lived for a moment then may be missing.
+    pub fn follows(&self) -> (bool, u64) {
+        (self.lifecycle.is_open(), self.lifecycle.lost())
+    }
+
+    /// Takes in what the server said it made. True when there is a pane that
+    /// should be looked at now, before it is gone.
+    pub fn is_stirred(&mut self) -> bool {
+        for news in self.lifecycle.read() {
+            match news {
+                News::Workspace(new) => {
+                    self.workspaces.insert(new.workspace_id, new.label);
+                }
+                News::Pane(pane) if self.born.len() < MAX_BORN => self.born.push(*pane),
+                News::Pane(_) => {}
+            }
+        }
+        !self.born.is_empty()
     }
 
     /// One round, and how long to rest after it.
@@ -164,6 +225,7 @@ impl Session {
         let balance = self.credit + earned;
         let due = self.debt + work;
         self.credit = balance.saturating_sub(due).min(SAVED);
+        self.audits = (self.audits + earned / AUDITS).min(AUDITS_SAVED);
         self.debt = due.saturating_sub(balance);
         // The pause that pays the debt off, as far as one pause may.
         let extra = (self.debt * 100 / share).min(LONGEST_PAUSE.saturating_sub(rest));
@@ -187,8 +249,16 @@ impl Session {
     }
 
     fn look(&mut self) -> Result<()> {
+        for held in self.panes.values_mut() {
+            held.take_up(&mut self.tape, self.round);
+        }
+        if self.until.is_none() {
+            // Whatever is made from here on is said, or in the next list.
+            self.lifecycle.listen(&self.api, self.round)?;
+        }
+        let stirred = self.is_stirred();
         let mut changed = self.revisions()?;
-        let all = Instant::now() >= self.list_due;
+        let all = stirred || Instant::now() >= self.list_due;
         if changed.is_empty() && !all {
             return Ok(());
         }
@@ -202,37 +272,63 @@ impl Session {
             self.say_agents(&agents);
             self.list_due = Instant::now() + LIST_EVERY;
         }
+        let looks = self.plan(&list, changed);
+        for some in looks.chunks(AT_ONCE) {
+            if self.until.is_some_and(|until| Instant::now() >= until) {
+                return Err(Error::Slow);
+            }
+            self.read(some)?;
+        }
+        Ok(())
+    }
+
+    /// Which panes to look at, and how closely.
+    fn plan<'a>(&mut self, list: &'a [PaneInfo], mut changed: Changed) -> Vec<Planned<'a>> {
         let mut looks = Vec::new();
-        for info in &list {
+        // Histories in doubt: how much, since when, and which look it is.
+        let mut doubts = Vec::new();
+        for info in list {
             let found = changed.remove(&info.terminal_id);
             // The list may have said that the owner excludes it by now.
             let Some(held) = self.panes.get_mut(&info.terminal_id) else {
                 continue;
             };
-            if !held.is_open(self.round) {
+            let (Some(change), Some(scroll), true) = (found, info.scroll, held.is_open()) else {
                 continue;
+            };
+            let Ok(view) = View::try_from(scroll) else {
+                held.failed(self.round, self.pace.interval);
+                continue;
+            };
+            let read = |last| change.revision.saturating_sub(last).div_ceil(2);
+            let reads = held.revision.map_or(u64::MAX, read);
+            let (doubt, sure) = held.pane.doubt(reads);
+            let old = change.asked.since(sure) >= AUDIT_EVERY;
+            if doubt == Doubt::Likely || doubt == Doubt::Possible && (old || change.still) {
+                let cost = api::work(held.pane.ink());
+                doubts.push((Reverse(doubt), sure, looks.len(), cost));
             }
-            if let (Some((asked, revision)), Some(scroll)) = (found, info.scroll) {
-                let Ok(view) = View::try_from(scroll) else {
-                    held.failed(self.round, self.pace.interval);
-                    continue;
-                };
-                looks.push(Planned {
-                    terminal: &info.terminal_id,
-                    pane_id: &info.pane_id,
-                    view,
-                    asked,
-                    revision,
-                    reads: held
-                        .revision
-                        .map_or(u64::MAX, |last| revision.saturating_sub(last).div_ceil(2)),
-                });
+            let planned = Planned {
+                terminal: &info.terminal_id,
+                pane_id: &info.pane_id,
+                view,
+                asked: change.asked,
+                revision: change.revision,
+                reads,
+                audit: false,
+            };
+            looks.push((planned, change.still));
+        }
+        doubts.sort_unstable();
+        for (_, _, at, cost) in doubts {
+            let may = self.audits >= cost || self.audits == AUDITS_SAVED || self.until.is_some();
+            if may {
+                self.audits = self.audits.saturating_sub(cost);
+                looks[at].0.audit = true;
             }
         }
-        for some in looks.chunks(AT_ONCE) {
-            self.read(some)?;
-        }
-        Ok(())
+        looks.retain(|(planned, still)| planned.audit || !still);
+        looks.into_iter().map(|(planned, _)| planned).collect()
     }
 
     fn say_agents(&mut self, agents: &[AgentInfo]) {
@@ -241,7 +337,12 @@ impl Session {
             let Some(held) = self.panes.get_mut(&terminal) else {
                 continue;
             };
-            if !held.is_open(Instant::now()) || !held.write(&mut self.tape, at, event) {
+            if !held.is_open() {
+                self.agents.forget(&terminal);
+                continue;
+            }
+            let event = hushed(event, held);
+            if !held.write(&mut self.tape, at, event) {
                 self.agents.forget(&terminal);
             }
         }
@@ -257,9 +358,7 @@ impl Session {
         let mut due: Vec<(&String, &mut Held)> = self
             .panes
             .iter_mut()
-            .filter_map(|(terminal, held)| {
-                (soon >= held.due && held.is_open(started)).then_some((terminal, held))
-            })
+            .filter(|(_, held)| soon >= held.due && held.is_open())
             .collect();
         let mut changed = Changed::new();
         for some in due.chunks_mut(AT_ONCE) {
@@ -271,11 +370,16 @@ impl Session {
             for ((terminal, held), reply) in some.iter_mut().zip(replies) {
                 match self.api.revision(reply) {
                     Ok(revision) if held.revision == Some(revision) => {
-                        held.pane.unchanged(asked);
+                        held.still = Some(asked);
                         held.stood_still(started, self.pace.interval);
                     }
                     Ok(revision) => {
-                        changed.insert((*terminal).clone(), (asked, revision));
+                        let change = Change {
+                            asked,
+                            revision,
+                            still: false,
+                        };
+                        changed.insert((*terminal).clone(), change);
                     }
                     // The history got shorter: that is a change, and the list
                     // finds out about it.
@@ -316,7 +420,7 @@ impl Session {
             let answer = self.look_at(plan, &likely, &|| self.tape.now()).finish(
                 begun,
                 &mut held.columns,
-                &mut held.pane,
+                &held.pane,
             );
             let result = self.write(plan, &mut held, answer);
             self.panes.insert(plan.terminal.to_owned(), held);
@@ -337,6 +441,7 @@ impl Session {
             likely,
             asked: plan.asked,
             reads: plan.reads,
+            audit: plan.audit,
             now,
         }
     }
@@ -358,13 +463,17 @@ impl Session {
         // Without a revision the pane is looked at again whatever it does.
         held.revision = seen.complete.then_some(plan.revision);
         held.row = plan.view.above;
-        held.moved(self.round, self.pace.interval);
+        if plan.reads > 0 {
+            held.moved(self.round, self.pace.interval);
+        }
         let at = self.tape.now();
-        for event in seen.events {
-            if !held.write(&mut self.tape, at, event) {
-                self.agents.forget(plan.terminal);
-                return Ok(());
-            }
+        let step = Step {
+            events: seen.events,
+            next: seen.next,
+        };
+        if !held.take(&mut self.tape, at, step) {
+            self.agents.forget(plan.terminal);
+            return Ok(());
         }
         if now >= held.program_due {
             self.program(held)?;
@@ -393,13 +502,41 @@ impl Session {
         Ok(())
     }
 
-    /// The recorder stops; the panes go on.
+    /// The recorder stops; the panes go on. Each is looked at once more, as far
+    /// as the server answers in time, so that the recording says until when it
+    /// is whole.
     pub fn stop(&mut self) {
-        let at = self.tape.now();
+        let since = self.tape.now();
+        let now = Instant::now();
+        self.until = Some(now + LAST_LOOKS);
+        self.api.hurry(LAST_ANSWER);
+        self.api.settle();
+        (self.round, self.list_due) = (now, now);
         for held in self.panes.values_mut() {
-            if let Some(gap) = held.pane.settle() {
-                held.write(&mut self.tape, at, gap);
-            }
+            held.due = now;
         }
+        let cause = match self.look() {
+            Ok(()) => GapCause::RecorderDown,
+            Err(_) => GapCause::LinkLost,
+        };
+        for held in self.panes.values_mut() {
+            held.part(&mut self.tape, cause, since);
+        }
+    }
+}
+
+/// The first word of an agent after an exclusion: its state, but not what it
+/// said while nothing of the pane was kept.
+fn hushed(event: Event, held: &mut Held) -> Event {
+    match event {
+        Event::Status(Some(status)) if std::mem::take(&mut held.hush) => {
+            let state = Status {
+                app: status.app,
+                state: status.state,
+                ..Status::default()
+            };
+            Event::Status(Some(Box::new(state)))
+        }
+        event => event,
     }
 }

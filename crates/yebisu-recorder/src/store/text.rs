@@ -6,10 +6,10 @@
 //! The head names every terminal whose text is in the content.
 
 use super::{Shared, Store, disk, lock};
-use crate::{Error, Result};
+use crate::{Error, Result, journal::Fact};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     fs::{self, File},
     io::ErrorKind,
     path::{Path, PathBuf},
@@ -27,11 +27,15 @@ use yebisu_recall::{
 const MAX_HEAD: usize = 16 << 20;
 /// Bytes of one index file.
 const MAX_CONTENT: usize = 1 << 30;
+/// How long a segment that the sink refused waits, at first and at most.
+const PAUSE: u64 = 60 * 1000;
+const MAX_PAUSE: u64 = 60 * PAUSE;
 
 /// Makes index files out of segments. The daemon has one once the index exists.
 pub trait TextSink: Send {
     /// Takes in a segment that was closed. Every segment comes at least once: one
-    /// that no file covers comes again after a restart.
+    /// that no file covers comes again after a restart, and one that was refused
+    /// with an error comes again after a while. Its replay is kept until then.
     fn closed(&mut self, segment: &Segment, texts: &Texts<'_>) -> Result<()>;
 
     /// The content of a file without the text of a terminal; `None` when nothing
@@ -75,7 +79,8 @@ impl<'a> Texts<'a> {
         Self { cx }
     }
 
-    /// Stores a file, and removes those it replaces. Returns its identity.
+    /// Stores a file, and removes those it replaces. Returns its identity. Text of
+    /// a terminal that was forgotten in the meantime is not stored.
     pub fn put(
         &self,
         (from, to): (Moment, Moment),
@@ -83,11 +88,11 @@ impl<'a> Texts<'a> {
         content: &[u8],
         replaces: Vec<u64>,
     ) -> Result<u64> {
-        // Nobody else adds a file until this one is listed, so that no number
-        // is used twice.
-        let mut catalog = self.cx.catalog();
+        // One at a time, so that no number is used twice. The list itself is free
+        // while the disk works: whoever closes a segment waits for it.
+        let _one = self.cx.putting();
         let info = TextInfo {
-            id: catalog.listing().next_number(),
+            id: self.cx.catalog().listing().next_number(),
             from,
             to,
             covers,
@@ -101,12 +106,10 @@ impl<'a> Texts<'a> {
         plain.bytes(&head);
         plain.extend_from_slice(content);
         let sealed = seal(self.cx.root.key(), &label(info.id), &plain)?;
-        disk::replace(
-            &*self.cx.disk,
-            &self.cx.root.texts().join(info.name()),
-            &sealed,
-        )
-        .map_err(Error::io("an index file"))?;
+        drop(plain);
+        let path = self.cx.root.texts().join(info.name());
+        disk::replace(&*self.cx.disk, &path, &sealed).map_err(Error::io("an index file"))?;
+        drop(sealed);
         let gone = info
             .replaces
             .iter()
@@ -118,6 +121,13 @@ impl<'a> Texts<'a> {
             from,
             to,
         });
+        let mut catalog = self.cx.catalog();
+        let mut covers = info.covers.iter();
+        if covers.any(|cover| catalog.listing().is_forgotten(cover.uid)) {
+            drop(catalog);
+            disk::remove(&path).map_err(Error::io("an index file"))?;
+            return Err(Error::NoSuchTerminal);
+        }
         catalog.change([added].into_iter().chain(gone));
         drop(catalog);
         for id in info.replaces {
@@ -127,11 +137,12 @@ impl<'a> Texts<'a> {
         Ok(info.id)
     }
 
-    /// Every file's head, the oldest first.
+    /// The head of every file that reads, the oldest first.
     pub fn list(&self) -> Result<Vec<TextInfo>> {
         let mut found = Vec::new();
         for (id, _) in files(&self.cx.root.texts())? {
-            found.push(TextFile::open(&self.cx.root, id)?.info);
+            // One that does not read must not stop the others; `verify` says it.
+            found.extend(TextFile::open(&self.cx.root, id).map(|file| file.info).ok());
         }
         found.sort_by_key(|info| (info.to, info.id));
         Ok(found)
@@ -146,12 +157,12 @@ impl<'a> Texts<'a> {
         path(&self.cx.root.texts(), id).is_ok_and(|path| path.is_some())
     }
 
+    /// The list first: a file that is listed and missing was lost.
     pub(super) fn remove(&self, id: u64) -> Result<()> {
-        self.remove_file(id)?;
         self.cx
             .catalog()
             .change([Change::Gone(FileName::Index { id })]);
-        Ok(())
+        self.remove_file(id)
     }
 
     fn remove_file(&self, id: u64) -> Result<()> {
@@ -252,32 +263,66 @@ impl TextFile {
 #[derive(Default)]
 pub(super) struct Feed {
     sink: Option<Box<dyn TextSink>>,
-    /// Segments that were given to the sink since the start.
-    given: HashSet<(TerminalUid, u32)>,
+    /// Segments that are in a file or were given to the sink; `None` until the
+    /// files were looked through.
+    given: Option<HashSet<(TerminalUid, u32)>>,
+    /// Segments that the sink refused.
+    refused: HashMap<(TerminalUid, u32), Refused>,
+    /// Segments that do not read, so that nobody waits for their text.
+    pub(super) unreadable: HashSet<(TerminalUid, u32)>,
+}
+
+/// When to try a segment again.
+#[derive(Clone, Copy)]
+struct Refused {
+    again: Moment,
+    pause: u64,
+}
+
+impl Feed {
+    pub(super) fn has_sink(&self) -> bool {
+        self.sink.is_some()
+    }
 }
 
 impl Store {
-    /// Gives the store the one who makes index files.
+    /// Gives the store the one who makes index files, before [`Self::compare`]:
+    /// without one, whole files go with the text of a forgotten terminal.
     pub fn set_text_sink(&self, sink: Box<dyn TextSink>) {
         lock(&self.text).sink = Some(sink);
     }
 
+    /// The segments whose text is in a file.
+    pub(super) fn covered(&self) -> Result<HashSet<(TerminalUid, u32)>> {
+        let mut covered = HashSet::new();
+        for info in self.texts().list()? {
+            for cover in info.covers {
+                let (first, last) = cover.segments.unwrap_or((1, 0));
+                covered.extend((first..=last).map(|index| (cover.uid, index)));
+            }
+        }
+        Ok(covered)
+    }
+
     /// Gives closed segments that are in no index file yet to the sink, at most
-    /// `most` of them. Returns how many it took.
+    /// `most` of them. Returns how many it took. One that it refuses waits while
+    /// the others go on; the first refusal is the error.
     pub fn feed_text(&self, most: usize) -> Result<usize> {
         let mut feed = lock(&self.text);
-        let Feed { sink, given } = &mut *feed;
+        let Feed {
+            sink,
+            given,
+            refused,
+            unreadable,
+        } = &mut *feed;
         let Some(sink) = sink else {
             return Ok(0);
         };
-        if given.is_empty() {
-            for info in self.texts().list()? {
-                for cover in info.covers {
-                    let (first, last) = cover.segments.unwrap_or((1, 0));
-                    given.extend((first..=last).map(|index| (cover.uid, index)));
-                }
-            }
-        }
+        let given = match given {
+            Some(given) => given,
+            None => given.insert(self.covered()?),
+        };
+        let now = self.cx.steady();
         let segments: Vec<(TerminalUid, u32)> = {
             let catalog = self.cx.catalog();
             let files = catalog
@@ -289,30 +334,45 @@ impl Store {
                 });
             files
                 .filter(|segment| !given.contains(segment))
+                .filter(|segment| refused.get(segment).is_none_or(|one| one.again <= now))
                 .take(most)
                 .collect()
         };
         let mut taken = 0;
-        for (uid, index) in segments {
-            match self.segment(uid, index) {
-                Ok(segment) => sink.closed(&segment, &self.texts())?,
-                // Removed or forgotten in the meantime, or damaged, which the
-                // journal says.
-                Err(_) => {
-                    given.insert((uid, index));
+        let mut trouble = None;
+        for name in segments {
+            let (uid, index) = name;
+            let segment = match self.segment(uid, index) {
+                Ok(segment) => segment,
+                // Removed or forgotten in the meantime, or damaged.
+                Err(error) => {
+                    if matches!(error, Error::Recall(_)) {
+                        self.cx.damaged(uid, Some(index));
+                    }
+                    given.insert(name);
+                    unreadable.insert(name);
                     continue;
                 }
+            };
+            if let Err(error) = sink.closed(&segment, &self.texts()) {
+                let before = refused.get(&name).map_or(PAUSE / 2, |one| one.pause);
+                let pause = (before * 2).min(MAX_PAUSE);
+                let again = now.plus(pause);
+                refused.insert(name, Refused { again, pause });
+                trouble.get_or_insert(error);
+                continue;
             }
-            given.insert((uid, index));
+            given.insert(name);
+            refused.remove(&name);
             taken += 1;
         }
-        Ok(taken)
+        trouble.map_or(Ok(taken), Err)
     }
 
     fn segment(&self, uid: TerminalUid, index: u32) -> Result<Segment> {
         let folder = self.cx.root.terminal(uid);
         let key = super::meta::load_key(&folder, self.cx.root.key(), uid)?;
-        let key = key.ok_or_else(super::no_such_terminal)?;
+        let key = key.ok_or(Error::NoSuchTerminal)?;
         let plain = super::meta::read_segment(&folder, &key, uid, index)?;
         Ok(Segment::decode(&plain)?)
     }
@@ -327,37 +387,73 @@ impl Store {
 
     /// Takes the text of a terminal out of every file. Without anybody who can
     /// rewrite a file, the file goes: nothing of a forgotten terminal may stay.
+    /// What fails keeps no other file from being cleaned.
     pub(super) fn forget_text(&self, uid: TerminalUid) -> Result<bool> {
         let mut found = false;
+        let mut trouble = None;
         // Waits for a segment of this terminal that is being taken in.
         let mut feed = lock(&self.text);
         for (id, _) in files(&self.cx.root.texts())? {
-            let Ok(file) = TextFile::open(&self.cx.root, id) else {
-                // One that does not open cannot be shown to be free of it.
-                self.texts().remove(id)?;
-                continue;
-            };
-            let mut info = file.info.clone();
-            if !info.covers.iter().any(|cover| cover.uid == uid) {
-                continue;
-            }
-            found = true;
-            let content = file.read(0, usize::try_from(file.len()).unwrap_or(usize::MAX))?;
-            let rest = match &mut feed.sink {
-                Some(sink) => sink.without(uid, &content)?,
-                None => None,
-            };
-            match rest {
-                Some(rest) => {
-                    info.covers.retain(|cover| cover.uid != uid);
-                    self.texts()
-                        .put((info.from, info.to), info.covers, &rest, vec![id])?;
-                    self.texts().remove_file(id)?;
-                }
-                None => self.texts().remove(id)?,
+            match self.forget_text_in(&mut feed, uid, id) {
+                Ok(had) => found |= had,
+                Err(error) => drop(trouble.get_or_insert(error)),
             }
         }
-        Ok(found)
+        trouble.map_or(Ok(found), Err)
+    }
+
+    fn forget_text_in(&self, feed: &mut Feed, uid: TerminalUid, id: u64) -> Result<bool> {
+        let file = match TextFile::open(&self.cx.root, id) {
+            Ok(file) => file,
+            // One that does not open cannot be shown to be free of it.
+            Err(Error::Recall(_)) => {
+                self.cx.note(Fact::DamagedText { id });
+                feed.given = None;
+                return self.texts().remove(id).map(|()| false);
+            }
+            Err(error) => return Err(error),
+        };
+        let mut info = file.info.clone();
+        if !info.covers.iter().any(|cover| cover.uid == uid) {
+            return Ok(false);
+        }
+        // All of them at once, for none may be in the new file.
+        let forgotten = lock(&self.forgotten).clone();
+        let mut going: Vec<TerminalUid> = info.covers.iter().map(|cover| cover.uid).collect();
+        going.retain(|of| *of == uid || forgotten.contains(of));
+        going.sort_unstable();
+        going.dedup();
+        info.covers.retain(|cover| !going.contains(&cover.uid));
+        let len = usize::try_from(file.len()).unwrap_or(usize::MAX);
+        let rest = match (&mut feed.sink, file.read(0, len)) {
+            (None, _) | (_, Err(Error::Recall(_))) => None,
+            (_, Err(error)) => return Err(error),
+            (Some(sink), Ok(content)) => {
+                let mut rest = Some(content);
+                for of in going {
+                    rest = match rest.map(|content| sink.without(of, &content)) {
+                        None => None,
+                        // Damaged inside: it cannot be shown to be free of it.
+                        Some(Err(Error::Recall(_))) => None,
+                        Some(other) => other?,
+                    };
+                }
+                rest
+            }
+        };
+        match rest {
+            Some(rest) => {
+                self.texts()
+                    .put((info.from, info.to), info.covers, &rest, vec![id])?;
+                self.texts().remove_file(id)?;
+            }
+            None => {
+                // What else was in it is made again from the segments there are.
+                feed.given = None;
+                self.texts().remove(id)?;
+            }
+        }
+        Ok(true)
     }
 
     /// Removes files whose text went into another one, and lists those that a
@@ -366,30 +462,33 @@ impl Store {
         let texts = self.texts();
         let mut infos = Vec::new();
         for (id, _) in files(&self.cx.root.texts())? {
-            // A damaged one is no reason not to record.
-            infos.extend(TextFile::open(&self.cx.root, id).ok());
+            match TextFile::open(&self.cx.root, id) {
+                Ok(file) => infos.push(file),
+                // A damaged one is no reason not to record.
+                Err(_) => drop(self.cx.note(Fact::DamagedText { id })),
+            }
         }
         let replaced: HashSet<u64> = infos
             .iter()
             .flat_map(|file| file.info.replaces.clone())
             .collect();
-        let listed: HashSet<u64> = {
-            let catalog = self.cx.catalog();
-            let ids = catalog
-                .listing()
-                .files()
-                .filter_map(|file| match file.name {
-                    FileName::Index { id } => Some(id),
-                    FileName::Segment { .. } => None,
-                });
-            ids.collect()
-        };
+        let forgotten = lock(&self.forgotten).clone();
         for file in infos {
             let id = file.info.id;
+            let listed = self.cx.catalog().listing().has(&FileName::Index { id });
+            // It is rewritten first, and listed then.
+            let has_forgotten = || {
+                let mut covers = file.info.covers.iter();
+                covers.any(|cover| forgotten.contains(&cover.uid))
+            };
             if replaced.contains(&id) {
-                texts.remove(id)?;
-            } else if !listed.contains(&id) {
-                let content = texts.read(id)?;
+                // One that stays is found by the next start.
+                let _ = texts.remove(id);
+            } else if !listed && !has_forgotten() {
+                let Ok(content) = texts.read(id) else {
+                    self.cx.note(Fact::DamagedText { id });
+                    continue;
+                };
                 self.cx.catalog().added(FileInfo {
                     name: FileName::Index { id },
                     len: content.len() as u64,
@@ -402,3 +501,7 @@ impl Store {
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "text_tests.rs"]
+mod tests;

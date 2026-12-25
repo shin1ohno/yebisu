@@ -1,11 +1,13 @@
-//! Rule set `t1`: what terminals show and session records do not, and the
+//! Rule set `t2`: what terminals show and session records do not, and the
 //! places where r1 looks away. A pattern masks its first group that took part,
 //! or the whole match when it has none.
 //!
 //! `anchors` are lower case; a line that has none of them, in any case, cannot
-//! match, and the pattern is not tried on it.
+//! match, and the pattern is not tried on it. Here are the values that have a
+//! form of their own; `vendors` has those with a prefix, `labels`, `cli` and
+//! `ja` those that the words around them give away.
 
-use super::{page::is_frame, shape};
+use super::{cli, ja, labels, page::is_frame, shape, vendors};
 use std::ops::Range;
 
 /// How far a value is trusted to be a secret.
@@ -26,17 +28,17 @@ pub(super) struct Rule {
     pub accept: fn(&str, &Range<usize>) -> bool,
 }
 
-fn always(_: &str, _: &Range<usize>) -> bool {
+pub(super) fn always(_: &str, _: &Range<usize>) -> bool {
     true
 }
 
-fn value<'a>(line: &'a str, at: &Range<usize>) -> &'a str {
+pub(super) fn value<'a>(line: &'a str, at: &Range<usize>) -> &'a str {
     line.get(at.clone()).unwrap_or_default()
 }
 
 /// A short piece after a vendor's prefix is a token that was cut, not a word:
 /// `ghp_a1B2…` but not `npm_config`.
-fn is_cut_token(line: &str, at: &Range<usize>) -> bool {
+pub(super) fn is_cut_token(line: &str, at: &Range<usize>) -> bool {
     let text = value(line, at);
     let secret = &text[public_prefix(text).min(text.len())..];
     // An AWS key has no small letters, and neither has `ASIAPACIFIC`.
@@ -60,7 +62,7 @@ fn is_no_port(line: &str, at: &Range<usize>) -> bool {
 }
 
 /// `Password: required` says something about a password.
-fn is_no_remark(line: &str, at: &Range<usize>) -> bool {
+pub(super) fn is_no_remark(line: &str, at: &Range<usize>) -> bool {
     const REMARKS: &[&str] = &[
         "required",
         "incorrect",
@@ -79,6 +81,12 @@ fn is_no_remark(line: &str, at: &Range<usize>) -> bool {
         "enter",
         "your",
         "redacted",
+        "undefined",
+        "optional",
+        "expired",
+        "updated",
+        "changed",
+        "missing",
         "&",
         "***",
     ];
@@ -86,263 +94,171 @@ fn is_no_remark(line: &str, at: &Range<usize>) -> bool {
     text.chars().count() >= 4 && !REMARKS.iter().any(|remark| text.starts_with(remark))
 }
 
-/// `トークン: 12,345` counts tokens.
-fn is_no_amount(line: &str, at: &Range<usize>) -> bool {
+/// What stands in quotes behind the name of a password, and is neither a type,
+/// nor a variable, nor what a form calls the field.
+pub(super) fn is_literal(line: &str, at: &Range<usize>) -> bool {
     let text = value(line, at);
-    text.len() >= 6
-        || !text
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || b",.".contains(&byte))
+    let lower = text.to_lowercase();
+    let digit = text.bytes().any(|byte| byte.is_ascii_digit());
+    is_no_remark(line, at)
+        && !["$", "<", "{", "%", "@", "process.", "env"]
+            .iter()
+            .any(|start| lower.starts_with(start))
+        && !["text", "hidden", "varchar", "pass"].contains(&lower.as_str())
+        && (digit || !(lower.contains("passw") || lower.contains("passphrase")))
+        && (digit || text.is_ascii())
+}
+
+/// A word that nobody writes about a password: letters with a digit or a sign
+/// among them, and neither a path, an address, a file, a measure nor code.
+pub(super) fn is_mixed(line: &str, at: &Range<usize>) -> bool {
+    let text = value(line, at).trim_end_matches([',', ';', '.', ')', ']', '}', '"', '\'']);
+    if !is_no_remark(line, at) || text.len() < 4 || shape::is_measure(text) {
+        return false;
+    }
+    let letters = text.bytes().filter(u8::is_ascii_alphabetic).count();
+    let signs = text
+        .bytes()
+        .any(|byte| byte.is_ascii_digit() || b"!@#$%^&*~?+".contains(&byte));
+    // `get_pw_entry(&mut buf)` and `Output<Sha512>` are code.
+    let call = text.split_once(['(', '<']).is_some_and(|(name, _)| {
+        name.len() >= 2
+            && name
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"_.:!".contains(&byte))
+    });
+    // A passphrase in quotes; the label alone has to do.
+    let spaced = text.contains(' ');
+    !call
+        && (spaced || (letters >= 2 && signs))
+        && ![
+            "/", "~", "./", "../", "$", "<", "{", "%", "(", "[", "-", "#", "*", "&", "id_",
+        ]
+        .iter()
+        .any(|start| text.starts_with(start))
+        && ![
+            "://", "::", "()", "->", "${", "=>", "\\", ".rs", ".pem", ".json", ".md", ".key",
+        ]
+        .iter()
+        .any(|part| text.contains(part))
+}
+
+/// `トークン: 12,345` counts tokens.
+pub(super) fn is_no_amount(line: &str, at: &Range<usize>) -> bool {
+    let text = value(line, at);
+    let number = text
+        .bytes()
+        .all(|byte| byte.is_ascii_digit() || b",.".contains(&byte));
+    !number || (text.len() >= 6 && !text.contains([',', '.']))
+}
+
+fn is_random(line: &str, at: &Range<usize>) -> bool {
+    shape::is_random(value(line, at))
 }
 
 /// Length of the part of a token that everybody knows. Fragments of it are not
 /// looked for: every JSON Web Token begins alike.
 pub(super) fn public_prefix(token: &str) -> usize {
-    const PREFIXES: &[&str] = &[
-        "github_pat_",
-        "sk-ant-api03-",
-        "sk-ant-oat01-",
-        "sk-ant-ort01-",
-        "sk-ant-admin01-",
-        "sk-ant-",
-        "sk-proj-",
-        "sk-svcacct-",
-        "sk-admin-",
-        "sk-or-v1-",
-        "sk-",
-        "AKIA",
-        "ASIA",
-        "AIza",
-        "npm_",
-        "pypi-AgEIcHlwaS5vcmc",
-        "pypi-",
-        "hf_",
-        "sk_live_",
-        "sk_test_",
-        "rk_live_",
-        "rk_test_",
-        "whsec_",
-        "dop_v1_",
-        "glsa_",
-        "SG.",
-        "tskey-auth-",
-        "tskey-api-",
-        "tskey-client-",
-        "lin_api_",
-        "lin_oauth_",
-        "ntn_",
-        "ya29.",
-        "1//0",
-        "GOCSPX-",
-        "dckr_pat_",
-        "hvs.",
-        "ATATT3",
-        "gsk_",
-        "xai-",
-        "r8_",
-        "sbp_",
-        "ops_eyJ",
-        "AGE-SECRET-KEY-1",
-    ];
     if token.starts_with("eyJ") {
         return token.find('.').map_or(token.len(), |dot| dot + 4);
     }
-    if let Some(prefix) = PREFIXES.iter().find(|prefix| token.starts_with(**prefix)) {
-        return prefix.len();
+    if token.starts_with("AKIA") || token.starts_with("ASIA") {
+        return 4;
     }
-    // ghp_, glpat-, xoxb-, shpat_ and their relatives.
-    token
-        .bytes()
-        .take(7)
-        .position(|byte| byte == b'_' || byte == b'-')
-        .map_or(0, |at| at + 1)
+    vendors::prefix_of(token).unwrap_or_else(|| {
+        // Like the ones that are known.
+        token
+            .bytes()
+            .take(7)
+            .position(|byte| byte == b'_' || byte == b'-')
+            .map_or(0, |at| at + 1)
+    })
 }
 
-/// Every letter case of the labels that r1 knows.
-macro_rules! label {
-    () => {
-        r"[A-Za-z0-9_.-]{0,40}(?:secret|token|passw(?:or)?d|api[_-]?key|credential|private)[A-Za-z0-9_.-]{0,40}"
-    };
-}
+/// What can stand between a label and its value. An anchor that ends in `~` is
+/// a label, and stands for itself with each of these.
+pub(super) const SIGNS: &[&str] = &[
+    ":", "=", "\"", "'", "`", " :", " =", " [", " (", " is", "：", "＝", "→",
+];
 
-/// Prefixes that occur in nothing but tokens: also right after a letter, as in
-/// `\nghp_…` inside a JSON string.
-macro_rules! distinct {
-    () => {
-        r"gh[pousr]_|github_pat_|sk-ant-|glpat-|gl(?:rt|dt|cbt|ptt|ft|imt|agent|oas)-|xox[abeprs]-|xapp-"
-    };
-}
+/// The anchor of tokens that only two dots give away.
+pub(super) const DOTTED: &str = "two dots";
 
-pub(super) const RULES: &[Rule] = &[
+const FORMS: &[Rule] = &[
     Rule {
         kind: "vendor-token",
         shape: Shape::Known,
-        anchors: &[
-            "ghp_",
-            "gho_",
-            "ghu_",
-            "ghs_",
-            "ghr_",
-            "github_pat_",
-            "sk-ant-",
-            "glpat-",
-            "glrt-",
-            "gldt-",
-            "glcbt-",
-            "glptt-",
-            "glft-",
-            "glimt-",
-            "glagent-",
-            "gloas-",
-            "xoxa-",
-            "xoxb-",
-            "xoxe",
-            "xoxp-",
-            "xoxr-",
-            "xoxs-",
-            "xoxc",
-            "xapp-",
-            "akia",
-            "asia",
-            "aiza",
-        ],
-        pattern: concat!(
-            r"gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,}|sk-ant-[A-Za-z0-9_-]{20,}",
-            r"|gl(?:pat|rt|dt|cbt|ptt|ft|imt|agent|oas)-[A-Za-z0-9_-]{20,}",
-            r"|xox[ecabprs](?:\.xox[bp])?-[A-Za-z0-9-]{10,}|xapp-[A-Za-z0-9-]{10,}",
-            r"|AIza[0-9A-Za-z_-]{35}",
-            r"|(?:^|[^A-Za-z0-9])((?:AKIA|ASIA)[A-Z0-9]{16})(?-u:\b)",
-            r"|\\[nrt]((?:AKIA|ASIA)[A-Z0-9]{16})(?-u:\b)",
-        ),
+        anchors: &["akia", "asia"],
+        // A digit before it can be the end of a time.
+        pattern: r"(?:^|[^A-Za-z]|\\[nrt])((?:AKIA|ASIA)[A-Z0-9]{16})(?-u:\b)",
         accept: always,
     },
     Rule {
         kind: "vendor-token",
         shape: Shape::Known,
+        anchors: &["akia", "asia", "eyjhbgcioi", "eyj0exaioi", "eyjrawqioi"],
+        pattern: r"(?-u:\b)((?:AKIA|ASIA)[A-Z0-9]{6,}|eyJ(?:hbGciOi|0eXAiOi|raWQiOi)[A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]*){0,2})",
+        accept: is_cut_token,
+    },
+    Rule {
+        // The end of a token whose middle was left out: `sk-…Lz8Xc7Vb6Nm5`.
+        kind: "vendor-token",
+        shape: Shape::Known,
         anchors: &[
             "sk-",
-            "npm_",
-            "pypi-",
-            "hf_",
-            "sk_live_",
-            "sk_test_",
-            "rk_live_",
-            "rk_test_",
-            "whsec_",
-            "dop_v1_",
-            "doo_v1_",
-            "dor_v1_",
-            "glsa_",
-            "sg.",
-            "tskey-",
-            "lin_api_",
-            "lin_oauth_",
-            "ntn_",
-            "ya29.",
-            "1//0",
-            "gocspx-",
-            "dckr_pat_",
-            "shpat_",
-            "shpca_",
-            "shppa_",
-            "shpss_",
-            "hvs.",
-            "hvb.",
-            "atatt3",
-            "gsk_",
-            "xai-",
-            "r8_",
-            "sbp_",
-            "ops_eyj",
-            "age-secret-key-1",
-            ":aa",
+            "ghp_",
+            "gho_",
+            "ghs_",
+            "github_pat_",
+            "xoxb-",
+            "xoxp-",
+            "glpat-",
+            "akia",
+        ],
+        pattern: r"(?-u:\b)(?:sk-|gh[pos]_|github_pat_|xox[bp]-|glpat-|AKIA)[A-Za-z0-9_-]{0,40}(?:\.{2,}|…|\*{2,}|•{2,})([A-Za-z0-9_-]{8,})",
+        accept: is_cut_token,
+    },
+    Rule {
+        kind: "vendor-token",
+        shape: Shape::Known,
+        anchors: &[
             "eyj",
-            "sntrys_",
-            "sntryu_",
-            "figd_",
-            "pplx-",
-            "nvapi-",
-            "tvly-",
-            "dp.pt.",
-            "dp.st.",
+            ":aa",
             "re_",
-            "sq0csp-",
-            "sq0atp-",
-            "pmak-",
-            "aq.ab",
+            ".atlasv1.",
+            "v1.0-",
+            "aaaaaaaaaaaaaaaaaa",
         ],
         pattern: concat!(
             r"(?:(?-u:\b)|\\[nrt])(",
-            r"sk-[A-Za-z0-9_-]{20,}|npm_[A-Za-z0-9]{36}|pypi-[A-Za-z0-9_-]{50,}|hf_[A-Za-z0-9]{30,}",
-            r"|(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}|whsec_[A-Za-z0-9+/=]{24,}",
-            r"|do[por]_v1_[0-9a-f]{64}|glsa_[A-Za-z0-9_]{32,}",
-            r"|SG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}|tskey-[a-z]+-[A-Za-z0-9-]{10,}",
-            r"|lin_(?:api|oauth)_[A-Za-z0-9]{32,}|ntn_[A-Za-z0-9]{40,}|ya29\.[A-Za-z0-9_-]{20,}",
-            r"|1//0[A-Za-z0-9_-]{20,}|GOCSPX-[A-Za-z0-9_-]{20,}|dckr_pat_[A-Za-z0-9_-]{20,}",
-            r"|shp(?:at|ca|pa|ss)_[a-fA-F0-9]{32}|hv[sb]\.[A-Za-z0-9_-]{20,}",
-            r"|ATATT3[A-Za-z0-9_=-]{40,}|gsk_[A-Za-z0-9]{40,}|xai-[A-Za-z0-9]{40,}",
-            r"|r8_[A-Za-z0-9]{30,}|sbp_[0-9a-f]{40}|ops_eyJ[A-Za-z0-9_-]{40,}",
-            r"|AGE-SECRET-KEY-1[0-9A-Z]{58}|[0-9]{8,10}:AA[A-Za-z0-9_-]{33}",
+            r"[0-9]{8,10}:AA[A-Za-z0-9_-]{33}",
             r"|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}",
-            r"|sntry[su]_[A-Za-z0-9+/=_-]{40,}|figd_[A-Za-z0-9_-]{30,}|pplx-[A-Za-z0-9]{40,}",
-            r"|nvapi-[A-Za-z0-9_-]{40,}|tvly-[A-Za-z0-9-]{24,}|dp\.(?:pt|st)\.[A-Za-z0-9._-]{40,}",
-            r"|re_[A-Za-z0-9]{8}_[A-Za-z0-9]{20,}|sq0(?:csp|atp)-[A-Za-z0-9_-]{22,}",
-            r"|PMAK-[0-9a-f]{24}-[0-9a-f]{34}|AQ\.Ab[A-Za-z0-9_-]{30,}",
+            r"|re_[A-Za-z0-9]{8}_[A-Za-z0-9]{20,}",
+            r"|[A-Za-z0-9]{14}\.atlasv1\.[A-Za-z0-9_-]{40,}",
+            // An origin key of Cloudflare.
+            r"|v1\.0-[0-9a-f]{24}-[0-9a-f]{60,}",
+            // Twitter's: bytes that are nearly all zero, then a percent-encoded pair.
+            r"|A{18,24}[A-Za-z0-9]{2,8}A{5,9}[A-Za-z0-9%]{20,60}%3D[A-Za-z0-9]{40,}",
             r")",
         ),
         accept: always,
     },
     Rule {
-        // A token that a narrow column, an ellipsis or a slow typist cut.
+        // A bot of Discord: its number, a time and a signature.
         kind: "vendor-token",
         shape: Shape::Known,
-        anchors: &[
-            "ghp_",
-            "gho_",
-            "ghu_",
-            "ghs_",
-            "ghr_",
-            "github_pat_",
-            "sk-ant-",
-            "glpat-",
-            "glrt-",
-            "gldt-",
-            "glcbt-",
-            "glptt-",
-            "glft-",
-            "glimt-",
-            "glagent-",
-            "gloas-",
-            "xoxa-",
-            "xoxb-",
-            "xoxe",
-            "xoxp-",
-            "xoxr-",
-            "xoxs-",
-            "xapp-",
-            "akia",
-            "asia",
-            "aiza",
-            "sk-proj-",
-            "sk-svcacct-",
-            "npm_",
-            "sk_live_",
-            "rk_live_",
-            "tskey-auth-",
-            "lin_api_",
-            "hf_",
-            "eyjhbgcioi",
-            "eyj0exaioi",
-            "eyjrawqioi",
-        ],
-        pattern: concat!(
-            r"(?-u:\b)((?:",
-            distinct!(),
-            r"|sk-proj-|sk-svcacct-|(?:sk|rk)_live_|tskey-auth-|lin_api_)[A-Za-z0-9_-]{4,}",
-            r"|(?:npm|hf)_[A-Za-z0-9]{8,}|(?:AKIA|ASIA)[A-Z0-9]{6,}|AIza[0-9A-Za-z_-]{6,}",
-            r"|eyJ(?:hbGciOi|0eXAiOi|raWQiOi)[A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]*){0,2})",
-        ),
-        accept: is_cut_token,
+        anchors: &[DOTTED],
+        pattern: r"(?-u:\b)([MNO][A-Za-z0-9_-]{22,28}\.[A-Za-z0-9_-]{6}\.[A-Za-z0-9_-]{27,})",
+        accept: always,
+    },
+    Rule {
+        // `-----BEGIN ` in base64, as kubectl prints it. What a certificate and
+        // a public key begin with is told apart.
+        kind: "encoded-key",
+        shape: Shape::Known,
+        anchors: &["ls0tls1crudjti"],
+        pattern: r"LS0tLS1CRUdJTi[A-Za-z0-9+/_-]+={0,2}",
+        accept: |line, at| shape::encodes_key(value(line, at)),
     },
     Rule {
         kind: "webhook",
@@ -373,10 +289,21 @@ pub(super) const RULES: &[Rule] = &[
         accept: always,
     },
     Rule {
+        // Whoever has the link is let in: `/reset?t=…`, `/invite/…`.
+        kind: "url-ticket",
+        shape: Shape::Labelled,
+        anchors: &[
+            "reset", "invit", "magic", "verif", "confirm", "activat", "login", "signin", "sign-in",
+            "onetime", "one-time", "unlock", "ticket",
+        ],
+        pattern: r#"(?i)https?://[^\s"'<>]{0,200}?(?:reset|invit|magic|verif|confirm|activat|log-?in|sign-?in|one-?time|unlock|ticket)[^\s"'<>]{0,80}?[/=]([a-z0-9_~-]{16,})"#,
+        accept: is_random,
+    },
+    Rule {
         kind: "auth-header",
         shape: Shape::Labelled,
         anchors: &["authorization"],
-        pattern: r#"(?i)(?-u:\b)(?:proxy-)?authorization["']?[ \t]{0,16}[:=][ \t]{0,16}["']?(?:basic|bearer|token|digest|negotiate|apikey|aws4-hmac-sha256)[ \t]+([^\s"']{8,})"#,
+        pattern: r#"(?i)(?-u:\b)(?:proxy-)?authorization["']?[ \t]{0,16}[:=][ \t]{0,16}["']?(?:basic|bearer|token|digest|negotiate|apikey|bot|aws4-hmac-sha256)[ \t]+([^\s"']{8,})"#,
         accept: always,
     },
     Rule {
@@ -400,163 +327,36 @@ pub(super) const RULES: &[Rule] = &[
         pattern: r#"(?i)(?-u:\b)x-[a-z0-9-]{0,30}(?:auth|key|signature)[a-z0-9-]{0,20}["']?[ \t]{0,4}:[ \t]{0,4}["']?([^\s"']{8,})"#,
         accept: always,
     },
-    Rule {
-        kind: "cli-secret",
-        shape: Shape::Labelled,
-        anchors: &[
-            "--p",
-            "--token",
-            "--secret",
-            "--api",
-            "--client-secret",
-            "--access-key",
-            "--auth-token",
-        ],
-        pattern: r#"(?i)(?:^|[\s"'])--(?:password|passwd|pass|token|secret|api-?key|client-secret|access-key|auth-token|passphrase)[ =]["']?([^\s"'<>$\[{(-][^\s"']{3,})"#,
-        accept: always,
-    },
-    Rule {
-        kind: "cli-secret",
-        shape: Shape::Labelled,
-        anchors: &["curl"],
-        pattern: r#"(?-u:\b)curl(?-u:\b)[^\n]*?\s(?:-u|--user)[ =]?["']?[^\s:"'$]+:([^\s"'$]{4,})"#,
-        accept: always,
-    },
-    Rule {
-        kind: "cli-secret",
-        shape: Shape::Labelled,
-        anchors: &["mysql"],
-        pattern: r#"(?-u:\b)mysql(?:dump|admin)?(?-u:\b)[^\n]*?\s-p([^\s"'$-][^\s"']{3,})"#,
-        accept: always,
-    },
-    Rule {
-        kind: "env-secret",
-        shape: Shape::Labelled,
-        anchors: &[
-            "key=",
-            "_pwd=",
-            "_pass=",
-            "passphrase=",
-            "_dsn=",
-            "_auth=",
-            "_cookie=",
-            "_pat=",
-            "_pin=",
-            "_otp=",
-            "_signature=",
-            "secret=",
-            "token=",
-            "password=",
-            "passwd=",
-            "credential=",
-            "credentials=",
-        ],
-        pattern: r#"(?:^|[ \t;"'(])[A-Z][A-Z0-9_]{0,60}(?:_KEY|_PWD|_PASS|_PASSPHRASE|_DSN|_AUTH|_COOKIE|_PAT|_PIN|_OTP|_SIGNATURE|SECRET|TOKEN|PASSWORD|PASSWD|_CREDENTIALS?)=(?:"([^"$<][^"\n]{5,})|'([^'$<][^'\n]{5,})|([^\s"'$<(][^\s"']{5,}))"#,
-        accept: always,
-    },
-    Rule {
-        kind: "passphrase",
-        shape: Shape::Labelled,
-        anchors: &["password", "passphrase", "passcode"],
-        pattern: r"(?i)(?:^|[^\w-])pass(?:word|phrase|code)[ \t]{0,4}[:=][ \t]{0,4}([^\s:=<$\[(*{][^\n]{0,200}?)(?:[ \t]{2,}|[ \t]*$)",
-        accept: is_no_remark,
-    },
-    Rule {
-        kind: "otp",
-        shape: Shape::Labelled,
-        anchors: &["pin"],
-        pattern: r"(?-u:\b)PIN(?: code)?[ \t]{0,4}[:=][ \t]{0,4}([0-9]{4,8})(?-u:\b)",
-        accept: always,
-    },
-    Rule {
-        kind: "ja-secret",
-        shape: Shape::Labelled,
-        anchors: &[
-            "パス",
-            "暗証番号",
-            "合言葉",
-            "秘密",
-            "シークレット",
-            "キー",
-            "鍵",
-            "トークン",
-            "リカバリ",
-            "復旧",
-            "回復",
-            "バックアップ",
-        ],
-        pattern: r#"(?:パスワード|パスフレーズ|パスコード|暗証番号|合言葉|秘密鍵|秘密の?(?:値|キー|鍵)|シークレット(?:キー)?|(?:API|ＡＰＩ|アクセス|認証|署名|暗号化?)[ 　]?(?:キー|鍵|トークン)|リフレッシュトークン|(?:リカバリー?|復旧|回復|バックアップ)(?:コード|キー))[ \t　]{0,4}(?:[:：=＝]|は|が)[ \t　]{0,4}[「『"'`（(]{0,2}([!-~]{4,})"#,
-        accept: is_no_amount,
-    },
-    Rule {
-        kind: "ja-secret",
-        shape: Shape::Labelled,
-        anchors: &[
-            "secret",
-            "token",
-            "passw",
-            "api_key",
-            "api-key",
-            "apikey",
-            "credential",
-            "private",
-        ],
-        pattern: concat!(
-            r"(?i)",
-            label!(),
-            r#"[ \t　]{0,4}(?:[：＝]|は|が)[ \t　]{0,4}[「『"'`（(]{0,2}([!-~]{8,})"#,
-        ),
-        accept: is_no_amount,
-    },
-    Rule {
-        kind: "otp",
-        shape: Shape::Labelled,
-        anchors: &["ワンタイム", "コード", "番号"],
-        pattern: r"(?:ワンタイム(?:パスワード|コード)|(?:認証|確認|検証|ログイン|セキュリティ)(?:コード|番号))[ \t　]{0,4}(?:[:：=＝]|は|が)?[ \t　]{0,4}[「『（(]?([0-9]{3}[ -]?[0-9]{3,5}|[A-Z0-9]{4}-[A-Z0-9]{4})",
-        accept: always,
-    },
-    Rule {
-        kind: "otp",
-        shape: Shape::Labelled,
-        anchors: &["otp", "2fa", "mfa", "code", "password", "pin"],
-        pattern: r"(?i)(?-u:\b)(?:otp|2fa|mfa|totp|(?:one[- ]time|verification|device|user|login|pairing|security|auth(?:entication)?|confirmation|recovery|backup)[ -](?:pass)?(?:code|password|pin)s?)(?-u:\b)[^\n0-9A-Za-z]{0,6}(?:is|:|=)?[^\n0-9A-Za-z]{0,6}([0-9]{3}[ -]?[0-9]{3,5}|[A-Z0-9]{4}-[A-Z0-9]{4}(?:-[A-Z0-9]{4})*)(?-u:\b)",
-        accept: always,
-    },
 ];
 
-/// Ends of a line that can still grow into a secret: a known prefix with too
-/// little after it, or a label with a value shorter than the rules ask for.
-/// The first group is the value so far. The address of a server looks the same
-/// up to its `@`: it waits, and is covered only behind the cursor.
+/// Every rule but those of `vendors`, which are made when they are compiled.
+pub(super) fn rules() -> impl Iterator<Item = &'static Rule> {
+    [FORMS, labels::RULES, cli::RULES, ja::RULES]
+        .into_iter()
+        .flatten()
+}
+
+/// The address of a server looks like a password up to its `@`: it waits, and
+/// is covered only behind the cursor.
 pub(super) const ADDRESS: &str =
     r"(?i)(?-u:\b)[a-z][a-z0-9+.-]{0,31}://[^\s/:@]{0,64}:([0-9]*[^\s/0-9][^\s]*)$";
+/// Anchors of tokens that begin like nothing else, besides those of `vendors`.
+pub(super) const BEGINNINGS: &[&str] = &["akia", "asia", "eyj"];
+/// Ends of a line where one of them can still grow. The first group is the
+/// value so far.
 pub(super) const UNFINISHED: &[&str] = &[
-    concat!(
-        r"(?-u:\b)(?:",
-        distinct!(),
-        r"|sk-proj-|sk-svcacct-|(?:sk|rk)_live_|tskey-[a-z]+-|lin_api_|AIza)([A-Za-z0-9_-]{0,35})$",
-    ),
-    // Lower-case letters alone are a package name: `sk-learn`.
-    r"(?-u:\b)sk-([a-z]{0,20}[A-Z0-9][A-Za-z0-9_-]{0,19})$",
     r"(?-u:\b)(?:AKIA|ASIA)([A-Z0-9]{0,15})$",
-    r"(?-u:\b)(?:npm|hf|gsk|ntn|r8)_([A-Za-z0-9]{0,39}[A-Z0-9][A-Za-z0-9]{0,39})$",
     r"(?-u:\b)eyJ([A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]*)?)$",
 ];
 
 /// The same for labels, asked only where the cursor stands right behind the
 /// value: somebody is typing it.
-pub(super) const TYPED: &[&str] = &[
-    concat!(
-        r"(?i)(?:^|[^A-Za-z0-9_.-])",
-        label!(),
-        r#"["']?[ \t]{0,16}[:=][ \t]{0,16}["']?([^\s"'`,;&$<(\[{][^\s"'`,;&]*)$"#,
-    ),
-    r"(?i)(?:^|[^\w-])pass(?:word|phrase|code)[ \t]{0,4}[:=][ \t]{0,4}([^\s:=<$\[(*{].*)$",
-    r#"(?i)(?:^|[\s"'])--(?:password|passwd|pass|token|secret|api-?key|client-secret|access-key|auth-token|passphrase)[ =]["']?([^\s"'<>$\[{(-][^\s"']*)$"#,
-    r#"(?i)(?-u:\b)authorization["']?[ \t]{0,16}[:=][ \t]{0,16}["']?[a-z0-9-]{1,20}[ \t]+([^\s"']+)$"#,
-    r#"(?:パスワード|パスフレーズ|パスコード|暗証番号|秘密鍵|シークレット(?:キー)?|(?:API|アクセス|認証)[ 　]?(?:キー|トークン))[ \t　]{0,4}(?:[:：=＝]|は)[ \t　]{0,4}[「『"'`（(]{0,2}([!-~]+)$"#,
-    r#"(?:^|[ \t;"'(])[A-Z][A-Z0-9_]{0,60}(?:_KEY|_PWD|_PASS|_PASSPHRASE|_DSN|_AUTH|_PAT|_PIN|_OTP)=["']?([^\s"'$<(][^\s"']*)$"#,
-];
+pub(super) fn typed() -> impl Iterator<Item = &'static str> {
+    [labels::TYPED, cli::TYPED, ja::TYPED]
+        .into_iter()
+        .flatten()
+        .copied()
+}
 
 /// Whether an unfinished value counts something instead: `tokens: 12.5k`.
 pub(super) fn is_count(value: &str) -> bool {

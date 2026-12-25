@@ -75,6 +75,35 @@ fn clipboards_and_pictures_lose_their_content() {
         after("\x1bPtmux;\x1b\x1b]52;c;aGk=\x07\x1b\\x"),
         "\x1bPtmux;\x1b\x1b]52;******\x07\x1b\\x"
     );
+    // A number is a number, however it is written.
+    assert_eq!(after("\x1b]052;c;aGk=\x07"), "\x1b]052;******\x07");
+    assert_eq!(after("\x1b]52 ;c;aGk=\x07"), "\x1b]52 ;******\x07");
+    assert_eq!(after("\x1b]520;c;aGk=\x07"), "\x1b]520;c;aGk=\x07");
+    assert_eq!(after("\x1b];52;aGk=\x07"), "\x1b];52;aGk=\x07");
+}
+
+#[test]
+fn letters_that_the_screen_shows_as_lines_are_heard() {
+    let texts = |text: &str| -> Vec<(u64, String)> { heard(text.as_bytes()).texts };
+    let run = |at, text: &str| (at, text.to_owned());
+    assert_eq!(
+        texts("abcdefghi \x1b(0lqqqqqqqqk ab\x1b(Bplain"),
+        [run(13, "lqqqqqqqqk")]
+    );
+    assert_eq!(
+        texts("\x1b)0abcdefghi\x0eabcdefghi\x0fabcdefghi"),
+        [run(13, "abcdefghi")]
+    );
+    assert_eq!(
+        texts("\x1b(0abcdefghi\r\n\x1bcabcdefghi "),
+        [run(3, "abcdefghi")]
+    );
+    let mut scanner = Scanner::default();
+    let mut heard = Heard::default();
+    scanner.feed(b"\x1b(0abcdefgh", 0, &mut heard);
+    assert_eq!((scanner.unfinished(), heard.texts.len()), (Some(3), 0));
+    scanner.give_up(&mut heard);
+    assert_eq!((scanner.unfinished(), heard.texts.len()), (None, 1));
 }
 
 #[test]

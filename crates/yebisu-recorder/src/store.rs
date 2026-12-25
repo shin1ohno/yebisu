@@ -4,16 +4,26 @@
 //! - [`root`]: the folder, its keys and the right to write to it;
 //! - `disk`: files that are whole after a crash;
 //! - `tape`, `live`, `shown`, `meta`: one terminal while it is recorded;
+//! - `aside`: what does not read, out of the way;
 //! - `catalog`: what the iPad can fetch;
 //! - [`text`]: search index files, made elsewhere and kept here;
-//! - `keep`: what goes when its time is over, or when the owner says so;
+//! - `keep`, `belief`: what goes when its time is over, by a clock that can be
+//!   believed;
+//! - `forget`: what goes because the owner says so;
 //! - [`reader`], [`verify`]: reading, by any number of processes.
 //!
 //! Locks are taken in this order: the list of tapes, one tape, the catalog, the
-//! journal. No thread holds two tapes.
+//! journal. No thread holds two tapes. The right to add an index file is taken
+//! before the catalog and never with a tape.
+//!
+//! The wall clock dates what is recorded, and it can be set back or be wrong. How
+//! long something has waited is measured with the steady clock.
 
+mod aside;
+mod belief;
 mod catalog;
 pub(crate) mod disk;
+mod forget;
 mod keep;
 mod live;
 mod meta;
@@ -39,15 +49,19 @@ use crate::{
     journal::{self, Fact, Journal, Line},
     mask::Rules,
 };
+use belief::Belief;
 use catalog::Catalog;
 use root::{Lock, Root};
+use rustix::time::{ClockId, clock_gettime};
 use std::{
     collections::{HashMap, HashSet},
     fs::{self, File},
+    io,
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicBool, AtomicUsize, Ordering},
     },
+    time::Duration,
 };
 use tape::Tape;
 use yebisu_recall::{
@@ -58,6 +72,12 @@ use yebisu_recall::{
 
 /// How long a terminal that ran before may stay unseen after a start.
 pub(crate) const UNSEEN: u64 = 10 * 60 * 1000;
+/// Terminals that are given up at one tick. Each takes some milliseconds, and the
+/// others wait for the tick.
+const GIVEN_UP: usize = 4;
+/// Screens that are in memory as emulators at most, but for those that rest
+/// between two ticks.
+const AWAKE: usize = 64;
 /// Events of the last moments may still be on their way to the store.
 const ON_THE_WAY: u64 = 2_000;
 
@@ -67,18 +87,32 @@ fn lock<T: ?Sized>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// How far the wall clock is ahead of the steady one: the least of this minute
+/// and of the one before.
+#[derive(Debug, Clone, Copy)]
+struct Ahead {
+    now: i64,
+    before: i64,
+    since: Moment,
+}
+
 /// What every terminal's recording needs of its surroundings.
 pub(crate) struct Shared {
     pub root: Root,
     pub disk: Arc<dyn Disk>,
     pub clock: Clock,
+    pub steady: Clock,
+    ahead: Mutex<Ahead>,
     pub rules: Arc<Rules>,
     pub exclude: Exclude,
     pub booted: Option<Moment>,
     /// Bytes in memory that wait for the disk.
     pub waiting: AtomicUsize,
     works: AtomicBool,
+    /// Damage that is in the journal already.
+    noted: Mutex<HashSet<(TerminalUid, Option<u32>)>>,
     closing: Mutex<()>,
+    putting: Mutex<()>,
     catalog: Mutex<Catalog>,
     journal: Mutex<Journal>,
 }
@@ -86,6 +120,33 @@ pub(crate) struct Shared {
 impl Shared {
     pub fn now(&self) -> Moment {
         (self.clock)()
+    }
+
+    /// A clock that only runs forward, from a moment that means nothing.
+    pub fn steady(&self) -> Moment {
+        (self.steady)()
+    }
+
+    /// What the steady clock showed at a moment of a little while ago, for an
+    /// event that waited on its way here. Where the wall clock was set since, or
+    /// stands still because it was set back, that is a later moment, but never
+    /// one that has not come yet.
+    pub fn steady_at(&self, at: Moment) -> Moment {
+        const MINUTE: u64 = 60_000;
+        let signed = |at: Moment| i64::try_from(at.0).unwrap_or(i64::MAX);
+        let steady = self.steady();
+        let ahead_now = signed(self.now()) - signed(steady);
+        let mut ahead = lock(&self.ahead);
+        if steady.since(ahead.since) >= MINUTE {
+            *ahead = Ahead {
+                now: ahead_now,
+                before: ahead.now,
+                since: steady,
+            };
+        }
+        ahead.now = ahead_now.min(ahead.now);
+        let then = signed(at) - ahead.now.min(ahead.before);
+        Moment(u64::try_from(then).unwrap_or(0).min(steady.0))
     }
 
     pub fn catalog(&self) -> MutexGuard<'_, Catalog> {
@@ -96,14 +157,21 @@ impl Shared {
         lock(&self.closing)
     }
 
+    pub fn putting(&self) -> MutexGuard<'_, ()> {
+        lock(&self.putting)
+    }
+
     /// Writes a line into the journal. False while the disk refuses it.
     pub fn note(&self, fact: Fact) -> bool {
         let at = self.now();
         lock(&self.journal).add(at, fact)
     }
 
+    /// Says once that something does not read or is not there.
     pub fn damaged(&self, uid: TerminalUid, index: Option<u32>) {
-        self.note(Fact::Damaged { uid, index });
+        if lock(&self.noted).insert((uid, index)) {
+            self.note(Fact::Damaged { uid, index });
+        }
     }
 
     pub fn storage_works(&self, works: bool) {
@@ -117,6 +185,8 @@ impl Shared {
 pub struct Surroundings {
     pub disk: Arc<dyn Disk>,
     pub clock: Clock,
+    /// Milliseconds that nobody sets, the sleep of the host included.
+    pub steady: Clock,
     /// When the host started, where the system says.
     pub booted: Option<Moment>,
 }
@@ -126,9 +196,21 @@ impl Surroundings {
         Self {
             disk: Arc::new(Plain),
             clock,
+            steady: Arc::new(steady),
             booted: discover::booted(),
         }
     }
+}
+
+/// The time since the host started, in milliseconds.
+fn steady() -> Moment {
+    // The clock that counts sleep has another name on every system.
+    #[cfg(target_os = "linux")]
+    let clock = ClockId::Boottime;
+    #[cfg(not(target_os = "linux"))]
+    let clock = ClockId::Monotonic;
+    let since = Duration::try_from(clock_gettime(clock)).unwrap_or_default();
+    Moment(u64::try_from(since.as_millis()).unwrap_or(u64::MAX))
 }
 
 type Shelf = HashMap<TerminalUid, Arc<Mutex<Tape>>>;
@@ -141,8 +223,11 @@ pub struct Store {
     /// be wanted: two tapes of one terminal would write over each other.
     shelving: Mutex<()>,
     forgotten: Mutex<HashSet<TerminalUid>>,
+    /// Those of which something is left.
+    unfinished: Mutex<HashSet<TerminalUid>>,
+    belief: Mutex<Belief>,
     /// Terminals that were being recorded before this run and that the capture
-    /// has not asked for yet, and when this run started.
+    /// has not asked for yet, and when this run started, by the steady clock.
     unseen: Mutex<(Moment, Vec<TerminalUid>)>,
     /// The latest moment promised in the journal.
     whole: Mutex<Moment>,
@@ -163,6 +248,7 @@ impl Store {
         for folder in [root.terminals(), root.texts()] {
             disk::own_folder(&folder)?;
         }
+        disk::own_files(root.path());
         let (journal, lines) = Journal::open(root.file("journal"), around.disk.clone())?;
         let catalog = Catalog::open(
             root.file("changes"),
@@ -170,23 +256,34 @@ impl Store {
             around.clock.clone(),
         )?;
         let whole_before = journal::whole_until(&lines);
+        let newest = catalog.listing().files().map(|file| file.to).max();
         let store = Self {
             cx: Shared {
                 root,
                 disk: around.disk,
                 clock: around.clock,
+                steady: around.steady,
+                ahead: Mutex::new(Ahead {
+                    now: i64::MAX,
+                    before: i64::MAX,
+                    since: Moment(0),
+                }),
                 rules,
                 exclude: config.exclude.clone(),
                 booted: around.booted,
                 waiting: AtomicUsize::new(0),
                 works: AtomicBool::new(true),
+                noted: Mutex::default(),
                 closing: Mutex::default(),
+                putting: Mutex::default(),
                 catalog: Mutex::new(catalog),
                 journal: Mutex::new(journal),
             },
             tapes: Mutex::default(),
             shelving: Mutex::default(),
             forgotten: Mutex::new(journal::forgotten(&lines)),
+            unfinished: Mutex::default(),
+            belief: Mutex::new(Belief::recall(&lines, newest)),
             unseen: Mutex::default(),
             whole: Mutex::new(whole_before),
             text: Mutex::default(),
@@ -197,7 +294,8 @@ impl Store {
     }
 
     /// Finishes what a crash interrupted: files half written, terminals half
-    /// forgotten.
+    /// forgotten. Nothing that is wrong with one of them keeps the recorder from
+    /// its work.
     fn tidy(&self) -> Result<()> {
         const WHAT: &str = "the recorder's folder";
         for folder in [
@@ -208,20 +306,24 @@ impl Store {
             for entry in fs::read_dir(&folder).map_err(Error::io(WHAT))? {
                 let path = entry.map_err(Error::io(WHAT))?.path();
                 if path.extension().is_some_and(|kind| kind == disk::NEW) {
-                    let gone = if path.is_dir() {
+                    // It means nothing, so one that stays is no harm.
+                    let _ = if path.is_dir() {
                         fs::remove_dir_all(&path)
                     } else {
                         disk::remove(&path)
                     };
-                    gone.map_err(Error::io(WHAT))?;
                 }
             }
         }
         for uid in self.folders()? {
             let known = lock(&self.forgotten).contains(&uid);
-            let folder = self.cx.root.terminal(uid);
-            if known || !meta::has_key(&folder) {
-                self.forget(uid)?;
+            // Only forgetting removes the key and leaves the folder.
+            if known || !meta::has_key(&self.cx.root.terminal(uid)) {
+                lock(&self.forgotten).insert(uid);
+                lock(&self.unfinished).insert(uid);
+                // What fails here, on a full disk, is tried again and again, and is
+                // no reason to record nothing.
+                let _ = self.destroy(uid);
             }
         }
         self.tidy_texts()
@@ -232,24 +334,34 @@ impl Store {
         reader::folders(&self.cx.root)
     }
 
-    /// Starts recording: takes up unfinished segments. [`Self::compare`] does what
-    /// can wait, for every second before the first event is a gap.
+    /// Starts recording. [`Self::compare`] does what can wait, for every second
+    /// before the first event is a gap.
     pub fn begin(&self, version: &str) -> Result<()> {
         self.cx.note(Fact::Started {
             version: version.to_owned(),
         });
-        lock(&self.unseen).0 = self.cx.now();
-        for uid in self.folders()? {
-            if live::path(&self.cx.root.terminal(uid)).exists() {
-                self.tape(uid)?;
-            }
+        let doubts = lock(&self.belief).start(self.cx.now(), self.cx.steady());
+        if let Some(fact) = doubts {
+            self.cx.note(fact);
         }
+        lock(&self.unseen).0 = self.cx.steady();
         Ok(())
     }
 
-    /// Compares the list of files with what is there, and finds the terminals
-    /// that somebody has to see again.
+    /// Takes up unfinished segments, compares the list of files with what is
+    /// there, finishes what was half forgotten, and finds the terminals that
+    /// somebody has to see again. What does not work with one of them keeps
+    /// nobody from the others; the first error is returned.
     pub fn compare(&self) -> Result<()> {
+        let mut trouble = Trouble::default();
+        trouble.note(self.find_unfinished());
+        trouble.note(self.finish_forgetting());
+        for uid in self.folders()? {
+            // The capture may have asked for it already.
+            if live::path(&self.cx.root.terminal(uid)).exists() {
+                trouble.note(self.tape(uid));
+            }
+        }
         let mut listed: HashSet<FileName> = HashSet::new();
         listed.extend(
             self.cx
@@ -259,29 +371,70 @@ impl Store {
                 .map(|file| file.name.clone()),
         );
         let mut unseen = Vec::new();
+        let mut kept_from = HashMap::new();
         for uid in self.folders()? {
             let folder = self.cx.root.terminal(uid);
-            if self
-                .load_meta(uid)
-                .is_some_and(|meta| !meta.ended && !meta.lost)
-            {
+            disk::own_files(&folder);
+            let segments = match meta::segments(&folder) {
+                Ok(segments) => segments,
+                // It went in the meantime.
+                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                Err(error) => {
+                    trouble.note::<()>(Err(Error::io("a terminal's folder")(error)));
+                    continue;
+                }
+            };
+            let meta = self.load_meta(uid);
+            let over = |meta: &Meta| meta.ended || meta.lost;
+            if meta.as_ref().is_some_and(|meta| !over(meta)) {
                 unseen.push(uid);
             }
-            for index in meta::segments(&folder).map_err(Error::io("a terminal's folder"))? {
+            kept_from.insert(uid, meta.as_ref().map_or(0, |meta| meta.kept_from));
+            let empty = |meta: &Meta| over(meta) && meta.next > 0 && meta.kept_from >= meta.next;
+            if segments.is_empty() && meta.as_ref().is_some_and(empty) {
+                // Everything in it expired, and the folder was to follow.
+                trouble.note(disk::remove_folder(&folder).map_err(Error::io("an empty folder")));
+            }
+            for index in segments {
                 if !listed.remove(&FileName::Segment { uid, index }) {
                     self.list_segment(uid, index);
                 }
             }
         }
-        listed.retain(|name| match name {
-            FileName::Index { id } => !self.texts().has(*id),
-            FileName::Segment { .. } => true,
-        });
-        self.cx
-            .catalog()
-            .change(listed.into_iter().map(Change::Gone));
+        // These went on purpose.
+        let expired = |name: &FileName| match name {
+            FileName::Segment { uid, index } => kept_from.get(uid).is_some_and(|from| index < from),
+            FileName::Index { .. } => false,
+        };
+        let (gone, listed) = listed.into_iter().partition::<Vec<_>, _>(expired);
+        self.cx.catalog().change(gone.into_iter().map(Change::Gone));
+        disk::own_files(&self.cx.root.texts());
+        self.miss(listed);
         lock(&self.unseen).1 = unseen;
-        Ok(())
+        trouble.over(())
+    }
+
+    /// Files that are listed and that nobody removed: they are lost.
+    fn miss(&self, mut listed: Vec<FileName>) {
+        listed.sort_unstable();
+        for name in listed {
+            let there = match name {
+                FileName::Index { id } => self.texts().has(id),
+                FileName::Segment { uid, index } => {
+                    let folder = self.cx.root.terminal(uid);
+                    folder.join(meta::segment_name(index)).exists()
+                }
+            };
+            // The list is asked again, for the owner can forget at any time.
+            if there || !self.cx.catalog().listing().has(&name) {
+                continue;
+            }
+            match name {
+                FileName::Index { id } => drop(self.cx.note(Fact::DamagedText { id })),
+                FileName::Segment { uid, index } => self.cx.damaged(uid, Some(index)),
+            }
+            self.cx.catalog().change([Change::Gone(name)]);
+        }
     }
 
     /// Adds a segment that a crash kept out of the list.
@@ -302,6 +455,8 @@ impl Store {
             });
         match info {
             Ok(info) => self.cx.catalog().added(info),
+            // Forgotten or removed in the meantime.
+            Err(_) if !folder.join(meta::segment_name(index)).exists() => {}
             Err(_) => self.cx.damaged(uid, Some(index)),
         }
     }
@@ -316,13 +471,7 @@ impl Store {
     /// aside, or its terminal would never be recorded again.
     fn load(&self, uid: TerminalUid) -> Result<Option<Tape>> {
         match Tape::load(&self.cx, uid) {
-            Err(Error::Recall(_)) => {
-                self.cx.damaged(uid, None);
-                let folder = self.cx.root.terminal(uid);
-                let aside = folder.with_extension(format!("{}.damaged", self.cx.now().0));
-                fs::rename(&folder, aside).map_err(Error::io("a damaged recording"))?;
-                Ok(None)
-            }
+            Err(Error::Recall(_)) => aside::put_folder(&self.cx, uid).map(|()| None),
             loaded => loaded,
         }
     }
@@ -331,6 +480,10 @@ impl Store {
         let uid = tape.uid;
         let tape = Arc::new(Mutex::new(tape));
         lock(&self.tapes).insert(uid, tape.clone());
+        // After it is on the shelf: whoever forgets it looks there last.
+        if lock(&self.forgotten).contains(&uid) {
+            lock(&tape).forget(&self.cx);
+        }
         tape
     }
 
@@ -360,12 +513,7 @@ impl Store {
         }
         let mut tape = Tape::new(&self.cx, uid)?;
         tape.seen = true;
-        let shelved = self.shelve(tape);
-        // After it is on the shelf: whoever forgets it looks there last.
-        if lock(&self.forgotten).contains(&uid) {
-            lock(&shelved).forget(&self.cx);
-        }
-        Ok(shelved)
+        Ok(self.shelve(tape))
     }
 
     /// What is known of a terminal that the capture has just found.
@@ -413,11 +561,33 @@ impl Store {
                 over.push(tape.uid);
             }
         }
+        self.rest();
         self.sync(files);
         if !over.is_empty() {
             lock(&self.tapes).retain(|uid, _| !over.contains(uid));
         }
         self.look_for_unseen(now);
+    }
+
+    /// Gives back the memory of screens on which nothing is drawn, and of those
+    /// that were quiet for longest when there are too many.
+    fn rest(&self) {
+        let now = self.cx.steady();
+        let mut awake = Vec::new();
+        for shelved in self.shelved() {
+            let mut tape = lock(&shelved);
+            match tape.quiet_since() {
+                Some(since) if now.since(since) >= tape::QUIET => tape.rest(),
+                Some(since) => awake.push((since, shelved.clone())),
+                None => {}
+            }
+        }
+        if awake.len() > AWAKE {
+            awake.sort_by_key(|(since, _)| *since);
+            for (_, tape) in &awake[..awake.len() - AWAKE] {
+                lock(tape).rest();
+            }
+        }
     }
 
     /// Syncs files while nobody waits for their tapes. False when one failed.
@@ -438,10 +608,11 @@ impl Store {
     fn look_for_unseen(&self, now: Moment) {
         let unseen = {
             let mut unseen = lock(&self.unseen);
-            if unseen.1.is_empty() || now.since(unseen.0) < UNSEEN {
+            if unseen.1.is_empty() || self.cx.steady().since(unseen.0) < UNSEEN {
                 return;
             }
-            std::mem::take(&mut unseen.1)
+            let left = unseen.1.len().saturating_sub(GIVEN_UP);
+            unseen.1.split_off(left)
         };
         for uid in unseen {
             let _shelving = lock(&self.shelving);
@@ -464,10 +635,23 @@ impl Store {
     /// A sign of life: brings everything to the disk, and writes into the
     /// journal until when nothing is missing.
     pub fn beat(&self) {
+        // Before anything else is dated by it.
+        self.look_at_clock();
         let now = self.cx.now();
         let whole = self.settle(now, false);
+        self.rest();
         self.cx.note(Fact::Alive { whole });
         self.cx.catalog().change([]);
+    }
+
+    /// Whether the wall clock can be believed; the journal hears when that changes.
+    fn look_at_clock(&self) -> bool {
+        let mut belief = lock(&self.belief);
+        let news = belief.look(self.cx.now(), self.cx.steady());
+        if let Some(fact) = news {
+            self.cx.note(fact);
+        }
+        belief.is_firm()
     }
 
     /// Everything to the disk, and until when it is all there.
@@ -505,6 +689,7 @@ impl Store {
     /// The last word, once the capture has given everything. `from`: since when
     /// it has not listened any more.
     pub fn stop(&self, from: Moment) {
+        self.look_at_clock();
         let whole = self.settle(from.plus(ON_THE_WAY), true);
         self.cx.note(Fact::Stopped { whole });
     }
@@ -528,7 +713,7 @@ impl Store {
         uid: TerminalUid,
         act: fn(&mut Tape, &Shared, Moment) -> Result<()>,
     ) -> Result<()> {
-        let shelved = self.tape(uid)?.ok_or_else(no_such_terminal)?;
+        let shelved = self.tape(uid)?.ok_or(Error::NoSuchTerminal)?;
         let mut tape = lock(&shelved);
         if tape.over || tape.meta.ended {
             return Err(Error::refused(
@@ -550,7 +735,7 @@ impl Store {
                     uid: tape.uid,
                     record: tape.meta.record.clone(),
                     from: tape.meta.first,
-                    to: tape.cursor().at,
+                    to: tape.stored(),
                     seen: tape.seen,
                     paused: tape.is_paused(),
                     excluded: tape.is_excluded(),
@@ -563,7 +748,8 @@ impl Store {
         open
     }
 
-    /// Bytes on the disk: listed files, and segments that are not finished.
+    /// Bytes on the disk: listed files, segments that are not finished, and what
+    /// was put aside.
     pub fn stored_bytes(&self) -> u64 {
         let listed: u64 = self.cx.catalog().listing().files().map(keep::size).sum();
         let open: Vec<TerminalUid> = lock(&self.tapes).keys().copied().collect();
@@ -571,7 +757,9 @@ impl Store {
             let path = live::path(&self.cx.root.terminal(uid));
             fs::metadata(path).ok().map(|found| found.len())
         });
-        listed + live.sum::<u64>()
+        let asides = aside::all(&self.cx.root).unwrap_or_default();
+        let aside: u64 = asides.iter().map(aside::Aside::size).sum();
+        listed + live.sum::<u64>() + aside
     }
 
     pub fn is_storage_working(&self) -> bool {
@@ -589,8 +777,18 @@ impl Store {
     }
 }
 
-pub(crate) fn no_such_terminal() -> Error {
-    Error::refused("no such terminal is recorded here")
+/// Goes on after an error, and remembers the first one.
+#[derive(Default)]
+struct Trouble(Option<Error>);
+
+impl Trouble {
+    fn note<T>(&mut self, result: Result<T>) -> Option<T> {
+        result.map_err(|error| self.0.get_or_insert(error)).ok()
+    }
+
+    fn over<T>(self, value: T) -> Result<T> {
+        self.0.map_or(Ok(value), Err)
+    }
 }
 
 /// A terminal that is being recorded.
@@ -599,6 +797,7 @@ pub struct Open {
     pub uid: TerminalUid,
     pub record: Record,
     pub from: Moment,
+    /// Until when its recording can be read.
     pub to: Moment,
     /// The capture follows it now.
     pub seen: bool,
@@ -663,3 +862,7 @@ impl Sink for Recording {
 #[cfg(test)]
 #[path = "store/store_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "store/damage_tests.rs"]
+mod damage_tests;

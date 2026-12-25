@@ -55,6 +55,26 @@ fn words_and_runs_are_never_learned() {
 }
 
 #[test]
+fn copies_in_base64_and_digits_are_known_too() {
+    let mut memory = Memory::new(b"key");
+    memory.learn_encoded(VALUE, 13);
+    for before in ["", "a", "ab", "token="] {
+        let text = format!("{before}{VALUE}\n");
+        let encoded = crate::mask::scenarios::base64(text.as_bytes());
+        let found = found(&memory, &encoded);
+        assert_eq!(found.len(), 1, "{before:?}");
+        // All of it but the ends, which depend on what is next to the value.
+        let secret = (VALUE.len() - 13) * 4 / 3;
+        assert!(found[0].0.len() + 5 >= secret, "{before:?} {found:?}");
+    }
+    let digits: String = VALUE.bytes().map(|byte| format!("{byte:02x}")).collect();
+    assert_eq!(found(&memory, &digits), [(digits[26..].to_owned(), false)]);
+    // The part that everybody knows is in no copy.
+    let public = crate::mask::scenarios::base64(b"sk-ant-api03-");
+    assert_eq!(found(&memory, &public), []);
+}
+
+#[test]
 fn a_line_of_a_key_is_told_from_other_values() {
     let mut memory = Memory::new(b"key");
     memory.learn("8Kx2Vq9Lm4Tz7Wb1Yc6Nd3Rf5Hg0Js8P", 0, true);
@@ -88,7 +108,7 @@ fn the_oldest_values_make_room() {
     };
     let first = value();
     memory.learn(&first, 0, false);
-    let last = (0..3_000).map(|_| value()).inspect(|value| {
+    let last = (0..5_000).map(|_| value()).inspect(|value| {
         memory.learn(value, 0, false);
     });
     let last = last.last().unwrap_or_default();
@@ -152,4 +172,17 @@ fn a_narrow_field_shows_the_end_and_more() {
     // A password that only its label gave away is not looked for like that.
     let weak = Draft::new("password: swordfish", &(10..19), false);
     assert_eq!(echoes(&weak, "blowfish"), []);
+}
+
+#[test]
+fn a_line_with_a_draft_has_a_sign_of_it() {
+    let bare = Draft::new(VALUE, &(0..VALUE.len()), true);
+    let named = Draft::new("$ export TOKEN=q7Zt3Lw9", &(15..23), false);
+    let has_sign = |draft: &Draft, line: &str| draft.signs().any(|sign| line.contains(sign));
+    // From the first letter on that is not in every such token.
+    for end in 14..VALUE.len() {
+        assert!(has_sign(&bare, &format!("> {}", &VALUE[..end])), "{end}");
+    }
+    assert!(has_sign(&bare, "<0Jk9") && !has_sign(&bare, "sk-ant-api03-"));
+    assert!(has_sign(&named, "$ export TOKEN=q") && !has_sign(&named, "q7Zt"));
 }

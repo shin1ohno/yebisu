@@ -89,8 +89,30 @@ fn a_fingerprint_changes_with_every_letter() {
         mark(b"abc"),
         mark(b"abc\rx"),
         mark(b"\x1b[1ma"),
+        // The clock at the right stays the same; what is left of it grows.
+        mark(b"\x1b[1;15H12:03\r$"),
+        mark(b"\x1b[1;15H12:03\r$ "),
+        mark(b"\x1b[1;15H12:03\r$ a"),
+        mark(b"\x1b[1;15H12:03\r$ ab"),
     ];
     for (at, one) in marks.iter().enumerate() {
         assert!(one.is_some() && !marks[..at].contains(one), "{at}");
     }
+}
+
+#[test]
+fn what_nobody_sees_does_not_part_a_word() {
+    let shown = page(40, 1, "ghp_\u{ad}a1B2\u{200b}c3".as_bytes());
+    assert_eq!(shown.text, "ghp_a1B2c3");
+    let mut text = Page::prose();
+    text.push_text("ghp_\u{ad}a1\u{2060}\u{200b}B2\u{feff}", 100);
+    assert_eq!(text.text, "ghp_a1B2");
+    assert_eq!(
+        origins(&text, 2..8),
+        [
+            (102, "p_".to_owned()),
+            (106, "a1".to_owned()),
+            (114, "B2".to_owned())
+        ]
+    );
 }

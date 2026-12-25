@@ -90,7 +90,7 @@ pub(super) fn load_key(folder: &Path, root: &Key, uid: TerminalUid) -> Result<Op
     let wrapped =
         disk::read(&folder.join("key"), MAX_KEY).map_err(Error::io("a terminal's key"))?;
     let key = wrapped
-        // `destroy_key` was interrupted between its two steps.
+        // A crash of the host can leave the file its length and not its content.
         .filter(|wrapped| wrapped.iter().any(|byte| *byte != 0))
         .map(|wrapped| root.unwrap_key(&wrapped, &key_label(uid)));
     Ok(key.transpose()?)
@@ -116,13 +116,22 @@ pub(super) fn save_key(
     disk::replace(disk, &folder.join("key"), &wrapped).map_err(Error::io("a terminal's key"))
 }
 
-/// Destroys the key: overwritten first, since a removed file's blocks stay on
-/// the disk until something else needs them.
+/// Destroys the key. It loses its name first, so that whatever comes next, the
+/// folder has no key and says that its terminal was forgotten. Then it is
+/// overwritten, since a removed file's blocks stay on the disk until something
+/// else needs them.
 pub(super) fn destroy_key(folder: &Path) -> io::Result<()> {
-    let path = folder.join("key");
-    match OpenOptions::new().write(true).open(&path) {
+    let going = folder.join("key.gone");
+    disk::step();
+    match fs::rename(folder.join("key"), &going) {
+        Ok(()) => disk::sync_folder_of(&going)?,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    match OpenOptions::new().write(true).open(&going) {
         Ok(file) => {
             let zeros = vec![0; usize::try_from(file.metadata()?.len()).unwrap_or(0)];
+            disk::step();
             // On some file systems this writes elsewhere; the removal counts.
             let _ = (&file).write_all(&zeros).and_then(|()| file.sync_all());
         }
@@ -130,8 +139,8 @@ pub(super) fn destroy_key(folder: &Path) -> io::Result<()> {
         // Without the right to write it can still be removed.
         Err(_) => {}
     }
-    disk::remove(&path)?;
-    disk::sync_folder_of(&path)
+    disk::remove(&going)?;
+    disk::sync_folder_of(&going)
 }
 
 pub(super) fn segment_label(uid: TerminalUid, index: u32) -> String {

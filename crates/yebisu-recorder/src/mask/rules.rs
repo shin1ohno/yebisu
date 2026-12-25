@@ -1,9 +1,9 @@
 //! The rules, compiled once for all terminals, and what they have found so far.
 
-use super::{Error, Result, r1, t1, taint::Memory};
+use super::{Error, Result, context, page::is_drawn_frame, r1, t1, taint::Memory, vendors};
 use aho_corasick::{AhoCorasick, AhoCorasickBuilder, AhoCorasickKind, MatchKind};
 use ccs_redact::Redactor;
-use regex::Regex;
+use regex::{Captures, Regex};
 use std::{
     ops::Range,
     sync::{PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard},
@@ -13,13 +13,17 @@ use zeroize::Zeroizing;
 
 /// The name stored with every segment. It changes with the rules, so that old
 /// recordings can be found and masked again.
-pub const RULES: &str = "r1+t1";
+pub const RULES: &str = "r1+t2";
 
-/// A bit of the rules an anchor asks for: r1 from bit 0, t1 from here on.
-const T1: usize = 16;
+/// The rules that a line asks for, a bit each.
+pub(super) type Wants = u128;
+/// A bit of the rules an anchor asks for: r1 from bit 0, ours from here on.
+const OURS: usize = 16;
 /// The line may be part of a private key.
-pub(super) const KEY_BLOCK: u64 = 1 << 63;
-const ALL_R1: u64 = (1 << r1::RULES.len()) - 1;
+pub(super) const KEY_BLOCK: Wants = 1 << 127;
+/// The line can name a value in another row.
+pub(super) const CONTEXT: Wants = 1 << 126;
+const ALL_R1: Wants = (1 << r1::RULES.len()) - 1;
 
 const KEY_ANCHORS: &[&str] = &[
     "-----begin ",
@@ -33,6 +37,7 @@ const KEY_ANCHORS: &[&str] = &[
     "aqyhkozizj0dagegcccqgsm49",
     "migkageb",
     "mhqcaqee",
+    "ls0tls1crudjti",
 ];
 
 /// A value in a text, and why it is one.
@@ -43,15 +48,28 @@ pub(super) struct Span {
     pub shape: Shape,
 }
 
+/// A rule of ours, ready to be asked.
+struct Compiled {
+    pattern: Regex,
+    kind: &'static str,
+    shape: Shape,
+    accept: fn(&str, &Range<usize>) -> bool,
+}
+
 pub struct Rules {
     key: Zeroizing<Vec<u8>>,
     redactor: Redactor,
     anchors: AhoCorasick,
-    /// The rules that each anchor asks for.
-    wants: Vec<u64>,
+    /// The rules that each anchor asks for, anywhere and at the start of a
+    /// word only.
+    wants: Vec<(Wants, Wants)>,
     /// Whether the rules on labels are worth asking.
     labelled: Regex,
-    t1: Vec<Regex>,
+    ours: Vec<Compiled>,
+    /// The rules for tokens with two dots, which no anchor finds.
+    dotted: Wants,
+    /// Rules for tokens that a known prefix begins.
+    prefixed: Wants,
     unfinished: Vec<Regex>,
     address: [Regex; 1],
     typed: Vec<Regex>,
@@ -73,49 +91,105 @@ impl Rules {
         if key.is_empty() {
             return Err(Error::KeyMissing);
         }
-        let mut patterns: Vec<&str> = Vec::new();
-        let mut wants: Vec<u64> = Vec::new();
-        let mut ask = |anchors: &[&'static str], bit: u64| {
-            for anchor in anchors {
-                match patterns.iter().position(|known| known == anchor) {
-                    Some(known) => wants[known] |= bit,
-                    None => {
-                        patterns.push(anchor);
-                        wants.push(bit);
-                    }
-                }
-            }
+        let mut patterns: Vec<String> = Vec::new();
+        let mut wants: Vec<(Wants, Wants)> = Vec::new();
+        let mut ask = |anchor: &str, anywhere: Wants, start: Wants| {
+            let known = patterns.iter().position(|known| known == anchor);
+            let at = known.unwrap_or_else(|| {
+                patterns.push(anchor.to_owned());
+                wants.push((0, 0));
+                wants.len() - 1
+            });
+            wants[at].0 |= anywhere;
+            wants[at].1 |= start;
         };
         for (index, rule) in r1::RULES.iter().enumerate() {
-            ask(rule.anchors, 1 << index);
+            for anchor in rule.anchors {
+                ask(anchor, 1 << index, 0);
+            }
         }
-        ask(&r1::FOLDED, ALL_R1);
-        for (index, rule) in t1::RULES.iter().enumerate() {
-            ask(rule.anchors, 1 << (T1 + index));
+        for letter in r1::FOLDED {
+            ask(letter, ALL_R1, 0);
         }
-        ask(KEY_ANCHORS, KEY_BLOCK);
+        let mut ours = Vec::new();
+        let (mut dotted, mut prefixed) = (0, 0);
+        let vendor = [
+            (
+                vendors::whole(),
+                t1::always as fn(&str, &Range<usize>) -> bool,
+            ),
+            (vendors::cut(), t1::is_cut_token),
+        ];
+        for (pattern, accept) in vendor {
+            let bit = 1 << (OURS + ours.len());
+            prefixed |= bit;
+            for (anchor, anywhere) in vendors::anchors() {
+                ask(&anchor, if anywhere { bit } else { 0 }, bit);
+            }
+            ours.push(Compiled {
+                pattern: compile("vendor-token", &pattern)?,
+                kind: "vendor-token",
+                shape: Shape::Known,
+                accept,
+            });
+        }
+        for rule in t1::rules() {
+            let bit = 1 << (OURS + ours.len());
+            for anchor in rule.anchors {
+                if t1::BEGINNINGS.contains(anchor) {
+                    prefixed |= bit;
+                }
+                if *anchor == t1::DOTTED {
+                    dotted |= bit;
+                } else if let Some(label) = anchor.strip_suffix('~') {
+                    for sign in t1::SIGNS {
+                        ask(&[label, sign].concat(), bit, 0);
+                    }
+                } else {
+                    ask(anchor, bit, 0);
+                }
+            }
+            ours.push(Compiled {
+                pattern: compile(rule.kind, rule.pattern)?,
+                kind: rule.kind,
+                shape: rule.shape,
+                accept: rule.accept,
+            });
+        }
+        if OURS + ours.len() >= 126 {
+            return Err(Error::Anchors); // no bit is left for the last rule
+        }
+        for anchor in KEY_ANCHORS {
+            ask(anchor, KEY_BLOCK, 0);
+        }
+        for anchor in context::ANCHORS {
+            ask(anchor, CONTEXT, 0);
+        }
         let anchors = AhoCorasickBuilder::new()
             .ascii_case_insensitive(true)
             .match_kind(MatchKind::Standard)
             .kind(Some(AhoCorasickKind::DFA))
             .build(&patterns)
             .map_err(|_| Error::Anchors)?;
-        let compile_all = |kind, patterns: &[&str]| -> Result<Vec<Regex>> {
-            patterns.iter().map(|text| compile(kind, text)).collect()
-        };
+        let growing = vendors::unfinished();
+        let growing = [growing.as_str()].into_iter();
         Ok(Self {
             key: Zeroizing::new(key.to_vec()),
             redactor: Redactor::new(),
             anchors,
             wants,
             labelled: compile("labelled", r1::LABELLED)?,
-            t1: t1::RULES
-                .iter()
-                .map(|rule| compile(rule.kind, rule.pattern))
+            ours,
+            dotted,
+            prefixed,
+            unfinished: growing
+                .chain(t1::UNFINISHED.iter().copied())
+                .map(|pattern| compile("unfinished", pattern))
                 .collect::<Result<_>>()?,
-            unfinished: compile_all("unfinished", t1::UNFINISHED)?,
             address: [compile("address", t1::ADDRESS)?],
-            typed: compile_all("typed", t1::TYPED)?,
+            typed: t1::typed()
+                .map(|pattern| compile("typed", pattern))
+                .collect::<Result<_>>()?,
             memory: RwLock::new(Memory::new(key)),
         })
     }
@@ -154,17 +228,28 @@ impl Rules {
         *self.memory_mut() = Memory::new(&self.key);
     }
 
-    /// Calls `found` with the end of every anchor in `text`, in order, and the
-    /// rules it asks for. Most output has none.
-    pub(super) fn anchors(&self, text: &str, mut found: impl FnMut(usize, u64)) {
+    /// Calls `found` with the end of every anchor in `text` and the rules it
+    /// asks for. Most output has none.
+    pub(super) fn anchors(&self, text: &str, mut found: impl FnMut(usize, Wants)) {
         for hit in self.anchors.find_overlapping_iter(text) {
-            found(hit.end(), self.wants[hit.pattern().as_usize()]);
+            let (anywhere, start) = self.wants[hit.pattern().as_usize()];
+            let wants = if start & !anywhere != 0 && is_start(&text.as_bytes()[..hit.start()]) {
+                anywhere | start
+            } else {
+                anywhere
+            };
+            if wants != 0 {
+                found(hit.end(), wants);
+            }
+        }
+        for end in vendors::dotted(text) {
+            found(end, self.dotted);
         }
     }
 
     /// Every value in one line, without overlaps, in order. `wants` are the
     /// rules that [`anchors`](Self::anchors) named for it.
-    pub(super) fn spans(&self, line: &str, wants: u64) -> Vec<Span> {
+    pub(super) fn spans(&self, line: &str, wants: Wants) -> Vec<Span> {
         let mut found = Vec::new();
         let r1 = match wants & ALL_R1 {
             0 => 0,
@@ -186,15 +271,14 @@ impl Rules {
                 }
             }));
         }
-        for (index, rule) in t1::RULES.iter().enumerate() {
-            if wants & (1 << (T1 + index)) == 0 {
+        for (index, rule) in self.ours.iter().enumerate() {
+            if wants & (1 << (OURS + index)) == 0 {
                 continue;
             }
-            for groups in self.t1[index].captures_iter(line) {
-                let value = (1..groups.len())
-                    .find_map(|group| groups.get(group))
-                    .or_else(|| groups.get(0));
-                let Some(range) = value.map(|value| value.range()) else {
+            for groups in rule.pattern.captures_iter(line) {
+                let Some(range) =
+                    first_group(&groups).or_else(|| groups.get(0).map(|all| all.range()))
+                else {
                     continue;
                 };
                 if !range.is_empty() && (rule.accept)(line, &range) {
@@ -206,6 +290,16 @@ impl Rules {
                 }
             }
         }
+        for span in &mut found {
+            // The border of a pane is no part of what stands before it.
+            let value = &line[span.range.clone()];
+            if !value.is_ascii()
+                && let Some(end) = value.find(is_drawn_frame)
+            {
+                span.range.end = span.range.start + value[..end].trim_end().len();
+            }
+        }
+        found.retain(|span| !span.range.is_empty());
         merged(found)
     }
 
@@ -224,19 +318,44 @@ impl Rules {
     /// surely is a secret. `typed` says that the cursor stands right behind it.
     pub(super) fn unfinished(&self, line: &str, typed: bool) -> Option<(Range<usize>, bool)> {
         let value = |patterns: &[Regex]| {
-            let mut found = patterns.iter().filter_map(|pattern| {
-                let groups = pattern.captures(line)?;
-                groups.get(1).map(|value| value.range())
-            });
+            let mut found = patterns
+                .iter()
+                .filter_map(|pattern| first_group(&pattern.captures(line)?));
             found.find(|range| !range.is_empty())
         };
         let labelled =
             || value(&self.typed).filter(|range| typed && !t1::is_count(&line[range.clone()]));
-        value(&self.unfinished)
+        // Nearly every line ends in a word that nothing begins with.
+        let word = line.rfind([' ', '"', '\'', '=']).map_or(0, |at| at + 1);
+        let mut begins = false;
+        self.anchors(&line[word..], |_, wants| {
+            begins |= wants & self.prefixed != 0
+        });
+        let begun = begins.then(|| value(&self.unfinished)).flatten();
+        begun
             .or_else(labelled)
             .map(|range| (range, true))
-            .or_else(|| value(&self.address).map(|range| (range, typed)))
+            .or_else(|| {
+                let has_address = line.contains("://");
+                let value = has_address.then(|| value(&self.address)).flatten();
+                value.map(|range| (range, typed))
+            })
     }
+}
+
+/// Whether a word can begin after `before`: also behind an escape like `\n` in
+/// a JSON string, or `%20`.
+fn is_start(before: &[u8]) -> bool {
+    match before {
+        [] => true,
+        [.., b'\\', b'n' | b'r' | b't'] => true,
+        [.., b'%', one, other] if one.is_ascii_hexdigit() && other.is_ascii_hexdigit() => true,
+        [.., last] => !last.is_ascii_alphanumeric() && *last != b'_',
+    }
+}
+
+fn first_group(groups: &Captures<'_>) -> Option<Range<usize>> {
+    (1..groups.len()).find_map(|group| groups.get(group).map(|value| value.range()))
 }
 
 /// Overlapping findings as one, under the name that says most.

@@ -4,7 +4,7 @@
 //! those of `Redactor::redact_text`; the conformance corpus holds both to the
 //! same answers.
 
-use super::t1::Shape;
+use super::{rules::Wants, t1::Shape};
 use ccs_redact::{Error, MAX_PASSES, MAX_VALUE_CHARS, Redactor};
 use regex::Regex;
 use std::ops::Range;
@@ -107,7 +107,7 @@ pub(super) const LABELLED: &str = concat!(
 );
 
 /// The rules of `wants` that can match in `line`, found faster than by asking.
-pub(super) fn possible(line: &str, wants: u64, labelled: &Regex) -> u64 {
+pub(super) fn possible(line: &str, wants: Wants, labelled: &Regex) -> Wants {
     let bit = |name| {
         RULES
             .iter()
@@ -170,7 +170,7 @@ impl Offsets {
 pub(super) fn spans(
     redactor: &Redactor,
     text: &str,
-    wants: u64,
+    wants: Wants,
     found: &mut Vec<(Range<usize>, usize)>,
 ) -> Result<(), Error> {
     if text.len() > MAX_VALUE_CHARS && text.chars().count() > MAX_VALUE_CHARS {

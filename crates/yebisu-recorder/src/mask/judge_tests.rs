@@ -9,7 +9,7 @@ fn judged(rows: &[&str]) -> Vec<(&'static str, Vec<String>)> {
     for (at, row) in rows.iter().enumerate() {
         page.push_text(row, at as u64 * 1_000);
     }
-    let verdict = judge(&page, &rules, &Scanner::default(), false);
+    let verdict = judge(&page, &rules, &Scanner::default(), &Before::default());
     let texts = |find: &Find| {
         find.places
             .iter()
@@ -27,13 +27,23 @@ fn judged(rows: &[&str]) -> Vec<(&'static str, Vec<String>)> {
 fn a_random_value_alone_is_found_and_a_column_is_not() {
     const LONE: &str = "q7Zt3Lw9Xk2Vb8Nm4Rf6Hj1Yc5Pd0Sg/Ua+TeQiWoE=";
     let alone = vec![("isolated-random", vec![LONE.to_owned()])];
-    assert_eq!(judged(&["$ openssl rand -base64 32", LONE, "$ "]), alone);
+    assert_eq!(judged(&["$ echo $KEY", LONE, "$ "]), alone);
     assert_eq!(judged(&[LONE]), alone);
     assert_eq!(judged(&["", LONE]), alone);
     let other = "abcdefghijklmnopqrstuvwxyz0123456789abcdefgh";
     assert_eq!(judged(&[LONE, other, "end"]), []);
     assert_eq!(judged(&["x", other, LONE]), []);
     assert_eq!(judged(&["use", &format!("{LONE} for it")]), []);
+    let backwards: String = LONE.trim_end_matches('=').chars().rev().collect();
+    assert_eq!(judged(&["$", LONE, &backwards, "$"]).len(), 2);
+    assert_eq!(
+        judged(&["$", LONE, &backwards, LONE, &backwards, LONE, "$"]),
+        []
+    );
+    assert_eq!(
+        judged(&["-----BEGIN PUBLIC KEY-----", LONE, &backwards]),
+        []
+    );
 }
 
 #[test]
@@ -83,7 +93,7 @@ fn a_word_next_to_a_value_is_no_part_of_it() {
     let mut page = Page::default();
     page.push_text(&format!("│ {token} │"), 0);
     page.push_text("│ Compiling the rest        │", 1_000);
-    for find in judge(&page, &rules, &Scanner::default(), false).finds {
+    for find in judge(&page, &rules, &Scanner::default(), &Before::default()).finds {
         assert!(
             find.lessons
                 .iter()

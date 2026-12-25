@@ -4,16 +4,18 @@
 use super::Tape;
 use crate::{
     Error, Result,
+    journal::Fact,
+    mask::RULES,
     store::{
-        Shared, disk,
-        live::{self, Content, Live},
+        Shared, aside, disk,
+        live::{self, Content, Live, Start},
         meta::{self, Meta},
         shown::Shown,
     },
 };
-use std::{fs, io, path::Path};
+use std::{io, path::Path};
 use yebisu_recall::{
-    model::{Entry, Event, Record, TerminalUid},
+    model::{Entry, Event, GapCause, Record, TerminalUid},
     sealed::Key,
     segment::{Segment, digest},
 };
@@ -42,7 +44,10 @@ impl Tape {
         let content = read_live(cx, uid, &path, &key, &meta)?;
         let shown = match &content {
             Some(content) => Shown::after(&content.entries),
-            None => last_shown(cx, uid, &folder, &key, &meta),
+            None => last_shown(uid, &folder, &key, &meta).unwrap_or_else(|index| {
+                cx.damaged(uid, Some(index));
+                blank(&meta)
+            }),
         };
         if let Some(record) = content
             .as_ref()
@@ -53,12 +58,18 @@ impl Tape {
         }
         let live = content
             .map(|content| Live::resume(&path, content))
-            .transpose()
-            .map_err(Error::io("the unfinished segment"))?;
+            .transpose()?;
         let mut tape = Self::with(cx, uid, folder, key, meta, shown);
         tape.at_home = true;
         tape.meta_stale = stale;
         tape.live = live;
+        if tape.live.as_ref().is_some_and(|live| live.waiting() > 0) {
+            // What was read of a damaged file. Until it is saved, a start finds the
+            // damaged one again.
+            let _ = tape.try_to(cx, Self::save);
+        }
+        // Many are loaded at once, and most of them stay quiet.
+        tape.shown.rest();
         Ok(Some(tape))
     }
 }
@@ -135,41 +146,77 @@ fn read_live(
         // A crash of the host can leave a file its length and not its content.
         Err(_) if bytes.iter().all(|byte| *byte == 0) => {}
         Err(_) => {
-            set_aside(cx, uid, path, meta.next);
-            return Ok(None);
+            aside::copy_live(cx, uid, meta.next);
+            let folder = cx.root.terminal(uid);
+            let content = salvage(uid, &folder, key, meta, &bytes);
+            if let Some(content) = content.filter(|content| content.start.index >= meta.next) {
+                note_gaps(cx, uid, &content);
+                return Ok(Some(content));
+            }
         }
     }
     disk::remove(path).map_err(Error::io(WHAT))?;
     Ok(None)
 }
 
-/// Keeps a file that cannot be read, out of the way.
-pub(super) fn set_aside(cx: &Shared, uid: TerminalUid, path: &Path, index: u32) {
-    cx.damaged(uid, Some(index));
-    // If even this fails, the next segment takes its place.
-    let _ = fs::rename(path, path.with_extension(format!("{index}.damaged")));
+/// What can be read of a damaged unfinished segment.
+pub(in crate::store) fn salvage(
+    uid: TerminalUid,
+    folder: &Path,
+    key: &Key,
+    meta: &Meta,
+    bytes: &[u8],
+) -> Option<Content> {
+    let before = || {
+        let mut shown = last_shown(uid, folder, key, meta).unwrap_or_else(|_| blank(meta));
+        let (cols, rows) = shown.size();
+        let start = Start {
+            index: meta.next,
+            at: meta.at,
+            seq: meta.seq,
+            previous: meta.digest,
+            rules: RULES.to_owned(),
+            placed: true,
+        };
+        let opening = vec![
+            Event::Record(Box::new(meta.record.clone())),
+            Event::Size { cols, rows },
+            shown.keyframe(),
+        ];
+        (start, opening)
+    };
+    // Another key or a newer version: nothing in it is ours to read.
+    Content::salvage(key, uid, bytes, before).ok().flatten()
 }
 
-/// The screen at the end of the last closed segment, if that reads.
-fn last_shown(cx: &Shared, uid: TerminalUid, folder: &Path, key: &Key, meta: &Meta) -> Shown {
+/// Says in the journal what the damage cost.
+pub(super) fn note_gaps(cx: &Shared, uid: TerminalUid, content: &Content) {
+    for entry in &content.entries {
+        if let Event::Gap(gap) = entry.event
+            && gap.cause == GapCause::Unexplained
+        {
+            cx.note(Fact::Loss { uid, gap });
+        }
+    }
+}
+
+fn blank(meta: &Meta) -> Shown {
     let Record { cols, rows, .. } = meta.record;
-    let blank = || Shown::new(cols.max(1), rows.max(1));
+    Shown::new(cols.max(1), rows.max(1))
+}
+
+/// The screen at the end of the last closed segment. The error is the number of
+/// one that does not read.
+fn last_shown(uid: TerminalUid, folder: &Path, key: &Key, meta: &Meta) -> Result<Shown, u32> {
     let Some(index) = meta
         .next
         .checked_sub(1)
         .filter(|index| *index >= meta.kept_from)
     else {
-        return blank();
+        return Ok(blank(meta));
     };
-    match meta::read_segment(folder, key, uid, index).and_then(|plain| Ok(Segment::decode(&plain)?))
-    {
-        Ok(segment) => {
-            let entries = segment.entries().map_while(|entry| entry.ok()?.known());
-            Shown::after(&entries.collect::<Vec<_>>())
-        }
-        Err(_) => {
-            cx.damaged(uid, Some(index));
-            blank()
-        }
-    }
+    let plain = meta::read_segment(folder, key, uid, index).map_err(|_| index)?;
+    let segment = Segment::decode(&plain).map_err(|_| index)?;
+    let entries = segment.entries().map_while(|entry| entry.ok()?.known());
+    Ok(Shown::after(&entries.collect::<Vec<_>>()))
 }

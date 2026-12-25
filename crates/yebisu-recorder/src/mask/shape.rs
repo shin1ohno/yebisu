@@ -170,9 +170,10 @@ pub(super) fn is_token_byte(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || b"+/=_.-".contains(&byte)
 }
 
-/// Whether `text` is base64 of something a person can read.
-fn encodes_text(text: &str) -> bool {
-    let mut decoded = Vec::with_capacity(text.len());
+/// Bytes that `text` is base64 of, in either alphabet; `None` if it is not.
+/// Bits that are left over do not matter: the end may be cut off.
+pub(super) fn from_base64(text: &str) -> Option<Vec<u8>> {
+    let mut decoded = Vec::with_capacity(text.len() * 3 / 4);
     let (mut bits, mut held) = (0_u32, 0);
     for byte in text.trim_end_matches('=').bytes() {
         let value = match byte {
@@ -181,7 +182,7 @@ fn encodes_text(text: &str) -> bool {
             b'0'..=b'9' => byte - b'0' + 52,
             b'+' | b'-' => 62,
             b'/' | b'_' => 63,
-            _ => return false,
+            _ => return None,
         };
         bits = (bits << 6) | u32::from(value);
         held += 6;
@@ -190,11 +191,52 @@ fn encodes_text(text: &str) -> bool {
             decoded.push((bits >> held) as u8);
         }
     }
+    Some(decoded)
+}
+
+/// The text that `text` is base64 of, if a person can read it.
+pub(super) fn decoded(text: &str) -> Option<String> {
+    let decoded = from_base64(text)?;
     let readable = decoded
         .iter()
-        .filter(|byte| matches!(byte, b' '..=b'~' | b'\n' | b'\r' | b'\t'))
+        .filter(|byte| matches!(byte, b' '..=b'~' | b'\n' | b'\r' | b'\t' | 0))
         .count();
-    !decoded.is_empty() && readable * 100 >= decoded.len() * 95
+    (!decoded.is_empty() && readable * 100 >= decoded.len() * 95).then(|| {
+        let ascii = decoded
+            .iter()
+            .map(|byte| if byte.is_ascii() { *byte } else { b'?' });
+        ascii.map(char::from).collect()
+    })
+}
+
+/// Whether `text` is base64 of something a person can read.
+fn encodes_text(text: &str) -> bool {
+    decoded(text).is_some()
+}
+
+/// Whether `text`, base64 that begins with `-----BEGIN `, is a private key or
+/// can still become one. Certificates and public keys are for everybody.
+pub(super) fn encodes_key(text: &str) -> bool {
+    let decoded = from_base64(&text[..text.len().min(64)]).unwrap_or_default();
+    let name = decoded.get(11..).unwrap_or_default();
+    let name: Vec<u8> = name
+        .iter()
+        .take_while(|byte| **byte != b'-')
+        .copied()
+        .collect();
+    let has = |part: &[u8]| name.windows(part.len()).any(|window| window == part);
+    ![&b"CERT"[..], b"PUBL", b"X509", b"SIG", b"PARAM", b"MESSAGE"]
+        .iter()
+        .any(|part| has(part))
+}
+
+/// A number with its unit, or a version: `120ms`, `3x`, `v1.20.3`, `0_usize`.
+pub(super) fn is_measure(text: &str) -> bool {
+    let number = text.trim_start_matches(['v', 'V', '+', '-', '~', '<', '>', '=']);
+    let rest = number.trim_start_matches(|c: char| c.is_ascii_digit() || ".,:/_-".contains(c));
+    rest.len() < number.len()
+        && (rest.len() <= 3 || matches!(rest, "usize" | "isize"))
+        && rest.bytes().all(|b| b.is_ascii_alphabetic() || b == b'%')
 }
 
 #[cfg(test)]

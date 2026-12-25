@@ -1,13 +1,18 @@
-//! The proof that nothing was lost: what the core still has must contain the
-//! last thing recorded, once, and everything after it is new.
+//! Joins what the core still has to what was recorded last: rows recorded
+//! before are not recorded twice, and everything after them is new.
+//!
+//! This shows which scrolled rows are there. It does not show that nothing is
+//! missing: what a program drew and wiped meanwhile is in no history, and a core
+//! that restarted under load has a hole in its own. Only a screen that is still
+//! the same, of a terminal nobody has written to, is a proof ([`Overlap::same`]
+//! and [`crate::core::tty`]).
 //!
 //! Texts are compared without blanks and line ends, so wraps, tabs and a
-//! changed width do not matter. A text that occurs twice proves nothing: of a
-//! thousand equal lines nobody can say how many are missing.
+//! changed width do not matter. A text that occurs twice joins nothing for
+//! certain: of a thousand equal lines nobody can say how many are missing.
 
-/// Characters that must agree before a match counts, unless both texts are
-/// whole and shorter.
-const EVIDENCE: usize = 64;
+/// Characters that must agree before a match counts.
+pub(super) const EVIDENCE: usize = 64;
 /// Character comparisons one search may take, some tens of milliseconds.
 const BUDGET: usize = 30_000_000;
 /// Rows at the bottom that a program may have redrawn: a prompt, a spinner.
@@ -41,6 +46,11 @@ impl Text {
         self.ends.len()
     }
 
+    /// The characters of all rows, one after the other.
+    pub fn joined(&self) -> String {
+        self.chars.iter().collect()
+    }
+
     /// The last row that shows something.
     pub fn last_row(&self) -> usize {
         self.ends.partition_point(|end| *end < self.chars.len())
@@ -67,24 +77,24 @@ pub(crate) struct Overlap {
     pub known: usize,
     /// The row where what was recorded ends; more may follow in it.
     pub last: usize,
-    /// Everything recorded last is there, in one place: nothing is missing.
-    pub proven: bool,
+    /// All that was recorded last is there, enough of it and in one place, and
+    /// nothing follows: the core shows what it showed then.
+    pub same: bool,
 }
 
 const NOTHING: Overlap = Overlap {
     known: 0,
     last: 0,
-    proven: false,
+    same: false,
 };
 
 impl Tail {
-    /// Looks for the tail in `theirs`. `brief`: the interruption was so short
-    /// that a nearly empty screen that is still the same counts as proof.
-    pub fn find(&self, theirs: &Text, brief: bool) -> Overlap {
+    /// Looks for the tail in `theirs`.
+    pub fn find(&self, theirs: &Text) -> Overlap {
         let ours = &self.text;
         let mut budget = BUDGET;
         if ours.chars.len() < EVIDENCE {
-            return self.short(theirs, brief);
+            return self.short(theirs);
         }
         let above = match self.screen {
             0 => 0,
@@ -105,7 +115,10 @@ impl Tail {
             let found = self.places(&ours.chars[..end], &theirs.chars, needed, &mut budget);
             match found {
                 Places::None => {}
-                Places::One(at) => return theirs.overlap(at, dropped == 0),
+                Places::One { end: at, whole } => {
+                    let same = whole && dropped == 0 && at == theirs.chars.len();
+                    return theirs.overlap(at, same);
+                }
                 // The first place keeps the most: rows may be recorded twice,
                 // none is left out.
                 Places::Many(at) => return theirs.overlap(at, false),
@@ -115,16 +128,17 @@ impl Tail {
         NOTHING
     }
 
-    /// Too little text to be found anywhere but at the very start.
-    fn short(&self, theirs: &Text, brief: bool) -> Overlap {
+    /// Too little text to be found anywhere but at the very start, where it
+    /// joins the two and proves nothing. A blank screen says nothing at all.
+    fn short(&self, theirs: &Text) -> Overlap {
         let ours = &self.text.chars;
-        let same = theirs.chars.len() >= ours.len()
+        let starts = theirs.chars.len() >= ours.len()
             && ours
                 .iter()
                 .zip(&theirs.chars)
                 .all(|(ours, theirs)| self.agree(*ours, *theirs));
-        if same && brief {
-            theirs.overlap(ours.len(), true)
+        if starts {
+            theirs.overlap(ours.len(), false)
         } else {
             NOTHING
         }
@@ -155,11 +169,14 @@ impl Tail {
                 return Places::Unknown;
             };
             *budget = left;
-            // Masked characters agree with anything and prove nothing.
+            // Masked characters agree with anything and count for nothing.
             if agreed == wanted && proof >= EVIDENCE.min(needed) / 2 {
                 found = match found {
-                    Places::None => Places::One(end),
-                    Places::One(at) => return Places::Many(at),
+                    Places::None => Places::One {
+                        end,
+                        whole: wanted == needed && proof >= EVIDENCE,
+                    },
+                    Places::One { end: at, .. } => return Places::Many(at),
                     other => return other,
                 };
             }
@@ -170,7 +187,11 @@ impl Tail {
 
 enum Places {
     None,
-    One(usize),
+    /// `whole`: all of what was looked for, and enough of it not masked.
+    One {
+        end: usize,
+        whole: bool,
+    },
     Many(usize),
     /// The search was given up.
     Unknown,
@@ -179,13 +200,13 @@ enum Places {
 impl Text {
     /// What was recorded ends after `at` characters. A row that goes on is not
     /// known: the line has grown.
-    fn overlap(&self, at: usize, proven: bool) -> Overlap {
+    fn overlap(&self, at: usize, same: bool) -> Overlap {
         let last = self.ends.partition_point(|end| *end < at);
         let whole = at > 0 && self.ends.get(last) == Some(&at);
         Overlap {
             known: last + usize::from(whole),
             last,
-            proven,
+            same,
         }
     }
 }

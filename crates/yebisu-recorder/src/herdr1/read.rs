@@ -3,7 +3,7 @@
 use super::{
     api::{Api, Reply, Screen, Selected, Source, View},
     error::{Error, Result},
-    pane::{Pane, When},
+    pane::{Next, Pane, When},
     row::Row,
     snapshot::{Fit, Parts, Snapshot, rows_of},
     width,
@@ -75,6 +75,8 @@ pub struct Look<'a> {
     pub asked: Moment,
     /// Reads of the program's output since the last look, as far as known.
     pub reads: u64,
+    /// Reads the whole history, to see whether it is still the recorded one.
+    pub audit: bool,
     pub now: &'a dyn Fn() -> Moment,
 }
 
@@ -102,6 +104,8 @@ pub struct Seen {
     pub events: Vec<Event>,
     /// Nothing was left for the next look, even if the program stops here.
     pub complete: bool,
+    /// What the pane is once the events are recorded.
+    pub next: Next,
 }
 
 impl Look<'_> {
@@ -112,8 +116,8 @@ impl Look<'_> {
         let Some(cols) = columns.at(view) else {
             return Ok(begun);
         };
-        if !pane.can_glance(view, cols) {
-            begun.text = Some(self.ask_text(view, cols, pane, false)?);
+        if self.audit || !pane.can_glance(view, cols) {
+            begun.text = Some(self.ask_text(view, cols, pane, self.audit)?);
         }
         if !view.scrolled {
             begun.screen = Some(self.ask_screen(view)?);
@@ -122,16 +126,16 @@ impl Look<'_> {
     }
 
     /// The events that bring the recording of `pane` up to date.
-    pub fn finish(&self, begun: Begun, columns: &mut Columns, pane: &mut Pane) -> Result<Seen> {
+    pub fn finish(&self, begun: Begun, columns: &mut Columns, pane: &Pane) -> Result<Seen> {
         let mut next = Some(begun);
-        let mut all = false;
+        let mut all = self.audit;
         for tries in 1..=2 * TRIES {
             let begun = match next.take() {
                 Some(begun) => begun,
                 None => Begun::new(self.api.view(self.pane_id)?),
             };
             match self.once(begun, columns, pane, all, tries >= TRIES) {
-                Ok(Once::Done(seen)) => return Ok(seen),
+                Ok(Once::Done(seen)) => return Ok(*seen),
                 Ok(Once::Again(view)) => next = view.map(Begun::new),
                 Ok(Once::All) if !all => all = true,
                 Ok(Once::All) => return Err(Error::Strange("pane.selection.read")),
@@ -148,7 +152,7 @@ impl Look<'_> {
         &self,
         begun: Begun,
         columns: &mut Columns,
-        pane: &mut Pane,
+        pane: &Pane,
         all: bool,
         last: bool,
     ) -> Result<Once> {
@@ -170,12 +174,13 @@ impl Look<'_> {
                 if !all
                     && pane.can_glance(view, cols)
                     && let Some(screen) = &screen
-                    && let Some(events) = pane.glance(screen, self.when())
+                    && let Some(step) = pane.glance(screen, self.when())
                 {
-                    return Ok(Once::Done(Seen {
-                        events,
+                    return Ok(Once::Done(Box::new(Seen {
+                        events: step.events,
+                        next: step.next,
                         complete: true,
-                    }));
+                    })));
                 }
                 let (reach, reply) = self.ask_text(view, cols, pane, all)?;
                 (reach, self.api.text(reply)?)
@@ -211,7 +216,11 @@ impl Look<'_> {
             when.ordinary = !self.api.screen(last, 1)?.is_empty();
         }
         Ok(match pane.look(&snapshot, when) {
-            Ok(events) => Once::Done(Seen { events, complete }),
+            Ok(step) => Once::Done(Box::new(Seen {
+                events: step.events,
+                next: step.next,
+                complete,
+            })),
             Err(_) => Once::All,
         })
     }
@@ -274,7 +283,7 @@ impl Look<'_> {
 }
 
 enum Once {
-    Done(Seen),
+    Done(Box<Seen>),
     /// Text and screen were not of one moment; the view after them, if known.
     Again(Option<View>),
     /// The history moved: it has to be read from its start.

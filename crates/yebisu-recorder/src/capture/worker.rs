@@ -2,6 +2,7 @@
 
 use super::{
     Shared, Sink,
+    aside::Reads,
     terminal::{Desk, Tracked},
 };
 use crate::core::{
@@ -18,14 +19,19 @@ use std::{
 use yebisu_recall::model::{Event, Moment, TerminalUid};
 
 /// How often terminals are looked after while something is about to happen, and
-/// while nothing is.
+/// while nothing is. The queue should be empty then, but a busy one does not
+/// put it off for longer than this.
 const SOON: Duration = Duration::from_millis(4);
 const LATER: Duration = Duration::from_millis(100);
+/// Items that are older when they leave the queue say that this thread is
+/// behind.
+const BEHIND: u64 = 1000;
 /// After the queue ran empty more is let come together: waking for every line a
 /// program prints costs more than the work itself.
 const REST: Duration = Duration::from_millis(10);
-/// Screens are compared one after the other, at most this often.
-const COMPARE: Duration = Duration::from_secs(1);
+/// Screens are compared one after the other, at most this often: 300 terminals
+/// in a minute.
+const COMPARE: Duration = Duration::from_millis(200);
 
 pub(super) struct Worker {
     shared: Arc<Shared>,
@@ -40,7 +46,11 @@ pub(super) struct Worker {
     streams: HashMap<Channel, String>,
     /// Ended ones the core still lists.
     done: HashSet<TerminalUid>,
-    reading: usize,
+    reads: Reads,
+    /// The moment of the last item worked through.
+    reached: Moment,
+    /// Terminals that no viewer may join now.
+    aside: u64,
     ticked: Instant,
     pause: Duration,
     compared: Instant,
@@ -54,7 +64,7 @@ macro_rules! desk {
             core: $worker.core.as_deref(),
             shared: &$worker.shared,
             at: $at,
-            reading: &mut $worker.reading,
+            reads: &mut $worker.reads,
         }
     };
 }
@@ -71,7 +81,9 @@ impl Worker {
             terminals: BTreeMap::new(),
             streams: HashMap::new(),
             done: HashSet::new(),
-            reading: 0,
+            reads: Reads::new(),
+            reached: Moment(0),
+            aside: 0,
             ticked: Instant::now(),
             pause: LATER,
             compared: Instant::now(),
@@ -86,10 +98,14 @@ impl Worker {
                 Popped::Idle => {}
                 Popped::Closed => break,
             }
-            if self.ticked.elapsed() >= self.pause {
+            // Two streams of a terminal can be compared once both are worked
+            // through, which is just before the queue is empty.
+            let empty = self.queue.waiting() == 0;
+            let since = self.ticked.elapsed();
+            if since >= LATER || (empty && since >= self.pause) {
                 self.tick();
             }
-            if self.queue.waiting() == 0 {
+            if empty {
                 thread::sleep(REST.min(self.pause));
             }
         }
@@ -105,6 +121,7 @@ impl Worker {
     }
 
     fn work(&mut self, item: Item) {
+        self.reached = item.at().unwrap_or(self.reached);
         match item {
             Item::Data { at, channel, bytes } => {
                 self.on(
@@ -151,16 +168,15 @@ impl Worker {
                 at,
                 address,
                 opening,
-                guest,
                 result,
-            } => self.attached(at, &address, opening, guest, result),
+            } => self.attached(at, &address, opening, result),
             Item::Read {
                 at,
                 address,
                 reading,
                 result,
             } => {
-                self.reading = self.reading.saturating_sub(1);
+                self.reads.open = self.reads.open.saturating_sub(1);
                 self.with(
                     &address,
                     |terminal, desk| terminal.read(desk, reading, result),
@@ -198,7 +214,7 @@ impl Worker {
             Item::Down { at } => {
                 self.core = None;
                 self.streams.clear();
-                self.reading = 0;
+                self.reads.open = 0;
                 for terminal in self.terminals.values_mut() {
                     terminal.down(desk!(self, at), at);
                 }
@@ -234,7 +250,6 @@ impl Worker {
         at: Moment,
         address: &str,
         opening: Opening,
-        guest: bool,
         result: Result<Box<Attached>, Refusal>,
     ) {
         let generation = self.generation;
@@ -255,12 +270,8 @@ impl Worker {
         self.with(
             address,
             |terminal, desk| match opening {
-                Opening::First | Opening::Again => {
-                    terminal.attached(desk, generation, guest, result);
-                }
-                Opening::Replace | Opening::Check => {
-                    terminal.attached_second(desk, channel, result)
-                }
+                Opening::First | Opening::Again => terminal.attached(desk, generation, result),
+                Opening::Check => terminal.attached_second(desk, channel, result),
             },
             at,
         );
@@ -272,7 +283,7 @@ impl Worker {
             .connections
             .fetch_add(1, Ordering::Relaxed);
         self.generation = core.link.generation;
-        self.reading = 0;
+        self.reads.open = 0;
         if let Some((id, pid, started)) = &self.before {
             if *id != core.id {
                 for mut terminal in std::mem::take(&mut self.terminals).into_values() {
@@ -283,7 +294,6 @@ impl Worker {
             if *pid != core.pid || started.0.abs_diff(core.started.0) > 1000 {
                 for terminal in self.terminals.values_mut() {
                     terminal.core_restarted();
-                    terminal.led = false;
                 }
             }
         }
@@ -343,7 +353,7 @@ impl Worker {
             &listed.address,
             |terminal, desk| {
                 terminal.know(desk, listed);
-                terminal.expect();
+                terminal.sit_down(desk, listed, true);
             },
             at,
         );
@@ -376,10 +386,8 @@ impl Worker {
 
     fn tick(&mut self) {
         let at = self.shared.now();
-        let idle = self.queue.waiting() == 0;
         let every = self.shared.compare_every;
         let compares = self.compared.elapsed() > every.min(COMPARE)
-            && idle
             && self.terminals.values().all(|t| t.second.is_none());
         if compares
             && let Some(terminal) = self
@@ -391,14 +399,30 @@ impl Worker {
             self.compared = Instant::now();
             terminal.check(desk!(self, at));
         }
+        let queue = self.queue.clone();
+        let late = queue.waiting() > 0 && at.since(self.reached) > BEHIND;
         for terminal in self.terminals.values_mut() {
-            terminal.tick(desk!(self, at), idle);
+            terminal.tick(desk!(self, at), &|channel| queue.holds(channel), late);
         }
         let ended = self.terminals.extract_if(.., |_, terminal| terminal.done);
         self.done.extend(ended.map(|(_, terminal)| terminal.uid));
+        self.count_aside();
         let restless = self.terminals.values().any(Tracked::is_restless);
         self.pause = if restless { SOON } else { LATER };
         self.ticked = Instant::now();
+    }
+}
+
+impl Worker {
+    /// Tells the status how many terminals are only looked at.
+    fn count_aside(&mut self) {
+        let is_aside = |terminal: &&Tracked| terminal.aside.is_some();
+        let now = self.terminals.values().filter(is_aside).count() as u64;
+        let before = std::mem::replace(&mut self.aside, now);
+        // Other workers count theirs in the same place; it wraps on its way.
+        let more = now.wrapping_sub(before);
+        let counter = &self.shared.counters.aside;
+        counter.fetch_add(more, Ordering::Relaxed);
     }
 }
 

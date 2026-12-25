@@ -63,3 +63,44 @@ fn a_recording_is_followed_from_its_last_keyframe() {
     assert_eq!(after.size(), (30, 3));
     assert_eq!(after.tail(), ["one", "two", "three", ""]);
 }
+
+/// Whoever rests is not seen to: the screen, what is above it, and what a program
+/// had set stay as they were.
+#[test]
+fn a_screen_that_rested_goes_on_as_before() {
+    let mut rested = Shown::new(20, 4);
+    let mut other = Shown::new(20, 4);
+    let steps = [
+        lines(30),
+        "\x1b[1;31mred \x1b[?25l\x1b[2;3r".to_owned(),
+        "still red\r\nmore\r\nand more\r\n".to_owned(),
+        "\x1b[?1049h\x1b[Hfull screen".to_owned(),
+        "\x1b[?1049lback".to_owned(),
+    ];
+    for (at, step) in steps.iter().enumerate() {
+        let at = Moment(at as u64);
+        for shown in [&mut rested, &mut other] {
+            shown.feed(at, &output(step));
+        }
+        rested.rest();
+        assert!(!rested.is_awake() && other.is_awake());
+        assert_eq!(rested.size(), other.size());
+        assert_eq!(rested.keyframe(), other.keyframe(), "after {step:?}");
+        assert_eq!(rested.tail(), other.tail());
+        // A fact draws nothing.
+        rested.feed(at, &Event::Title("title".to_owned()));
+        assert!(!rested.is_awake());
+    }
+}
+
+#[test]
+fn an_update_under_way_keeps_the_screen_awake() {
+    let mut shown = Shown::new(20, 4);
+    shown.feed(Moment(1), &output("\x1b[?2026hhalf"));
+    shown.rest();
+    assert!(shown.is_awake());
+    shown.feed(Moment(2), &output(" whole\x1b[?2026l"));
+    shown.rest();
+    assert!(!shown.is_awake());
+    assert_eq!(shown.tail()[0], "half whole");
+}

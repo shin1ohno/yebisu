@@ -19,13 +19,16 @@ fn arguments_stay_on_one_line() {
     }));
     let before = event.clone();
     let words = take_out(&mut event);
-    assert_eq!(words, "main\ntool --password a b\n/srv/日本\nteam=blue\n");
+    assert_eq!(
+        words,
+        "main\ntool --password \"a b\"\n/srv/日本\nteam=blue\n"
+    );
     assert_eq!(event, before);
     put_back(&mut event, words.as_bytes());
     assert_eq!(event, before, "nothing was covered, nothing changes");
     put_back(
         &mut event,
-        "main\ntool --password ***\n/srv/日本\nt***=blue\n".as_bytes(),
+        "main\ntool --password \"***\"\n/srv/日本\nt***=blue\n".as_bytes(),
     );
     let Event::Record(record) = event else {
         panic!("still a record")
@@ -51,4 +54,22 @@ fn a_status_keeps_its_parts() {
     let mut event = Event::Status(Some(Box::new(status)));
     assert_eq!(take_out(&mut event), "x\nblocked\n\n\nauth\n");
     assert_eq!(take_out(&mut Event::Turn(4)), "");
+}
+
+#[test]
+fn an_argument_ends_where_it_ends() {
+    let mut event = Event::Foreground(Some(Box::new(Foreground {
+        name: "sh".to_owned(),
+        argv: vec![
+            "sh".to_owned(),
+            "-c".to_owned(),
+            "x \"a b\"\r\ny".to_owned(),
+        ],
+        cwd: "/".to_owned(),
+    })));
+    let before = event.clone();
+    let words = take_out(&mut event);
+    assert_eq!(words, "sh\nsh -c \"x 'a b'  y\"\n/\n");
+    put_back(&mut event, words.as_bytes());
+    assert_eq!(event, before);
 }

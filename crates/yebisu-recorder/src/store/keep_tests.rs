@@ -2,17 +2,17 @@ use crate::{
     config::Config,
     journal::{Expired, Fact},
     store::{
-        Cover, Store, TextSink, Texts,
-        support::{Bench, Hand, ok, some, uid},
+        Cover, Store,
+        support::{Bench, Hand, Words, kill_after, ok, some, uid},
     },
 };
 use std::{fs, sync::Arc};
 use yebisu_recall::{
-    model::{Moment, TerminalUid},
-    segment::Segment,
+    model::Moment,
     sync::{Change, FileName, Tell},
 };
 
+const MINUTE: u64 = 60_000;
 const DAY: u64 = 86_400_000;
 
 fn settings(replay_days: u32, max_gb: f64) -> Config {
@@ -117,156 +117,6 @@ fn the_oldest_replay_goes_first_when_there_is_no_room() {
     assert_eq!(bench.problems(), [""; 0]);
 }
 
-/// Keeps text by terminal, one byte of identity before each piece.
-struct Words;
-
-impl TextSink for Words {
-    fn closed(&mut self, segment: &Segment, texts: &Texts<'_>) -> crate::Result<()> {
-        let head = segment.head();
-        let cover = Cover {
-            uid: head.uid,
-            segments: Some((head.index, head.index)),
-        };
-        texts.put(
-            (head.first.at, head.last.at),
-            vec![cover],
-            &[head.uid.0[0]; 9],
-            Vec::new(),
-        )?;
-        Ok(())
-    }
-
-    fn without(&mut self, uid: TerminalUid, content: &[u8]) -> crate::Result<Option<Vec<u8>>> {
-        let rest: Vec<u8> = content
-            .iter()
-            .copied()
-            .filter(|byte| *byte != uid.0[0])
-            .collect();
-        Ok((!rest.is_empty()).then_some(rest))
-    }
-}
-
-#[test]
-fn forgetting_destroys_the_key_the_files_and_the_text() {
-    let bench = Bench::new();
-    let store = bench.store();
-    store.set_text_sink(Box::new(Words));
-    for terminal in 1..=3 {
-        let mut hand = Hand::new(&bench, &store, uid(terminal));
-        hand.begin();
-        hand.print("words\r\n");
-        hand.end();
-    }
-    assert_eq!(ok(store.feed_text(10)), 3);
-    assert_eq!(ok(store.feed_text(10)), 0);
-    // Merged, as an index does.
-    let texts = ok(store.texts().list());
-    let covers = texts.iter().flat_map(|info| info.covers.clone()).collect();
-    let content: Vec<u8> = texts
-        .iter()
-        .flat_map(|info| ok(store.texts().read(info.id)))
-        .collect();
-    let ids = texts.iter().map(|info| info.id).collect();
-    let merged = ok(store
-        .texts()
-        .put((Moment(1), Moment(2)), covers, &content, ids));
-    assert_eq!(ok(store.texts().list()).len(), 1);
-
-    let folder = store.root().terminal(uid(2));
-    let key = ok(fs::read(folder.join("key")));
-    let file = ok(fs::read(folder.join("0.seg")));
-    assert!(ok(store.forget(uid(2))));
-    assert!(!folder.exists());
-    assert!(!bench.is_readable(&key) && !bench.is_readable(&file[60..]));
-    let texts = ok(store.texts().list());
-    assert_eq!(texts.len(), 1);
-    assert_ne!(texts[0].id, merged);
-    assert_eq!(
-        ok(store.texts().read(texts[0].id)),
-        [[1; 9], [3; 9]].concat()
-    );
-    assert!(texts[0].covers.iter().all(|cover| cover.uid != uid(2)));
-
-    // Again, and after a restart.
-    assert!(!ok(store.forget(uid(2))));
-    assert!(store.forget(uid(9)).is_err());
-    let forgotten = |line: &crate::journal::Line| line.fact == Fact::Forgotten { uid: uid(2) };
-    assert_eq!(
-        ok(store.journal())
-            .iter()
-            .filter(|line| forgotten(line))
-            .count(),
-        1
-    );
-    drop(store);
-    bench.pass(1_000);
-    let store = bench.store();
-    assert!(!ok(store.forget(uid(2))));
-    let known = some(ok(Hand::new(&bench, &store, uid(2)).sink.known(uid(2))));
-    assert!(known.ended);
-    assert_eq!(bench.problems(), [""; 0]);
-}
-
-#[test]
-fn a_terminal_that_goes_on_is_not_recorded_after_it_was_forgotten() {
-    let bench = Bench::new();
-    let store = bench.store();
-    let mut hand = Hand::new(&bench, &store, uid(1));
-    hand.begin();
-    hand.print("words\r\n");
-    bench.pass(3_000);
-    store.beat();
-    ok(store.forget(uid(1)));
-    for _ in 0..3 {
-        hand.print("more words\r\n");
-        bench.pass(3_000);
-        store.beat();
-        store.tick();
-    }
-    hand.end();
-    assert!(!store.root().terminal(uid(1)).exists());
-    assert!(store.open_terminals().is_empty());
-    assert_eq!(ok(fs::read_dir(bench.path().join("terminals"))).count(), 0);
-    // Not by another core's thread either.
-    let mut hand = Hand::new(&bench, &store, uid(1));
-    hand.print("again\r\n");
-    bench.pass(3_000);
-    store.beat();
-    assert_eq!(ok(fs::read_dir(bench.path().join("terminals"))).count(), 0);
-}
-
-/// A crash at any step of forgetting leaves nothing that can be read, and the
-/// next start does the rest.
-#[test]
-fn a_forgetting_that_was_interrupted_is_finished() {
-    let bench = Bench::new();
-    let store = bench.store();
-    let mut hand = Hand::new(&bench, &store, uid(1));
-    hand.begin();
-    hand.end();
-    drop((hand, store));
-    let folder = bench.path().join("terminals").join(uid(1).to_string());
-    let whole = bench.picture();
-    type Step = fn(&std::path::Path);
-    let steps: [Step; 2] = [
-        // The key is overwritten, but still has its name.
-        |folder| ok(fs::write(folder.join("key"), [0; 102])),
-        |folder| ok(fs::remove_file(folder.join("key"))),
-    ];
-    for step in steps {
-        bench.restore(&whole);
-        step(&folder);
-        let store = bench.store();
-        assert!(!folder.exists());
-        assert!(crate::journal::forgotten(&ok(store.journal())).contains(&uid(1)));
-        let Tell::Changes { changes, .. } = store.cx.catalog().listing().after(Some(1)) else {
-            panic!("another answer");
-        };
-        assert_eq!(changes, [Change::Forgotten(uid(1))]);
-        assert!(!ok(store.forget(uid(1))));
-    }
-}
-
 #[test]
 fn a_file_that_was_merged_goes_even_after_a_crash() {
     let bench = Bench::new();
@@ -302,4 +152,286 @@ fn a_file_that_was_merged_goes_even_after_a_crash() {
     let mut reader = bench.reader();
     let part = ok(reader.read(&FileName::Index { id: second }, 4, 3));
     assert_eq!(part.as_deref(), Some(&b"and"[..]));
+}
+
+/// Terminals that ended, with a segment for each of some days.
+fn ended(bench: &Bench, store: &Arc<Store>, terminals: &[u8], count: u32) {
+    let mut hands: Vec<Hand<'_>> = terminals
+        .iter()
+        .map(|of| Hand::new(bench, store, uid(*of)))
+        .collect();
+    hands.iter_mut().for_each(|hand| drop(hand.begin()));
+    for day in 0..count {
+        for hand in &mut hands {
+            hand.print(&format!("day {day}\r\n"));
+        }
+        bench.pass(DAY);
+        store.tick();
+    }
+    hands.iter_mut().for_each(Hand::end);
+    store.tick();
+}
+
+fn left(bench: &Bench, terminals: &[u8]) -> Vec<usize> {
+    let left = |of: &u8| {
+        let folder = bench.path().join("terminals").join(uid(*of).to_string());
+        crate::store::meta::segments(&folder).map_or(0, |found| found.len())
+    };
+    terminals.iter().map(left).collect()
+}
+
+/// The limits hold for a terminal whose record or key is damaged too.
+#[test]
+fn one_damaged_terminal_keeps_none_from_going() {
+    for name in ["meta", "key"] {
+        let bench = Bench::new();
+        let store = bench.store();
+        ended(&bench, &store, &[1, 2, 3], 3);
+        let path = store.root().terminal(uid(2)).join(name);
+        let mut bytes = ok(fs::read(&path));
+        let last = bytes.len() - 5;
+        bytes[last] ^= 1;
+        ok(fs::write(&path, bytes));
+        assert_eq!(left(&bench, &[1, 2, 3]), [4, 4, 4]);
+        // The first two of each are older than three days now, the third is not.
+        bench.pass(2 * DAY - MINUTE);
+        ok(store.keep(&settings(3, 50.0)));
+        assert_eq!(left(&bench, &[1, 2, 3]), [2, 2, 2], "{name}");
+        assert_eq!(expired(&store), [(Expired::Replay, 6, false)]);
+        ok(store.keep(&settings(3, 1e-6)));
+        assert_eq!(left(&bench, &[1, 2, 3]), [0, 0, 0], "{name}");
+        assert_eq!(store.stored_bytes(), 0);
+        let journal = ok(store.journal());
+        let damaged = |line: &&crate::journal::Line| matches!(line.fact, Fact::Damaged { .. });
+        assert_eq!(journal.iter().filter(damaged).count(), 1);
+        assert_eq!(bench.problems(), [""; 0]);
+    }
+}
+
+#[test]
+fn a_clock_that_is_far_ahead_removes_nothing() {
+    let bench = Bench::new();
+    let store = bench.store();
+    ended(&bench, &store, &[1, 2], 3);
+    let span = (Moment(1), bench.now());
+    ok(store.texts().put(span, Vec::new(), b"text", Vec::new()));
+    let config = settings(30, 50.0);
+    let right = bench.now().0;
+    let all = |store: &Store| (left(&bench, &[1, 2]), ok(store.texts().list()).len());
+    let whole = (vec![4, 4], 1);
+    bench.set_clock(right + 700 * DAY);
+    ok(store.keep(&config));
+    assert_eq!(all(&store), whole);
+    // At the next start it is wrong again.
+    store.beat();
+    drop(store);
+    let store = bench.store();
+    bench.pass(DAY / 2);
+    ok(store.keep(&config));
+    assert_eq!(all(&store), whole);
+    // It is set right, and nothing was lost.
+    bench.set_clock(right + DAY / 2);
+    ok(store.keep(&config));
+    assert_eq!(all(&store), whole);
+    let doubts = |line: &&crate::journal::Line| {
+        matches!(line.fact, Fact::ClockDoubted { .. } | Fact::ClockTrusted)
+    };
+    assert_eq!(ok(store.journal()).iter().filter(doubts).count(), 2);
+    // A host that was off for two years goes on after a day.
+    bench.set_clock(right + 700 * DAY);
+    ok(store.keep(&config));
+    for _ in 0..24 {
+        assert_eq!(all(&store), whole);
+        bench.pass(DAY / 24);
+        ok(store.keep(&config));
+    }
+    assert_eq!(all(&store), (vec![0, 0], 0));
+}
+
+/// The size limit cannot wait for the clock.
+#[test]
+fn there_is_room_with_a_doubted_clock_too() {
+    let bench = Bench::new();
+    let store = bench.store();
+    ended(&bench, &store, &[1], 3);
+    bench.set_clock(bench.now().0 + 700 * DAY);
+    let mut config = settings(30, 50.0);
+    config.max_gb = 2.0 * 4096.0 / 1e9;
+    ok(store.keep(&config));
+    assert_eq!(left(&bench, &[1]), [2]);
+}
+
+#[test]
+fn one_segment_that_the_index_refuses_stops_no_other() {
+    let bench = Bench::new();
+    let store = bench.store_with(Words {
+        refuses: Some((uid(2), 0)),
+    });
+    ended(&bench, &store, &[1, 2, 3, 4], 0);
+    assert!(store.feed_text(16).is_err());
+    assert_eq!(ok(store.texts().list()).len(), 3);
+    // It is asked again, but not all the time.
+    assert_eq!(ok(store.feed_text(16)), 0);
+    bench.pass(61_000);
+    assert!(store.feed_text(16).is_err());
+    bench.pass(61_000);
+    assert_eq!(ok(store.feed_text(16)), 0);
+    bench.pass(61_000);
+    assert!(store.feed_text(16).is_err());
+
+    // Its replay waits for its text, as long as text is kept at all.
+    bench.pass(31 * DAY);
+    store.beat();
+    ok(store.keep(&settings(30, 50.0)));
+    assert_eq!(left(&bench, &[1, 2, 3, 4]), [0, 1, 0, 0]);
+    let store = {
+        drop(store);
+        bench.store_with(Words::default())
+    };
+    assert_eq!(ok(store.feed_text(16)), 1);
+    ok(store.keep(&settings(30, 50.0)));
+    assert_eq!(left(&bench, &[2]), [0]);
+    assert_eq!(ok(store.texts().list()).len(), 4);
+}
+
+/// Segments go in the order of their numbers, so one that waits for its text keeps
+/// those after it.
+#[test]
+fn a_segment_that_waits_does_not_go_with_a_later_one() {
+    let bench = Bench::new();
+    let store = bench.store_with(Words {
+        refuses: Some((uid(2), 1)),
+    });
+    ended(&bench, &store, &[1, 2], 3);
+    assert!(store.feed_text(16).is_err());
+    bench.pass(31 * DAY);
+    store.beat();
+    ok(store.keep(&settings(30, 50.0)));
+    assert_eq!(left(&bench, &[1, 2]), [0, 3]);
+    assert_eq!(expired(&store), [(Expired::Replay, 5, false)]);
+    assert_eq!(bench.problems(), [""; 0]);
+}
+
+#[test]
+fn text_that_no_index_took_is_lost_aloud() {
+    let bench = Bench::new();
+    let store = bench.store_with(Words {
+        refuses: Some((uid(2), 0)),
+    });
+    ended(&bench, &store, &[1, 2], 0);
+    assert!(store.feed_text(16).is_err());
+    let unread = |store: &Store| -> Vec<(u64, u64)> {
+        let journal = ok(store.journal()).into_iter();
+        let lines = journal.filter_map(|line| match line.fact {
+            Fact::Expired { files, unread, .. } => Some((files, unread)),
+            _ => None,
+        });
+        lines.collect()
+    };
+    // There is room for the index file and nothing else.
+    let mut config = settings(30, 50.0);
+    config.max_gb = 4096.0 / 1e9;
+    ok(store.keep(&config));
+    assert_eq!(left(&bench, &[1, 2]), [0, 0]);
+    assert_eq!(unread(&store), [(2, 1)]);
+}
+
+#[test]
+fn what_was_put_aside_takes_room_and_goes_in_its_time() {
+    let bench = Bench::new();
+    let store = bench.store();
+    ended(&bench, &store, &[1, 2], 1);
+    drop(store);
+    let damage = || {
+        let path = bench.path().join("terminals").join(uid(2).to_string());
+        ok(fs::write(path.join("key"), [7; 102]));
+    };
+    let whole = bench.picture();
+    let config = settings(30, 50.0);
+    for full in [false, true] {
+        bench.restore(&whole);
+        damage();
+        let store = bench.store();
+        assert!(
+            some(Some(ok(Hand::new(&bench, &store, uid(2))
+                .sink
+                .known(uid(2)))))
+            .is_none()
+        );
+        let asides = || crate::store::aside::all(store.root()).map_or(0, |found| found.len());
+        assert_eq!(asides(), 1);
+        let listed: u64 = ok(bench.reader().listing())
+            .files()
+            .filter(|file| store.root().terminal(uid(1)).exists() && file.len > 0)
+            .map(crate::store::keep::size)
+            .sum();
+        assert!(store.stored_bytes() > listed);
+        ok(store.keep(&config));
+        assert_eq!((asides(), left(&bench, &[1])), (1, vec![2]));
+        if full {
+            let mut config = config.clone();
+            config.max_gb = (store.stored_bytes() - 1) as f64 / 1e9;
+            ok(store.keep(&config));
+            // Before anything that can be read.
+            assert_eq!((asides(), left(&bench, &[1])), (0, vec![2]));
+        } else {
+            bench.pass(31 * DAY);
+            ok(store.keep(&config));
+            assert_eq!(asides(), 0);
+        }
+    }
+}
+
+/// Killed before every change of a file, the next start has nothing to complain
+/// about, and the next round removes the rest.
+#[test]
+fn an_expiry_that_is_killed_anywhere_leaves_nothing_damaged() {
+    let bench = Bench::new();
+    let store = bench.store_with(Words::default());
+    ended(&bench, &store, &[1, 2], 1);
+    ok(store.feed_text(10));
+    let mut open = Hand::new(&bench, &store, uid(3));
+    open.begin();
+    bench.pass(DAY);
+    store.tick();
+    store.stop(bench.now());
+    drop((open, store));
+    let whole = bench.picture();
+    let config = settings(30, 50.0);
+    let began = bench.now().0;
+    for steps in 0.. {
+        bench.restore(&whole);
+        bench.set_clock(began);
+        let store = bench.store_with(Words::default());
+        bench.pass(31 * DAY);
+        store.beat();
+        let done = kill_after(steps, || drop(store.keep(&config)));
+        drop(store);
+        bench.pass(1_000);
+        let store = bench.store_with(Words::default());
+        ok(store.keep(&config));
+        let mut problems = bench.problems();
+        // Nobody follows the open one in this test.
+        problems.retain(|problem| !problem.contains("were not recorded"));
+        assert_eq!(problems, [""; 0], "after {steps}");
+        assert_eq!(left(&bench, &[1, 2, 3]), [0, 0, 1], "after {steps}");
+        let folders = ok(fs::read_dir(bench.path().join("terminals"))).count();
+        assert_eq!(folders, 1, "after {steps}");
+        let journal = ok(store.journal());
+        let lost = |fact: &Fact| {
+            matches!(
+                fact,
+                Fact::Damaged { .. } | Fact::DamagedText { .. } | Fact::Forgotten { .. }
+            )
+        };
+        assert!(
+            !journal.iter().any(|line| lost(&line.fact)),
+            "after {steps}"
+        );
+        assert_eq!(ok(store.texts().list()).len(), 4);
+        if done {
+            assert!(steps > 20, "{steps}");
+            break;
+        }
+    }
 }

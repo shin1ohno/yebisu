@@ -4,6 +4,9 @@
 //!
 //! What a crash leaves out of it can be told from it: the time from the last sign
 //! of life to the next start is a gap in every recording that goes on.
+//!
+//! It is read in one pass that keeps only what still says something, so a file of
+//! any length is read, and none is too long for the recorder to start.
 
 use crate::{
     Error, Result,
@@ -13,16 +16,22 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashSet, VecDeque},
     fs::File,
+    io::{self, BufRead, BufReader, ErrorKind, Read},
+    os::unix::fs::FileExt,
     path::{Path, PathBuf},
     sync::Arc,
 };
 use yebisu_recall::model::{Gap, GapCause, Moment, TerminalUid};
 
-/// Bytes of the file. One is written every 30 seconds and a few for each loss,
-/// and signs of life that others follow are removed.
-const MAX_FILE: u64 = 256 << 20;
-/// Signs of life after which the file is written anew without them.
-const MANY_BEATS: usize = 3_000;
+/// Bytes of one line; ours are far shorter.
+const MAX_LINE: u64 = 64 << 10;
+/// Lines that say nothing any more after which the file is written anew.
+const MANY: usize = 3_000;
+/// Bytes that the file may grow by before it is written anew.
+const MUCH: u64 = 16 << 20;
+/// Lines of each [`Worth`] that are kept: some years of an ordinary host. A
+/// series of crashes or a hostile program makes more, and then the oldest go.
+const MAX_LINES: usize = 100_000;
 /// Lines that wait for a disk that takes nothing. The oldest go first: the
 /// recordings themselves say what was lost.
 const MAX_WAITING: usize = 10_000;
@@ -71,16 +80,79 @@ pub enum Fact {
         until: Moment,
         /// Because of the size limit, not of their age.
         full: bool,
+        /// Segments among them that no index file covered: their text is lost.
+        #[serde(default)]
+        unread: u64,
     },
-    /// A file that does not read; `None` is the terminal's record.
+    /// A segment that does not read or is not there any more; `None` is the
+    /// terminal's record.
     Damaged {
         uid: TerminalUid,
         index: Option<u32>,
     },
+    /// The same of an index file.
+    DamagedText {
+        id: u64,
+    },
+    /// The clock is far ahead of `expected`: nothing is removed by its age until
+    /// it has held for a day.
+    ClockDoubted {
+        expected: Moment,
+    },
+    /// The clock is right again, or has held for long enough.
+    ClockTrusted,
     /// The disk refuses to take anything, or takes it again.
     Storage {
         works: bool,
     },
+    /// Older lines were left out, for there were too many.
+    Omitted {
+        lines: u64,
+    },
+}
+
+/// What a line is good for later.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Worth {
+    /// It is needed for ever.
+    Always,
+    /// It says when a recorder ran.
+    Life,
+    /// The recordings say it too, or nothing depends on it.
+    Note,
+}
+
+impl Fact {
+    /// The terminal it is about.
+    fn uid(&self) -> Option<TerminalUid> {
+        match self {
+            Self::Loss { uid, .. }
+            | Self::Paused { uid }
+            | Self::Resumed { uid }
+            | Self::Forgotten { uid }
+            | Self::Damaged { uid, .. } => Some(*uid),
+            _ => None,
+        }
+    }
+
+    fn worth(&self) -> Worth {
+        match self {
+            Self::Forgotten { .. } => Worth::Always,
+            Self::Started { .. }
+            | Self::Alive { .. }
+            | Self::Stopped { .. }
+            | Self::Slept { .. }
+            | Self::ClockDoubted { .. }
+            | Self::ClockTrusted => Worth::Life,
+            _ => Worth::Note,
+        }
+    }
+
+    /// Whether it is about a terminal that was forgotten, and is not the line
+    /// that says so.
+    fn is_trace(&self, forgotten: &HashSet<TerminalUid>) -> bool {
+        self.worth() != Worth::Always && self.uid().is_some_and(|uid| forgotten.contains(&uid))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -105,16 +177,120 @@ pub struct Outage {
     pub slept: bool,
 }
 
-/// Reads what is whole. Lines of a newer version, and one that a crash cut, are
-/// left out.
+/// Reads what is whole and still says something. Lines of a newer version, and
+/// one that a crash cut, are left out.
 pub fn read(path: &Path) -> Result<Vec<Line>> {
-    let bytes = disk::read(path, MAX_FILE).map_err(Error::io("the journal"))?;
-    let bytes = bytes.unwrap_or_default();
-    let lines = bytes.split_inclusive(|byte| *byte == b'\n');
-    Ok(lines
-        .filter(|line| line.ends_with(b"\n"))
-        .filter_map(|line| serde_json::from_slice(line).ok())
-        .collect())
+    Ok(read_all(path).map_err(Error::io("the journal"))?.lines())
+}
+
+fn read_all(path: &Path) -> io::Result<Gist> {
+    let mut found = Gist::default();
+    let mut from = match File::open(path) {
+        Ok(file) => BufReader::with_capacity(256 << 10, file),
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(found),
+        Err(error) => return Err(error),
+    };
+    let mut line = Vec::new();
+    // Inside a line that is longer than any we write.
+    let mut too_long = false;
+    loop {
+        line.clear();
+        let read = from.by_ref().take(MAX_LINE).read_until(b'\n', &mut line)?;
+        if read == 0 {
+            return Ok(found);
+        }
+        let ends = line.ends_with(b"\n");
+        if ends
+            && !too_long
+            && let Ok(line) = serde_json::from_slice(&line)
+        {
+            found.push(line);
+        }
+        too_long = !ends;
+    }
+}
+
+/// Lines without those that say nothing any more.
+#[derive(Default)]
+struct Gist {
+    lines: Vec<Line>,
+    /// How many of each limited [`Worth`] there are.
+    lives: usize,
+    notes: usize,
+    /// Older lines that were left out here or before.
+    omitted: u64,
+    /// Lines that were left out because later ones say the same.
+    spare: usize,
+}
+
+impl Gist {
+    fn push(&mut self, line: Line) {
+        let is_started = |line: &&Line| matches!(line.fact, Fact::Started { .. });
+        let before = self.lines.len().saturating_sub(2);
+        let said = match line.fact {
+            Fact::Omitted { lines } => {
+                self.omitted += lines;
+                return;
+            }
+            // The last sign of life says it all.
+            Fact::Alive { .. } => self
+                .lines
+                .last()
+                .is_some_and(|last| matches!(last.fact, Fact::Alive { .. })),
+            // Of starts that led to nothing the first and the last do.
+            Fact::Started { .. } => self.lines[before..].iter().filter(is_started).count() == 2,
+            _ => false,
+        };
+        if said {
+            self.lines.pop();
+            self.lives -= 1;
+            self.spare += 1;
+        }
+        match line.fact.worth() {
+            Worth::Always => {}
+            Worth::Life => self.lives += 1,
+            Worth::Note => self.notes += 1,
+        }
+        self.lines.push(line);
+        if self.lives >= 2 * MAX_LINES || self.notes >= 2 * MAX_LINES {
+            self.trim();
+        }
+    }
+
+    /// Leaves out the oldest lines of which there are too many.
+    fn trim(&mut self) {
+        let mut lives = self.lives.saturating_sub(MAX_LINES);
+        let mut notes = self.notes.saturating_sub(MAX_LINES);
+        self.lives -= lives;
+        self.notes -= notes;
+        self.omitted += (lives + notes) as u64;
+        self.lines.retain(|line| {
+            let left = match line.fact.worth() {
+                Worth::Always => return true,
+                Worth::Life => &mut lives,
+                Worth::Note => &mut notes,
+            };
+            let goes = *left > 0;
+            *left -= usize::from(goes);
+            !goes
+        });
+    }
+
+    fn lines(mut self) -> Vec<Line> {
+        self.trim();
+        if self.omitted > 0 {
+            let at = self.lines.first().map(|line| line.at).unwrap_or_default();
+            let lines = self.omitted;
+            self.lines.insert(
+                0,
+                Line {
+                    at,
+                    fact: Fact::Omitted { lines },
+                },
+            );
+        }
+        self.lines
+    }
 }
 
 /// Until when the recorder last surely had everything.
@@ -135,7 +311,8 @@ pub fn outages(lines: &[Line]) -> Vec<Outage> {
             Fact::Started { .. } => {
                 // One that was killed before its first sign of life knew
                 // nothing for sure but its start.
-                if let Some(from) = whole {
+                // Nor can a clock that was set back since say how long it took.
+                if let Some(from) = whole.filter(|from| *from < line.at) {
                     found.push(Outage {
                         from,
                         to: line.at,
@@ -180,61 +357,104 @@ pub(crate) struct Journal {
     path: PathBuf,
     disk: Arc<dyn Disk>,
     file: Option<File>,
-    /// Bytes of the file that are whole lines.
+    /// Bytes of the file that are whole lines, and how many they were when it was
+    /// written anew.
     len: u64,
-    beats: usize,
+    began: u64,
+    /// Lines in the file that say nothing any more.
+    spare: usize,
     waiting: VecDeque<Line>,
+    /// Terminals of which it says nothing but that they were forgotten.
+    forgotten: HashSet<TerminalUid>,
 }
 
 impl Journal {
     /// Opens it, and returns what is in it.
     pub fn open(path: PathBuf, disk: Arc<dyn Disk>) -> Result<(Self, Vec<Line>)> {
-        let lines = read(&path)?;
+        let found = read_all(&path).map_err(Error::io("the journal"))?;
         let mut journal = Self {
             path,
             disk,
             file: None,
             len: 0,
-            beats: 0,
+            began: 0,
+            spare: found.spare,
             waiting: VecDeque::new(),
+            forgotten: HashSet::new(),
         };
+        let lines = found.lines();
         journal.reopen().map_err(Error::io("the journal"))?;
+        journal.forgotten = forgotten(&lines);
+        let trace = |line: &Line| line.fact.is_trace(&journal.forgotten);
+        let traces = lines.iter().any(trace);
+        if traces || journal.is_long() {
+            // A file that stays long is no harm.
+            let _ = journal.write_anew(&lines);
+        }
         Ok((journal, lines))
+    }
+
+    fn is_long(&self) -> bool {
+        self.spare > MANY || self.len > self.began + MUCH
     }
 
     /// Opens the file, and cuts off a line that a crash or an error left half
     /// written.
-    fn reopen(&mut self) -> std::io::Result<()> {
+    fn reopen(&mut self) -> io::Result<()> {
         let file = disk::open_append(&self.path)?;
-        let bytes = disk::read(&self.path, MAX_FILE)?.unwrap_or_default();
-        let whole = bytes
-            .iter()
-            .rposition(|byte| *byte == b'\n')
-            .map_or(0, |at| at + 1);
-        file.set_len(whole as u64)?;
-        self.len = whole as u64;
+        self.len = whole_lines(&file)?;
+        file.set_len(self.len)?;
         self.file = Some(file);
         Ok(())
     }
 
     /// Adds a line and makes it last. While the disk refuses, the line waits for
-    /// the next one.
+    /// the next one. False says so.
     pub fn add(&mut self, at: Moment, fact: Fact) -> bool {
-        self.beats += usize::from(matches!(fact, Fact::Alive { .. }));
+        if fact.is_trace(&self.forgotten) {
+            return true;
+        }
+        self.spare += usize::from(matches!(fact, Fact::Alive { .. }));
         if self.waiting.len() >= MAX_WAITING {
-            self.waiting.pop_front();
+            let least = |line: &Line| line.fact.worth() != Worth::Always;
+            let oldest = self.waiting.iter().position(least).unwrap_or(0);
+            self.waiting.remove(oldest);
         }
         self.waiting.push_back(Line { at, fact });
-        let written = self.write().is_ok();
-        if written && self.beats > MANY_BEATS {
-            // A file that stays long is no harm.
+        let written = self.flush();
+        if written && self.is_long() {
             let _ = self.shorten();
-            self.beats = 0;
+            // It is tried again after as much more, not at every line.
+            self.began = self.len;
+            self.spare = 0;
         }
         written
     }
 
-    fn write(&mut self) -> std::io::Result<()> {
+    /// Says that a terminal was forgotten, and takes out what else named it. False
+    /// while the disk does not have the line.
+    pub fn forget(&mut self, at: Moment, uid: TerminalUid) -> bool {
+        if self.forgotten.insert(uid) {
+            self.waiting.retain(|line| line.fact.uid() != Some(uid));
+            let fact = Fact::Forgotten { uid };
+            self.waiting.push_back(Line { at, fact });
+        } else if self.waiting.is_empty() {
+            return true;
+        }
+        let written = self.flush();
+        if written {
+            // A start does it if this does not.
+            let _ = self.shorten();
+        }
+        written
+    }
+
+    /// Writes the lines that wait. False while the disk refuses them.
+    fn flush(&mut self) -> bool {
+        self.waiting.is_empty() || self.write().is_ok()
+    }
+
+    fn write(&mut self) -> io::Result<()> {
         if self.file.is_none() {
             self.reopen()?;
         }
@@ -260,23 +480,44 @@ impl Journal {
         done
     }
 
-    /// Writes the file anew without the signs of life that others follow.
+    /// Writes the file anew with what still says something, and without what
+    /// else is known of forgotten terminals.
     fn shorten(&mut self) -> Result<()> {
         let lines = read(&self.path)?;
+        self.write_anew(&lines)
+    }
+
+    fn write_anew(&mut self, lines: &[Line]) -> Result<()> {
+        let forgotten = &self.forgotten;
+        let kept = |line: &&Line| !line.fact.is_trace(forgotten);
         let mut bytes = Vec::new();
-        for (at, line) in lines.iter().enumerate() {
-            let next = lines.get(at + 1).map(|next| &next.fact);
-            let beat = |fact: &Fact| matches!(fact, Fact::Alive { .. });
-            if beat(&line.fact) && next.is_some_and(beat) {
-                continue;
-            }
+        for line in lines.iter().filter(kept) {
             serde_json::to_writer(&mut bytes, line)
                 .map_err(|error| Error::io("the journal")(error.into()))?;
             bytes.push(b'\n');
         }
         disk::replace(&*self.disk, &self.path, &bytes).map_err(Error::io("the journal"))?;
-        self.reopen().map_err(Error::io("the journal"))
+        self.reopen().map_err(Error::io("the journal"))?;
+        self.began = self.len;
+        self.spare = 0;
+        Ok(())
     }
+}
+
+/// How far a file has whole lines.
+pub(crate) fn whole_lines(file: &File) -> io::Result<u64> {
+    let mut buffer = vec![0; 64 << 10];
+    let mut end = file.metadata()?.len();
+    while end > 0 {
+        let start = end.saturating_sub(buffer.len() as u64);
+        let piece = &mut buffer[..(end - start) as usize];
+        file.read_exact_at(piece, start)?;
+        if let Some(at) = piece.iter().rposition(|byte| *byte == b'\n') {
+            return Ok(start + at as u64 + 1);
+        }
+        end = start;
+    }
+    Ok(0)
 }
 
 #[cfg(test)]

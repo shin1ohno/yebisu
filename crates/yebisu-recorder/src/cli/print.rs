@@ -154,13 +154,19 @@ pub fn checked(checked: &Checked) -> String {
 pub fn summary(summary: &Summary) -> String {
     format!(
         "\n{} terminals, {} segments, {} entries; {} times without a recorder; \
-         {} gaps where something may be missing, {} where nothing is\n{}",
+         {} gaps where something may be missing, {} where nothing is\n{}{}",
         summary.terminals,
         summary.segments,
         summary.entries,
         summary.outages,
         summary.gaps,
         summary.covered,
+        match summary.found_before {
+            0 => String::new(),
+            count => format!(
+                "{count} files were found damaged or missing before; what was in them is lost\n"
+            ),
+        },
         match summary.problems {
             0 => "everything reads, and every hole is declared".to_owned(),
             count => format!("{count} PROBLEMS"),

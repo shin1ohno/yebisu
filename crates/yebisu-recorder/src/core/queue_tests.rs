@@ -72,3 +72,12 @@ fn a_closed_queue_is_emptied_first() {
     assert_eq!(data(&queue), Some((1, 1, 1)));
     assert!(matches!(queue.pop(NOW), Popped::Closed));
 }
+
+#[test]
+fn a_queue_knows_whose_output_waits() {
+    let queue = Queue::new(1 << 20);
+    queue.push_data(Moment(1), channel(1), b"x");
+    assert!(queue.holds(channel(1)) && !queue.holds(channel(2)));
+    assert_eq!(data(&queue), Some((1, 1, 1)));
+    assert!(!queue.holds(channel(1)));
+}

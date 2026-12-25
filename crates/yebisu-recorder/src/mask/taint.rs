@@ -4,7 +4,8 @@
 //! Kept are not the values but all their runs of eight bytes, mixed with a key.
 //! Everything is wiped when it is dropped or forgotten.
 
-use super::{page::is_frame, shape::is_token_byte};
+use super::{page::is_frame, shape::is_token_byte, t1::public_prefix};
+use base64::{Engine, engine::general_purpose::STANDARD_NO_PAD};
 use std::{
     collections::{VecDeque, hash_map::RandomState},
     hash::BuildHasher,
@@ -17,13 +18,17 @@ pub(super) const WINDOW: usize = 8;
 /// Different bytes a window needs. A run of `AAAAAAAA` is in every key block
 /// and proves nothing.
 const MIN_DIFFERENT: u32 = 5;
-/// Windows remembered; the oldest values go first. A token has 40 to 150.
-const MAX_WINDOWS: usize = 1 << 16;
+/// Windows remembered; the oldest values go first. A token has 40 to 150, and
+/// five times as many with its copies in base64 and in digits.
+const MAX_WINDOWS: usize = 1 << 18;
 /// Bytes of one value that are remembered.
 const MAX_VALUE: usize = 4 << 10;
 /// Marks a window of a private key.
 const KEY_LINE: u64 = 1;
+/// The filter has 64 bits a word, and at least 16 bits for each window.
 const FILTER_WORDS: usize = 1 << 12;
+/// Bytes of a value whose encoded copies are looked for.
+const MAX_ENCODED: usize = 512;
 
 /// Text that every key of a kind begins with, and public keys too.
 const PUBLIC: &[&str] = &[
@@ -80,13 +85,18 @@ impl Memory {
         ((mixed ^ (mixed >> 29)) & !KEY_LINE).max(2)
     }
 
+    fn filter_place(&self, mixed: u64) -> (usize, u64) {
+        let bit = mixed as usize & (self.filter.len() * 64 - 1);
+        (bit / 64, 1 << (bit % 64))
+    }
+
     fn slot(&self, mixed: u64) -> usize {
         (mixed.wrapping_mul(0xd6e8_feb8_6659_fd93) >> 32) as usize & (self.slots.len() - 1)
     }
 
     /// Whether a window is known, and if so, whether from a private key.
     fn has(&self, mixed: u64) -> Option<bool> {
-        let (word, bit) = filter_place(mixed);
+        let (word, bit) = self.filter_place(mixed);
         if self.filter[word] & bit == 0 || self.slots.is_empty() {
             return None;
         }
@@ -102,7 +112,7 @@ impl Memory {
 
     fn put(&mut self, entry: u64) {
         let mixed = entry & !KEY_LINE;
-        let (word, bit) = filter_place(mixed);
+        let (word, bit) = self.filter_place(mixed);
         self.filter[word] |= bit;
         let mut at = self.slot(mixed);
         while self.slots[at] != 0 && self.slots[at] & !KEY_LINE != mixed {
@@ -119,6 +129,42 @@ impl Memory {
         // Four secret bytes make a window worth keeping.
         let first = (public + 4).saturating_sub(WINDOW);
         let mut new = Zeroizing::new(Vec::new());
+        self.collect(value, first, if key_line { KEY_LINE } else { 0 }, &mut new);
+        self.keep(new)
+    }
+
+    /// Remembers what `value` looks like in base64, wherever it begins there,
+    /// and as a row of digits: `echo $TOKEN | base64` is the token too.
+    pub fn learn_encoded(&mut self, value: &str, public: usize) {
+        let secret = value.as_bytes().get(public..).unwrap_or_default();
+        let secret = &secret[..secret.len().min(MAX_ENCODED)];
+        let mut new = Zeroizing::new(Vec::new());
+        for before in 0..3 {
+            let mut padded = Zeroizing::new(vec![0; before]);
+            padded.extend_from_slice(secret);
+            let text = Zeroizing::new(STANDARD_NO_PAD.encode(&*padded));
+            // The first characters and the last one depend on what is around.
+            let end = text.len() - usize::from(!text.len().is_multiple_of(4));
+            let shown = text.get(..end).unwrap_or_default();
+            self.collect(
+                shown.as_bytes(),
+                before + usize::from(before > 0),
+                0,
+                &mut new,
+            );
+        }
+        const DIGITS: &[u8; 16] = b"0123456789abcdef";
+        let digits = secret
+            .iter()
+            .flat_map(|byte| [byte >> 4, byte & 15])
+            .map(|digit| DIGITS[usize::from(digit)]);
+        let digits: Zeroizing<Vec<u8>> = Zeroizing::new(digits.collect());
+        self.collect(&digits, 0, 0, &mut new);
+        self.keep(new);
+    }
+
+    /// Adds the windows of `value` that prove something and are not known yet.
+    fn collect(&self, value: &[u8], first: usize, mark: u64, new: &mut Vec<u64>) {
         for window in windows(value).skip(first) {
             if different(window) < MIN_DIFFERENT
                 || is_word(window)
@@ -127,11 +173,15 @@ impl Memory {
                 continue;
             }
             let mixed = self.mix(window);
-            let entry = mixed | if key_line { KEY_LINE } else { 0 };
-            if self.has(mixed).is_none() && !new.contains(&entry) {
-                new.push(entry);
+            if self.has(mixed).is_none() {
+                new.push(mixed | mark);
             }
         }
+    }
+
+    fn keep(&mut self, mut new: Zeroizing<Vec<u64>>) -> bool {
+        new.sort_unstable();
+        new.dedup();
         if new.is_empty() {
             return false;
         }
@@ -152,16 +202,23 @@ impl Memory {
 
     /// Makes room: a larger table, or one without the oldest values.
     fn rebuild(&mut self) {
-        while self.count > MAX_WINDOWS * 3 / 4 {
+        // Half of it, so that this seldom happens while new values pour in.
+        while self.count > MAX_WINDOWS / 2 {
             let Some(oldest) = self.values.pop_front() else {
                 break;
             };
             self.count -= oldest.len();
         }
         let size = (self.count * 4).next_power_of_two().max(1 << 10);
-        self.slots.zeroize();
-        self.slots = vec![0; size];
-        self.filter.fill(0);
+        if self.slots.len() == size {
+            self.slots.fill(0);
+            self.filter.fill(0);
+        } else {
+            self.slots.zeroize();
+            self.slots = vec![0; size];
+            self.filter.zeroize();
+            self.filter = vec![0; (size / 8).max(FILTER_WORDS)];
+        }
         let values = std::mem::take(&mut self.values);
         for mixed in values.iter().flat_map(|value| value.iter()) {
             self.put(*mixed);
@@ -209,11 +266,6 @@ impl Drop for Memory {
 
 fn whole(text: &str, range: Range<usize>) -> Range<usize> {
     text.floor_char_boundary(range.start)..text.ceil_char_boundary(range.end)
-}
-
-fn filter_place(mixed: u64) -> (usize, u64) {
-    let bit = mixed as usize & (FILTER_WORDS * 64 - 1);
-    (bit / 64, 1 << (bit % 64))
 }
 
 /// Every run of eight bytes, in order.
@@ -300,6 +352,31 @@ impl Draft {
         self.known
     }
 
+    /// Texts of which a line has at least one if [`find`](Self::find) finds
+    /// anything in it that not everybody knows, or more than three letters.
+    pub fn signs(&self) -> impl Iterator<Item = &str> {
+        let start = if self.left.is_empty() {
+            // One letter more than what every such token begins with.
+            let public = public_prefix(&self.start).min(self.start.len());
+            let least = self.start.char_indices().nth(MIN_START);
+            let least = least.map_or(self.start.len(), |(at, _)| at);
+            let end = (public + 1).max(least).min(self.start.len());
+            &self.start[..self.start.ceil_char_boundary(end)]
+        } else {
+            self.left.as_str()
+        };
+        let tail = self.has_tail().then(|| self.tail());
+        [Some(start), tail].into_iter().flatten()
+    }
+
+    fn has_tail(&self) -> bool {
+        self.known && self.end.len() >= WINDOW && self.end.is_ascii()
+    }
+
+    fn tail(&self) -> &str {
+        &self.end[self.end.len() - TAIL..]
+    }
+
     /// Looks in `line` for a start of the value after the same words, and for
     /// a word that begins with the end of the value.
     pub fn find(&self, line: &str, mut found: impl FnMut(Echo)) {
@@ -334,7 +411,7 @@ impl Draft {
                 }
             }
         }
-        if self.known && self.end.len() >= WINDOW && self.end.is_ascii() {
+        if self.has_tail() {
             self.tails(line, &mut found);
         }
     }
@@ -373,7 +450,7 @@ impl Draft {
     }
 
     fn tails(&self, line: &str, found: &mut impl FnMut(Echo)) {
-        let tail = &self.end[self.end.len() - TAIL..];
+        let tail = self.tail();
         let mut done = 0;
         for (at, _) in line.match_indices(tail) {
             if at < done {

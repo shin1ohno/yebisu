@@ -39,34 +39,68 @@ fn a_session_is_a_lock_file_with_a_socket_that_is_not_a_holders() {
 fn settings_are_read_as_the_core_reads_them() {
     let home = folder();
     let path = home.path().join("config.toml");
-    assert_eq!(Settings::load(&path), Settings::default());
+    assert_eq!(Settings::load(&path).headless, (200, 120));
     write(
         path.clone(),
         "headless = \"100 x 30\"\nhistory_mb = 1.0\nnotes = true\n",
     );
-    let settings = Settings::load(&path);
-    assert_eq!(settings.headless, (100, 30));
-    assert!(settings.changed.is_some());
-    assert!(settings.history_bytes < 1_048_577.0);
-    for broken in ["headless = \"0x30\"", "headless = 3", "= ="] {
+    assert_eq!(Settings::load(&path).headless, (100, 30));
+    // The core gives up on the whole file for any value of the wrong type.
+    let broken = [
+        "headless = \"0x30\"",
+        "headless = 3",
+        "= =",
+        "headless = \"100x30\"\nwait_timeout = \"long\"",
+    ];
+    for broken in broken {
         write(path.clone(), broken);
         assert_eq!(Settings::load(&path).headless, (200, 120), "{broken}");
     }
 }
 
 #[test]
-fn sure_rows_stay_below_what_a_core_was_seen_to_keep() {
-    let settings = Settings::default();
-    for (cols, kept) in [
-        (40, 14231),
-        (80, 7353),
-        (100, 5663),
-        (200, 2866),
-        (400, 1371),
-    ] {
-        let sure = settings.sure_rows(cols);
-        assert!(sure < kept * 9 / 10 && sure > kept / 2, "{cols}: {sure}");
-    }
+fn settings_that_were_taken_away_have_changed_too() {
+    let home = folder();
+    let path = home.path().join("herdr-core/config.toml");
+    let changed = || Settings::load(&path).changed.map_or(0, |at| at.0);
+    write(path.clone(), "headless = \"150x50\"\n");
+    let at = fs::metadata(&path).map_or(0, |found| found.mtime() as u64);
+    assert!(changed() >= at * 1000);
+    let old = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1000);
+    // A file that was moved there may be older than the move.
+    let file = File::options().write(true).open(&path);
+    file.and_then(|file| file.set_modified(old))
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(changed() >= at * 1000);
+    fs::remove_file(&path).unwrap_or_else(|e| panic!("{e}"));
+    assert!(changed() >= at * 1000);
+    fs::remove_dir(home.path().join("herdr-core")).unwrap_or_else(|e| panic!("{e}"));
+    assert!(changed() >= at * 1000);
+}
+
+#[test]
+fn a_core_that_takes_no_connection_is_not_waited_for() {
+    use std::{os::fd::OwnedFd, sync::mpsc, time::Duration};
+    let home = folder();
+    let socket = home.path().join("full.sock");
+    let fail = |e: rustix::io::Errno| -> OwnedFd { panic!("{e}") };
+    let listener = rustix::net::socket(AddressFamily::UNIX, SocketType::STREAM, None);
+    let listener = listener.unwrap_or_else(fail);
+    let address = SocketAddrUnix::new(&socket).unwrap_or_else(|e| panic!("{e}"));
+    rustix::net::bind(&listener, &address).unwrap_or_else(|e| panic!("{e}"));
+    rustix::net::listen(&listener, 0).unwrap_or_else(|e| panic!("{e}"));
+    let session = Session {
+        name: "full".to_owned(),
+        state: home.path().to_owned(),
+        socket,
+    };
+    let (done, wait) = mpsc::channel();
+    std::thread::spawn(move || {
+        let held: Vec<_> = (0..10).map(|_| connect(&session)).collect();
+        let _ = done.send(held.iter().filter(|one| one.is_some()).count());
+    });
+    let connected = wait.recv_timeout(Duration::from_secs(5));
+    assert!(connected.is_ok_and(|count| count < 10));
 }
 
 #[test]

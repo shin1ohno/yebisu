@@ -74,3 +74,49 @@ fn a_screen_is_found_in_the_text_the_core_reads_out() {
     assert_eq!(compare_text(&blank, "\n"), (5, 0));
     assert_eq!(compare_text(&blank, "something"), (5, 1));
 }
+
+#[test]
+fn what_a_command_carries_is_not_kept() {
+    let mut screen = Screen::new(20, 3);
+    screen.feed(b"a\x1b]0;never ending");
+    for _ in 0..1000 {
+        screen.feed(&[b'q'; 1000]);
+    }
+    assert!(screen.waiting.len() < 100, "{}", screen.waiting.len());
+    // Each of the ways to end one, however the bytes are cut.
+    let bytes = b"\x07b\x1b]8;;x\x1b\\c\x1b]0;x\x18d\x1b]\x1b[1me\x1b\x00]0;x\x07f";
+    for byte in bytes {
+        screen.feed(&[*byte]);
+    }
+    assert_eq!(rows(&mut screen), ["abcdef"]);
+}
+
+#[test]
+fn marks_without_end_are_cut() {
+    let marks = "\u{301}".repeat(AT_ONCE);
+    let mut screen = Screen::new(20, 3);
+    screen.feed("a\u{300}".as_bytes());
+    for _ in 0..4 {
+        screen.feed(marks.as_bytes());
+    }
+    assert_eq!(screen.rows()[0].chars().count(), 1 + MARKS);
+    // A few are shown as they are, also on a wide character.
+    let mut screen = Screen::new(20, 3);
+    screen.feed("e\u{301}\u{302}\u{65e5}\u{3099}".as_bytes());
+    assert_eq!(rows(&mut screen), ["e\u{301}\u{302}\u{65e5}\u{3099}"]);
+}
+
+#[test]
+fn a_resize_explains_other_rows_but_no_other_text() {
+    let line = |n: u32| format!("line{n:03}ofthisscreen");
+    let some = |range: std::ops::Range<u32>| range.map(line).collect::<Vec<_>>();
+    assert!(is_reflowed(&some(0..10), &some(3..10)));
+    assert!(is_reflowed(&some(3..10), &some(0..10)));
+    assert!(is_reflowed(&some(0..10), &[some(0..10).concat()]));
+    assert!(
+        !is_reflowed(&some(0..10), &some(0..9)),
+        "the end is missing"
+    );
+    assert!(!is_reflowed(&some(0..10), &some(8..10)), "too little");
+    assert!(!is_reflowed(&some(0..10), &[""; 3]));
+}

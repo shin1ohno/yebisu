@@ -2,10 +2,11 @@
 //! writes them or not.
 
 use super::{
-    Listing, Meta, disk,
+    Listing, Meta, aside, disk,
     live::{self, Content},
     meta,
     root::Root,
+    tape::load,
     text::TextFile,
 };
 use crate::{
@@ -68,6 +69,14 @@ pub struct Recorded {
     folder: PathBuf,
 }
 
+/// An unfinished segment.
+pub(super) struct Unfinished {
+    pub index: u32,
+    pub plain: Vec<u8>,
+    /// Something in the file does not read.
+    pub damaged: bool,
+}
+
 impl Recorded {
     /// A closed segment as it was built.
     pub fn segment(&self, index: u32) -> Result<Vec<u8>> {
@@ -75,26 +84,40 @@ impl Recorded {
     }
 
     /// What is recorded after the closed segments, as a segment of its own, and
-    /// its number. `None` when that is nothing, or a closed segment by now.
+    /// its number. `None` when that is nothing, or a closed segment by now. Where
+    /// the file is damaged there is a gap.
     pub fn unfinished(&self) -> Result<Option<(u32, Vec<u8>)>> {
+        let found = self.read_unfinished()?;
+        Ok(found.map(|found| (found.index, found.plain)))
+    }
+
+    pub(super) fn read_unfinished(&self) -> Result<Option<Unfinished>> {
         const WHAT: &str = "the unfinished segment";
         let bytes = match live::read(&live::path(&self.folder)) {
             Ok(bytes) => bytes,
             Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(Error::io(WHAT)(error)),
         };
+        let mut damaged = false;
         let content = match Content::read(&self.key, self.uid, &bytes) {
             Ok(content) => content,
             // The recorder is writing its first append, or a crash cut it.
             Err(yebisu_recall::Error::Truncated(_)) => return Ok(None),
-            Err(error) => return Err(error.into()),
+            Err(error) => {
+                damaged = true;
+                load::salvage(self.uid, &self.folder, &self.key, &self.meta, &bytes).ok_or(error)?
+            }
         };
         let index = content.start.index;
         if self.folder.join(meta::segment_name(index)).exists() {
             return Ok(None);
         }
         let plain = content.build(self.uid, self.host)?.finish(1)?;
-        Ok(Some((index, plain)))
+        Ok(Some(Unfinished {
+            index,
+            plain,
+            damaged,
+        }))
     }
 
     /// Bytes its files take.
@@ -163,7 +186,7 @@ impl Reader {
         if let Ok(uid) = text.parse() {
             return Ok(uid);
         }
-        let (terminals, _) = self.terminals()?;
+        let (terminals, damaged) = self.terminals()?;
         let named = |terminal: &&Recorded| {
             let record = &terminal.meta.record;
             record.address == text
@@ -180,7 +203,7 @@ impl Reader {
             found.retain(|terminal| !terminal.meta.ended);
         }
         match found.as_slice() {
-            [] => Err(super::no_such_terminal()),
+            [] => self.find_damaged(text, damaged),
             [one] => Ok(one.uid),
             several => {
                 let mut why = "more than one terminal is meant; name one of these:".to_owned();
@@ -196,6 +219,18 @@ impl Reader {
                 }
                 Err(Error::refused(why))
             }
+        }
+    }
+
+    /// A terminal whose record does not read can still be forgotten.
+    fn find_damaged(&self, text: &str, mut found: Vec<TerminalUid>) -> Result<TerminalUid> {
+        found.extend(aside::all(&self.root)?.iter().map(|aside| aside.uid));
+        found.retain(|uid| text.len() >= 4 && uid.to_string().starts_with(text));
+        found.sort_unstable();
+        found.dedup();
+        match found.as_slice() {
+            [one] => Ok(*one),
+            _ => Err(Error::NoSuchTerminal),
         }
     }
 
@@ -264,7 +299,7 @@ impl Reader {
     /// unfinished one included. Returns how many there were.
     pub fn export(&self, uid: TerminalUid, to: &Path) -> Result<usize> {
         const WHAT: &str = "the exported recording";
-        let terminal = self.terminal(uid)?.ok_or_else(super::no_such_terminal)?;
+        let terminal = self.terminal(uid)?.ok_or(Error::NoSuchTerminal)?;
         if !to.exists() {
             disk::new_folder(to).map_err(Error::io(WHAT))?;
         }
@@ -281,6 +316,12 @@ impl Reader {
             count += 1;
         }
         Ok(count)
+    }
+
+    /// Bytes of what was put aside because it did not read.
+    pub fn aside_bytes(&self) -> u64 {
+        let asides = aside::all(&self.root).unwrap_or_default();
+        asides.iter().map(aside::Aside::size).sum()
     }
 
     /// When the recorder last said that it lives.

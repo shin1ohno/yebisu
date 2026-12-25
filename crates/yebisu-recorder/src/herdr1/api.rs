@@ -16,6 +16,7 @@ use std::{
     cell::Cell,
     collections::BTreeMap,
     marker::PhantomData,
+    os::unix::net::UnixStream,
     path::PathBuf,
     time::{Duration, Instant},
 };
@@ -34,6 +35,11 @@ const PATIENCE: Duration = Duration::from_secs(4);
 /// ms, and 30 ms for a megabyte of history (measured with 0.9.5).
 const SLOW_QUESTION: Duration = Duration::from_micros(500);
 const SLOW_BYTE: Duration = Duration::from_nanos(50);
+
+/// What an answer of so many bytes may cost the server.
+pub fn work(bytes: u64) -> Duration {
+    SLOW_QUESTION + SLOW_BYTE * u32::try_from(bytes).unwrap_or(u32::MAX)
+}
 
 #[derive(Debug, Serialize)]
 #[serde(tag = "method", content = "params")]
@@ -69,6 +75,18 @@ pub(super) enum Question<'a> {
         format: Format,
         lines: u16,
     },
+    #[serde(rename = "events.subscribe")]
+    Follow { subscriptions: [Follow; 2] },
+}
+
+/// Events that say what the lists may miss: panes that live for a moment.
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(tag = "type")]
+pub(super) enum Follow {
+    #[serde(rename = "workspace.created")]
+    Workspaces {},
+    #[serde(rename = "pane.created")]
+    Panes {},
 }
 
 #[derive(Debug, Clone, Copy, Serialize)]
@@ -237,10 +255,10 @@ struct Workspaces {
 }
 
 #[derive(Debug, Deserialize)]
-struct Workspace {
-    workspace_id: String,
+pub struct Workspace {
+    pub workspace_id: String,
     #[serde(default)]
-    label: String,
+    pub label: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -277,6 +295,8 @@ struct ScreenText {
 #[derive(Debug)]
 pub struct Api {
     socket: PathBuf,
+    /// How long an answer is waited for.
+    patience: Cell<Duration>,
     asked: Cell<u64>,
     /// Work the server did for the answers, as far as waiting shows it.
     work: Cell<Duration>,
@@ -301,6 +321,7 @@ impl Api {
     pub fn new(socket: PathBuf) -> Self {
         Self {
             socket,
+            patience: Cell::new(PATIENCE),
             asked: Cell::new(0),
             work: Cell::new(Duration::ZERO),
             open: Cell::new(0),
@@ -314,21 +335,19 @@ impl Api {
         (self.asked.get(), self.work.get())
     }
 
+    /// Waits no longer than this for an answer from now on.
+    pub fn hurry(&self, patience: Duration) {
+        self.patience.set(patience);
+    }
+
     /// Forgets the questions a failed round left open.
     pub fn settle(&self) {
         self.open.set(0);
     }
 
     fn ask<T>(&self, what: &'static str, question: Question<'_>, limit: usize) -> Result<Reply<T>> {
-        let envelope = Envelope {
-            id: "yebisu-recorder",
-            question,
-        };
-        let mut line = serde_json::to_vec(&envelope).map_err(|_| Error::Strange(what))?;
-        line.push(b'\n');
-        self.asked.set(self.asked.get() + 1);
         let started = Instant::now();
-        let asked = wire::ask(&self.socket, &line, PATIENCE)?;
+        let asked = self.send(what, question)?;
         if self.open.get() == 0 {
             self.since.set(started);
             self.batch.set((0, 0));
@@ -341,6 +360,25 @@ impl Api {
             limit,
             is: PhantomData,
         })
+    }
+
+    fn send(&self, what: &'static str, question: Question<'_>) -> Result<wire::Asked> {
+        let envelope = Envelope {
+            id: "yebisu-recorder",
+            question,
+        };
+        let mut line = serde_json::to_vec(&envelope).map_err(|_| Error::Strange(what))?;
+        line.push(b'\n');
+        self.asked.set(self.asked.get() + 1);
+        wire::ask(&self.socket, &line, self.patience.get())
+    }
+
+    /// A connection on which the server says when a pane or a workspace is
+    /// made, one line each. Nothing else is ever asked on it.
+    pub fn follow(&self) -> Result<UnixStream> {
+        let subscriptions = [Follow::Workspaces {}, Follow::Panes {}];
+        let asked = self.send("events.subscribe", Question::Follow { subscriptions })?;
+        Ok(asked.into_stream())
     }
 
     /// Waits for an answer.

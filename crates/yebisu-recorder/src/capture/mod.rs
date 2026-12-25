@@ -4,14 +4,20 @@
 //! One thread per core reads its socket ([`crate::core`]), one works through
 //! what came ([`worker`]) and hands it to a [`Sink`]; one looks for new cores.
 //! Bytes a program printed while nothing listened come back from the core's
-//! history; [`overlap`] proves that they join what was recorded, or a
-//! [`yebisu_recall::model::Gap`] says that nobody can tell.
+//! history, and [`overlap`] joins them to what was recorded. Every interruption
+//! is a [`yebisu_recall::model::Gap`]; only of a terminal nobody wrote to in the
+//! meantime does it say that nothing is missing ([`settle`]).
+//!
+//! No terminal changes its size because of the recorder. Where a viewer would
+//! change it, by coming or by going, there is none ([`aside`]).
 
+mod aside;
 mod ending;
 mod facts;
 mod overlap;
 mod screen;
 mod second;
+mod settle;
 mod terminal;
 mod worker;
 
@@ -22,6 +28,7 @@ use crate::{
         discover::{self, Session},
         link::Core,
         queue::Queue,
+        tty,
     },
 };
 use std::{
@@ -33,7 +40,7 @@ use std::{
         atomic::{AtomicU64, Ordering},
     },
     thread::{self, JoinHandle},
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use worker::Worker;
 use yebisu_recall::{
@@ -45,6 +52,9 @@ use yebisu_recall::{
 const LOOK: Duration = Duration::from_secs(2);
 /// Bytes that may wait for the worker of one core.
 const QUEUE: usize = 256 << 20;
+/// How long a reader gets to end once its connection is shut. One that hangs is
+/// left behind: what the others have received still has to be recorded.
+const LAST: Duration = Duration::from_secs(3);
 /// How often a screen that changes is compared with the core's. One look costs
 /// the core about what one frame of a full-screen program does.
 const COMPARE: Duration = Duration::from_secs(60);
@@ -146,6 +156,12 @@ pub struct Stats {
     /// Screens compared with the core's, and how many differed.
     pub compared: u64,
     pub differed: u64,
+    /// Times it was said that a screen which changes could not be compared for
+    /// a long while.
+    pub unaudited: u64,
+    /// Terminals of which only the screen is read from time to time, now: a
+    /// viewer would change their size. Everything else of them is a gap.
+    pub aside: u64,
     /// Events a sink refused.
     pub refused: u64,
     /// Messages from a core that made no sense; each cost a new connection.
@@ -174,6 +190,8 @@ counters!(
     dropped,
     compared,
     differed,
+    unaudited,
+    aside,
     refused,
     confused
 );
@@ -186,9 +204,17 @@ pub(crate) struct Shared {
     /// When the host started, where the system says.
     pub booted: Option<Moment>,
     pub compare_every: Duration,
+    /// Whether nothing was written to a program's terminal since a moment.
+    pub still: fn(u32, Moment, Moment) -> bool,
+    /// When a program's terminal was made.
+    pub made: fn(u32) -> Option<Moment>,
+    /// Whether a program has not written anything at all.
+    pub silent: fn(u32) -> bool,
     clock: Clock,
-    /// The latest moment given out.
+    /// The latest moment given out, and the last one that was given out again
+    /// because the clock had been set back.
     latest: AtomicU64,
+    held: AtomicU64,
     stop: Mutex<bool>,
     stopped: Condvar,
 }
@@ -201,8 +227,12 @@ impl Shared {
             counters: Counters::default(),
             booted: discover::booted(),
             compare_every: options.compare_every,
+            still: tty::is_still,
+            made: tty::made,
+            silent: tty::is_silent,
             clock: options.clock.clone(),
             latest: AtomicU64::new(0),
+            held: AtomicU64::new(0),
             stop: Mutex::new(false),
             stopped: Condvar::new(),
         }
@@ -216,7 +246,18 @@ impl Shared {
     /// Now, but never before a moment already given out.
     pub fn now(&self) -> Moment {
         let now = self.wall().0;
-        Moment(self.latest.fetch_max(now, Ordering::Relaxed).max(now))
+        let latest = self.latest.fetch_max(now, Ordering::Relaxed);
+        if latest > now + 1 {
+            // A millisecond may lie between two threads that ask at once.
+            self.held.fetch_max(latest, Ordering::Relaxed);
+        }
+        Moment(latest.max(now))
+    }
+
+    /// Whether the clock was set back at `from` or later: then the times of
+    /// files cannot be held against it.
+    pub fn was_set_back_after(&self, from: Moment) -> bool {
+        self.held.load(Ordering::Relaxed) >= from.0
     }
 
     pub fn stopping(&self) -> bool {
@@ -368,19 +409,31 @@ impl Watcher {
 
     fn end(self) -> Result<()> {
         let mut ended = Ok(());
-        for watched in self.sessions.into_values() {
-            while let Some(reader) = &watched.reader
-                && !reader.is_finished()
-            {
-                // The reader may be between two connections.
-                let core = watched.current.lock();
-                if let Some(core) = &*core.unwrap_or_else(PoisonError::into_inner) {
-                    core.link.shut();
+        let since = Instant::now();
+        let mut open: Vec<Watched> = self.sessions.into_values().collect();
+        let mut workers = Vec::new();
+        while !open.is_empty() {
+            let late = since.elapsed() > LAST;
+            let is_over = |watched: &mut Watched| {
+                let reads = |reader: &JoinHandle<u32>| !reader.is_finished();
+                if !late && watched.reader.as_ref().is_some_and(reads) {
+                    // The reader may be between two connections.
+                    let core = watched.current.lock();
+                    if let Some(core) = &*core.unwrap_or_else(PoisonError::into_inner) {
+                        core.link.shut();
+                    }
+                    return false;
                 }
-                thread::sleep(Duration::from_millis(1));
+                true
+            };
+            for watched in open.extract_if(.., is_over) {
+                watched.queue.close();
+                workers.push(watched.worker);
             }
-            watched.queue.close();
-            if watched.worker.join().is_err() {
+            thread::sleep(Duration::from_millis(1));
+        }
+        for worker in workers {
+            if worker.join().is_err() {
                 ended = Err(Error::Thread("worker"));
             }
         }

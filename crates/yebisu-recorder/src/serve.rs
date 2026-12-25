@@ -93,7 +93,8 @@ impl Server {
         };
         told.unwrap_or_else(|error| Tell::Refused {
             why: match error {
-                Error::Refused(_) if matches!(ask, Ask::Control { .. }) => Refusal::NotFound,
+                Error::NoSuchTerminal => Refusal::NotFound,
+                // It is there, and what was asked was not done.
                 _ => Refusal::Unavailable,
             },
         })
@@ -124,7 +125,8 @@ fn refuse(why: Refusal) -> Result<Vec<u8>> {
     Ok(sync::tell(&Tell::Refused { why })?)
 }
 
-/// Serves until the input ends, or nothing was asked or taken for `IDLE`.
+/// Serves until the input ends, or for [`IDLE`] no request came or no answer was
+/// taken.
 pub fn run(root: Root) -> Result<()> {
     let mut server = Server::new(Reader::new(root));
     let mut pipe = Pipe::new(std::io::stdin(), std::io::stdout(), IDLE);
@@ -153,6 +155,7 @@ pub fn serve(
             if !pipe.write(&answer)? || last {
                 return Ok(());
             }
+            pipe.served();
         }
     }
     Ok(())

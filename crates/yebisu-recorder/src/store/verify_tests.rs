@@ -100,3 +100,34 @@ fn a_terminal_that_ended_before_needs_no_gap() {
     assert_eq!(bench.check()[0].state, "ended");
     assert_ne!(bench.check()[0].from, Moment(0));
 }
+
+/// Nothing in the folder can say that the folder is gone, so the list does, and
+/// after the next start the journal.
+#[test]
+fn what_vanished_is_found_before_and_after_a_start() {
+    let bench = Bench::new();
+    let (store, folder) = recorded(&bench);
+    let span = (Moment(1), Moment(2));
+    let id = ok(store.texts().put(span, Vec::new(), b"text", Vec::new()));
+    store.stop(bench.now());
+    drop(store);
+    ok(fs::remove_dir_all(&folder));
+    let text = bench.path().join("text").join(format!("1-2-{id}.idx"));
+    ok(fs::remove_file(text));
+    problems(&bench, &["3 segments of it are listed", "index file"]);
+    let before = summary(&bench);
+    assert_eq!((before.problems, before.found_before), (2, 0));
+    bench.pass(MINUTE);
+    let store = bench.store();
+    assert_eq!(ok(bench.reader().listing()).files().count(), 0);
+    let after = summary(&bench);
+    assert_eq!((after.problems, after.found_before), (0, 4));
+    drop(store);
+    // It is said once.
+    let _store = bench.store();
+    assert_eq!(summary(&bench).found_before, 4);
+}
+
+fn summary(bench: &Bench) -> super::Summary {
+    ok(super::verify(&mut bench.reader(), &mut |_| {}))
+}

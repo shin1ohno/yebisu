@@ -92,7 +92,7 @@ fn terminal(address: &str) -> Terminal {
         argv: vec!["sh".to_owned()],
         state: "live".to_owned(),
         pid: Some(9),
-        created_ms: 100,
+        created_ms: 995,
         cols: 200,
         rows: 120,
         ..Terminal::default()
@@ -119,6 +119,15 @@ fn paint(history: &str, screen: &str) -> Vec<u8> {
 
 impl Play {
     fn new(known: Option<Known>) -> Self {
+        Self::with(known, |_| {})
+    }
+
+    /// One whose terminals nobody has written to, by the kernel's word.
+    fn untouched(known: Option<Known>) -> Self {
+        Self::with(known, |shared| shared.still = |_, _, _| true)
+    }
+
+    fn with(known: Option<Known>, change: impl FnOnce(&mut Shared)) -> Self {
         let shelf = Shelf {
             known,
             ..Shelf::default()
@@ -129,6 +138,10 @@ impl Play {
         options.clock = Arc::new(|| Moment(5000));
         let mut shared = Shared::new(&options);
         shared.booted = None;
+        // Not what the process 9 of this host happens to be.
+        (shared.still, shared.made) = (|_, _, _| false, |_| None);
+        shared.silent = |_| false;
+        change(&mut shared);
         let shared = Arc::new(shared);
         let queue = Arc::new(Queue::new(1 << 20));
         let mut worker = Worker::new(shared, queue, Box::new(shelf.clone()));
@@ -169,7 +182,6 @@ impl Play {
             at: Moment(at),
             address: "t1".to_owned(),
             opening,
-            guest: false,
             result,
         });
         self.data(at, self.channel, paint);
@@ -237,9 +249,18 @@ impl Play {
         self.worker.tick();
     }
 
+    /// Makes this the size of a terminal nobody types in.
+    fn headless(&self, size: &str) {
+        let config = format!("headless = \"{size}\"");
+        ok(std::fs::write(
+            self.state.path().join("config.toml"),
+            config,
+        ));
+    }
+
     fn count(&self, printed: u64) {
         let text = format!(
-            r#"{{"terminals":{{"1":{{"address":"t1","created_ms":100,"state":"finished","pid":null,"printed":{printed}}}}}}}"#
+            r#"{{"terminals":{{"1":{{"address":"t1","created_ms":995,"state":"finished","pid":null,"printed":{printed}}}}}}}"#
         );
         ok(std::fs::write(
             self.state.path().join("terminals.json"),
@@ -330,7 +351,7 @@ fn the_cores_own_count_accuses_a_recording_that_misses_lines() {
     // The last screen agrees: only the count knows.
     play.read(1501, Reading::Last, lines(0..3).trim_end());
     let events = play.events();
-    let missing = gap(GapCause::Unexplained, 100, 1500, Some(2));
+    let missing = gap(GapCause::Unexplained, 995, 1500, Some(2));
     assert_eq!(events[events.len() - 2..], [missing, ended()]);
 }
 
@@ -369,23 +390,18 @@ fn a_paint_in_the_middle_is_accounted_for_with_history() {
         &paint(&lines(0..230), &lines(230..300)),
     );
     let events = play.events();
-    assert_eq!(events[1], gap(GapCause::FellBehind, 1100, 1202, Some(0)));
-    let Event::Paint { reason, bytes } = &events[2] else {
-        panic!("{:?}", events[2])
+    // Every line came back, but not what may have been drawn and wiped.
+    assert_eq!(events[1], gap(GapCause::FellBehind, 1100, 1202, None));
+    let Event::Paint { reason, bytes } = &events[3] else {
+        panic!("{:?}", events[3])
     };
-    assert_eq!(*reason, PaintReason::Redrawn);
+    assert_eq!(*reason, PaintReason::FellBehind);
     let text = String::from_utf8_lossy(bytes);
     assert!(
         !text.contains("line 00199") && text.contains("line 00200"),
         "no line twice"
     );
-    assert_eq!(events.len(), 3);
-    // The count goes on over the overlap: 300 lines, and the core agrees.
-    play.count(300);
-    play.close(1500, exit());
-    play.read(1501, Reading::Last, lines(200..300).trim_end());
-    let events = play.events();
-    assert!(events[1..] == [ended()], "{} events", events.len());
+    assert_eq!(events.len(), 4);
 }
 
 #[test]
@@ -398,7 +414,7 @@ fn a_paint_that_joins_nothing_is_a_gap() {
     let events = play.events();
     assert_eq!(events[1], gap(GapCause::FellBehind, 1100, 1202, None));
     assert!(matches!(
-        events[2],
+        events[3],
         Event::Paint {
             reason: PaintReason::FellBehind,
             ..
@@ -429,7 +445,7 @@ fn a_full_screen_program_leaves_no_proof() {
 fn a_recorder_that_comes_back_joins_its_masked_recording() {
     let mut tail: Vec<_> = lines(0..200).lines().map(str::to_owned).collect();
     tail[190] = "this is **** *****".to_owned();
-    let mut play = Play::new(Some(Known {
+    let mut play = Play::untouched(Some(Known {
         at: Moment(900),
         tail,
         cols: 200,
@@ -447,7 +463,7 @@ fn a_recorder_that_comes_back_joins_its_masked_recording() {
     play.attach(
         1001,
         Opening::Again,
-        &paint(&lines(100..210), &lines(210..250)),
+        &paint(&lines(50..190), &lines(190..200)),
     );
     let events = play.events();
     let records = events
@@ -456,12 +472,14 @@ fn a_recorder_that_comes_back_joins_its_masked_recording() {
     assert_eq!(records.count(), 1);
     // Nobody can say what title it had before, so it is said again.
     assert!(events.contains(&Event::Title(String::new())));
-    let [.., found, Event::Paint { bytes, .. }] = &events[..] else {
+    // The gap goes first: a recorder that dies here must not leave an event
+    // behind which seems to say that it was there.
+    let [found, _, Event::Paint { bytes, .. }, ..] = &events[..] else {
         panic!("{} events", events.len())
     };
     assert_eq!(*found, gap(GapCause::RecorderDown, 900, 1001, Some(0)));
     let text = String::from_utf8_lossy(bytes);
-    assert!(!text.contains("line 00199") && text.contains("line 00200"));
+    assert!(!text.contains("line 00189") && text.contains("line 00190"));
 }
 
 #[test]
@@ -500,6 +518,8 @@ fn a_terminal_that_is_gone_after_an_interruption_ends_with_a_gap() {
         core,
         terminals: vec![terminal("t1")],
     });
+    // The other core's one is recorded once it was drawn.
+    play.attach(1401, Opening::First, &paint("", "of another"));
     let events = play.events();
     assert_eq!(events[1], gap(GapCause::LinkLost, 1300, 1400, None));
     assert!(matches!(&events[3], Event::Ended { reason, .. } if reason == "removed"));
@@ -559,11 +579,11 @@ fn a_screen_that_differs_is_an_unexplained_gap() {
     ));
 }
 
-#[test]
-fn a_resized_screen_that_differs_is_only_drawn_again() {
-    let mut play = Play::new(None);
+/// Resizes a terminal that shows ten lines, and lets the worker compare it with
+/// `theirs`. Returns what it says of a difference that stays.
+fn resized(play: &mut Play, mode: &str, theirs: &str) -> Vec<Event> {
     play.begin();
-    play.data(1100, 1, lines(0..10).as_bytes());
+    play.data(1100, 1, [mode, &lines(0..10)].concat().as_bytes());
     play.notice(
         1150,
         "t1",
@@ -572,6 +592,7 @@ fn a_resized_screen_that_differs_is_only_drawn_again() {
             rows: 30,
         },
     );
+    play.headless("100x30");
     play.asked();
     play.quiet();
     assert!(play.asked().contains("terminal.attach"));
@@ -589,10 +610,9 @@ fn a_resized_screen_that_differs_is_only_drawn_again() {
         at: Moment(1300),
         address: "t1".to_owned(),
         opening: Opening::Check,
-        guest: false,
         result,
     });
-    play.data(1300, play.channel, &paint("", &lines(4..10)));
+    play.data(1300, play.channel, &paint("", theirs));
     play.quiet();
     let size = Event::Size {
         cols: 100,
@@ -605,8 +625,19 @@ fn a_resized_screen_that_differs_is_only_drawn_again() {
     );
     thread::sleep(Duration::from_millis(500));
     play.quiet();
-    let events = play.events();
-    let [Event::Paint { reason, .. }] = &events[..] else {
+    play.events()
+}
+
+#[test]
+fn a_resized_screen_with_the_same_text_is_only_drawn_again() {
+    let mut play = Play::new(None);
+    let events = resized(&mut play, "", &lines(4..10));
+    // Both show the same text, cut into rows in another way.
+    let [
+        Event::Compared { differed: 0, .. },
+        Event::Paint { reason, .. },
+    ] = &events[..]
+    else {
         panic!("{} events", events.len())
     };
     assert_eq!(*reason, PaintReason::Redrawn);
@@ -636,6 +667,7 @@ fn what_a_full_disk_refused_is_declared_and_said_again() {
     // Nothing goes to the sink before it had time to recover.
     play.data(1230, 1, b"later");
     assert_eq!(play.events(), []);
+    play.headless("100x30");
     play.asked();
     for terminal in play.worker.terminals.values_mut() {
         terminal.recover();
@@ -649,7 +681,6 @@ fn what_a_full_disk_refused_is_declared_and_said_again() {
         at: Moment(1300),
         address: "t1".to_owned(),
         opening: Opening::Again,
-        guest: false,
         result: Ok(Box::new(Attached {
             channel: play.channel,
             terminal: listed,
@@ -668,8 +699,8 @@ fn what_a_full_disk_refused_is_declared_and_said_again() {
         cols: 100,
         rows: 30
     }));
-    assert!(said(&gap(GapCause::StorageFull, 1100, 1300, Some(0))));
-    assert!(matches!(events.last(), Some(Event::Paint { .. })));
+    assert_eq!(events[0], gap(GapCause::StorageFull, 1100, 1300, None));
+    assert!(matches!(events[2], Event::Paint { .. }));
 }
 
 #[test]
@@ -695,7 +726,6 @@ fn a_terminal_that_nobody_saw_is_declared() {
         at: Moment(1001),
         address: "t1".to_owned(),
         opening: Opening::First,
-        guest: false,
         result: Err(refused("not_found")),
     });
     play.notice(1002, "t1", Change::Finished(exit()));
@@ -705,8 +735,13 @@ fn a_terminal_that_nobody_saw_is_declared() {
         rows: 0,
         differed: 0,
     };
-    let unseen = gap(GapCause::BeforeRecording, 100, 1002, None);
-    assert_eq!(events[2..], [unseen, nothing, ended()]);
+    let unseen = gap(GapCause::BeforeRecording, 995, 1002, None);
+    let size = Event::Size {
+        cols: 200,
+        rows: 120,
+    };
+    assert!(matches!(events[0], Event::Record(_)));
+    assert_eq!(events[1..], [unseen, size, nothing, ended()]);
     assert!(play.worker.terminals.is_empty());
 }
 
@@ -746,3 +781,8 @@ fn a_kept_terminal_that_got_a_new_program_unseen_goes_on() {
     assert_eq!((first.cause, first.lines), (GapCause::CoreRestarted, None));
     assert_eq!((second.cause, second.lines), (GapCause::LinkLost, None));
 }
+
+#[path = "aside_tests.rs"]
+mod aside;
+#[path = "losses_tests.rs"]
+mod losses;

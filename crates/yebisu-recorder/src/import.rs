@@ -538,6 +538,9 @@ fn codex_names(
 #[path = "import/owner_tests.rs"]
 mod owner_tests;
 #[cfg(test)]
+#[path = "import/rules_tests.rs"]
+mod rules_tests;
+#[cfg(test)]
 mod test_support;
 #[cfg(test)]
 #[path = "import/whole_tests.rs"]

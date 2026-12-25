@@ -14,6 +14,7 @@ use crate::{
 use rustix::time::{ClockId, clock_gettime};
 use signal_hook::consts::{SIGINT, SIGTERM};
 use std::{
+    collections::BTreeMap,
     sync::{
         Arc, Mutex, PoisonError,
         atomic::{AtomicBool, Ordering},
@@ -90,7 +91,7 @@ pub fn run(root: Root) -> Result<()> {
         }
     };
     // Recording matters more than being asked about it.
-    let listener = Listener::start(store.clone(), status)
+    let listener = Listener::start(store.clone(), stop.clone(), status)
         .inspect_err(|error| complain(&format!("no status and no commands: {error}")))
         .ok();
     let house = {
@@ -140,9 +141,19 @@ pub fn run(root: Root) -> Result<()> {
 }
 
 fn keep_house(store: &Store, config: &Config, stop: &AtomicBool) {
-    if let Err(error) = store.compare() {
-        complain(&format!("looking through the recordings: {error}"));
-    }
+    let mut last = BTreeMap::new();
+    // What stays wrong is said once, not every few seconds.
+    let mut tell = |what: &'static str, result: Result<()>| {
+        let why = result.err().map(|error| error.to_string());
+        if let Some(why) = why
+            .as_ref()
+            .filter(|why| last.get(what) != Some(&Some((*why).clone())))
+        {
+            complain(&format!("{what}: {why}"));
+        }
+        last.insert(what, why);
+    };
+    tell("looking through the recordings", store.compare());
     let mut keep = Instant::now() + Duration::from_secs(60);
     let mut next = Instant::now() + HOUSE;
     while !stop.load(Ordering::Relaxed) {
@@ -151,14 +162,11 @@ fn keep_house(store: &Store, config: &Config, stop: &AtomicBool) {
             continue;
         }
         next = Instant::now() + HOUSE;
-        if let Err(error) = store.feed_text(TEXTS) {
-            complain(&format!("the search index: {error}"));
-        }
+        tell("a forgotten recording", store.finish_forgetting());
+        tell("the search index", store.feed_text(TEXTS).map(drop));
         if keep <= Instant::now() {
             keep = Instant::now() + KEEP;
-            if let Err(error) = store.keep(config) {
-                complain(&format!("removing old recordings: {error}"));
-            }
+            tell("removing old recordings", store.keep(config));
         }
     }
 }

@@ -3,7 +3,16 @@
 use super::*;
 use crate::mask::{boxes, scenarios::PEM};
 
-fn lines(rows: &[&str], continues: bool, known: &[&str]) -> (Vec<String>, Option<bool>) {
+fn lines(rows: &[&str], on_a_page: bool, known: &[&str]) -> (Vec<String>, Option<bool>) {
+    let before = Before {
+        on_a_page,
+        lead: None,
+    };
+    let (lines, keys) = found(rows, &before, known);
+    (lines, keys.open)
+}
+
+fn found(rows: &[&str], before: &Before, known: &[&str]) -> (Vec<String>, Keys) {
     let (mut page, mut pieces) = (Page::default(), Vec::new());
     for (at, row) in rows.iter().enumerate() {
         page.push_text(row, at as u64 * 1_000);
@@ -13,14 +22,14 @@ fn lines(rows: &[&str], continues: bool, known: &[&str]) -> (Vec<String>, Option
         .iter()
         .filter_map(|text| page.text.find(text).map(|at| at..at + text.len()))
         .collect();
-    let keys = find(&page, &pieces, continues, &known);
+    let keys = find(&page, &pieces, before, &known);
     let mut lines: Vec<_> = keys
         .lines
-        .into_iter()
-        .map(|(range, _)| page.text[range].to_owned())
+        .iter()
+        .map(|(range, _)| page.text[range.clone()].to_owned())
         .collect();
     lines.sort();
-    (lines, keys.open)
+    (lines, keys)
 }
 
 fn sorted(lines: &[&str]) -> Vec<String> {
@@ -71,18 +80,96 @@ fn a_block_goes_on_after_a_page_or_next_to_a_known_line() {
 
 #[test]
 fn gutters_and_boxes_are_no_part_of_a_line() {
-    for before in ["  12 ", "+", "> ", "12: ", "keys/id.pem:3:", "│ 7 │ "] {
-        let rows: Vec<String> = [BEGIN, PEM[1], END]
+    let around = [
+        ("  12 ", ""),
+        ("+", ""),
+        ("> ", ""),
+        ("12: ", ""),
+        ("keys/id.pem:3:", ""),
+        ("keys/id.pem-3-", ""),
+        ("│ 7 │ ", ""),
+        ("# ", ""),
+        ("// ", ""),
+        (" * ", ""),
+        ("2026-12-25T01:02:03Z ", ""),
+        ("web-1  | ", ""),
+        ("[12:03:04 INFO] ", ""),
+        ("  \"", "\\n\" +"),
+        ("  '", "',"),
+        ("", "$"),
+        ("", " \\"),
+        ("", ">"),
+    ];
+    for (before, after) in around {
+        // A short last line has less to show for itself.
+        let rows: Vec<String> = [BEGIN, "", PEM[1], PEM[2], &PEM[3][..12], END]
             .iter()
-            .map(|line| format!("{before}{line}"))
+            .map(|line| format!("{before}{line}{after}"))
             .collect();
         let rows: Vec<&str> = rows.iter().map(String::as_str).collect();
         let found = lines(&rows, false, &[]).0;
-        assert!(
-            found.len() == 1 && found[0].ends_with(PEM[1]),
-            "{before:?}: {found:?}"
-        );
+        for line in [PEM[1], PEM[2], &PEM[3][..12]] {
+            assert!(
+                found.iter().any(|found| found.contains(line)),
+                "{before:?} {after:?}: {found:?}"
+            );
+        }
+        assert_eq!(found.len(), 3, "{before:?} {after:?}");
     }
+}
+
+#[test]
+fn a_block_goes_on_on_the_next_page_until_something_else_comes() {
+    let (_, keys) = found(
+        &["# -----BEGIN PGP PRIVATE KEY BLOCK-----", "# "],
+        &Before::default(),
+        &[],
+    );
+    assert_eq!(keys.lead.as_deref(), Some("# "));
+    let before = Before {
+        on_a_page: false,
+        lead: keys.lead,
+    };
+    let row = format!("# {}", PEM[2]);
+    let (lines, keys) = found(&["a clock 12:03", &row], &before, &[]);
+    assert_eq!(lines, [PEM[2]]);
+    assert_eq!(keys.lead.as_deref(), Some("# "));
+    let (lines, keys) = found(&[&row, "$ ls", "README"], &before, &[]);
+    assert_eq!((lines, keys.lead), (sorted(&[PEM[2]]), None));
+    let (lines, _) = found(
+        &["$ ls", "README", "Compiling yebisu-recorder"],
+        &before,
+        &[],
+    );
+    assert_eq!(lines, Vec::<String>::new());
+}
+
+#[test]
+fn a_key_can_begin_and_end_inside_its_rows() {
+    // A box broke one long string.
+    let one = format!("{BEGIN}\\n{}\\n{}\\n{END}\\n", PEM[1], PEM[2]);
+    let rows: Vec<String> = one
+        .as_bytes()
+        .chunks(48)
+        .map(|part| format!("│ {:<48} │", String::from_utf8_lossy(part)))
+        .collect();
+    let rows: Vec<&str> = rows.iter().map(String::as_str).collect();
+    let left = lines(&rows, false, &[]).0.concat();
+    let all: usize = left.chars().filter(char::is_ascii_alphanumeric).count();
+    assert!(all >= PEM[1].len() + PEM[2].len(), "{left}");
+}
+
+#[test]
+fn a_key_in_base64_again_is_a_key() {
+    let text = format!("{BEGIN}\n{}\n{}\n{END}\n", PEM[1], PEM[2]);
+    let encoded = crate::mask::scenarios::base64(text.as_bytes());
+    let rows: Vec<String> = encoded
+        .as_bytes()
+        .chunks(76)
+        .map(|part| String::from_utf8_lossy(part).into_owned())
+        .collect();
+    let rows: Vec<&str> = rows.iter().map(String::as_str).collect();
+    assert_eq!(lines(&rows, false, &[]).0, sorted(&rows));
 }
 
 #[test]

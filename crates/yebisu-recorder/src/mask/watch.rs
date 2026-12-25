@@ -15,10 +15,15 @@ const PAGE_ROWS: usize = 256;
 const PAGE_BYTES: usize = 32 << 10;
 /// Rows taken along on each side while they could belong to the same value.
 const MAX_REACH: i32 = 100;
-/// Bytes of pages waiting for the rules, above which only the nearest rows are
-/// taken along: a program can ask for a page with every few bytes.
-const BUSY: usize = 1 << 20;
+/// Bytes of pages made since the last look at the screen, above which only the
+/// nearest rows are taken along: this much, and this many times the output. A
+/// program can ask for a page of the whole screen with every few bytes.
+const BUSY: usize = 256 << 10;
+const BUSY_TIMES: usize = 8;
 const SEEN: usize = 1 << 11;
+/// Blank rows that do not part a label from its value, or the first line of a
+/// key from the next.
+const BLANKS: i32 = 2;
 
 #[derive(Default)]
 pub(super) struct Watch {
@@ -30,7 +35,9 @@ pub(super) struct Watch {
     judged: usize,
     /// With them, whether they were on the screen when they were taken.
     ready: Vec<(Page, bool)>,
-    ready_bytes: usize,
+    /// Bytes of pages made, and of output read, since the last look.
+    made: usize,
+    pub fed: usize,
     /// Fingerprints of rows that were judged with their neighbours.
     seen: Vec<u64>,
     /// Colours change so often that blanks can be a picture.
@@ -75,6 +82,12 @@ impl Watch {
         self.take(0..last, grid).tail()
     }
 
+    /// The line that the cursor stands in, and what belongs to it.
+    pub fn line_here(&self, grid: &Grid<Cell>) -> Page {
+        let line = grid.cursor.point.line.0;
+        self.take(0..line + 1, grid).tail()
+    }
+
     fn is_seen(&mut self, mark: u64) -> bool {
         if self.seen.is_empty() {
             self.seen.resize(SEEN, 0);
@@ -99,16 +112,19 @@ impl Watch {
     /// `rows` and those around them that can share a value with them.
     fn reach(&self, rows: Range<i32>, grid: &Grid<Cell>) -> Range<i32> {
         let last = grid.screen_lines() as i32;
-        let limit = if self.ready_bytes > BUSY {
+        let limit = if self.made > BUSY + BUSY_TIMES * self.fed {
             1
         } else {
             MAX_REACH
         };
         let (mut top, mut bottom) = (rows.start, rows.end);
         // One row more than those that surely belong together.
+        let mut blanks = 0;
         while top > 0 && rows.start - top < limit {
             top -= 1;
-            if !(page::wraps(cells(grid, top)) || dense(grid, top)) {
+            if blanks < BLANKS && page::is_empty(cells(grid, top)) {
+                blanks += 1;
+            } else if !(page::wraps(cells(grid, top)) || dense(grid, top)) {
                 break;
             }
         }
@@ -145,7 +161,7 @@ impl Watch {
     }
 
     fn keep(&mut self, page: Page, drawn: bool) {
-        self.ready_bytes += page.weight();
+        self.made += page.weight();
         self.ready.push((page, drawn));
     }
 
@@ -163,22 +179,28 @@ impl Watch {
 
     /// The pages that were taken since the last call.
     pub fn ready(&mut self) -> Vec<(Page, bool)> {
-        self.ready_bytes = 0;
         std::mem::take(&mut self.ready)
     }
 
     /// Takes everything that is not judged yet, on the screen too. Bytes
     /// before `since` are gone; rows made of them do not matter.
     pub fn settle(&mut self, grid: &Grid<Cell>, since: u64) {
+        (self.made, self.fed) = (0, 0);
         self.turn();
         let rows = grid.screen_lines() as i32;
         let mut line = 0;
         while line < rows {
             if self.is_fresh(line, grid, since) {
                 let mut end = line + 1;
-                // Rows drawn together are judged together.
-                while end < rows && self.is_fresh(end, grid, since) {
-                    end += 1;
+                // Rows drawn together are judged together, blank ones between
+                // them too.
+                loop {
+                    let blank = |line: &i32| page::is_empty(cells(grid, *line));
+                    let next = end + (end..rows.min(end + BLANKS)).take_while(blank).count() as i32;
+                    if next >= rows || !self.is_fresh(next, grid, since) {
+                        break;
+                    }
+                    end = next + 1;
                 }
                 let reach = self.reach(line..end, grid);
                 self.judged_within(&reach, grid);

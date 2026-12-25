@@ -2,7 +2,7 @@
 //! disk that do as they are told.
 
 use super::{
-    Disk, Store, Surroundings,
+    Cover, Disk, Store, Surroundings, TextSink, Texts,
     reader::Reader,
     root::Root,
     verify::{Checked, verify},
@@ -13,6 +13,7 @@ use crate::{
     mask::Rules,
 };
 use std::{
+    cell::Cell,
     fs::{self, File},
     io::{self, ErrorKind, Write},
     path::{Path, PathBuf},
@@ -35,6 +36,28 @@ pub fn some<T>(value: Option<T>) -> T {
     value.unwrap_or_else(|| panic!("nothing there"))
 }
 
+thread_local! {
+    /// Changes of files that this thread may still make before it is killed.
+    static STEPS: Cell<Option<u32>> = const { Cell::new(None) };
+}
+
+/// Panics when the steps are used up. Nothing is written after that, for whatever
+/// cleans up after an error does not see a panic.
+pub fn step() {
+    if let Some(left) = STEPS.get() {
+        assert!(left > 0, "killed");
+        STEPS.set(Some(left - 1));
+    }
+}
+
+/// Runs `act` and kills it before a change of a file. True when it got to its end.
+pub fn kill_after(steps: u32, act: impl FnOnce()) -> bool {
+    STEPS.set(Some(steps));
+    let done = std::panic::catch_unwind(std::panic::AssertUnwindSafe(act)).is_ok();
+    STEPS.set(None);
+    done
+}
+
 /// A disk with room for so many more bytes. What does not fit is written in part,
 /// as real disks do.
 pub struct Faulty {
@@ -53,6 +76,12 @@ impl Faulty {
 
 impl Disk for Faulty {
     fn write(&self, mut file: &File, bytes: &[u8]) -> io::Result<()> {
+        step();
+        if STEPS.get() == Some(0) {
+            // The kill comes in the middle.
+            file.write_all(&bytes[..bytes.len() / 2])?;
+        }
+        step();
         let len = i64::try_from(bytes.len()).unwrap_or(i64::MAX);
         let room = self.room.load(Ordering::Relaxed);
         self.room.store((room - len).max(0), Ordering::Relaxed);
@@ -67,6 +96,7 @@ impl Disk for Faulty {
 pub struct Bench {
     folder: TempDir,
     clock: Arc<AtomicU64>,
+    steady: Arc<AtomicU64>,
     pub disk: Arc<Faulty>,
     pub config: Config,
     pub booted: Option<Moment>,
@@ -81,6 +111,7 @@ impl Bench {
         Self {
             folder,
             clock: Arc::new(AtomicU64::new(START)),
+            steady: Arc::new(AtomicU64::new(1_000)),
             disk: Arc::new(Faulty {
                 room: AtomicI64::new(i64::MAX),
             }),
@@ -126,13 +157,31 @@ impl Bench {
         Moment(self.clock.load(Ordering::Relaxed))
     }
 
+    /// Sets the wall clock, as its owner or the network does. No time passes.
+    pub fn set_clock(&self, at: u64) {
+        self.clock.store(at, Ordering::Relaxed);
+    }
+
     pub fn pass(&self, ms: u64) -> Moment {
+        self.steady.fetch_add(ms, Ordering::Relaxed);
         Moment(self.clock.fetch_add(ms, Ordering::Relaxed) + ms)
     }
 
     /// The store of a recorder that starts now.
     pub fn store(&self) -> Arc<Store> {
+        self.start(None)
+    }
+
+    /// The same with somebody who makes index files.
+    pub fn store_with(&self, sink: Words) -> Arc<Store> {
+        self.start(Some(sink))
+    }
+
+    fn start(&self, sink: Option<Words>) -> Arc<Store> {
         let store = self.stopped();
+        if let Some(sink) = sink {
+            store.set_text_sink(Box::new(sink));
+        }
         ok(store.begin("test"));
         ok(store.compare());
         Arc::new(store)
@@ -140,13 +189,20 @@ impl Bench {
 
     /// The store of a command while no recorder runs.
     pub fn stopped(&self) -> Store {
-        let clock = self.clock.clone();
-        let clock: Clock = Arc::new(move || Moment(clock.load(Ordering::Relaxed)));
+        self.stopped_on(self.disk.clone())
+    }
+
+    pub fn stopped_on(&self, disk: Arc<dyn Disk>) -> Store {
+        let clock = |of: &Arc<AtomicU64>| -> Clock {
+            let of = of.clone();
+            Arc::new(move || Moment(of.load(Ordering::Relaxed)))
+        };
         let root = self.root();
         let lock = ok(root.lock_soon());
         let around = Surroundings {
-            disk: self.disk.clone(),
-            clock,
+            disk,
+            clock: clock(&self.clock),
+            steady: clock(&self.steady),
             booted: self.booted,
         };
         ok(Store::open(root, lock, &self.config, rules(), around))
@@ -232,6 +288,49 @@ fn rules() -> Arc<Rules> {
     RULES
         .get_or_init(|| Arc::new(ok(Rules::load(b"a key for tests"))))
         .clone()
+}
+
+/// Keeps text by terminal: nine times the first byte of its identity for every
+/// segment. It can refuse one of them.
+#[derive(Default)]
+pub struct Words {
+    pub refuses: Option<(TerminalUid, u32)>,
+}
+
+impl TextSink for Words {
+    fn closed(&mut self, segment: &Segment, texts: &Texts<'_>) -> crate::Result<()> {
+        let head = segment.head();
+        if self.refuses == Some((head.uid, head.index)) {
+            return Err(crate::Error::NotKept);
+        }
+        let cover = Cover {
+            uid: head.uid,
+            segments: Some((head.index, head.index)),
+        };
+        let content = [head.uid.0[0]; 9];
+        let span = (head.first.at, head.last.at);
+        texts.put(span, vec![cover], &content, Vec::new()).map(drop)
+    }
+
+    fn without(&mut self, uid: TerminalUid, content: &[u8]) -> crate::Result<Option<Vec<u8>>> {
+        let mut rest = content.to_vec();
+        rest.retain(|byte| *byte != uid.0[0]);
+        Ok((!rest.is_empty()).then_some(rest))
+    }
+}
+
+/// Puts the text of all index files into one, as an index does.
+pub fn merge(store: &Store) -> u64 {
+    let texts = ok(store.texts().list());
+    let covers = texts.iter().flat_map(|info| info.covers.clone()).collect();
+    let content = texts
+        .iter()
+        .flat_map(|info| ok(store.texts().read(info.id)));
+    let content: Vec<u8> = content.collect();
+    let ids = texts.iter().map(|info| info.id).collect();
+    ok(store
+        .texts()
+        .put((Moment(1), Moment(2)), covers, &content, ids))
 }
 
 pub fn uid(number: u8) -> TerminalUid {

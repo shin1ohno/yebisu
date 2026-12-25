@@ -1,5 +1,5 @@
 use super::*;
-use yebisu_recall::model::TerminalUid;
+use crate::store::support::{Bench, Hand, ok, uid};
 
 fn there_and_back<T: Serialize + for<'de> Deserialize<'de>>(value: &T) -> T {
     let text = serde_json::to_string(value).unwrap_or_else(|e| panic!("{e}"));
@@ -43,4 +43,54 @@ fn messages_survive_the_socket() {
     };
     assert_eq!(there_and_back(&act), act);
     assert_eq!(there_and_back(&Request::Status), Request::Status);
+}
+
+/// Settings with a typo stop the recorder, and so does a lost key of the masks.
+/// The owner can still forget.
+#[test]
+fn forgetting_needs_neither_settings_nor_masks() {
+    let bench = Bench::new();
+    let store = bench.store();
+    for terminal in 1..=2 {
+        let mut hand = Hand::new(&bench, &store, uid(terminal));
+        hand.begin();
+        hand.end();
+    }
+    drop(store);
+    let broken = "replay_dys = 3\n";
+    ok(fs::write(bench.path().join("config.toml"), broken));
+    ok(fs::remove_file(bench.path().join("mask.key")));
+    let folder = |of| bench.path().join("terminals").join(uid(of).to_string());
+    for terminal in 1..=2 {
+        assert!(folder(terminal).exists());
+        assert!(ok(command(bench.root(), Action::Forget, uid(terminal))));
+        assert!(!folder(terminal).exists());
+        assert!(!ok(command(bench.root(), Action::Forget, uid(terminal))));
+    }
+    // Everything else needs them.
+    let why = command(bench.root(), Action::Pause, uid(1));
+    assert!(matches!(why, Err(Error::Refused(_))), "{why:?}");
+}
+
+/// What was refused is not what was not found, over the socket as without it.
+#[test]
+fn the_reason_of_a_refusal_survives_the_socket() {
+    let bench = Bench::new();
+    let store = bench.store();
+    let mut hand = Hand::new(&bench, &store, uid(1));
+    hand.begin();
+    hand.end();
+    store.tick();
+    let end = Stop::default();
+    let status = || Ok(Status::default());
+    let listener = ok(Listener::start(store.clone(), end.clone(), status));
+    let ask = |action, of| command(bench.root(), action, uid(of));
+    assert!(matches!(ask(Action::Forget, 9), Err(Error::NoSuchTerminal)));
+    assert!(matches!(ask(Action::Pause, 1), Err(Error::Refused(_))));
+    assert!(ok(ask(Action::Forget, 1)));
+    assert!(!end.load(Ordering::Relaxed));
+    assert!(ok(ask_to_stop(&bench.path())));
+    assert!(end.load(Ordering::Relaxed));
+    listener.stop();
+    assert!(!ok(ask_to_stop(&bench.path())));
 }

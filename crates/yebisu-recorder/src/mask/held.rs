@@ -42,6 +42,10 @@ impl Item {
 #[derive(Default)]
 pub(super) struct Held {
     items: VecDeque<Item>,
+    /// Items taken out so far: the number of the first one that waits.
+    taken: u64,
+    /// Offset and number of each item that has words, in order.
+    worded: VecDeque<(u64, u64)>,
     /// Offset after the last byte of output.
     end: u64,
     facts_end: u64,
@@ -78,6 +82,8 @@ impl Held {
             words: Some((offset, Zeroizing::new(words))),
         };
         self.weight += item.weight();
+        let number = self.taken + self.items.len() as u64;
+        self.worded.push_back((offset, number));
         self.items.push_back(item);
         offset
     }
@@ -116,10 +122,12 @@ impl Held {
     /// Takes the oldest event out, in its final form.
     pub fn pop(&mut self) -> Option<(Moment, Event)> {
         let mut item = self.items.pop_front()?;
+        self.taken += 1;
         self.weight -= item.weight();
         let end = item.start + item.output().len() as u64;
         self.released = end;
         if let Some((offset, words)) = item.words.take() {
+            self.worded.pop_front();
             self.facts_released = offset - FACTS + words.len() as u64;
             super::facts::put_back(&mut item.event, &words);
         }
@@ -158,14 +166,20 @@ impl Held {
         out
     }
 
+    /// The words that byte `offset` of the facts is in, as the number of their
+    /// item, and its place in them.
+    fn words(&self, offset: u64) -> Option<(usize, usize)> {
+        let next = self.worded.partition_point(|(start, _)| *start <= offset);
+        let (start, number) = self.worded.get(next.checked_sub(1)?)?;
+        let index = usize::try_from(number - self.taken).ok()?;
+        Some((index, usize::try_from(offset - start).ok()?))
+    }
+
     fn slot(&mut self, offset: u64) -> Option<&mut u8> {
         if offset >= FACTS {
-            // Facts are few; those that wait lie at most seconds back.
-            return self.items.iter_mut().find_map(|item| {
-                let (start, words) = item.words.as_mut()?;
-                let at = usize::try_from(offset.checked_sub(*start)?).ok()?;
-                words.get_mut(at)
-            });
+            let (index, at) = self.words(offset)?;
+            let (_, words) = self.items.get_mut(index)?.words.as_mut()?;
+            return words.get_mut(at);
         }
         let index = self.index(offset)?;
         let item = self.items.get_mut(index)?;
@@ -182,11 +196,9 @@ impl Held {
 
     fn byte(&self, offset: u64) -> Option<u8> {
         if offset >= FACTS {
-            return self.items.iter().find_map(|item| {
-                let (start, words) = item.words.as_ref()?;
-                let at = usize::try_from(offset.checked_sub(*start)?).ok()?;
-                words.get(at).copied()
-            });
+            let (index, at) = self.words(offset)?;
+            let (_, words) = self.items.get(index)?.words.as_ref()?;
+            return words.get(at).copied();
         }
         let item = self.items.get(self.index(offset)?)?;
         let at = usize::try_from(offset.checked_sub(item.start)?).ok()?;

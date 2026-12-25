@@ -1,5 +1,5 @@
 use super::{
-    live, meta,
+    Store, live, meta,
     support::{Bench, Hand, START, ok, record, some, uid},
 };
 use crate::{capture::Known, config::Exclude};
@@ -586,6 +586,44 @@ fn a_kill_costs_what_came_after_the_last_sign_of_life_at_most() {
     assert_eq!(bench.output(uid(1)), "kept\r\n");
 }
 
+/// After a restart facts are in memory first, long before the gap and the drawing
+/// that let them be stored.
+#[test]
+fn the_status_says_until_when_a_recording_can_be_read() {
+    let bench = Bench::new();
+    let store = bench.store();
+    let mut hand = Hand::new(&bench, &store, uid(1));
+    let told = |store: &Store| store.open_terminals()[0].to;
+    let read = || some(bench.entries(uid(1)).last()).at;
+    hand.begin();
+    hand.print("before\r\n");
+    bench.pass(3_000);
+    store.beat();
+    assert_eq!(told(&store), read());
+    drop((hand, store));
+    bench.pass(MINUTE);
+    let store = bench.store();
+    let mut hand = Hand::new(&bench, &store, uid(1));
+    let known = some(ok(hand.sink.known(uid(1))));
+    ok(hand.give(Event::Title("after".to_owned())));
+    bench.pass(3_000);
+    store.beat();
+    assert_eq!((told(&store), read()), (known.at, known.at));
+    ok(hand.give(Event::Gap(Gap {
+        cause: GapCause::RecorderDown,
+        from: known.at,
+        to: bench.now(),
+        lines: None,
+    })));
+    let bytes = b"after\r\n".to_vec();
+    let reason = PaintReason::AttachedAgain;
+    ok(hand.give(Event::Paint { reason, bytes }));
+    let drawn = bench.now();
+    bench.pass(20_000);
+    store.beat();
+    assert_eq!((told(&store), read()), (drawn, drawn));
+}
+
 /// Killed again and again, each time before the drawing after the gap is safe.
 #[test]
 fn a_recorder_that_never_gets_far_leaves_no_hole() {
@@ -676,36 +714,6 @@ fn a_loss_while_a_gap_is_owed_takes_the_gap_back() {
 }
 
 #[test]
-fn a_damaged_unfinished_segment_does_not_stop_the_recorder() {
-    let bench = Bench::new();
-    let store = bench.store();
-    let mut hand = Hand::new(&bench, &store, uid(1));
-    hand.begin();
-    for line in 0..5 {
-        hand.print(&format!("line {line}\r\n"));
-        bench.pass(3_000);
-        store.beat();
-    }
-    let path = live::path(&store.root().terminal(uid(1)));
-    drop((hand, store));
-    let mut bytes = ok(fs::read(&path));
-    bytes[200] ^= 1;
-    ok(fs::write(&path, bytes));
-    bench.pass(MINUTE);
-    let store = bench.store();
-    let mut hand = Hand::new(&bench, &store, uid(1));
-    assert!(hand.begin().is_some());
-    hand.print("goes on\r\n");
-    hand.end();
-    assert_eq!(bench.output(uid(1)), "goes on\r\n");
-    let journal = ok(store.journal());
-    let damaged =
-        |line: &crate::journal::Line| matches!(line.fact, crate::journal::Fact::Damaged { .. });
-    assert!(journal.iter().any(damaged));
-    assert_eq!(bench.gaps(uid(1)).len(), 1);
-}
-
-#[test]
 fn a_record_changes_only_when_it_does() {
     let bench = Bench::new();
     let store = bench.store();
@@ -727,4 +735,118 @@ fn a_record_changes_only_when_it_does() {
         .filter(|entry| matches!(entry.event, Event::Size { .. }));
     assert_eq!(sizes.count(), 1);
     assert_eq!(some(entries.first()).at, Moment(START));
+}
+
+/// The hardware clock held local time, and the network set it right after the
+/// recorder had started. The capture gives every event the last moment again until
+/// the clock has caught up.
+#[test]
+fn a_clock_that_is_set_back_holds_nothing_up() {
+    let bench = Bench::new();
+    let store = bench.store();
+    let mut hand = Hand::new(&bench, &store, uid(1));
+    hand.begin();
+    hand.print("before\r\n");
+    let last = bench.now();
+    bench.pass(3_000);
+    store.tick();
+    let real = last.0 - 9 * 60 * MINUTE;
+    bench.set_clock(real);
+    ok(hand.sink.append(uid(1), last, Event::Clock(Moment(real))));
+    let mut wanted = "before\r\n".to_owned();
+    for minute in 0..30 {
+        let line = format!("minute {minute}\r\n");
+        wanted.push_str(&line);
+        ok(hand
+            .sink
+            .append(uid(1), last, Event::Output(line.into_bytes())));
+        for _ in 0..48 {
+            bench.pass(250);
+            store.tick();
+        }
+        // Within the time that the masks and a save may take.
+        std::thread::sleep(std::time::Duration::from_millis(if minute == 0 {
+            800
+        } else {
+            0
+        }));
+        store.beat();
+        assert_eq!(bench.output(uid(1)), wanted);
+        bench.pass(MINUTE - 12_000);
+    }
+    // Segments still end after ten minutes, and numbers and moments go on.
+    assert!(bench.segments(uid(1)).len() >= 3);
+    drop((hand, store));
+    bench.pass(MINUTE);
+    let store = bench.store();
+    let mut hand = Hand::new(&bench, &store, uid(1));
+    assert_eq!(some(hand.begin()).at, last);
+    hand.end();
+    assert_eq!(bench.output(uid(1)), wanted);
+    assert_eq!(bench.problems(), [""; 0]);
+}
+
+/// The masks wait by the steady clock too: a secret that comes in two parts is
+/// not let go of early because the wall clock stands still.
+#[test]
+fn a_clock_that_stands_still_lets_nothing_go_early() {
+    let bench = Bench::new();
+    let store = bench.store();
+    let mut hand = Hand::new(&bench, &store, uid(1));
+    hand.begin();
+    bench.pass(3_000);
+    store.beat();
+    let at = bench.now();
+    bench.set_clock(at.0 - 60 * MINUTE);
+    let parts = [
+        concat!("ghp", "_Zq3vK8sWn1TbYx6"),
+        "LrD0mPf5HcJ7uAe2GiO9k\r\n",
+    ];
+    let mut give = |part: &str| {
+        let event = Event::Output(part.as_bytes().to_vec());
+        ok(hand.sink.append(uid(1), at, event));
+    };
+    give(parts[0]);
+    bench.pass(1_000);
+    store.beat();
+    assert_eq!(bench.output(uid(1)), "");
+    give(parts[1]);
+    bench.pass(12_000);
+    store.beat();
+    assert_eq!(bench.output(uid(1)), format!("{}\r\n", "*".repeat(40)));
+}
+
+/// The masks count from when output was read. Were it from when it came to the
+/// store, a busy host would have more in memory, and a kill would cost more.
+#[test]
+fn the_way_to_the_store_counts_as_waiting() {
+    let bench = Bench::new();
+    let store = bench.store();
+    let mut hand = Hand::new(&bench, &store, uid(1));
+    hand.begin();
+    bench.pass(3_000);
+    store.beat();
+    let mut late = |ago: u64, text: &str| {
+        let at = Moment(bench.now().0 - ago);
+        ok(hand
+            .sink
+            .append(uid(1), at, Event::Output(text.as_bytes().to_vec())));
+        store.beat();
+        bench.output(uid(1))
+    };
+    assert_eq!(late(0, "one\r\n"), "");
+    bench.pass(2_000);
+    assert_eq!(late(2_000, "two\r\n"), "one\r\ntwo\r\n");
+    // After the clock was set forward nobody can tell how long ago it was, so it
+    // waits from now on; a minute or two later all is as before.
+    bench.set_clock(bench.now().0 + 30_000);
+    assert_eq!(late(29_000, "three\r\n"), "one\r\ntwo\r\n");
+    bench.pass(2_000);
+    assert_eq!(late(0, "four\r\n"), "one\r\ntwo\r\nthree\r\n");
+    for _ in 0..3 {
+        bench.pass(61_000);
+        late(0, "more\r\n");
+    }
+    bench.pass(5_000);
+    assert!(late(2_000, "five\r\n").ends_with("more\r\nfive\r\n"));
 }

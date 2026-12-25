@@ -1,17 +1,18 @@
 //! Reads everything again and says what does not hold: files that are missing or
 //! were changed, numbers with a hole, and times without a recorder that a
-//! recording does not declare.
+//! recording does not declare. What a running recorder removes meanwhile is no
+//! problem, so whatever seems to be missing is looked up in the list once more.
 
 use super::{
-    UNSEEN,
+    UNSEEN, aside,
     reader::{Reader, Recorded},
 };
 use crate::{
     Result,
-    journal::{self, Outage},
+    journal::{self, Fact, Outage},
 };
 use serde::Serialize;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use yebisu_recall::{
     model::{Event, Gap, Moment, TerminalUid},
     segment::{Segment, digest},
@@ -29,8 +30,8 @@ pub struct Checked {
     pub uid: String,
     pub session: String,
     pub address: String,
-    /// `recording`, `paused`, `ended`, `lost`, `damaged`, or `text` for an index
-    /// file, whose `uid` is its number.
+    /// `recording`, `paused`, `ended`, `lost`, `damaged`, `missing`, `aside` for
+    /// what was put aside, or `text` for an index file, whose `uid` is its number.
     pub state: &'static str,
     pub from: Moment,
     pub to: Moment,
@@ -61,6 +62,9 @@ pub struct Summary {
     pub covered: u64,
     /// Times without a recorder, sleeps not counted.
     pub outages: u32,
+    /// Damaged or missing files that the recorder found and wrote down. What was
+    /// in them is lost, whether or not anything else shows it now.
+    pub found_before: u32,
     pub problems: u64,
 }
 
@@ -76,6 +80,10 @@ pub fn verify(reader: &mut Reader, each: &mut dyn FnMut(&Checked)) -> Result<Sum
         .collect();
     let mut summary = Summary {
         outages: outages.iter().filter(|outage| !outage.slept).count() as u32,
+        found_before: journal
+            .iter()
+            .filter(|line| matches!(line.fact, Fact::Damaged { .. } | Fact::DamagedText { .. }))
+            .count() as u32,
         ..Summary::default()
     };
     for (name, sum) in &listed {
@@ -84,7 +92,7 @@ pub fn verify(reader: &mut Reader, each: &mut dyn FnMut(&Checked)) -> Result<Sum
             let content = reader.read(name, 0, usize::MAX);
             let fine = matches!(&content, Ok(Some(content)) if digest(content) == *sum);
             summary.texts += 1;
-            if !fine {
+            if !fine && reader.listing()?.has(name) {
                 summary.problems += 1;
                 each(&Checked {
                     uid: id.to_string(),
@@ -96,9 +104,20 @@ pub fn verify(reader: &mut Reader, each: &mut dyn FnMut(&Checked)) -> Result<Sum
         }
     }
     let (terminals, damaged) = reader.terminals()?;
-    let checks = terminals
-        .iter()
-        .map(|terminal| check(terminal, &outages, last, &listed));
+    let checks = terminals.iter().filter_map(|terminal| {
+        let found = check(terminal, &outages, last, &listed);
+        if found.problems.is_empty() {
+            return Some(found);
+        }
+        // Its oldest segments may have gone while they were read, or all of it.
+        match reader.terminal(terminal.uid) {
+            Ok(None) => None,
+            Ok(Some(now)) if now.meta.kept_from != terminal.meta.kept_from => {
+                Some(check(&now, &outages, last, &listed))
+            }
+            _ => Some(found),
+        }
+    });
     let unreadable = damaged.iter().map(|uid| Checked {
         uid: uid.to_string(),
         state: "damaged",
@@ -107,14 +126,74 @@ pub fn verify(reader: &mut Reader, each: &mut dyn FnMut(&Checked)) -> Result<Sum
     });
     for checked in checks.chain(unreadable) {
         summary.terminals += 1;
-        summary.segments += u64::from(checked.segments);
-        summary.entries += checked.entries;
-        summary.gaps += u64::from(checked.gaps);
-        summary.covered += u64::from(checked.covered);
-        summary.problems += checked.problems.len() as u64;
+        summary.add(&checked);
+        each(&checked);
+    }
+    for aside in aside::all(reader.root())? {
+        let checked = Checked {
+            uid: aside.uid.to_string(),
+            state: "aside",
+            from: aside.at,
+            to: aside.at,
+            stored_bytes: aside.size(),
+            problems: vec!["a file that does not read was put aside".to_owned()],
+            ..Checked::default()
+        };
+        summary.add(&checked);
+        each(&checked);
+    }
+    for checked in vanished(reader, &terminals, &damaged, &listed)? {
+        summary.add(&checked);
         each(&checked);
     }
     Ok(summary)
+}
+
+impl Summary {
+    fn add(&mut self, checked: &Checked) {
+        self.segments += u64::from(checked.segments);
+        self.entries += checked.entries;
+        self.gaps += u64::from(checked.gaps);
+        self.covered += u64::from(checked.covered);
+        self.problems += checked.problems.len() as u64;
+    }
+}
+
+/// Terminals of which segments are listed and no folder is there. Of the others
+/// [`check`] says what is missing.
+fn vanished(
+    reader: &mut Reader,
+    terminals: &[Recorded],
+    damaged: &[TerminalUid],
+    listed: &HashMap<FileName, [u8; 32]>,
+) -> Result<Vec<Checked>> {
+    let mut missing: BTreeMap<TerminalUid, u32> = BTreeMap::new();
+    let now = reader.listing()?;
+    for name in listed.keys() {
+        if let FileName::Segment { uid, .. } = name
+            && now.has(name)
+        {
+            *missing.entry(*uid).or_default() += 1;
+        }
+    }
+    for uid in terminals
+        .iter()
+        .map(|terminal| &terminal.uid)
+        .chain(damaged)
+    {
+        missing.remove(uid);
+    }
+    let forgotten = journal::forgotten(&reader.journal()?);
+    missing.retain(|uid, _| !forgotten.contains(uid) && !reader.root().terminal(*uid).exists());
+    let missing = missing.into_iter().map(|(uid, count)| Checked {
+        uid: uid.to_string(),
+        state: "missing",
+        problems: vec![format!(
+            "its folder is not there; {count} segments of it are listed"
+        )],
+        ..Checked::default()
+    });
+    Ok(missing.collect())
 }
 
 /// What one walk over the entries collects.
@@ -164,8 +243,14 @@ fn check(
     };
     let mut before: Option<([u8; 32], Moment, u64)> = None;
     let mut expected = meta.kept_from;
-    let unfinished = match terminal.unfinished() {
-        Ok(unfinished) => unfinished,
+    let unfinished = match terminal.read_unfinished() {
+        Ok(unfinished) => {
+            if unfinished.as_ref().is_some_and(|found| found.damaged) {
+                let problem = "the unfinished segment: a part of it does not read";
+                found.problems.push(problem.to_owned());
+            }
+            unfinished
+        }
         Err(error) => {
             found
                 .problems
@@ -178,7 +263,7 @@ fn check(
         .iter()
         .filter(|index| **index >= meta.kept_from);
     let closed = closed.map(|index| (*index, terminal.segment(*index), true));
-    let rest = unfinished.map(|(index, plain)| (index, Ok(plain), false));
+    let rest = unfinished.map(|found| (found.index, Ok(found.plain), false));
     for (index, plain, is_closed) in closed.chain(rest) {
         found.segments += u32::from(is_closed);
         if index != expected {
@@ -313,11 +398,6 @@ impl Walk {
             }
         }
     }
-}
-
-/// Whether a terminal is among those that were forgotten.
-pub fn is_forgotten(reader: &Reader, uid: TerminalUid) -> Result<bool> {
-    Ok(journal::forgotten(&reader.journal()?).contains(&uid))
 }
 
 #[cfg(test)]

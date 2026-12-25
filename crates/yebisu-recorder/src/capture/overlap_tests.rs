@@ -23,11 +23,11 @@ fn tail(rows: &[String], screen: usize) -> Tail {
 #[test]
 fn what_a_program_printed_meanwhile_follows_the_overlap() {
     let ours = tail(&numbered(100..220), 40);
-    let found = ours.find(&text(numbered(150..400)), false);
+    let found = ours.find(&text(numbered(150..400)));
     let expected = Overlap {
         known: 70,
         last: 69,
-        proven: true,
+        same: false,
     };
     assert_eq!(found, expected);
 }
@@ -36,8 +36,8 @@ fn what_a_program_printed_meanwhile_follows_the_overlap() {
 fn a_line_that_went_on_is_not_known() {
     let mut rows = numbered(0..50);
     rows.push("line 0000".to_owned());
-    let found = tail(&rows, 0).find(&text(numbered(0..60)), false);
-    assert_eq!((found.known, found.last, found.proven), (50, 50, true));
+    let found = tail(&rows, 0).find(&text(numbered(0..60)));
+    assert_eq!((found.known, found.last, found.same), (50, 50, false));
 }
 
 #[test]
@@ -47,79 +47,108 @@ fn rows_that_wrap_elsewhere_still_overlap() {
     let theirs = [
         numbered(5..20),
         vec![long[..200].to_owned(), long[200..].to_owned()],
-        numbered(20..22),
     ]
     .concat();
-    let found = tail(&ours, 0).find(&text(&theirs), false);
-    assert_eq!((found.known, found.last, found.proven), (17, 16, true));
+    let found = tail(&ours, 0).find(&text(&theirs));
+    assert_eq!((found.known, found.last), (17, 16));
+    let found = tail(&ours, 20).find(&text(&theirs));
+    assert!(found.same, "the screen alone is there whole");
+}
+
+#[test]
+fn only_a_screen_that_is_still_the_same_is_the_same() {
+    let ours = tail(&numbered(100..220), 40);
+    assert!(ours.find(&text(numbered(100..220))).same);
+    assert!(ours.find(&text(numbered(140..220))).same);
+    // One row of the screen is gone, or one came behind it.
+    assert!(!ours.find(&text(numbered(141..220))).same);
+    assert!(!ours.find(&text(numbered(100..221))).same);
+    let mut other = numbered(100..220);
+    other[119] = "line 000219 of the programme".to_owned();
+    assert!(!ours.find(&text(&other)).same);
 }
 
 #[test]
 fn lost_lines_prove_nothing() {
     let ours = tail(&numbered(0..200), 80);
-    let found = ours.find(&text(numbered(5000..7000)), true);
+    let found = ours.find(&text(numbered(5000..7000)));
     assert_eq!(found, NOTHING);
 }
 
 #[test]
-fn a_little_at_the_very_start_of_history_is_enough_if_it_is_no_accident() {
+fn a_little_at_the_very_start_of_history_joins_if_it_is_no_accident() {
     let ours = tail(&numbered(0..200), 80);
     // Three lines are 66 characters; two are not enough.
-    assert!(ours.find(&text(numbered(197..900)), false).proven);
-    assert!(!ours.find(&text(numbered(198..900)), false).proven);
+    assert_eq!(ours.find(&text(numbered(197..900))).known, 3);
+    assert_eq!(ours.find(&text(numbered(198..900))), NOTHING);
 }
 
 #[test]
 fn equal_lines_prove_nothing() {
     let same = vec!["y".to_owned(); 300];
-    let found = tail(&same, 180).find(&text(&same), true);
-    assert!(!found.proven);
+    let found = tail(&same, 180).find(&text(&same));
+    assert!(!found.same);
     assert!(found.known < 200, "rather twice than never");
     // A block that comes again and again is no better.
     let block: Vec<_> = (0..3000)
         .map(|n| format!("step {} of the loop", n % 200))
         .collect();
-    let found = tail(&block[..220], 100).find(&text(&block), false);
-    assert!(!found.proven);
+    let found = tail(&block[..220], 100).find(&text(&block));
+    assert!(!found.same);
     assert_eq!(found.known, 20, "the first of the places");
 }
 
 #[test]
-fn a_redrawn_prompt_leaves_a_doubt_but_repeats_nothing() {
+fn a_redrawn_prompt_repeats_nothing() {
     let mut ours = numbered(0..100);
     ours.extend(["", "* Thinking 12s", "> "].map(str::to_owned));
-    let mut theirs = numbered(40..130);
+    let mut theirs = numbered(40..100);
     theirs.extend(["", "* Thinking 19s", "> "].map(str::to_owned));
-    let found = tail(&ours, 60).find(&text(&theirs), true);
-    assert_eq!((found.known, found.proven), (60, false));
+    let found = tail(&ours, 60).find(&text(&theirs));
+    assert_eq!((found.known, found.same), (60, false));
 }
 
 #[test]
-fn masked_characters_agree_but_prove_nothing() {
+fn masked_characters_agree_but_count_for_nothing() {
     let mut rows = numbered(0..30);
     rows[25] = "key ****************".to_owned();
-    let mut theirs = numbered(0..40);
+    let mut theirs = numbered(0..30);
     theirs[25] = "key sk-1234567890abc".to_owned();
     let mut ours = tail(&rows, 10);
-    assert!(!ours.find(&text(&theirs), false).proven);
+    assert!(!ours.find(&text(&theirs)).same);
     ours.masked = true;
-    let found = ours.find(&text(&theirs), false);
-    assert_eq!((found.known, found.proven), (30, true));
+    let found = ours.find(&text(&theirs));
+    assert_eq!((found.known, found.same), (30, true));
+    // Another text with the same few words beside the masked ones.
+    let mostly = |secret: &str| {
+        vec![format!(
+            "{} the forty characters behind it that all agree",
+            secret
+        )]
+    };
+    let mut stars = tail(&mostly(&"*".repeat(100)), 0);
+    stars.masked = true;
+    assert!(!stars.find(&text(mostly(&"0123456789".repeat(10)))).same);
     let mut stars = tail(&vec!["*".repeat(100); 3], 0);
     stars.masked = true;
-    assert!(!stars.find(&text(numbered(0..40)), false).proven);
+    assert_eq!(stars.find(&text(numbered(0..40))), NOTHING);
 }
 
 #[test]
-fn a_nearly_empty_screen_proves_something_only_for_a_moment() {
+fn a_nearly_empty_screen_joins_and_proves_nothing() {
     let ours = tail(&["$ ".to_owned()], 0);
-    let same = text(["$", "", ""]);
-    let found = ours.find(&same, true);
-    assert_eq!((found.known, found.last, found.proven), (1, 0, true));
-    assert!(!ours.find(&same, false).proven);
-    assert!(!ours.find(&text(["% ls"]), true).proven);
-    let blank = Tail::default().find(&text(["", "first words"]), true);
-    assert_eq!((blank.known, blank.last, blank.proven), (0, 0, true));
+    let found = ours.find(&text(["$", "", ""]));
+    assert_eq!((found.known, found.last, found.same), (1, 0, false));
+    assert_eq!(ours.find(&text(["% ls"])), NOTHING);
+    // Two blank screens, and one behind which 50000 lines have passed.
+    for theirs in [
+        text([""; 3]),
+        text(["", "first words"]),
+        text(numbered(0..9)),
+    ] {
+        let blank = Tail::default().find(&theirs);
+        assert_eq!((blank.known, blank.last, blank.same), (0, 0, false));
+    }
 }
 
 #[test]
@@ -130,7 +159,7 @@ fn a_hopeless_search_ends_soon() {
         .collect();
     let theirs = vec!["-".repeat(200); 2800];
     let since = std::time::Instant::now();
-    let found = tail(&ours, 100).find(&text(&theirs), true);
-    assert!(!found.proven);
+    let found = tail(&ours, 100).find(&text(&theirs));
+    assert!(!found.same);
     assert!(since.elapsed().as_secs() < 20, "{:?}", since.elapsed());
 }

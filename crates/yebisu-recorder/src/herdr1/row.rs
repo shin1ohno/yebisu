@@ -9,6 +9,10 @@ const MAX_STYLE: usize = 256;
 /// Bytes of one row: its cells with every combining mark a program adds.
 const MAX_ROW: usize = 256 << 10;
 
+/// A row that is not for the recording. It looks blank and counts as blank for
+/// search, but no program writes just this.
+pub const VEIL: &str = "\u{a0} \u{a0}";
+
 /// Text in one style. `style` holds the SGR sequences since the last reset.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Span {
@@ -46,8 +50,17 @@ impl Row {
         self.spans.iter().flat_map(|span| span.text.chars())
     }
 
+    pub fn is_veil(&self) -> bool {
+        self.text().trim_end_matches(' ') == VEIL
+    }
+
     pub fn is_blank(&self) -> bool {
         self.chars().all(|c| c == ' ')
+    }
+
+    /// Whether `now` is this row, with more behind it or not.
+    pub fn goes_on_in(&self, now: &Self) -> bool {
+        self.is_veil() == now.is_veil() && now.text().starts_with(self.text().trim_end())
     }
 
     /// Cells the text takes in the emulator that replays it.
@@ -57,7 +70,7 @@ impl Row {
 
     /// The same words in the same cells, whatever their colours.
     pub fn same_text(&self, other: &Self) -> bool {
-        self.text().trim_end() == other.text().trim_end()
+        self.text().trim_end() == other.text().trim_end() && self.is_veil() == other.is_veil()
     }
 }
 

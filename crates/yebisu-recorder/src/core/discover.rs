@@ -3,14 +3,14 @@
 //! read; `core.lock` is never locked, or a starting core would give up.
 
 use crate::{Error, Result};
+use rustix::net::{AddressFamily, SocketAddrUnix, SocketType};
 use serde::Deserialize;
 use std::{
     collections::BTreeMap,
     fs::{self, File},
     io::{ErrorKind, Read},
-    os::unix::net::UnixStream,
+    os::unix::{fs::MetadataExt, net::UnixStream},
     path::{Path, PathBuf},
-    time::UNIX_EPOCH,
 };
 use yebisu_recall::model::Moment;
 
@@ -58,18 +58,27 @@ fn usable(socket: &Path) -> bool {
     socket.is_absolute() && name.is_some_and(|name| !name.contains(".holder."))
 }
 
-/// Connects to a core that is already running; never starts one.
+/// Connects to a core that is already running; never starts one. It does not
+/// wait either: a core that takes no more connections would hold up everything
+/// else on this thread for as long as it hangs.
 pub(crate) fn connect(session: &Session) -> Option<UnixStream> {
-    UnixStream::connect(&session.socket).ok()
+    let address = SocketAddrUnix::new(&session.socket).ok()?;
+    let socket = rustix::net::socket(AddressFamily::UNIX, SocketType::STREAM, None).ok()?;
+    rustix::io::fcntl_setfd(&socket, rustix::io::FdFlags::CLOEXEC).ok()?;
+    let stream = UnixStream::from(socket);
+    stream.set_nonblocking(true).ok()?;
+    // A local socket is connected at once, or its queue is full.
+    rustix::net::connect(&stream, &address).ok()?;
+    stream.set_nonblocking(false).ok()?;
+    Some(stream)
 }
 
-/// The owner's settings that decide what an attach does and what history holds.
+/// The owner's settings that decide what an attach does.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Settings {
     /// The size of a terminal nobody types in.
     pub headless: (u16, u16),
-    pub history_bytes: f64,
-    /// When the file last changed.
+    /// Nothing about them has changed since; `None` when that is unknown.
     pub changed: Option<Moment>,
 }
 
@@ -77,29 +86,39 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             headless: (200, 120),
-            history_bytes: 5.0 * 1024.0 * 1024.0,
             changed: None,
         }
     }
 }
 
+/// All of the core's settings: one of another type than it wants makes it fall
+/// back to the defaults for every one of them.
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct Config {
     headless: Option<String>,
-    history_mb: Option<f64>,
+    #[serde(rename = "detach_key")]
+    _detach_key: Option<String>,
+    #[serde(rename = "wait_timeout")]
+    _wait_timeout: Option<f64>,
+    #[serde(rename = "notes")]
+    _notes: Option<bool>,
+    #[serde(rename = "notes_quiet")]
+    _notes_quiet: Option<f64>,
+    #[serde(rename = "history_mb")]
+    _history_mb: Option<f64>,
+    #[serde(rename = "socket")]
+    _socket: Option<String>,
+    #[serde(rename = "machine_timeout")]
+    _machine_timeout: Option<f64>,
 }
 
 impl Settings {
-    /// As the core reads them: a missing or broken file means the defaults.
+    /// As the core reads them, every time it needs them: a missing or broken
+    /// file means the defaults.
     pub fn load(config: &Path) -> Self {
         let defaults = Self::default();
-        let changed = fs::metadata(config)
-            .and_then(|found| found.modified())
-            .ok()
-            .and_then(|at| at.duration_since(UNIX_EPOCH).ok())
-            .and_then(|at| u64::try_from(at.as_millis()).ok())
-            .map(Moment);
+        let changed = changed(config);
         let config: Config = read(config, MAX_CONFIG)
             .ok()
             .flatten()
@@ -112,20 +131,24 @@ impl Settings {
                 .as_deref()
                 .and_then(size)
                 .unwrap_or(defaults.headless),
-            history_bytes: config
-                .history_mb
-                .filter(|mb| mb.is_finite())
-                .map_or(defaults.history_bytes, |mb| mb.max(0.0) * 1024.0 * 1024.0),
             changed,
         }
     }
+}
 
-    /// Rows of history below which a core has surely dropped none. Measured on
-    /// 0.1.13: 14231 rows of 40 columns, 7353 of 80, 2866 of 200, 1371 of 400.
-    pub fn sure_rows(&self, cols: u16) -> usize {
-        // The cast saturates, and the value is far below the type's limits.
-        (0.8 * self.history_bytes / (f64::from(cols) * 9.6 + 10.0)) as usize
-    }
+/// When the file at `path` was last written, moved there or taken away: its own
+/// change and that of its folder, or of the nearest folder there is.
+fn changed(path: &Path) -> Option<Moment> {
+    let at = |path: &Path| {
+        let found = fs::metadata(path).ok()?;
+        let seconds = found.mtime().max(found.ctime());
+        // A change late in the last second counts as one at its end.
+        u64::try_from(seconds)
+            .ok()
+            .map(|s| Moment((s + 1).saturating_mul(1000)))
+    };
+    let folder = path.ancestors().skip(1).find_map(at)?;
+    Some(at(path).map_or(folder, |file| file.max(folder)))
 }
 
 fn size(text: &str) -> Option<(u16, u16)> {
@@ -191,7 +214,7 @@ pub(crate) fn booted() -> Option<Moment> {
 }
 
 /// A file of at most `limit` bytes; `None` when there is none.
-fn read(path: &Path, limit: u64) -> Result<Option<Vec<u8>>> {
+pub(crate) fn read(path: &Path, limit: u64) -> Result<Option<Vec<u8>>> {
     const WHAT: &str = "herdr-core's files";
     let file = match File::open(path) {
         Ok(file) => file,

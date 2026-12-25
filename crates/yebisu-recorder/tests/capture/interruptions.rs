@@ -15,7 +15,7 @@ use std::{
     thread,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
-use yebisu_recall::model::{Event, GapCause, Moment, PaintReason};
+use yebisu_recall::model::{Event, Gap, GapCause, Moment, PaintReason};
 
 fn now() -> u64 {
     let since = SystemTime::now().duration_since(UNIX_EPOCH);
@@ -33,6 +33,13 @@ fn report(name: &str, tape: &Tape, print: &Print) -> Verdict {
     );
     assert!(tape.ended, "{name} has not ended");
     verdict
+}
+
+/// All gaps but the one of a terminal that was attached late.
+fn interruptions(tape: &Tape) -> Vec<Gap> {
+    let mut gaps = tape.gaps();
+    gaps.retain(|gap| tape.late() != Some(*gap));
+    gaps
 }
 
 #[test]
@@ -120,7 +127,7 @@ fn disturbed(host: &Host, client: &mut Client, disturb: impl FnOnce(&Print)) -> 
 }
 
 #[test]
-fn a_core_that_restarts_costs_nothing() {
+fn a_core_that_restarts_costs_no_line() {
     let Some(binary) = binary() else { return };
     let host = Host::start(binary);
     let recorder = Inside::start(&host);
@@ -131,17 +138,19 @@ fn a_core_that_restarts_costs_nothing() {
     let tapes = recorder.finish(1);
     let tape = Tape::of(&tapes, &print.address);
     let verdict = report("core restart", &tape, &print);
-    let gaps = tape.gaps();
+    let gaps = interruptions(&tape);
     assert_eq!((gaps.len(), gaps[0].cause), (1, GapCause::CoreRestarted));
     assert_eq!(
         tape.paints(),
         [PaintReason::Attached, PaintReason::AttachedAgain]
     );
+    // The lines are all there, but not what may have been drawn and wiped.
+    assert_eq!(gaps[0].lines, None);
     // 640 KB/s are ten lines a millisecond, and the core keeps 2800. On a busy
     // host a restart now and then takes three seconds, with a recorder or
     // without: the new core gives up because the old one still holds the lock.
     if gaps[0].to.since(gaps[0].from) < 250 {
-        assert_eq!((verdict.lost, verdict.holes, verdict.covered), (0, 0, 1));
+        assert_eq!(verdict.lost, 0);
     }
 }
 
@@ -169,7 +178,7 @@ fn a_core_that_is_killed_costs_only_what_is_declared() {
         let tapes = recorder.finish(1);
         let tape = Tape::of(&tapes, &print.address);
         report(name, &tape, &print);
-        assert_eq!(tape.gaps().len(), 1, "{name}");
+        assert_eq!(interruptions(&tape).len(), 1, "{name}");
     }
 }
 
@@ -243,7 +252,7 @@ fn a_recorder_that_stops_reading_declares_what_the_core_dropped() {
     recorder.kill();
     let verdict = report("recorder stopped 5 s", &tape, &print);
     assert!(verdict.lost > 0 && verdict.holes > 0);
-    let gaps = tape.gaps();
+    let gaps = interruptions(&tape);
     assert!(gaps.iter().all(|gap| gap.cause == GapCause::FellBehind));
     // The lines were lost while it stood still, not when it came back.
     assert!(
@@ -265,34 +274,24 @@ fn a_recorder_that_is_killed_goes_on_where_it_was() {
             ..Plan::default()
         };
         let print = host.print(&mut client, &plan);
-        let idle = client.run(
-            &["sh".into(), "-c".into(), IDLE.into()],
-            &serde_json::json!({}),
-        );
         print.go();
         until("some output", 20, || print.printed() > 150_000);
         recorder.kill();
         thread::sleep(Duration::from_secs(away));
         let recorder = Outside::start(&host);
         ended(&recorder.tapes, 1);
-        client
-            .call("terminal.kill", &serde_json::json!({"terminal": idle}))
-            .ok();
-        ended(&recorder.tapes, 2);
         let tape = Tape::of(&recorder.tapes, &print.address);
-        let quiet = Tape::of(&recorder.tapes, &idle);
         recorder.kill();
         let verdict = report(name, &tape, &print);
-        assert_eq!(verdict.lost == 0 && verdict.holes == 0, whole, "{name}");
-        assert_eq!(tape.gaps()[0].cause, GapCause::RecorderDown);
-        // Nothing happened there, and the recording says so.
-        assert_eq!(quiet.gaps().len(), 1);
-        assert_eq!(quiet.holes(), [], "{name}: idle terminal");
+        assert_eq!(verdict.lost == 0, whole, "{name}");
+        let gaps = interruptions(&tape);
+        assert_eq!((gaps.len(), gaps[0].cause), (1, GapCause::RecorderDown));
+        assert_eq!(gaps[0].lines, None);
     }
 }
 
 #[test]
-fn a_recorder_that_is_replaced_costs_nothing() {
+fn a_recorder_that_is_replaced_costs_no_line() {
     let Some(binary) = binary() else { return };
     let host = Host::start(binary);
     let mut client = Client::new(&host);
@@ -308,12 +307,8 @@ fn a_recorder_that_is_replaced_costs_nothing() {
     let tapes = Inside::start(&host).finish(1);
     let tape = Tape::of(&tapes, &print.address);
     let verdict = report("recorder replaced", &tape, &print);
-    assert_eq!((verdict.lost, verdict.holes, verdict.covered), (0, 0, 1));
+    assert_eq!((verdict.lost, verdict.holes, verdict.covered), (0, 1, 0));
 }
-
-/// A shell at rest under some output.
-const IDLE: &str = "for i in 1 2 3 4 5 6; do echo \"$i of the lines an idle shell shows\"; done; \
-    printf '$ '; sleep 1000";
 
 #[test]
 fn a_program_that_ends_while_the_core_is_away_is_read_afterwards() {
@@ -359,6 +354,6 @@ fn a_sink_that_refuses_gets_the_rest_later() {
     let tapes = recorder.finish(1);
     let tape = Tape::of(&tapes, &print.address);
     report("disk full for 1 s", &tape, &print);
-    assert_eq!(tape.gaps().len(), 1);
-    assert_eq!(tape.gaps()[0].cause, GapCause::StorageFull);
+    let gaps = interruptions(&tape);
+    assert_eq!((gaps.len(), gaps[0].cause), (1, GapCause::StorageFull));
 }

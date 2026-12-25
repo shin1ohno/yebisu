@@ -23,6 +23,9 @@ pub struct Verdict {
     /// Gaps that say something may be missing, and those that say nothing is.
     pub holes: usize,
     pub covered: usize,
+    /// The first of them, when it was attached too late to say that nothing
+    /// came before; `holes` does not count it.
+    pub late: usize,
     /// Lines recorded otherwise than printed.
     pub wrong: usize,
 }
@@ -31,14 +34,15 @@ impl fmt::Display for Verdict {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             out,
-            "printed {} lost {} undeclared {} repeated {} wrong {} gaps: {} open, {} covered",
+            "printed {} lost {} undeclared {} repeated {} wrong {} gaps: {} open, {} covered, {} at the start",
             self.printed,
             self.lost,
             self.undeclared,
             self.repeated,
             self.wrong,
             self.holes,
-            self.covered
+            self.covered,
+            self.late
         )
     }
 }
@@ -74,8 +78,12 @@ fn weigh(tape: &Tape, copy: &[u8]) -> Verdict {
             },
             Event::Paint { bytes, .. } => runs.push((true, bytes.clone())),
             Event::Gap(gap) if gap.lines == Some(0) => verdict.covered += 1,
-            Event::Gap(_) => {
-                verdict.holes += 1;
+            Event::Gap(gap) => {
+                if gap.cause == GapCause::BeforeRecording && runs.is_empty() {
+                    verdict.late += 1;
+                } else {
+                    verdict.holes += 1;
+                }
                 // The gap stands before the paint that follows it.
                 open_gap.insert(runs.len());
             }
@@ -86,8 +94,18 @@ fn weigh(tape: &Tape, copy: &[u8]) -> Verdict {
     let mut last = 0;
     let mut declared = false;
     let mut begun = None;
+    // The gap of the drawing that is being read, or of one just before it.
+    let mut spoken = false;
+    // That drawing has shown what follows the hole.
+    let mut spent = false;
     for (at, (is_paint, run)) in runs.iter().enumerate() {
+        if !is_paint && std::mem::take(&mut spent) {
+            declared = false;
+        }
         declared |= open_gap.contains(&at);
+        // A gap speaks for all of the drawing that follows it: the hole may be
+        // in the middle of what the core still had.
+        spoken = *is_paint && (spoken || open_gap.contains(&at));
         let mut found = numbered(run, &copy);
         verdict.wrong += found.wrong;
         if let Some((number, bytes)) = std::mem::replace(&mut begun, found.begun) {
@@ -117,7 +135,8 @@ fn weigh(tape: &Tape, copy: &[u8]) -> Verdict {
             }
             if number > last {
                 last = number;
-                declared = false;
+                declared = spoken;
+                spent |= spoken;
             }
             seen[number] = true;
         }
@@ -246,6 +265,19 @@ pub fn accuse() {
         (10, 10, 0, 0),
         "a gap speaks only for what follows it"
     );
+    let holey = |count| {
+        let paint = paint(40..60, 80..90);
+        vec![output(1..50), gap(count), paint, output(90..101)]
+    };
+    assert_eq!(verdict(holey(None)).1, 0, "a gap speaks for its drawing");
+    assert_eq!(verdict(holey(Some(0))).1, 20);
+    let after = vec![
+        output(1..50),
+        gap(None),
+        paint(40..60, 60..90),
+        output(95..101),
+    ];
+    assert_eq!(verdict(after).1, 5, "and not for what comes after that");
     let twice = vec![output(1..50), gap(Some(0)), paint(40..60, 60..101)];
     assert_eq!(verdict(twice), (0, 0, 10, 0));
     let cut = |at: usize, rest: &str| {

@@ -2,6 +2,7 @@
 
 use super::{Places, call};
 use crate::{Error, Result};
+use std::{thread, time::Duration};
 
 pub const LABEL: &str = "com.shin1ohno.yebisu-recorder";
 pub const LOG: &str = "~/Library/Logs/yebisu-recorder.log";
@@ -72,23 +73,63 @@ fn domains() -> [String; 2] {
     [format!("gui/{uid}"), format!("user/{uid}")]
 }
 
+/// `launchctl` with some arguments: whether it worked, and what it said; `None`
+/// when it is not there.
+pub(super) type Launchctl<'a> = &'a mut dyn FnMut(&[&str]) -> Option<(bool, String)>;
+
+/// `launchctl` answers before the system has done what it was told, so it is asked
+/// again and again for about this many times half a second.
+const TRIES: u32 = 50;
+const PAUSE: Duration = Duration::from_millis(500);
+
 pub fn start(places: &Places) -> Result<()> {
-    stop(places);
     let unit = places.unit.display().to_string();
-    let mut why = String::new();
-    for domain in domains() {
-        match call("launchctl", &["bootstrap", &domain, &unit]) {
-            Some((true, _)) => return Ok(()),
-            Some((false, said)) => why = said,
-            None => return Err(Error::refused("launchctl is not there")),
-        }
-    }
-    Err(Error::refused(format!("launchctl bootstrap failed: {why}")))
+    start_with(&unit, &mut |arguments| call("launchctl", arguments), PAUSE)
 }
 
-/// Errors only mean that it was not running.
-pub fn stop(_: &Places) {
-    for domain in domains() {
-        call("launchctl", &["bootout", &format!("{domain}/{LABEL}")]);
+pub(super) fn start_with(unit: &str, launchctl: Launchctl<'_>, pause: Duration) -> Result<()> {
+    // What stays loaded is said by what follows.
+    let _ = stop_with(launchctl, pause);
+    let mut why = String::new();
+    for _ in 0..TRIES {
+        for domain in domains() {
+            match launchctl(&["bootstrap", &domain, unit]) {
+                Some((true, _)) => return Ok(()),
+                Some((false, said)) => why = said,
+                None => return Err(Error::refused("launchctl is not there")),
+            }
+        }
+        // The old one may still be ending: "5: Input/output error" and "37:
+        // Operation already in progress" say so.
+        thread::sleep(pause);
     }
+    Err(Error::refused(format!(
+        "launchctl bootstrap failed, and the recorder does not run: {why}"
+    )))
+}
+
+/// The error says why it may still run.
+pub fn stop() -> std::result::Result<(), String> {
+    stop_with(&mut |arguments| call("launchctl", arguments), PAUSE)
+}
+
+pub(super) fn stop_with(
+    launchctl: Launchctl<'_>,
+    pause: Duration,
+) -> std::result::Result<(), String> {
+    for domain in domains() {
+        // An error means that it is not loaded there.
+        launchctl(&["bootout", &format!("{domain}/{LABEL}")]);
+    }
+    for _ in 0..TRIES {
+        let loaded = domains().into_iter().any(|domain| {
+            let print = launchctl(&["print", &format!("{domain}/{LABEL}")]);
+            print.is_some_and(|(found, _)| found)
+        });
+        if !loaded {
+            return Ok(());
+        }
+        thread::sleep(pause);
+    }
+    Err("launchctl bootout did not end it".to_owned())
 }

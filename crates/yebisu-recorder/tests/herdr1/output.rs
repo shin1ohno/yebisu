@@ -163,9 +163,9 @@ fn a_full_screen_program_is_recorded_or_its_gap_is() {
         assert!(judged.in_order && judged.twice == 0, "{rate} lines/s");
         if rate == 20 {
             assert_eq!(judged.lost, 0);
-            // On a busy host the first look finds the screen half full, and
-            // cannot know that it was not full before.
-            assert!(judged.gaps <= 1, "{:?}", gaps(&entries));
+            // Nobody can know what was on the full screen before the first look
+            // at it, nor after the last one.
+            assert!(judged.gaps <= 2, "{:?}", gaps(&entries));
         }
         // The shell's own lines are on both sides of the program, once.
         let lines = Player::play(&entries).everything();

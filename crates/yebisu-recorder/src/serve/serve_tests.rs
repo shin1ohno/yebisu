@@ -189,3 +189,49 @@ fn a_connection_that_does_nothing_ends() {
     ok(ok(server.join().map_err(|_| "a panic")));
     assert!(since.elapsed() < Duration::from_secs(20));
 }
+
+/// The owner wants a terminal forgotten. "Not found" would tell him that it is.
+#[test]
+fn a_terminal_that_is_there_is_not_said_to_be_missing() {
+    let bench = Bench::new();
+    let store = recorded(&bench);
+    let forget = |of| Ask::Control {
+        action: sync::Action::Forget,
+        uid: uid(of),
+    };
+    let (mut pad, _server) = Pad::connect(&bench, PATIENT);
+    pad.tell(&Ask::Hello { version: VERSION });
+    // Another recorder has the right to write, and does not answer.
+    assert_eq!(pad.refusal(&forget(1)), Refusal::Unavailable);
+    assert!(store.root().terminal(uid(1)).exists());
+    drop(store);
+    let broken = "replay_dys = 3\n";
+    ok(std::fs::write(bench.path().join("config.toml"), broken));
+    assert_eq!(pad.refusal(&forget(9)), Refusal::NotFound);
+    let told = pad.tell(&forget(1));
+    assert!(matches!(told, Tell::Controlled { .. }), "{told:?}");
+    assert!(!bench.root().terminal(uid(1)).exists());
+}
+
+#[test]
+fn a_byte_now_and_then_is_no_request() {
+    let bench = Bench::new();
+    let _store = recorded(&bench);
+    let idle = Duration::from_millis(600);
+    let (mut pad, server) = Pad::connect(&bench, idle);
+    let since = Instant::now();
+    // Whole requests keep it open.
+    for _ in 0..5 {
+        pad.tell(&Ask::Hello { version: VERSION });
+        thread::sleep(idle / 3);
+    }
+    assert!(since.elapsed() > idle && !server.is_finished());
+    ok(pad.stream.write_all(&1000_u32.to_le_bytes()));
+    let since = Instant::now();
+    while !server.is_finished() && since.elapsed() < 20 * idle {
+        let _ = pad.stream.write_all(b" ");
+        thread::sleep(idle / 6);
+    }
+    assert!(since.elapsed() < 10 * idle, "{:?}", since.elapsed());
+    ok(ok(server.join().map_err(|_| "a panic")));
+}

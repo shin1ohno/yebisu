@@ -101,3 +101,31 @@ fn words_of_facts_have_bytes_of_their_own() {
     assert!(held.is_past(start + 8));
     assert_eq!(held.pop(), Some((Moment(2), output(b"abc"))));
 }
+
+#[test]
+fn every_fact_finds_its_own_words() {
+    let mut held = Held::default();
+    let mut starts = Vec::new();
+    for at in 0..9 {
+        held.push(Moment(at), output(b"x"));
+        let words = format!("fact {at}\n");
+        let event = Event::Title(format!("fact {at}"));
+        starts.push(held.push_words(Moment(at), event, words.into_bytes()));
+    }
+    // Some are gone, and the rest still find theirs.
+    for _ in 0..6 {
+        assert!(held.pop().is_some());
+    }
+    assert!(!held.cover(starts[2] + 5, "2"));
+    assert!(held.cover(starts[3] + 5, "3"));
+    assert!(held.cover(starts[8], "fact 8"));
+    let mut titles = Vec::new();
+    while let Some((_, event)) = held.pop() {
+        if let Event::Title(title) = event {
+            titles.push(title);
+        }
+    }
+    assert_eq!(titles[0], "fact *");
+    assert_eq!(titles[1], "fact 4");
+    assert_eq!(titles[5], "******");
+}

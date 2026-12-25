@@ -25,7 +25,7 @@ use std::{
 use yebisu_recall::{
     codec::Reader,
     event_code::Cursor,
-    model::{Entry, Event, Gap, Moment, PaintReason, Record, TerminalUid},
+    model::{Entry, Event, Gap, GapCause, Moment, PaintReason, Record, TerminalUid},
 };
 use yebisu_recorder::{
     Error, Result,
@@ -68,12 +68,18 @@ impl Sink for Tapes {
         if !path.exists() {
             return Ok(None);
         }
+        if self.path(uid, "ended").exists() {
+            // A store knows this without reading the recording again.
+            return Ok(Some(Known {
+                ended: true,
+                ..Known::default()
+            }));
+        }
         let tape = Tape::read(&path);
         let last = some_cursor(&tape);
         let known = Known {
             last,
             at: last.at,
-            ended: self.path(uid, "ended").exists(),
             ..tape.known()
         };
         // Cut off what a kill left half written.
@@ -192,6 +198,13 @@ impl Tape {
             .collect()
     }
 
+    /// The gap of a terminal that was attached too late to say that nothing
+    /// came before. On a busy host that happens to any of them.
+    pub fn late(&self) -> Option<Gap> {
+        let first = self.holes().first().copied();
+        first.filter(|gap| gap.cause == GapCause::BeforeRecording)
+    }
+
     /// Gaps that say something may be missing.
     pub fn holes(&self) -> Vec<Gap> {
         let mut gaps = self.gaps();
@@ -251,9 +264,21 @@ impl Tape {
     /// What a store would remember of it.
     fn known(&self) -> Known {
         let mut screen = Replay::new(200, 120);
-        self.entries
-            .iter()
-            .for_each(|entry| screen.play(&entry.event));
+        // From the last drawing on, or from a megabyte before the end: more than
+        // that is not left on the screen, and takes seconds to draw.
+        let mut bytes = 0;
+        let start = self.entries.iter().rposition(|entry| match &entry.event {
+            Event::Output(output) => {
+                bytes += output.len();
+                bytes > 1 << 20
+            }
+            event => matches!(event, Event::Paint { .. }),
+        });
+        for (at, entry) in self.entries.iter().enumerate() {
+            if at >= start.unwrap_or(0) || matches!(entry.event, Event::Size { .. }) {
+                screen.play(&entry.event);
+            }
+        }
         Known {
             tail: screen.lines(),
             cols: screen.size.0,

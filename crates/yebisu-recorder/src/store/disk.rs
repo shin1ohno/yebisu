@@ -15,6 +15,13 @@ const FOLDER: u32 = 0o700;
 /// nothing.
 pub(crate) const NEW: &str = "new";
 
+/// Comes before every change of a file or a folder. A test ends the program there,
+/// as a kill does.
+#[cfg(not(test))]
+pub(crate) fn step() {}
+#[cfg(test)]
+pub(crate) use super::support::step;
+
 /// The two calls by which bytes reach a disk, so that a test can refuse them.
 pub trait Disk: Send + Sync {
     fn write(&self, mut file: &File, bytes: &[u8]) -> io::Result<()> {
@@ -60,7 +67,33 @@ pub(crate) fn own_folder(path: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Gives `path` to its owner alone, if it is a plain file.
+pub(crate) fn own_file(path: &Path) -> io::Result<()> {
+    let found = fs::symlink_metadata(path)?;
+    if found.is_file() && found.mode() & 0o777 != FILE {
+        fs::set_permissions(path, fs::Permissions::from_mode(FILE))?;
+    }
+    Ok(())
+}
+
+/// Gives a folder and the files in it to their owner alone, as they were made. A
+/// backup that was brought back can have changed that. The root lets nobody else
+/// in, so what cannot be changed is not worth an error.
+pub(crate) fn own_files(folder: &Path) {
+    for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+        // Files that go in the meantime are fine too.
+        let _ = own_file(&entry.path());
+    }
+    let mode = fs::Permissions::from_mode(FOLDER);
+    if fs::symlink_metadata(folder)
+        .is_ok_and(|found| found.is_dir() && found.mode() & 0o777 != FOLDER)
+    {
+        let _ = fs::set_permissions(folder, mode);
+    }
+}
+
 pub(crate) fn new_folder(path: &Path) -> io::Result<()> {
+    step();
     DirBuilder::new().mode(FOLDER).create(path)
 }
 
@@ -78,6 +111,7 @@ pub(crate) fn open_append(path: &Path) -> io::Result<File> {
 /// An empty file to append to, in place of whatever had this name.
 pub(crate) fn create(path: &Path) -> io::Result<File> {
     remove(path)?;
+    step();
     OpenOptions::new()
         .create_new(true)
         .read(true)
@@ -97,7 +131,9 @@ pub(crate) fn replace(disk: &dyn Disk, path: &Path, bytes: &[u8]) -> io::Result<
     let new = unfinished(path);
     let written = create(&new).and_then(|file| {
         disk.write(&file, bytes)?;
-        disk.sync(&file)
+        disk.sync(&file)?;
+        step();
+        Ok(())
     });
     written
         .and_then(|()| fs::rename(&new, path))
@@ -126,10 +162,44 @@ pub(crate) fn sync_folder_of(path: &Path) -> io::Result<()> {
 
 /// Removes a file; one that is not there is as good as removed.
 pub(crate) fn remove(path: &Path) -> io::Result<()> {
+    step();
     match fs::remove_file(path) {
         Err(error) if error.kind() != ErrorKind::NotFound => Err(error),
         _ => Ok(()),
     }
+}
+
+/// Removes everything in a folder, and makes the folder if there is none.
+pub(crate) fn empty_folder(folder: &Path) -> io::Result<()> {
+    match new_folder(folder) {
+        Err(error) if error.kind() != ErrorKind::AlreadyExists => return Err(error),
+        _ => {}
+    }
+    for entry in fs::read_dir(folder)? {
+        remove(&entry?.path())?;
+    }
+    sync_folder_of(folder)
+}
+
+/// Removes a folder with everything in it. It loses its name first: one that is
+/// half removed would look damaged, or as if its terminal had been forgotten.
+pub(crate) fn remove_folder(folder: &Path) -> io::Result<()> {
+    let going = unfinished(folder);
+    let gone = |path: &Path| {
+        step();
+        match fs::remove_dir_all(path) {
+            Err(error) if error.kind() != ErrorKind::NotFound => Err(error),
+            _ => Ok(()),
+        }
+    };
+    if !folder.exists() {
+        return gone(&going);
+    }
+    gone(&going)?;
+    step();
+    fs::rename(folder, &going)?;
+    sync_folder_of(folder)?;
+    gone(&going)
 }
 
 /// A file of at most `limit` bytes; `None` when there is none.

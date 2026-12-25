@@ -30,6 +30,8 @@ pub struct Snapshot {
     pub depth: u64,
     /// Exactly `rows` rows.
     pub screen: Vec<Row>,
+    /// The line each row of the screen belongs to, as far as there are lines.
+    pub owners: Vec<usize>,
 }
 
 /// What was read, before it is put together.
@@ -71,7 +73,8 @@ impl Snapshot {
             .iter()
             .rposition(|row| !row.is_blank())
             .map_or(0, |at| at + 1);
-        let (mut above, open) = match_rows(&lines, &mut screen[..drawn])?;
+        let mut owners = vec![0; drawn];
+        let (mut above, open) = match_rows(&lines, &mut screen[..drawn], &mut owners)?;
         let history = view.above.saturating_sub(from);
         let mut counted: u64 = lines[..above].iter().map(|line| height(line, cols)).sum();
         let mut stored = 0;
@@ -108,6 +111,7 @@ impl Snapshot {
             whole,
             depth: view.above,
             screen,
+            owners,
         };
         Some((snapshot, fit))
     }
@@ -149,7 +153,9 @@ impl Snapshot {
             .map(|row| (row.text().trim_end().to_owned(), row))
             .collect();
         let mut rows: Vec<Row> = Vec::new();
+        let mut owners = Vec::new();
         for (at, line) in lines[above..].iter().enumerate() {
+            let owner = above + at;
             let skip = if at == 0 { open } else { 0 };
             let parts = fold(line.get(skip..).unwrap_or(""), cols);
             let last = parts.len() - 1;
@@ -162,9 +168,11 @@ impl Snapshot {
                     spans,
                     wrapped: at < last,
                 });
+                owners.push(owner);
             }
         }
         rows.resize(usize::from(view.rows), Row::default());
+        owners.truncate(rows.len());
         settle_wraps(&mut rows, usize::from(cols));
         Self {
             base: view.above,
@@ -177,6 +185,7 @@ impl Snapshot {
             whole,
             depth: depth.max(view.above),
             screen: rows,
+            owners,
         }
     }
 }
@@ -218,10 +227,14 @@ pub fn rows_of(text: &str, frame: &[Row]) -> Option<usize> {
     Some(drawn - end + (frame.len() - drawn))
 }
 
-/// Gives every row its line, from the last one up, and marks the rows whose
-/// line goes on. Returns the lines above the first row, and the characters of
-/// the next line that are above it when it straddles the edge.
-fn match_rows(lines: &[String], rows: &mut [Row]) -> Option<(usize, Option<usize>)> {
+/// Gives every row its line in `owners`, from the last one up, and marks the
+/// rows whose line goes on. Returns the lines above the first row, and the
+/// characters of the next line that are above it when it straddles the edge.
+fn match_rows(
+    lines: &[String],
+    rows: &mut [Row],
+    owners: &mut [usize],
+) -> Option<(usize, Option<usize>)> {
     let mut end = rows.len();
     let mut above = lines.len();
     while end > 0 {
@@ -230,6 +243,7 @@ fn match_rows(lines: &[String], rows: &mut [Row]) -> Option<(usize, Option<usize
         for row in &mut rows[start..end - 1] {
             row.wrapped = true;
         }
+        owners[start..end].fill(above);
         end = start;
         if left > 0 {
             return Some((above, Some(left)));

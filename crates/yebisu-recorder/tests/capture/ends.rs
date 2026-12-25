@@ -7,7 +7,7 @@ use crate::{
 };
 use serde_json::json;
 use std::{process::Command, thread, time::Duration};
-use yebisu_recall::model::{Event, GapCause, PaintReason};
+use yebisu_recall::model::{Event, Gap, GapCause, PaintReason};
 
 fn shell(line: &str) -> Vec<String> {
     ["sh", "-c", line].map(str::to_owned).to_vec()
@@ -40,11 +40,13 @@ fn every_echo_is_recorded_or_declared() {
                 (false, true) => panic!("{word} is missing and nothing says so"),
             }
         }
+        let gone = |(tape, word): &(&Tape, &String)| !tape.text().contains(word.as_str());
+        let gone = tapes.iter().zip(&words).filter(gone).count();
         println!(
-            "echo x 100{}: {whole} live, {read} read afterwards, {declared} declared",
+            "echo x 100{}: {whole} live, {read} read afterwards, {declared} declared, {gone} gone",
             if rm { " --rm" } else { "" }
         );
-        assert!(rm || declared == 0, "what is not removed can still be read");
+        assert!(rm || gone == 0, "what is not removed can still be read");
     }
 }
 
@@ -83,7 +85,10 @@ fn a_kept_terminal_goes_on_with_its_new_shell() {
     println!("kept: {ends:?} {:?} {:?}", tape.paints(), tape.gaps());
     assert_eq!(ends, [("signaled", Some(9)), ("killed", Some(1))]);
     assert_eq!(tape.paints(), [PaintReason::Attached; 2]);
-    assert_eq!(tape.gaps(), []);
+    // Each of the two may have been attached late.
+    let is_late = |gap: &Gap| (gap.cause, gap.lines) == (GapCause::BeforeRecording, None);
+    let gaps = tape.gaps();
+    assert!(gaps.len() <= 2 && gaps.iter().all(is_late), "{gaps:?}");
     let records = tape
         .entries
         .iter()
@@ -124,8 +129,9 @@ fn a_read_that_scrolls_a_full_screen_is_declared() {
         [PaintReason::Attached, PaintReason::FellBehind]
     );
     let gaps = tape.gaps();
-    assert_eq!(gaps.len(), 1);
-    assert_eq!((gaps[0].cause, gaps[0].lines), (GapCause::FellBehind, None));
+    let last = some(gaps.last(), "gap");
+    assert_eq!((last.cause, last.lines), (GapCause::FellBehind, None));
+    assert!(gaps.len() == 1 || gaps.len() == 2 && tape.late().is_some());
 }
 
 #[test]
@@ -156,7 +162,8 @@ fn a_terminal_shown_inside_another_is_no_interruption() {
     let output = tape.output();
     assert!(output.windows(prefix.len()).any(|window| window == prefix));
     println!("nested: {:?} {:?}", tape.paints(), tape.gaps());
-    assert_eq!((tape.paints().len(), tape.gaps().len()), (1, 0));
+    let late = usize::from(tape.late().is_some());
+    assert_eq!((tape.paints().len(), tape.gaps().len()), (1, late));
 }
 
 #[test]
@@ -175,9 +182,15 @@ fn terminals_that_ended_before_the_recorder_came_are_read_once() {
     }
     let tapes = Inside::start(&host).finish(3);
     let holes = |address| Tape::of(&tapes, address).holes().len();
-    // The core still has all of the first, 1120 lines of the second, and says
-    // nothing of what the third erased; only its count of lines does.
-    assert_eq!((holes(&short), holes(&long), holes(&erased)), (0, 1, 1));
+    // The core still has 1120 lines of the second, and says nothing of what the
+    // third erased; only its count of lines does. Of the first it has all, but
+    // only a very short life had no time to show anything else.
+    let first = Tape::of(&tapes, &short);
+    let lived = some(first.entries.last(), "end").at;
+    let lived = lived.since(some(first.record(), "record").created);
+    println!("seq 1 200 lived for {lived} ms");
+    assert_eq!(holes(&short), usize::from(lived > 10));
+    assert_eq!((holes(&long), holes(&erased)), (1, 1));
     let tape = Tape::of(&tapes, &long);
     assert!(tape.text().starts_with("3881\n") && tape.text().ends_with("\n5000\n"));
     let (first, last) = (&tape.entries[0], some(tape.entries.last(), "entry"));

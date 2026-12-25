@@ -8,6 +8,8 @@ use std::ops::Range;
 
 /// Bytes of a string that is judged as text. A longer one is hidden whole.
 const MAX_TEXT: usize = 64 << 10;
+/// Printed characters that can be a value, where the screen shows others.
+const MIN_RUN: usize = 8;
 /// Bytes of a colour sequence; longer ones change nothing that matters here.
 const MAX_COLOUR: usize = 128;
 /// Changes of brightness remembered, for QR codes drawn with colours.
@@ -107,6 +109,58 @@ pub(super) struct Scanner {
     shades: Vec<Change>,
     /// Changes of the paper so far.
     papers: u64,
+    signs: Signs,
+}
+
+/// The line-drawing characters: a program, or a binary file somebody printed,
+/// can make the screen show `┌` for every `l`. The bytes stay what they are.
+#[derive(Default)]
+struct Signs {
+    /// Whether the first and the second set are line-drawing characters.
+    drawing: [bool; 2],
+    /// Which of the two is used.
+    second: bool,
+    /// Printed characters whose signs the screen does not show, and where they
+    /// begin.
+    run: Vec<u8>,
+    start: u64,
+}
+
+impl Signs {
+    /// Takes a byte that belongs to no sequence.
+    fn print(&mut self, byte: u8, here: u64, out: &mut impl Strings) {
+        if byte.is_ascii_graphic() && self.drawing[usize::from(self.second)] {
+            if self.run.is_empty() {
+                self.start = here;
+            }
+            self.run.push(byte);
+            if self.run.len() < MAX_TEXT {
+                return;
+            }
+        }
+        self.end(out);
+        match byte {
+            0x0e => self.second = true,
+            0x0f => self.second = false,
+            _ => {}
+        }
+    }
+
+    fn end(&mut self, out: &mut impl Strings) {
+        if self.run.len() >= MIN_RUN {
+            out.text(&self.run, self.start);
+        }
+        self.run.clear();
+    }
+
+    /// `ESC ( 0` and its relatives.
+    fn choose(&mut self, set: &[u8], byte: u8) {
+        match set {
+            b"(" => self.drawing[0] = byte == b'0',
+            b")" => self.drawing[1] = byte == b'0',
+            _ => {}
+        }
+    }
 }
 
 /// From `at` on, characters have this brightness.
@@ -121,20 +175,27 @@ struct Change {
 /// Dropped with their whole content: clipboards, files and pictures sent
 /// through the terminal.
 fn hidden_command(text: &[u8]) -> Option<&'static str> {
-    const PREFIXES: &[(&[u8], &str)] = &[
-        (b"52;", "clipboard"),
-        (b"5522;", "clipboard"),
-        (b"5113;", "file"),
-        (b"1337;Copy", "clipboard"),
-        (b"1337;File=", "picture"),
-        (b"1337;MultipartFile=", "picture"),
-        (b"1337;FilePart=", "picture"),
-        (b"1337;SetUserVar=", "variable"),
+    const COMMANDS: &[(u32, &[u8], &str)] = &[
+        (52, b"", "clipboard"),
+        (5522, b"", "clipboard"),
+        (5113, b"", "file"),
+        (1337, b"Copy", "clipboard"),
+        (1337, b"File=", "picture"),
+        (1337, b"MultipartFile=", "picture"),
+        (1337, b"FilePart=", "picture"),
+        (1337, b"SetUserVar=", "variable"),
     ];
-    PREFIXES
+    let end = text.iter().position(|byte| *byte == b';')?;
+    // Terminals read a number: `052` is 52.
+    let number: u32 = std::str::from_utf8(&text[..end])
+        .ok()?
+        .trim()
+        .parse()
+        .ok()?;
+    COMMANDS
         .iter()
-        .find(|(prefix, _)| text == *prefix)
-        .map(|(_, kind)| *kind)
+        .find(|(known, start, _)| *known == number && text[end + 1..] == **start)
+        .map(|(_, _, kind)| *kind)
 }
 
 impl Scanner {
@@ -142,7 +203,17 @@ impl Scanner {
     pub fn feed(&mut self, bytes: &[u8], at: u64, out: &mut impl Strings) {
         let mut index = 0;
         while index < bytes.len() {
-            if self.state == State::Ground {
+            let drawing = self.signs.drawing.contains(&true);
+            if self.state == State::Ground && drawing {
+                let here = at + index as u64;
+                if bytes[index] == ESC {
+                    self.signs.end(out);
+                } else {
+                    self.signs.print(bytes[index], here, out);
+                    index += 1;
+                    continue;
+                }
+            } else if self.state == State::Ground {
                 match bytes[index..].iter().position(|byte| *byte == ESC) {
                     Some(found) => index += found,
                     None => return,
@@ -167,7 +238,10 @@ impl Scanner {
                     self.opener = if self.state == State::Osc { b']' } else { byte };
                     self.open(here + 1);
                 }
-                State::CsiParam | State::CsiIntermediate | State::DcsIntermediate => {
+                State::CsiParam
+                | State::CsiIntermediate
+                | State::DcsIntermediate
+                | State::EscapeIntermediate => {
                     if self.sequence.len() < MAX_COLOUR && (0x20..0x7f).contains(&byte) {
                         self.sequence.push(byte);
                     }
@@ -176,6 +250,12 @@ impl Scanner {
                     if byte == b'm' && matches!(was, State::CsiEntry | State::CsiParam) =>
                 {
                     self.colour(here + 1);
+                }
+                State::Ground if was == State::EscapeIntermediate => {
+                    self.signs.choose(&self.sequence, byte);
+                }
+                State::Ground if was == State::Escape && byte == b'c' => {
+                    self.signs = Signs::default();
                 }
                 _ => {}
             }
@@ -241,16 +321,18 @@ impl Scanner {
         }
     }
 
-    /// The first byte of a string whose end has not come yet.
+    /// The first byte of a string whose end has not come yet, or of a word that
+    /// the screen shows as lines.
     pub fn unfinished(&self) -> Option<u64> {
         match &self.string {
             Some((start, Payload::Text(_))) => Some(*start),
-            _ => None,
+            _ => (self.signs.run.len() >= MIN_RUN).then_some(self.signs.start),
         }
     }
 
     /// Hides what has come of an unfinished string, and all that will.
     pub fn give_up(&mut self, out: &mut impl Strings) {
+        self.signs.end(out);
         if let Some((start, payload)) = &mut self.string
             && let Payload::Text(text) = payload
         {
@@ -307,6 +389,7 @@ impl Scanner {
     /// The emulator starts anew; colours do too.
     pub fn restart(&mut self, at: u64, out: &mut impl Strings) {
         self.close(out);
+        self.signs.end(out);
         let shades = std::mem::take(&mut self.shades);
         *self = Self {
             shades,

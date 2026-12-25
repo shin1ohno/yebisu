@@ -2,7 +2,11 @@
 //! left of it are its last rows, masked, so they are compared without blanks
 //! and a masked character agrees with any.
 
-use super::{history::Place, row::ink, snapshot::Snapshot};
+use super::{
+    history::{Place, TOP},
+    row::ink,
+    snapshot::Snapshot,
+};
 
 /// Characters that must agree before a match counts.
 const EVIDENCE: usize = 64;
@@ -19,13 +23,22 @@ pub struct Joint {
     pub place: Place,
     /// The recording's end is there in one place only, to its last character.
     pub proven: bool,
+    /// It is there in one place only, but for rows that were drawn again.
+    pub alone: bool,
+    /// The first line that agrees.
+    pub from: usize,
 }
 
-const TOP: Place = Place { line: 0, skip: 0 };
+const NOWHERE: Joint = Joint {
+    place: TOP,
+    proven: false,
+    alone: false,
+    from: 0,
+};
 
-/// Looks for the end of `rows` in the pane. `brief`: the interruption was so
-/// short that a nearly empty pane that is still the same counts as proof.
-pub fn join(rows: &[String], snapshot: &Snapshot, brief: bool) -> Joint {
+/// Looks for the end of `rows` in the pane. A pane that shows next to nothing
+/// proves nothing: this is what `clear` leaves of anything.
+pub fn join(rows: &[String], snapshot: &Snapshot) -> Joint {
     let mut theirs = Vec::new();
     // Where each line ends in `theirs`.
     let mut ends = Vec::new();
@@ -52,7 +65,7 @@ pub fn join(rows: &[String], snapshot: &Snapshot, brief: bool) -> Joint {
         let same = !ours.is_empty() && agree_at_start(&ours, &theirs) && !snapshot.cut;
         return Joint {
             place: if same { place(ours.len()) } else { TOP },
-            proven: same && brief,
+            ..NOWHERE
         };
     }
     let mut budget = BUDGET;
@@ -75,15 +88,14 @@ pub fn join(rows: &[String], snapshot: &Snapshot, brief: bool) -> Joint {
                 return Joint {
                     place: place(first),
                     proven: whole && count == 1,
+                    alone: count == 1,
+                    from: ends.partition_point(|at| *at + wanted.len() <= first),
                 };
             }
             None => break,
         }
     }
-    Joint {
-        place: TOP,
-        proven: false,
-    }
+    NOWHERE
 }
 
 fn agree(ours: char, theirs: char) -> bool {

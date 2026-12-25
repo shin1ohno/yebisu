@@ -36,6 +36,9 @@ pub enum Error {
     /// The store took no more, or this event came after one it did not take.
     #[error("the recording was not kept")]
     NotKept,
+    /// Nobody recorded the terminal, or it was forgotten.
+    #[error("no such terminal is recorded here")]
+    NoSuchTerminal,
     /// Something a person has to know or do, in words made here.
     #[error("{0}")]
     Refused(Cow<'static, str>),
