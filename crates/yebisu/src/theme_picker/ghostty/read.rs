@@ -15,12 +15,9 @@ use std::{
 };
 
 /// Only these two compiled-in texts reach the host's shell.
-#[cfg(any(target_os = "ios", test))]
 pub(super) const READER: &str = include_str!("reader.sh");
-#[cfg(any(target_os = "ios", test))]
 pub(super) const FILTER: &str = include_str!("reader.awk");
 
-#[cfg(target_os = "ios")]
 const TIMEOUT: Duration = Duration::from_secs(8);
 /// When the row gives up on a worker that did not report its own timeout.
 /// Longer than `TIMEOUT`, which grows with each jump host.
@@ -105,7 +102,7 @@ impl Import {
         }
     }
 
-    pub(super) fn failure(&self, target: &str) -> Option<&str> {
+    pub(crate) fn failure(&self, target: &str) -> Option<&str> {
         self.failure
             .as_ref()
             .filter(|(failed, _)| failed == target)
@@ -253,7 +250,6 @@ impl Smoke {
 /// The whole command: only compiled-in text, on one line. A login shell of
 /// the csh family ends a quoted text at a line break and would run the rest
 /// of the script line by line as its own commands.
-#[cfg(any(target_os = "ios", test))]
 pub(super) fn command() -> String {
     format!(
         "exec /bin/sh -c 'eval \"$(printf \"$1\")\"' yebisu-ghostty '{}' '{}'",
@@ -264,7 +260,6 @@ pub(super) fn command() -> String {
 
 /// `text` as a `printf` format that prints it, without what a login shell may
 /// change inside single quotes: line breaks, csh's `!` and fish's `\\`.
-#[cfg(any(target_os = "ios", test))]
 fn printf_format(text: &str) -> String {
     text.replace('\\', "\\134")
         .replace('%', "%%")
@@ -273,7 +268,6 @@ fn printf_format(text: &str) -> String {
 }
 
 /// The reader's fixed exit table (reader.sh).
-#[cfg(any(target_os = "ios", test))]
 pub(super) fn answer(status: Option<i32>, reply: &[u8]) -> Result<Colours, Error> {
     match status {
         Some(0) => super::parse(reply),
@@ -285,10 +279,14 @@ pub(super) fn answer(status: Option<i32>, reply: &[u8]) -> Result<Colours, Error
     }
 }
 
-#[cfg(target_os = "ios")]
+/// Blocks: a worker calls it. `core::remote` is what reaches the host, and it
+/// refuses the demo's too.
 fn read(target: &str, cancelled: &AtomicBool) -> Result<Colours, Error> {
     use sheprd_client::ssh;
-    #[cfg(target_abi = "sim")]
+    if crate::shell::demo::is(target) {
+        return Err(Error::Demo);
+    }
+    #[cfg(all(target_os = "ios", target_abi = "sim"))]
     if std::env::var_os("YEBISU_TERMINAL_QA").is_some()
         || std::env::var_os("YEBISU_CORE_QA").is_some()
     {
@@ -296,7 +294,7 @@ fn read(target: &str, cancelled: &AtomicBool) -> Result<Colours, Error> {
             .map_err(|_| Error::Failed)
             .and_then(|reply| super::parse(reply.as_bytes()));
     }
-    let (status, reply) = sheprd_client::run_ssh_command(
+    let (status, reply) = crate::core::remote::run_ssh_command(
         target,
         &command(),
         TIMEOUT,
@@ -309,11 +307,6 @@ fn read(target: &str, cancelled: &AtomicBool) -> Result<Colours, Error> {
         _ => Error::Failed,
     })?;
     answer(status.code(), &reply)
-}
-
-#[cfg(not(target_os = "ios"))]
-fn read(_: &str, _: &AtomicBool) -> Result<Colours, Error> {
-    Err(Error::Failed)
 }
 
 #[cfg(test)]
