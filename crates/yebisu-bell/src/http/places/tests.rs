@@ -12,6 +12,9 @@ fn limits(connections: usize, connections_per_address: usize) -> Limits {
     }
 }
 
+const PHONE: Guest = Guest::Device(DeviceId::from_bytes([1; 16]));
+const OTHER: Guest = Guest::Device(DeviceId::from_bytes([2; 16]));
+
 fn v4(network: u8, host: u8) -> IpAddr {
     IpAddr::from([10, 0, network, host])
 }
@@ -52,15 +55,51 @@ fn who_has_said_who_it_is_stays() {
     let mut seats: Vec<Seat> = (1..=3)
         .map(|host| places.take(v4(1, host), &limits).unwrap())
         .collect();
-    seats[0].place().prove();
-    seats[1].place().prove();
+    seats[0].place().prove(PHONE);
+    seats[1].place().prove(PHONE);
     let newest = places.take(v4(1, 4), &limits).unwrap();
     assert_eq!(lost(&mut seats), [2]);
-    newest.place().prove();
+    newest.place().prove(OTHER);
     assert!(places.take(v4(1, 5), &limits).is_none(), "all are known");
     assert_eq!(lost(&mut seats), [2]);
     drop(newest);
     assert!(places.take(v4(1, 5), &limits).is_some());
+}
+
+/// A device with a session opens as many as there are.
+#[test]
+fn one_identity_keeps_only_so_many() {
+    let places = Places::default();
+    let limits = limits(PER_IDENTITY + 4, 99);
+    let mut greedy: Vec<Seat> = (0..PER_IDENTITY + 4)
+        .map(|_| places.take(v4(1, 1), &limits).unwrap())
+        .collect();
+    for seat in &greedy {
+        seat.place().prove(OTHER);
+        // Proving it again changes nothing.
+        greedy[0].place().prove(OTHER);
+    }
+    let known = |places: &Places| {
+        places
+            .lock()
+            .by
+            .values()
+            .filter(|by| by.who.is_some())
+            .count()
+    };
+    assert_eq!(known(&places), PER_IDENTITY);
+    let phone = places.take(v4(2, 1), &limits).unwrap();
+    phone.place().prove(PHONE);
+    assert_eq!(lost(&mut greedy).len(), 1);
+    // It is revoked: all it has can be taken away, and the phone's cannot.
+    places.forget(OTHER);
+    assert_eq!(known(&places), 1);
+    let next: Vec<_> = (0..20)
+        .map(|host| places.take(v4(3, host), &limits).unwrap())
+        .collect();
+    assert_eq!(lost(&mut greedy).len(), PER_IDENTITY + 4);
+    assert_eq!(lost(&mut [phone]), [0_usize; 0]);
+    drop(next);
 }
 
 /// One machine takes a new address for every connection. It is still one
@@ -91,7 +130,7 @@ fn a_place_is_free_when_its_socket_is_gone() {
     drop(seat);
     assert!(places.take(v4(1, 1), &limits).is_some());
     // A request that outlives its connection changes nothing any more.
-    place.prove();
+    place.prove(PHONE);
     assert!(places.lock().by.is_empty());
 }
 

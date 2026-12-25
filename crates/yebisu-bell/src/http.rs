@@ -26,7 +26,7 @@ mod terminal;
 
 pub use listener::Peer;
 pub use network::Network;
-pub use places::Place;
+pub use places::{Guest, Place};
 pub(crate) use reply::Refusal;
 
 use crate::{
@@ -151,6 +151,7 @@ impl Server {
             addresses: watcher.urls(),
             limits: options.limits,
             strangers: strangers::Strangers::default(),
+            places: places::Places::default(),
         });
         let front = listener::Front {
             tcp,
@@ -158,6 +159,7 @@ impl Server {
             resolver: watcher.resolver(),
             router: app::router(Arc::clone(&app), options.extra),
             limits: options.limits,
+            places: app.places.clone(),
         };
         let counting = Arc::clone(&app);
         let tasks = vec![

@@ -62,6 +62,7 @@ pub(super) struct Front {
     pub(super) resolver: Arc<Resolver>,
     pub(super) router: Router,
     pub(super) limits: Limits,
+    pub(super) places: Places,
 }
 
 /// Ends every connection when the task of [`Front::run`] ends, also those that
@@ -77,7 +78,7 @@ impl Drop for Closing {
 impl Front {
     /// Serves until the task is aborted, which ends every connection too.
     pub(super) async fn run(self) {
-        let places = Places::default();
+        let places = self.places;
         let _closing = Closing(places.clone());
         let mut connections = JoinSet::new();
         loop {

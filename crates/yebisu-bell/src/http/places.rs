@@ -1,7 +1,9 @@
 //! Who may have a connection. There are only so many places, and whoever can
 //! reach the port can hold some without saying a word. So a connection counts as
 //! a stranger's until its peer has proved who it is, and when all places are
-//! taken a stranger's is taken away for the next one who knocks.
+//! taken a stranger's is taken away for the next one who knocks. Whoever has
+//! proved who it is keeps only so many of them, and none once its rights are
+//! gone: a revoked device must not be able to lock the owner out.
 
 use super::Limits;
 use std::{
@@ -18,6 +20,11 @@ use tokio::{
     io::{AsyncRead, AsyncWrite, ReadBuf},
     sync::oneshot,
 };
+use yebisu_bell_core::id::{DeviceId, HostId};
+
+/// Connections that one device or host keeps when the server is full. A phone
+/// has a few at once, a linked host one.
+const PER_IDENTITY: usize = 16;
 
 #[derive(Clone, Default)]
 pub(super) struct Places(Arc<Mutex<Taken>>);
@@ -29,9 +36,17 @@ struct Taken {
     by: BTreeMap<u64, Holder>,
 }
 
+/// Somebody whose key this server knows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Guest {
+    Device(DeviceId),
+    Host(HostId),
+}
+
 struct Holder {
     ip: IpAddr,
-    proved: bool,
+    /// Who has proved to be at the other end.
+    who: Option<Guest>,
     /// Dropped to end the connection.
     _keep: oneshot::Sender<()>,
 }
@@ -44,12 +59,23 @@ pub struct Place {
 }
 
 impl Place {
-    /// The peer has proved who it is. From now on its connection stays when the
-    /// server is full. A route that keeps a connection for long, such as the one
-    /// for linked hosts, must call this, or a crowd of strangers can end it.
-    pub fn prove(&self) {
-        if let Some(holder) = self.places.lock().by.get_mut(&self.number) {
-            holder.proved = true;
+    /// The peer has proved that it is `who`. From now on its
+    /// connection stays when the server is full. A route that keeps a connection
+    /// for long, such as the one for linked hosts, must call this, or a crowd of
+    /// strangers can end it.
+    pub fn prove(&self, who: Guest) {
+        let mut taken = self.places.lock();
+        let Some(holder) = taken.by.get_mut(&self.number) else {
+            return;
+        };
+        if holder.who.replace(who) == Some(who) {
+            return;
+        }
+        let mut same = taken.by.iter_mut().rev();
+        let of_who = |(_, holder): &(&u64, &mut Holder)| holder.who == Some(who);
+        // The oldest ones are strangers' again, and go when somebody knocks.
+        for (_, holder) in same.by_ref().filter(of_who).skip(PER_IDENTITY) {
+            holder.who = None;
         }
     }
 }
@@ -84,7 +110,7 @@ impl Places {
         let (keep, over) = oneshot::channel();
         let holder = Holder {
             ip,
-            proved: false,
+            who: None,
             _keep: keep,
         };
         taken.by.insert(number, holder);
@@ -96,6 +122,16 @@ impl Places {
             place,
             over: Some(over),
         })
+    }
+
+    /// `who` has lost its rights. Its connections are strangers' from now on:
+    /// one of them may still have to bring the reply that says so.
+    pub(super) fn forget(&self, who: Guest) {
+        for holder in self.lock().by.values_mut() {
+            if holder.who == Some(who) {
+                holder.who = None;
+            }
+        }
     }
 
     /// Ends every connection.
@@ -111,7 +147,7 @@ impl Taken {
     fn stranger(&self) -> Option<u64> {
         let mut networks: HashMap<IpAddr, (usize, u64)> = HashMap::new();
         for (number, holder) in &self.by {
-            if !holder.proved {
+            if holder.who.is_none() {
                 let (count, _oldest) = networks.entry(network(holder.ip)).or_insert((0, *number));
                 *count += 1;
             }

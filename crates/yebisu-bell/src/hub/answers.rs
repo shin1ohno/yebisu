@@ -217,6 +217,12 @@ impl Hub {
             .ok_or(Outcome::Unauthorized)
     }
 
+    /// Whether no copy of this press has come before.
+    pub fn is_new(&self, Signed(answer): &Signed) -> bool {
+        let press = (answer.device, answer.request);
+        !lock(&self.0.presses).known.contains_key(&press)
+    }
+
     /// Passes an answer to the host it names and waits for the decision. Once
     /// this is called the answer goes through even if the device hangs up. After
     /// an error no decision was reported, and the same press may be sent again.

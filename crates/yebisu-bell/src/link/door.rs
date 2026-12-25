@@ -16,7 +16,7 @@ use crate::{
     auth::{Age, decode, encode},
     clock::SharedClock,
     devices::Devices,
-    http::{Place, Refusal},
+    http::{Guest, Place, Refusal},
     hub::{Hub, SharedRecord},
     random, record,
 };
@@ -184,7 +184,7 @@ impl Inner {
                 return Err(Error::Refused(why));
             }
         };
-        place.prove();
+        place.prove(Guest::Host(host));
         let known = Box::new(self.known()?);
         writing.send(&self.sent(Verdict::Welcome(known))).await?;
         if verdict == Welcome::Joined {
