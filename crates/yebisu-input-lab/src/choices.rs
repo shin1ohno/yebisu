@@ -112,6 +112,11 @@ impl<M: Machine> Sim<M> {
                 step => !step.is_by_hand(),
             });
         }
+        if self.uikit.told_early {
+            // What the host says comes over the main queue as well, behind
+            // the block.
+            steps.retain(|step| step.is_uikits());
+        }
         if self.uikit.overdue && (self.uikit.tell || self.untold()) {
             steps.retain(|step| !step.is_by_hand() || matches!(step, Step::Lift(_)));
         }

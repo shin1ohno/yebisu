@@ -168,6 +168,8 @@ pub struct Core<T> {
     pub(crate) left: Option<Place<T>>,
     /// The part of a Korean word that the program has.
     pub(crate) given: String,
+    /// UIKit was given a Delete and has not done anything since.
+    pub(crate) apart: bool,
     /// UIKit inserted a Korean syllable and can still take it back.
     pub(crate) syllable: bool,
     /// Text came as UIKit was told of a place change, so it can go on with
@@ -219,6 +221,7 @@ impl<T> Default for Core<T> {
             retell: false,
             syllable: false,
             given: String::new(),
+            apart: false,
             outbox: Outbox::default(),
             latch: Mods::NONE,
             dead: false,
@@ -402,15 +405,7 @@ impl<T: Clone + PartialEq> Core<T> {
         }
         self.let_go(&old);
         let lifted = self.lift_marked(&old);
-        let back = self
-            .leaving
-            .as_ref()
-            .is_some_and(|leaving| leaving.owner == self.place);
-        if back && !self.reopen_syllable() {
-            // Back before UIKit was quiet. What comes now is typed here
-            // anyway, behind the text that was left.
-            self.settle(None, out);
-        }
+        self.resume();
         if let Some(text) = lifted {
             // A second one cannot wait behind the first: UIKit has one.
             self.settle(None, out);
@@ -514,6 +509,7 @@ impl<T: Clone + PartialEq> Core<T> {
             || self.ending.is_some()
             || self.left.is_some()
             || (self.retell && !self.composing())
+            || self.owes_deletes()
             || self.muted_up.is_some()
             || echo == Some(true)
             // UIKit is told until nothing comes with that.
@@ -549,6 +545,7 @@ impl<T: Clone + PartialEq> Core<T> {
         let told = app != Quiet::Ran;
         let over = |age: Age| delivered || age == Age::Marked;
         self.awaited.retain(|awaited| !over(awaited.age));
+        self.apart &= !told;
         let changed = self.left.take().is_some() || self.retell;
         self.retell = changed && (!told || self.said);
         if delivered || !self.composing() {
@@ -565,13 +562,14 @@ impl<T: Clone + PartialEq> Core<T> {
             }
         }
         self.settled.take_if(|settled| settled.echo);
+        self.give_deletes(&mut out);
         if self.muted_up.take_if(|age| over(*age)).is_some() {
             self.muted = None;
         }
         if self
             .leaving
             .as_ref()
-            .is_some_and(|leaving| over(leaving.age))
+            .is_some_and(|leaving| told || over(leaving.age))
         {
             self.settle(None, &mut out);
         }

@@ -34,7 +34,7 @@ pub fn converted(text: &str) -> String {
 }
 
 /// Marked text: the input source converted all but the last letter.
-fn marked(text: &str) -> String {
+pub fn marked(text: &str) -> String {
     let last = text.chars().next_back().map_or(0, char::len_utf8);
     let (before, last) = text.split_at(text.len() - last);
     converted(before) + last

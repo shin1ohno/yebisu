@@ -52,10 +52,19 @@ fn uikit(core: &mut Core<&'static str>, line: &mut String, calls: &[&str]) {
     }
 }
 
+fn press(core: &mut Core<&'static str>, line: &mut String, key: &str) -> Answer {
+    core.observe::<()>(Native {
+        responder: true,
+        keys_down: 1,
+    });
+    let (answer, effects) = core.key_down(&Stroke::new(key, Mods::NONE), false, &mut NoKeys);
+    edit(line, effects);
+    answer
+}
+
 /// Return ends the word: the app makes UIKit deliver, and then it is quiet.
 fn enter(core: &mut Core<&'static str>, line: &mut String) {
-    let (_, effects) = core.key_down(&Stroke::new("enter", Mods::NONE), false, &mut NoKeys);
-    edit(line, effects);
+    press(core, line, "enter");
     assert!(core.drains());
     edit(line, core.quiet(Quiet::Delivered, &mut NoKeys));
     assert!(!core.composing());
@@ -89,9 +98,7 @@ fn delete_reaches_back_into_what_the_program_has() {
     let (mut core, mut line) = (core(), String::new());
     uikit(&mut core, &mut line, &["안", "녕", "하", "세", "요"]);
     assert_eq!(line, "안녕하세");
-    let delete = Stroke::new("backspace", Mods::NONE);
-    let (answer, _) = core.key_down(&delete, false, &mut NoKeys);
-    assert_eq!(answer, Answer::Pass);
+    assert_eq!(press(&mut core, &mut line, "backspace"), Answer::Pass);
     // F50: UIKit takes the open syllable, then the one before.
     uikit(&mut core, &mut line, &["<1", "<1", "셍"]);
     assert_eq!((line.as_str(), core.waiting()), ("안녕하", ("셍", 3)));
@@ -104,10 +111,7 @@ fn delete_without_a_waiting_syllable_is_the_programs() {
     let (mut core, mut line) = (core(), String::new());
     uikit(&mut core, &mut line, &["하", "세", "<1"]);
     assert_eq!((line.as_str(), core.waiting()), ("하", ("", 1)));
-    let delete = Stroke::new("backspace", Mods::NONE);
-    let (answer, effects) = core.key_down(&delete, false, &mut NoKeys);
-    assert_eq!(answer, Answer::Taken);
-    edit(&mut line, effects);
+    assert_eq!(press(&mut core, &mut line, "backspace"), Answer::Taken);
     core.drains();
     edit(&mut line, core.quiet(Quiet::Delivered, &mut NoKeys));
     assert_eq!(line, "");
@@ -149,4 +153,14 @@ fn what_uikit_takes_back_for_good_is_deleted_with_the_next_key() {
     uikit(&mut core, &mut line, &["한", "글", "<2"]);
     enter(&mut core, &mut line);
     assert_eq!(line, "\n");
+}
+
+#[test]
+fn a_delete_in_what_the_program_has_does_not_wait_for_a_key() {
+    let (mut core, mut line) = (core(), String::new());
+    uikit(&mut core, &mut line, &["한", "글", "<1", "<1"]);
+    assert_eq!(line, "한");
+    assert!(!core.drains());
+    edit(&mut line, core.quiet(Quiet::Ran, &mut NoKeys));
+    assert_eq!(line, "");
 }

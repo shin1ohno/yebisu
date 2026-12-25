@@ -183,6 +183,21 @@ impl Step {
         }
     }
 
+    /// UIKit's own doing, or a moment of time.
+    pub fn is_uikits(self) -> bool {
+        matches!(
+            self,
+            Self::Repeat
+                | Self::Turn
+                | Self::Quiet
+                | Self::Remark
+                | Self::Told(_)
+                | Self::Acquire
+                | Self::Resign
+                | Self::Lift(_)
+        )
+    }
+
     /// Whether a person does it.
     pub fn is_by_hand(self) -> bool {
         !matches!(

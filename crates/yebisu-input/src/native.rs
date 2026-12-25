@@ -54,6 +54,7 @@ impl<T: Clone + PartialEq> Core<T> {
         self.dead = false;
         self.busy = true;
         self.said = true;
+        self.apart &= !text.is_empty();
         self.repeats |= self.has_own_key();
         if let (Some(range), Place::Field(id), true, false) = (
             &range,
@@ -621,7 +622,7 @@ impl<T: Clone + PartialEq> Core<T> {
             && self.muted.as_ref().is_some_and(|muted| {
                 // Before UIKit was quiet it can be for the place that was left.
                 (self.left.is_none() || muted.before)
-                    && (!muted.emptied || text.chars().all(|char| muted.text.contains(char)))
+                    && (!muted.emptied || text.ends_with(&muted.text))
             })
     }
 

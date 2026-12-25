@@ -5,8 +5,8 @@ use yebisu_input::{Item, Mods, Quiet, Stroke};
 
 use crate::{
     app::{App, Link, Name, Open, Spot, Surface},
-    ghost::{Fault, Ghost, Way, What},
-    letters::Letters,
+    ghost::{Fault, Ghost, State, Way, What},
+    letters::{Letters, marked},
     machine::{Machine, Out, Replaced},
     step::{Key, Reset, Source, Step},
     uikit::{Job, Timing, UiKit},
@@ -87,7 +87,7 @@ impl<M: Machine> Sim<M> {
         self.ghost.letter(&held)
     }
 
-    fn fields(&self) -> Vec<((Surface, u8), String)> {
+    pub(crate) fn fields(&self) -> Vec<((Surface, u8), String)> {
         self.app
             .open
             .iter()
@@ -107,9 +107,10 @@ impl<M: Machine> Sim<M> {
         self.observe(&mut events, &mut faults);
         self.act(step, &mut events, &mut faults);
         if self.uikit.queue.is_empty() {
-            self.ghost
-                .tokens
-                .retain(|token| token.what != What::PasteKey);
+            self.ghost.tokens.retain(|token| {
+                let key = matches!(token.what, What::Key(_));
+                token.what != What::PasteKey && !(key && token.state == State::Loose)
+            });
         }
         let out = self.input.drawn(&self.app);
         self.take(out, &mut events, &mut faults);
@@ -129,7 +130,7 @@ impl<M: Machine> Sim<M> {
         self.latched &= stays(before);
         if !stays(before) {
             for job in &mut self.uikit.queue {
-                if *job == Job::Delete {
+                if matches!(job, Job::Delete | Job::Declined) {
                     *job = Job::OldDelete;
                 }
             }
@@ -325,6 +326,7 @@ impl<M: Machine> Sim<M> {
             }
             Step::Abandon => self.run(Job::Escape, events, faults),
             Step::Turn => {
+                self.uikit.told_early &= self.uikit.timing == Timing::Pad;
                 self.uikit.accented = false;
                 let queue = &mut self.uikit.queue;
                 let next = if self.uikit.timing == Timing::Pad {
@@ -340,6 +342,7 @@ impl<M: Machine> Sim<M> {
                 }
             }
             Step::Quiet => {
+                self.uikit.told_early = false;
                 self.uikit.accented = false;
                 let delivered = self.input.drains();
                 if delivered {
@@ -370,6 +373,7 @@ impl<M: Machine> Sim<M> {
             }
             Step::Told(reset) => {
                 self.uikit.overdue = false;
+                self.uikit.told_early = self.uikit.queue.contains(&Job::Marker);
                 if self.uikit.timing == Timing::Pad && self.uikit.types() {
                     // Telling makes UIKit deliver what it holds, and a
                     // composition survives it. The app tells again.
@@ -382,7 +386,7 @@ impl<M: Machine> Sim<M> {
                     match reset {
                         Reset::Forgets => {}
                         Reset::Commits => {
-                            let out = self.input.commit(&self.app, &text);
+                            let out = self.input.insert(&self.app, false, &marked(&text));
                             self.take(out, events, faults);
                         }
                         Reset::Keeps => self.uikit.marked = text,

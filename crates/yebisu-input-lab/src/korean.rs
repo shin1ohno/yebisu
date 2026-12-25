@@ -4,7 +4,7 @@
 use crate::{
     ghost::Fault,
     letters::syllable,
-    machine::Machine,
+    machine::{Machine, Out},
     sim::{Event, Sim, stroke},
     step::{Key, Source},
     uikit::Job,
@@ -24,6 +24,11 @@ impl<M: Machine> Sim<M> {
                 .iter()
                 .any(|job| matches!(job, Job::Letter(_)))
                 || (!open.is_empty() && self.input.before_caret(&self.app).ends_with(open)))
+    }
+
+    pub(crate) fn deletes_coming(&self) -> bool {
+        let mut queue = self.uikit.queue.iter();
+        queue.any(|job| matches!(job, Job::Delete | Job::Declined))
     }
 
     pub(crate) fn type_syllable(
@@ -71,6 +76,21 @@ impl<M: Machine> Sim<M> {
             out
         };
         self.take(out, events, faults);
+    }
+
+    pub(crate) fn erase_before_caret(&mut self) -> Vec<Out> {
+        if self.app.top().is_none() && !self.waits_unmarked() {
+            // The program has it, and is told to delete it.
+            let cursor = self.app.cursor();
+            self.expect_key("backspace", cursor, false);
+            self.before_the_rest();
+        }
+        let before = self.input.before_caret(&self.app);
+        let out = self.input.erase(&self.app, 1);
+        let after = self.input.before_caret(&self.app);
+        let gone = before.strip_prefix(after.as_str()).unwrap_or_default();
+        self.ghost.loosen(gone);
+        out
     }
 
     /// UIKit was told. It goes on with a syllable that is still where it was

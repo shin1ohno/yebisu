@@ -28,6 +28,13 @@ fn with_find(mut world: World<&'static str>) -> World<&'static str> {
     world
 }
 fn press(core: &mut Core<&'static str>, stroke: &Stroke) -> (Answer, Effects) {
+    // The app reads this off the text view before each key.
+    let down = |keys_down| Native {
+        responder: true,
+        keys_down,
+    };
+    core.observe::<()>(down(0));
+    core.observe::<()>(down(1));
     core.key_down(stroke, false, &mut NoKeys)
 }
 /// The app made UIKit deliver what it held.

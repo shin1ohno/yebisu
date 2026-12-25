@@ -48,6 +48,8 @@ pub enum Job {
     Return,
     Escape,
     Delete,
+    /// A Delete that was offered to the app and that the app left to UIKit.
+    Declined,
     /// A Delete whose place was left since.
     OldDelete,
     /// A Control chord, which herdr-uikit holds back behind typed text.
@@ -87,6 +89,9 @@ pub struct UiKit {
     /// An accent key went down and the main queue has not run since. A person
     /// does not press two in that time.
     pub accented: bool,
+    /// UIKit heard of a change from a frame, with the app's block still on
+    /// the main queue.
+    pub told_early: bool,
     /// Several keys are down, or were since one was.
     pub mixed: bool,
     /// A repeat of a held key is on its way.
@@ -119,6 +124,7 @@ impl UiKit {
             open: String::new(),
             accent: None,
             accented: false,
+            told_early: false,
             mixed: false,
             again: false,
             queue: VecDeque::new(),

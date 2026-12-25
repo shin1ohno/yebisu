@@ -9,7 +9,7 @@
 use std::ops::Range;
 
 use crate::{
-    core::{Core, Leaving, Out},
+    core::{Core, Out},
     document::Document,
     effect::{Effect, FieldEvent, Item, Phase},
     key::{Mods, Stroke},
@@ -72,6 +72,20 @@ impl<T: Clone + PartialEq> Core<T> {
         self.given = target.into();
     }
 
+    /// UIKit took back what the program has and put nothing in its place yet.
+    pub(crate) fn owes_deletes(&self) -> bool {
+        self.has_open_word() && common(&self.given, self.terminal.text()) < self.given.len()
+    }
+
+    /// It did not in the same turn: the program is to delete it.
+    pub(crate) fn give_deletes<C>(&mut self, out: &mut Out<T, C>) {
+        if self.owes_deletes() {
+            let same = common(&self.given, self.terminal.text());
+            let target = self.given[..same].to_owned();
+            self.give(&target, out);
+        }
+    }
+
     /// Takes the word away from the terminal shown until now. `None` when the
     /// program has all of it.
     pub(crate) fn lift_word(&mut self, to: &Slot<T>, text: &str) -> Option<String> {
@@ -93,18 +107,21 @@ impl<T: Clone + PartialEq> Core<T> {
         self.retell |= self.syllable && self.world.options.arrival == Arrival::AnyTime;
     }
 
-    /// The cursor is back at the terminal before UIKit was quiet: the
-    /// syllable that left goes on waiting there.
-    pub(crate) fn reopen_syllable(&mut self) -> bool {
-        let is_open = |leaving: &mut Leaving<T>| {
-            matches!(leaving.owner, Place::Terminal(_)) && ends_in_syllable(&leaving.text)
+    /// The cursor is back before UIKit was quiet, so before it was told: it
+    /// goes on with what it has, and so does the place.
+    pub(crate) fn resume(&mut self) {
+        let place = self.place.clone();
+        let Some(leaving) = self.leaving.take_if(|leaving| leaving.owner == place) else {
+            return;
         };
-        let Some(leaving) = self.leaving.take_if(is_open) else {
-            return false;
-        };
-        self.terminal.set_text(&leaving.text);
-        self.given.clear();
-        true
+        if !matches!(place, Place::Terminal(_)) {
+            // A field kept its marked text.
+        } else if ends_in_syllable(&leaving.text) {
+            self.terminal.set_text(&leaving.text);
+            self.given.clear();
+        } else {
+            self.terminal.mark(None, &leaving.text, None);
+        }
     }
 
     /// Whether `text` ends in a syllable that UIKit can still take back.
@@ -187,6 +204,11 @@ impl<T: Clone + PartialEq> Core<T> {
     /// composition that has only begun.
     pub(crate) fn takes_syllable_apart(&self, stroke: &Stroke) -> bool {
         if stroke.key != "backspace" || !stroke.mods.is_empty() || !self.native.responder {
+            return false;
+        }
+        if self.apart {
+            // One at a time: whether UIKit finds something to delete shows
+            // only by what it does.
             return false;
         }
         // The same for a letter that UIKit still has: its own queue keeps the
