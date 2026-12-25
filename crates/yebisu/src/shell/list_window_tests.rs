@@ -3,7 +3,7 @@ use super::*;
 use crate::{
     app::Smoke,
     live::Live,
-    settings::sidebar_density::SidebarDensity,
+    settings::{sidebar_density::SidebarDensity, sidebar_view::SidebarView},
     shell::{
         rename::{RenameAnchor, RenameObject, tests as rename},
         style::metric,
@@ -292,6 +292,63 @@ fn issue_1240_a_scroll_builds_no_more_rows_in_a_longer_list(cx: &mut TestAppCont
         agents_drawn(cx, 40).len() > 10,
         "rows after the list shrank"
     );
+}
+
+/// The Inbox has the same agents under its own headings, and as many.
+#[gpui::test]
+fn issue_1240_the_inbox_builds_only_the_rows_in_sight_too(cx: &mut TestAppContext) {
+    const AGENTS: usize = 200;
+    // One to a tab: a tab of several could stand for them.
+    let (view, cx) = window(cx, (1099., 865.), (AGENTS, AGENTS));
+    view.update(cx, |this, cx| {
+        this.note_inbox_update();
+        this.poll_inbox(cx);
+        this.show_sidebar_view(SidebarView::Inbox, cx);
+    });
+    cx.run_until_parked();
+    let mut seen = std::collections::BTreeSet::new();
+    for step in 0..200 {
+        let drawn = agents_drawn(cx, AGENTS);
+        assert!((1..=40).contains(&drawn.len()), "{} rows", drawn.len());
+        seen.extend(drawn);
+        let (at, end) = offset(&view, cx);
+        if at == end {
+            break;
+        }
+        scroll(cx, 600.);
+        assert!(offset(&view, cx).0 > at, "step {step} moves the list");
+    }
+    assert_eq!(seen.len(), AGENTS, "every agent came by");
+}
+
+/// A group whose row is out of sight still counts its spaces: none of the
+/// others is set in for it.
+#[gpui::test]
+fn issue_1240_a_group_out_of_sight_sets_no_other_space_in(cx: &mut TestAppContext) {
+    let (view, cx) = window(cx, (1099., 865.), (200, 1));
+    let _field = rename::install_fake(&view, cx);
+    let row = |cx: &mut VisualTestContext, name: String| {
+        bounds(cx, name.clone()).unwrap_or_else(|| panic!("{name}"))
+    };
+    let at = row(cx, space_row(0)).center();
+    cx.simulate_event(gpui::LongPressEvent {
+        phase: TouchPhase::Started,
+        start_position: at,
+        position: at,
+    });
+    cx.run_until_parked();
+    let item = row(cx, "sidebar-long-press-group".into()).center();
+    cx.simulate_click(item, Modifiers::none());
+    view.update(cx, |this, _| this.shell.rename.session = None);
+    rename::draw(&view, cx);
+    let plain = row(cx, space_row(1)).left();
+    assert!(row(cx, space_row(0)).left() > plain, "a member is set in");
+    scroll(cx, 5_000.);
+    assert!(bounds(cx, format!("sidebar-group-{HOST}-New group")).is_none());
+    let lefts: Vec<_> = (1..200)
+        .filter_map(|index| Some(bounds(cx, space_row(index))?.left()))
+        .collect();
+    assert!(lefts.len() > 10 && lefts.iter().all(|left| *left == plain));
 }
 
 /// The window grows (Stage Manager, a rotation): the first frame at the new
