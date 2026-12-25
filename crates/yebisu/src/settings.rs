@@ -55,6 +55,8 @@ pub(crate) struct Values {
     pub prefix_repeat: bool,
     /// Settings › Shortcuts: Vim gets the host's pane keys without a prefix.
     pub vim_moves: bool,
+    /// Settings › Shortcuts: Control-J is the input method's.
+    pub control_j_ime: bool,
     pub text_scale: crate::text_scale::TextScale,
     pub look: look::Look,
 }
@@ -86,6 +88,7 @@ impl Default for Values {
             key_hints: true,
             prefix_repeat: false,
             vim_moves: false,
+            control_j_ime: false,
             text_scale: Default::default(),
             look: Default::default(),
         }

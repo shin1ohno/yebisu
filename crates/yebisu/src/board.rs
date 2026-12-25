@@ -367,6 +367,7 @@ impl Smoke {
             next.input.options.option_alt = self.terminal.input.options.option_alt;
             next.input.options.command_control = self.terminal.input.options.command_control;
             next.input.options.caret_anchor = self.terminal.input.options.caret_anchor;
+            next.input.options.control_j_ime = self.terminal.input.options.control_j_ime;
             next.reconnect.automatic = self.terminal.reconnect.automatic;
         }
     }

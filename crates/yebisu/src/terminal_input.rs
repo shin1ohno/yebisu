@@ -139,6 +139,8 @@ pub(crate) struct InputOptions {
     pub option_alt: bool,
     pub command_control: bool,
     pub caret_anchor: bool,
+    /// Control-J is the input method's, never the program's (#1128).
+    pub control_j_ime: bool,
 }
 
 #[derive(Default)]
@@ -171,6 +173,9 @@ pub(crate) struct TerminalInput {
     /// gesture (`fresh_gesture`). Unlike a discard fence, native retirement
     /// never ends it, and a detach, a sync or a reconnect keeps it.
     tap_hold: Option<&'static str>,
+    /// The last press was left to the input method (`leaves_to_ime`): the
+    /// line break UIKit may type for it is not the user's.
+    ime_press: bool,
 }
 
 impl TerminalInput {
@@ -412,7 +417,26 @@ impl TerminalInput {
         }
         self.commit(text)
     }
+    /// Whether the press is the input method's by the user's choice, with or
+    /// without a composition: it must go on to UIKit untouched.
+    pub fn leaves_to_ime(&mut self, event: &KeyDownEvent) -> bool {
+        let modifiers = event.keystroke.modifiers;
+        let left = self.options.control_j_ime
+            && event.keystroke.key == "j"
+            && modifiers.control
+            && modifiers.number_of_modifiers() == 1;
+        self.ime_press = left;
+        left
+    }
+    /// Whether `text` is only what UIKit types for such a press when no input
+    /// method takes it.
+    pub fn takes_ime_newline(&mut self, text: &str) -> bool {
+        std::mem::take(&mut self.ime_press) && matches!(text, "\n" | "\r" | "\r\n")
+    }
     pub fn commit(&mut self, text: &str) -> Option<GeneratedInput> {
+        if self.takes_ime_newline(text) {
+            return None;
+        }
         self.composition = Input::default();
         if self.cancelled
             || self.tap_hold.is_some()
@@ -444,7 +468,7 @@ impl TerminalInput {
             self.fresh_press();
         }
         self.destination.as_ref()?;
-        if self.tap_hold.is_some() {
+        if self.tap_hold.is_some() || self.leaves_to_ime(event) {
             return None;
         }
         if !self.composition.text.is_empty() {

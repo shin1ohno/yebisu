@@ -15,6 +15,8 @@ mod full_screen_chord;
 mod hangul;
 #[path = "hardware/held_backspace.rs"]
 mod held_backspace;
+#[path = "hardware/left_to_ime.rs"]
+mod left_to_ime;
 #[path = "hardware/middle_click.rs"]
 mod middle_click;
 #[path = "hardware/paste_behind_resize.rs"]

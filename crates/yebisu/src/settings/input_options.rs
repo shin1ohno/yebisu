@@ -112,6 +112,15 @@ pub(crate) const VIM_MOVES: Field = Field {
     get: |v| v.vim_moves,
     set: |v, on| v.vim_moves = on,
 };
+/// Settings › Shortcuts: who gets Control-J (#1128).
+pub(crate) const CONTROL_J: Field = Field {
+    key: "control_j",
+    off: "terminal",
+    on: "input-method",
+    default: false,
+    get: |v| v.control_j_ime,
+    set: |v, on| v.control_j_ime = on,
+};
 
 const SHORTCUT_STYLE: Field = Field {
     key: "shortcut_style",
@@ -163,6 +172,7 @@ pub(crate) const FIELDS: &[&Field] = &[
     &KEY_HINTS,
     &PREFIX_REPEAT,
     &VIM_MOVES,
+    &CONTROL_J,
 ];
 
 /// Reads every field of `document` into `values`.

@@ -464,6 +464,10 @@ impl Smoke {
         if self.search_key(event, window, cx) {
             return;
         }
+        // Before Herdr's keys: the user gave this one to the input method.
+        if !self.actions.host_keys.armed() && self.terminal.input.leaves_to_ime(event) {
+            return;
+        }
         let route = self.route_host_key(event, cx);
         let command = match route {
             Route::Consume(None) => {

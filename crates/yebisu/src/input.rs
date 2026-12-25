@@ -264,6 +264,9 @@ impl EntityInputHandler for Smoke {
             if self.handoff.blocks_input() {
                 return;
             }
+            if self.terminal.input.takes_ime_newline(text) {
+                return;
+            }
             // Typing ends an earlier key binding's failure reason (L57).
             self.actions.key_status = None;
             self.refresh_terminal_input();

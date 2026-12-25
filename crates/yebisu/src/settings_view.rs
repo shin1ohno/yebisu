@@ -76,6 +76,7 @@ impl Smoke {
                         options.option_alt,
                         options.command_control,
                         options.caret_anchor,
+                        options.control_j_ime,
                         self.terminal.reconnect.automatic,
                     ]
                 },
@@ -85,6 +86,7 @@ impl Smoke {
                         draft.option_alt,
                         draft.command_control,
                         draft.caret_anchor,
+                        draft.control_j_ime,
                         draft.reconnect_automatic,
                     ]
                 },
@@ -93,6 +95,7 @@ impl Smoke {
             option_alt,
             command_control,
             caret_anchor,
+            control_j_ime,
             reconnect_automatic,
         ] = input;
         Values {
@@ -120,6 +123,7 @@ impl Smoke {
             key_hints: !self.shell.key_hint.off,
             prefix_repeat: self.actions.key_style.repeat,
             vim_moves: self.actions.key_style.vim_moves,
+            control_j_ime,
             text_scale: self.text_scale.chosen,
             look: self.look.clone(),
         }
@@ -424,5 +428,6 @@ fn adopt_view_settings(terminal: &mut crate::terminal_view::TerminalView, values
     options.option_alt = values.option_alt;
     options.command_control = values.command_control;
     options.caret_anchor = values.caret_anchor;
+    options.control_j_ime = values.control_j_ime;
     terminal.reconnect.automatic = values.reconnect_automatic;
 }

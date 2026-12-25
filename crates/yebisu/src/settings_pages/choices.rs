@@ -16,6 +16,7 @@ pub(crate) enum Choice {
     KeyHints,
     PrefixRepeat,
     VimMoves,
+    ControlJ,
 }
 
 /// The Input page's rows, in canvas order.
@@ -32,8 +33,12 @@ pub(crate) const HARDWARE_KEYBOARD: &[Choice] = INPUT.split_at(4).0;
 pub(crate) const SELECTION: &[Choice] = INPUT.split_at(4).1;
 
 /// The Shortcuts page's rows, over the list of keys.
-pub(crate) const SHORTCUTS: [Choice; 3] =
-    [Choice::KeyHints, Choice::PrefixRepeat, Choice::VimMoves];
+pub(crate) const SHORTCUTS: [Choice; 4] = [
+    Choice::KeyHints,
+    Choice::PrefixRepeat,
+    Choice::VimMoves,
+    Choice::ControlJ,
+];
 
 /// The Connection page's rows.
 pub(crate) const CONNECTION: [Choice; 1] = [Choice::Return];
@@ -55,6 +60,7 @@ impl Choice {
             Self::KeyHints => "key-hints",
             Self::PrefixRepeat => "prefix-repeat",
             Self::VimMoves => "vim-moves",
+            Self::ControlJ => "control-j",
         }
     }
 
@@ -71,6 +77,7 @@ impl Choice {
             Self::KeyHints => "Shortcut hints",
             Self::PrefixRepeat => "After the Herdr prefix",
             Self::VimMoves => "Pane keys in Vim",
+            Self::ControlJ => "Control-J",
         }
     }
 
@@ -93,6 +100,7 @@ impl Choice {
             Self::VimMoves => {
                 "Who gets the pane keys your Herdr config binds without the prefix while Vim runs. Herdr 2 only."
             }
+            Self::ControlJ => "Some Japanese input methods switch to kana with it.",
         }
     }
 
@@ -111,6 +119,7 @@ impl Choice {
             Self::KeyHints => ["Off", "On"],
             Self::PrefixRepeat => ["One key", "Repeat"],
             Self::VimMoves => ["Herdr", "Vim"],
+            Self::ControlJ => ["Terminal", "Input method"],
         }
     }
 
@@ -135,6 +144,7 @@ impl Choice {
             Self::KeyHints => values.key_hints,
             Self::PrefixRepeat => values.prefix_repeat,
             Self::VimMoves => values.vim_moves,
+            Self::ControlJ => values.control_j_ime,
         }
     }
 
@@ -153,6 +163,7 @@ impl Choice {
             Self::KeyHints => values.key_hints = value,
             Self::PrefixRepeat => values.prefix_repeat = value,
             Self::VimMoves => values.vim_moves = value,
+            Self::ControlJ => values.control_j_ime = value,
         }
     }
 }
