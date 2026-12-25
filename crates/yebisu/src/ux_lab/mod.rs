@@ -37,6 +37,22 @@ static WORLD: Mutex<Option<world::World>> = Mutex::new(None);
 /// Where the app keeps its Herdr 2 layouts in this run.
 static ROOT: Mutex<Option<PathBuf>> = Mutex::new(None);
 
+/// The sounds the app played since somebody listened last.
+static SOUNDS: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
+
+/// The app plays a sound: the lab has no speaker, but the person has ears.
+#[allow(dead_code)]
+pub(crate) fn sounded(name: &'static str) {
+    let mut sounds = SOUNDS.lock().unwrap_or_else(PoisonError::into_inner);
+    sounds.push(name);
+}
+
+/// What was heard since the last call.
+#[allow(dead_code)]
+fn take_sounds() -> Vec<&'static str> {
+    std::mem::take(&mut *SOUNDS.lock().unwrap_or_else(PoisonError::into_inner))
+}
+
 /// Whether this process runs the lab rather than tests.
 pub(crate) fn on() -> bool {
     world().is_some()
