@@ -64,6 +64,13 @@ public struct AnswerForm: Hashable, Sendable {
         if !card.parts[part].multi, !text.isEmpty { picked[part] = [] }
     }
 
+    /// The answer to exactly this card, or `nil` when the form was filled in for
+    /// another one. The choices of two cards may have the same names, so nothing
+    /// later would notice the mistake.
+    public func content(for card: Card) -> Result<AnswerContent, Problem>? {
+        card.digest == self.card.digest ? content : nil
+    }
+
     /// The answer as it stands, with the choices in the card's order.
     public var content: Result<AnswerContent, Problem> {
         if hasReply {

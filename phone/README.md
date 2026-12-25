@@ -32,6 +32,11 @@ A target's texts are in its `Strings.swift`; permission questions are in `projec
 ## Rules that are easy to break
 
 - An answer leaves through `AnswerService`, from wherever it was pressed. Nothing else signs.
+- After a lost reply only the hub can say that an answer did not arrive. `AnswerDesk` keeps the
+  envelope, sends nothing new for the question until a later state lists it, and never lets a try
+  that got nowhere take "may have arrived" back.
+- Every token of Apple goes through `TokenPost`. iOS starts the closed app for a token and stops it
+  right after, so whatever waits for a window comes too late.
 - Keys for a terminal go through `TermTyping`. They are no answer, so it refuses whenever it is
   not sure that the person sees the present screen, and it never repeats a request.
 - `Bell.shared` works without a window. Code that a press on a notice reaches must not touch
@@ -55,6 +60,18 @@ A target's texts are in its `Strings.swift`; permission questions are in `projec
   shows all of it, in the lines of `ShownText`.
 - A new file API or `UserDefaults` in a target needs a line in that target's
   `PrivacyInfo.xcprivacy`.
+
+## To check on a real device
+
+No test here proves these. Write down the device, its iOS version and what happened.
+
+- [ ] The app was swiped away and no activity runs. A question starts the Live Activity, and it
+      follows the next question without the app being opened.
+- [ ] An activity of this morning still runs when a push starts a new one: the new one stays.
+- [ ] On the watch, dictate a reply without sending it and tap the notice of another question: its
+      page is empty.
+- [ ] A question is allowed from the Live Activity in airplane mode, and then denied there: a notice
+      says that nothing arrived.
 
 ## Launch arguments (debug builds)
 

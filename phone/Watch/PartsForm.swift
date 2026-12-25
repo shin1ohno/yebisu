@@ -53,7 +53,11 @@ struct PartsForm: View {
     }
 
     private func send() {
-        switch form.content {
+        switch form.content(for: card) {
+        case nil:
+            // Filled in for the question that stood here before.
+            form = AnswerForm(card: card)
+            problem = Strings.unanswered
         case let .success(content):
             problem = nil
             model.answer(content, to: card)

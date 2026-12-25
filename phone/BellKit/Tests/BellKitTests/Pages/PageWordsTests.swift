@@ -155,4 +155,16 @@ struct PageWordsTests {
         reply.words = String(repeating: "あ", count: 700)
         #expect(reply.inWords == .failure(.text(part: nil, .tooLong)))
     }
+
+    /// Choices have the same names on every card, so the answer to one would fit the next.
+    @Test func aFormAnswersOnlyTheCardItWasFilledInFor() throws {
+        let (first, next) = (try Sample.card(1), try Sample.card(2))
+        var form = AnswerForm(card: first)
+        form.toggle("c1", in: 0)
+        let content = try #require(try? form.content(for: first)?.get())
+        #expect(try content.need(for: next) == .unlocked, "nothing later would notice")
+        #expect(form.content(for: next) == nil)
+        // Also when the same question got another text.
+        #expect(form.content(for: try Sample.card(1, body: "git push --force")) == nil)
+    }
 }
