@@ -71,17 +71,18 @@ def status(features, table, info):
     done = count["fixed"] + count["tested"]
     ready = sum(f["now"] == "yes" for f in features)
     decided = sum(count.values())
+    had = f"ほかに {count['had']} 件は、元から正しく既存の検査もあると、コードを読んで判定しています。" if count["had"] else ""
     return {
         "summary": f"{info['date']} 現在: 機能は {len(features)} 項目中 {ready} がアプリの中で使えます。"
-                   f"課題は {decided} 件を判定し、該当 {applies} 件のうち {done} 件を新しい検査で確かめました。"
-                   f"ほかに {count['had']} 件は、元から正しく既存の検査もあると、コードを読んで判定しています。{info['headline']}",
+                   f"課題は {decided} 件を判定し、該当 {applies} 件のうち {done} 件を検査で確かめました"
+                   f"（{count['fixed']} 件は直したもの、{count['tested']} 件は元から正しかったもの）。{had}{info['headline']}",
         "asks": info["asks"],
         "issues": f"公式アプリの課題 {decided + SEALED:,} 件のうち、作業側が受け持つ {decided} 件をすべて読み、該当するかどうかと理由を記録しました。"
                   f"残りの {SEALED} 件は、誰も読む前に抽選で封印し、別の環境の検証チームだけが持っています。公開レビューの判定も同じ表にあります。",
         "numbers": [
             {"name": "読んで判定した課題", "value": f"{decided:,}", "unit": "件"},
             {"name": "yebisu に当てはまる課題", "value": f"{applies}", "unit": "件"},
-            {"name": "新しい検査が通った課題", "value": f"{done}", "unit": f"/ {applies} 件"},
+            {"name": "検査が通った課題", "value": f"{done}", "unit": f"/ {applies} 件"},
             {"name": "判定した公開レビュー", "value": str(sum("app" in r for r in table)), "unit": "件"},
             {"name": "使える機能", "value": f"{ready}", "unit": f"/ {len(features)} 項目"},
             *info["numbers"],
