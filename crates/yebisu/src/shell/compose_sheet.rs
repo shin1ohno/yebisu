@@ -62,7 +62,7 @@ pub(crate) struct ComposeState {
     keys: Option<Subscription>,
     /// How high the sheet's parts were in the last frame.
     drawn: view::Drawn,
-    /// When a tap sent or closed the sheet, or opened it with a quote.
+    /// When a tap sent or closed the sheet, or opened it.
     gone: Option<Instant>,
     /// The shortcut came, and nobody took it yet.
     shortcut: bool,
@@ -287,6 +287,15 @@ impl Smoke {
         window.request_virtual_keyboard();
         crate::qa_ax::count("compose_open");
         cx.notify();
+    }
+
+    /// `open_compose` for a tap: the sheet can come under the finger, where a
+    /// second tap would close it again or press its buttons.
+    pub(crate) fn open_compose_by_tap(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_compose(window, cx);
+        if self.compose_open() {
+            self.ignore_second_tap(cx);
+        }
     }
 
     /// Opens the sheet for a tap that came while the pane changed.

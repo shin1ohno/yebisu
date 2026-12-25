@@ -173,9 +173,9 @@ impl Smoke {
         )
     }
 
-    /// The sheet went away under a finger, or came under it with a quote. For
+    /// The sheet went away under a finger, or came under it. For
     /// a moment nothing there takes a tap: the second one of a double tap on
-    /// Send would press a key, and one on Quote close the sheet or send it.
+    /// Send would press a key, and one on Compose or Quote close the sheet or send it.
     fn compose_second_tap(&mut self, cx: &Context<Self>) -> Option<AnyElement> {
         let gone = self.shell.compose.gone?;
         if cx.background_executor().now().duration_since(gone) >= SECOND_TAP {
@@ -510,7 +510,7 @@ impl Smoke {
             self.shell.compose.desk.cancel();
             cx.notify();
         } else {
-            self.open_compose(window, cx);
+            self.open_compose_by_tap(window, cx);
         }
     }
 }
