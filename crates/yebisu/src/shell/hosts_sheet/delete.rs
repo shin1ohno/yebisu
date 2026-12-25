@@ -210,6 +210,8 @@ impl Smoke {
     /// it. A shown terminal of it gives way to the next saved host, or, with
     /// none left (or when it was not on screen), to no terminal at all.
     pub(crate) fn forget_host_connections(&mut self, host: &str, cx: &mut Context<Self>) {
+        // While its connections still say which machine it is.
+        self.hand_inbox_on(host, cx);
         if self.terminal.reconnect.target == host {
             let index = self.setup.hosts.iter().position(|saved| saved == host);
             let remaining: Vec<String> = self

@@ -1574,6 +1574,7 @@ a host of its own once both list a terminal of one address with other processes.
 | W4 | Let an agent finish in the background, both connected, notifications on | One notification |
 | W5 | Save the same Mac with another user | Two host rows |
 | W6 | Read one finished agent in the Inbox, leave another unread, then turn Wi-Fi off and on | Each agent stands once; the read one stays read and the unread one unread over either address; a banner's tap opens the agent over the address that is connected |
+| W7 | With both connected, read one finished agent and delete the address on screen | The agent stays, read, under the other address; no banner comes again |
 
 ## Machines of a connected host's SSH config (herdr-app#586, physical iPad)
 
@@ -1581,3 +1582,11 @@ a host of its own once both list a terminal of one address with other processes.
 |---|---|---|
 | C1 | On a connected host write `Include config.d/*` first in `~/.ssh/config`, a `Host` there and one in the main file; in Add host tap Look on a saved host… and the host | Both are listed with `SSH config` and the address; `Host *` is not |
 | C2 | Tap a machine whose config has `ProxyJump` to a saved host | Host and SSH options are filled and the host key is read to compare; nothing is trusted |
+
+## An agent that a host restart ended (herdr-app#99, physical iPad)
+
+| # | Do | Expect |
+|---|---|---|
+| R1 | Herdr 2: run `claude` in a project's folder in a tab, wait 5 s, restart the host's computer, connect again | The tab is a shell. AGENTS has `claude ended, open to resume` under Unknown, and nothing was typed |
+| R2 | Tap that row, then … › Resume claude | `claude --continue` runs once and the conversation goes on; the row is the agent's own again |
+| R3 | As R1, but `cd /` in the shell before Resume | Nothing is typed; the status line names the project's folder. After `cd` to it Resume works |
