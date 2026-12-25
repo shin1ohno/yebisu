@@ -376,6 +376,7 @@ impl Render for Smoke {
         // after the screen; a selection it ended there left the bar drawn
         // with nothing to act on, and nothing asked for another frame.
         self.sync_handoff();
+        self.note_shown_tab();
         let rendered = self.render_screen(window, cx);
         self.publish_native_edits(window);
         let screen = div()
@@ -414,6 +415,17 @@ impl Render for Smoke {
             .capture_key_down(cx.listener(|this, event, window, cx| {
                 this.note_person();
                 this.compose_key_down(event, window, cx);
+            }))
+            // A mouse's side buttons, before anything under the pointer.
+            .capture_any_mouse_down(cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
+                if this.side_button(event.button, cx) {
+                    cx.stop_propagation();
+                }
+            }))
+            .capture_any_mouse_up(cx.listener(|_, event: &gpui::MouseUpEvent, _, cx| {
+                if let gpui::MouseButton::Navigate(_) = event.button {
+                    cx.stop_propagation();
+                }
             }))
             .child(screen)
             // QA accessibility layer: qa.state from the first frame (qa_ax.rs).

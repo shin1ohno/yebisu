@@ -324,12 +324,17 @@ impl Smoke {
             && !self.actions.palette.is_open()
     }
 
-    /// `run_action`, or one step of the app zoom, which needs `cx`.
+    /// `run_action`, or what needs `cx`: one step of the app zoom, and Back
+    /// and Forward.
     pub(crate) fn run_command(
         &mut self,
         command: Command,
         cx: &mut Context<Self>,
     ) -> crate::Result<()> {
+        use Command::{Back, Forward};
+        if let Back | Forward = command {
+            return self.visit_tab(command == Back, cx);
+        }
         let Some(step) = Step::for_command(command) else {
             return self.run_action(command);
         };

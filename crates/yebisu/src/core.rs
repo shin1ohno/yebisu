@@ -9,6 +9,7 @@ mod attach_size_tests;
 #[cfg(test)]
 mod attach_tests;
 pub(crate) mod clipboard;
+pub(crate) mod closed;
 #[cfg(target_os = "ios")]
 mod dial;
 mod discovery;
@@ -58,6 +59,7 @@ mod herdr_doc_prune_tests;
 #[cfg(test)]
 mod herdr_doc_remove_tests;
 pub(crate) mod herdr_doc_sync;
+mod herdr_doc_tabs;
 #[cfg(test)]
 mod herdr_doc_tests;
 mod herdr_doc_tree;
@@ -202,6 +204,14 @@ pub(crate) enum Command {
     Open(Start),
     SelectTab(String),
     CloseTab(String),
+    /// Tab `id` moves one place to the right (`forward`) or left, round the
+    /// end (herdr-app #1003).
+    MoveTab {
+        id: String,
+        forward: bool,
+    },
+    /// The tab or pane closed last comes back (`closed.rs`, herdr-app #1243).
+    Reopen,
     FocusAddress(String),
     /// Draws a document space of the `default` session, or the iPad-only
     /// tabs for `None` (#144 D2, owner answer D2-1).

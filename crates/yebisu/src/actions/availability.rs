@@ -20,6 +20,8 @@ pub(crate) enum UnavailableReason {
     MissingTab { number: u8, count: usize },
     NeedTwoTabs,
     NeedTwoPanes,
+    NoOtherTab,
+    NothingClosed,
     WrongOrientation,
     OnePaneShown,
     AlreadyFocused,
@@ -45,6 +47,8 @@ impl fmt::Display for UnavailableReason {
             Self::CoreSession => "Waiting for Herdr 2 session",
             Self::MissingTab { .. } => return Err(fmt::Error),
             Self::NeedTwoTabs => "At least two tabs are required",
+            Self::NoOtherTab => "No other tab was shown",
+            Self::NothingClosed => "Nothing was closed here",
             Self::NeedTwoPanes => "At least two panes are required",
             Self::WrongOrientation => "No pane in that direction",
             Self::OnePaneShown => crate::core::ONE_SHOWN,
@@ -97,6 +101,15 @@ pub(super) fn evaluate(
     if local(command) {
         return Ok(());
     }
+    // On any host, also while this one is not connected.
+    let [back, forward] = terminal.visits;
+    match command {
+        Command::Back if !back => return Err(R::NoOtherTab),
+        Command::Forward if !forward => return Err(R::NoOtherTab),
+        Command::Back | Command::Forward => return Ok(()),
+        Command::ReopenClosedTab if !terminal.core_mode => return Err(R::Unsupported),
+        _ => {}
+    }
     if terminal.core_mode && matches!(command, Command::Find | Command::Workspace) {
         return Err(R::Unsupported);
     }
@@ -148,6 +161,11 @@ pub(super) fn evaluate(
     }
     if terminal.core_mode {
         let session = core.ok_or(R::CoreSession)?;
+        if command == Command::ReopenClosedTab
+            && !crate::core::closed::any(&terminal.reconnect.target, &session.name)
+        {
+            return Err(R::NothingClosed);
+        }
         if command == Command::ResizeMode {
             super::resize_mode_check(session)?;
         } else {
@@ -181,6 +199,12 @@ pub(super) fn evaluate(
         if usize::from(number) > count {
             return Err(R::MissingTab { number, count });
         }
+    }
+    if request.is_none()
+        && shown.focused_tab_id.is_some()
+        && matches!(command, Command::MoveTabPrevious | Command::MoveTabNext)
+    {
+        return Err(R::NeedTwoTabs);
     }
     let (method, _) = request.ok_or(R::MissingTarget)?;
     if terminal

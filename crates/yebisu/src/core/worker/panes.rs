@@ -182,12 +182,17 @@ impl Panes<'_> {
         if saved.ids.len() == 1 {
             return Ok(None);
         }
+        let pane = saved.ids[index].clone();
+        let mut closing =
+            (self.doc).closing(self.backend, workspace, workspace.active, Some(&pane));
         let mut told = None;
-        if let Err(error) = self.backend.kill(&saved.ids[index]) {
+        if let Err(error) = self.backend.kill(&pane) {
             match failure::unended(address, &error) {
                 Unended::Gone => {}
                 Unended::ClosedHere(text) => {
                     self.doc.closed_here(address);
+                    // It may still run: nothing to start again.
+                    closing = None;
                     told = Some(text);
                 }
                 Unended::Kept => {
@@ -198,6 +203,10 @@ impl Panes<'_> {
                 }
             }
         }
+        self.doc.keep_closed(closing);
+        let Some(saved) = active_layout_mut(workspace) else {
+            return Ok(Some(Done::Nothing));
+        };
         let before = saved.ids.get(saved.active).cloned();
         active.remove(index);
         ended::remove_pane(saved, index);
@@ -227,13 +236,46 @@ impl Panes<'_> {
         if protected || self.doc.protects(address) {
             return Done::Refused(PROTECTED.into());
         }
+        let mut tabs = workspace.tabs.iter();
+        let tab = tabs.position(|tab| tab.layout.ids.contains(&id));
+        let closing = tab.and_then(|tab| {
+            let backend = self.backend;
+            self.doc.closing(backend, workspace, tab, Some(&id))
+        });
         if let Err(error) = self.backend.kill(&id) {
             return Done::Refused(format!("Could not close Herdr 2 terminal: {error}"));
         }
+        self.doc.keep_closed(closing);
         if ended::remove_terminal(workspace, &id) {
             Done::Changed
         } else {
             Done::Nothing
+        }
+    }
+
+    /// Reopen (herdr-app #1243): what was closed last comes back.
+    pub(super) fn reopen(
+        &mut self,
+        workspace: &mut Workspace,
+        active: &mut Active,
+    ) -> crate::Result<Done> {
+        match self.doc.reopen(self.backend, self.writer, workspace) {
+            // Drawn once the document has it.
+            Ok(false) => Ok(Done::Nothing),
+            Ok(true) => {
+                *active = Active::attach(self.backend, workspace, self.size, self.column)?;
+                Ok(Done::Changed)
+            }
+            Err(error) => Ok(Done::Refused(error.to_string())),
+        }
+    }
+
+    /// Move Tab Left or Right (herdr-app #1003).
+    pub(super) fn move_tab(&self, workspace: &mut Workspace, to: (&str, bool)) -> Done {
+        match self.doc.move_tab(self.writer, workspace, to) {
+            Ok(false) => Done::Nothing,
+            Ok(true) => Done::Changed,
+            Err(error) => Done::Refused(error.to_string()),
         }
     }
 
@@ -396,6 +438,9 @@ pub(super) fn close_tab(
         return Ok(false);
     };
     let was_active = index == workspace.active;
+    let closing = doc.closing(backend, workspace, index, None);
+    // Those that may still run on a machine that did not answer.
+    let mut elsewhere = Vec::new();
     let undrawn = doc.undrawn(&workspace.tabs[index]);
     // Ends one terminal; true when its pane stays.
     let mut stays = |pane: &str| match backend.core().kill(pane) {
@@ -404,6 +449,7 @@ pub(super) fn close_tab(
             Unended::Gone => false,
             Unended::ClosedHere(text) => {
                 doc.closed_here(pane);
+                elsewhere.push(pane.to_owned());
                 *error = Some(text);
                 false
             }
@@ -432,6 +478,11 @@ pub(super) fn close_tab(
         return Ok(false);
     }
     if saved.ids.is_empty() {
+        doc.keep_closed(closing.map(|mut closing| {
+            let ended = |id: &str| elsewhere.iter().all(|pane| pane != id);
+            closing.panes.retain(|(id, _)| ended(id.as_str()));
+            closing
+        }));
         workspace.tabs.remove(index);
         if index < workspace.active {
             workspace.active -= 1;

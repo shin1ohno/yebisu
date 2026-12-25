@@ -27,8 +27,10 @@ use sheprd_core_client::{CoreBackend, wire::Run};
 use std::collections::{BTreeMap, HashSet};
 
 mod adopt;
+mod arrange;
 mod migrated;
 mod names;
+mod reopen;
 mod unplaced;
 use migrated::migrated_tree;
 pub(crate) use unplaced::UNPLACED;
@@ -39,6 +41,8 @@ const NO_DOCUMENT: &str = "Can't read the herdr-app layout; New space needs it";
 pub(crate) const NO_RENAME_DOCUMENT: &str = "Can't read the herdr-app layout; Rename needs it";
 /// Why Close Space is refused: the document cannot be written (#231).
 pub(crate) const NO_CLOSE_DOCUMENT: &str = "Can't read the herdr-app layout; Close needs it";
+/// Why Reopen is refused: the document cannot be written (#1243).
+const NO_DOCUMENT_TO_REOPEN: &str = "Can't read the herdr-app layout; Reopen needs it";
 /// Why a rename of something the document no longer holds is refused.
 pub(crate) const NOT_IN_DOCUMENT: &str = "It is no longer in the herdr-app layout";
 /// Why a split is refused: the tree is not one yebisu draws (Design F).
@@ -85,6 +89,8 @@ pub(super) struct DocTabs {
     recent: Recent,
     /// The saved host, whose variables every new terminal gets (#1309).
     pub(super) host: String,
+    /// The core's session, `default` for the one with the document.
+    pub(super) session: String,
     /// They could not be read for a terminal started since the last notice.
     unread: bool,
     /// The last terminal given a tab beside its parent, and that tab.
@@ -794,8 +800,14 @@ impl DocTabs {
         let built = space.as_deref().and_then(|id| self.space(id)).map(|view| {
             let tabs = self.space_tabs(view, workspace);
             let chosen = workspace.doc_view.tabs.get(&view.id);
-            // Nothing chosen yet: the first tab the iPad can draw.
-            let first = || tabs.iter().position(|tab| !tab.layout.ids.is_empty());
+            // Nothing chosen yet: the drawn tab, wherever it moved to, or the
+            // first tab the iPad can draw.
+            let drawn = workspace.tabs.get(workspace.active).map(|tab| &tab.id);
+            let place = |known: &dyn Fn(&Tab) -> bool| tabs.iter().position(known);
+            let first = || {
+                place(&|tab| Some(&tab.id) == drawn)
+                    .or_else(|| place(&|tab| !tab.layout.ids.is_empty()))
+            };
             let active = chosen
                 .map(|id| self.shown_for(id, &tabs, &workspace.tabs))
                 .or_else(first)

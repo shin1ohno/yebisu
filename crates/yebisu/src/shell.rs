@@ -60,6 +60,7 @@ pub(crate) mod space_close;
 pub(crate) mod status_bar;
 pub(crate) mod style;
 pub(crate) mod swipe;
+pub(crate) mod tab_history;
 pub(crate) mod tab_row;
 pub(crate) mod text_size;
 pub(crate) mod toast;
@@ -190,6 +191,8 @@ pub(crate) struct ShellState {
     pub(crate) indicators: scroll_indicator::Indicators,
     /// The tab strip's place, and the tab it last brought into view.
     pub(crate) tab_strip: tab_row::reveal::TabStrip,
+    /// The tabs shown before, for Back and Forward.
+    pub(crate) tab_history: tab_history::TabHistory,
     /// #238 E-1 spike: the mod scene drawn in M2.
     pub(crate) mod_view: crate::mod_view::ModViewState,
     // The official app's features (docs/parity.md), one field per stream.

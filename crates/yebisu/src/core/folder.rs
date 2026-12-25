@@ -51,7 +51,7 @@ pub(super) fn in_use(
 
 /// Where the program in the foreground is, else was, else where the terminal
 /// began.
-fn of(terminal: Terminal, seen: &Seen) -> Option<String> {
+pub(super) fn of(terminal: Terminal, seen: &Seen) -> Option<String> {
     let before = seen.folder(&terminal.address).map(str::to_owned);
     let foreground = terminal.foreground.map(|foreground| foreground.cwd);
     foreground

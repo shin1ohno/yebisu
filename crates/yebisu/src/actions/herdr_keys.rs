@@ -22,6 +22,8 @@ const BINDINGS: &[(&str, Command, &str)] = &[
     ("split_horizontal", Command::SplitDown, "prefix+minus"),
     ("next_tab", Command::NextTab, "prefix+n"),
     ("previous_tab", Command::PreviousTab, "prefix+p"),
+    ("move_tab_previous", Command::MoveTabPrevious, ""),
+    ("move_tab_next", Command::MoveTabNext, ""),
     ("close_tab", Command::CloseTab, "prefix+shift+x"),
     ("help", Command::Keybinds, "prefix+?"),
     ("focus_pane_left", Command::FocusLeft, "prefix+h"),

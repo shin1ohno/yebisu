@@ -48,6 +48,29 @@ impl Smoke {
         if self.terminal.reconnect.target != host || self.terminal.link.generation != generation {
             return Err(crate::Error::Ssh("Stale tab; tap again".into()));
         }
+        let here = snapshot(&self.terminal.live).is_some_and(|shown| {
+            let mut tabs = shown.tabs.iter();
+            tabs.any(|tab| {
+                tab.tab_id == id && Some(&tab.workspace_id) == shown.focused_workspace_id.as_ref()
+            })
+        });
+        if !here {
+            return Err(crate::Error::Ssh("Tab unavailable".into()));
+        }
+        self.focus_any_tab(host, id, boot, generation)
+    }
+
+    /// `focus_tab` for a tab of any space of the host.
+    pub(crate) fn focus_any_tab(
+        &mut self,
+        host: &str,
+        id: &str,
+        boot: &str,
+        generation: u64,
+    ) -> crate::Result<()> {
+        if self.terminal.reconnect.target != host || self.terminal.link.generation != generation {
+            return Err(crate::Error::Ssh("Stale tab; tap again".into()));
+        }
         let terminal = &mut self.terminal;
         let mut live = terminal
             .link
@@ -59,10 +82,7 @@ impl Smoke {
             || live.surface.as_ref().is_some_and(|s| s.popup.is_some())
             || terminal.navigating.is_some()
             || s.boot_id != boot
-            || !s
-                .tabs
-                .iter()
-                .any(|t| t.tab_id == id && Some(&t.workspace_id) == s.focused_workspace_id.as_ref())
+            || !s.tabs.iter().any(|t| t.tab_id == id)
         {
             return Err(crate::Error::Ssh("Tab unavailable".into()));
         }

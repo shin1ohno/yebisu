@@ -401,3 +401,6 @@ mod strip;
 
 #[path = "tab_row_tests/momentum.rs"]
 mod momentum;
+
+#[path = "tab_row_tests/pointer.rs"]
+mod pointer;

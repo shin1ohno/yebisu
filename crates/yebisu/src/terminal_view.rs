@@ -91,6 +91,8 @@ pub(crate) struct TerminalView {
     /// user selects it: it is dialed only while its server answers and is
     /// not written to the launch record.
     pub(crate) auto_connected: bool,
+    /// Whether Back and Forward have a tab to go to (`shell/tab_history.rs`).
+    pub(crate) visits: [bool; 2],
 }
 impl TerminalView {
     /// #139: the cursor cell moved since the last frame. GPUI then reports

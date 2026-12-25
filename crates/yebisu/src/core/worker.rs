@@ -133,7 +133,7 @@ pub(super) fn run(
     }
     // #144 D2: the document decides what is drawn before anything attaches.
     let mut doc = DocTabs::default();
-    doc.host.clone_from(&host);
+    (doc.host, doc.session) = (host.clone(), name.clone());
     let mut doc_seen = 0;
     let first = doc_mailbox
         .as_ref()
@@ -647,13 +647,19 @@ pub(super) fn run(
                 | Command::ResizePane(_)
                 | Command::MoveDivider { .. }
                 | Command::Move { .. }
+                | Command::MoveTab { .. }
+                | Command::Reopen
                 | Command::ClosePane(_)
                 | Command::CloseTerminal(_) => {
                     // Whoever lays the tab out here works here, so it takes the
                     // size. Zoom only changes what this iPad draws.
                     if !matches!(
                         command,
-                        Command::ToggleZoom | Command::ClosePane(_) | Command::CloseTerminal(_)
+                        Command::ToggleZoom
+                            | Command::MoveTab { .. }
+                            | Command::Reopen
+                            | Command::ClosePane(_)
+                            | Command::CloseTerminal(_)
                     ) {
                         let room = (size, column.latest());
                         keep::take(&backend, &mut workspace, &mut active, room)?;
@@ -683,6 +689,10 @@ pub(super) fn run(
                             &what,
                             (&beside, side),
                         )?,
+                        Command::MoveTab { id, forward } => {
+                            panes.move_tab(&mut workspace, (&id, forward))
+                        }
+                        Command::Reopen => panes.reopen(&mut workspace, &mut active)?,
                         Command::CloseTerminal(address) if !panes::drawn(&workspace, &address) => {
                             panes.close_elsewhere(&mut workspace, &address)
                         }

@@ -14,6 +14,7 @@ pub(crate) use super::pane_tree::Axis;
 use super::{
     herdr_doc_blocks::Blocks,
     herdr_doc_move::{self, Moved, Side},
+    herdr_doc_tabs::{self, Returning},
     herdr_doc_tree, herdr_doc_twins as twins,
     pane_tree::Node,
 };
@@ -164,6 +165,15 @@ pub(crate) enum Intent {
         space: Value,
         ended: Vec<String>,
     },
+    /// Tab `id` goes just before (or `after`) tab `to` of its space
+    /// (`herdr_doc_tabs`).
+    ReorderTab {
+        id: String,
+        to: String,
+        after: bool,
+    },
+    /// Reopen: a closed tab or pane is back, with new terminals.
+    PutBack(Box<Returning>),
     /// Close Space (#231): space `id` goes with all its tabs, as the
     /// official app's `space.close` removes it (`model.rs` `remove_space`).
     /// Its terminals are ended by the caller.
@@ -524,6 +534,15 @@ pub(crate) fn apply(value: &Value, intent: &Intent) -> Result<Applied, DocError>
             }
             Ok(Applied::Changed(next))
         }
+        Intent::ReorderTab { id, to, after } => {
+            herdr_doc_tabs::reorder(next, &view, (id, to, *after))
+        }
+        Intent::PutBack(closed) => {
+            if closed.panes.iter().any(|(_, new)| holds(new)) {
+                return Ok(Applied::Unchanged);
+            }
+            herdr_doc_tabs::put_back(next, &view, closed)
+        }
         Intent::RemoveSpace { id } => {
             // Every copy: they share the terminals that end with it.
             twins::remove(next, &twins::spaces(&view, id))
@@ -679,7 +698,7 @@ pub(super) fn tab_index(view: &View, find: impl Fn(&TabView) -> bool) -> Option<
 }
 
 /// Appends `item` to the array under `key`, made when absent.
-fn push(object: &mut Value, key: &str, item: Value) -> Result<(), DocError> {
+pub(super) fn push(object: &mut Value, key: &str, item: Value) -> Result<(), DocError> {
     let object = object.as_object_mut().ok_or_else(|| unreadable(key))?;
     match object.get_mut(key) {
         Some(Value::Array(items)) => items.push(item),
@@ -819,6 +838,8 @@ fn only_intended(original: &Value, candidate: &Value, intent: &Intent) -> bool {
             .is_some_and(|i| unpush(original, &mut undone, &["spaces".into(), i.into()], "tabs")),
         Intent::PruneSpace { id, space, ended } => twins::same(&view, original, id, space)
             .is_some_and(|i| unprune(original, &mut undone, i, ended)),
+        Intent::ReorderTab { id, .. } => herdr_doc_tabs::unreorder(&view, &mut undone, id),
+        Intent::PutBack(closed) => herdr_doc_tabs::unput(original, &view, &mut undone, closed),
         Intent::RemoveSpace { id } => {
             twins::unremove(original, &mut undone, &twins::spaces(&view, id))
         }
@@ -910,7 +931,7 @@ fn unprune(original: &Value, undone: &mut Value, i: usize, ended: &[String]) -> 
 }
 
 /// Removes the one item appended to the array `key` under `at`.
-fn unpush(original: &Value, undone: &mut Value, at: &[Step], key: &str) -> bool {
+pub(super) fn unpush(original: &Value, undone: &mut Value, at: &[Step], key: &str) -> bool {
     let old = locate(original, at).and_then(|item| item.get(key)).cloned();
     let Some(Value::Object(item)) = locate_mut(undone, at) else {
         return false;

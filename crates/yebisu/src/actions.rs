@@ -143,6 +143,12 @@ pub(crate) fn supported(command: Command) -> bool {
             | ResizeDown
             | ResizeMode
             | CloseTab
+            | ReopenClosedTab
+            | MoveTabPrevious
+            | MoveTabNext
+            // Through the tabs shown before (`shell/tab_history.rs`).
+            | Back
+            | Forward
             | TabNumber(1..=9)
             | ToggleSidebar
             | Palette
@@ -253,6 +259,11 @@ fn core_recognizes(command: Command) -> bool {
     matches!(
         command,
         Tab | CloseTab
+            | ReopenClosedTab
+            | MoveTabPrevious
+            | MoveTabNext
+            | Back
+            | Forward
             | SplitRight
             | SplitDown
             | TabNumber(1..=9)
@@ -337,6 +348,17 @@ fn core_action(
             };
             select(index)
         }
+        MoveTabPrevious | MoveTabNext => {
+            if session.tabs.len() < 2 {
+                return Err(R::NeedTwoTabs);
+            }
+            let tab = current.ok_or(R::MissingTarget)?;
+            Ok(CoreCommand::MoveTab {
+                id: tab.id.clone(),
+                forward: command == MoveTabNext,
+            })
+        }
+        ReopenClosedTab => Ok(CoreCommand::Reopen),
         NextPane | PreviousPane | FocusLeft | FocusRight | FocusUp | FocusDown => {
             focus_action(command, current.ok_or(R::MissingTarget)?)
         }
@@ -587,7 +609,11 @@ impl Smoke {
             }
             command if rename(command) => return self.run_rename_command(command),
             // `run_command` runs these.
-            Command::IncreaseFontSize | Command::DecreaseFontSize | Command::ResetFontSize => {
+            Command::IncreaseFontSize
+            | Command::DecreaseFontSize
+            | Command::ResetFontSize
+            | Command::Back
+            | Command::Forward => {
                 return Err(crate::Error::PaletteUiContext);
             }
             // Asks first (`close_ask.rs`); the answer sends it.

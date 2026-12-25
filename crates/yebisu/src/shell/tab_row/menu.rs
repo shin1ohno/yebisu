@@ -281,6 +281,7 @@ impl Smoke {
                         cx.notify();
                     }))
             }))
+            .children(self.tab_move_items(&menu, item, cx))
             .child(
                 item("shell-tab-menu-close", "Close Tab")
                     .debug_selector(|| "shell-tab-menu-close".into())
