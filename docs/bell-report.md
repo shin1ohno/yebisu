@@ -14,8 +14,9 @@ fault. Nothing is left out in silence.
 ## What goes in
 
 - **The hub's record.** Only it has the pairings, the pushes and the receipts.
-  It also has copies of its satellites' `wait`, `resolved` and `resumed` lines,
-  with their times on the hub's clock, so it is enough for the rows.
+  It also has copies of its satellites' `wait`, `resolved`, `resumed` and
+  `proved` lines, with their times on the hub's clock, so it is enough for the
+  rows.
 - **The record of every satellite.** Only it has the commits and hand-overs
   there, which the audit needs; without it the audit is not complete
   (`no_record`). It also knows how a question ended while the link was down to

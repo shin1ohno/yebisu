@@ -464,9 +464,9 @@ token that Apple calls bad is tried once in Apple's other environment, as one mo
 tablet without an alert token gets an `attempt` 0 with `no_token` for each question.
 
 Each origin writes the lines about its own questions and answers, and the hub those about pushes, receipts, devices,
-links and `refused_unsigned`. For a question of a satellite the hub also writes `wait`, `resolved` and `resumed` into
-its own record, with the same `question` and the satellite's `host`, and one `answer_received` and one `answer_decided`
-for each press. It writes both for a press on one of its own questions, too, when the press never reached its origin.
+links and `refused_unsigned`. For a question of a satellite the hub also writes `wait`, `resolved`, `resumed` and
+`proved` into its own record, with the same `question` and the satellite's `host`, and one `answer_received` and one
+`answer_decided` for each press. It writes both for a press on one of its own questions, too, when the press never reached its origin.
 
 ## Hub and satellites
 
@@ -478,10 +478,10 @@ for each press. It writes both for a press on one of its own questions, too, whe
   cannot give a device a right there: one that is paired later must be accepted on the satellite, or be the watch of an
   accepted phone.
 - After every connect the satellite sends a snapshot: its name, epoch, open cards and agents. It replaces everything the
-  hub knew; a question that is missing from it ended as `withdrawn`. Then follow the events `asked` (card and `source`),
-  `closed` (question, reason, the press that closed it and whether that press was `started`), `resumed` and `agents` (the
-  complete list), in order and counted. A gap closes the link, and it starts again with a snapshot. The lines for the
-  hub's record travel beside them.
+  hub knew; a question that is missing from it ended as `withdrawn`. Then follow the events `asked`, `closed` (question,
+  reason, the press that closed it and whether that press was `started`) and `agents` (the complete list), in order and
+  counted. A gap closes the link, and it starts again with a snapshot. The lines for the hub's record travel beside
+  them.
 - A host speaks for itself only. A card with another `host`, a card that breaks a rule, or a question number of another
   host ends the link.
 - Envelopes are passed on unopened. `host_unreachable` is reported only when the envelope certainly did not leave. When
