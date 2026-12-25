@@ -271,6 +271,9 @@ impl Smoke {
                         }
                         let mut report = self.report(core_key(&host.host, &session, address), line);
                         let status = statuses.iter().find(|entry| entry.address == address);
+                        // The row of an agent that ended with its host is the
+                        // sidebar's own (`resume_offer.rs`): nothing finished.
+                        status?.status.as_ref()?;
                         describe(&mut report, status);
                         Some(report)
                     })
