@@ -1,0 +1,5 @@
+{
+ "role": "idea",
+ "about": "Read in the terminal, answer on the pad, and the next waiting agent opens by itself.",
+ "design": {"answer_pad": true, "auto_advance": true, "next_bar": true, "oldest_first": true, "quiet_keyboard": true, "pane_title": true}
+}

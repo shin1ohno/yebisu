@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8"><title>yebisu 新旧くらべ</title>
+<meta name="claude:search" content="yebisu の今の画面と新しい案を、実際に動くアプリで触り比べるページ。50体の模擬エージェントを相手に3つの作業を行い、秒数・タップ数・間違いを新旧で並べて見る。必要なもの、分かったこと、次の予定も載せる。黄色と紺の画面に大きなアプリの枠が1つある。">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Zen+Kaku+Gothic+New:wght@400;500;700;900&display=swap">
+<style>
+:root{color-scheme:light dark;--sun:#ebcb8b;--night:#101419;--sea:#2f6f86;--bg:light-dark(#fff,#151a21);--ink:light-dark(#101419,#e8ecf3);--soft:light-dark(#5a6472,#a9b2bf);--line:light-dark(#d9dee5,#2c3440);--panel:light-dark(#f3f5f7,#1d242d);--good:light-dark(#2d7a46,#a3be8c);--bad:light-dark(#b13a45,#e58b93);--link:light-dark(#1f6480,#88c0d0)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:400 16px/1.7 "Zen Kaku Gothic New","Hiragino Sans",sans-serif;overflow-x:clip}
+h1,h2,h3{line-height:1.25;font-weight:900;margin:0;text-wrap:balance}
+h1{font-size:clamp(28px,4.4vw,44px)}h2{font-size:clamp(23px,3vw,32px)}h3{font-size:18px}
+p{margin:0;max-width:46em}a{color:var(--link)}
+.wrap{max-width:1376px;margin:auto;padding-inline:max(16px,3vw)}
+.try{background:var(--sun);color:var(--night);padding-block:26px 34px}
+.try .top{display:flex;flex-wrap:wrap;gap:14px 40px;align-items:end;justify-content:space-between}
+.try .top p{font-weight:500}
+button{font:inherit;color:inherit;cursor:pointer;touch-action:manipulation}
+button:focus-visible,label:focus-within,a:focus-visible{outline:3px solid var(--sea);outline-offset:2px}
+.jobs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-block:20px 10px}
+.jobs button{background:#fff6;border:2px solid transparent;border-radius:12px;padding:10px 14px;text-align:start;line-height:1.35;min-height:64px}
+.jobs button b{display:block;font-size:17px}.jobs button span{font-size:14px}
+.jobs button[aria-pressed=true]{background:var(--night);color:#fff}
+.rule{font-size:15px;font-weight:500;margin-bottom:14px;max-width:none}
+.stage{display:grid;gap:12px;grid-template-columns:minmax(0,1fr)}
+.stage.both{grid-template-columns:repeat(2,minmax(0,1fr))}
+.pad{background:var(--night);color:#e8ecf3;border-radius:22px;padding:10px;box-shadow:0 18px 40px #0004}
+.bar{display:flex;align-items:center;gap:8px 18px;padding:4px 10px 10px;flex-wrap:wrap}
+.bar strong{font-size:17px;margin-inline-end:auto}
+.bar .n{font-variant-numeric:tabular-nums;font-size:22px;font-weight:700;line-height:1}.bar small{font-size:13px;color:#a9b2bf;margin-inline-start:4px}
+.bar .short{flex-basis:100%;margin:0;color:#e8ecf3;font-size:14px}
+.glass{position:relative;height:min(1032px,calc(100dvh - 112px));min-height:520px;border-radius:14px;overflow:hidden;background:#101419}
+.glass iframe{position:absolute;inset:0;width:100%;height:100%;border:0}
+.cover{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:16px;text-align:center;padding:20px;background:#101419}
+.cover img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:0 0;opacity:.34}.cover>:not(img){position:relative}
+.cover p{max-width:30em;font-size:16px}
+.cover .big{font-size:clamp(24px,4vw,38px);font-weight:900;line-height:1.25}
+.go{background:var(--sun);color:var(--night);border:0;border-radius:14px;font-weight:900;font-size:19px;min-height:56px;padding:10px 26px}
+.go.second{background:#2c3440;color:#fff;font-size:16px;min-height:48px;font-weight:700}
+.row{display:flex;flex-wrap:wrap;gap:10px;justify-content:center;align-items:center}
+.meter{width:min(320px,70vw);height:8px;border-radius:4px;background:#2c3440;overflow:hidden}.meter i{display:block;height:100%;width:0;background:var(--sun)}
+.tools{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px}
+.tools button{background:none;border:2px solid var(--night);border-radius:10px;min-height:44px;padding:6px 14px;font-weight:700}
+section{padding-block:44px}
+.res{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:28px 40px;margin-top:20px}
+.cmp{display:grid;gap:6px;margin-top:8px}.cmp div{display:grid;grid-template-columns:4.6em minmax(0,1fr) 5.6em;gap:10px;align-items:center;font-size:14px}
+.cmp i{display:block;height:20px;border-radius:4px;background:var(--soft)}.cmp .new i{background:var(--sea)}.cmp b{font-variant-numeric:tabular-nums;font-weight:700;text-align:end}
+.none{color:var(--soft);font-size:15px}
+.gain{font-size:26px;font-weight:900;line-height:1.2}
+.need{background:var(--sea);color:#fff}
+.need a{color:#fff}.need ol{list-style:none;margin:22px 0 0;padding:0;display:grid;gap:2px}
+.need li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 24px;padding:16px 0;border-top:1px solid #fff5}
+.need li p{font-size:16px}.need .when{font-weight:700;font-size:15px}
+.ask{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:22px;margin-top:26px}
+fieldset{border:0;margin:0;padding:0}legend{font-weight:700;margin-bottom:8px;padding:0}
+.chips{display:flex;flex-wrap:wrap;gap:8px}.chips label{border:2px solid #fff8;border-radius:10px;min-height:44px;padding:7px 14px;cursor:pointer;display:flex;align-items:center}
+.chips input{position:absolute;opacity:0;width:1px;height:1px}.chips label:has(:checked){background:#fff;color:#0f3a49;font-weight:700}
+.saved{font-size:14px;margin-top:14px;min-height:1.7em}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,460px),1fr));gap:30px 48px;margin-top:20px}
+ul{margin:10px 0 0;padding-inline-start:1.2em}li+li{margin-top:6px}
+.shots{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:24px;margin-top:22px}
+figure{margin:0}figure img{width:100%;border-radius:12px;display:block;border:1px solid var(--line)}figcaption{font-size:15px;margin-top:8px}
+.state{background:var(--panel)}
+.scroll{overflow-x:auto;margin-top:20px}table{border-collapse:collapse;width:100%;min-width:560px;font-size:16px}
+th,td{text-align:end;padding:10px 0 10px 20px;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums;white-space:nowrap}
+th{font-size:14px;color:var(--soft);font-weight:500}th:first-child,td:first-child{text-align:start;padding-inline-start:0;white-space:normal;width:100%}tr.here td{font-weight:700}
+.foot{font-size:14px;color:var(--soft);padding-block:24px 40px}
+@media(max-width:700px){.jobs{grid-template-columns:1fr}.jobs button{min-height:52px}.stage.both{grid-template-columns:1fr}.need li{grid-template-columns:1fr}.glass{height:calc(100dvh - 120px)}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style></head><body>
+<main>
+<div class="try"><div class="wrap">
+  <div class="top"><h1>待っているエージェントに、どちらが速く答えられるか</h1>
+  <p>動いているのは実際の yebisu です。相手だけが模擬の50体で、内容はすべて作り物です。</p></div>
+  <div class="jobs" id="jobs" role="group" aria-label="作業を選ぶ"></div>
+  <p class="rule" id="rule"></p>
+  <div class="stage" id="stage"></div>
+  <div class="tools"><button id="both" aria-pressed="false">2つを並べて見る</button><button id="again">この作業をやり直す</button></div>
+</div></div>
+<section><div class="wrap"><h2 id="resTitle">あなたの結果</h2><p class="none" id="resNote">作業を終えると、ここに新旧の秒数とタップ数が並びます。</p><div class="res" id="res"></div></div></section>
+<section class="need" id="needs"><div class="wrap"><h2>あなたに必要なもの</h2>
+  <p>どれを待つ間も、作業は公開されている操作時間のデータで進みます。</p>
+  <ol id="needList"></ol>
+  <div class="ask" id="ask"></div><p class="saved" id="saved" role="status"></p>
+</div></section>
+<section><div class="wrap"><h2 id="nightTitle"></h2><p id="nightNote"></p><div class="scroll"><table id="night"></table></div></div></section>
+<section class="state"><div class="wrap"><h2 id="nowTitle"></h2><div class="two" id="now"></div></div></section>
+<section><div class="wrap"><h2>画面の違い</h2><div class="shots" id="shots"></div></div></section>
+<div class="wrap foot"><p id="foot"></p></div>
+</main>
+<script type="module">
+import { makeFleet } from './fleets.js';
+import { CONTENT } from './content.js';
+const $ = id => document.getElementById(id);
+const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids.filter(k => k != null)); return e; };
+const JOBS = {
+  one: { name: '1体に気づいて答える', hint: '50体のうち1体が質問します', rule: 'しばらくすると、どこかの1体が質問します。見つけて答えてください。テストや一覧などの確認は許可（1）、削除や強制上書きは断る（3）です。', count: 1, until: 'answered', short: '確認やテストは 1、削除や上書きは 3' },
+  ten: { name: '10体を続けて片付ける', hint: '10体が同時に待っています', rule: '10体が待っています。全員に答えてください。テストや一覧などの確認は許可（1）、削除や強制上書きは断る（3）です。', count: 10, until: 'answered', short: '確認やテストは 1、削除や上書きは 3' },
+  failed: { name: '失敗した3体を見る', hint: '朝の確認のつもりで', rule: '50体のうち3体が失敗しています。見つけて、1体ずつ端末を開いてください。', count: 3, until: 'opened', short: '失敗した3体の端末を開く' } };
+const DESIGNS = { old: { name: '今の画面', design: null }, new: { name: '新しい案', design: CONTENT.challenger.design } };
+const store = { get(k, d) { try { return JSON.parse(localStorage.getItem('yebisu-' + k)) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem('yebisu-' + k, JSON.stringify(v)); } catch {} } };
+let results = store.get('results', []), answers = store.get('answers', {}), job = 'one', both = false, runs = [], db = null, me = null;
+
+// The app's files, fetched once with real progress.
+let files = null;
+function load(onProgress) {
+  files ??= (async () => {
+    const list = CONTENT.files, got = {}, total = list.reduce((s, f) => s + f[1], 0); let done = 0;
+    load.watch = []; const say = () => load.watch.forEach(w => w(Math.min(1, done / total)));
+    await Promise.all(list.map(async ([name]) => {
+      const r = await fetch('app/' + name); if (!r.ok) throw Error(name + ' ' + r.status);
+      const parts = [], reader = r.body.getReader();
+      for (;;) { const { done: end, value } = await reader.read(); if (end) break; parts.push(value); done += value.length; say(); }
+      got[name] = await new Blob(parts).arrayBuffer();
+    }));
+    const wasm = list.find(f => f[0].endsWith('.wasm'))[0];
+    return { code: got[wasm], fonts: list.filter(f => /\.(ttf|otf)$/.test(f[0])).map(f => got[f[0]]) };
+  })();
+  queueMicrotask(() => load.watch?.push(onProgress));
+  return files;
+}
+load.watch = [];
+
+// Which design comes first alternates, so that practice helps both alike.
+const mine = which => results.filter(r => r.job === job && r.which === which);
+const next = () => { const a = mine('old').length, b = mine('new').length; if (a !== b) return a < b ? 'old' : 'new'; const f = store.get('first', null) ?? (Math.random() < .5 ? 'old' : 'new'); store.set('first', f); return a % 2 ? (f === 'old' ? 'new' : 'old') : f; };
+
+// What a run did, for fitting the simulated user: [ms since the start, kind, x, y, name],
+// at most 400. Kinds: tap, key, scroll (when and where the finger came down, and the control it
+// hit), asked, answered, answered-wrong (x and y null, the name is host/agent). Agents may have
+// asked before the start: then ms is negative. `cut` counts what did not fit.
+const epoch = () => performance.timeOrigin + performance.now(), round = v => v == null ? null : Math.round(v);
+function record() {
+  const list = []; let start = 0, cut = 0;
+  return { start: at => start = at,
+    add(at, kind, x, y, name) { if (list.length < 400) list.push([at, kind, round(x), round(y), (name ?? '').slice(0, 80)]); else cut++; },
+    done: () => ({ touches: list.map(([at, ...rest]) => [Math.round(at - start), ...rest]).sort((a, b) => a[0] - b[0]), cut }) };
+}
+// This device keeps every result, but the touches only of the last 40 runs.
+const keep = () => store.set('results', results.map(({ touches, ...r }, i) => i < results.length - 40 ? r : { ...r, touches }));
+
+function pad(which) {
+  const time = el('span', { className: 'n', textContent: '0.0' }), taps = el('span', { className: 'n', textContent: '0' }), left = el('span', { className: 'n', textContent: String(JOBS[job].count) });
+  const glass = el('div', { className: 'glass' }), cover = el('div', { className: 'cover' });
+  const box = el('div', { className: 'pad' }, el('div', { className: 'bar' }, el('strong', { textContent: DESIGNS[which].name }), el('span', {}, time, el('small', { textContent: '秒' })), el('span', {}, taps, el('small', { textContent: 'タップ' })), el('span', {}, el('small', { textContent: '残り ' }), left), el('small', { className: 'short', textContent: JOBS[job].short })), glass);
+  // All of the app must be on the screen: a design may have its buttons at the lower edge.
+  const whole = () => box.scrollIntoView({ block: 'start' });
+  const run = { which, box, state: 'idle' };
+  const show = (...kids) => { cover.replaceChildren(el('img', { src: CONTENT.posters[which], alt: '' }), ...kids); if (!cover.isConnected) glass.append(cover); };
+  run.offer = () => {
+    const first = next() === which;
+    show(el('p', { className: 'big', textContent: JOBS[job].name }), el('p', { textContent: first ? '準備ができたら始めてください。秒とタップを数えます。' : '先にもう一方を試すと、慣れの影響を減らせます。' }),
+      el('div', { className: 'row' }, el('button', { className: first ? 'go' : 'go second', textContent: DESIGNS[which].name + 'で始める', onclick: run.start }),
+        both ? null : el('button', { className: first ? 'go second' : 'go', textContent: DESIGNS[which === 'old' ? 'new' : 'old'].name + 'に切り替える', onclick: () => draw(which === 'old' ? 'new' : 'old') })));
+  };
+  run.stop = () => { clearInterval(run.clock); removeEventListener('message', run.hear); run.frame?.remove(); run.state = 'idle'; };
+  run.start = async () => {
+    run.stop(); run.state = 'loading'; whole();
+    const fill = el('i'), note = el('p', { textContent: 'アプリを読み込んでいます（初回だけ約' + Math.round(CONTENT.files.reduce((s, f) => s + f[1], 0) / 1e6) + 'MB）' });
+    show(note, el('div', { className: 'meter' }, fill));
+    const round = mine(which).length, { fleet, marks } = makeFleet(job, round + 1), tally = { tap: 0, key: 0, scroll: 0, wrong: 0, stray: 0 }, reached = new Set(), touches = record();
+    let began = 0;
+    const fail = why => { run.stop(); show(el('p', { className: 'big', textContent: '動かせませんでした' }), el('p', { textContent: why }), el('button', { className: 'go', textContent: 'もう一度', onclick: run.start })); };
+    run.hear = async ({ source, data }) => {
+      if (source !== run.frame?.contentWindow || !data?.yebisu) return;
+      if (data.type === 'hello') { try { const f = await load(x => fill.style.width = x * 100 + '%'); note.textContent = '起動しています'; fill.style.width = '100%'; source.postMessage({ yebisuStart: true, design: DESIGNS[which].design, fleet, fonts: f.fonts, code: f.code }, '*'); } catch (e) { files = null; fail('読み込みに失敗しました（' + e.message + '）。通信を確かめてください。'); } }
+      if (data.type === 'error' && !began) fail('このブラウザーでは起動できませんでした（' + data.message + '）。Safari か Chrome の新しい版で試してください。');
+      if (data.type === 'error' && began && run.state === 'running' && /unreachable|RuntimeError|memory access/.test(data.message)) fail('アプリが止まりました（' + data.message + '）。この回の記録は残しません。');
+      if (data.type === 'ready') note.textContent = '5台のホストにつないでいます';
+      if (data.type === 'connected' && !began) { cover.remove(); whole(); run.frame.focus(); began = epoch(); touches.start(began); run.state = 'running'; run.clock = setInterval(() => tick(), 100); }
+      if (data.type === 'touch' && began) { tally[data.kind]++; taps.textContent = tally.tap + tally.key; touches.add(data.at, data.kind, data.x, data.y, data.name); }
+      if (data.type === 'log') for (const e of data.entries) {
+        const at = data.zero + e.at * 1000; // when it happened, not when it was told
+        const id = e.host + '/' + e.agent;
+        if (e.event === 'phase' && e.phase === 'waiting') { touches.add(at, 'asked', null, null, id); if (job === 'one') run.asked ??= at; }
+        if (e.event === 'answered') { touches.add(at, e.right ? 'answered' : 'answered-wrong', null, null, id); if (!e.right) tally.wrong++; if (JOBS[job].until === 'answered') reached.add(id); }
+        if (e.event === 'stray') tally.stray++;
+        if (e.event === 'shown' && marks.failed.some(([h, a]) => h + '/' + a === id)) reached.add(id);
+        left.textContent = Math.max(0, JOBS[job].count - reached.size);
+        if (reached.size >= JOBS[job].count && run.state === 'running') finish(at);
+      }
+    };
+    const from = () => job !== 'one' ? began : run.asked && Math.max(run.asked, began); // nobody can answer before the screen is there
+    const tick = (at = epoch()) => { const t = from(); time.textContent = t ? ((at - t) / 1000).toFixed(1) : '0.0'; };
+    const finish = at => {
+      run.state = 'done'; clearInterval(run.clock); tick(at);
+      const r = { job, which, round, seconds: +((at - from()) / 1000).toFixed(1), taps: tally.tap + tally.key, scrolls: tally.scroll, wrong: tally.wrong + tally.stray, at: new Date().toISOString(), size: glass.clientWidth + 'x' + glass.clientHeight, design: CONTENT.challenger.id, ...touches.done() };
+      results.push(r); keep(); save(r); drawResults();
+      setTimeout(() => { const other = which === 'old' ? 'new' : 'old'; run.stop();
+        show(el('p', { className: 'big', textContent: r.seconds + '秒・' + r.taps + 'タップ' + (r.wrong ? '・間違い' + r.wrong : '') }), el('div', { className: 'row' }, both ? null : el('button', { className: 'go', textContent: '次は' + DESIGNS[other].name + 'で', onclick: () => { draw(other); runs[0].start(); } }), el('button', { className: 'go second', textContent: 'もう一度', onclick: run.start })), el('a', { href: '#results', textContent: '', hidden: true })); }, 900);
+    };
+    run.asked = undefined; time.textContent = '0.0'; taps.textContent = '0'; left.textContent = JOBS[job].count;
+    addEventListener('message', run.hear);
+    run.frame = el('iframe', { src: 'play.html', title: 'yebisu ' + DESIGNS[which].name });
+    glass.prepend(run.frame);
+  };
+  show(); run.offer(); return run;
+}
+function draw(which = next()) { runs.forEach(r => r.stop()); runs = (both ? ['old', 'new'] : [which]).map(pad); $('stage').className = both ? 'stage both' : 'stage'; $('stage').replaceChildren(...runs.map(r => r.box)); $('both').setAttribute('aria-pressed', both); $('both').textContent = both ? '1つずつ大きく見る' : '2つを並べて見る'; $('rule').textContent = JOBS[job].rule;
+  $('jobs').replaceChildren(...Object.entries(JOBS).map(([k, j]) => { const b = el('button', { onclick: () => { job = k; draw(); } }, el('b', { textContent: j.name }), el('span', { textContent: j.hint })); b.setAttribute('aria-pressed', k === job); return b; })); }
+const mid = a => { const s = [...a].sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+function drawResults() {
+  const rows = Object.entries(JOBS).map(([k, j]) => {
+    const of = w => results.filter(r => r.job === k && r.which === w), o = of('old'), n = of('new');
+    if (!o.length && !n.length) return null;
+    const bar = (label, list, get, unit, max, cls) => list.length ? el('div', { className: cls }, el('span', { textContent: label }), (() => { const i = el('i'); i.style.width = Math.max(2, mid(list.map(get)) / max * 100) + '%'; return i; })(), el('b', { textContent: +mid(list.map(get)).toFixed(1) + unit })) : el('div', {}, el('span', { textContent: label }), el('span', { className: 'none', textContent: 'まだです' }), el('b'));
+    const part = (get, unit) => { const max = Math.max(...[...o, ...n].map(get), .1); return [bar('今の画面', o, get, unit, max, ''), bar('新しい案', n, get, unit, max, 'new')]; };
+    const gain = o.length && n.length ? (() => { const t = mid(n.map(r => r.seconds)) / mid(o.map(r => r.seconds)), p = mid(n.map(r => r.taps)) / Math.max(1, mid(o.map(r => r.taps))); return el('p', { className: 'gain', textContent: '時間 ' + t.toFixed(2) + '倍・タップ ' + p.toFixed(2) + '倍' }); })() : null;
+    const wrong = l => l.reduce((s, r) => s + r.wrong, 0);
+    return el('div', {}, el('h3', { textContent: j.name }), gain, el('div', { className: 'cmp' }, ...part(r => r.seconds, '秒')), el('div', { className: 'cmp' }, ...part(r => r.taps, '回')), el('p', { className: 'none', textContent: '間違い: 今の画面 ' + wrong(o) + '、新しい案 ' + wrong(n) + '（中央値、' + o.length + '回と' + n.length + '回）' }));
+  }).filter(Boolean);
+  $('res').replaceChildren(...rows); $('resNote').hidden = rows.length > 0;
+}
+$('both').onclick = () => { both = !both; draw(); }; $('again').onclick = () => { runs.forEach(r => r.stop()); draw(runs[0]?.which); };
+
+// What the owner gives.
+$('needList').replaceChildren(...CONTENT.needs.map(n => el('li', {}, el('div', {}, el('h3', { textContent: n.what }), el('p', { textContent: n.how })), el('span', { className: 'when', textContent: n.when }))));
+$('ask').replaceChildren(...CONTENT.questions.map(q => { const f = el('fieldset', {}, el('legend', { textContent: q.text })), c = el('div', { className: 'chips' }); q.choices.forEach((t, i) => { const input = el('input', { type: 'radio', name: q.id, id: q.id + i, value: t, checked: answers[q.id] === t, onchange: () => { answers[q.id] = t; store.set('answers', answers); saveAnswers(); } }); c.append(el('label', {}, input, t)); }); f.append(c); return f; }));
+const say = t => $('saved').textContent = t;
+async function save(r) { try { if (db) await db.collection('results').add(r); } catch {} }
+async function saveAnswers() { if (!db) return say('この端末に保存しました。'); say('保存しています'); try { await db.doc('answers/owner').set({ ...answers, at: new Date().toISOString() }); say('保存しました。次の夜の実験から使います。'); } catch (e) { say('この端末には保存しましたが、送れませんでした。'); } }
+
+// What is known now.
+const cell = (tag, text) => el(tag, { textContent: text }), ratio = r => r == null ? '—' : r.toFixed(2);
+$('nightTitle').textContent = CONTENT.night.title; $('nightNote').textContent = CONTENT.night.note;
+$('night').replaceChildren(el('thead', {}, el('tr', {}, ...['案', '時間', 'タップとキー', 'やり切れた条件'].map(t => cell('th', t)))), el('tbody', {}, ...CONTENT.night.rows.map(r => el('tr', { className: r.here ? 'here' : '' }, cell('td', r.name + (r.here ? '（このページの新しい案）' : '')), cell('td', ratio(r.time)), cell('td', ratio(r.taps)), cell('td', r.done)))));
+$('nowTitle').textContent = CONTENT.now.title;
+$('now').replaceChildren(...CONTENT.now.parts.map(p => el('div', {}, el('h3', { textContent: p.title }), el('ul', {}, ...p.items.map(t => el('li', { textContent: t }))))));
+$('shots').replaceChildren(...CONTENT.shots.map(s => el('figure', {}, el('img', { src: s.src, alt: s.text, loading: 'lazy' }), el('figcaption', { textContent: s.text }))));
+$('foot').textContent = CONTENT.foot;
+draw(); drawResults();
+window.claude?.use?.('db').then(async d => { db = d; if (!d) return; try { const s = await d.doc('answers/owner').get(); if (s.exists) { answers = { ...s.data(), ...answers }; for (const i of document.querySelectorAll('#ask input')) i.checked = answers[i.name] === i.value; } } catch {} }).catch(() => {});
+</script></body></html>

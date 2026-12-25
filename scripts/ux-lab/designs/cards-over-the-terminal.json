@@ -1,0 +1,5 @@
+{
+ "role": "idea",
+ "about": "The terminal column turns into a list of questions while agents wait; the terminal opens on demand.",
+ "design": {"inbox": "main", "answer_on_card": true, "oldest_first": true, "question_lines": 0, "stacked_buttons": true}
+}

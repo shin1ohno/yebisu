@@ -1,0 +1,127 @@
+--- a/src/elements/div.rs
++++ b/src/elements/div.rs
+@@ -905,7 +905,11 @@
+     /// Selectors are only recorded in debug builds with the `test-support`
+     /// feature. Elsewhere this is a no-op, so `test-support` can stay enabled
+     /// in release builds without the per-frame cost.
+-    #[cfg(any(test, all(debug_assertions, feature = "test-support")))]
++    #[cfg(any(
++        test,
++        target_family = "wasm",
++        all(debug_assertions, feature = "test-support")
++    ))]
+     fn debug_selector(mut self, f: impl FnOnce() -> String) -> Self {
+         self.interactivity().debug_selector = Some(f());
+         self
+@@ -917,7 +921,11 @@
+     /// Selectors are only recorded in debug builds with the `test-support`
+     /// feature. Elsewhere this is a no-op, so `test-support` can stay enabled
+     /// in release builds without the per-frame cost.
+-    #[cfg(not(any(test, all(debug_assertions, feature = "test-support"))))]
++    #[cfg(not(any(
++        test,
++        target_family = "wasm",
++        all(debug_assertions, feature = "test-support")
++    )))]
+     #[inline]
+     fn debug_selector(self, _: impl FnOnce() -> String) -> Self {
+         self
+@@ -2251,7 +2259,11 @@
+     #[cfg(any(feature = "inspector", debug_assertions))]
+     pub(crate) source_location: Option<&'static core::panic::Location<'static>>,
+ 
+-    #[cfg(any(test, all(debug_assertions, feature = "test-support")))]
++    #[cfg(any(
++        test,
++        target_family = "wasm",
++        all(debug_assertions, feature = "test-support")
++    ))]
+     pub(crate) debug_selector: Option<String>,
+ }
+ 
+@@ -2619,6 +2631,18 @@
+                                         if let Some(focus_handle) = &self.tracked_focus_handle {
+                                             window.next_frame.tab_stops.insert(focus_handle);
+                                         }
++                                        #[cfg(target_family = "wasm")]
++                                        if let Some(hitbox) = hitbox
++                                            && !(self.click_listeners.is_empty()
++                                                && self.mouse_down_listeners.is_empty()
++                                                && self.mouse_up_listeners.is_empty())
++                                        {
++                                            let name = (
++                                                self.debug_selector.clone(),
++                                                global_id.cloned(),
++                                            );
++                                            window.next_frame.drawn_names.insert(hitbox.id, name);
++                                        }
+                                         if let Some(hitbox) = hitbox {
+                                             #[cfg(debug_assertions)]
+                                             self.paint_debug_info(
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -1039,6 +1039,9 @@
+ }
+ 
+ pub(crate) struct Frame {
++    /// What the page calls the controls of this frame: selector, then id.
++    #[cfg(target_family = "wasm")]
++    pub(crate) drawn_names: FxHashMap<HitboxId, (Option<String>, Option<GlobalElementId>)>,
+     pub(crate) focus: Option<FocusId>,
+     pub(crate) window_active: bool,
+     pub(crate) element_states: FxHashMap<(GlobalElementId, TypeId), ElementStateBox>,
+@@ -1095,6 +1098,8 @@
+ 
+     pub(crate) fn new(dispatch_tree: DispatchTree) -> Self {
+         Frame {
++            #[cfg(target_family = "wasm")]
++            drawn_names: FxHashMap::default(),
+             focus: None,
+             window_active: false,
+             element_states: FxHashMap::default(),
+@@ -1124,6 +1129,8 @@
+     }
+ 
+     pub(crate) fn clear(&mut self) {
++        #[cfg(target_family = "wasm")]
++        self.drawn_names.clear();
+         self.element_states.clear();
+         self.accessed_element_states.clear();
+         self.mouse_listeners.clear();
+@@ -3098,6 +3105,20 @@
+         self.platform_window.bounds()
+     }
+ 
++    /// The name of the control a press at `position` reaches in the last drawn
++    /// frame: the `debug_selector` of the first element that takes presses or
++    /// clicks there, else the last part of its id.
++    #[cfg(target_family = "wasm")]
++    pub fn drawn_name_at(&self, position: Point<Pixels>) -> Option<String> {
++        let mut hits = self.rendered_frame.hit_test(position);
++        hits.ids.truncate(hits.hover_hitbox_count);
++        hits.ids.iter().find_map(|hit| {
++            let (selector, id) = self.rendered_frame.drawn_names.get(hit)?;
++            let id = || id.as_ref()?.last().map(ToString::to_string);
++            selector.clone().or_else(id)
++        })
++    }
++
+     /// Returns the regions of this window obscured by system UI and the keyboard.
+     pub fn insets(&self) -> WindowInsets {
+         self.platform_window.insets()
+@@ -4257,6 +4278,15 @@
+     }
+ 
+     pub(crate) fn reuse_prepaint(&mut self, range: Range<PrepaintStateIndex>) {
++        // A cached view keeps its hitbox ids, and its paint does not run again.
++        #[cfg(target_family = "wasm")]
++        for hitbox in &self.rendered_frame.hitboxes
++            [range.start.hitboxes_index..range.end.hitboxes_index]
++        {
++            if let Some(name) = self.rendered_frame.drawn_names.get(&hitbox.id) {
++                self.next_frame.drawn_names.insert(hitbox.id, name.clone());
++            }
++        }
+         self.next_frame.hitboxes.extend(
+             self.rendered_frame.hitboxes[range.start.hitboxes_index..range.end.hitboxes_index]
+                 .iter()

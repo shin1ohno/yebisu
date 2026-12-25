@@ -10,6 +10,22 @@ pub(crate) struct UiContext {
     pub sidebar_forced: bool,
 }
 
+/// The agents' commands follow the shown terminal, not the host: one the
+/// pad has no answer for is not listed.
+fn apply_agents(rows: &mut Vec<Action>, state: &Actions) {
+    rows.retain(|row| match row.info.command {
+        Command::AgentNumber(number) => state.agents.answers(number),
+        _ => true,
+    });
+    for row in rows {
+        if let Some(reason) = state.agents.unavailable(row.info.command) {
+            row.available = false;
+            row.reason = Some(reason.to_string());
+            row.unavailable_reason = Some(reason);
+        }
+    }
+}
+
 pub(crate) fn apply_context(rows: &mut [Action], context: UiContext) {
     for row in rows {
         let reason = if !context.focused {
@@ -33,6 +49,7 @@ pub(crate) fn command_rows(
     context: UiContext,
 ) -> Vec<Action> {
     let mut rows = super::catalog_effective(terminal, state, context.focused);
+    apply_agents(&mut rows, state);
     apply_context(&mut rows, context);
     rows
 }
@@ -43,6 +60,7 @@ pub(crate) fn key_rows(
     context: UiContext,
 ) -> Vec<Action> {
     let mut rows = super::catalog_for_keys(terminal, state, context.focused);
+    apply_agents(&mut rows, state);
     apply_context(&mut rows, context);
     rows
 }

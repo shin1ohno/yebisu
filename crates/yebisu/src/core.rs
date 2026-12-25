@@ -1,4 +1,5 @@
 //! Herdr 2 workspace. Each connection owns an immutable mailbox and bounded FIFO.
+pub(crate) mod ask;
 mod attach;
 #[cfg(test)]
 mod attach_tests;
@@ -90,6 +91,7 @@ pub(crate) mod status;
 #[cfg(all(test, unix))]
 mod stop_guard_tests;
 mod store;
+pub(crate) mod tail;
 #[cfg(test)]
 mod tests;
 // The dial: ET or SSH (E2a).
@@ -390,6 +392,9 @@ pub(crate) struct Session {
     stop: Arc<AtomicBool>,
     /// Herdr 2's terminal statuses for the sidebar (`status::StatusPoll`).
     statuses: status::StatusMailbox,
+    /// What the waiting agents ask (`ask.rs`).
+    asks: ask::Asks,
+    inbox: Arc<Mutex<Live>>,
     host: String,
     name: String,
     sessions: SessionList,
@@ -544,6 +549,8 @@ impl Session {
         let stopped = stop.clone();
         let statuses = status::StatusMailbox::default();
         let mailbox = statuses.clone();
+        let asks = ask::Asks::default();
+        let read_asks = asks.clone();
         let connection = liveness::Connection::default();
         let dialed_connection = connection.clone();
         let retire_host = host.clone();
@@ -582,6 +589,17 @@ impl Session {
                     // (stopped, joined within status::JOIN_BOUND) when the
                     // worker returns.
                     let period = poll.period;
+                    if crate::shell::design::current().reads_questions()
+                        && let Err(error) = ask::start(
+                            backend.clone(),
+                            read_asks,
+                            mailbox.clone(),
+                            shared.clone(),
+                            stopped.clone(),
+                        )
+                    {
+                        tracing::warn!(%error, "Herdr 2 questions");
+                    }
                     let _statuses = poll.listing(&backend, &mailbox).and_then(|list| {
                         status::StatusPoll::start(
                             list,
@@ -677,6 +695,8 @@ impl Session {
             input_epoch,
             stop,
             statuses,
+            asks,
+            inbox,
             host,
             name,
             sessions,

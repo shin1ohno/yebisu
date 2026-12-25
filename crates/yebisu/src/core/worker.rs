@@ -697,7 +697,11 @@ pub(super) fn run(
                 }
             }
         }
-        if let Some(saved) = active_layout(&workspace) {
+        // Composing the whole screen only to name the paste destination is the
+        // dearest part of a pass, so it waits for an upload that needs it.
+        if uploads.waiting()
+            && let Some(saved) = active_layout(&workspace)
+        {
             let current = screen::publish(
                 &active.screens,
                 saved,

@@ -12,6 +12,8 @@ use crate::{
     },
     shell::{
         ChromeState,
+        attention::counted,
+        design,
         fit::{docked_keyboard_height, ime_keyboard},
         key_band::ROW_HEIGHT,
         sidebar::icons::Icon,
@@ -102,6 +104,11 @@ impl Smoke {
             safe.left.into(),
             safe.right.into(),
         ))
+    }
+
+    /// The drawer or the tab list covers the terminal.
+    pub(in crate::shell) fn compact_panel_open(&self) -> bool {
+        self.shell.single_pane.compact.panel.is_some()
     }
 
     pub(super) fn sync_compact_panels(&mut self, window: &Window) {
@@ -200,6 +207,14 @@ impl Smoke {
         };
         let overflow = self.render_overflow_menu_at(Some(TOP_BAR + RULE), cx);
         let pane_controls = self.render_pane_controls(window, cx);
+        let title = self.render_pane_title(geometry.width, cx);
+        let waiting = self.render_waiting_list(geometry.width, cx);
+        let room = match geometry.fit(pager.is_some(), self.find.is_some()) {
+            TerminalFit::Fits(rect) => rect.height,
+            TerminalFit::TooSmall(small) => small.available.height,
+        };
+        let pad = self.render_answer_pad(geometry.width, room, cx);
+        let digest = self.render_digest((0., 0.), window, cx);
         div()
             .id("shell-compact-frame")
             .debug_selector(|| "shell-compact-frame".into())
@@ -216,8 +231,12 @@ impl Smoke {
                     .size_full()
                     .flex()
                     .flex_col()
+                    .when(design::current().remembers_agents(), |frame| {
+                        frame.capture_any_mouse_down(cx.listener(|this, _, _, _| this.owner_acts()))
+                    })
                     .child(bar)
                     .child(rule())
+                    .children(title)
                     .children(pager.map(|pager| pager.render(cx)))
                     .children(self.render_find_bar(cx))
                     .child(
@@ -231,21 +250,29 @@ impl Smoke {
                             .child(body)
                             .children(self.render_edit_bar(cx))
                             .children(pane_controls)
-                            .children(self.render_url_card(window, cx)),
+                            .children(self.render_stale_notice(cx))
+                            .children(self.render_url_card(window, cx))
+                            .children(self.render_waiting_inbox(geometry.width, cx))
+                            .children(waiting),
                     )
+                    .children(pad)
                     .children(self.render_qa_strip(cx))
+                    .children(self.render_digest_next(cx))
+                    .children(self.render_waiting_dock(geometry.width, cx))
+                    .children(self.render_next_bar(cx))
                     .child(rule())
                     .child(status)
                     .child(self.render_compact_keys(cx))
                     .children(panel)
                     .children(self.render_overflow_backdrop(cx))
-                    .children(overflow),
+                    .children(overflow)
+                    .children(digest),
             )
             .into_any_element()
     }
 
     fn render_compact_header(
-        &self,
+        &mut self,
         leading: f32,
         trailing: f32,
         cx: &mut Context<Self>,
@@ -266,6 +293,9 @@ impl Smoke {
                 crate::shell::sidebar_status::from_agent_status(tab.agent_status).dot_color()
             });
         let sidebar_open = self.shell.single_pane.compact.panel == Some(Panel::Sidebar);
+        let waiting = design::current().counts.then(|| self.waiting_number());
+        let menu = if sidebar_open { "Close menu" } else { "Menu" };
+        let badge = self.render_menu_badge();
         let tabs_open = self.shell.single_pane.compact.panel == Some(Panel::Tabs);
         div()
             .id("shell-compact-top-bar")
@@ -281,11 +311,7 @@ impl Smoke {
             .bg(rgb(color::SURFACE))
             .child(
                 Icon::Collapse
-                    .button(
-                        "shell-compact-menu",
-                        if sidebar_open { "Close menu" } else { "Menu" },
-                        true,
-                    )
+                    .button("shell-compact-menu", counted(menu, waiting), true)
                     .aria_expanded(sidebar_open)
                     .relative()
                     .children(crate::qa_ax::mark(
@@ -293,8 +319,13 @@ impl Smoke {
                         "Compact menu",
                     ))
                     .when(sidebar_open, |button| button.bg(rgb(color::RAISED)))
-                    .on_click(cx.listener(|this, _, _, cx| {
+                    .children(badge)
+                    .on_click(cx.listener(|this, _, window, cx| {
                         this.toggle_compact_panel(Panel::Sidebar);
+                        if this.sidebar_has_cards() {
+                            // The cards need the room more than the keys.
+                            window.dismiss_virtual_keyboard();
+                        }
                         cx.notify();
                     })),
             )
@@ -337,6 +368,8 @@ impl Smoke {
                         }
                     })),
             )
+            .children(self.digest_button(cx))
+            .children(self.finder_button(cx))
             .child(
                 div()
                     .id("shell-compact-more-actions")
@@ -401,8 +434,16 @@ impl Smoke {
 
     fn toggle_compact_panel(&mut self, panel: Panel) {
         self.shell.frame.overflow_open = false;
+        if self.inbox_covers_terminal() {
+            self.shell.attention.dismiss();
+        }
         let state = &mut self.shell.single_pane.compact;
         state.panel = (state.panel != Some(panel)).then_some(panel);
+    }
+
+    /// The drawer and the tab list make room for what a tap in them opened.
+    pub(in crate::shell) fn close_compact_panel(&mut self) {
+        self.shell.single_pane.compact.panel = None;
     }
 
     fn dismiss_compact_panel(

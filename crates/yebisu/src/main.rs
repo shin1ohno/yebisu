@@ -251,3 +251,7 @@ mod shell;
     all(target_os = "ios", target_abi = "sim", feature = "test-support")
 ))]
 mod offline_doc_qa;
+
+// The UX lab: the complete app without a display (docs/ux-lab.md).
+#[cfg(all(test, ux_lab))]
+mod ux_lab;

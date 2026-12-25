@@ -1,0 +1,35 @@
+<!doctype html><html lang="ja"><meta charset="utf-8"><title>yebisu</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<style>html,body{margin:0;height:100%;overflow:hidden;background:#101419;touch-action:none;overscroll-behavior:none}</style>
+<body><script type="module">
+// The complete yebisu app in this frame. The page above sends a design and a
+// fleet; this frame reports progress, touches and what reached the agents.
+const tell = message => parent.postMessage({ yebisu: true, ...message }, '*');
+addEventListener('error', e => tell({ type: 'error', message: String(e.message || e) }));
+addEventListener('unhandledrejection', e => tell({ type: 'error', message: String(e.reason?.message || e.reason) }));
+// A touch is told with when and where the finger came down, and on which control.
+// Of a key only the moment is told, never which one.
+const now = () => performance.timeOrigin + performance.now();
+let down = null, wheel = 0, nameAt = () => '';
+const place = e => { let name = ''; try { name = nameAt(e.clientX, e.clientY); } catch {} return { at: now(), x: e.clientX, y: e.clientY, name }; };
+addEventListener('pointerdown', e => { if (e.isPrimary) down = place(e); }, true);
+addEventListener('pointerup', e => {
+  if (!e.isPrimary || !down) return;
+  const far = Math.hypot(e.clientX - down.x, e.clientY - down.y) > 10;
+  tell({ type: 'touch', kind: far ? 'scroll' : 'tap', ...down }); down = null;
+}, true);
+addEventListener('pointercancel', () => down = null, true);
+addEventListener('wheel', e => { if (now() - wheel > 300) tell({ type: 'touch', kind: 'scroll', ...place(e) }); wheel = now(); }, { capture: true, passive: true });
+addEventListener('keydown', e => { if (!e.repeat && !['Shift', 'Control', 'Alt', 'Meta', 'CapsLock'].includes(e.key)) tell({ type: 'touch', kind: 'key', at: now() }); }, true);
+addEventListener('message', async ({ data }) => {
+  if (!data?.yebisuStart) return;
+  const { design, fleet, fonts, code } = data;
+  globalThis.lab = {
+    font: i => fonts[i] && new Uint8Array(fonts[i]), design: () => design ? JSON.stringify(design) : undefined, fleet: () => JSON.stringify(fleet),
+    webgl: () => false, note: () => {}, ready: () => tell({ type: 'ready' }), connected: () => tell({ type: 'connected' }), controls: f => nameAt = f, log: (s, clock) => tell({ type: 'log', entries: JSON.parse(s), zero: now() - clock * 1000 }),
+  };
+  const { default: init } = await import('./app/yebisu.js');
+  await init({ module_or_path: code });
+}, { once: true });
+tell({ type: 'hello' });
+</script>

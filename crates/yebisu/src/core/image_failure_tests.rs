@@ -53,6 +53,8 @@ fn queue_full_and_dropped_reply_release_ui_slot(cx: &mut TestAppContext) {
                 input_epoch: Arc::new(AtomicU64::new(0)),
                 stop: Arc::new(AtomicBool::new(false)),
                 statuses: Default::default(),
+                asks: Default::default(),
+                inbox: Default::default(),
                 host: this.terminal.reconnect.target.clone(),
                 name: "default".to_owned(),
                 sessions: Default::default(),

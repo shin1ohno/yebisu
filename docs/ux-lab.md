@@ -1,0 +1,468 @@
+# UX lab: measured designs of the complete app
+
+The lab runs the complete yebisu app on Linux without a display, against a
+simulated fleet of 50 agents, in simulated time, and lets simulated users carry
+out fixed supervising tasks on many designs. It exists to choose which designs
+to refine, and to give every later UI change a before/after report in taps,
+time, errors and missed agents.
+
+**Simulated scores choose; they are never the result.** The result is the
+owner's own time, taps and mistakes on a real iPad, old build against winner.
+
+## What is real and what is modelled
+
+| Part | In the lab |
+|---|---|
+| Views, layout, hit testing, gestures, input path, Herdr 2 client, connection worker (8 ms), status poll (1 s), UI poll (33 ms), document sync | the app's own code, unchanged |
+| Pixels | GPUI's own renderer on software Vulkan |
+| Terminal font | the app's own SauceCodePro files |
+| UI font, Japanese font | **stand-ins**: Inter for SF, Noto Sans CJK JP for Hiragino. Apple's fonts may not be used here |
+| Time | a virtual clock under every thread (`scripts/ux-lab/virtual_clock.c`): waits keep their length and cost no real time; the same seed gives the same run |
+| Hosts and agents | simulated at the socket: herdr-core's framing and documents, invented content |
+| Software keyboard, its row of keys, IME, edit menu, search panel | UIKit on the iPad, so **modelled** (`ux_lab/hands.rs`) and labelled so in every report |
+| The person | modelled from public timing data until the owner's recordings arrive (`ux_lab/person/`) |
+
+Nothing here proves real IME, hardware keyboard or VoiceOver behaviour
+(AGENTS.md says the same of the Simulator).
+
+## Parts
+
+```
+scripts/ux-lab/lab.py            build a lab from the working tree or any commit; run it
+scripts/ux-lab/virtual_clock.c   simulated time for every thread
+scripts/ux-lab/gpui-lab.patch    exposes what a frame drew; behaviour unchanged
+scripts/ux-lab/tournament.py     a night, or two commits compared: the commands
+  genome.py space.json designs/  what a design is, its values, the written-down ones
+  jobs.py night.py               lab processes; rounds, shards, ranking
+  stats.py report.py             bounds, veto, effects; Markdown and JSON
+scripts/ux-lab/web/              the same app in a browser; the comparison page
+scripts/ux-lab/fit.py            the person fitted to the owner, from runs and timings
+  fitting.py foretell.py         the most likely numbers; how well they foretell unseen runs
+  gaps.py gaps.json              what happens between two touches
+  recording.py watching.py       timings out of a screen recording, on the owner's machine
+  touching.py                    which changes of the picture were touches
+  owners.py                      made-up owners and films, to test the above
+scripts/ux-lab/sealed.py         tasks no designer has seen: totals only, five runs
+  jail.py submission.py vault.py the room, the lines to read, the private folder
+  situations.py example_…py      how a private set is written (both public)
+.github/workflows/ux-lab.yml     the night on 20 machines; before/after on a pull request
+crates/yebisu/src/ux_lab/        compiled only with cfg(ux_lab)
+  fleet.rs agent.rs face.rs      agents on a plan, their keys and their looks
+  world.rs host.rs               the machines and the log; a machine on a socket
+  screen.rs sight.rs hands.rs    launch and pictures; what is visible; touch and keys
+  search_view.rs                 stand-in for UIKit's search panel
+  web.rs                         the browser's entry, compiled only there
+  person/                        timing, noticing, reading, slips, decisions
+  tasks/                         fleets from a seed, tasks, one run, its score
+  trace.rs                       the touches of a run, and its film
+  catchup.rs                     checks of the summary, the finder and lost hosts
+crates/yebisu/src/shell/design.rs   the switchable design; default = today's app
+```
+
+### Rules for every part
+
+1. A commit without the lab (2c5fd08) is built with the same lab files. No task,
+   person or score may know which design it is looking at.
+2. The person learns about the world only through `Look` (what is drawn) and what
+   the person already did. Ground truth (`World`) is for scoring only.
+3. A practised user knows what a control *does* from its name (`Knows` table in
+   `person/knows.rs`) but must first *see* it: found by eye at a cost, large and
+   clear enough, not covered. A design that hides or shrinks something pays.
+4. Every touch lands with a finger's scatter and is hit-tested by the app itself.
+   Misses, wrong rows and rows that moved are the app's own reaction, not a formula.
+5. All randomness comes from the run's seed; designs in one comparison share seeds.
+
+### Records
+
+One run = one design x task x device x person x seed, one JSON line:
+
+```json
+{"design":"…","task":"clear-ten","device":"pro13","person":"desk_expert","seed":7,
+ "done":true,"seconds":41.2,"idle_seconds":0,"taps":21,"keys":10,"scrolls":2,
+ "errors":{"wrong_answer":0,"wrong_agent":0,"stray_keys":0,"dead_taps":1,"wrong_taps":0},
+ "missed":0,"notice_seconds":[3.1],"answer_seconds":[4.0],
+ "steps":[["look",0.4],["tap",0.6]]}
+```
+
+`YEBISU_UX_JOBS` names a file with one job per line, `{design, task, device,
+person, seed}` and, when wanted, `name` (what the record calls the design),
+`pictures` (a folder for the first and the last screen), `person_file` (below),
+`touches` (adds every touch and step to the record) and `film` (`trace.rs`). Each job gets an app
+of its own and prints one line `RECORD {..}`; a job that breaks prints a record
+with `error` and ends the process.
+
+- `done`: the world is as the goal wants it. A wrong answer ends its question
+  too, so it counts here and is told in `errors`.
+- `idle_seconds`: the part of `seconds` before the first question could be
+  answered (nobody had asked, or the host was away). No design can shorten it.
+- `answer_seconds`: from each question, or the start of the task, to its right
+  answer. `notice_seconds` is what the person says; this is the fleet's log.
+- `missed`: questions open for ten seconds or more at the end that the person
+  neither answered nor noticed; after a catch-up, agents missing from the
+  report or with a wrong state in it.
+
+`taps` are touches on the glass outside the software keyboard; `keys` are touches
+on the software keyboard or its row and presses of a hardware key. Both are
+reported; the goal counts taps + software keys together, because both are taps
+to the owner. An error is anything that reached the wrong agent, a wrong answer,
+input nobody asked for, or a waiting agent left unnoticed at the end.
+
+### Tasks
+
+Every fleet has five hosts, two to four spaces each, 50 agents (Claude Code,
+Codex, Gemini) and five shells, with invented names that resemble each other,
+in English and Japanese. The same seed gives the same fleet.
+
+| Task | What the owner is given | Done when |
+|---|---|---|
+| `notice-one` | reads one agent; 5 to 45 s later another one asks | it is answered |
+| `clear-ten` | ten wait on at least four hosts, every kind of question; three more begin | ten are answered |
+| `morning` | 7 wait, 5 failed, 14 finished since last night | the report is given |
+| `find-back` | two half-remembered words of one title | it was shown, and the first terminal is again |
+| `compare` | two agents of one tab | both were shown at once, one alone at the end, no new terminal left |
+| `start-agent` | a host and a program | it runs in a new space there |
+| `prompt-ja` | a long Japanese prompt, a screenshot on the clipboard | the named agent got both |
+| `copy-line` | an identifier in an agent's output | its line is on the clipboard |
+| `open-link` | part of an address in an agent's output | the app opened it |
+| `recover` | the shown host goes away for 8 to 20 s; an agent asks meanwhile | it is answered |
+
+Two agents of `clear-ten` ask for the same command in two folders, right in one
+and wrong in the other. The status report has the words the real integrations
+send, which seldom hold the command, so a design has to show the terminal's.
+
+### Score
+
+For each task the ratio of a design to 2c5fd08 on the same seeds: geometric mean
+of time and of taps, difference of error rates. Tasks weigh as `tasks/weights`
+says (the daily chain notice-read-answer weighs most). A design with more errors
+or more missed agents than 2c5fd08 (one-sided 90 % bound) is out whatever its time.
+
+### Bad designs that must lose
+
+`hidden-waiting` (waiting agents get no mark) and `tiny-targets` (14 pt buttons)
+are in every tournament. If either is not clearly worse than 2c5fd08, the night's
+ranking is void: the simulated user is not failing the way a person fails.
+
+## A night
+
+```
+lab.py build --fast --name after; lab.py build --fast --name before --commit 2c5fd08
+tournament.py night --lab W/after --baseline-lab W/before --folder F --designs 1000 --minutes 60
+tournament.py compare --before-lab W/a --after-lab W/b --before REV --after REV --folder F
+```
+
+| Round | Designs | Settings (task x device x person x seed) |
+|---|---|---|
+| 1 | 1,000 and more: today's app, `designs/*.json`, last night's best with changes and mixtures, random ones | 2 tasks x 2 devices, 4 seeds |
+| 2, 3 | the best quarter, then the best sixteenth | every task on 2, then 6 new seeds; device and person rotate |
+| 4 | 12 finalists, today's app, the controls, and the best one without each of its fields | every task on 24 seeds no ranking ever used; the best one and today's app on 48 more |
+
+- A design is the fields that differ from `Design::default()`; its id is a hash
+  of them. The lab is asked for its fields and refuses what it does not know:
+  a switch needs no entry in `space.json`, a number or a choice does.
+- Time is `seconds` less `idle_seconds`, the part of a run in which no agent
+  waited yet and there was nothing to do. A record without it counts whole.
+- Ranking: half the way to a third of the time, half the way to half the taps
+  (both in logs; what goes beyond a goal counts a quarter), less 2 for each
+  error and each missed agent more per run.
+- Bounds are one-sided 90 %, from a bootstrap over whole seeds, widened for few
+  seeds. Errors and missed agents share the 10 % risk of the veto; the rank
+  rounds take a design out only at 99 %. "No more errors" means: at most 0.05 more
+  a run, by the upper bound.
+- Only the first of the ranking can be proposed, and only when the fresh seeds
+  show it better than 2c5fd08 and than today's app. The other finalists start
+  the next night.
+- A run that crashes, stands still or does not reach its goal counts as three
+  times the baseline and as an error. A run the time did not allow counts as
+  not run, and the report says how many.
+- The ranking is also void when a run gives another record on its second try, or
+  when the simulated user fails half of the baseline's runs.
+
+## Sealed runs
+
+A second set of fleets, tasks and seeds is held by a separate session and is
+never in this repository. That session builds the submitted commit itself, runs
+it and 2c5fd08 on its own tasks, and gives back totals. A design that wins here
+but not there (its verdict is neither "better" nor "the goal is shown") is out: it
+learnt the open tasks and not the work.
+
+```
+sealed.py make --folder P --situations P.py --lab-from REV    the set, and 2c5fd08's runs on it
+sealed.py seal --folder P --to FILE --key K --new-key         a copy for outside the container
+sealed.py run  --folder P --commit REV --design JSON --last HASH
+sealed.py log  --folder P
+sealed.py open --from FILE --folder P --key K                 back from the copy
+```
+
+### How the separate session works
+
+1. It checks out the commit whose lab it trusts and stays on it; `git fetch` alone
+   brings the submissions. It needs root on Linux on x86_64 (`sudo python3 -I -B
+   scripts/ux-lab/tests/room.py` says whether the room of `jail.py` holds there), the
+   crates in Cargo's cache (`cargo fetch` in the checkout; a submission with other
+   crates does not build until it fetched those too), and `YEBISU_UX_WORK` of its own.
+2. It writes a situations file outside every repository: at least 12 kinds, each a
+   function that takes a fleet of the lab (from a seed nobody knows) and changes it
+   with `situations.py`. `example_situations.py` shows the form with 14 kinds; it is
+   public, so a set made from it is worthless and `make` wants `--throwaway` for it.
+   Hosts, times, questions, words, goals, devices and persons are data: another
+   mix of situations needs no change in Rust.
+3. `make` writes 20 fleets of each kind (`--seeds`, 5 at least), runs 2c5fd08 on all of
+   them with two people each (`--people`), and shows this session alone how the simulated
+   user copes and how many of the words are public. The line it prints may be published:
+   `commitment` fixes the set and tells nothing of it. A run took 18 s of one core, so
+   the 480 runs of 12 kinds take about 40 min on four free cores, once for 2c5fd08 and
+   once for each submission. Fewer do not answer the question: with the error rates of
+   the public example, "no more errors" is shown for a design that makes just as many
+   as 2c5fd08 in 8 % of resamplings with 70 runs, 22 % with 140, 40 % with 280 and
+   72 % with 560.
+4. It seals the folder after `make` and after every run, and stores file and key in
+   two places outside the container (AES-256 by openssl, with a MAC).
+5. It runs what it is given and passes on standard output, nothing else.
+
+### What an answer holds
+
+Time and touches against 2c5fd08 as ratios with bounds (`stats.py`: one-sided
+90 %, whole seeds drawn), errors and missed agents a run on both sides, all with
+two digits and none above 3.0, which means "three or more"; the number of runs, whether each part of the goal is shown (a third of
+the time, half the touches, no more errors within 0.05 a run), a verdict, how
+many of the five runs are used, and the hash of the log. Situations are weighed
+like the open task with their goal, and those of one goal share its weight. The
+bounds are about other fleets and people in *these* kinds of situations; they
+say nothing of kinds nobody wrote.
+
+### Rules the program keeps
+
+- **The lab is the trusted commit's.** Tasks, person, score, GPUI patch, clock,
+  Cargo's configuration and the toolchain come from `--lab-from`, compared by content;
+  the submission gives the product, and that is `PRODUCT` in `lab.py`: `crates/`, `assets/`,
+  the two Cargo files and what the sources take in from elsewhere, byte for byte as Git
+  has them. No other file of it is there when the lab is built, so what decides the build
+  is either the trusted commit's or on the list of `submission.py`. The program refuses to work from
+  any other version of itself. The lab uses a few names of the product (`shell::design`, the app's own
+  controls), so a set gets old: a product that renamed them no longer builds in it.
+- **Five runs in all.** The first record of a submission makes the run count, also
+  when it breaks off afterwards; what ends before (no build, unknown design, 2c5fd08
+  not repeating its records) does not. The same commit and design again gives the
+  old answer. `make --continues OLD` carries the count to a new set.
+- **The log is a chain**: each line has the hash of the line before, the commit, the
+  design's hash, the time and the totals.
+
+### What it protects against, and what not
+
+| Against | How | Not covered |
+|---|---|---|
+| Designs fitted to the open tasks, by plan or by accident | the set is written and drawn elsewhere, five looks, totals with two digits | five answers are still a little to learn from; a set close to the public example is no secret |
+| A submission that reads the set, while it is built or run | it is compiled and run in a room (`jail.py`): no network, no variable of the session, another user without rights, only system folders, crates and its own program to see; tasks come through pipes, so no file of the set exists there | the tasks it is being given are in its own memory; a hole in the kernel |
+| A submission that leaves a note for its next process or run | each room has a file system, processes and a network of its own; what no namespace covers is forbidden by a filter of system calls: keys of the kernel, sockets to the host of a virtual machine, `io_uring`, new user namespaces | programs of one machine can still tell each other something by its load, by locks on system files and by which files are in memory; the last can outlast a room |
+| A submission that prints or sends the set | no network; output is searched for RECORD lines and thrown away; a record that no lab writes (numbers without measure, below zero, no numbers) is a failed run | a submission that makes up its records can choose the eight numbers of its answer: some 60 bits, seven letters, with each run |
+| A submission that brings its own compiler, or a file that rewrites its sources | nothing but `PRODUCT` is taken from it, no attribute of Git is applied, and the trusted commit names the compiler | what `submission.py` lists (`Cargo.toml`, a build script) and the reader lets pass |
+| A made-up record | the lab names each job with a random word for that process; a record without it ends the run as failed | product and lab are **one program**: code that goes through its own memory or replaces standard output can change its record |
+| A submission that behaves differently in the lab | `submission.py` lists every changed line that names the lab, asks for its surroundings, touches files or the network, prints, or goes around the compiler, in every file of Rust and wherever it stands between comments; without `--read` nothing is built | **it can tell that it is in the lab, and that it is in the room.** The list points at the usual ways, it proves nothing; a purpose hidden in ordinary code, or a call to older code that does such things, is found by reading the commit or not at all |
+| A log that was improved afterwards | the chain shows a changed or missing line; `--last` with the hash of the last answer refuses an older copy | the separate session owns its folder: it can write a new chain, or run outside of the program. Only the hashes in earlier answers would show it |
+| A lost container | the sealed copy | runs after the last copy; without the key the set is gone |
+| A changed set | `commitment` covers every file that decides a result | a poor set: whoever writes the situations decides what is asked |
+
+The owner's recordings that are held back lie in `recordings/` of the private
+folder and are sealed with it; no command uses them yet.
+
+## Fitting to the owner
+
+`person/` starts from `ux_lab/person/priors.json` (each value with its source).
+Until the owner has played, every report says "public timing data".
+
+What the owner does. The first line is what counts; the recording is extra:
+
+1. On the iPad used every day, open the published comparison page and play its three tasks twice or more on both designs: ten minutes. There is nothing to send.
+2. For a recording of real work: turn on a Focus, so that no message is filmed, leave trackpad and mouse alone if you can, and start Screen Recording from Control Center with the microphone off.
+3. Open yebisu over the whole screen, work as always for 30 minutes, and stop at the red mark in the status bar.
+4. Send the video to the Mac by AirDrop. It shows terminal text: it goes nowhere else.
+5. On the Mac, once: `brew install ffmpeg uv`. uv brings Python and numpy when a program below needs them.
+6. In a checkout of this repository: `uv run scripts/ux-lab/recording.py VIDEO --out ~/work.json --hold-back 0.25 --sealed ~/held.json`
+7. Read `work.json` (times only) and attach it where you talk with whoever fits the person. Leave `held.json` on the Mac until the keeper of the sealed runs asks for it; nobody else gets it. Delete the video.
+
+Whoever fits the person exports the collection `results` of the page's database
+to a file outside the repository, as JSON or one document a line, and runs
+`uv run scripts/ux-lab/fit.py results.jsonl work.json --out owner.json`. The page
+offers no export of its own, and opened anywhere but at its published address it
+keeps its runs in that browser alone.
+
+**The finger is not in the video.** iPadOS has no switch for it: none was found up to
+iPadOS 27 (December 2026). AssistiveTouch draws only gestures replayed from its
+menu; the pointer of a trackpad is filmed. Only an app can draw its own
+touches, and yebisu does not yet. So `recording.py` infers touches from what only a
+touch does (a list follows the finger, a key turns dark, another terminal is
+shown) and marks each as inferred with how far off it may be. Round marks count
+as fingers only when most of these touches had one under them, and a mark that
+travels while no list follows is a pointer. With a hardware keyboard no key is
+seen, and a tap that changes little is not found.
+
+**What the file cannot tell.** No place is written but the region of the app that
+answered, no change as small as a key can make (5 % of its region, and never less
+than twice the space bar of the small keyboard), no tap whose mark went back at
+once, and of keys typed one after the other only the first and the last. So three
+texts of 5, 7 and 10 letters typed in the same time leave the same file, on a docked
+keyboard and on a floating one over any part of the app (`tests/test_recording.py`).
+How long the typing took is told, and typing that redraws much of the screen with
+every key, as the search does, shows its rhythm.
+
+| File | Holds |
+|---|---|
+| a run of the page | `job`, `which`, `round`, `seconds`, `size`, `touches`: `[ms since the start, tap/key/scroll/asked/answered/answered-wrong, x, y, control or host/agent]`; a list `asked` or `answered` beside it is read too |
+| `round` in it | how many results of this task on this design the page had before, so it counts from 0; the questions are those of `makeFleet(job, round + 1)`. This number from 1 on is the `fleet` of `fit.py` and `gaps.json` |
+| `recording.py` | `touches`, `changes`, `pauses`, `parts`, all described by `--help`; it refuses to write any word that is not on its list |
+| `gaps.json` | what the lab's typical person does between two touches, by kind of gap and fleet, who asks in each fleet, and how many questions were found late: made by `owners.py table`, no real person's data |
+| `owner.json` | `priors.json` with one type, `owner`; a job names it with `"person": "owner", "person_file": "/path/owner.json"`. It describes a person and stays out of the repository |
+
+**Method.** The time between two touches is the sum of what the lab's person
+does in such a gap (`gaps.json`): the app's wait, search and reading, thought,
+noticing, and the finger's way by Fitts. The page asks the same in the same
+round, so the table knows each fleet by itself. A run gets these rows only when
+the agents that asked are the table's; else the rows of any fleet, and `fit.py`
+says so. When `fleets.js` or the code of the simulated person has changed since,
+`fit.py` asks for a new table (`owners.py table`, about 90 runs of a lab built from
+the same commit). It scales five numbers to the person: `a` and `b` of the hand,
+the speed of the eyes, the time of a thought, the time to notice. The public value
+and the published spread between people are the prior (empirical Bayes, the spread
+taken from the studies), so a number moves as far as the runs support and no
+further. Errors
+are heavy-tailed, a share of the gaps may be anything, and each kind of gap may
+differ from the lab's by some 12 %; in real work, which has a scatter of its own,
+by half and more, as nobody knows what was read. The intervals are the curvature
+at the best point. Slips, typing, scrolling and the scatter of the finger stay
+public. After a change of `priors.json` fit again: the file holds all of its
+fields.
+
+**What the fit leaves out, and counts aloud.** A question of `one` whose first touch
+comes 2.5 times later than after noticing was not noticed but found by looking
+around. The same holds for every question of a fleet that nobody in the lab
+noticed: today's design does not show those of fleets 2 and 3 before one
+scrolls, and the lab's person finds them after about a minute. Neither says how
+fast somebody notices; how often one looks around stays a judgement
+(`check_every_s`), because on the page the owner waits for the question and at
+work does not. A question that was there before the page's clock started has no
+noticing in it either: its gap counts from the start, with less trust. Gaps of
+more than 60 seconds are breaks.
+
+**Check.** Each task in turn is left out and foretold by a fit of the others,
+then each fleet. `fit.py` prints two errors beside the public person's: of the
+steps the lab knows, without late questions and breaks, and of the whole seconds
+the page showed. It writes no person file, and ends with 1, unless all left-out
+runs together are foretold better than by the public person and within 50 %, and
+the page's times scatter at most 1.5 times as much as the lab's person's;
+`--unchecked` overrules it. `--judge` tries a finished person file on files no
+fit has seen, the sealed runner's part. `owners.py test` plays made-up owners
+with known numbers:
+
+| 24 made-up owners, 8 runs each (2 rounds of `one` and `ten` on both designs) | Error of the fit | Of the public person |
+|---|---|---|
+| speed of the eyes (log) | 0.13 | 0.25 |
+| time of a thought (log) | 0.24 | 0.37 |
+| time to notice (log) | 0.30 | 0.36 |
+| `a` and `b` of the hand (log) | 0.18, 0.18 | 0.20, 0.19 |
+| steps of a run of `ten`, fitted without `ten` | 7 % (the true numbers: 5 %) | 14 % |
+| steps of a run of `one`, fitted without `one` | 13 % (13 %) | 16 % |
+| whole seconds of a run of `one`, fitted without `one` | 18 % (17 %) | 20 % |
+| seconds in the lab when the person file plays all of it itself, 5 owners | 11 % | 22 % |
+
+The 90 % intervals held the truth in 79 to 96 % of the owners. For `one` the fit
+was better than the public person in only 16 of 24. The program refused 2 of the 24,
+who were close to the public person, and all of 480 sets of 8 or 16 runs whose
+times were drawn at random or shuffled. Of 60 owners drawn from the table instead
+of played in the lab it refused 27, and 19 after 16 runs: being wrong on that side
+only leaves the public person in use. These owners are the lab's own persons, so
+they look around as it does: whether a real owner finds a hidden question after a
+minute too, and how well whole seconds of `one` are foretold then, is not known.
+The page hardly shows the hand: a gap of seconds holds less
+than half a second of finger. A recording of real work alone teaches these
+numbers next to nothing, however long, because it does not say what was read; its
+use is to show how real days look and to be the sealed runner's share.
+
+`recording.py` on films of the lab (four runs, 4.5 minutes, 61 touches: 30 taps
+and scrolls and 21 keys on today's design, 10 answers on cards):
+
+| | Found | Not found | Too many |
+|---|---|---|---|
+| today's design, finger not drawn | 48 of 51, within 75 ms | 3 taps that changed nothing | none |
+| today's design, finger drawn | 48 of 51, within 33 ms | the same 3 | none |
+| cards, finger drawn or not | 1 of 10, as a scroll | 9: no answer on a card is found as a tap | none |
+| today's design, a pointer that comes and goes 1 to 6 times, or presses every tap | 22 of 24 | 2 taps that changed nothing | none |
+
+The pointer and the keyboards of these tests are drawings. No real iPad video, and
+no real pointer, has been read yet.
+
+## Contract between tasks, person and screen
+
+- `ux_lab/goal.rs` holds what a person sets out to do (`Goal`), what the person
+  believes at the end and did on the way (`Outcome`).
+- `tasks/` makes a fleet and a `Goal` from a task's name and a seed, scores the
+  `Outcome` against the fleet's own log, and writes the record.
+- `Meant::after_reading` are words as the terminal shows them, each in one row
+  from 54 columns on. Compare them without spaces: the terminal sets Japanese
+  characters apart, and Japanese beside Latin letters is read as two texts.
+- `mind/` pursues a `Goal` through `Screen` alone:
+  `pursue(&mut Screen, &mut Person, &Goal, limit: f64) -> Outcome`.
+- `person/` knows how long acts take and how they fail; it knows no goal.
+
+## Designs of the waiting list
+
+`shell/attention/` draws the agents that wait. A design chooses with these
+fields of `shell/design.rs`; the others are described there.
+
+| Field | Choice |
+|---|---|
+| `inbox` | `none`, `sidebar` (top of the list), `main` (over the terminal), `dock` (one at a time under it) |
+| `card` | `full`, `two_lines`, `one_line` |
+| `labels`, `stacked_buttons`, `first_wider` | the words and places of the answers |
+| `guard_ms`, `undo_ms`, `linger_ms`, `leave_at_once` | when a tap counts, when it is typed, when its card goes |
+| `agents_first`, `oldest_first`, `by_need`, `host_list`, `ask_on_row` | the sidebar and the rail |
+| `next_bar`, `counts` | who is next, and how many, at every width |
+
+These hold for every design, so no score can buy them away: an answer is typed
+only into the question it was read with; a card that has just moved or changed
+takes no tap; nothing moves under a finger; an answer that outlives its question
+says so on its button. `cut_answers` alone switches a rule off, to measure what
+it costs: answers stand only beside a question the card shows whole.
+
+`lab.py build --tests` keeps the app's own tests in the lab's program; run it
+without the virtual clock. `ux_lab/cards.rs` tests the cards against hosts.
+
+## In a browser
+
+The complete app also runs as WebAssembly in a page, with the same simulated
+fleet in the same module, so that the owner can try two designs on an iPad.
+
+```
+export YEBISU_UX_WORK=/somewhere/with/10/GB  NODE_PATH=$(npm root -g)
+W=$YEBISU_UX_WORK/web
+python3 scripts/ux-lab/web/build.py --name web [--commit REV] [--quick] --out $W/app
+python3 scripts/ux-lab/web/site.py --app $W/app --out $W/site
+node scripts/ux-lab/web/tools/posters.js $W/site        # the page's two pictures
+node scripts/ux-lab/web/tools/tour.js $W/site $W/tour chromium new
+node scripts/ux-lab/web/tools/play.js $W/site $W/play    # every task on both designs
+node scripts/ux-lab/web/tools/stacks.js $W/site $W/link  # is link.py's list right?
+```
+
+Each finished task leaves one document in `results`: seconds, taps, mistakes,
+and in `touches` at most 400 entries `[ms since the start, kind, x, y, name]`
+(`cut` counts the rest). `tap`, `key` and `scroll` say when and where, in points
+of the app, the finger came down and which control it hit, named as
+`Screen::control_at` names it; a key never says which one. `asked`, `answered`
+and `answered-wrong` carry `host/agent` as the name. They are
+meant for the fitting above, before any recording of the screen exists.
+
+- `tree.py` turns a copy of the app into the browser tree. `cfg(ux_web)` joins
+  the predicates that already let host tests build the app's code. Rules do
+  that, and the few edits stop the build when they no longer fit.
+- `parts.py` prepares patched copies of std, GPUI's browser platform,
+  herdr-gpui and alacritty_terminal at the versions the app pins
+  (`web/NOTICE.md`), and downloads wasm-bindgen and Binaryen by sha256.
+- The app blocks real threads; a page has one. The patched std makes every
+  thread a coroutine that Asyncify can take off its stack while it waits.
+- `link.py` leaves drawing code out of Asyncify, or the file is too large. That
+  list is judged by name, and a wrong entry corrupts memory without a message.
+  Run `tools/stacks.js` after changes to threads or to the list.
+- Different from the iPad: UIKit's parts are missing or stand-ins (search panel,
+  edit menu, key row, rename field), Inter stands in for SF, and the browser
+  has its own keyboard. The page is for trying a design, not for IME, hardware
+  keyboards or final times.

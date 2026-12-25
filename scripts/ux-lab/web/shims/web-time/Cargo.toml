@@ -1,0 +1,6 @@
+[package]
+name = "web-time"
+version = "1.1.0"
+edition = "2024"
+[features]
+serde = []
