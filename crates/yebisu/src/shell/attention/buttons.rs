@@ -40,11 +40,15 @@ enum Inline {
 }
 
 /// Which buttons fit, and the points they leave for the words.
-fn inline(choices: &[Choice], labels: &[String], (room, size): (f32, f32)) -> (Inline, f32) {
+fn inline(
+    choices: &[Choice],
+    labels: &[String],
+    (room, size, least): (f32, f32, f32),
+) -> (Inline, f32) {
     let needed = |index: usize| {
         let around = 2. * (metric::INLINE_GAP + metric::LINE);
         let words = label::width(&labels[index], size) + around;
-        words.max(metric::TOUCH) + metric::TIGHT_GAP
+        words.max(least) + metric::TIGHT_GAP
     };
     let room = room - WORDS;
     let all = (0..labels.len()).map(needed).sum::<f32>();
@@ -166,6 +170,11 @@ impl Smoke {
             let undo = self.undo(card, key, design, cx).max_w(px(room - WORDS));
             return (WORDS, vec![undo.into_any_element()]);
         }
+        // Over the keyboard the line is all there is: its answers are wider.
+        let least = match design.question_form {
+            QuestionForm::Whole => metric::TOUCH,
+            QuestionForm::Facts => 1.5 * metric::TOUCH,
+        };
         let labels = match design.labels {
             Labels::Verb if verbs::known(&card.to) => label::verbs(choices),
             _ => label::labels(choices, true),
@@ -178,13 +187,13 @@ impl Smoke {
                     button
                         .flex_none()
                         .justify_center()
-                        .min_w(px(metric::TOUCH))
+                        .min_w(px(least))
                         .into_any_element()
                 })
                 .collect()
         };
         let all: Vec<usize> = (0..choices.len()).collect();
-        let (fits, words) = inline(choices, &labels, (room, facts::button(design)));
+        let (fits, words) = inline(choices, &labels, (room, facts::button(design), least));
         let cut = !design.cut_answers && dense(&card.to, facts::small(design), words).1;
         match if cut { Inline::None } else { fits } {
             Inline::All => (words, buttons(&all, cx)),

@@ -407,14 +407,14 @@ impl Smoke {
                             .flex()
                             .items_center()
                             .gap(px(metric::TIGHT_GAP))
-                            .children(super::facts::marked(to))
                             .child(
                                 div()
                                     .min_w_0()
                                     .truncate()
                                     .font_weight(weight::BOLD)
                                     .child(to.line.shown.clone()),
-                            ),
+                            )
+                            .children(super::facts::marked(to)),
                     )
                     .child(
                         div()
