@@ -154,9 +154,11 @@ impl Machine {
 
     /// Moves every agent to `now` and hands their output to the viewers.
     fn advance(&mut self, now: f64) {
-        for address in self.order.clone() {
-            self.work(&address, |agent, news| agent.advance(now, news));
+        let order = std::mem::take(&mut self.order);
+        for address in &order {
+            self.work(address, |agent, news| agent.advance(now, news));
         }
+        self.order = order;
     }
 
     fn work<R>(
