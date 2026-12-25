@@ -4,8 +4,9 @@
 //! `history_transport` counts it. Nothing is taken out or changed.
 //!
 //! The rules are Herdr 1's (its daemon and `osc52`): bounded UTF-8 text for
-//! the standard clipboard only; a `?` read is never answered and an empty
-//! write does not clear. Only the panes of the tab in use are attached, so
+//! the standard clipboard only, and an empty write does not clear. A `?` read
+//! is passed on with its pane; the view answers only when the user allowed it
+//! (`terminal_view/clipboard_reads.rs`). Only the panes of the tab in use are attached, so
 //! only they can copy; an observer (a preview) never does. An attach paints
 //! the core's screen, not old output, so a reattach repeats no copy.
 use super::history;
@@ -39,7 +40,10 @@ fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 /// One connection's copies on their way to its worker, with the terminal
 /// each came from, oldest first; at most `osc52::MAX_PENDING`.
 #[derive(Default)]
-pub(super) struct Copies(Mutex<VecDeque<(Arc<str>, String)>>);
+pub(super) struct Copies(Mutex<VecDeque<(Arc<str>, String)>>, Mutex<Asks>);
+
+/// The terminals that asked for the clipboard, each once.
+type Asks = Vec<Arc<str>>;
 
 impl Copies {
     fn push(&self, terminal: &Arc<str>, text: String) {
@@ -50,19 +54,36 @@ impl Copies {
         waiting.push_back((Arc::clone(terminal), text));
     }
 
+    fn ask(&self, terminal: &Arc<str>) {
+        let mut waiting = locked(&self.1);
+        if waiting.len() < osc52::MAX_PENDING && !waiting.contains(terminal) {
+            waiting.push(Arc::clone(terminal));
+        }
+    }
+
     /// Hands what waits to the view when it came from one of `panes`, the
     /// drawn tab's, and drops the rest: nothing waits for a later tab.
     pub(super) fn deliver(&self, panes: &[TerminalId], inbox: &Mutex<Live>) {
         let waiting = std::mem::take(&mut *locked(&self.0));
+        let asks = std::mem::take(&mut *locked(&self.1));
+        let drawn = |from: &str| panes.iter().any(|pane| pane.as_str() == from);
         let mut texts = waiting
             .into_iter()
-            .filter(|(from, _)| panes.iter().any(|pane| pane.as_str() == &**from))
+            .filter(|(from, _)| drawn(from))
             .map(|(_, text)| text)
             .peekable();
-        if texts.peek().is_none() {
+        let mut asks = asks.iter().filter(|from| drawn(from)).peekable();
+        if texts.peek().is_none() && asks.peek().is_none() {
             return;
         }
         let mut live = locked(inbox);
+        for pane in asks {
+            if live.clipboard_asks.len() < osc52::MAX_PENDING
+                && !live.clipboard_asks.iter().any(|asked| **asked == **pane)
+            {
+                live.clipboard_asks.push(pane.to_string());
+            }
+        }
         for text in texts {
             if live.clipboard.len() == osc52::MAX_PENDING {
                 live.clipboard.pop_front();
@@ -251,6 +272,9 @@ impl Reader {
             (channel, Kind::Data) => {
                 if let Some((terminal, scanner)) = routes.get_mut(&channel) {
                     scanner.feed(piece.bytes, |text| copies.push(terminal, text));
+                    if scanner.take_asked() {
+                        copies.ask(terminal);
+                    }
                 }
             }
             (channel, Kind::Close) => {
@@ -316,6 +340,9 @@ impl<S: Write> Write for Tap<S> {
     }
 }
 
+#[cfg(test)]
+#[path = "clipboard/issue_tests.rs"]
+mod issue_tests;
 #[cfg(test)]
 #[path = "clipboard/tap_tests.rs"]
 mod tap_tests;

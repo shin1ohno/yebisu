@@ -482,3 +482,11 @@ fn characters_nobody_would_see_do_not_enter_the_field(cx: &mut TestAppContext) {
     insert(&view, cx, joined);
     assert_eq!(typed(&view, cx), format!("abcde\nf{joined}"));
 }
+
+#[gpui::test]
+fn issue_196_the_feedback_field_edits_with_control_chords(cx: &mut TestAppContext) {
+    let (view, cx) = app(cx, WIDE);
+    tap(&view, cx, "feedback-field");
+    let field = field(&view, cx);
+    crate::input::tests::line_edit::check_keys(&field, cx, "4321");
+}

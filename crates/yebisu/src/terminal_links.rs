@@ -13,11 +13,12 @@
 //! and the panes run elsewhere, so those are refused here.
 use crate::terminal::{HIDDEN, in_rect};
 use sheprd_client::protocol::{CellData, FrameData, PaneSurfaceFrame};
-use std::ops::Range;
+use std::ops::{Range, RangeInclusive};
 
 mod copy;
 mod hover;
 mod list;
+pub(crate) mod localhost;
 pub(crate) mod menu;
 mod open;
 mod plain;
@@ -152,6 +153,9 @@ pub(crate) struct Link {
     /// wrap or a line end; only what the mark cannot settle stays a
     /// candidate there (`wrap`).
     pub(crate) unproven: bool,
+    /// Whether the rows of this path were joined although the emulator marks
+    /// no wrap (`broken_path`): good enough to name it, not to copy it.
+    pub(crate) guessed: bool,
 }
 
 impl Link {
@@ -185,6 +189,20 @@ fn pane_area(
         rect.x..rect.x.saturating_add(rect.width),
         rect.y..rect.y.saturating_add(rect.height),
     ))
+}
+
+/// The columns of the pane at frame cell (`column`, `row`) and the rows of the
+/// line there, joined where the terminal wrapped it; `marked` as for
+/// `pane_link_at`.
+pub(crate) fn pane_line_at(
+    surface: &PaneSurfaceFrame,
+    column: u16,
+    row: u16,
+    marked: bool,
+) -> Option<(Range<u16>, RangeInclusive<u16>)> {
+    let (columns, rows) = pane_area(surface, column, row)?;
+    let area = wrap::Area::new(&surface.frame, columns.clone(), rows, marked);
+    Some((columns, area.line(row)))
 }
 
 /// The link of either kind, explicit or read from the text, at frame cell
@@ -254,8 +272,10 @@ fn explicit_target(destination: &str) -> Target {
     if let Some(url) = plain::web(destination) {
         return plain::target(url);
     }
-    // A drive letter is no scheme.
-    if plain::windows_path(destination) && !destination.chars().any(char::is_control) {
+    // Neither a drive letter nor the name in `main.rs:12:5` is a scheme.
+    if (plain::windows_path(destination) && !destination.chars().any(char::is_control))
+        || plain::file_position(destination)
+    {
         return Target::Refused(Refusal::Path);
     }
     match plain::scheme(destination) {
@@ -312,9 +332,35 @@ fn frame_link(
             columns: span(first..last + 1),
             continued: Vec::new(),
             unproven: false,
+            guessed: false,
         });
     }
     text_link(frame, (row, source), columns, rows, marked)
+}
+
+/// The path around cell `source` of `row` when it fills its row and goes on
+/// at the start of the next one, read without the frame's soft-wrap marks.
+/// Its first row must already look like part of a path.
+fn broken_path(
+    frame: &FrameData,
+    at: (u16, usize),
+    columns: &Range<u16>,
+    rows: &Range<u16>,
+) -> Option<Link> {
+    let link = text_link(frame, at, columns.clone(), rows.clone(), false)?;
+    let first = usize::from(link.row) * usize::from(frame.width);
+    let begun = frame
+        .cells
+        .get(first + usize::from(link.columns.start)..first + usize::from(link.columns.end))?
+        .iter()
+        .any(|cell| matches!(shown(cell), "/" | "\\"));
+    (link.target == Target::Refused(Refusal::Path) && !link.continued.is_empty() && begun)
+        .then_some(Link {
+            // The emulator did say that it wrapped none of these rows.
+            unproven: false,
+            guessed: true,
+            ..link
+        })
 }
 
 /// The address or word read from the text around cell `source` of `row`.
@@ -331,8 +377,20 @@ fn text_link(
     let area = wrap::Area::new(frame, columns.clone(), rows.clone(), marked);
     let lines = area.around(row, source);
     let run = area.read(lines.rows.clone())?;
-    let found = plain::read(&run.text, run.start_of(row, source)?)?;
+    let found = plain::read(&run.text, run.start_of(row, source)?);
     let proven = area.marks(&lines.rows);
+    // A program that breaks its own lines cuts a path without a mark. A path
+    // opens nothing, so the guess only decides what is named; an address
+    // never goes on without a mark.
+    if proven
+        && found
+            .as_ref()
+            .is_none_or(|found| found.target == Target::Refused(Refusal::Path))
+        && let Some(path) = broken_path(frame, (row, source), &columns, &rows)
+    {
+        return Some(path);
+    }
+    let found = found?;
     // An address that starts the pane's first row may go on from the row
     // above, which the frame does not show: marks or not, it is read as a
     // frame without them reads it (owner decision Q1-B on #141).
@@ -355,6 +413,7 @@ fn text_link(
         columns,
         continued: segments.collect(),
         unproven,
+        guessed: false,
     })
 }
 

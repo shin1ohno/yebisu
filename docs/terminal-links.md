@@ -10,10 +10,11 @@ This works on Herdr 1 and Herdr 2 panes.
 |---|---|
 | A plain `http://` or `https://` address in the text | Opens, exactly as shown |
 | An address that meets a row's edge: it may have been wrapped into the next row, or the line may have ended there (see below) | Herdr 1: opens what Herdr says the address covers, the whole wrapped address shown in the status line (`Opening https://…`). Herdr 2: nothing; `Not opened: the address meets the line edge and may go on · Herdr cannot say where it ends` |
+| An address on the host itself (`http://localhost:5173/a`) | Opens through that host's port forward, or asks for one (`port-forward.md`) |
 | An explicit OSC 8 hyperlink whose target is `http` or `https` | Opens its target, once the person saw it: the pane draws the address itself, or the preview below shows it beside the pointer. Otherwise the link card (below) names it and asks |
 | A web address with a user name or password (`https://user@host/`) | Nothing; `Not opened: the address has a user name or password in it` |
 | Another scheme (`mailto:`, `ssh://`, `javascript:` ...), as text or as an OSC 8 target | Nothing; the status line says `Not opened: <scheme>: link · only http and https addresses open` |
-| A file path (`/etc/hosts`, `~/a`, `./b`, `src/c.rs:12`, `C:\a.txt`, `\\server\share`) or a `file:` address | Nothing; `Not opened: a file path is on the host · only web addresses open` |
+| A file path (`/etc/hosts`, `~/a`, `./b`, `src/c.rs:12`, `c.rs:12:5`, `C:\a.txt`, `\\server\share`) or a `file:` address | Nothing; `Not opened: a file path is on the host · only web addresses open` |
 | The address of another live Herdr 2 terminal of this host, as a whole word (`t1q`, `box/t7`) | The link card names the terminal and offers Go to Terminal; nothing moves before that tap |
 | An OSC 8 hyperlink with no readable target | Nothing; `Not opened: the link names no web address` |
 | Anything else | The press is an ordinary tap or click |
@@ -54,7 +55,7 @@ it`), with or without a keyboard attached. Owner decision 2026-12-01.
 | The destination | The exact address that would open, drawn whole (it wraps inside the card and scrolls). For an OSC 8 link the label it is drawn as is shown beside it as `Link text: …`, never used as the address |
 | Open in Browser | Enabled only after the finger lifted and the address is proven; a fresh tap opens it once and closes the card |
 | Copy Link | Writes the whole address to the clipboard, never the label, and closes the card. Enabled after the lift, for a proven address and for a whole link yebisu does not open (`ssh://`, `mailto:`), which the person may take elsewhere |
-| Copy Path | In its place for a file path: the path as a terminal on the host finds it. A relative path goes on from the folder of the pane's foreground program, as the host last reported it; without one it is copied as shown. The `:12:3` after it is left out, and a path with a control character is not copied |
+| Copy Path | In its place for a file path: the path as a terminal on the host finds it. A relative path goes on from the folder of the pane's foreground program, as the host last reported it; without one it is copied as shown. The `:12:3` after it is left out. A path with a control character is not copied, nor one whose end is not proven: the card names it whole and leaves the button off |
 | Go to Terminal | In place of Open in Browser for a terminal's address: the view moves there, as a tap on its AGENTS row moves it. A word is an address only while the host lists a live terminal with exactly that address; the pane's own is none, nor is one that touches the pane's right edge |
 | Copy/Paste… | Closes the card and opens the native edit menu where the press was, as a long press elsewhere does |
 | Cancel | Closes the card; nothing else changes |
@@ -183,10 +184,17 @@ Terminal content is untrusted (AGENTS.md):
   address or path too, as in `https://example.com/pathを参照`, and so do `、`
   and `。`. Such text stays where it starts a path segment or a value
   (`/wiki/日本語`) or is part of a host name (`terminal_links/text_end.rs`).
+  It also stays after a letter where the address visibly goes on
+  (`/API仕様書.html`), and in a query, a fragment or a wiki's page name
+  (`/wiki/C言語`), unless it starts as a sentence goes on: with hiragana, a
+  Korean particle or punctuation.
   Herdr 1's answer for a wrapped address is cut the same way.
 - A word is a path only with the shape of one: it starts with `~/`, `./` or
   `../`, is absolute with two folders or names, or ends in a file name with an
   extension. `/help`, `and/or` and `example.com/docs` are ordinary text.
+- A path that fills its Herdr 2 row and goes on at the start of the next is one
+  path, also without the emulator's wrap mark, as a program that breaks its own
+  lines leaves none. The touch card names it whole. Web addresses need the mark.
 - Wide characters are read by their lead cell, with either continuation shape
   Herdr 1 sends (a blank or an empty cell, `skip` false) and Herdr 2's.
 

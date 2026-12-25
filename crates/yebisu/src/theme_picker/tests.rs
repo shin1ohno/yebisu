@@ -48,3 +48,15 @@ fn corrupt_or_unsupported_values_are_not_reset() {
     );
     assert_eq!(invalid, before);
 }
+
+/// An IME's caret and clause line have the cursor's colour, on the theme's
+/// ground. A host's own colours are made visible when they are read
+/// (ghostty/parse_tests.rs).
+#[test]
+fn the_cursor_shows_in_every_palette() {
+    for palette in SUPPORTED {
+        let theme = crate::theme::Theme::from_palette(*palette);
+        let ratio = crate::terminal_contrast::ratio(theme.cursor, theme.background);
+        assert!(ratio >= 3., "{palette:?}: {ratio}");
+    }
+}

@@ -35,6 +35,8 @@ pub(crate) struct UrlActions {
     /// A tap outside the card dismissed it: its matching release is
     /// consumed too, so neither half reaches selection or the terminal.
     pub(crate) swallow_up: bool,
+    /// A press still to be asked about (`resolve.rs`).
+    pub(super) ask: Option<super::resolve::Ask>,
     /// Addresses the card opened, and actions refused as stale: receipts
     /// for QA and tests (`qa.state` carries them as `url_card`).
     pub(crate) opened: u64,
@@ -52,7 +54,8 @@ pub(crate) struct Card {
     /// from what the pane shows; the card names both.
     pub(crate) label: Option<String>,
     /// An explicit hyperlink's destination, literal, even when refused, or
-    /// the whole text of a refused link the pane shows.
+    /// the whole text of a refused link the pane shows: a path is named even
+    /// where its end is only a guess, which `path` never holds.
     pub(crate) destination: Option<String>,
     /// The path a refused file link names on the pane's host (`copy.rs`).
     pub(crate) path: Option<String>,
@@ -275,20 +278,26 @@ impl Smoke {
         let Some(surface) = self.terminal.coherent_frame().map(|(_, surface)| surface) else {
             return false;
         };
-        let refused = context.link.as_ref().filter(|link| {
-            !link.unproven && !context.hyperlink && matches!(link.target, Target::Refused(_))
+        let refused = context
+            .link
+            .as_ref()
+            .filter(|link| !context.hyperlink && matches!(link.target, Target::Refused(_)));
+        let named = |link: &Link| drawn_text(&surface, link).replace(' ', "");
+        let whole = explicit_destination(&surface, context.cell).or_else(|| {
+            refused
+                .filter(|link| !link.unproven && !link.guessed)
+                .map(named)
         });
-        let destination = explicit_destination(&surface, context.cell)
-            .or_else(|| refused.map(|link| drawn_text(&surface, link).replace(' ', "")));
-        let path = match &context.link {
-            Some(Link {
-                target: Target::Refused(Refusal::Path),
-                ..
-            }) => destination
-                .as_deref()
-                .and_then(|text| super::copy::path(text, self.link_folder(&context).as_deref())),
-            _ => None,
-        };
+        let names_path = context
+            .link
+            .as_ref()
+            .is_some_and(|link| link.target == Target::Refused(Refusal::Path));
+        // Copy Path takes a path whose end is proven, never a guess.
+        let path = whole
+            .as_deref()
+            .filter(|_| names_path)
+            .and_then(|text| super::copy::path(text, self.link_folder(&context).as_deref()));
+        let destination = whole.or_else(|| refused.filter(|_| names_path).map(named));
         let (proof, label) = match &context.link {
             Some(
                 link @ Link {
@@ -542,6 +551,10 @@ impl Smoke {
         else {
             return;
         };
+        let asking = self.terminal.url_actions.ask.as_ref();
+        if asking.is_some_and(|ask| ask.purpose == Purpose::CardPreview(token)) {
+            return;
+        }
         let waiting = self
             .terminal
             .link

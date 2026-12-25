@@ -3,8 +3,8 @@
 //! forwards, and the footer's Forward.
 use super::{
     CHIP_HEIGHT, CHIP_HIT_HEIGHT, CLOSE, CLOSE_WIDTH, FOOTER_HEIGHT, HEADER_HEIGHT, LIST_HEADING,
-    PORT_LABEL, ROW_MIN_HEIGHT, SUBMIT, TITLE, chip_label, chips_heading, hidden_ports_line, intro,
-    sheet_top, sheet_width,
+    PORT_LABEL, ROW_MIN_HEIGHT, SUBMIT, SUBMIT_AND_OPEN, TITLE, chip_label, chips_heading,
+    hidden_ports_line, intro, sheet_top, sheet_width,
 };
 use crate::shell::text_size::TextPoints as _;
 use crate::{
@@ -264,6 +264,7 @@ impl Smoke {
             .child(
                 div()
                     .id("forward-submit")
+                    .debug_selector(|| "forward-submit".into())
                     .relative()
                     .h(px(SUBMIT_HEIGHT))
                     .px(px(SUBMIT_PADDING))
@@ -273,7 +274,11 @@ impl Smoke {
                     .bg(rgb(color::ACCENT))
                     .text_color(rgb(color::BACKGROUND))
                     .font_weight(weight::SEMIBOLD)
-                    .child(SUBMIT)
+                    .child(if self.sheet_opens_page() {
+                        SUBMIT_AND_OPEN
+                    } else {
+                        SUBMIT
+                    })
                     .on_click(cx.listener(|this, _, window, cx| {
                         let _ = this.submit_forward(window, cx);
                     }))

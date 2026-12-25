@@ -35,6 +35,7 @@ enum State {
 pub(super) struct Scanner {
     state: State,
     payload: Vec<u8>,
+    asked: bool,
 }
 
 impl Scanner {
@@ -114,9 +115,15 @@ impl Scanner {
         self.state = state;
     }
 
-    /// A `?` read is not base64, so it is dropped here with other nonsense.
+    /// Whether the program asked for the clipboard (`?`) since the last call.
+    pub(super) fn take_asked(&mut self) -> bool {
+        std::mem::take(&mut self.asked)
+    }
+
+    /// A `?` read is only noted; other text that is not base64 is dropped.
     fn finish(&mut self, copy: &mut impl FnMut(String)) {
         let payload = std::mem::take(&mut self.payload);
+        self.asked |= payload == b"?";
         if let Some(text) = std::str::from_utf8(&payload).ok().and_then(osc52::decode)
             && !text.is_empty()
         {

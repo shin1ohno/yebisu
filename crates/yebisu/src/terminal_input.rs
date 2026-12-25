@@ -139,6 +139,8 @@ pub(crate) struct InputOptions {
     pub option_alt: bool,
     pub command_control: bool,
     pub caret_anchor: bool,
+    /// Control-J is the input method's, never the program's (#1128).
+    pub control_j_ime: bool,
 }
 
 #[derive(Default)]
@@ -171,6 +173,9 @@ pub(crate) struct TerminalInput {
     /// gesture (`fresh_gesture`). Unlike a discard fence, native retirement
     /// never ends it, and a detach, a sync or a reconnect keeps it.
     tap_hold: Option<&'static str>,
+    /// The key of a press left to the input method (`leaves_to_ime`) is
+    /// down: a Return UIKit types for it is not the user's.
+    ime_press: bool,
 }
 
 impl TerminalInput {
@@ -412,6 +417,27 @@ impl TerminalInput {
         }
         self.commit(text)
     }
+    /// Whether the press is the input method's by the user's choice, with or
+    /// without a composition: it must go on to UIKit untouched.
+    pub fn leaves_to_ime(&mut self, event: &KeyDownEvent) -> bool {
+        let modifiers = event.keystroke.modifiers;
+        let left = self.options.control_j_ime
+            && event.keystroke.key == "j"
+            && modifiers.control
+            && modifiers.number_of_modifiers() == 1;
+        self.ime_press = left;
+        left
+    }
+    /// Whether the press is only the line break UIKit types, once or again
+    /// and again, while such a key is down and no input method takes it.
+    /// herdr-uikit makes a Return key of it (its editing.rs `insert_text`).
+    pub fn is_ime_newline(&self, event: &KeyDownEvent) -> bool {
+        self.ime_press && event.keystroke.key == "enter" && !event.keystroke.modifiers.modified()
+    }
+    /// `key` went up: the next Return is the user's.
+    pub fn ime_press_ended(&mut self, key: &str) {
+        self.ime_press &= key != "j";
+    }
     pub fn commit(&mut self, text: &str) -> Option<GeneratedInput> {
         self.composition = Input::default();
         if self.cancelled
@@ -444,7 +470,7 @@ impl TerminalInput {
             self.fresh_press();
         }
         self.destination.as_ref()?;
-        if self.tap_hold.is_some() {
+        if self.tap_hold.is_some() || self.leaves_to_ime(event) {
             return None;
         }
         if !self.composition.text.is_empty() {
@@ -493,6 +519,18 @@ impl TerminalInput {
         self.pending
             .get_or_insert_with(|| HeldInput::new(target.boot.clone(), target.target.clone()))
             .push(input.event)
+    }
+    /// Queues a run of keys that only mean something together: all, or none
+    /// when other input still waits.
+    pub fn queue_run(&mut self, run: Vec<GeneratedInput>) -> bool {
+        let Some(target) = self.destination.as_ref().filter(|_| !self.size_hold) else {
+            return false;
+        };
+        run.iter().all(|input| &input.destination == target)
+            && self
+                .pending
+                .get_or_insert_with(|| HeldInput::new(target.boot.clone(), target.target.clone()))
+                .push_run(run.into_iter().map(|input| input.event))
     }
     pub fn next(&mut self) -> Option<ClientPaneInputEvent> {
         if !(self.ready || self.stalled) || self.size_hold {

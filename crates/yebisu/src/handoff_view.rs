@@ -39,24 +39,22 @@ impl Smoke {
         } else {
             None
         };
-        self.handoff.sync(stamp);
+        self.sync_stamp(stamp);
         let touch_dragging = self.handoff.touch_owner.is_some();
         let Some(selection) = self.handoff.selection.as_mut() else {
             return;
         };
-        let frame = self.terminal.live.surface.as_ref().map(|surface| {
-            surface
-                .popup
-                .as_ref()
-                .map(|p| &p.frame)
-                .unwrap_or(&surface.frame)
+        let shape = self.terminal.shape;
+        let shown = self.terminal.live.surface.as_ref().map(|surface| {
+            let popup = surface.popup.as_ref();
+            (popup.map_or(&surface.frame, |p| &p.frame), surface)
         });
-        match frame {
-            Some(frame) if frame == selection.frame.as_ref() => {}
+        match shown {
+            Some((frame, _)) if frame == selection.frame.as_ref() => {}
             // Keep an established (or pointer) selection when output elsewhere
             // leaves its cells unchanged, while dropping an active touch-drag
             // stream on any frame change.
-            Some(frame) if !touch_dragging && selection.shown_in(frame) => {
+            Some((frame, surface)) if !touch_dragging && shape.shown_in(selection, surface) => {
                 selection.frame = std::sync::Arc::new(frame.clone());
             }
             _ => {
@@ -73,9 +71,8 @@ impl Smoke {
     }
     fn copy_selection_with(&mut self, join_wrapped: bool, cx: &mut Context<Self>) {
         self.sync_handoff();
-        if let Some(text) = self.copyable_selection().and_then(|selection| {
-            selection.surface_text(self.terminal.live.surface.as_ref()?, join_wrapped)
-        }) {
+        let selection = self.copyable_selection();
+        if let Some(text) = selection.and_then(|s| self.selection_text(s, join_wrapped)) {
             #[cfg(test)]
             {
                 self.handoff.clipboard_writes += 1;

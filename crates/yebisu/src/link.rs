@@ -178,12 +178,14 @@ impl Link {
         }
         live.dirty = false;
         let clipboard = std::mem::take(&mut live.clipboard);
+        let clipboard_asks = std::mem::take(&mut live.clipboard_asks);
         let notifications = std::mem::take(&mut live.notifications.pending);
         let failure = live.notifications.failure.take();
         let mut result = live.clone();
         result.notifications.pending = notifications;
         result.notifications.failure = failure;
         result.clipboard = clipboard;
+        result.clipboard_asks = clipboard_asks;
         Some(result)
     }
     /// Drops the copies nobody took yet; false while the reader holds the
@@ -192,7 +194,15 @@ impl Link {
         let Ok(mut live) = self.inbox.try_lock() else {
             return false;
         };
-        live.clipboard.clear();
+        live.drop_clipboard();
+        true
+    }
+    /// Drops the requests for the clipboard nobody took yet, as `drop_copies`.
+    pub fn drop_asks(&self) -> bool {
+        let Ok(mut live) = self.inbox.try_lock() else {
+            return false;
+        };
+        live.clipboard_asks.clear();
         true
     }
     pub fn current(&self, generation: u64) -> bool {
@@ -252,6 +262,9 @@ pub(crate) struct HeldInput {
     pub boot: String,
     pub target: crate::terminal::InputTarget,
     fifo: std::collections::VecDeque<sheprd_client::protocol::ClientPaneInputEvent>,
+    /// Something was refused, so nothing more is taken until what waits has
+    /// left: a Return after a hole in the text would run another command.
+    refused: bool,
 }
 #[allow(dead_code)]
 impl HeldInput {
@@ -260,9 +273,27 @@ impl HeldInput {
             boot,
             target,
             fifo: Default::default(),
+            refused: false,
         }
     }
     pub fn push(&mut self, event: sheprd_client::protocol::ClientPaneInputEvent) -> bool {
+        self.refused = (self.refused && !self.fifo.is_empty()) || !self.hold(event);
+        !self.refused
+    }
+    /// Holds every event of `run`, which its maker bounds, or none when
+    /// something waits already.
+    pub fn push_run(
+        &mut self,
+        run: impl IntoIterator<Item = sheprd_client::protocol::ClientPaneInputEvent>,
+    ) -> bool {
+        if !self.fifo.is_empty() {
+            return false;
+        }
+        self.refused = false;
+        self.fifo.extend(run);
+        true
+    }
+    fn hold(&mut self, event: sheprd_client::protocol::ClientPaneInputEvent) -> bool {
         use sheprd_client::protocol::ClientPaneInputEvent::TextCommit;
         if let TextCommit(text) = &event {
             let held: usize = self

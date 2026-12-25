@@ -113,6 +113,31 @@ impl Smoke {
             .is_some_and(|snapshot| snapshot.agents.iter().any(|agent| agent.pane_id == *id))
     }
 
+    /// Control-Shift-C and Control-Insert, a PC keyboard's Copy in terminals,
+    /// copy a selection with text (#1502). Without one they are the
+    /// program's. Returns whether it was a copy.
+    pub(super) fn copy_for_pc_chord(&mut self, key: &Keystroke, cx: &mut Context<Self>) -> bool {
+        let modifiers = key.modifiers;
+        let chord = modifiers.control
+            && match key.key.as_str() {
+                "c" => modifiers.shift && modifiers.number_of_modifiers() == 2,
+                "insert" => modifiers.number_of_modifiers() == 1,
+                _ => false,
+            };
+        if !chord {
+            return false;
+        }
+        self.sync_handoff();
+        let text = self
+            .copyable_selection()
+            .and_then(|selection| self.selection_text(selection, false));
+        if text.is_none_or(|text| text.trim().is_empty()) {
+            return false;
+        }
+        self.copy_selection(cx);
+        true
+    }
+
     /// Control-V in a terminal that runs an agent pastes the iPad's
     /// clipboard (#2099, #1758): the agent would read the clipboard of its
     /// host, where nothing was copied. Shells and editors get ^V, which
@@ -178,3 +203,7 @@ impl Smoke {
         true
     }
 }
+
+#[cfg(test)]
+#[path = "clipboard_chord_tests.rs"]
+mod chord_tests;

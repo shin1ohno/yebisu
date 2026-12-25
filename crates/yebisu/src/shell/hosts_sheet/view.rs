@@ -7,6 +7,7 @@ use super::{
     options_summary,
     options_view::fingerprint_intro,
 };
+use crate::input::LineEdit;
 use crate::shell::text_size::TextPoints as _;
 use crate::{
     app::Smoke,
@@ -600,6 +601,32 @@ impl Smoke {
             .as_ref()
             .is_some_and(|session| session.flow.can_edit_host());
         editable && !self.setup.busy && self.focus.is_focused(window)
+    }
+
+    /// A line editing chord (`Input::line_edit`) in the Host field. Returns
+    /// whether the field took it.
+    pub(crate) fn host_field_line_edit(
+        &mut self,
+        key: &gpui::Keystroke,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.host_field_active(window) || self.terminal_owns_text_input() {
+            return false;
+        }
+        match self.setup_input.line_edit(key) {
+            None => return false,
+            Some(LineEdit::Caret(at)) => {
+                self.setup_input.selected = at..at;
+                window.notify_text_input_changed(&self.focus);
+                cx.notify();
+            }
+            Some(LineEdit::Delete(range)) if range.is_empty() => {}
+            Some(LineEdit::Delete(range)) => {
+                gpui::EntityInputHandler::replace_text_in_range(self, Some(range), "", window, cx);
+            }
+        }
+        true
     }
 
     fn add_host_sheet(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {

@@ -330,12 +330,14 @@ impl TerminalView {
                     cx,
                 );
             }
-            painter.paint_composition(
-                &self.input.composition.text,
-                geometry.cursor(Some(surface)).origin,
+            painter.paint_input_composition(
+                &self.input.composition,
+                surface,
+                geometry.cursor(Some(surface)),
                 area,
                 font,
                 window,
+                cx,
             );
         });
         // Hit testing follows the drawing until the slide comes to rest.

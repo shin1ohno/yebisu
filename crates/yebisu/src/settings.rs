@@ -1,6 +1,7 @@
 //! Container-local draft ownership. Disk work is serialized off the UI thread.
 pub(crate) mod after_copy;
 pub(crate) mod agent_groups;
+pub(crate) mod erase;
 pub(crate) mod font;
 pub(crate) mod input_options;
 pub(crate) mod key_memory;
@@ -52,6 +53,16 @@ pub(crate) struct Values {
     /// Settings › Sidebar: closing a plain idle shell asks first (F25).
     pub ask_idle_shell: bool,
     pub nav_order: nav_order::NavOrder,
+    /// Settings › Shortcuts: a tap shows the key that does the same.
+    pub key_hints: bool,
+    /// Settings › Shortcuts: moves repeat for a moment after the prefix.
+    pub prefix_repeat: bool,
+    /// Settings › Shortcuts: Vim gets the host's pane keys without a prefix.
+    pub vim_moves: bool,
+    /// Settings › Shortcuts: Control-J is the input method's.
+    pub control_j_ime: bool,
+    /// Settings › Input: programs may read the clipboard (OSC 52 `?`).
+    pub clipboard_reads: bool,
     pub text_scale: crate::text_scale::TextScale,
     pub look: look::Look,
     pub typing_pulse: bool,
@@ -83,6 +94,11 @@ impl Default for Values {
             hosts_folded: false,
             ask_idle_shell: true,
             nav_order: Default::default(),
+            key_hints: true,
+            prefix_repeat: false,
+            vim_moves: false,
+            control_j_ime: false,
+            clipboard_reads: false,
             text_scale: Default::default(),
             look: Default::default(),
             typing_pulse: false,
@@ -131,6 +147,7 @@ pub(crate) struct SettingsHost {
     pub keys: key_ops::Owner,
     /// The key bar, in a file of its own.
     pub(crate) key_rows: key_rows::Owner,
+    pub(crate) erase: erase::EraseState,
     pub draft: Values,
     pub error: Option<String>,
     revision: u64,
@@ -158,6 +175,7 @@ impl SettingsHost {
         Ok(Self {
             keys: key_ops::Owner::default(),
             key_rows: key_rows::Owner::default(),
+            erase: erase::EraseState::default(),
             draft: Values::default(),
             error: None,
             revision: 0,

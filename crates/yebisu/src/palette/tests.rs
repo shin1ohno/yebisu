@@ -5,6 +5,7 @@ mod input;
 mod keyboard_requests;
 mod legibility;
 mod lifecycle;
+mod line_edit;
 mod model;
 mod retirement;
 pub(crate) mod support;

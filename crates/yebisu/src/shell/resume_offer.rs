@@ -59,6 +59,11 @@ impl ResumeOfferState {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn has_begun(&self, pane: &str) -> bool {
+        self.lines.contains(pane)
+    }
+
     /// Something is on the line of the pane `at`.
     pub(crate) fn begun(&mut self, at: &Destination) {
         if let InputTarget::Pane(pane) = &at.target {

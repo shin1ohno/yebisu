@@ -146,7 +146,7 @@ fn token_contract_binds_selection_all_destination_fields_and_active_state(cx: &m
             .stamp
             .clone()
             .unwrap_or_else(|| panic!("stamp"));
-        for action in [EditAction::Copy, EditAction::Paste] {
+        for action in [EditAction::Copy, EditAction::Paste, EditAction::SelectAll] {
             assert!(menu_action_allowed(
                 Some(&ticket),
                 ticket.token,
@@ -209,16 +209,14 @@ fn token_contract_binds_selection_all_destination_fields_and_active_state(cx: &m
                 ));
             }
         }
-        for action in [EditAction::Cut, EditAction::SelectAll] {
-            assert!(!menu_action_allowed(
-                Some(&ticket),
-                ticket.token,
-                Some(&stamp),
-                Some(&key),
-                action,
-                true
-            ));
-        }
+        assert!(!menu_action_allowed(
+            Some(&ticket),
+            ticket.token,
+            Some(&stamp),
+            Some(&key),
+            EditAction::Cut,
+            true
+        ));
         for change in 0..3 {
             let mut changed = Selection {
                 frame: frame.clone(),

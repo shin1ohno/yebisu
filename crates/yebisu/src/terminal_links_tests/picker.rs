@@ -55,7 +55,7 @@ fn three_links(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> String {
     long
 }
 
-fn open_palette(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
+pub(super) fn open_palette(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
     cx.update(|window, cx| {
         view.update(cx, |this, cx| {
             this.terminal_focus.focus(window, cx);

@@ -705,7 +705,10 @@ fn hint_host_state_falls_back_while_loading_and_after_failure_without_leaking() 
             is_held: false,
             prefer_character_input: false,
         };
-        assert_eq!(keys.route(&terminal, 1, true, true, &event), expected);
+        assert_eq!(
+            keys.route(&terminal, 1, true, true, Style::default(), &event),
+            expected
+        );
     }
 
     terminal.live.connected = false;

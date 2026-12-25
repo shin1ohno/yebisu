@@ -120,6 +120,21 @@ impl Owner {
     pub fn line(&self) -> Option<&str> {
         self.display.copy_text(self.busy() || self.unresolved)
     }
+    /// For the erase, which deletes the key itself (`settings/erase.rs`).
+    pub fn provider(&self) -> Arc<dyn Provider> {
+        self.provider.clone()
+    }
+    /// The key shown is about to go: no copy, ticket or result of it stays.
+    pub fn forget(&mut self) {
+        self.view_open();
+        self.key = self.key.wrapping_add(1);
+        self.display = KeyView::failed();
+        self.failure = None;
+        self.waiting_read = None;
+        if self.state != State::Unsupported {
+            self.state = State::Unavailable;
+        }
+    }
     pub fn view_open(&mut self) {
         self.view = self.view.wrapping_add(1);
         self.cancel();

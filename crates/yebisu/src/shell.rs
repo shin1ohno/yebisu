@@ -8,6 +8,7 @@
 
 // keep-sorted start
 pub(crate) mod add_host;
+pub(crate) mod agent_keys;
 pub(crate) mod changes;
 pub(crate) mod close_ask;
 pub(crate) mod close_items;
@@ -30,7 +31,9 @@ pub(crate) mod host_add;
 pub(crate) mod host_menus;
 pub(crate) mod hosts_sheet;
 pub(crate) mod inbox;
+pub(crate) mod jump;
 pub(crate) mod key_band;
+pub(crate) mod key_hint;
 pub(crate) mod menu_hover;
 pub(crate) mod mod_dock;
 pub(crate) mod mod_panels;
@@ -187,6 +190,10 @@ pub(crate) struct ShellState {
     pub(crate) panes: pane_controls::PaneControlsState,
     /// The question before a tab or a terminal closes (F25, F26).
     pub(crate) close: close_ask::CloseState,
+    /// The key for what a tap just did.
+    pub(crate) key_hint: key_hint::KeyHintState,
+    /// Option held to see the agents' numbers.
+    pub(crate) agent_keys: agent_keys::AgentKeysState,
     /// Issue #137 PR 5: the scroll thumb of each list.
     pub(crate) indicators: scroll_indicator::Indicators,
     /// The tab strip's place, and the tab it last brought into view.

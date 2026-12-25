@@ -69,6 +69,7 @@ impl Smoke {
     pub(crate) fn lifecycle(&mut self, phase: AppLifecyclePhase, cx: &mut Context<Self>) {
         // An iPad's Background holds the links for a grace, as Inactive.
         self.copies.lifecycle(connection_phase(phase, self.on_mac));
+        self.clipboard_reads.lifecycle(phase);
         let entered = self.enter_grace(phase, connection_phase(phase, self.on_mac), cx);
         let connections = entered.connections;
         crate::shell::swipe::motion::reduce_motion_at(phase, cx);

@@ -273,8 +273,13 @@ fn press(cx: &mut VisualTestContext, id: &str) {
 }
 
 fn scroll_input_to_selection(cx: &mut VisualTestContext) {
+    scroll_input_at("settings-japanese-candidates-0", cx);
+}
+
+/// Scrolls the Input page with the pointer on the row `anchor`.
+fn scroll_input_at(anchor: &'static str, cx: &mut VisualTestContext) {
     let anchor = cx
-        .debug_bounds("settings-japanese-candidates-0")
+        .debug_bounds(anchor)
         .unwrap_or_else(|| panic!("missing Input scroll anchor"));
     cx.simulate_event(ScrollEvent {
         position: anchor.center(),
@@ -323,11 +328,16 @@ fn p11_sheet_smaller_keyboard_toggles_and_retry_press_their_own_fields(cx: &mut 
     for (page, rows) in [
         ("settings-page-input", &choices::INPUT[..]),
         ("settings-page-connection", &choices::CONNECTION[..]),
+        ("settings-page-keyboard", &choices::SHORTCUTS[..]),
     ] {
         press(cx, page);
         for &choice in rows {
             if choice == choices::Choice::StartSelection {
                 scroll_input_to_selection(cx);
+            }
+            // The page's last rows stand below the first scroll's end.
+            if choice == choices::Choice::ClipboardReads {
+                scroll_input_at("settings-copy-0", cx);
             }
             let before = view.read_with(cx, |this, _| this.settings_values());
             let target = !choice.get(&before);

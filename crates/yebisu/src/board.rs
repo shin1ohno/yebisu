@@ -92,7 +92,7 @@ impl TerminalView {
     pub(crate) fn take_undrawn_update(&mut self) -> Option<bool> {
         let mut live = self.link.take_update()?;
         // Clipboard effects are consumed, never replayed on selection.
-        live.clipboard.clear();
+        live.drop_clipboard();
         let notified =
             !live.notifications.pending.is_empty() || live.notifications.failure.is_some();
         self.live = live;
@@ -368,6 +368,7 @@ impl Smoke {
             next.input.options.option_alt = self.terminal.input.options.option_alt;
             next.input.options.command_control = self.terminal.input.options.command_control;
             next.input.options.caret_anchor = self.terminal.input.options.caret_anchor;
+            next.input.options.control_j_ime = self.terminal.input.options.control_j_ime;
             next.reconnect.automatic = self.terminal.reconnect.automatic;
         }
     }

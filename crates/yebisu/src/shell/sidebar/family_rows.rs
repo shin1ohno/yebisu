@@ -143,7 +143,7 @@ pub(super) fn families(
 
 /// AGENTS under the headings of Settings › Sidebar: a helper stays under the
 /// agent that started it, whatever heading its own row would have.
-pub(super) fn grouped(
+pub(in crate::shell) fn grouped(
     rows: Vec<FamilyRow>,
     by: AgentGroups,
     hosts: &[HostEntry],

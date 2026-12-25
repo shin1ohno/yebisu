@@ -11,20 +11,28 @@ use unicode_width::UnicodeWidthChar;
 mod copy;
 #[path = "terminal_links_tests/core_open.rs"]
 mod core_open;
+#[path = "terminal_links_tests/file_position.rs"]
+mod file_position;
 #[path = "terminal_links_tests/gates.rs"]
 mod gates;
 #[path = "terminal_links_tests/hover.rs"]
 mod hover;
 #[path = "terminal_links_tests/list.rs"]
 mod list;
+#[path = "terminal_links_tests/localhost.rs"]
+mod localhost;
 #[path = "terminal_links_tests/marked.rs"]
 mod marked;
 #[path = "terminal_links_tests/menu.rs"]
 mod menu;
+#[path = "terminal_links_tests/paths.rs"]
+mod paths;
 #[path = "terminal_links_tests/picker.rs"]
 mod picker;
 #[path = "terminal_links_tests/resolve.rs"]
 mod resolve;
+#[path = "terminal_links_tests/resolve_busy.rs"]
+mod resolve_busy;
 #[path = "terminal_links_tests/resolve_end.rs"]
 mod resolve_end;
 #[path = "terminal_links_tests/shapes.rs"]

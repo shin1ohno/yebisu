@@ -1,5 +1,5 @@
 //! Read the selected connection's Herdr config using the existing pinned SSH transport.
-use super::{DEFAULTS, Fallback, MAX_BYTES, Prefix, Profile, Route, matches, ui_key};
+use super::{DEFAULTS, Fallback, MAX_BYTES, Mode, Prefix, Profile, Route, Rules, matches, ui_key};
 use crate::{
     app::Smoke, live::Live, settings_pages::Page, setup::Setup, terminal_view::TerminalView,
 };
@@ -68,6 +68,29 @@ fn connected(terminal: &TerminalView) -> bool {
     terminal.live.connected
         && !terminal.reconnect.suspended
         && !terminal.reconnect.target.is_empty()
+}
+
+/// The user's choices for the host's keys (Settings › Shortcuts).
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Style {
+    /// Moves repeat for a moment without the prefix.
+    pub(crate) repeat: bool,
+    /// Vim gets the pane moves the host binds without the prefix.
+    pub(crate) vim_moves: bool,
+}
+
+/// Whether the focused terminal runs Vim, from the last list of a Herdr 2
+/// core. Herdr 1 does not say what a pane runs.
+fn runs_vim(terminal: &TerminalView) -> bool {
+    let Some(core) = &terminal.core else {
+        return false;
+    };
+    crate::actions::current_core_session(terminal)
+        .and_then(|session| {
+            let tab = session.tabs.into_iter().find(|tab| tab.active)?;
+            tab.panes.get(tab.focused_pane).cloned()
+        })
+        .is_some_and(|address| core.runs_vim(&address))
 }
 
 #[derive(Default)]
@@ -207,6 +230,35 @@ impl HostKeys {
         self.press_owner = None;
     }
 
+    /// Who a prefix belongs to: any change ends it.
+    fn owner(terminal: &TerminalView, selection: u64) -> (u64, u64, u64) {
+        (
+            selection,
+            terminal.link.generation,
+            terminal.input.retirement_revision(),
+        )
+    }
+
+    fn owned_by(&self, owner: (u64, u64, u64)) -> bool {
+        // The command a mode just ran may itself have retired text.
+        match (self.press_owner, self.prefix.mode) {
+            (Some(last), Some(_)) => (last.0, last.1) == (owner.0, owner.1),
+            (last, _) => last == Some(owner),
+        }
+    }
+
+    /// Ends a prefix or a mode that no key can go on with: the terminal does
+    /// not have the keys (`here`), or it is another one. Without this a
+    /// resize mode would wait for the user's return, and the status bar would
+    /// name a key that does something else by now.
+    pub(crate) fn settle(&mut self, terminal: &TerminalView, selection: u64, here: bool) {
+        if (self.prefix.armed.is_some() || self.prefix.mode.is_some())
+            && !(here && connected(terminal) && self.owned_by(Self::owner(terminal, selection)))
+        {
+            self.clear_press();
+        }
+    }
+
     /// The host's first Herdr prefix (its `[keys].prefix`, or Herdr's
     /// default while that is unknown), for the keyboard bar's prefix entry.
     pub(crate) fn prefix_keystroke(&self, terminal: &TerminalView) -> Option<Keystroke> {
@@ -216,9 +268,39 @@ impl HostKeys {
             .map(|(keystroke, _)| keystroke.clone())
     }
 
-    /// A prefix waits for its second key.
+    /// A prefix waits for its second key, or one used just before keeps
+    /// some keys for itself.
     pub(crate) fn armed(&self) -> bool {
         self.prefix.armed.is_some()
+            || match self.prefix.mode {
+                Some(Mode::Repeat(until)) => Instant::now() < until,
+                Some(Mode::Resize) => true,
+                None => false,
+            }
+    }
+
+    /// The time until which moves repeat, if that is why `armed`.
+    pub(crate) fn repeating(&self) -> Option<Instant> {
+        match self.prefix.mode {
+            Some(Mode::Repeat(until)) => Some(until),
+            _ => None,
+        }
+    }
+
+    /// What the status bar says while the next key is the app's.
+    pub(crate) fn waiting_label(&self, terminal: &TerminalView) -> Option<String> {
+        if !self.armed() {
+            return None;
+        }
+        if self.prefix.mode == Some(Mode::Resize) {
+            return Some("Resize: h j k l · Esc".into());
+        }
+        let prefixes = &self.profile(terminal).prefixes;
+        let label = match &self.prefix.armed {
+            Some(armed) => prefixes.iter().find(|(prefix, _)| matches(prefix, armed)),
+            None => prefixes.first(),
+        };
+        label.map(|(_, label)| format!("{label} …"))
     }
 
     pub(crate) fn route(
@@ -227,19 +309,30 @@ impl HostKeys {
         selection: u64,
         enabled: bool,
         server: bool,
+        style: Style,
         event: &KeyDownEvent,
     ) -> Route {
+        let now = Instant::now();
+        // A repeat faster than the host's answer to the last one is still
+        // the app's: typed, it would reach whichever pane comes next.
+        if !enabled
+            && terminal.navigating.is_some()
+            && connected(terminal)
+            && !event.is_held
+            && self
+                .prefix
+                .stays(self.keys(terminal, server), &event.keystroke, now)
+                .is_some()
+        {
+            return Route::Consume(None);
+        }
         if !enabled || !connected(terminal) {
             self.clear_press();
             return Route::Native;
         }
         let current = self.current(terminal);
-        let owner = (
-            selection,
-            terminal.link.generation,
-            terminal.input.retirement_revision(),
-        );
-        if self.press_owner != Some(owner) {
+        let owner = Self::owner(terminal, selection);
+        if !self.owned_by(owner) {
             self.prefix.clear();
         }
         self.press_owner = Some(owner);
@@ -249,8 +342,21 @@ impl HostKeys {
             &DEFAULTS
         };
         let profile = if server { prefixes } else { &DEFAULTS };
+        let rules = Rules {
+            now,
+            repeat: style.repeat,
+            program_moves: &|| style.vim_moves && runs_vim(terminal),
+        };
         self.prefix
-            .route(profile, prefixes, &event.keystroke, event.is_held)
+            .route_by(profile, prefixes, &event.keystroke, event.is_held, &rules)
+    }
+
+    fn keys(&self, terminal: &TerminalView, server: bool) -> &Profile {
+        if server {
+            self.profile(terminal)
+        } else {
+            &DEFAULTS
+        }
     }
 
     fn poll(&mut self, terminal: &TerminalView, needed: bool, cx: &mut Context<Smoke>) {

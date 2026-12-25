@@ -54,6 +54,9 @@ impl Smoke {
         }
         self.release_arrow_key(cx);
         self.actions.held_key.leave();
+        // Or the first Return after the way back would count as the line
+        // break of a Control-J that is still down.
+        self.terminal.input.ime_press_ended("j");
     }
 
     /// Whether the app was away after `began`: a press from then is over

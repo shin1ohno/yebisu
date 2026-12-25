@@ -76,6 +76,7 @@ impl Smoke {
                         options.option_alt,
                         options.command_control,
                         options.caret_anchor,
+                        options.control_j_ime,
                         self.terminal.reconnect.automatic,
                         self.terminal.typing_pulse.on,
                     ]
@@ -86,6 +87,7 @@ impl Smoke {
                         draft.option_alt,
                         draft.command_control,
                         draft.caret_anchor,
+                        draft.control_j_ime,
                         draft.reconnect_automatic,
                         draft.typing_pulse,
                     ]
@@ -95,6 +97,7 @@ impl Smoke {
             option_alt,
             command_control,
             caret_anchor,
+            control_j_ime,
             reconnect_automatic,
             typing_pulse,
         ] = input;
@@ -122,10 +125,31 @@ impl Smoke {
             hosts_folded: self.shell.sidebar.hosts_folded,
             ask_idle_shell: !self.shell.close.shells_at_once,
             nav_order: self.shell.nav_order,
+            key_hints: !self.shell.key_hint.off,
+            prefix_repeat: self.actions.key_style.repeat,
+            vim_moves: self.actions.key_style.vim_moves,
+            control_j_ime,
+            clipboard_reads: self.clipboard_reads.allowed,
             text_scale: self.text_scale.chosen,
             look: self.look.clone(),
             typing_pulse,
         }
+    }
+    /// The choices the shell keeps. The first load and every edit both take
+    /// them here: one left out of the load would be saved back as its default.
+    fn adopt_shell_settings(&mut self, values: &Values) {
+        self.shell.sidebar.density = values.sidebar_density;
+        self.shell.sidebar.view = values.sidebar_view;
+        self.shell.sidebar.agent_groups = values.agent_groups;
+        self.shell.sidebar.hosts_folded = values.hosts_folded;
+        self.shell.close.shells_at_once = !values.ask_idle_shell;
+        self.shell.nav_order = values.nav_order;
+        self.shell.key_hint.off = !values.key_hints;
+        self.actions.key_style = crate::actions::herdr_keys::Style {
+            repeat: values.prefix_repeat,
+            vim_moves: values.vim_moves,
+        };
+        self.clipboard_reads.allowed = values.clipboard_reads;
     }
     /// The Input options and Return read by the key encoder, the toolbar
     /// and reconnect (SH1-157 L1) in the selected view: the same fields the
@@ -196,13 +220,9 @@ impl Smoke {
             self.handoff.drag_select = host.draft.drag_select;
             self.handoff.copy_on_select = host.draft.copy_on_select;
             self.handoff.clear_after_copy = host.draft.clear_after_copy;
-            self.shell.sidebar.density = host.draft.sidebar_density;
-            self.shell.sidebar.view = host.draft.sidebar_view;
-            self.shell.sidebar.agent_groups = host.draft.agent_groups;
-            self.shell.sidebar.hosts_folded = host.draft.hosts_folded;
-            self.shell.nav_order = host.draft.nav_order;
             self.text_scale.chosen = host.draft.text_scale;
             self.look = host.draft.look.clone();
+            self.adopt_shell_settings(&values);
             self.adopt_input_settings(&values);
             cx.notify();
         }
@@ -331,7 +351,7 @@ impl Smoke {
         }
     }
     pub(crate) fn read_device_key(&mut self, cx: &mut gpui::Context<Self>) {
-        if !self.key_provider_preflight("read") {
+        if self.erasing() || !self.key_provider_preflight("read") {
             return;
         }
         if let Some(host) = &mut self.settings {
@@ -402,12 +422,7 @@ impl Smoke {
         self.handoff.drag_select = values.drag_select;
         self.handoff.copy_on_select = values.copy_on_select;
         self.handoff.clear_after_copy = values.clear_after_copy;
-        self.shell.sidebar.density = values.sidebar_density;
-        self.shell.sidebar.view = values.sidebar_view;
-        self.shell.sidebar.agent_groups = values.agent_groups;
-        self.shell.sidebar.hosts_folded = values.hosts_folded;
-        self.shell.close.shells_at_once = !values.ask_idle_shell;
-        self.shell.nav_order = values.nav_order;
+        self.adopt_shell_settings(&values);
         self.text_scale.chosen = values.text_scale;
         self.look = values.look.clone();
         self.adopt_input_settings(&values);
@@ -424,6 +439,7 @@ fn adopt_view_settings(terminal: &mut crate::terminal_view::TerminalView, values
     options.option_alt = values.option_alt;
     options.command_control = values.command_control;
     options.caret_anchor = values.caret_anchor;
+    options.control_j_ime = values.control_j_ime;
     terminal.reconnect.automatic = values.reconnect_automatic;
     terminal.typing_pulse.on = values.typing_pulse;
 }

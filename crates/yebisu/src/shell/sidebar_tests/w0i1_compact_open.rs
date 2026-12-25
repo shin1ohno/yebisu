@@ -97,3 +97,48 @@ fn issue_2078_the_keyboard_follows_to_the_agent_opened_from_the_compact_menu(
     assert_eq!(asked, ["switch-restore"]);
     end_herdr2(&view, cx, &root);
 }
+
+/// An agent of another space on the same host: that space's own server is
+/// dialed, with neither a host change nor a navigation.
+#[gpui::test]
+fn issue_2078_the_menu_closes_for_a_row_of_another_space(cx: &mut TestAppContext) {
+    const OTHER: &str = r"sidebar-core-agent-pro-dev-other\u{0}t2";
+    let (view, left, root, cx) = herdr2(cx, "compact-other");
+    cx.simulate_resize(size(px(320.), px(834.)));
+    let listed = br#"["other",["c0ffee",[{"address":"t2","state":"live","name":"agent 2","status":{"state":"working","title":"Third"}}]]]
+"#;
+    let (peer, opened) = crate::core_mock::recorded(false).unwrap_or_else(|e| panic!("peer: {e}"));
+    view.update(cx, |this, cx| {
+        this.terminal
+            .core
+            .as_ref()
+            .unwrap_or_else(|| panic!("core"))
+            .publish_discovery(Some(&root), "pro-dev", listed)
+            .unwrap_or_else(|e| panic!("catalog: {e}"));
+        this.terminal.core_test_backend = Some(peer);
+        cx.notify();
+    });
+    settle(&view, cx);
+    tap(cx, "shell-compact-menu");
+    assert!(cx.debug_bounds("shell-compact-sidebar").is_some());
+    tap(cx, OTHER);
+    let name = view.read_with(cx, |this, _| {
+        this.terminal
+            .core
+            .as_ref()
+            .map(|core| core.name().to_owned())
+    });
+    assert_eq!(name.as_deref(), Some("other"), "the tap dialed the space");
+    settle(&view, cx);
+    assert!(
+        cx.debug_bounds("shell-compact-sidebar").is_none(),
+        "the menu still covers the space it opened"
+    );
+    while left.try_recv().is_ok() {}
+    typed_on(&view, cx, &opened, "x");
+    assert!(
+        left.try_recv().is_err(),
+        "x went to the space that was left"
+    );
+    end_herdr2(&view, cx, &root);
+}

@@ -137,3 +137,34 @@ fn the_queue_keeps_the_newest_and_only_the_drawn_panes_copy() {
     assert_eq!(live.clipboard.back().map(String::as_str), Some("last"));
     assert_eq!(live.clipboard.front().map(String::as_str), Some("4"));
 }
+
+/// However many terminals ask, and however often, few wait, and only those
+/// of the tab in use reach the view.
+#[test]
+fn issue_373_requests_for_the_clipboard_are_bounded() {
+    let mut reader = reader();
+    let ids: Vec<_> = (1..=20).map(|id| format!("t{id}")).collect();
+    for (id, terminal) in (1..).zip(&ids) {
+        reader.sent(&request(u64::from(id), terminal, false));
+        reader.received(&reply(u64::from(id), id));
+    }
+    reader.sent(&request(40, "seen", true));
+    reader.received(&reply(40, 40));
+    for channel in [40, 20, 20].into_iter().chain((1..=20).rev()).chain(1..=20) {
+        reader.received(&frame(channel, Kind::Data, b"\x1b]52;c;?\x07"));
+    }
+    let waiting = locked(&reader.copies.1).clone();
+    let expected: Vec<Arc<str>> = ids
+        .iter()
+        .rev()
+        .take(8)
+        .map(|id| id.as_str().into())
+        .collect();
+    assert_eq!(waiting, expected, "an observer never asks");
+    let panes = ["t20", "t1"]
+        .map(|id| TerminalId::new(id.to_owned()).unwrap_or_else(|e| panic!("id: {e}")));
+    let inbox = Mutex::new(Live::default());
+    reader.copies.deliver(&panes, &inbox);
+    assert_eq!(locked(&inbox).clipboard_asks, ["t20"]);
+    assert!(locked(&reader.copies.1).is_empty(), "kept for a later tab");
+}

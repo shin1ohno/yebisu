@@ -386,7 +386,7 @@ impl Smoke {
         });
         // Registered first: `sync_handoff` now yields no stamp, so a Paste
         // that was being prepared is dropped at its completion check.
-        self.handoff.sync(None);
+        self.cover_selection();
         self.handoff.cancel();
         self.handoff.select_mode = false;
         cx.notify();

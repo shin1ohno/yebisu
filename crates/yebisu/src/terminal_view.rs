@@ -1,15 +1,21 @@
+mod caret_click;
+mod clipboard_reads;
 pub(crate) mod copies;
 mod core_size;
 mod empty_state;
 #[cfg(all(target_os = "ios", target_abi = "sim"))]
 mod input_mode_qa;
+mod kept_selection;
 mod loading;
 mod own_size;
 mod pane_names;
 mod pointer_selection;
 pub(crate) mod retained;
+mod selection_shape;
 mod surface;
 pub(crate) mod typing_pulse;
+
+pub(crate) use clipboard_reads::ClipboardReads;
 
 use crate::{
     app::Smoke, link::Link, live::Live, settings_pages::toolbar_sync::ToolbarSetting,
@@ -60,6 +66,10 @@ pub(crate) struct TerminalView {
     pub(crate) name_bounds: Vec<(String, gpui::Bounds<gpui::Pixels>)>,
     /// Where a tap may leave its one-cell highlight.
     pub(crate) tap_cell: pointer_selection::TapCell,
+    /// What a double, triple or Option press made of the selection.
+    pub(crate) shape: selection_shape::Shape,
+    pub(crate) kept_selection: kept_selection::KeptSelection,
+    pub(crate) caret_press: caret_click::CaretPress,
     pub show_options: bool,
     pub needs_focus: bool,
     /// A switch (host, tab, space, pane) or navigation finished: the next
@@ -300,6 +310,7 @@ impl Smoke {
         self.poll_url_card(cx);
         self.poll_resume_offer(cx);
         self.poll_paste_notice(std::time::Instant::now(), cx);
+        self.poll_menu_paste(cx);
         let mut pending = self
             .board
             .hidden
@@ -342,8 +353,10 @@ impl Smoke {
             return;
         }
         self.settle_copies();
+        self.settle_clipboard_reads();
         if let Some(mut live) = self.terminal.link.take_update() {
             self.write_copies(&mut live, cx);
+            let asks = std::mem::take(&mut live.clipboard_asks);
             self.terminal
                 .input
                 .sync(&live, self.terminal.link.generation, self.terminal.size);
@@ -352,6 +365,7 @@ impl Smoke {
             self.terminal.note_listed();
             crate::board::finish_navigation(&mut self.terminal);
             self.record_board(&self.terminal.reconnect.target, &self.terminal.live);
+            self.answer_clipboard_reads(asks, cx);
             self.flush_terminal();
             cx.notify();
         } else if self.terminal.input.stalled() {
@@ -439,7 +453,7 @@ impl Smoke {
                     input_mode_qa::report(terminal, &face, window);
                     if let Some((snapshot, surface)) = shown.as_ref() {
                         let mut highlights = this.handoff.selection.as_ref()
-                            .map(|selection| selection.surface_highlights(surface))
+                            .map(|selection| terminal.shape.highlights(selection, surface))
                             .unwrap_or_default();
                         highlights.extend(search_highlights);
                         let chip = this.shell.rename.chip(&snapshot.boot_id);
@@ -477,6 +491,7 @@ impl Smoke {
             self.terminal.needs_focus = false;
         }
         self.restore_pending_terminal_keys(window, cx);
+        self.ask_for_page_forward(window, cx);
         // Submit once when an invalidated search hands focus back, again after
         // a NativeCallbackInFlight refusal, and again while the owner is busy
         // or moved (begin/complete_find_retirement); other refusals stay fenced.
@@ -681,7 +696,7 @@ impl Smoke {
                     )
                     .on_mouse_move(cx.listener(|this, event, _, cx| {
                         this.link_hover_move(event, cx);
-                        this.selection_move(event, cx)
+                        this.pointer_moved(event, cx)
                     }))
                     .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                         if !hovered {
@@ -690,17 +705,20 @@ impl Smoke {
                     }))
                     .on_mouse_up(
                         gpui::MouseButton::Left,
-                        cx.listener(|this, _, window, cx| {
+                        cx.listener(|this, event, window, cx| {
                             if !this.url_card_outside_up() {
                                 this.selection_up(window, cx);
+                                this.caret_click(event, cx);
                             }
                         }),
                     )
                     .on_mouse_up_out(
                         gpui::MouseButton::Left,
-                        cx.listener(|this, _, window, cx| {
+                        cx.listener(|this, event, window, cx| {
                             if !this.url_card_outside_up() {
                                 this.selection_up(window, cx);
+                                // The edit bar may cover the first rows by now.
+                                this.caret_click(event, cx);
                             }
                         }),
                     )

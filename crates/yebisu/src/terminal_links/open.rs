@@ -115,23 +115,34 @@ impl Smoke {
 
     /// Opens `url`; `joined` is the whole address when Herdr, or a Herdr 2
     /// frame's soft-wrap marks, proved that it wraps, which the status line
-    /// then shows, since no row shows it whole.
+    /// then shows, since no row shows it whole. An address on the host itself
+    /// opens through a port forward (`localhost.rs`).
     pub(crate) fn open_web_link(
         &mut self,
         url: &str,
         joined: Option<&str>,
         cx: &mut Context<Self>,
     ) {
+        if self.open_on_host(url, cx) {
+            return;
+        }
+        let host = plain::host(url).unwrap_or_default();
+        let status = match joined {
+            Some(whole) => format!("Opening {whole}"),
+            None => format!("Opening {host} in the browser"),
+        };
+        self.open_system(url, status, cx);
+    }
+
+    /// Hands `url` to the system and says `status`.
+    pub(super) fn open_system(&mut self, url: &str, status: String, cx: &mut Context<Self>) {
         // GPUI's platform open: on iPadOS UIKit's
         // `openURL:options:completionHandler:` on the main thread (herdr-uikit
         // platform/system.rs), which returns at once; the system opens the
         // default browser. The address is passed as shown, never to a shell.
         cx.open_url(url);
         let host = plain::host(url).unwrap_or_default().to_owned();
-        self.link_status(match joined {
-            Some(whole) => format!("Opening {whole}"),
-            None => format!("Opening {host} in the browser"),
-        });
+        self.link_status(status);
         let digest = digest(url);
         // The app's own receipt of the request it made, for the Simulator
         // XCTest; the log names the host only, as the path may hold a token.

@@ -35,6 +35,8 @@ pub(crate) struct Live {
     pub version: String,
     pub boot: Option<String>,
     pub clipboard: VecDeque<String>,
+    /// Herdr 2 panes whose program asked for the clipboard, each once.
+    pub clipboard_asks: Vec<String>,
     pub pending_request: Option<String>,
     /// The one rename in flight and Herdr's answer, apart from navigation's
     /// `pending_request` so navigation goes on while it waits (issue #143).
@@ -57,6 +59,11 @@ pub(crate) fn coherent(snapshot: &ClientShellSnapshot, surface: &PaneSurfaceFram
 }
 
 impl Live {
+    /// Forgets what programs copied and asked for and nobody took.
+    pub fn drop_clipboard(&mut self) {
+        self.clipboard.clear();
+        self.clipboard_asks.clear();
+    }
     pub fn begin_navigation(&mut self, navigation: Option<crate::board::Navigation>) {
         self.pending_request = navigation.as_ref().map(|n| n.request.clone());
         self.navigation = navigation;
@@ -155,7 +162,7 @@ impl Live {
                 self.future_surface = None;
                 self.pending_snapshot = None;
                 self.keyboard_report_all = false;
-                self.clipboard.clear();
+                self.drop_clipboard();
                 self.surface_images = Arc::default();
                 self.pending_surface_images = None;
             }

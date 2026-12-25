@@ -11,10 +11,9 @@ impl Smoke {
         if !self.handoff.clear_after_copy {
             return;
         }
-        let copied = match (&self.handoff.selection, &self.terminal.live.surface) {
-            (Some(selection), Some(surface)) => selection.surface_text(surface, false).is_some(),
-            _ => false,
-        };
+        // As `copy_selection` reads it: a block is not the text between its ends.
+        let copied = (self.handoff.selection.as_ref())
+            .is_some_and(|selection| self.selection_text(selection, false).is_some());
         if !copied {
             return;
         }

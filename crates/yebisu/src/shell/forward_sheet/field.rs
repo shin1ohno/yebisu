@@ -5,7 +5,7 @@
 //! forward and Escape to close.
 use crate::shell::text_size::TextPoints as _;
 use crate::{
-    input::Input,
+    input::{Input, LineEdit},
     shell::style::{color, metric, radius, text, tint},
 };
 use gpui::{prelude::*, *};
@@ -99,6 +99,18 @@ impl PortField {
 
     fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if !self.accepts_text_input(window, cx) {
+            return;
+        }
+        if let Some(edit) = self.input.line_edit(&event.keystroke) {
+            match edit {
+                LineEdit::Caret(at) => self.input.selected = at..at,
+                LineEdit::Delete(range) if range.is_empty() => {}
+                LineEdit::Delete(range) => self.edit(Some(range), "", window, cx),
+            }
+            window.notify_text_input_changed(&self.focus);
+            cx.notify();
+            cx.stop_propagation();
+            window.prevent_default();
             return;
         }
         let key = event.keystroke.key.as_str();

@@ -81,7 +81,7 @@ fn the_command_is_fixed_text_that_every_login_shell_passes_on() -> io::Result<()
     for text in [READER, FILTER] {
         assert!(!text.contains('\''), "ends the quoted argument");
     }
-    let command = command();
+    let command = crate::remote_sh::command(&command());
     assert!(command.len() < 16 * 1024);
     assert!(command.bytes().all(|byte| matches!(byte, b' '..=b'~')));
     assert!(!command.contains("\\\\"), "fish joins a double backslash");

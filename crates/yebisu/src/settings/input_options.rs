@@ -85,6 +85,52 @@ pub(crate) const CLOSE_IDLE_SHELL: Field = Field {
     get: |v| v.ask_idle_shell,
     set: |v, on| v.ask_idle_shell = on,
 };
+/// Settings › Shortcuts: whether a tap shows its key (`shell/key_hint.rs`).
+pub(crate) const KEY_HINTS: Field = Field {
+    key: "key_hints",
+    off: "off",
+    on: "on",
+    default: true,
+    get: |v| v.key_hints,
+    set: |v, on| v.key_hints = on,
+};
+/// Settings › Shortcuts: how long the Herdr prefix lasts (#53).
+pub(crate) const PREFIX_REPEAT: Field = Field {
+    key: "prefix_keys",
+    off: "once",
+    on: "repeat",
+    default: false,
+    get: |v| v.prefix_repeat,
+    set: |v, on| v.prefix_repeat = on,
+};
+/// Settings › Shortcuts: who gets the pane keys in Vim (#679, #745).
+pub(crate) const VIM_MOVES: Field = Field {
+    key: "vim_pane_keys",
+    off: "herdr",
+    on: "vim",
+    default: false,
+    get: |v| v.vim_moves,
+    set: |v, on| v.vim_moves = on,
+};
+/// Settings › Shortcuts: who gets Control-J (#1128).
+pub(crate) const CONTROL_J: Field = Field {
+    key: "control_j",
+    off: "terminal",
+    on: "input-method",
+    default: false,
+    get: |v| v.control_j_ime,
+    set: |v, on| v.control_j_ime = on,
+};
+/// Settings › Input: whether a program that asks gets the clipboard
+/// (`terminal_view/clipboard_reads.rs`).
+const CLIPBOARD_READS: Field = Field {
+    key: "clipboard_reads",
+    off: "never",
+    on: "allow",
+    default: false,
+    get: |v| v.clipboard_reads,
+    set: |v, on| v.clipboard_reads = on,
+};
 
 const SHORTCUT_STYLE: Field = Field {
     key: "shortcut_style",
@@ -136,6 +182,11 @@ pub(crate) const FIELDS: &[&Field] = &[
     &crate::terminal_view::typing_pulse::TYPING_PULSE,
     &super::nav_order::NAV_ORDER,
     &super::after_copy::AFTER_COPY,
+    &KEY_HINTS,
+    &PREFIX_REPEAT,
+    &VIM_MOVES,
+    &CONTROL_J,
+    &CLIPBOARD_READS,
 ];
 
 /// Reads every field of `document` into `values`.

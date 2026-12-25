@@ -257,6 +257,7 @@ impl Smoke {
         });
         let selected = selections(&self.palette_catalog(), "").first().copied();
         self.actions.host_keys.clear_press();
+        self.keep_selection();
         self.handoff.cancel();
         self.handoff.selection = None;
         self.handoff.select_mode = false;

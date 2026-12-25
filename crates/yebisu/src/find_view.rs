@@ -140,6 +140,7 @@ impl Smoke {
             return;
         };
         drop(live);
+        self.keep_selection();
         self.handoff.cancel();
         self.handoff.selection = None;
         self.handoff.select_mode = false;

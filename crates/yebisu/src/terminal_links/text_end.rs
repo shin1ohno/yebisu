@@ -8,26 +8,37 @@ use super::separates;
 /// Japanese or Korean text follows a letter or digit, as in
 /// `https://a.test/pathを参照`. Such text is part of the address where it
 /// starts a segment or a value (`/wiki/日本語`, `?q=日本`), and then to the end
-/// of that segment (`/令和6年`).
+/// of that segment (`/令和6年`), and where [`goes_on`] says so.
 pub(in crate::terminal_links) fn address_end(text: &str) -> usize {
     let host = text.find("://").map(|at| at + "://".len());
     let mut in_host = host.is_some();
+    // A wiki's page name, or anything after `?` or `#`: words, not a file.
+    let mut in_words = false;
     // Whether this segment already holds such text, and full-width brackets
     // it opened.
     let (mut wide, mut open) = (false, 0_u32);
     let mut before = None;
     for (at, c) in text.char_indices() {
-        if separates(c) || matches!(c, '、' | '。' | '，' | '；' | '｡' | '､') {
+        if separates(c) || ends_clause(c) {
             return at;
         }
         if host.is_none_or(|host| at >= host) {
             match c {
-                '/' | '?' | '#' => (in_host, wide) = (false, false),
+                '/' | '?' | '#' => {
+                    (in_host, wide) = (false, false);
+                    in_words |= c != '/' || names_a_wiki(&text[..at]);
+                }
                 '&' | '=' => wide = false,
                 _ if is_wide(c) => {
-                    let ends = before.is_some_and(|c: char| c.is_ascii_alphanumeric())
-                        || closes_unopened(&text[..at]);
-                    if !wide && ends && !(in_host && host_label(&text[at..])) {
+                    let after_word = before.is_some_and(|c: char| c.is_ascii_alphanumeric());
+                    let inside = if in_host {
+                        host_label(&text[at..])
+                    } else {
+                        after_word && goes_on(&text[at..], in_words)
+                    };
+                    // No name starts with `を`: `https://a.test/を開く`.
+                    let ends = after_word || c == 'を' || closes_unopened(&text[..at]);
+                    if !wide && ends && !inside {
                         return at;
                     }
                     wide = true;
@@ -47,6 +58,54 @@ pub(in crate::terminal_links) fn address_end(text: &str) -> usize {
     }
     text.len()
 }
+
+/// Full-width punctuation that ends a clause, and that no address holds.
+pub(super) fn ends_clause(c: char) -> bool {
+    matches!(c, '、' | '。' | '，' | '；' | '｡' | '､')
+}
+
+/// Whether `text`, an address up to a slash, names a wiki, whose page names
+/// mix scripts: `https://ja.wikipedia.org/wiki/C言語`.
+fn names_a_wiki(text: &str) -> bool {
+    text.contains("://") && text.to_ascii_lowercase().contains("wiki")
+}
+
+/// Whether the wide text that starts `rest`, right after a letter or digit,
+/// belongs to the address: it does among words (`in_words`, `?q=C言語`), and
+/// where the address visibly goes on after it (`/API仕様書.html`,
+/// `/v2資料/a`). Text that starts as a sentence goes on after a noun, with a
+/// Japanese or Korean particle or punctuation, does not.
+fn goes_on(rest: &str, in_words: bool) -> bool {
+    let after = rest.trim_start_matches(is_wide);
+    let run = &rest[..rest.len() - after.len()];
+    let sentence = run.starts_with(
+        |c| matches!(u32::from(c), 0x3000..=0x3004 | 0x3008..=0x309f | 0x30fb | 0xff00..=0xff65),
+    ) || PARTICLES.contains(&run);
+    let mut after = after.chars();
+    let joined = matches!(after.next(), Some('/' | '.' | '-' | '_' | '%'))
+        && after.next().is_some_and(char::is_alphanumeric);
+    !sentence && (in_words || joined)
+}
+
+/// What Korean writes right after a noun, here an address.
+const PARTICLES: [&str; 16] = [
+    "을",
+    "를",
+    "은",
+    "는",
+    "이",
+    "가",
+    "의",
+    "에",
+    "에서",
+    "로",
+    "으로",
+    "와",
+    "과",
+    "도",
+    "입니다",
+    "이다",
+];
 
 /// Whether `text` ends in a closing bracket it does not open, as in
 /// `(https://a.test/x)を参照`.
@@ -106,6 +165,33 @@ pub(super) fn path_like(word: &str) -> bool {
         || word
             .rsplit_once('/')
             .is_some_and(|(_, file)| has_extension(file))
+        || file_position(word)
+}
+
+/// Last labels of host names that `name:number` more likely means a port
+/// for than a line: `example.com:443`.
+const HOST_ENDINGS: [&str; 12] = [
+    "ai", "app", "cloud", "com", "dev", "internal", "io", "jp", "lan", "local", "net", "org",
+];
+
+/// Whether `word` is a file's bare name with a place in it, as compilers
+/// print one: `main.rs:12:5`, `main.rs:12`. A scheme may hold dots too, so
+/// such a name would otherwise read as the scheme `main.rs`.
+pub(in crate::terminal_links) fn file_position(word: &str) -> bool {
+    let mut parts = word.split(':');
+    let name = parts.next().unwrap_or_default();
+    let numbers: Vec<_> = parts.collect();
+    let named = has_extension(name) && !name.contains(['/', '@']);
+    let port = numbers.len() == 1
+        && name
+            .rsplit_once('.')
+            .is_some_and(|(_, end)| HOST_ENDINGS.contains(&end.to_ascii_lowercase().as_str()));
+    named
+        && !port
+        && matches!(numbers.len(), 1 | 2)
+        && numbers
+            .iter()
+            .all(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
 }
 
 /// Whether `file` ends in an extension, with or without a line and column

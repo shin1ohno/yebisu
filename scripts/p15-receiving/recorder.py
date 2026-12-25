@@ -7,9 +7,10 @@ bytes sshd accepted (hex), the stdin bytes that arrived, how the channel ended
 (exit, or the signal that cut it) and the times. It then runs the command with
 /bin/sh -c and no stdin, so the client's own program is what touches the files.
 
-A command in the adapter's one shape (`exec /usr/bin/python3 -I -S -B -c
-'<program>' '<argument>'`, literal words and single-quoted strings only, so sh
-would run exactly that argv) is run as that same interpreter and flags, with a
+A command in the adapter's one shape (remote_sh.rs: `/bin/sh -c 'eval "$(printf
+%b "$1")"' sh '<word>'`, where the word prints `exec /usr/bin/python3 -I -S -B
+-c '<program>' '<argument>'`, literal words and single-quoted strings only, so
+sh would run exactly that argv) is run as that same interpreter and flags, with a
 Python audit hook installed before the program starts. Every audit event the
 program raises is appended as an "audit" record: for "open" the flags and
 whether they could write (O_WRONLY, O_RDWR, O_CREAT, O_TRUNC, O_APPEND, O_EXCL,
@@ -25,6 +26,7 @@ the exit never comes), hang. Anything else runs the command at once.
 """
 import json
 import os
+import re
 import shlex
 import signal
 import subprocess
@@ -130,8 +132,27 @@ def quote(text):
     return "'" + text.replace("'", "'\\''") + "'"
 
 
-def reader_argv(text):
+EVAL = "/bin/sh -c 'eval \"$(printf %b \"$1\")\"' sh '"
+ESCAPES = {"\\0134": "\\", "\\0047": "'", "\\0041": "!", "\\0012": "\n"}
+
+
+def script_of(command):
+    """The script inside remote_sh.rs `command`, or None for anything it does
+    not write: another escape, or a character it would have escaped."""
+    if not (command.startswith(EVAL) and command.endswith("'")):
+        return None
+    word = command[len(EVAL):-1]
+    escape = r"\\(?:0134|0047|0041|0012)"
+    if not re.fullmatch(r"(?:%s|[^\\'!\n])*" % escape, word):
+        return None
+    return re.sub(escape, lambda found: ESCAPES[found[0]], word)
+
+
+def reader_argv(command):
     """The program and argument of a command in the adapter's shape, or None."""
+    text = script_of(command)
+    if text is None:
+        return None
     try:
         words = shlex.split(text, posix=True)
     except ValueError:

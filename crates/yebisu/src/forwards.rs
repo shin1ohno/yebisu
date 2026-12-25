@@ -179,6 +179,8 @@ pub(crate) struct Forwards {
     background: bool,
     open_hint_shown: bool,
     on_mac: bool,
+    /// An address of the terminal waiting for its forward.
+    pub(crate) page: Option<crate::terminal_links::localhost::Page>,
     /// `reopen` calls, for the Background grace's tests.
     #[cfg(all(test, not(target_os = "ios")))]
     pub(crate) reopened: u32,
@@ -209,6 +211,7 @@ impl Forwards {
             background: false,
             open_hint_shown: false,
             on_mac: false,
+            page: None,
             #[cfg(all(test, not(target_os = "ios")))]
             reopened: 0,
         }
@@ -575,6 +578,7 @@ impl Smoke {
             self.notifications.set_status(notice);
         }
         changed |= polled.changed;
+        self.poll_local_page(cx);
         changed |= self.poll_forward_sheet();
         crate::qa_ax::report("forwards", || self.forwards.qa_state());
         let sheet = self.forward_sheet_qa(cx);

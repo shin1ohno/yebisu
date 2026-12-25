@@ -54,13 +54,29 @@ pub(crate) fn runs_program(terminal: &Terminal) -> bool {
     if terminal.status.is_some() {
         return true;
     }
-    let program = terminal
+    program(terminal).is_some_and(|name| !is_shell(&name))
+}
+
+/// The program in the foreground, else the one the terminal was started with.
+fn program(terminal: &Terminal) -> Option<String> {
+    terminal
         .foreground
         .as_ref()
         .and_then(|fg| fg.argv.first().cloned().or_else(|| Some(fg.name.clone())))
         .filter(|name| !name.is_empty())
-        .or_else(|| terminal.argv.first().cloned());
-    program.is_some_and(|name| !is_shell(&name))
+        .or_else(|| terminal.argv.first().cloned())
+}
+
+/// Whether the live `terminal` has Vim or one of its names in front, which
+/// has splits and keys of its own to move between them.
+pub(crate) fn runs_vim(terminal: &Terminal) -> bool {
+    terminal.state == TerminalState::Live
+        && program(terminal).is_some_and(|name| {
+            matches!(
+                base(&name),
+                "gvim" | "nvim" | "nvimdiff" | "vi" | "view" | "vim" | "vimdiff"
+            )
+        })
 }
 
 /// The addresses of the live terminals in `terminals` that run a program or

@@ -247,24 +247,15 @@ impl Smoke {
     }
 }
 
-/// The whole command: only compiled-in text, on one line. A login shell of
-/// the csh family ends a quoted text at a line break and would run the rest
-/// of the script line by line as its own commands.
+/// The script, with the filter as its `$2`: only compiled-in text.
+/// `core::remote` makes it one line for any login shell.
 pub(crate) fn command() -> String {
+    let quoted = |text: &str| text.replace('\'', r"'\''");
     format!(
-        "exec /bin/sh -c 'eval \"$(printf \"$1\")\"' yebisu-ghostty '{}' '{}'",
-        printf_format(READER),
-        printf_format(FILTER)
+        "exec /bin/sh -c '{}' yebisu-ghostty reader '{}'",
+        quoted(READER),
+        quoted(FILTER)
     )
-}
-
-/// `text` as a `printf` format that prints it, without what a login shell may
-/// change inside single quotes: line breaks, csh's `!` and fish's `\\`.
-fn printf_format(text: &str) -> String {
-    text.replace('\\', "\\134")
-        .replace('%', "%%")
-        .replace('!', "\\041")
-        .replace('\n', "\\n")
 }
 
 /// The reader's fixed exit table (reader.sh).

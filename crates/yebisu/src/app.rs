@@ -24,6 +24,7 @@ pub(crate) struct Smoke {
     /// The iPad's Background grace (`background_grace.rs`).
     pub(crate) grace: crate::background_grace::BackgroundGrace,
     pub(crate) copies: crate::terminal_view::copies::Copies,
+    pub(crate) clipboard_reads: crate::terminal_view::ClipboardReads,
     /// The iPad app on a Mac, where a minimised window stays connected
     /// (`reconnect.rs`).
     pub(crate) on_mac: bool,
@@ -222,6 +223,7 @@ impl Smoke {
             forwards: crate::forwards::Forwards::new(on_mac),
             grace: Default::default(),
             copies: Default::default(),
+            clipboard_reads: Default::default(),
             on_mac,
             minimised: false,
             notifications: Default::default(),
@@ -349,6 +351,7 @@ impl Render for Smoke {
         self.look.apply_to_frame();
         self.install_text_scale_keys(window, cx);
         self.install_settings_shortcut(window, cx);
+        self.install_agent_keys(window, cx);
         #[cfg(target_os = "ios")]
         self.bind_text_retirement(window, cx);
         // #229: where the keyboard is, and the terminal keys on its bar.
@@ -366,6 +369,7 @@ impl Render for Smoke {
                     this.shell.inbox.note_window(window.is_window_active());
                     if !window.is_window_active() {
                         this.drop_closing_press();
+                        this.actions.host_keys.clear_press();
                         this.dismiss_edit_menu(window);
                         // Before any late callback: a link card never
                         // outlives the scene's activity (option B).
@@ -385,6 +389,7 @@ impl Render for Smoke {
         // with nothing to act on, and nothing asked for another frame.
         self.sync_handoff();
         self.sync_mod_panels(window);
+        self.settle_host_keys(window);
         let rendered = self.render_screen(window, cx);
         self.publish_native_edits(window);
         let screen = div()
@@ -425,6 +430,8 @@ impl Render for Smoke {
                 this.note_person();
                 this.compose_key_down(event, window, cx);
             }))
+            // Whatever has the focus: Option held numbers the agents (#890).
+            .on_modifiers_changed(cx.listener(|this, event, _, cx| this.option_changed(event, cx)))
             .child(screen)
             // QA accessibility layer: qa.state from the first frame (qa_ax.rs).
             .children(self.qa_ax_root(cx))

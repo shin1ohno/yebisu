@@ -428,6 +428,41 @@ fn issue_943_a_copied_selection_goes_and_typing_works_at_once(cx: &mut TestAppCo
     }
 }
 
+/// #943 with an Option + drag: a block is copied and goes, whatever stands
+/// beside it in the rows it crosses.
+#[gpui::test]
+fn issue_943_a_copied_block_goes_too(cx: &mut TestAppContext) {
+    let (view, cx, _wire) = connected(cx, "touch-943-block");
+    let (start, end) = (cell(&view, cx, 1, 7), cell(&view, cx, 4, 8));
+    view.update(cx, |this, _| {
+        this.handoff.copy_on_select = true;
+        this.handoff.clear_after_copy = true;
+        let Some(shown) = this.terminal.live.surface.as_ref() else {
+            panic!("no surface");
+        };
+        // More than the 2 MiB a copy takes, to the right of the block.
+        let mut surface = (**shown).clone();
+        let at = usize::from(surface.frame.width) * 7 + 20;
+        surface.frame.cells[at].symbol = "x".repeat(crate::handoff::TEXT_LIMIT + 1);
+        let surface = Some(std::sync::Arc::new(surface));
+        this.terminal.live.surface = surface.clone();
+        match this.terminal.link.inbox.lock() {
+            Ok(mut live) => live.surface = surface,
+            Err(_) => panic!("inbox"),
+        }
+    });
+    ready(&view, cx);
+    let before = writes(&view, cx);
+    let option = gpui::Modifiers::alt();
+    cx.simulate_mouse_down(start, gpui::MouseButton::Left, option);
+    cx.simulate_mouse_move(end, gpui::MouseButton::Left, option);
+    cx.simulate_mouse_up(end, gpui::MouseButton::Left, option);
+    assert_eq!(writes(&view, cx), before + 1, "one copy");
+    let text = clipboard(cx).unwrap_or_default();
+    assert!(text.starts_with("ANSI\n") && text.len() < 12, "{text:?}");
+    assert_eq!(range(&view, cx), None, "the block stayed");
+}
+
 /// #943: a selection too long to copy is not thrown away as if it had been.
 #[gpui::test]
 fn issue_943_a_selection_that_was_not_copied_stays(cx: &mut TestAppContext) {

@@ -499,7 +499,7 @@ large-image acceptance. No physical checks above have been marked complete.
 3. In each combination of **Command: Ctrl / Local** and **Shortcuts: App / Terminal
    priority**, use native Paste and Copy. Paste must send clipboard text once;
    Copy must copy the selection. Neither may send Ctrl-V/C. Native Cut copies the
-   selection; native Select All does nothing. Physical Command-C/V still follow
+   selection; native Select All outside an edit menu does nothing. Physical Command-C/V still follow
    the precedence rules above.
 4. An explicit Paste or Select-off ends the old composition. Any commit UIKit
    delivers afterward is accepted as new input, including a late prior commit.
@@ -662,7 +662,7 @@ is part of this check.
    Open the command palette, switch target, disconnect, or background before
    choosing Paste: no old-destination input, no replay on return. Refocus the
    terminal and confirm fresh Paste works.
-4. Cut retains D3 copy-only semantics; Select All stays disabled (unimplemented).
+4. Cut retains D3 copy-only semantics; Select All is offered only while an edit menu is open.
    Setup fields retain the SDK default policy. Long-press UI itself (SH1-152)
    remains outside this task; it can reuse the standard selectors and policy.
 5. On a quiet terminal, begin a large image paste, then select cells before
@@ -1257,6 +1257,48 @@ shows. Use a hardware keyboard unless the row says otherwise.
       tap another agent. The menu closes, the keyboard stays, and typing reaches
       the new agent.
 
+- [ ] #1795: with Command key set to Ctrl, press Globe-F on the iPad and
+      Control-Command-F on the Mac in a windowed yebisu. The window fills the
+      screen and `cat -v` shows nothing.
+- [ ] #269: note the public key in Settings > Hosts and keys, tap Erase keys and
+      hosts and confirm, delete and reinstall yebisu. The key shown is a new one.
+      Do this on an iPad whose hosts you can add again.
+- [ ] #1140, #275, #700: type `おはよう` in the middle of a shell line. The
+      marked text stands on the cells it keeps after Return, the caret moves in
+      it with the arrow keys, the text after it moves aside, and the candidate
+      window stays under the clause.
+- [ ] Composition at an edge: with the cursor two columns before the right edge
+      type `にほんご` and press Space. The text moves left by whole cells and
+      covers no scrollbar, the caret stands after its last character, and Return
+      brings back what it covered. Repeat in the left pane of a split: nothing
+      shows in the right pane.
+- [ ] Long conversion: in a compact window type
+      `きょうはいいてんきなのでさんぽにいきます` and press Space. The first
+      clause, underlined, is in view with the candidate window under it; the
+      right arrow key brings each next clause into view.
+- [ ] Composition and the keyboard: with the cursor in the last row and text
+      marked, dock and undock the software keyboard, then rotate. The marked
+      text stays above the keyboard and nothing is sent.
+- [ ] #239: with the 2-Set Korean keyboard, on the hardware and on the software
+      keyboard, type `F12` in ABC, switch to Korean and type `가`. Expect
+      `F12가`, not `F12ㄱㅏ` or `F12ㄱ가`; note the callbacks if it fails.
+- [ ] #1252: with Zhuyin type Control-comma, and again with Pinyin and
+      Japanese. Note whether iPadOS types `，` in a text field of another app,
+      and what `cat -v` shows in yebisu.
+- [ ] #1217: press Globe-F and Globe-Control-Left with the terminal focused and
+      `cat -v` running. The window goes full screen and tiles; `cat -v` shows
+      nothing.
+- [ ] #1128: set Settings > Shortcuts > Control-J to Input method and press
+      Control-J with a Japanese input method on. The input method gets it and
+      `cat -v` shows nothing. The same on the Mac with an SKK input method.
+      Then hold Control-J for two seconds with an English keyboard: no Return
+      arrives. After letting go, Return on the software keyboard arrives.
+- [ ] #890, #891: hold Option by itself: the agents get numbers, and they go on
+      release. Press Option-Command-2: the second agent opens. Type `é` with
+      Option-E, E: no number appears.
+- [ ] #196: in the palette and in Add host type two words, then Control-W and
+      Control-U. Each deletes once, on the iPad and on the Mac.
+
 ## Pointer selection from the issue list (owner, physical iPad)
 
 The host tests send GPUI's own mouse events; only an iPad shows what UIKit
@@ -1265,6 +1307,20 @@ reports for a trackpad with a hardware keyboard.
 - [ ] #1407: drag over some words with the trackpad, then hold Shift and click a
       few lines below. The selection grows to the click, its start stays, and
       Command-C copies all of it.
+- [ ] #1732, #1552, #1221: double-click `localhost:3000`, drag on with the button
+      held, and triple-click a wrapped line. Repeat the double and triple press
+      with a finger. Words and whole lines are selected.
+- [ ] #1343: hold Option and drag over one column of `ls -l`. Command-C copies
+      that column only.
+- [ ] #2100: touch and hold the terminal, choose Select All, then Copy in the
+      edit bar. Command-A without a menu still goes to the program.
+- [ ] #2064: with Herdr 1's setting for right clicks to the pane, right-click a
+      selection with a trackpad. It is copied and no menu opens.
+- [ ] #373: on Herdr 2 allow Settings > Input > Programs read the clipboard, copy
+      a word in Safari and run Neovim's `"+p` with its osc52 provider. Note
+      whether iPadOS asks each time. With Never, nothing is pasted.
+- [ ] #465: in a shell type a line with Japanese in it, then hold Option and
+      click a character with the trackpad. The caret goes there.
 
 ## Connection failures (owner, physical iPad)
 

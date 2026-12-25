@@ -20,6 +20,11 @@ its own SSH connection and needs only `sshd`.
   Return) starts the forward and closes the sheet; an input error keeps it
   open: `Port 3000 is already forwarded from this host.`, `At most 32 ports
   can be forwarded at once.`, `Enter a port number from 1 to 65535.`
+- A pressed `http://localhost:5173/…` address (also `127.0.0.1`, `[::1]`,
+  `0.0.0.0` and `*.localhost`) opens through the forward of the host whose
+  terminal showed it, with its path, query and fragment. Without that forward
+  the sheet opens with the port filled in, and its button is **Forward and
+  open**. An `https` page may warn: its certificate names `localhost`.
 - Each forward is a row under its host in the sidebar, also when the host is
   collapsed: `⇄ 3000 → 127.0.0.1:3000`, `⇄ 5173 · connecting…`,
   `⇄ 4000 · paused`, `⇄ 8080 · ended` with the reason below. A tap on a
@@ -83,7 +88,8 @@ depend on the app's timers running in the background.
 - The listener binds `127.0.0.1` only: other devices on the network cannot
   reach it; other apps on this iPad can (loopback).
 - The destination is always the host's `localhost` and the port the user
-  typed or picked; nothing in terminal content or daemon messages chooses it.
+  typed, picked or confirmed. A `localhost` address pressed in the terminal
+  only fills in the sheet's port; no forward starts before **Forward and open**.
 - Remote forwarding is never requested, and the fork's handler refuses every
   channel the server opens.
 - Reasons are built from typed errors only; nothing a host wrote reaches the

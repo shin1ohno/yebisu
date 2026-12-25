@@ -1,3 +1,4 @@
+mod erase;
 mod view;
 pub(crate) use view::{
     FeedbackState, button, family::Picker as FamilyPicker, key_rows::KeyRowsView,
@@ -29,12 +30,19 @@ impl Smoke {
         let owner = window.window_handle();
         let view = cx.entity().downgrade();
         self.settings_shortcut = Some(cx.intercept_keystrokes(move |event, window, app| {
-            if window.window_handle() != owner
-                || !crate::terminal_controls::is_settings_shortcut(&event.keystroke)
-            {
+            if window.window_handle() != owner {
                 return;
             }
+            let shortcut = crate::terminal_controls::is_settings_shortcut(&event.keystroke);
             let _ = view.update(app, |this, cx| {
+                if !shortcut {
+                    // The Host field is no element of its own to hear keys.
+                    if this.host_field_line_edit(&event.keystroke, window, cx) {
+                        cx.stop_propagation();
+                        window.prevent_default();
+                    }
+                    return;
+                }
                 // If the terminal owns the key path, its handler opens Settings once.
                 let terminal_receives_key = this.terminal.open
                     && this.shell.fit.too_small.is_none()
@@ -64,6 +72,7 @@ impl Smoke {
         self.settings_focus.focus(window, cx);
         if let Some(host) = &mut self.settings {
             host.keys.view_open();
+            host.erase.leave();
         }
         self.key_ticket = None;
         self.read_key_on_page_open(cx);
@@ -93,7 +102,7 @@ impl Smoke {
         // (settings_sheet/tests.rs, sh1_156_tap_tests.rs). A detach alone no
         // longer invents a discard (SH1-156 D1).
         self.terminal.input.fence();
-        self.handoff.sync(None);
+        self.cover_selection();
         self.handoff.cancel();
         self.handoff.select_mode = false;
         self.terminal.needs_focus = false;
@@ -138,6 +147,7 @@ impl Smoke {
         self.key_ticket = None;
         if let Some(host) = &mut self.settings {
             host.keys.view_open();
+            host.erase.leave();
         }
         self.retire_host_entry(cx);
         self.leave_feedback(window, cx);

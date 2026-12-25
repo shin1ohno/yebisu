@@ -88,6 +88,7 @@ impl TerminalView {
             columns,
             continued: Vec::new(),
             unproven: false,
+            guessed: false,
         })
     }
 

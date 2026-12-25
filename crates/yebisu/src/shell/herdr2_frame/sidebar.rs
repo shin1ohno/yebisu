@@ -309,6 +309,21 @@ impl Smoke {
         target: CoreRow,
         cx: &mut Context<Self>,
     ) -> crate::Result<()> {
+        self.route_herdr2_row(host, boot, generation, target, cx)?;
+        // The same host stays selected and no navigation starts, so the
+        // compact sidebar cannot tell that the row opened something.
+        self.close_list_over_terminal();
+        Ok(())
+    }
+
+    fn route_herdr2_row(
+        &mut self,
+        host: &str,
+        boot: &str,
+        generation: u64,
+        target: CoreRow,
+        cx: &mut Context<Self>,
+    ) -> crate::Result<()> {
         if self.input_modal() {
             return Err(crate::Error::Ssh("Close the sheet first".into()));
         }
@@ -385,9 +400,6 @@ impl Smoke {
             if let Some(command) = select_space {
                 self.try_core_command(command)?;
             }
-            // The same host stays selected and no navigation starts, so the
-            // compact sidebar cannot tell that the row opened something.
-            self.close_list_over_terminal();
             return Ok(());
         }
         let expected_core_id = {

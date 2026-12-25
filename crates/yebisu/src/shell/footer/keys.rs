@@ -171,7 +171,7 @@ impl Smoke {
         self.actions.consumed.clear();
         self.terminal.input.detach();
         self.terminal.input.fence();
-        self.handoff.sync(None);
+        self.sync_stamp(None);
         self.handoff.cancel();
         self.handoff.select_mode = false;
         self.terminal.needs_focus = false;

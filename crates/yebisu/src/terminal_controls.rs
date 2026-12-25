@@ -78,8 +78,7 @@ impl Smoke {
                         .core_ticket
                         .as_ref()
                         .is_none_or(|ticket| ticket.is_finished()),
-                // D3 has no terminal Select All implementation.
-                select_all: false,
+                select_all: focused && self.edit_menu.offers_all && self.shown_text().is_some(),
             }
         })
     }
@@ -483,17 +482,17 @@ impl Smoke {
         if self.search_key(event, window, cx) {
             return;
         }
-        let prefix_context = self.herdr_prefix_context();
-        if prefix_context {
-            self.poll_host_keys(cx);
+        if self.terminal.input.is_ime_newline(event) {
+            self.actions.consumed.insert(event.keystroke.key.clone());
+            cx.stop_propagation();
+            window.prevent_default();
+            return;
         }
-        let route = self.actions.host_keys.route(
-            &self.terminal,
-            self.board.selection,
-            prefix_context,
-            self.actions.use_server_keybindings,
-            event,
-        );
+        // Before Herdr's keys: the user gave this one to the input method.
+        if !self.actions.host_keys.armed() && self.terminal.input.leaves_to_ime(event) {
+            return;
+        }
+        let route = self.route_host_key(event, cx);
         let command = match route {
             Route::Consume(None) => {
                 self.actions.consumed.insert(event.keystroke.key.clone());
@@ -514,17 +513,6 @@ impl Smoke {
             }
             Route::Native | Route::Terminal | Route::Replay => None,
         };
-        // A mod's own keys come after every binding of the host and the app.
-        if command.is_none()
-            && !event.is_held
-            && matches!(route, Route::Native | Route::Terminal)
-            && self.run_mod_key(&event.keystroke)
-        {
-            self.actions.consumed.insert(event.keystroke.key.clone());
-            cx.stop_propagation();
-            window.prevent_default();
-            return;
-        }
         if !matches!(route, Route::Consume(_) | Route::Replay)
             && event.keystroke.modifiers.platform
             && (!self.actions.herdr_prefix || event.keystroke.modifiers.number_of_modifiers() == 1)
@@ -561,7 +549,18 @@ impl Smoke {
         }
         if !event.is_held
             && !matches!(route, Route::Replay)
-            && self.paste_for_control_v(&event.keystroke, cx)
+            && (self.copy_for_pc_chord(&event.keystroke, cx)
+                || self.paste_for_control_v(&event.keystroke, cx))
+        {
+            self.actions.consumed.insert(event.keystroke.key.clone());
+            cx.stop_propagation();
+            window.prevent_default();
+            return;
+        }
+        // A mod's own keys come after every binding of the host and the app.
+        if !event.is_held
+            && matches!(route, Route::Native | Route::Terminal)
+            && self.run_mod_key(&event.keystroke)
         {
             self.actions.consumed.insert(event.keystroke.key.clone());
             cx.stop_propagation();
@@ -602,7 +601,7 @@ impl Smoke {
             cx.notify();
         }
     }
-    fn herdr_prefix_context(&self) -> bool {
+    pub(crate) fn herdr_prefix_context(&self) -> bool {
         self.actions.herdr_prefix
             && self.terminal.live.connected
             && !self.terminal.reconnect.suspended
@@ -633,6 +632,13 @@ impl Smoke {
                 {
                     self.terminal.live.status = error.to_string();
                 }
+                true
+            }
+            command if crate::shell::jump::is_jump(command) => {
+                if !held {
+                    self.jump_by_key(command, cx);
+                }
+                window.notify_text_input_changed(&self.terminal_focus);
                 true
             }
             Command::Find => {
@@ -696,22 +702,12 @@ impl Smoke {
             return false;
         }
         self.actions.key_status = None;
-        let prefix_context = self.herdr_prefix_context();
-        if prefix_context {
-            self.poll_host_keys(cx);
-        }
         let event = KeyDownEvent {
             keystroke,
             is_held: false,
             prefer_character_input: false,
         };
-        match self.actions.host_keys.route(
-            &self.terminal,
-            self.board.selection,
-            prefix_context,
-            self.actions.use_server_keybindings,
-            &event,
-        ) {
+        match self.route_host_key(&event, cx) {
             Route::Consume(None) => true,
             Route::Consume(Some(command)) => {
                 self.run_key_command(command, true, false, window, cx);
@@ -759,6 +755,7 @@ impl Smoke {
             "up",
         );
         self.actions.held_key.up(&event.keystroke.key);
+        self.terminal.input.ime_press_ended(&event.keystroke.key);
         if self.end_closing_press(&event.keystroke.key) {
             cx.stop_propagation();
             return;

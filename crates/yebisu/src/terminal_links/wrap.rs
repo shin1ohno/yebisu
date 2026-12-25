@@ -145,6 +145,20 @@ impl<'a> Area<'a> {
             .is_some_and(|below| (self.fills(above) || self.spacer(above)) && self.starts(below))
     }
 
+    /// The rows of the line that `row` is part of, as far as the area shows.
+    pub(super) fn line(&self, row: u16) -> RangeInclusive<u16> {
+        let first = (self.rows.start..row)
+            .rev()
+            .take_while(|&above| self.continues(above))
+            .last()
+            .unwrap_or(row);
+        let last = (row..self.rows.end)
+            .take_while(|&row| self.continues(row))
+            .last()
+            .map_or(row, |row| row + 1);
+        first..=last
+    }
+
     /// Whether text reaching the end of row `last` certainly ends there. With
     /// marks: the emulator did not wrap it. Without: the row below is in the
     /// area and starts with a blank, where a wrapped line would go on with

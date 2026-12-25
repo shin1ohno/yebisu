@@ -3,7 +3,7 @@
 //! IME's candidates and a tap are, so they cannot differ from the drawing.
 use crate::{
     app::Smoke,
-    input::Input,
+    input::{Input, LineEdit},
     settings_pages::{Page, feedback::MAX_TEXT_BYTES},
     shell::style::{color, metric, radius, tint},
 };
@@ -130,6 +130,17 @@ impl FeedbackField {
     /// arrives here with marked text is not this field's.
     fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if !self.accepts_text_input(window, cx) || self.input.marked.is_some() {
+            return;
+        }
+        if let Some(edit) = self.input.line_edit(&event.keystroke) {
+            match edit {
+                LineEdit::Caret(at) => self.input.selected = at..at,
+                LineEdit::Delete(range) if range.is_empty() => {}
+                LineEdit::Delete(range) => self.edit(Some(range), "", false, None, window, cx),
+            }
+            self.changed(window, cx);
+            cx.stop_propagation();
+            window.prevent_default();
             return;
         }
         let key = event.keystroke.key.as_str();

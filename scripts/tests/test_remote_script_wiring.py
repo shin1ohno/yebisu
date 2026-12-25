@@ -10,7 +10,7 @@ import unittest
 
 SRC = Path(__file__).resolve().parents[2] / "crates/yebisu/src"
 HELPER = "core/remote.rs"
-# The P15 reader sends one program with single-quoted words of its own, byte for byte.
+# The settings reader opens its own exec, on the route its dial resolved.
 DIALS = ["core/dial.rs", "host_settings/collector.rs"]
 # A photo for a Herdr 1 host goes over a stream of its own.
 UPLOAD = "shell/compose_sheet/host_files.rs"
@@ -53,6 +53,9 @@ class RemoteScriptWiringTests(unittest.TestCase):
         upload = (SRC / UPLOAD).read_text(encoding="utf-8")
         self.assertIn("let command = crate::remote_sh::command(&command(", upload)
         self.assertEqual(upload.count("&command)"), 1)
+        reader = (SRC / "host_settings/command.rs").read_text(encoding="utf-8")
+        self.assertIn("let command = crate::remote_sh::command(&script);", reader)
+        self.assertEqual(reader.count("Ok(command)"), 1)
         dial = (SRC / DIALS[0]).read_text(encoding="utf-8")
         self.assertIn("let command = crate::remote_sh::command(script);", dial)
         self.assertEqual(dial.count("&command"), 2)

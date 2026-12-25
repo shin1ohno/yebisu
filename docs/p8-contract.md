@@ -14,6 +14,11 @@ Program output that leaves the selected cells as they were (a status line, a
 spinner, the cursor) keeps the selection on the new frame; output over those
 cells or a resize ends it, and the frame that draws the change no longer shows
 the edit bar.
+A sheet, a field, Find or the palette over the terminal hides the selection; it
+comes back with the same destination and unchanged cells, as a highlight that
+Copy reads and that does not pause typing (`terminal_view/kept_selection.rs`,
+issue 1521). Paste from a menu opened over an unfocused pane focuses that pane
+first (`edit_menu_target.rs`, issue 6).
 
 Pastes reserve FIFO order before acquisition. Normal paste prefers text, except
 text that only names the image beside it (one path, file URL, web address or file
@@ -93,7 +98,8 @@ as before.
 
 Native edit actions use the SDK's scoped origin, independent of Command mapping
 and shortcut priority: Paste starts normal paste; Copy and Cut copy the selection;
-Select All is a no-op. Neither edge of a native action sends terminal keys.
+Select All, offered only while an edit menu is open so that Command-A stays
+the program's, selects what the pane shows and leaves the edit bar with Copy. Neither edge of a native action sends terminal keys.
 Physical Command-C/V retain the runtime Command/priority rule. Selection keeps
 native editing focus; text callbacks themselves enforce selection/input isolation.
 
@@ -115,6 +121,18 @@ leaves a passive one-cell highlight, resumes input and asks UIKit for the text
 responder again (`request_virtual_keyboard`). That highlight only shows where the
 tap was: Copy, Command-C and Copy: On selection leave the clipboard alone (issues
 217 and 276). A cell chosen by a drag, a double tap or in Select mode does copy.
+
+A double tap or click takes the word or link under it and a triple one the whole
+line, joined where the terminal wrapped it; a pointer drag from either grows by
+the same unit. `:`, `/` and `=` are parts of a word, so `localhost:3000` comes
+whole and no setting is needed. Option + drag with a pointer selects a block, the
+same columns on every row (`terminal_view/selection_shape.rs`); with **Start:
+Double tap** a drag starts no selection, and so none with Option. Control-Shift-C
+and Control-Insert copy a selection too; without one the program gets them.
+
+A right click on a pane whose Herdr 1 setting sends right clicks to the pane
+copies a selection in that pane and ends it, or goes to a program that reads the mouse.
+Shift + right click still opens the menu (`edit_menu_gestures.rs`, issue 2064).
 Shift + click extends the selection shown from its anchor, in the anchor's pane;
 with nothing to extend it is an ordinary press (issue 1407). Turning Select off does the same.
 Before this, a tap with Start: Drag (the default) left a selection that dropped

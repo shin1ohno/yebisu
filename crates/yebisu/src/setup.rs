@@ -519,12 +519,9 @@ pub(crate) fn execute(job: Job) -> Result<Reply> {
         }
         Job::Delete(target) => {
             let store = store()?;
-            let hosts = store.delete(&target, crate::core::workspace_root().as_deref())?;
             // Its ET setting goes too, and its ET sessions end (E2a).
-            crate::et::settings::forget(&store.root, &target);
-            if let Err(error) = crate::core::running_only::set(&store.root, &target, false) {
-                tracing::warn!(%error, "running-only choice of a deleted host not removed");
-            }
+            let hosts =
+                store.delete_everywhere(&target, crate::core::workspace_root().as_deref())?;
             Ok(Reply::Deleted(hosts, target))
         }
         Job::Import(text) => {

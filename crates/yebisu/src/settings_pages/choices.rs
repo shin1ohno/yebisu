@@ -1,4 +1,4 @@
-//! L1: the radio rows of the Input page (Q7) and the Connection page
+//! L1: the radio rows of the Input page (eight and one), and the Connection page
 //! (Return, q7). Each row is a two-way choice over one `Values` field; the
 //! labels are the canvas text (`Settings.dc.html`).
 use crate::settings::Values;
@@ -11,14 +11,19 @@ pub(crate) enum Choice {
     JapaneseCandidates,
     StartSelection,
     Copy,
-    TypingPulse,
     AfterCopy,
+    ClipboardReads,
+    TypingPulse,
     Return,
     IdleShell,
+    KeyHints,
+    PrefixRepeat,
+    VimMoves,
+    ControlJ,
 }
 
 /// The Input page's rows, in canvas order.
-pub(crate) const INPUT: [Choice; 7] = [
+pub(crate) const INPUT: [Choice; 8] = [
     Choice::OptionKey,
     Choice::CommandKey,
     Choice::ShortcutPriority,
@@ -26,6 +31,7 @@ pub(crate) const INPUT: [Choice; 7] = [
     Choice::StartSelection,
     Choice::Copy,
     Choice::AfterCopy,
+    Choice::ClipboardReads,
 ];
 
 pub(crate) const HARDWARE_KEYBOARD: &[Choice] = INPUT.split_at(4).0;
@@ -33,6 +39,13 @@ pub(crate) const SELECTION: &[Choice] = INPUT.split_at(4).1;
 
 /// The Input page's last group.
 pub(crate) const TYPING: [Choice; 1] = [Choice::TypingPulse];
+/// The Shortcuts page's rows, over the list of keys.
+pub(crate) const SHORTCUTS: [Choice; 4] = [
+    Choice::KeyHints,
+    Choice::PrefixRepeat,
+    Choice::VimMoves,
+    Choice::ControlJ,
+];
 
 /// The Connection page's rows.
 pub(crate) const CONNECTION: [Choice; 1] = [Choice::Return];
@@ -51,8 +64,13 @@ impl Choice {
             Self::Copy => "copy",
             Self::TypingPulse => "typing-pulse",
             Self::AfterCopy => "after-copy",
+            Self::ClipboardReads => "clipboard-reads",
             Self::Return => "return",
             Self::IdleShell => "idle-shell",
+            Self::KeyHints => "key-hints",
+            Self::PrefixRepeat => "prefix-repeat",
+            Self::VimMoves => "vim-moves",
+            Self::ControlJ => "control-j",
         }
     }
 
@@ -66,8 +84,13 @@ impl Choice {
             Self::Copy => "Copy",
             Self::TypingPulse => "Typing pulse",
             Self::AfterCopy => "After copying",
+            Self::ClipboardReads => "Programs read the clipboard",
             Self::Return => "Return",
             Self::IdleShell => "Close an idle shell",
+            Self::KeyHints => "Shortcut hints",
+            Self::PrefixRepeat => "After the Herdr prefix",
+            Self::VimMoves => "Pane keys in Vim",
+            Self::ControlJ => "Control-J",
         }
     }
 
@@ -83,8 +106,19 @@ impl Choice {
             Self::Copy => "Default: copy with the edit bar or ⌘C.",
             Self::TypingPulse => "With several panes, light the frame of the one you type in.",
             Self::AfterCopy => "With Copy on selection: Clear lets you type at once.",
+            Self::ClipboardReads => {
+                "On Herdr 2, any program in a pane you see can then read what you copied."
+            }
             Self::Return => "When the app returns, reconnect automatically or wait for a tap.",
             Self::IdleShell => "Closing anything that runs always asks first.",
+            Self::KeyHints => "After a tap, the status bar shows the key that does the same.",
+            Self::PrefixRepeat => {
+                "Repeat keeps the prefix for half a second after a move or resize, so its key works again."
+            }
+            Self::VimMoves => {
+                "Who gets the pane keys your Herdr config binds without the prefix while Vim runs. Herdr 2 only."
+            }
+            Self::ControlJ => "Some Japanese input methods switch to kana with it.",
         }
     }
 
@@ -100,8 +134,13 @@ impl Choice {
             Self::Copy => ["Manual", "On selection"],
             Self::TypingPulse => ["Off", "On"],
             Self::AfterCopy => ["Keep", "Clear"],
+            Self::ClipboardReads => ["Never", "Allow"],
             Self::Return => ["Tap", "Automatic"],
             Self::IdleShell => ["At once", "Ask first"],
+            Self::KeyHints => ["Off", "On"],
+            Self::PrefixRepeat => ["One key", "Repeat"],
+            Self::VimMoves => ["Herdr", "Vim"],
+            Self::ControlJ => ["Terminal", "Input method"],
         }
     }
 
@@ -123,8 +162,13 @@ impl Choice {
             Self::Copy => values.copy_on_select,
             Self::TypingPulse => values.typing_pulse,
             Self::AfterCopy => values.clear_after_copy,
+            Self::ClipboardReads => values.clipboard_reads,
             Self::Return => values.reconnect_automatic,
             Self::IdleShell => values.ask_idle_shell,
+            Self::KeyHints => values.key_hints,
+            Self::PrefixRepeat => values.prefix_repeat,
+            Self::VimMoves => values.vim_moves,
+            Self::ControlJ => values.control_j_ime,
         }
     }
 
@@ -140,8 +184,13 @@ impl Choice {
             Self::Copy => values.copy_on_select = value,
             Self::TypingPulse => values.typing_pulse = value,
             Self::AfterCopy => values.clear_after_copy = value,
+            Self::ClipboardReads => values.clipboard_reads = value,
             Self::Return => values.reconnect_automatic = value,
             Self::IdleShell => values.ask_idle_shell = value,
+            Self::KeyHints => values.key_hints = value,
+            Self::PrefixRepeat => values.prefix_repeat = value,
+            Self::VimMoves => values.vim_moves = value,
+            Self::ControlJ => values.control_j_ime = value,
         }
     }
 }

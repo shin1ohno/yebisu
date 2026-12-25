@@ -1,6 +1,7 @@
 //! What a pointer press on the terminal means for the selection beyond a new
 //! one (handoff_view.rs): Shift extends the selection there is, and the cell
 //! a plain tap leaves highlighted is no selection to copy.
+use super::selection_shape::Shape;
 use crate::{app::Smoke, handoff::Selection};
 use gpui::{Context, MouseDownEvent, Window};
 
@@ -16,9 +17,16 @@ impl Smoke {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.extend_selection(event, window, cx) {
+        if self.extend_selection(event, window, cx) {
+            // A block grows as a block, a word or line cell by cell.
+            if !matches!(self.terminal.shape, Shape::Block(_)) {
+                self.terminal.shape = Shape::Cells;
+            }
+        } else {
             self.selection_down(event, window, cx);
+            self.shape_selection(event);
         }
+        self.caret_press(event);
         let selection = self.handoff.selection.as_ref();
         self.terminal.tap_cell = TapCell(
             selection
