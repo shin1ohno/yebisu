@@ -113,6 +113,11 @@ pub struct Core<T> {
     /// Text that UIKit still has marked and that is over here: a letter that a
     /// latch took, or on a Mac a composition that a Control chord ended.
     pub(crate) over: String,
+    /// A key typed the text that came last, and no touch.
+    pub(crate) typed: bool,
+    /// The composition that ended last, if keys typed it and none came since.
+    /// UIKit can mark it once more as its candidates come (F78).
+    pub(crate) done: String,
     /// UIKit ended the composition while a key waited that can be meant for
     /// it. It is still marked here.
     pub(crate) ended: bool,
@@ -173,6 +178,8 @@ impl<T> Default for Core<T> {
             busy: false,
             stale: false,
             over: String::new(),
+            typed: false,
+            done: String::new(),
             ended: false,
             rest: String::new(),
             given: String::new(),
