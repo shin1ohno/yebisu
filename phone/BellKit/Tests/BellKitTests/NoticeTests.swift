@@ -126,6 +126,32 @@ struct NoticeTests {
         #expect(journal.waiting == 2)
     }
 
+    @Test func aCoverIsAsLoudAsItsPush() throws {
+        let (delivery, _, _) = try delivery()
+        let cover = { (aps: [String: Any]) in
+            delivery.receive(SealedAlert(userInfo: ["aps": aps, "sealed": "x"]), keys: [key], nowMs: start).content
+        }
+        let loud = cover(["interruption-level": "time-sensitive", "sound": "default"])
+        #expect(loud.sound && loud.urgency == .timeSensitive && loud.body == "エージェントが待っています")
+        let quiet = cover(["interruption-level": "passive"])
+        #expect(!quiet.sound && quiet.urgency == .passive && quiet.category == .cover)
+        #expect(quiet.body == "エージェントの状態が変わりました")
+        // Whoever does not say so wants to be heard.
+        #expect(cover([:]).sound && cover(["interruption-level": 1]).sound)
+    }
+
+    @Test func onlyTheNewestPushSetsTheBadge() throws {
+        let (delivery, _, ledger) = try delivery()
+        let badge = { (alert: PushAlert) in try delivery.receive(push(alert), keys: [key], nowMs: start).content.badge }
+        #expect(try badge(Sample.alert(.ask(Sample.card(1)), 1, seq: 10, open: 1)) == 1)
+        #expect(try badge(Sample.alert(.ask(Sample.card(2)), 2, seq: 12, open: 2)) == 2)
+        #expect(try badge(Sample.alert(.gone(.answered, about: nil), 3, seq: 11, open: 1)) == nil)
+        // The same push twice, and what the host decided, change nothing.
+        try ledger.noteEnded(byte(1), .answered)
+        #expect(try badge(Sample.alert(.ask(Sample.card(2)), 2, seq: 12, open: 2)) == 2)
+        #expect(try badge(Sample.alert(.gone(.answered, about: nil), 2, seq: 100, open: 0)) == 0)
+    }
+
     @Test func onlyTheTwoShapesOfAnAlertAreRead() throws {
         let card = try Sample.card()
         let brief = try Brief(title: "t", body: "b", hostName: "h", agent: "a", place: "p")

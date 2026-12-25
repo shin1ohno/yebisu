@@ -3,6 +3,8 @@
 enum NoticeText {
     static let coverTitle = "yebisu"
     static let coverBody = "エージェントが待っています"
+    /// For a push that was sent to be silent: nobody waits because of it.
+    static let quietCoverBody = "エージェントの状態が変わりました"
 
     static func title(_ card: Card) -> String { title(card.kind, card.title) }
 
@@ -54,14 +56,21 @@ enum NoticeText {
         choices.enumerated().map { "\($0.offset + 1). \($0.element.label)" }.joined(separator: "\n")
     }
 
+    /// The rest of the body may be a long question in full, so it must leave the
+    /// numbers of the buttons alone as well.
     private static func numbersExactly(_ body: String, _ choices: [CardChoice]) -> Bool {
-        let lines = body.unicodeScalars.split(separator: "\n").map { String($0) }
-        let numbered = lines.filter(startsWithNumber)
-        guard numbered.count == choices.count, !choices.isEmpty else { return false }
-        return zip(numbered, choices.indices).allSatisfy { line, index in
-            let option = "\(index + 1). \(choices[index].label)"
-            return line.utf8.elementsEqual(option.utf8) || line.utf8.starts(with: "\(option): ".utf8)
+        var listed = 0
+        for line in body.unicodeScalars.split(separator: "\n").map({ String($0) }) {
+            if listed < choices.count {
+                let option = "\(listed + 1). \(choices[listed].label)"
+                if line.utf8.elementsEqual(option.utf8) || line.utf8.starts(with: "\(option): ".utf8) {
+                    listed += 1
+                    continue
+                }
+            }
+            guard !startsWithNumber(line), ButtonNumbers.areClear(choices, under: line) else { return false }
         }
+        return listed == choices.count && !choices.isEmpty
     }
 
     /// Anything a hurried eye could take for the number of an option: digits of

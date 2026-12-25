@@ -20,6 +20,7 @@ import Testing
     @Test func controlCharactersAreDropped() {
         #expect(TermInput.sends(for: "\u{7}") == [])
         #expect(TermInput.key(for: "\u{200B}") == nil)
+        #expect(TermInput.key(for: "\u{9B}") == nil, "the hub refuses a request with such a key")
         #expect(TermInput.sends(for: "e\u{301}\u{1B}[201~") == [.paste("e\u{301}[201~")])
     }
 
@@ -47,6 +48,48 @@ import Testing
         #expect(TermInput.sends(for: "👩‍💻") == [.paste("👩‍💻")])
         #expect(TermInput.sends(for: "はい 👍🏻") == [.paste("はい 👍🏻")])
         #expect(TermInput.sends(for: "はい") == [.keys(["は", "い"])])
+    }
+
+    /// A command that lost a character is another command.
+    @Test func everyLineKeepsAllItsCharacters() {
+        #expect(TermInput.sends(for: "rm ﾊﾞｯｸ\n") == [.paste("rm ﾊﾞｯｸ"), .keys(["enter"])])
+        #expect(TermInput.sends(for: "ls\nrm ﾊﾞ\r\npwd\r") == [
+            .keys(["l", "s", "enter"]), .paste("rm ﾊﾞ"), .keys(["enter", "p", "w", "d", "enter"]),
+        ])
+        // Spaces of other widths have no key either.
+        #expect(TermInput.sends(for: "あ　い") == [.paste("あ　い")])
+        #expect(TermInput.sends(for: "あ　い\n") == [.paste("あ　い"), .keys(["enter"])])
+        // A modifier is for one key; what follows is typed as ever.
+        #expect(TermInput.sends(for: "c👍🏻", modifiers: .ctrl) == [.keys(["ctrl+c"]), .paste("👍🏻")])
+        #expect(TermInput.sends(for: "\n\n") == [.keys(["enter", "enter"])])
+        #expect(TermInput.sends(for: "") == [])
+    }
+
+    /// Any text: what a person can see arrives, in order and in requests the hub
+    /// takes, and Enter is never part of a paste.
+    @Test(arguments: 0..<40) func nothingVisibleIsLost(seed: Int) {
+        var random = Seeded(seed + 1)
+        let names = ["space": " ", "enter": "\n", "tab": "\t", "minus": "-", "plus": "+", "slash": "/", "backtick": "`"]
+        for _ in 0..<50 {
+            let text = random.text(upTo: random.one([4, 12, 150]))
+            var arrived = ""
+            for send in TermInput.sends(for: text) {
+                switch send {
+                case let .keys(keys):
+                    #expect((1...TermInput.maxKeys).contains(keys.count))
+                    arrived += keys.map { names[$0] ?? $0 }.joined()
+                case let .paste(piece):
+                    #expect((1...TermInput.maxText).contains(piece.utf8.count) && !piece.contains("\n"))
+                    arrived += piece
+                }
+            }
+            let visible = { (text: String) in
+                text.flatMap { $0 == "\r" || $0 == "\r\n" ? "\n".unicodeScalars : $0.unicodeScalars }.filter {
+                    $0 == "\n" || $0 == "\t" || !(SafeText.isControl($0) || $0.properties.isDefaultIgnorableCodePoint)
+                }
+            }
+            #expect(visible(arrived).elementsEqual(visible(text)), "\(text.debugDescription)")
+        }
     }
 
     @Test func pastesStayWithinARequest() {

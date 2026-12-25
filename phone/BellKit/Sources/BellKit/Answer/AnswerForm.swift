@@ -11,8 +11,21 @@ public struct AnswerForm: Hashable, Sendable {
     public let card: Card
     private var picked: [Set<String>]
     private var texts: [String]
-    /// Free text for the question as a whole. It takes the place of the parts.
-    public var reply = ""
+    /// Free text for the question as a whole. It takes the place of the parts, so
+    /// writing one takes back what was filled in there, and the other way round:
+    /// a form never shows something as chosen that it would not send.
+    public var reply = "" {
+        didSet {
+            guard hasReply else { return }
+            picked = Array(repeating: [], count: card.parts.count)
+            texts = Array(repeating: "", count: card.parts.count)
+        }
+    }
+
+    /// Blank text is no reply, and neither is one the card does not take.
+    private var hasReply: Bool {
+        card.reply != .none && ReplyText.prepare(reply) != .failure(.empty)
+    }
 
     public init(card: Card) {
         self.card = card
@@ -33,6 +46,7 @@ public struct AnswerForm: Hashable, Sendable {
     public mutating func toggle(_ choice: CardChoice.ID, in part: Int) {
         guard card.parts.indices.contains(part), card.parts[part].choices.contains(where: { $0.id == choice })
         else { return }
+        reply = ""
         if picked[part].contains(choice) {
             picked[part].remove(choice)
         } else if card.parts[part].multi {
@@ -46,12 +60,13 @@ public struct AnswerForm: Hashable, Sendable {
     public mutating func write(_ text: String, in part: Int) {
         guard card.parts.indices.contains(part), card.parts[part].custom else { return }
         texts[part] = text
+        if !text.isEmpty { reply = "" }
         if !card.parts[part].multi, !text.isEmpty { picked[part] = [] }
     }
 
     /// The answer as it stands, with the choices in the card's order.
     public var content: Result<AnswerContent, Problem> {
-        if card.reply != .none, !reply.isEmpty {
+        if hasReply {
             return ReplyText.prepare(reply).map { AnswerContent(reply: $0) }.mapError { .text(part: nil, $0) }
         }
         var answers: [PartAnswer] = []

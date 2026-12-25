@@ -24,7 +24,7 @@ public struct NoticeDelivery: Sendable {
         }
         guard let (_, alert) = try? push.open(with: keys) else {
             if let number = push.push { try? journal.finish(number, question: nil, opened: false, at: nowMs) }
-            return (.cover(push: push.push), nil)
+            return (.cover(push: push.push, quiet: push.isQuiet), nil)
         }
         try? journal.finish(alert.push, question: alert.question, opened: true, at: nowMs)
         return (content(for: alert, hubNowMs: clock?.hubMs(atDevice: nowMs)), alert)
@@ -36,18 +36,20 @@ public struct NoticeDelivery: Sendable {
     /// Apple may also deliver a push long after its question expired.
     private func content(for alert: PushAlert, hubNowMs: UInt64?) -> NoticeContent {
         let standing = try? ledger.note(alert)
+        // A late push counts the questions as they were when it was sent.
+        let open = ledger.isNewest(alert.seq) ? alert.open : nil
         switch (alert.content, standing) {
         case let (.gone(reason, brief), _):
-            return .gone(reason, about: brief, question: alert.question, push: alert.push, open: alert.open)
+            return .gone(reason, about: brief, question: alert.question, push: alert.push, open: open)
         case let (.ask, .ended(reason)), let (.askBriefly, .ended(reason)):
-            return .gone(reason, about: nil, question: alert.question, push: alert.push, open: alert.open)
+            return .gone(reason, about: nil, question: alert.question, push: alert.push, open: open)
         case let (.ask(card), _):
             if let hubNowMs, card.hasExpired(hubNowMs: hubNowMs) {
-                return .gone(.expired, about: nil, question: alert.question, push: alert.push, open: alert.open)
+                return .gone(.expired, about: nil, question: alert.question, push: alert.push, open: open)
             }
-            return .ask(card, push: alert.push, open: alert.open)
+            return .ask(card, push: alert.push, open: open)
         case let (.askBriefly(brief), _):
-            return .ask(brief, question: alert.question, push: alert.push, open: alert.open)
+            return .ask(brief, question: alert.question, push: alert.push, open: open)
         }
     }
 }

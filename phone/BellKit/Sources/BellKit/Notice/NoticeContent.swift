@@ -22,15 +22,17 @@ public struct NoticeContent: Hashable, Sendable {
     public static let thread = "yebisu"
 
     /// What is shown when a push cannot be opened. It must be true for every
-    /// question, and it says nothing.
-    public static func cover(push: PushId?) -> Self {
+    /// question, and it says nothing. A push that was sent to be `quiet` tells of
+    /// an end, so its cover neither rings nor claims that somebody waits.
+    public static func cover(push: PushId?, quiet: Bool = false) -> Self {
         Self(
-            title: NoticeText.coverTitle, subtitle: "", body: NoticeText.coverBody, category: .cover,
-            urgency: .timeSensitive, sound: true, badge: nil, userInfo: NoticeTicket.userInfo(push: push)
+            title: NoticeText.coverTitle, subtitle: "", body: quiet ? NoticeText.quietCoverBody : NoticeText.coverBody,
+            category: .cover, urgency: quiet ? .passive : .timeSensitive, sound: !quiet, badge: nil,
+            userInfo: NoticeTicket.userInfo(push: push)
         )
     }
 
-    static func ask(_ card: Card, push: PushId, open: Int) -> Self {
+    static func ask(_ card: Card, push: PushId, open: Int?) -> Self {
         let category = NoticeCategory.of(card)
         return Self(
             title: NoticeText.title(card),
@@ -41,7 +43,7 @@ public struct NoticeContent: Hashable, Sendable {
         )
     }
 
-    static func ask(_ brief: Brief, question: QuestionId, push: PushId, open: Int) -> Self {
+    static func ask(_ brief: Brief, question: QuestionId, push: PushId, open: Int?) -> Self {
         Self(
             title: brief.title.isEmpty ? NoticeText.coverBody : brief.title,
             subtitle: NoticeText.subtitle(agent: brief.agent, place: brief.place, hostName: brief.hostName),
@@ -52,7 +54,7 @@ public struct NoticeContent: Hashable, Sendable {
 
     /// Takes the place of a question that ended: no sound and nothing to press.
     static func gone(
-        _ reason: ClosedReason, about brief: Brief?, question: QuestionId, push: PushId, open: Int
+        _ reason: ClosedReason, about brief: Brief?, question: QuestionId, push: PushId, open: Int?
     ) -> Self {
         Self(
             title: NoticeText.ended(reason),

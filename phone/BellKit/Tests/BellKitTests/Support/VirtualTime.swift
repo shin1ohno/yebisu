@@ -14,6 +14,8 @@ final class VirtualTime: Sendable {
 
     private struct State {
         var now = Duration.zero
+        /// How much of it the device slept.
+        var frozen = Duration.zero
         var wallMs = start
         var next = 0
         var sleepers: [Int: Sleeper] = [:]
@@ -34,6 +36,15 @@ final class VirtualTime: Sendable {
 
     /// Sets the wall clock, which must not change what anybody waits for.
     func setWall(_ ms: UInt64) { state.withLock { $0.wallMs = ms } }
+
+    /// The device sleeps: time passes and nobody notices. Everything that was due
+    /// meanwhile is overdue afterwards.
+    func freeze(for duration: Duration) {
+        state.withLock { state in
+            state.now += duration
+            state.frozen += duration
+        }
+    }
 
     func sleep(_ duration: Duration) async throws {
         let id = state.withLock { state in
@@ -59,7 +70,8 @@ final class VirtualTime: Sendable {
         }
     }
 
-    /// Runs `work` and lets time pass until it returns.
+    /// Runs `work` and lets time pass until it returns, at most for `limit` of
+    /// the time in which the device was awake.
     func run<T: Sendable>(
         within limit: Duration = .seconds(3_600), _ work: @escaping @Sendable () async throws -> T
     ) async throws -> T {
@@ -73,7 +85,7 @@ final class VirtualTime: Sendable {
             await settle()
             if done.withLock({ $0 }) { break }
             idle = jump() ? 0 : idle + 1
-            if idle > 200 || now > limit {
+            if idle > 200 || state.withLock({ $0.now - $0.frozen }) > limit {
                 Issue.record("nothing happens any more at \(now)")
                 task.cancel()
                 break

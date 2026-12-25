@@ -3,6 +3,18 @@
 // widgets and the watch app, without any user interface. What can be wrong here
 // is therefore tested by `swift test`, on a Mac and on Linux, without a
 // simulator. The contract is docs/bell-contract.md.
+//
+// Sources/BellKit, bottom up:
+//   Core      identifiers, framed bytes, untrusted text, the card and its digest
+//   Answer    what can be pressed where, and how an answer is signed and reported
+//   Notice    sealed pushes, what a notice shows, and what a press on it means
+//   State     the hub's state, the list of questions, receipts, the Live Activity
+//   Network   addresses, calls and sessions, sending an answer, the watch's messages
+//   Pairing   the scanned code, the six digits, proofs with the device's keys
+//   Terminal  a host's screen as styled runs, keys, selection and diffs
+//
+// The apps bring four things: keys (`AnswerSigner`, `SealKey`), a pinned
+// connection (`HubTransport`), folders in the App Group, and the screens.
 
 import PackageDescription
 

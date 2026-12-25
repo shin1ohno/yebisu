@@ -213,6 +213,12 @@ struct HubClientTests {
         let result = try await time.run { try await client.upload(journal) }
         #expect(result == (19, 1) && journal.waiting == 0)
         #expect(hub.state.withLock { $0.receipts.count } == 19)
+        // It is not gone, and goes out when the hub has learnt to read it.
+        #expect(journal.refused == 1)
+        hub.state.withLock { $0.poison = nil }
+        journal.offerRefusedAgain()
+        #expect(try await time.run { try await client.upload(journal) } == (1, 0))
+        #expect(journal.waiting == 0 && journal.refused == 0 && hub.state.withLock { $0.receipts.count } == 20)
         // Without a network they stay.
         try journal.note(.shown, push: byte(30), question: nil, surface: .app, at: start)
         hub.state.withLock { $0.dead = Set(addresses) }
@@ -259,7 +265,15 @@ struct HubClientTests {
         }
         var snapshots = feed.snapshots.makeAsyncIterator()
         #expect(await snapshots.next()?.status == .notPaired)
-        #expect(hub.state.withLock { $0.challenges } == 1)
+        // Asked twice, in case the hub had restarted in between, and no more.
+        #expect(hub.state.withLock { $0.challenges } == 2)
+        hub.state.withLock { $0.paired = true }
+        try await time.run {
+            await feed.start()
+            try await time.sleep(.seconds(5))
+            await feed.stop()
+        }
+        #expect(await snapshots.next()?.status == .online)
     }
 
     @Test func pausesGrowToHalfAMinute() {

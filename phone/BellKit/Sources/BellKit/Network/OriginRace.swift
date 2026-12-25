@@ -3,9 +3,9 @@
 /// tried alone would use up the seconds the owner has.
 ///
 /// Taken out of the fork's `ComputerLink.race()`, with three changes: the next
-/// address starts as soon as the one before has failed, the race may go on in
-/// rounds, and it ends at its deadline even when an attempt ignores that it was
-/// cancelled.
+/// address starts as soon as the one before has failed, the race may go on by
+/// trying each address again, and it ends at its deadline even when an attempt
+/// ignores that it was cancelled.
 public struct OriginRace: Sendable {
     /// The head start of each address over the next.
     public static let stagger: Duration = .milliseconds(250)
@@ -13,9 +13,10 @@ public struct OriginRace: Sendable {
     public enum Rounds: Hashable, Sendable {
         /// Every address once.
         case one
-        /// Again when every attempt has failed, and also beside attempts that
-        /// have been silent for this long: a connection may be dead without
-        /// anybody noticing. Only for requests that may be repeated.
+        /// Every address again and again, each at its own pace: a while after it
+        /// failed, and also beside an attempt that has been silent for this long,
+        /// because a connection may be dead without anybody noticing. Only for
+        /// requests that may be repeated.
         case until(silence: Duration)
     }
 
@@ -34,15 +35,30 @@ public struct OriginRace: Sendable {
 
     private enum Event<Value: Sendable>: Sendable {
         case won(String, Value)
-        case failed(String, any Error)
-        /// Time to start the attempt with this number, if nobody has yet.
+        /// The attempt with this number at the address with this index.
+        case failed(Int, attempt: Int, any Error)
+        /// The next address has waited long enough for the ones before.
         case next(Int)
+        /// The attempt has been silent for too long, unless it has ended.
+        case silent(Int, attempt: Int)
+        /// The pause after that attempt is over.
+        case again(Int, after: Int)
         case deadline
     }
 
-    /// Failures kept, so that a long race over many rounds stays small.
+    /// One address in the race.
+    private struct Lane {
+        /// Attempts so far. Only the newest one leads to another, so an address
+        /// never has two of them planned.
+        var attempts = 0
+        var failures = 0
+        /// Whether the newest attempt has ended.
+        var ended = false
+    }
+
+    /// Failures kept, so that a long race with many attempts stays small.
     private static let maxFailures = 32
-    /// The wait after a round in which everything failed, growing.
+    /// The wait after an address has failed, growing.
     private static let pauses: [Duration] = [.milliseconds(500), .seconds(1), .seconds(2), .seconds(3)]
 
     private let pace: Pace
@@ -58,6 +74,7 @@ public struct OriginRace: Sendable {
         guard !addresses.isEmpty else { return .lost([]) }
         let (events, sink) = AsyncStream.makeStream(of: Event<Value>.self)
         let pace = pace
+        let end = pace.elapsed() + limit
         var tasks: [Task<Void, Never>] = []
         // Tasks of their own rather than a group: a group waits for its slowest
         // child, and then the deadline would mean nothing.
@@ -67,60 +84,73 @@ public struct OriginRace: Sendable {
                 sink.yield(event)
             })
         }
-        func start(_ number: Int) {
-            let address = addresses[number % addresses.count]
-            tasks.append(Task {
-                do {
-                    sink.yield(.won(address, try await attempt(address)))
-                } catch {
-                    sink.yield(.failed(address, error))
-                }
-            })
-        }
         defer {
             for task in tasks { task.cancel() }
             sink.finish()
         }
 
-        wait(limit, then: .deadline)
         var failures: [Failure] = []
-        var started = 0
         var running = 0
-        var emptyRounds = 0
-        /// Starts the next attempt and plans the one after it.
-        func advance() {
-            start(started)
-            started += 1
+        var lanes = Array(repeating: Lane(), count: addresses.count)
+        /// Addresses that have been tried at all.
+        var opened = 0
+        func start(_ index: Int) {
+            lanes[index].attempts += 1
+            lanes[index].ended = false
             running += 1
-            if started % addresses.count != 0 {
-                wait(Self.stagger, then: .next(started))
-            } else if case let .until(silence) = rounds {
-                wait(silence, then: .next(started))
-            }
+            let (address, number) = (addresses[index], lanes[index].attempts)
+            tasks.append(Task {
+                do {
+                    sink.yield(.won(address, try await attempt(address)))
+                } catch {
+                    sink.yield(.failed(index, attempt: number, error))
+                }
+            })
+            if case let .until(silence) = rounds { wait(silence, then: .silent(index, attempt: number)) }
+        }
+        /// Tries the next address for the first time and plans the one after it.
+        func open() {
+            start(opened)
+            opened += 1
+            if opened < addresses.count { wait(Self.stagger, then: .next(opened)) }
         }
 
-        advance()
+        wait(limit, then: .deadline)
+        open()
         return await withTaskCancellationHandler {
             for await event in events {
+                // A device that slept finds all its timers overdue at once, in
+                // any order. Nothing may start any more then.
+                let over = pace.elapsed() >= end
                 switch event {
                 case let .won(address, value):
+                    // Also when it is late: what has happened is worth knowing.
                     return .won(address: address, value: value)
+                case let .failed(index, number, error):
+                    running -= 1
+                    failures.append(Failure(address: addresses[index], error: error))
+                    if failures.count > Self.maxFailures { failures.removeFirst() }
+                    guard !over else { break }
+                    if opened < addresses.count { open() }
+                    if case .until = rounds {
+                        guard number == lanes[index].attempts else { break }
+                        lanes[index].ended = true
+                        let pause = Self.pauses[min(lanes[index].failures, Self.pauses.count - 1)]
+                        lanes[index].failures += 1
+                        wait(pause, then: .again(index, after: number))
+                    } else if running == 0 {
+                        return .lost(failures)
+                    }
+                case let .next(index):
+                    if !over, index == opened { open() }
+                case let .silent(index, number):
+                    if !over, number == lanes[index].attempts, !lanes[index].ended { start(index) }
+                case let .again(index, number):
+                    if !over, number == lanes[index].attempts { start(index) }
                 case .deadline:
                     return .timedOut(failures, silent: running)
-                case let .next(number):
-                    if number == started { advance() }
-                case let .failed(address, error):
-                    running -= 1
-                    failures.append(Failure(address: address, error: error))
-                    if failures.count > Self.maxFailures { failures.removeFirst() }
-                    if started % addresses.count != 0 {
-                        advance()
-                    } else if running == 0 {
-                        guard case .until = rounds else { return .lost(failures) }
-                        wait(Self.pauses[min(emptyRounds, Self.pauses.count - 1)], then: .next(started))
-                        emptyRounds += 1
-                    }
                 }
+                if over { return .timedOut(failures, silent: running) }
             }
             return .timedOut(failures, silent: running)
         } onCancel: {

@@ -168,6 +168,23 @@ struct PressRuleTests {
         #expect(NoticePress.read(action: "bell.deny", category: "bell.deny", ticket: NoticeTicket(userInfo: changed)) == .open(card.question))
     }
 
+    /// iOS cuts a Live Activity, and nobody can scroll it.
+    @Test func theActivityAllowsOnlyWhatIsInSight() throws {
+        let buttons = { (body: String) in try Offers.of(Sample.card(body: body), on: .activity) }
+        let part = Sample.permission()
+        let (allow, deny) = (Offers.Button.choice(part.choices[0]), Offers.Button.choice(part.choices[1]))
+        // The question takes one line of four.
+        for body in ["git push", "a\nb\nc", String(repeating: "x", count: 120), String(repeating: "あ", count: 60)] {
+            #expect(try buttons(body).buttons == [deny, allow], "\(body)")
+        }
+        let more = Offers(buttons: [.open, deny], form: false, note: .allowInApp)
+        for body in ["a\nb\nc\nd", "\n\n\nx", String(repeating: "x", count: 121), String(repeating: "あ", count: 61)] {
+            #expect(try buttons(body) == more, "\(body)")
+        }
+        // A notice can be opened further, so it still allows.
+        #expect(try Offers.of(Sample.card(body: "a\nb\nc\nd"), on: .notice).buttons.contains(allow))
+    }
+
     @Test func aGateIsWorthNoMoreThanItProves() throws {
         let card = try Sample.card(parts: [Sample.permission(more: true)])
         let allow = try #require(card.answer(picking: "c1"))
@@ -234,6 +251,31 @@ struct PressRuleTests {
         form.write("短く", in: 0)
         form.reply = "全体への返信"
         #expect(try form.content.get().reply == nil)
+    }
+
+    /// A reply answers the question as a whole, the parts answer it one by one.
+    @Test func aFormShowsEitherAReplyOrTheParts() throws {
+        let card = try Sample.card(kind: .choice, parts: [Sample.picks(3), Sample.picks(2)].enumerated().map { index, part in
+            CardPart(text: "\(index)", custom: true, choices: part.choices.map {
+                CardChoice(id: "p\(index)\($0.id)", label: $0.label, effect: .pick, need: .locked)
+            })
+        })
+        var form = AnswerForm(card: card)
+        form.toggle("p0c1", in: 0)
+        form.write("自分の言葉", in: 1)
+        // Blank text is no reply yet.
+        form.reply = " \n"
+        #expect(try form.content.get().answers == [PartAnswer(choices: ["p0c1"]), PartAnswer(text: "自分の言葉")])
+        form.reply = "やり直して"
+        #expect(!form.isPicked("p0c1", in: 0) && form.text(of: 1).isEmpty)
+        #expect(form.content == .success(AnswerContent(reply: "やり直して")))
+        form.toggle("p0c2", in: 0)
+        #expect(form.reply.isEmpty && form.content == .failure(.unanswered(part: 1)))
+        form.reply = "やはり"
+        form.write("自分の言葉", in: 1)
+        #expect(form.reply.isEmpty && form.content == .failure(.unanswered(part: 0)))
+        form.reply = String(repeating: "あ", count: 700)
+        #expect(form.content == .failure(.text(part: nil, .tooLong)))
     }
 
     /// What a form gives always fits, whatever is tapped.

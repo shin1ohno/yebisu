@@ -82,6 +82,8 @@ public struct QuestionInbox: Codable, Hashable, Sendable {
     public private(set) var refusedCards = 0
     /// Waiting questions by the hub's last word, which may be more than known.
     private var announced = 0
+    /// The highest number of a push. An older one counts what waited earlier.
+    private var newestPush: UInt64?
 
     public init() {}
 
@@ -115,8 +117,8 @@ public struct QuestionInbox: Codable, Hashable, Sendable {
             if complete, entry.heard < number, !listed.contains(question) {
                 end(question, .withdrawn, at: number, final: false)
             }
-            // The hub has had its say since that press.
-            if entry.press == .undecided, let pressed = entry.pressedAt, pressed < number {
+            // The hub has had its say since that press, and still lists it.
+            if entry.press == .undecided, let pressed = entry.pressedAt, pressed < number, listed.contains(question) {
                 entries[question]?.press = nil
             }
         }
@@ -128,7 +130,11 @@ public struct QuestionInbox: Codable, Hashable, Sendable {
     /// question changes nothing.
     public mutating func take(_ alert: PushAlert) {
         clock += 1
-        announced = alert.open
+        if newestPush.map({ alert.seq > $0 }) ?? true {
+            newestPush = alert.seq
+            // The newest state may be newer still, by the hub's own clock.
+            if alert.nowMs >= stateMs ?? 0 { announced = alert.open }
+        }
         let known = entries[alert.question]
         if let seq = known?.seq, alert.seq <= seq { return }
         var entry = known ?? Entry(heard: clock)
