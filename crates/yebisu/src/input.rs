@@ -204,6 +204,7 @@ impl EntityInputHandler for Smoke {
             self.note_person();
             // Typing ends an earlier key binding's failure reason (L57).
             self.actions.key_status = None;
+            self.leave_sidebar_cursor(cx);
             self.refresh_terminal_input();
             let composing = self.terminal.input.composition.marked.is_some();
             if let Some(event) = self.terminal.input.replace(range, text) {

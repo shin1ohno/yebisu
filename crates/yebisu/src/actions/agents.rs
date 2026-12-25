@@ -23,10 +23,15 @@ pub(crate) fn shortcuts(command: Command) -> &'static [&'static str] {
     }
 }
 
-/// Shift-Command-L. The palette is a list of its own, so the catalog does not have
-/// it.
-pub(super) fn unlisted(key: &Keystroke) -> Option<Command> {
+/// The key that starts and ends going through the sidebar. ⌘P is search's
+/// (`search/keys.rs`).
+pub(crate) fn is_sidebar_key(key: &Keystroke) -> bool {
     let held = key.modifiers;
-    (key.key == "l" && held.platform && held.shift && held.number_of_modifiers() == 2)
-        .then_some(Command::WorkspacePicker)
+    key.key == "l" && held.platform && held.shift && held.number_of_modifiers() == 2
+}
+
+/// Shift-Command-L. The palette is a list of its own, so the catalog does not
+/// have it.
+pub(super) fn unlisted(key: &Keystroke) -> Option<Command> {
+    is_sidebar_key(key).then_some(Command::WorkspacePicker)
 }

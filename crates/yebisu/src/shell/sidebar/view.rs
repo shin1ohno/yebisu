@@ -670,8 +670,13 @@ impl Smoke {
             id: space.id.clone(),
             name: space.name.clone(),
         };
-        let id = cursor::space_id(&host, kind, &space.id);
-        let cursor = self.cursor_mark(&id, cx);
+        let at = cursor::At::Space {
+            host: host.clone(),
+            kind,
+            id: space.id.clone(),
+        };
+        let id = at.id();
+        let cursor = self.cursor_mark(&at, cx);
         let detail_id = format!("{id}-detail");
         #[cfg(all(target_os = "ios", target_abi = "sim", feature = "test-support"))]
         let fixture_mark = if crate::offline_doc_qa::enabled() && host == "qa-alpha" {

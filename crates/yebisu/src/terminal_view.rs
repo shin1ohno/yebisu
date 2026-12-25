@@ -291,6 +291,7 @@ impl Smoke {
         crate::qa_ax::refresh_if_wanted(cx);
         // L66: Herdr's answer to where a pressed address ends.
         self.poll_link_resolve(cx);
+        self.poll_peek();
         self.poll_url_card(cx);
         let mut pending = self
             .board

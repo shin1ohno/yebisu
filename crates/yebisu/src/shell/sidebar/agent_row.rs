@@ -60,8 +60,9 @@ impl Smoke {
             tap: tap.clone(),
             at: Default::default(),
         };
-        let row_id = cursor::agent_id(&id);
-        let cursor = self.cursor_mark(&row_id, cx);
+        let at = cursor::At::Agent(id.clone());
+        let row_id = at.id();
+        let cursor = self.cursor_mark(&at, cx);
         let icon_row = row_id.clone();
         let name_id = format!("{row_id}-name");
         let height = self.shell.sidebar.sidebar_row_height(AGENT_ROW_HEIGHT);

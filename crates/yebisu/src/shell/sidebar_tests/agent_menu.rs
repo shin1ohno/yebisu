@@ -201,15 +201,17 @@ pub(crate) fn herdr2<'a>(cx: &'a mut TestAppContext, test: &str) -> Herdr2<'a> {
     herdr2_after(cx, test, &[])
 }
 
-/// Starts the session `name` on `root` over its own recorded mock core.
-fn start_session(
+/// Starts the session `name` on `root` over a recorded connection to `core`.
+pub(crate) fn start_session(
     view: &Entity<Smoke>,
     cx: &mut VisualTestContext,
     name: &str,
     root: &std::path::Path,
+    core: &crate::core_mock::Host,
 ) -> std::sync::mpsc::Receiver<(u32, Vec<u8>)> {
-    let (backend, receipts) =
-        crate::core_mock::recorded(false).unwrap_or_else(|error| panic!("mock core: {error}"));
+    let (backend, receipts) = core
+        .recorded(false)
+        .unwrap_or_else(|error| panic!("mock core: {error}"));
     let start = root.to_path_buf();
     view.update(cx, |this, _| {
         this.select_host("pro-dev");
@@ -247,14 +249,24 @@ pub(crate) fn herdr2_after<'a>(
     test: &str,
     earlier: &[&str],
 ) -> Herdr2<'a> {
+    herdr2_on(cx, test, earlier, &Default::default())
+}
+
+/// `herdr2_after` over the test's own `core`.
+pub(crate) fn herdr2_on<'a>(
+    cx: &'a mut TestAppContext,
+    test: &str,
+    earlier: &[&str],
+    core: &crate::core_mock::Host,
+) -> Herdr2<'a> {
     let root =
         std::env::temp_dir().join(format!("yebisu-agent-menu-{test}-{}", std::process::id()));
     let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
     cx.simulate_resize(size(px(1376.), px(1032.)));
     for name in earlier {
-        start_session(&view, cx, name, &root);
+        start_session(&view, cx, name, &root, &Default::default());
     }
-    let receipts = start_session(&view, cx, "yebisu", &root);
+    let receipts = start_session(&view, cx, "yebisu", &root, core);
     view.update(cx, |this, cx| {
         let status = serde_json::from_value(json!({
             "app": "claude", "state": "working", "title": "agent t2",

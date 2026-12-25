@@ -30,8 +30,16 @@ pub(crate) fn session_tabs() -> Vec<(String, String, bool)> {
     vec![(HERDR2_SESSION.to_owned(), HERDR2_SESSION.to_owned(), true)]
 }
 
+/// An invisible mark that can reorder or hide the text around it. The joiners
+/// of emoji and scripts are not among them.
+pub(crate) fn reorders(c: char) -> bool {
+    matches!(c, '\u{061c}' | '\u{200b}' | '\u{200e}' | '\u{200f}' | '\u{feff}'
+        | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{2069}')
+}
+
 pub(crate) fn one_line(text: &str) -> String {
     text.chars()
+        .filter(|c| !reorders(*c))
         .map(|c| if c.is_control() { ' ' } else { c })
         .take(160)
         .collect::<String>()

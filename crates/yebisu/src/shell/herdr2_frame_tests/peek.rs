@@ -2,7 +2,9 @@
 //! ending the agent.
 use crate::{
     app::Smoke,
-    shell::sidebar::tests::agent_menu::{H2_ROW, end_herdr2, focused, herdr2, middle, wait_for},
+    shell::sidebar::tests::agent_menu::{
+        H2_ROW, end_herdr2, focused, herdr2, herdr2_on, middle, settle, start_session, wait_for,
+    },
 };
 use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext};
 use sheprd_commands::Command;
@@ -98,5 +100,83 @@ fn issue_170_a_look_that_is_left_for_another_tab_stays(cx: &mut TestAppContext) 
     });
     assert!(!view.read_with(cx, |this, _| this.peeks_at(&t2)));
     assert_eq!(tabs(&view, cx), [["t3"], ["t1"], ["t2"]]);
+    end_herdr2(&view, cx, &root);
+}
+
+/// The tab's × on `t2`, wherever its tab is.
+fn close_t2(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
+    let at = tabs(view, cx).iter().position(|tab| tab == &["t2"]);
+    let at = at.unwrap_or_else(|| panic!("the tab of t2"));
+    click(cx, format!("shell-tab-close-{at}").leak());
+}
+
+/// Neither a second tap on the tab that is looked at, nor a link that drops
+/// and comes back, makes its × end the agent.
+#[gpui::test]
+fn a_look_stays_one_over_a_tap_on_its_tab_and_a_reconnect(cx: &mut TestAppContext) {
+    let core = crate::core_mock::Host::default();
+    let (view, _receipts, root, cx) = herdr2_on(cx, "peek-again", &[], &core);
+    look(&view, cx);
+    click(cx, "shell-tab-2");
+    settle(&view, cx);
+    close_t2(&view, cx);
+    back(&view, cx);
+    assert!(core.live().contains(&"t2".to_owned()), "t2 runs on");
+    look(&view, cx);
+    let _again = start_session(&view, cx, "yebisu", &root, &core);
+    wait_for(&view, cx, "t2 is shown again", |this| {
+        focused(this).as_deref() == Some("t2")
+    });
+    settle(&view, cx);
+    close_t2(&view, cx);
+    back(&view, cx);
+    assert!(core.live().contains(&"t2".to_owned()), "t2 runs on");
+    // The look is over: a tab of its own that t2 gets later is no look.
+    view.update(cx, |this, cx| this.poll_terminal(cx));
+    assert!(view.read_with(cx, |this, _| this.shell.peek.is_none()));
+    end_herdr2(&view, cx, &root);
+}
+
+/// The earlier terminal ended meanwhile: the look goes to another tab, and
+/// with no other tab it stays a look. The agent runs on in both cases.
+#[gpui::test]
+fn a_look_without_its_way_back_never_ends_the_agent(cx: &mut TestAppContext) {
+    let core = crate::core_mock::Host::default();
+    let (view, _receipts, root, cx) = herdr2_on(cx, "peek-ended", &[], &core);
+    look(&view, cx);
+    let gone = |view: &Entity<Smoke>, cx: &mut VisualTestContext, address: &str| {
+        // Another client closes the terminal and its tab here.
+        let id = view.read_with(cx, |this, _| {
+            let mut tabs = this.core_tabs().into_iter();
+            let tab = tabs.find(|tab| tab.panes == [address]);
+            tab.unwrap_or_else(|| panic!("{address}")).id
+        });
+        view.update(cx, |this, _| {
+            this.try_core_command(crate::core::Command::CloseTab(id))
+                .unwrap_or_else(|error| panic!("{error}"));
+        });
+        wait_for(view, cx, "it is closed", |this| {
+            this.core_tabs().iter().all(|tab| tab.panes != [address])
+        });
+        settle(view, cx);
+    };
+    gone(&view, cx, "t1");
+    close_t2(&view, cx);
+    wait_for(&view, cx, "the other tab", |this| {
+        focused(this).as_deref() == Some("t3") && this.core_tabs().len() == 1
+    });
+    assert!(core.live().contains(&"t2".to_owned()), "t2 runs on");
+    settle(&view, cx);
+    look(&view, cx);
+    gone(&view, cx, "t3");
+    for _ in 0..2 {
+        close_t2(&view, cx);
+        for _ in 0..20 {
+            settle(&view, cx);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(tabs(&view, cx), [["t2"]], "nothing else to draw");
+        assert!(core.live().contains(&"t2".to_owned()), "t2 runs on");
+    }
     end_herdr2(&view, cx, &root);
 }

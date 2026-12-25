@@ -7,6 +7,7 @@ use super::{
     running::{base, command},
     screen::Screen,
 };
+use crate::shell::herdr2_frame::session::reorders;
 use sheprd_backend::TerminalId;
 use sheprd_core_client::wire::Terminal;
 use std::{
@@ -66,7 +67,7 @@ pub(super) fn program(terminal: &Terminal) -> Option<String> {
     let name = base(name.trim());
     let fits = !name.is_empty()
         && name.chars().nth(PROGRAM_CHARS).is_none()
-        && !name.chars().any(char::is_control);
+        && !name.chars().any(|c| c.is_control() || reorders(c));
     fits.then(|| name.to_owned())
 }
 

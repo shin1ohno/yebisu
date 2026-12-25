@@ -42,9 +42,11 @@ impl Smoke {
                     }))
                 })
         };
-        let up = row("sidebar-host-move-up", "Move up", true, at > 0);
+        // One host job at a time: another one would be dropped.
+        let free = !self.setup.busy;
         let last = at + 1 == hosts.len();
-        let down = row("sidebar-host-move-down", "Move down", false, !last);
+        let up = row("sidebar-host-move-up", "Move up", true, free && at > 0);
+        let down = row("sidebar-host-move-down", "Move down", false, free && !last);
         Some(div().child(up).child(down).into_any_element())
     }
 }

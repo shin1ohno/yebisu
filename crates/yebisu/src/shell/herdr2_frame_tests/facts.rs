@@ -233,3 +233,25 @@ fn issue_214_the_count_is_drawn_and_goes_with_its_label(cx: &mut TestAppContext)
     assert!(!tab(&view, cx));
     end_herdr2(&view, cx, &root);
 }
+
+/// Marks that reorder the text around them stay out of every host text.
+#[test]
+fn a_hosts_text_cannot_reorder_the_row() {
+    let state = SidebarState::default();
+    let host = HostName::new("pro-dev");
+    let status = json!({"state": "idle", "app": "claude", "title": "Fix\u{202e}",
+                        "msg": "\u{2066}done\u{202e} \u{200f}now"});
+    let evil = runs("t1", &["claude-\u{0077}\u{202e}x"], status);
+    let line = lists(&state, json!([evil])).agents.remove(0);
+    assert_eq!(
+        line.second_line(&host, false),
+        "done now · default · pro-dev"
+    );
+    assert_eq!(line.shown, "Fix");
+    let long = "m".repeat(100_000);
+    let status = json!({"state": "idle", "app": "claude", "title": "Fix", "msg": long});
+    let line = lists(&state, json!([runs("t1", &["claude"], status)]))
+        .agents
+        .remove(0);
+    assert!(line.spoken(&host).chars().count() < 300);
+}

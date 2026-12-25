@@ -109,6 +109,37 @@ fn issue_1780_a_bell_is_kept_for_its_terminal_once() -> crate::Result<()> {
     Ok(())
 }
 
+/// Only a live agent hears of its helper's finish: a shell, or a parent that
+/// has ended, tells nobody, so the person is told.
+#[test]
+fn a_helper_has_a_live_agent_over_it() {
+    let agent = json!({"state": "working", "app": "claude"});
+    let shell = json!({"pid": 1, "argv": ["-zsh"]});
+    let list = terminals(json!([
+        {"address": "t1", "state": "live", "status": agent},
+        {"address": "t2", "state": "live", "foreground": {"pid": 1, "argv": ["claude"]}},
+        {"address": "t3", "state": "live", "foreground": shell},
+        {"address": "t4", "state": "live", "foreground": shell, "parent": "t1"},
+        // Its shell is back: the report is an earlier agent's.
+        {"address": "t5", "state": "live", "status": agent, "pid": 1, "foreground": shell},
+        {"address": "of1", "state": "live", "status": agent, "parent": "t1"},
+        {"address": "of2", "state": "live", "status": agent, "parent": "c0ffee/t2"},
+        {"address": "of3", "state": "live", "status": agent, "parent": "t3"},
+        {"address": "of4", "state": "live", "status": agent, "parent": "t4"},
+        {"address": "of5", "state": "live", "status": agent, "parent": "t5"},
+        {"address": "of9", "state": "live", "status": agent, "parent": "t9"},
+        // In a circle nobody is above.
+        {"address": "x", "state": "live", "status": agent, "parent": "y"},
+        {"address": "y", "state": "live", "status": agent, "parent": "x"},
+    ]));
+    let facts = kin::facts(&list, ("c0ffee", "pro-dev"));
+    let helpers = facts
+        .keys()
+        .filter(|address| kin::is_helper(&facts, address));
+    let helpers = helpers.map(String::as_str);
+    assert_eq!(helpers.collect::<Vec<_>>(), ["of1", "of2", "of4", "t4"]);
+}
+
 /// Another session's helper is given to the one above its ended parent, and
 /// a report left behind is not the next program's; a new core has others.
 #[test]

@@ -35,6 +35,7 @@ fn lists(view: &Entity<Smoke>, cx: &mut VisualTestContext, list: Value) {
     cx.run_until_parked();
 }
 
+/// The agent `t2`; the `parent` that started it runs an agent too.
 fn working(state: &str, parent: Value) -> Value {
     let mut list = vec![json!({"address": "t2", "state": "live", "parent": parent,
             "status": {"state": state, "app": "claude", "title": "child"}})];

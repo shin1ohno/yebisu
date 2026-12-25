@@ -137,6 +137,8 @@ fn issue_857_an_answer_is_news_once() -> std::io::Result<()> {
     watch.want(folders(&["/w/a", "/w/b"]));
     until("the names", || watch.known().0.len() == 2);
     until("the news", || watch.news());
+    // The thread's next looks find nothing new.
+    std::thread::sleep(REST + Duration::from_millis(500));
     assert!(!watch.news());
     watch.want(folders(&["/w/b"]));
     until("the folder that went", || watch.known().0.len() == 1);

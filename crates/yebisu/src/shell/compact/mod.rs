@@ -452,6 +452,11 @@ impl Smoke {
         self.shell.single_pane.compact.panel.is_some()
     }
 
+    /// The drawer, which has the sidebar's list, is open.
+    pub(crate) fn compact_sidebar_open(&self) -> bool {
+        self.shell.single_pane.compact.panel == Some(Panel::Sidebar)
+    }
+
     /// Closes what lies over the terminal, a drawer, the tab list and every
     /// open menu, for a tap elsewhere that chose an agent.
     /// A panel in which a name is being typed stays, so the name is not lost.

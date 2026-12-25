@@ -64,7 +64,7 @@ pub(crate) struct SidebarState {
     revealed: Option<section::Shown>,
     followed: Option<section::Shown>,
     /// The row the keyboard is on (`cursor`).
-    cursor: Option<String>,
+    cursor: Option<cursor::At>,
     /// Saved Hosts order (L7's Hosts list); hosts not in it follow by name.
     pub(crate) host_order: Vec<String>,
     /// The open long-press menu of a host or space row (L6, Q8).

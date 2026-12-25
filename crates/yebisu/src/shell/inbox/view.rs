@@ -211,15 +211,24 @@ impl Smoke {
     }
 
     /// The agents of the Inbox as it draws them, top to bottom; those folded
-    /// into their tab's row are not there.
-    pub(in crate::shell) fn inbox_order(&self, agents: &[AgentLine]) -> Vec<AgentIdentity> {
+    /// into their tab's row are not there, or in its place with `every`.
+    pub(in crate::shell) fn inbox_order(
+        &self,
+        agents: &[AgentLine],
+        every: bool,
+    ) -> Vec<AgentIdentity> {
         let lines = Lines::new(agents);
         let mut sections = self.inbox_sections();
         for (_, rows) in &mut sections {
             rows.retain(|row| lines.of(row).is_some());
         }
-        let open = &self.shell.inbox.open_tabs;
-        let entries = tabs::entries(&sections, |row| lines.tab(row), open);
+        let open = if every {
+            let rows = sections.iter().flat_map(|(_, rows)| rows);
+            rows.filter_map(|row| lines.tab(row)).collect()
+        } else {
+            self.shell.inbox.open_tabs.clone()
+        };
+        let entries = tabs::entries(&sections, |row| lines.tab(row), &open);
         let entries = entries.into_iter().flat_map(|(_, entries)| entries);
         entries
             .filter_map(|entry| match entry {

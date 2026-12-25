@@ -325,7 +325,7 @@ impl Smoke {
                     ),
             )
             .children(self.render_rail_menu(cx))
-            .children(self.render_rail_hint())
+            .children(self.render_rail_hint([&items, &agents]))
             .into_any_element()
     }
 

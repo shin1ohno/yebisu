@@ -17,6 +17,7 @@ impl Smoke {
         self.setup.pending = None;
         self.setup.status = "Working…".into();
         let epoch = self.setup.epoch;
+        let moves = matches!(job, Job::Move(..));
         let work = cx
             .background_executor()
             .spawn(async move { crate::setup::execute(job) });
@@ -26,6 +27,11 @@ impl Smoke {
                 // Cancel bumps the epoch: a cancelled job's reply is dropped.
                 if this.setup.epoch != epoch {
                     return;
+                }
+                // It began in the sidebar, where the Hosts sheet's status is
+                // not on screen.
+                if let Some(error) = result.as_ref().err().filter(|_| moves) {
+                    this.terminal.live.status = format!("Move host: {error}");
                 }
                 this.apply_setup_result(result);
                 this.open_pending_herdr(cx);

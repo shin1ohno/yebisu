@@ -95,3 +95,43 @@ fn moves(cx: &mut TestAppContext) -> crate::Result<()> {
     assert_eq!(store.load_hosts()?.selected, "me@c", "the choice stays");
     Ok(())
 }
+
+/// A move that cannot be written says so where the person is, and one that
+/// cannot start (another host job runs) is not offered as if it could.
+#[gpui::test]
+fn a_move_that_fails_or_has_to_wait_is_not_silent(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    cx.simulate_resize(size(px(1210.), px(834.)));
+    view.update(cx, |this, cx| {
+        this.setup = Setup::default();
+        this.setup.hosts = vec!["me@a".into(), "me@b".into()];
+        this.terminal.open = true;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let press = |cx: &mut VisualTestContext| {
+        let row = agent_menu::middle(cx, "sidebar-host-me@b");
+        agent_menu::click(cx, row, MouseButton::Right, Modifiers::none());
+        let up = agent_menu::middle(cx, UP);
+        agent_menu::click(cx, up, MouseButton::Left, Modifiers::none());
+    };
+    view.update(cx, |this, _| this.setup.busy = true);
+    press(cx);
+    view.update(cx, |this, cx| {
+        assert!(
+            this.shell.sidebar.long_press.is_some(),
+            "the item is disabled, so the menu is still there"
+        );
+        this.shell.sidebar.long_press = None;
+        this.setup.busy = false;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    // Test builds have no native store: the write fails.
+    press(cx);
+    view.read_with(cx, |this, _| {
+        assert_eq!(this.setup.hosts, ["me@a", "me@b"]);
+        let says = &this.terminal.live.status;
+        assert!(says.contains("native setup is unavailable"), "{says}");
+    });
+}

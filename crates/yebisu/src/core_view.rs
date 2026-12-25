@@ -315,6 +315,7 @@ impl Smoke {
             if blocked || this.terminal.reconnect.suspended {
                 return Err(crate::Error::Ssh("Herdr 2 command unavailable".into()));
             }
+            let looked = this.ends_peek(&command);
             let core = this
                 .terminal
                 .core
@@ -331,7 +332,6 @@ impl Smoke {
                     | Command::CloseDocSpace(_)
                     | Command::CloseNamedSpace { .. }
             );
-            let looked = crate::shell::peek::ends(&command);
             let sent = core.send(command);
             if looked && sent.is_ok() {
                 this.shell.peek = None;

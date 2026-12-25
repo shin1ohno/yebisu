@@ -4,11 +4,13 @@ use super::*;
 use crate::{
     app::Smoke,
     board::Target,
-    shell::search::tests::{Receipts, connect},
+    shell::search::tests::{Receipts, connect, requests},
 };
 use gpui::{Entity, TestAppContext, VisualTestContext, px, size};
 use model::AgentLine;
+use sheprd_client::protocol::AgentStatus;
 use sheprd_commands::Command;
+use std::sync::Arc;
 
 fn lines(names: &[&str]) -> Vec<AgentLine> {
     names
@@ -110,6 +112,50 @@ fn went(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> (String, Option<Str
     })
 }
 
+/// From the agent in front of either host the brackets go to the rows below
+/// and above it, as painted; the rows.
+fn stepped(
+    view: &Entity<Smoke>,
+    receipts: &[Receipts; 2],
+    cx: &mut VisualTestContext,
+) -> Vec<(&'static str, &'static str)> {
+    for host in ["A", "B"] {
+        for back in [false, true] {
+            view.update(cx, |this, cx| {
+                this.terminal.navigating = None;
+                for terminal in this.board.hidden.values_mut() {
+                    terminal.navigating = None;
+                }
+                this.select_host(host);
+                cx.notify();
+            });
+            cx.run_until_parked();
+            let order = painted(cx);
+            let count = order.len();
+            let front = view.read_with(cx, |this, _| {
+                let snapshot = crate::board::snapshot(&this.terminal.live);
+                snapshot.and_then(|snapshot| snapshot.focused_pane_id.clone())
+            });
+            let mut rows = order.iter();
+            let at = rows.position(|row| Some(row.1) == front.as_deref() && row.0 == host);
+            let next = match (at, back) {
+                (Some(at), false) => (at + 1) % count,
+                (Some(at), true) => (at + count - 1) % count,
+                (None, false) => 0,
+                (None, true) => count - 1,
+            };
+            press(view, cx, if back { "cmd-[" } else { "cmd-]" });
+            let (to, pane) = order[next];
+            let expected = (to.to_owned(), Some(pane.to_owned()));
+            assert_eq!(went(view, cx), expected, "{order:?} from {host} {front:?}");
+            let seen = receipts.iter().flat_map(requests).collect::<Vec<_>>();
+            assert_eq!(seen.len(), 1, "one move: {seen:?}");
+            assert!(seen[0].contains(pane), "{seen:?}");
+        }
+    }
+    painted(cx)
+}
+
 /// The official app's brackets step through the same rows.
 #[gpui::test]
 fn issue_167_the_brackets_step_to_the_next_agent(cx: &mut TestAppContext) {
@@ -127,4 +173,58 @@ fn issue_167_the_brackets_step_to_the_next_agent(cx: &mut TestAppContext) {
         let (host, pane) = order[at];
         assert_eq!(went(&view, cx), (host.into(), Some(pane.into())), "{keys}");
     }
+}
+
+/// Grouped, in the Inbox and under a filter the rows are drawn in other
+/// orders: the brackets follow what is drawn.
+#[gpui::test]
+fn the_steps_follow_groups_the_inbox_and_a_filter(cx: &mut TestAppContext) {
+    use crate::settings::{agent_groups::AgentGroups, sidebar_view::SidebarView};
+    let (view, receipts, cx) = two_hosts(cx);
+    // B's agents come first by their state, A's by their machine.
+    view.update(cx, |this, cx| {
+        for (host, states) in [
+            ("A", [AgentStatus::Idle, AgentStatus::Working]),
+            ("B", [AgentStatus::Blocked, AgentStatus::Done]),
+        ] {
+            let hidden = this.board.hidden.get_mut(host);
+            let terminal = hidden.unwrap_or(&mut this.terminal);
+            let snap = terminal.live.snapshot.clone();
+            let mut snap = (*snap.unwrap_or_else(|| panic!("snapshot"))).clone();
+            for (agent, state) in snap.agents.iter_mut().zip(states) {
+                agent.agent_status = state;
+                agent.state_change_seq += 100;
+            }
+            terminal.live.snapshot = Some(Arc::new(snap));
+        }
+        this.note_inbox_update();
+        this.poll_inbox(cx);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let plain = stepped(&view, &receipts, cx);
+    assert_eq!(plain[0].0, "B");
+    let set = |cx: &mut VisualTestContext, change: &dyn Fn(&mut Smoke)| {
+        view.update(cx, |this, cx| {
+            change(this);
+            cx.notify();
+        });
+        cx.run_until_parked();
+    };
+    set(cx, &|this| {
+        this.shell.sidebar.agent_groups = AgentGroups::Machine
+    });
+    let grouped = stepped(&view, &receipts, cx);
+    assert_eq!(grouped[0].0, "A");
+    set(cx, &|this| {
+        this.shell.sidebar.agent_groups = AgentGroups::None
+    });
+    set(cx, &|this| this.set_sidebar_filter("B"));
+    let filtered = stepped(&view, &receipts, cx);
+    assert!(!filtered.is_empty() && filtered.iter().all(|(host, _)| *host == "B"));
+    set(cx, &|this| this.clear_sidebar_filter());
+    set(cx, &|this| this.shell.sidebar.view = SidebarView::Inbox);
+    let inbox = stepped(&view, &receipts, cx);
+    assert_eq!(inbox.len(), 4, "{inbox:?}");
+    assert_ne!(inbox, plain, "the Inbox has an order of its own");
 }

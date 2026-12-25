@@ -505,6 +505,7 @@ impl Smoke {
                     .into_any_element()
             });
         }
+        self.drop_rail_hint(cx);
         // One handle for the list: a rename scrolls its row into view through
         // it (issue #143 B-5) and the thumb reads its offset (issue #137).
         self.shell

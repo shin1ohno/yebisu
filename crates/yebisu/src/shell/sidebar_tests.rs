@@ -23,6 +23,8 @@ mod identity;
 mod issues;
 #[path = "sidebar_tests/keyboard_cursor.rs"]
 mod keyboard_cursor;
+#[path = "sidebar_tests/keyboard_edges.rs"]
+mod keyboard_edges;
 #[path = "sidebar_tests/long_press.rs"]
 mod long_press;
 #[path = "sidebar_tests/machine_color.rs"]

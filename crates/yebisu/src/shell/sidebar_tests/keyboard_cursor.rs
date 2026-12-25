@@ -7,9 +7,9 @@ use crate::{
 use gpui::{Bounds, Entity, Pixels, TestAppContext, VisualTestContext, px, size};
 use std::sync::Arc;
 
-const CURSOR: &str = "sidebar-cursor";
+pub(super) const CURSOR: &str = "sidebar-cursor";
 
-fn keys(view: &Entity<Smoke>, cx: &mut VisualTestContext, keys: &str) {
+pub(super) fn keys(view: &Entity<Smoke>, cx: &mut VisualTestContext, keys: &str) {
     cx.simulate_keystrokes(keys);
     // The row is brought into view after it was painted.
     for _ in 0..3 {
@@ -18,13 +18,21 @@ fn keys(view: &Entity<Smoke>, cx: &mut VisualTestContext, keys: &str) {
     }
 }
 
+pub(super) fn focus(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
+    cx.update(|window, cx| {
+        window.activate_window();
+        view.update(cx, |this, cx| this.terminal_focus.focus(window, cx));
+    });
+    cx.run_until_parked();
+}
+
 fn bounds(cx: &mut VisualTestContext, id: &'static str) -> Bounds<Pixels> {
     cx.debug_bounds(id)
         .unwrap_or_else(|| panic!("{id} is not painted"))
 }
 
 /// Host A with 20 spaces, the first one current, in a low window.
-fn spaces(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
+pub(super) fn spaces(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
     cx.simulate_resize(size(px(1200.), px(600.)));
     cx.update(|window, cx| {
         window.activate_window();
@@ -82,11 +90,7 @@ fn issue_1824_the_keys_row_has_its_own_mark_and_stays_in_view(cx: &mut TestAppCo
 #[gpui::test]
 fn issue_1824_return_opens_the_row_and_other_keys_leave(cx: &mut TestAppContext) {
     let (view, receipts, cx) = terminal_at(cx, "A", 1200.);
-    cx.update(|window, cx| {
-        window.activate_window();
-        view.update(cx, |this, cx| this.terminal_focus.focus(window, cx));
-    });
-    cx.run_until_parked();
+    focus(&view, cx);
     keys(&view, cx, "cmd-shift-l down");
     assert_eq!(bounds(cx, CURSOR), bounds(cx, "sidebar-space-A-w2"));
     keys(&view, cx, "enter");

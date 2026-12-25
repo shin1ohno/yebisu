@@ -410,7 +410,10 @@ impl Render for Smoke {
             .text_points(root_text)
             .on_action(cx.listener(Self::native_command_action))
             // Before any handler: a close pressed now notes itself after this.
-            .capture_any_mouse_down(cx.listener(|this, _, _, _| this.note_person()))
+            .capture_any_mouse_down(cx.listener(|this, _, _, cx| {
+                this.note_person();
+                this.leave_sidebar_cursor(cx);
+            }))
             .capture_key_down(cx.listener(|this, event, window, cx| {
                 this.note_person();
                 this.compose_key_down(event, window, cx);

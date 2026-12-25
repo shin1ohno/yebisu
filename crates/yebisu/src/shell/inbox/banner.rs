@@ -151,9 +151,9 @@ impl Smoke {
         self.show_banner_at(banner, now, minute(), cx);
     }
 
-    /// Whether another agent started this one: its finish is told to that
-    /// agent, not to the person (herdr-app issue 1789). One that waits for the
-    /// person still tells the person, and so does one whose parents ended.
+    /// Whether it works for another agent (`facts::is_helper`): its finish is
+    /// told to that agent, not to the person (herdr-app issue 1789). One that
+    /// waits for the person still tells the person.
     fn is_helper(&self, key: &AgentKey) -> bool {
         let id = feed::identity(key);
         let (session, address) = split_pane_identity(&id.pane);

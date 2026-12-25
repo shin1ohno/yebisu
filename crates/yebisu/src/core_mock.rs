@@ -797,6 +797,14 @@ impl Host {
             .collect();
     }
 
+    /// The live terminals now.
+    pub(crate) fn live(&self) -> Vec<String> {
+        let terminals = self.terminals.lock();
+        terminals
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
     /// `address` ends for `reason`: no longer live, listed as finished.
     pub(crate) fn end(&self, address: &str, reason: &str) {
         self.terminals

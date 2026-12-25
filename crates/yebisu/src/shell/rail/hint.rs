@@ -3,7 +3,7 @@
 use super::{RailItem, model::RailItemKind};
 use crate::{
     app::Smoke,
-    layout::{RAIL_WIDTH, SidebarSide},
+    layout::{RAIL_WIDTH, SIDEBAR_WIDTH, SidebarSide},
     shell::{
         style::{color, metric, radius, shadow, text},
         text_size::TextPoints as _,
@@ -27,6 +27,9 @@ pub(super) struct Hint {
     shown: bool,
     _delay: Task<()>,
 }
+
+/// The most lines of a name, which is the host's text.
+const LINES: usize = 4;
 
 /// The name, and where it is when the row does not say it.
 fn text(item: &RailItem) -> String {
@@ -82,20 +85,30 @@ impl Smoke {
         });
     }
 
-    pub(super) fn drop_rail_hint(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::shell) fn drop_rail_hint(&mut self, cx: &mut Context<Self>) {
         if self.shell.rail.hint.take().is_some() {
             cx.notify();
         }
     }
 
-    pub(super) fn render_rail_hint(&self) -> Option<AnyElement> {
+    /// `items` are the rows drawn now: the row may be another one since.
+    pub(super) fn render_rail_hint(&self, items: [&[RailItem]; 2]) -> Option<AnyElement> {
         let hint = self.shell.rail.hint.as_ref().filter(|hint| hint.shown)?;
+        let row = items
+            .into_iter()
+            .flatten()
+            .nth(hint.index.checked_sub(1)?)?;
+        if text(row) != hint.text {
+            return None;
+        }
         let label = div()
             .debug_selector(|| "rail-tooltip".into())
             .px(px(metric::INSET))
             .py(px(metric::TIGHT_GAP))
             .rounded(radius::of(radius::CONTROL))
             .bg(rgb(color::RAISED))
+            .max_w(px(SIDEBAR_WIDTH))
+            .line_clamp(LINES)
             .text_color(rgb(color::TEXT))
             .text_points(text::SECONDARY)
             .shadow(vec![shadow::EDIT_BAR.box_shadow()])

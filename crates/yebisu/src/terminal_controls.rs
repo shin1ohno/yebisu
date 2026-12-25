@@ -387,7 +387,7 @@ impl Smoke {
         // and go on as before (option B).
         // The keys on a sidebar row are the row's in the same way.
         if self.url_card_key(&event.keystroke.key, cx)
-            || self.sidebar_cursor_key(&event.keystroke, cx)
+            || self.sidebar_cursor_key(&event.keystroke, event.is_held, cx)
         {
             self.actions.consumed.insert(event.keystroke.key.clone());
             cx.stop_propagation();

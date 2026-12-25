@@ -16,54 +16,86 @@ use crate::{
 };
 use gpui::{Context, IntoElement, Keystroke, div, prelude::*, px, rgb};
 
-/// A row the keys can be on.
+/// A row the keys can be on, as it is drawn.
 enum Stop {
     Space(ListSpace),
     Agent(AgentIdentity),
 }
 
-pub(super) fn space_id(host: &str, kind: HerdrKind, space: &str) -> String {
-    let prefix = match kind {
-        HerdrKind::Herdr1 => "sidebar-space",
-        HerdrKind::Herdr2 => "sidebar-core-space",
-    };
-    format!("{prefix}-{host}-{space}")
+/// The row the keys are on, by what it is: its parts joined could be read as
+/// another row's.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum At {
+    Space {
+        host: String,
+        kind: HerdrKind,
+        id: String,
+    },
+    Agent(AgentIdentity),
 }
 
-pub(super) fn agent_id(id: &AgentIdentity) -> String {
-    let prefix = match id.kind {
-        HerdrKind::Herdr1 => "sidebar-agent",
-        HerdrKind::Herdr2 => "sidebar-core-agent",
-    };
-    format!("{prefix}-{}-{}", id.host, id.pane.escape_default())
+impl At {
+    /// The name of its element.
+    pub(super) fn id(&self) -> String {
+        match self {
+            Self::Space { host, kind, id } => {
+                let prefix = match kind {
+                    HerdrKind::Herdr1 => "sidebar-space",
+                    HerdrKind::Herdr2 => "sidebar-core-space",
+                };
+                format!("{prefix}-{host}-{id}")
+            }
+            Self::Agent(id) => {
+                let prefix = match id.kind {
+                    HerdrKind::Herdr1 => "sidebar-agent",
+                    HerdrKind::Herdr2 => "sidebar-core-agent",
+                };
+                format!("{prefix}-{}-{}", id.host, id.pane.escape_default())
+            }
+        }
+    }
 }
 
 impl Stop {
-    fn id(&self) -> String {
+    fn at(&self) -> At {
         match self {
-            Self::Space(space) => space_id(&space.host, space.kind, &space.entry.id),
-            Self::Agent(id) => agent_id(id),
+            Self::Space(space) => At::Space {
+                host: space.host.clone(),
+                kind: space.kind,
+                id: space.entry.id.clone(),
+            },
+            Self::Agent(id) => At::Agent(id.clone()),
         }
     }
 }
 
 impl Smoke {
+    /// Whether the list is on screen: in the sidebar, or in the drawer.
+    pub(super) fn sidebar_list_drawn(&self) -> bool {
+        if self.compact_active() {
+            self.compact_sidebar_open()
+        } else {
+            self.inbox_drawer_open() || !self.chrome_state().sidebar_hidden
+        }
+    }
+
     /// The rows as the list draws them, top to bottom.
     fn stops(&mut self) -> (Vec<Stop>, Vec<HostEntry>) {
-        let query = self.sidebar_filter().to_owned();
-        let rows = self.sidebar_rows(&query);
+        let (agents, hosts) = self.agents_in_order(false);
+        let agents = agents
+            .into_iter()
+            .map(|line| Stop::Agent(line.row.identity));
         if self.shell.sidebar.view == SidebarView::Inbox {
-            let agents = self.inbox_order(&rows.agents);
-            return (agents.into_iter().map(Stop::Agent).collect(), rows.hosts);
+            return (agents.collect(), hosts);
         }
+        let query = self.sidebar_filter().to_owned();
         let folded = self.shell.sidebar.hosts_folded && query.trim().is_empty();
-        let spaces = rows.rows.into_iter().filter_map(|row| match row {
+        let rows = self.sidebar_rows(&query).rows.into_iter();
+        let spaces = rows.filter_map(|row| match row {
             ListRow::Space(space) if !folded => Some(Stop::Space(space)),
             _ => None,
         });
-        let agents = self.drawn_lines(rows.families, &rows.hosts).into_iter();
-        let agents = agents.map(|line| Stop::Agent(line.row.identity));
-        (spaces.chain(agents).collect(), rows.hosts)
+        (spaces.chain(agents).collect(), hosts)
     }
 
     /// Starts on the current row, or leaves.
@@ -71,8 +103,7 @@ impl Smoke {
         if self.shell.sidebar.cursor.take().is_some() {
             return Ok(());
         }
-        let drawer = self.compact_panel_open() || self.inbox_drawer_open();
-        if self.chrome_state().sidebar_hidden && !drawer {
+        if !self.sidebar_list_drawn() {
             return Err(Error::Settings("Open the sidebar first".into()));
         }
         let (stops, _) = self.stops();
@@ -80,22 +111,42 @@ impl Smoke {
             Stop::Space(space) => space.entry.current,
             Stop::Agent(id) => self.agent_in_front(id),
         });
-        let start = current.or(stops.first()).map(Stop::id);
+        let start = current.or(stops.first()).map(Stop::at);
         if start.is_none() {
             return Err(Error::Settings("The list is empty".into()));
         }
         self.shell.sidebar.cursor = start;
+        // The list may have been scrolled since the keys were there last.
+        self.shell.sidebar.followed = None;
         Ok(())
     }
 
     /// A key while the mode is on; true when it was the mode's.
-    pub(crate) fn sidebar_cursor_key(&mut self, key: &Keystroke, cx: &mut Context<Self>) -> bool {
+    pub(crate) fn sidebar_cursor_key(
+        &mut self,
+        key: &Keystroke,
+        held: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let Some(at) = self.shell.sidebar.cursor.clone() else {
             return false;
         };
         cx.notify();
+        if !self.sidebar_list_drawn() {
+            self.shell.sidebar.cursor = None;
+            return false;
+        }
+        let ours = !self.actions.herdr_prefix
+            && !crate::actions::command_priority_masked(&self.terminal, &self.actions);
+        if ours && crate::actions::agents::is_sidebar_key(key) {
+            // Its repeats belong to the press that began the mode.
+            if !held {
+                self.shell.sidebar.cursor = None;
+            }
+            return true;
+        }
         let (stops, hosts) = self.stops();
-        let index = stops.iter().position(|stop| stop.id() == at);
+        let index = stops.iter().position(|stop| stop.at() == at);
         let plain = !key.modifiers.modified();
         let (Some(index), true) = (index, plain) else {
             self.shell.sidebar.cursor = None;
@@ -116,7 +167,7 @@ impl Smoke {
                 return other == "escape";
             }
         };
-        self.shell.sidebar.cursor = Some(stops[next].id());
+        self.shell.sidebar.cursor = Some(stops[next].at());
         true
     }
 
@@ -167,10 +218,18 @@ impl Smoke {
         }
     }
 
+    /// A press anywhere, or text typed without a key press (the software
+    /// keyboard), is not about the row: the terminal has its keys again.
+    pub(crate) fn leave_sidebar_cursor(&mut self, cx: &mut Context<Self>) {
+        if self.shell.sidebar.cursor.take().is_some() {
+            cx.notify();
+        }
+    }
+
     /// The mode ends when its row is gone, with its host or by itself.
     pub(super) fn check_sidebar_cursor(&mut self) {
         if let Some(at) = self.shell.sidebar.cursor.clone()
-            && !self.stops().0.iter().any(|stop| stop.id() == at)
+            && !self.stops().0.iter().any(|stop| stop.at() == at)
         {
             self.shell.sidebar.cursor = None;
         }
@@ -179,10 +238,10 @@ impl Smoke {
     /// The border over the row the keys are on, which stays in view.
     pub(super) fn cursor_mark(
         &self,
-        row: &str,
+        row: &At,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement + use<>> {
-        let on = self.shell.sidebar.cursor.as_deref() == Some(row);
+        let on = self.shell.sidebar.cursor.as_ref() == Some(row);
         on.then(|| {
             div()
                 .debug_selector(|| "sidebar-cursor".into())
@@ -195,7 +254,7 @@ impl Smoke {
                         .border_color(rgb(color::ACCENT)),
                 )
                 .child(Self::row_probe(
-                    format!("{}{row}", super::section::CURSOR),
+                    format!("{}{row:?}", super::section::CURSOR),
                     cx,
                 ))
         })

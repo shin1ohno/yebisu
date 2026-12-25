@@ -257,7 +257,7 @@ impl Smoke {
     }
 
     /// The focused pane of the terminal on screen, as AGENTS names it.
-    fn pane_in_front(&self) -> Option<AgentIdentity> {
+    pub(in crate::shell) fn pane_in_front(&self) -> Option<AgentIdentity> {
         let terminal = &self.terminal;
         let focused = crate::board::snapshot(&terminal.live)?
             .focused_pane_id

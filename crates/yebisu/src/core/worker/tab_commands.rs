@@ -117,7 +117,8 @@ fn runs(info: &ListedTerminal, address: &str) -> bool {
 pub(super) const BACK_ENDED: &str = "The earlier terminal has ended";
 
 /// Drops the drawn tab of `address` alone, whose terminal runs on, and
-/// focuses `back`. Without `back` the tab stays: nothing else to draw.
+/// focuses `back`, or the tab beside it when `back` has ended. The only tab
+/// stays: there is nothing else to draw.
 pub(super) fn leave(
     backend: &CoreBackend,
     (workspace, doc, active): (&mut Workspace, &mut DocTabs, &mut Active),
@@ -129,15 +130,22 @@ pub(super) fn leave(
     {
         return Ok(false);
     }
-    let tab = workspace.tabs.remove(workspace.active);
+    let at = workspace.active;
+    let tab = workspace.tabs.remove(at);
     // No tab is drawn, so the next one is attached whatever its place is.
     workspace.active = workspace.tabs.len();
     if focus_address(backend, workspace, doc, active, back, size, column)? {
         return Ok(true);
     }
-    workspace.active = workspace.tabs.len();
-    workspace.tabs.push(tab);
-    Ok(false)
+    if workspace.tabs.is_empty() {
+        workspace.active = 0;
+        workspace.tabs.push(tab);
+        return Ok(false);
+    }
+    workspace.active = at.min(workspace.tabs.len() - 1);
+    *active = Active::attach(backend, workspace, size, column)?;
+    doc.note_tab(workspace);
+    Ok(true)
 }
 
 pub(super) fn reconcile(workspace: &mut Workspace, available: &[ListedTerminal]) {
