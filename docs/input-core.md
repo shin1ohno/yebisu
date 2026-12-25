@@ -41,14 +41,22 @@ reaches another; if its target is gone it is refused with a static reason.
 2. A hardware key that types a plain character is sent from the press itself.
    UIKit is not asked, so no late callback exists for it. UIKit gets the press
    only when the input source composes, when the key may be a dead key, or when
-   there is marked text.
+   there is marked text. A field for digits never asks UIKit; wide digits from
+   the software keyboard become plain ones.
 3. Text from UIKit belongs to the oldest press whose text is still to come,
-   else to the composition it ends, else to the place now.
+   else to the composition it ends, else to the place now. A key that is
+   pressed while such text is on its way waits in the core, in order.
 4. When a composition loses its place, its text is given to that place, once.
    The core then recognises what UIKit still says about it (the same text
-   again, or the same text in front of new text) until UIKit has been told
-   that the text changed.
-5. What waits for a terminal is kept in the order it was typed, a paste
+   again, or the same text in front of new text) until UIKit was told that
+   the text changed and had nothing more to say.
+5. Korean is never marked: UIKit inserts a syllable, takes it back and inserts
+   a longer one. At a terminal the core keeps the word (32 characters at most)
+   as the document UIKit reads. The open syllable waits at the cursor, drawn
+   like a composition; the program gets it when the next syllable, a key or
+   another place ends it. If UIKit takes back what the program has, the
+   program gets Delete keys. A field simply holds the text.
+6. What waits for a terminal is kept in the order it was typed, a paste
    included. A failed paste drops the paste only.
 
 ## The app's side
@@ -63,10 +71,17 @@ of key listeners, all at the root of the window.
   carry out its effects. `prefers_ime_for_printable_keys` is `Core::ime_press`.
 - `Core::observe` gets the native text view's state (first responder, a
   hardware key down) before each callback and with each frame.
-- `Effect::AskQuiet` is answered with `Core::quiet` from a task queued on the
-  main queue. `Effect::AskTold` is answered with `Core::told` after the next
-  frame and one more turn of the main queue: by then herdr-uikit has told
-  UIKit that the text changed.
+- `Effect::AskQuiet` asks for a block on the main queue. In it, outside any
+  borrow of the app or the view, the app asks `Core::drains`. If it says yes,
+  the app tells UIKit that the text changed (`textWillChange:` and
+  `textDidChange:`, always both), and UIKit calls back synchronously with the
+  text it still has. Then the app calls `Core::quiet` with what it did:
+  `Ran`, `Told` (a Mac) or `Delivered` (an iPad). The core may ask again; it
+  stops when a round brought nothing. If `drains` says no, a composition goes
+  on here and telling UIKit would end it (F9).
+- What the terminal shows at the cursor is `Core::waiting`: text and its
+  offset in the document UIKit reads. Drawing and candidate bounds subtract
+  the same offset.
 - `accepts_text_input` is true while the place takes text, while a live
   terminal is only hidden because the window is too small, and always while a
   hardware keyboard is attached. A window that is too small because of the
@@ -90,26 +105,28 @@ exists. It does not have to be the focused one: the wire names the pane
 ## What UIKit is taken to do
 
 The lab's model (`uikit.rs`) and these assumptions are what the search proves
-the core against. Each has to be confirmed by a recording
-(`scripts/ios/uikit-probe`) and, on a device, by the counters below.
+the core against. The numbers F name recordings in `docs/uikit-facts.md`.
+They were made in the iPadOS Simulator; a device is still to confirm them,
+by the counters below and by the owner's session.
 
-| | Assumption | Evidence so far |
+| | Assumption | Evidence |
 |---|---|---|
-| A1 | On an iPad the text of a press comes inside the press; on a Mac from a block on the main queue, in the order typed | herdr-uikit `key_queue.rs` for the Mac; the iPad is not recorded yet |
-| A2 | Text of a press comes before a block queued on the main queue after that press | follows from A1 |
+| A1 | On an iPad the text of a press comes 13 to 440 ms later from a queue of UIKit's own, after blocks on the main queue, in the order typed. Return, Escape and a dead key act at once, a Delete does not | F1 to F6 |
+| A2 | Telling UIKit of a change delivers the text of every pending press before it returns. With nothing pending it ends the composition; with something pending the composition survives, so the core has it told until nothing comes | F7 to F13 |
 | A3 | Nobody types on the software keyboard while a hardware key is down | |
-| A4 | Between a change of text by the app and the frame that tells UIKit, a person does at most one thing | a frame is 1/60 s |
-| A5 | When UIKit hears of the change it forgets its composition or commits it; it does not go on with it | not recorded yet |
-| A6 | A key held down repeats only while it is the last one pressed | herdr-uikit `keys.rs` for keys the app took |
+| A4 | The app's block runs before the next key event | not recorded for a stalled main thread; searched without it as `stall` |
+| A5 | On a Mac the text of a press comes from a block on the main queue, in the order typed, and telling works as in A2 | herdr-uikit `key_queue.rs`; an iPad app on a Mac cannot be recorded in the Simulator |
+| A6 | A key held down repeats only while it is the last one pressed; letters repeat in a Japanese or Chinese composition only | F37, F38 |
 | A7 | On a Mac the main queue runs between two key events. After a stall it does not, and a key UIKit types or repeats without asking the app cannot be told from the next one | needs herdr-uikit to say when it hands UIKit such a press (`Core::forwarded_press`); searched as `burst` |
+| A8 | While text is marked, herdr-uikit gives every key but Command and Control chords to UIKit without asking the app | `key_routing.rs` |
 
 ## What a device reports
 
 Counts and static codes only, never a key or text: how often input was refused
-and why (`Why::code`), text that came after its marker (A2), a composition
-that went on after UIKit was told (A5), a first responder that had to be asked
-back. The diagnostics page can copy a trace of event kinds; the lab replays it
-with made-up letters.
+and why (`Why::code`), text that came after UIKit was told (A2), a key that
+came before the block (A4), a first responder that had to be asked back. The
+diagnostics page can copy a trace of event kinds; the lab replays it with
+made-up letters.
 
 ## Not covered here
 

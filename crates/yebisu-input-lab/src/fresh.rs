@@ -177,7 +177,7 @@ impl Machine for Fresh {
     fn new(app: &App, timing: Timing) -> Self {
         let mut core = Core::default();
         let arrival = match timing {
-            Timing::Pad => Arrival::AnyTime,
+            Timing::Pad | Timing::Stalled => Arrival::AnyTime,
             _ => Arrival::NextTurn,
         };
         core.sync(world(app, None, arrival), &mut Self::keys(app));

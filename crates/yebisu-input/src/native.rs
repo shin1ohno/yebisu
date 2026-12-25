@@ -337,10 +337,6 @@ impl<T: Clone + PartialEq> Core<T> {
         selected: Option<Range<usize>>,
     ) {
         let mut rest = None;
-        let text = &*match self.place {
-            Place::Field(id) => self.as_taken(id, text),
-            _ => text.into(),
-        };
         let document = match &self.place {
             Place::Terminal(_) => Some(&mut self.terminal),
             Place::Field(id) => {
@@ -545,7 +541,7 @@ impl<T: Clone + PartialEq> Core<T> {
         field.is_some_and(|field| field.accept == Accept::Digits)
     }
 
-    /// `text` as the field takes it.
+    /// `text` as the field takes it. What is marked stays as UIKit has it.
     fn as_taken<'t>(&self, id: FieldId, text: &'t str) -> Cow<'t, str> {
         if self.wants_digits(id) {
             half_width(text).into()
