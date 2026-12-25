@@ -65,7 +65,10 @@ impl Wake {
             PollFd::from_borrowed_fd(ring, PollFlags::IN),
             PollFd::from_borrowed_fd(socket.map_or(ring, AsFd::as_fd), PollFlags::IN),
         ];
-        match poll(&mut polled, timeout.as_ref()) {
+        // Never the ring twice: Darwin reports only the last of two entries
+        // with one descriptor, and the ring would stay unanswered.
+        let entries = if socket.is_some() { 2 } else { 1 };
+        match poll(&mut polled[..entries], timeout.as_ref()) {
             Ok(_) => {}
             Err(Errno::INTR) => return Ok(false),
             Err(error) => return Err(error.into()),
@@ -91,3 +94,7 @@ impl Wake {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "wake_tests.rs"]
+mod tests;
