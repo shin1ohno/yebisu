@@ -6,9 +6,11 @@
 //! questions. The server takes the first answer to a request and drops all
 //! others.
 //!
-//! `flow` has what happens to a question; here is the talk with the server.
+//! `flow` has what happens to a question, `sight` whether a terminal shows it;
+//! here is the talk with the server.
 
 mod flow;
+mod sight;
 
 use super::{
     Context, Error, Result,
@@ -17,6 +19,7 @@ use super::{
     question::{Check, Question, Stage, Study},
     seats::Seat,
     threads::{Raw, Threads},
+    turns::Turns,
     wire::{Id, Incoming},
 };
 use crate::source::SourceEvent;
@@ -84,19 +87,21 @@ pub(super) struct Connection {
     calls: HashMap<u64, Asked>,
     next_call: u64,
     threads: Threads,
+    turns: Turns,
     questions: HashMap<Id, Question>,
     work: JoinSet<Done>,
     next_look: Instant,
 }
 
 impl Connection {
-    pub(super) fn new(context: Context, writer: Writer) -> Self {
+    pub(super) fn new(context: Context, writer: Writer, turns: Turns) -> Self {
         Self {
             context,
             writer,
             calls: HashMap::new(),
             next_call: 1,
             threads: Threads::default(),
+            turns,
             questions: HashMap::new(),
             work: JoinSet::new(),
             next_look: Instant::now(),
@@ -130,6 +135,7 @@ impl Connection {
         });
         self.call("initialize", hello, Asked::Hello).await?;
         let mut last = Instant::now();
+        let mut servers = self.context.directory.subscribe();
         loop {
             let busy = !self.threads.is_empty() || !self.questions.is_empty();
             let sent = |question: &Question| matches!(question.stage, Stage::Sent(_));
@@ -146,6 +152,7 @@ impl Connection {
                 }
                 (id, taken) = flow::taken(&mut self.questions) => self.taken(&id, taken),
                 () = self.context.events.closed() => return Ok(()),
+                Ok(()) = servers.changed() => self.follow_terminals().await,
                 () = sleep_until(tick), if busy => {
                     last = Instant::now();
                     self.tick().await?;
@@ -206,11 +213,12 @@ impl Connection {
                     .take(MAX_LOADED - so_far)
                     .collect();
                 let so_far = so_far + names.len();
+                let more = text(&result, "nextCursor");
+                self.turns.listed(&names, more.is_empty());
                 for name in names {
                     let params = json!({ "threadId": name, "includeTurns": false });
                     self.call("thread/read", params, Asked::Read(name)).await?;
                 }
-                let more = text(&result, "nextCursor");
                 if !more.is_empty() && so_far < MAX_LOADED {
                     let params = json!({ "cursor": more });
                     let next = Asked::Loaded { so_far };
@@ -218,11 +226,12 @@ impl Connection {
                 }
             }
             (Asked::Read(thread), Some(result)) => {
-                // Its later notices say more than this.
-                if let Some(status) = result.pointer("/thread/status")
-                    && self.threads.get(&thread).is_none()
-                {
-                    self.threads.status(&thread, status);
+                if let Some(status) = result.pointer("/thread/status") {
+                    self.turns.read(&thread, works(status));
+                    // Its later notices say more than this.
+                    if self.threads.get(&thread).is_none() {
+                        self.threads.status(&thread, status);
+                    }
                 }
             }
             (Asked::Join(thread), result) => {
@@ -239,10 +248,25 @@ impl Connection {
         let thread = text(params, "threadId");
         match method {
             "thread/status/changed" => {
-                if let Some(status) = params.get("status")
-                    && self.threads.status(thread, status)
-                {
+                let Some(status) = params.get("status") else {
+                    return;
+                };
+                let works = works(status);
+                self.turns.status(thread, works, &self.context.seats);
+                if !works {
+                    self.context.kept.forget(thread);
+                }
+                if self.threads.status(thread, status) {
                     self.close_thread(thread).await;
+                }
+            }
+            // The server tells the thread's goal to all its clients whenever
+            // one of them opens it (0.180.0), which is the only sign of that.
+            "thread/goal/cleared" | "thread/goal/updated" => {
+                if self.threads.goal(thread) {
+                    // At once: it can close again at any moment.
+                    self.next_look = Instant::now();
+                    self.look();
                 }
             }
             "thread/closed" | "thread/deleted" => {
@@ -285,7 +309,9 @@ impl Connection {
             return Ok(());
         }
         let questions = self.questions.values();
-        let asking: HashSet<&str> = questions.map(|question| &*question.thread).collect();
+        let asking: HashSet<&str> = questions
+            .map(|question| &*question.request.thread)
+            .collect();
         for (thread, (method, params)) in self.threads.due(&asking) {
             let asked = match method {
                 "thread/resume" => Asked::Join(thread),
@@ -295,6 +321,11 @@ impl Connection {
         }
         Ok(())
     }
+}
+
+/// Whether a thread is in a turn.
+fn works(status: &Value) -> bool {
+    text(status, "type") == "active"
 }
 
 fn text<'a>(value: &'a Value, name: &str) -> &'a str {

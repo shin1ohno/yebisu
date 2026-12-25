@@ -2,12 +2,16 @@
 //!
 //! The app server runs a command that was allowed although the terminal which
 //! showed the question is gone (measured with 0.180.0), and it tells nobody who
-//! shows a thread. A question may therefore be answered only while the Codex
-//! programs that could show it are still the same ones as when it was asked.
-//! Any of them leaving ends the question for the devices; when another one had
-//! it, it is still open there.
+//! shows a thread. A thread can be opened from any folder, also from within a
+//! program that runs already. So a question may be answered only while every
+//! Codex program with a terminal is still there that was there when it was
+//! asked. Any of them leaving ends the question for the devices; `shown` decides
+//! whether it comes back.
+
+mod arguments;
 
 use crate::herdr::process;
+use arguments::Words;
 use std::{
     collections::HashMap,
     future::Future,
@@ -19,13 +23,25 @@ use std::{
 };
 
 /// One Codex program with a terminal of its own.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Seat {
     pub pid: u32,
     /// Its start, so that the number alone does not pass for the program.
     pub started: String,
-    /// The folder it was started in, where the system tells.
+    /// The folder it works in, where the system tells: the one it was started
+    /// in, or what `-C` says.
     pub folder: Option<PathBuf>,
+    /// The conversation that its command line names.
+    pub thread: Option<String>,
+    /// Its command line leaves open which conversation it shows.
+    pub loose: bool,
+}
+
+impl Seat {
+    /// Whether both are the same run of the same program.
+    pub(super) fn is(&self, other: &Self) -> bool {
+        self.pid == other.pid && self.started == other.started
+    }
 }
 
 /// All of them now; `None` when the system did not tell.
@@ -37,22 +53,26 @@ pub fn of_this_host() -> Look {
     Arc::new(|| Box::pin(all()))
 }
 
-/// The programs that may show a thread of `folder`: those started there, or
-/// else all, because a thread can be opened from another folder.
-pub(super) fn around(seats: Vec<Seat>, folder: &Path) -> Vec<Seat> {
-    let (there, elsewhere): (Vec<_>, Vec<_>) = seats
-        .into_iter()
-        .partition(|seat| seat.folder.as_deref() == Some(folder));
-    if there.is_empty() { elsewhere } else { there }
+/// The programs that most likely show a thread of `folder`, or else all. This is
+/// good enough to name a terminal, and no reason to answer anything.
+pub(super) fn likely<'a>(seats: &'a [Seat], thread: &str, folder: &Path) -> Vec<&'a Seat> {
+    let named = |seat: &&Seat| seat.thread.as_deref() == Some(thread);
+    let there = |seat: &&Seat| seat.folder.as_deref() == Some(folder);
+    for picked in [
+        seats.iter().filter(named).collect::<Vec<_>>(),
+        seats.iter().filter(there).collect(),
+    ] {
+        if !picked.is_empty() {
+            return picked;
+        }
+    }
+    seats.iter().collect()
 }
 
 /// Whether every one of `watched` is still in `now`. Nobody shows a question
 /// that had none to begin with.
 pub(super) fn all_there(watched: &[Seat], now: &[Seat]) -> bool {
-    let still = |seat: &Seat| {
-        now.iter()
-            .any(|other| other.pid == seat.pid && other.started == seat.started)
-    };
+    let still = |seat: &Seat| now.iter().any(|other| other.is(seat));
     !watched.is_empty() && watched.iter().all(still)
 }
 
@@ -64,107 +84,55 @@ const LSOF: Duration = Duration::from_secs(2);
 async fn all() -> Option<Vec<Seat>> {
     let list = process::ps(&["-A", "-ww", "-o", COLUMNS]).await?;
     let ours = rustix::process::getuid().as_raw();
-    let mut seats: Vec<Seat> = list.lines().filter_map(|line| seat(line, ours)).collect();
     // `ps` lists at least this program, so an empty list was no answer.
     if list.trim().is_empty() {
         return None;
     }
-    let mut folders = folders(seats.iter().map(|seat| seat.pid).collect()).await;
-    for seat in &mut seats {
+    let found: Vec<(Seat, Words)> = list
+        .lines()
+        .filter_map(|line| program(line, ours))
+        .collect();
+    let mut folders = folders(found.iter().map(|(seat, _)| seat.pid).collect()).await;
+    let mut seats = Vec::new();
+    for (mut seat, mut words) in found {
         seat.folder = folders.remove(&seat.pid);
+        if let Some((exact, started)) = process::arguments(seat.pid).await {
+            words = Words::Exact(exact);
+            seat.started = started;
+        }
+        let Some(mut seat) = arguments::read(words, seat) else {
+            continue;
+        };
+        // The system resolves links, and a folder that is not there is none.
+        if let Some(folder) = seat.folder.take() {
+            seat.folder = tokio::fs::canonicalize(folder).await.ok();
+        }
+        seats.push(seat);
     }
     Some(seats)
 }
 
-fn seat(line: &str, ours: u32) -> Option<Seat> {
+/// A line about a program of this user that calls itself Codex and has a
+/// terminal, with the words of its command line.
+fn program(line: &str, ours: u32) -> Option<(Seat, Words)> {
     let mut words = line.split_whitespace();
     let pid = words.next()?.parse().ok()?;
     let user: u32 = words.next()?.parse().ok()?;
     let terminal = words.next()?;
     let state = words.next()?;
     let started: Vec<&str> = words.by_ref().take(START_WORDS).collect();
+    let words: Vec<String> = words.map(str::to_owned).collect();
     // Without a terminal, `ps` prints one or two question marks, or a dash.
     let shown = !terminal.starts_with(['?', '-']) && !state.starts_with(['Z', 'X']);
-    (user == ours && shown && is_terminal_client(words)).then(|| Seat {
+    if user != ours || !shown || !arguments::is_codex(words.first()?) {
+        return None;
+    }
+    let seat = Seat {
         pid,
         started: started.join(" "),
-        folder: None,
-    })
-}
-
-/// Commands of `codex` that show no thread of the app server.
-const OTHER_COMMANDS: &[&str] = &[
-    // keep-sorted start
-    "app",
-    "app-server",
-    "apply",
-    "archive",
-    "completion",
-    "debug",
-    "delete",
-    "doctor",
-    "e",
-    "exec",
-    "exec-server",
-    "features",
-    "login",
-    "logout",
-    "mcp",
-    "mcp-server",
-    "migrate-nfs-db",
-    "migrate-rollouts",
-    "plugin",
-    "queue",
-    "remote-control",
-    "review",
-    "sandbox",
-    "unarchive",
-    "update",
-    // keep-sorted end
-];
-/// Options that are followed by a value, which is no command.
-const VALUED: &[&str] = &[
-    "--add-dir",
-    "--ask-for-approval",
-    "--cd",
-    "--config",
-    "--disable",
-    "--enable",
-    "--image",
-    "--model",
-    "--profile",
-    "--sandbox",
-    "-C",
-    "-a",
-    "-c",
-    "-i",
-    "-m",
-    "-p",
-    "-s",
-];
-
-/// Whether a command line is Codex's own terminal client, which is the
-/// program itself and not the Node script that some installations start first.
-fn is_terminal_client<'a>(mut words: impl Iterator<Item = &'a str>) -> bool {
-    let program = words.next().and_then(|path| path.rsplit('/').next());
-    // Releases carry the name of their system: `codex-aarch64-apple-darwin`.
-    let named = program.is_some_and(|name| {
-        name == "codex" || name.starts_with("codex-aarch64") || name.starts_with("codex-x86_64")
-    });
-    if !named {
-        return false;
-    }
-    while let Some(word) = words.next() {
-        if word == "--no-daemon" {
-            return false;
-        }
-        if VALUED.contains(&word) {
-            words.next();
-        } else if !word.starts_with('-') {
-            return !OTHER_COMMANDS.contains(&word);
-        }
-    }
-    true
+        ..Seat::default()
+    };
+    Some((seat, Words::Cut(words)))
 }
 
 async fn folders(pids: Vec<u32>) -> HashMap<u32, PathBuf> {

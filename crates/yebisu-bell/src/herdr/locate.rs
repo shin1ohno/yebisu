@@ -72,6 +72,10 @@ impl Locator {
         (Self { directory, extra }, places)
     }
 
+    pub(crate) fn directory(&self) -> &Directory {
+        &self.directory
+    }
+
     /// The terminal at `whereabouts`, or nothing when it is in no server that
     /// answers or could be in either. A server found this way is followed from
     /// now on.

@@ -16,7 +16,7 @@ use crate::{
     auth::{Age, decode, encode},
     clock::SharedClock,
     devices::Devices,
-    http::{Place, Refusal},
+    http::{Guest, Place, Refusal},
     hub::{Hub, SharedRecord},
     random, record,
 };
@@ -135,7 +135,7 @@ impl Inner {
         self.addresses.get().cloned().ok_or(Error::Gone)
     }
 
-    pub(super) fn known(&self) -> Result<Known> {
+    pub(super) fn known(&self, host: &HostId) -> Result<Known> {
         let devices = self.devices.list().into_iter().map(|device| Listed {
             device: device.device,
             name: device.name,
@@ -148,6 +148,7 @@ impl Inner {
         });
         Ok(Known {
             name: self.name.clone(),
+            called: self.book.name(host),
             addresses: self.addresses()?.borrow().to_vec(),
             devices: devices.collect(),
         })
@@ -186,8 +187,8 @@ impl Inner {
                 return Err(Error::Refused(why));
             }
         };
-        place.prove();
-        let known = Box::new(self.known()?);
+        place.prove(Guest::Host(host));
+        let known = Box::new(self.known(&host)?);
         writing.send(&self.sent(Verdict::Welcome(known))).await?;
         if verdict == Welcome::Joined {
             // It writes down its hub now and then comes back.
@@ -223,7 +224,6 @@ impl Inner {
             if !self.book.knows(&proof.host) {
                 return Err(Why::NotLinked);
             }
-            self.book.rename(&proof.host, &proof.name);
             return Ok(Welcome::Back);
         };
         let token = decode(&token).ok_or(Why::NoSuchCode)?;
@@ -232,8 +232,8 @@ impl Inner {
             name: book::plain(&proof.name),
             joined_ms: self.clock.wall_ms(),
         };
-        let book = Arc::clone(&self.book);
-        tokio::task::spawn_blocking(move || book.enter(&token, new))
+        let (book, own) = (Arc::clone(&self.book), self.name.clone());
+        tokio::task::spawn_blocking(move || book.enter(&token, new, &own))
             .await
             .map_err(|_| Why::Failed)??;
         Ok(Welcome::Joined)

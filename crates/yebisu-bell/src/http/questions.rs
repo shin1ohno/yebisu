@@ -135,7 +135,11 @@ pub(super) async fn answer(
     let (request, question, device) = (answer.request, answer.question, answer.device);
     let outcome = match app.hub.signed(answer) {
         Ok(signed) => {
-            app.proved(&device, &place);
+            // A copy proves nothing about who sent it: every host that got an
+            // answer has its envelope.
+            if app.hub.is_new(&signed) {
+                app.proved(&device, &place);
+            }
             app.hub.pass_on(signed).await?
         }
         Err(refused) => {

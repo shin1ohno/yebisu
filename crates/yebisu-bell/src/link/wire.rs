@@ -77,6 +77,8 @@ pub enum Why {
     Full,
     /// The code was used, or is too old, or was never one.
     NoSuchCode,
+    /// Another host has that name.
+    NameTaken,
     /// This host was never linked, or was unlinked.
     NotLinked,
     OtherVersion,
@@ -90,6 +92,10 @@ impl fmt::Display for Why {
             Self::BadProof => "this host could not prove its identity",
             Self::Failed => "it could not write down this host",
             Self::Full => "it has as many linked hosts as it can show",
+            Self::NameTaken => {
+                "another host there has this host's name; write another `name` into config.toml \
+                 and use the code again"
+            }
             Self::NoSuchCode => "the code was already used or is too old",
             Self::NotLinked => "this host is not linked (any more)",
             Self::OtherVersion => "it runs another version of yebisu-bell",
@@ -102,6 +108,9 @@ impl fmt::Display for Why {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Known {
     pub name: String,
+    /// What the hub calls this satellite, since it joined.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub called: Option<String>,
     /// `https://ADDRESS:PORT`, best first.
     pub addresses: Vec<String>,
     pub devices: Vec<Listed>,

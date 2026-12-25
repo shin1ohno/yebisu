@@ -7,14 +7,17 @@ use super::{
     admit::{Admitted, admit},
     agents::{Agents, Asking},
     answers::Presses,
+    care::Care,
     journal::Journal,
     outbox::{Due, Outbox},
     post::Posted,
     questions::{EpisodeOf, Live, Questions},
+    signs::Signs,
     terminal::{Place, Relay, Terminals},
 };
 use crate::{
     Error, Result,
+    auth::Age,
     clock::SharedClock,
     random,
     record::{RecordHandle, Recovered},
@@ -42,7 +45,8 @@ const MAX_FOLDER: usize = 4_096;
 /// Everything one origin needs.
 pub struct OriginParts {
     pub host: HostId,
-    pub name: String,
+    /// This host's name on its cards.
+    pub name: watch::Receiver<String>,
     /// What the `start` line says; see [`crate::config::Config::version`].
     pub version: String,
     pub clock: SharedClock,
@@ -57,6 +61,7 @@ pub struct OriginParts {
     pub hold: Duration,
     /// Turns true when the program ends. A dropped sender does not end it.
     pub stop: watch::Receiver<bool>,
+    pub signs: Arc<Signs>,
     pub limits: Limits,
 }
 
@@ -116,6 +121,7 @@ pub fn spawn(
         name: parts.name,
         version: parts.version,
         epoch: parts.record.epoch(),
+        age: Age::new(&*parts.clock),
         clock: parts.clock,
         roster: parts.roster,
         lifetime_ms: millis(parts.lifetime),
@@ -130,6 +136,8 @@ pub fn spawn(
         handing: JoinSet::new(),
         handing_to: HashMap::new(),
         relay: Relay::new(terminals),
+        signs: parts.signs,
+        care: Care::default(),
         sweep_at: 0,
     };
     let task = tokio::spawn(owner.run(recovered, sources, requests, stop));
@@ -138,12 +146,15 @@ pub fn spawn(
 
 pub(super) struct Owner {
     pub(super) host: HostId,
-    name: String,
+    pub(super) name: watch::Receiver<String>,
     version: String,
     epoch: Epoch,
     pub(super) clock: SharedClock,
+    /// Counts the time that this host slept, which a deadline has to: the card
+    /// says when it ends, and the devices go by that.
+    age: Age,
     pub(super) roster: Roster,
-    lifetime_ms: u64,
+    pub(super) lifetime_ms: u64,
     hold_ms: u64,
     pub(super) limits: Limits,
     pub(super) desk: Desk,
@@ -155,6 +166,8 @@ pub(super) struct Owner {
     pub(super) handing: JoinSet<HandOver>,
     pub(super) handing_to: HashMap<Id, QuestionId>,
     relay: Relay,
+    pub(super) signs: Arc<Signs>,
+    pub(super) care: Care,
     sweep_at: u64,
 }
 
@@ -188,10 +201,12 @@ impl Owner {
         mut stop: watch::Receiver<bool>,
     ) -> Result<()> {
         self.begin(recovered).await?;
+        self.signs.has_begun();
         let mut listening = true;
         loop {
             let now = self.expire().await;
             self.sweep(now).await;
+            self.look_at_disk().await;
             let wake = self.wake_in();
             let step = tokio::select! {
                 () = stopped(&mut stop) => Step::Stop,
@@ -316,12 +331,26 @@ impl Owner {
                 episode,
                 result,
             } => self.proved((source, episode), result).await,
+            SourceEvent::Moved {
+                source,
+                episode,
+                agent,
+            } => {
+                if let Some(live) = self.questions.find_mut((source, episode)) {
+                    live.place.agent = Some(agent);
+                    self.merge_agents();
+                }
+            }
             SourceEvent::Agents { source, agents } => {
                 self.agents.observe(source, agents);
                 self.merge_agents();
             }
             SourceEvent::Gap { source } => {
                 self.gap(source_name(source), |from| from == source).await;
+            }
+            SourceEvent::Unreadable { source } => {
+                let source = source_name(source).to_owned();
+                self.journal.note(vec![Event::Gap { source }]).await;
             }
             SourceEvent::Folder {
                 source,
@@ -351,17 +380,19 @@ impl Owner {
         let Ok(question) = random::question() else {
             return self.journal.note(vec![missed]).await;
         };
-        let (now, wall) = (self.clock.mono_ms(), self.clock.wall_ms());
+        let (now, wall) = (self.now(), self.clock.wall_ms());
+        let seen_ago = self.clock.mono_ms().saturating_sub(asked.seen_mono_ms);
         let lifetime = asked.lifetime_ms.min(self.lifetime_ms).max(MIN_LIFETIME_MS);
-        let asked_ms = wall.saturating_sub(now.saturating_sub(asked.seen_mono_ms));
+        let asked_ms = wall.saturating_sub(seen_ago);
         let channel = match asked.channel {
             Channel::Once(channel) => Some(channel),
             Channel::TerminalOnly => None,
         };
+        let name = self.name.borrow().clone();
         let stamp = Stamp {
             question,
             host: self.host,
-            host_name: &self.name,
+            host_name: &name,
             asked_ms,
             expires_ms: wall.saturating_add(lifetime),
         };
@@ -395,12 +426,13 @@ impl Owner {
             return;
         }
         let expires_at = now.saturating_add(lifetime);
+        self.make_room().await;
         if self.desk.open(card.clone(), expires_at).is_err() {
-            // Too many at once. The record shows the wait and that it was not shown.
-            self.journal
-                .note(vec![resolved(question, Closed::Withdrawn)])
-                .await;
-            return;
+            // Every other one can be answered. The record shows the wait and
+            // that it was not shown.
+            self.signs.no_room();
+            let line = resolved_by(question, EndedBy::NoRoom, Closed::Withdrawn);
+            return self.journal.note(vec![line]).await;
         }
         self.questions.open(Live {
             card: card.clone(),
@@ -486,17 +518,22 @@ impl Owner {
 
     /// Ends an open question without a device. One that is being handed over
     /// stays; its hand-over reports the end.
-    async fn close(&mut self, question: QuestionId, reason: Closed) {
+    pub(super) async fn close(&mut self, question: QuestionId, reason: Closed) {
         if self.desk.close(&question, reason) {
             self.ended_all(vec![question], reason).await;
         }
+    }
+
+    /// The time that deadlines are in.
+    pub(super) fn now(&mut self) -> u64 {
+        self.age.now(&*self.clock)
     }
 
     /// Ends what has expired and returns the time at which nothing more had. The
     /// clock goes on while the disk works, so it is read again after every line.
     pub(super) async fn expire(&mut self) -> u64 {
         loop {
-            let now = self.clock.mono_ms();
+            let now = self.now();
             let expired = self.desk.expire(now);
             if expired.is_empty() {
                 self.questions.forget(now);
@@ -529,10 +566,7 @@ impl Owner {
         by: Option<(DeviceId, RequestId)>,
         started: bool,
     ) {
-        let until = self
-            .clock
-            .mono_ms()
-            .saturating_add(millis(self.limits.keep_evidence));
+        let until = self.now().saturating_add(millis(self.limits.keep_evidence));
         drop(self.questions.end(&question, until));
         self.outbox.send(OriginEvent::Closed {
             question,
@@ -563,8 +597,8 @@ impl Owner {
         }
     }
 
-    fn wake_in(&self) -> Duration {
-        let now = self.clock.mono_ms();
+    fn wake_in(&mut self) -> Duration {
+        let now = self.now();
         let sweep = (!self.questions.live().is_empty()).then_some(self.sweep_at);
         let next = self.questions.next().into_iter().chain(sweep).min();
         // Without anything due the task still wakes now and then, which costs
@@ -578,7 +612,11 @@ impl Owner {
             .map(|live| live.card.question)
     }
 
-    fn merge_agents(&mut self) {
+    pub(super) fn send(&mut self, event: OriginEvent) {
+        self.outbox.send(event);
+    }
+
+    pub(super) fn merge_agents(&mut self) {
         let asking = self.questions.live().iter().map(|live| Asking {
             question: live.card.question,
             agent: live.place.agent.clone(),
@@ -594,7 +632,7 @@ impl Owner {
     fn send_due(&mut self) {
         let event = match self.outbox.take_due() {
             Some(Due::Snapshot) => OriginEvent::Snapshot {
-                name: self.name.clone(),
+                name: self.name.borrow().clone(),
                 epoch: self.epoch,
                 // Also one that is being handed over: its end is still to come.
                 cards: self
@@ -683,6 +721,10 @@ pub(super) fn resolved(question: QuestionId, reason: Closed) -> Event {
         Closed::Expired => EndedBy::Expiry,
         Closed::Withdrawn | Closed::UnknownQuestion => EndedBy::AgentGone,
     };
+    resolved_by(question, by, reason)
+}
+
+pub(super) fn resolved_by(question: QuestionId, by: EndedBy, reason: Closed) -> Event {
     Event::Resolved {
         question,
         by,

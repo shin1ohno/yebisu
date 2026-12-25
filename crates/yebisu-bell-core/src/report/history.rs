@@ -159,6 +159,7 @@ impl<'i, 'a> History<'i, 'a> {
                 EndedBy::Terminal => Ended::Terminal,
                 EndedBy::Expiry => Ended::Expiry,
                 EndedBy::AgentGone => Ended::AgentGone,
+                EndedBy::NoRoom => Ended::NoRoom,
             };
             return found(by, at);
         }

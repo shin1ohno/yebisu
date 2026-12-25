@@ -2,24 +2,28 @@
 //! has no devices, no push key and no server of its own.
 
 use super::{
-    Asked, Error, PushKey, Result, Status, Tester, Told, ask_test, blocking,
+    Asked, CAUSE, Error, PushKey, Result, Status, Tester, Told, ask_test, blocking,
     engine::{finish, gone, until},
+    first_of,
     home::{Home, HomeParts},
 };
 use crate::{
     clock::{SharedClock, SystemClock},
     config::{Config, Identity},
     control::{Side, Socket},
+    herdr::directory::Directory,
     link::{HubDevice, HubLink, Joined, Link, Local, Membership},
+    origin::signs::Signs,
     paths::StateDir,
     random,
-    record::{self, RecordHandle, Recovered},
+    record::{self, Disk, RecordHandle, Recovered},
     source::SourceEvent,
 };
 use std::{sync::Arc, time::Duration};
 use tokio::{
     sync::{mpsc, watch},
     task::{JoinHandle, JoinSet},
+    time::timeout,
 };
 use yebisu_bell_core::id::DeviceId;
 
@@ -35,6 +39,8 @@ pub(crate) struct Outpost {
     record: RecordHandle,
     membership: Arc<Membership>,
     sources: mpsc::Sender<SourceEvent>,
+    signs: Arc<Signs>,
+    terminals: Directory,
     hub: watch::Receiver<HubLink>,
     local: watch::Receiver<Local>,
     started_ms: u64,
@@ -49,14 +55,14 @@ struct Opened {
 
 impl Opened {
     /// Blocks on the disk.
-    fn open(state: &StateDir, clock: &SharedClock) -> Result<Self> {
+    fn open(state: &StateDir, clock: &SharedClock, name: &str) -> Result<Self> {
         let (record, mut recovered) = record::open(state, clock.clone(), random::epoch()?)?;
         record.copies().begin(std::mem::take(&mut recovered.lines));
         Ok(Self {
             identity: Identity::load_or_create(state)?,
             record,
             recovered,
-            membership: Arc::new(Membership::load(state)?),
+            membership: Arc::new(Membership::load(state, name)?),
         })
     }
 }
@@ -71,11 +77,14 @@ pub(super) async fn run(
     let clock = SystemClock::shared();
     let opened = {
         let (state, clock) = (state.clone(), clock.clone());
-        blocking(move || Opened::open(&state, &clock)).await?
+        let name = config.name.clone();
+        blocking(move || Opened::open(&state, &clock, &name)).await?
     };
     let record = opened.record.clone();
     let (mut home, origin, events) = Home::start(HomeParts {
+        state: &state,
         config: &config,
+        name: opened.membership.name(),
         identity: &opened.identity,
         clock: clock.clone(),
         record: record.clone(),
@@ -85,7 +94,7 @@ pub(super) async fn run(
     let (status, hub) = watch::channel(HubLink::default());
     let (shown, local) = watch::channel(Local::default());
     let link = Link {
-        name: config.name.clone(),
+        name: opened.membership.name(),
         identity: opened.identity.clone(),
         clock: clock.clone(),
         membership: opened.membership.clone(),
@@ -93,6 +102,7 @@ pub(super) async fn run(
         origin,
         events,
         typing: config.typing,
+        hub: config.hub.clone(),
         dial: config.trial.as_ref().and_then(|trial| trial.dial),
         status,
         local: shown,
@@ -107,6 +117,8 @@ pub(super) async fn run(
         record: opened.record,
         membership: opened.membership,
         sources: home.sources.clone(),
+        signs: home.signs.clone(),
+        terminals: home.terminals(),
         hub,
         local,
     };
@@ -129,6 +141,7 @@ async fn serve(
     stop: impl Future<Output = ()>,
     ready: impl FnOnce(&Status),
 ) -> Result<()> {
+    home.begun().await?;
     let hooks = home
         .hooks(&outpost.state, &outpost.config, outpost.clock.clone())
         .await?;
@@ -138,14 +151,14 @@ async fn serve(
     let commands = socket.serve(Side::Satellite(Arc::new(outpost)));
     front.spawn(async move { gone("the control socket", Ok(commands.await)) });
     let failed = async {
-        tokio::select! {
-            ended = &mut home.deciding => gone("the origin", ended),
+        let error = tokio::select! {
+            biased;
+            ended = &mut home.deciding => return gone("the origin", ended),
             _ = linking => Error::Stopped("the link to the hub"),
-            ended = front.join_next() => match ended {
-                Some(Ok(error)) => error,
-                Some(Err(_)) | None => Error::Stopped("a part of the program"),
-            },
-        }
+            error = first_of(front) => error,
+        };
+        let cause = timeout(CAUSE, &mut home.deciding).await;
+        cause.map_or(error, |ended| gone("the origin", ended))
     };
     until(stop, failed).await.map_or(Ok(()), Err)
 }
@@ -161,7 +174,7 @@ impl Outpost {
             v: 1,
             running: true,
             version: self.config.version(),
-            name: self.config.name.clone(),
+            name: self.membership.name().borrow().clone(),
             host: self.identity.host(),
             trial: self.config.trial.is_some(),
             started_ms: self.started_ms,
@@ -169,6 +182,9 @@ impl Outpost {
             addresses: Vec::new(),
             without_effect: super::status::without_effect(&self.config),
             record_failing: self.record.failing(),
+            disk_low: self.record.disk() == Disk::Low,
+            unreadable: super::status::unreadable(&self.terminals, self.clock.wall_ms()),
+            without_room: self.signs.without_room(),
             push_key: PushKey::AtHub,
             push_refused: None,
             devices: Vec::new(),
@@ -189,13 +205,15 @@ impl Outpost {
     pub(crate) async fn accept(&self, device: DeviceId, check: String) -> Result<()> {
         let membership = Arc::clone(&self.membership);
         let accepted = blocking(move || membership.accept(&device, &check)).await?;
-        self.record.append(accepted.line()).await
+        for accepted in accepted {
+            self.record.append(accepted.line()).await?;
+        }
+        Ok(())
     }
 
     pub(crate) async fn join(&self, code: &str) -> Result<(Joined, Vec<HubDevice>)> {
-        let name = &self.config.name;
         self.membership
-            .join(&self.identity, name, code, &*self.clock)
+            .join(&self.identity, code, &*self.clock)
             .await
     }
 

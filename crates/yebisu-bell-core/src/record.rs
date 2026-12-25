@@ -30,6 +30,9 @@ pub enum EndedBy {
     Terminal,
     Expiry,
     AgentGone,
+    /// Too many questions were open, so this one gave its place away or never
+    /// had one. The agent still waits at its terminal.
+    NoRoom,
 }
 
 /// What a device says it did with a push.

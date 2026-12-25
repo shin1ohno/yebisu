@@ -14,7 +14,7 @@
 //! The parts: [`device`] is what a device registered, [`seam`] is what other
 //! modules provide, `queue` orders the notices of one device, `activity` paces
 //! its Live Activity, `line` keeps both with its tokens, `deliver` runs the
-//! attempts, `planner` ties them together.
+//! attempts, `probe` finds the end of an outage, `planner` ties them together.
 
 pub mod device;
 pub mod seam;
@@ -24,6 +24,7 @@ mod bodies;
 mod deliver;
 mod line;
 mod planner;
+mod probe;
 mod queue;
 mod stop;
 
@@ -106,7 +107,8 @@ pub struct Pace {
     /// When all attempts failed and the question is still open, a new push with
     /// one attempt follows after these times; the last one repeats. A host that
     /// was offline for a minute must not leave a question untold. After an
-    /// outage the first push that gets through ends all pauses.
+    /// outage the first push that gets through ends all pauses, and when there
+    /// was no way to Apple at all, `probe` looks for one every few seconds.
     pub again: Vec<Duration>,
     /// Between two quiet Live Activity updates.
     pub activity_every: Duration,

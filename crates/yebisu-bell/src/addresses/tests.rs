@@ -27,6 +27,21 @@ fn listed(interfaces: &[(String, IpAddr)], listen: &str) -> Vec<String> {
 }
 
 #[test]
+fn a_hub_without_a_tailnet_may_move() {
+    let only = |urls: &[&str]| {
+        let urls: Vec<String> = urls
+            .iter()
+            .map(|url| format!("https://{url}:7444"))
+            .collect();
+        only_local(&urls)
+    };
+    assert!(only(&["192.168.1.7", "[fd00::7]", "hub.local"]));
+    assert!(!only(&["100.101.102.103", "192.168.1.7", "hub.local"]));
+    assert!(!only(&["[fd7a:115c:a1e0::1]", "192.168.1.7"]));
+    assert!(!only(&["127.0.0.1"]));
+}
+
+#[test]
 fn tailscale_comes_first_and_container_bridges_last() {
     assert_eq!(
         listed(&host(), "::"),

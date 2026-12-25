@@ -4,7 +4,7 @@
 use super::{
     Limits, blocking, devices, endorsements,
     listener::Peer,
-    places::Place,
+    places::{Guest, Place, Places},
     questions,
     reply::{Refusal, Reply, harden, json, parse_versioned, read},
     strangers::Strangers,
@@ -42,6 +42,7 @@ pub(crate) struct App {
     pub(crate) addresses: watch::Receiver<Arc<Vec<String>>>,
     pub(crate) limits: Limits,
     pub(crate) strangers: Strangers,
+    pub(super) places: Places,
 }
 
 pub(super) fn router(app: Arc<App>, extra: Router) -> Router {
@@ -148,7 +149,12 @@ impl App {
     /// Notes that the device at `place` proved itself. The time is for the owner's
     /// list of devices only, so a failed write is left to the next one.
     pub(super) fn proved(self: &Arc<Self>, device: &DeviceId, place: &Place) {
-        place.prove();
+        let who = Guest::Device(*device);
+        place.prove(who);
+        // Revoked at this very moment: whichever comes last sees the other.
+        if self.devices.get(device).is_none() {
+            self.places.forget(who);
+        }
         if self.devices.contact(device, self.clock.wall_ms()) {
             let devices = Arc::clone(&self.devices);
             tokio::task::spawn_blocking(move || devices.save());
@@ -200,6 +206,9 @@ impl App {
         let gone = self.devices.forget(device);
         if gone.is_empty() {
             return Err(Error::NotFound("device"));
+        }
+        for device in &gone {
+            self.places.forget(Guest::Device(*device));
         }
         let app = Arc::clone(self);
         Self::finish(async move {

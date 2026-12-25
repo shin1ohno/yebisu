@@ -160,7 +160,7 @@ impl Desk {
         if self.entries.contains_key(&card.question) {
             return Err(Error::Shape("question identifier is not fresh"));
         }
-        if self.waiting.len() >= MAX_OPEN {
+        if self.is_full() {
             return Err(Error::Size("open questions"));
         }
         self.waiting.push(card.question);
@@ -173,6 +173,11 @@ impl Desk {
             },
         );
         Ok(())
+    }
+
+    /// Whether [`Desk::open`] would refuse any further question.
+    pub fn is_full(&self) -> bool {
+        self.waiting.len() >= MAX_OPEN
     }
 
     /// The questions a device can still answer, oldest first.

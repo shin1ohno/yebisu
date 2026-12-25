@@ -63,7 +63,7 @@ impl Engine {
             hub: hub.clone(),
             devices: opened.devices.clone(),
             book: opened.book.clone(),
-            record: Arc::new(opened.record.clone()),
+            record: Arc::new(opened.record.for_others()),
             copied: std::mem::take(&mut recovered.copied),
             clock: clock.clone(),
         });
@@ -84,7 +84,9 @@ impl Engine {
         let announcing = tokio::spawn(announced);
 
         let (home, origin, events) = Home::start(HomeParts {
+            state: &opened.state,
             config: &opened.config,
+            name: tokio::sync::watch::channel(opened.config.name.clone()).1,
             identity: &opened.identity,
             clock,
             record: opened.record.clone(),

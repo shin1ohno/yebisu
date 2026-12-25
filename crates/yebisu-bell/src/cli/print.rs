@@ -66,7 +66,10 @@ pub(super) fn links(links: &[Linked]) -> String {
     let mut out = String::new();
     for link in links {
         let known = &link.satellite;
-        let state = if link.connected {
+        let state = if link.out {
+            "KEPT OUT for some minutes: it asked more questions than agents can. If nobody \
+             there can explain that, run `yebisu-bell unlink` with its name"
+        } else if link.connected {
             "connected"
         } else {
             "NOT CONNECTED: its questions reach no device"
@@ -198,6 +201,8 @@ pub(super) fn status(status: &Status, hooks: Option<&hooks_install::Status>) -> 
     }
     let record = if status.record_failing {
         "CANNOT BE WRITTEN: no answer is handed to an agent"
+    } else if status.disk_low {
+        "written, but THE DISK IS FULL: only a small reserve is left"
     } else {
         "written"
     };
@@ -221,6 +226,24 @@ pub(super) fn status(status: &Status, hooks: Option<&hooks_install::Status>) -> 
         agents.finished,
         status.open
     );
+    if status.without_room > 0 {
+        line!(
+            out,
+            "NOT SHOWN      {} question(s), because more than 256 were open; the terminals of \
+             sessions that nobody needs any more can be closed",
+            status.without_room
+        );
+    }
+    for server in &status.unreadable {
+        let since = ago(status.now_ms, server.since_ms);
+        line!(
+            out,
+            "terminals      CANNOT READ the server \"{}\" since {since}: {}. Its agents and \
+             terminals are not seen; this program may need an update",
+            server.session,
+            server.why
+        );
+    }
     hub(&mut out, status);
     out.push_str(&hub_devices(&status.unaccepted));
     out.push_str(&hub_devices(&status.to_check));

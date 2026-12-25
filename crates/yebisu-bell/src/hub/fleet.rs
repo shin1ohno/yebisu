@@ -1,11 +1,18 @@
 //! What all origins reported, without tasks or clocks of its own.
 
-use super::{HubEvent, links::LinkLines};
+use super::{
+    HubEvent,
+    budget::{Budget, LINK_LINES, QUESTIONS},
+    links::LinkLines,
+};
 use crate::{
     Error, Result,
     origin::{OriginEvent, OriginHandle},
 };
-use std::{collections::VecDeque, time::Duration};
+use std::{
+    collections::{HashMap, VecDeque},
+    time::Duration,
+};
 use yebisu_bell_core::{
     card::{Card, MAX_NAME},
     desk::{Closed, MAX_OPEN, Outcome},
@@ -25,6 +32,9 @@ pub(crate) const MAX_AGENT_ID: usize = 256;
 #[derive(Debug)]
 pub(super) struct Member {
     pub(super) host: HostId,
+    /// The name under which the owner let a linked host in. What the host says
+    /// of itself does not matter: it could take the name of another one.
+    name: Option<String>,
     /// Counts connections, so events of a replaced one are recognised.
     connection: u64,
     handle: Option<OriginHandle>,
@@ -34,7 +44,16 @@ pub(super) struct Member {
     pub(super) refuses: Vec<DeviceId>,
     /// What the last line about its link says.
     noted_up: bool,
+    /// The questions and the lines that a linked host may still cause.
+    questions: Budget,
+    lines: Budget,
+    /// It asked more than it may, and stays out until then.
+    out_until_ms: u64,
 }
+
+/// How long a host stays out that asked too much. Time to earn enough for the
+/// questions that are really open.
+const OUT_MS: u64 = 10 * 60 * 1_000;
 
 #[derive(Debug)]
 pub(super) struct View {
@@ -43,8 +62,23 @@ pub(super) struct View {
     reachable: bool,
     /// Open questions, oldest first.
     cards: Vec<Card>,
+    /// Their places among those of all hosts, as times on this host's clock.
+    asked: HashMap<QuestionId, u64>,
     agents: Vec<Agent>,
 }
+
+impl View {
+    /// Notes when a question was asked. That is up to its host, but not later
+    /// than now, when this host hears of it, nor before any that may still be
+    /// open. Otherwise one host could always be first.
+    fn place(&mut self, card: &Card, now_ms: u64) {
+        let earliest = now_ms.saturating_sub(LONGEST_LIFE_MS);
+        self.asked
+            .insert(card.question, card.asked_ms.clamp(earliest, now_ms));
+    }
+}
+
+const LONGEST_LIFE_MS: u64 = crate::config::MAX_LIFETIME_MINUTES as u64 * 60_000;
 
 /// Every change is made whole while the hub holds its lock. What others must
 /// hear of it is put into a queue at the same moment, so it is told in the order
@@ -87,28 +121,42 @@ impl Fleet {
     /// report takes the last line of a host as its present state, so each `up`
     /// needs its `down`, whichever connection saw it. Without room for the line
     /// the next change of that link tries again.
-    fn note_link(&mut self, host: &HostId) {
+    fn note_link(&mut self, host: &HostId, now_ms: u64) {
         let Some(member) = self.members.iter_mut().find(|member| &member.host == host) else {
             return;
         };
         let up = member.view.as_ref().is_some_and(|view| view.reachable);
-        if up != member.noted_up && host != &self.home && self.links.push(*host, up) {
+        if up != member.noted_up
+            && host != &self.home
+            && (member.name.is_none() || member.lines.take(1, now_ms))
+            && self.links.push(*host, up)
+        {
             member.noted_up = up;
         }
     }
 
-    pub(super) fn connect(&mut self, handle: OriginHandle) -> Result<u64> {
+    /// `name` is that of a linked host in the owner's list.
+    pub(super) fn connect(
+        &mut self,
+        handle: OriginHandle,
+        name: Option<String>,
+        now_ms: u64,
+    ) -> Result<u64> {
         self.connections += 1;
         let connection = self.connections;
         let host = handle.host;
         if let Some(member) = self.members.iter_mut().find(|member| member.host == host) {
+            if now_ms < member.out_until_ms {
+                return Err(Error::Refused("that host asked too many questions"));
+            }
+            member.name = name;
             member.connection = connection;
             member.handle = Some(handle);
             if let Some(view) = &mut member.view {
                 // Old until its snapshot says otherwise.
                 view.reachable = false;
             }
-            self.note_link(&host);
+            self.note_link(&host, now_ms);
             return Ok(connection);
         }
         if self.members.len() >= MAX_HOSTS {
@@ -116,17 +164,21 @@ impl Fleet {
         }
         self.members.push(Member {
             host,
+            name,
             connection,
             handle: Some(handle),
             view: None,
             refuses: Vec::new(),
             noted_up: false,
+            questions: Budget::new(QUESTIONS, now_ms),
+            lines: Budget::new(LINK_LINES, now_ms),
+            out_until_ms: 0,
         });
         Ok(connection)
     }
 
     /// Does nothing when another connection has replaced this one.
-    pub(super) fn disconnect(&mut self, host: &HostId, connection: u64) {
+    pub(super) fn disconnect(&mut self, host: &HostId, connection: u64, now_ms: u64) {
         let Some(member) = self.member(host, connection) else {
             return;
         };
@@ -134,7 +186,32 @@ impl Fleet {
         if let Some(view) = &mut member.view {
             view.reachable = false;
         }
-        self.note_link(host);
+        self.note_link(host, now_ms);
+    }
+
+    /// Keeps a linked host out for a while.
+    pub(super) fn put_out(&mut self, host: &HostId, now_ms: u64) {
+        if let Some(member) = self.members.iter_mut().find(|member| &member.host == host) {
+            member.out_until_ms = now_ms.saturating_add(OUT_MS);
+        }
+    }
+
+    pub(super) fn is_out(&self, host: &HostId, now_ms: u64) -> bool {
+        let mut members = self.members.iter();
+        members.any(|member| &member.host == host && now_ms < member.out_until_ms)
+    }
+
+    /// Whether `host` may ask so many questions more. One that may not is put out.
+    fn may_ask(&mut self, host: &HostId, count: usize, now_ms: u64) -> bool {
+        let mut members = self.members.iter_mut();
+        let member = members.find(|member| &member.host == host);
+        // This host has its own limits and no link that could be ended.
+        let may = member
+            .is_none_or(|member| member.name.is_none() || member.questions.take(count, now_ms));
+        if !may {
+            self.put_out(host, now_ms);
+        }
+        may
     }
 
     /// Forgets a host. Its questions end here: nobody will ever say more of them.
@@ -191,7 +268,7 @@ impl Fleet {
             OriginEvent::Snapshot {
                 name,
                 epoch,
-                cards,
+                mut cards,
                 agents,
             } => {
                 let twice = |(index, card): (usize, &Card)| {
@@ -208,10 +285,20 @@ impl Fleet {
                 }
                 let agents = plain(agents)?;
                 let member = self.member(host, connection)?;
-                let before = member
+                let given = member.name.clone();
+                cards.retain(|card| is_named(card, given.as_deref()));
+                let known = member.view.iter().flat_map(|view| &view.cards);
+                let known: Vec<QuestionId> = known.map(|card| card.question).collect();
+                let new = cards.iter().filter(|card| !known.contains(&card.question));
+                let new = new.count();
+                if !self.may_ask(host, new, now_ms) {
+                    return None;
+                }
+                let member = self.member(host, connection)?;
+                let (before, asked) = member
                     .view
                     .take()
-                    .map(|view| view.cards)
+                    .map(|view| (view.cards, view.asked))
                     .unwrap_or_default();
                 // Its questions that ended while nobody was listening: nobody
                 // knows how, so they are gone, not answered.
@@ -220,34 +307,45 @@ impl Fleet {
                     .map(|card| card.question)
                     .filter(|question| cards.iter().all(|card| &card.question != question))
                     .collect();
-                let asked = cards
+                let new = cards
                     .iter()
-                    .filter(|card| before.iter().all(|old| old.question != card.question))
-                    .map(|card| HubEvent::asked(card.clone()));
-                let asked: Vec<HubEvent> = asked.collect();
-                member.view = Some(View {
-                    name: text::cut(&text::clean_line(&name), MAX_NAME).0,
+                    .filter(|card| before.iter().all(|old| old.question != card.question));
+                let new: Vec<Card> = new.cloned().collect();
+                let mut view = View {
+                    name: given.unwrap_or_else(|| text::cut(&text::clean_line(&name), MAX_NAME).0),
                     epoch,
                     reachable: true,
                     cards,
+                    asked,
                     agents,
-                });
-                self.news.extend(asked);
+                };
+                for question in &ended {
+                    view.asked.remove(question);
+                }
+                for card in &new {
+                    view.place(card, now_ms);
+                }
+                member.view = Some(view);
+                self.news.extend(new.into_iter().map(HubEvent::asked));
                 for question in ended {
                     self.ended(*host, question, Closed::Withdrawn, None, false, now_ms);
                 }
-                self.note_link(host);
+                self.note_link(host, now_ms);
             }
             OriginEvent::Asked { card, held_ms } => {
                 if !genuine(&card, host) || foreign(std::slice::from_ref(&*card)) {
                     return None;
                 }
-                let view = self.member(host, connection)?.view.as_mut()?;
+                let member = self.member(host, connection)?;
                 let known = |known: &Card| known.question == card.question;
-                if !view.cards.iter().any(known) {
-                    if view.cards.len() >= MAX_OPEN {
+                let view = member.view.as_ref()?;
+                let is_new = !view.cards.iter().any(known);
+                if is_new && is_named(&card, member.name.as_deref()) {
+                    if view.cards.len() >= MAX_OPEN || !self.may_ask(host, 1, now_ms) {
                         return None;
                     }
+                    let view = self.member(host, connection)?.view.as_mut()?;
+                    view.place(&card, now_ms);
                     view.cards.push((*card).clone());
                     let held = Duration::from_millis(held_ms).min(LONGEST_HOLD);
                     self.news.push_back(HubEvent::Asked { card, held });
@@ -263,6 +361,7 @@ impl Fleet {
                 let before = view.cards.len();
                 view.cards.retain(|card| card.question != question);
                 if view.cards.len() < before {
+                    view.asked.remove(&question);
                     self.ended(*host, question, reason, by, started, now_ms);
                 }
             }
@@ -343,8 +442,15 @@ impl Fleet {
                 .iter()
                 .filter_map(|member| Some((member.host, member.view.as_ref()?)))
         };
-        let mut cards: Vec<Card> = views().flat_map(|(_, view)| view.cards.clone()).collect();
-        cards.sort_by_key(|card| (card.asked_ms, card.question));
+        let mut cards: Vec<(u64, Card)> = views()
+            .flat_map(|(_, view)| {
+                let at = |card: &Card| view.asked.get(&card.question).copied();
+                let cards = view.cards.iter();
+                cards.map(move |card| (at(card).unwrap_or(card.asked_ms), card.clone()))
+            })
+            .collect();
+        cards.sort_by_key(|(at, card)| (*at, card.question));
+        let cards = cards.into_iter().map(|(_, card)| card).collect();
         State {
             v: 1,
             rev: 0,
@@ -373,6 +479,14 @@ fn outcome(reason: Closed, pressed: bool, started: bool) -> Outcome {
         Closed::Withdrawn if pressed => Outcome::Unknown,
         reason => Outcome::Closed(reason),
     }
+}
+
+/// Whether a card says the name under which the owner knows its host. The name
+/// is part of what a device signs, so a wrong one cannot be corrected here. A
+/// card with it is left out and not taken for an attack: the host may have
+/// heard of its name after it asked.
+fn is_named(card: &Card, name: Option<&str>) -> bool {
+    name.is_none_or(|name| card.host_name == name)
 }
 
 /// A host speaks for itself only, and its cards must be what they claim.

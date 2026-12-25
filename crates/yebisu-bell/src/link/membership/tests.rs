@@ -58,13 +58,14 @@ fn loaded(more: Value) -> (tempfile::TempDir, Membership) {
     state
         .write_private(FILE, file.to_string().as_bytes())
         .unwrap();
-    let membership = Membership::load(&state).unwrap();
+    let membership = Membership::load(&state, "mini").unwrap();
     (folder, membership)
 }
 
 fn says(membership: &Membership, devices: Vec<Listed>) -> News {
     membership.known(Known {
         name: "hub".to_owned(),
+        called: None,
         addresses: Vec::new(),
         devices,
     })
@@ -107,4 +108,23 @@ fn a_full_memory_lets_nobody_in() {
     let check = membership.devices()[1].check.clone();
     membership.accept(&phone(3).device, &check).unwrap();
     assert_eq!(membership.roster().borrow().len(), 2);
+}
+
+/// The hub may say nothing for weeks, so whoever stands behind a device that the
+/// owner accepts here must not have to wait for its next word.
+#[test]
+fn accepting_a_device_lets_in_at_once_whom_it_vouched_for() {
+    let (_folder, membership) = loaded(json!({}));
+    let (third, fourth) = (phone(3), endorsed(phone(4), 3));
+    let news = says(&membership, vec![phone(1), third.clone(), fourth.clone()]);
+    assert_eq!(news.accepted.len(), 0);
+    assert_eq!(membership.roster().borrow().len(), 1);
+    let check = digits(&HostId::from_bytes(HUB), &third.keys, &third.seal);
+    let accepted = membership.accept(&third.device, &check).unwrap();
+    let who: Vec<_> = accepted.iter().map(|one| (one.device, one.by)).collect();
+    assert_eq!(
+        who,
+        [(third.device, None), (fourth.device, Some(third.device))]
+    );
+    assert_eq!(membership.roster().borrow().len(), 3);
 }

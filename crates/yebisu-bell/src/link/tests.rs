@@ -136,14 +136,14 @@ async fn bench(hub_wall: u64, wall: u64) -> Bench {
 
     let clock = Hand::at(wall);
     let identity = Identity::load_or_create(&there).unwrap();
-    let membership = Arc::new(Membership::load(&there).unwrap());
+    let membership = Arc::new(Membership::load(&there, "mini").unwrap());
     let code = JoinCode {
         token: book.open().unwrap(),
         fingerprint: server.fingerprint(),
         addresses: server.addresses().borrow().to_vec(),
     };
     let code = code.encode();
-    let joining = membership.join(&identity, "mini", &code, &*clock);
+    let joining = membership.join(&identity, &code, &*clock);
     let (_, trusted) = joining.await.unwrap();
     assert!(trusted[0].accepted);
     let (origin, requests) = OriginHandle::new(identity.host());
@@ -152,7 +152,7 @@ async fn bench(hub_wall: u64, wall: u64) -> Bench {
     let (own, _lines) = RecordHandle::new(Epoch::from_bytes([1; 16]));
     let copies = own.copies().clone();
     let link = Link {
-        name: "mini".to_owned(),
+        name: membership.name(),
         identity: identity.clone(),
         clock: clock.clone(),
         membership: membership.clone(),
@@ -160,6 +160,7 @@ async fn bench(hub_wall: u64, wall: u64) -> Bench {
         origin,
         events: receiver,
         typing: false,
+        hub: Vec::new(),
         dial: None,
         status,
         local: watch::channel(Local::default()).0,

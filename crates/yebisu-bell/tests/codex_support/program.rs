@@ -68,7 +68,8 @@ fn heard(event: SourceEvent, open: &mut Open) {
         SourceEvent::Gap { .. } => say(json!({"ev": "gap"})),
         // Codex's end of a call says at once who decided it.
         SourceEvent::Proved { episode, .. } => say(json!({"ev": "proved", "episode": episode.0})),
-        SourceEvent::Agents { .. } => {}
+        SourceEvent::Moved { .. } | SourceEvent::Unreadable { .. } | SourceEvent::Agents { .. } => {
+        }
     }
 }
 
@@ -127,6 +128,7 @@ async fn main() {
         policy: Policy::default(),
         directory: Directory::default(),
         claims: Claims::default(),
+        state: None,
         lifetime_ms: 3_600_000,
     };
     let context = codex::Context::new(home, codex::of_this_host(), parts);

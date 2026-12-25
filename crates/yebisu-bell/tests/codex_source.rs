@@ -188,11 +188,17 @@ async fn without_the_terminal_that_shows_it_nothing_is_answered() {
     server.command(json!(1), "b").await;
     assert!(host.asked().await.answer.is_none());
 
-    let there = vec![seat(5, &host.work())];
-    host.seats.lock().unwrap().replace(there);
+    // Somebody opens Codex again and lets it go on.
+    server.resolved(json!(0)).await;
+    server.resolved(json!(1)).await;
+    host.ended().await;
+    server.idle().await;
+    server.call("thread/unsubscribe").await;
+    host.sit(&[seat(5, &host.work())]);
+    host.joined(&mut server).await;
     server.command(json!(2), "c").await;
     let mut asked = host.asked().await;
-    host.seats.lock().unwrap().replace(Vec::new());
+    host.sit(&[]);
     assert_eq!(
         host.ended().await,
         (asked.episode, Closed::Withdrawn),
@@ -200,8 +206,11 @@ async fn without_the_terminal_that_shows_it_nothing_is_answered() {
     );
     assert!(asked.answer(picks("c1")).is_none());
     // A system that does not tell is no permission.
-    let there = vec![seat(6, &host.work())];
-    host.seats.lock().unwrap().replace(there);
+    server.resolved(json!(2)).await;
+    server.idle().await;
+    server.call("thread/unsubscribe").await;
+    host.sit(&[seat(6, &host.work())]);
+    host.joined(&mut server).await;
     server.command(json!(3), "d").await;
     let mut asked = host.asked().await;
     *host.seats.lock().unwrap() = None;
@@ -422,4 +431,56 @@ async fn a_terminal_of_herdr_is_named_only_when_there_is_one_that_fits() {
         };
         assert_eq!(agent, expected.map(key));
     }
+}
+
+/// The pane of a question is moved, or its Herdr is replaced: the terminal has
+/// another name, which the app needs to open it.
+#[tokio::test]
+async fn a_terminal_of_herdr_keeps_its_question_under_another_name() {
+    let mut host = Host::new();
+    let key = |boot: &str, pane: &str| AgentKey::Herdr {
+        session: "default".to_owned(),
+        boot: boot.to_owned(),
+        pane: pane.to_owned(),
+    };
+    let publish = |host: &Host, boot: &str, panes: &[&str]| {
+        let seen = |pane: &&str| Seen {
+            key: key(boot, pane),
+            name: "codex".to_owned(),
+            place: "work".to_owned(),
+            state: AgentState::Waiting,
+            turn: 1,
+            reports: 1,
+            told: None,
+            folder: Some(host.work()),
+            session: None,
+        };
+        host.directory.publish(Server {
+            kind: Kind::Herdr,
+            session: "default".to_owned(),
+            boot: Boot {
+                name: boot.to_owned(),
+                pid: 1,
+            },
+            socket: "/tmp/herdr.sock".into(),
+            agents: panes.iter().map(seen).collect(),
+        });
+    };
+    publish(&host, "1", &["p1"]);
+    let mut server = host.server().await;
+    host.joined(&mut server).await;
+    server.command(json!(0), "a").await;
+    let asked = host.asked().await;
+    // For a moment the server lists nothing.
+    publish(&host, "2", &[]);
+    host.quiet().await;
+    publish(&host, "2", &["p2"]);
+    let SourceEvent::Moved { episode, agent, .. } = host.event().await else {
+        panic!("not moved");
+    };
+    assert_eq!((episode, agent), (asked.episode, key("2", "p2")));
+    // Which of two it is, nobody can say.
+    publish(&host, "3", &["p3", "p4"]);
+    host.quiet().await;
+    assert!(!asked.answer.unwrap().is_closed());
 }

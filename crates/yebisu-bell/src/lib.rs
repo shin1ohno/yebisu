@@ -32,6 +32,7 @@ pub mod cli;
 pub mod clock;
 pub mod config;
 pub mod control;
+mod descriptors;
 pub mod devices;
 mod error;
 pub mod herdr;

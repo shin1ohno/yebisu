@@ -124,7 +124,7 @@ async fn times_are_those_of_the_hub() {
             seen_ms: theirs + 200,
         };
         let lines = vec![wait(seed, theirs, 3_600_000), went_on];
-        notes.take(HOST, lines).await.unwrap();
+        assert!(notes.take(HOST, lines).await.unwrap());
     }
     for line in disk.lines.lock().unwrap().iter() {
         if let Event::Resumed { seen_ms, .. } = line {
@@ -191,4 +191,51 @@ async fn another_host_and_other_lines_are_left_out() {
     foreign.extend([resolved(2), proved(2), after(Event::Stop {})]);
     notes.take(other, foreign).await.unwrap();
     assert_eq!(disk.lines.lock().unwrap().len(), 1);
+}
+
+/// A satellite that repeats itself, or was taken over, cannot fill the disk.
+#[tokio::test]
+async fn a_host_has_only_so_many_questions_written_down() {
+    let disk = Arc::new(Disk::default());
+    let notes = notes(&disk, Vec::new());
+    let numbered = |number: u32| {
+        let mut line = wait(1, 5_000, 0);
+        let Event::Wait { question, .. } = &mut line.event else {
+            panic!("{line:?}");
+        };
+        let mut id = [0; 16];
+        id[..4].copy_from_slice(&number.to_be_bytes());
+        *question = QuestionId::from_bytes(id);
+        line
+    };
+    let mut number = 0;
+    loop {
+        let batch = (number..number + 64).map(numbered).collect();
+        number += 64;
+        if !notes.take(HOST, batch).await.unwrap() {
+            break;
+        }
+    }
+    let written = usize::try_from(WRITTEN.at_once).unwrap();
+    assert_eq!(disk.lines.lock().unwrap().len(), written);
+    // What belongs to a question that is there is still taken, and so are the
+    // questions of another host.
+    let mut end = resolved(1);
+    end.event = Event::Resolved {
+        question: question_of(&numbered(0)),
+        by: EndedBy::Device,
+        reason: Closed::Answered,
+    };
+    assert!(notes.take(HOST, vec![end]).await.unwrap());
+    let mut other = numbered(number + 1);
+    let there = HostId::from_bytes([9; 32]);
+    if let Event::Wait { host, .. } = &mut other.event {
+        *host = there;
+    }
+    assert!(notes.take(there, vec![other]).await.unwrap());
+    assert_eq!(disk.lines.lock().unwrap().len(), written + 2);
+}
+
+fn question_of(line: &Copied) -> QuestionId {
+    record::recover::question_of(&line.event).unwrap()
 }

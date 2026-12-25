@@ -20,7 +20,7 @@ fn the_list_outlives_the_program() {
     let hosts = known.hosts();
     for seed in [1, 2] {
         let token = known.open().unwrap();
-        known.enter(&token, satellite(seed)).unwrap();
+        known.enter(&token, satellite(seed), "hub").unwrap();
         assert_eq!(*known.joined().borrow(), Some(satellite(seed)));
     }
     known.remove(&satellite(1).host).unwrap();
@@ -36,13 +36,46 @@ fn a_code_lets_one_host_in_and_a_wrong_one_changes_nothing() {
     let old = known.open().unwrap();
     let token = known.open().unwrap();
     for wrong in [&old, &[0; SECRET]] {
-        assert_eq!(known.enter(wrong, satellite(1)), Err(Why::NoSuchCode));
+        assert_eq!(
+            known.enter(wrong, satellite(1), "hub"),
+            Err(Why::NoSuchCode)
+        );
     }
-    assert_eq!(known.enter(&token, satellite(1)), Ok(()));
-    assert_eq!(known.enter(&token, satellite(2)), Err(Why::NoSuchCode));
+    assert_eq!(known.enter(&token, satellite(1), "hub"), Ok(()));
+    assert_eq!(
+        known.enter(&token, satellite(2), "hub"),
+        Err(Why::NoSuchCode)
+    );
     let token = known.open().unwrap();
     known.close();
-    assert_eq!(known.enter(&token, satellite(2)), Err(Why::NoSuchCode));
+    assert_eq!(
+        known.enter(&token, satellite(2), "hub"),
+        Err(Why::NoSuchCode)
+    );
+}
+
+/// The owner knows a question's host by its name alone.
+#[test]
+fn no_host_takes_the_name_of_another() {
+    let folder = private_dir();
+    let known = book(folder.path());
+    let named = |seed: u8, name: &str| Satellite {
+        name: name.to_owned(),
+        ..satellite(seed)
+    };
+    let token = known.open().unwrap();
+    known.enter(&token, named(1, "Pro-Dev"), "hub").unwrap();
+    let token = known.open().unwrap();
+    for name in ["hub", "HUB", "Pro-Dev", "pro dev", "pro_dev.", ""] {
+        let entered = known.enter(&token, named(2, name), "hub");
+        assert_eq!(entered, Err(Why::NameTaken), "{name:?}");
+    }
+    // The code has not been used up, and the same host may keep its name.
+    known.enter(&token, named(2, "mini"), "hub").unwrap();
+    let token = known.open().unwrap();
+    known.enter(&token, named(1, "pro-dev"), "hub").unwrap();
+    assert_eq!(known.name(&satellite(1).host).unwrap(), "pro-dev");
+    assert_eq!(known.name(&satellite(2).host).unwrap(), "mini");
 }
 
 /// The hub itself is one of the hosts that a device can show.
@@ -53,7 +86,7 @@ fn there_is_no_place_for_a_host_too_many() {
     let mut full = 0;
     for seed in 1..=u8::try_from(MAX_HOSTS).unwrap() {
         let token = known.open().unwrap();
-        match known.enter(&token, satellite(seed)) {
+        match known.enter(&token, satellite(seed), "hub") {
             Ok(()) => full = seed,
             Err(why) => assert_eq!(why, Why::Full),
         }
@@ -65,7 +98,7 @@ fn there_is_no_place_for_a_host_too_many() {
         name: "new".to_owned(),
         ..satellite(1)
     };
-    assert_eq!(known.enter(&token, renamed), Ok(()));
+    assert_eq!(known.enter(&token, renamed, "hub"), Ok(()));
 }
 
 #[test]

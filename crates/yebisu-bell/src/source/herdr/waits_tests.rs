@@ -63,8 +63,9 @@ fn words(events: Vec<SourceEvent>) -> Vec<String> {
                 ..
             } => Some(format!("folder {number}")),
             SourceEvent::Agents { .. } => None,
+            SourceEvent::Moved { .. } => Some("moved".to_owned()),
             SourceEvent::Proved { .. } => Some("proved".to_owned()),
-            SourceEvent::Gap { .. } => Some("gap".to_owned()),
+            SourceEvent::Gap { .. } | SourceEvent::Unreadable { .. } => Some("gap".to_owned()),
         })
         .collect()
 }
@@ -83,7 +84,7 @@ fn doubtful() -> Seen {
 
 /// One look now, which finds `seen`, or that it is what was asked.
 fn look(waits: &mut Waits, now: u64, seen: Seen) -> Vec<String> {
-    let looks = waits.start_looks(now);
+    let looks = waits.start_looks(now, false);
     let [look] = &*looks else {
         panic!("{} looks at {now}", looks.len())
     };
@@ -100,7 +101,7 @@ fn asked() -> Waits {
     let blocked = [agent("a", AgentState::Waiting, 1)];
     assert!(words(waits.update(&blocked, NOBODY, 0)).is_empty());
     assert_eq!(waits.due(), Some(1_500));
-    assert!(waits.start_looks(1_499).is_empty());
+    assert!(waits.start_looks(1_499, false).is_empty());
     assert_eq!(look(&mut waits, 1_500, question("one")), ["asked 2 at 0"]);
     waits
 }
@@ -141,12 +142,12 @@ fn a_look_that_comes_back_too_late_changes_nothing() {
     let mut waits = waits();
     let blocked = |turn| [agent("a", AgentState::Waiting, turn)];
     waits.update(&blocked(1), NOBODY, 0);
-    let [first] = &*waits.start_looks(1_500) else {
+    let [first] = &*waits.start_looks(1_500, false) else {
         panic!()
     };
     waits.update(&blocked(2), NOBODY, 1_600);
     assert!(waits.looked(first, question("old"), 1_700).is_empty());
-    let [second] = &*waits.start_looks(3_100) else {
+    let [second] = &*waits.start_looks(3_100, false) else {
         panic!()
     };
     let twice = Look::clone(second);
@@ -164,14 +165,14 @@ fn a_claim_holds_the_question_back_and_takes_it_back() {
     // Released while the server still says blocked: the grace starts again.
     waits.update(&blocked, NOBODY, 10_000);
     assert_eq!(waits.due(), Some(11_500));
-    let [look] = &*waits.start_looks(11_500) else {
+    let [look] = &*waits.start_looks(11_500, false) else {
         panic!()
     };
     // Claimed while the screen was being read.
     waits.update(&blocked, claimed, 11_510);
     assert!(waits.looked(look, question("one"), 11_520).is_empty());
     waits.update(&blocked, NOBODY, 12_000);
-    let [look] = &*waits.start_looks(13_500) else {
+    let [look] = &*waits.start_looks(13_500, false) else {
         panic!()
     };
     assert_eq!(words(waits.looked(look, question("one"), 13_500)).len(), 1);
@@ -249,7 +250,7 @@ fn a_doubtful_state_is_asked_about_in_the_end() {
     for now in [1_500, 1_800, 2_100] {
         assert!(look(&mut waits, now, doubtful()).is_empty());
     }
-    let [last] = &*waits.start_looks(2_400) else {
+    let [last] = &*waits.start_looks(2_400, false) else {
         panic!()
     };
     let events = waits.looked(last, doubtful(), 2_400);
@@ -273,4 +274,24 @@ fn the_list_is_sent_when_it_changes_and_keeps_those_who_wait() {
     let shown = list(waits.update(&many, NOBODY, 2)).unwrap();
     assert_eq!(shown.len(), MAX_AGENTS);
     assert_eq!(shown[0].name, "last");
+}
+
+/// Another source lost its terminal when a pane was moved. What turns up then is
+/// not told as a new question until that source has found it.
+#[test]
+fn an_agent_that_somebody_looks_for_is_not_asked_about() {
+    let mut waits = waits();
+    let moved = [agent("b", AgentState::Waiting, 1)];
+    assert!(words(waits.update(&moved, NOBODY, 0)).is_empty());
+    for now in [1_500, 1_800, 5_900] {
+        assert!(waits.start_looks(now, true).is_empty(), "{now}");
+    }
+    let claimed = |asked: &AgentKey| *asked == key("b");
+    assert!(words(waits.update(&moved, claimed, 5_950)).is_empty());
+    assert_eq!(waits.due(), None);
+    // One that nobody finds is somebody else's after all.
+    let mut waits = self::waits();
+    waits.update(&moved, NOBODY, 0);
+    assert!(waits.start_looks(5_900, true).is_empty());
+    assert_eq!(waits.start_looks(6_300, true).len(), 1);
 }

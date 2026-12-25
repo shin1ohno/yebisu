@@ -24,7 +24,7 @@ mod status;
 pub use announce::{Reach, Refused};
 pub use ask_test::{Answered, Told, Trace};
 pub(crate) use satellite::Outpost;
-pub use status::{DeviceStatus, PushKey, Status};
+pub use status::{DeviceStatus, PushKey, Status, UnreadableServer};
 
 use crate::{
     Error, Result,
@@ -33,10 +33,13 @@ use crate::{
     clock::{SharedClock, SystemClock},
     config::{Config, Identity, Role},
     control::{Side, Socket},
+    descriptors,
     devices::Devices,
+    herdr::directory::Directory,
     http::{self, Server},
     hub::Hub,
     link::{Book, JoinCode},
+    origin::signs::Signs,
     paths::StateDir,
     random,
     record::{self, RecordHandle, Recovered},
@@ -45,8 +48,8 @@ use crate::{
 use announce::Health;
 use ask_test::{Asked, Tester};
 use engine::{Engine, gone, until};
-use std::{future::Future, sync::Arc};
-use tokio::{sync::mpsc, task::JoinSet};
+use std::{future::Future, sync::Arc, time::Duration};
+use tokio::{sync::mpsc, task::JoinSet, time::timeout};
 use yebisu_bell_core::id::HostId;
 
 /// What the disk holds at the start.
@@ -112,10 +115,17 @@ pub(crate) fn sender(state: &StateDir, config: &Config) -> Result<Option<Sender>
         .transpose()
 }
 
-/// The limits per address, which a test runner cannot keep to: all its devices
-/// and all its attackers have one address, and they wait for nothing.
-fn limits(config: &Config) -> http::Limits {
+/// As many connections as this program has file `descriptors` for. The limits
+/// per address are ones a test runner cannot keep to: all its devices and all
+/// its attackers have one address, and they wait for nothing.
+fn limits(config: &Config, descriptors: usize) -> http::Limits {
     let real = http::Limits::default();
+    let connections = descriptors::for_devices(descriptors, real.connections);
+    let real = http::Limits {
+        connections,
+        connections_per_address: real.connections_per_address.min(connections * 3 / 4),
+        ..real
+    };
     if config.trial.is_none() {
         return real;
     }
@@ -146,6 +156,9 @@ pub(crate) struct Program {
     pub(crate) book: Arc<Book>,
     pub(crate) server: Server,
     pub(crate) sources: mpsc::Sender<SourceEvent>,
+    signs: Arc<Signs>,
+    /// The terminal servers of this host.
+    terminals: Directory,
     pub(crate) sender: Option<Arc<Sender>>,
     key: PushKey,
     health: Arc<Health>,
@@ -165,6 +178,11 @@ impl Program {
             addresses,
         };
         Ok(code.encode())
+    }
+
+    /// Whether this hub can only be reached through the local network.
+    pub(crate) fn is_only_local(&self) -> bool {
+        crate::addresses::only_local(&self.server.addresses().borrow())
     }
 
     /// Takes a linked host out. Its questions end here at once, and its
@@ -208,6 +226,7 @@ pub async fn run(
         Ok((state, config))
     })
     .await?;
+    let descriptors = descriptors::raise();
     if config.role == Role::Satellite {
         return satellite::run(state, config, stop, ready).await;
     }
@@ -215,7 +234,8 @@ pub async fn run(
     let record = opened.record.clone();
     let mut engine = Engine::start(&mut opened).await?;
     let mut front = JoinSet::new();
-    let ended = serve(opened, &mut engine, &mut front, stop, ready).await;
+    let limits = limits(&opened.config, descriptors);
+    let ended = serve(opened, limits, &mut engine, &mut front, stop, ready).await;
     engine.end().await;
     if let Ok(Some(program)) = &ended {
         program.server.settle().await;
@@ -224,6 +244,17 @@ pub async fn run(
     // The very last line. Without it the next run knows that this one crashed.
     let finished = record.finish().await;
     ended.map(drop).and(finished)
+}
+
+/// For a part to say why it ended, after another one has ended because of it.
+const CAUSE: Duration = Duration::from_millis(200);
+
+/// The error of the first of the ways in that ends by itself.
+async fn first_of(front: &mut JoinSet<Error>) -> Error {
+    match front.join_next().await {
+        Some(Ok(error)) => error,
+        Some(Err(_)) | None => Error::Stopped("a part of the program"),
+    }
 }
 
 async fn blocking<T: Send + 'static>(
@@ -238,12 +269,14 @@ async fn blocking<T: Send + 'static>(
 /// until the engine has ended.
 async fn serve(
     opened: Opened,
+    limits: http::Limits,
     engine: &mut Engine,
     front: &mut JoinSet<Error>,
     stop: impl Future<Output = ()>,
     ready: impl FnOnce(&Status),
 ) -> Result<Option<Arc<Program>>> {
     let started_ms = opened.clock.wall_ms();
+    engine.home.begun().await?;
     let hooks = engine
         .home
         .hooks(&opened.state, &opened.config, opened.clock.clone())
@@ -263,7 +296,7 @@ async fn serve(
         devices: opened.devices.clone(),
         record: Arc::new(opened.record.clone()),
         clock: opened.clock.clone(),
-        limits: limits(&opened.config),
+        limits,
         extra: engine.door.router(),
     })
     .await?;
@@ -278,6 +311,8 @@ async fn serve(
         book: opened.book,
         server,
         sources: engine.home.sources.clone(),
+        signs: engine.home.signs.clone(),
+        terminals: engine.home.terminals(),
         sender: opened.sender,
         key: opened.key,
         health: engine.health.clone(),
@@ -288,13 +323,13 @@ async fn serve(
     front.spawn(async move { gone("the control socket", Ok(commands.await)) });
 
     let failed = async {
-        tokio::select! {
-            error = engine.failed() => error,
-            ended = front.join_next() => match ended {
-                Some(Ok(error)) => error,
-                Some(Err(_)) | None => Error::Stopped("a part of the program"),
-            },
-        }
+        let error = tokio::select! {
+            biased;
+            error = engine.failed() => return error,
+            error = first_of(front) => error,
+        };
+        // The ways in end when the origin does, and their word hides its own.
+        timeout(CAUSE, engine.failed()).await.unwrap_or(error)
     };
     match until(stop, failed).await {
         None => Ok(Some(program)),

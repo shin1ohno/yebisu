@@ -334,6 +334,7 @@ pub(super) async fn terminal(
         return Some(Place {
             key: AgentKey::Session(session),
             claim: Box::new(()),
+            moves: None,
         });
     }
     let located = (shared.context.locate)(hello.env.clone(), hello.agent());

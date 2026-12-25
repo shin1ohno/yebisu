@@ -147,8 +147,25 @@ def table(result: Json) -> list[str]:
     return lines
 
 
-def page(about: Json, result: Json) -> str:
-    """The Markdown page. It holds numbers of this test only."""
+def schedules(trials: dict[str, Json]) -> list[str]:
+    """What the separate test runner found, when its results were given."""
+    if not trials:
+        return []
+    numbers = ("pass", "fault", "wrong", "could_not_run", "questions", "answers")
+    total = lambda said: sum(said[name] for name in numbers[:4])
+    return [
+        "## Made-up schedules", "",
+        "`yebisu-bell-trial` was written from the documents alone. It plays Claude Code's hooks, the",
+        "devices, Apple and attackers against the same program, and breaks what can break: races,",
+        "restarts, lost and repeated pushes, wrong clocks, forged and replayed answers.", "",
+        _cells("Run", "Schedules", "right", "faults", "**wrong**", "could not run", "questions", "answers"),
+        _cells("---", *["---:"] * 7),
+        *(_cells(name, total(said), *(said[number] for number in numbers)) for name, said in trials.items()), "",
+    ]
+
+
+def page(about: Json, result: Json, trials: dict[str, Json] | None = None) -> str:
+    """The Markdown page. It holds test numbers only."""
     phone = result["phone"]
     count = lambda name: len(result[name])
     lines = [
@@ -196,5 +213,6 @@ def page(about: Json, result: Json) -> str:
         "What the phone was told about late answers:", "", *_list(result["late_said"]), "",
         "`lost` means that yebisu-bell had not heard of the terminal's answer yet, but then saw that",
         "the agent took that one.", "",
+        *schedules(trials or {}),
     ]
     return "\n".join(lines).rstrip() + "\n"

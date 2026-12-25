@@ -7,7 +7,7 @@ use yebisu_bell_core::{
     card::{Kind, Reply},
 };
 
-fn card(number: u16) -> Card {
+pub(super) fn card(number: u16) -> Card {
     let mut question = [0; 16];
     question[..2].copy_from_slice(&number.to_be_bytes());
     Ask {
@@ -30,7 +30,7 @@ fn card(number: u16) -> Card {
     .unwrap()
 }
 
-fn asks(cards: Vec<Card>) -> OriginEvent {
+pub(super) fn asks(cards: Vec<Card>) -> OriginEvent {
     OriginEvent::Snapshot {
         name: "studio".to_owned(),
         epoch: Epoch::from_bytes([1; 16]),

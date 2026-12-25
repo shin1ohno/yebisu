@@ -66,7 +66,13 @@ async fn listen(state: std::path::PathBuf) -> ExitCode {
         locate: Arc::new(|env, _| {
             let key = AgentKey::Session(format!("in {:?}", env.values()));
             let claim = Box::new(Claim(key.clone()));
-            Box::pin(async move { Some(Place { key, claim }) })
+            Box::pin(async move {
+                Some(Place {
+                    key,
+                    claim,
+                    moves: None,
+                })
+            })
         }),
         subagents: match std::env::var("SUBAGENTS").as_deref() {
             Ok("always") => Subagents::Always,

@@ -6,6 +6,9 @@ use super::{LABEL, Plan};
 use crate::{Error, Result};
 use std::path::Path;
 
+/// File descriptors. launchd's own limit is 256. The program raises its limit
+/// itself, too, for services that were installed before.
+const DESCRIPTORS: u32 = 4_096;
 /// What the program prints under launchd, beside its state.
 const LOG: &str = "serve.log";
 
@@ -65,6 +68,7 @@ pub fn systemd_unit(plan: &Plan) -> Result<String> {
          Restart=on-failure\n\
          RestartSec=5\n\
          TimeoutStopSec=15\n\
+         LimitNOFILE={DESCRIPTORS}\n\
          UMask=0077\n\
          \n\
          [Install]\n\
@@ -128,6 +132,11 @@ pub fn launch_agent(plan: &Plan) -> Result<String> {
          \t<string>Interactive</string>\n\
          \t<key>ExitTimeOut</key>\n\
          \t<integer>15</integer>\n\
+         \t<key>SoftResourceLimits</key>\n\
+         \t<dict>\n\
+         \t\t<key>NumberOfFiles</key>\n\
+         \t\t<integer>{DESCRIPTORS}</integer>\n\
+         \t</dict>\n\
          \t<key>Umask</key>\n\
          \t<integer>63</integer>\n\
          \t<key>StandardOutPath</key>\n\

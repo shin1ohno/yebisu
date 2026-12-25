@@ -15,7 +15,7 @@ use yebisu_bell::{herdr::discover::Places, source::herdr::Settings};
 /// An isolated installation: every path below one directory.
 pub struct Host {
     pub folder: Folder,
-    program: PathBuf,
+    pub program: PathBuf,
     pub server: Option<Child>,
 }
 
@@ -135,11 +135,10 @@ pub fn call(socket: &Path, request: &Value) -> Value {
 }
 
 pub fn herdr(socket: &Path, method: &str, params: Value) -> Value {
-    call(
-        socket,
-        &json!({"id": "test", "method": method, "params": params}),
-    )["result"]
-        .clone()
+    let request = json!({"id": "test", "method": method, "params": params});
+    let mut reply = call(socket, &request);
+    assert!(reply["error"].is_null(), "{method}: {reply}");
+    reply["result"].take()
 }
 
 pub async fn answers(socket: &Path) {

@@ -7,6 +7,7 @@ mod http_support;
 mod link_support;
 mod program_support;
 
+use http_support::Phone;
 use link_support::{
     Asking, Fleet, Site, finishing, free_port, hub_config, join, link_new, paired, press,
     satellite_config, told,
@@ -230,6 +231,100 @@ async fn devices_come_and_go_on_a_linked_host() {
         phone.client.get("/v1/state", &phone.token).await.status,
         401
     );
+}
+
+/// The owner accepts a phone whose watch was enrolled long before. The hub has
+/// nothing new to say then.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_watch_of_an_accepted_phone_counts_at_once() {
+    let mut fleet = Fleet::new(&["mini"]).await;
+    let state = fleet.satellites[0].host.state();
+    let tablet = paired(&fleet.hub, 2).await;
+    let mut watch = Phone::new(3, tablet.client.clone());
+    (watch.kind, watch.hub) = ("watch", tablet.hub);
+    let vouched = tablet.vouch(&watch).await;
+    let enrol = tablet
+        .client
+        .post_as("/v1/devices/watch", &tablet.token, &vouched);
+    watch.device = serde_json::from_value(enrol.await.ok()["device"].clone()).unwrap();
+    watch.sign_in().await;
+    let devices = || fleet.satellites[0].host.json("devices").0;
+    let known = || devices().as_array().unwrap().len() == 3;
+    http_support::eventually("the satellite to know of all", known).await;
+    let mut accept = fleet.satellites[0]
+        .host
+        .command(["devices", "accept", "iPhone 2"]);
+    assert!(accept.output().unwrap().status.success());
+    let listed = devices();
+    let mut listed = listed.as_array().unwrap().iter();
+    assert!(listed.all(|device| device["accepted"] == true));
+
+    let agent = tokio::spawn(finishing(Asking::new(&state, "echo one")));
+    let card = fleet.card("echo one").await;
+    fleet.phone = watch;
+    let answer = press(&fleet.phone, &card, "deny", 1);
+    assert_eq!(told(&fleet, &answer).await, "applied");
+    agent.await.unwrap();
+}
+
+/// The hub knows a host by the name it joined with, so that is on its cards.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_host_keeps_the_name_it_joined_with() {
+    let mut fleet = Fleet::new(&["mini"]).await;
+    let site = &mut fleet.satellites[0];
+    site.stop("TERM");
+    let config = site.host.state().join("config.toml");
+    let written = fs::read_to_string(&config).unwrap();
+    fs::write(&config, written.replace("mini", "maxi")).unwrap();
+    site.start();
+    fleet.connected().await;
+    let state = fleet.satellites[0].host.state();
+    let _asking = Asking::new(&state, "echo one");
+    assert_eq!(fleet.card("echo one").await.host_name, "mini");
+    assert_eq!(fleet.satellites[0].status()["name"], "mini");
+    // It joins again, and the program goes on under the new name.
+    join(&fleet.hub, &fleet.satellites[0]);
+    fleet.connected().await;
+    let _asking = Asking::new(&state, "echo two");
+    assert_eq!(fleet.card("echo two").await.host_name, "maxi");
+}
+
+/// The hub got another address while this host was away. The owner writes it
+/// down; the membership and the accepted devices stay.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_hub_that_moved_is_found_by_its_new_address() {
+    let mut fleet = Fleet::new(&[]).await;
+    let plain = "role = \"satellite\"\nname = \"mini\"\n";
+    let mut site = Site::new(plain);
+    join(&fleet.hub, &site);
+    let state = site.host.state().to_owned();
+    let membership = state.join("link.json");
+    let known: Value = serde_json::from_slice(&fs::read(&membership).unwrap()).unwrap();
+    let mut old = known.clone();
+    (old["addresses"], old["first"]) = (json!(["https://127.0.0.1:9"]), json!([]));
+    fs::write(&membership, old.to_string()).unwrap();
+    site.start();
+    http_support::eventually("the satellite to give up", || {
+        site.status()["hub"]["why"]
+            .as_str()
+            .is_some_and(|why| why.contains("no address"))
+    })
+    .await;
+    site.stop("TERM");
+    let config = format!("{plain}[link]\nhub = [\"{}\"]\n", fleet.address);
+    fs::write(state.join("config.toml"), config).unwrap();
+    site.start();
+    fleet.satellites.push(site);
+    fleet.connected().await;
+    let agent = tokio::spawn(finishing(Asking::new(&state, "echo one")));
+    let card = fleet.card("echo one").await;
+    let answer = press(&fleet.phone, &card, "allow", 1);
+    assert_eq!(told(&fleet, &answer).await, "applied");
+    agent.await.unwrap();
+    // From now on it knows the address from the hub itself.
+    fleet.satellites[0].stop("TERM");
+    let now: Value = serde_json::from_slice(&fs::read(&membership).unwrap()).unwrap();
+    assert_eq!(now["addresses"], known["addresses"]);
 }
 
 /// Hosts are often joined before the first phone is there. The first device is

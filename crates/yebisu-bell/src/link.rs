@@ -25,6 +25,7 @@ mod door;
 mod far;
 mod frames;
 mod lane;
+mod mdns;
 mod membership;
 mod mirror;
 mod notes;
@@ -40,6 +41,7 @@ pub use membership::{HubDevice, Joined};
 pub use satellite::HubLink;
 
 pub(crate) use book::{Book, CODE_LIFETIME};
+pub(crate) use dial::target;
 pub(crate) use door::{Door, DoorParts};
 pub(crate) use membership::Membership;
 pub(crate) use satellite::{Link, Local};

@@ -13,6 +13,7 @@
 //! - `receipts`, `links`: lines for the record.
 
 mod answers;
+pub(crate) mod budget;
 mod fleet;
 mod links;
 mod receipts;
@@ -180,8 +181,28 @@ impl Hub {
     /// sender is dropped; the host is then shown as unreachable. An older
     /// connection of the same host ends. The first event must be a snapshot.
     pub fn attach(&self, handle: OriginHandle, events: mpsc::Receiver<OriginEvent>) -> Result<()> {
-        let host = handle.host;
-        let connection = self.change(|fleet| fleet.connect(handle))?;
+        self.attach_as(handle, events, None)
+    }
+
+    /// The same for a linked host, which has only the `name` that the owner's
+    /// list gives it, and may not ask without end.
+    pub(crate) fn attach_linked(
+        &self,
+        handle: OriginHandle,
+        events: mpsc::Receiver<OriginEvent>,
+        name: String,
+    ) -> Result<()> {
+        self.attach_as(handle, events, Some(name))
+    }
+
+    fn attach_as(
+        &self,
+        handle: OriginHandle,
+        events: mpsc::Receiver<OriginEvent>,
+        name: Option<String>,
+    ) -> Result<()> {
+        let (host, now_ms) = (handle.host, self.0.clock.wall_ms());
+        let connection = self.change(|fleet| fleet.connect(handle, name, now_ms))?;
         let hub = self.clone();
         tokio::spawn(async move {
             hub.follow(host, connection, events).await;
@@ -197,6 +218,17 @@ impl Hub {
         tokio::spawn(async move { hub.tell().await });
     }
 
+    /// Keeps a linked host out for a while that wants too much. Its connection
+    /// has to end by itself.
+    pub(crate) fn put_out(&self, host: &HostId) {
+        lock(&self.0.fleet).put_out(host, self.0.clock.wall_ms());
+    }
+
+    /// Whether a linked host is kept out at the moment.
+    pub(crate) fn is_out(&self, host: &HostId) -> bool {
+        lock(&self.0.fleet).is_out(host, self.0.clock.wall_ms())
+    }
+
     async fn follow(&self, host: HostId, connection: u64, mut events: mpsc::Receiver<OriginEvent>) {
         while let Some(event) = events.recv().await {
             let now_ms = self.0.clock.wall_ms();
@@ -206,7 +238,8 @@ impl Hub {
                 break;
             }
         }
-        self.change(|fleet| fleet.disconnect(&host, connection));
+        let now_ms = self.0.clock.wall_ms();
+        self.change(|fleet| fleet.disconnect(&host, connection, now_ms));
     }
 
     /// Changes the fleet and lets everybody know who only needs the latest state.

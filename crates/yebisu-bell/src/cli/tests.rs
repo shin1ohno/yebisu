@@ -4,7 +4,9 @@ use super::{Moment, local, print, remote};
 use crate::{
     control::Checked,
     devices::DeviceKind,
-    serve::{Answered, DeviceStatus, PushKey, Reach, Refused, Status, Told, Trace},
+    serve::{
+        Answered, DeviceStatus, PushKey, Reach, Refused, Status, Told, Trace, UnreadableServer,
+    },
 };
 use yebisu_bell_core::{
     fleet::Counts,
@@ -99,6 +101,9 @@ fn status() -> Status {
         addresses: vec!["https://10.0.0.1:7444".to_owned()],
         without_effect: Vec::new(),
         record_failing: false,
+        disk_low: false,
+        without_room: 0,
+        unreadable: Vec::new(),
         push_key: PushKey::Loaded {
             topic: "com.example.phone".to_owned(),
             environment: "production".to_owned(),
@@ -127,6 +132,19 @@ fn the_status_says_loudly_what_keeps_questions_away() {
     ill.record_failing = true;
     assert!(!ill.healthy());
     assert!(print::status(&ill, None).contains("CANNOT BE WRITTEN"));
+    let mut low = status();
+    (low.disk_low, low.without_room) = (true, 3);
+    let text = print::status(&low, None);
+    assert!(text.contains("DISK IS FULL") && text.contains("NOT SHOWN      3"));
+    let mut ill = status();
+    ill.unreadable = vec![UnreadableServer {
+        session: "default".to_owned(),
+        since_ms: 3_600_000,
+        why: "the terminal server refused: invalid_request".to_owned(),
+    }];
+    assert!(!ill.healthy());
+    let text = print::status(&ill, None);
+    assert!(text.contains("CANNOT READ the server \"default\" since 2 h ago"));
     let mut ill = status();
     ill.push_key = PushKey::Missing;
     assert!(!ill.healthy());

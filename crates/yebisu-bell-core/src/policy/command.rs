@@ -2,9 +2,10 @@
 //! the parent module for what they cannot do.
 
 use super::{
-    Risk,
+    OWN_LOOKS, Risk,
     args::Args,
     files,
+    path::Own,
     shell::{self, Simple, Word},
     start,
     tables::{
@@ -34,8 +35,9 @@ const MAX_STARTED: usize = 16;
 /// an ordinary command needs a few hundred times less.
 const MAX_WORK: usize = 8 * 1024 * 1024;
 
-pub(super) fn risk(command: &str) -> Option<Risk> {
+pub(super) fn risk(command: &str, own: Own) -> Option<Risk> {
     let scene = Scene {
+        own,
         left: Cell::new(MAX_WORK),
         fetched: RefCell::default(),
     };
@@ -103,6 +105,7 @@ fn find<'a, T>(table: &'a [(&str, T)], name: &str) -> Option<&'a T> {
 
 /// What all commands of one request share, also those inside other texts.
 pub(super) struct Scene {
+    pub own: Own,
     left: Cell<usize>,
     /// Names of files that hold downloaded or decoded content.
     fetched: RefCell<HashSet<String>>,
@@ -227,9 +230,11 @@ impl Scene {
         // Before anything is judged: a loop or a function may run a file that
         // is only fetched further down.
         calls.clone().for_each(Call::note_fetched);
-        calls
-            .clone()
-            .find_map(|call| call.redirected().or_else(|| call.risk()))
+        calls.clone().find_map(|call| {
+            call.own_folder()
+                .or_else(|| call.redirected())
+                .or_else(|| call.risk())
+        })
     }
 }
 
@@ -243,7 +248,7 @@ pub(super) fn base(word: &str) -> String {
     word.rsplit('/').next().unwrap_or_default().to_lowercase()
 }
 
-fn is_assignment(word: &str) -> bool {
+pub(super) fn is_assignment(word: &str) -> bool {
     word.split_once('=').is_some_and(|(name, _)| {
         let name = name.strip_suffix('+').unwrap_or(name);
         let name = name.split('[').next().unwrap_or_default();
@@ -387,8 +392,18 @@ impl<'a> Call<'a> {
                 .has(&["write", "delete", "import"])
                 .then_some(Risk::System),
             "yebisu-bell" => {
-                let harmless = ["", "status", "report", "devices", "ask-test"];
-                (!harmless.contains(&first)).then_some(Risk::Unguarded)
+                let words = args.words(&["--since"]);
+                // Another option may do anything, in a later version.
+                let known = args.0.iter().all(|word| {
+                    let word = word.text.as_str();
+                    !word.starts_with('-')
+                        || matches!(
+                            word,
+                            "--json" | "--since" | "--help" | "-h" | "--version" | "-V"
+                        )
+                        || word.starts_with("--since=")
+                });
+                (!known || !OWN_LOOKS.contains(&&*words)).then_some(Risk::Unguarded)
             }
             "curl" | "http" | "https" => {
                 let method = args.0.iter().any(|word| {

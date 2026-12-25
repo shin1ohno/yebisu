@@ -92,8 +92,9 @@ pub(super) async fn run(
 ) -> Result<()> {
     let (handle, mut requests) = OriginHandle::new(host);
     let (events, receiver) = mpsc::channel(EVENTS);
-    let attached = door.hub.attach(handle, receiver);
-    attached.map_err(|_| Error::Protocol("there are too many hosts"))?;
+    let name = door.book.name(&host).ok_or(Error::Gone)?;
+    let attached = door.hub.attach_linked(handle, receiver, name);
+    attached.map_err(|_| Error::Protocol("there are too many hosts or questions"))?;
     let connection = Connection {
         door,
         host,
@@ -195,7 +196,7 @@ impl Connection<'_> {
         let mut news = door.devices.news();
         let mut addresses = door.addresses()?;
         // Whatever changed since the greeting has to come before any answer.
-        let known = FromHub::Known(Box::new(door.known()?));
+        let known = FromHub::Known(Box::new(door.known(&self.host)?));
         writing.send(&door.sent(known)).await?;
         for (id, answer) in self.lane.again(self.number, door.age_ms()) {
             let ask = Ask::Answer(answer);
@@ -209,15 +210,15 @@ impl Connection<'_> {
                 biased;
                 changed = roster.changed() => {
                     changed.map_err(|_| Error::Gone)?;
-                    FromHub::Known(Box::new(door.known()?))
+                    FromHub::Known(Box::new(door.known(&self.host)?))
                 }
                 changed = news.changed() => {
                     changed.map_err(|_| Error::Gone)?;
-                    FromHub::Known(Box::new(door.known()?))
+                    FromHub::Known(Box::new(door.known(&self.host)?))
                 }
                 changed = addresses.changed() => {
                     changed.map_err(|_| Error::Gone)?;
-                    FromHub::Known(Box::new(door.known()?))
+                    FromHub::Known(Box::new(door.known(&self.host)?))
                 }
                 changed = taken.changed() => {
                     changed.map_err(|_| Error::Gone)?;
@@ -297,7 +298,10 @@ impl Connection<'_> {
         while let Some(batch) = lines.recv().await {
             let last = batch.iter().map(|line| line.seq).max().unwrap_or(0);
             let written = self.door.notes.take(self.host, batch).await;
-            written.map_err(|_| Error::Gone)?;
+            if !written.map_err(|_| Error::Gone)? {
+                self.door.hub.put_out(&self.host);
+                return Err(Error::Protocol("more questions than a host may ask"));
+            }
             took.send_replace(last);
         }
         Err(Error::Gone)

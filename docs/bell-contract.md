@@ -218,8 +218,8 @@ signature over framed("yebisu-bell-answer-v1", host, device, level, question, di
 
 A result is final for its press: a new try needs a new `request`. As JSON a result is
 `{"result":"closed","detail":"expired"}`, with `detail` only for `closed`. Presses are remembered over a restart, the
-newest 4,096. Time never makes an answer acceptable: `sent_ms` is recorded, not trusted, and expiry uses the origin's
-monotonic clock.
+newest 4,096. Time never makes an answer acceptable: `sent_ms` is recorded, not trusted, and expiry uses the
+origin's own clock, which never goes back and counts the time that the host slept.
 
 ### Channels to an agent
 
@@ -332,7 +332,8 @@ What the hub sends:
   source of Claude Code can tell; the others' questions are pushed at once. If it ends
   first, nothing is sent (`attempt` 0, `skipped`, `closed`).
 - About one question, one push at a time goes to one device, in at most 3 attempts within 10 s. While the question is
-  open and none got through, new pushes with new numbers follow after 15, 30, 60, 60 ... seconds.
+  open and none got through, new pushes with new numbers follow after 15, 30, 60, 60 ... seconds. When no connection to
+  Apple could be opened at all, the hub looks for one every 1 to 5 s, without a line, and they follow as soon as there is.
 - A question that only the terminal can answer, and that comes within 5 s after one of the same agent and place was
   withdrawn, is not pushed as an alert (`attempt` 0, `skipped`, `replaces`); it changes the state and the Live Activity.
 - After a restart of the hub, the notices of its own earlier questions are not replaced; a press on one gets
@@ -434,7 +435,7 @@ the fields of its event. `?`: may be `null`.
 |---|---|---|
 | `start` | `host`, `version` | a run begins. With a `[trial]` section the version ends in `+trial` |
 | `stop` | – | it ends in order |
-| `gap` | `source` | changes of one source may have been missed and its questions were withdrawn; `sources`: of all sources; `record`: lines could not be written |
+| `gap` | `source` | changes of one source may have been missed and its questions were withdrawn, for `herdr` also those of one server that cannot be understood any more; `sources`: of all sources; `record`: lines could not be written |
 | `wait` | `question`, `host`, `agent`, `source`, `kind`, `answerable`, `seen_ms`, `expires_ms`, `held_ms` (optional) | an agent started waiting. `agent` is the name on the card. `source`: `claude_hook`, `codex`, `herdr`, or `ask_test` for `ask-test`. `answerable` is false when only the terminal can answer. `seen_ms`, when the source first saw it, is on the wall clock of `host`. `held_ms`: somebody was at the terminal, so the devices were to be told this much later; left out when zero |
 | `push_sent` | `push`, `purpose` (`ask`, `gone`, `activity`), `question`?, `device`, `attempt` | before each attempt, from 1; a push waits at most 1 s for this line. `attempt` 0: nothing left the hub, and `push_result` says why. `question` is `null` for an activity that shows none |
 | `push_result` | `push`, `device`, `attempt`, `status`, `reason`?, `took_ms` | after it |
@@ -443,7 +444,7 @@ the fields of its event. `?`: may be `null`.
 | `handed_over` | `question`, `request`, `result` (`applied`, `started`, `lost`, `unknown`) | the hand-over ended |
 | `proved` | `question`, `request`, `result` (`applied`, `lost`) | the agent has said who had allowed a call whose hand-over ended as `started`. Missing when it never did, and after a restart in between |
 | `answer_decided` | `question`, `device`, `request`, `content`, `outcome` | the result is known. `outcome` is a result as JSON; `content` is the SHA-256 of the signed bytes |
-| `resolved` | `question`, `by`, `reason` | the wait ended. `by` and `reason`: `device` `answered`, `terminal` `answered_at_terminal`, `expiry` `expired`, `agent_gone` `withdrawn`. The last also stands for a question that the program gave up: at a `gap`, a `stop`, a restart, or because 256 were open. The lines around it say which |
+| `resolved` | `question`, `by`, `reason` | the wait ended. `by` and `reason`: `device` `answered`, `terminal` `answered_at_terminal`, `expiry` `expired`, `agent_gone` `withdrawn`. The last also stands for a question that the program gave up: at a `gap`, a `stop` or a restart; the lines around it say which. `no_room`: 256 were open. With `expired` it had been shown and gave its place to a newer one, with `withdrawn` it was never shown |
 | `resumed` | `question`, `seen_ms` | the agent was seen working again, at `seen_ms` on the wall clock of its host. The line can come later, after those about the result |
 | `receipt` | `push`, `question`?, `device`, `seen` (the receipt's `event`), `device_ms`, `offset_ms`, `error_ms`, `opened`, `surface` | a receipt arrived for the first time |
 | `device_paired` | `device`, `kind` (`phone`, `tablet`, `watch`), `by` (optional) | before the device learns of it. On a satellite: when its answers begin to count there after the host had joined; `by` is the device that vouched for it |
@@ -459,6 +460,14 @@ the fields of its event. `?`: may be `null`.
 | `rejected` | refused for another cause | Apple's word, or `payload`, `size`, `key`, `request`; `attempt` 0: `no_key` (the hub has no push key) |
 | `unreachable` | no answer from Apple | certainly not arrived: `tcp`, `dns`, `tls`, `http2`, `busy`. Perhaps arrived: `closed`. Either: `timeout` |
 | `skipped` | called back or never sent | `closed` (the question had ended); `attempt` 0 also `replaces` (see [Alerts](#alerts)) |
+
+**A disk that is full.** Without its `wait` line no question is shown and without its `committed` line no answer is
+handed over, so a full disk would look like a quiet phone. A file of 1 MiB, `record/reserve`, is given back to the system
+when nothing else is left, which is room for some thousand lines. Lines of satellites are not written any more below 16
+MiB; they stay there and come later. When the reserve is in use, and again when it is used up, the origin tells the
+devices once with a card of its own: agent `yebisu-bell`, `kind` `text`, no answer. It is the only card that may be shown
+before its `wait` line is written, which has the source `ask_test`, so the report leaves it out. It ends as soon as there
+is room again.
 
 A new run first ends what an earlier one left open: a `committed` without a result gets `handed_over` and
 `answer_decided` with `unknown`, and every open `wait` its `resolved`. All attempts of a push carry the same number. A
@@ -497,6 +506,7 @@ reached its origin.
 
 ## Limits
 
-An origin has at most 256 open questions and shows 256 agents. A hub has at most 32 hosts and 32 devices. An origin
+An origin has at most 256 open questions and shows 256 agents. When all places are taken, a new question gets that of
+the oldest one that only its terminal can answer, ended turns first; `yebisu-bell status` counts them. A hub has at most 32 hosts and 32 devices. An origin
 keeps the reasons of its last 1,024 ended questions, after which they are `unknown_question`, and 32 MiB of evidence, of
 which the oldest goes first. The hub recognises the repetition of its last 16,384 receipts.

@@ -6,12 +6,12 @@
 mod http_support;
 
 use axum::{Extension, routing::get};
-use http_support::{Client, Rig, roomy};
+use http_support::{Client, Rig, client::Connection, roomy};
 use serde_json::json;
 use std::{net::SocketAddr, time::Duration};
 use tokio::net::TcpStream;
-use yebisu_bell::http::{Limits, Options, Place, Server};
-use yebisu_bell_core::trust::Level;
+use yebisu_bell::http::{Guest, Limits, Options, Place, Server};
+use yebisu_bell_core::{id::DeviceId, trust::Level};
 
 fn few() -> Limits {
     Limits {
@@ -100,7 +100,7 @@ async fn a_route_can_keep_its_connections() {
     let (state, other) = (http_support::private_dir(), http_support::private_dir());
     let rig = Rig::start(state.path()).await;
     let known = get(|Extension(place): Extension<Place>| async move {
-        place.prove();
+        place.prove(Guest::Device(DeviceId::from_bytes([1; 16])));
         std::future::pending::<()>().await;
     });
     let unknown = get(std::future::pending::<()>);
@@ -133,4 +133,82 @@ async fn a_route_can_keep_its_connections() {
     assert!(still.is_err(), "it was closed");
     drop(server);
     assert!(known.closed().await);
+}
+
+/// Opens connections with this request until there are no more places.
+async fn hold(rig: &Rig, head: &str, body: &str) -> Vec<Connection> {
+    let mut held = Vec::new();
+    for _ in 0..PLACES {
+        let mut connection = rig.client.connect().await.unwrap();
+        let request = format!(
+            "{head}\r\nHost: hub\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        );
+        connection.write(request.as_bytes()).await.unwrap();
+        assert_eq!(connection.reply().await.unwrap().status, 200);
+        held.push(connection);
+    }
+    held
+}
+
+const PLACES: usize = 40;
+
+fn full() -> Limits {
+    Limits {
+        connections: PLACES,
+        ..roomy()
+    }
+}
+
+/// A stolen phone fills the server, before it is revoked and after.
+#[tokio::test]
+async fn one_device_cannot_lock_the_others_out() {
+    let state = http_support::private_dir();
+    let rig = Rig::with(state.path(), full()).await;
+    let (owner, stolen) = (rig.signed_in(1).await, rig.signed_in(2).await);
+    let head = format!(
+        "GET /v1/state HTTP/1.1\r\nAuthorization: Bearer {}",
+        stolen.token
+    );
+    let mut held = hold(&rig, &head, "").await;
+    let mut own = Vec::new();
+    for _ in 0..5 {
+        let mut connection = rig.client.connect().await.unwrap();
+        let state = connection.request("GET", "/v1/state", Some(&owner.token), b"");
+        assert_eq!(state.await.status, 200);
+        own.push(connection);
+    }
+    rig.server.revoke(&stolen.device).await.unwrap();
+    // The reply that says so still arrives.
+    let last = held.last_mut().unwrap();
+    let refused = last.request("GET", "/v1/state", Some(&stolen.token), b"");
+    assert_eq!(refused.await.status, 401);
+    // Nothing of what it holds is left when others knock.
+    let _crowd = crowd(rig.server.address()).await;
+    for connection in &mut held {
+        assert!(connection.closed().await);
+    }
+    for connection in &mut own {
+        let state = connection.request("GET", "/v1/state", Some(&owner.token), b"");
+        assert_eq!(state.await.status, 200);
+    }
+}
+
+/// Every host that ever got an answer has its envelope.
+#[tokio::test]
+async fn a_copied_answer_proves_nothing_about_who_sent_it() {
+    let state = http_support::private_dir();
+    let rig = Rig::with(state.path(), full()).await;
+    let phone = rig.signed_in(1).await;
+    let card = rig.origin.ask(1, "git push").await;
+    let press = phone.press(&card, "c1", Level::Unlocked, 1);
+    let body = serde_json::to_string(&press).unwrap();
+    let mut held = hold(&rig, "POST /v1/answer HTTP/1.1", &body).await;
+    let _crowd = crowd(rig.server.address()).await;
+    // The first one was the phone's.
+    let again = held[0].request("GET", "/v1/ping", None, b"").await;
+    assert_eq!(again.status, 200);
+    for connection in &mut held[1..] {
+        assert!(connection.closed().await);
+    }
 }

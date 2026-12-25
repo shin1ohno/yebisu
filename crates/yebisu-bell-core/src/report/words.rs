@@ -78,6 +78,7 @@ pub(super) const fn ended(by: Ended) -> &'static str {
         Ended::Terminal => "terminal",
         Ended::Expiry => "expiry",
         Ended::AgentGone => "agent gone",
+        Ended::NoRoom => "no room",
         Ended::Program => "program",
     }
 }

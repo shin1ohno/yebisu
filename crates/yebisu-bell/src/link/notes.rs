@@ -10,7 +10,10 @@ use super::wire::Copied;
 use crate::{
     Error, Result,
     clock::SharedClock,
-    hub::SharedRecord,
+    hub::{
+        SharedRecord,
+        budget::{Budget, WRITTEN},
+    },
     record::{self, recover::MAX_COPIED},
 };
 use std::{
@@ -43,6 +46,9 @@ struct Known {
     questions: HashMap<QuestionId, record::Copied>,
     /// Oldest first.
     order: VecDeque<QuestionId>,
+    /// How many questions each host may still have written down. The lines that
+    /// follow a question are few and only written for one that has its `wait`.
+    budgets: HashMap<HostId, Budget>,
 }
 
 impl Notes {
@@ -61,8 +67,9 @@ impl Notes {
     }
 
     /// Writes the lines of `host` that are not there yet, and returns when they
-    /// are on disk.
-    pub(super) async fn take(&self, host: HostId, lines: Vec<Copied>) -> Result<()> {
+    /// are on disk. `false` when they are more than a host may have; then none of
+    /// them is written.
+    pub(super) async fn take(&self, host: HostId, lines: Vec<Copied>) -> Result<bool> {
         let notes = self.clone();
         // A task of its own: a link that breaks must not leave lines between
         // written and remembered.
@@ -75,7 +82,16 @@ impl Notes {
                 .filter_map(|line| next.fresh(host, line, now_ms))
                 .collect();
             if events.is_empty() {
-                return;
+                return true;
+            }
+            let new = events
+                .iter()
+                .filter(|event| matches!(event, Event::Wait { .. }));
+            let new = new.count();
+            let budget = known.budgets.entry(host);
+            let budget = budget.or_insert_with(|| Budget::new(WRITTEN, now_ms));
+            if !budget.take(new, now_ms) {
+                return false;
             }
             while notes.record.write(events.clone()).await.is_err() {
                 tokio::time::sleep(PAUSE).await;
@@ -83,6 +99,7 @@ impl Notes {
             for copied in next.questions.into_values() {
                 known.add(copied);
             }
+            true
         })
         .await
         .map_err(|_| Error::Stopped("the record of linked hosts"))
@@ -111,7 +128,7 @@ impl Known {
         };
         Self {
             questions: lines.iter().filter_map(known).collect(),
-            order: VecDeque::new(),
+            ..Self::default()
         }
     }
 

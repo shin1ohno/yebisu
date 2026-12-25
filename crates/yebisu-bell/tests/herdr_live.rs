@@ -22,7 +22,7 @@ use support::{
 use yebisu_bell::{
     Error,
     origin::Input,
-    source::{AgentKey, Episode, Observed, SourceEvent, herdr::HerdrSource},
+    source::{AgentKey, Episode, Observed, SourceEvent, claude_adapter, herdr::HerdrSource},
 };
 use yebisu_bell_core::{ask::Ask, desk::Closed, fleet::AgentState};
 
@@ -225,4 +225,68 @@ async fn herdr_core() {
     println!("herdr-core, drawn to event, ms: {times:?}");
     assert!(times[21] < 200, "{times:?}");
     assert!(*times.last().unwrap() < 1_000, "{times:?}");
+}
+
+/// Another source asks for the agent in a pane. The pane is moved, and then the
+/// server is replaced while its agents go on: both give it another name, and the
+/// same dialog must not be told a second time.
+#[tokio::test]
+async fn a_claimed_terminal_is_followed_to_its_new_name() {
+    let Some(mut host) = Host::new("YEBISU_BELL_HERDR") else {
+        return;
+    };
+    let socket = host.folder.join("config/herdr/herdr.sock");
+    let (source, mut events) = start(host.settings());
+    host.server = Some(host.command().arg("server").spawn().unwrap());
+    answers(&socket).await;
+    let place = |label: &str| {
+        let params = json!({"cwd": host.folder.join("work"), "label": label});
+        herdr(&socket, "workspace.create", params)
+    };
+    let (made, other) = (place("one"), place("two"));
+    let pane = made["root_pane"]["pane_id"].as_str().unwrap().to_owned();
+    let line = format!("{}\n", host.folder.join("agent/claude").display());
+    let text = json!({"pane_id": pane, "text": line});
+    herdr(&socket, "pane.send_text", text);
+    events.find(|event| state(event, AgentState::Idle)).await;
+
+    // As the hook of the agent tells it: the names that it was started with.
+    let locate = claude_adapter::locate(source.locator(), source.claims());
+    let env = [
+        ("HERDR_SOCKET_PATH", socket.display().to_string()),
+        ("HERDR_PANE_ID", pane.clone()),
+    ];
+    let env = env.map(|(name, value)| (name.to_owned(), value)).into();
+    let mut found = locate(env, None).await.unwrap();
+    let moves = found.moves.as_mut().unwrap();
+    host.agent("ask git push origin main");
+    events.find(|event| state(event, AgentState::Waiting)).await;
+
+    let mut key = found.key.clone();
+    let workspace = &other["workspace"]["workspace_id"];
+    let to = json!({"type": "new_tab", "workspace_id": workspace});
+    let moved = json!({"pane_id": pane, "destination": to});
+    let replaced = json!({"import_exe": host.program});
+    for (method, params) in [("pane.move", moved), ("server.live_handoff", replaced)] {
+        let reply = herdr(&socket, method, params);
+        assert!(reply.is_object(), "{method}");
+        let change = tokio::time::timeout(Duration::from_secs(15), moves.changed());
+        change.await.expect(method).unwrap();
+        let now = moves.borrow_and_update().clone();
+        assert_ne!(now, key, "{method}");
+        let listed = |event: &SourceEvent| {
+            state(event, AgentState::Waiting).filter(|agent| agent.key == now)
+        };
+        events.find(listed).await;
+        // Longer than the Herdr source waits for a claim.
+        let after = events.during(Duration::from_secs(4)).await;
+        assert!(
+            after.iter().all(|event| asked(event).is_none()),
+            "{method}: {after:?}"
+        );
+        key = now;
+    }
+    // The other source is done, and the dialog is still there.
+    drop(found);
+    events.find(asked).await;
 }

@@ -47,7 +47,7 @@ fn cuts_off_the_rest_of_a_failed_write() -> Result<()> {
     let folder = folder("suspect")?;
     let clock = Arc::new(Fixed(Mutex::new(1_798_104_297_000)));
     let epoch = Epoch::from_bytes([1; 16]);
-    let (mut writer, _) = Writer::open(folder.clone(), clock, epoch)?;
+    let (mut writer, _) = Writer::open(folder.clone(), clock, epoch, Room::default())?;
     let start = Event::Start {
         host: HostId::from_bytes([2; 32]),
         version: "1".to_owned(),

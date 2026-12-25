@@ -79,7 +79,7 @@ Question text is sealed to each device's key before it leaves the hub for Apple.
 |---|---|---|
 | Lost or stolen phone, locked | allowing needs an unlocked device; dangerous calls need Face ID in the app | it can deny, and pick options of an agent's own question; `yebisu-bell revoke` ends its rights and those of the watches it enrolled |
 | Somebody between phone and hub while pairing | the code pins the hub's certificate authority; the six digits cover all keys and are typed at the hub | none known |
-| Stranger who reaches the hub's port | nothing about agents is told without a session, and nothing is done without a signature; tries per address are limited; refused envelopes are counted, not recorded | from behind the owner's own address it can use up that address's connections |
+| Stranger who reaches the hub's port | nothing about agents is told without a session, and nothing is done without a signature; tries per address are limited; refused envelopes are counted, not recorded; a full server ends connections of strangers first, and one device keeps 16 at most and none once it is revoked | from behind the owner's own address it can use up that address's connections |
 | Forged push | it does not open with the device's key, or its digest is wrong; the cover shows no text and no buttons | an attacker with the APNs key and a device token can make a cover appear |
 | Replayed answer | request numbers and single-use questions | none known |
 | Answer to an old or replaced question | question identifier, digest, epoch, one owner task per host | keys that a person types into a terminal in the open app; they need Face ID and are no answer to a question |
@@ -89,7 +89,7 @@ Question text is sealed to each device's key before it leaves the hub for Apple.
 | A key pressed at the terminal just after a device answered | nothing: it reaches the agent's next question, as it does without yebisu-bell whenever a question changes under a person's hands | glance at the terminal before typing when a phone may have answered |
 | Another program of the same user on a host | nothing: it can already type into every terminal of that user | use a separate user for agents you do not trust |
 | Compromised hub | satellites check each signature themselves, against the devices the owner accepted on that host or let in with a known device's Face ID; it cannot add one, bring a revoked one back, or type into their terminals | it can list a key of its own as "iPad" and hope that the owner vouches for it without comparing the sixteen digits; it can hide questions, see their text and terminals, hold back a genuine answer and deliver it later while the question is still open, and keep quiet about a revoked device; `yebisu-bell unlink` on the satellite ends all of it |
-| Compromised satellite | it speaks for itself only | it can show made-up questions of its own, and it sees the public keys of the devices |
+| Compromised satellite | it speaks for itself only, under the name it joined with; how much it may ask and write is limited, and it cannot push others out of what the devices see | it can show made-up questions of its own, and it sees the public keys of the devices |
 | Somebody sees a join code | it works once, for ten minutes, and `link new` names who used it | whoever is faster joins as a host; `yebisu-bell unlink HOST` |
 
 ## Operating it
@@ -111,6 +111,7 @@ Files, in `$YEBISU_BELL_STATE`, else `$XDG_STATE_HOME/yebisu-bell`, else
 | `apns/AuthKey.p8` | the owner's push key, only on the hub |
 | `apns/config.json` | `{"key_id":"ABC1234567","team_id":"ABC1234567","topic":"com.shin1ohno.yebisu.phone"}` |
 | `record/*.jsonl` | the host record; never question text |
+| `codex-seats.json` | which Codex programs were there when an open question was asked |
 | `bell.sock`, `control.sock` | private sockets for hooks and for the commands below |
 
 ```toml
@@ -164,6 +165,17 @@ the sandbox. What they cannot read counts as risky, too.
 
 Every command that prints for people has `--json` for programs.
 
+**A full disk.** Agents that build things fill disks. The devices then get one
+notice from the host itself, "このホストのディスクに空きがありません", and questions
+still arrive for a while, because the program keeps a small reserve. When that is
+gone they wait at their terminals until there is room again. `yebisu-bell status`
+shows both. With a full disk the program does not start.
+
+**A Herdr that cannot be understood.** Herdr updates itself. Should its interface
+change so that this program cannot read it any more, `yebisu-bell status` says so
+and ends with 1. Until this program is updated, Claude Code and Codex are still
+asked for; other agents are silent, and no terminal opens in the app.
+
 ### Another host
 
 1. On the hub: `yebisu-bell link new`. It shows a command with a code and waits.
@@ -180,9 +192,23 @@ all satellites. This keeps a hub that was taken over from making a key of its ow
 on another host. It does not help when you confirm digits that you did not compare, and
 such a hub can still keep quiet about a device that you revoked. Without a known device
 at hand, run `yebisu-bell devices accept` on each satellite with the digits that the new
-one shows. The watch of an accepted phone needs nothing, and neither does the first
+one shows. The watches of an accepted phone need nothing, and neither does the first
 device of a hub that had none. When a lost device had vouched for others, `yebisu-bell
 status` on the satellite names them.
+
+**A hub without Tailscale needs a fixed address.** Its router can otherwise give
+it another one while a joined host is away. That host then only has the hub's
+`.local` name to find it by. The program asks the local network for it by itself,
+also on Linux without a name service for it, but not every network and host
+answers. `link new` warns when the hub has only local addresses. If a host has
+lost its hub (`yebisu-bell status` there says that no address answers), write the
+new one into its `config.toml` and restart the service; nothing has to be joined
+or accepted again:
+
+```toml
+[link]
+hub = ["192.168.1.20:7444"]
+```
 
 On macOS a launch agent may need "Local Network" in the privacy settings before
 it can dial an address of the LAN. This was not tried yet.
@@ -193,7 +219,7 @@ all the same, add this to the satellite's `config.toml`:
 
 ```toml
 [link]
-typing = true
+typing = true               # beside `hub`, if that is there
 ```
 
 ## What proves it

@@ -59,7 +59,8 @@ pub enum HubLink {
 }
 
 pub(crate) struct Link {
-    pub(crate) name: String,
+    /// The name this host goes by.
+    pub(crate) name: watch::Receiver<String>,
     pub(crate) identity: Identity,
     pub(crate) clock: SharedClock,
     pub(crate) membership: Arc<Membership>,
@@ -70,6 +71,8 @@ pub(crate) struct Link {
     /// Whether the hub may type into this host's terminals. Only the hub can
     /// tell who is typing, so this trusts it with every command.
     pub(crate) typing: bool,
+    /// Where the owner says that the hub is.
+    pub(crate) hub: Vec<String>,
     /// The only address to dial, for the test runner.
     pub(crate) dial: Option<SocketAddr>,
     pub(crate) status: watch::Sender<HubLink>,
@@ -153,7 +156,8 @@ impl Link {
         age: &mut Age,
         failures: usize,
     ) -> Woken {
-        let (identity, name, clock) = (&self.identity, &self.name, &self.clock);
+        let name = self.name.borrow().clone();
+        let (identity, name, clock) = (&self.identity, &name, &self.clock);
         let only = self.dial.map(|address| vec![format!("https://{address}")]);
         let dialling = async {
             let Some(joined) = joined else {
@@ -162,7 +166,12 @@ impl Link {
             if let Some(times) = failures.checked_sub(1) {
                 sleep(PAUSES.get(times).copied().unwrap_or(UNWANTED)).await;
             }
-            let addresses = only.unwrap_or_else(|| joined.addresses());
+            let addresses = only.unwrap_or_else(|| {
+                let mut all = self.hub.clone();
+                let known = joined.addresses().into_iter();
+                all.extend(known.filter(|address| !self.hub.contains(address)));
+                all
+            });
             let to = Target {
                 addresses: &addresses,
                 fingerprint: joined.fingerprint(),

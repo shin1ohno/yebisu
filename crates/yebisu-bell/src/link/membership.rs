@@ -75,6 +75,9 @@ pub struct Joined {
     v: u8,
     pub hub: HostId,
     pub hub_name: String,
+    /// What the hub's owner knows this host as. Nothing else is shown there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    called: Option<String>,
     /// SHA-256 of its certificate authority.
     fingerprint: [u8; 32],
     /// What the hub says now.
@@ -177,6 +180,9 @@ pub(crate) struct Membership {
     roster: watch::Sender<Arc<HashMap<DeviceId, DeviceKeys>>>,
     /// The hub's devices that are not in the roster for want of trust.
     refused: watch::Sender<Vec<DeviceId>>,
+    /// The name in this host's own configuration, and the one it goes by.
+    own_name: String,
+    name: watch::Sender<String>,
     /// Counts joins and leaves.
     changes: watch::Sender<u64>,
 }
@@ -187,7 +193,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 impl Membership {
     /// Blocks on the disk.
-    pub(crate) fn load(state: &StateDir) -> Result<Self> {
+    pub(crate) fn load(state: &StateDir, own_name: &str) -> Result<Self> {
         let joined = match state.read(FILE, MAX_FILE)? {
             None => None,
             Some(bytes) => {
@@ -199,8 +205,11 @@ impl Membership {
                 Some(joined)
             }
         };
+        let called = joined.as_ref().and_then(|joined| joined.called.clone());
         Ok(Self {
             state: state.clone(),
+            own_name: own_name.to_owned(),
+            name: watch::Sender::new(called.unwrap_or_else(|| own_name.to_owned())),
             live: Mutex::new(Live {
                 joined,
                 ..Live::default()
@@ -225,6 +234,11 @@ impl Membership {
         self.refused.subscribe()
     }
 
+    /// What this host is called on its cards.
+    pub(crate) fn name(&self) -> watch::Receiver<String> {
+        self.name.subscribe()
+    }
+
     pub(crate) fn changes(&self) -> watch::Receiver<u64> {
         self.changes.subscribe()
     }
@@ -233,7 +247,6 @@ impl Membership {
     pub(crate) async fn join(
         self: &Arc<Self>,
         identity: &Identity,
-        name: &str,
         code: &str,
         clock: &dyn Clock,
     ) -> Result<(Joined, Vec<HubDevice>)> {
@@ -245,7 +258,7 @@ impl Membership {
         };
         let caller = Caller {
             identity,
-            name,
+            name: &self.own_name,
             join: Some(&code.token),
         };
         let line = dial(&to, &caller, clock, &mut Age::new(clock)).await?;
@@ -259,6 +272,7 @@ impl Membership {
             v: 1,
             hub: line.hub,
             hub_name: book::plain(&line.known.name),
+            called: line.known.called.map(|name| book::plain(&name)),
             fingerprint: code.fingerprint,
             addresses: reachable(line.known.addresses),
             first: code.addresses,
@@ -314,6 +328,9 @@ impl Membership {
         *listed = usable(known.devices);
         *online = true;
         joined.hub_name = book::plain(&known.name);
+        if let Some(called) = known.called {
+            joined.called = Some(book::plain(&called));
+        }
         let addresses = reachable(known.addresses);
         if !addresses.is_empty() {
             joined.addresses = addresses;
@@ -329,29 +346,7 @@ impl Membership {
             });
         }
         accepted.extend(joined.take_endorsed(listed));
-        let vouched = joined.vouched(listed);
-        let before_that = std::mem::replace(&mut joined.watches, vouched);
-        let new = joined
-            .watches
-            .iter()
-            .filter(|one| !before_that.contains(one));
-        accepted.extend(new.map(|one| Accepted {
-            device: one.watch.device,
-            kind: DeviceKind::Watch,
-            by: one.watch.by,
-        }));
-        for old in before_that {
-            if !joined.watches.contains(&old) {
-                joined.gone.push(old.nonce);
-                let watch = old.watch;
-                let is_back = |one: &Vouched| one.watch.device == watch.device;
-                if !joined.watches.iter().any(is_back) {
-                    joined.forget(vec![watch]);
-                }
-            }
-        }
-        let many = joined.gone.len().saturating_sub(MAX_GONE);
-        joined.gone.drain(..many);
+        accepted.extend(joined.look_at_vouchers(listed));
         let changed = *joined != before;
         self.publish(&live);
         News { changed, accepted }
@@ -365,6 +360,14 @@ impl Membership {
     }
 
     fn publish(&self, live: &Live) {
+        let called = live.joined.as_ref();
+        let called = called.and_then(|joined| joined.called.as_ref());
+        let name = called.unwrap_or(&self.own_name);
+        self.name.send_if_modified(|current| {
+            let changed = current != name;
+            current.clone_from(name);
+            changed
+        });
         let mut roster = HashMap::new();
         if let (true, Some(joined)) = (live.online, &live.joined) {
             let counts = live.listed.iter().filter(|listed| joined.trusts(listed));
@@ -408,8 +411,8 @@ impl Membership {
 
     /// The owner says on this host that a device of the hub is theirs. `check` has
     /// the digits they were shown: the hub may list other keys by now. Blocks on
-    /// the disk.
-    pub(crate) fn accept(&self, device: &DeviceId, check: &str) -> Result<Accepted> {
+    /// the disk. Returns everybody whom that lets in.
+    pub(crate) fn accept(&self, device: &DeviceId, check: &str) -> Result<Vec<Accepted>> {
         let accepted = {
             let mut live = lock(&self.live);
             let Live {
@@ -420,17 +423,21 @@ impl Membership {
             else {
                 return Err(Error::NotFound("hub: this host is not joined to one"));
             };
-            let listed = listed.iter().find(|listed| &listed.device == device);
-            let listed = listed.ok_or(Error::NotFound("device"))?;
-            if digits(&joined.hub, &listed.keys, &listed.seal) != check {
+            let one = listed.iter().find(|listed| &listed.device == device);
+            let one = one.ok_or(Error::NotFound("device"))?;
+            if digits(&joined.hub, &one.keys, &one.seal) != check {
                 return Err(Error::Refused("the hub has just changed this device"));
             }
-            joined.accept(listed);
-            let accepted = Accepted {
-                device: listed.device,
-                kind: listed.kind,
+            joined.accept(one);
+            let mut accepted = vec![Accepted {
+                device: one.device,
+                kind: one.kind,
                 by: None,
-            };
+            }];
+            // Whom it vouched for counts from now on, too, and so do its watches.
+            // The hub says nothing new for that, and may say nothing for weeks.
+            accepted.extend(joined.take_endorsed(listed));
+            accepted.extend(joined.look_at_vouchers(listed));
             self.publish(&live);
             accepted
         };
@@ -509,6 +516,33 @@ impl Joined {
                 .voucher
                 .as_ref()
                 .is_some_and(|voucher| self.watches.iter().any(|one| one.nonce == voucher.nonce))
+    }
+
+    /// Finds the watches whose vouchers count now, and returns those that are new.
+    /// A voucher that no longer does is gone for good, and its watch is one that
+    /// lost its right, unless another voucher has brought it back.
+    fn look_at_vouchers(&mut self, listed: &[Listed]) -> Vec<Accepted> {
+        let vouched = self.vouched(listed);
+        let before = std::mem::replace(&mut self.watches, vouched);
+        for old in &before {
+            if self.watches.contains(old) {
+                continue;
+            }
+            self.gone.push(old.nonce.clone());
+            let is_back = |one: &Vouched| one.watch.device == old.watch.device;
+            if !self.watches.iter().any(is_back) {
+                self.forget(vec![old.watch.clone()]);
+            }
+        }
+        let many = self.gone.len().saturating_sub(MAX_GONE);
+        self.gone.drain(..many);
+        let new = self.watches.iter().filter(|one| !before.contains(one));
+        new.map(|one| Accepted {
+            device: one.watch.device,
+            kind: DeviceKind::Watch,
+            by: one.watch.by,
+        })
+        .collect()
     }
 
     /// The vouchers on the hub's list that a phone trusted here has signed.

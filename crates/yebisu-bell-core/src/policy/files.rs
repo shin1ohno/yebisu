@@ -4,7 +4,7 @@
 use super::{
     Risk,
     args::Args,
-    command::{Call, base},
+    command::{Call, base, is_assignment},
     path,
     tables::{FETCHERS, OUTPUTS, READERS, WRITERS},
 };
@@ -22,6 +22,14 @@ pub(super) fn name(file: &str) -> &str {
         .unwrap_or_default()
 }
 
+/// Programs that only tell that a file is there, or repeat its name.
+const NAMERS: &[&str] = &[
+    // keep-sorted start
+    "[", "[[", "basename", "dirname", "du", "echo", "ls", "printf", "readlink", "realpath", "stat",
+    "test",
+    // keep-sorted end
+];
+
 /// Files and folders that an option of `program` names as the place to write.
 fn outputs<'a>(program: &str, args: Args<'a>) -> impl Iterator<Item = &'a str> {
     let known = OUTPUTS
@@ -33,6 +41,33 @@ fn outputs<'a>(program: &str, args: Args<'a>) -> impl Iterator<Item = &'a str> {
 }
 
 impl Call<'_> {
+    /// Anything that names a file of this program's own folder. A copy of it is
+    /// worth more than any one key, so every program counts, a `cd` too.
+    pub fn own_folder(self) -> Option<Risk> {
+        let own = &self.scene.own;
+        let named = |file: &str| {
+            // `--file=x`, `if=x`, `field=@x`, `host:x`.
+            let last = file.rsplit(['=', '@', ':']).next().unwrap_or_default();
+            own.risk(file).or_else(|| own.risk(last))
+        };
+        let mut writes = self.simple.writes.iter();
+        let mut reads = self.simple.reads.iter();
+        let written = writes.find_map(|file| own.write_risk(&file.text));
+        written
+            .or_else(|| reads.find_map(|file| named(&file.text)))
+            .or_else(|| {
+                let mut words = self.words.iter().map(|word| word.text.as_str());
+                let program = words.find(|word| !is_assignment(word)).map(base)?;
+                if NAMERS.contains(&program.as_str()) {
+                    return None;
+                }
+                let writes = WRITERS.contains(&program.as_str());
+                words.find_map(|word| {
+                    named(word).or_else(|| writes.then(|| own.write_risk(word)).flatten())
+                })
+            })
+    }
+
     /// Files behind `<` and `>`.
     pub fn redirected(self) -> Option<Risk> {
         let writes = self.simple.writes.iter();

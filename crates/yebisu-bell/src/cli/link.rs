@@ -15,6 +15,12 @@ use std::sync::Arc;
 use yebisu_bell_core::id::{DeviceId, HostId};
 
 const CONFIG: &str = "config.toml";
+const MAY_MOVE: &str = "\
+This hub has only addresses of the local network. When its router gives it another one while
+the other host is away, that host may not find it again. Give it a fixed address there, or use
+Tailscale; see \"Another host\" in docs/bell.md.
+
+";
 const SATELLITE: &[u8] = b"role = \"satellite\"\n";
 
 fn ask(state: &StateDir, request: &Request) -> Result<Reply> {
@@ -28,10 +34,15 @@ pub(super) fn new(state: &StateDir, out: &Out) -> Result<bool> {
         let reply = client.reply()?;
         let json = out.json(&reply)?;
         match &reply {
-            Reply::JoinCode { code, lifetime_ms } if !json => out.text(&format!(
+            Reply::JoinCode {
+                code,
+                lifetime_ms,
+                only_local,
+            } if !json => out.text(&format!(
                 "Run this on the other host within {} minutes. The code works once.\n\n  \
-                 yebisu-bell join {code}\n\nWaiting for it; Ctrl-C makes the code void.\n",
-                lifetime_ms / 60_000
+                 yebisu-bell join {code}\n\n{}Waiting for it; Ctrl-C makes the code void.\n",
+                lifetime_ms / 60_000,
+                if *only_local { MAY_MOVE } else { "" }
             ))?,
             Reply::JoinCode { .. } => {}
             Reply::Linked { host, name } => {
@@ -93,7 +104,8 @@ pub(super) fn unlink(state: &StateDir, wanted: Option<&str>, out: &Out) -> Resul
     let reply = match control(state, &request)? {
         Some(mut client) => client.reply()?,
         None if wanted.is_none() => {
-            Membership::load(state)?.leave()?;
+            let name = config(state)?.name;
+            Membership::load(state, &name)?.leave()?;
             Reply::Unlinked {}
         }
         None => return Err(NOT_RUNNING),
@@ -169,9 +181,9 @@ fn join_here(state: &StateDir, code: &str) -> Result<Reply> {
         }
     }
     let identity = Identity::load_or_create(state)?;
-    let membership = Arc::new(Membership::load(state)?);
+    let membership = Arc::new(Membership::load(state, &config.name)?);
     let clock = SystemClock::shared();
-    let joining = membership.join(&identity, &config.name, code, &*clock);
+    let joining = membership.join(&identity, code, &*clock);
     let (joined, devices) = runtime()?.block_on(joining)?;
     if undecided {
         state.create_private(CONFIG, SATELLITE)?;

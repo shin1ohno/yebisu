@@ -45,6 +45,10 @@ pub struct Policy {
     /// its text occurs in the call; `*` stands for anything in between. Case
     /// and the amount of white space do not matter.
     pub high_risk: Vec<String>,
+    /// Where this program keeps its keys, for the rules only. The usual place
+    /// is known without it.
+    #[serde(skip)]
+    pub state_folder: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -75,6 +79,7 @@ impl Default for Policy {
             subagents: Hold::Away,
             turn_end: TurnEnd::Questions,
             high_risk: Vec::new(),
+            state_folder: None,
         }
     }
 }
@@ -172,9 +177,13 @@ impl Policy {
         }
     }
 
+    fn own(&self) -> path::Own {
+        path::Own::new(self.state_folder.as_deref())
+    }
+
     /// The first reason why running `command` is risky.
     pub fn command_risk(&self, command: &str) -> Option<Risk> {
-        command::risk(command)
+        command::risk(command, self.own())
             .or_else(|| self.owner_rule(command))
             .or_else(|| {
                 // Again without quotes and line continuations.
@@ -189,15 +198,18 @@ impl Policy {
         if path.is_empty() || !path.chars().all(text::is_plain) {
             return Some(Risk::Unreadable);
         }
-        path::write_risk(path)
+        self.own()
+            .write_risk(path)
+            .or_else(|| path::write_risk(path))
             .or_else(|| path::is_outside(path, folder).then_some(Risk::Outside))
             .or_else(|| self.owner_rule(path))
     }
 
     /// The first reason why reading the file `path` is risky.
     pub fn read_risk(&self, path: &str) -> Option<Risk> {
-        path::is_secret(path)
-            .then_some(Risk::Secret)
+        self.own()
+            .risk(path)
+            .or_else(|| path::is_secret(path).then_some(Risk::Secret))
             .or_else(|| self.owner_rule(path))
     }
 
@@ -221,6 +233,22 @@ impl Policy {
             .then_some(Risk::OwnerRule)
     }
 }
+
+/// The calls of this program that change nothing, without their options. Every
+/// other one needs presence, so a new one is guarded until somebody adds it.
+pub const OWN_LOOKS: &[&[&str]] = &[
+    // keep-sorted start
+    &["apns", "check"],
+    &["ask-test"],
+    &["devices"],
+    &["help"],
+    &["hooks", "status"],
+    &["links"],
+    &["report"],
+    &["status"],
+    &[],
+    // keep-sorted end
+];
 
 /// The script of a command that is nothing but `sh -c SCRIPT`, for display.
 pub fn inner_script(command: &str) -> Option<String> {

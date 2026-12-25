@@ -53,13 +53,20 @@ pub(super) struct End {
 pub(super) enum Again {
     Never,
     /// After a pause.
-    Later {
-        /// The way to Apple was the trouble and not this device, so another
-        /// push that gets through ends the pause.
-        outage: bool,
-    },
+    Later(Trouble),
     /// At once and from the start: the device has another token by now.
     Anew,
+}
+
+/// Whose trouble it was, and so what can end the pause before its time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Trouble {
+    /// This device's: nothing can.
+    Device,
+    /// Apple's: another push that gets through.
+    Apple,
+    /// There was no way to Apple: also one that is found.
+    Way,
 }
 
 /// What became of a question that closed.
@@ -81,7 +88,7 @@ enum Phase {
     },
     Later {
         due: Instant,
-        outage: bool,
+        trouble: Trouble,
     },
     /// Sent, or refused in a way that a repetition cannot change.
     AtRest,
@@ -95,6 +102,18 @@ struct Entry {
     tried: bool,
     reached: bool,
     round: usize,
+}
+
+impl Entry {
+    fn waits_for_way(&self) -> bool {
+        matches!(
+            self.phase,
+            Phase::Later {
+                trouble: Trouble::Way,
+                ..
+            }
+        )
+    }
 }
 
 #[derive(Debug, Default)]
@@ -115,7 +134,10 @@ impl Queue {
             return false;
         }
         let phase = match due {
-            Some(due) => Phase::Later { due, outage: false },
+            Some(due) => Phase::Later {
+                due,
+                trouble: Trouble::Device,
+            },
             None => {
                 self.line.push_back(card.question);
                 Phase::InLine
@@ -225,9 +247,9 @@ impl Queue {
         }
         let pause = pace.again.get(entry.round).or(pace.again.last());
         entry.phase = match (end.again, pause) {
-            (Again::Later { outage }, Some(pause)) => Phase::Later {
+            (Again::Later(trouble), Some(pause)) => Phase::Later {
                 due: now + *pause,
-                outage,
+                trouble,
             },
             _ => Phase::AtRest,
         };
@@ -241,7 +263,19 @@ impl Queue {
 
     /// Apple takes pushes again, so what an outage held back need not wait.
     pub(super) fn outage_over(&mut self) {
-        self.requeue(|entry| matches!(entry.phase, Phase::Later { outage: true, .. }));
+        self.requeue(|entry| {
+            matches!(entry.phase, Phase::Later { trouble, .. } if trouble != Trouble::Device)
+        });
+    }
+
+    /// Whether something waits only for a way to Apple.
+    pub(super) fn waits_for_way(&self) -> bool {
+        self.entries.values().any(Entry::waits_for_way)
+    }
+
+    /// There is a way to Apple again. Nothing is known about Apple itself.
+    pub(super) fn way_found(&mut self) {
+        self.requeue(Entry::waits_for_way);
     }
 
     /// The device has another alert token, so what never reached it may now.

@@ -71,6 +71,7 @@ fn the_systemd_unit_quotes_what_systemd_would_read() {
          Restart=on-failure\n\
          RestartSec=5\n\
          TimeoutStopSec=15\n\
+         LimitNOFILE=4096\n\
          UMask=0077\n\
          \n\
          [Install]\n\
@@ -83,6 +84,7 @@ fn the_launch_agent_is_a_property_list_with_escaped_text() {
     let list = files::launch_agent(&plan("/Users/o/A&B <1>/yebisu-bell")).unwrap();
     for part in [
         "<key>Label</key>\n\t<string>com.shin1ohno.yebisu-bell</string>",
+        "\t\t<key>NumberOfFiles</key>\n\t\t<integer>4096</integer>",
         "\t\t<string>/Users/o/A&amp;B &lt;1&gt;/yebisu-bell</string>\n\t\t<string>serve</string>",
         "\t\t<key>XDG_CONFIG_HOME</key>\n",
         "<key>RunAtLoad</key>\n\t<true/>",

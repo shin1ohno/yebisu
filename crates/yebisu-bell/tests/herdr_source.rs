@@ -4,9 +4,13 @@
 mod support;
 
 use std::time::{Duration, Instant};
-use support::{Events, Folder, herdr1::Herdr1, settings, start};
+use support::{
+    Events, Folder,
+    herdr1::{Herdr1, PANE},
+    settings, start,
+};
 use yebisu_bell::source::{
-    AgentKey, Channel, Episode, Observed, SourceEvent, SourceName,
+    AgentKey, Channel, Episode, Observed, SourceEvent, SourceName, claude_adapter,
     herdr::{HerdrSource, Settings},
 };
 use yebisu_bell_core::{
@@ -274,12 +278,78 @@ async fn many_agents_are_read_together_instead_of_followed_one_by_one() {
     let follows = server.asked("events.subscribe").pop().unwrap();
     assert!(!follows.to_string().contains("pane_id"), "{follows}");
 
-    let changed = Instant::now();
-    server.state().snapshot["result"]["snapshot"]["agents"][7]["agent_status"] =
-        serde_json::json!("blocked");
+    // While nobody works, Herdr is left to sleep.
+    let before = server.asked("session.snapshot").len();
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    let reads = server.asked("session.snapshot").len() - before;
+    assert!((2..=4).contains(&reads), "{reads}");
+    let show = |status: &str| {
+        let agents = &mut server.state().snapshot["result"]["snapshot"]["agents"];
+        agents[7]["agent_status"] = serde_json::json!(status);
+        Instant::now()
+    };
+    let changed = show("working");
+    let (list, _) = events.find(agents).await;
+    assert_eq!(list[7].state, AgentState::Working);
+    assert!(changed.elapsed() < Duration::from_millis(1_500));
+    // From then on a question is seen within a moment.
+    let changed = show("blocked");
     let (list, _) = events.find(agents).await;
     assert_eq!(list[7].state, AgentState::Waiting);
     assert!(changed.elapsed() < Duration::from_millis(500));
+}
+
+/// Herdr updates itself, and one day its interface may be another one. Agents
+/// that are not seen any more must not look like agents that are quiet.
+#[tokio::test]
+async fn a_server_that_cannot_be_understood_is_no_quiet_one() {
+    let (folder, server, source, mut events) = setup().await;
+    let unreadable = source.directory().unreadable();
+    assert!(unreadable.borrow().is_empty());
+    let refusal = br#"{"id":"1","error":{"code":"invalid_request","message":"SECRET"}}"#;
+    server.state().garbage = Some([&refusal[..], b"\n"].concat());
+    // It is asked again for whatever it says next.
+    server.send("{\"event\":\"pane_agent_detected\",\"data\":{}}");
+    let gone = |event: &SourceEvent| agents(event).filter(Vec::is_empty);
+    events.find(gone).await;
+    let missed = |event: &SourceEvent| {
+        matches!(
+            event,
+            SourceEvent::Unreadable {
+                source: SourceName::Herdr
+            }
+        )
+        .then_some(())
+    };
+    events.find(missed).await;
+    {
+        let all = unreadable.borrow();
+        let known = all.values().next().unwrap();
+        assert!(known.was_followed && known.since.elapsed() >= Duration::from_secs(5));
+        assert_eq!(known.session, "default");
+        assert!(known.why.contains("invalid_request") && !known.why.contains("SECRET"));
+    }
+    // Once is enough, however often it is asked in vain.
+    let more = events.during(Duration::from_secs(4)).await;
+    assert!(more.iter().all(|event| missed(event).is_none()), "{more:?}");
+    server.state().garbage = None;
+    until(&mut events, AgentState::Idle).await;
+    assert!(unreadable.borrow().is_empty());
+
+    // One that was never understood is told by `status` alone, and one that has
+    // ended is nothing at all.
+    let other = Herdr1::start(&folder.join("herdr/sessions/new"));
+    other.state().garbage = Some([&refusal[..], b"\n"].concat());
+    let mut unreadable = unreadable;
+    let seen = unreadable.wait_for(|all| !all.is_empty());
+    let seen = tokio::time::timeout(Duration::from_secs(5), seen).await;
+    assert!(!seen.unwrap().unwrap().values().next().unwrap().was_followed);
+    other.stop();
+    let ended = unreadable.wait_for(|all| all.is_empty());
+    tokio::time::timeout(Duration::from_secs(5), ended)
+        .await
+        .unwrap()
+        .unwrap();
 }
 
 #[tokio::test]
@@ -353,4 +423,41 @@ fn the_default_settings_are_those_of_the_decision_record() {
     let settings = Settings::default();
     assert_eq!(settings.grace, Duration::from_millis(1_500));
     assert_eq!(settings.lifetime, Duration::from_secs(1_440 * 60));
+}
+
+/// The hook of an agent has asked for it, and then its pane is moved: the same
+/// dialog under another name is no new question. With the real Herdr, and its
+/// replacement, this is in `herdr_live`.
+#[tokio::test]
+async fn a_moved_pane_stays_with_the_source_that_asked_for_it() {
+    let (_folder, server, source, mut events) = setup().await;
+    let locate = claude_adapter::locate(source.locator(), source.claims());
+    let env = [
+        ("HERDR_SOCKET_PATH", server.socket.display().to_string()),
+        ("HERDR_PANE_ID", PANE.to_owned()),
+    ];
+    let env = env.map(|(name, value)| (name.to_owned(), value)).into();
+    let mut found = locate(env, None).await.unwrap();
+    server.go("blocked");
+    until(&mut events, AgentState::Waiting).await;
+
+    {
+        let mut state = server.state();
+        let name = serde_json::json!("w9:p4");
+        state.snapshot["result"]["snapshot"]["agents"][0]["pane_id"] = name.clone();
+        // The name that the agent was started with leads there.
+        state.pane["result"]["pane"]["pane_id"] = name;
+    }
+    server.send("{\"event\":\"pane_moved\",\"data\":{}}");
+    let moves = found.moves.as_mut().unwrap();
+    let moved = tokio::time::timeout(Duration::from_secs(5), moves.changed()).await;
+    moved.unwrap().unwrap();
+    let now = moves.borrow_and_update().clone();
+    assert!(matches!(&now, AgentKey::Herdr { pane, .. } if pane == "w9:p4"));
+    // Far longer than the time that a source has for its claim.
+    let more = events.during(Duration::from_secs(3)).await;
+    assert!(more.iter().all(|event| asked(event).is_none()), "{more:?}");
+    // Without the hook, the agent is asked about as any other.
+    drop(found);
+    assert_eq!(events.find(asked).await.0.1, now);
 }
