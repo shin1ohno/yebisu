@@ -1,4 +1,3 @@
-#![cfg(any())] // PORTING: not adapted to the input port yet
 //! Option B through GPUI's real touch recognizer and element handlers: a
 //! finger holds a link, lifts, and taps the card's Open in Browser. Raw
 //! `TouchEvent`s and the recognizer's own long-press clock drive every
@@ -389,7 +388,7 @@ fn t6_without_the_resolve_request_an_edge_address_is_refused(cx: &mut TestAppCon
 #[gpui::test]
 fn t8_an_outside_tap_only_closes_the_card(cx: &mut TestAppContext) {
     let (view, cx, wire) = connected(cx);
-    let focus = view.update(cx, |this, _| this.terminal.input.destination.clone());
+    let focus = view.update(cx, |this, _| this.terminal.destination().clone());
     show(&view, cx, "plain");
     let elsewhere = outside(&view, cx);
     finger(cx, elsewhere);
@@ -401,7 +400,7 @@ fn t8_an_outside_tap_only_closes_the_card(cx: &mut TestAppContext) {
             !this.terminal.url_actions.swallow_up,
             "the release stayed armed"
         );
-        assert_eq!(this.terminal.input.destination, focus, "input moved");
+        assert_eq!(this.terminal.destination(), focus, "input moved");
     });
     assert_eq!(cx.opened_url(), None);
     // The next tap, far enough away not to count as a double tap with the

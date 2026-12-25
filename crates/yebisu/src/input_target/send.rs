@@ -181,8 +181,13 @@ impl Smoke {
     /// Tells the person that something typed did not arrive, and why.
     pub(crate) fn show_refused(&mut self, why: Why) {
         crate::diagnostics::record(why.code());
+        self.show_unsent(refused::text(why).into());
+    }
+
+    /// Stays until the next key, whatever the terminal shows meanwhile.
+    pub(crate) fn show_unsent(&mut self, text: String) {
         self.actions.key_status = Some(crate::actions::KeyStatus::new(
-            refused::text(why).into(),
+            text,
             &self.terminal,
             self.board.selection,
         ));

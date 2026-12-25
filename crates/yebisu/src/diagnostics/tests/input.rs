@@ -1,6 +1,5 @@
-#![cfg(any())] // PORTING: not adapted to the input port yet
 //! The keyboard input diagnostics (Mac hardware-keyboard input loss): the
-//! herdr-uikit target and yebisu's text gate reach the log as static codes
+//! herdr-uikit target and what yebisu refused reach the log as static codes
 //! only, never a key, text, host or terminal payload.
 use super::*;
 
@@ -19,7 +18,7 @@ fn captured(emit: impl FnOnce()) -> Vec<&'static str> {
 }
 
 #[test]
-fn herdr_uikit_and_text_gate_codes_are_recorded_and_nothing_else() {
+fn herdr_uikit_and_refusal_codes_are_recorded_and_nothing_else() {
     let codes = captured(|| {
         tracing::info!(target: "herdr_uikit::diagnostics", code = "responder_drawing_unfocused");
         // Hostile fields on an accepted target are ignored; the code stays.
@@ -29,16 +28,14 @@ fn herdr_uikit_and_text_gate_codes_are_recorded_and_nothing_else() {
         tracing::info!(target: "herdr_uikit::diagnostics", code = "responder_drawing_password");
         // Other herdr-uikit targets stay out.
         tracing::info!(target: "herdr_uikit::window", code = "responder_text");
-        crate::text_gate::Recorder::default().note(crate::text_gate::Gate::Off(
-            crate::text_gate::Reason::Destination,
-        ));
+        record(yebisu_input::Why::TerminalGone.code());
     });
     assert_eq!(
         codes,
         [
             "responder_drawing_unfocused",
             "dismissal_application",
-            "text_off_destination"
+            "input_refused_terminal_gone"
         ]
     );
 }
@@ -57,7 +54,7 @@ fn the_log_file_holds_only_time_pid_and_the_static_code() -> TestResult {
         },
         || {
             tracing::info!(target: "herdr_uikit::diagnostics", code = "press_recovered_text", typed = SECRET, host = SECRET);
-            record("text_on");
+            record("input_refused_no_cursor");
         },
     );
     worker
@@ -76,7 +73,7 @@ fn the_log_file_holds_only_time_pid_and_the_static_code() -> TestResult {
             Ok(value["event"].as_str().unwrap_or_default().to_owned())
         })
         .collect::<Result<_, serde_json::Error>>()?;
-    assert_eq!(events, ["press_recovered_text", "text_on"]);
+    assert_eq!(events, ["press_recovered_text", "input_refused_no_cursor"]);
     Ok(())
 }
 
@@ -88,12 +85,7 @@ fn the_herdr_uikit_target_is_accepted_without_receipts() {
 
 #[test]
 fn code_lists_are_static_names_and_never_collide() {
-    let mut all: Vec<&str> = CODES
-        .iter()
-        .chain(UIKIT_CODES)
-        .chain(crate::text_gate::CODES)
-        .copied()
-        .collect();
+    let mut all: Vec<&str> = CODES.iter().chain(UIKIT_CODES).copied().collect();
     // Static names: lowercase ASCII, digits (`herdr2_connecting`) and `_`.
     for code in &all {
         assert!(
@@ -118,36 +110,36 @@ fn code_lists_are_static_names_and_never_collide() {
 fn the_ios_list_comparison_tells_lists_apart() {
     assert!(same_codes(UIKIT_CODES, UIKIT_CODES));
     assert!(!same_codes(UIKIT_CODES, &UIKIT_CODES[1..]));
-    assert!(!same_codes(&["text_on"], &["text_of"]));
+    assert!(!same_codes(
+        &["input_refused_no_cursor"],
+        &["input_refused_no_curso"]
+    ));
     assert!(same_bytes(b"herdr", b"herdr"));
     assert!(!same_bytes(b"herdr", b"herdx"));
 }
 
-/// F1 of the ctrl-keys report: a dropped control key leaves its reason code
-/// in the log, and nothing of the key.
-#[test]
-fn a_dropped_control_key_records_its_reason_code_only() {
-    use crate::terminal_input::{KeyDrop, TerminalInput};
-    let (sender, _records) = sync_channel::<serde_json::Value>(8);
-    let observation = crate::observation::Observation::injected(sender);
-    let input = TerminalInput::default();
+/// Something typed that reaches no place leaves why in the log, and nothing
+/// of what it was.
+#[gpui::test]
+fn what_is_refused_records_its_reason_code_only(cx: &mut gpui::TestAppContext) {
+    use gpui::AppContext as _;
+    let view = cx.new(crate::app::Smoke::new);
     let codes = captured(|| {
-        for dropped in [
-            KeyDrop::HeldForTap,
-            KeyDrop::NoDestination,
-            KeyDrop::Composing,
-            KeyDrop::SizeHold,
-        ] {
-            input.report_key_drop(dropped, &observation);
-        }
+        view.update(cx, |this, cx| {
+            this.terminal.open = true;
+            this.type_text(SECRET, cx);
+        });
     });
-    assert_eq!(
-        codes,
-        [
-            "key_dropped_held_for_tap",
-            "key_dropped_no_destination",
-            "key_dropped_composing",
-            "key_dropped_size_hold"
-        ]
-    );
+    assert_eq!(codes, ["input_refused_no_cursor"]);
+    use yebisu_input::Why;
+    for why in [
+        Why::NoCursor,
+        Why::TerminalGone,
+        Why::SwitchFailed,
+        Why::FieldClosed,
+        Why::FieldRefused,
+        Why::QueueFull,
+    ] {
+        assert!(CODES.contains(&why.code()), "{}", why.code());
+    }
 }

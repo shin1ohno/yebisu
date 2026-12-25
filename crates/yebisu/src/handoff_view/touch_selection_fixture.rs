@@ -1,4 +1,3 @@
-#![cfg(any())] // PORTING: not adapted to the input port yet
 //! Shared fixtures for the Select-mode finger drag tests: a Herdr 1 wire
 //! peer whose frame is `mock_peer::surface`, raw `TouchEvent`s through
 //! GPUI's real recognizer, and the peer's receipts read up to a sentinel.
@@ -45,7 +44,7 @@ pub(crate) fn connected_with<'a>(
         this.terminal.open = true;
     });
     pump(&view, cx, |this| {
-        this.terminal.live.surface.is_some() && this.handoff.stamp.is_some()
+        this.switch_is_over() && this.handoff.stamp.is_some()
     });
     view.update(cx, |this, _| {
         let Some(shown) = this.terminal.live.surface.as_ref() else {
@@ -262,11 +261,10 @@ pub(crate) fn why(view: &Entity<Smoke>, cx: &mut VisualTestContext, at: Point<Pi
     cx.update(|window, cx| {
         view.update(cx, |this, _| {
             format!(
-                "select {} stamp {} ready {} hold {} active {} front {} contains {} cell {:?} coherent {} geometry {:?}",
+                "select {} stamp {} ready {} active {} front {} contains {} cell {:?} coherent {} geometry {:?}",
                 this.handoff.select_mode,
                 this.handoff.stamp.is_some(),
                 this.terminal.at_size(),
-                this.terminal.input.holds_size(),
                 window.is_window_active(),
                 this.front_layers.covers(at, window),
                 this.terminal.geometry.contains(at),

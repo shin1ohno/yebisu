@@ -1,4 +1,3 @@
-#![cfg(any())] // PORTING: not adapted to the input port yet
 //! L66 through GPUI's real mouse dispatch to the terminal element
 //! (terminal_view.rs), on the Herdr 1 wire peer showing the link fixture: a
 //! press with Command held opens a web address through the platform's open
@@ -115,10 +114,9 @@ pub(super) fn received(
     cx: &mut VisualTestContext,
     wire: &mpsc::Receiver<ClientMessage>,
 ) -> Vec<ClientPaneInputEvent> {
-    view.update(cx, |this, _| {
+    view.update(cx, |this, cx| {
         this.terminal.size = None;
         this.sync_input(None, cx);
-        this.flush_terminal();
         this.terminal
             .link
             .handle

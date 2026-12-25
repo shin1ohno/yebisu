@@ -1,4 +1,3 @@
-#![cfg(any())] // PORTING: not adapted to the input port yet
 use super::*;
 use crate::{
     edit_menu::{EditMenuTicket, SelectionKey, menu_action_allowed},
@@ -25,7 +24,7 @@ fn h9_h10_every_consumer_revocation_rejects_before_clipboard_and_without_redraw(
                         this.input_port.focus.focus(window, cx);
                         assert!(this.toggle_palette(window, cx).is_ok());
                     }
-                    4 => this.focus.focus(window, cx),
+                    4 => this.begin_settings_modal(window, cx),
                     _ => {
                         let frame = this
                             .terminal
@@ -56,7 +55,7 @@ fn h9_h10_every_consumer_revocation_rejects_before_clipboard_and_without_redraw(
                     (0, 0, 0),
                     "cause {cause}"
                 );
-                assert!(this.terminal.input.next().is_none());
+                assert!(!this.typing_waits());
             })
         });
         assert_eq!(calls.borrow().dismissed.len(), 1, "cause {cause}");
@@ -113,7 +112,7 @@ fn h11_dismissed_menu_leaves_regular_input_available(cx: &mut TestAppContext) {
     view.update(cx, |this, _| {
         assert!(this.handoff.selection.is_none());
         assert!(!this.handoff.select_mode);
-        assert!(!this.handoff.preparing);
+        assert_eq!(this.input_port.pastes.running, 0);
     });
 }
 

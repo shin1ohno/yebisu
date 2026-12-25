@@ -1,4 +1,3 @@
-#![cfg(any())] // PORTING: not adapted to the input port yet
 //! Close Space on a connected `space-<ms>` row (#249), against real
 //! herdr-core servers: the private fleet of `space_fleet.rs`, one server per
 //! space, each started and ended only by the test, stopped through the

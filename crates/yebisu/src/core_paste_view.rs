@@ -66,6 +66,10 @@ impl Upload {
     pub(crate) fn cancel(&self) {
         self.0.cancel();
     }
+    #[cfg(test)]
+    pub(crate) fn delivery(&self) -> Option<sheprd_core_client::Delivery> {
+        self.0.delivery()
+    }
 }
 
 impl Smoke {

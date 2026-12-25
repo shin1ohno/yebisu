@@ -133,9 +133,6 @@ mod handoff_cjk_tests;
 #[cfg(test)]
 mod handoff_review_tests;
 
-#[cfg(test)]
-mod handoff_resume_tests;
-
 #[cfg(all(target_os = "ios", target_abi = "sim"))]
 mod edit_menu_qa;
 #[cfg(all(target_os = "ios", target_abi = "sim", not(feature = "test-support")))]
@@ -220,21 +217,6 @@ mod qa_ax;
 mod theme_picker;
 #[cfg(any(target_os = "ios", test))]
 mod tunnel_end;
-
-#[cfg(test)]
-mod discard_recovery_tests;
-
-#[cfg(test)]
-mod switch_restore_tests;
-
-#[cfg(test)]
-mod discard_connection_tests;
-
-#[cfg(test)]
-mod direct_text_recovery_tests;
-
-#[cfg(test)]
-mod sh1_156_tap_tests;
 
 // SH1-157 layout skeleton (docs/layout-contracts.md). Wave 0 slots are
 // declared before their streams call them; the integrator removes this

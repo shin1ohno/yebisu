@@ -1,4 +1,3 @@
-#![cfg(any())] // PORTING: not adapted to the input port yet
 //! Issue #137 PR 1 through GPUI's real scroll dispatch to the terminal's
 //! wheel canvas, on the Herdr 1 wire peer. Each guard has its own test.
 use super::*;
@@ -122,7 +121,7 @@ fn install(view: &Entity<Smoke>, cx: &mut VisualTestContext, panes: Vec<PaneSurf
 /// size; the quiet peer never answers a resize. Clear it, as a matching
 /// frame would.
 fn ready(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
-    view.update(cx, |this, _| {
+    view.update(cx, |this, cx| {
         this.terminal.size = None;
         this.sync_input(None, cx);
     });
@@ -538,7 +537,7 @@ fn a_front_layer_keeps_the_scroll_and_the_terminal_stops_its_own(cx: &mut TestAp
     assert_eq!(*parent.borrow(), 1, "the terminal did not stop its scroll");
 }
 
-/// T8: search, a composition, the size hold, a held selection and input
+/// T8: a sheet, a composition, a held selection and input
 /// that is not ready each keep the wheel from the terminal.
 #[gpui::test]
 fn find_composition_and_unready_input_keep_the_wheel(cx: &mut TestAppContext) {
@@ -546,21 +545,18 @@ fn find_composition_and_unready_input_keep_the_wheel(cx: &mut TestAppContext) {
     install(&view, cx, single(|_| {}));
     let at = over(&view, cx, FOCUSED);
     let row = cell_height(&view, cx);
-    type Set = fn(&mut Smoke, bool);
-    let cases: [(&str, Set); 4] = [
-        ("find", |this, on| this.find_handoff.paused = on),
-        ("composition", |this, on| {
-            this.terminal.input.composition.marked = on.then_some(0..1);
+    type Set = fn(&mut Smoke, bool, &mut Context<Smoke>);
+    let cases: [(&str, Set); 3] = [
+        ("a sheet", |this, on, _| this.settings_modal = on),
+        ("composition", |this, on, cx| {
+            this.compose(if on { "か" } else { "" }, cx);
         }),
-        ("size hold", |this, on| {
-            this.terminal.input.hold_for_size(on)
-        }),
-        ("selection", |this, on| this.handoff.select_mode = on),
+        ("selection", |this, on, _| this.handoff.select_mode = on),
     ];
     for (name, set) in cases {
-        view.update(cx, |this, _| set(this, true));
+        view.update(cx, |this, cx| set(this, true, cx));
         scroll(&view, cx, at, pixels(0., 2. * row), TouchPhase::Started);
-        view.update(cx, |this, _| set(this, false));
+        view.update(cx, |this, cx| set(this, false, cx));
         assert_eq!(wheels(&view, cx, &wire), [], "{name}");
     }
     // Not ready: the requested size has no matching frame yet.
@@ -597,7 +593,6 @@ fn mark(view: &Entity<Smoke>, cx: &mut VisualTestContext, text: &str) {
             this.input_port.focus.focus(window, cx);
             this.terminal.size = None;
             this.sync_input(None, cx);
-            this.terminal.input.fresh_gesture();
             gpui::EntityInputHandler::replace_and_mark_text_in_range(
                 this, None, text, None, window, cx,
             );
@@ -636,9 +631,7 @@ fn starting_a_composition_returns_the_scrollback_to_the_bottom(cx: &mut TestAppC
         pane_scrolls(&sent),
         [serde_json::json!({"pane_id": FOCUSED, "offset_from_bottom": 0})]
     );
-    view.update(cx, |this, _| {
-        this.terminal.input.composition = Default::default();
-    });
+    view.update(cx, |this, cx| this.compose("", cx));
     install(&view, cx, scrolled(0, |_| {}));
     mark(&view, cx, "k");
     assert_eq!(
@@ -663,9 +656,7 @@ fn without_pane_scroll_the_wheel_returns_only_the_scrollback(cx: &mut TestAppCon
         ),
     ];
     for (name, edit, sends) in cases {
-        view.update(cx, |this, _| {
-            this.terminal.input.composition = Default::default();
-        });
+        view.update(cx, |this, cx| this.compose("", cx));
         install(&view, cx, scrolled(70, edit));
         mark(&view, cx, "k");
         let expected = if sends {

@@ -1,9 +1,8 @@
-#![cfg(any())] // PORTING: not adapted to the input port yet
 //! Herdr 1 links that end on their own are dialed again too (owner,
 //! 2026-12-06); a link stopped on purpose or by a version mismatch is not.
 use super::*;
 use crate::{mock_peer, shell::HerdrKind};
-use gpui::{Entity, TestAppContext, VisualTestContext};
+use gpui::{Entity, EntityInputHandler as _, TestAppContext, VisualTestContext};
 use sheprd_client::VersionMismatch;
 
 const HOST: &str = "redial-herdr1";
@@ -188,18 +187,16 @@ fn reconnect_starts_a_herdr1_views_attempts_over(cx: &mut TestAppContext) {
 }
 
 /// Owner report 2026-12-07: a redial under the Add host sheet retired the
-/// window's text client, and no field could raise the keyboard. The sheet
-/// holds the focus, so the redial's request must not be submitted; it may be
-/// again once the sheet gives the focus back. This checks the condition; the
-/// iOS-only request that applies it is checked in the Simulator
-/// (`testSH1156SheetFieldsKeyboard`).
+/// window's text client, and no field could raise the keyboard. The sheet's
+/// field keeps the cursor and what is typed in it over the redial, and the
+/// terminal has the keys again when the sheet closes.
 #[gpui::test]
 fn a_redial_under_a_sheet_leaves_the_text_client_to_the_sheet(cx: &mut TestAppContext) {
     let (view, cx) = shown(cx);
     cx.run_until_parked();
     cx.update(|window, cx| {
         view.update(cx, |this, cx| {
-            assert!(this.retirement_owner_focused(false, window), "no terminal");
+            assert!(this.terminal.destination().is_some(), "no terminal");
             this.footer_tap(crate::shell::footer::FooterItem::Hosts, window, cx);
             this.hosts_open_add(crate::shell::add_host::SheetMode::Add, "", cx);
             lose(&mut this.terminal);
@@ -216,10 +213,8 @@ fn a_redial_under_a_sheet_leaves_the_text_client_to_the_sheet(cx: &mut TestAppCo
             this.poll_core_redial_at(start, cx);
             this.poll_core_redial_at(start + Duration::from_secs(1), cx);
             assert!(this.terminal.test_client.is_none(), "not dialed");
-            // Every other condition of a request holds: only the focus stops it.
-            assert!(this.begin_text_retirement(40).is_some());
-            this.cancel_text_retirement();
-            assert!(!this.retirement_owner_focused(false, window));
+            this.setup.busy = false;
+            this.type_text("me@", cx);
         })
     });
     wait(&view, cx, "the shown view reconnects", |this| {
@@ -227,16 +222,17 @@ fn a_redial_under_a_sheet_leaves_the_text_client_to_the_sheet(cx: &mut TestAppCo
     });
     cx.update(|window, cx| {
         view.update(cx, |this, cx| {
-            assert!(!this.retirement_owner_focused(false, window));
+            assert!(this.accepts_text_input(window, cx));
+            this.type_text("box", cx);
+            assert_eq!(this.host_text(), "me@box");
             this.hosts_close(cx);
-            this.return_keys_to_terminal(window, cx);
         })
     });
     cx.run_until_parked();
     cx.update(|window, cx| {
-        view.update(cx, |this, _| {
-            assert!(this.terminal.input.requires_gesture());
-            assert!(this.retirement_owner_focused(false, window));
+        view.update(cx, |this, cx| {
+            assert!(this.accepts_text_input(window, cx));
+            assert!(this.terminal_has_keys() && !this.typing_waits());
         })
     });
 }

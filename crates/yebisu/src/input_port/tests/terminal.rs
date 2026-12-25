@@ -1,6 +1,6 @@
 //! Keys, text and compositions at the terminal.
-use super::support::{live, terminal};
-use gpui::{TestAppContext, px, size};
+use super::support::terminal;
+use gpui::{EntityInputHandler as _, TestAppContext, px, size};
 
 #[gpui::test]
 fn every_way_to_type_reaches_the_terminal_once_and_in_order(cx: &mut TestAppContext) {
@@ -73,7 +73,7 @@ fn a_window_too_small_keeps_the_keyboard_and_refuses_aloud(cx: &mut TestAppConte
     desk.cx.simulate_resize(size(px(1200.), px(1000.)));
     desk.frames();
     desk.until("the terminal again", |this| {
-        this.shell.fit.too_small.is_none() && live(this)
+        this.shell.fit.too_small.is_none()
     });
     desk.press("a");
     assert_eq!(
@@ -82,4 +82,25 @@ fn a_window_too_small_keeps_the_keyboard_and_refuses_aloud(cx: &mut TestAppConte
         "nothing typed then came later"
     );
     assert_eq!(desk.notice(), None, "the next key ends the notice");
+}
+
+/// A dead key goes to UIKit, which types it later than anything the app can
+/// queue (recordings F2 and F3). The app has UIKit deliver it before the core
+/// takes the wait for over.
+#[gpui::test]
+fn text_uikit_still_holds_is_delivered_before_the_wait_ends(cx: &mut TestAppContext) {
+    let mut desk = terminal(cx);
+    // UIKit holds the text of the press back; the next key overtakes it.
+    desk.down_without_text("'");
+    let view = desk.view.clone();
+    super::super::drain::test::hold(move |window, cx| {
+        view.update(cx, |this, cx| {
+            this.replace_text_in_range(None, "'", window, cx);
+        });
+    });
+    desk.press("cmd-,");
+    desk.press("escape");
+    desk.press("a");
+    assert_eq!(desk.received(), ["'", "a"].map(|e| format!("w1:p1:{e}")));
+    assert!(desk.update(|this, _, _| this.input_port.core.is_idle()));
 }

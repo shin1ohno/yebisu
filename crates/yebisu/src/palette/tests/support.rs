@@ -138,11 +138,7 @@ pub(crate) fn connected_closable(
             // The Herdr 1 peer keeps its size, so no frame has the one asked.
             this.terminal.size = None;
             this.sync_input(None, cx);
-            this.terminal.live.connected
-                && matches!(
-                    this.input_port.core.world().dest,
-                    yebisu_input::Dest::Live(_)
-                )
+            this.terminal.live.connected && this.typing_is_live()
         });
         if ready {
             break;

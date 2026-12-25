@@ -70,6 +70,11 @@ impl Pastes {
     pub(crate) fn busy(&self) -> bool {
         self.running >= LIMIT
     }
+    /// How far the newest upload's path is.
+    #[cfg(test)]
+    pub(crate) fn delivery(&self) -> Option<sheprd_core_client::Delivery> {
+        self.uploads.values().last()?.delivery()
+    }
 }
 
 impl Smoke {
@@ -167,7 +172,8 @@ impl Smoke {
     fn paste_failed(&mut self, id: u64, why: String, cx: &mut Context<Self>) {
         let effects = self.input_port.core.paste_failed(id);
         self.carry_out(effects, None, cx);
-        self.terminal.live.status = why;
+        self.terminal.live.status.clone_from(&why);
+        self.show_unsent(why);
         cx.notify();
     }
 
@@ -250,6 +256,7 @@ impl Smoke {
         #[cfg(test)]
         let gate = pastes.publication_gate.take();
         let target = target.clone();
+        let generation = target.generation;
         let work = cx.background_executor().spawn(async move {
             #[cfg(test)]
             if let Some(gate) = gate {
@@ -275,10 +282,15 @@ impl Smoke {
                     "kind": "p8-paste-result",
                     "result": result.as_ref().map(|()| "queued").map_err(ToString::to_string),
                 }));
-                this.terminal.live.status = match result {
-                    Ok(()) => "Paste queued".into(),
-                    Err(error) => message(error),
-                };
+                match result {
+                    Ok(()) if !this.terminal.link.current(generation) => {}
+                    Ok(()) => this.terminal.live.status = "Paste queued".into(),
+                    Err(error) => {
+                        let why = message(error);
+                        this.terminal.live.status.clone_from(&why);
+                        this.show_unsent(why);
+                    }
+                }
                 cx.notify();
             })
             .ok();
@@ -294,6 +306,10 @@ impl Smoke {
         cx: &mut Context<Self>,
     ) {
         self.input_port.pastes.uploads.remove(&done);
+        if !self.input_port.core.holds_paste(done) {
+            // Its terminal went away, and the person was told then.
+            return;
+        }
         match result {
             Ok(()) => {
                 self.terminal.live.status = "Paste queued".into();

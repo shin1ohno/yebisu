@@ -451,7 +451,7 @@ pub(super) fn wait_for_terminal(view: &gpui::Entity<Smoke>, cx: &mut VisualTestC
     while !view.update(cx, |app, cx| {
         app.poll_terminal(cx);
         app.sync_input(None, cx);
-        app.terminal.at_size() && !app.row_tabs().is_empty()
+        app.typing_is_live() && !app.row_tabs().is_empty()
     }) {
         assert!(
             Instant::now() < deadline,

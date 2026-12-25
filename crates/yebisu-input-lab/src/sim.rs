@@ -211,8 +211,6 @@ impl<M: Machine> Sim<M> {
                 self.take(out, events, faults);
             }
             Step::SoftReturn | Step::SoftDelete => {
-                // With marked text the input source uses the key up.
-                self.latched &= !self.uikit.marked.is_empty();
                 let job = if step == Step::SoftReturn {
                     Job::Return
                 } else {
@@ -228,8 +226,8 @@ impl<M: Machine> Sim<M> {
             }
             Step::BandEscape => {
                 if self.uikit.marked.is_empty() {
-                    self.latched = false;
-                    self.expect_key("escape", cursor);
+                    let control = std::mem::take(&mut self.latched);
+                    self.expect_key("escape", cursor, control);
                     let out = self.input.band_key(&self.app, &stroke(Key::Escape, ' '));
                     self.take(out, events, faults);
                     self.closed_by_key("escape", cursor);
@@ -337,7 +335,9 @@ impl<M: Machine> Sim<M> {
                 });
             }
             Step::TapClose => {
-                app.open.pop();
+                if let Some(open) = app.open.pop() {
+                    self.ghost.closed(open.surface);
+                }
             }
             Step::Menu => app.menu = true,
             Step::MenuGone => app.menu = false,
@@ -428,6 +428,7 @@ impl<M: Machine> Sim<M> {
                     let open = &mut self.app.open;
                     if let Some(at) = open.iter().rposition(|open| open.surface == surface) {
                         open.remove(at);
+                        self.ghost.closed(surface);
                     }
                 }
                 Out::Replace { held_keys } => {
@@ -494,9 +495,9 @@ impl<M: Machine> Sim<M> {
     }
 
     /// A key for the terminal is expected to arrive there.
-    fn expect_key(&mut self, key: &'static str, cursor: Option<Spot>) {
+    fn expect_key(&mut self, key: &'static str, cursor: Option<Spot>, control: bool) {
         if matches!(cursor, Some(Spot::Terminal(_) | Spot::Switch(_))) {
-            self.ghost.typed(What::Key(key), cursor);
+            self.ghost.typed_with(What::Key(key), cursor, control);
         }
     }
 
@@ -538,19 +539,19 @@ impl<M: Machine> Sim<M> {
             Key::Accent => {}
             // With marked text these are the input source's; it uses them up.
             Key::Return | Key::Escape | Key::Delete | Key::Arrow if app_marked => {}
-            Key::Return => self.expect_key("enter", cursor),
-            Key::Escape => self.expect_key("escape", cursor),
-            Key::Delete => self.expect_key("backspace", cursor),
-            Key::Arrow => self.expect_key("left", cursor),
+            Key::Return => self.expect_key("enter", cursor, control),
+            Key::Escape => self.expect_key("escape", cursor, control),
+            Key::Delete => self.expect_key("backspace", cursor, control),
+            Key::Arrow => self.expect_key("left", cursor, control),
             Key::Interrupt => {
                 if !waits {
                     self.interrupt();
                 }
-                self.expect_key("c", cursor);
+                self.expect_key("c", cursor, true);
             }
             // While a composition is open it is the input source's.
             Key::Control if app_marked && !waits => {}
-            Key::Control => self.expect_key("e", cursor),
+            Key::Control => self.expect_key("e", cursor, true),
             Key::Paste => self.ghost.paste_key(cursor),
             Key::Open(_) => {}
         }
@@ -568,6 +569,7 @@ impl<M: Machine> Sim<M> {
                     out = asks;
                     first
                 }));
+        self.uikit.accented |= key == Key::Accent;
         // The press is down before the app hears of it.
         self.uikit.repeating = Some(key);
         self.uikit.down.push(Down {
@@ -675,7 +677,8 @@ impl<M: Machine> Sim<M> {
                     self.ghost
                         .typed_with(What::Char(down.char), cursor, down.control);
                 } else if expected && self.key_repeats(down.key) {
-                    self.expect_key(crate::ghost::name(&stroke.key), cursor);
+                    let control = down.control || stroke.mods.has(Mods::CONTROL);
+                    self.expect_key(crate::ghost::name(&stroke.key), cursor, control);
                 }
                 let (_, out) = self.input.key_down(&self.app, &stroke, true);
                 self.take(out, events, faults);
@@ -712,7 +715,10 @@ impl<M: Machine> Sim<M> {
         let cursor = self.app.cursor();
         let composing = !self.uikit.marked.is_empty();
         let out = match job {
-            Job::Marker => self.input.quiet(&self.app),
+            Job::Marker => {
+                self.uikit.accented = false;
+                self.input.quiet(&self.app)
+            }
             Job::Chord(key) => {
                 let app_marked = !self.input.marked(&self.app).is_empty();
                 let used = key == Key::Control && app_marked;
@@ -751,8 +757,8 @@ impl<M: Machine> Sim<M> {
             }
             Job::Return => {
                 // A lone control character is a key (herdr-uikit editing.rs).
-                self.latched = false;
-                self.expect_key("enter", cursor);
+                let control = std::mem::take(&mut self.latched);
+                self.expect_key("enter", cursor, control);
                 self.tap(Key::Return)
             }
             Job::Escape if composing => {
@@ -785,8 +791,8 @@ impl<M: Machine> Sim<M> {
             }
             Job::Delete => {
                 *deleted = true;
-                self.latched = false;
-                self.expect_key("backspace", cursor);
+                let control = std::mem::take(&mut self.latched);
+                self.expect_key("backspace", cursor, control);
                 self.tap(Key::Delete)
             }
         };

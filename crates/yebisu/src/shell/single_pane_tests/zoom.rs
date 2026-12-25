@@ -40,7 +40,6 @@ fn herdr1_zoom_waits_while_input_would_be_discarded(cx: &mut TestAppContext) {
             assert!(this.toggle_palette(window, cx).is_ok());
             this.enforce_herdr1(400.0);
             this.close_palette(window, cx);
-            this.controlled_text_retirement();
             this.handoff.select_mode = true;
             this.enforce_herdr1(400.0);
             this.handoff.select_mode = false;

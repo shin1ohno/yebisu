@@ -1,4 +1,3 @@
-#![cfg(any())] // PORTING: not adapted to the input port yet
 use super::*;
 use crate::core::{Command, Session};
 use gpui::AppContext;
@@ -66,8 +65,6 @@ fn queue_full_and_dropped_reply_release_ui_slot(cx: &mut TestAppContext) {
         });
         clipboard(cx, false);
         admit(&view, cx, true);
-        key(&view, cx, "discard");
-        assert_eq!(view.update(cx, |this, _| this.handoff.held.len()), 1);
         if full {
             wait(&view, cx, |this| this.input_port.pastes.running == 0);
             assert!(matches!(
@@ -96,10 +93,7 @@ fn queue_full_and_dropped_reply_release_ui_slot(cx: &mut TestAppContext) {
         }
         assert!(probe.lock().puts.is_empty());
         assert!(inputs(&probe).is_empty());
-        view.update(cx, |this, _| {
-            this.terminal.core = old;
-            assert!(this.handoff.held.is_empty());
-        });
+        view.update(cx, |this, _| this.terminal.core = old);
         admit(&view, cx, true);
         wait(&view, cx, |this| {
             this.input_port.pastes.running == 0 && probe.lock().inputs.len() == 1
@@ -136,7 +130,7 @@ fn timeout_branches_distinguish_unsent_written_and_partial_final_write(cx: &mut 
         clipboard(cx, false);
         admit(&view, cx, true);
         key(&view, cx, "held");
-        assert_eq!(view.update(cx, |this, _| this.handoff.held.len()), 1);
+        assert!(view.update(cx, |this, _| this.typing_waits()));
         if mode == 0 {
             wait(&view, cx, |_| probe.lock().puts.len() == 1);
         } else {
@@ -161,12 +155,7 @@ fn timeout_branches_distinguish_unsent_written_and_partial_final_write(cx: &mut 
             };
             wait(&view, cx, |this| {
                 (mode < 3 || control.writing.reached.load(Ordering::Acquire))
-                    && this
-                        .handoff
-                        .core_ticket
-                        .as_ref()
-                        .and_then(|ticket| ticket.delivery())
-                        == Some(delivery)
+                    && this.input_port.pastes.delivery() == Some(delivery)
                     && hooks.notification.reached.load(Ordering::Acquire)
             });
         }
@@ -197,13 +186,15 @@ fn timeout_branches_distinguish_unsent_written_and_partial_final_write(cx: &mut 
                 ],
                 "mode {mode}"
             );
-        } else {
-            assert!(inputs(&probe).is_empty());
-            assert!(view.update(cx, |this, _| this.handoff.held.is_empty()));
-        }
-        if mode == 3 {
+        } else if mode == 3 {
+            // Half of the path is written: the connection ends.
             wait(&view, cx, |_| probe.eof.load(Ordering::Acquire));
+            assert!(inputs(&probe).is_empty());
+        } else {
+            wait(&view, cx, |_| probe.lock().inputs.len() == 1);
+            assert_eq!(inputs(&probe), [b"held".to_vec()], "mode {mode}");
         }
+        assert!(!view.update(cx, |this, _| this.typing_waits()));
     }
 }
 
@@ -280,7 +271,7 @@ fn rpc_timeout_discards_late_success_and_allows_next_image(cx: &mut TestAppConte
     connect(&view, cx, probe.clone(), Control::default(), "rpc-timeout");
     clipboard(cx, false);
     admit(&view, cx, true);
-    key(&view, cx, "discard");
+    key(&view, cx, "kept");
     wait(&view, cx, |_| probe.lock().puts.len() == 1);
     let deadline = Instant::now() + Duration::from_secs(16);
     wait(&view, cx, |this| {
@@ -288,21 +279,24 @@ fn rpc_timeout_discards_late_success_and_allows_next_image(cx: &mut TestAppConte
         this.input_port.pastes.running == 0
     });
     assert_eq!(
-        view.read_with(cx, |this, _| this.terminal.live.status.clone()),
+        view.read_with(cx, |this, _| this.terminal_status()),
         "Paste failed: host did not answer"
     );
-    assert!(inputs(&probe).is_empty());
+    wait(&view, cx, |_| probe.lock().inputs.len() == 1);
     release(&probe, 0);
     wait(&view, cx, |_| {
         probe.replies_written.load(Ordering::Acquire) == 1
     });
     admit(&view, cx, true);
     wait(&view, cx, |this| {
-        this.input_port.pastes.running == 0 && probe.lock().inputs.len() == 1
+        this.input_port.pastes.running == 0 && probe.lock().inputs.len() == 2
     });
     assert_eq!(
         inputs(&probe),
-        [b"/state\\ with\\ space/paste-1.png".to_vec()]
+        [
+            b"kept".to_vec(),
+            b"/state\\ with\\ space/paste-1.png".to_vec()
+        ]
     );
 }
 
@@ -348,7 +342,7 @@ fn real_socket_write_timeout_closes_connection_and_new_session_can_paste(cx: &mu
     assert!(inputs(&probe).is_empty());
     assert!(probe.lock().puts.is_empty());
     view.update(cx, |this, cx| {
-        assert!(this.handoff.held.is_empty());
+        assert!(!this.typing_waits());
         assert!(!this.terminal.live.connected);
         let reads = this.input_port.pastes.clipboard_reads;
         this.start_paste(true, cx);

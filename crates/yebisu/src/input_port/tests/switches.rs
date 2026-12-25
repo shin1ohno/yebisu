@@ -1,0 +1,147 @@
+//! What is typed while the person switches to another pane, host or space.
+use super::support::{Desk, terminal, terminal_on, texts};
+use crate::{app::Smoke, mock_peer, observation::Observation};
+use gpui::{EntityInputHandler as _, TestAppContext};
+use std::sync::mpsc::{self, Sender};
+
+/// A terminal whose peer answers a switch before it shows the result, and
+/// shows it only on `release`.
+fn slow_host(cx: &mut TestAppContext) -> (Desk<'_>, Sender<()>) {
+    let (client, wire, release) =
+        mock_peer::connect_response_first().unwrap_or_else(|e| panic!("peer: {e}"));
+    (terminal_on(cx, client, wire), release)
+}
+
+fn answered(desk: &mut Desk<'_>, release: &Sender<()>) {
+    release.send(()).unwrap_or_else(|e| panic!("release: {e}"));
+    desk.until("the other pane", |this| {
+        let snapshot = this.terminal.live.snapshot.as_ref();
+        this.terminal.navigating.is_none()
+            && this.typing_is_live()
+            && snapshot.is_some_and(|s| s.focused_pane_id.as_deref() == Some("w2:p2"))
+    });
+}
+
+#[gpui::test]
+fn keys_typed_during_a_switch_arrive_in_the_terminal_it_shows(cx: &mut TestAppContext) {
+    let (mut desk, release) = slow_host(cx);
+    desk.press("a");
+    desk.switch_to("w2:p2");
+    desk.press("ctrl-b");
+    desk.insert("p");
+    // The reply alone shows nothing yet.
+    desk.until("the reply", |this| {
+        this.terminal
+            .link
+            .inbox
+            .lock()
+            .is_ok_and(|live| live.completed_request.is_some())
+    });
+    desk.press("q");
+    assert!(desk.update(|this, _, _| this.typing_waits()));
+    answered(&mut desk, &release);
+    desk.press("ctrl-a");
+    desk.press("left");
+    assert_eq!(
+        desk.received(),
+        [
+            "w1:p1:a",
+            "w2:p2:ctrl-b",
+            "w2:p2:p",
+            "w2:p2:q",
+            "w2:p2:ctrl-a",
+            "w2:p2:Left"
+        ]
+    );
+    assert_eq!(desk.notice(), None);
+}
+
+#[gpui::test]
+fn a_composition_goes_where_it_was_begun(cx: &mut TestAppContext) {
+    // Begun before the switch.
+    let (mut desk, release) = slow_host(cx);
+    desk.mark("まえ");
+    desk.switch_to("w2:p2");
+    desk.insert("まえ"); // UIKit ends it
+    answered(&mut desk, &release);
+    desk.press("a");
+    assert_eq!(desk.received(), ["w1:p1:まえ", "w2:p2:a"]);
+    desk.view
+        .update(desk.cx, |this, _| this.terminal.link.pause());
+
+    // Begun while the host has not answered: it goes on over the answer.
+    let (mut desk, release) = slow_host(cx);
+    desk.switch_to("w2:p2");
+    desk.mark("あ");
+    answered(&mut desk, &release);
+    assert_eq!(desk.update(|this, _, _| this.composed().to_owned()), "あ");
+    desk.mark("あと");
+    desk.insert("後");
+    assert_eq!(desk.received(), ["w2:p2:後"]);
+}
+
+#[gpui::test]
+fn each_host_gets_what_was_typed_for_it(cx: &mut TestAppContext) {
+    let mut desk = terminal(cx);
+    desk.mark("のこり");
+    desk.update(|this, window, cx| {
+        this.select_host("other-host");
+        this.replace_text_in_range(None, "のこり", window, cx); // UIKit ends it
+    });
+    desk.press("n"); // for the host that is on its way
+    assert_eq!(desk.notice(), None);
+    let (client, left) = desk.next_peer_keeping_the_old();
+    desk.install(client);
+    desk.until("the other host", Smoke::typing_is_live);
+    desk.press("ctrl-a");
+    assert_eq!(desk.received(), ["w1:p1:n", "w1:p1:ctrl-a"]);
+    assert_eq!(texts(&left), ["のこり"], "the host that was left");
+}
+
+#[gpui::test]
+fn a_switch_asks_for_the_keyboard_once(cx: &mut TestAppContext) {
+    let (mut desk, release) = slow_host(cx);
+    let (records, recorded) = mpsc::sync_channel(4096);
+    desk.view.update(desk.cx, |this, _| {
+        this.observation = Observation::injected(records);
+    });
+    desk.switch_to("w2:p2");
+    // The tap on the row put the keyboard away.
+    desk.cx.update(|window, cx| {
+        window.dismiss_virtual_keyboard();
+        window.blur(cx);
+    });
+    assert!(desk.accepts(), "typing has a place all the time");
+    answered(&mut desk, &release);
+    assert!(desk.accepts());
+    let requests: Vec<_> = recorded
+        .try_iter()
+        .filter(|record| record["kind"] == "keyboard-request")
+        .map(|record| record["reason"].clone())
+        .collect();
+    assert_eq!(requests, ["switch-restore"]);
+    desk.press("a");
+    assert_eq!(desk.received(), ["w2:p2:a"]);
+}
+
+#[gpui::test]
+fn a_palette_opened_during_a_switch_gives_the_keys_back(cx: &mut TestAppContext) {
+    let (mut desk, release) = slow_host(cx);
+    desk.switch_to("w2:p2");
+    desk.update(|this, window, cx| {
+        assert!(this.toggle_palette(window, cx).is_ok());
+    });
+    assert!(!desk.update(|this, _, _| this.terminal_has_keys()));
+    desk.press("x"); // the palette's
+    answered_under_a_surface(&mut desk, &release);
+    desk.update(|this, window, cx| this.close_palette(window, cx));
+    desk.press("a");
+    assert_eq!(desk.received(), ["w2:p2:a"]);
+}
+
+fn answered_under_a_surface(desk: &mut Desk<'_>, release: &Sender<()>) {
+    release.send(()).unwrap_or_else(|e| panic!("release: {e}"));
+    desk.until("the other pane", |this: &Smoke| {
+        this.terminal.navigating.is_none()
+    });
+}

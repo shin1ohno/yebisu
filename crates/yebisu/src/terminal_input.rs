@@ -63,3 +63,7 @@ impl TerminalView {
             })
     }
 }
+
+#[cfg(test)]
+#[path = "terminal_input_tests.rs"]
+mod tests;

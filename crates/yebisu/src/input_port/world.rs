@@ -114,7 +114,9 @@ impl Smoke {
                 option_is_alt: options.option_alt,
                 command_is_control: options.command_control,
                 report_all: self.terminal.live.keyboard_report_all,
-                text_is_late: self.on_mac,
+                // Everywhere: UIKit types a press from its own task queue, on
+                // an iPad too (recordings F1 to F3).
+                text_is_late: true,
             },
         }
     }

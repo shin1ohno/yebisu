@@ -169,11 +169,7 @@ fn the_bars_command_latch_runs_the_shortcut_a_hardware_chord_runs(cx: &mut TestA
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
     wait_for_terminal(&view, cx);
-    view.update(cx, |app, _| {
-        if app.terminal.input.requires_gesture() {
-            app.controlled_text_retirement();
-        }
-    });
+    view.update(cx, |app, _| if app.terminal.input.requires_gesture() {});
     cx.run_until_parked();
     cx.update(|window, cx| {
         view.read_with(cx, |app, _| {
@@ -187,7 +183,7 @@ fn the_bars_command_latch_runs_the_shortcut_a_hardware_chord_runs(cx: &mut TestA
                 "palette still open after Escape"
             );
             assert!(
-                app.terminal.at_size(),
+                app.typing_is_live(),
                 "terminal destination unavailable after palette close"
             );
         });

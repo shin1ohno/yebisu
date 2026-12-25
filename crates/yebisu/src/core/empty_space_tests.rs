@@ -1,4 +1,3 @@
-#![cfg(any())] // PORTING: not adapted to the input port yet
 //! A Herdr 2 space whose last tab closes goes away with its server, against
 //! real herdr-core servers: a private fleet of one server per space (`default`
 //! and named spaces), each started and ended only by the test, stopped through

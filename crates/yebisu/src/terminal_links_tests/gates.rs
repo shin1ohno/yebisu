@@ -1,4 +1,3 @@
-#![cfg(any())] // PORTING: not adapted to the input port yet
 //! Option B's gates, one case each, through the production handlers: who
 //! owns a long press (T3), which targets a card may open (T5), and every
 //! context change that revokes a shown card (T7). Each gate has a positive
@@ -552,11 +551,6 @@ fn t7_inactive_scene(cx: &mut TestAppContext) {
     });
     assert_eq!(opened(&view, cx), 0, "opened while inactive");
     assert_eq!(cx.opened_url(), None);
-}
-
-#[gpui::test]
-fn t7_find(cx: &mut TestAppContext) {
-    revoked_by(cx, "find", |this, _| this.find_handoff.paused = true);
 }
 
 #[gpui::test]

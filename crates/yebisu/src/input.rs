@@ -55,3 +55,7 @@ impl Input {
                 .count();
     }
 }
+
+#[cfg(test)]
+#[path = "input_tests.rs"]
+mod tests;

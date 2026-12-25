@@ -1,4 +1,3 @@
-#![cfg(any())] // PORTING: not adapted to the input port yet
 use crate::{app::Smoke, core::Command, shell::HerdrKind, terminal_input::destination};
 use gpui::{
     Entity, KeyDownEvent, Keystroke, Modifiers, TestAppContext, VisualTestContext, px, size,
@@ -44,7 +43,6 @@ fn try_terminal_input(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
             // Exercise a terminal callback even if a focus change races the chooser.
             this.input_port.focus.focus(window, cx);
             this.terminal.size = None;
-            this.terminal.input.fresh_gesture();
             this.input_key_down(
                 &KeyDownEvent {
                     keystroke: Keystroke::parse("up")
@@ -59,7 +57,6 @@ fn try_terminal_input(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
             let reads = this.input_port.pastes.clipboard_reads;
             this.start_paste(false, cx);
             assert_eq!(this.input_port.pastes.clipboard_reads, reads);
-            this.flush_terminal();
         });
     });
 }

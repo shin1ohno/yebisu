@@ -1,4 +1,3 @@
-#![cfg(any())] // PORTING: not adapted to the input port yet
 //! App zoom: the keys, the steps, the window's limit and the terminal's size.
 //! `Screen` does herdr-uikit's part: it puts the scale the last frame asked
 //! for in force and gives GPUI a window that much smaller.
@@ -96,7 +95,7 @@ fn received(view: &Entity<Smoke>, cx: &mut VisualTestContext, wire: &Wire) -> St
             this.poll_terminal(cx);
             this.terminal.size = None;
             this.sync_input(None, cx);
-            this.terminal.at_size()
+            this.typing_is_live()
         })
     }) {
         assert!(Instant::now() < deadline, "terminal input is not ready");
@@ -282,15 +281,12 @@ fn a_zoom_key_cancels_a_waiting_prefix(cx: &mut TestAppContext) {
 fn a_composition_takes_the_key_but_keeps_the_size(cx: &mut TestAppContext) {
     let (view, cx, wire) = connected(cx, false);
     received(&view, cx, &wire);
-    view.update(cx, |this, _| {
-        this.terminal.input.composition.text = "か".into();
-        this.terminal.input.composition.marked = Some(0..1);
-    });
+    view.update(cx, |this, cx| this.compose("か", cx));
     press(cx, "cmd-=");
     assert_eq!(shown(&view, cx), 100);
-    view.update(cx, |this, _| {
-        assert_eq!(this.terminal.input.composition.text, "か");
-        this.terminal.input.composition = Default::default();
+    view.update(cx, |this, cx| {
+        assert_eq!(this.composed(), "か");
+        this.compose("", cx);
     });
     assert_eq!(received(&view, cx, &wire), "");
     press(cx, "cmd-=");

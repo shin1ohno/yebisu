@@ -206,6 +206,53 @@ fn the_tab_left_still_takes_what_follows_the_switch() {
     assert_eq!(rig.received(5)[4], ("t1".into(), "back".into()));
 }
 
+/// An image takes a while to upload. The tab it was pasted into stays
+/// attached for it, and its path is typed there and nowhere else.
+#[test]
+fn a_paste_follows_its_terminal_after_a_switch() {
+    let rig = Rig::start();
+    rig.probe.lock().replies.push_back(None);
+    let ticket = crate::handoff_ticket::PasteTicket::new(1);
+    let (reply, outcome) = mpsc::sync_channel(1);
+    rig.send(Command::PutImage {
+        destination: at("t1"),
+        ticket: ticket.clone(),
+        bytes: b"png".to_vec(),
+        reply,
+    });
+    let new = rig.ask(Command::NewTab);
+    rig.answered(new);
+    until("the upload", || rig.probe.lock().puts.len() == 1);
+    // Longer than a tab without a paste stays.
+    std::thread::sleep(Duration::from_millis(3500));
+    rig.probe
+        .lock()
+        .releases
+        .push((0, serde_json::json!({"path": "/tmp/paste.png", "bytes": 3})));
+    let outcome = outcome
+        .recv_timeout(BOUND)
+        .unwrap_or_else(|e| panic!("outcome: {e}"));
+    assert!(outcome.result.is_ok(), "{:?}", outcome.result);
+    assert_eq!(rig.received(1), pairs(&[("t1", "/tmp/paste.png")]));
+    rig.until("the tab left to go", |core| {
+        core.attached.as_deref().is_some_and(|all| all == &["t2"])
+    });
+
+    // Its terminal gone, a paste says so and goes nowhere.
+    let (reply, outcome) = mpsc::sync_channel(1);
+    rig.send(Command::PutImage {
+        destination: at("t1"),
+        ticket: crate::handoff_ticket::PasteTicket::new(2),
+        bytes: b"png".to_vec(),
+        reply,
+    });
+    let outcome = outcome
+        .recv_timeout(BOUND)
+        .unwrap_or_else(|e| panic!("outcome: {e}"));
+    assert!(outcome.result.is_err());
+    assert_eq!(rig.received(1).len(), 1);
+}
+
 /// The promise: input for one connection, boot or terminal never reaches
 /// another.
 #[test]

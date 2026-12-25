@@ -1,4 +1,3 @@
-#![cfg(any())] // PORTING: not adapted to the input port yet
 //! Real GPUI event adapters and private-peer receipts for P8 review D1/D2.
 use crate::{app::Smoke, handoff::Selection, mock_peer};
 use gpui::{
@@ -105,7 +104,7 @@ fn clipboard_shortcuts_honor_all_command_priority_combinations(cx: &mut TestAppC
                 let deadline = Instant::now() + Duration::from_secs(5);
                 loop {
                     cx.run_until_parked();
-                    if view.update(cx, |this, _| !this.handoff.preparing) {
+                    if view.update(cx, |this, _| this.input_port.pastes.running == 0) {
                         break;
                     }
                     assert!(Instant::now() < deadline, "paste timeout");
@@ -283,8 +282,8 @@ fn outside_release_ends_drag_and_copies_once_before_buttonless_move(cx: &mut Tes
 }
 
 #[gpui::test]
-fn cancelled_paste_completion_notifies_with_quiet_peer(cx: &mut TestAppContext) {
-    use std::{cell::Cell, future::poll_fn, rc::Rc, sync::Mutex, task::Poll};
+fn a_finished_paste_notifies_with_a_quiet_peer(cx: &mut TestAppContext) {
+    use std::{cell::Cell, rc::Rc};
     let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
     let (client, receipts) = mock_peer::connect_quiet().unwrap_or_else(|e| panic!("peer: {e}"));
     view.update(cx, |this, _| {
@@ -297,47 +296,24 @@ fn cancelled_paste_completion_notifies_with_quiet_peer(cx: &mut TestAppContext) 
     loop {
         if view.update(cx, |this, cx| {
             this.poll_terminal(cx);
-            this.terminal.live.surface.is_some()
+            this.typing_is_live()
         }) {
             break;
         }
         assert!(Instant::now() < deadline, "reader timeout");
         std::thread::sleep(Duration::from_millis(5));
     }
-    // A test-only future holds the real completion, without blocking the UI or
-    // relying on image size, scheduler timing, periodic smoke notify or peer output.
-    let gate = Arc::new(Mutex::new((false, None::<std::task::Waker>)));
-    let worker_gate = gate.clone();
-    let task = cx.background_executor.spawn(poll_fn(move |cx| {
-        let mut gate = worker_gate.lock().unwrap_or_else(|e| e.into_inner());
-        if gate.0 {
-            Poll::Ready(())
-        } else {
-            gate.1 = Some(cx.waker().clone());
-            Poll::Pending
-        }
-    }));
-    cx.write_to_clipboard(ClipboardItem::new_string("cancelled-payload".into()));
+    let (gate, control) = crate::handoff::AsyncPublicationGate::new();
+    cx.write_to_clipboard(ClipboardItem::new_string("payload".into()));
     cx.update(|window, cx| {
         view.update(cx, |this, cx| {
             this.input_port.focus.focus(window, cx);
             this.terminal.size = None;
-            this.input_port.pastes.completion_gate = Some(task);
+            this.input_port.pastes.publication_gate = Some(gate);
             this.start_paste(false, cx);
             assert_eq!(this.input_port.pastes.running, 1);
-            let destination = this
-                .handoff
-                .stamp
-                .as_ref()
-                .unwrap_or_else(|| panic!("paste stamp"))
-                .destination
-                .clone();
-            this.handoff.hold(crate::terminal_input::GeneratedInput {
-                destination,
-                event: ClientPaneInputEvent::Paste("cancelled-tail".into()),
-            });
+            this.type_text("tail", cx);
             this.toggle_selection();
-            this.terminal.live.status = "selection after cancellation".into();
             cx.notify();
         });
     });
@@ -352,28 +328,16 @@ fn cancelled_paste_completion_notifies_with_quiet_peer(cx: &mut TestAppContext) 
     view.update(cx, |this, _| {
         assert!(!this.smoke_mode);
         assert_eq!(this.input_port.pastes.running, 1);
-        assert!(this.handoff.held.is_empty());
         assert!(
             this.terminal.link.take_update().is_none(),
             "peer must be quiet"
         );
     });
-    {
-        let mut gate = gate.lock().unwrap_or_else(|e| e.into_inner());
-        gate.0 = true;
-        if let Some(waker) = gate.1.take() {
-            waker.wake();
-        }
-    }
+    control.release();
     cx.run_until_parked();
     view.update(cx, |this, _| {
-        assert_eq!(
-            this.input_port.pastes.running, 0,
-            "real cancelled worker completed"
-        );
-        assert!(!this.handoff.preparing);
-        assert_eq!(this.terminal.live.status, "selection after cancellation");
-        assert!(this.handoff.held.is_empty());
+        assert_eq!(this.input_port.pastes.running, 0, "the worker ended");
+        assert_eq!(this.terminal.live.status, "Paste queued");
         assert!(this.terminal.link.take_update().is_none(), "no peer redraw");
         this.terminal
             .link
@@ -390,21 +354,29 @@ fn cancelled_paste_completion_notifies_with_quiet_peer(cx: &mut TestAppContext) 
     assert_eq!(
         notifications.get(),
         1,
-        "cancelled completion must invalidate native edit availability"
+        "the end of a paste must draw what the menus allow"
     );
-    loop {
+    let mut events = Vec::new();
+    while events.last() != Some(&ClientPaneInputEvent::Paste("barrier".into())) {
         let message = receipts
             .recv_timeout(Duration::from_secs(5))
             .unwrap_or_else(|e| panic!("wire: {e}"));
-        if let ClientMessage::ClientShellPaneInput { pane_id, events } = message {
+        if let ClientMessage::ClientShellPaneInput {
+            pane_id,
+            events: batch,
+        } = message
+        {
             assert_eq!(pane_id, "w1:p1");
-            assert_eq!(
-                events,
-                [ClientPaneInputEvent::Paste("barrier".into())],
-                "cancelled payload and held input must never replay"
-            );
-            break;
+            events.extend(batch);
         }
     }
+    assert_eq!(
+        events,
+        [
+            ClientPaneInputEvent::Paste("payload".into()),
+            ClientPaneInputEvent::TextCommit("tail".into()),
+            ClientPaneInputEvent::Paste("barrier".into())
+        ]
+    );
     view.update(cx, |this, _| this.terminal.link.pause());
 }
