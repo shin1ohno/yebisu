@@ -1,7 +1,7 @@
 //! An adopted publication's root view as the closed set of boxes this
 //! prototype draws. GPUI-free, so it is built on a background task.
 use super::{
-    Error, Result,
+    Error, Result, depth,
     tables::{ON_CLICK, ON_KEY_DOWN},
 };
 use yebisu_mod_wire as wire;
@@ -60,7 +60,8 @@ impl Scene {
     /// checked indices, cycles and limits.
     pub(crate) fn from_publish(publish: &wire::Publish) -> Result<Self> {
         let view = publish.views_full.first().ok_or(Error::NoView)?;
-        let nodes = view.nodes.iter().map(node).collect::<Result<Vec<_>>>()?;
+        let mut nodes = view.nodes.iter().map(node).collect::<Result<Vec<_>>>()?;
+        depth::flatten(&mut nodes, view.root);
         Ok(Self {
             generation: view.generation.0,
             pub_rev: publish.pub_rev.0,
