@@ -1,1 +1,351 @@
+//! The remote window in the app: whose keys they are, what the terminal behind
+//! it gets, and what the app's phases do to the link.
+use super::*;
+use crate::{
+    mock_peer,
+    remote_scene::tests::{
+        stage::{at, network},
+        support::{self, Host, Outcome, PATIENCE},
+    },
+    shell::footer::keys::KeyOwner,
+};
+use gpui::{
+    EntityInputHandler as _, Modifiers, ScrollDelta, ScrollEvent, TestAppContext,
+    VisualTestContext, point, px, size,
+};
+use sheprd_client::protocol::{ClientMessage, ClientPaneInputEvent};
+use std::{
+    cell::RefCell,
+    os::unix::net::UnixStream,
+    sync::mpsc,
+    time::{Duration, Instant},
+};
+use yebisu_scene_client::Status;
+use yebisu_scene_wire::{ClientControl, Notes};
 
+const HOST: &str = "sandbox";
+
+/// The app with a Herdr 1 terminal, and the end of a network for remote windows.
+struct App<'a> {
+    view: Entity<Smoke>,
+    cx: &'a mut VisualTestContext,
+    wire: mpsc::Receiver<ClientMessage>,
+    hosts: mpsc::Receiver<UnixStream>,
+}
+
+impl<'a> App<'a> {
+    fn new(cx: &'a mut TestAppContext) -> Outcome<Self> {
+        cx.executor().allow_parking();
+        let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+        cx.simulate_resize(size(px(1200.0), px(1000.0)));
+        cx.update(|window, _| window.activate_window());
+        let (client, wire) = mock_peer::connect_recorded(1)?;
+        let (dial, hosts) = network();
+        let dial = RefCell::new(Some(dial));
+        view.update(cx, |this, _| {
+            this.setup.hosts = vec![HOST.into()];
+            this.select_host(HOST);
+            let generation = this.terminal.link.reset();
+            this.terminal.link.install(generation, Ok(client));
+            this.terminal.open = true;
+            this.shell.remote_window.dial = Some(Box::new(move |host| {
+                assert_eq!(host, HOST);
+                dial.borrow_mut()
+                    .take()
+                    .unwrap_or_else(|| Box::new(|| Err(Fault::Unreachable)))
+            }));
+        });
+        let mut app = Self {
+            view,
+            cx,
+            wire,
+            hosts,
+        };
+        app.until("the terminal", |this| {
+            this.terminal.live.surface.is_some() && this.handoff.stamp.is_some()
+        })?;
+        Ok(app)
+    }
+
+    fn until(&mut self, what: &str, done: impl Fn(&Smoke) -> bool) -> Outcome {
+        let end = Instant::now() + PATIENCE;
+        loop {
+            self.cx.run_until_parked();
+            let ready = self.view.update(self.cx, |this, cx| {
+                this.poll_terminal(cx);
+                done(this)
+            });
+            if ready {
+                return Ok(());
+            }
+            if Instant::now() > end {
+                return Err(format!("never: {what}").into());
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    fn act<T>(&mut self, act: impl FnOnce(&mut Smoke, &mut Window, &mut Context<Smoke>) -> T) -> T {
+        let view = self.view.clone();
+        let done = self
+            .cx
+            .update(|window, cx| view.update(cx, |this, cx| act(this, window, cx)));
+        self.cx.run_until_parked();
+        done
+    }
+
+    fn open(&mut self) -> Outcome<Host> {
+        self.act(|this, window, cx| this.open_remote_window(HOST, window, cx));
+        let mut host = support::arrival(&self.hosts)?;
+        host.greet()?;
+        self.show(&mut host, 1)?;
+        Ok(host)
+    }
+
+    fn show(&mut self, host: &mut Host, shade: u8) -> Outcome {
+        host.wait_ready()?;
+        let viewport = host.encoder.as_ref().ok_or("no hello")?.viewport();
+        let picture = support::picture(1, viewport, shade, 4);
+        let bytes = host.encode(&picture, &Notes::default())?;
+        host.write(&bytes)?;
+        let surface = self.surface()?;
+        let end = Instant::now() + PATIENCE;
+        while surface.read_with(self.cx, |this, _| this.shade()) != Some(shade) {
+            if Instant::now() > end {
+                return Err("no picture".into());
+            }
+            self.cx.run_until_parked();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        Ok(())
+    }
+
+    fn surface(&mut self) -> Outcome<Entity<RemoteSurface>> {
+        let surface = self
+            .view
+            .read_with(self.cx, |this, _| this.remote_surface().cloned());
+        Ok(surface.ok_or("no remote window")?)
+    }
+
+    /// A key goes through GPUI's dispatch, and what it types through the input
+    /// handler that has the focus, as UIKit does it.
+    fn letter(&mut self, key: &str) {
+        self.act(|this, _, _| {
+            // The peer keeps its size, so a resize would hold the input.
+            this.terminal.size = None;
+            this.refresh_terminal_input();
+        });
+        self.cx.simulate_keystrokes(key);
+        self.act(|this, _, _| this.flush_terminal());
+    }
+
+    /// Everything the terminal's peer has got until now.
+    fn typed(&mut self) -> Vec<ClientPaneInputEvent> {
+        // The writer is another thread; its queue is short.
+        std::thread::sleep(Duration::from_millis(60));
+        let mut events = Vec::new();
+        while let Ok(message) = self.wire.try_recv() {
+            if let ClientMessage::ClientShellPaneInput { events: new, .. } = message {
+                events.extend(new);
+            }
+        }
+        events
+    }
+
+    fn phase(&mut self, phase: AppLifecyclePhase) {
+        self.act(|this, _, cx| this.lifecycle(phase, cx));
+    }
+}
+
+fn key_of(control: ClientControl) -> Outcome<String> {
+    match control {
+        ClientControl::KeyDown { key, .. } => Ok(key),
+        other => Err(format!("no key: {other:?}").into()),
+    }
+}
+
+#[test]
+fn the_terminal_hears_nothing_while_a_remote_window_is_open() -> Outcome {
+    let mut cx = TestAppContext::single();
+    let mut app = App::new(&mut cx)?;
+    app.letter("a");
+    assert!(
+        !app.typed().is_empty(),
+        "the terminal has the keys at first"
+    );
+
+    let mut host = app.open()?;
+    assert_eq!(
+        app.act(|this, _, _| (this.key_owner(), this.terminal_owns_text_input())),
+        (KeyOwner::RemoteWindow, false)
+    );
+    app.typed();
+    app.letter("b");
+    app.cx.simulate_keystrokes("ctrl-c enter");
+    app.cx
+        .simulate_click(at(200.0, 200.0), Modifiers::default());
+    app.cx.simulate_event(ScrollEvent {
+        position: at(200.0, 200.0),
+        delta: ScrollDelta::Lines(point(0.0, -3.0)),
+        ..ScrollEvent::default()
+    });
+    // A text that UIKit still had for the terminal.
+    app.act(|this, window, cx| this.replace_text_in_range(None, "late", window, cx));
+    assert_eq!(app.typed(), [], "not one of them");
+    assert_eq!(key_of(host.control()?)?, "b");
+
+    // Closed, the terminal has them again, without a tap.
+    app.act(|this, window, cx| this.close_remote_window(window, cx));
+    assert!(app.act(|this, window, _| this.terminal_focus.is_focused(window)));
+    assert_eq!(app.act(|this, _, _| this.key_owner()), KeyOwner::Terminal);
+    // The fence of the takeover opens with a fresh key press, as after a sheet.
+    app.cx.simulate_keystrokes("left");
+    app.letter("c");
+    let typed = app.typed();
+    assert!(
+        typed.contains(&ClientPaneInputEvent::TextCommit("c".into())),
+        "{typed:?}"
+    );
+    // The link has ended.
+    let end = loop {
+        if let Err(error) = host.next() {
+            break error.to_string();
+        }
+    };
+    assert_eq!(end, "the client left");
+    Ok(())
+}
+
+/// The way of a key to the terminal must not grow with this feature.
+#[test]
+fn typing_in_a_terminal_costs_nothing_while_no_remote_window_is_open() -> Outcome {
+    let mut cx = TestAppContext::single();
+    let mut app = App::new(&mut cx)?;
+    for _ in 0..30 {
+        app.letter("x");
+    }
+    assert!(!app.typed().is_empty());
+    let state = |this: &mut Smoke| {
+        let remote = &this.shell.remote_window;
+        (remote.work, remote.open.is_some())
+    };
+    assert_eq!(app.act(|this, _, _| state(this)), (0, false));
+    assert!(app.hosts.try_recv().is_err(), "nobody was dialled");
+    // The app's phases have nothing to do for it either.
+    app.phase(AppLifecyclePhase::Inactive);
+    app.phase(AppLifecyclePhase::Active);
+    assert_eq!(app.act(|this, _, _| state(this)), (0, false));
+    Ok(())
+}
+
+/// Programs in the terminal behind it go on printing.
+#[test]
+fn output_behind_the_window_does_not_paint_it_again() -> Outcome {
+    let mut cx = TestAppContext::single();
+    let mut app = App::new(&mut cx)?;
+    let mut host = app.open()?;
+    let surface = app.surface()?;
+    app.act(|_, _, cx| cx.notify());
+    let paints = |app: &mut App| surface.read_with(app.cx, |this, _| this.painted());
+    let before = paints(&mut app);
+    let frames = app.act(|this, _, _| this.shell.remote_window.work);
+    for _ in 0..10 {
+        app.act(|_, _, cx| cx.notify());
+    }
+    assert!(app.act(|this, _, _| this.shell.remote_window.work) >= frames + 10);
+    assert_eq!(paints(&mut app), before);
+    app.show(&mut host, 9)?;
+    assert_eq!(paints(&mut app), before + 1);
+    Ok(())
+}
+
+#[test]
+fn a_sheet_over_it_has_the_keys_and_gives_them_back() -> Outcome {
+    let mut cx = TestAppContext::single();
+    let mut app = App::new(&mut cx)?;
+    let mut host = app.open()?;
+    app.act(|this, window, cx| this.begin_settings_modal(window, cx));
+    app.cx.simulate_keystrokes("x");
+    app.act(|this, window, cx| this.end_settings_modal(window, cx));
+    app.cx.simulate_keystrokes("y");
+    assert_eq!(key_of(host.control()?)?, "y", "x was for the sheet");
+    Ok(())
+}
+
+/// Keys that yebisu takes elsewhere belong to the host's window here.
+#[test]
+fn zoom_and_settings_keys_go_to_the_host() -> Outcome {
+    let mut cx = TestAppContext::single();
+    let mut app = App::new(&mut cx)?;
+    let mut host = app.open()?;
+    for key in ["=", "-", ","] {
+        app.cx.simulate_keystrokes(&format!("cmd-{key}"));
+        let heard = loop {
+            if let control @ ClientControl::KeyDown { .. } = host.control()? {
+                break key_of(control)?;
+            }
+        };
+        assert_eq!(heard, key);
+    }
+    let (zoom, settings) = app.act(|this, _, _| (this.text_scale.in_force, this.settings_modal));
+    assert_eq!((zoom, settings), (1.0, false));
+    Ok(())
+}
+
+#[test]
+fn it_opens_only_over_the_terminal_and_only_for_a_saved_host() -> Outcome {
+    let mut cx = TestAppContext::single();
+    let mut app = App::new(&mut cx)?;
+    app.act(|this, window, cx| this.open_remote_window("somebody else", window, cx));
+    assert!(!app.act(|this, _, _| this.remote_window_open()));
+    app.act(|this, window, cx| {
+        this.begin_settings_modal(window, cx);
+        this.open_remote_window(HOST, window, cx);
+        assert!(!this.remote_window_open());
+        this.end_settings_modal(window, cx);
+    });
+    app.open()?;
+    let first = app.surface()?;
+    app.act(|this, window, cx| this.open_remote_window(HOST, window, cx));
+    assert_eq!(app.surface()?, first, "one at a time");
+    Ok(())
+}
+
+#[test]
+fn the_phases_of_the_app_reach_the_link() -> Outcome {
+    let mut cx = TestAppContext::single();
+    let mut app = App::new(&mut cx)?;
+    app.act(|this, _, _| {
+        this.on_mac = false;
+        this.grace.begin = crate::grace::seams::granted;
+        this.grace.now = crate::grace::seams::now;
+    });
+    let mut host = app.open()?;
+    // The system leaves the app some time, in which nobody looks.
+    app.phase(AppLifecyclePhase::Inactive);
+    app.phase(AppLifecyclePhase::Background);
+    assert_eq!(
+        host.control()?,
+        ClientControl::Visible { win: 1, on: false }
+    );
+    app.phase(AppLifecyclePhase::Foreground);
+    app.phase(AppLifecyclePhase::Active);
+    assert_eq!(host.control()?, ClientControl::Visible { win: 1, on: true });
+
+    app.phase(AppLifecyclePhase::Background);
+    app.cx.executor().advance_clock(crate::grace::GRACE);
+    app.cx.run_until_parked();
+    let surface = app.surface()?;
+    let status = |app: &mut App| surface.read_with(app.cx, |this, _| this.status());
+    let end = Instant::now() + PATIENCE;
+    while status(&mut app) != Status::Paused {
+        assert!(Instant::now() < end, "it was not paused");
+        app.cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    app.phase(AppLifecyclePhase::Foreground);
+    app.phase(AppLifecyclePhase::Active);
+    let mut host = support::arrival(&app.hosts)?;
+    host.greet()?;
+    app.show(&mut host, 4)
+}

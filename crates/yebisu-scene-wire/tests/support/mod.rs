@@ -4,6 +4,7 @@
 pub mod generate;
 pub mod raster;
 pub mod raw;
+pub mod record;
 pub mod recorded;
 
 use yebisu_scene_wire::{

@@ -80,7 +80,8 @@ impl Smoke {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.setup.hosts.iter().any(|saved| saved == host) {
+        let saved = self.setup.hosts.iter().any(|saved| saved == host);
+        if !saved || self.input_modal() {
             return;
         }
         let dial = match &self.shell.remote_window.dial {

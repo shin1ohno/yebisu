@@ -6,6 +6,10 @@
 #[path = "../../../yebisu-scene-wire/tests/support/recorded.rs"]
 pub mod recorded;
 
+/// Makes a recording of them that yebisu can play.
+#[path = "../../../yebisu-scene-wire/tests/support/record.rs"]
+pub mod record;
+
 use std::{
     collections::VecDeque,
     future::Future,

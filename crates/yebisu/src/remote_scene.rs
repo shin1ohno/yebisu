@@ -101,6 +101,8 @@ pub(crate) struct RemoteSurface {
     store: textures::Store,
     /// Operations of the last picture that could not be painted.
     omitted: usize,
+    /// How often the pictures were painted.
+    paints: u64,
 
     keys: Keys,
     /// Hardware keys the host believes to be down.
@@ -149,6 +151,7 @@ impl RemoteSurface {
             cursor: CursorStyle::default(),
             store: textures::Store::default(),
             omitted: 0,
+            paints: 0,
             keys: Keys::default(),
             down: Vec::new(),
             repeat: None,
@@ -410,6 +413,7 @@ impl RemoteSurface {
         self.store
             .next_picture(layers.iter().map(|shown| shown.epoch()).collect());
         self.omitted = 0;
+        self.paints += 1;
         for shown in layers {
             let place = Placement::new(&fit, shown.scene());
             let (scene, epoch) = (shown.scene(), shown.epoch());
@@ -448,6 +452,7 @@ impl RemoteSurface {
                 "frame": front.map(|shown| shown.frame().id),
                 "operations": front.map(|shown| shown.scene().ops.len()),
                 "omitted": self.omitted,
+                "paints": self.paints,
                 "textures": self.store.len(),
                 "texture_bytes": self.store.bytes(),
                 "paint_us": took.as_micros() as u64,
@@ -523,6 +528,24 @@ impl Render for RemoteSurface {
     }
 }
 
+/// What tests of the app ask.
+#[cfg(test)]
+impl RemoteSurface {
+    pub(crate) fn status(&self) -> Status {
+        self.status
+    }
+
+    pub(crate) fn painted(&self) -> u64 {
+        self.paints
+    }
+
+    /// Which of the stand-in host's pictures is live and in front.
+    pub(crate) fn shade(&self) -> Option<u8> {
+        let front = self.screen.front()?;
+        tests::support::shade(front)
+    }
+}
+
 /// Waits for the link's bell for as long as the surface and the link live.
 fn listen(bell: Doorbell, window: &Window, cx: &mut Context<RemoteSurface>) -> Task<()> {
     cx.spawn_in(window, async move |weak, cx| {
@@ -575,4 +598,4 @@ pub(crate) fn open_sized(
 
 #[cfg(test)]
 #[path = "remote_scene_tests/mod.rs"]
-mod tests;
+pub(crate) mod tests;

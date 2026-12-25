@@ -168,3 +168,7 @@ fn greet(recording: &Recording, epoch: u32, stream: &mut UnixStream) -> Result<(
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "replay_tests.rs"]
+mod tests;

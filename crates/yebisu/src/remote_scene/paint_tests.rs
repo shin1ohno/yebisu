@@ -3,7 +3,7 @@
 use super::*;
 use crate::remote_scene::tests::{
     easel::{Atlas, Easel, Sheet},
-    support::{Outcome, recorded},
+    support::{Outcome, record, recorded},
 };
 use gpui::{
     AnyWindowHandle, AppContext as _, HeadlessAppContext, IntoElement, NoopTextSystem,
@@ -208,6 +208,20 @@ fn recorded_frames_are_painted_as_they_were_sent() -> Outcome {
             // GPUI keeps colours as hue, saturation and lightness.
             assert!(most <= 1, "{name}, {at}: off by {most} at {spot:?}");
             assert_eq!(studio.omitted(), 0);
+            // What the Simulator's check compares its screenshots with.
+            let (width, height) = seen(scene);
+            let mut known = 0;
+            for (x, y, color) in record::probes(scene, 37) {
+                let (x, y) = (u32::from(x), u32::from(y));
+                if x < width && y < height {
+                    let [r, g, b, _] = painted.get_pixel(x, y).0;
+                    let near = |a: u8, b: u8| a.abs_diff(b) <= 1;
+                    let same = near(r, color.r) && near(g, color.g) && near(b, color.b);
+                    assert!(same, "{name}, {at}: {x}, {y} is no {color:?}");
+                    known += 1;
+                }
+            }
+            assert!(known > 100, "{known} points with a known colour");
         }
     }
     Ok(())
