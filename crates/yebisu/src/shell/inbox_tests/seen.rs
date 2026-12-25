@@ -15,12 +15,21 @@ fn viewed(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> usize {
     })
 }
 
+/// Waits until an agent counts as in front: the first frame after a resize
+/// comes from the peer, and none does while the frame and the list differ.
+fn wait_viewed(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
+    peer::wait(view, cx, "no agent is in front", |this| {
+        this.shell.inbox.note_window(true);
+        !this.viewed_agents().is_empty()
+    });
+}
+
 /// The drawer of a forced rail, then the window becomes compact.
 #[gpui::test]
 fn a_drawer_left_open_does_not_stop_reading_in_a_compact_window(cx: &mut TestAppContext) {
     let (view, _receipts, cx) = peer::terminal_at(cx, "A", 420.);
     tick(&view, cx);
-    assert!(viewed(&view, cx) > 0, "seen before");
+    wait_viewed(&view, cx);
     tap(cx, "rail-inbox");
     assert!(cx.debug_bounds("inbox-drawer").is_some());
     cx.simulate_resize(size(px(320.), px(1000.)));
@@ -29,7 +38,7 @@ fn a_drawer_left_open_does_not_stop_reading_in_a_compact_window(cx: &mut TestApp
         cx.debug_bounds("inbox-drawer").is_none(),
         "not drawn when compact"
     );
-    assert!(viewed(&view, cx) > 0, "the terminal is in front");
+    wait_viewed(&view, cx);
 }
 
 /// The compact drawer, then the window becomes wide.
@@ -40,7 +49,7 @@ fn a_compact_drawer_left_open_does_not_stop_reading_when_wide(cx: &mut TestAppCo
     tap(cx, "shell-compact-menu");
     cx.simulate_resize(size(px(1200.), px(1000.)));
     tick(&view, cx);
-    assert!(viewed(&view, cx) > 0);
+    wait_viewed(&view, cx);
 }
 
 /// Open in the row's menu shows the agent, as a tap on its row does.
