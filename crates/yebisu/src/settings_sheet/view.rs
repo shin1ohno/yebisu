@@ -720,6 +720,7 @@ impl Smoke {
         if let Some(line) = host.keys.line() {
             view = view.child(line.to_owned());
         }
+        view = view.children(self.new_key_notice());
         view = view.children(self.key_qa_label());
         let idle = !host.keys.busy();
         view = view

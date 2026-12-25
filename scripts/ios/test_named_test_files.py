@@ -292,6 +292,7 @@ HELPER_USERS = {
     "core_mock.rs": ["palette/tests/entry_points.rs", "palette/tests/support.rs", "shell/herdr2_frame/new_space_tests.rs"],
     "core_mock/agent_menu.rs": ["core_mock.rs"],
     "core_mock/doc.rs": ["core_mock.rs"],
+    "core_mock/faults.rs": ["core_mock.rs"],
     "core_mock/history.rs": ["core_mock.rs"],
     "core_mock/paste.rs": ["core_mock.rs", "palette/tests/support.rs"],
     "core_mock/records.rs": ["core_mock.rs"],

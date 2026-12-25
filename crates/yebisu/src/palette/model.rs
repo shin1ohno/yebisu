@@ -12,6 +12,8 @@ pub(super) enum BrowseRow {
 pub(crate) enum Selection {
     Command(Command),
     MissingTabs(u8),
+    /// The telnet tab the typed text names (`telnet.rs`).
+    Telnet,
 }
 
 fn browse_order(command: Command) -> Option<(u8, u8)> {

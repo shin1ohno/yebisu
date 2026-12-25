@@ -478,3 +478,87 @@ fn reconnect_dials_an_auto_connected_view_under_tap_reconnect(cx: &mut TestAppCo
     });
     assert_eq!(asked(&log), [TWO]);
 }
+
+/// iPadOS suspends the app soon after Background: a dial started then runs
+/// into a dying process. Every view waits for the return.
+#[gpui::test]
+fn issue_1834_nothing_is_dialed_between_background_and_the_return(cx: &mut TestAppContext) {
+    let (view, cx) = auto_connected(cx);
+    let (running, log) = answering(&["default"]);
+    let start = Instant::now();
+    view.update(cx, |this, cx| {
+        this.on_mac = false;
+        this.redial.enabled = true;
+        this.launch.running_probe = Some(running);
+        this.lifecycle(gpui::AppLifecyclePhase::Background, cx);
+        two_mut(this).core_test_backend = Some(mock_backend());
+        // Longer than every wait of the schedule together.
+        for second in 0..400 {
+            this.poll_core_redial_at(start + Duration::from_secs(second), cx);
+        }
+    });
+    cx.run_until_parked();
+    view.update(cx, |this, _| {
+        let two = two_mut(this);
+        assert!(two.core_test_backend.is_some(), "dialed in the background");
+        assert!(two.core.is_none());
+        assert_eq!(two.redial, crate::core_redial::Redial::default());
+    });
+    assert!(asked(&log).is_empty(), "a host was asked in the background");
+    view.update(cx, |this, cx| {
+        this.lifecycle(gpui::AppLifecyclePhase::Active, cx);
+    });
+    wait_until(&view, cx, "TWO reconnects", |this| {
+        hidden(this, TWO).is_some_and(|view| view.live.connected)
+    });
+}
+
+/// herdr-app#2076: a host set to take only a running Herdr 2 is never dialed
+/// by its shown or hidden view while the space's server does not answer.
+#[gpui::test]
+fn issue_2076_no_dial_starts_a_server_on_a_running_only_host(cx: &mut TestAppContext) {
+    const HOST: &str = "qa@running-only.invalid";
+    let root = std::env::temp_dir().join(format!("yebisu-only-dial-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    crate::core::running_only::set(&root, HOST, true).unwrap_or_else(|e| panic!("{e}"));
+    let (view, cx) = smoke(cx);
+    let mut connected = Vec::new();
+    for spaces in [&[][..], &["space-7"][..]] {
+        for hidden_view in [true, false] {
+            let (probe, log) = answering(spaces);
+            crate::core::running_only::fake::answer(HOST, root.clone(), probe);
+            view.update(cx, |this, cx| {
+                this.setup.hosts = vec![HOST.into()];
+                // The user opened it: the app itself asks nothing.
+                this.launch.running_probe = Some(never_asked());
+                let opened = TerminalView {
+                    core_test_backend: Some(mock_backend()),
+                    ..Default::default()
+                };
+                if hidden_view {
+                    this.board.hidden_core.insert(HOST.into(), opened);
+                    this.redial_hidden_core(HOST.into(), "space-7".into(), cx);
+                } else {
+                    this.board.hidden_core.clear();
+                    this.terminal = opened;
+                    let dialed = this.connect_named_core(HOST.into(), "space-7".into(), None, cx);
+                    assert!(dialed.is_ok());
+                }
+            });
+            // `Some(connected)` once the view says how its dial ended.
+            let ended = |this: &Smoke| {
+                let view = match hidden_view {
+                    true => hidden(this, HOST)?,
+                    false => &this.terminal,
+                };
+                let refused = view.live.status.contains("space-7 is not running");
+                (view.live.connected || refused).then_some(view.live.connected)
+            };
+            wait_until(&view, cx, "the dial ends", |this| ended(this).is_some());
+            assert_eq!(asked(&log), [HOST]);
+            connected.extend(view.read_with(cx, |this, _| ended(this)));
+        }
+    }
+    assert_eq!(connected, [false, false, true, true]);
+    let _ = std::fs::remove_dir_all(root);
+}

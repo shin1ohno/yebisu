@@ -10,7 +10,7 @@
 //! is dropped, and the guard joins it within `JOIN_BOUND`.
 use super::kin::Facts;
 use crate::{live::Live, shell::herdr2_frame::CoreStatus};
-use sheprd_core_client::wire::Terminal;
+use sheprd_core_client::wire::{Terminal, TerminalState};
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::{
@@ -19,7 +19,7 @@ use std::{
         mpsc,
     },
     thread::JoinHandle,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 /// How often the statuses are listed.
@@ -89,10 +89,11 @@ impl PollPlan {
                 let mailbox = mailbox.clone();
                 let own = own_names(&backend);
                 Some(Box::new(move || {
+                    let asked = Instant::now();
                     // A failed list only skips this poll; the worker's own
                     // reads end the connection when the link is gone.
                     let list = backend.core().list(false).ok()?;
-                    Some(mailbox.note(&list.terminals, (&own.0, &own.1)))
+                    Some(mailbox.note(asked, &list.terminals, (&own.0, &own.1)))
                 }))
             }
             #[cfg(test)]
@@ -104,7 +105,8 @@ impl PollPlan {
                 let mailbox = mailbox.clone();
                 let own = own_names(backend);
                 Some(Box::new(move || {
-                    Some(mailbox.note(&list()?, (&own.0, &own.1)))
+                    let asked = Instant::now();
+                    Some(mailbox.note(asked, &list()?, (&own.0, &own.1)))
                 }))
             }
         }
@@ -151,11 +153,26 @@ struct Listing {
     labels: BTreeMap<String, String>,
     /// The live terminals of the last list.
     live: BTreeSet<String>,
+    /// Those of them whose program was lost, and is started again.
+    lost: BTreeSet<String>,
+    /// When the list was asked for: it says nothing about a later moment.
+    asked: Option<Instant>,
     /// Terminals that ended, so closing them loses nothing: listed as ended,
     /// or of this machine, live in an earlier list of this connection and
     /// left out of a later one. Another machine's (`box/t7`) can be left out
     /// only because that machine does not answer.
     ended: BTreeSet<String>,
+}
+
+/// What a list says about one terminal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Seen {
+    /// It runs a program.
+    Live,
+    /// Kept, between a lost program and the shell that replaces it.
+    Restarting,
+    /// Finished, or not listed.
+    Gone,
 }
 
 /// The live terminals of a list, and those that ended before it.
@@ -169,7 +186,7 @@ impl Listing {
     fn lives(&mut self, terminals: &[Terminal]) {
         let live = terminals
             .iter()
-            .filter(|terminal| terminal.state == sheprd_core_client::wire::TerminalState::Live)
+            .filter(|terminal| terminal.state == TerminalState::Live)
             .map(|terminal| terminal.address.clone())
             .collect::<BTreeSet<_>>();
         let listed = terminals
@@ -212,6 +229,22 @@ impl StatusMailbox {
             }
         }
         changed
+    }
+
+    /// What the last list says about `address`, when that list was asked for
+    /// after `since`; an older one cannot tell.
+    pub(crate) fn seen_since(&self, address: &str, since: Instant) -> Option<Seen> {
+        let listing = self.listing.lock().unwrap_or_else(PoisonError::into_inner);
+        if listing.asked.is_none_or(|asked| asked <= since) {
+            return None;
+        }
+        Some(if !listing.live.contains(address) {
+            Seen::Gone
+        } else if listing.lost.contains(address) {
+            Seen::Restarting
+        } else {
+            Seen::Live
+        })
     }
 
     pub(crate) fn latest(&self) -> Option<Vec<CoreStatus>> {
@@ -288,9 +321,14 @@ impl StatusMailbox {
     /// Keeps what `terminals`, one list of the core whose id and name are
     /// `own`, says beside the statuses: which live terminals run a program
     /// or an agent (Close Space, #249), the process of each, the terminal
-    /// each viewer shows and what each one is (`kin.rs`). Returns their
-    /// statuses.
-    pub(crate) fn note(&self, terminals: &[Terminal], own: (&str, &str)) -> Vec<CoreStatus> {
+    /// each viewer shows and what each one is (`kin.rs`). `asked` is when the
+    /// list was asked for. Returns their statuses.
+    pub(crate) fn note(
+        &self,
+        asked: Instant,
+        terminals: &[Terminal],
+        own: (&str, &str),
+    ) -> Vec<CoreStatus> {
         *self.busy.lock().unwrap_or_else(PoisonError::into_inner) =
             Some(super::running::busy(terminals));
         let facts = Arc::new(super::kin::facts(terminals, own));
@@ -306,6 +344,13 @@ impl StatusMailbox {
             .map(|terminal| (terminal.address.clone(), super::worker::label(terminal)))
             .collect();
         listing.lives(terminals);
+        listing.lost = terminals
+            .iter()
+            .filter(|terminal| terminal.state == TerminalState::Live)
+            .filter(|terminal| terminal.pid.is_none() && terminal.reason.is_some())
+            .map(|terminal| terminal.address.clone())
+            .collect();
+        listing.asked = Some(asked);
         listing.serial += 1;
         if listing.facts != facts {
             self.described.store(true, Ordering::Release);

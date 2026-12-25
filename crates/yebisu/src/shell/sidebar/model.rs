@@ -10,6 +10,7 @@ use crate::{
     live::Live,
     shell::{
         HerdrKind,
+        herdr2_frame::machine_rows::MachineTerminal,
         sidebar_status::{SidebarStatus, from_agent_status},
     },
 };
@@ -27,6 +28,8 @@ pub(crate) const CAPTION_LIMIT: usize = 160;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum OfflineReason {
     NotConnected,
+    /// The host did not answer: off, blocked, or not on this network.
+    NoAnswer,
     HostKeyMismatch,
     SignInFailed,
     HerdrNotRunning,
@@ -37,6 +40,7 @@ impl OfflineReason {
     pub(crate) const fn label(self) -> &'static str {
         match self {
             Self::NotConnected => "Not connected",
+            Self::NoAnswer => "No answer",
             Self::HostKeyMismatch => "Host key mismatch",
             Self::SignInFailed => "Sign-in failed",
             Self::HerdrNotRunning => "Herdr not running",
@@ -56,7 +60,11 @@ pub(crate) enum HostLink {
 /// Maps a stop text to a fixed reason. The text only selects a label.
 pub(crate) fn offline_reason(text: &str) -> OfflineReason {
     let text = text.to_ascii_lowercase();
-    if text.contains("version mismatch") {
+    if text.starts_with("herdr-core on the host ") || text.starts_with("no herdr-core ") {
+        // `core::StartFailure`: its end is the host's own words, which choose
+        // no label, so it comes first.
+        OfflineReason::HerdrNotRunning
+    } else if text.contains("version mismatch") {
         OfflineReason::VersionMismatch
     } else if text.contains("host key") || text.contains("untrusted") {
         OfflineReason::HostKeyMismatch
@@ -64,6 +72,8 @@ pub(crate) fn offline_reason(text: &str) -> OfflineReason {
         || text.contains("permission denied")
         || text.contains("sign-in")
         || text.contains("sign in")
+        // "the host refused this device's key", "J refused this iPad's key".
+        || text.contains("refused this ")
     {
         OfflineReason::SignInFailed
     } else if text.contains("not running")
@@ -71,6 +81,8 @@ pub(crate) fn offline_reason(text: &str) -> OfflineReason {
         || text.contains("no such file")
     {
         OfflineReason::HerdrNotRunning
+    } else if crate::hosts::reach::no_answer(&text) {
+        OfflineReason::NoAnswer
     } else {
         OfflineReason::NotConnected
     }
@@ -245,6 +257,8 @@ pub(crate) struct HostEntry {
     pub(crate) agents: Vec<AgentLine>,
     /// Every terminal it listed, plain shells included (`terminals.rs`).
     pub(crate) terminals: Vec<HostTerminal>,
+    /// Plain terminals of machines this host's core added.
+    pub(crate) machine_terminals: Vec<MachineTerminal>,
 }
 
 impl HostEntry {
@@ -261,6 +275,7 @@ impl HostEntry {
             spaces: Vec::new(),
             agents: Vec::new(),
             terminals: Vec::new(),
+            machine_terminals: Vec::new(),
         }
     }
 

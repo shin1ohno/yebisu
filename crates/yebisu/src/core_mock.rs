@@ -1,6 +1,8 @@
 //! Private socketpair peer speaking the pinned core framing and hello protocol.
 pub(crate) mod agent_menu;
 pub(crate) mod doc;
+#[cfg(test)]
+pub(crate) mod faults;
 pub(crate) mod history;
 pub(crate) mod paste;
 #[cfg(test)]
@@ -32,6 +34,8 @@ pub(crate) struct Host {
     history: history::Store,
     viewers: viewers::Viewers,
     sizes: sizes::Store,
+    #[cfg(test)]
+    faults: faults::Faults,
 }
 impl Default for Host {
     fn default() -> Self {
@@ -51,6 +55,8 @@ impl Default for Host {
             history: history::Store::default(),
             viewers: viewers::Viewers::default(),
             sizes: sizes::Store::default(),
+            #[cfg(test)]
+            faults: faults::Faults::default(),
         }
     }
 }
@@ -122,6 +128,17 @@ pub(crate) fn recorded(report_all: bool) -> crate::Result<(CoreBackend, Receipts
     Host::default().recorded(report_all)
 }
 impl Host {
+    /// The parameters of each `method` request any connection sent.
+    #[cfg(test)]
+    pub(crate) fn asked(&self, method: &str) -> Vec<Value> {
+        self.doc
+            .requests()
+            .iter()
+            .filter_map(|body| serde_json::from_str::<Value>(body).ok())
+            .filter(|request| request["method"] == method)
+            .map(|request| request["params"].clone())
+            .collect()
+    }
     pub(crate) fn recorded(&self, report_all: bool) -> crate::Result<(CoreBackend, Receipts)> {
         self.with_paste(report_all, paste::Probe::default())
     }
@@ -149,6 +166,8 @@ impl Host {
         let viewers = self.viewers.clone();
         let connection = viewers.connect();
         let sizes = self.sizes.clone();
+        #[cfg(test)]
+        let faults = self.faults.clone();
         let (client, mut server) = UnixStream::pair()?;
         client.set_read_timeout(Some(Duration::from_millis(10)))?;
         client.set_write_timeout(Some(Duration::from_secs(5)))?;
@@ -221,6 +240,17 @@ impl Host {
                                     server.write_all(&encode(*channel, Kind::Data, &bytes)?)?;
                                 }
                             }
+                        }
+                        #[cfg(test)]
+                        for (terminal, reason) in faults.take_closing() {
+                            let close = json!({"reason": reason}).to_string();
+                            for (channel, attached) in &channels {
+                                if *attached == terminal {
+                                    let end = encode(*channel, Kind::Close, close.as_bytes())?;
+                                    server.write_all(&end)?;
+                                }
+                            }
+                            channels.retain(|_, attached| *attached != terminal);
                         }
                         if probe.end.swap(false, std::sync::atomic::Ordering::AcqRel) {
                             for channel in channels.keys() {
@@ -360,6 +390,8 @@ impl Host {
                         continue;
                     }
                     let request: Value = serde_json::from_slice(&frame.payload)?;
+                    #[cfg(test)]
+                    doc.record_request(&frame.payload);
                     agent_menu::record(
                         request["method"].as_str().unwrap_or_default(),
                         &request["params"],
@@ -375,6 +407,10 @@ impl Host {
                     let mut channel = None;
                     let terminal = |id: &str| {
                         let mut t = json!({"address":id,"labels":doc.labels(id),"argv":["sh"],"cwd":"/tmp","state":"live","created_ms":1,"pid":100,"screen":"","cols":sizes.of(id).0,"rows":sizes.of(id).1});
+                        #[cfg(test)]
+                        {
+                            t["pid"] = json!(faults.pid(id));
+                        }
                         if qa_statuses()
                             && let Some(status) = qa_status(id)
                         {
@@ -406,6 +442,12 @@ impl Host {
                         continue;
                     }
                     let method = request["method"].as_str().unwrap_or_default();
+                    #[cfg(test)]
+                    if let Some(error) = faults.refusal(method, &request["params"]) {
+                        let reply = json!({"jsonrpc":"2.0","id":request["id"],"error":error});
+                        server.write_all(&encode(0, Kind::Data, reply.to_string().as_bytes())?)?;
+                        continue;
+                    }
                     #[cfg(test)]
                     if method == "doc.get" && doc.defer_doc_get() {
                         pending_doc = Some(request.clone());
@@ -570,6 +612,11 @@ impl Host {
                                 .map(String::as_str)
                                 .unwrap_or("unknown")
                         );
+                        #[cfg(test)]
+                        let output = channels
+                            .get(&channel)
+                            .and_then(|terminal| faults.paint(terminal))
+                            .unwrap_or(output);
                         server.write_all(&encode(channel, Kind::Data, output.as_bytes())?)?;
                     }
                 }
@@ -686,6 +733,7 @@ pub(crate) fn named(
         history: history::Store::default(),
         viewers: viewers::Viewers::default(),
         sizes: sizes::Store::default(),
+        faults: faults::Faults::default(),
     };
     host.with_paste(false, probe)
 }
@@ -704,6 +752,10 @@ impl Host {
     /// The terminals' sizes and who asked for them (`core_mock/sizes.rs`).
     pub(crate) fn sizes(&self) -> &sizes::Store {
         &self.sizes
+    }
+
+    pub(crate) fn faults(&self) -> &faults::Faults {
+        &self.faults
     }
 
     /// The host's documents, for tests to change and read.

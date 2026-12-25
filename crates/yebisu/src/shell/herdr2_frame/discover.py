@@ -91,12 +91,19 @@ def sessions():
         yield name, list_terminals(endpoint)
 
 
-remaining = 48000
+# The list starts after the line "begin": a shell's startup file may print
+# before it. The last line says whether the list is whole ("end") or was cut to
+# the size yebisu reads ("cut"): a space missing from a cut list is not gone.
+sys.stdout.write('\n"begin"\n')
+last = "end"
+remaining = 48000 - len('\n"begin"\n"end"\n')
 for name, rows in sessions():
     line = json.dumps([name, rows], ensure_ascii=True)
     if len(line) + 1 > remaining:
         line = json.dumps([name, "unknown"], ensure_ascii=True)
     if len(line) + 1 > remaining:
+        last = "cut"
         break
     sys.stdout.write(line + "\n")
     remaining -= len(line) + 1
+sys.stdout.write(json.dumps(last) + "\n")

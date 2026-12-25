@@ -10,7 +10,7 @@ use yebisu_parity::machines::{
 
 use std::{sync::Arc, time::Duration};
 
-const COMMAND: &str = concat!(
+pub(in crate::shell::hosts_sheet) const COMMAND: &str = concat!(
     "command -v python3 >/dev/null 2>&1 || exit 41\nexec python3 -I - <<'YEBISU_LOOKUP'\n",
     include_str!("lookup.py"),
     "\nYEBISU_LOOKUP\n",

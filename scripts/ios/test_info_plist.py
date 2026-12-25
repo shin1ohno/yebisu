@@ -30,6 +30,11 @@ class ResizableScene(unittest.TestCase):
         # keyboard, menus and native search panel follow a light iPad.
         self.assertEqual(self.info.get("UIUserInterfaceStyle"), "Dark")
 
+    def test_review_10035296343_ipados_never_wakes_the_app_in_the_background(self):
+        # The only background time is the bounded task of background_grace.rs.
+        for key in ("UIBackgroundModes", "BGTaskSchedulerPermittedIdentifiers"):
+            self.assertNotIn(key, self.info)
+
 
 class Permissions(unittest.TestCase):
     """iPadOS ends an app that asks for a permission without its text (issue 90)."""
@@ -56,7 +61,7 @@ class Permissions(unittest.TestCase):
             self.assertNotIn(key, self.info)
 
 
-class Permissions(unittest.TestCase):
+class PermissionTexts(unittest.TestCase):
     def test_issue_90_every_prompt_says_why(self):
         # iPadOS ends an app that asks for one of these without a text.
         info = plistlib.loads(PLIST.read_bytes())

@@ -16,6 +16,8 @@ mod minimum;
 mod narrow;
 #[path = "screen_tests/recolour.rs"]
 mod recolour;
+#[path = "screen_tests/resize.rs"]
+mod resize;
 #[path = "screen_tests/rows.rs"]
 mod rows;
 #[path = "screen_tests/scroll.rs"]

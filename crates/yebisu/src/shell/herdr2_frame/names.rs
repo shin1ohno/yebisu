@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 #[cfg(all(target_os = "ios", not(test)))]
 const MAX_OUTPUT: u64 = 16_384;
 
-/// The ssh command that names `folders`.
+/// The script that names `folders`.
 pub(crate) fn command(folders: &[String]) -> String {
     let joined = folders.join("\0");
     let hex = joined

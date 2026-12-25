@@ -1,4 +1,4 @@
-use super::nearby::{Device, Search, Snapshot, Status};
+use super::nearby::{Device, MAX_DEVICES, Search, Snapshot, Status};
 use crate::shell::text_size::{TextPoints as _, text_width};
 use crate::{
     app::Smoke,
@@ -25,11 +25,37 @@ pub(super) struct NearbySheet {
     search: Option<Search>,
     poll: Option<Task<()>>,
     snapshot: Snapshot,
+    /// Rows of an earlier search that this one has not found yet. They stay
+    /// until it ends, so a list that opens again does not start empty.
+    unconfirmed: Vec<Device>,
+    /// The rows as last drawn, each by its `key`.
+    drawn: Vec<String>,
     chosen: Option<Suggestion>,
     /// The SSH options a suggestion wrote; other text is the person's own.
     pub(super) wrote: Option<String>,
     /// The Host field a suggestion wrote, and what was typed before it.
     pub(super) filled: Option<(String, String)>,
+}
+
+/// The rows after a search result: those already shown keep their order, a
+/// machine found later goes to the end, so no row moves down under a finger
+/// (issue 29). `found` has the new names; a machine is its address.
+fn keep_places(shown: &[Device], unconfirmed: &[Device], found: Vec<Device>) -> Vec<Device> {
+    let mut found = found;
+    let mut rows: Vec<Device> = Vec::with_capacity(found.len());
+    for device in shown {
+        if let Some(index) = found
+            .iter()
+            .position(|found| found.address == device.address)
+        {
+            rows.push(found.remove(index));
+        } else if unconfirmed.contains(device) {
+            rows.push(device.clone());
+        }
+    }
+    rows.append(&mut found);
+    rows.truncate(MAX_DEVICES);
+    rows
 }
 
 impl std::fmt::Debug for NearbySheet {
@@ -42,6 +68,35 @@ impl std::fmt::Debug for NearbySheet {
 }
 
 impl NearbySheet {
+    /// For a sheet that closes or opens: the search ends and the choice
+    /// goes; the machines found are kept for the next search to confirm.
+    pub(super) fn reset(&mut self) {
+        let snapshot = Snapshot {
+            devices: std::mem::take(&mut self.snapshot.devices),
+            ..Snapshot::default()
+        };
+        *self = Self {
+            snapshot,
+            ..Self::default()
+        };
+    }
+
+    fn apply(&mut self, next: Snapshot) -> bool {
+        let Snapshot { status, devices } = next;
+        if matches!(status, Status::Finished | Status::Unavailable) {
+            self.unconfirmed.clear();
+        }
+        self.unconfirmed
+            .retain(|device| !devices.iter().any(|found| found.address == device.address));
+        let next = Snapshot {
+            status,
+            devices: keep_places(&self.snapshot.devices, &self.unconfirmed, devices),
+        };
+        let changed = next != self.snapshot;
+        self.snapshot = next;
+        changed
+    }
+
     fn already_saved(device: &Device, saved: &[String]) -> bool {
         let Some(candidate) = destination(&device.address) else {
             return true;
@@ -84,8 +139,41 @@ fn place(suggestion: &Suggestion) -> String {
     bare.unwrap_or(text)
 }
 
+/// The route to the machine; one private address can lie behind two.
+fn route(suggestion: &Suggestion) -> String {
+    let jumps: Vec<_> = suggestion.jumps.iter().map(|jump| jump.text()).collect();
+    jumps.join(",")
+}
+
+/// What a row is while the list changes: its address and route.
+fn key(suggestion: &Suggestion) -> String {
+    format!("{}-{}", place(suggestion), route(suggestion))
+}
+
+/// `rows` with those of `drawn` first, in that order: as `keep_places`, for
+/// the machines of every source.
+fn as_drawn(drawn: &[String], mut rows: Vec<Suggestion>) -> Vec<Suggestion> {
+    // Stable: the new ones stay sorted by name among themselves.
+    rows.sort_by_cached_key(|row| {
+        let key = key(row);
+        let at = drawn.iter().position(|drawn| *drawn == key);
+        at.unwrap_or(usize::MAX)
+    });
+    rows
+}
+
 fn destination(address: &str) -> Option<Target> {
     Target::parse(&format!("user@{address}")).ok()
+}
+
+pub(super) fn fill(typed: &str, address: &str) -> String {
+    if let Some((user, _)) = typed.trim().split_once('@') {
+        let joined = format!("{user}@{address}");
+        if Target::parse(&joined).is_ok() {
+            return joined;
+        }
+    }
+    address.to_owned()
 }
 
 impl Smoke {
@@ -126,7 +214,9 @@ impl Smoke {
     ) {
         self.shell.hosts_sheet.nearby.search.take();
         self.shell.hosts_sheet.nearby.poll.take();
-        self.shell.hosts_sheet.nearby.snapshot = Snapshot::default();
+        let nearby = &mut self.shell.hosts_sheet.nearby;
+        nearby.snapshot.status = Status::default();
+        nearby.unconfirmed = nearby.snapshot.devices.clone();
         self.shell.hosts_sheet.nearby.search = Some(Search::start(browser));
         self.shell.hosts_sheet.nearby.poll = Some(cx.spawn(async move |weak, cx| {
             loop {
@@ -142,9 +232,8 @@ impl Smoke {
     pub(super) fn poll_nearby(&mut self, cx: &mut Context<Self>) {
         let nearby = &mut self.shell.hosts_sheet.nearby;
         if let Some(snapshot) = nearby.search.as_ref().and_then(Search::take_latest)
-            && snapshot != nearby.snapshot
+            && nearby.apply(snapshot)
         {
-            nearby.snapshot = snapshot;
             cx.notify();
         }
     }
@@ -156,10 +245,20 @@ impl Smoke {
         if !self.nearby_editable() {
             return;
         }
-        let rows = self.suggested_machines();
-        if !rows.rows.contains(chosen) {
-            // The row can vanish between paint and pointer up.
-            return;
+        // The row can vanish between paint and pointer up.
+        if self.suggested_machines().rows.contains(chosen)
+            && self.take_machine(chosen, cx)
+            && chosen.address.user().is_some()
+        {
+            self.hosts_scan(cx);
+        }
+    }
+
+    /// Types `chosen` into the form, and nothing more: the host is scanned
+    /// and compared as any other. True when no field is left to fill.
+    pub(super) fn take_machine(&mut self, chosen: &Suggestion, cx: &mut Context<Self>) -> bool {
+        if !self.nearby_editable() {
+            return false;
         }
         let filled = self.filled(chosen);
         let typed = self.typed_by_hand().to_owned();
@@ -181,10 +280,8 @@ impl Smoke {
             let name = filled.name.clone();
             field.update(cx, |field, cx| field.suggest(&address, name, cx));
         }
-        if chosen.address.user().is_some() && routed && filled.ready() {
-            self.hosts_scan(cx);
-        }
         cx.notify();
+        routed && filled.ready()
     }
 
     pub(super) fn suggested_machines(&self) -> yebisu_parity::machines::Suggestions {
@@ -208,7 +305,11 @@ impl Smoke {
         if nearby.search.is_none() && !named {
             return None;
         }
-        let machines = self.suggested_machines();
+        let mut machines = self.suggested_machines();
+        let nearby = &mut self.shell.hosts_sheet.nearby;
+        machines.rows = as_drawn(&nearby.drawn, machines.rows);
+        nearby.drawn = machines.rows.iter().map(key).collect();
+        let nearby = &self.shell.hosts_sheet.nearby;
         let found = nearby.visible_devices(&self.setup.hosts).count();
         let status = match nearby.snapshot.status {
             Status::Searching => "Searching Bonjour…".into(),
@@ -267,6 +368,7 @@ impl Smoke {
             );
         let list = div()
             .id("nearby-rows")
+            .debug_selector(|| "nearby-rows".into())
             .flex()
             .flex_col()
             .flex_shrink_0()
@@ -284,18 +386,13 @@ impl Smoke {
                         let selected = current.is_some_and(|chosen| {
                             chosen.jumps == machine.jumps && place(chosen) == place(&machine)
                         });
-                        let address = place(&machine);
-                        // One private address can lie behind two routes.
-                        let route: Vec<_> = machine.jumps.iter().map(|jump| jump.text()).collect();
-                        let route = route.join(",");
+                        let key = key(&machine);
                         let target = self.filled(&machine).host;
                         let sources = machine.sources_text();
                         let name = machine.name.clone();
                         let name_width = text_width(&name, weight::REGULAR, window);
                         div()
-                            .id(gpui::SharedString::from(format!(
-                                "nearby-device-{address}-{route}"
-                            )))
+                            .id(gpui::SharedString::from(format!("nearby-device-{key}")))
                             .debug_selector(move || format!("nearby-device-{index}"))
                             .role(Role::Button)
                             .aria_label(format!("{name}, {target}, {sources}"))

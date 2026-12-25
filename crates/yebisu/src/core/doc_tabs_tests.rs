@@ -739,3 +739,24 @@ fn issue_1423_a_document_tab_with_one_pane_left_is_not_zoomed() {
     assert_eq!(drawn(&workspace), [pair("1", &["t1", "t3"])]);
     assert!(!workspace.tabs[0].layout.zoomed);
 }
+
+#[test]
+fn issue_1883_a_document_tab_closed_here_stays_closed_until_it_is_opened() {
+    let mut value = fixture!("two-spaces");
+    let text = value.to_string().replace("\"t2\"", "\"box/t7\"");
+    value = serde_json::from_str(&text).unwrap_or_else(|e| panic!("fixture: {e}"));
+    let read = || snapshot(&value, &["t1", "box/t7"]);
+    let mut workspace = Workspace::default();
+    let mut doc = DocTabs::default();
+    doc.take(read(), &mut workspace);
+    assert_eq!(drawn(&workspace).len(), 2);
+    // Its machine did not confirm the close, so the document keeps the tab.
+    doc.closed_here("box/t7");
+    doc.take(read(), &mut workspace);
+    assert_eq!(drawn(&workspace), [pair("1", &["t1"])]);
+    assert!(doc.focus("box/t7", &mut workspace));
+    assert_eq!(
+        drawn(&workspace),
+        [pair("1", &["t1"]), pair("logs", &["box/t7"])]
+    );
+}

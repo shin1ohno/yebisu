@@ -284,7 +284,7 @@ fn issue_747_the_list_keeps_the_names_given_and_tells_a_rename() {
     };
     let mailbox = StatusMailbox::default();
     let read = |name| {
-        let statuses = mailbox.note(&list(name), ("", ""));
+        let statuses = mailbox.note(Instant::now(), &list(name), ("", ""));
         mailbox.publish(statuses)
     };
     assert!(read(Some("fix\nlogin")));

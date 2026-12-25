@@ -12,9 +12,12 @@ pub(crate) mod clipboard;
 #[cfg(target_os = "ios")]
 mod dial;
 mod discovery;
+#[cfg(test)]
 use discovery::DISCOVER;
 #[cfg(all(target_os = "ios", not(test)))]
 use discovery::start_discovery;
+#[cfg(target_os = "ios")]
+pub(crate) use discovery::{probe_running_spaces, probe_spaces};
 #[cfg(test)]
 mod discovery_tests;
 mod doc_recent;
@@ -34,6 +37,9 @@ mod initial_selection_doc_sync_tests;
 mod initial_selection_tests;
 mod session_lists;
 use session_lists::{SessionList, SessionLists, merged_sessions, sort_sessions};
+#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+mod start_failure;
+pub(crate) use start_failure::StartFailure;
 mod start_selection;
 // The document write path (#144 D4) uses `apply`, `check_write` and `new_id`.
 mod folder;
@@ -53,6 +59,10 @@ mod herdr_doc_tree;
 #[cfg_attr(not(test), allow(dead_code))]
 mod herdr_doc_twins;
 pub(crate) mod history;
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) mod host_check;
+#[cfg(test)]
+pub(crate) use host_check::HERDR1_CHECK;
 #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
 #[allow(dead_code)]
 mod history_device;
@@ -80,6 +90,8 @@ mod named_close;
 mod named_close_live_tests;
 mod openers;
 #[cfg(test)]
+mod pane_faults_tests;
+#[cfg(test)]
 mod pane_store_tests;
 pub(crate) mod pane_tree;
 #[cfg(test)]
@@ -97,10 +109,14 @@ pub(crate) mod preview;
 #[cfg(test)]
 pub(crate) mod publication_probe;
 #[cfg(test)]
+mod quit_tests;
+#[cfg(test)]
 mod regression_tests;
 #[cfg(any(target_os = "ios", test))]
 pub(crate) mod remote;
+pub(crate) mod remote_core;
 mod running;
+pub(crate) mod running_only;
 #[cfg(all(test, unix))]
 mod saved_space_tests;
 mod screen;
@@ -114,6 +130,7 @@ mod stop_guard_tests;
 mod store;
 #[cfg(all(test, unix))]
 mod sync_update_tests;
+pub(crate) mod tab_program;
 #[cfg(test)]
 mod tests;
 // The dial: ET or SSH (E2a).
@@ -166,6 +183,8 @@ pub(crate) enum Command {
     Split,
     SplitInDirection(bool),
     NewTab,
+    /// A new tab that runs `tab_program`'s program.
+    RunTab(tab_program::TabProgram),
     SelectTab(String),
     CloseTab(String),
     FocusAddress(String),
@@ -567,9 +586,7 @@ impl Session {
                         .is_some_and(|id| id != &backend.core().hello().core.id)
                     {
                         backend.core().disconnect();
-                        return Err(crate::Error::Ssh(
-                            "Herdr 2 session changed; tap its refreshed row".into(),
-                        ));
+                        return Err(crate::Error::CoreChanged);
                     }
                     let writes_ready =
                         Arc::new(AtomicBool::new(target.initial_doc_selection.is_none()));
@@ -579,6 +596,7 @@ impl Session {
                     // (stopped, joined within status::JOIN_BOUND) when the
                     // worker returns.
                     let period = poll.period;
+                    let listed = mailbox.clone();
                     let _statuses = poll.listing(&backend, &mailbox).and_then(|list| {
                         status::StatusPoll::start(
                             list,
@@ -642,13 +660,16 @@ impl Session {
                         .inspect_err(|error| tracing::warn!(%error, "Herdr 2 discovery poll"))
                         .ok()
                     };
+                    // Only a running poll can say that an ended pane's
+                    // terminal is live (`worker/viewer.rs`).
+                    let statuses = _statuses.is_some().then_some(listed);
                     worker::run(
                         backend,
                         target,
                         generation,
                         (&shared, &worker_sessions, &worker_removal),
                         (&stopped, &worker_epoch, &column, &writes_ready),
-                        (receive, doc),
+                        (receive, doc, statuses),
                         root,
                     )
                 })();
@@ -857,70 +878,6 @@ impl Session {
     }
 }
 
-#[cfg(all(target_os = "ios", not(test)))]
-pub(crate) struct HostDiscovery {
-    pub(crate) installed: bool,
-}
-
-/// Check whether a Herdr 2 binary is available on a chooser destination.
-#[cfg(all(target_os = "ios", not(test)))]
-pub(crate) fn discover_host(
-    host: &str,
-    cancelled: impl Fn() -> bool,
-) -> crate::Result<HostDiscovery> {
-    use std::time::Duration;
-    const COMMAND: &str = r#"
-for bin in "$(command -v hc 2>/dev/null || true)" "$(command -v herdr-core 2>/dev/null || true)" "$HOME/.local/bin/hc" "$HOME/.local/bin/herdr-core" "$HOME/.cargo/bin/hc" "$HOME/.cargo/bin/herdr-core" /opt/homebrew/bin/hc /opt/homebrew/bin/herdr-core /usr/local/bin/hc /usr/local/bin/herdr-core; do
-    [ -n "$bin" ] && [ -f "$bin" ] && [ -x "$bin" ] || continue
-    printf 'installed\000'
-    exit 0
-done
-"#;
-    let (exit, output) =
-        remote::run_ssh_command(host, COMMAND, Duration::from_secs(3), 16_384, cancelled)
-            .map_err(|error| crate::Error::Ssh(error.to_string()))?;
-    if !exit.success() {
-        return Err(crate::Error::Ssh("Herdr 2 discovery did not finish".into()));
-    }
-    Ok(HostDiscovery {
-        installed: output == b"installed\0",
-    })
-}
-
-/// The spaces `host` lists, by the discovery poll's own query (it never
-/// starts a server). Used before reopening a saved space at launch.
-#[cfg(target_os = "ios")]
-pub(crate) fn probe_spaces(host: &str) -> crate::Result<std::collections::BTreeSet<String>> {
-    Ok(poll::listed_spaces(&discovery_output(host)?))
-}
-
-/// The spaces of `host` whose server answers now, by the same query; used
-/// before every dial `launch_restore/auto_connect.rs` makes.
-#[cfg(target_os = "ios")]
-pub(crate) fn probe_running_spaces(
-    host: &str,
-) -> crate::Result<std::collections::BTreeSet<String>> {
-    Ok(poll::running_spaces(&discovery_output(host)?))
-}
-
-#[cfg(target_os = "ios")]
-fn discovery_output(host: &str) -> crate::Result<Vec<u8>> {
-    let (exit, output) = remote::run_ssh_command(
-        host,
-        DISCOVER,
-        std::time::Duration::from_secs(3),
-        48_000,
-        || false,
-    )
-    .map_err(|error| crate::Error::Ssh(error.to_string()))?;
-    if !exit.success() {
-        return Err(crate::Error::Ssh(
-            "Herdr 2 space listing did not finish".into(),
-        ));
-    }
-    Ok(output)
-}
-
 #[cfg(test)]
 pub(crate) fn listed_spaces(output: &[u8]) -> std::collections::BTreeSet<String> {
     poll::listed_spaces(output)
@@ -929,6 +886,34 @@ pub(crate) fn listed_spaces(output: &[u8]) -> std::collections::BTreeSet<String>
 #[cfg(test)]
 pub(crate) fn running_spaces(output: &[u8]) -> std::collections::BTreeSet<String> {
     poll::running_spaces(output)
+}
+
+/// The scripts of this module that a host runs, for `remote_sh_tests.rs`.
+#[cfg(test)]
+pub(crate) fn remote_scripts() -> Vec<(&'static str, String)> {
+    let expect = vacate::Expect::seen("c0ffee".into(), None);
+    let elsewhere = escape::Elsewhere {
+        session: "space-1".into(),
+        core_id: "c0ffee".into(),
+        address: "t1".into(),
+    };
+    vec![
+        ("discovery", DISCOVER.to_owned()),
+        ("Herdr 2 check", remote_core::installed_script()),
+        ("Herdr 1 check", HERDR1_CHECK.to_owned()),
+        (
+            "space stop",
+            vacate::stop_command("space-1", &expect).unwrap_or_else(|e| panic!("stop: {e}")),
+        ),
+        (
+            "connect",
+            remote_core::connect_script("default").unwrap_or_else(|e| panic!("{e}")),
+        ),
+        (
+            "Esc elsewhere",
+            escape::command(&elsewhere).unwrap_or_else(|e| panic!("{e}")),
+        ),
+    ]
 }
 
 /// Removes every Herdr 2 layout this iPad saved for `host` under `root`
@@ -975,13 +960,16 @@ use poll::record_discovery_at;
 #[cfg(any(target_os = "ios", test))]
 use poll::{due_vacancies, record_discovery, retire_vacant};
 
-/// The session itself, then the other spaces its host last showed, in the
-/// sidebar's order.
+/// The end code of a dial that found another core than expected.
+pub(crate) const CORE_CHANGED: &str = "herdr2_core_changed";
+
 /// The diagnostics code of a Herdr 2 link that ended with `error`.
 fn ended_code(dialed: bool, error: &crate::Error) -> &'static str {
     match error {
         crate::Error::Core(sheprd_core_client::Error::Compat(_)) => "herdr2_incompatible",
+        crate::Error::CoreStart(_) => "herdr2_start_failed",
         _ if !dialed => "herdr2_dial_failed",
+        crate::Error::CoreChanged => CORE_CHANGED,
         crate::Error::Core(sheprd_core_client::Error::Lost) => "herdr2_ended_lost",
         _ => "herdr2_ended_error",
     }

@@ -436,6 +436,8 @@ fn an_ended_herdr2_link_is_named_by_its_reason() {
     let other = crate::Error::Ssh("refused".into());
     assert_eq!(ended_code(false, &lost), "herdr2_dial_failed");
     assert_eq!(ended_code(false, &other), "herdr2_dial_failed");
+    let killed = crate::Error::CoreStart(StartFailure::Missing);
+    assert_eq!(ended_code(false, &killed), "herdr2_start_failed");
     assert_eq!(ended_code(true, &lost), "herdr2_ended_lost");
     assert_eq!(ended_code(true, &other), "herdr2_ended_error");
     // An incompatible server is named as such whether or not the dial

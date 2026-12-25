@@ -299,3 +299,76 @@ fn real_painter_caps_retained_bytes_before_entry_limit(cx: &mut TestAppContext) 
         .size_full()
     });
 }
+
+/// Issue 48: an icon that no bundled font has, next to an empty cell, once
+/// kept another client in an endless loop. Each cell is drawn once.
+#[gpui::test]
+fn issue_48_an_icon_no_font_has_is_drawn_once_and_the_painter_returns(cx: &mut TestAppContext) {
+    let (_, cx) = cx.add_window_view(|_, _| Empty);
+    let marked = CellData {
+        modifier: UNDERLINE | STRIKETHROUGH,
+        ..cell("\u{f85a}")
+    };
+    let frame = FrameData {
+        width: 4,
+        height: 1,
+        cells: vec![cell("\u{f557}"), marked, cell(""), cell("x")],
+        cursor: None,
+        hyperlinks: vec![],
+        graphics: vec![],
+    };
+    let spans: Vec<Vec<_>> = (0..4)
+        .map(|index| decoration_spans(&frame, index, 8., 20.).collect())
+        .collect();
+    assert_eq!(
+        spans,
+        [vec![], vec![(18., 8., 16.), (10., 8., 16.)], vec![], vec![]],
+        "only the second cell has lines"
+    );
+    cx.draw(Point::default(), size(px(800.), px(600.)), |_, _| {
+        canvas(
+            |_, _, _| (),
+            move |bounds, _, window, cx| {
+                // The family and the icon fallback the terminal draws with.
+                let font = Font {
+                    fallbacks: Some(FontFallbacks::from_fonts(vec![
+                        "Symbols Nerd Font Mono".into(),
+                    ])),
+                    ..font("Menlo")
+                };
+                let mut painter = TerminalPainter::default();
+                for pass in 0..2 {
+                    painter.paint_frame(
+                        &frame,
+                        bounds.origin,
+                        None,
+                        Ground::Opaque,
+                        8.,
+                        &font,
+                        &[],
+                        &[],
+                        None,
+                        None,
+                        window,
+                        cx,
+                    );
+                    assert_eq!(painter.glyphs.len(), 3, "pass {pass}");
+                    let errors = painter.paint_text(
+                        &frame,
+                        &whole(&frame),
+                        &Inks::new(&frame, &[], &[], &Theme::default()),
+                        bounds.origin,
+                        8.,
+                        &font,
+                        true,
+                        &|_| false,
+                        &|_| false,
+                        window,
+                    );
+                    assert_eq!(errors, 0, "pass {pass}");
+                }
+            },
+        )
+        .size_full()
+    });
+}

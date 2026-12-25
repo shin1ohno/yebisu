@@ -2,15 +2,24 @@
 use crate::core::{
     folder, running,
     store::{Saved, Tab},
+    tab_program::TabProgram,
 };
 use sheprd_core_client::{
     CoreBackend,
     wire::{Run, Terminal as ListedTerminal},
 };
 
-pub(super) fn spawn_tab(backend: &CoreBackend, folder: Option<&str>) -> crate::Result<Tab> {
+/// A new terminal that runs `program`, by default a shell in `folder`.
+pub(super) fn spawn_tab(
+    backend: &CoreBackend,
+    folder: Option<&str>,
+    program: &TabProgram,
+) -> crate::Result<Tab> {
     let run = Run {
-        cwd: folder,
+        // A machine this core added has folders of its own.
+        cwd: folder.filter(|_| program.on.is_none()),
+        argv: &program.argv,
+        on: program.on.as_deref(),
         keep: true,
         ..Run::default()
     };

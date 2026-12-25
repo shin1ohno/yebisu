@@ -1,5 +1,6 @@
 pub(crate) mod copies;
 mod core_size;
+mod empty_state;
 #[cfg(all(target_os = "ios", target_abi = "sim"))]
 mod input_mode_qa;
 mod loading;
@@ -79,6 +80,9 @@ pub(crate) struct TerminalView {
     /// The Herdr 2 spaces this view last listed while connected: the
     /// sidebar keeps them while there is no connected session.
     pub(crate) listed: crate::shell::herdr2_frame::sidebar::Listed,
+    /// The dial in flight is a tap on a row of `listed`, kept from a link
+    /// that ended (`herdr2_frame/changed_core.rs`).
+    pub(crate) kept_row_dial: bool,
     /// Attempts to dial this Herdr 2 view again since its link ended.
     pub(crate) redial: crate::core_redial::Redial,
     /// Opened by `launch_restore/auto_connect.rs`, not by the user, until the
@@ -101,6 +105,11 @@ impl TerminalView {
             return;
         }
         if let Some(core) = &self.core {
+            // An ended session has no terminal to size, and the refusal would
+            // replace the reason it ended with.
+            if core.finished() {
+                return;
+            }
             if let Ok(size) =
                 sheprd_backend::Size::new(options.surface_size.cols, options.surface_size.rows)
             {
@@ -250,6 +259,7 @@ impl Smoke {
                 ConnectOptions::default(),
             )
             .map_err(routed)
+            .inspect(|_| crate::settings::key_memory::accepted(&target))
         });
         cx.spawn(async move |weak, cx| {
             let result = work.await;
@@ -300,6 +310,7 @@ impl Smoke {
         }
         self.poll_hidden(cx);
         self.poll_removed_space(cx);
+        self.poll_changed_core(cx);
         self.poll_core_redial(cx);
         self.poll_launch_restore(cx);
         for hidden in self.board.hidden.values_mut() {
@@ -689,6 +700,7 @@ impl Smoke {
                     .child(self.terminal_wheel_canvas(cx))
                     .children(self.jump_to_bottom_buttons(cx))
                     .children(self.loading_notice(cx))
+                    .children(self.render_terminal_empty_state(cx))
                     // Last, so no other child's hitbox lies over it.
                     .children(crate::qa_ax::mark(
                         crate::qa_ax::ids::TERMINAL_INPUT,

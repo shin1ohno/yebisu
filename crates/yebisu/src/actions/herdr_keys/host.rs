@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 // target, or UI is interpolated into the SSH command. A regular-file check
 // avoids opening an existing FIFO or device. The extra byte detects overflow.
 #[cfg(any(target_os = "ios", test))]
-const READ_CONFIG: &str = r#"exec /bin/sh -c '
+pub(crate) const READ_CONFIG: &str = r#"exec /bin/sh -c '
 case "$XDG_CONFIG_HOME" in
     /*) config_home="$XDG_CONFIG_HOME" ;;
     *)

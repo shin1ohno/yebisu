@@ -65,6 +65,9 @@ pub(super) struct State {
     doc_get_released: usize,
     #[cfg(test)]
     methods: Vec<String>,
+    /// Every request body received, as it was on the wire.
+    #[cfg(test)]
+    requests: Vec<String>,
     #[cfg(test)]
     attachments: Vec<String>,
     /// Each size a terminal was attached at or resized to, in order.
@@ -437,6 +440,18 @@ impl Store {
         newest
             .find(|(known, ..)| known == address)
             .map(|(_, cols, rows)| (*cols, *rows))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn record_request(&self, body: &[u8]) {
+        self.lock()
+            .requests
+            .push(String::from_utf8_lossy(body).into_owned());
+    }
+
+    #[cfg(test)]
+    pub(crate) fn requests(&self) -> Vec<String> {
+        self.lock().requests.clone()
     }
 
     pub(crate) fn methods(&self) -> Vec<String> {

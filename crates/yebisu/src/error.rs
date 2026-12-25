@@ -29,6 +29,9 @@ pub enum Error {
     Core(#[from] sheprd_core_client::Error),
     #[error("terminal backend: {0}")]
     Backend(#[from] sheprd_backend::Error),
+    #[cfg(any(target_os = "ios", test))]
+    #[error(transparent)]
+    CoreStart(#[from] crate::core::StartFailure),
     #[error("Herdr 2 input queue is full or disconnected")]
     CoreQueue,
     /// The connection's command queue has no room now; the input can wait.
@@ -40,6 +43,15 @@ pub enum Error {
     CoreDocSelectionUnavailable,
     #[error("Document space no longer available; use Reconnect to refresh")]
     CoreDocSelectionGone,
+    /// Another core answered than the one the dialed row was listed by.
+    #[error("Herdr 2 session changed; tap its refreshed row")]
+    CoreChanged,
+    /// The host takes only a running Herdr 2 (`core/running_only.rs`).
+    #[error(
+        "{space} is not running on {host}, and this iPad may not start it. \
+         Start it there, then tap Reconnect."
+    )]
+    SpaceNotRunning { space: String, host: String },
     #[error("invalid saved Herdr 2 workspace")]
     CoreState,
     #[error("app log HOME is unavailable")]
@@ -73,6 +85,13 @@ pub enum Error {
     RouteFailed { text: String },
     #[error("could not save or read the connection: {0}")]
     Storage(#[from] std::io::Error),
+    /// The sign-in worked and the shell refused the check: nothing is known
+    /// about Herdr on the host, so it is not called missing.
+    #[error(
+        "Signed in, but this host could not run the Herdr check ({0}). It needs /bin/sh, \
+         so a Windows host cannot be used yet."
+    )]
+    HerdrCheck(String),
     #[error("SSH operation failed: {0}")]
     Ssh(String),
     /// An ET start or session failed (et/client.rs); no yebisu-et error

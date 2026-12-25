@@ -7,6 +7,7 @@ use super::{
 use crate::{
     actions::{self, Action, presentation::UiContext},
     app::Smoke,
+    core::tab_program::Telnet,
 };
 use gpui::{AppContext, Context, Window};
 use sheprd_commands::Command;
@@ -397,6 +398,21 @@ impl Smoke {
         else {
             return;
         };
+        if selected == Selection::Telnet {
+            self.actions.consumed.insert("enter".into());
+            let query = self.actions.palette.session.as_ref();
+            let query = query.and_then(|session| session.field.read(cx).query());
+            let query = query.unwrap_or_default().to_owned();
+            match self.run_palette_telnet(&query) {
+                Ok(()) => self.close_palette_for(window, cx, "command"),
+                Err(reason) => {
+                    if let Some(session) = self.actions.palette.session.as_mut() {
+                        session.notice = Some(reason);
+                    }
+                }
+            }
+            return;
+        }
         let Selection::Command(command) = selected else {
             if let Selection::MissingTabs(number) = selected {
                 let rows = self.palette_catalog();
@@ -507,10 +523,11 @@ impl Smoke {
 
 pub(super) fn selections(rows: &[Action], query: &str) -> Vec<Selection> {
     if !query.trim().is_empty() {
-        return rank_matches(rows, query)
+        let telnet = Telnet::parse(query).map(|_| Selection::Telnet);
+        let commands = rank_matches(rows, query)
             .into_iter()
-            .map(|index| Selection::Command(rows[index].info.command))
-            .collect();
+            .map(|index| Selection::Command(rows[index].info.command));
+        return telnet.into_iter().chain(commands).collect();
     }
     browse(rows)
         .into_iter()

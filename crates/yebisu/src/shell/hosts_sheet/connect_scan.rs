@@ -13,7 +13,7 @@ use crate::{
     hosts::{
         SavedHosts, authentication_gate,
         mutants::{Mutant, mutated},
-        route_messages, routes,
+        reach, routes,
     },
     setup::{RoutedFound, ScanStop},
 };
@@ -59,31 +59,29 @@ pub(crate) fn gate(saved: &SavedHosts, target: &str, scanner: &impl Scanner) -> 
             let scan = scanner
                 .direct(target)
                 .map_err(|stop| stop_error(stop, &[], target))?;
-            authentication_gate(&scan)
+            refusal(scan, &[], target)
         }
         Plan::Routed { spec, hops } => {
             let found = scanner
                 .routed(&spec)
                 .map_err(|stop| stop_error(stop, &hops, target))?;
-            routed_gate(found, &hops)
+            refusal(found.into_scan(), &hops, target)
         }
     }
 }
 
-/// A routed outcome as the connect reads it: a new, changed or refused key
-/// is an untrusted host; a destination the route did not reach keeps its
-/// own failure, followed by the last jump, and is no key failure.
-fn routed_gate(found: RoutedFound, hops: &[String]) -> Result<()> {
-    match found {
-        RoutedFound::Refused(failure)
+/// A scan's outcome as a connect and a sign-in read it: only a trusted key
+/// passes. A new, changed or refused key is an untrusted host; a host that
+/// was not reached keeps its own failure, and is no key failure.
+pub(crate) fn refusal(scan: HostKeyScan, hops: &[String], target: &str) -> Result<()> {
+    match scan {
+        HostKeyScan::Refused(failure)
             if failure != SshFailure::HostKey && !mutated(Mutant::ConnectRefusalAsKey) =>
         {
-            Err(Error::Ssh(route_messages::through(
-                &failure.to_string(),
-                hops,
-            )))
+            let failure = Error::Ssh(reach::scan_failure(failure));
+            Err(stop_error(ScanStop::Other(failure), hops, target))
         }
-        found => authentication_gate(&found.into_scan()),
+        scan => authentication_gate(&scan),
     }
 }
 

@@ -1,5 +1,8 @@
 //! Translate the worker's session catalog and terminal statuses to sidebar rows.
-use super::{CoreStatus, HERDR2_SESSION, core_status_to_sidebar};
+use super::{
+    CoreStatus, HERDR2_SESSION, core_status_to_sidebar,
+    machine_rows::{self, MachineTerminal},
+};
 use crate::{
     core::{
         DocRows, SessionInfo,
@@ -16,7 +19,7 @@ use crate::{
         },
     },
 };
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// The legacy shared tab strip continues to use this until C2 connects
 /// `Smoke::core_tabs` and the shared command entry points.
@@ -392,7 +395,44 @@ pub(crate) fn describe(
     entry.spaces = spaces;
     entry.agents = agents;
     entry.terminals = terminals;
+    entry.machine_terminals = machine_terminals(
+        &entry,
+        published.current,
+        published.catalog,
+        published.statuses,
+    );
     entry
+}
+
+/// The plain terminals of other machines that no tab of this host shows.
+fn machine_terminals(
+    entry: &HostEntry,
+    current: &str,
+    catalog: &[SessionInfo],
+    statuses: &[CoreStatus],
+) -> Vec<MachineTerminal> {
+    // `entry.terminals` knows already which of them a tab here holds.
+    let in_tabs = entry
+        .terminals
+        .iter()
+        .filter(|terminal| terminal.tab > 0)
+        .map(|terminal| terminal.pane.as_str())
+        .collect::<HashSet<_>>();
+    let of = |session: &SessionInfo| {
+        let listed = if session.name == current {
+            statuses
+        } else {
+            &session.statuses
+        };
+        listed
+            .iter()
+            .map(|status| (pane_identity(&session.name, &status.address), status))
+            .filter(|(pane, _)| !in_tabs.contains(pane.as_str()))
+            .filter_map(|(pane, status)| machine_rows::plain(entry, pane, status))
+            .collect::<Vec<_>>()
+    };
+    let sessions = catalog.iter().filter(|session| session.confirmed);
+    sessions.flat_map(of).collect()
 }
 
 /// One row per confirmed space a host listed last, without agents: drawn

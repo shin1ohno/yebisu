@@ -140,6 +140,11 @@ impl NameField {
         window.prevent_default();
     }
 
+    /// An IME composition is open: Escape cancels it first.
+    pub(super) fn composing(&self) -> bool {
+        self.input.marked.is_some()
+    }
+
     /// The field takes typed text: it has the focus and no job runs.
     pub(super) fn active(&self, window: &Window) -> bool {
         self.enabled && self.focused(window)

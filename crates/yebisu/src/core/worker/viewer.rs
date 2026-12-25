@@ -1,0 +1,216 @@
+//! One pane's attachment, and its return.
+//!
+//! herdr-core can end a stream while its terminal lives on: a kept terminal
+//! whose shell was killed starts a new one, and a stream can close for
+//! reasons of its own. Such a pane attaches again by itself once a terminal
+//! list asked for after the end shows it live. A terminal that cannot be
+//! attached at all (its machine is away) keeps its pane, which says so and
+//! tries again the same way. Each attach runs on a thread of its own: it may
+//! wait 10 s, and the other panes' input must not.
+use super::Active;
+use crate::{
+    core::{
+        other_machine, screen,
+        status::{Seen, StatusMailbox},
+        store::Saved,
+    },
+    shell::single_pane::ColumnMetrics,
+};
+use sheprd_backend::{
+    Backend as _, ClientPaneInputEvent, Role, Size, SurfaceUpdate, Terminal, TerminalId,
+};
+use sheprd_core_client::{CoreBackend, CoreTerminal, Error, Result};
+use std::{
+    sync::mpsc::{self, TryRecvError},
+    time::{Duration, Instant},
+};
+
+/// The longest wait between two attaches of one pane.
+const MAX_WAIT: Duration = Duration::from_secs(60);
+/// How long an ended pane of a split waits for a list that says whether its
+/// terminal is gone; it closes after that, as it does with no list at all.
+pub(super) const CONFIRM: Duration = Duration::from_secs(5);
+
+type Attempt = mpsc::Receiver<Result<CoreTerminal>>;
+
+pub(in crate::core) struct Viewer {
+    /// `None` for a terminal that could not be attached.
+    terminal: Option<CoreTerminal>,
+    attached: Instant,
+    /// When the stream ended, or the last attach failed.
+    stopped: Option<Instant>,
+    /// Attaches since the stream last lasted `MAX_WAIT`.
+    tries: u32,
+    attempt: Option<Attempt>,
+}
+
+impl Viewer {
+    pub(super) fn new(terminal: CoreTerminal) -> Self {
+        Self {
+            terminal: Some(terminal),
+            tries: 0,
+            ..Self::absent()
+        }
+    }
+
+    /// A pane whose terminal could not be attached.
+    pub(super) fn absent() -> Self {
+        Self {
+            terminal: None,
+            attached: Instant::now(),
+            stopped: None,
+            tries: 1,
+            attempt: None,
+        }
+    }
+
+    pub(super) fn attached(&mut self) -> Option<&mut CoreTerminal> {
+        self.terminal.as_mut()
+    }
+
+    /// When this ended pane's stream stopped: `now` when first asked.
+    fn stopped_at(&mut self, now: Instant) -> Instant {
+        if let Some(at) = self.stopped {
+            return at;
+        }
+        if now.saturating_duration_since(self.attached) >= MAX_WAIT {
+            self.tries = 0;
+        }
+        self.stopped = Some(now);
+        now
+    }
+
+    fn failed(&mut self, now: Instant) {
+        self.attempt = None;
+        self.stopped = Some(now);
+        self.tries = self.tries.saturating_add(1);
+    }
+
+    /// Whether the ended pane `address` of a split may close: its program is
+    /// known to have ended, or nothing says that it still runs.
+    pub(super) fn may_close(
+        &mut self,
+        address: &str,
+        exit_code: Option<i32>,
+        statuses: Option<&StatusMailbox>,
+        now: Instant,
+    ) -> bool {
+        let Some(statuses) = statuses else {
+            return true;
+        };
+        // A program's own exit; a shell reports a signal as 128 and more.
+        if exit_code.is_some_and(|code| (0..=128).contains(&code)) {
+            return true;
+        }
+        let since = self.stopped_at(now);
+        match statuses.seen_since(address, since) {
+            // A machine that is away lists nothing: its terminal is never
+            // judged absent, and the user can close the pane.
+            Some(Seen::Gone) => other_machine(address).is_none(),
+            Some(Seen::Live) => false,
+            Some(Seen::Restarting) | None => {
+                self.attempt.is_none() && now.saturating_duration_since(since) >= CONFIRM
+            }
+        }
+    }
+}
+
+fn wait(tries: u32) -> Duration {
+    match tries {
+        0 => Duration::ZERO,
+        tries => Duration::from_secs(1 << tries.min(6)).min(MAX_WAIT),
+    }
+}
+
+fn attach_apart(backend: &CoreBackend, id: &TerminalId, size: Size, role: Role) -> Option<Attempt> {
+    let (backend, id) = (backend.clone(), id.clone());
+    let (send, attempt) = mpsc::sync_channel(1);
+    std::thread::Builder::new()
+        .name("yebisu-core-attach".into())
+        .spawn(move || {
+            // A pane closed meanwhile drops the receiver: this detaches.
+            let _ = send.send(backend.attach(&id, size, role));
+        })
+        .inspect_err(|error| tracing::warn!(%error, "Herdr 2 attach thread"))
+        .ok()
+        .map(|_| attempt)
+}
+
+/// Attaches again each ended pane whose terminal runs. True when one is back:
+/// the caller starts a new epoch and sends the sizes.
+pub(super) fn rejoin(
+    active: &mut Active,
+    saved: &Saved,
+    (backend, statuses): (&CoreBackend, &StatusMailbox),
+    (size, column): (Size, Option<ColumnMetrics>),
+    now: Instant,
+) -> crate::Result<bool> {
+    // A tab that keeps the computer's size is only watched, as when it was
+    // attached: a pane that comes back must not size the terminal there.
+    let role = if active.watching() {
+        Role::Observer
+    } else {
+        Role::Active
+    };
+    let mut back = false;
+    let mut driven = active.driven;
+    let panes = active.terminals.iter_mut().zip(&mut active.screens);
+    for (index, ((viewer, screen), id)) in panes.zip(&saved.ids).enumerate() {
+        if !screen.ended {
+            continue;
+        }
+        let since = viewer.stopped_at(now);
+        if let Some(attempt) = &viewer.attempt {
+            match attempt.try_recv() {
+                Ok(Ok(terminal)) => {
+                    let tries = viewer.tries.saturating_add(1);
+                    *viewer = Viewer {
+                        tries,
+                        ..Viewer::new(terminal)
+                    };
+                    screen.rejoined();
+                    driven = driven.filter(|(driven, _)| *driven != index);
+                    back = true;
+                }
+                Ok(Err(_)) | Err(TryRecvError::Disconnected) => viewer.failed(now),
+                Err(TryRecvError::Empty) => {}
+            }
+        } else if now >= since + wait(viewer.tries)
+            && statuses.seen_since(id.as_str(), since) == Some(Seen::Live)
+        {
+            let sizes = screen::sizes(size, saved, column)?;
+            let initial = sizes.get(index).copied().flatten().unwrap_or(size);
+            viewer.attempt = attach_apart(backend, id, initial, role);
+            if viewer.attempt.is_none() {
+                viewer.failed(now);
+            }
+        }
+    }
+    active.driven = driven;
+    Ok(back)
+}
+
+/// A pane without an attachment takes nothing and shows its last screen.
+impl Terminal for Viewer {
+    type Error = Error;
+
+    fn input(&mut self, input: &ClientPaneInputEvent) -> Result<()> {
+        self.attached()
+            .map_or(Ok(()), |terminal| terminal.input(input))
+    }
+
+    fn resize(&mut self, size: Size) -> Result<()> {
+        self.attached()
+            .map_or(Ok(()), |terminal| terminal.resize(size))
+    }
+
+    fn focus(&mut self, focused: bool) -> Result<()> {
+        self.attached()
+            .map_or(Ok(()), |terminal| terminal.focus(focused))
+    }
+
+    fn next(&mut self, timeout: Duration) -> Result<Vec<SurfaceUpdate>> {
+        self.attached()
+            .map_or(Ok(Vec::new()), |terminal| terminal.next(timeout))
+    }
+}

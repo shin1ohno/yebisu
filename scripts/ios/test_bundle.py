@@ -610,6 +610,10 @@ class BundleTests(unittest.TestCase):
         )
         self.assertTrue(info["NSLocalNetworkUsageDescription"].strip())
         self.assertEqual(info["NSBonjourServices"], ["_ssh._tcp"])
+        # Review 10035296343: nothing in the built bundle lets iPadOS wake the app
+        # (test_info_plist.py checks the template on every host).
+        self.assertNotIn("UIBackgroundModes", info)
+        self.assertNotIn("BGTaskSchedulerPermittedIdentifiers", info)
 
     def test_bundle_does_not_claim_the_old_apps_url_scheme(self):
         info = plistlib.loads((REPOSITORY / "scripts/ios/Info.plist").read_bytes())

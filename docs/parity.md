@@ -33,6 +33,8 @@ The owner asked for every screen and function of the official app in yebisu, wit
   after it was on the screen once, and live text only while it is; until then the map says how many panes it has.
 - **Search** lists the terminals that have no AGENTS row under TERMINALS, the last used first. Command-P, the magnifier
   and pulling the sidebar's list down open it.
+- A machine that only a host's core reaches (`hc machine add --via`) is never an SSH host. Its plain terminals are rows
+  under that host, six in the sidebar and all of them in Search, and open in that host's session; its agents stay in AGENTS.
 - Machines found in an SSH config or a tailnet are suggestions; nothing is read from a host without a tap, and trust
   stays an explicit tap.
 

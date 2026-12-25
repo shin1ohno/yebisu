@@ -317,12 +317,16 @@ fn own_name() -> String {
 }
 
 fn worker(host: Host) -> Worker {
+    worker_on(&own_name(), host)
+}
+
+fn worker_on(name: &str, host: Host) -> Worker {
     let (backend, _) = host
         .recorded(false)
         .unwrap_or_else(|e| panic!("mock core: {e}"));
     let inbox = Arc::new(Mutex::new(Live::default()));
     let session = Session::start_doc(
-        own_name(),
+        name.into(),
         1,
         inbox.clone(),
         move || Ok(backend),
@@ -617,6 +621,63 @@ fn close_space_is_refused_where_nothing_can_be_written() {
     });
     assert!(worker.host.doc().sets().is_empty());
     assert_eq!(listed(&worker.host, &["t1", "t2"]), [true, true]);
+}
+
+/// Review 12341381717: the connected machine gets a shared layout, never the
+/// saved host it is known by on this iPad, nor a key.
+#[test]
+fn review_12341381717_no_key_or_saved_host_reaches_the_connected_machine() {
+    let mut requests = Vec::new();
+    for command in [Command::NewTab, Command::NewDocSpace] {
+        let worker = worker_on("sam@lab.home.local", seeded("two-spaces"));
+        worker.send(command);
+        wait_until("the layout is written", || {
+            !worker.host.doc().sets().is_empty()
+        });
+        requests.extend(worker.host.doc().requests());
+    }
+    for method in ["doc.set", "terminal.run", "terminal.attach"] {
+        assert!(
+            requests.iter().any(|body| body.contains(method)),
+            "{method} was sent"
+        );
+    }
+    for body in requests {
+        let lower = body.to_ascii_lowercase();
+        for secret in [
+            "lab.home.local",
+            "sam@",
+            "ssh-ed25519",
+            "ecdsa-sha2",
+            "private key",
+            "authorized_keys",
+        ] {
+            assert!(!lower.contains(secret), "{secret} is in {body}");
+        }
+    }
+}
+
+/// App Store review 8293375600: telnet runs on the host, as words and never
+/// through a shell, and its tab is one of the document's.
+#[test]
+fn review_8293375600_a_telnet_tab_runs_on_the_host_and_joins_the_space() {
+    let worker = worker(seeded("two-spaces"));
+    let telnet = crate::core::tab_program::Telnet::parse("telnet 10.0.0.5 2323")
+        .unwrap_or_else(|| panic!("an address and a port"));
+    worker.send(Command::RunTab(telnet.program()));
+    wait_until("the new tab in the document", || {
+        worker.space_tabs(0).len() == 3
+    });
+    let ran = worker
+        .host
+        .doc()
+        .requests()
+        .iter()
+        .filter_map(|body| serde_json::from_str::<Value>(body).ok())
+        .find(|request| request["method"] == "terminal.run")
+        .unwrap_or_else(|| panic!("a run request"));
+    assert_eq!(ran["params"]["argv"], json!(["telnet", "10.0.0.5", "2323"]));
+    assert_eq!(ran["params"]["on"], Value::Null);
 }
 
 /// The focused terminal t1 works in a folder that was deleted: a program

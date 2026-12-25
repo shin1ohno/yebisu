@@ -2,6 +2,8 @@
 mod diagnostics;
 mod error;
 #[cfg(any(target_os = "ios", test))]
+mod host_text;
+#[cfg(any(target_os = "ios", test))]
 mod hosts;
 #[cfg(any(target_os = "ios", test))]
 mod keys;
@@ -13,6 +15,7 @@ mod layout;
 mod mod_view;
 #[cfg(any(target_os = "ios", test))]
 mod persist;
+mod remote_sh;
 #[cfg(any(target_os = "ios", test))]
 mod setup;
 pub use error::{Error, Result};
@@ -38,6 +41,8 @@ mod history_device;
 mod link;
 #[cfg(any(target_os = "ios", test))]
 mod live;
+#[cfg(any(target_os = "ios", test))]
+mod network_path;
 #[cfg(any(target_os = "ios", test))]
 mod notification_settings;
 #[cfg(any(target_os = "ios", test))]

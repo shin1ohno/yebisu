@@ -9,6 +9,7 @@
 //! list across every host and both Herdrs (`model::agents_list`).
 use super::{
     HerdrKind,
+    herdr2_frame::machine_rows::MachineTerminal,
     sidebar::{
         model::{HostEntry, HostLink, OfflineReason, SpaceEntry},
         view::SidebarTap,
@@ -131,6 +132,7 @@ pub(crate) enum ListRow {
     Host(ListHost),
     Space(ListSpace),
     Forward(ListForward),
+    Machine(MachineTerminal),
 }
 
 /// A port forward of a host (issue 140): drawn under its host row, before

@@ -2,6 +2,7 @@
 pub(crate) mod agent_groups;
 pub(crate) mod font;
 pub(crate) mod input_options;
+pub(crate) mod key_memory;
 pub(crate) mod key_ops;
 pub(crate) mod key_rows;
 pub(crate) mod look;
