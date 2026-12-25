@@ -17,6 +17,8 @@ NAMED = {"return": 40, "escape": 41, "delete": 42, "tab": 43, "space": 44, "caps
          "right": 79, "left": 80, "down": 81, "up": 82}
 PUNCTUATION = {"-": 45, "=": 46, "[": 47, "]": 48, "\\": 49, ";": 51, "'": 52, "`": 53, ",": 54, ".": 55, "/": 56}
 MODIFIERS = {"control": 224, "shift": 225, "option": 226, "command": 227}
+# How a scenario writes a key with a modifier.
+PREFIXES = {"^": "control", "+": "shift", "~": "option", "!": "command"}
 SETTLE_LIMIT = 4.0
 
 
@@ -143,12 +145,20 @@ class HidTyper:
 
     def fast(self, names):
         """The keys one after the other, as fast as the Simulator takes them."""
+        self._send(*self._events(names, []))
+
+    def paced(self, names, milliseconds):
+        """The keys one after the other, each down for half of `milliseconds` and up for the other half."""
+        self._send(*self._events(names, [f"sleep {milliseconds // 2}"]))
+
+    @staticmethod
+    def _events(names, pause):
         lines = []
         for name in names:
-            held = [f" {MODIFIERS['command']}"] if name.startswith("!") else []
-            code = f" {usage(name.lstrip('!'))}"
-            lines += ["down" + key for key in [*held, code]] + ["up" + key for key in [code, *held]]
-        self._send(*lines)
+            held = [f" {MODIFIERS[PREFIXES[name[0]]]}"] if len(name) > 1 and name[0] in PREFIXES else []
+            code = f" {usage(name[1:] if held else name)}"
+            lines += ["down" + key for key in [*held, code]] + pause + ["up" + key for key in [code, *held]] + pause
+        return lines
 
     def down(self, name):
         self._send(f"down {MODIFIERS.get(name) or usage(name)}")

@@ -20,6 +20,16 @@ final class ProbeTextView: UIView, UITextInput {
         case endsAll
         /// The view keeps Command keys, as the app's own shortcuts, and does nothing itself (hook `kept`).
         case shortcut
+        /// The core's way with a dead key: it goes to UIKit, but its accent stays outside the document and
+        /// `markedTextRange` is nil. The next key is typed from its own `characters`; a main-queue block then
+        /// tells UIKit once.
+        case accent
+        /// As `accent`, but the view drains and tells in that key's press.
+        case accentNow
+        /// The view keeps a dead key and does nothing with it.
+        case dead
+
+        var holdsAccent: Bool { self == .accent || self == .accentNow }
     }
 
     let number: Int
@@ -32,6 +42,8 @@ final class ProbeTextView: UIView, UITextInput {
     var wantedMode: String?
     /// Runs what the scenario armed for `hook`.
     var hook: ((String) -> Void)?
+    /// The accent of a dead key that UIKit marked, while `consume` holds it outside the document.
+    private var accent: String?
     /// Presses that this view kept from UIKit; their releases are kept too.
     private var consumed: Set<Int> = []
     private var recorder: Recorder { Recorder.shared }
@@ -175,7 +187,11 @@ final class ProbeTextView: UIView, UITextInput {
                     end(key)
                     continue
                 }
-                if consume == .shortcut {
+                if consume.holdsAccent {
+                    typeHeld(key)
+                    continue
+                }
+                if consume == .shortcut || consume == .dead {
                     recorder.write("kept", ["on": number])
                     hook?("kept")
                     continue
@@ -203,7 +219,27 @@ final class ProbeTextView: UIView, UITextInput {
         (40...43).contains(usage) || (58...69).contains(usage) || (73...82).contains(usage)
     }
 
+    /// The key after a dead key, typed from its press; a key without a character leaves the accent as text.
+    private func typeHeld(_ key: UIKey) {
+        let typed = Self.typesNothing(key.keyCode.rawValue) ? accent ?? "" : key.characters
+        accent = nil
+        document.insert(typed)
+        setNeedsDisplay()
+        recorder.write("consumed", ["characters": key.characters, "typed": typed, "on": number])
+        if consume == .accentNow {
+            tell("act.drain")
+            tell("act.told")
+        } else {
+            DispatchQueue.main.async { [weak self] in self?.tell("act.told") }
+        }
+    }
+
     private func keeps(_ press: UIPress) -> Bool {
+        if consume.holdsAccent || consume == .dead {
+            guard let key = press.key, !(224...231).contains(key.keyCode.rawValue) else { return false }
+            if consume.holdsAccent { return accent != nil }
+            return key.characters.isEmpty && !key.charactersIgnoringModifiers.isEmpty
+        }
         if [.ends, .endsAll, .shortcut].contains(consume) {
             guard let key = press.key, !(224...231).contains(key.keyCode.rawValue) else { return false }
             let command = key.modifierFlags.contains(.command)
@@ -305,7 +341,13 @@ final class ProbeTextView: UIView, UITextInput {
         mutation(
             "setMarkedText",
             ["string": string, "nil": markedText == nil, "selected": pair(selectedRange), "on": number]
-        ) { document.mark(string, selected: selectedRange) }
+        ) {
+            if consume.holdsAccent {
+                accent = string.isEmpty ? nil : string
+            } else {
+                document.mark(string, selected: selectedRange)
+            }
+        }
     }
 
     func unmarkText() {

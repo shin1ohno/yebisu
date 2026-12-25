@@ -21,7 +21,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 sys.path[:0] = [str(HERE), str(HERE.parent)]
 from client import (APP_PORT, App, copy_trace, HidTyper, KeyTyper, Line, NAMED, ProbeError, SoftTyper,  # noqa: E402
-                    TYPER_PORT)
+                    PREFIXES, TYPER_PORT)
 import report  # noqa: E402
 import scenarios  # noqa: E402
 
@@ -36,7 +36,6 @@ KEYBOARDS = (
     "fr_FR@sw=AZERTY-French;hw=Automatic",
     "en_AU@sw=QWERTY;hw=USInternational-PC",
 )
-MODIFIERS = {"^": "control", "+": "shift", "~": "option", "!": "command"}
 
 
 def say(*words):
@@ -304,8 +303,8 @@ class Play:
                 getattr(self, "do_" + verb)(*rest)
             else:
                 mods = []
-                while len(word) > 1 and word[0] in MODIFIERS:
-                    mods.append(MODIFIERS[word[0]])
+                while len(word) > 1 and word[0] in PREFIXES:
+                    mods.append(PREFIXES[word[0]])
                     word = word[1:]
                 self.typed("key " + "-".join([*mods, word]), lambda name=word, held=mods: self.typer.key(name, held))
         if self.tapping:
@@ -350,9 +349,17 @@ class Play:
     def do_fast(self, text):
         if not self.asleep:
             self.app.ask(cmd="note", text="fast " + text)
-        parts = text.split(",")
-        # "gksrm,return,fk": a part that names a key is that key, any other part is letters.
-        self.typer.fast([key for part in parts for key in ([part] if part in NAMED or part[0] == "!" else part)])
+        self.typer.fast(self.keys(text))
+
+    @staticmethod
+    def keys(text):
+        """`gksrm,return,!j`: a part that names a key, or has a modifier, is one key; any other part is letters."""
+        return [key for part in text.split(",")
+                for key in ([part] if part in NAMED or part[0] in PREFIXES else part)]
+
+    def do_paced(self, milliseconds, text):
+        self.app.ask(cmd="note", text=f"paced {milliseconds} {text}")
+        self.typer.paced(self.keys(text), int(milliseconds))
 
     def do_stall(self, milliseconds):
         self.app.ask(cmd="note", text="stall " + milliseconds)
