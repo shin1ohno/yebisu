@@ -24,7 +24,7 @@ use crate::{
         Command, ended,
         screen::{self, Screen},
         status::StatusMailbox,
-        store::Workspace,
+        store::{Saved, Workspace},
     },
     live::Live,
     shell::single_pane::{ColumnMetrics, Mailbox},
@@ -57,6 +57,8 @@ pub(super) struct View {
     seen: Seen,
     /// The size this connection gave each terminal last.
     given: BTreeMap<String, Size>,
+    /// The tab whose size this view was told last.
+    told: Option<Saved>,
     /// When the hidden terminals follow the width.
     due: Option<Instant>,
     /// Hidden terminals still to be given their size, one a pass, so input
@@ -76,6 +78,7 @@ impl View {
                 Seen::Shown
             },
             given: BTreeMap::new(),
+            told: None,
             due: None,
             queue: VecDeque::new(),
             checked: Instant::now(),
@@ -133,6 +136,7 @@ impl View {
         match command {
             Command::Refit(next) => {
                 *size = *next;
+                self.told = active_layout(workspace).cloned();
                 self.due = Some(Instant::now() + RESTED);
                 if self.seen == Seen::Shown {
                     self.seen = Seen::Away;
@@ -143,6 +147,7 @@ impl View {
             Command::SendEscape { .. } => return Ok(false),
             Command::Resize(next) => {
                 *size = *next;
+                self.told = active_layout(workspace).cloned();
                 self.due = Some(Instant::now() + RESTED);
             }
             _ => {}
@@ -224,7 +229,12 @@ impl View {
             if index == workspace.active && self.drives() || workspace.watches(index) {
                 continue;
             }
-            let sizes = screen::sizes(size, &tab.layout, column)?;
+            // As it will be asked for: going from a split to a tab of one pane
+            // is no new width.
+            let own = self.told.as_ref().map_or(size, |drawn| {
+                screen::in_place_of(drawn, size, &tab.layout, column)
+            });
+            let sizes = screen::sizes(own, &tab.layout, column)?;
             for (id, next) in tab.layout.ids.iter().zip(sizes) {
                 if let (Some(next), Some(had)) = (next, self.given.get(id.as_str()))
                     && next.cols() != had.cols()

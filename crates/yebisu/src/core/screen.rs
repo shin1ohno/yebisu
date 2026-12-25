@@ -269,6 +269,33 @@ pub(super) fn first_size(size: Size, saved: &Saved, column: Option<ColumnMetrics
         .unwrap_or(size)
 }
 
+/// The size `tab` would be asked for in the place of `drawn`, whose own is
+/// `size`: the borders of a split take cells that one pane alone has.
+pub(super) fn in_place_of(
+    drawn: &Saved,
+    size: Size,
+    tab: &Saved,
+    column: Option<ColumnMetrics>,
+) -> Size {
+    let Some(metrics) = column else {
+        return size;
+    };
+    let asked = |saved: &Saved| match saved.layout() {
+        Some(tree) if saved.ids.len() > 1 && !fitted(size, saved, column).single => {
+            metrics.split_size(&tree)
+        }
+        _ => metrics.whole(),
+    };
+    let (Some(own), Some(other)) = (asked(drawn), asked(tab)) else {
+        return size;
+    };
+    let moved =
+        |now: u16, own: u16, other: u16| now.saturating_add(other).saturating_sub(own).max(1);
+    let cols = moved(size.cols(), own.cols(), other.cols());
+    let rows = moved(size.rows(), own.rows(), other.rows());
+    Size::new(cols, rows).unwrap_or(size)
+}
+
 /// The fewest columns a terminal is given (issue 2141). In one column the
 /// emulator has no room for a wide character: it panics, or never ends.
 pub(super) const LEAST_COLUMNS: u16 = crate::terminal::LEAST_COLUMNS;

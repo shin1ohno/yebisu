@@ -333,7 +333,7 @@ impl ColumnMetrics {
 
     /// The cells of one terminal over the whole column, as paint asks for;
     /// `None` until the column and the font were measured.
-    fn whole(&self) -> Option<TerminalSize> {
+    pub(crate) fn whole(&self) -> Option<TerminalSize> {
         if self.cell_width <= 0. || self.cell_height <= 0. {
             return None;
         }

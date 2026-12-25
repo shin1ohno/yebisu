@@ -5,12 +5,13 @@ use crate::{
     core::{
         Command, Session,
         herdr_doc_sync::{DocPlan, DocSource},
+        store::Saved,
     },
     core_mock::Host,
     live::Live,
-    shell::single_pane::Mailbox,
+    shell::single_pane::{ColumnMetrics, Mailbox},
 };
-use sheprd_backend::Size;
+use sheprd_backend::{Size, TerminalId};
 use std::{
     sync::{Arc, Mutex, PoisonError},
     time::{Duration, Instant},
@@ -136,6 +137,55 @@ fn issue_2145_a_hidden_tab_waits_for_the_width_to_rest() {
         host.sizes().of("t1") == (60, 30)
     });
     assert_eq!(worker.asked("t1"), [(60, 30)]);
+}
+
+/// The borders of a split take cells from the size asked for: going from a
+/// tab with one pane to a split and back moves no window, so nothing hidden is
+/// asked for another width. A moved window gives each tab its own.
+#[test]
+fn issue_2145_a_tab_drawn_with_borders_is_no_new_width_for_the_others() {
+    let metrics = |width: f32| ColumnMetrics {
+        width,
+        height: 800.,
+        cell_width: 8.,
+        cell_height: 20.,
+        focus_only: false,
+    };
+    let id = |id: &str| TerminalId::new(id).unwrap_or_else(|e| panic!("{e}"));
+    let tab = Saved {
+        ids: vec![id("t2"), id("t3")],
+        ..Saved::default()
+    };
+    let split = tab.layout().unwrap_or_else(|| panic!("tree"));
+    let one = |width| metrics(width).whole().unwrap_or_else(|| panic!("whole"));
+    let two = |width| {
+        let size = metrics(width).split_size(&split);
+        size.unwrap_or_else(|| panic!("split"))
+    };
+    assert_ne!(one(1200.).cols(), two(1200.).cols());
+
+    let host = Host::default();
+    host.set_live(&[]);
+    let column = Mailbox::detached();
+    column.publish(Some(metrics(1200.)));
+    let worker = Worker::start(host, column.clone(), DocSource::Off);
+    worker.send(Command::NewTab);
+    worker.send(Command::Resize(one(1200.)));
+    worker.send(Command::SplitInDirection(false));
+    worker.wait("the split", |host| !host.sizes().sent("t3").is_empty());
+    std::thread::sleep(LONGER);
+    worker.host.sizes().clear();
+    worker.send(Command::Resize(two(1200.)));
+    std::thread::sleep(LONGER);
+    assert_eq!(worker.asked("t1"), [], "no window moved");
+
+    column.publish(Some(metrics(1000.)));
+    worker.send(Command::Resize(two(1000.)));
+    let wanted = one(1000.);
+    worker.wait("the hidden tab follows", |host| {
+        host.sizes().of("t1") == (wanted.cols(), wanted.rows())
+    });
+    assert_eq!(worker.asked("t1").len(), 1);
 }
 
 /// Another computer shows the hidden tab at its own size (#905).
