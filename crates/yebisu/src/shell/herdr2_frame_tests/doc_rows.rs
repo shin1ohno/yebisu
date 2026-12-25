@@ -450,6 +450,9 @@ fn a_document_change_elsewhere_keeps_the_input_epoch(cx: &mut TestAppContext) {
 fn other_session_row_still_opens(cx: &mut TestAppContext) {
     let root = std::env::temp_dir().join(format!("yebisu-doc-other-{}", std::process::id()));
     let host = Host::default();
+    // Every terminal the document names is live, as in the tests above: the
+    // second space would otherwise be drawn for one poll period only.
+    host.set_live(&["t1", "t2", "t30"]);
     host.doc().set_silent(
         serde_json::from_str(include_str!("../../../fixtures/herdr-app/two-spaces.json"))
             .unwrap_or_else(|e| panic!("fixture: {e}")),
