@@ -29,6 +29,26 @@ pub(crate) fn installed_script() -> String {
     ))
 }
 
+/// Before the path that `path_script` prints.
+pub(super) const PATH_MARK: &str = "yebisu-core:";
+
+/// Prints [`PATH_MARK`], the program that `connect_script` would run, with
+/// every link on its way followed, and a NUL. macOS has no `realpath` in all
+/// its versions, so the links are followed here.
+#[cfg_attr(not(any(target_os = "ios", test)), allow(dead_code))]
+pub(super) fn path_script() -> String {
+    prepare(&format!(
+        r#"{CANDIDATES}    while path=$(cd -P -- "${{path%/*}}/" && pwd -P)/${{path##*/}}; do
+        link=$(readlink "$path" 2>/dev/null) || break
+        case "$link" in /*) path=$link;; *) path=${{path%/*}}/$link;; esac
+    done
+    printf '{PATH_MARK}%s\000' "$path"
+    exit 0
+done
+exit 0"#
+    ))
+}
+
 /// Runs Herdr 2's `connect` for `session`; 127 when the host has none.
 #[cfg_attr(not(any(target_os = "ios", test)), allow(dead_code))]
 pub(super) fn connect_script(session: &str) -> Result<String> {

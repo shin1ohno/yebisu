@@ -32,6 +32,9 @@ pub enum Error {
     #[cfg(any(target_os = "ios", test))]
     #[error(transparent)]
     CoreStart(#[from] crate::core::StartFailure),
+    /// A core this app cannot use, and what to update (`core/mismatch.rs`).
+    #[error("{0}")]
+    CoreMismatch(String),
     #[error("Herdr 2 input queue is full or disconnected")]
     CoreQueue,
     /// The connection's command queue has no room now; the input can wait.

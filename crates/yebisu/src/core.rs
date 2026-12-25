@@ -88,6 +88,8 @@ mod leftover_space_tests;
 #[cfg(all(test, unix))]
 mod live_core_tests;
 pub(crate) mod liveness;
+#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+mod mismatch;
 mod named_close;
 #[cfg(all(test, unix))]
 mod named_close_live_tests;
@@ -905,6 +907,7 @@ pub(crate) fn remote_scripts() -> Vec<(&'static str, String)> {
     };
     vec![
         ("discovery", discovery::script(false)),
+        ("Herdr 2 path", remote_core::path_script()),
         ("discovery feed", discovery::script(true)),
         ("Herdr 2 check", remote_core::installed_script()),
         ("Herdr 1 check", HERDR1_CHECK.to_owned()),
@@ -973,7 +976,8 @@ pub(crate) const CORE_CHANGED: &str = "herdr2_core_changed";
 /// The diagnostics code of a Herdr 2 link that ended with `error`.
 fn ended_code(dialed: bool, error: &crate::Error) -> &'static str {
     match error {
-        crate::Error::Core(sheprd_core_client::Error::Compat(_)) => "herdr2_incompatible",
+        crate::Error::Core(sheprd_core_client::Error::Compat(_))
+        | crate::Error::CoreMismatch(_) => "herdr2_incompatible",
         crate::Error::CoreStart(_) => "herdr2_start_failed",
         _ if !dialed => "herdr2_dial_failed",
         crate::Error::CoreChanged => CORE_CHANGED,

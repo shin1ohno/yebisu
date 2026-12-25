@@ -1278,6 +1278,7 @@ reports for a trackpad with a hardware keyboard.
 | CF6 | Add a host three times: with a name that does not exist, with a port nothing listens on, and with an address that is off | The notice names the name lookup, the port that accepts nothing, and the port that did not answer | Pending |
 | CF7 | On a Linux host with no Herdr 2 server running and `PATH="$HOME/.local/bin:$PATH"` in `~/.profile` only: open a new Herdr 2 space, then run `env` in a new tab | `~/.local/bin` is in `PATH`; no `SSH_CONNECTION`, `SSH_CLIENT`, `SSH_TTY` or `CLAUDE_CODE_*` is there; the other variables are those of a space opened with the earlier build | Pending |
 | CF8 | Keep two Herdr 2 spaces of one host open for 5 minutes; on the host count the sign-ins in the sshd log and create a space from another client | One sign-in per link and one for discovery, not one every 5 s; the new space comes to the sidebar within 6 s | Pending |
+| CF9 | Connect to a host whose herdr-core is older than 0.1.13 and was installed with Nix or Homebrew | The status names the version and the package manager, not `hc update`; the sidebar says "Version mismatch" | Pending |
 
 ## Known limit: stretched window on the iPad mini (A20 Pro) with a beta iPadOS
 
