@@ -180,6 +180,12 @@ impl Model {
         }
     }
 
+    /// Whether the … button is drawn selected: a latch is on that only its
+    /// menu has, so nothing else shows that the next key is a chord.
+    pub(crate) fn more_selected(&self) -> bool {
+        self.menu.iter().any(|button| button.selected)
+    }
+
     /// The … menu as UIKit shows it: the person's keys, then Edit keys….
     pub(crate) fn menu_entries(&self) -> Vec<MenuEntry> {
         self.menu
@@ -306,7 +312,7 @@ mod uikit {
                 symbol: (on == On::Bar).then(|| MORE_SYMBOL.into()),
                 accessibility_label: MORE_LABEL.into(),
                 identifier: bar_id(MORE_NAME),
-                selected: false,
+                selected: model.more_selected(),
                 menu: model
                     .menu_entries()
                     .into_iter()

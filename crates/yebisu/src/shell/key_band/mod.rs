@@ -47,7 +47,6 @@ pub(crate) struct State {
 }
 
 impl State {
-    #[cfg(any(target_os = "ios", test))]
     pub(super) fn is_armed(&self) -> bool {
         self.modifiers.control
             || self.modifiers.alt

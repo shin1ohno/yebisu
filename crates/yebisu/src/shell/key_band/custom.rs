@@ -3,7 +3,7 @@
 //! is `yebisu_parity::key_rows::press`; this sends it.
 use super::{keys, stroke};
 use crate::{app::Smoke, terminal_input::Destination};
-use gpui::{Context, Keystroke, Modifiers, Window};
+use gpui::{Context, KeyDownEvent, Keystroke, Modifiers, Window};
 use sheprd_client::protocol::ClientPaneInputEvent;
 use yebisu_parity::key_rows::{self, Chord, Effect, Snippet};
 
@@ -43,6 +43,38 @@ impl Smoke {
             self.send_terminal(release);
         }
         sent
+    }
+
+    /// The software keyboard's Return, Delete and Tab arrive as key presses
+    /// and not as text (herdr-uikit `insert_control`): one of them takes the
+    /// latch as a typed letter does. Returns whether it was pressed here.
+    pub(crate) fn press_latched_key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let key = event.keystroke.key.as_str();
+        if event.is_held
+            || event.keystroke.modifiers.modified()
+            || !matches!(key, "enter" | "backspace" | "tab")
+            || !self.key_band_can_apply(window)
+            || self.terminal.input.composition.marked.is_some()
+        {
+            return false;
+        }
+        self.refresh_terminal_input();
+        self.sync_handoff();
+        let Some(destination) = self.terminal.input.destination.clone() else {
+            return false;
+        };
+        let modifiers = self.shell.frame.key_band.take(&destination);
+        if !modifiers.modified() {
+            return false;
+        }
+        self.press_chord(key, modifiers, window, cx);
+        window.notify_text_input_changed(&self.terminal_focus);
+        true
     }
 
     /// Does what the custom key `id` does, in order. A step that was refused

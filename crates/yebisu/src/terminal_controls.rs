@@ -417,6 +417,14 @@ impl Smoke {
             window.prevent_default();
             return;
         }
+        // Its release is done too.
+        if self.press_latched_key(event, window, cx) {
+            self.actions.consumed.insert(event.keystroke.key.clone());
+            cx.stop_propagation();
+            window.prevent_default();
+            cx.notify();
+            return;
+        }
         let app_palette_key = ["cmd-shift-p", "cmd-/"].iter().any(|shortcut| {
             Keystroke::parse(shortcut).is_ok_and(|binding| {
                 binding.key == event.keystroke.key && binding.modifiers == event.keystroke.modifiers

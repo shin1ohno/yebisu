@@ -374,3 +374,60 @@ fn the_menu_ends_with_edit_keys_on_both_layouts() {
         assert_eq!(last, Some((EDIT_ID, "Edit keys…")), "{layout:?}");
     }
 }
+
+/// The software keyboard's Return and Delete arrive as key presses
+/// (herdr-uikit `insert_control`), not as text. A latched Shift must reach
+/// them: ⇧ and Return is a new line in an agent's prompt, Return alone sends
+/// the prompt.
+#[gpui::test]
+fn a_latch_reaches_the_software_keyboards_return_and_delete(cx: &mut TestAppContext) {
+    let (view, cx, replies) = docked_terminal(cx);
+    for (latch, key, code, modifiers) in [
+        ("shift", "enter", ClientKeyCode::Enter, SHIFT),
+        ("alt", "enter", ClientKeyCode::Enter, ALT),
+        ("alt", "backspace", ClientKeyCode::Backspace, ALT),
+    ] {
+        press_row_key(&view, cx, latch);
+        cx.simulate_keystrokes(key);
+        cx.run_until_parked();
+        assert_eq!(
+            received(&replies),
+            down(code.clone(), modifiers),
+            "{latch} {key}"
+        );
+        assert_eq!(selected(&view, cx), Vec::<&str>::new(), "{latch} {key}");
+        cx.simulate_keystrokes(key);
+        cx.run_until_parked();
+        assert_eq!(received(&replies), down(code, 0), "{key} without a latch");
+    }
+}
+
+/// A person can move the latches into the ⋯ menu, where a pressed one cannot
+/// be seen. The ⋯ button shows then that the next key is not a plain one.
+#[test]
+fn a_latch_in_the_menu_is_drawn_on_its_button() {
+    let mut rows = KeyRows::default();
+    let control = catalog::id_of("ctrl").unwrap_or_else(|| panic!("no Control key"));
+    let latch = Modifiers {
+        control: true,
+        ..Modifiers::default()
+    };
+    for (surface, layout) in [
+        (Surface::Row, bar::Layout::Row),
+        (Surface::Bar, bar::Layout::Bar),
+    ] {
+        let more = |rows: &KeyRows, latch| bar::model(rows, Some(layout), latch).more_selected();
+        assert!(!more(&rows, latch), "ctrl shows it itself on {layout:?}");
+        apply(
+            &mut rows,
+            Edit::Move {
+                surface,
+                entry: Entry::Builtin(control),
+                zone: Zone::Menu,
+                index: 0,
+            },
+        );
+        assert!(more(&rows, latch), "{layout:?}");
+        assert!(!more(&rows, Modifiers::default()), "{layout:?}");
+    }
+}
