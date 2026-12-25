@@ -88,6 +88,16 @@ pub(crate) fn save(host: &str, variables: &Variables) -> crate::Result<()> {
     vault::write(host, text)
 }
 
+/// Takes the variables of a host away once `result` says it is deleted; a
+/// delete that failed keeps the host, and them.
+pub(crate) fn forget_deleted(result: &crate::Result<crate::setup::Reply>) {
+    if let Ok(crate::setup::Reply::Deleted(_, host)) = result
+        && let Err(error) = save(host, &Variables::default())
+    {
+        tracing::warn!(%error, "variables of a deleted host stay in the Keychain");
+    }
+}
+
 #[cfg(all(target_os = "ios", not(target_abi = "sim")))]
 mod vault {
     use secrecy::{ExposeSecret as _, SecretString};

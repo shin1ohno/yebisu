@@ -37,6 +37,11 @@ pub(crate) struct EnvEdit {
 }
 
 impl EnvEdit {
+    /// The Keychain is being read or written.
+    pub(super) fn busy(&self) -> bool {
+        self.busy
+    }
+
     pub(super) fn reset(&mut self) {
         *self = Self {
             epoch: self.epoch.wrapping_add(1),

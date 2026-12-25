@@ -167,7 +167,9 @@ impl Smoke {
     /// OK: disconnect, move the selection, then delete in the background.
     pub(crate) fn hosts_confirm_delete(&mut self, cx: &mut Context<Self>) {
         // A jump of another host is refused before anything disconnects.
+        // So does a write of its variables, which must not land after it.
         if self.setup.busy
+            || self.shell.hosts_sheet.env.busy()
             || self
                 .shell
                 .hosts_sheet
@@ -239,15 +241,6 @@ impl Smoke {
         }
         self.shell.herdr2.forget_host(host);
         self.forget_sidebar_host(host, cx);
-        let gone = host.to_owned();
-        let forget = move || crate::host_env::save(&gone, &Default::default());
-        cx.background_executor()
-            .spawn(async move {
-                if let Err(error) = forget() {
-                    tracing::warn!(%error, "variables of a deleted host stay in the Keychain");
-                }
-            })
-            .detach();
         cx.notify();
     }
 

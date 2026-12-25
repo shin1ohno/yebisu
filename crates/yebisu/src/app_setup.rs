@@ -17,9 +17,12 @@ impl Smoke {
         self.setup.pending = None;
         self.setup.status = "Working…".into();
         let epoch = self.setup.epoch;
-        let work = cx
-            .background_executor()
-            .spawn(async move { crate::setup::execute(job) });
+        let work = cx.background_executor().spawn(async move {
+            let result = crate::setup::execute(job);
+            // Here, not with the reply: a cancelled job's is dropped.
+            crate::host_env::forget_deleted(&result);
+            result
+        });
         cx.spawn(async move |weak, cx| {
             let result = work.await;
             let _ = weak.update(cx, |this, cx| {

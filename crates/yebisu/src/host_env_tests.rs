@@ -123,3 +123,47 @@ fn issue_1309_the_edit_sheet_keeps_a_hosts_variables(cx: &mut TestAppContext) {
     assert_eq!(enter("API_TOKEN="), (Vec::new(), false, false));
     assert!(kept().names().is_empty());
 }
+
+/// The variables go with the host, and only with it: a delete that failed
+/// keeps both, and one that would overtake a write of them waits.
+#[gpui::test]
+fn issue_1309_a_deleted_host_takes_its_variables_along(cx: &mut TestAppContext) {
+    use crate::{app::Smoke, hosts::SavedHosts, setup::Reply, shell::add_host::SheetMode};
+    let host = "dev@variables-gone.home.local";
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    cx.simulate_resize(gpui::size(gpui::px(1376.), gpui::px(1032.)));
+    view.update(cx, |this, cx| {
+        this.setup.loaded = true;
+        this.setup.hosts = vec![host.into()];
+        this.shell.hosts_sheet.auto_opened = true;
+        this.open_hosts(cx);
+        this.hosts_open_add(SheetMode::Edit, host, cx);
+        this.shell.hosts_sheet.env.open = true;
+    });
+    cx.run_until_parked();
+    let names = || load(host).unwrap_or_else(|e| panic!("{e}")).names();
+    view.update(cx, |this, cx| {
+        this.env_type("API_TOKEN=s3cret", cx);
+        this.hosts_ask_delete(host, cx);
+        this.env_save(cx);
+        this.hosts_confirm_delete(cx);
+        let asked = this.shell.hosts_sheet.delete.is_some();
+        assert!(asked && !this.setup.busy, "the write goes first");
+    });
+    cx.run_until_parked();
+    assert_eq!(names(), ["API_TOKEN"]);
+    // Host tests have no store: this delete fails and the host stays.
+    view.update(cx, |this, cx| this.hosts_confirm_delete(cx));
+    cx.run_until_parked();
+    view.read_with(cx, |this, _| {
+        assert!(this.setup.status.contains("unavailable"));
+        assert_eq!(this.setup.hosts, [host]);
+    });
+    assert_eq!(names(), ["API_TOKEN"]);
+    let other = Ok(Reply::Deleted(SavedHosts::default(), "other".into()));
+    forget_deleted(&other);
+    assert_eq!(names(), ["API_TOKEN"]);
+    let gone = Ok(Reply::Deleted(SavedHosts::default(), host.into()));
+    forget_deleted(&gone);
+    assert!(names().is_empty());
+}
