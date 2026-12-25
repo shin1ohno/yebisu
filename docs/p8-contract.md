@@ -124,7 +124,8 @@ A double tap or click takes the word or link under it and a triple one the whole
 line, joined where the terminal wrapped it; a pointer drag from either grows by
 the same unit. `:`, `/` and `=` are parts of a word, so `localhost:3000` comes
 whole and no setting is needed. Option + drag with a pointer selects a block, the
-same columns on every row (`terminal_view/selection_shape.rs`). Control-Shift-C
+same columns on every row (`terminal_view/selection_shape.rs`); with **Start:
+Double tap** a drag starts no selection, and so none with Option. Control-Shift-C
 and Control-Insert copy a selection too; without one the program gets them.
 
 A right click on a pane whose Herdr 1 setting sends right clicks to the pane
