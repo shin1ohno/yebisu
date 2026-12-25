@@ -124,9 +124,8 @@ def modal_openings(records):
 def launch_segments(records):
     """(start, end, cutoff) per app launch.
 
-    The cutoff is the first paint with an input destination in that launch. The app
-    records `input-dropped not-connected` by itself while it connects after every launch
-    (first start and relaunch), so a drop before its launch's cutoff is not typing.
+    The cutoff is the first paint with an input destination in that launch. Nothing is
+    typed before it, so an `input-dropped` record there is no lost control.
     """
     starts = [i for i, r in enumerate(records) if r.get("kind") == "launch"]
     if not starts or starts[0] != 0:

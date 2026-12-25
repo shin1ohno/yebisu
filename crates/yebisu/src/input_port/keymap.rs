@@ -170,6 +170,9 @@ impl Keymap for Keys<'_> {
     fn armed(&self) -> bool {
         self.host_keys.armed()
     }
+    fn repeats(&self, stroke: &Stroke) -> bool {
+        Step::for_key(&wire::keystroke(stroke)).is_some()
+    }
     fn disarm(&mut self) {
         self.host_keys.clear_press();
     }

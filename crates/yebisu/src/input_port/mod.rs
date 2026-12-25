@@ -19,6 +19,7 @@ pub(crate) mod keymap;
 mod keys;
 pub(crate) mod native;
 pub(crate) mod paste;
+mod report;
 pub(crate) mod root;
 pub(crate) mod wire;
 pub(crate) mod world;
@@ -52,6 +53,7 @@ pub(crate) struct InputPort {
     keys_down: native::KeysDown,
     /// Draws begun; Simulator QA tells a painted frame by it.
     pub(crate) frames: u64,
+    pub(crate) refused: report::Refused,
     /// A host test that answers `Effect::AskQuiet` itself, and wants to see
     /// every effect.
     #[cfg(test)]
@@ -77,6 +79,7 @@ impl InputPort {
             #[cfg(any(target_os = "ios", test))]
             keys_down: native::KeysDown::default(),
             frames: 0,
+            refused: report::Refused::default(),
             #[cfg(test)]
             log: None,
             #[cfg(test)]

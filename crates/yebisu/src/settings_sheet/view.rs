@@ -17,6 +17,7 @@ use crate::{
 use gpui::{prelude::*, *};
 
 mod shortcut_style;
+mod typing;
 mod zoom;
 
 /// Hidden by design until a supported installed-font picker is proven.
@@ -152,6 +153,7 @@ impl Smoke {
                 .flex_col()
                 .gap(px(metric::SIDE))
                 .child(self.settings_window_report(window))
+                .child(self.settings_typing_report(cx))
                 .child(Document::Notice.text())
                 .child(Document::License.text())
                 .into_any_element(),
