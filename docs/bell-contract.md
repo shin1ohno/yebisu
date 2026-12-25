@@ -195,9 +195,10 @@ signature over framed("yebisu-bell-answer-v1", host, device, level, question, di
 ### How the origin decides
 
 1. One owner task handles answers one after another. Shape, limits and `v` are right. Otherwise `malformed`.
-2. The device is paired and not revoked, and the signature matches its key for `level`. Otherwise `unauthorized`.
-3. The press (`device`, `request`) was decided before: the same result again, or the result of its first copy as soon as
-   there is one. The same `request` with other signed bytes is `malformed`.
+2. The press (`device`, `request`, the same signed bytes) was decided before: the same result again, or the result of its
+   first copy as soon as there is one, even when the device was revoked since. The hub tells a revoked device nothing.
+3. The device is paired and not revoked, and the signature matches its key for `level`. Otherwise `unauthorized`. The same
+   `request` with other signed bytes is `malformed`.
 4. The question exists in this epoch and is open. Otherwise `closed` with the reason.
 5. `host` and `digest` are those of the open question. Otherwise `changed`.
 6. The answer fits the card. Otherwise `not_offered`, or `needs_more_trust` when only the level is too low.

@@ -270,21 +270,27 @@ impl Desk {
         if answer.check().is_err() {
             return Decision::Final(Outcome::Malformed);
         }
+        let press = (answer.device, answer.request);
+        let content = framed::sha256(&answer.signed_bytes());
+        let known = self.decided.get(&press);
+        if let Some(decided) = known.filter(|decided| decided.content == content) {
+            // Before the signature: when the link broke behind a press, the hub asks
+            // for its result again, and the device may be revoked by then. What the
+            // press did stays true, and hearing it does nothing.
+            return decided
+                .outcome
+                .map_or(Decision::InProgress, Decision::Final);
+        }
+        let is_known = known.is_some();
         let signed = keys.is_some_and(|keys| answer.verify(keys).is_ok());
         if !signed {
             // Not remembered: an unauthenticated sender must not fill the memory
             // or claim a request number.
             return Decision::Final(Outcome::Unauthorized);
         }
-        let press = (answer.device, answer.request);
-        let content = framed::sha256(&answer.signed_bytes());
-        if let Some(decided) = self.decided.get(&press) {
-            if decided.content != content {
-                return Decision::Final(Outcome::Malformed);
-            }
-            return decided
-                .outcome
-                .map_or(Decision::InProgress, Decision::Final);
+        if is_known {
+            // The same number for something else.
+            return Decision::Final(Outcome::Malformed);
         }
         self.close_expired(now);
         let outcome = match self.entries.get_mut(&answer.question) {

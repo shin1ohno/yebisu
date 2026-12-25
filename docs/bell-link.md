@@ -105,8 +105,9 @@ of the other hosts still reach the devices:
 - What never left is `host_unreachable`: it was not and will not be applied.
 - When the link breaks after an answer has left, the hub sends the same envelope
   over the next connection, if that stands within 6 seconds of the press. The
-  satellite decides a press once and tells every copy the same, so this learns the
-  result, or completes it while the person still waits. Later than that, the
+  satellite decides a press once and tells every copy the same, also when the device
+  was revoked in between, so this learns the result, or completes it while the person
+  still waits. Later than that, the
   result is `unknown`.
 - A hub that was restarted remembers from its record which presses it had received
   and not seen decided. While their host is away it answers 504 `undecided`, never

@@ -157,6 +157,34 @@ async fn a_revoked_device_stays_revoked() {
     assert_eq!(agent.await.unwrap().is(), Some("deny"));
 }
 
+/// The result of a press got lost with the link, and its phone was revoked before
+/// the hub could ask again. The hub's record must not say that it was refused.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_result_can_be_heard_after_the_revocation() {
+    let (phone, tablet) = (device(hub_id(), 1), device(hub_id(), 2));
+    let both = json!([listed(&phone), listed(&tablet)]);
+    let mut lab = Lab::new(SATELLITE, both).await;
+    let asking = lab.ask("echo one");
+    let card = lab.card().await;
+    let answer = press(&phone, &card, "deny", 1);
+    let agent = tokio::spawn(finishing(asking));
+    assert_eq!(lab.answer(&answer).await, "applied");
+    assert_eq!(agent.await.unwrap().is(), Some("deny"));
+
+    let left = json!([listed(&tablet)]);
+    lab.again(&left).await;
+    assert_eq!(lab.answer(&answer).await, "applied");
+    // It can do nothing new.
+    let mut second = lab.ask("echo one");
+    let next = lab.card().await;
+    let more = press(&phone, &next, "deny", 2);
+    assert_eq!(lab.answer(&more).await, "unauthorized");
+    let mut forged = more;
+    forged.request = answer.request;
+    assert_eq!(lab.answer(&forged).await, "unauthorized");
+    assert!(second.waits());
+}
+
 /// A watch that `phone` vouches for, as the hub lists it.
 fn vouched(phone: &Phone, watch: &Phone, nonce: u8) -> Value {
     use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};

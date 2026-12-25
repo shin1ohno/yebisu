@@ -240,6 +240,24 @@ fn a_restart_keeps_the_first_result() {
     );
 }
 
+/// The link broke behind the press, and its phone was revoked before the hub
+/// could ask for the result again.
+#[test]
+fn a_revoked_device_does_not_change_what_its_press_did() {
+    let (mut desk, card, phone) = waiting();
+    let press = phone.sign(answer(&phone, &card, Level::Unlocked, &[&["c1"]]));
+    assert!(commits(&desk.decide(&press, Some(&phone.keys), 0)));
+    assert_eq!(desk.decide(&press, None, 0), Decision::InProgress);
+    desk.settle(&card.question, HandOver::Applied);
+    let applied = Decision::Final(Outcome::Applied);
+    assert_eq!(desk.decide(&press, None, 0), applied);
+    // Only this very press. Everything else of it is a stranger's.
+    let mut other = answer(&phone, &card, Level::Unlocked, &[&["c2"]]);
+    other.request = press.request;
+    let unauthorized = Decision::Final(Outcome::Unauthorized);
+    assert_eq!(desk.decide(&phone.sign(other), None, 0), unauthorized);
+}
+
 /// Whoever is not paired can neither fill the memory nor use up a number.
 #[test]
 fn a_stranger_leaves_no_trace() {
