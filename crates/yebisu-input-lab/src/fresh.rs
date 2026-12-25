@@ -144,8 +144,8 @@ fn world(app: &App, step: Option<Step>, arrival: Arrival) -> World<Term> {
         options: Options {
             report_all: app.report_all,
             option_is_alt: app.option_is_alt,
+            command_is_control: app.command_is_control,
             arrival,
-            ..Options::default()
         },
     }
 }
@@ -314,6 +314,9 @@ impl Machine for Fresh {
     }
     fn holds_press(&self, _: &App) -> bool {
         self.core.holds_press()
+    }
+    fn composes(&self, _: &App) -> bool {
+        self.core.composes()
     }
     fn fill(&mut self, _: &App, of: Surface, field: u8, text: &str, selected: bool) -> bool {
         let id = field_id(of, field);

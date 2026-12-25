@@ -172,6 +172,10 @@ pub trait Machine: Clone + Eq + Hash + Send {
     fn holds_press(&self, app: &App) -> bool {
         !self.marked(app).is_empty()
     }
+    /// Whether a press is for the composition that is open.
+    fn composes(&self, app: &App) -> bool {
+        self.holds_press(app)
+    }
     /// The text a field shows, marked text included.
     fn field(&self, surface: Surface, field: u8) -> String;
     /// All text it holds that has not reached a terminal, fields excluded.

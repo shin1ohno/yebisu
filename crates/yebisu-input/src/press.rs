@@ -265,10 +265,13 @@ impl<T: Clone + PartialEq> Core<T> {
             // herdr-uikit held it back itself until that text came.
             return false;
         }
-        if self.holds_press() {
+        if self.composes() {
+            // UIKit loses letters that are still on their way when it gets a
+            // Return, or commits nothing (F74, F75).
             return !may_pass
                 || !latched.is_empty()
                 || stroke.mods.has(Mods::COMMAND)
+                || (stroke.key == "enter" && self.awaits_text())
                 || (stroke.interrupts() && matches!(self.place, Place::Terminal(_)));
         }
         self.busy || self.front_composing()
@@ -626,19 +629,21 @@ impl<T: Clone + PartialEq> Core<T> {
                 self.coming.push_back(Coming::Delete);
                 return Answer::Pass;
             }
-            if self.holds_press() {
-                if stroke.mods.has(Mods::CONTROL) && may_pass {
-                    if self.world.options.arrival == Arrival::AnyTime {
-                        // It is for the composition as it is.
-                        self.hold(&stroke.key, Claim::Native);
-                        return Answer::Pass;
-                    }
-                    // herdr-uikit would unmark the text and use the key up.
-                    self.over = self.front_text().to_owned();
-                } else if may_pass {
+            if self.composes() && may_pass {
+                let control = stroke.mods.has(Mods::CONTROL);
+                if !control || self.world.options.arrival == Arrival::AnyTime {
+                    // It is for the composition as it is.
                     self.hold(&stroke.key, Claim::Native);
+                    self.busy = true;
+                    self.coming.push_back(if stroke.key == "backspace" {
+                        Coming::Delete
+                    } else {
+                        Coming::Hidden
+                    });
                     return Answer::Pass;
                 }
+                // herdr-uikit would unmark the text and use the key up.
+                self.over = self.front_text().to_owned();
             }
             if self.front_composing() && self.ends_with(&stroke, out) {
                 self.hold_on(&stroke);
