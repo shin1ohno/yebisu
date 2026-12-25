@@ -97,7 +97,7 @@ impl Smoke {
                 .items_center()
                 .gap(px(metric::INLINE_GAP))
                 .p(px(metric::INLINE_GAP))
-                .child(div().flex_1().child("This key is not saved."))
+                .child(div().flex_auto().child("This key is not saved."))
                 .child(
                     button("key-editor-keep", "Keep editing", true).on_click(cx.listener(
                         |this, _, _, cx| {

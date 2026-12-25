@@ -651,6 +651,21 @@ fn every_control_is_on_the_sheet_in_a_narrow_window(cx: &mut TestAppContext) {
                 "key-editor-cancel",
             ],
         );
+        // The question about an unsaved key, on one or two short lines.
+        tap_in(cx, "key-editor-mod-shift", page);
+        tap_in(cx, "key-editor-cancel", page);
+        let at = |cx: &mut VisualTestContext, id: &'static str| {
+            cx.debug_bounds(id).unwrap_or_else(|| panic!("no {id}"))
+        };
+        let (panel, band) = (at(cx, "settings-panel"), at(cx, "key-editor-unsaved"));
+        assert!(band.size.height <= px(150.), "{width}: {band:?}");
+        for id in ["key-editor-keep", "key-editor-discard"] {
+            let button = at(cx, id);
+            assert_eq!(button.intersect(&panel), button, "{width}: {id}");
+        }
+        tap_band(cx, "key-editor-keep");
+        let page = list(cx);
+        tap_in(cx, "key-editor-mod-shift", page);
         tap_in(cx, "key-editor-text", page);
         inside(cx, &["key-editor-return-0", "key-editor-return-1"]);
         close(cx);
