@@ -141,13 +141,13 @@ next change or after `wait`, at most 25 s.
 
 | Field | Rule |
 |---|---|
-| `cards` | every open question of all hosts, oldest first; the example leaves its one out |
+| `cards` | every open question of all hosts, oldest first by when they were asked, which counts as at most a week ago and never later than when the hub heard of it; the example leaves its one out |
 | `reachable` | false while the host's link is down; the rest is then its last known state |
 | `state` | `working`, `waiting`, `finished` (nobody has looked yet), `idle`, `unknown`; `since_ms` since when |
 | `questions` | the open questions of this agent, oldest first |
 | `terminal` | whether the app may open the agent's terminal |
 | `recent` | how the newest 32 questions ended, newest first; `request` when a device answered, whose `outcome` is then the result it got |
-| `cut` | optional: `true` when the state did not fit into 64 KiB. It then has the newest 8 questions, then the oldest; agents that wait or work before others, in a quarter of the room; `recent` last |
+| `cut` | optional: `true` when the state did not fit into 64 KiB. It then has the newest 8 questions of each host, then its oldest; agents that wait or work before others, in a quarter of the room; every host as much of it as the others; `recent` last |
 
 A question missing from a state without `cut` has ended, if the device heard of it before it asked for this state. A
 question missing from a cut state has not ended for that. `rev` changes with every change.
@@ -228,6 +228,6 @@ in `result` shows it like `unknown`.
 | What | Limit |
 |---|---|
 | claims; challenges; envelopes and batches that no paired device signed | 5, then one per 12 s; 20, then one per 3 s; 30, then one per second |
-| connections; of all addresses together | 96; 256. When all are taken, the oldest that has not proved who it is closes |
+| connections; of all addresses together | 96; 256. When all are taken, the oldest that has not proved who it is closes. One device or host keeps 16 at most, and none once it is revoked |
 | TLS handshake; request head, and quiet between requests; body; a reply nobody reads | 10 s; 20 s; 10 s; 20 s |
 | request head; challenges of one device; its sessions | 16 KiB with 32 fields; 8; 16. A new one ends the oldest |

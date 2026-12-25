@@ -96,6 +96,7 @@ pub(super) async fn run(
         origin,
         events,
         typing: config.typing,
+        hub: config.hub.clone(),
         dial: config.trial.as_ref().and_then(|trial| trial.dial),
         status,
         local: shown,

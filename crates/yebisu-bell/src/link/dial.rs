@@ -5,7 +5,7 @@ use super::{
     Error, GREETING, Result,
     code::SECRET,
     frames::{MAX_FROM_HUB, MAX_FROM_SATELLITE, Reading, Writing},
-    pinned,
+    mdns, pinned,
     transit::Transit,
     wire::{Hello, Known, PATH, PROTOCOL, Proof, Sent, VERSION, Verdict},
 };
@@ -62,7 +62,7 @@ pub(super) struct Line {
 }
 
 /// Host and port of `https://HOST:PORT`.
-pub(super) fn target(url: &str) -> Option<(&str, u16)> {
+pub(crate) fn target(url: &str) -> Option<(&str, u16)> {
     let (host, port) = url.strip_prefix("https://")?.rsplit_once(':')?;
     let host = host
         .strip_prefix('[')
@@ -158,13 +158,29 @@ async fn reach(to: &Target<'_>) -> Result<(TlsStream<TcpStream>, Vec<u8>)> {
     }
     let mut found = Vec::new();
     for name in names {
-        if let Ok(Ok(addresses)) = timeout(LOOK_UP, lookup_host(name)).await {
-            found.extend(addresses);
-        }
+        found.extend(resolve(name).await);
     }
     race(found, STAGGER, attempt)
         .await
         .ok_or(Error::Unreachable)
+}
+
+/// The addresses of a name: what the system says, or else the local network.
+async fn resolve((name, port): (&str, u16)) -> Vec<SocketAddr> {
+    if let Ok(Ok(addresses)) = timeout(LOOK_UP, lookup_host((name, port))).await {
+        let found: Vec<SocketAddr> = addresses.collect();
+        if !found.is_empty() {
+            return found;
+        }
+    }
+    let local = name.to_ascii_lowercase().ends_with(".local");
+    let found = if local {
+        mdns::look_up(name, mdns::GROUP).await
+    } else {
+        Vec::new()
+    };
+    let found = found.into_iter();
+    found.map(|ip| SocketAddr::new(ip, port)).collect()
 }
 
 async fn open(

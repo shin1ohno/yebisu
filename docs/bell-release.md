@@ -39,4 +39,4 @@
 | glibc（`x86_64-unknown-linux-gnu`） | glibc 2.34 以上と `libgcc_s` | 起動しません（`GLIBC_2.32`、`2.33`、`2.34` がない） | 起動しません |
 | musl（`x86_64-unknown-linux-musl`） | なし | 関係しません | 起動します |
 
-glibc 版では Debian 11、Ubuntu 20.04、RHEL 8 のホストが外れます。musl 版の名前解決は `/etc/resolv.conf` と `/etc/hosts` だけを読み、`nsswitch.conf` は読みません。`.local` の名前を使うホストでは、アドレスを直接書いてください。
+glibc 版では Debian 11、Ubuntu 20.04、RHEL 8 のホストが外れます。musl 版の名前解決は `/etc/resolv.conf` と `/etc/hosts` だけを読み、`nsswitch.conf` は読みません。`.local` の名前だけはプログラムが自分で mDNS に問い合わせます。それでも見つからないときは、`config.toml` の `[link] hub` にアドレスを直接書いてください。

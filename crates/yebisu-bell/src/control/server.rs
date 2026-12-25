@@ -237,7 +237,12 @@ async fn link_new(program: &Program, talk: &mut Talk) -> Result<()> {
     let code = program.join_code()?;
     let mut joined = program.book.joined();
     let lifetime_ms = crate::origin::task::millis(CODE_LIFETIME);
-    talk.say(&Reply::JoinCode { code, lifetime_ms }).await?;
+    talk.say(&Reply::JoinCode {
+        code,
+        lifetime_ms,
+        only_local: program.is_only_local(),
+    })
+    .await?;
     let used = async {
         let used = joined.wait_for(Option::is_some).await;
         used.map_err(|_| Error::Stopped("the join code"))

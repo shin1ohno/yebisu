@@ -17,6 +17,27 @@ fn config(state: &StateDir, text: &str) -> Result<Config, String> {
 }
 
 #[test]
+fn a_satellite_can_be_told_where_its_hub_is() {
+    let temp = Temp::new();
+    let hub = |line: &str| {
+        let text = format!("role = \"satellite\"\n[link]\nhub = [{line}]\n");
+        config(&temp.state(), &text).map(|config| (config.hub, config.typing))
+    };
+    let (found, typing) = hub("\"10.9.0.2:7444\", \"https://hub.local:7444\"").unwrap();
+    assert_eq!(found, ["https://10.9.0.2:7444", "https://hub.local:7444"]);
+    assert!(!typing);
+    for wrong in [
+        "\"10.9.0.2\"",
+        "\"http://a:1\"",
+        "\"a b:1\"",
+        "7444",
+        "\"a:0\"",
+    ] {
+        assert!(hub(wrong).is_err(), "{wrong}");
+    }
+}
+
+#[test]
 fn a_missing_file_means_every_default() {
     let temp = Temp::new();
     let config = Config::load(&temp.state()).unwrap();
@@ -228,7 +249,8 @@ fn a_hub_may_type_only_where_a_satellite_says_so() {
     assert!(!config(&state, satellite).unwrap().typing);
     let typing = |text: &str| config(&state, &format!("{satellite}[link]\n{text}"));
     assert!(typing("typing = true").unwrap().typing);
-    assert!(typing("").is_err() && typing("type = true").is_err());
+    assert!(!typing("").unwrap().typing);
+    assert!(typing("type = true").is_err());
     let error = config(&state, "[link]\ntyping = true")
         .unwrap_err()
         .to_string();

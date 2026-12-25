@@ -160,6 +160,7 @@ async fn bench(hub_wall: u64, wall: u64) -> Bench {
         origin,
         events: receiver,
         typing: false,
+        hub: Vec::new(),
         dial: None,
         status,
         local: watch::channel(Local::default()).0,

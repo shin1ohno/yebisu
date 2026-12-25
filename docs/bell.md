@@ -179,6 +179,20 @@ pairing. When a device is paired later, run `yebisu-bell devices accept` on each
 the watches of an accepted phone need nothing, and neither does the first device of
 a hub that had none.
 
+**A hub without Tailscale needs a fixed address.** Its router can otherwise give
+it another one while a joined host is away. That host then only has the hub's
+`.local` name to find it by. The program asks the local network for it by itself,
+also on Linux without a name service for it, but not every network and host
+answers. `link new` warns when the hub has only local addresses. If a host has
+lost its hub (`yebisu-bell status` there says that no address answers), write the
+new one into its `config.toml` and restart the service; nothing has to be joined
+or accepted again:
+
+```toml
+[link]
+hub = ["192.168.1.20:7444"]
+```
+
 On macOS a launch agent may need "Local Network" in the privacy settings before
 it can dial an address of the LAN. This was not tried yet.
 
@@ -188,7 +202,7 @@ all the same, add this to the satellite's `config.toml`:
 
 ```toml
 [link]
-typing = true
+typing = true               # beside `hub`, if that is there
 ```
 
 ## What proves it

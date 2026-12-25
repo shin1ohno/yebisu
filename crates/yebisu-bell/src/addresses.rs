@@ -80,6 +80,21 @@ pub fn urls(addresses: &[Address], local: Option<&str>, port: u16) -> Vec<String
         .collect()
 }
 
+/// Whether every way to a hub at `urls` goes through the local network, where
+/// its router can give it another address at any time.
+pub fn only_local(urls: &[String]) -> bool {
+    let reaches = urls.iter().filter_map(|url| {
+        let (host, _) = crate::link::target(url)?;
+        Some(reach("", host.parse().ok()?))
+    });
+    let (mut lan, mut anywhere) = (false, false);
+    for reach in reaches {
+        lan |= reach == Reach::Lan;
+        anywhere |= reach == Reach::Tailscale;
+    }
+    lan && !anywhere
+}
+
 fn listens(listen: IpAddr, ip: IpAddr) -> bool {
     match listen {
         // An IPv6 wildcard socket also takes IPv4 on Linux and macOS.

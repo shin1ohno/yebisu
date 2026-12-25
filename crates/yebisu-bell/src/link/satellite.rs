@@ -71,6 +71,8 @@ pub(crate) struct Link {
     /// Whether the hub may type into this host's terminals. Only the hub can
     /// tell who is typing, so this trusts it with every command.
     pub(crate) typing: bool,
+    /// Where the owner says that the hub is.
+    pub(crate) hub: Vec<String>,
     /// The only address to dial, for the test runner.
     pub(crate) dial: Option<SocketAddr>,
     pub(crate) status: watch::Sender<HubLink>,
@@ -164,7 +166,12 @@ impl Link {
             if let Some(times) = failures.checked_sub(1) {
                 sleep(PAUSES.get(times).copied().unwrap_or(UNWANTED)).await;
             }
-            let addresses = only.unwrap_or_else(|| joined.addresses());
+            let addresses = only.unwrap_or_else(|| {
+                let mut all = self.hub.clone();
+                let known = joined.addresses().into_iter();
+                all.extend(known.filter(|address| !self.hub.contains(address)));
+                all
+            });
             let to = Target {
                 addresses: &addresses,
                 fingerprint: joined.fingerprint(),

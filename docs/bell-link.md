@@ -18,6 +18,11 @@ yb1.base64url(token(32) || fingerprint(32) || "HOST:PORT HOST:PORT ...")
 trusts nothing else for this connection, and the certificate must also name the
 address that was dialled.
 
+The satellite dials, in this order, what its `config.toml` says (`[link] hub`),
+what the hub said last, and the addresses of the join code. Numbers come before
+names. A `.local` name that the system does not know is asked for with one mDNS
+question. Whoever answers there must hold the pinned certificate.
+
 ## Frames
 
 The satellite sends `GET /v1/link` with `Upgrade: yebisu-bell-link`. After `101`

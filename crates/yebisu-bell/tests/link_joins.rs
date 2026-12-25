@@ -289,6 +289,44 @@ async fn a_host_keeps_the_name_it_joined_with() {
     assert_eq!(fleet.card("echo two").await.host_name, "maxi");
 }
 
+/// The hub got another address while this host was away. The owner writes it
+/// down; the membership and the accepted devices stay.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_hub_that_moved_is_found_by_its_new_address() {
+    let mut fleet = Fleet::new(&[]).await;
+    let plain = "role = \"satellite\"\nname = \"mini\"\n";
+    let mut site = Site::new(plain);
+    join(&fleet.hub, &site);
+    let state = site.host.state().to_owned();
+    let membership = state.join("link.json");
+    let known: Value = serde_json::from_slice(&fs::read(&membership).unwrap()).unwrap();
+    let mut old = known.clone();
+    (old["addresses"], old["first"]) = (json!(["https://127.0.0.1:9"]), json!([]));
+    fs::write(&membership, old.to_string()).unwrap();
+    site.start();
+    http_support::eventually("the satellite to give up", || {
+        site.status()["hub"]["why"]
+            .as_str()
+            .is_some_and(|why| why.contains("no address"))
+    })
+    .await;
+    site.stop("TERM");
+    let config = format!("{plain}[link]\nhub = [\"{}\"]\n", fleet.address);
+    fs::write(state.join("config.toml"), config).unwrap();
+    site.start();
+    fleet.satellites.push(site);
+    fleet.connected().await;
+    let agent = tokio::spawn(finishing(Asking::new(&state, "echo one")));
+    let card = fleet.card("echo one").await;
+    let answer = press(&fleet.phone, &card, "allow", 1);
+    assert_eq!(told(&fleet, &answer).await, "applied");
+    agent.await.unwrap();
+    // From now on it knows the address from the hub itself.
+    fleet.satellites[0].stop("TERM");
+    let now: Value = serde_json::from_slice(&fs::read(&membership).unwrap()).unwrap();
+    assert_eq!(now["addresses"], known["addresses"]);
+}
+
 /// Hosts are often joined before the first phone is there. The first device is
 /// taken as the owner's, once; a second one is not.
 #[tokio::test(flavor = "multi_thread")]

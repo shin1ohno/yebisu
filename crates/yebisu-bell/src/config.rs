@@ -54,6 +54,9 @@ pub struct Config {
     /// person at the app proves presence to the hub alone, so whoever has the
     /// hub could then run anything on this host.
     pub typing: bool,
+    /// On a satellite: where its hub is, as `https://HOST:PORT`, before what the
+    /// hub itself says. For a hub that moved while this host was away.
+    pub hub: Vec<String>,
     pub trial: Option<Trial>,
 }
 
@@ -84,7 +87,10 @@ struct File {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct FileLink {
+    #[serde(default)]
     typing: bool,
+    #[serde(default)]
+    hub: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -146,7 +152,7 @@ impl Config {
             }
         };
         if file.role == Role::Hub && file.link.is_some() {
-            return Err("link: only a satellite has a hub that could type".to_owned());
+            return Err("link: only a satellite has a hub".to_owned());
         }
         let name = match file.name {
             Some(name) => checked_name(name)?,
@@ -178,10 +184,27 @@ impl Config {
             name,
             listen,
             policy,
-            typing: file.link.is_some_and(|link| link.typing),
+            typing: file.link.as_ref().is_some_and(|link| link.typing),
+            hub: hub_addresses(file.link.map(|link| link.hub).unwrap_or_default())?,
             trial: file.trial.map(checked_trial).transpose()?,
         })
     }
+}
+
+/// `HOST:PORT` as the owner writes it, also with the `https://` that `status`
+/// on the hub shows.
+fn hub_addresses(written: Vec<String>) -> std::result::Result<Vec<String>, String> {
+    if written.len() > crate::addresses::MAX_ADDRESSES {
+        return Err("link.hub: too many addresses".to_owned());
+    }
+    let url = |address: String| {
+        let plain = address.strip_prefix("https://").unwrap_or(&address);
+        let url = format!("https://{plain}");
+        let good = crate::link::target(&url).is_some();
+        good.then_some(url)
+            .ok_or_else(|| "link.hub: write each address as HOST:PORT".to_owned())
+    };
+    written.into_iter().map(url).collect()
 }
 
 fn checked_name(name: String) -> std::result::Result<String, String> {

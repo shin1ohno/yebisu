@@ -113,6 +113,9 @@ pub enum Reply {
     JoinCode {
         code: String,
         lifetime_ms: u64,
+        /// The hub has no address that is sure to stay.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        only_local: bool,
     },
     /// It did.
     Linked {

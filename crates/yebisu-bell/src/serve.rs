@@ -167,6 +167,11 @@ impl Program {
         Ok(code.encode())
     }
 
+    /// Whether this hub can only be reached through the local network.
+    pub(crate) fn is_only_local(&self) -> bool {
+        crate::addresses::only_local(&self.server.addresses().borrow())
+    }
+
     /// Takes a linked host out. Its questions end here at once, and its
     /// connection with them.
     pub(crate) async fn unlink(&self, host: HostId) -> Result<()> {
