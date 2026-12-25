@@ -8,8 +8,10 @@ means the same in the lab. The rest of a gap's time is noise.
 
 A run is a record of the comparison page: `touches` holds
 `[ms since the start, kind, x, y, name]`, kinds `tap`, `key`, `scroll`,
-`asked`, `answered`, `answered-wrong`. `recording.py` writes the same list
-for a screen recording, with a region of the app in place of the name.
+`asked`, `answered`, `answered-wrong`. `round` counts from 0 how often the page
+had a result of this task on this design; the questions are those of
+`makeFleet(job, round + 1)`, and `fleet` means that number here and in the
+table. `recording.py` writes touches with a region of the app and no place.
 """
 import hashlib
 import json
@@ -17,10 +19,12 @@ import math
 from pathlib import Path
 
 # What recording.py calls its files.
-RECORDING = 'yebisu touch timings'
+RECORDING, RECORDING_VERSION = 'yebisu touch timings', 2
 TABLE = Path(__file__).with_name('gaps.json')
 FLEETS = Path(__file__).with_name('web') / 'site/fleets.js'
 ACTS = ('tap', 'key', 'scroll')
+# A gap that begins with a question: one that came up, or was there already.
+QUESTION = ('asked>', 'ready>')
 PARTS = ('wait', 'read', 'search', 'think', 'notice')
 PUBLIC = Path(__file__).resolve().parents[2] / 'crates/yebisu/src/ux_lab/person/priors.json'
 # Which act a touch on a control is; the start of its name decides (`mind/knows.rs`).
@@ -46,17 +50,33 @@ BY_HAND = {
     'other>key': {'wait': 0.4, 'read': 0.6, 'search': 0.0, 'think': 0.4, 'notice': 0.0, 'bits': 2.6},
 }
 HAND_LOG, HAND_SD = -0.08, 0.5
-# Longer gaps are not the app's: somebody spoke, or the iPad lay there.
+# A longer gap is a break: somebody spoke, or the iPad lay there.
 LONGEST = 60.0
+# A question whose first touch comes this many times later than after noticing
+# was not noticed but found when the person looked around: no time to notice.
+LATE_BY = 2.5
+# The same of a question that nearly nobody in the lab noticed (share, of at
+# least so many runs): the screen does not show it before one looks for it.
+UNSEEN, UNSEEN_OF = 0.9, 5
+
+
+class Run:
+    """One record: what was asked, the seconds the page showed, and those in
+    which the person had nothing left to touch."""
+
+    def __init__(self, job, which, fleet=None, seconds=0.0):
+        self.job, self.which, self.fleet, self.seconds = job, which, fleet, seconds
+        self.rest, self.other_questions = 0.0, False
 
 
 class Gap:
     """One gap: seconds, its kind, the finger's way in bits and the app's own
-    wait when they are known, and by how many seconds it may be off."""
+    wait when they are known, and by how many seconds it may be off. `out` says
+    why it tells nothing of the person's numbers: `late` or `break`."""
 
     def __init__(self, seconds, kind, bits=None, run=None, at=0.0, wait=None, blur=0.0):
         self.seconds, self.kind, self.bits, self.run, self.at = seconds, kind, bits, run, at
-        self.wait, self.blur = wait, blur
+        self.wait, self.blur, self.out = wait, blur, None
 
 
 def act_of(kind, name):
@@ -83,37 +103,78 @@ def events_of(record):
     return sorted(events, key=lambda event: event[0])
 
 
-def gaps_of(record):
+def asks_of(record):
+    """The agents that asked in a run."""
+    return sorted({event[4] for event in events_of(record) if event[1] == 'asked'})
+
+
+def gaps_of(record, table=None):
     """The gaps of one run. The first begins with the task or, when the task
-    is to notice an agent, with its question."""
-    found, last, last_act, place, idle = [], 0.0, 'start', (None, None), record.get('job') == 'one'
-    run = (record.get('job'), record.get('which'), record.get('round'))
+    is to notice an agent, with its question: `asked>..`. A question that was
+    there before the clock started can only be found, not noticed: `ready>..`,
+    from the start on. With a table the gaps that tell nothing of the person's
+    numbers are marked, and a run whose questions are not the table's gets
+    none of the rows made for one round."""
+    run = Run(record.get('job'), record.get('which'), seconds=record.get('seconds') or 0.0)
+    if isinstance(record.get('round'), int):
+        run.fleet = record['round'] + 1
+        known = (table or {}).get('asks', {}).get(f'{run.job}/{run.fleet}')
+        if known is not None and known != asks_of(record):
+            run.fleet, run.other_questions = None, True
+    found, last, last_act, place, idle = [], 0.0, 'start', (None, None), run.job == 'one'
     for event in events_of(record):
         ms, kind, x, y = event[:4]
         name = event[4] if len(event) > 4 and event[4] else ''
         if kind == 'asked':
-            if idle and ms > last * 1000:
-                last, last_act, idle = ms / 1000, 'asked', False
+            if idle:
+                last, last_act, idle = max(last, ms / 1000), 'asked' if ms > 0 else 'ready', False
             continue
         if kind not in ACTS:
             continue
         act = act_of(kind, name)
         seconds = ms / 1000 - last
-        if not idle and 0.02 < seconds < LONGEST:
-            bits = bits_between(place, (x, y), act)
-            found.append(Gap(seconds, f'{last_act}>{act}', bits, run, last))
+        if not idle and seconds > 0.02:
+            found.append(Gap(seconds, f'{last_act}>{act}', bits_between(place, (x, y), act), run, last))
         last, last_act = ms / 1000, act
         if x is not None:
             place = (x, y)
         elif kind == 'key':
             place = (None, None)
+    run.rest = max(0.0, run.seconds - sum(gap.seconds for gap in found))
+    for gap in found:
+        gap.out = left_out(table, gap) if table else None
     return found
+
+
+def left_out(table, gap):
+    """Why a gap says nothing of the person's numbers, or `None`."""
+    if gap.kind.startswith(QUESTION):
+        late, of = late_in(table, gap.run)
+        _, row = row_for(table, gap)
+        if of >= UNSEEN_OF and late >= UNSEEN * of or row and gap.seconds > LATE_BY * middle(table, row):
+            return 'late'
+    return 'break' if gap.seconds > LONGEST else None
+
+
+def late_in(table, run):
+    """In how many of the lab's runs of this round, else of this task and
+    design, the question was found late: (late, runs)."""
+    for key in (f'{run.job}/{run.which}/{run.fleet}', f'{run.job}/{run.which}'):
+        if key in table['late']:
+            return table['late'][key]
+    return 0, 0
+
+
+def middle(table, row):
+    """The seconds of a gap for the person the table was made with."""
+    return seconds(row, None, table['a'], table['b']) * math.exp(row['log'])
 
 
 def keys_of(gap):
     """The rows a gap may have, the closest first."""
-    job, which, round_ = gap.run or (None, None, None)
-    return (f'{job}/{which}/{round_}/{gap.kind}', f'{job}/{which}/{gap.kind}', f'{job}/{gap.kind}', gap.kind)
+    run = gap.run or Run(None, None)
+    kind = gap.kind
+    return (f'{run.job}/{run.which}/{run.fleet}/{kind}', f'{run.job}/{run.which}/{kind}', f'{run.job}/{kind}', kind)
 
 
 def load_table(path=TABLE):
@@ -130,21 +191,34 @@ def is_stale(table):
     return FLEETS.exists() and digest_of(FLEETS) != table['fleets']
 
 
-def row_for(table, gap):
+def row_for(table, gap, foretold=False):
     """What the gap is made of: for this very round of a task, whose questions
     the page always asks the same, else for the design, for the task, or for
-    any; `None` when nobody knows."""
+    any; `None` when nobody knows. `foretold` takes a question for one that is
+    found late when it mostly is in the lab."""
+    if foretold and gap.kind.startswith(QUESTION):
+        late, of = late_in(table, gap.run)
+        key, row = row_for(table, Gap(gap.seconds, 'late>' + gap.kind.split('>')[1], run=gap.run))
+        if row and late > of / 2:
+            return key, row
     for key in keys_of(gap):
         if key in table['kinds']:
             return key, table['kinds'][key]
         if key in BY_HAND:
             return key, {**BY_HAND[key], 'taps': 1, 'log': HAND_LOG, 'sd': HAND_SD, 'n': 0}
+    if gap.kind.startswith('ready>'):
+        # As after a question, less what only a question that comes up needs.
+        key, row = row_for(table, Gap(gap.seconds, gap.kind.replace('ready', 'asked'), run=gap.run))
+        return (key.replace('asked', 'ready'), {**row, 'notice': 0.0, 'n': 0}) if row else (None, None)
     return None, None
 
 
 # The table, from the lab's own runs.
 
 USUAL, USUAL_WEIGHT = 0.25, 10
+# Noticing that takes longer is no noticing: the lab's person missed the
+# question and found it when looking around, seconds.
+MISSED = 10.0
 
 CONTACT = 0.08  # the finger's rest, inside the time of a tap and after its start
 REACTION = 0.23
@@ -153,16 +227,16 @@ STEPS = {'read': 'read', 'read further up': 'read', 'search': 'search', 'look': 
 
 
 def parts_of(gap, own, asked):
-    """Splits a gap by the steps the lab's person wrote down in it. After a
-    question of `notice-one` all is noticing until the person has noticed."""
+    """Splits a gap by the steps the lab's person wrote down in it, and says
+    whether its question was found late. After a question all is noticing until
+    the person has noticed, unless that was late: then it was time gone by."""
     parts = dict.fromkeys((*PARTS, 'hand'), 0.0)
     searches, begin, end = 0, gap.at, gap.at + gap.seconds
-    until_noticed = 0.0
+    until_noticed, late = 0.0, False
     if gap.kind.startswith('asked'):
         until_noticed = next((at / 1000 for at, what, _ in own['did'] if what == 'notice' and at / 1000 > asked), 0.0)
         parts['notice'] = max(0.0, until_noticed - begin)
-        if parts['notice'] > 10.0:
-            return None  # missed, and found when looking around later
+        late = parts['notice'] > MISSED
         begin = max(begin, until_noticed)
     for at, what, ms in own['did']:
         at, until = at / 1000, (at + ms) / 1000
@@ -174,7 +248,9 @@ def parts_of(gap, own, asked):
             part = 'wait'  # the finger still rests, or the list still rolls
         searches += part == 'search'
         parts[part] += shared
-    if until_noticed and own['notice_seconds']:
+    if late:
+        parts['wait'], parts['notice'] = parts['wait'] + parts['notice'], 0.0
+    elif until_noticed and own['notice_seconds']:
         # What the app needs until the question is drawn is no noticing.
         seen = min(parts['notice'], own['notice_seconds'][0])
         parts['wait'] += parts['notice'] - seen
@@ -187,22 +263,30 @@ def parts_of(gap, own, asked):
         parts['hand'] += CONTACT
         parts['wait'] -= CONTACT
     parts['wait'] += gap.seconds - sum(parts.values())
-    return parts
+    return parts, late
 
 
 def tabulate(runs, public):
-    """`runs` are (page record, the lab's own record) of the typical person."""
+    """The table from `runs`, pairs of page record and the lab's own record of
+    the typical person: the kinds of gaps, how many questions were found late,
+    and which agents ask in each round."""
     a, b = public['a_s']['value'], public['b_s_per_bit']['value']
-    kinds = {}
+    kinds, late, asks = {}, {}, {}
     for record, own in runs:
         asked = [t[0] / 1000 for t in own['touches'] if t[1] == 'asked' and t[0] > 0]
         asked = asked[0] if asked and record['job'] == 'one' else None
+        run = None
         for gap in gaps_of(record):
-            parts = parts_of(gap, own, asked)
-            if parts is None:
-                continue
+            (parts, missed), run = parts_of(gap, own, asked), gap.run
+            if gap.kind.startswith('asked'):
+                for key in (f'{run.job}/{run.which}/{run.fleet}', f'{run.job}/{run.which}'):
+                    count = late.setdefault(key, [0, 0])
+                    count[0], count[1] = count[0] + missed, count[1] + 1
+                gap.kind = gap.kind.replace('asked', 'late' if missed else 'asked')
             for key in keys_of(gap):
                 kinds.setdefault(key, []).append((gap, parts))
+        if run:
+            asks[f'{run.job}/{run.fleet}'] = asks_of(record)
     table = {}
     for key, seen in sorted(kinds.items()):
         if len(seen) < 5:
@@ -211,14 +295,14 @@ def tabulate(runs, public):
         row = {part: round(mean[part], 3) for part in PARTS}
         row.update(taps=1, bits=round(max(0.0, (mean['hand'] - a) / b), 2))
         logs = sorted(math.log(gap.seconds / seconds(row, gap.bits, a, b)) for gap, _ in seen)
-        middle = logs[len(logs) // 2]
+        centre = logs[len(logs) // 2]
         # Four gaps of five lie between the tenths; the rest are the tails.
         tenth = len(logs) // 10
         spread = (logs[-1 - tenth] - logs[tenth]) / 2.563
         # A few gaps that happen to agree do not make a steady kind.
         spread = math.sqrt((len(seen) * spread ** 2 + USUAL_WEIGHT * USUAL ** 2) / (len(seen) + USUAL_WEIGHT))
-        table[key] = {**row, 'log': round(middle, 3), 'sd': round(spread, 3), 'n': len(seen)}
-    return table
+        table[key] = {**row, 'log': round(centre, 3), 'sd': round(spread, 3), 'n': len(seen)}
+    return {'a': a, 'b': b, 'asks': dict(sorted(asks.items())), 'late': dict(sorted(late.items())), 'kinds': table}
 
 
 def seconds(row, bits, a, b, eyes=1.0, mental=1.0, notice=1.0):
@@ -236,24 +320,19 @@ AT_WORK = {'sidebar': 'open', 'keyboard': 'key'}
 
 
 def gaps_at_work(recording):
-    """The gaps between the touches of a recording, and from a change of a row
-    of the sidebar to a touch on that row: somebody noticed it."""
-    touches, changes, found = recording['touches'], recording['changes'], []
+    """The gaps between the touches of a recording, breaks among them."""
+    found = []
     for begin, end in recording['parts']:
-        here = [touch for touch in touches if begin <= touch[0] < end]
+        here = [touch for touch in recording['touches'] if begin <= touch[0] < end]
         for one, two in zip(here, here[1:]):
             seconds = (two[0] - one[0]) / 1000
-            if not 0.02 < seconds < LONGEST:
+            if seconds <= 0.02:
                 continue
-            acts = ['scroll' if touch[1] == 'scroll' else AT_WORK.get(touch[4], 'other') for touch in (one, two)]
-            blur = math.hypot(one[6], two[6]) / 1000
-            bits = bits_between(one[2:4], two[2:4], acts[1]) if max(one[7], two[7]) <= 40 else None
-            noticed = noticing(changes, one, two) if acts[1] == 'open' else None
-            if noticed is not None:
-                found.append(Gap(seconds - noticed, 'asked>open', bits, None, one[0] / 1000, None, blur))
-                continue
-            wait = answered_after(changes, one, seconds) if acts[0] == 'open' else None
-            found.append(Gap(seconds, '>'.join(acts), bits, None, one[0] / 1000, wait, blur))
+            acts = ['scroll' if touch[1] == 'scroll' else AT_WORK.get(touch[2], 'other') for touch in (one, two)]
+            wait = answered_after(recording['changes'], one, seconds) if acts[0] == 'open' else None
+            blur = math.hypot(one[4], two[4]) / 1000
+            found.append(Gap(seconds, '>'.join(acts), None, None, one[0] / 1000, wait, blur))
+            found[-1].out = 'break' if seconds > LONGEST else None
     return found
 
 
@@ -261,16 +340,6 @@ def answered_after(changes, touch, seconds):
     """How long the terminal took to show what a tap opened, and the reaction
     to it, when the recording shows it."""
     after = [change[0] + change[1] - touch[0] for change in changes
-             if change[2] in ('terminal', 'screen') and 0 <= change[0] - touch[0] < 1500 and change[5] >= 15]
+             if change[2] in ('terminal', 'screen') and 0 <= change[0] - touch[0] < 1500 and change[3] >= 15]
     wait = min(after) / 1000 + REACTION if after else None
     return wait if wait is not None and wait < seconds - 0.2 else None
-
-
-def noticing(changes, one, two):
-    """Seconds after touch `one` at which the row that `two` hit had changed by
-    itself; `None` when nothing points to noticing."""
-    if two[3] is None:
-        return None
-    rows = [change for change in changes if change[2] == 'sidebar' and one[0] + 700 < change[0] < two[0] - 400
-            and change[3] - 8 <= two[3] <= change[4] + 8 and change[4] - change[3] <= 96]
-    return (rows[-1][0] - one[0]) / 1000 if rows else None

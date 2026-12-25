@@ -1,15 +1,18 @@
 """What moved in a screen recording, for `recording.py`: small grey pictures
-in, times and places out. Nothing here keeps a picture longer than the next
-one needs it, except the few points under a drawn finger.
+in, times and places out. Of the pictures only the one before is kept, and,
+while a round mark lies on the screen, the one before the mark came.
 
-A drawn finger is a disc of one size that appears, stays or moves, and goes.
-Without one a touch is inferred from what only a touch does in this app: a row
-of the sidebar takes the marking of the shown agent, a list follows the
-finger, a key of the software keyboard turns dark, the keyboard comes up.
+A round mark is a disc that appears, stays or moves, and goes: a drawn finger
+or the pointer of a trackpad; `touching.py` tells them apart. Without one a
+touch is inferred from what only a touch does in this app: a row of the sidebar
+takes the marking of the shown agent, a list follows the finger, a key of the
+software keyboard turns dark, the keyboard comes up.
 """
+from dataclasses import dataclass, field
+
 import numpy
 
-from recording import (CHANGED, QUIET, RAIL, RATE, SIDEBAR, STATUS, TILE, TOP, WHAT, ABOUT, frames)
+from recording import CHANGED, RAIL, RATE, SIDEBAR, STATUS, TILE, TOP
 
 # Pixels of the small picture: two points each.
 P = 2
@@ -17,6 +20,43 @@ DOT_LEAST, DOT_MOST = 20 / P, 90 / P
 # How long after a touch the screen follows, and how far off that guess is, ms.
 LATE_OPEN, LATE_LIST, LATE_KEY, LATE_KEYBOARD = 190, 70, 30, 150
 OFF_OPEN, OFF_LIST, OFF_KEY, OFF_KEYBOARD = 120, 50, 30, 120
+# What a tap marks stays marked; what goes back sooner was a key of a floating
+# keyboard over it, seconds.
+STAYS = 1.5
+# How far a round mark may go from one picture to the next, small pixels.
+REACH = 60
+
+
+@dataclass(eq=False)
+class Dot:
+    """A round mark: where it is, in small pixels, since when, how far it is or
+    was from where it came, and when it went."""
+    since: float
+    x: float
+    y: float
+    radius: float
+    strength: float
+    ground: object = field(repr=False)
+    region: str
+    place: tuple = ()
+    far: float = 0.0
+    until: float | None = None
+
+    def __post_init__(self):
+        self.place = self.x, self.y
+
+    def goes_to(self, x, y):
+        self.x, self.y = x, y
+        self.far = max(self.far, float(numpy.hypot(x - self.place[0], y - self.place[1])))
+
+
+@dataclass(eq=False)
+class Guess:
+    """A touch inferred from what the app did, and how far its time may be off, ms."""
+    at: float
+    kind: str
+    region: str
+    off: int
 
 
 def pieces(tiles, most=8000):
@@ -42,6 +82,12 @@ def pieces(tiles, most=8000):
     return found
 
 
+def tiles_of(changed):
+    """Which tiles of a map of changed pixels changed."""
+    height, width = changed.shape
+    return changed.reshape(height // TILE, TILE, width // TILE, TILE).sum(axis=(1, 3)) >= 3
+
+
 def disc(changed, sign, piece):
     """The middle and radius of a disc that came or went as one, else None."""
     top, left, bottom, right = (side * TILE for side in piece[:4])
@@ -60,7 +106,7 @@ def disc(changed, sign, piece):
     if part[inside].mean() < 0.8 or (outside.any() and part[outside].mean() > 0.15):
         return None
     way = sign[top:bottom, left:right][inside].mean()
-    return (left + middle[1], top + middle[0], radius, way) if abs(way) > 0.6 else None
+    return (left + middle[1], top + middle[0], radius) if abs(way) > 0.6 else None
 
 
 def shift(before, after, most=70):
@@ -114,8 +160,10 @@ class Watch:
         self.last, self.count = None, 0
         self.side = 0  # the width of the sidebar, points
         self.keyboard = None  # the keyboard's top, points
-        self.dot, self.gone = None, None  # a drawn finger, and where the last one was
-        self.seen, self.guessed = [], []
+        self.dots, self.gone = [], []  # the round marks on the screen, and those that went
+        self.guessed = []
+        self.doubted = []  # guesses from a small part of the screen, until it has stayed as it is
+        self.back = []  # the parts that went back with this picture
         self.open, self.changes, self.moved = [], [], []
         self.rolling, self.keys = {}, []
         self.moved_in = -9.0  # when the terminal took another size
@@ -161,12 +209,12 @@ class Watch:
             self.look_around(picture)
             return
         now, change = self.now(), picture - last
+        self.reconsider(now, picture)
         changed = numpy.abs(change) > CHANGED
         if not changed.any():
             self.settle(now)
             return
-        height, width = changed.shape
-        tiles = changed.reshape(height // TILE, TILE, width // TILE, TILE).sum(axis=(1, 3)) >= 3
+        tiles = tiles_of(changed)
         found = pieces(tiles)
         found = self.fingers(now, picture, last, changed, numpy.sign(change), found)
         self.lists(now, picture, last, tiles)
@@ -182,40 +230,54 @@ class Watch:
         self.settle(now)
 
     def fingers(self, now, picture, last, changed, sign, found):
-        """Takes the drawn finger's own changes out of what changed."""
-        if self.dot:
-            x, y, radius, at, before, strength, _ = self.dot
-            patch, inside = self.patch(picture, x, y, radius)
-            here = (patch - before)[inside].mean() if patch.shape == before.shape else 0.0
-            if abs(here) < 0.4 * abs(strength) or now - at > 3.0:
-                self.dot = None
-                self.gone = (x, y, radius, now)
-        near = (*self.dot[:3], now) if self.dot else self.gone
+        """Takes what round marks changed out of what changed: a drawn finger
+        or a pointer that comes, moves or goes."""
+        for dot in list(self.dots):
+            if not self.follow(dot, picture):
+                dot.until, dot.ground = now, None
+                self.dots.remove(dot)
+                self.gone.append(dot)
         rest = []
         for piece in found:
             middle_x, middle_y = (piece[1] + piece[3]) / 2 * TILE, (piece[0] + piece[2]) / 2 * TILE
             size = max(piece[2] - piece[0], piece[3] - piece[1]) * TILE
-            if near and now - near[3] < 0.35 and size <= near[2] * 3 \
-                    and numpy.hypot(middle_x - near[0], middle_y - near[1]) < near[2] * 1.6:
+            if any(size <= dot.radius * 3 and numpy.hypot(middle_x - dot.x, middle_y - dot.y) < dot.radius * 1.6
+                   for dot in [*self.dots, *(dot for dot in self.gone[-4:] if now - dot.until < 0.35)]):
                 continue
-            circle = None if self.dot else disc(changed, sign, piece)
-            if circle:
-                x, y, radius, way = circle
-                before, inside = self.patch(last, x, y, radius)
-                strength = (self.patch(picture, x, y, radius)[0] - before)[inside].mean()
-                self.dot = (x, y, radius, now, before, strength, way)
-                self.seen.append([now, x * P, y * P, radius * P])
-                near = (x, y, radius, now)
+            circle = disc(changed, sign, piece)
+            if circle and len(self.dots) < 4:
+                x, y, radius = circle
+                dot = Dot(now, x, y, radius, 0.0, last, self.region(x * P, y * P))
+                dot.strength = self.differs(dot, picture)
+                self.dots.append(dot)
                 continue
             rest.append(piece)
         return rest
 
     @staticmethod
-    def patch(picture, x, y, radius):
-        top, left = max(0, int(y - radius)), max(0, int(x - radius))
-        part = picture[top:int(y + radius) + 1, left:int(x + radius) + 1].copy()
-        grid_y, grid_x = numpy.ogrid[:part.shape[0], :part.shape[1]]
-        return part, numpy.hypot(grid_y - (y - top), grid_x - (x - left)) < radius * 0.8
+    def differs(dot, picture):
+        """How much lighter than before the mark came its place is."""
+        top, left = max(0, int(dot.y - dot.radius)), max(0, int(dot.x - dot.radius))
+        part = numpy.s_[top:int(dot.y + dot.radius) + 1, left:int(dot.x + dot.radius) + 1]
+        change = picture[part] - dot.ground[part]
+        grid_y, grid_x = numpy.ogrid[:change.shape[0], :change.shape[1]]
+        inside = numpy.hypot(grid_y - (dot.y - top), grid_x - (dot.x - left)) < dot.radius * 0.8
+        return float(change[inside].mean()) if inside.any() else 0.0
+
+    def follow(self, dot, picture):
+        """Whether the mark is still there, at its place or near it."""
+        if abs(self.differs(dot, picture)) >= 0.4 * abs(dot.strength):
+            return True
+        top, left = (max(0, int(side - REACH) // TILE * TILE) for side in (dot.y, dot.x))
+        part = numpy.s_[top:top + 2 * REACH // TILE * TILE, left:left + 2 * REACH // TILE * TILE]
+        change = picture[part] - dot.ground[part]
+        changed = numpy.abs(change) > CHANGED
+        for piece in pieces(tiles_of(changed)):
+            circle = disc(changed, numpy.sign(change), piece)
+            if circle and abs(circle[2] - dot.radius) <= 0.25 * dot.radius:
+                dot.goes_to(left + circle[0], top + circle[1])
+                return True
+        return False
 
     def lists(self, now, picture, last, tiles):
         """A list that follows the finger; output of an agent moves up by
@@ -240,8 +302,7 @@ class Watch:
             again = abs(way) > 1.5 * usual + 2 and now - flicked > 0.35
             if now - since > 0.3 or again:
                 flicked, usual = now, abs(way)
-                self.guessed.append([now - LATE_LIST / 1000, 'scroll', (left + right) / 2 * P, (TOP + bottom * P) / 2,
-                                     name, OFF_LIST, int((bottom * P - TOP) / 2)])
+                self.guessed.append(Guess(now - LATE_LIST / 1000, 'scroll', name, OFF_LIST))
             self.rolling[name] = (now, 0.5 * usual + 0.5 * abs(way), flicked)
             self.moved.append((now, name))
 
@@ -259,9 +320,11 @@ class Watch:
         region = 'screen' if whole > 0.7 else self.region(x, y)
         if region == 'sidebar' and right - left >= self.side * 0.6 and 24 <= bottom - top <= 96 \
                 and now - self.rolling.get('sidebar', (-9.0,))[0] > 0.3 and self.marked(piece, picture, last):
-            self.opened(now, y, int((bottom - top) / 2))
-        elif region in ('tabs', 'screen') and right - left >= 24 and bottom - top >= 16:
+            self.opened(now, piece, last)
+        elif region == 'screen':
             self.opened(now)
+        elif region == 'tabs' and right - left >= 24 and bottom - top >= 16:
+            self.opened(now, piece, last)
         self.note(now, region, top, bottom, piece[4])
 
     def marked(self, piece, picture, last):
@@ -271,18 +334,37 @@ class Watch:
         ground, was = (numpy.median(p[top + 2:bottom - 2, 4:side]) for p in (picture, last))
         return abs(ground - plain) >= 4 > abs(was - plain)
 
-    def opened(self, now, y=None, far=None):
-        """Another terminal is shown: the marking of its tab or its row moved.
-        A tap did that; on which row is known only when the row is marked."""
+    def opened(self, now, piece=None, last=None):
+        """Another terminal is shown: the marking of its tab or its row moved,
+        which is this piece of the screen, or all of the terminal changed. A
+        tap did that."""
+        if piece is not None:
+            top, left, bottom, right = (side * TILE for side in piece[:4])
+            box = numpy.s_[top:bottom, left:right]
+            if any(top < one[0].stop and bottom > one[0].start and left < one[1].stop and right > one[1].start
+                   for one in self.back):
+                return
         before = self.guessed[-1] if self.guessed else None
-        if before and before[1] == 'tap' and now - LATE_OPEN / 1000 - before[0] < 0.5:
-            if y is not None and before[3] is None:
-                before[3], before[6] = y, far
+        if before and before.kind == 'tap' and now - LATE_OPEN / 1000 - before.at < 0.5:
+            if piece is None:
+                self.doubted = [doubt for doubt in self.doubted if doubt[0] is not before]
             return
-        region = 'sidebar' if self.side else 'tabs'
-        middle = (self.side or self.window[0]) / 2
-        self.guessed.append([now - LATE_OPEN / 1000, 'tap', middle, y, region, OFF_OPEN,
-                             far or int(self.window[1] / 2)])
+        guess = Guess(now - LATE_OPEN / 1000, 'tap', 'sidebar' if self.side else 'tabs', OFF_OPEN)
+        self.guessed.append(guess)
+        if piece is not None:
+            self.doubted.append((guess, now, box, last[box].copy()))
+
+    def reconsider(self, now, picture):
+        """Drops the guesses whose mark went back to what was there before."""
+        self.back = []
+        for doubt in list(self.doubted):
+            guess, since, box, was = doubt
+            back = (numpy.abs(picture[box] - was) > CHANGED).mean() < 0.05
+            if back:
+                self.guessed.remove(guess)
+                self.back.append(box)
+            if back or now - since > STAYS:
+                self.doubted.remove(doubt)
 
     def key(self, now, x, y):
         """A key turns dark and light again: one press."""
@@ -292,7 +374,7 @@ class Watch:
                 del self.keys[index]
                 return
         self.keys.append((now, x, y))
-        self.guessed.append([now - LATE_KEY / 1000, 'key', None, None, 'keyboard', OFF_KEY, 0])
+        self.guessed.append(Guess(now - LATE_KEY / 1000, 'key', 'keyboard', OFF_KEY))
 
     def note(self, now, region, top, bottom, count):
         """Adds a change to the one going on at its place, or begins one."""
@@ -316,85 +398,11 @@ class Watch:
                 self.look_around(self.last)
                 if self.keyboard and not was:
                     begin = min(burst[0] for burst in ended)
-                    self.guessed.append([begin - LATE_KEYBOARD / 1000, 'tap', None, None, 'terminal', OFF_KEYBOARD, 0])
+                    self.guessed.append(Guess(begin - LATE_KEYBOARD / 1000, 'tap', 'terminal', OFF_KEYBOARD))
 
     def finish(self):
         self.changes += self.open
-        self.open = []
-
-
-def clean_dots(seen):
-    """Drawn fingers have one size; other round things that came do not."""
-    if len(seen) < 3:
-        return []
-    usual = float(numpy.median([dot[3] for dot in seen]))
-    kept = [dot for dot in seen if abs(dot[3] - usual) <= max(2.5, 0.12 * usual)]
-    return kept if len(kept) >= 3 else []
-
-
-def touches_of(watch, drawn):
-    """The touches of one part: drawn ones when the video shows the finger,
-    with keys, which no app can draw, always from the keyboard's own look."""
-    guessed = sorted(watch.guessed, key=lambda one: one[0])
-    if not drawn:
-        # The keyboard comes up by itself after a tap that opened an agent.
-        real = [one for one in guessed if one[2] is not None or one[1] == 'key'
-                or not any(0 <= one[0] - other[0] < 1.0 for other in guessed if other is not one)]
-        return [[at, kind, x, y, region, 0, late, far] for at, kind, x, y, region, late, far in real]
-    found = []
-    for at, x, y, _ in drawn:
-        region = watch.region(x, y)
-        rolled = any(0 <= moved - at < 0.5 for moved, _ in watch.moved)
-        kind = 'scroll' if rolled else 'tap'
-        found.append([at - 0.5 / RATE, kind, x, y, region, 1, round(500 / RATE), P])
-    for at, kind, x, y, region, late, far in guessed:
-        # A quick finger is gone with the list before the video shows a disc.
-        alone = not any(-0.4 < at - dot[0] < 0.6 for dot in drawn)
-        if kind == 'key' or kind == 'scroll' and alone:
-            found.append([at, kind, x, y, region, 0, late, far])
-    return sorted(found, key=lambda one: one[0])
-
-
-def timings(video, window, parts):
-    """The document `recording.py` writes, for these parts of the video."""
-    watches = []
-    for begin, end in parts:
-        watch = Watch(window, begin)
-        for picture in frames(video, window, begin, end):
-            watch.step(picture)
-        watch.finish()
-        watches.append((watch, end))
-    drawn = clean_dots([dot for watch, _ in watches for dot in watch.seen])
-    kept = {tuple(dot) for dot in drawn}
-
-    def ms(seconds):
-        return max(0, round(seconds * 1000))
-    touches, changes, pauses = [], [], []
-    tiles = window[0] * window[1] / (TILE * P) ** 2
-    for watch, end in watches:
-        for at, kind, x, y, region, seen, late, far in touches_of(watch, [d for d in watch.seen if tuple(d) in kept]):
-            if kind == 'key' or region == 'keyboard':
-                kind, x, y, region = 'key', None, None, 'keyboard'
-            place = [None if value is None else max(0, round(value)) for value in (x, y)]
-            touches.append([ms(at), kind, *place, region, seen, late, far])
-        for begin, until, region, top, bottom, count in sorted(watch.changes):
-            changes.append([ms(begin), ms(until - begin), region, round(top), round(min(bottom, window[1])),
-                            min(100, round(100 * count / share_of(region, watch.side, window, tiles)))])
-        moments = sorted([watch.begin, end, *(time for burst in watch.changes for time in burst[:2]),
-                          *(dot[0] for dot in watch.seen)])
-        pauses += [[ms(a), ms(b)] for a, b in zip(moments, moments[1:])
-                   if b - a >= QUIET and not any(c[0] < b and c[1] > a for c in watch.changes)]
-    return {'what': WHAT, 'about': ABOUT, 'version': 1, 'window': [int(side) for side in window],
-            'parts': [[ms(begin), ms(end)] for begin, end in parts], 'touches': touches, 'changes': changes,
-            'pauses': pauses}
-
-
-def share_of(region, side, window, tiles):
-    """How many tiles a region has."""
-    if region == 'sidebar':
-        return max(1.0, tiles * side / window[0])
-    if region in ('tabs', 'status'):
-        return max(1.0, tiles * TOP / window[1])
-    if region == 'terminal':
-        return max(1.0, tiles * (window[0] - side) / window[0])
-    return tiles * (0.4 if region == 'keyboard' else 1.0)
+        for dot in self.dots:
+            dot.until, dot.ground = self.now(), None
+        self.gone += self.dots
+        self.open, self.dots = [], []

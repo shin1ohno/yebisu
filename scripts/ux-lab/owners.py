@@ -22,7 +22,9 @@ import subprocess
 import sys
 import tempfile
 
-import fit
+from fit import person_of
+import fitting
+import foretell
 import gaps
 import lab
 
@@ -33,9 +35,9 @@ NEW = {'inbox': 'sidebar', 'answer_on_card': True, 'next_bar': True, 'question_l
 
 
 def page_fleets(site, wanted):
-    """`makeFleet(job, round)` of the page for each (job, round)."""
+    """`makeFleet(job, number)` of the page for each (job, number)."""
     code = ("import {makeFleet} from %s; const all = %s;"
-            "console.log(JSON.stringify(all.map(([job, round]) => makeFleet(job, round))));")
+            "console.log(JSON.stringify(all.map(([job, number]) => makeFleet(job, number))));")
     source = code % (json.dumps((Path(site).resolve() / 'fleets.js').as_uri()), json.dumps(wanted))
     done = subprocess.run(['node', '--input-type=module', '-e', source], check=True, capture_output=True, text=True)
     return [made['fleet'] for made in json.loads(done.stdout)]
@@ -95,25 +97,28 @@ class Lab:
 
 
 def page_record(record):
-    """The lab's record as the page would have kept it."""
-    job, which, round_ = record['task'].split('/')
-    touched = [t for t in record['touches'] if t[1] in ('tap', 'key', 'scroll')]
-    asked = [t[0] for t in record['touches'] if t[1] == 'asked']
-    seconds = record['seconds'] - (max(0, asked[0]) / 1000 if job == 'one' and asked else 0)
-    return {'job': job, 'which': which, 'round': int(round_), 'seconds': round(seconds, 1),
+    """The lab's record as the page would have kept it: `round` counts from 0,
+    and the clock of `one` starts with its question."""
+    job, which, fleet = record['task'].split('/')
+    touched = [t for t in record['touches'] if t[1] in gaps.ACTS]
+    asked, answered = ([t[0] for t in record['touches'] if t[1] == kind] for kind in ('asked', 'answered'))
+    begin = max(0, asked[0]) if job == 'one' and asked else 0
+    seconds = (answered[-1] - begin) / 1000 if answered else record['seconds']
+    return {'job': job, 'which': which, 'round': int(fleet) - 1, 'seconds': round(seconds, 1),
             'taps': sum(t[1] != 'scroll' for t in touched), 'scrolls': sum(t[1] == 'scroll' for t in touched),
             'wrong': record['errors']['wrong_answer'] + record['errors']['stray_keys'],
             'size': '1376x1032', 'design': which, 'touches': record['touches'], 'cut': 0}
 
 
-def plan(folder, site, rounds, designs, names=('one', 'ten')):
-    """One job without a person for each task, round and design of the page."""
-    wanted = [(job, round_) for job in names for round_ in rounds]
+def plan(folder, site, numbers, designs, names=('one', 'ten')):
+    """One job without a person for each task, design and number of a fleet:
+    the page shows fleet 1 in its round 0."""
+    wanted = [(job, number) for job in names for number in numbers]
     jobs = []
-    for (job, round_), fleet in zip(wanted, page_fleets(site, wanted)):
-        path = Path(folder).resolve() / f'{job}-{round_}.json'
+    for (job, number), fleet in zip(wanted, page_fleets(site, wanted)):
+        path = Path(folder).resolve() / f'{job}-{number}.json'
         path.write_text(json.dumps(setup_of(job, fleet)), encoding='utf-8')
-        jobs += [{'task': f'{job}/{which}/{round_}', 'design': design, 'name': which, 'setup': str(path),
+        jobs += [{'task': f'{job}/{which}/{number}', 'design': design, 'name': which, 'setup': str(path),
                   'touches': True} for which, design in designs.items()]
     return jobs
 
@@ -122,9 +127,9 @@ def person_file(path, factors, exact=True):
     """A person with known numbers: the public type times `factors`, drawn the
     same with every seed when `exact`."""
     priors = json.loads(gaps.PUBLIC.read_text(encoding='utf-8'))
-    theta = fit.numpy.array([math.log(factors.get(name, 1.0)) for name in fit.NAMES])
-    known = fit.Fitted(theta, fit.numpy.diag([1e-9] * len(theta)), {}, 1.0, fit.numpy.ones(len(theta)), 0)
-    priors = fit.person_of(known, None, priors, fit.LIKE, 'made up', '2026-12-25')
+    theta = fitting.numpy.array([math.log(factors.get(name, 1.0)) for name in fitting.NAMES])
+    known = fitting.Fitted(theta, fitting.numpy.diag([1e-9] * len(theta)), {}, 1.0, fitting.numpy.ones(len(theta)), 0)
+    priors = person_of(known, None, priors, fitting.LIKE, 'made up', '2026-12-25')
     if exact:
         for number in priors['types']['owner'].values():
             if isinstance(number, dict):
@@ -160,15 +165,20 @@ def make_table(arguments, designs):
                 runs += played(program, folder, arguments.site, owner, seed, rounds, designs, names)
     if arguments.out:
         Path(arguments.out).write_text(json.dumps(runs), encoding='utf-8')
-    public = json.loads(gaps.PUBLIC.read_text(encoding='utf-8'))['types'][fit.LIKE]
+    runs = [(page_record(own), own) for _, own in runs]
+    public = json.loads(gaps.PUBLIC.read_text(encoding='utf-8'))['types'][fitting.LIKE]
     table = {'about': 'What the lab\'s typical person does between two touches of the page\'s tasks, in seconds: '
                       'owners.py table. No data of a real person.',
-             'person': fit.LIKE, 'runs': len(runs), 'fleets': gaps.digest_of(Path(arguments.site) / 'fleets.js'),
-             'kinds': gaps.tabulate(runs, public)}
-    rows = ',\n'.join(f'  {json.dumps(key)}: {json.dumps(row)}' for key, row in table.pop('kinds').items())
-    head = json.dumps(table, indent=1)[:-2]
-    gaps.TABLE.write_text(f'{head},\n "kinds": {{\n{rows}\n }}\n}}\n', encoding='utf-8')
-    print(f'{len(runs)} runs, {rows.count(chr(10)) + 1} kinds of gaps in {gaps.TABLE}')
+             'person': fitting.LIKE, 'runs': len(runs), 'fleets': gaps.digest_of(Path(arguments.site) / 'fleets.js'),
+             **gaps.tabulate(runs, public)}
+    # One entry a line, so that a change of the table can be read.
+    lines = []
+    for name, value in table.items():
+        rows = [f'  {json.dumps(key)}: {json.dumps(row)}' for key, row in value.items()] if isinstance(value, dict) else []
+        body = '{\n' + ',\n'.join(rows) + '\n }' if rows else json.dumps(value)
+        lines.append(f' {json.dumps(name)}: {body}')
+    gaps.TABLE.write_text('{\n' + ',\n'.join(lines) + '\n}\n', encoding='utf-8')
+    print(f'{len(runs)} runs, {len(table["kinds"])} kinds of gaps in {gaps.TABLE}')
 
 
 def drawn(count, spread, seed=20261225):
@@ -181,7 +191,7 @@ def test(arguments, designs):
     """Draws owners, lets them play, fits them, and says how far off the fit
     is and how often its 90 % intervals hold the truth."""
     priors, table = json.loads(gaps.PUBLIC.read_text(encoding='utf-8')), gaps.load_table()
-    public, spread = fit.public_of(priors, fit.LIKE), fit.spread_of(priors, fit.LIKE)
+    public, spread = fitting.public_of(priors, fitting.LIKE), fitting.spread_of(priors, fitting.LIKE)
     owners = []
     if arguments.runs:
         owners = [json.loads(line) for line in Path(arguments.runs).read_text(encoding='utf-8').splitlines()]
@@ -189,7 +199,7 @@ def test(arguments, designs):
         program = Lab(arguments.lab, arguments.workers, batch=4)
         for index, theta in enumerate(drawn(arguments.owners, spread)):
             with tempfile.TemporaryDirectory(prefix='ux-owner-') as folder:
-                factors = {name: math.exp(value) for name, value in zip(fit.NAMES, theta)}
+                factors = {name: math.exp(value) for name, value in zip(fitting.NAMES, theta)}
                 file = person_file(Path(folder) / 'owner.json', factors)
                 runs = played(program, folder, arguments.site, file, 10 + index,
                               range(1, 1 + arguments.rounds), designs)
@@ -205,23 +215,22 @@ def test(arguments, designs):
 
 def as_filmed(records, seed):
     """What `recording.py` makes of a film of today's design without a drawn
-    finger, with the errors measured on the lab's films: no names, no
-    questions, rows without a height, times some tens of ms off."""
+    finger, with the errors measured on the lab's films: regions in place of
+    names, no questions, times some tens of ms off."""
     luck, start = random.Random(seed), 0
-    filmed = {'what': gaps.RECORDING, 'window': [1376, 1032], 'parts': [], 'touches': [], 'changes': [], 'pauses': []}
+    filmed = {'what': gaps.RECORDING, 'version': gaps.RECORDING_VERSION, 'window': [1376, 1032], 'parts': [],
+              'touches': [], 'changes': [], 'pauses': []}
     for record in records:
         if record['which'] != 'old':
             continue
         for ms, kind, *_ in gaps.events_of(record):
             if kind not in gaps.ACTS or ms < 0:
                 continue
-            region, late, far = {'tap': ('sidebar', 120, 516), 'key': ('keyboard', 30, 0),
-                                 'scroll': ('sidebar', 50, 254)}[kind]
+            region, late = {'tap': ('sidebar', 120), 'key': ('keyboard', 30), 'scroll': ('sidebar', 50)}[kind]
             at = max(start, round(start + ms + luck.gauss(0, late / 2)))
-            place = (None, None) if kind == 'key' else (150, None if kind == 'tap' else 314)
-            filmed['touches'].append([at, kind, *place, region, 0, late, far])
+            filmed['touches'].append([at, kind, region, 0, late])
             if kind == 'tap':
-                filmed['changes'].append([at + 190, 40, 'terminal', 60, 900, 60])
+                filmed['changes'].append([at + 190, 40, 'terminal', 60])
         end = start + round(record['touches'][-1][0]) + 1000
         filmed['parts'].append([start, end])
         start = end + 1000
@@ -229,36 +238,47 @@ def as_filmed(records, seed):
 
 
 def judged(owners, table, public, spread, filmed=False):
-    numpy = fit.numpy
-    off, inside, errors = [], [], {}
+    """How far off the fits are, what they foretell, and which owners the
+    program would refuse."""
+    numpy, names = fitting.numpy, fitting.NAMES
+    off, inside, scales, sizes, refused = [], [], [], {}, []
     for index, owner in enumerate(owners):
-        found = [gap for record in owner['runs'] for gap in gaps.gaps_of(record)]
+        found = [gap for record in owner['runs'] for gap in gaps.gaps_of(record, table)]
         if filmed:
             found = gaps.gaps_at_work(as_filmed(owner['runs'], index))
-        fitted = fit.fit(fit.Data(found, table), public, spread)
-        off.append(fitted.theta - numpy.array(owner['theta']))
-        inside.append(numpy.abs(off[-1]) <= fit.Z90 * fitted.sd)
-        for part, what in ((0, 'task'), (2, 'round')):
-            for name, one in fit.leave_out(found, table, public, spread, part=part).items():
-                left = fit.Data([gap for gap in found if gap.run[part] == name], table)
-                known = fit.errors(fit.runs_of(left, fit.predict(left, numpy.array(owner['theta']), public)))
-                key = f'{what} {name}' if part == 0 else 'a round'
-                errors.setdefault(key, []).append((one['fitted'][0], one['public'][0], known[0]))
+        fitted, truth = fitting.fit(fitting.Data(found, table), public, spread), numpy.array(owner['theta'])
+        off.append(fitted.theta - truth)
+        inside.append(numpy.abs(off[-1]) <= fitting.Z90 * fitted.sd)
+        scales.append(fitted.scale)
+        tasks, rounds = (foretell.leave_out(found, table, public, spread, part=part) for part in ('job', 'fleet'))
+        refused += [] if filmed else [f'{index + 1}: {said}' for said in foretell.doubts(fitted, tasks, rounds)]
+        for part, left in (('job', tasks), ('fleet', rounds)):
+            for name, one in left.items():
+                gone = [gap for gap in found if getattr(gap.run, part) == name]
+                for what, of in (('steps', foretell.steps_of), ('whole', foretell.whole_of)):
+                    known = foretell.errors(of(gone, table, truth, public))[0]
+                    told = [foretell.mean(errors) for errors in (one['fitted'][what][0], one['public'][what][0], known)]
+                    sizes.setdefault((f'task {name}' if part == 'job' else 'a round', what), []).append(told)
     truth, off = numpy.array([owner['theta'] for owner in owners]), numpy.array(off)
-    lines = [f'{len(owners)} made-up owners, {numpy.mean([len(owner["runs"]) for owner in owners]):.1f} runs each',
+    scatter = '' if filmed else (f'; their times scatter {min(scales):.2f} to {max(scales):.2f} times as much as the '
+                                 'lab\'s person\'s')
+    lines = [f'{len(owners)} made-up owners, {numpy.mean([len(owner["runs"]) for owner in owners]):.1f} runs each{scatter}',
              'number   spread between people   bias   error   error of the public person   90 % holds   follows']
-    for index, name in enumerate(fit.NAMES):
+    for index, name in enumerate(names):
         fits = truth[:, index] + off[:, index]
-        follows = numpy.corrcoef(truth[:, index], fits)[0, 1] if fits.std() > 1e-9 else 0.0
+        follows = numpy.corrcoef(truth[:, index], fits)[0, 1] if fits.std() > 1e-9 and len(owners) > 1 else 0.0
         lines.append(f'{name:8} {spread[index]:14.2f} {off[:, index].mean():+15.3f} '
                      f'{numpy.sqrt((off[:, index] ** 2).mean()):7.3f} '
                      f'{numpy.sqrt((truth[:, index] ** 2).mean()):15.3f} '
                      f'{100 * numpy.mean(inside, axis=0)[index]:22.0f} % {follows:9.2f}')
-    for task, sizes in sorted(errors.items()):
-        mine, public_, floor = (100 * numpy.mean(column) for column in zip(*sizes))
-        better = sum(own < other for own, other, _ in sizes)
-        lines.append(f'without {task}: its runs foretold within {mine:.0f} % by the fit, {public_:.0f} % by the public '
-                     f'person, {floor:.0f} % by the true numbers; the fit better for {better} of {len(sizes)}')
+    for (left, what), errors in sorted(sizes.items()):
+        mine, other, floor = (100 * numpy.mean(column) for column in zip(*errors))
+        better = sum(own < public_ for own, public_, _ in errors)
+        lines.append(f'without {left}: the {"steps of its runs" if what == "steps" else "whole seconds of its runs"} '
+                     f'foretold within {mine:.0f} % by the fit, {other:.0f} % by the public person, {floor:.0f} % by the '
+                     f'true numbers; the fit better for {better} of {len(errors)}')
+    if not filmed:
+        lines += [f'the program refuses {len({said.split(":")[0] for said in refused})} of them', *refused]
     return '\n'.join(lines)
 
 
@@ -266,7 +286,7 @@ def replay(arguments, designs):
     """The whole way round: the person files of fitted owners (--runs) play the
     tasks in the lab, with other luck; do they need the owners' times?"""
     priors, table = json.loads(gaps.PUBLIC.read_text(encoding='utf-8')), gaps.load_table()
-    public, spread = fit.public_of(priors, fit.LIKE), fit.spread_of(priors, fit.LIKE)
+    public, spread = fitting.public_of(priors, fitting.LIKE), fitting.spread_of(priors, fitting.LIKE)
     owners = [json.loads(line) for line in Path(arguments.runs).read_text(encoding='utf-8').splitlines()]
     program, rounds = Lab(arguments.lab, arguments.workers, batch=4), range(1, 1 + arguments.rounds)
 
@@ -283,9 +303,9 @@ def replay(arguments, designs):
                            played(program, folder, arguments.site, file, seed, rounds, designs)])
         sizes = []
         for index, owner in enumerate(owners[:arguments.owners]):
-            data = fit.Data([gap for record in owner['runs'] for gap in gaps.gaps_of(record)], table)
-            theta = fit.fit(data, public, spread).theta
-            file = person_file(Path(folder) / 'fitted.json', dict(zip(fit.NAMES, map(math.exp, theta))))
+            data = fitting.Data([gap for record in owner['runs'] for gap in gaps.gaps_of(record, table)], table)
+            theta = fitting.fit(data, public, spread).theta
+            file = person_file(Path(folder) / 'fitted.json', dict(zip(fitting.NAMES, map(math.exp, theta))))
             again = seconds([record for record, _ in
                              played(program, folder, arguments.site, file, 800 + index, rounds, designs)])
             real = seconds(owner['runs'])

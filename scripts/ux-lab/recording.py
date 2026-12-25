@@ -1,28 +1,39 @@
 #!/usr/bin/env python3
+# /// script
+# requires-python = ">=3.11"
+# dependencies = ["numpy>=2,<3"]
+# ///
 """Reads a screen recording of the iPad and writes only timings.
 
-  recording.py VIDEO --out timings.json [--hold-back 0.25 --sealed held.json]
+  uv run recording.py VIDEO --out timings.json [--hold-back 0.25 --sealed held.json]
 
 The video shows terminal text, so it never leaves your machine: this program
 opens no connection, saves no picture and no part of one, reads no words, and
 refuses to write anything but the numbers below. The output is a small JSON
 file with one entry a line; read it before you send it.
 
-  touches   [ms, kind, x, y, region, seen, ms off, points off]
-            kind is tap, key or scroll; seen is 1 when the finger is drawn in
-            the video and 0 when it was inferred from what the screen did next.
-            Of a key only the moment is told, never which key.
-  changes   [ms, ms long, region, from the top, to, percent of the region]
+  touches   [ms, kind, region, seen, ms off]
+            kind is tap, key or scroll. No place is told but the region of the
+            app that answered, or "screen" when none did, also when a finger
+            is drawn in the video: on a software keyboard, docked or floating,
+            a place is a letter. Of keys typed one after the other only the
+            first and the last are told, so neither which keys nor how many.
+            seen is 1 when the finger is drawn in the video and 0 when the
+            touch was inferred from what the screen did next.
+  changes   [ms, ms long, region, percent of the region]: large ones only,
+            as a small one can be a key; typing that redraws much of the
+            screen with every key, as the search does, shows its rhythm here
   pauses    [ms, ms]: from and until when nothing moved for two seconds
   parts     the parts of the recording this file covers, in ms
 
-Work with yebisu over the whole screen: places are read by its known layout.
-Regions are the parts of the app: sidebar, tabs, terminal, status, keyboard,
+Work with yebisu over the whole screen: regions are found by its known layout.
+They are the parts of the app: sidebar, tabs, terminal, status, keyboard,
 screen. File name, date, device and sound are not looked at.
 
 --hold-back puts a share of the recording aside for the sealed runner: every
 so many minutes, chosen by the length alone before a picture is decoded.
-Nothing of that part is printed. Needs ffmpeg and numpy.
+Nothing of that part is printed. Needs ffmpeg and numpy; `uv run` brings numpy
+by itself, before this program starts.
 """
 import argparse
 import json
@@ -38,7 +49,8 @@ except ImportError:  # told in main(), after --help
     numpy = None
 
 WHAT = 'yebisu touch timings'
-ABOUT = 'Times and places of touches and of changes of the screen. No text, no pictures.'
+ABOUT = 'Times of touches and of changes of the screen. No text, no pictures, no places.'
+VERSION = 2
 REGIONS = ('sidebar', 'tabs', 'terminal', 'status', 'keyboard', 'screen')
 KINDS = ('tap', 'key', 'scroll')
 # Points of the iPads the app runs on, landscape.
@@ -51,6 +63,12 @@ CHANGED = 12
 TILE = 4  # pixels of the small picture, two points each
 QUIET = 2.0
 PART = 120.0
+# A change smaller than this can be a key of a floating keyboard, which lies over
+# any region, and is not told: percent of its region, and square points. The
+# space bar of the small keyboard, about 180 by 46, has less than half as many.
+LARGE, KEY = 5, 20_000
+# The docked keyboard is told only when it comes or goes.
+LARGE_KEYBOARD = 50
 
 
 class NotTimings(Exception):
@@ -69,47 +87,47 @@ def one_of(value, allowed, name):
         raise NotTimings(f'{name}: not one of {", ".join(allowed)}')
 
 
+def least(region, window):
+    """The percent of its region below which a change may be a key."""
+    if region == 'keyboard':
+        return LARGE_KEYBOARD
+    width, height = {'sidebar': (SIDEBAR, window[1]), 'tabs': (window[0], TOP),
+                     'status': (window[0], TOP)}.get(region, window)
+    return max(LARGE, math.ceil(100 * KEY / (width * height)))
+
+
 def only_timings(document):
     """Raises `NotTimings` unless every value is one this program may write:
-    whole numbers in their range and words of a fixed list, nothing else."""
+    whole numbers in their range and words of a fixed list, nothing else, and
+    nothing that tells one key from another."""
     if list(document) != ['what', 'about', 'version', 'window', 'parts', 'touches', 'changes', 'pauses']:
         raise NotTimings('unknown or missing entries')
-    if document['what'] != WHAT or document['about'] != ABOUT or document['version'] != 1:
+    if document['what'] != WHAT or document['about'] != ABOUT or document['version'] != VERSION:
         raise NotTimings('the heading')
     day = 24 * 3600 * 1000
+    for name, length in (('parts', 2), ('touches', 5), ('changes', 4), ('pauses', 2)):
+        if any(len(entry) != length for entry in document[name]):
+            raise NotTimings(name)
+    if len(document['window']) != 2:
+        raise NotTimings('window')
     for side in document['window']:
         number(side, 100, 5000, 'window')
-    for name, length in (('window', 2),):
-        if len(document[name]) != length:
-            raise NotTimings(name)
     for name in ('parts', 'pauses'):
-        for entry in document[name]:
-            if len(entry) != 2:
-                raise NotTimings(name)
-            for value in entry:
-                number(value, 0, day, name)
-    for entry in document['touches']:
-        if len(entry) != 8:
-            raise NotTimings('touches')
-        ms, kind, x, y, region, seen, late, far = entry
+        for value in (value for entry in document[name] for value in entry):
+            number(value, 0, day, name)
+    for ms, kind, region, seen, late in document['touches']:
         number(ms, 0, day, 'touches')
         one_of(kind, KINDS, 'touches')
         one_of(region, REGIONS, 'touches')
         number(seen, 0, 1, 'touches')
-        for value in (late, far):
-            number(value, 0, 5000, 'touches')
-        for value in (x, y):
-            if value is not None:
-                number(value, 0, 5000, 'touches')
-        if (kind == 'key' or region == 'keyboard') and (x, y) != (None, None):
-            raise NotTimings('the place of a key would tell the text')
-    for entry in document['changes']:
-        if len(entry) != 6:
-            raise NotTimings('changes')
-        ms, long, region, top, bottom, share = entry
-        for value, high in ((ms, day), (long, day), (top, 5000), (bottom, 5000), (share, 100)):
-            number(value, 0, high, 'changes')
+        number(late, 0, 5000, 'touches')
+        if (kind == 'key') != (region == 'keyboard'):
+            raise NotTimings('a key is a touch on the keyboard, and only that')
+    for ms, long, region, share in document['changes']:
+        for value in (ms, long):
+            number(value, 0, day, 'changes')
         one_of(region, REGIONS, 'changes')
+        number(share, least(region, document['window']), 100, 'changes: a small one can be a key')
 
 
 def write(document, path):
@@ -187,6 +205,17 @@ def frames(video, window, begin, end):
         process.wait()
 
 
+def lacking():
+    """What this program needs and does not find, and how to get it."""
+    said = []
+    if numpy is None:
+        said.append(f'{sys.executable} has no numpy. Start this with `uv run` in place of python3, which brings it '
+                    '(brew install uv).')
+    if tools := [tool for tool in ('ffmpeg', 'ffprobe') if not shutil.which(tool)]:
+        said.append(f'{" and ".join(tools)} not found (brew install ffmpeg).')
+    return '\n'.join(said)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('video')
@@ -197,8 +226,8 @@ def main():
     parser.add_argument('--from', dest='begin', type=float, default=0.0, help='seconds; leave out what came before')
     parser.add_argument('--to', dest='end', type=float, help='seconds')
     arguments = parser.parse_args()
-    if numpy is None or not all(map(shutil.which, ('ffmpeg', 'ffprobe'))):
-        sys.exit('needs ffmpeg and numpy: brew install ffmpeg numpy')
+    if missing := lacking():
+        sys.exit(missing)
     outputs = [Path(path) for path in (arguments.out, arguments.sealed) if path]
     for path in outputs:
         if path.suffix != '.json' or path.exists():
@@ -208,13 +237,13 @@ def main():
     seconds, width, height = probe(arguments.video)
     window = tuple(map(int, arguments.window.split('x'))) if arguments.window else window_of(width, height)
     kept, held = split(arguments.begin, min(arguments.end or seconds, seconds), arguments.hold_back)
-    from watching import timings  # the pictures are looked at only from here on
+    from touching import timings  # the pictures are looked at only from here on
     if held:
         write(timings(arguments.video, window, held), arguments.sealed)
         print(f'{arguments.sealed}: held back, unseen')
     document = timings(arguments.video, window, kept)
     write(document, arguments.out)
-    drawn = sum(touch[5] for touch in document['touches'])
+    drawn = sum(touch[3] for touch in document['touches'])
     print(f'{arguments.out}: {len(document["touches"])} touches ({drawn} seen, '
           f'{len(document["touches"]) - drawn} inferred), {len(document["changes"])} changes, '
           f'{len(document["pauses"])} pauses. Read it before you send it.')
