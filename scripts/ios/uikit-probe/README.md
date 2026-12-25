@@ -10,6 +10,8 @@ from what the documentation suggests. It contains no yebisu code and no Rust.
 | `Tests/TyperServer.swift` | A UI test that types what it is told to, by `typeKey` or by touches |
 | `hid/simkeys.m` | Hardware key events through CoreSimulator, with separate key-down and key-up |
 | `scenarios.py` | What is typed and what the app does in between, in one line per scenario |
+| `stalls.py` | The scenarios with a sleeping main thread, dead keys and held keys |
+| `recordings/` | The runs that `docs/uikit-facts.md` cites |
 | `run.py` | Builds, boots a new Simulator, runs the scenarios, collects the evidence |
 | `report.py` | Turns a JSONL file into a readable list per scenario |
 
@@ -22,12 +24,12 @@ On a Mac with Xcode 27.2 and xcodegen:
 
 ```sh
 export DEVELOPER_DIR=/Applications/Xcode_27.2.app/Contents/Developer
-python3 scripts/guarded.py python3 scripts/ios/uikit-probe/run.py --phases "keyboards hardware"
-python3 scripts/ios/uikit-probe/report.py target/uikit-probe/evidence/hid-1.jsonl --scenario E4.ja --markers
+python3 scripts/guarded.py python3 scripts/ios/uikit-probe/run.py --phases "keyboards hid:stalls,changes-ja"
+python3 scripts/ios/uikit-probe/report.py target/uikit-probe/evidence/hid-*.jsonl --scenario E4.ja --markers
 ```
 
-It creates its own Simulator and deletes it. `--minutes` stops it from starting another scenario after that time;
-`scenarios.py` lists the scenarios in the order the input core needs them.
+It creates its own Simulator and deletes it. `--minutes` stops it from starting another scenario after that time.
+`--phases` names what to record: `scenarios.GROUPS` holds the groups, and one job does not have time for all of them.
 
 ## Read the evidence
 

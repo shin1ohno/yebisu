@@ -15,6 +15,8 @@ final class Recorder {
     /// The view whose state each line carries.
     weak var view: ProbeTextView?
     var logQueries = false
+    /// Writes a line for every run loop activity and the call stack of every press.
+    var traceLoop = false
 
     private let started = ProcessInfo.processInfo.systemUptime
     private var turn = 0
@@ -31,14 +33,26 @@ final class Recorder {
         _ = FileManager.default.createFile(atPath: path, contents: nil)
         file = FileHandle(forWritingAtPath: path)
         let observer = CFRunLoopObserverCreateWithHandler(
-            nil, CFRunLoopActivity.beforeTimers.rawValue, true, -10_000_000
-        ) { [weak self] _, _ in MainActor.assumeIsolated { self?.turn += 1 } }
+            nil, CFRunLoopActivity.allActivities.rawValue, true, -10_000_000
+        ) { [weak self] _, activity in MainActor.assumeIsolated { self?.passed(activity) } }
         CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
         write("launch", ["pid": Int(getpid()), "system": UIDevice.current.systemVersion])
     }
 
+    private func passed(_ activity: CFRunLoopActivity) {
+        if activity == .beforeTimers { turn += 1 }
+        guard traceLoop else { return }
+        let names: [(CFRunLoopActivity, String)] = [
+            (.entry, "entry"), (.beforeTimers, "beforeTimers"), (.beforeSources, "beforeSources"),
+            (.beforeWaiting, "beforeWaiting"), (.afterWaiting, "afterWaiting"), (.exit, "exit"),
+        ]
+        write("loop", ["activity": names.first { $0.0 == activity }?.1 ?? "\(activity.rawValue)"], quiet: true)
+    }
+
     func begin(_ name: String) {
         scenario = name
+        traceLoop = false
+        logQueries = false
         queries = [:]
         write("scenario", ["name": name])
     }

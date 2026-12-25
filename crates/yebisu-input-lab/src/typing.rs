@@ -6,7 +6,7 @@ use yebisu_input::{Answer, Mods, Quiet};
 
 use crate::{
     app::{Spot, Surface},
-    ghost::{Due, Fault, State, What},
+    ghost::{Due, Fault, State, Token, What},
     letters::converted,
     machine::{Did, Machine, Out},
     sim::{ACCENT, Event, Sim, stroke, takes_accent},
@@ -127,7 +127,8 @@ impl<M: Machine> Sim<M> {
                 self.ghost.typed_with(What::Char(char), cursor, control);
                 // The press that brings the text view back can be too early
                 // for the input source.
-                let source = self.uikit.source == Source::Composing;
+                let digits = matches!(cursor, Some(Spot::Field(surface, _)) if surface.digits());
+                let source = self.uikit.source == Source::Composing && !digits;
                 let free = self.uikit.responder && !self.latched;
                 if source && free && cursor.is_some() {
                     self.ghost.composes();
@@ -325,7 +326,7 @@ impl<M: Machine> Sim<M> {
             Key::Return => Job::Return,
             Key::Escape => Job::Escape,
             // Outside a composition the app was asked, and declined it.
-            Key::Delete if self.uikit.marked.is_empty() => Job::Declined,
+            Key::Delete if self.input.marked(&self.app).is_empty() => Job::Declined,
             Key::Delete => Job::Delete,
             _ => return,
         };
@@ -334,7 +335,12 @@ impl<M: Machine> Sim<M> {
             // UIKit ends a composition inside the press, and what was typed
             // before comes first.
             Timing::Pad if matches!(job, Job::Return | Job::Escape | Job::Accent(_)) => {
+                // An accent is marked only then.
+                let accent = matches!(job, Job::Accent(_));
+                let is_it = |token: &mut Token| accent && token.what == What::Char(char);
+                let token = self.ghost.tokens.pop_if(is_it);
                 self.drain(events, faults);
+                self.ghost.tokens.extend(token);
                 self.run(job, events, faults);
             }
             _ => self.uikit.queue.push_back(job),
@@ -417,6 +423,7 @@ impl<M: Machine> Sim<M> {
     /// The input source works on one key.
     pub(crate) fn run(&mut self, job: Job, events: &mut Vec<Event>, faults: &mut Vec<Fault>) {
         let cursor = self.app.cursor();
+        let digits = matches!(cursor, Some(Spot::Field(surface, _)) if surface.digits());
         let composing = !self.uikit.marked.is_empty();
         let out = match job {
             Job::Marker => {
@@ -451,12 +458,15 @@ impl<M: Machine> Sim<M> {
                 if self.input.marked(&self.app).is_empty() {
                     // It was used as a key; holding it down adds nothing.
                     for down in &mut self.uikit.down {
-                        down.spot = None;
+                        if down.char == char {
+                            down.spot = None;
+                        }
                     }
                 }
                 out
             }
-            Job::Letter(char) if self.uikit.source == Source::Syllables => {
+            // The number row types digits in every layout.
+            Job::Letter(char) if self.uikit.source == Source::Syllables && !digits => {
                 self.type_syllable(char, events, faults);
                 Vec::new()
             }
@@ -546,7 +556,9 @@ impl<M: Machine> Sim<M> {
             // herdr-uikit deletes the character that it reads before the
             // caret. One can stand for two letters.
             Job::Declined => self.erase_before_caret(),
-            Job::Delete if self.waits_unmarked() => self.erase_before_caret(),
+            Job::Delete if self.waits_unmarked() || !self.input.marked(&self.app).is_empty() => {
+                self.erase_before_caret()
+            }
             Job::Delete => {
                 let control = std::mem::take(&mut self.latched);
                 self.expect_key("backspace", cursor, control);

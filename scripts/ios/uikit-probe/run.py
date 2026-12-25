@@ -292,6 +292,8 @@ class Play:
 
     def __init__(self, bench, typer, name):
         self.bench, self.app, self.typer, self.name = bench, bench.app, typer, name
+        # While the main thread sleeps, a note would wait for it and the keys after it would come too late.
+        self.asleep = False
 
     def steps(self, words):
         for word in words.split():
@@ -342,13 +344,27 @@ class Play:
         self.app.ask(cmd="arm", hook=hook, name=action, when=when)
 
     def do_fast(self, text):
-        self.app.ask(cmd="note", text="fast " + text)
+        if not self.asleep:
+            self.app.ask(cmd="note", text="fast " + text)
         parts = text.split(",")
         # "gksrm,return,fk": a part that names a key is that key, any other part is letters.
         self.typer.fast([key for part in parts for key in ([part] if part in NAMED or part[0] == "!" else part)])
 
     def do_stall(self, milliseconds):
+        self.app.ask(cmd="note", text="stall " + milliseconds)
         self.app.ask(cmd="stall", ms=float(milliseconds))
+        self.asleep = True
+
+    def do_trace(self):
+        self.app.ask(cmd="trace")
+
+    def do_queries(self):
+        self.app.ask(cmd="queries", on=True)
+
+    def do_screentap(self):
+        self.app.close()  # The app cannot answer while it sleeps.
+        reply = self.bench.line.ask(cmd="screentap", x=440, y=380)
+        say("screentap", self.name, f"{reply['seconds']:.2f} s", *reply.get("issues", []))
 
     def do_keep(self, mode):
         self.app.ask(cmd="keep", mode=mode)
@@ -358,6 +374,7 @@ class Play:
 
     def do_wait(self, milliseconds):
         time.sleep(int(milliseconds) / 1000)
+        self.asleep = False
 
     def do_tree(self):
         self.bench.shot(self.name)
@@ -401,6 +418,8 @@ def carry_out(bench, phase, touch_minutes):
         bench.phase("touch", "touch", wanted, minutes=touch_minutes)
     elif what == "touch-syllable":
         bench.phase("touch-syllable", "touch", scenarios.TOUCH_SYLLABLE, minutes=touch_minutes)
+    elif what == "touch-deletes":
+        bench.phase("touch-deletes", "touch", scenarios.TOUCH_DELETES, minutes=touch_minutes)
     elif what == "touch-hangul":
         bench.phase("touch-hangul", "touch", scenarios.TOUCH_HANGUL, minutes=touch_minutes)
     elif what == "typekey":
@@ -426,6 +445,7 @@ def main():
     parser.add_argument("--touch-minutes", type=float, default=9, help="the same for the software keyboard phase")
     parser.add_argument("--phases", default="keyboards touch hid typekey",
                         help="in this order: keyboards, touch[:PART OF A NAME,...], touch-hangul, touch-syllable, "
+                             "touch-deletes, "
                              "typekey, hid[:GROUP,...], switched:SOURCE:GROUP,... (the groups are scenarios.GROUPS)")
     args = parser.parse_args()
     out = args.out.resolve()

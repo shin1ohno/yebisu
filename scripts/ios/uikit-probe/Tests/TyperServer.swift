@@ -6,6 +6,7 @@ import XCTest
 final class TyperServer: XCTestCase {
     private var issues: [String] = []
     private lazy var app = XCUIApplication()
+    private lazy var springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
 
     override func record(_ issue: XCTIssue) {
         issues.append(issue.compactDescription)
@@ -56,6 +57,10 @@ final class TyperServer: XCTestCase {
             return [:]
         case "tap":
             app.coordinate(withNormalizedOffset: .zero).withOffset(point).tap()
+            return [:]
+        case "screentap":
+            // Through SpringBoard's coordinates: XCTest then asks nothing of the probe, whose main thread may sleep.
+            springboard.coordinate(withNormalizedOffset: .zero).withOffset(point).tap()
             return [:]
         case "press":
             app.coordinate(withNormalizedOffset: .zero).withOffset(point)

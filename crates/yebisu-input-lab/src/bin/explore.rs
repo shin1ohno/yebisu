@@ -41,6 +41,7 @@ fn main() {
         .unwrap_or(300_000);
     let timing = match args.next().as_deref() {
         Some("mac") => Timing::Queued,
+        Some("stall") => Timing::Stalled,
         Some("burst") => Timing::Announced,
         Some("once") => Timing::AtOnce,
         _ => Timing::Pad,
