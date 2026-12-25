@@ -3,7 +3,7 @@
 //! delivers to what the peer receives.
 use super::{
     bar_tests::{docked_terminal, down, selected},
-    tests::{float_keyboard, press_row_key, received},
+    tests::{float_keyboard, press_row_key, received, wait_for_terminal},
     *,
 };
 use crate::palette::tests::support::{Wire, connected};
@@ -125,6 +125,7 @@ fn issue_2077_the_bytes_reach_a_herdr_2_terminal(cx: &mut TestAppContext) {
     let (view, cx, wire) = connected(cx, true);
     // A latch lasts while a software keyboard shows the keys.
     float_keyboard(&view, cx);
+    wait_for_terminal(&view, cx);
     let (rows, ids) = custom([
         chord("shift+left"),
         chord("shift+right"),
@@ -144,6 +145,7 @@ fn issue_2077_the_bytes_reach_a_herdr_2_terminal(cx: &mut TestAppContext) {
     let deadline = Instant::now() + Duration::from_secs(10);
     let mut bytes = Vec::new();
     while bytes.len() < expected.len() && Instant::now() < deadline {
+        view.update(cx, |app, cx| app.poll_terminal(cx));
         cx.run_until_parked();
         for (_, sent) in wire.try_iter() {
             bytes.extend(sent);
@@ -221,7 +223,9 @@ fn a_snippet_is_typed_and_then_return_is_a_key(cx: &mut TestAppContext) {
     press_row_key(&view, cx, "ctrl");
     press(&view, cx, ids[3]);
     assert_eq!(received(&replies), down(ClientKeyCode::Char('|'), CTRL));
+    assert_eq!(selected(&view, cx), Vec::<&str>::new());
     press_row_key(&view, cx, "ctrl");
+    assert_eq!(selected(&view, cx), ["ctrl"]);
     press(&view, cx, ids[1]);
     assert_eq!(received(&replies), typed("git log"));
     assert_eq!(selected(&view, cx), Vec::<&str>::new());
@@ -372,5 +376,62 @@ fn the_menu_ends_with_edit_keys_on_both_layouts() {
         assert_eq!(entries.len(), keys + 1, "{layout:?}");
         let last = entries.last().map(|entry| (entry.id, entry.title.as_str()));
         assert_eq!(last, Some((EDIT_ID, "Edit keys…")), "{layout:?}");
+    }
+}
+
+/// The software keyboard's Return and Delete arrive as key presses
+/// (herdr-uikit `insert_control`), not as text. A latched Shift must reach
+/// them: ⇧ and Return is a new line in an agent's prompt, Return alone sends
+/// the prompt.
+#[gpui::test]
+fn a_latch_reaches_the_software_keyboards_return_and_delete(cx: &mut TestAppContext) {
+    let (view, cx, replies) = docked_terminal(cx);
+    for (latch, key, code, modifiers) in [
+        ("shift", "enter", ClientKeyCode::Enter, SHIFT),
+        ("alt", "enter", ClientKeyCode::Enter, ALT),
+        ("alt", "backspace", ClientKeyCode::Backspace, ALT),
+    ] {
+        press_row_key(&view, cx, latch);
+        cx.simulate_keystrokes(key);
+        cx.run_until_parked();
+        assert_eq!(
+            received(&replies),
+            down(code.clone(), modifiers),
+            "{latch} {key}"
+        );
+        assert_eq!(selected(&view, cx), Vec::<&str>::new(), "{latch} {key}");
+        cx.simulate_keystrokes(key);
+        cx.run_until_parked();
+        assert_eq!(received(&replies), down(code, 0), "{key} without a latch");
+    }
+}
+
+/// A person can move the latches into the ⋯ menu, where a pressed one cannot
+/// be seen. The ⋯ button shows then that the next key is not a plain one.
+#[test]
+fn a_latch_in_the_menu_is_drawn_on_its_button() {
+    let mut rows = KeyRows::default();
+    let control = catalog::id_of("ctrl").unwrap_or_else(|| panic!("no Control key"));
+    let latch = Modifiers {
+        control: true,
+        ..Modifiers::default()
+    };
+    for (surface, layout) in [
+        (Surface::Row, bar::Layout::Row),
+        (Surface::Bar, bar::Layout::Bar),
+    ] {
+        let more = |rows: &KeyRows, latch| bar::model(rows, Some(layout), latch).more_selected();
+        assert!(!more(&rows, latch), "ctrl shows it itself on {layout:?}");
+        apply(
+            &mut rows,
+            Edit::Move {
+                surface,
+                entry: Entry::Builtin(control),
+                zone: Zone::Menu,
+                index: 0,
+            },
+        );
+        assert!(more(&rows, latch), "{layout:?}");
+        assert!(!more(&rows, Modifiers::default()), "{layout:?}");
     }
 }

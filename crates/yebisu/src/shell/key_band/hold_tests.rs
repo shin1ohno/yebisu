@@ -1,6 +1,6 @@
 //! A held arrow of the compact row (review 9912453374), through GPUI's real
 //! recognizer for a finger and its mouse dispatch for a pointer.
-use super::tests::{float_keyboard, install, wait_for_terminal};
+use super::tests::{float_keyboard, install, set_insets, wait_for_terminal};
 use crate::{app::Smoke, mock_peer};
 use gpui::{
     Entity, Modifiers, MouseButton, Pixels, Point, TestAppContext, TouchEvent, TouchId, TouchPhase,
@@ -165,6 +165,24 @@ fn review_9912453374_a_tap_sends_one_arrow_and_a_swipe_none(cx: &mut TestAppCont
     up(cx, By::Finger, at - point(px(40.), px(0.)));
     pass(cx, 1000);
     assert_eq!(lefts(&replies), 0, "a sideways swipe");
+}
+
+/// Without a keyboard the row's keys need no focus (`press_compact_key`),
+/// whether they are tapped or held.
+#[gpui::test]
+fn a_held_arrow_needs_no_focus_without_a_keyboard(cx: &mut TestAppContext) {
+    let (view, cx, replies) = compact(cx);
+    set_insets(&view, cx, 0., false);
+    wait_for_terminal(&view, cx);
+    cx.update(|window, cx| view.update(cx, |app, cx| app.focus.focus(window, cx)));
+    cx.run_until_parked();
+    let at = center(cx);
+    down(cx, By::Finger, at);
+    pass(cx, 501);
+    pass(cx, 100);
+    up(cx, By::Finger, at);
+    pass(cx, 1000);
+    assert_eq!(lefts(&replies), 2);
 }
 
 #[gpui::test]

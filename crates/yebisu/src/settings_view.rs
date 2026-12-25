@@ -209,6 +209,8 @@ impl Smoke {
             && !std::sync::Arc::ptr_eq(host.key_rows.rows(), &self.shell.frame.key_rows)
         {
             self.shell.frame.key_rows = host.key_rows.rows().clone();
+            // The key that showed a latch can be gone.
+            self.shell.frame.key_band.clear();
             cx.notify();
         }
     }

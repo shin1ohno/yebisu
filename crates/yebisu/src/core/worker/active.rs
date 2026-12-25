@@ -2,11 +2,14 @@
 //! out of `worker.rs` to keep it under the 1,000-line rule (#144 D2).
 use super::active_layout;
 use crate::core::{
-    ended, escape,
+    ended, escape, history,
+    observer::{self, Attached, Observer},
     screen::{self, Screen},
     store::{Saved, Workspace},
 };
-use sheprd_backend::{Backend as _, Role, Size, SurfaceUpdate, Terminal as _, TerminalId};
+use sheprd_backend::{
+    Backend as _, ClientPaneInputEvent, Role, Size, SurfaceUpdate, Terminal as _, TerminalId,
+};
 use sheprd_core_client::{CoreBackend, CoreTerminal};
 use std::time::{Duration, Instant};
 
@@ -16,7 +19,7 @@ const PAINT_WAIT: Duration = Duration::from_millis(50);
 
 #[derive(Default)]
 pub(in crate::core) struct Active {
-    pub(in crate::core) terminals: Vec<CoreTerminal>,
+    pub(in crate::core) terminals: Vec<Attached>,
     pub(in crate::core) screens: Vec<Screen>,
     fixed_columns: Option<u16>,
     /// The tab keeps the size it has on the computer (`core/keep.rs`).
@@ -25,6 +28,8 @@ pub(in crate::core) struct Active {
     driven: Option<(usize, Size)>,
     /// The size each terminal was sent last.
     sent: Vec<Option<Size>>,
+    /// A terminal was sent a new size since `take_resized`.
+    resized: bool,
     qa_ids: Vec<String>,
     qa_announced: Vec<bool>,
     qa_offsets: Vec<Option<usize>>,
@@ -88,18 +93,19 @@ impl Active {
             let mut terminals = Vec::with_capacity(saved.ids.len());
             let mut gone = None;
             let mut sent = Vec::with_capacity(saved.ids.len());
-            let role = if watching {
-                Role::Observer
-            } else {
-                Role::Active
-            };
             for (id, initial) in saved.ids.iter().zip(&sizes) {
                 let listed = workspace
                     .keep
                     .listed(id.as_str())
                     .filter(|_| fixed_columns.is_none());
                 let size = listed.or(*initial).unwrap_or_else(|| kept(id));
-                match backend.attach(id, size, role) {
+                let attached = if watching {
+                    let lines = history::CORE_ATTACH_HISTORY_LINES;
+                    Observer::attach(backend, id.as_str(), size, lines).map(Attached::from)
+                } else {
+                    backend.attach(id, size, Role::Active).map(Attached::from)
+                };
+                match attached {
                     Ok(terminal) => {
                         terminals.push(terminal);
                         sent.push((!watching).then_some(size));
@@ -131,6 +137,7 @@ impl Active {
                     watching,
                     driven: None,
                     sent,
+                    resized: true,
                     qa_ids,
                     qa_announced,
                     qa_offsets,
@@ -174,17 +181,7 @@ impl Active {
             let Some(index) = self.screens.iter().position(|screen| screen.ended) else {
                 break;
             };
-            self.terminals.remove(index);
-            self.screens.remove(index);
-            self.driven = None;
-            if index < self.sent.len() {
-                self.sent.remove(index);
-            }
-            if !self.qa_ids.is_empty() {
-                self.qa_ids.remove(index);
-                self.qa_announced.remove(index);
-                self.qa_offsets.remove(index);
-            }
+            self.remove(index);
             ended::remove_pane(saved, index);
             closed = true;
         }
@@ -196,6 +193,33 @@ impl Active {
             self.terminals[saved.active].focus(true)?;
         }
         Ok(closed)
+    }
+
+    /// Pane `index` left the tab: every list of the panes forgets it.
+    pub(super) fn remove(&mut self, index: usize) {
+        self.terminals.remove(index);
+        self.screens.remove(index);
+        self.driven = match self.driven {
+            Some((driven, _)) if driven == index => None,
+            Some((driven, size)) if driven > index => Some((driven - 1, size)),
+            driven => driven,
+        };
+        if index < self.sent.len() {
+            self.sent.remove(index);
+        }
+        if !self.qa_ids.is_empty() {
+            self.qa_ids.remove(index);
+            self.qa_announced.remove(index);
+            self.qa_offsets.remove(index);
+        }
+    }
+
+    /// A new pane at `index` of a tab that has this iPad's size, attached
+    /// with `size`.
+    pub(super) fn insert(&mut self, index: usize, terminal: CoreTerminal, size: Size) {
+        self.terminals.insert(index, terminal.into());
+        self.screens.insert(index, Screen::default());
+        self.sent.insert(index.min(self.sent.len()), Some(size));
     }
 
     pub(in crate::core) fn watching(&self) -> bool {
@@ -211,6 +235,11 @@ impl Active {
                 .map(|(_, size)| size);
         }
         self.sent.get(index).copied().flatten()
+    }
+
+    /// Whether this iPad gave a terminal another size since the last call.
+    pub(in crate::core) fn take_resized(&mut self) -> bool {
+        std::mem::take(&mut self.resized)
     }
 
     /// Attaches the drawn tab anew after its rule changed. What is on the
@@ -238,56 +267,79 @@ impl Active {
     /// the program asked for: a paste would go without its brackets and a
     /// wheel turn nowhere.
     fn first_paint(&mut self, index: usize, deadline: Instant) -> crate::Result<()> {
-        while let Some(left) = deadline.checked_duration_since(Instant::now()) {
-            let updates = self.terminals[index].next(left.min(PAINT_WAIT))?;
-            let painted = updates.iter().any(|update| match update {
-                SurfaceUpdate::Frame(frame) => frame.cells.iter().any(|cell| cell.symbol != " "),
-                SurfaceUpdate::Rows { .. } | SurfaceUpdate::Ended(_) => true,
-                _ => false,
-            });
-            for update in updates {
-                // The blank frame of a new emulator is no screen.
-                if painted || !matches!(update, SurfaceUpdate::Frame(_)) {
-                    self.screens[index].apply(update);
+        // The blank frame of a new emulator is no screen, unless nothing
+        // follows it: then the program's own screen is blank. What changes
+        // after it is told against it, so it is never left out.
+        let mut blank = None;
+        let mut painted = false;
+        while !painted && let Some(left) = deadline.checked_duration_since(Instant::now()) {
+            for update in self.terminals[index].next(left.min(PAINT_WAIT))? {
+                match update {
+                    SurfaceUpdate::Frame(frame)
+                        if !painted && frame.cells.iter().all(|cell| cell.symbol == " ") =>
+                    {
+                        blank = Some(frame);
+                        continue;
+                    }
+                    SurfaceUpdate::Frame(_) => (painted, blank) = (true, None),
+                    SurfaceUpdate::Rows { .. } | SurfaceUpdate::Ended(_) => painted = true,
+                    _ => {}
                 }
+                if painted && let Some(frame) = blank.take() {
+                    self.screens[index].apply(SurfaceUpdate::Frame(frame));
+                }
+                self.screens[index].apply(update);
             }
-            if painted {
-                break;
-            }
+        }
+        if let Some(frame) = blank {
+            self.screens[index].apply(SurfaceUpdate::Frame(frame));
         }
         Ok(())
     }
 
-    /// Lets the mouse into watched pane `index`: a viewer that types, of
-    /// exactly the size the pane has. A program that does not read the mouse
-    /// needs none, its history scrolls here.
+    /// Lets the mouse into watched pane `index` when its program takes
+    /// `event`: a viewer that types, of exactly the size the pane has. Any
+    /// other wheel turn scrolls the history here.
     pub(in crate::core) fn drive(
         &mut self,
         backend: &CoreBackend,
         id: &TerminalId,
-        index: usize,
+        (index, event): (usize, &ClientPaneInputEvent),
     ) -> crate::Result<()> {
-        if self.driven.is_some_and(|(driven, _)| driven == index) {
+        let watched = self.terminals.get_mut(index).and_then(Attached::watched);
+        if !watched.is_some_and(|observer| observer.wants(event)) {
             return Ok(());
         }
-        let Some(size) = self
-            .screens
-            .get(index)
-            .filter(|screen| screen.mouse_reporting && !screen.ended)
-            .and_then(|screen| screen.frame.as_ref())
-            .and_then(|frame| Size::new(frame.width, frame.height).ok())
-        else {
-            return Ok(());
+        // Asked now: what the screen says can be from before a resize, and
+        // attaching with it would undo that.
+        let listed = backend.core().get(id.as_str());
+        let size = listed.and_then(|now| Ok(Size::new(now.cols, now.rows)?));
+        let attached = match size {
+            Ok(size) if size.cols() < observer::LEAST => return Ok(()),
+            Ok(size) => backend
+                .attach(id, size, Role::Active)
+                .map(|own| (own, size)),
+            Err(error) => Err(error),
         };
-        match backend.attach(id, size, Role::Active) {
-            Ok(terminal) => {
-                self.terminals[index] = terminal;
+        match attached {
+            Ok((terminal, size)) => {
+                self.terminals[index] = terminal.into();
                 self.driven = Some((index, size));
                 self.first_paint(index, Instant::now() + FIRST_PAINT)
             }
             // It ended meanwhile; the screen says so soon.
             Err(error) if ended::finished(&error) => Ok(()),
             Err(error) => Err(error.into()),
+        }
+    }
+
+    /// The host's last list says that pane `index` has `listed` cells. A
+    /// refused attach is tried again with the next list.
+    pub(in crate::core) fn follow(&mut self, index: usize, listed: Size) {
+        if let Some(observer) = self.terminals.get_mut(index).and_then(Attached::watched)
+            && let Err(error) = observer.follow(listed)
+        {
+            tracing::debug!(%error, "Herdr 2 watched size");
         }
     }
 
@@ -331,7 +383,7 @@ impl Active {
         for (index, sent) in sizes.into_iter().enumerate().take(self.terminals.len()) {
             if let (false, Some(sent)) = (self.screens[index].ended, sent) {
                 self.terminals[index].resize(sent)?;
-                self.sent[index] = Some(sent);
+                self.resized |= self.sent[index].replace(sent) != Some(sent);
             }
         }
         Ok(())
@@ -440,6 +492,7 @@ impl Active {
         let terminal = self
             .terminals
             .get_mut(index)
+            .and_then(Attached::own)
             .ok_or(crate::Error::HistoryObservation("census terminal missing"))?;
         let screen = self
             .screens
@@ -465,6 +518,7 @@ impl Active {
         scanner.cancel(
             self.terminals
                 .get_mut(*index)
+                .and_then(Attached::own)
                 .ok_or(crate::Error::HistoryObservation("census terminal missing"))?,
         )
     }
@@ -486,6 +540,7 @@ impl Active {
         let terminal = self
             .terminals
             .get_mut(index)
+            .and_then(Attached::own)
             .ok_or(crate::Error::HistoryObservation("census terminal missing"))?;
         if let Some((screen, result)) = scanner.advance(terminal, updates)? {
             *self

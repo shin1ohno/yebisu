@@ -150,7 +150,7 @@ fn press(
     app.update(cx, |app, cx| {
         let same = app.terminal.input.destination.as_ref() == Some(destination);
         if same {
-            app.press_key_band(action, window, cx);
+            app.press_compact_key(action, window, cx);
         }
         same
     })

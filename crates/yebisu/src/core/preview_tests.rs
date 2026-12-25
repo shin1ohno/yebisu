@@ -229,3 +229,25 @@ fn a_preview_follows_the_size_the_computer_gives() -> Outcome {
     assert_eq!(viewers.size("t2"), Some((120, 40)));
     Ok(())
 }
+
+/// A terminal of one column with Japanese text in it is a preview like any
+/// other, and the ones beside it keep moving.
+#[test]
+fn a_terminal_of_one_column_ends_no_preview() -> Outcome {
+    let fixture = fixture()?;
+    let viewers = fixture.host.viewers();
+    viewers.size_elsewhere("t2", (80, 24));
+    fixture
+        .session
+        .previews()
+        .want(vec!["t2".into()], Vec::new());
+    let width = || {
+        let shown = fixture.session.previews().latest();
+        Some(shown.screens.get("t2")?.frame.width)
+    };
+    for cols in [80, 1, 60] {
+        viewers.size_elsewhere("t2", (cols, 24));
+        wait("the size", || width() == Some(cols.max(2)));
+    }
+    Ok(())
+}

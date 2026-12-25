@@ -169,6 +169,44 @@ fn issue_491_codex_gets_the_right_key_before_return(cx: &mut TestAppContext) {
     }
 }
 
+/// A custom key of the key bar with Return has the same reader.
+#[gpui::test]
+fn issue_491_a_snippets_return_reaches_codex_as_a_key(cx: &mut TestAppContext) {
+    use yebisu_parity::key_rows::{Draft, Edit, KeyRows, Sends};
+    let (view, cx, peer) = connected(cx, false);
+    let mut rows = KeyRows::default();
+    let ids = ["go on", "a\nb"].map(|text| {
+        let draft = Draft {
+            label: "key".into(),
+            name: String::new(),
+            sends: Sends::Text {
+                text: text.into(),
+                enter: true,
+            },
+        };
+        let added = rows.apply(Edit::AddCustom(draft));
+        added.ok().and_then(|added| added.added()).unwrap_or(0)
+    });
+    view.update(cx, |this, _| this.shell.frame.key_rows = rows.into());
+    for (app, id, received) in [
+        (
+            "codex",
+            ids[0],
+            &["text:go on", "key:right", "key:enter"][..],
+        ),
+        (
+            "codex",
+            ids[1],
+            &["paste:a\nb", "key:right", "key:enter"][..],
+        ),
+        ("claude", ids[0], &["text:go on", "key:enter"][..]),
+    ] {
+        agent(&view, cx, app, AgentStatus::Idle);
+        view.update_in(cx, |this, window, cx| this.press_bar_key(id, window, cx));
+        assert_eq!(peer.wait(&view, cx, received.len()), received, "{app}");
+    }
+}
+
 #[gpui::test]
 fn issue_1017_a_blocked_agent_gets_its_answer_as_a_key(cx: &mut TestAppContext) {
     for (status, received) in [

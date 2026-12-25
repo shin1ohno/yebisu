@@ -54,6 +54,7 @@ impl Smoke {
         if self.settings_modal {
             return;
         }
+        self.put_compose_away(cx);
         self.settings_modal = true;
         self.actions.host_keys.clear_press();
         self.actions.key_status = None;
