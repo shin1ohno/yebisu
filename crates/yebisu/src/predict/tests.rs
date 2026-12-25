@@ -536,8 +536,8 @@ fn a_secret_asker_named_without_a_frame_silences_the_guess() {
     view.live.typing.bracketed_paste = Some(true);
     view.live.typing.alternate_screen = Some(false);
     view.live.typing.program = Some("bash".into());
-    let mut view = echoed(view);
-    view.text("ab");
+    // The server says that a line editor reads, so the first letter shows.
+    view.show(&["$ "], (2, 0)).wait(100 * MS).text("ab");
     assert!(!view.plain(), "a guess stands on the line");
     view.live.typing.program = Some("sudo".into());
     view.live.typing.bracketed_paste = Some(false);
