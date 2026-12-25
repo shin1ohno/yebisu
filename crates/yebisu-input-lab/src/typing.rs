@@ -158,7 +158,9 @@ impl<M: Machine> Sim<M> {
                 let shown = cursor.is_some() && cursor == self.app.cursor();
                 // After a stall it can come before UIKit was told.
                 let told = !self.uikit.queue.contains(&Job::Marker);
-                if self.uikit.source == Source::Syllables && free && shown && told && !digits {
+                let held = self.ghost.held.is_some();
+                let korean = self.uikit.source == Source::Syllables && !digits && !held;
+                if korean && free && shown && told {
                     self.ghost.joins();
                 }
                 if source && free && shown && told {
@@ -403,8 +405,19 @@ impl<M: Machine> Sim<M> {
                 let accent = matches!(job, Job::Accent(_));
                 let is_it = |token: &mut Token| accent && token.what == What::Char(char);
                 let token = self.ghost.tokens.pop_if(is_it);
+                let shown = self.uikit.marked.clone();
+                let late = self.uikit.has_letters();
                 self.drain(events, faults);
                 self.ghost.tokens.extend(token);
+                if job == Job::Return && late && !shown.is_empty() {
+                    if self.app.tongue == Tongue::Pinyin {
+                        // It accepts nothing, and the composition goes on (F75).
+                        return;
+                    }
+                    // It accepts what it showed before the letters came, and
+                    // they are lost (F74).
+                    self.uikit.marked = shown;
+                }
                 self.run(job, events, faults);
             }
             _ => self.uikit.queue.push_back(job),
@@ -632,7 +645,8 @@ impl<M: Machine> Sim<M> {
                         self.input.insert(&self.app, true, "")
                     }
                 } else {
-                    self.uikit.whole = true;
+                    // Pinyin and Zhuyin leave the letters as they are.
+                    self.uikit.whole = self.app.tongue == Tongue::Japanese;
                     self.input.mark(&self.app, &self.says())
                 }
             }

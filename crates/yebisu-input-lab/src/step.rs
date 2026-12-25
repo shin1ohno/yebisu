@@ -120,6 +120,9 @@ pub enum Step {
     TapOpen(Surface),
     TapClose,
     TapField(u8),
+    /// A tap starts a job with what the form holds.
+    Job,
+    JobDone,
     TapTerminal,
     Menu,
     MenuGone,
@@ -204,6 +207,8 @@ impl Step {
             Self::TapOpen(_) => "surface-open",
             Self::TapClose => "surface-close",
             Self::TapField(_) => "field-tap",
+            Self::Job => "job-begins",
+            Self::JobDone => "job-ends",
             Self::TapTerminal => "terminal-tap",
             Self::Menu => "menu-open",
             Self::MenuGone => "menu-close",
@@ -255,6 +260,7 @@ impl Step {
                 | Self::Told(_)
                 | Self::Acquire
                 | Self::Resign
+                | Self::JobDone
                 | Self::PasteReady
                 | Self::PasteFailed
                 | Self::Answer

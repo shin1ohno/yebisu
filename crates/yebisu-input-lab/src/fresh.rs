@@ -113,7 +113,7 @@ fn request(name: Name) -> u64 {
     name as u64
 }
 
-fn layer(open: &Open) -> Layer {
+fn layer(app: &App, open: &Open) -> Layer {
     let surface = open.surface;
     Layer {
         id: layer_id(surface),
@@ -124,6 +124,7 @@ fn layer(open: &Open) -> Layer {
                 } else {
                     Accept::Line
                 },
+                enabled: !app.is_held(surface),
                 ..Field::line(field_id(surface, field), 64)
             })
             .collect(),
@@ -149,7 +150,7 @@ fn world(app: &App, step: Option<Step>, arrival: Arrival) -> World<Term> {
         Dest::Gone | Dest::Expected(_) => None,
     };
     World {
-        layers: app.open.iter().map(layer).collect(),
+        layers: app.open.iter().map(|open| layer(app, open)).collect(),
         dest,
         answers: answers.into_iter().collect(),
         // A window that is too small shows no cursor, but the host still
