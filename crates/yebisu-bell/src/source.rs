@@ -2,6 +2,8 @@
 //! reports to the origin with [`SourceEvent`], in order, and it alone hands an
 //! accepted answer to the agent.
 
+pub mod claude;
+pub mod claude_adapter;
 pub mod herdr;
 
 use std::path::PathBuf;

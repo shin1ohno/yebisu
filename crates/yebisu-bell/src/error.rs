@@ -62,6 +62,9 @@ pub enum Error {
     /// No decision came in time. The same request may be sent again.
     #[error("not decided yet")]
     Undecided,
+    /// Claude Code's settings are not in a form that can be edited safely.
+    #[error("{path} was not changed: {reason}")]
+    Settings { path: PathBuf, reason: &'static str },
 }
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;

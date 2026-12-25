@@ -83,6 +83,7 @@ impl From<Error> for Refusal {
             | Error::Listen { .. }
             | Error::PushKey(_)
             | Error::Random
+            | Error::Settings { .. }
             | Error::Tls(_)
             | Error::TrialEndpoint => Self::INTERNAL,
         }

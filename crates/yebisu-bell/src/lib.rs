@@ -31,6 +31,8 @@ pub mod config;
 pub mod devices;
 mod error;
 pub mod herdr;
+pub mod hook;
+pub mod hooks_install;
 pub mod http;
 pub mod hub;
 mod joints;
