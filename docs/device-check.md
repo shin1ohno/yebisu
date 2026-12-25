@@ -462,6 +462,7 @@ just binary with `ipad` in this repository. Record device/iPadOS and this PR hea
    multiline text is sent as semantic paste, not individual key presses.
 4. Copy an image in Photos/Files. Use **Paste image**. For an item offering both
    text and image, ordinary **Paste** prefers text and **Paste image** chooses image.
+   A copied file comes before both (see "Copied files, TIFF and HEIC").
 5. Copy a large PNG (encoded size above 16 MiB, below 128 MiB, dimensions below
    64 Mi pixels). Paste image; confirm the sandbox receives an image, UI stays
    responsive and subsequent typing follows the paste. Confirm transfer payload
@@ -1581,3 +1582,18 @@ a host of its own once both list a terminal of one address with other processes.
 |---|---|---|
 | C1 | On a connected host write `Include config.d/*` first in `~/.ssh/config`, a `Host` there and one in the main file; in Add host tap Look on a saved host… and the host | Both are listed with `SSH config` and the address; `Host *` is not |
 | C2 | Tap a machine whose config has `ProxyJump` to a saved host | Host and SSH options are filled and the host key is read to compare; nothing is trusted |
+
+## Copied files, TIFF and HEIC (herdr-app#1867, #47, physical iPad)
+
+Host tests read files and TIFF pictures for real, but stand in for the iPad's pasteboard, for UIImage and for SSH.
+Run each row on a Herdr 1 and a Herdr 2 host.
+
+| # | Do | Expect | Result |
+|---|---|---|---|
+| CF1 | In Files, copy a PDF of about 1 MiB with spaces and Japanese in its name. In yebisu press Paste, then Command-V, then Control-V in an agent's pane, then **Paste image** | Each pastes one path ending in `file-1.pdf`; the file there has the same `sha256sum`. iPadOS asks at most its own paste question, and none before the Paste | Pending |
+| CF2 | Paste into an agent: a HEIC photo copied in Files, a portrait HEIC copied in Photos, and an app's TIFF-only copy | Each is an upright PNG on the host; the agent describes the right picture | Pending |
+| CF3 | Copy three files at once, one of them a text file, and paste | One paste with three paths, a space between two, in the order of the copy | Pending |
+| CF4 | Copy and paste: a folder; a Pages document that is a package; a file of 6 MiB; an empty file; a file that was deleted after the copy | Nothing is pasted, and the status gives a short reason that fits. A Pages document stored as one file is pasted | Pending |
+| CF5 | Copy an iCloud Drive file with a cloud badge and paste, once online and once in Airplane Mode | Online the path comes after the download. Offline the app stays usable and within 30 seconds says that it is still in iCloud or cannot be read | Pending |
+| CF6 | On a slow link, paste several files and switch the pane, then the host, then lock the iPad, each during its own paste | No path reaches any pane, and a fresh paste works afterwards | Pending |
+| CF7 | Copy text, a PNG in Photos and a link in Safari, and paste each | As before: the text, a `paste` PNG, the address | Pending |
