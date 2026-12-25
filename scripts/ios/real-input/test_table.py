@@ -65,7 +65,7 @@ class TestBuildTest(unittest.TestCase):
         import tempfile
         root = HERE.parents[2]
         with tempfile.TemporaryDirectory() as folder:
-            names = {name for name, _, _ in test_build.EDITS}
+            names = {name for name, _, _ in test_build.KINDS["old"][0]}
             for name in names:
                 shown = subprocess.run(["git", "show", f"{OLD}:{test_build.SOURCE}{name}"], cwd=root,
                                        capture_output=True, check=False)
