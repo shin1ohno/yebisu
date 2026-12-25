@@ -1275,6 +1275,7 @@ reports for a trackpad with a hardware keyboard.
 | CF3 | With a host whose login shell is fish or nushell: open its Herdr 2 space, open New space, and start a link over EternalTerminal | Herdr 2 is offered, its spaces are listed, and the link starts | Pending |
 | CF4 | In a pane run `while :; do date; sleep 1; done`; lock the iPad for 60 s and unlock | The clock moves within 1 s and a typed key echoes, without a relaunch | Pending |
 | CF5 | The same pane on an external monitor under Stage Manager: turn the monitor off and on | As CF4 | Pending |
+| CF6 | Add a host three times: with a name that does not exist, with a port nothing listens on, and with an address that is off | The notice names the name lookup, the port that accepts nothing, and the port that did not answer | Pending |
 
 ## Known limit: stretched window on the iPad mini (A20 Pro) with a beta iPadOS
 

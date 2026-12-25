@@ -14,6 +14,7 @@ use crate::{
         SavedHosts, authentication_gate,
         mutants::{Mutant, mutated},
         reach, routes,
+        stage::{self, Stage},
     },
     setup::{RoutedFound, ScanStop},
 };
@@ -37,6 +38,8 @@ pub(crate) trait Scanner {
     fn direct(&self, target: &str) -> std::result::Result<HostKeyScan, ScanStop>;
     /// Scans `spec`'s destination through its jumps.
     fn routed(&self, spec: &RouteSpec) -> std::result::Result<RoutedFound, ScanStop>;
+    /// Where a connection to `target`, which was not reached, stopped.
+    fn stage(&self, target: &str) -> Option<Stage>;
 }
 
 /// `target`'s plan over `saved`. A saved route that no longer holds is
@@ -59,26 +62,35 @@ pub(crate) fn gate(saved: &SavedHosts, target: &str, scanner: &impl Scanner) -> 
             let scan = scanner
                 .direct(target)
                 .map_err(|stop| stop_error(stop, &[], target))?;
-            refusal(scan, &[], target)
+            refusal(scan, &[], target, || scanner.stage(target))
         }
         Plan::Routed { spec, hops } => {
             let found = scanner
                 .routed(&spec)
                 .map_err(|stop| stop_error(stop, &hops, target))?;
-            refusal(found.into_scan(), &hops, target)
+            refusal(found.into_scan(), &hops, target, || scanner.stage(target))
         }
     }
 }
 
 /// A scan's outcome as a connect and a sign-in read it: only a trusted key
 /// passes. A new, changed or refused key is an untrusted host; a host that
-/// was not reached keeps its own failure, and is no key failure.
-pub(crate) fn refusal(scan: HostKeyScan, hops: &[String], target: &str) -> Result<()> {
+/// was not reached keeps its own failure, and is no key failure. `stage` says
+/// where the connection to a host without jumps stopped; it chooses the text.
+pub(crate) fn refusal(
+    scan: HostKeyScan,
+    hops: &[String],
+    target: &str,
+    stage: impl FnOnce() -> Option<Stage>,
+) -> Result<()> {
     match scan {
         HostKeyScan::Refused(failure)
             if failure != SshFailure::HostKey && !mutated(Mutant::ConnectRefusalAsKey) =>
         {
-            let failure = Error::Ssh(reach::scan_failure(failure));
+            let failure = Error::Ssh(match failure {
+                SshFailure::Unreachable if hops.is_empty() => reach::stopped(target, stage()),
+                failure => reach::scan_failure(failure),
+            });
             Err(stop_error(ScanStop::Other(failure), hops, target))
         }
         scan => authentication_gate(&scan),
@@ -99,6 +111,10 @@ impl Scanner for Sdk {
         sheprd_client::ssh::scan_host_key_routed(spec)
             .map(RoutedFound::from)
             .map_err(ScanStop::from)
+    }
+
+    fn stage(&self, target: &str) -> Option<Stage> {
+        stage::find(target, &stage::System)
     }
 }
 
@@ -125,6 +141,10 @@ impl Scanner for Desktop {
 
     fn routed(&self, _: &RouteSpec) -> std::result::Result<RoutedFound, ScanStop> {
         Err(ScanStop::RouteUnknown)
+    }
+
+    fn stage(&self, target: &str) -> Option<Stage> {
+        stage::find(target, &stage::System)
     }
 }
 

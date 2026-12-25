@@ -128,6 +128,14 @@ const CODES: &[&str] = &[
     "route_table_refused",
     "route_unknown",
     // keep-sorted end
+    // Where a connection to a host without jumps stopped (`hosts/stage.rs`).
+    // Codes only: no host, address or port.
+    // keep-sorted start
+    "host_lookup_failed",
+    "host_negotiation_failed",
+    "host_port_refused",
+    "host_port_silent",
+    // keep-sorted end
     // A fresh control key press that could not reach the terminal, and why
     // (`terminal_input::KeyDrop`): never which key.
     // keep-sorted start
@@ -212,7 +220,7 @@ const fn same_bytes(left: &[u8], right: &[u8]) -> bool {
 }
 
 /// The static code `value` names, if any list allows it.
-fn allowed(value: &str) -> Option<&'static str> {
+pub(crate) fn allowed(value: &str) -> Option<&'static str> {
     CODES
         .iter()
         .chain(UIKIT_CODES)

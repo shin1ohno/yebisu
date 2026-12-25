@@ -8,6 +8,7 @@ use crate::hosts::{
     routes::{self, RouteError},
     settings_file_guard,
     ssh_options::SshOptions,
+    stage,
 };
 use crate::{
     Error, Result,
@@ -374,6 +375,23 @@ pub(crate) fn scan_reply(
     }
 }
 
+/// `reply`, or for a host without jumps that was not reached the error that
+/// says where the connection stopped.
+#[cfg_attr(
+    not(any(target_os = "ios", test)),
+    allow(dead_code, reason = "the iOS Scan arm asks")
+)]
+pub(crate) fn staged(reply: Reply, network: &impl stage::Network) -> Result<Reply> {
+    match &reply {
+        Reply::Scanned(target, options, HostKeyScan::Refused(SshFailure::Unreachable), _)
+            if options.jumps.is_empty() =>
+        {
+            Err(probe_refusal(SshFailure::Unreachable, &[], target, network))
+        }
+        _ => Ok(reply),
+    }
+}
+
 /// The error of a Herdr check whose shell command the host refused: its exit
 /// says that the command did not run, not what is installed.
 #[cfg_attr(
@@ -395,8 +413,14 @@ pub(crate) fn check_refused(error: &sheprd_client::Error) -> Option<Error> {
     not(any(target_os = "ios", test)),
     allow(dead_code, reason = "the iOS Authenticate arm reports it")
 )]
-pub(crate) fn probe_refusal(failure: SshFailure, hops: &[String], target: &str) -> Error {
-    match connect_scan::refusal(HostKeyScan::Refused(failure), hops, target) {
+pub(crate) fn probe_refusal(
+    failure: SshFailure,
+    hops: &[String],
+    target: &str,
+    network: &impl stage::Network,
+) -> Error {
+    let stage = || stage::find(target, network);
+    match connect_scan::refusal(HostKeyScan::Refused(failure), hops, target, stage) {
         Err(error) => error,
         // A refusal never passes the gate.
         Ok(()) => Error::UntrustedHost,
@@ -419,11 +443,12 @@ pub(crate) fn execute(job: Job) -> Result<Reply> {
         Job::Scan(target, pending) => {
             // Saved hosts give the jumps, their pin names and chains only.
             let saved = store()?.load_hosts()?;
-            scan(&saved, target, &pending, |spec| {
+            let reply = scan(&saved, target, &pending, |spec| {
                 ssh::scan_host_key_routed(spec)
                     .map(RoutedFound::from)
                     .map_err(ScanStop::from)
-            })
+            })?;
+            staged(reply, &stage::System)
         }
         Job::Trust(target, key, name, pending) => {
             let store = store()?;
@@ -454,13 +479,15 @@ pub(crate) fn execute(job: Job) -> Result<Reply> {
             let found = ssh::scan_host_key_routed(&spec)
                 .map(RoutedFound::from)
                 .map_err(|error| ScanStop::from(error).into_error(&hops, &target))?;
-            connect_scan::refusal(found.into_scan(), &hops, &target)?;
+            connect_scan::refusal(found.into_scan(), &hops, &target, || {
+                stage::find(&target, &stage::System)
+            })?;
             let probe = ssh::probe_host_routed("default", &spec).map_err(|error| {
                 check_refused(&error)
                     .unwrap_or_else(|| ScanStop::from(error).into_error(&hops, &target))
             })?;
             if let ssh::HostProbe::SshFailed(failure) = probe {
-                return Err(probe_refusal(failure, &hops, &target));
+                return Err(probe_refusal(failure, &hops, &target, &stage::System));
             }
             let mut facts = probe_facts(&probe);
             // Typed options are saved only after the sign-in; `Saved` keeps
