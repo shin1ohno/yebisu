@@ -29,11 +29,11 @@ use yebisu_parity::compose::SendFailure;
 
 pub(crate) const STATUS: &str = "Sending files";
 
-const CORE_LIMITS: Limits = Limits {
+pub(crate) const CORE_LIMITS: Limits = Limits {
     picture: CORE_IMAGE_LIMIT,
     file: CORE_IMAGE_LIMIT,
 };
-const SSH_LIMITS: Limits = Limits {
+pub(crate) const SSH_LIMITS: Limits = Limits {
     picture: MAX_CLIPBOARD_IMAGE_PAYLOAD,
     file: FILE_LIMIT,
 };

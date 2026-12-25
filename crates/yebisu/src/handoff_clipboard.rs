@@ -105,6 +105,9 @@ pub(crate) fn admit(_index: usize, len: usize, limit: usize) -> crate::Result<()
 #[cfg(test)]
 #[path = "handoff_clipboard_board.rs"]
 pub(crate) mod board;
+#[cfg(test)]
+#[path = "handoff_clipboard_cases.rs"]
+pub(crate) mod cases;
 
 #[cfg(test)]
 thread_local! { pub(crate) static INJECTED: std::cell::RefCell<Option<crate::Result<Payload>>> = const { std::cell::RefCell::new(None) }; }

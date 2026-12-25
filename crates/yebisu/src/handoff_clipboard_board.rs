@@ -3,7 +3,7 @@
 //! the code that the iPad runs; only the pasteboard itself is not there.
 use crate::clipboard_file::{Refused, Source};
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     path::PathBuf,
     sync::{Arc, atomic::AtomicBool},
 };
@@ -19,12 +19,20 @@ pub(crate) struct Item {
 
 thread_local! { static BOARD: RefCell<Option<Vec<Item>>> = const { RefCell::new(None) }; }
 
+thread_local! { static ASKED: Cell<usize> = const { Cell::new(0) }; }
+
+/// How many files were asked for: iPadOS copies or downloads one then.
+pub(crate) fn asked() -> usize {
+    ASKED.with(Cell::get)
+}
+
 /// The clipboard holds these items for as long as this value lives.
 pub(crate) struct Held;
 
 impl Held {
     pub fn new(items: Vec<Item>) -> Self {
         BOARD.with(|board| *board.borrow_mut() = Some(items));
+        ASKED.with(|asked| asked.set(0));
         Self
     }
 }
@@ -68,6 +76,7 @@ pub(crate) fn name(index: usize) -> Option<String> {
 }
 
 pub(crate) fn source(index: usize) -> Source {
+    ASKED.with(|asked| asked.set(asked.get() + 1));
     let item = with(|items| items.get(index).cloned()).flatten();
     let item = item.unwrap_or_default();
     match item.missing {

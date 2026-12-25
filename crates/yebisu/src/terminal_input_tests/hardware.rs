@@ -23,6 +23,8 @@ mod left_to_ime;
 mod middle_click;
 #[path = "hardware/paste_behind_resize.rs"]
 mod paste_behind_resize;
+#[path = "hardware/paste_table.rs"]
+mod paste_table;
 #[path = "hardware/popup_target.rs"]
 mod popup_target;
 #[path = "hardware/window.rs"]

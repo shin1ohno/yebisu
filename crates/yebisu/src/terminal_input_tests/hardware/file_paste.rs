@@ -22,7 +22,7 @@ use std::{
 use window::{events, herdr1, keystroke, lift, press};
 use yebisu_parity::compose::SendFailure;
 
-type Stored = Arc<Mutex<Vec<(String, Vec<u8>)>>>;
+pub(super) type Stored = Arc<Mutex<Vec<(String, Vec<u8>)>>>;
 
 fn copy(cx: &mut VisualTestContext, paths: &[PathBuf]) {
     let paths = gpui::ExternalPaths(paths.iter().cloned().collect());
@@ -33,14 +33,14 @@ fn copy(cx: &mut VisualTestContext, paths: &[PathBuf]) {
     cx.write_to_clipboard(ClipboardItem { entries });
 }
 
-fn paste(view: &Entity<Smoke>, cx: &mut VisualTestContext, chord: &'static str) {
+pub(super) fn paste(view: &Entity<Smoke>, cx: &mut VisualTestContext, chord: &'static str) {
     let key = keystroke(chord, None);
     press(view, cx, key.clone(), false);
     lift(cx, key);
 }
 
 /// Stands for SSH: keeps each file, then does what `then` says.
-fn host(
+pub(super) fn host(
     view: &Entity<Smoke>,
     cx: &mut VisualTestContext,
     then: impl Fn(usize, &AtomicBool) -> Result<(), SendFailure> + Send + Sync + 'static,
@@ -62,13 +62,13 @@ fn names(stored: &Stored) -> Vec<String> {
     stored.iter().map(|(name, _)| name.clone()).collect()
 }
 
-fn notice(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> String {
+pub(super) fn notice(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> String {
     view.read_with(cx, |this, _| {
         this.paste_notice_text().unwrap_or_default().to_owned()
     })
 }
 
-fn text(text: &str) -> ClientPaneInputEvent {
+pub(super) fn text(text: &str) -> ClientPaneInputEvent {
     ClientPaneInputEvent::Paste(text.into())
 }
 
@@ -207,6 +207,8 @@ fn a_file_paste_that_lost_its_terminal_pastes_nothing(cx: &mut TestAppContext) {
             _ => &[],
         };
         assert_eq!(names(&stored), expected, "{way}");
+        let said = notice(&view, cx);
+        assert_eq!(said, crate::clipboard_file::CANCELLED, "{way}");
         // Refused before it left, not taken back in time.
         let result = recorded
             .try_iter()

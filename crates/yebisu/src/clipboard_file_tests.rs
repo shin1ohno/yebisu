@@ -2,7 +2,10 @@
 //! paste reads.
 use super::*;
 use crate::{
-    core_paste_view::paste_error, handoff::CORE_IMAGE_LIMIT, handoff::pictures::FILE_LIMIT,
+    core_file_paste::{CORE_LIMITS as CORE, SSH_LIMITS as SSH},
+    core_paste_view::paste_error,
+    handoff::CORE_IMAGE_LIMIT,
+    handoff::pictures::FILE_LIMIT,
     handoff_clipboard::board,
 };
 use std::{
@@ -14,15 +17,6 @@ use std::{
     },
 };
 
-const CORE: Limits = Limits {
-    picture: CORE_IMAGE_LIMIT,
-    file: CORE_IMAGE_LIMIT,
-};
-/// Herdr 1 takes a picture of 16 MiB, and a file as large as a photo.
-const SSH: Limits = Limits {
-    picture: sheprd_client::protocol::MAX_CLIPBOARD_IMAGE_PAYLOAD,
-    file: FILE_LIMIT,
-};
 /// How the Files app marks an item.
 pub(crate) const MARK: &str = "com.apple.DocumentManager.uti.FPItem.File";
 
@@ -56,8 +50,12 @@ impl Drop for Folder {
 }
 
 pub(crate) fn picture(format: image::ImageFormat) -> Vec<u8> {
+    picture_of(format, 24, 32)
+}
+
+pub(crate) fn picture_of(format: image::ImageFormat, width: u32, height: u32) -> Vec<u8> {
     let mut out = std::io::Cursor::new(Vec::new());
-    image::DynamicImage::new_rgb8(24, 32)
+    image::DynamicImage::new_rgb8(width, height)
         .write_to(&mut out, format)
         .unwrap_or_else(|e| panic!("{format:?}: {e}"));
     out.into_inner()

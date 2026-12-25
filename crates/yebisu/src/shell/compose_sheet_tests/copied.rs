@@ -2,6 +2,7 @@
 //! file has its place in the terminal.
 use super::*;
 use crate::clipboard_file::tests::{Folder, picture};
+use crate::handoff_clipboard::board::{Held, Item, asked};
 use gpui::{ClipboardEntry, ClipboardItem};
 
 #[gpui::test]
@@ -46,5 +47,28 @@ fn a_message_takes_a_tiff_and_says_where_a_file_goes(cx: &mut TestAppContext) {
     });
     tap(cx, "compose-paste");
     assert_eq!(text(&view, cx), "report.pdf");
+    assert_eq!(peer.received(&view, cx), [""; 0]);
+}
+
+/// iPadOS downloads a file from iCloud when it is asked for one, which a
+/// message has no use for.
+#[gpui::test]
+fn a_message_asks_the_ipad_for_no_file(cx: &mut TestAppContext) {
+    let (view, cx, peer) = connected(cx, true);
+    open(&view, cx);
+    let _held = Held::new(vec![Item {
+        types: vec![("com.adobe.pdf", Vec::new())],
+        ..Item::default()
+    }]);
+    tap(cx, "compose-paste");
+    let notice = view.read_with(cx, |this, _| {
+        let open = this.shell.compose.open.as_ref();
+        open.and_then(|open| open.notice.clone())
+    });
+    assert_eq!(
+        notice.as_deref(),
+        Some(crate::terminal_controls::clipboard::NO_FILES)
+    );
+    assert_eq!(asked(), 0);
     assert_eq!(peer.received(&view, cx), [""; 0]);
 }
