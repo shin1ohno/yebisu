@@ -196,7 +196,14 @@ impl<M: Machine> Sim<M> {
             }
         }
         if !stays(before) {
-            self.ghost.word = Word::Begins;
+            // Back before UIKit was told, it goes on with the word.
+            let coming = self.uikit.has_letters() && self.ghost.waits_at(cursor);
+            let open = cursor.is_some() && self.uikit.word_spot == cursor;
+            self.ghost.word = if coming || open {
+                Word::Unknown
+            } else {
+                Word::Begins
+            };
         }
         let gone = |spot: &mut Spot| !self.app.exists(*spot);
         self.uikit.accent_astray |= self.uikit.accent_spot.take_if(gone).is_some();
@@ -598,9 +605,10 @@ impl<M: Machine> Sim<M> {
                 if let Some(name) = app.older.take().or_else(|| app.asked.take()) {
                     let term = app.term(name);
                     self.ghost.answered(term);
-                    let spot = &mut self.uikit.accent_spot;
-                    if *spot == Some(Spot::Switch(term)) {
-                        *spot = Some(Spot::Terminal(term));
+                    for spot in [&mut self.uikit.accent_spot, &mut self.uikit.word_spot] {
+                        if *spot == Some(Spot::Switch(term)) {
+                            *spot = Some(Spot::Terminal(term));
+                        }
                     }
                     app.shown = name;
                     app.waiting = step == Step::AnswerEarly;

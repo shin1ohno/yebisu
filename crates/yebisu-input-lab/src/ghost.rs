@@ -474,6 +474,13 @@ impl Ghost {
     }
 
     /// What was recorded last may happen, and may not.
+    /// A letter that was typed at `spot` is still on its way there.
+    pub fn waits_at(&self, spot: Option<Spot>) -> bool {
+        let char = |what| matches!(what, What::Char(_));
+        let mut tokens = self.tokens.iter();
+        tokens.any(|token| token.spot == spot && token.state == State::Open && char(token.what))
+    }
+
     pub fn loosen_last(&mut self) {
         if let Some(token) = self.tokens.last_mut() {
             token.state = State::Loose;
