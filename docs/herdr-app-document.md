@@ -19,7 +19,9 @@ yebisu keeps these, and its fixtures and checks test them:
 2. **H-2.** The shape is `{spaces: [{id, name, folder, tabs: [{id, name,
    root}]}]}`. Every field may be omitted, and an omitted field reads as empty.
    A `null` document is empty.
-3. **H-3.** An empty name is the automatic name. Names are trimmed.
+3. **H-3.** An empty name is the automatic name. Names are trimmed. A tab
+   that a client stored as `tab 5` is drawn as an automatic one too: its
+   program's title is shown instead, and nothing is written.
 4. **H-4.** A tree node's `type` is `block`, `row`, `column` or `stack`. A
    block's `content` is `{terminal}`, `{mod, props}`, `{tab}` or `{agent}`. A
    `size` is `{px}` or `{weight}`. An unknown `type` or `content` is kept and not

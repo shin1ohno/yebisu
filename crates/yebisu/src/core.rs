@@ -237,7 +237,8 @@ pub(crate) struct TabInfo {
     pub(crate) active: bool,
     pub(crate) focused_pane: usize,
     pub(crate) vertical: bool,
-    /// A document tab without a name: `label` is its position (#144).
+    /// A document tab that nobody named: `label` is its position (#144), or
+    /// the `tab 5` that a client stored for it.
     pub(crate) auto_name: bool,
     /// The rows and columns of `panes` (N panes); `None` for a flat row or
     /// column of them, as `vertical` says.

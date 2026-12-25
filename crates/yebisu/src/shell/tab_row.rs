@@ -6,6 +6,7 @@
 pub(super) mod icons;
 pub(crate) mod menu;
 pub(crate) mod reveal;
+mod titles;
 
 use super::{
     rename::RenameObject,
@@ -245,13 +246,15 @@ fn printable_name(name: &str) -> String {
 impl Smoke {
     pub(super) fn row_tabs(&self) -> Vec<TabEntry> {
         if self.terminal.core_mode {
-            return self
-                .core_tabs()
+            let tabs = self.core_tabs();
+            let titles = self.followed_titles(&tabs);
+            return tabs
                 .into_iter()
+                .zip(titles)
                 .enumerate()
-                .map(|(index, tab)| {
+                .map(|(index, (tab, title))| {
                     let number = index + 1;
-                    let label = printable_name(&tab.label);
+                    let label = printable_name(title.as_deref().unwrap_or(&tab.label));
                     let label = if label.trim().is_empty() || label == number.to_string() {
                         number.to_string()
                     } else {
