@@ -97,6 +97,35 @@ fn a_tap_on_the_terminal_does_not_stop_the_upload(cx: &mut TestAppContext) {
     assert_eq!(peer.wait(&view, cx, 4), all);
 }
 
+/// Text on the screen can be selected and copied while the photos go up.
+#[gpui::test]
+fn select_does_not_stop_the_upload(cx: &mut TestAppContext) {
+    let selects = |view: &Entity<Smoke>, cx: &mut VisualTestContext| {
+        view.update(cx, |this, _| this.toggle_selection());
+        assert!(view.read_with(cx, |this, _| this.handoff.select_mode));
+    };
+    // Longer than a message waits for its terminal.
+    let read = |view: &Entity<Smoke>, cx: &mut VisualTestContext| {
+        for _ in 0..200 {
+            tick(view, cx);
+        }
+    };
+    {
+        let (view, cx, peer, probe) = uploading_2(cx);
+        selects(&view, cx);
+        finish_2(&probe);
+        read(&view, cx);
+        assert_eq!(peer.wait(&view, cx, 2), SENT);
+        assert!(view.read_with(cx, |this, _| this.handoff.select_mode));
+    }
+    let (view, cx, peer) = connected(cx, false);
+    let finish = uploading_1(&view, cx);
+    selects(&view, cx);
+    let _ = finish.send(());
+    read(&view, cx);
+    assert_eq!(peer.wait(&view, cx, 2), SENT);
+}
+
 /// The keyboard goes down after Send, or the iPad is turned.
 #[gpui::test]
 fn a_new_size_does_not_stop_a_message(cx: &mut TestAppContext) {
