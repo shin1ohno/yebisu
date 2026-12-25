@@ -42,14 +42,16 @@ hub        {"at","say":{"ask":{"id","ask":{"answer":ENVELOPE}}}}, also evidence,
            changes, screen, input
 satellite  {"reply":{"id","reply":{"decided":OUTCOME}}}, also evidence, changes,
            screen, "typed", failed
+satellite  {"refuses":[DEVICE_ID, ...]}
 satellite  {"lines":[{"seq","at_ms","ago_ms","event"}, ...]}
 hub        {"at","say":{"took":SEQ}}
 hub        {"at","say":"alive"}
 satellite  "alive"
 
 KNOWN      {"name","addresses":["https://HOST:PORT"],"devices":[DEVICE]}
-DEVICE     {"device","name","kind","keys","enrolled_by"?,"voucher"?}
+DEVICE     {"device","name","kind","keys","seal","enrolled_by"?,"voucher"?,"endorsements"?}
 voucher    {"nonce","name","seal","signature"}
+endorsement {"by":DEVICE_ID,"signature"}
 ```
 
 - `signature` is over `framed("yebisu-bell-link-v1", hub, host, nonce)` with the
@@ -98,11 +100,25 @@ answers of a device count when the hub lists it and
 - the hub had none then, and it is the first one that came later. This happens
   once; or
 - the owner ran `yebisu-bell devices accept DEVICE` on this host; or
+- one of these devices has vouched for it: an entry of `endorsements` is a
+  signature with that device's `presence` key over
+  `framed("yebisu-bell-endorse-v1", hub, device, everyday point, presence point or
+  empty, seal point)` with the keys that the list has now. A device that came in
+  this way may vouch for others; or
 - it is a watch, and its `voucher` is the signature with which one of these phones
   enrolled it (`POST /v1/devices/watch`).
 
-A device that leaves the list loses its right for good, and a voucher with it; the
-hub cannot bring either back. Without a link no device counts, so a satellite that
+The satellite checks every signature itself, against its own list, and the hub only
+carries them. `refuses` names the devices on the hub's list whose answers do not
+count, after the snapshot and whenever that changes; the app of a device that does
+count shows them ([bell-api.md](bell-api.md#vouching-for-a-new-device)).
+
+A device that leaves the list, or comes with other keys, loses its right for good,
+and a voucher with it; the hub cannot bring either back. A signature has no date, so
+the satellite remembers every device that lost its right: only `devices accept` lets
+such a one in again. After 256 of them no signature counts any more. Those that a
+revoked device had vouched for stay, and `yebisu-bell status` names them until the
+owner has accepted them on this host. Without a link no device counts, so a satellite that
 was away hears of a revocation before it takes the next answer. Any other device
 gets `unauthorized`, and `yebisu-bell status` on the satellite names it.
 

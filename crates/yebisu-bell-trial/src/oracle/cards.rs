@@ -48,9 +48,23 @@ pub fn check(evidence: &Evidence, findings: &mut Vec<Finding>) {
             {
                 findings.push(Finding::wrong("misread", Some(&episode.question), why));
             }
+        } else if ask.turn {
+            turn(card, ask, &mut fault);
         } else {
             call(card, ask, &mut fault);
         }
+    }
+}
+
+/// The end of a turn shows the end of the message, and nothing to press.
+fn turn(card: &Card, ask: &AskFacts, fault: &mut impl FnMut(&str, String)) {
+    if card.reply != "none" || card.parts.iter().any(|part| !part.choices.is_empty()) {
+        fault("card_field", "the end of a turn can be answered".into());
+    }
+    let message = ask.tool_input["message"].as_str().unwrap_or_default();
+    let end = message.lines().last().unwrap_or_default();
+    if !card.body.contains(end.trim()) {
+        fault("card_text", "the last words of the turn are missing".into());
     }
 }
 
@@ -118,6 +132,7 @@ fn fields(
         fault("card_field", "v or host is wrong".into());
     }
     let kind = match ask.tool_name.as_str() {
+        _ if ask.turn => "text",
         "AskUserQuestion" => "choice",
         "ExitPlanMode" => "plan",
         _ => "approval",

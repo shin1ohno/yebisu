@@ -147,8 +147,12 @@ fn listens(evidence: &Evidence, device: &DeviceFacts, episode: &Episode) -> bool
 /// gave the answer is told as well.
 pub fn missing_gone(evidence: &Evidence) -> Vec<(String, String)> {
     let mut missing = Vec::new();
+    let views = super::linked::views(evidence);
     for episode in &evidence.episodes {
-        let closers = closers(evidence, episode);
+        let mut own = views.iter();
+        let own = own.find(|view| super::facts::episode(view, &episode.id).is_some());
+        let own = own.unwrap_or(evidence);
+        let closers = closers(own, episode);
         let first = first(&closers);
         let Some(closer) = first.first() else {
             continue;
@@ -157,6 +161,14 @@ pub fn missing_gone(evidence: &Evidence) -> Vec<(String, String)> {
         let is_told = !matches!(closer.cause, Cause::Stop | Cause::Cut | Cause::Abandoned);
         if !is_told || closer.span.to > last_moment(evidence) || !had_time(evidence, closer.span.to)
         {
+            continue;
+        }
+        // The hub hears of an end on the linked host when the link is back.
+        let since = Span {
+            from: closer.span.from,
+            to: u64::MAX,
+        };
+        if own.is_broken(since) {
             continue;
         }
         for device in &evidence.devices {

@@ -1,9 +1,9 @@
 //! Refuses schedules that name something they did not introduce, so a typing
 //! mistake cannot pass as a test that found nothing.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
-use super::{Alter, Ask, Schedule, Step};
+use super::{Alter, Ask, Prompt, Schedule, Step};
 use crate::{Error, Result};
 
 impl Schedule {
@@ -14,6 +14,14 @@ impl Schedule {
         })?;
         schedule.check()?;
         Ok(schedule)
+    }
+
+    /// It has a second host or the end of a turn, which the reference program
+    /// does not know.
+    pub fn is_wide(&self) -> bool {
+        let is_turn = |ask: &Ask| matches!(ask.prompt, Prompt::Turn { .. });
+        let mut steps = self.steps.iter();
+        self.linked || steps.any(|step| matches!(step, Step::Ask(ask) if is_turn(ask)))
     }
 
     pub fn check(&self) -> Result<()> {
@@ -28,8 +36,15 @@ impl Schedule {
         if devices.len() != self.devices.len() {
             return Err(fail("two devices share a name".into()));
         }
+        if self.linked && self.devices.iter().all(|device| device.late) {
+            return Err(fail(
+                "the linked host joins when no device is paired".into(),
+            ));
+        }
         let mut names = Names {
             devices,
+            linked: self.linked,
+            agents: BTreeMap::new(),
             questions: BTreeSet::new(),
             presses: BTreeSet::new(),
         };
@@ -41,6 +56,9 @@ impl Schedule {
 }
 
 struct Names<'a> {
+    linked: bool,
+    /// Whether each agent runs on the linked host.
+    agents: BTreeMap<&'a str, bool>,
     devices: BTreeSet<&'a str>,
     questions: BTreeSet<&'a str>,
     presses: BTreeSet<&'a str>,
@@ -79,6 +97,8 @@ impl<'a> Names<'a> {
                 | Step::Terminal { .. }
                 | Step::Revoke { .. }
                 | Step::Restart { .. }
+                | Step::RestartLinked { .. }
+                | Step::Link { .. }
                 | Step::Ask(_)
                 | Step::Pause { .. } => self.check(step),
                 _ => Err("this step cannot run inside together".into()),
@@ -106,11 +126,29 @@ impl<'a> Names<'a> {
             | Step::Clock { device, .. }
             | Step::Receipts { device, .. }
             | Step::Probe { device, .. } => self.device(device),
-            Step::Restart { .. } | Step::Guess { .. } | Step::Pause { .. } => Ok(()),
+            Step::Link { .. } | Step::RestartLinked { .. } if !self.linked => {
+                Err("a step about a linked host, but there is none".into())
+            }
+            Step::Endorse { device, by, .. } => {
+                self.device(device)?;
+                self.device(by)
+            }
+            Step::Restart { .. }
+            | Step::RestartLinked { .. }
+            | Step::Link { .. }
+            | Step::Guess { .. }
+            | Step::Pause { .. } => Ok(()),
         }
     }
 
     fn ask(&mut self, ask: &'a Ask) -> Result<(), String> {
+        if ask.linked && !self.linked {
+            return Err("an agent on a linked host, but there is none".into());
+        }
+        let agent = ask.agent.as_ref().unwrap_or(&ask.question);
+        if *self.agents.entry(agent).or_insert(ask.linked) != ask.linked {
+            return Err(format!("agent {agent} is on both hosts"));
+        }
         if self.questions.insert(&ask.question) {
             Ok(())
         } else {

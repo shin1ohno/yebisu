@@ -21,6 +21,8 @@ pub mod task;
 pub mod terminal;
 mod typing;
 
+pub(crate) use typing::MAX_TEXT;
+
 use crate::{Error, Result};
 use post::{NoResult, Posted, Way};
 use serde::{Deserialize, Serialize};
@@ -75,8 +77,12 @@ pub struct DiffLine {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Screen {
     pub rev: u64,
+    /// At most 1,000.
     pub columns: u16,
     pub rows: Vec<Vec<Run>>,
+    /// The terminal has more, on the right or above.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cut: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

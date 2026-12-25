@@ -37,8 +37,10 @@ pub fn check(evidence: &Evidence, findings: &mut Vec<Finding>) {
             }
             Heard::Decision(decision) => heard(evidence, ask, &decision, findings),
         }
-        waiting(evidence, ask, findings);
-        manners(ask, findings);
+        if !ask.turn {
+            waiting(evidence, ask, findings);
+            manners(ask, findings);
+        }
     }
 }
 
@@ -90,7 +92,13 @@ fn committed_later(evidence: &Evidence, ask: &AskFacts) -> bool {
 /// run waits for this, so that a slow machine is not mistaken for a program
 /// that forgets its hooks.
 pub fn unreleased(evidence: &Evidence, now: Micros) -> bool {
-    evidence.asks.iter().any(|ask| {
+    let views = super::linked::views(evidence);
+    views.iter().any(|view| holds_one(view, now))
+}
+
+fn holds_one(evidence: &Evidence, now: Micros) -> bool {
+    // At the end of a turn no hook waits.
+    evidence.asks.iter().filter(|ask| !ask.turn).any(|ask| {
         let last = evidence
             .episodes
             .iter()

@@ -19,8 +19,8 @@ pub(super) async fn answer(
             let devices = outpost.devices();
             talk.say(&Reply::HubDevices { devices }).await
         }
-        Request::Accept { device } => {
-            outpost.accept(device).await?;
+        Request::Accept { device, check } => {
+            outpost.accept(device, check).await?;
             talk.say(&Reply::Accepted {}).await
         }
         Request::Join { code } => {

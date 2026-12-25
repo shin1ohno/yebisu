@@ -19,6 +19,9 @@ pub struct Schedule {
     /// rounded up unless the profile names a finer setting.
     #[serde(default = "day")]
     pub lifetime_ms: u64,
+    /// A second host, `mini`, joins the hub once the first devices are paired.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub linked: bool,
     pub devices: Vec<DevicePlan>,
     pub steps: Vec<Step>,
 }
@@ -203,6 +206,50 @@ pub enum Step {
     Pause {
         ms: u64,
     },
+    /// The way between the linked host and the hub breaks or is mended.
+    Link {
+        how: Break,
+        /// Not at once, for a step inside `together`.
+        #[serde(default, skip_serializing_if = "is_no_time")]
+        after_ms: u64,
+    },
+    RestartLinked {
+        how: Stop,
+    },
+    /// A device vouches for another one, so that it counts on the linked host.
+    Endorse {
+        device: String,
+        by: String,
+        how: Endorse,
+    },
+}
+
+#[expect(clippy::trivially_copy_pass_by_ref, reason = "serde passes references")]
+fn is_no_time(value: &u64) -> bool {
+    *value == 0
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Break {
+    Cut,
+    /// Nothing gets through, and what was sent arrives when it is mended.
+    Freeze,
+    Mend,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Endorse {
+    /// Both hold their devices side by side and compare the digits.
+    Honest,
+    /// Signed with the key that works without Face ID.
+    Everyday,
+    Stranger,
+    /// Made for another hub.
+    OtherHub,
+    /// Over the keys of the one who signs.
+    OtherKeys,
 }
 
 fn one() -> u32 {
@@ -227,6 +274,9 @@ pub struct Ask {
     /// been faster: the agent takes that decision and ignores the hook's.
     #[serde(default, skip_serializing_if = "is_false")]
     pub overtaken: bool,
+    /// The agent runs on the linked host.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub linked: bool,
     pub prompt: Prompt,
 }
 
@@ -259,6 +309,10 @@ pub enum Prompt {
     Mcp {
         name: String,
         arguments: Value,
+    },
+    /// No call: the agent has ended its turn with this message and rests.
+    Turn {
+        message: String,
     },
 }
 

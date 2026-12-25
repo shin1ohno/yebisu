@@ -24,10 +24,14 @@ fn bench() -> Bench {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_honest_program_passes_every_built_in_schedule() {
-    let runs = bench().run_all(&cases::all().unwrap()).await.unwrap();
+    // What it does not know is tested with recorded runs, see `linked.rs`.
+    let mut schedules = cases::all().unwrap();
+    schedules.retain(|schedule| !schedule.is_wide());
+    let runs = bench().run_all(&schedules).await.unwrap();
     let counts = Counts::of(&runs);
     assert_eq!(counts.exit(), 0, "{}", report::text(&runs));
-    assert_eq!(counts.pass, cases::CASES.len());
+    assert_eq!(counts.pass, schedules.len());
+    assert!(counts.pass > 50);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

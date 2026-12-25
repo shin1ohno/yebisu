@@ -92,7 +92,8 @@ async fn a_phone_is_paired_after_its_digits_are_confirmed() {
         rig.record.lines(),
         [Event::DevicePaired {
             device,
-            kind: "phone".to_owned()
+            kind: "phone".to_owned(),
+            by: None
         }]
     );
     // The confirmed code is worth nothing any more.

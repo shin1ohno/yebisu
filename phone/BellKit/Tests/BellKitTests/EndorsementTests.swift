@@ -74,20 +74,26 @@ struct EndorsementTests {
         ), signer: signer, transport: hub)
     }
 
-    /// Computed by a separate program from the private keys 32 × 01, 02 and 03, the
-    /// hub and the device of the host's own vectors.
-    @Test(arguments: [
-        ("tablet", 286, "ba75ef8960eb5b05821621d709e57014f1016f0439ec3591ed167b6c2302653b", "1299 5AF0 33A9 30D4"),
-        ("watch", 221, "22e22a3b46c944bfc9d292ef33c52490995bb317f56099ebe7688f78f1300c59", "3256 85C3 95F4 5FC5"),
-    ])
-    func theSignedBytesAreFixed(_ kind: String, _ length: Int, _ hash: String, _ check: String) throws {
-        let hub = try HostId(hex: "4740ae6347b0172c01254ff55bae5aff5199f4446e7f6d643d40185b3f475145")
-        let device = try DeviceId(hex: "82caed2779b88165098ef5fe6280e546")
-        let waiting = try Self.read(Self.entry(kind, device: device))
-        let bytes = waiting.signedBytes(hub: hub)
-        #expect(bytes.count == length && Hex.encode(Framed.sha256(bytes)) == hash)
-        #expect(waiting.keys.check(hub: hub) == check && waiting.number == "82caed27")
-        #expect(bytes.starts(with: Data("yebisu-bell-endorse-v1\u{0}".utf8)))
+    /// The host's own bytes, digits and signature for the private keys 32 × 01, 02
+    /// and 03. A separate program computed the same hashes.
+    @Test func theSignedBytesAreTheHosts() throws {
+        let file = try Vectors.shared("endorse")
+        let (hub, device) = try (HostId(hex: file.text("hub")), DeviceId(hex: file.text("device")))
+        let known = try P256.Signing.PublicKey(x963Representation: #require(Base64URL.decode(file.object("presence").text("public"))))
+        let cases = try file.list("cases")
+        #expect(try cases.map { try $0.text("kind") } == ["tablet", "watch"])
+        for entry in cases {
+            var listed = try Self.entry(entry.text("kind"), device: device)
+            // The keys that this side makes from the same private ones.
+            #expect(try listed["keys"] as? [String: String] == entry["keys"] as? [String: String] && listed.text("seal") == entry.text("seal"))
+            listed["keys"] = entry["keys"]
+            let waiting = try Self.read(listed)
+            let bytes = waiting.signedBytes(hub: hub)
+            #expect(try bytes == entry.hex("framed_hex") && Hex.encode(Framed.sha256(bytes)) == entry.text("sha256"))
+            #expect(try waiting.keys.check(hub: hub) == entry.text("digits") && waiting.number == "82caed27")
+            let signature = try P256.Signing.ECDSASignature(rawRepresentation: #require(Base64URL.decode(entry.text("signature"))))
+            #expect(known.isValidSignature(signature, for: bytes))
+        }
     }
 
     @Test func theDigitsBelongToTheKeysAlone() throws {
@@ -146,7 +152,7 @@ struct EndorsementTests {
             entry["keys"] = [field: value, "presence": try Self.point(2)]
             #expect(throws: (any Error).self) { try Self.read(entry) }
         }
-        // The hub does not refuse a phone without a second key, so it must be visible.
+        // A hub that lists a phone without a second key is not hidden from the person.
         var phone = try Self.entry("phone")
         phone["keys"] = ["everyday": try Self.point(1)]
         #expect(try Self.read(phone).keys.presence == nil)

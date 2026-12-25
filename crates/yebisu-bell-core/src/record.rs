@@ -184,6 +184,10 @@ pub enum Event {
     DevicePaired {
         device: DeviceId,
         kind: String,
+        /// On a satellite: the device that vouched for it. Left out when a
+        /// person let it in at this host.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        by: Option<DeviceId>,
     },
     DeviceRevoked {
         device: DeviceId,

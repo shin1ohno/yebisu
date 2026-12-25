@@ -110,6 +110,7 @@ fn status() -> Status {
         links: Vec::new(),
         hub: None,
         unaccepted: Vec::new(),
+        to_check: Vec::new(),
     }
 }
 

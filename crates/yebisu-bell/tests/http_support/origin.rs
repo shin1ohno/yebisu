@@ -207,6 +207,7 @@ async fn serve(
                         rev: 3,
                         columns: 80,
                         rows: vec![Vec::new()],
+                        cut: false,
                     })
                 };
                 drop(reply.send(screen));

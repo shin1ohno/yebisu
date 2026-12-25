@@ -8,6 +8,7 @@ use crate::{
     service::Outcome,
 };
 use std::{fmt::Write as _, path::Path};
+use yebisu_bell_core::id::DeviceId;
 
 const TRIAL: &str = "TRIAL RUN: the [trial] settings are active. Nothing reaches Apple, and the \
                      report does not count this run.\n";
@@ -83,16 +84,39 @@ pub(super) fn links(links: &[Linked]) -> String {
 pub(super) fn hub_devices(devices: &[HubDevice]) -> String {
     let mut out = String::new();
     for device in devices {
-        let accepted = if device.accepted {
-            "its answers count here"
-        } else {
-            "NOT ACCEPTED here; if it is yours, run `yebisu-bell devices accept` with this \
-             identifier"
+        let accepted = match device.by {
+            _ if !device.accepted => {
+                "NOT ACCEPTED here; if it is yours and shows the same digits, vouch for it in the \
+                 app of a device that is accepted, or run `yebisu-bell devices accept` with them"
+                    .to_owned()
+            }
+            Some(by) if device.by_revoked => format!(
+                "its answers count here, but LOOK AT IT: {}, which vouched for it, does not count \
+                 any more. If it is yours, run `yebisu-bell devices accept` with its digits; if \
+                 not, revoke it on the hub",
+                first(&by)
+            ),
+            Some(by) => format!("its answers count here; {} vouched for it", first(&by)),
+            None => "its answers count here".to_owned(),
         };
         let (id, name, kind) = (device.device, &device.name, device.kind.name());
-        line!(out, "{id}  {name} ({kind}): {accepted}");
+        line!(out, "{id}  {name} ({kind}), {}: {accepted}", device.check);
     }
     out
+}
+
+fn first(device: &DeviceId) -> String {
+    device.to_string().chars().take(8).collect()
+}
+
+pub(super) fn accepted(device: &HubDevice) -> String {
+    format!(
+        "Accepted: {} ({}), {}. Its answers count on this host.\nIf it shows other digits, run \
+         `yebisu-bell unlink` here now.\n",
+        device.name,
+        device.kind.name(),
+        device.check
+    )
 }
 
 pub(super) fn joined(hub: &str, devices: &[HubDevice], running: bool) -> String {
@@ -104,12 +128,12 @@ pub(super) fn joined(hub: &str, devices: &[HubDevice], running: bool) -> String 
     } else {
         out.push_str("From now on these devices may answer for this host:\n");
         for device in devices {
-            let first: String = device.device.to_string().chars().take(8).collect();
-            line!(out, "  {first}  {} ({})", device.name, device.kind.name());
+            let (id, name, kind) = (first(&device.device), &device.name, device.kind.name());
+            line!(out, "  {id}  {name} ({kind}), {}", device.check);
         }
         out.push_str(
             "If one of them is not yours, run `yebisu-bell unlink` now. One that is paired later \
-             has to be\naccepted here: `yebisu-bell devices accept`.\n",
+             needs one\nof these to vouch for it in the app, or `yebisu-bell devices accept` here.\n",
         );
     }
     if !running {
@@ -199,6 +223,7 @@ pub(super) fn status(status: &Status, hooks: Option<&hooks_install::Status>) -> 
     );
     hub(&mut out, status);
     out.push_str(&hub_devices(&status.unaccepted));
+    out.push_str(&hub_devices(&status.to_check));
     if status.hub.is_none() {
         out.push_str(&links(&status.links));
         out.push_str(&devices(&status.devices));

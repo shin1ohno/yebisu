@@ -51,6 +51,12 @@ impl Sandbox {
         Ok(sandbox)
     }
 
+    /// Where another one like this belongs.
+    pub fn like(&self) -> (PathBuf, bool) {
+        let parent = self.root.parent().unwrap_or(&self.root);
+        (parent.to_owned(), self.keep)
+    }
+
     pub fn root(&self) -> &Path {
         &self.root
     }
@@ -158,6 +164,8 @@ pub struct Program {
     child: Option<Child>,
     /// It has not run yet, so its log holds no text of a question.
     is_new: bool,
+    /// It listens nowhere, so only its own command says that it is ready.
+    is_linked: bool,
 }
 
 impl Program {
@@ -185,6 +193,17 @@ impl Program {
             "key_id": setup.key_id, "team_id": setup.team_id, "topic": profile.topic,
         });
         sandbox.write("apns/config.json", &serde_json::to_vec_pretty(&apns)?)?;
+        let mut program = Self::with(config, launcher, sandbox, profile)?;
+        program.move_port()?;
+        Ok(program)
+    }
+
+    fn with(
+        config: String,
+        launcher: Launcher,
+        sandbox: &Arc<Sandbox>,
+        profile: &Profile,
+    ) -> Result<Self> {
         let path = sandbox.log();
         let log = File::options()
             .create(true)
@@ -195,7 +214,7 @@ impl Program {
                 path,
                 source,
             })?;
-        let mut program = Self {
+        Ok(Self {
             config,
             sandbox: sandbox.clone(),
             launcher,
@@ -205,9 +224,36 @@ impl Program {
             ready: Duration::from_millis(profile.ready_ms),
             child: None,
             is_new: true,
-        };
-        program.move_port()?;
-        Ok(program)
+            is_linked: false,
+        })
+    }
+
+    /// A host that joins a hub, which it reaches at `dial` only.
+    pub fn linked(
+        launcher: Launcher,
+        sandbox: &Arc<Sandbox>,
+        profile: &Profile,
+        name: &str,
+        lifetime_ms: u64,
+        dial: SocketAddr,
+    ) -> Result<Self> {
+        let minutes = lifetime_ms.div_ceil(60_000).clamp(1, 10_080);
+        let risks = serde_json::to_string(&profile.high_risk)?;
+        // It sends no push; nothing listens at this address.
+        let mut config = format!(
+            "role = \"satellite\"\nname = \"{name}\"\n\n\
+             [policy]\nallow = \"unlocked\"\nlifetime_minutes = {minutes}\n\
+             present_delay_seconds = 0\nhigh_risk = {risks}\n\n\
+             [trial]\napns_endpoint = \"http://127.0.0.1:9\"\ndial = \"{dial}\"\n"
+        );
+        if let Some(key) = &profile.lifetime_key {
+            config.push_str(&format!("{key} = {lifetime_ms}\n"));
+        }
+        sandbox.write("config.toml", config.as_bytes())?;
+        Ok(Self {
+            is_linked: true,
+            ..Self::with(config, launcher, sandbox, profile)?
+        })
     }
 
     /// Writes the configuration with another free port.
@@ -263,11 +309,18 @@ impl Program {
             if !self.is_running() {
                 return Err(self.not_ready("it ended at once"));
             }
-            if client
-                .call(Call::get("/v1/ping"))
-                .await
-                .is_ok_and(|reply| reply.is_success())
-            {
+            let is_ready = if self.is_linked {
+                let status = ["status", "--json"].map(str::to_owned);
+                let output = self.launcher.command(&status).output().await;
+                output.is_ok_and(|output| {
+                    let text = String::from_utf8_lossy(&output.stdout);
+                    crate::linked::is_running(&text)
+                })
+            } else {
+                let reply = client.call(Call::get("/v1/ping")).await;
+                reply.is_ok_and(|reply| reply.is_success())
+            };
+            if is_ready {
                 return Ok(());
             }
             sleep(Duration::from_millis(10)).await;

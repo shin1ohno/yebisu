@@ -141,8 +141,10 @@ impl Inner {
             name: device.name,
             kind: device.kind,
             keys: device.keys,
+            seal: device.seal,
             enrolled_by: device.enrolled_by,
             voucher: device.voucher,
+            endorsements: device.endorsements,
         });
         Ok(Known {
             name: self.name.clone(),

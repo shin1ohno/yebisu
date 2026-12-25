@@ -55,6 +55,32 @@ fn a_width_counts_columns_and_hidden_characters_are_shown() {
     assert_eq!(quiet.rows, [[run("abc")]]);
 }
 
+/// The app refuses a screen that is wider than any window, so it gets the left
+/// part of it and is told.
+#[test]
+fn a_screen_has_at_most_a_thousand_columns() {
+    let row = "x".repeat(1_000);
+    let shown = screen(&format!("{row}\nb"));
+    assert_eq!((shown.columns, shown.cut), (1_000, false));
+    assert!(serde_json::to_value(&shown).unwrap().get("cut").is_none());
+
+    // The style that begins out of sight counts for the next line.
+    let wide = screen(&format!("{row}y\x1b[1mzz\nb"));
+    assert_eq!((wide.columns, wide.cut), (1_000, true));
+    assert_eq!(wide.rows[0], [run(&row)]);
+    assert!(wide.rows[1][0].bold);
+    assert_eq!(serde_json::to_value(&wide).unwrap()["cut"], true);
+    assert_ne!(wide.rev, screen(&format!("{row}\n\x1b[1mb")).rev);
+
+    // A character of two columns is not halved, and nothing fills its place.
+    let half = screen(&format!("{}日本x", "x".repeat(997)));
+    assert_eq!((half.columns, half.cut), (999, true));
+    // Rows are left out at the top.
+    let long = screen(&format!("{}last", "x\n".repeat(500)));
+    assert_eq!((long.rows.len(), long.cut), (500, true));
+    assert_eq!(long.rows[499], [run("last")]);
+}
+
 #[test]
 fn equal_screens_have_equal_revisions() {
     let first = screen("a\n\x1b[1mb");
@@ -67,7 +93,8 @@ fn equal_screens_have_equal_revisions() {
 #[test]
 fn a_hostile_screen_stays_below_the_size_of_an_answer() {
     let cell = |number: usize| format!("\x1b[1;2;3;4;7;9;38;2;1;2;{}m\"", number % 256);
-    let colors: String = (0..60_000).map(cell).collect();
+    let row = |row: usize| (row * 990..(row + 1) * 990).map(cell).collect::<String>() + "\n";
+    let colors: String = (0..60).map(row).collect();
     let rows = "x".repeat(900) + "\n";
     let screens = [
         colors,

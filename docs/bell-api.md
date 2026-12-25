@@ -25,6 +25,8 @@ How a device talks to the hub. Encodings, signed bytes, cards, answers and recei
 | `POST /v1/elevate` | session; signature, `presence` | let this session type into terminals |
 | `POST /v1/devices/watch` | session; signature, `presence` | pair the owner's watch |
 | `DELETE /v1/devices/self` | session | unpair this device and the watches it enrolled |
+| `GET /v1/endorsements` | session | new devices that some hosts do not accept yet |
+| `POST /v1/endorse` | session; signature, `presence` | vouch for one of them |
 | `PUT /v1/push` | session | the device's Apple tokens |
 | `POST /v1/answer` | the signed envelope | one answer, one round trip |
 | `POST /v1/receipts` | the signed batch | what the device saw |
@@ -34,7 +36,7 @@ How a device talks to the hub. Encodings, signed bytes, cards, answers and recei
 | `GET /v1/agents/{agent}/screen` | session | the agent's terminal |
 | `POST /v1/agents/{agent}/input` | session, elevated | keys or text of the person |
 
-`DELETE /v1/devices/self`, `PUT /v1/push` and input answer `{"v":1,"now_ms":1798104300000}`; ping adds `hub`.
+`DELETE /v1/devices/self`, `POST /v1/endorse`, `PUT /v1/push` and input answer `{"v":1,"now_ms":1798104300000}`; ping adds `hub`.
 
 ### Refusals
 
@@ -68,7 +70,8 @@ once and for 60 seconds, the fingerprint (64 hex) is that of the authority. The 
   "keys": { "everyday": "base64url", "presence": "base64url" }, "seal": "base64url" }
 ```
 
-`kind` is `phone`, `tablet` or `watch`; a watch has no `presence`. The three keys differ. `name` is cut to 64 bytes. The
+`kind` is `phone`, `tablet` or `watch`. A watch has no `presence`, and any other device without it is `malformed`. The
+three keys differ. `name` is cut to 64 bytes. The
 reply is `{"v":1,"claim":"base64url","code":"256274","nonce":"base64url","expires_ms":1798104420000}`.
 
 `code` is `SHA-256(framed("yebisu-bell-pair-v1", token, everyday, presence or empty, seal, nonce))`: its first 4 bytes,
@@ -108,6 +111,35 @@ knew. An elevation belongs to this one session and lasts 5 minutes. Time while t
 The reply is that of an approved claim without `state`, and `device` is the watch. From then on the watch signs in and
 answers with its own key, over any carrier. Revoking a device ends its sessions, long polls and pushes at once, and
 every later envelope of it is `unauthorized`. The watches it enrolled go with it.
+
+### Vouching for a new device
+
+A host that is linked to the hub does not take the hub's word for a device that was paired after it had joined. A device
+that it knows has to sign the new one's keys. `GET /v1/endorsements` lists the devices for which the word of the one that
+asks would count, never itself, and none that it has signed already:
+
+```json
+{ "v": 1, "now_ms": 1798104300000, "devices": [ { "device": "82caed2779b88165098ef5fe6280e546", "name": "iPad",
+    "kind": "tablet", "keys": { "everyday": "base64url", "presence": "base64url" }, "seal": "base64url",
+    "paired_ms": 1798104200000, "hosts": ["mini"] } ] }
+```
+
+`presence` is missing for a watch. `hosts` names at most 16 hosts that wait and may be left out. 404 and 405 come from a
+hub without this call: nobody waits. The watch of a phone that waits is not listed; it is accepted with the phone.
+
+The app shows sixteen digits, and the person compares them with those on the new device: the first 8 bytes of
+`SHA-256(framed("yebisu-bell-endorse-v1", hub, everyday, presence or empty, seal))` in capital hexadecimal, as
+`1299 5AF0 33A9 30D4`. Only this comparison tells a device of the owner from a key that the hub made up.
+`yebisu-bell devices` on a linked host shows the same digits. Then the app asks for Face ID and signs
+`framed("yebisu-bell-endorse-v1", hub, device, everyday, presence or empty, seal)`. `POST /v1/endorse` takes
+
+```json
+{ "device": "82caed2779b88165098ef5fe6280e546", "signature": "base64url" }
+```
+
+One signature is for all hosts, those that are away included. Refusals: `needs_presence` for a watch, `unauthorized` when
+the signature is not one over the keys the hub has now, `not_found` when that device is gone, `refused` for itself.
+Examples are in `crates/yebisu-bell-core/fixtures/vectors/endorse.json`.
 
 ## Push registration
 
@@ -201,11 +233,12 @@ in `result` shows it like `unknown`.
 `host` is needed when two hosts have an agent of this name.
 
 ```json
-{ "v": 1, "rev": 1234567890123, "columns": 80, "now_ms": 1798104300000,
+{ "v": 1, "rev": 1234567890123, "columns": 80, "now_ms": 1798104300000, "cut": true,
   "rows": [ [ { "text": "❯ " }, { "text": "git push", "bold": true, "fg": "bright_blue", "bg": "#1e1e2e" } ], [] ] }
 ```
 
-`rows` go from top to bottom, at most 500, each a list of runs. `fg` and `bg` are `black`, `red`, `green`, `yellow`,
+A screen has at most 1,000 columns and 1,000 rows. The program sends the last 500 rows and the first 1,000 columns of
+them; `cut` is there and `true` when the terminal had more. `rows` go from top to bottom, each a list of runs. `fg` and `bg` are `black`, `red`, `green`, `yellow`,
 `blue`, `magenta`, `cyan`, `white`, one of these with `bright_`, or `#rrggbb`. The flags `bold`, `dim`, `italic`,
 `underline`, `strike`, `inverse` and `hidden` are left out when false. Equal screens have equal `rev`, below 2^53.
 
@@ -217,7 +250,8 @@ in `result` shows it like `unknown`.
 
 - `keys`: 1 to 64, each `alt`, `ctrl` or `shift` joined by `+` before one of `backspace`, `backtick`, `down`, `enter`,
   `esc`, `left`, `minus`, `plus`, `right`, `slash`, `space`, `tab`, `up`, `f1` to `f12`, or one printable character.
-- `text`: 1 to 4,096 bytes without hidden characters, except tabs; it is typed without Enter.
+- `text`: 1 to 4,096 bytes without hidden characters, except tabs and line feeds; it is typed without Enter.
+- Anything else is `malformed`, and its `request` may be used again.
 - `request` is optional. One of the last 64 of this session types nothing and gets `repeated`; the first may have typed
   or not.
 - This is not an answer: keys reach whatever has the focus. The device waits for each reply before the next input. When

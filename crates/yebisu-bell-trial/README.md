@@ -10,7 +10,11 @@ private state directory and pretends to be everybody else:
   does. What this agent took is the truth about every answer; neither the
   program's own word nor the bytes a hook has printed are.
 - **iPhone, iPad and Apple Watch**: software P-256 keys, their own wrong clocks,
-  sealed pushes, digests, signed answers, receipts.
+  sealed pushes, digests, signed answers, receipts, and the signature with which
+  one vouches for another at the second host.
+- **A second host** that joins the hub with `link new` and `join`, with agents of
+  its own. The runner sits on the way between the two, and cuts it, holds it back
+  for seconds, or restarts either end in the middle of an answer.
 - **Apple**: a push service that speaks HTTP/2 only, is as strict as Apple's
   documentation, also about new provider tokens, and can be slow, overloaded,
   deaf, or call a token gone.
@@ -21,6 +25,12 @@ The runner was written from `docs/bell.md`, `docs/bell-contract.md`,
 `docs/bell-api.md` and the research notes about hooks and Apple's platform. It does not use, and its author
 did not read, `yebisu-bell` or `yebisu-bell-core`. Keep it that way: a shared
 misreading of the contract can only show up between two separate readings.
+
+There is one exception. The parts about linked hosts, vouching and the ends of
+turns (`src/linked.rs`, `src/way.rs`, `src/turns.rs`, `src/oracle/linked.rs`,
+`src/generate/wide.rs`) were written later, after `docs/bell-link.md`, by the
+author of the vouching in `yebisu-bell`. They share no code with it either, but
+they are not a second reading of these rules.
 
 Everything here is a test with made-up questions on one machine. Its times are
 test numbers. They say nothing about real devices or about Apple.
@@ -41,6 +51,10 @@ yebisu-bell-trial run --bell target/debug/yebisu-bell --case identical-questions
 | `generate --seed SEED --count N [--out DIR]` | prints random schedules |
 | `generate --seed SEED --count N --bell PROGRAM` | runs them |
 | `mutants --bell yebisu-bell-reference` | tests this runner, see below |
+
+`--wide` draws schedules with a second host, ends of turns, and a device that is
+paired late and that another one vouches for. They are others than without it, so
+older commitments keep their meaning.
 
 `--jobs N` runs several schedules at the same time, each with its own program.
 `--json FILE` writes the complete result, `--evidence DIR` everything that was
@@ -99,7 +113,14 @@ generator makes other schedules from the same seed; a test guards that.
    Tests take a recorded run and remove, repeat or change every line and every
    field in turn; the oracle has to notice each, except the opaque `agent` of a
    run with one agent.
-7. `committed` has to be in the file at the moment the agent's first byte
+7. With two hosts each origin is judged alone by these same rules, in a view that
+   holds only its own questions, answers, starts and record
+   (`src/oracle/linked.rs`). While the link is broken the hub answers in its own
+   words. `host_unreachable` is a promise: nothing may come of that answer, ever.
+   After `unknown` or 504 either end is right. At the end the hub must have every
+   copied line once, and the second host may accept exactly the devices that
+   somebody vouched for.
+8. `committed` has to be in the file at the moment the agent's first byte
    arrives, so the runner reads the record right then.
 
 ## What the runner assumes
@@ -122,12 +143,14 @@ for example `{"pair": ["pair"], "high_risk": []}`.
 | A decision without a proof | `unknown` after 5 s | `handover_ms` |
 | An allowed call that runs on | `started` at most 3 s after the transcript says that it began, and `proved` once the agent has reported its end | |
 | Working again | `PostToolUse` after an answer writes `resumed` | `expect_resumed` |
+| Second host | `link new --json` shows `code`; `join CODE`, `status`, `links` and `devices` with `--json` say `running`, `host`, `hub.state`, `connected`, `accepted`; `[trial] dial` is its only way to the hub | |
+| The end of a turn | the `Stop` event of a session without a status file is shown within `visible_ms`, and `UserPromptSubmit` ends it | |
 | 5xx of Apple | `rejected`, `limited` or `unreachable`, with Apple's word | |
 | A revoked device | one push per question that was open before may have been on its way | |
 
-Not covered: satellites and links, enrolling a watch through its iPhone,
-elevated sessions, Live Activities, terminals and typed answers, working-tree
-changes, subagents and MCP forms, questions at the end of a turn, Codex,
+Not covered: a hub that was taken over (`yebisu-bell`'s own tests have one),
+enrolling a watch through its iPhone, elevated sessions, Live Activities,
+terminals and typed answers, working-tree changes, subagents and MCP forms, Codex,
 `report`, the new pushes after 15 s without success, the 60 seconds of a pairing
 code and the 12 hours of a session, the limits per address, and everything that
 only a real device or Apple can show.
@@ -143,6 +166,10 @@ program against the schedule that has to notice it; a program that is not caught
 fails the command. The reference shares this crate's reading of the signed and
 sealed bytes, so `tests/vectors.rs` checks those against values from another
 library (`tests/vectors.py`).
+
+It knows neither linked hosts nor ends of turns. Those rules are tested with
+recorded runs of the real program in `tests/evidence/`, which pass, and with
+changes to them, which must not (`tests/linked.rs`).
 
 `BELL_REFERENCE_HANDOVER_MS` shortens its 5 s; `mutants` and the tests use 1.5 s.
 The table is `src/mutants.rs`; a test keeps this copy equal to it.

@@ -3,8 +3,7 @@ import Foundation
 extension TermInput {
     /// The most bytes of one message, four full requests.
     public static let maxMessage = 16 * 1024
-    /// The most a host types at once (`crates/yebisu-bell/src/origin/typing.rs`).
-    /// It is less than what the hub lets through.
+    /// The most of one request (`crates/yebisu-bell/src/origin/typing.rs`).
     static let maxPiece = 4_096
 
     /// A text the person wrote with the phone's keyboard, for a terminal. It

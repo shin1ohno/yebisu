@@ -8,7 +8,8 @@
 //! - was paired when the owner joined this host, or was accepted since with
 //!   `yebisu-bell devices accept` on this host; or
 //! - is the first one of a hub that had none when this host joined; or
-//! - is a watch that such a phone vouched for with its presence key;
+//! - was vouched for by such a device with its presence key; or
+//! - is a watch that such a phone enrolled with its presence key;
 //!
 //! and the hub still lists it. What the hub takes back is gone for good. Without
 //! a link nothing counts, so a device that was revoked meanwhile cannot answer
@@ -27,6 +28,7 @@ use crate::{
     devices::DeviceKind,
     origin::Roster,
     paths::{self, StateDir},
+    record::RecordHandle,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -36,14 +38,17 @@ use std::{
 };
 use tokio::sync::watch;
 use yebisu_bell_core::{
+    endorse::digits,
     id::{DeviceId, HostId},
     record::Event,
     trust::DeviceKeys,
 };
 
+mod endorsed;
+
 const FILE: &str = "link.json";
 const MAX_FILE: usize = 256 * 1024;
-/// Vouchers of revoked watches that are remembered.
+/// Revoked devices that are remembered, and vouchers of revoked watches.
 const MAX_GONE: usize = 256;
 const MAX_ADDRESSES: usize = 8;
 
@@ -51,6 +56,17 @@ const MAX_ADDRESSES: usize = 8;
 struct Trusted {
     device: DeviceId,
     keys: DeviceKeys,
+    /// Who vouched for it. That device may be revoked by now; this one stays.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    by: Option<DeviceId>,
+}
+
+/// A watch that counts for as long as its phone does.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct Vouched {
+    /// Of the voucher.
+    nonce: String,
+    watch: Trusted,
 }
 
 /// The hub of this host.
@@ -70,12 +86,16 @@ pub struct Joined {
     /// The hub has the lines of this host's record up to this one.
     lines_sent: u64,
     trusted: Vec<Trusted>,
+    /// Those that were trusted once and that the hub took back.
+    #[serde(default)]
+    revoked: Vec<Trusted>,
     /// The hub had no device when this host joined, so the first one it names is
     /// taken as the owner's. This happens once.
     awaits_first: bool,
-    /// The vouchers that count now, by their nonces, and those that never will
-    /// again because their watches were revoked.
-    vouched: Vec<String>,
+    /// The vouchers that count now, and the nonces of those that never will again
+    /// because their watches were revoked.
+    #[serde(default)]
+    watches: Vec<Vouched>,
     gone: Vec<String>,
 }
 
@@ -87,6 +107,15 @@ pub struct HubDevice {
     pub kind: DeviceKind,
     /// Whether its answers count on this host.
     pub accepted: bool,
+    /// Sixteen digits made from its keys, which the device shows as well.
+    pub check: String,
+    /// The device that vouched for it here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<DeviceId>,
+    /// `by` does not count here any more. Whoever held it may have let this one
+    /// in, so the owner should look at it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub by_revoked: bool,
 }
 
 /// A device whose answers count here from now on, for the record.
@@ -94,6 +123,7 @@ pub struct HubDevice {
 pub(crate) struct Accepted {
     pub(crate) device: DeviceId,
     pub(crate) kind: DeviceKind,
+    pub(crate) by: Option<DeviceId>,
 }
 
 impl Accepted {
@@ -102,16 +132,33 @@ impl Accepted {
         Event::DevicePaired {
             device: self.device,
             kind: self.kind.name().to_owned(),
+            by: self.by,
         }
     }
 }
 
 /// What came of a list of the hub.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[must_use]
 pub(super) struct News {
     /// [`Membership::save`] has something to write.
     pub(super) changed: bool,
-    pub(super) accepted: Option<Accepted>,
+    pub(super) accepted: Vec<Accepted>,
+}
+
+impl News {
+    /// Writes down who is accepted. It holds already.
+    pub(super) async fn write(&self, record: &RecordHandle) {
+        for accepted in &self.accepted {
+            let _ = record.append(accepted.line()).await;
+        }
+    }
+
+    pub(super) async fn keep(&self, membership: &Arc<Membership>) {
+        if self.changed {
+            let _ = membership.keep().await;
+        }
+    }
 }
 
 #[derive(Default)]
@@ -128,6 +175,8 @@ pub(crate) struct Membership {
     /// Held while writing, so the last writer writes the newest state.
     disk: Mutex<()>,
     roster: watch::Sender<Arc<HashMap<DeviceId, DeviceKeys>>>,
+    /// The hub's devices that are not in the roster for want of trust.
+    refused: watch::Sender<Vec<DeviceId>>,
     /// Counts joins and leaves.
     changes: watch::Sender<u64>,
 }
@@ -158,6 +207,7 @@ impl Membership {
             }),
             disk: Mutex::default(),
             roster: watch::Sender::new(Arc::default()),
+            refused: watch::Sender::default(),
             changes: watch::Sender::new(0),
         })
     }
@@ -169,6 +219,10 @@ impl Membership {
     /// Whose answers count at this moment.
     pub(crate) fn roster(&self) -> Roster {
         self.roster.subscribe()
+    }
+
+    pub(super) fn refused(&self) -> watch::Receiver<Vec<DeviceId>> {
+        self.refused.subscribe()
     }
 
     pub(crate) fn changes(&self) -> watch::Receiver<u64> {
@@ -199,6 +253,7 @@ impl Membership {
         let trusted = usable.iter().map(|listed| Trusted {
             device: listed.device,
             keys: listed.keys.clone(),
+            by: None,
         });
         let joined = Joined {
             v: 1,
@@ -211,7 +266,8 @@ impl Membership {
             lines_sent: 0,
             awaits_first: usable.is_empty(),
             trusted: trusted.collect(),
-            vouched: Vec::new(),
+            revoked: Vec::new(),
+            watches: Vec::new(),
             gone: Vec::new(),
         };
         {
@@ -262,24 +318,36 @@ impl Membership {
         if !addresses.is_empty() {
             joined.addresses = addresses;
         }
-        joined.trusted.retain(|trusted| {
-            listed
-                .iter()
-                .any(|listed| listed.device == trusted.device && listed.keys == trusted.keys)
-        });
-        let first = listed.first().filter(|_| joined.awaits_first);
-        let accepted = first.map(|first| Accepted {
-            device: first.device,
-            kind: first.kind,
-        });
-        if let Some(first) = first {
-            joined.awaits_first = false;
+        joined.drop_unlisted(listed);
+        let mut accepted = Vec::new();
+        if let Some(first) = listed.first().filter(|_| joined.awaits_first) {
             joined.accept(first);
+            accepted.push(Accepted {
+                device: first.device,
+                kind: first.kind,
+                by: None,
+            });
         }
+        accepted.extend(joined.take_endorsed(listed));
         let vouched = joined.vouched(listed);
-        for nonce in std::mem::replace(&mut joined.vouched, vouched) {
-            if !joined.vouched.contains(&nonce) {
-                joined.gone.push(nonce);
+        let before_that = std::mem::replace(&mut joined.watches, vouched);
+        let new = joined
+            .watches
+            .iter()
+            .filter(|one| !before_that.contains(one));
+        accepted.extend(new.map(|one| Accepted {
+            device: one.watch.device,
+            kind: DeviceKind::Watch,
+            by: one.watch.by,
+        }));
+        for old in before_that {
+            if !joined.watches.contains(&old) {
+                joined.gone.push(old.nonce);
+                let watch = old.watch;
+                let is_back = |one: &Vouched| one.watch.device == watch.device;
+                if !joined.watches.iter().any(is_back) {
+                    joined.forget(vec![watch]);
+                }
             }
         }
         let many = joined.gone.len().saturating_sub(MAX_GONE);
@@ -301,6 +369,13 @@ impl Membership {
         if let (true, Some(joined)) = (live.online, &live.joined) {
             let counts = live.listed.iter().filter(|listed| joined.trusts(listed));
             roster.extend(counts.map(|listed| (listed.device, listed.keys.clone())));
+            let strange = live.listed.iter().filter(|listed| !joined.trusts(listed));
+            let strange: Vec<_> = strange.map(|listed| listed.device).collect();
+            self.refused.send_if_modified(|refused| {
+                let changed = *refused != strange;
+                *refused = strange;
+                changed
+            });
         }
         self.roster.send_if_modified(|current| {
             let changed = **current != roster;
@@ -316,18 +391,25 @@ impl Membership {
         let Some(joined) = &live.joined else {
             return Vec::new();
         };
-        let device = |listed: &Listed| HubDevice {
-            device: listed.device,
-            name: listed.name.clone(),
-            kind: listed.kind,
-            accepted: joined.trusts(listed),
+        let device = |listed: &Listed| {
+            let by = joined.voucher_of(listed);
+            HubDevice {
+                device: listed.device,
+                name: listed.name.clone(),
+                kind: listed.kind,
+                accepted: joined.trusts(listed),
+                check: digits(&joined.hub, &listed.keys, &listed.seal),
+                by,
+                by_revoked: by.is_some_and(|by| !joined.trusts_device(&by)),
+            }
         };
         live.listed.iter().map(device).collect()
     }
 
-    /// The owner says on this host that a device of the hub is theirs. Blocks on
+    /// The owner says on this host that a device of the hub is theirs. `check` has
+    /// the digits they were shown: the hub may list other keys by now. Blocks on
     /// the disk.
-    pub(crate) fn accept(&self, device: &DeviceId) -> Result<Accepted> {
+    pub(crate) fn accept(&self, device: &DeviceId, check: &str) -> Result<Accepted> {
         let accepted = {
             let mut live = lock(&self.live);
             let Live {
@@ -340,10 +422,14 @@ impl Membership {
             };
             let listed = listed.iter().find(|listed| &listed.device == device);
             let listed = listed.ok_or(Error::NotFound("device"))?;
+            if digits(&joined.hub, &listed.keys, &listed.seal) != check {
+                return Err(Error::Refused("the hub has just changed this device"));
+            }
             joined.accept(listed);
             let accepted = Accepted {
                 device: listed.device,
                 kind: listed.kind,
+                by: None,
             };
             self.publish(&live);
             accepted
@@ -403,18 +489,18 @@ impl Joined {
 
     fn accept(&mut self, listed: &Listed) {
         self.awaits_first = false;
-        if !self.trusts(listed) {
-            self.trusted.push(Trusted {
-                device: listed.device,
-                keys: listed.keys.clone(),
-            });
-        }
+        self.revoked.retain(|gone| !gone.is(listed));
+        // From now on it is the owner's own word, whoever vouched before.
+        self.trusted.retain(|trusted| !trusted.is(listed));
+        self.trusted.push(Trusted {
+            device: listed.device,
+            keys: listed.keys.clone(),
+            by: None,
+        });
     }
 
     fn trusts_itself(&self, listed: &Listed) -> bool {
-        self.trusted
-            .iter()
-            .any(|trusted| trusted.device == listed.device && trusted.keys == listed.keys)
+        self.trusted.iter().any(|trusted| trusted.is(listed))
     }
 
     fn trusts(&self, listed: &Listed) -> bool {
@@ -422,11 +508,11 @@ impl Joined {
             || listed
                 .voucher
                 .as_ref()
-                .is_some_and(|voucher| self.vouched.contains(&voucher.nonce))
+                .is_some_and(|voucher| self.watches.iter().any(|one| one.nonce == voucher.nonce))
     }
 
     /// The vouchers on the hub's list that a phone trusted here has signed.
-    fn vouched(&self, all: &[Listed]) -> Vec<String> {
+    fn vouched(&self, all: &[Listed]) -> Vec<Vouched> {
         let signed = |watch: &Listed| {
             let voucher = watch.voucher.as_ref()?;
             let phone = all
@@ -438,7 +524,14 @@ impl Joined {
                 && self.trusts_itself(phone)
                 && !self.gone.contains(&voucher.nonce)
                 && voucher.holds(&self.hub, &phone.device, presence, &watch.keys.everyday);
-            good.then(|| voucher.nonce.clone())
+            good.then(|| Vouched {
+                nonce: voucher.nonce.clone(),
+                watch: Trusted {
+                    device: watch.device,
+                    keys: watch.keys.clone(),
+                    by: Some(phone.device),
+                },
+            })
         };
         all.iter().filter_map(signed).collect()
     }
@@ -455,6 +548,7 @@ fn usable(listed: Vec<Listed>) -> Vec<Listed> {
         });
         if !twice && one.keys.check().is_ok() && good.len() < crate::devices::MAX_DEVICES {
             one.name = book::plain(&one.name);
+            one.endorsements.truncate(crate::devices::MAX_DEVICES);
             good.push(one);
         }
     }
@@ -472,3 +566,7 @@ impl From<super::Why> for Refused {
         Self::Refused(why)
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests;

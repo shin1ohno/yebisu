@@ -2,7 +2,7 @@
 //! that device is revoked.
 
 use super::{
-    Limits, blocking, devices,
+    Limits, blocking, devices, endorsements,
     listener::Peer,
     places::Place,
     questions,
@@ -55,6 +55,8 @@ pub(super) fn router(app: Arc<App>, extra: Router) -> Router {
         .route("/v1/push", put(devices::push))
         .route("/v1/devices/watch", post(devices::enrol_watch))
         .route("/v1/devices/self", delete(devices::unpair))
+        .route("/v1/endorsements", get(endorsements::waiting))
+        .route("/v1/endorse", post(endorsements::endorse))
         .route("/v1/answer", post(questions::answer))
         .route("/v1/receipts", post(questions::receipts))
         .route("/v1/state", get(questions::state))
@@ -175,7 +177,11 @@ impl App {
         let kind = new.kind.name().to_owned();
         let (devices, now) = (Arc::clone(&self.devices), self.clock.wall_ms());
         let (device, before) = blocking(move || devices.enter(new, now)).await?;
-        let line = Event::DevicePaired { device, kind };
+        let line = Event::DevicePaired {
+            device,
+            kind,
+            by: None,
+        };
         if let Err(error) = self.record.write(vec![line]).await {
             self.devices.take_back(&device, before);
             self.save().await?;

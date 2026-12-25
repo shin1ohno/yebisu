@@ -6,6 +6,7 @@
 //! - [`network`]: this host's addresses and the certificates for them;
 //! - [`app`]: the routes, sessions, and what every handler shares;
 //! - [`devices`]: pairing, signing in, push registration, unpairing;
+//! - [`endorsements`]: one device vouches for another at the linked hosts;
 //! - [`questions`]: state, evidence, answers and receipts;
 //! - [`terminal`]: screens and typing;
 //! - [`strangers`]: the number of envelopes nobody paired had signed;
@@ -15,6 +16,7 @@
 
 mod app;
 mod devices;
+mod endorsements;
 mod fit;
 mod listener;
 mod network;

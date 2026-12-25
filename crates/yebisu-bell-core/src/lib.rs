@@ -13,6 +13,7 @@
 //! - [`seal`]: bytes only one device can open;
 //! - [`notice`]: complete pushes for one device; [`receipt`]: what it did with them;
 //! - [`session`]: what a device or a satellite signs to prove who it is;
+//! - [`endorse`]: what a device signs to vouch for another one;
 //! - [`ask`]: what an agent adapter hands over; [`fleet`]: what all agents do;
 //! - [`agent`]: the adapters of single agents;
 //! - [`policy`]: what an answer must prove, by what it allows;
@@ -24,6 +25,7 @@ pub mod answer;
 pub mod ask;
 pub mod card;
 pub mod desk;
+pub mod endorse;
 mod error;
 pub mod fleet;
 pub mod framed;

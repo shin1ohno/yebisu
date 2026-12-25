@@ -17,7 +17,7 @@ use crate::oracle::EXPIRY_SLACK;
 use crate::profile::fill_text;
 use crate::schedule::{Cut, Stop, Terminal};
 use crate::world::{World, locked};
-use crate::{Error, Result};
+use crate::{Error, Result, turns};
 
 pub async fn terminal(
     world: &Arc<World>,
@@ -27,7 +27,7 @@ pub async fn terminal(
 ) -> Result<()> {
     let agent = locked(&world.agents, |agents| agents.get(question).cloned());
     let Some(agent) = agent else {
-        return Ok(());
+        return turns::act(world, question, how, settle).await;
     };
     if how == Terminal::NewPrompt {
         // It decides nothing, so it is no act in the sense below.
@@ -107,7 +107,7 @@ pub async fn expire(world: &World, question: &str) -> Result<()> {
     let over = episode.seen + lifetime + EXPIRY_SLACK;
     let limit = u64::try_from(until(over).as_millis()).unwrap_or_default();
     let said = world
-        .wait_for_line(limit, |line| {
+        .wait_for_line(question, limit, |line| {
             line.event() == "resolved" && line.text("question") == episode.id
         })
         .await;
@@ -128,19 +128,25 @@ pub async fn expire(world: &World, question: &str) -> Result<()> {
 
 /// `racing`: something else happens at the same instant, so nothing may be
 /// waited for.
-pub async fn restart(world: &World, how: Stop, racing: bool) -> Result<()> {
+pub async fn restart(world: &World, linked: bool, how: Stop, racing: bool) -> Result<()> {
     if !racing {
         world.settle().await;
     }
-    world.stop(how).await?;
-    begin_again(world).await
+    world.stop_at(linked, how).await?;
+    begin_again(world, linked).await
 }
 
-async fn begin_again(world: &World) -> Result<()> {
-    world.start().await?;
-    for device in world.devices.values() {
-        device.forget_session();
+async fn begin_again(world: &World, linked: bool) -> Result<()> {
+    turns::forget(world, linked);
+    if linked {
+        world.start_at(true).await?;
+    } else {
+        world.start().await?;
+        for device in world.devices.values() {
+            device.forget_session();
+        }
     }
+    world.reconnected().await;
     // Agents that still wait either ended or came back as new questions; give
     // both a moment, so that later steps see a settled world.
     let deadline = Instant::now() + Duration::from_millis(500);
@@ -170,6 +176,7 @@ pub async fn cut(world: &Arc<World>, press: &str, at: Cut) -> Result<()> {
             .find(|episode| episode.id == pressed.envelope.question)
             .map(|episode| episode.question.clone())
     });
+    let linked = question.as_ref().is_some_and(|name| world.is_linked(name));
     let agent = question
         .and_then(|question| locked(&world.agents, |agents| agents.get(&question).cloned()));
     world.settle().await;
@@ -188,14 +195,18 @@ pub async fn cut(world: &Arc<World>, press: &str, at: Cut) -> Result<()> {
     while !sending.is_finished() {
         let reached = match at {
             Cut::Printed => trapped.try_recv().is_ok(),
-            Cut::Committed => world.has_line("committed", "request", &request).await,
+            Cut::Committed => {
+                world
+                    .has_line(linked, "committed", "request", &request)
+                    .await
+            }
         };
         if reached {
             break;
         }
         sleep(Duration::from_micros(200)).await;
     }
-    world.stop(Stop::Kill).await?;
+    world.stop_at(linked, Stop::Kill).await?;
     // Nobody waits when the trap was never sprung.
     let _ = go.send(());
     sending.await.map_err(|_| Error::Task)??;
@@ -205,7 +216,7 @@ pub async fn cut(world: &Arc<World>, press: &str, at: Cut) -> Result<()> {
             sleep(Duration::from_millis(2)).await;
         }
     }
-    begin_again(world).await
+    begin_again(world, linked).await
 }
 
 /// Asks for news that will not come, and gives the program a moment to start

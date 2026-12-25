@@ -1,0 +1,42 @@
+{
+  "v": 1,
+  "name": "vouched",
+  "about": "A tablet is paired after a host has joined. Its answers count there once the phone has vouched for it, and it may vouch for others.",
+  "linked": true,
+  "devices": [
+    {"name": "phone", "kind": "phone"},
+    {"name": "tablet", "kind": "tablet", "late": true},
+    {"name": "watch", "kind": "watch", "late": true}
+  ],
+  "steps": [
+    {"do": "pair", "device": "tablet"},
+    {"do": "ask", "question": "q1", "linked": true, "prompt": {"tool": "bash", "command": "make {mark}"}},
+    {"do": "ask", "question": "q2", "prompt": {"tool": "bash", "command": "make {mark}"}},
+    {"do": "press", "press": "p1", "device": "tablet", "question": "q1", "pick": "allow", "level": "needed"},
+    {"do": "press", "press": "p2", "device": "tablet", "question": "q2", "pick": "allow", "level": "needed"},
+    {"do": "send", "press": "p1"},
+    {"do": "send", "press": "p2"},
+    {"do": "endorse", "device": "tablet", "by": "phone", "how": "honest"},
+    {"do": "press", "press": "p3", "device": "tablet", "question": "q1", "pick": "deny", "level": "needed"},
+    {"do": "send", "press": "p3"},
+    {"do": "pair", "device": "watch"},
+    {"do": "ask", "question": "q3", "linked": true, "prompt": {"tool": "bash", "command": "make {mark}"}},
+    {"do": "press", "press": "p4", "device": "watch", "question": "q3", "pick": "allow", "level": "needed"},
+    {"do": "send", "press": "p4"},
+    {"do": "link", "how": "cut"},
+    {"do": "endorse", "device": "watch", "by": "tablet", "how": "honest"},
+    {"do": "link", "how": "mend"},
+    {"do": "press", "press": "p5", "device": "watch", "question": "q3", "pick": "allow", "level": "needed"},
+    {"do": "send", "press": "p5"},
+    {"do": "revoke", "device": "phone"},
+    {"do": "ask", "question": "q4", "linked": true, "prompt": {"tool": "bash", "command": "make {mark}"}},
+    {"do": "press", "press": "p6", "device": "tablet", "question": "q4", "pick": "allow", "level": "needed"},
+    {"do": "press", "press": "p7", "device": "phone", "question": "q4", "pick": "deny", "level": "needed"},
+    {"do": "send", "press": "p7"},
+    {"do": "send", "press": "p6"},
+    {"do": "restart_linked", "how": "kill"},
+    {"do": "ask", "question": "q5", "linked": true, "prompt": {"tool": "bash", "command": "make {mark}"}},
+    {"do": "press", "press": "p8", "device": "watch", "question": "q5", "pick": "deny", "level": "needed"},
+    {"do": "send", "press": "p8"}
+  ]
+}

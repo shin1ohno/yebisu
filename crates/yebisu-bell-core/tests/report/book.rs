@@ -148,7 +148,14 @@ impl Book {
 
     pub fn pair(&mut self, at: u64, device: DeviceId, kind: &str) -> &mut Self {
         let kind = kind.to_owned();
-        self.event(at, Event::DevicePaired { device, kind })
+        self.event(
+            at,
+            Event::DevicePaired {
+                device,
+                kind,
+                by: None,
+            },
+        )
     }
 
     pub fn revoke(&mut self, at: u64, device: DeviceId) -> &mut Self {

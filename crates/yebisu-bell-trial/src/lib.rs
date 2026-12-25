@@ -18,6 +18,7 @@ pub mod error;
 pub mod events;
 pub mod evidence;
 pub mod generate;
+pub mod linked;
 pub mod mutants;
 pub mod oracle;
 pub mod pairing;
@@ -33,6 +34,8 @@ pub mod steps;
 pub mod text;
 pub mod transcript;
 pub mod trial;
+pub mod turns;
+pub mod way;
 pub mod wire;
 pub mod world;
 // keep-sorted end

@@ -280,9 +280,18 @@ async fn a_revoked_device_loses_its_right_everywhere() {
     let mut second = phone();
     second.keys.everyday = public(4);
     let second = bench.devices.add(second, 2).unwrap();
-    while bench.membership.accept(&second).is_err() {
+    let check = loop {
+        let devices = bench.membership.devices();
+        if let Some(listed) = devices.iter().find(|known| known.device == second) {
+            break listed.check.clone();
+        }
         tokio::time::sleep(Duration::from_millis(5)).await;
-    }
+    };
+    // The keys may be others than the owner has just seen.
+    let changed = bench.membership.accept(&second, "0000 0000 0000 0000");
+    assert!(matches!(changed, Err(crate::Error::Refused(_))));
+    assert!(!roster.has_changed().unwrap());
+    bench.membership.accept(&second, &check).unwrap();
     assert!(roster.borrow_and_update().contains_key(&second));
     bench.clock.wall.fetch_add(3_600_000, Ordering::SeqCst);
     roster.changed().await.unwrap();

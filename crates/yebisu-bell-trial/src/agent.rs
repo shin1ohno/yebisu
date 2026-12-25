@@ -86,7 +86,7 @@ impl Place {
         Ok(())
     }
 
-    fn session<'a>(&'a self, prompt: &'a str) -> Session<'a> {
+    pub fn session<'a>(&'a self, prompt: &'a str) -> Session<'a> {
         Session {
             id: &self.session,
             prompt,
@@ -95,7 +95,7 @@ impl Place {
         }
     }
 
-    fn prompt(&self) -> String {
+    pub fn prompt(&self) -> String {
         locked(&self.prompt, |prompt| prompt.clone())
     }
 
@@ -114,7 +114,7 @@ impl Place {
     }
 
     /// Runs a hook event that must return at once and say nothing.
-    async fn report(&self, event: &Value, book: &Book) -> Result<()> {
+    pub async fn report(&self, event: &Value, book: &Book) -> Result<()> {
         let mut child = self.hook().spawn().map_err(hook_failed)?;
         feed(&mut child, event).await?;
         let output = tokio::time::timeout(Duration::from_secs(5), child.wait_with_output()).await;
@@ -253,6 +253,7 @@ pub struct Named<'a> {
     pub mark: &'a str,
     pub slow: bool,
     pub overtaken: bool,
+    pub linked: bool,
 }
 
 impl Agent {
@@ -292,6 +293,8 @@ impl Agent {
                 committed_before_output: None,
                 tool_ran: None,
                 swept: None,
+                linked: named.linked,
+                turn: false,
             });
             evidence.asks.len() - 1
         });
@@ -424,7 +427,7 @@ impl Agent {
     }
 }
 
-fn name_of(directory: &Path) -> String {
+pub fn name_of(directory: &Path) -> String {
     directory
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())

@@ -152,6 +152,11 @@ async fn serve(
 
 impl Outpost {
     pub(crate) fn status(&self) -> Status {
+        let devices = |wanted: fn(&HubDevice) -> bool| {
+            let mut devices = self.devices();
+            devices.retain(wanted);
+            devices
+        };
         Status {
             v: 1,
             running: true,
@@ -170,11 +175,8 @@ impl Outpost {
             open: self.local.borrow().cards.len(),
             agents: self.local.borrow().agents,
             links: Vec::new(),
-            unaccepted: self
-                .devices()
-                .into_iter()
-                .filter(|device| !device.accepted)
-                .collect(),
+            unaccepted: devices(|device| !device.accepted),
+            to_check: devices(|device| device.by_revoked),
             hub: Some(self.hub.borrow().clone()),
         }
     }
@@ -184,9 +186,9 @@ impl Outpost {
     }
 
     /// The owner says that a device of the hub may answer for this host.
-    pub(crate) async fn accept(&self, device: DeviceId) -> Result<()> {
+    pub(crate) async fn accept(&self, device: DeviceId, check: String) -> Result<()> {
         let membership = Arc::clone(&self.membership);
-        let accepted = blocking(move || membership.accept(&device)).await?;
+        let accepted = blocking(move || membership.accept(&device, &check)).await?;
         self.record.append(accepted.line()).await
     }
 

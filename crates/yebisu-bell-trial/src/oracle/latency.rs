@@ -4,7 +4,7 @@ use crate::evidence::Evidence;
 use crate::prompts::{Heard, hear};
 
 use super::agents::is_heard;
-use super::truth::winner;
+use super::truth::{is_committed, winner};
 
 /// Milliseconds measured in the test, on one machine and without Apple. They
 /// say nothing about the times a person will see.
@@ -61,6 +61,8 @@ pub fn times(evidence: &Evidence) -> Times {
         if let Heard::Decision(decision) = hear(&ask.output)
             && is_heard(ask)
             && let Ok(winner) = winner(evidence, ask, &decision)
+            // An equal press that nobody was told about may have been another one.
+            && is_committed(evidence, winner)
             && let Some(ended) = ask.ended_at
         {
             let ended = ended.saturating_sub(ask.held);

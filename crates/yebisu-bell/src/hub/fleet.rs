@@ -23,20 +23,22 @@ const LONGEST_HOLD: Duration = Duration::from_secs(10 * 60);
 pub(crate) const MAX_AGENT_ID: usize = 256;
 
 #[derive(Debug)]
-struct Member {
-    host: HostId,
+pub(super) struct Member {
+    pub(super) host: HostId,
     /// Counts connections, so events of a replaced one are recognised.
     connection: u64,
     handle: Option<OriginHandle>,
     /// What it reported last; `None` before its first snapshot.
-    view: Option<View>,
+    pub(super) view: Option<View>,
+    /// Devices of this hub whose answers it does not accept.
+    pub(super) refuses: Vec<DeviceId>,
     /// What the last line about its link says.
     noted_up: bool,
 }
 
 #[derive(Debug)]
-struct View {
-    name: String,
+pub(super) struct View {
+    pub(super) name: String,
     epoch: Epoch,
     reachable: bool,
     /// Open questions, oldest first.
@@ -51,7 +53,7 @@ struct View {
 pub(super) struct Fleet {
     /// This host. It has no link.
     home: HostId,
-    members: Vec<Member>,
+    pub(super) members: Vec<Member>,
     /// Newest first.
     recent: VecDeque<Recent>,
     connections: u64,
@@ -117,6 +119,7 @@ impl Fleet {
             connection,
             handle: Some(handle),
             view: None,
+            refuses: Vec::new(),
             noted_up: false,
         });
         Ok(connection)

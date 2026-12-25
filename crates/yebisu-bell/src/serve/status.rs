@@ -90,6 +90,10 @@ pub struct Status {
     /// On a satellite: devices of the hub whose answers do not count here.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unaccepted: Vec<HubDevice>,
+    /// On a satellite: devices that count here by the word of one that does not
+    /// count any more.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub to_check: Vec<HubDevice>,
 }
 
 impl Program {
@@ -134,6 +138,7 @@ impl Program {
             links: self.linked(),
             hub: None,
             unaccepted: Vec::new(),
+            to_check: Vec::new(),
         }
     }
 

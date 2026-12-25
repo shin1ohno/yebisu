@@ -27,8 +27,10 @@ use yebisu_bell_core::{
     trust::{DeviceKeys, PublicKey},
 };
 
+mod endorsements;
 mod push;
 
+pub use endorsements::Endorsement;
 pub use push::{PushEnvironment, PushTokens, Registration};
 
 const FILE: &str = "devices.json";
@@ -84,13 +86,17 @@ pub struct NewDevice {
 }
 
 impl NewDevice {
-    /// The keys must be three different ones, and a watch cannot prove presence.
+    /// The keys must be three different ones, and only a watch cannot prove
+    /// presence.
     pub fn check(&self) -> Result<()> {
         self.keys.check()?;
         let reused =
             self.seal == self.keys.everyday || Some(&self.seal) == self.keys.presence.as_ref();
         let watch_presence = self.kind == DeviceKind::Watch && self.keys.presence.is_some();
-        if reused || watch_presence {
+        // Only a watch is excused: a phone without the key could never allow what
+        // needs presence, nor vouch for another device, and nobody would know why.
+        let lacks_presence = self.kind != DeviceKind::Watch && self.keys.presence.is_none();
+        if reused || watch_presence || lacks_presence {
             return Err(yebisu_bell_core::Error::Shape("device keys").into());
         }
         Ok(())
@@ -117,6 +123,9 @@ pub struct Device {
     pub enrolled_by: Option<DeviceId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub voucher: Option<Voucher>,
+    /// For the linked hosts; the latest of each device that vouched for this one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub endorsements: Vec<Endorsement>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -141,6 +150,8 @@ pub struct Devices {
     disk: Mutex<()>,
     roster: watch::Sender<Arc<HashMap<DeviceId, DeviceKeys>>>,
     push: watch::Sender<Arc<Vec<PushDevice>>>,
+    /// Counts what linked hosts must hear of and the roster does not show.
+    news: watch::Sender<u64>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -176,6 +187,7 @@ impl Devices {
             disk: Mutex::new(()),
             roster: watch::Sender::default(),
             push: watch::Sender::default(),
+            news: watch::Sender::default(),
         };
         store.publish(&lock(&store.live));
         Ok(store)
@@ -253,6 +265,7 @@ impl Devices {
         }
         let before = enter(&mut live.devices, &new, device, now_ms);
         self.publish(&live);
+        self.news.send_modify(|count| *count += 1);
         Ok((device, before))
     }
 
@@ -279,6 +292,7 @@ impl Devices {
             }
         }
         self.publish(&live);
+        self.news.send_modify(|count| *count += 1);
     }
 
     /// Takes every right away from `device` and from the watches it enrolled,
@@ -295,6 +309,12 @@ impl Devices {
             .map(|known| known.device)
             .collect();
         live.devices.retain(|known| !gone(known));
+        for known in &mut live.devices {
+            // No host takes the word of a revoked device any more.
+            known
+                .endorsements
+                .retain(|one| !forgotten.contains(&one.by));
+        }
         live.saved_contact.retain(|id, _| !forgotten.contains(id));
         self.publish(&live);
         forgotten
@@ -405,6 +425,8 @@ fn enter(
         push: None,
         enrolled_by: new.enrolled_by,
         voucher: new.voucher.clone(),
+        // They were for the keys it had.
+        endorsements: Vec::new(),
     };
     match devices.iter_mut().find(|known| known.device == device) {
         Some(known) => Some(std::mem::replace(known, fresh)),

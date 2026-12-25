@@ -7,6 +7,7 @@ use crate::rng::Rng;
 use crate::schedule::{Ask, Choose, DevicePlan, Kind, Level, Pick, Press, Prompt, Schedule, Step};
 
 mod trouble;
+pub mod wide;
 
 const HOUR_MS: i64 = 3_600_000;
 const DAY_MS: u64 = 86_400_000;
@@ -72,6 +73,7 @@ pub fn schedule(seed: &str, number: u64, slow: bool) -> Schedule {
         name: format!("random-{number}"),
         about: String::new(),
         lifetime_ms: if expiring { 4_000 } else { DAY_MS },
+        linked: false,
         devices: draw.devices,
         steps: draw.steps,
     }
@@ -250,6 +252,7 @@ impl Draw {
             mark: Some(mark),
             slow_report: slow,
             overtaken: self.rng.chance(6),
+            linked: false,
             prompt,
         }
     }

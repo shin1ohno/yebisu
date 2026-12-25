@@ -4,7 +4,7 @@
 
 use std::collections::BTreeSet;
 
-use yebisu_bell_trial::generate::schedule;
+use yebisu_bell_trial::generate::{schedule, wide};
 use yebisu_bell_trial::rng::Rng;
 use yebisu_bell_trial::schedule::Step;
 use yebisu_bell_trial::wire::frame::{hex, sha256};
@@ -19,6 +19,31 @@ fn every_schedule_can_be_carried_out() {
         let text = serde_json::to_string(&schedule).unwrap();
         yebisu_bell_trial::schedule::Schedule::parse(&text, "again").unwrap();
     }
+}
+
+#[test]
+fn wide_schedules_have_two_hosts_and_can_be_carried_out() {
+    let mut kinds = BTreeSet::new();
+    for number in 0..1000 {
+        let schedule = wide::schedule("wide", number, true);
+        schedule.check().unwrap();
+        let text = serde_json::to_string(&schedule).unwrap();
+        for word in [
+            "\"linked\":true,\"prompt\"",
+            "\"tool\":\"turn\"",
+            "\"do\":\"endorse\"",
+            "\"do\":\"restart_linked\"",
+            "\"how\":\"cut\"",
+            "\"how\":\"freeze\"",
+            "\"how\":\"mend\"",
+            "\"how\":\"other_hub\"",
+        ] {
+            if text.contains(word) {
+                kinds.insert(word);
+            }
+        }
+    }
+    assert_eq!(kinds.len(), 8, "{kinds:?}");
 }
 
 #[test]

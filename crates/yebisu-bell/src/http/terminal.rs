@@ -18,10 +18,6 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use yebisu_bell_core::id::{HostId, RequestId};
 
-const MAX_KEYS: usize = 64;
-const MAX_KEY: usize = 32;
-const MAX_TEXT: usize = 16 * 1024;
-
 /// Which host's agent is meant; needed only when two hosts share a name.
 #[derive(Deserialize)]
 pub(super) struct Where {
@@ -71,26 +67,13 @@ struct Typed {
 }
 
 impl Typed {
-    /// Control characters never travel as text: one of them could end a paste
-    /// early and turn the rest into commands. Keys are named instead.
     fn input(self) -> Result<Input, Refusal> {
-        match (self.keys, self.text) {
-            (Some(keys), None) => {
-                let named = |key: &String| {
-                    (1..=MAX_KEY).contains(&key.len()) && !key.chars().any(char::is_control)
-                };
-                let fine = (1..=MAX_KEYS).contains(&keys.len()) && keys.iter().all(named);
-                fine.then_some(Input::Keys(keys))
-            }
-            (None, Some(text)) => {
-                let plain =
-                    |character: char| !character.is_control() || matches!(character, '\n' | '\t');
-                let fine = (1..=MAX_TEXT).contains(&text.len()) && text.chars().all(plain);
-                fine.then_some(Input::Text(text))
-            }
-            _ => None,
-        }
-        .ok_or(Refusal::MALFORMED)
+        let input = match (self.keys, self.text) {
+            (Some(keys), None) => Input::Keys(keys),
+            (None, Some(text)) => Input::Text(text),
+            _ => return Err(Refusal::MALFORMED),
+        };
+        input.fits().then_some(input).ok_or(Refusal::MALFORMED)
     }
 }
 

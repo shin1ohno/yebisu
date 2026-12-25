@@ -24,9 +24,16 @@ pub fn observe(book: &Book, card: &Card) -> Option<String> {
             }
             return Some(question);
         }
-        let life = evidence.lives.len().saturating_sub(1);
+        let there = evidence
+            .linked
+            .as_ref()
+            .filter(|there| there.id == card.host);
+        let linked = there.is_some();
+        let lives = there.map_or(&evidence.lives, |there| &there.lives);
+        let life = lives.len().saturating_sub(1);
         let waiting = evidence.asks.iter().filter(|ask| {
-            ask.ended_at.is_none()
+            ask.linked == linked
+                && ask.ended_at.is_none()
                 && !evidence
                     .episodes
                     .iter()
@@ -37,7 +44,9 @@ pub fn observe(book: &Book, card: &Card) -> Option<String> {
         // An agent may have ended before its card came through.
         let late = || {
             evidence.asks.iter().find(|ask| {
-                on_card(&ask.mark) && !evidence.episodes.iter().any(|e| e.question == ask.question)
+                ask.linked == linked
+                    && on_card(&ask.mark)
+                    && !evidence.episodes.iter().any(|e| e.question == ask.question)
             })
         };
         let mut fitting = waiting.iter().copied().filter(|ask| on_card(&ask.mark));
