@@ -110,7 +110,7 @@ fn seeded(name: &str) -> Host {
 
 #[test]
 fn sends_original_version() {
-    let writing = writing(seeded("two-spaces"), "pro-dev");
+    let writing = writing(seeded("two-spaces"), &own_name());
     let stats = writing.run(vec![rename("Alpha")]);
     assert_eq!(stats.last.as_deref(), Some("saved"));
     let sets = writing.host.doc().sets();
@@ -126,7 +126,7 @@ fn sends_original_version() {
 fn conflict_reapplies_intent_to_new_document() {
     let host = seeded("two-spaces");
     host.doc().conflict_next(1);
-    let writing = writing(host, "pro-dev");
+    let writing = writing(host, &own_name());
     let stats = writing.run(vec![rename("Alpha")]);
     assert_eq!((stats.last.as_deref(), stats.conflicts), (Some("saved"), 1));
     let sets = writing.host.doc().sets();
@@ -149,7 +149,7 @@ fn never_resends_previous_value() {
     // The document gets a newer version with the same value, unseen by the
     // reader: the conflict's read gives the value already sent once.
     let host = seeded("two-spaces");
-    let writing = writing(host, "pro-dev");
+    let writing = writing(host, &own_name());
     wait_until("the first read", || writing.latest().is_some());
     let (value, _) = writing.host.doc().doc();
     writing.host.doc().set_silent(value);
@@ -164,7 +164,7 @@ fn never_resends_previous_value() {
 fn three_conflicts_drop_and_notify() {
     let host = seeded("two-spaces");
     host.doc().conflict_next(5);
-    let writing = writing(host, "pro-dev");
+    let writing = writing(host, &own_name());
     let stats = writing.run(vec![rename("Alpha")]);
     assert_eq!(stats.last.as_deref(), Some("conflict-lost"));
     assert_eq!(stats.notice.as_deref(), Some(CHANGED_ELSEWHERE));
@@ -180,7 +180,7 @@ fn three_conflicts_drop_and_notify() {
 
 /// `intent` refused by a gate: nothing reaches the mock core.
 fn refused(intent: Intent, gate: &str) {
-    let writing = writing(seeded("two-spaces"), "pro-dev");
+    let writing = writing(seeded("two-spaces"), &own_name());
     let stats = writing.run(vec![intent]);
     assert_eq!(stats.last.as_deref(), Some(gate));
     assert!(stats.notice.is_some());
@@ -233,7 +233,7 @@ fn check_failure_sends_nothing_ids() {
 
 #[test]
 fn unreadable_document_sends_no_doc_set() {
-    let writing = writing(seeded("unreadable-root"), "pro-dev");
+    let writing = writing(seeded("unreadable-root"), &own_name());
     let stats = writing.run(vec![
         rename("Alpha"),
         Intent::NewSpace {
@@ -250,7 +250,7 @@ fn unreadable_document_sends_no_doc_set() {
 
 #[test]
 fn unchanged_intent_sends_nothing() {
-    let writing = writing(seeded("two-spaces"), "pro-dev");
+    let writing = writing(seeded("two-spaces"), &own_name());
     let stats = writing.run(vec![rename("Build")]);
     assert_eq!(stats.last.as_deref(), Some("unchanged"));
     assert!(writing.host.doc().sets().is_empty());
@@ -259,7 +259,7 @@ fn unchanged_intent_sends_nothing() {
 #[test]
 fn second_intent_waits_for_first_result() {
     // D-6: the second is applied to the document the first produced.
-    let writing = writing(seeded("two-spaces"), "pro-dev");
+    let writing = writing(seeded("two-spaces"), &own_name());
     let second = Intent::RenameTab {
         id: TB15.into(),
         name: "first".into(),
@@ -309,13 +309,20 @@ struct Worker {
     inbox: Arc<Mutex<Live>>,
 }
 
+/// A host name no other test uses: an intent a dropped connection leaves
+/// unsent goes to the next reader of the same name (D-7).
+fn own_name() -> String {
+    static WORKERS: AtomicU64 = AtomicU64::new(0);
+    format!("pro-dev-{}", WORKERS.fetch_add(1, Ordering::Relaxed))
+}
+
 fn worker(host: Host) -> Worker {
     let (backend, _) = host
         .recorded(false)
         .unwrap_or_else(|e| panic!("mock core: {e}"));
     let inbox = Arc::new(Mutex::new(Live::default()));
     let session = Session::start_doc(
-        "pro-dev".into(),
+        own_name(),
         1,
         inbox.clone(),
         move || Ok(backend),
@@ -610,6 +617,56 @@ fn close_space_is_refused_where_nothing_can_be_written() {
     });
     assert!(worker.host.doc().sets().is_empty());
     assert_eq!(listed(&worker.host, &["t1", "t2"]), [true, true]);
+}
+
+/// The focused terminal t1 works in a folder that was deleted: a program
+/// cannot start there, so nothing new may take that folder.
+fn in_a_deleted_folder(host: Host) -> Worker {
+    host.doc().describe("t1", json!({"cwd": "/gone"}));
+    host.doc().lose_folder("/gone");
+    worker(host)
+}
+
+#[test]
+fn issue_510_a_deleted_folder_stops_no_new_tab_pane_or_space() {
+    let healthy = |worker: &Worker, what: &str| {
+        let status = worker.live().status;
+        assert!(status.starts_with("Herdr 2 ·"), "{what}: {status}");
+    };
+    let one = in_a_deleted_folder(seeded("two-spaces"));
+    one.send(Command::NewTab);
+    wait_until("a new tab", || one.space_tabs(0).len() == 3);
+    healthy(&one, "New tab");
+
+    let two = in_a_deleted_folder(seeded("two-spaces"));
+    two.send(Command::SplitInDirection(false));
+    wait_until("a new pane", || {
+        two.space_tabs(0)[0]["root"]["children"]
+            .as_array()
+            .is_some_and(|children| children.len() == 2)
+    });
+    healthy(&two, "Split right");
+
+    let three = in_a_deleted_folder(seeded("two-spaces"));
+    let count = |worker: &Worker| {
+        let (value, _) = worker.host.doc().doc();
+        value["spaces"].as_array().map_or(0, Vec::len)
+    };
+    let before = count(&three);
+    three.send(Command::NewDocSpace);
+    wait_until("a new space", || count(&three) == before + 1);
+    healthy(&three, "New space");
+
+    // The iPad-only tabs, whose terminals are in no document.
+    let mine = in_a_deleted_folder(Host::default());
+    let tabs = |worker: &Worker| {
+        let catalog = worker.session.sessions(worker.live().input_epoch);
+        catalog.first().map_or(0, |session| session.tabs.len())
+    };
+    let before = tabs(&mine);
+    mine.send(Command::NewTab);
+    wait_until("a new iPad-only tab", || tabs(&mine) == before + 1);
+    healthy(&mine, "New iPad-only tab");
 }
 
 /// Reports about where a tab's terminal starts and which tab is drawn.

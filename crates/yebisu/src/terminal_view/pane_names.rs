@@ -1,8 +1,26 @@
 use super::TerminalView;
 use sheprd_client::protocol::ClientShellSnapshot;
-use std::borrow::Cow;
+use std::{borrow::Cow, collections::BTreeMap};
 
-pub(super) fn name<'a>(snapshot: &'a ClientShellSnapshot, id: &str, index: usize) -> Cow<'a, str> {
+/// The names Herdr 2's terminals were given, by address; empty on Herdr 1,
+/// whose snapshot holds its panes' names.
+pub(super) type Given = BTreeMap<String, String>;
+
+/// A pane's name on its frame: what someone called it, then what tells it
+/// from another pane of the same program, and the program itself last (#747).
+pub(super) fn given_name<'a>(
+    given: &'a Given,
+    snapshot: &'a ClientShellSnapshot,
+    id: &str,
+    index: usize,
+) -> Cow<'a, str> {
+    match given.get(id).filter(|name| has_text(name)) {
+        Some(name) => Cow::Borrowed(name),
+        None => name(snapshot, id, index),
+    }
+}
+
+fn name<'a>(snapshot: &'a ClientShellSnapshot, id: &str, index: usize) -> Cow<'a, str> {
     let label = snapshot
         .panes
         .iter()
@@ -15,9 +33,9 @@ pub(super) fn name<'a>(snapshot: &'a ClientShellSnapshot, id: &str, index: usize
         .find(|agent| agent.pane_id == id)
         .and_then(|agent| {
             [
-                agent.display_agent.as_deref(),
                 agent.name.as_deref(),
                 agent.terminal_title_stripped.as_deref(),
+                agent.display_agent.as_deref(),
             ]
             .into_iter()
             .flatten()
@@ -35,7 +53,13 @@ impl TerminalView {
         let (snapshot, surface) = self.coherent_frame()?;
         let id = snapshot.focused_pane_id.as_deref()?;
         let index = surface.panes.iter().position(|pane| pane.pane_id == id);
-        Some(name(&snapshot, id, index.unwrap_or(0)).into_owned())
+        Some(given_name(&self.given_names(), &snapshot, id, index.unwrap_or(0)).into_owned())
+    }
+
+    /// The names the terminals of the shown host were given.
+    pub(super) fn given_names(&self) -> Given {
+        let core = self.core.as_ref().filter(|_| self.core_mode);
+        core.map(crate::core::Session::names).unwrap_or_default()
     }
 }
 
@@ -44,3 +68,7 @@ fn has_text(label: &str) -> bool {
         .chars()
         .any(|ch| !ch.is_control() && !ch.is_whitespace())
 }
+
+#[cfg(test)]
+#[path = "pane_names_tests.rs"]
+mod tests;

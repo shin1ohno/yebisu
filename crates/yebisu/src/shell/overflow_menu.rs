@@ -608,6 +608,16 @@ fn overflow_shortcut(
     actions.first_shortcut(terminal, command, ipad)
 }
 
+/// The QA id of a split row: both are `OverflowItem::Split`, so the command
+/// tells them apart.
+fn split_id(command: Option<Command>) -> Option<&'static str> {
+    match command? {
+        Command::SplitRight => Some(crate::qa_ax::ids::MENU_SPLIT),
+        Command::SplitDown => Some(crate::qa_ax::ids::MENU_SPLIT_DOWN),
+        _ => None,
+    }
+}
+
 fn overflow_row(
     index: usize,
     entry: OverflowEntry,
@@ -617,11 +627,12 @@ fn overflow_row(
     cx: &mut Context<Smoke>,
 ) -> AnyElement {
     let item = entry.item;
-    // Split down has its own id; every other row its item's.
-    let qa_mark = if command == Some(Command::SplitDown) {
-        crate::qa_ax::mark(crate::qa_ax::ids::MENU_SPLIT_DOWN, label)
-    } else {
-        item.qa_mark(label)
+    use crate::qa_ax::{self, ids};
+    // The checker of the ids reads each constant where it is marked.
+    let qa_mark = match split_id(command) {
+        Some(ids::MENU_SPLIT_DOWN) => qa_ax::mark(ids::MENU_SPLIT_DOWN, label),
+        Some(_) => qa_ax::mark(ids::MENU_SPLIT, label),
+        None => item.qa_mark(label),
     };
     div()
         .id(("shell-overflow-item", index))

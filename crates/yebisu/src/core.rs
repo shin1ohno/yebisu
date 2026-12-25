@@ -14,6 +14,7 @@ use discovery::DISCOVER;
 use discovery::start_discovery;
 #[cfg(test)]
 mod discovery_tests;
+mod doc_recent;
 mod doc_tabs;
 #[cfg(test)]
 mod doc_tabs_tests;
@@ -737,6 +738,10 @@ impl Session {
     /// The terminal each viewer (`hc attach`) of the same list shows.
     pub(crate) fn views(&self) -> std::collections::BTreeMap<String, String> {
         self.statuses.views()
+    }
+    /// The name each terminal of the same list was given.
+    pub(crate) fn names(&self) -> std::collections::BTreeMap<String, String> {
+        self.statuses.names()
     }
     #[cfg(test)]
     pub(crate) fn statuses_mailbox(&self) -> status::StatusMailbox {

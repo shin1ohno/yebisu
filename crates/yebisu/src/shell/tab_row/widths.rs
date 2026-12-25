@@ -1,5 +1,5 @@
 //! How wide tabs draw: whole names while the row has room, else a cut.
-use super::{CLOSE_WIDTH, MAX_TAB_WIDTH, TAB_PADDING, metric, weight};
+use super::{CLOSE_WIDTH, MAX_TAB_WIDTH, MIN_TAB_WIDTH, TAB_PADDING, metric, weight};
 use crate::shell::text_size::text_width;
 use gpui::Window;
 use yebisu_parity::map::MapSpec;
@@ -33,12 +33,13 @@ pub(super) fn tab_natural_width(label: &str, dot: bool, map: bool, window: &Wind
             0.
         }
     };
-    TAB_PADDING
+    let width = TAB_PADDING
         + before(map, MapSpec::MINI.width)
         + before(dot, metric::SMALL_DOT)
         + name
         + CLOSE_WIDTH
-        + metric::LINE
+        + metric::LINE;
+    width.max(MIN_TAB_WIDTH)
 }
 
 #[cfg(test)]

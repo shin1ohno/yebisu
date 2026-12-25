@@ -56,14 +56,17 @@ impl Smoke {
     }
 
     /// Whether something other than the terminal has the keyboard: a sheet,
-    /// Find, the search, rename or palette field, or a mod. No pane is drawn
-    /// as the one typing goes to then (herdr-app #362). `focus` belongs to
-    /// the sheets; without one it has no keys, and the terminal is next.
+    /// Find, the search or rename field, or a mod. No pane is drawn as the
+    /// one typing goes to then (herdr-app #362). `focus` belongs to the
+    /// sheets; without one it has no keys, and the terminal is next. The
+    /// palette's commands act on the focused pane, so its border stays while
+    /// the palette is open (herdr-app #1351).
     pub(crate) fn keys_elsewhere(&self, window: &Window, cx: &App) -> bool {
-        self.input_modal()
-            || self.find.is_some()
-            || self.native_field_open()
-            || window
+        if self.input_modal() || self.find.is_some() || self.search_open() || self.rename_open() {
+            return true;
+        }
+        !self.actions.palette.is_open()
+            && window
                 .focused(cx)
                 .is_some_and(|focus| focus != self.terminal_focus && focus != self.focus)
     }

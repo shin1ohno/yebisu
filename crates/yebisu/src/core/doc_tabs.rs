@@ -7,7 +7,9 @@
 //! here. The iPad file keeps the iPad-only tabs and the iPad's own choice of
 //! space and tab (`doc_view`, decision 11), never document tabs.
 use super::{
-    DocCatalog, DocRows, DocSpace, SessionInfo, TabInfo, folder,
+    DocCatalog, DocRows, DocSpace, SessionInfo, TabInfo,
+    doc_recent::Recent,
+    folder,
     herdr_doc::{Axis, Drawable, Intent, MigratedTab, SpaceView, TabView, View, new_id},
     herdr_doc_sync::{DocSnapshot, DocWriter, Read, WriteStats},
     herdr_doc_twins,
@@ -67,6 +69,8 @@ pub(super) struct DocTabs {
     openers: Openers,
     /// A migration failed on this connection; the next one tries again.
     tried: bool,
+    /// The spaces used before, for when the drawn one goes (#467).
+    recent: Recent,
 }
 
 impl DocTabs {
@@ -98,8 +102,11 @@ impl DocTabs {
         };
         let space = match space.filter(|id| self.space(id).is_some()) {
             Some(space) => Some(space),
-            None => self.first(workspace),
+            None => self.next(workspace),
         };
+        if let Some(Taken::Readable { view, .. }) = &self.taken {
+            self.recent.see(view);
+        }
         self.draw(space, workspace);
         true
     }
@@ -653,6 +660,16 @@ impl DocTabs {
         })
     }
 
+    /// What to draw when the drawn space is gone, or the last iPad-only tab
+    /// is (`Recent::after`); `first` when nothing was drawn before.
+    fn next(&self, workspace: &Workspace) -> Option<String> {
+        let local = self.local_tabs(workspace) > 0;
+        let gone = workspace.doc_view.space.as_deref();
+        self.view()
+            .and_then(|view| self.recent.after(gone, view, local))
+            .unwrap_or_else(|| self.first(workspace))
+    }
+
     /// Owner answer D2-1 (4): the iPad-only tabs when there are any,
     /// otherwise the first document space.
     fn first(&self, workspace: &Workspace) -> Option<String> {
@@ -689,6 +706,8 @@ impl DocTabs {
     }
 
     fn draw(&mut self, space: Option<String>, workspace: &mut Workspace) {
+        let local = self.local_tabs(workspace) > 0;
+        self.recent.drawn(space.as_ref(), local);
         let built = space.as_deref().and_then(|id| self.space(id)).map(|view| {
             let tabs = self.space_tabs(view, workspace);
             let chosen = workspace.doc_view.tabs.get(&view.id);

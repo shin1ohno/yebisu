@@ -30,7 +30,7 @@ fn start(host: Host, period: Duration) -> Running {
             source: DocSource::Core,
             period,
         },
-        (&backend, "pro-dev"),
+        (&backend, "pro-dev-sync"),
         mailbox.clone(),
         Arc::new(Mutex::new(Live::default())),
         Arc::new(AtomicBool::new(false)),
@@ -177,7 +177,7 @@ fn test_builds_read_nothing_unless_asked() {
         .unwrap_or_else(|e| panic!("mock core: {e}"));
     let reader = DocSync::start(
         DocPlan::default(),
-        (&backend, "pro-dev"),
+        (&backend, "pro-dev-sync"),
         DocMailbox::default(),
         Arc::new(Mutex::new(Live::default())),
         Arc::new(AtomicBool::new(false)),

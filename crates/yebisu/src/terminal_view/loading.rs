@@ -68,7 +68,10 @@ impl TerminalView {
             .filter(|pane| Some(&pane.tab_id) == tab)
             .position(|pane| pane.pane_id == id)
             .unwrap_or_default();
-        Some(one_line(&pane_names::name(snapshot, id, index)))
+        let given = self.given_names();
+        Some(one_line(&pane_names::given_name(
+            &given, snapshot, id, index,
+        )))
     }
 
     /// Follows the wait; true when the notice changed.

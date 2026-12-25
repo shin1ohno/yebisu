@@ -206,3 +206,123 @@ fn issue_279_moving_back_into_a_split_column_lands_on_its_first_pane() {
     ];
     assert_eq!(neighbour(&under, 0, Direction::Down), Some(1));
 }
+
+/// A flat row or column with a size for each child.
+fn sized(names: &[&str], vertical: bool, sizes: &[Extent]) -> Node {
+    let mut tree = Node::flat(names, vertical);
+    let Node::Split { children, .. } = &mut tree else {
+        panic!("a flat tree is a split");
+    };
+    for (child, extent) in children.iter_mut().zip(sizes) {
+        child.extent = *extent;
+    }
+    tree
+}
+
+#[test]
+fn issue_1807_a_size_in_points_past_the_tab_leaves_room_for_the_other_pane() {
+    let weight = Extent::Weight(1.0);
+    // A width of 1,400 pt that became the height of the lower pane.
+    let tree = sized(&["top", "b"], true, &[weight, Extent::Pixels(1400.0)]);
+    let laid = layout(&tree, 82, 44, Some((8.0, 20.0)));
+    assert!(laid.fits);
+    let rows = laid.rects.iter().map(|r| r.rows).collect::<Vec<_>>();
+    assert_eq!(rows.iter().sum::<u16>(), 43, "{rows:?}");
+    assert!(laid.rects.iter().all(|r| r.y + r.rows <= 44), "{rows:?}");
+    // Both keep the 206 pt (11 rows) under which a pane is drawn alone.
+    assert!(rows.iter().all(|rows| *rows >= 11), "{rows:?}");
+    // A desktop's side pane in a narrow window: the same, side by side.
+    let tree = sized(&["a", "b"], false, &[weight, Extent::Pixels(700.0)]);
+    let laid = layout(&tree, 82, 40, Some((8.0, 20.0)));
+    let cols = laid.rects.iter().map(|r| r.cols).collect::<Vec<_>>();
+    assert!(cols.iter().all(|cols| *cols >= 35), "{cols:?}");
+    // Only the pane that is too large gives way.
+    let tree = sized(
+        &["a", "b", "c"],
+        false,
+        &[Extent::Pixels(160.0), weight, Extent::Pixels(4000.0)],
+    );
+    let laid = layout(&tree, 202, 40, Some((8.0, 20.0)));
+    let cols = laid.rects.iter().map(|r| r.cols).collect::<Vec<_>>();
+    assert_eq!(cols, [20, 35, 145]);
+    // However small the frame, every pane that can have a cell has one.
+    for rows in 5..44 {
+        let tree = sized(
+            &["a", "b", "c"],
+            true,
+            &[Extent::Pixels(900.0), weight, Extent::Pixels(1e300)],
+        );
+        let laid = layout(&tree, 82, rows, Some((8.0, 20.0)));
+        assert!(laid.fits, "{rows}");
+        assert_eq!(laid.rects.iter().map(|r| r.rows).sum::<u16>(), rows - 2);
+    }
+}
+
+#[test]
+fn issue_1332_dragging_a_line_beside_a_points_pane_keeps_its_other_edge() {
+    let cell = Some((8.0, 20.0));
+    let weight = Extent::Weight(1.0);
+    let mut tree = sized(
+        &["a", "b", "c"],
+        false,
+        &[weight, Extent::Pixels(700.0), weight],
+    );
+    let laid = layout(&tree, 225, 40, cell);
+    assert_eq!(
+        laid.rects.iter().map(|r| r.cols).collect::<Vec<_>>(),
+        [67, 88, 68]
+    );
+    let lines = |laid: &yebisu_parity::pane_tree::Layout| {
+        laid.dividers.iter().map(|d| d.at).collect::<Vec<_>>()
+    };
+    assert_eq!(lines(&laid), [67, 156]);
+    let weights = drag(&tree, &laid, &laid.dividers[1], 168, 10);
+    assert_eq!(weights, Some(vec![67.0, 100.0, 56.0]));
+    assert!(tree.set_weights(&[], &weights.unwrap_or_default()));
+    assert_eq!(lines(&layout(&tree, 225, 40, cell)), [67, 168]);
+
+    // Between two such panes only that line moves.
+    let points = Extent::Pixels(400.0);
+    let mut tree = sized(
+        &["a", "b", "c", "d"],
+        false,
+        &[weight, points, points, weight],
+    );
+    let laid = layout(&tree, 225, 40, cell);
+    let before = lines(&laid);
+    let to = before[1] + 9;
+    let weights = drag(&tree, &laid, &laid.dividers[1], to, 10);
+    assert!(tree.set_weights(&[], &weights.unwrap_or_default()));
+    assert_eq!(
+        lines(&layout(&tree, 225, 40, cell)),
+        [before[0], to, before[2]]
+    );
+}
+
+#[test]
+fn issue_1807_a_tab_with_such_a_size_still_shows_both_panes() {
+    use crate::{core::screen::arrange, core::store::Saved, shell::single_pane::ColumnMetrics};
+    let tree = sized(
+        &["t1", "t2"],
+        true,
+        &[Extent::Weight(1.0), Extent::Pixels(1400.0)],
+    );
+    let id = |name: &str| {
+        sheprd_backend::TerminalId::new(name.to_owned()).unwrap_or_else(|e| panic!("{e}"))
+    };
+    let saved = Saved {
+        ids: vec![id("t1"), id("t2")],
+        vertical: true,
+        tree: Some(tree),
+        ..Saved::default()
+    };
+    let size = sheprd_backend::Size::new(110, 44).unwrap_or_else(|e| panic!("{e}"));
+    let column = ColumnMetrics {
+        width: 1000.0,
+        height: 1000.0,
+        cell_width: 8.0,
+        cell_height: 20.0,
+        focus_only: false,
+    };
+    assert!(!arrange(size, &saved, Some(column)).single);
+}

@@ -270,6 +270,15 @@ impl StatusMailbox {
             .clone()
     }
 
+    /// The name each terminal of the last list was given; none for the others.
+    pub(crate) fn names(&self) -> BTreeMap<String, String> {
+        self.facts()
+            .iter()
+            .filter(|(_, fact)| !fact.name.is_empty())
+            .map(|(address, fact)| (address.clone(), fact.name.clone()))
+            .collect()
+    }
+
     /// The number of the last list, and what it says (`keep.rs`).
     pub(super) fn sizes(&self) -> (u64, Arc<Facts>) {
         let listing = self.listing.lock().unwrap_or_else(PoisonError::into_inner);
@@ -323,6 +332,18 @@ impl StatusMailbox {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .facts = Arc::new(facts);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn publish_names(&self, names: &[(&str, &str)]) {
+        let named = |(address, name): &(&str, &str)| {
+            let fact = super::kin::Fact {
+                name: (*name).to_owned(),
+                ..super::kin::Fact::default()
+            };
+            ((*address).to_owned(), fact)
+        };
+        self.publish_facts(names.iter().map(named).collect());
     }
 
     #[cfg(test)]

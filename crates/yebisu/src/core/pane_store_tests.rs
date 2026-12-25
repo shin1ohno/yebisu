@@ -180,3 +180,54 @@ fn removing_panes_prunes_the_tree() {
     assert_eq!(saved.ids, [id("t0")]);
     assert!(saved.tree.is_none() && !saved.zoomed);
 }
+
+/// Whether the tab draws one pane alone in a 200 x 50 frame.
+fn single(saved: &Saved) -> bool {
+    let size = sheprd_backend::Size::new(200, 50).unwrap_or_else(|e| panic!("size: {e}"));
+    super::screen::arrange(size, saved, None).single
+}
+
+#[test]
+fn issue_1423_zoom_ends_when_the_other_panes_are_gone() {
+    let mut saved = grown(2);
+    saved.active = 0;
+    saved.zoomed = true;
+    assert!(single(&saved));
+    // t1's program exits.
+    super::ended::remove_pane(&mut saved, 1);
+    assert_eq!(saved.ids, [id("t0")]);
+    assert!(!saved.zoomed, "one pane is left and it is still zoomed");
+    // A pane that joins later is drawn.
+    assert!(saved.split(id("t2"), Axis::Row));
+    assert_eq!(saved.ids.len(), 2);
+    assert!(!single(&saved), "the new pane is hidden");
+    // While two are left the user's Zoom stays, and one toggle ends it.
+    let mut saved = grown(3);
+    saved.active = 0;
+    saved.zoomed = true;
+    let last = saved.ids.len() - 1;
+    super::ended::remove_pane(&mut saved, last);
+    assert!(saved.zoomed && single(&saved));
+    saved.zoomed ^= true;
+    assert!(!single(&saved));
+}
+
+/// herdr-app #2135: only a file that is not JSON is set aside. One that a
+/// newer build wrote, or that names another host, is refused and stays.
+#[test]
+fn issue_2135_a_layout_of_a_newer_build_is_refused_and_kept() -> Outcome {
+    let root = root("newer");
+    std::fs::create_dir_all(&root)?;
+    let file = root.join("core-70726f-default.json");
+    for text in [
+        r#"{"version":99,"host":"pro","session":"default","created":1,"tabs":[],"active":0}"#,
+        r#"{"version":3,"host":"other","session":"default","created":1,"tabs":[],"active":0}"#,
+    ] {
+        std::fs::write(&file, text)?;
+        assert!(store::open_workspace(Some(&root), "pro", "default").is_err());
+        assert_eq!(std::fs::read_to_string(&file)?, text);
+        assert!(!file.with_extension("damaged").exists());
+    }
+    std::fs::remove_dir_all(root)?;
+    Ok(())
+}

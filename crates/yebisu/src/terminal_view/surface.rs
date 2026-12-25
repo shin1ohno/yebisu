@@ -196,6 +196,7 @@ impl TerminalView {
         let bounds = self.column_bounds();
         // Issue #137 PR 4: a pane drawn between rows after a wheel scroll.
         let slide = self.presentation.slide(std::time::Instant::now());
+        let given = self.given_names();
         let painter = &mut self.painter;
         let names = &mut self.name_bounds;
         names.clear();
@@ -253,7 +254,7 @@ impl TerminalView {
                 if let Some(id) = snapshot.focused_pane_id.as_deref()
                     && chip.editing(id)
                 {
-                    let name = pane_names::name(snapshot, id, 0);
+                    let name = pane_names::given_name(&given, snapshot, id, 0);
                     let at = painter.paint_single_chip(
                         &name,
                         Bounds::new(grid.origin, grid.size),
@@ -272,7 +273,7 @@ impl TerminalView {
                     };
                     let name = match pending {
                         Some((text, _)) => std::borrow::Cow::Owned(text),
-                        None => pane_names::name(snapshot, id, index),
+                        None => pane_names::given_name(&given, snapshot, id, index),
                     };
                     let at = painter.paint_framed_pane(
                         surface,
