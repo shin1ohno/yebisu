@@ -384,7 +384,8 @@ fn a_row_draws_only_what_the_frame_has_left(cx: &mut TestAppContext) {
                 &[1, 2],
                 vec![ok(style("size_full"))],
             ),
-            with(Component::Div, None, &above, clipped.clone()),
+            // Side by side, so that both are in sight.
+            with(Component::HFlex, None, &above, clipped.clone()),
             with(Component::VirtualList, None, &[3], vec![]),
             Node {
                 text_format: Some(yebisu_mod_wire::TextFormat::Markdown),

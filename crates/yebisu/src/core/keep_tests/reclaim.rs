@@ -10,7 +10,7 @@ use crate::{
     terminal_input::destination,
 };
 use gpui::{AppLifecyclePhase, Entity, TestAppContext, VisualTestContext, px, size};
-use sheprd_client::protocol::ClientPaneInputEvent;
+use sheprd_client::protocol::{ClientMouseKind, ClientMousePosition, ClientPaneInputEvent};
 use std::time::{Duration, Instant};
 
 /// The size the Mac gives the terminal.
@@ -134,11 +134,38 @@ impl<'a> Ipad<'a> {
         });
     }
 
-    /// The sizes asked for since the last call.
+    /// What the pointer does over the terminal.
+    fn points(&mut self, kind: ClientMouseKind) {
+        let pane = self.terminal.clone();
+        self.view.update(self.cx, |this, _| {
+            let terminal = &this.terminal;
+            let destination = destination(&terminal.live, terminal.link.generation)
+                .unwrap_or_else(|| panic!("destination"));
+            let event = ClientPaneInputEvent::Mouse {
+                kind,
+                position: ClientMousePosition::Cell { column: 0, row: 0 },
+                geometry: None,
+                modifiers: 0,
+                lines: 1,
+            };
+            let command = crate::core::Command::Wheel {
+                destination,
+                pane,
+                event,
+            };
+            let core = terminal.core.as_ref().unwrap_or_else(|| panic!("core"));
+            core.send(command).unwrap_or_else(|e| panic!("wheel: {e}"));
+        });
+    }
+
+    /// The sizes asked back since the last call: the tab is attached anew with
+    /// the iPad's size, which is then sent once more, as after every attach.
     fn asked(&mut self) -> Vec<(u16, u16)> {
         let sent = self.host.sizes().sent(&self.terminal);
         self.host.sizes().clear();
-        sent.iter().map(|sent| sent.size).collect()
+        let (attached, after): (Vec<_>, Vec<_>) = sent.into_iter().partition(|sent| sent.attach);
+        assert!(after.iter().all(|sent| sent.size == self.ours), "{after:?}");
+        attached.iter().map(|sent| sent.size).collect()
     }
 }
 
@@ -205,4 +232,18 @@ fn a_size_the_core_does_not_give_back_is_asked_for_once(cx: &mut TestAppContext)
     ipad.lifecycle(AppLifecyclePhase::Active);
     ipad.lists(5);
     assert_eq!(ipad.asked(), [ours]);
+}
+
+/// A turn of the wheel is a use of the terminal here, as a key is; a pointer
+/// that only passes over it is none.
+#[gpui::test]
+fn review_14501267525_scrolling_takes_the_size_back_too(cx: &mut TestAppContext) {
+    let mut ipad = Ipad::new(cx);
+    let ours = ipad.ours;
+    ipad.mac_resizes();
+    ipad.points(ClientMouseKind::Moved);
+    ipad.lists(5);
+    assert_eq!(ipad.asked(), [], "the pointer passed over it");
+    ipad.points(ClientMouseKind::ScrollUp);
+    ipad.until("the wheel keeps the Mac's size", |ipad| ipad.size() == ours);
 }

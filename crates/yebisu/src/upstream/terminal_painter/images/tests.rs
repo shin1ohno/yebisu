@@ -337,3 +337,24 @@ fn issue_22_panes_over_the_byte_budget_do_not_take_turns_decoding() {
     }
     assert!((2..6).all(|serial| matches!(cache.lookup(serial, now), Lookup::Ready(_))));
 }
+
+/// A picture this app read itself (Herdr 2) is in no set of the daemon's: the
+/// end of a paint leaves it, or each frame would send its pixels again.
+#[test]
+fn a_picture_this_app_read_stays_until_nothing_shows_it() {
+    let mut cache = ImageCache::default();
+    let now = Instant::now();
+    let image = ReadyImage::new(RgbaImage::new(1, 1), (1, 1));
+    for _ in 0..3 {
+        cache.begin_frame();
+        assert!(cache.begin(now).is_empty());
+        cache.own(&image, now);
+        assert!(cache.release_left(&SurfaceImages::default()).is_empty());
+    }
+    assert_eq!((cache.entries.len(), cache.bytes), (1, 4));
+    for _ in 0..3 {
+        cache.begin_frame();
+    }
+    assert_eq!(cache.begin(now + IDLE).len(), 1, "idle");
+    assert_eq!((cache.entries.len(), cache.bytes), (0, 0));
+}

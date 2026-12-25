@@ -1,6 +1,6 @@
 //! R3 and R5 to R8 drawn with GPUI: element frames inside a 320 x 600 region
 //! at (100, 50), and the event targets taps and keys produce.
-use super::fixtures::{Session, dim, publication, style, with};
+use super::fixtures::{Session, dim, method, publication, style, with};
 use super::*;
 use crate::motion::Motions;
 use gpui::{
@@ -513,4 +513,39 @@ fn issue_512_a_centred_column_builds_the_rows_in_sight(cx: &mut TestAppContext) 
     assert_eq!(frame(cx, short.start).1, 0.);
     assert!(drawn(cx, short.start + 20).is_some());
     assert!(drawn(cx, short.end - 1).is_none());
+}
+
+/// A view that scrolls a part of itself is no taller than the region: its
+/// heading stays, whether or not the rows say how tall they are.
+#[gpui::test]
+fn issue_512_a_view_that_scrolls_a_part_of_itself_keeps_its_heading(cx: &mut TestAppContext) {
+    for rows_say in [true, false] {
+        let rows = (3..103).collect::<Vec<_>>();
+        let named = |name| style(name).unwrap_or_else(|e| panic!("{e}"));
+        let part = vec![named("flex_1"), method(tables::SCROLL_Y, vec![])];
+        let mut nodes = vec![
+            with(Component::VFlex, None, &[1, 2], vec![named("size_full")]),
+            with(Component::Text, Some("Files"), &[], vec![dim("h", 30.)]),
+            with(Component::Div, None, &rows, part),
+        ];
+        nodes.extend(rows.iter().map(|_| {
+            let height = rows_say.then(|| dim("h", 28.));
+            with(
+                Component::Text,
+                Some("row"),
+                &[],
+                height.into_iter().collect(),
+            )
+        }));
+        let scene = publication(1, 1, nodes)
+            .and_then(|publish| Session::new()?.adopt(publish))
+            .unwrap_or_else(|e| panic!("{e}"));
+        let (_view, cx) = scene_host(cx, scene);
+        next_frame(cx);
+        assert_eq!(frame(cx, 2), (0., 30., SLOT_W, SLOT_H - 30.));
+        let first = frame(cx, 3).1;
+        scroll(cx, 100.);
+        assert_eq!(frame(cx, 3).1, first - 100., "the rows scroll");
+        assert_eq!(frame(cx, 1).1, 0., "and the heading does not");
+    }
 }

@@ -15,7 +15,7 @@ use crate::shell::{
     style::{metric, text::BASE},
     text_size,
 };
-use gpui::{IntoElement, Styled, canvas};
+use gpui::{App, Bounds, Pixels, Window};
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 
 /// The region a scene is drawn in, in points.
@@ -94,24 +94,26 @@ impl Scroller {
         self.measured.borrow().whole
     }
 
-    /// A child of text `index` that notes how tall the text is, and draws
-    /// the region again: only then is its whole height known.
-    pub(super) fn measure(&self, index: usize) -> impl IntoElement + use<> {
+    /// Notes how tall each of `drawn` came out, a child's place in its parent
+    /// and the node it is, and draws the region again: only then is its whole
+    /// height known. For the parent, as a child of the node itself would
+    /// change how far one that scrolls goes.
+    pub(super) fn measure(
+        &self,
+        drawn: Vec<(usize, usize)>,
+    ) -> impl Fn(Vec<Bounds<Pixels>>, &mut Window, &mut App) + use<> {
         let measured = self.measured.clone();
-        canvas(
-            move |bounds, window, _| {
-                let texts = &mut measured.borrow_mut().texts;
-                if texts.is_empty() {
-                    window.on_next_frame(|window, _| window.refresh());
+        move |bounds, window, _| {
+            let texts = &mut measured.borrow_mut().texts;
+            if texts.is_empty() {
+                window.on_next_frame(|window, _| window.refresh());
+            }
+            for (place, node) in &drawn {
+                if let Some(bounds) = bounds.get(*place) {
+                    texts.insert(*node, f32::from(bounds.size.height));
                 }
-                texts.insert(index, f32::from(bounds.size.height));
-            },
-            |_, (), _, _| {},
-        )
-        .absolute()
-        .top_0()
-        .left_0()
-        .size_full()
+            }
+        }
     }
 }
 

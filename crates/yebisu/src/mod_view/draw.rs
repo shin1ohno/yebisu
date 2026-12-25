@@ -161,11 +161,17 @@ pub(crate) fn slot(
             view: height.map(|height| (ListView::new(handle, region.height), height)),
         };
         let root = painter.node(scene.root, Room::REGION, Some(0.))?;
+        let unknown = painter.unmeasured(scene.root).map(|root| (0, root));
         // The root fills the region; one that needs more is as tall as it
         // needs, which is what the region scrolls over. While that is being
         // measured it has the region's height, in the last scene's.
         let tall = scroller.whole().filter(|height| *height > region.height);
-        let root = div().size_full().child(root);
+        let root = div()
+            .when_some(unknown, |place, root| {
+                place.on_children_prepainted(scroller.measure(vec![root]))
+            })
+            .size_full()
+            .child(root);
         Some(match (tall, height) {
             (None, _) => root,
             (Some(tall), Some(_)) => root.flex_none().h(px(tall)),
@@ -282,6 +288,14 @@ impl Room {
     }
 }
 
+/// What is drawn in a node.
+#[derive(Default)]
+struct Children {
+    drawn: Vec<AnyElement>,
+    /// The places in `drawn` of the nodes whose height is not known yet.
+    unknown: Vec<(usize, usize)>,
+}
+
 /// Draws one frame. Its clones draw the rows of lists, once their place is
 /// known.
 #[derive(Clone)]
@@ -329,7 +343,7 @@ impl Painter {
             return self.moving(index, node, room, top);
         }
         let children = self.children(index, node, room, top);
-        let element = self.element(index, node, room, children, top);
+        let element = self.element(index, node, room, children);
         let element = match self.ms {
             Some(ms) => looped(element, node, ms, (0., 0.)),
             None => element,
@@ -353,7 +367,7 @@ impl Painter {
             ..self.clone()
         };
         let children = still.children(index, node, room, top);
-        let element = still.element(index, node, room, children, top);
+        let element = still.element(index, node, room, children);
         let key = self.key("node", index);
         let looping = Looping {
             painter: Self {
@@ -388,7 +402,7 @@ impl Painter {
             ..Room::REGION
         };
         let children = painter.children(index, node, room, None);
-        Some((node, painter.element(index, node, room, children, None)))
+        Some((node, painter.element(index, node, room, children)))
     }
 
     /// The name of what moves at node `index`, the same over the publications
@@ -403,33 +417,43 @@ impl Painter {
         .into()
     }
 
+    /// The node drawn for `index` whose height only this frame can tell.
+    fn unmeasured(&self, index: usize) -> Option<usize> {
+        let node = self.scene.node(index)?;
+        if node.kind == Kind::HoverCard {
+            return self.unmeasured(node.trigger?);
+        }
+        (is_measured(node) && self.height(index).is_none()).then_some(index)
+    }
+
     fn height(&self, index: usize) -> Option<f32> {
         self.heights.get(index).copied().flatten()
     }
 
     /// What is drawn in node `index`, whose top is at `top`. A stack builds
     /// only those in sight, with empty boxes for the others.
-    fn children(
-        &self,
-        index: usize,
-        node: &SceneNode,
-        room: Room,
-        top: Option<f32>,
-    ) -> Vec<AnyElement> {
+    fn children(&self, index: usize, node: &SceneNode, room: Room, top: Option<f32>) -> Children {
         // A placeholder stands for all that is in it, and a list draws the
         // rows on the screen itself.
         if matches!(node.kind, Kind::Unknown(_)) || node.list.is_some() {
-            return Vec::new();
+            return Children::default();
         }
         let room = room.inside(node);
-        // What scrolls by itself is not where the region has it.
-        let top = top.filter(|_| !node.style.scroll_y);
+        // What scrolls by itself is not where the region has it, and the
+        // nodes beside a text have no heights of their own here.
+        let top = top.filter(|_| !node.style.scroll_y && !is_measured(node));
         let top = top.map(|top| top + node.style.padding);
         let view = self.view.filter(|_| self.is_stack(node));
         if let Some(((view, length), top)) = view.zip(top) {
-            return self.in_sight(node, room, (view, length), top);
+            return Children {
+                drawn: self.in_sight(node, room, (view, length), top),
+                unknown: Vec::new(),
+            };
         }
-        let mut children = Vec::with_capacity(node.children.len());
+        let mut children = Children {
+            drawn: Vec::with_capacity(node.children.len()),
+            unknown: Vec::new(),
+        };
         // A centred row's child is lower by half of what it leaves free.
         let inner = self
             .height(index)
@@ -438,7 +462,13 @@ impl Painter {
         for &child in &node.children {
             let below = inner.zip(self.height(child));
             let below = below.map_or(0., |(inner, child)| (inner - child) / 2.);
-            children.extend(self.node(child, room, top.map(|top| top + below)));
+            let Some(element) = self.node(child, room, top.map(|top| top + below)) else {
+                continue;
+            };
+            let unknown = top.and_then(|_| self.unmeasured(child));
+            let place = children.drawn.len();
+            children.unknown.extend(unknown.map(|node| (place, node)));
+            children.drawn.push(element);
         }
         children
     }
@@ -446,8 +476,11 @@ impl Painter {
     /// Whether the children of `node` stand one below the other, each where
     /// the heights of those before it say.
     fn is_stack(&self, node: &SceneNode) -> bool {
-        let floats = |child: &usize| self.scene.node(*child).is_some_and(|it| it.style.absolute);
-        node.kind != Kind::Row && !node.children.iter().any(floats)
+        let placed = |&child: &usize| {
+            let node = self.scene.node(child);
+            self.height(child).is_some() && node.is_some_and(|node| !node.style.absolute)
+        };
+        node.kind != Kind::Row && node.children.iter().all(placed)
     }
 
     fn in_sight(
@@ -484,12 +517,16 @@ impl Painter {
         index: usize,
         node: &SceneNode,
         room: Room,
-        children: Vec<AnyElement>,
-        top: Option<f32>,
+        children: Children,
     ) -> Stateful<Div> {
         #[cfg(test)]
         BUILT.with(|built| built.set(built.get() + 1));
+        // A node with unknown ones holds nothing else, so they come first.
+        let Children { drawn, unknown } = children;
         let mut element = div()
+            .when(!unknown.is_empty(), |element| {
+                element.on_children_prepainted(self.scroller.measure(unknown))
+            })
             .id(("mod-node", index))
             .debug_selector(move || format!("mod-node-{index}"));
         element = match node.kind {
@@ -519,11 +556,8 @@ impl Painter {
         }
         element = match &node.list {
             Some(list) => list::rows(element, index, node, list, room, self),
-            None => element.children(children),
+            None => element.children(drawn),
         };
-        if top.is_some() && is_measured(node) && self.height(index).is_none() {
-            element = element.child(self.scroller.measure(index));
-        }
         // The size and lines a runner hears of are those of its place.
         if self.ms.is_none() {
             element = measure::node(element, index, node, &self.route);
