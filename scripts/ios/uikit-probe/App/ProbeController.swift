@@ -22,6 +22,9 @@ final class ProbeController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .systemBackground
+        let pad = TapPad(frame: CGRect(x: 40, y: 320, width: 800, height: 120))
+        pad.touched = { [weak self] in self?.fire("touch") }
+        view.addSubview(pad)
         UIApplicationLanguage.launched = true
     }
 
@@ -71,6 +74,8 @@ final class ProbeController: UIViewController {
             // Keys that come meanwhile wait in the system, so that several are pending at once.
             let seconds = (command["ms"] as? Double ?? 0) / 1000
             DispatchQueue.main.async { Thread.sleep(forTimeInterval: seconds) }
+        case "trace":
+            recorder.traceLoop = true
         case "queries":
             recorder.logQueries = command["on"] as? Bool ?? false
         case "modes":
@@ -154,6 +159,8 @@ final class ProbeController: UIViewController {
             case "nothing": told(current, how) {}
             case "drain": drain(current, how)
             case "place": told(current, how) { self.nextPlace(current) }
+            case "empty": told(current, how) { self.nextPlace(current, text: "") }
+            case "stall": Thread.sleep(forTimeInterval: (Double(how) ?? 0) / 1000)
             case "leave":
                 // The core's own order: drain, hand everything over, change the place and tell.
                 drain(current)

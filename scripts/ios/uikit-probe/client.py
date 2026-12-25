@@ -13,7 +13,7 @@ import time
 APP_PORT = 47001
 TYPER_PORT = 47002
 # USB HID keyboard usages.
-NAMED = {"return": 40, "escape": 41, "delete": 42, "tab": 43, "space": 44, "caps": 57,
+NAMED = {"return": 40, "escape": 41, "delete": 42, "tab": 43, "space": 44, "caps": 57, "f1": 58,
          "right": 79, "left": 80, "down": 81, "up": 82}
 PUNCTUATION = {"-": 45, "=": 46, "[": 47, "]": 48, "\\": 49, ";": 51, "'": 52, "`": 53, ",": 54, ".": 55, "/": 56}
 MODIFIERS = {"control": 224, "shift": 225, "option": 226, "command": 227}

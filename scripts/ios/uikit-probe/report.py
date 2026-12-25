@@ -67,7 +67,8 @@ def detail(line):
     if event == "marker":
         return f"{line['kind']} of {line['of']}"
     return " ".join(f"{name}={line[name]}" for name in ("action", "note", "result", "mode", "characters", "input",
-                                                       "leaving", "visible") if name in line)
+                                                       "leaving", "visible", "activity", "timestamp")
+                    if name in line)
 
 
 def evidence(block):
@@ -90,7 +91,7 @@ def block_text(name, block, markers):
     language = None
     for line in block[start:]:
         event = line["event"]
-        if event in QUIET or (event == "marker" and not markers):
+        if event in QUIET or (event in ("marker", "loop") and not markers):
             continue
         if event == "note":
             turn, clock = line["turn"], line["t"]
