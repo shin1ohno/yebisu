@@ -166,9 +166,10 @@ fn issue_227_a_git_outside_the_ssh_path_still_names_the_space() -> std::io::Resu
 fn issue_857_names_come_in_parts_and_a_failure_is_retried() {
     use std::{
         cell::RefCell,
+        collections::BTreeSet,
         time::{Duration, Instant},
     };
-    let folders = (0..60).map(|n| format!("/w/{n}")).collect::<Vec<_>>();
+    let folders = (0..60).map(|n| format!("/w/{n}")).collect::<BTreeSet<_>>();
     let start = Instant::now();
     let asked = RefCell::new(Vec::new());
     let mut names = super::super::names::Names::default();
@@ -177,13 +178,12 @@ fn issue_857_names_come_in_parts_and_a_failure_is_retried() {
         let named = chunk.iter().map(|f| (f.clone(), format!("n{f}")));
         Some(named.collect::<BTreeMap<_, _>>())
     };
-    names.want(folders.clone());
-    names.step(start, answer);
+    names.step(&folders, start, answer);
     assert!(!names.known().is_empty() && names.known().len() < 60);
     let known = names.known().clone();
-    names.step(start, |_| None);
+    names.step(&folders, start, |_| None::<BTreeMap<_, _>>);
     assert_eq!(*names.known(), known, "a failure forgets nothing");
-    names.step(start, answer);
+    names.step(&folders, start, answer);
     assert_eq!(
         asked.borrow().len(),
         1,
@@ -191,11 +191,11 @@ fn issue_857_names_come_in_parts_and_a_failure_is_retried() {
     );
     let later = start + Duration::from_secs(60);
     for _ in 0..5 {
-        names.step(later, answer);
+        names.step(&folders, later, answer);
     }
     assert_eq!(names.known().len(), 60);
     assert_eq!(asked.borrow().iter().sum::<usize>(), 60, "each one once");
     // A space that went takes its name along.
-    names.want(vec!["/w/1".to_owned()]);
+    names.step(&BTreeSet::from(["/w/1".to_owned()]), later, answer);
     assert_eq!(names.known().len(), 1);
 }

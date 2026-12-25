@@ -39,6 +39,7 @@ pub(super) fn space(id: &str, name: &str, tabs: Vec<TabInfo>) -> DocSpace {
         name: name.into(),
         auto_name: false,
         folder: String::new(),
+        tree: None,
         tabs,
         busy: Vec::new(),
     }

@@ -222,6 +222,7 @@ fn offline_doc_projection_preserves_document_rows() {
                 name: "First".into(),
                 auto_name: true,
                 folder: String::new(),
+                tree: None,
                 tabs: Vec::new(),
                 busy: Vec::new(),
             },
@@ -230,6 +231,7 @@ fn offline_doc_projection_preserves_document_rows() {
                 name: "Second".into(),
                 auto_name: false,
                 folder: String::new(),
+                tree: None,
                 tabs: Vec::new(),
                 busy: Vec::new(),
             },
@@ -668,6 +670,7 @@ fn offline_doc_cached_space(id: &str, local: usize) -> crate::core::SessionInfo 
         name: "Document".into(),
         auto_name: false,
         folder: String::new(),
+        tree: None,
         tabs: Vec::new(),
         busy: Vec::new(),
     };

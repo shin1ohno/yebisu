@@ -195,6 +195,7 @@ fn mailbox_hands_each_change_once() {
         live: Vec::new(),
         busy: Vec::new(),
         names: BTreeMap::new(),
+        trees: Default::default(),
         stats: WriteStats::default(),
     };
     let mut seen = 0;
@@ -265,7 +266,8 @@ fn issue_2147_a_return_asks_the_host_once_for_all_folders() {
                 folders
                     .iter()
                     .map(|folder| (folder.clone(), format!("top of {folder}")))
-                    .collect(),
+                    .collect::<BTreeMap<_, _>>()
+                    .into(),
             )
         });
         let (backend, _) = host
@@ -294,7 +296,7 @@ fn issue_2147_a_return_asks_the_host_once_for_all_folders() {
             _reader: reader,
         };
         let first = running
-            .next(BOUND, |snapshot| snapshot.names.len() == 26)
+            .next(BOUND, |snapshot| snapshot.names.len() == 27)
             .unwrap_or_else(|| panic!("no names on connection {connection}"));
         for change in 1..=3_u64 {
             running
@@ -312,7 +314,10 @@ fn issue_2147_a_return_asks_the_host_once_for_all_folders() {
             .unwrap_or_else(|e| panic!("asks: {e}"))
             .clone();
         assert_eq!(asked.len(), connection, "one question per connection");
-        assert!(asked.iter().all(|asked| *asked == folders));
+        // The named one's repository is asked for with them.
+        let mut all = folders.clone();
+        all.insert(0, "/src/named".into());
+        assert!(asked.iter().all(|asked| *asked == all));
     }
     assert!(!asks.overlapped.load(Ordering::Acquire));
 }

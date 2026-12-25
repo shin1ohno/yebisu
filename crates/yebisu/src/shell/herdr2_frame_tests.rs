@@ -41,6 +41,8 @@ mod sidebar;
 mod status;
 #[path = "herdr2_frame_tests/wave1.rs"]
 mod wave1;
+#[path = "herdr2_frame_tests/worktrees.rs"]
+mod worktrees;
 
 /// A raw status as herdr-core sends it; `None` is a terminal whose program
 /// reported nothing.

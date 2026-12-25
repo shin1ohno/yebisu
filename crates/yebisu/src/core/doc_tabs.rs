@@ -42,6 +42,7 @@ enum Taken {
         live: HashSet<String>,
         busy: HashSet<String>,
         names: BTreeMap<String, String>,
+        trees: BTreeMap<String, names::Tree>,
     },
     Unreadable,
 }
@@ -87,6 +88,7 @@ impl DocTabs {
                 live: snapshot.live.into_iter().collect(),
                 busy: snapshot.busy.into_iter().collect(),
                 names: snapshot.names,
+                trees: snapshot.trees,
             }),
             Read::Unreadable => Some(Taken::Unreadable),
             // A failed read keeps what is drawn (writes are D4's to refuse).
@@ -597,12 +599,16 @@ impl DocTabs {
         let state = match self.taken.as_ref()? {
             Taken::Unreadable => DocRows::Unreadable,
             Taken::Readable {
-                view, names, busy, ..
+                view,
+                names,
+                trees,
+                busy,
+                ..
             } => DocRows::Readable(
                 view.spaces
                     .iter()
                     .filter(|space| !space.id.is_empty())
-                    .map(|space| doc_space(space, names, busy))
+                    .map(|space| doc_space(space, (names, trees), busy))
                     .collect(),
             ),
         };
@@ -943,7 +949,7 @@ fn tab_name(name: &str, index: usize) -> String {
 
 fn doc_space(
     space: &SpaceView,
-    names: &BTreeMap<String, String>,
+    (names, trees): (&BTreeMap<String, String>, &BTreeMap<String, names::Tree>),
     busy: &HashSet<String>,
 ) -> DocSpace {
     let name = one_line(&space.name);
@@ -957,6 +963,7 @@ fn doc_space(
         },
         auto_name,
         folder: space.folder.clone(),
+        tree: trees.get(&space.folder).cloned(),
         tabs: space
             .tabs
             .iter()

@@ -25,7 +25,7 @@ use super::{
     ended_spaces::{self, Listing, Tracker},
     herdr_doc::{self, Applied, Intent, View, WriteCheck},
 };
-use crate::live::Live;
+use crate::{live::Live, shell::herdr2_frame::names::Tree};
 use serde_json::Value;
 use sheprd_core_client::{CoreBackend, Error as CoreError, event::Notice, wire::TerminalState};
 use std::{
@@ -81,6 +81,8 @@ pub(crate) struct DocSnapshot {
     pub(crate) busy: Vec<String>,
     /// Automatic space names by folder (owner decision 9).
     pub(crate) names: BTreeMap<String, String>,
+    /// The repositories of the spaces' folders (`names`).
+    pub(crate) trees: BTreeMap<String, Tree>,
     pub(crate) stats: WriteStats,
 }
 
@@ -195,6 +197,9 @@ impl DocMailbox {
 pub(crate) enum DocSource {
     /// `doc.get` and `events.subscribe` on the session's connection.
     Core,
+    /// `Core`, with a test's own answers about folders.
+    #[cfg(test)]
+    CoreAsking(names::Namer),
     /// No reads: transcript-exact tests keep their wire traffic as written.
     #[cfg(test)]
     Off,
@@ -262,7 +267,7 @@ impl DocSync {
         Self::start_naming(plan, (backend, host), mailbox, inbox, control, namer)
     }
 
-    /// `start` with the way unnamed spaces' folders get their names.
+    /// `start` with the way the spaces' folders get their names.
     fn start_naming(
         plan: DocPlan,
         (backend, host): (&CoreBackend, &str),
@@ -275,11 +280,19 @@ impl DocSync {
             stop: session_stop,
             writes_ready,
         } = control.into();
-        match plan.source {
-            DocSource::Core => {}
+        let namer = match plan.source {
+            DocSource::Core => namer,
+            #[cfg(test)]
+            DocSource::CoreAsking(namer) => Some(namer),
             #[cfg(test)]
             DocSource::Off => return Ok(None),
-        }
+        };
+        // Without it the rows keep their folders' own names.
+        let folders = namer.and_then(|namer| {
+            names::FolderWatch::start(host, namer)
+                .inspect_err(|error| tracing::warn!(%error, "Herdr 2 folder names"))
+                .ok()
+        });
         let (writer, writes) = mpsc::sync_channel(WRITE_QUEUE);
         let boot = format!(
             "{}#{}",
@@ -295,9 +308,7 @@ impl DocSync {
             doc: None,
             live: Vec::new(),
             busy: Vec::new(),
-            names: Default::default(),
-            asked: names::Asked::default(),
-            namer,
+            folders,
             period: plan.period,
             stats: WriteStats::default(),
             reported: None,
@@ -326,6 +337,10 @@ impl DocSync {
                 let mut last_read: Option<Instant> = None;
                 while !stopped() {
                     let mut due = last_read.is_none_or(|at| at.elapsed() >= reader.period);
+                    due |= reader
+                        .folders
+                        .as_ref()
+                        .is_some_and(names::FolderWatch::news);
                     if due && events.is_none() {
                         events = reader.backend.core().subscribe().ok();
                     }
@@ -405,10 +420,8 @@ struct Reader {
     doc: Option<(Value, u64)>,
     live: Vec<String>,
     busy: Vec<String>,
-    names: crate::shell::herdr2_frame::names::Names,
-    asked: names::Asked,
-    /// `None` where there is no host to ask.
-    namer: Option<names::Namer>,
+    /// The names of the spaces' folders, asked for on a thread of its own.
+    folders: Option<names::FolderWatch>,
     period: Duration,
     stats: WriteStats,
     /// The diagnostics code of the last read's result, recorded on change.
@@ -506,14 +519,18 @@ impl Reader {
             }
         };
         if let Read::Readable(view) = &read {
-            self.name_spaces(view, stopped);
+            self.watch_folders(view);
         }
+        let (names, trees) = (self.folders.as_ref())
+            .map(names::FolderWatch::known)
+            .unwrap_or_default();
         let snapshot = DocSnapshot {
             version: self.held.unwrap_or_default(),
             read,
             live: self.live.clone(),
             busy: self.busy.clone(),
-            names: self.names.known().clone(),
+            names,
+            trees,
             stats: self.stats.clone(),
         };
         if self.mailbox.publish(snapshot)
@@ -523,19 +540,12 @@ impl Reader {
         }
     }
 
-    /// Asks the host for the automatic names of the folders `Asked::next`
-    /// gives, some at each poll. One request at a time: it runs on this
-    /// reader's thread.
-    fn name_spaces(&mut self, view: &View, stopped: &impl Fn() -> bool) {
-        let Some(namer) = &self.namer else {
-            return;
-        };
-        let now = Instant::now();
-        if let Some(folders) = self.asked.next(view, now, self.period) {
-            self.names.want(folders);
+    /// The folders whose names and repositories the rows need; the answers
+    /// come with a later read (`FolderWatch::news`).
+    fn watch_folders(&self, view: &View) {
+        if let Some(watch) = &self.folders {
+            watch.want(names::folders_of(view));
         }
-        self.names
-            .step(now, |folders| namer(&self.host, folders, stopped));
     }
 }
 

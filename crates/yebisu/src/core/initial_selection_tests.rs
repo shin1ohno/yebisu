@@ -18,6 +18,7 @@ fn document(read: Read) -> (DocTabs, Workspace) {
             live: vec!["t1".into(), "t2".into(), "t30".into()],
             busy: Vec::new(),
             names: Default::default(),
+            trees: Default::default(),
             stats: Default::default(),
         },
         &mut workspace,

@@ -34,7 +34,7 @@ pub(crate) mod steps;
 pub(crate) mod target;
 pub(crate) mod terminals;
 pub(crate) mod view;
-mod worktrees;
+pub(crate) mod worktrees;
 
 /// AGENTS row height in points (SidebarSpec 5).
 pub(crate) const AGENT_ROW_HEIGHT: f32 = 44.;

@@ -5,7 +5,7 @@ use super::{
 };
 use crate::{
     core::{
-        DocRows, SessionInfo,
+        DocRows, DocSpace, SessionInfo,
         kin::{Fact, Facts, SessionFacts},
         other_machine,
     },
@@ -17,6 +17,7 @@ use crate::{
             model::{AgentLine, HostEntry, HostLink, SpaceEntry, SpaceInput, space_entry},
             notes::Notes,
             terminals::{self, HostTerminal},
+            worktrees,
         },
         sidebar_status::SidebarStatus,
     },
@@ -305,11 +306,12 @@ fn project_spaces(current: &str, catalog: &[SessionInfo], lines: &[AgentLine]) -
 }
 
 /// The `default` session's rows when it read the document (Design F): one
-/// per document space in its order, then the iPad-only tabs as `default`
+/// per document space in its order (a linked worktree's under its
+/// repository's), then the iPad-only tabs as `default`
 /// while there are any. An unreadable document is one `default` row.
 fn doc_rows<'a>(
     entry: &SessionInfo,
-    doc: &crate::core::DocCatalog,
+    doc: &'a crate::core::DocCatalog,
     agents_in: &impl Fn(&str) -> &'a [AgentRow],
     current: bool,
 ) -> Vec<SpaceEntry> {
@@ -331,12 +333,16 @@ fn doc_rows<'a>(
     let DocRows::Readable(spaces) = &doc.state else {
         return vec![local(entry.tabs.len(), UNREADABLE)];
     };
-    let mut rows = spaces
-        .iter()
-        .map(|space| {
+    let tree = |space: &'a DocSpace| {
+        let tree = space.tree.as_ref()?;
+        Some((tree.repository.as_str(), tree.linked))
+    };
+    let mut rows = worktrees::ordered(spaces, tree)
+        .into_iter()
+        .map(|(space, nested)| {
             let id = space_identity(&space.id);
             let agents = agents_in(&id);
-            space_entry(
+            let mut row = space_entry(
                 HerdrKind::Herdr2,
                 SpaceInput {
                     id,
@@ -346,7 +352,9 @@ fn doc_rows<'a>(
                     current: current && doc.selected.as_deref() == Some(space.id.as_str()),
                 },
                 agents,
-            )
+            );
+            row.nested = nested;
+            row
         })
         .collect::<Vec<_>>();
     if !doc.local.is_empty() {

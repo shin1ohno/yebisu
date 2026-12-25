@@ -310,6 +310,7 @@ fn issue_1899_new_tab_with_no_space_open_starts_a_shared_space_on_herdr2() {
         name: "Build".into(),
         auto_name: false,
         folder: String::new(),
+        tree: None,
         tabs: Vec::new(),
         busy: Vec::new(),
     }]));

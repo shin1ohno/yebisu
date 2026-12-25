@@ -95,6 +95,7 @@ fn issue_2125_the_tabs_own_name_comes_first() {
             name: "feat-some-long-branch-name".into(),
             auto_name: false,
             folder: String::new(),
+            tree: None,
             tabs: vec![tab],
             busy: Vec::new(),
         };

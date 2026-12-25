@@ -480,7 +480,10 @@ pub(crate) fn snapshot_content(
     };
     let mut spaces = Vec::new();
     let mut lines = Vec::new();
-    for (space, nested) in super::worktrees::ordered(&snapshot.workspaces) {
+    for (space, nested) in super::worktrees::ordered(&snapshot.workspaces, |space| {
+        let tree = space.worktree.as_ref()?;
+        Some((tree.key.as_str(), tree.is_linked_worktree))
+    }) {
         let name = space_name(space.number, &space.label);
         let rows = snapshot
             .agents

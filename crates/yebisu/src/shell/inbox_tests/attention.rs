@@ -114,6 +114,40 @@ fn issue_1780_a_bell_of_a_working_agent_asks_for_the_person(cx: &mut TestAppCont
     end_herdr2(&view, cx, &root);
 }
 
+/// Rings the bell of `t2`; whether a banner is drawn at the same tick.
+fn rings(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> bool {
+    view.update(cx, |this, cx| {
+        let core = this.terminal.core.as_ref();
+        core.unwrap_or_else(|| panic!("core")).ring_for_test("t2");
+        this.poll_inbox(cx);
+    });
+    cx.run_until_parked();
+    cx.debug_bounds(FIRST).is_some()
+}
+
+/// Mute Alerts holds for a bell; the delay of "Needs you" does not, because
+/// no later look can tell whether a bell still waits.
+#[gpui::test]
+fn issue_1780_a_muted_agents_bell_is_silent_and_a_delay_holds_no_bell(cx: &mut TestAppContext) {
+    use crate::shell::sidebar::tests::agent_menu::{H2_ROW, Input, send};
+    let (view, _receipts, root, cx) = herdr2(cx, "bell-mute");
+    toast(&view, cx);
+    view.update(cx, |this, _| this.notifications.policy.blocked_delay = 30);
+    lists(&view, cx, working("working", Value::Null));
+    let toggle = |view: &Entity<Smoke>, cx: &mut VisualTestContext| {
+        send(cx, H2_ROW, Input::Secondary);
+        tap(cx, "sidebar-agent-mute");
+        tick(view, cx);
+    };
+    toggle(&view, cx);
+    assert!(!rings(&view, cx), "muted");
+    toggle(&view, cx);
+    let later = std::time::Duration::from_secs(6);
+    cx.executor().advance_clock(later);
+    assert!(rings(&view, cx), "told at once");
+    end_herdr2(&view, cx, &root);
+}
+
 #[gpui::test]
 fn issue_1772_the_banner_names_the_agent_and_not_the_tab_number(cx: &mut TestAppContext) {
     let (view, cx) = window(cx, 1200.);

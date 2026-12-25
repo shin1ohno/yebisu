@@ -38,6 +38,7 @@ fn snapshot(value: &Value, live: &[&str]) -> DocSnapshot {
         live: live.iter().map(|t| (*t).to_owned()).collect(),
         busy: Vec::new(),
         names: BTreeMap::new(),
+        trees: Default::default(),
         stats: Default::default(),
     }
 }

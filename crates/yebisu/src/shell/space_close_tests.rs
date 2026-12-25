@@ -171,6 +171,7 @@ fn doc_space(tabs: usize, busy: &[&str]) -> DocSpace {
         name: "Build".into(),
         auto_name: false,
         folder: "/src".into(),
+        tree: None,
         tabs: (0..tabs)
             .map(|i| TabInfo {
                 id: format!("tb{i}"),
