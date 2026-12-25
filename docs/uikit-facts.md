@@ -10,11 +10,15 @@ Every fact names its evidence: a recording in `scripts/ios/uikit-probe/recording
 |---|---|---|
 | R1 hid, R1 touch | `51566022690-hid`, `51566022690-touch` | 51566022690, commit 5b80f93, 171 scenarios |
 | R2 hangul, R2 cures, R2 drains, R2 terminal, R2 touch | `51573921730-hid-hangul`, `-hid-cures-ja_cures-pinyin_cures-zhuyin`, `-hid-drains_keys_repeat_commands`, `-hid-terminal_swaps-en`, `-touch-hangul` | 51573921730, commit 6db04c7, 201 scenarios |
+| R3 syllable, R3 ko, R3 pinyin, R3 touch, R3 touch-syllable, R3 typekey | `51584888838-hid-syllable_long_soft-drains`, `-hid-changes-ko_places-ko`, `-hid-changes-pinyin_places-pinyin`, `-touch`, `-touch-syllable`, `-typekey` | 51584888838, commit 3554eeb, 205 scenarios |
+| R3 sw-ja, R3 sw-ko, R3 sw-pinyin | `51584888838-switched-ja_JP-Romaji`, `-switched-ko_KR`, `-switched-zh_Hans-Pinyin`: the source was chosen by Control-Space, as a person does | the same run |
 
 `hid` means hardware key events sent through CoreSimulator, key-down and key-up separate; `touch` means the software
 keyboard. The view keeps its whole text unless a fact says otherwise. **Simulator only**: nothing here is about a
 Magic Keyboard, and times are those of a shared CI machine. On that machine some keys stayed down long enough to
 repeat; scenarios where that happened are not used as evidence for the text they produced.
+
+Numbers stay: a fact that a later run changed keeps its number and says **Corrected**.
 
 ## When the text of a press arrives
 
@@ -23,27 +27,30 @@ repeat; scenarios where that happened are not used as evidence for the text they
 | F1 | Text of a plain key does NOT come inside its own `pressesBegan`. It comes in a later run loop turn from a source0: UIKit's `UIKeyboardTaskQueue`, by `performSelector:onMainThread`, not from the main queue. | R1 hid, all scenarios: 1001 presses, 918 with text, 839 outside the press. E1.keys #30-49 |
 | F2 | It comes AFTER a `DispatchQueue.main.async` block queued in `pressesBegan`: all 839. 800 of them also after a second main-queue hop AND `perform(afterDelay: 0)`. No fixed number of hops is safe. | R1 hid; E1.keys #33-36 |
 | F3 | Delay from the press: median 13 ms, 95% under 79 ms, longest 440 ms (first key after launch). | R1 hid, 918 presses |
-| F4 | Text can come after the release and its markers: 8 of 918 presses. | R1 hid E2.zhuyin.return, E1.consume-then-ja #642-654 |
+| F4 | Text can come after the release and its markers: 8 of 918 presses. XCUITest's `typeKey` releases at once: there 23 of 47 texts came after the release. | R1 hid E2.zhuyin.return, E1.consume-then-ja #642-654; R3 typekey |
 | F5 | Synchronous, inside `pressesBegan`: Return and Escape that end a Japanese, Pinyin or Zhuyin composition (64 of 64, 7 of 7); Space in Japanese and Pinyin compositions (11 of 11); arrows, when they do anything; a first dead key. NOT: Space in Zhuyin (6 of 7 later), Delete (never), keys after a dead key. | R1 hid E2.ja.return #1586-1590; E3.dead.fr #13192-13194; E2.zhuyin.space-return #17271 |
 | F6 | When keys come faster than their text, the text of an EARLIER key can come inside `pressesBegan` or `pressesEnded` of a later one. Text belongs to the oldest press still without text. | R2 drains E14.ko.key1.async #902-914; R2 hangul E12.ko.nothing.ends-pending #13414-13433 |
 
 ## Draining and telling UIKit
 
-`tell` is `inputDelegate.textWillChange` then `textDidChange`; `drain` is a `tell` without a change.
+`tell` is `inputDelegate.textWillChange` then `textDidChange`; `drain` is a `tell` without a change. *Idle* means that
+no key is pending.
 
 | # | Fact | Evidence |
 |---|---|---|
 | F7 | `textWillChange` delivers the text of every pending key synchronously, before it returns (`selectionWillChange` > `prepareForSelectionChange` > `UIKeyboardTaskQueue waitUntilAllTasksAreFinished`). So does `resignFirstResponder`. | R1 hid E4.ja.clear.text.pressBegan.after.inline #7241 (stack); R1 hid E7 5 of 5 |
 | F8 | One drain delivers 1 to 4 pending keys in the order typed, 24 of 24. A key pressed right after it is neither lost nor doubled. | R2 drains E14.*, for example E14.ja.key3.async #499-622 |
 | F9 | A `tell` with NO key pending ends the composition: no callback, no commit. It does so even when nothing changed. The document still has its marked text, and the next key's `setMarkedText` REPLACES it: that text is lost unless the app kept it. | R1 hid E4.ja.nothing.text.later #5426-5435; E4.ja.clear.*, E7.ja.place.text.later |
-| F10 | In Korean every `tell` ends the open syllable, with or without a pending key: a drain between two jamo gives `ㅎㅏㄴ그라` or `하ㄴ그라` for 한그라. **A drain is only for ending a composition.** | R2 drains E14.ko.key1.async #885-976, E14.ko.key2.inline #1254-1383 |
+| F10 | **Corrected.** In Korean a `tell` closes the open syllable if the text before the cursor changed, or if a key was pending: a drain between two jamo gave `ㅎㅏㄴ그라` or `하ㄴ그라` for 한그라. An IDLE `tell` with the text unchanged does NOT close it: the next jamo still rewrites the syllable. | closes: R2 drains E14.ko.key1.async #885-976, E14.ko.key2.inline #1254-1383; stays open: R3 ko E4.ko.nothing.text.later #6-154, R3 syllable E15.ko.text.idle #10185-10337, E15.ko.text.mid #10338-10489 |
 | F11 | NOT told: UIKit goes on and marks the WHOLE old composition again in the new text at the next key. | R1 hid E4.ja.clear.silent.later #5557-5581; E7.ja.place.later #7512-7536 |
-| F12 | A single `tell` around the change while a key IS pending does not end the composition (6 of 6; ja, pinyin, zhuyin). The pending text goes to the old document, and then the old word is marked in the NEW one, by a candidate refresh about 0.45 s later or by the next key. | R2 cures E13.ja.place.text.inline #6-132; R1 hid E7.ja.place.text.pressBegan.after.* |
+| F12 | A single `tell` around the change while a key IS pending does not end the composition: 10 of 10 in Japanese, Pinyin and Zhuyin. The pending text goes to the old document, and then the old word is marked in the NEW one, by a candidate refresh about 0.45 s later or by the next key. Korean is different: there it closes the syllable, 4 of 4. | R2 cures E13.ja.place.text.inline #6-132; R1 hid E7.ja.place.text.pressBegan.after.*; R3 pinyin E4.pinyin.clear.text.pressBegan.after.inline; Korean: R3 ko E7.ko.place.text.pressBegan.after.inline #4539-4687, E4.ko.clear.text.pressBegan.after.inline #2089-2236 |
 | F13 | These end it, 6 of 6 each: drain, then change and tell in the same block; the same one main-queue hop later; drain and change, tell one hop later; tell with the change, tell again one hop later; `resignFirstResponder` before the change (this one commits into the old document). | R2 cures E13.*.place.twice, .hop, .hopTell, .again, resignPlace; E13.ja.place.twice.inline #264-395 |
 | F14 | Waiting 500 ms before the last `tell` is wrong: the old word was marked in the new document in 3 of 6. | R2 cures E13.ja.place.waitTell.async #1180-1311 |
 | F15 | Telling once in `pressesBegan` before `super` works only if nothing is pending: with earlier keys pending the composition survived 5 of 5. Drain first, then change and tell: ended 6 of 6. | R2 cures E13.*.before-super.*; E13.ja.place.text.before-super.key5 #2228-2351 |
 | F16 | UIKit repeats `setMarkedText` with unchanged text about 430 ms after a Japanese key (candidate refresh), without any key. | R1 hid, 312 times, stack `generateCandidatesAsynchronously...` |
 | F17 | Plain English after a place change goes to the document that is current when the text arrives. | R1 hid E7.en.place.pressBegan.after.* (`p2:bcd`), E7.en.place.text.pressBegan.after.* (`p2:cd`) |
+| F45 | A pair `selectionWillChange`, `selectionDidChange` WITHOUT a change drains and does not end a Japanese or Pinyin composition (idle, between keys, keys pending: 6 of 6). A change with a proper `tell` afterwards still ends it (2 of 2). In Korean it closes the syllable (3 of 3). Zhuyin is not recorded. | R3 syllable E15.ja.selection.idle #13164-13310, E15.pinyin.selection.idle #15482-15621, E15.ko.selection.mid #10937-11082 |
+| F46 | **Never send half a pair.** `textWillChange` or `selectionWillChange` alone drains and seems harmless, but afterwards even drain, change and tell does not end the composition: the old word moved into the new document, 4 of 4 in Japanese and Pinyin, and in Korean after `textWillChange`. | R3 syllable E15.ja.willText.then-place #14182-14333, E15.pinyin.willText.then-place #16458-16601, E15.ko.willText.then-place #11830-11985, E15.ja.willSelection.then-place #14770-14919 |
 
 ## How compositions end
 
@@ -52,25 +59,31 @@ repeat; scenarios where that happened are not used as evidence for the text they
 | F18 | Japanese, Return: `setMarkedText` (same text), `unmarkText`, `setMarkedText("")`, all inside the press. Never `insertText`, never `"\n"`. The next Return gives `insertText("\n")`. | R1 hid E2.ja.return #1585-1608 |
 | F19 | Every commit by Return, Space, a tapped candidate, the next letter or punctuation is `setMarkedText(final)`, `unmarkText`, and then at most NEW text. The committed text is never inserted again. Pinyin Return commits the letters. | R1 hid E2.pinyin.punctuation #16571, E2.pinyin.return #15303; R1 touch E2.ja.next-word #139, E2.ja.pick #1436, E2.pinyin.pick #1466 |
 | F20 | Escape: Japanese and Pinyin clear the text (`setMarkedText("")`; a converted Japanese word needs two). ZHUYIN COMMITS it, by `insertText`. | R1 hid E2.ja.escape #2109-2126; E2.zhuyin.escape #17713-17717 |
-| F21 | A long Japanese composition commits its FRONT by itself: `insertText(front)` while the marked range is still there (it replaces the marked text), then `setMarkedText(rest)` in the SAME turn, 6 to 9 ms later. 4 of 4; first at 11 characters. | R1 hid E9.repeat.ja-letter #1173-1177; R2 drains E9.pair.ja-letters #5571-5575 |
+| F21 | **Corrected.** A held vowel in Japanese commits its FRONT by itself from 11 characters on: `insertText(front)` while the marked range is still there (it replaces the marked text), then `setMarkedText(rest)` in the SAME turn, 6 to 9 ms later. 4 of 4. A real sentence of 36 keys did not do this: all of it stayed marked until Return. | R1 hid E9.repeat.ja-letter #1173-1177; R2 drains E9.pair.ja-letters #5571-5575; R3 syllable E2.ja.long #9106-9773 |
 | F22 | Command-V in a Japanese or Pinyin composition commits it inside the press, then calls `paste:`, also inside that press. A `UIKeyCommand` action runs inside the press as well. | R1 hid E2.ja.commands #3234-3246; R2 drains E10.paste #5849-5851, E10.key-command #5908-5910 |
+| F47 | Control-Space in a composition: nothing happens at the press. At the RELEASE of Control, inside its `pressesEnded`, Japanese commits as with Return and Pinyin commits its raw letters; then `currentInputModeDidChange` comes. In Korean the syllable is closed without any callback. The globe key of the software keyboard commits the same way, in a turn of its own. | R3 sw-ja E8.ja.control-space #1863-1890; R3 sw-pinyin E8.pinyin.control-space #1668-1850; R3 sw-ko E8.ko.typed-then-switch #2100-2187; R3 touch E8.ja.next-keyboard #417-443 |
+| F48 | Caps Lock does not switch the source here and leaves the composition or syllable open; a letter typed with it joins the composition. | R3 sw-ja E8.ja.caps #1959-2135 |
 
 ## Korean
 
 | # | Fact | Evidence |
 |---|---|---|
-| F23 | Korean never marks text. It inserts, then rewrites what it inserted: `setSelectedTextRange` over the last one or two syllables, `deleteBackward`, `insertText`. | R1 hid E2.ko.return #3428-3525 |
+| F23 | Korean never marks text. It inserts, then rewrites what it inserted: `setSelectedTextRange` over the open syllable, `deleteBackward`, `insertText`. If the document shows a character before the syllable, whatever it is, UIKit may select that too and then inserts it again in a call of its own (`Z`, then `라`). | R1 hid E2.ko.return #3428-3525; R3 ko E4.ko.replace.text.later #1166-1169 |
 | F24 | It needs NO text in the document. Against one that answers "empty" after every insert, UIKit leaves out the selection and rewrites one syllable by `deleteBackward`, `insertText`. All of 한글 안녕하세요 값이 갑시 닭 달기 were right, typed slowly, fast, and by touch. | R2 hangul E12.ko.nothing.words #219-899, .fast; R2 touch E12.ko.nothing.words #6-171 |
 | F25 | A document that keeps the last 1, 2 or 3 characters and drops older ones without telling works as well (6 of 6 hardware, 2 of 2 touch). | R2 hangul E12.ko.tail.*; E12.ko.tail.1.words #1596-2278 |
 | F26 | Telling after each insert, or whenever a character is dropped, breaks the syllables apart. | R2 hangul E12.ko.nothingTold.words #900-1595, E12.ko.tailTold.* |
 | F27 | Space and Return close a syllable. Escape, arrows and Command keys do NOT: the next jamo still rewrites it. | R2 hangul E12.ko.nothing.escape #12240-12385, .command #12531-12689 |
 | F28 | If the view keeps such a key, drains, hands the text over, tells and only then acts, the next jamo starts a new syllable. Right for Return, Escape and left arrow, also with four keys pending. | R2 hangul E12.ko.*.ends-*; E12.ko.nothing.ends-pending #13389-13523 |
+| F49 | A document that keeps only the open syllable, drops what is older without telling, and ends a syllable by drain, hand over, tell: right for 한글 안녕하세요 값이 닭 with Space, Return and Escape (each slowly, and fast with keys pending), left arrow (slowly), Command-K (fast), and by touch with Space and Return. Left arrow fast and Command-K slowly were not recorded: the machine stalled. | R3 syllable E16.ko.*; E16.ko.escape.fast #3572-4108, E16.ko.command.fast #4688-5280; R3 touch-syllable E16.ko.* |
+| F50 | Delete inside a syllable is `setSelectedTextRange`, `deleteBackward`, `insertText(what is left)`; with nothing left, no `insertText`. **It can reach the syllable BEFORE the open one:** 세요 less ㅛ is 셍. With one syllable in the document that is a second `deleteBackward` on the now EMPTY document and then `insertText("셍")`, 2 of 2. That second call has to delete a character on the host. | R3 syllable E16.ko.delete.fast #2750-2753; R3 touch-syllable E16.ko.delete #339-342 |
+| F51 | No callback commits an open syllable when its place is left. Drain, change, tell without handing it over left it in the old document, 8 of 8. Drain, hand over, change, tell was right, 8 of 8, also with keys pending. | R3 syllable E16.ko.place.twice.slow #6591-7163; E16.ko.leave.slow #5281-5856, E16.ko.leave.pending #5857-6409 |
+| F52 | From a field that keeps its text into an empty terminal: told once, idle or with a key pending, the first call for the next jamo is `insertText` of that jamo. NOT told, it is `deleteBackward` on the empty document, and then the old syllable is written again. | R3 syllable E17.ko.terminal.text.idle #7893-8092, E17.ko.terminal.text.pending #8093-8292, E17.ko.terminal.silent.idle #8695-8895; R3 touch-syllable E17.ko.terminal.text #395-442 |
 
 ## Keys from the press alone
 
 | # | Fact | Evidence |
 |---|---|---|
-| F29 | A press not passed to `super` gives no text callback, alone or in a burst; the next key that is passed on works. | R1 hid E1.consume, E1.consume-burst |
+| F29 | A press not passed to `super` gives no text callback, alone or in a burst; the next key that is passed on works. After a switch to Japanese the next composition in the same view is right. | R1 hid E1.consume, E1.consume-burst; R3 sw-ja E1.consume-then-ja #2136-2394 |
 | F30 | In English, French and US International `insertText` equals `UIKey.characters`: 257 of 258 plain presses; in the other one the text of two keys came together. | R1 hid |
 | F31 | A dead key is recognisable: `characters` is empty, `charactersIgnoringModifiers` is not. Seen for US Option-e n u `` ` ``; French ^; US International ' ` ~ " ^. | R1 hid E3.dead.* |
 | F32 | With a dead key already open, the next dead key has `characters` = the first accent. Marked text exists then. | R1 hid E3.dead.fr #13318 |
@@ -91,17 +104,20 @@ repeat; scenarios where that happened are not used as evidence for the text they
 
 | # | Fact | Evidence |
 |---|---|---|
-| F40 | A key held while another view takes over: the OLD view gets `pressesEnded`, even after it left its window. The NEW view got one more `insertText` of that key, a letter that does not normally repeat. | R2 terminal E5.en.held-key #1734-1752 |
+| F40 | A key held while another view takes over: the OLD view gets `pressesEnded`, even after it left its window. The NEW view gets the key's repeats as text until the release: in Japanese and Pinyin all of them, in English one letter although letters do not repeat, in Korean none. | R2 terminal E5.en.held-key #1734-1752; R3 sw-ja E5.ja.held-key #721-796; R3 sw-pinyin E5.pinyin.held-key #727-735; R3 sw-ko E5.ko.held-key #643-815 |
 | F41 | A swap in `pressesBegan` before `super` loses that key: no view gets its text. | R2 terminal E5.en.in-press #1836-1862 |
 | F42 | A swap after `super` delivers the pending text to the OLD view, while it resigns. | R2 terminal E5.en.after-press #1921-1928 |
 | F43 | With no first responder presses go to the view controller and give no text. | R2 drains E10.no-responder #5971-5979 |
-| F44 | `resignFirstResponder` calls `unmarkText` even when nothing is marked. `reloadInputViews` calls nothing. | R2 terminal E6.en.* |
+| F44 | `resignFirstResponder` calls `unmarkText` even when nothing is marked. `reloadInputViews` calls nothing, and a composition goes on across it. | R2 terminal E6.en.*; R3 sw-ja E6.ja.reload #1624-1769 |
+| F53 | The input source a person chose survives a new view (four orders of swapping) and resign/become (three ways): 21 of 21 in Japanese, Korean and Pinyin. The open composition is committed in the OLD view, inside its `resignFirstResponder` (`setMarkedText`, `unmarkText`; in Korean only `unmarkText`), and the next key starts a new one. | R3 sw-ja E5.*, E6.*; E5.ja.swap.resign #154-307, E6.ja.resign-become #1157-1307; R3 sw-ko, R3 sw-pinyin the same |
+| F54 | `textInputMode.primaryLanguage` was there at every press: 4,051 of 4,051 in runs 2 and 3. The view's own answer equals the application's, also while the view is not first responder; a view without a window answers nil. | R2, R3, all scenarios |
 
 ## Open
 
-- A drain that does not end the composition (`textWillChange` or `selectionWillChange` alone).
-- The core's own Korean design: a document of one open syllable, every way to end it, by hardware and by touch.
-- Whether the input source survives a view swap or resign/become. The recorded cases chose the source by overriding
-  `textInputMode`, which UIKit forgets, so they say nothing about a source the person switched to.
-- E8 (switching the source or Caps Lock while composing) with hardware keys; Pinyin and Korean E4, E5, E7.
+- One view, one key held down in Japanese or Pinyin, and a place change under it: do the repeats go on into the new
+  place as text? F40 suggests it for a new view; one view is not recorded.
+- Delete pressed several times in a row when the document keeps one syllable.
+- F45 in Zhuyin.
+- What a Korean field needs when Escape or a Command key leaves its text unchanged (F10: the syllable stays open).
 - Dictation: no scenario triggers it.
+- Everything a real iPad and a Magic Keyboard do differently.
