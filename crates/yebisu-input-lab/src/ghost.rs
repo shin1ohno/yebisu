@@ -2,7 +2,10 @@
 //! looks at what reaches terminals and fields, never at how.
 use yebisu_input::{Item, Mods, Phase};
 
-use crate::app::{App, Spot, Surface, Term};
+use crate::{
+    app::{App, Spot, Surface, Term},
+    machine::Did,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Fault {
@@ -14,18 +17,23 @@ pub enum Fault {
     Misrouted,
     /// Arrived before something typed earlier.
     Overtaken,
+    /// Typed for the input source and arrived as the plain key: a Latin
+    /// letter in the middle of a Japanese word.
+    Raw,
     /// The program was told of a press and never of its release.
     Stuck,
-    /// Typing does nothing until the terminal is tapped.
+    /// Typing does nothing until the terminal is tapped, or the software
+    /// keyboard closed although a cursor is shown.
     Dead,
 }
 
 impl Fault {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Lost,
         Self::Doubled,
         Self::Misrouted,
         Self::Overtaken,
+        Self::Raw,
         Self::Stuck,
         Self::Dead,
     ];
@@ -35,6 +43,7 @@ impl Fault {
             Self::Doubled => "doubled",
             Self::Misrouted => "misrouted",
             Self::Overtaken => "overtaken",
+            Self::Raw => "raw",
             Self::Stuck => "stuck",
             Self::Dead => "dead",
         }
@@ -45,6 +54,8 @@ impl Fault {
 pub enum What {
     Char(char),
     Key(&'static str),
+    /// Delete in a field: it takes the character before it.
+    Erase,
     Paste,
     /// The paste shortcut was pressed: what it pastes comes before anything
     /// typed later, even if the app gets to it later.
@@ -59,6 +70,9 @@ pub enum State {
     Landed,
     /// Its place is gone, or the person took it back. It must not arrive.
     Void,
+    /// The person ended it and UIKit did not say so: it is still shown, and
+    /// goes where it is shown or away with the next letter.
+    Loose,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -67,16 +81,60 @@ pub struct Token {
     /// The place that showed the cursor. `None`: no cursor was shown.
     pub spot: Option<Spot>,
     pub state: State,
-    /// Control was latched on the key band: it is to arrive with it, and any
-    /// other character without.
+    /// It was typed with Control, or with Control latched on the key band,
+    /// and is to arrive the same way.
     pub control: bool,
+    /// The input source is to have it and has not had it yet.
+    pub composes: bool,
+    /// The program wanted releases when it was typed.
+    pub release: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Ghost {
     pub tokens: Vec<Token>,
-    /// Keys whose press a program was told of and whose release it is owed.
-    pub owed: Vec<(Term, &'static str)>,
+    /// Keys whose press a program was told of and whose release it was not.
+    pub owed: Vec<Owed>,
+    /// What the app has to be told of a key.
+    pub due: Vec<Due>,
+    /// The program wants releases now.
+    pub asks: bool,
+    /// Fields in which an arrow moved the caret: what is typed next stands
+    /// anywhere.
+    pub moved: Vec<Spot>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Owed {
+    pub term: Term,
+    pub key: &'static str,
+    /// The program asked for releases when the key went down, and still did
+    /// when it got the press. Otherwise the release may come, and may not.
+    pub wanted: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Due {
+    pub did: Did,
+    /// Where the key was pressed.
+    pub spot: Option<Spot>,
+    /// The place was left while the key waited: it may still act, or not.
+    pub excused: bool,
+}
+
+/// What is known of the text on its way when fields are compared.
+#[derive(Clone, Copy, Debug)]
+pub struct Way<'a> {
+    /// Text the input code or UIKit still holds.
+    pub held: &'a str,
+    /// UIKit has nothing left to deliver and the app nothing to ask.
+    pub quiet: bool,
+    /// Something waits for a terminal: its frame, an answer, a paste.
+    pub waits: bool,
+    /// The names of the hardware keys that are down.
+    pub down: &'a [&'static str],
+    /// The input code is held to the new contract (`Machine::strict`).
+    pub strict: bool,
 }
 
 /// Key names are few and fixed.
@@ -112,7 +170,25 @@ impl Ghost {
             spot,
             state,
             control,
+            composes: false,
+            // A character has no release.
+            release: self.asks && (control || matches!(what, What::Key(_))),
         });
+    }
+
+    /// The letter typed last is for the input source.
+    pub fn composes(&mut self) {
+        if let Some(token) = self.tokens.last_mut() {
+            token.composes = true;
+        }
+    }
+
+    /// The input source got the letter.
+    pub fn composed(&mut self, char: char) {
+        let waits = |token: &&mut Token| token.what == What::Char(char) && token.composes;
+        if let Some(token) = self.tokens.iter_mut().find(waits) {
+            token.composes = false;
+        }
     }
 
     /// The switch to `term` happened: it is a terminal like any other now.
@@ -122,6 +198,35 @@ impl Ghost {
                 token.spot = Some(Spot::Terminal(term));
             }
         }
+        for due in &mut self.due {
+            if due.spot == Some(Spot::Switch(term)) {
+                due.spot = Some(Spot::Terminal(term));
+            }
+        }
+    }
+
+    /// The app was told what a key came to.
+    pub fn did(&mut self, did: Did, faults: &mut Vec<Fault>) {
+        match self.due.iter().position(|due| due.did == did) {
+            Some(at) => {
+                self.due.remove(at);
+            }
+            // Nobody pressed a key for it, or once only.
+            None => faults.push(Fault::Doubled),
+        }
+    }
+
+    /// A surface closed. What was typed there goes with it, also when the same
+    /// step opens it again.
+    pub fn closed(&mut self, surface: Surface) {
+        let of = |spot: &Spot| matches!(spot, Spot::Field(of, _) if *of == surface);
+        for token in &mut self.tokens {
+            if token.spot.as_ref().is_some_and(of) {
+                token.state = State::Void;
+            }
+        }
+        self.moved.retain(|spot| !of(spot));
+        self.due.retain(|due| !due.spot.as_ref().is_some_and(of));
     }
 
     /// The person takes back what `text` names.
@@ -138,7 +243,7 @@ impl Ghost {
         }
     }
 
-    /// The turn of a key that waited has come: it acts where the cursor is
+    /// The turn of a Control chord that waited has come: it acts where the cursor is
     /// now, in the order it was pressed. `None`: the input source uses it.
     pub fn its_turn(&mut self, key: &'static str, spot: Option<Spot>) {
         let what = What::Key(key);
@@ -154,9 +259,40 @@ impl Ghost {
                     what,
                     spot,
                     state,
-                    control: false,
+                    control: true,
+                    composes: false,
+                    release: self.asks,
                 },
             );
+        }
+    }
+
+    /// A key repeats although its place was left, and another one is down: it
+    /// may go to the cursor, and it may not.
+    pub fn excuse(&mut self, char: char, spot: Option<Spot>) {
+        for token in &mut self.tokens {
+            if token.what == What::Char(char) && token.state == State::Void && spot.is_some() {
+                token.spot = spot;
+                token.state = State::Loose;
+            }
+        }
+    }
+
+    /// What was recorded last may happen, and may not.
+    pub fn loosen_last(&mut self) {
+        if let Some(token) = self.tokens.last_mut() {
+            token.state = State::Loose;
+        }
+    }
+
+    /// The person ends `text` and it is still shown.
+    pub fn loosen(&mut self, text: &str) {
+        for token in &mut self.tokens {
+            if matches!(token.what, What::Char(char) if text.contains(char))
+                && token.state != State::Void
+            {
+                token.state = State::Loose;
+            }
         }
     }
 
@@ -168,6 +304,8 @@ impl Ghost {
                 spot,
                 state: State::Void,
                 control: false,
+                composes: false,
+                release: false,
             });
         }
     }
@@ -192,10 +330,14 @@ impl Ghost {
         })
     }
 
-    fn arrive(&mut self, term: Term, what: What, control: bool, faults: &mut Vec<Fault>) {
+    /// Whether the program wanted releases when `what` was typed.
+    fn arrive(&mut self, term: Term, what: What, control: bool, faults: &mut Vec<Fault>) -> bool {
         let same = |token: &Token| token.what == what && token.control == control;
-        let here =
-            |token: &Token| same(token) && token.state == State::Open && goes_to(token.spot, term);
+        let here = |token: &Token| {
+            same(token)
+                && matches!(token.state, State::Open | State::Loose)
+                && goes_to(token.spot, term)
+        };
         if let Some(at) = self.tokens.iter().position(here) {
             let overtaken = self.tokens[..at]
                 .iter()
@@ -203,8 +345,13 @@ impl Ghost {
             if overtaken {
                 faults.push(Fault::Overtaken);
             }
-            self.tokens.remove(at);
-        } else if let Some(at) = self
+            let token = self.tokens.remove(at);
+            if token.composes {
+                faults.push(Fault::Raw);
+            }
+            return token.release;
+        }
+        if let Some(at) = self
             .tokens
             .iter()
             .position(|token| same(token) && token.state != State::Landed)
@@ -215,120 +362,233 @@ impl Ghost {
         } else {
             faults.push(Fault::Doubled);
         }
+        false
     }
 
     /// A terminal got `item`.
-    pub fn sent(&mut self, term: Term, item: &Item, faults: &mut Vec<Fault>) {
-        match item {
+    pub fn sent(&mut self, app: &App, term: Term, item: &Item, faults: &mut Vec<Fault>) {
+        let (stroke, phase) = match item {
             Item::Text(text) => {
                 for char in text.chars() {
                     self.arrive(term, What::Char(char), false, faults);
                 }
+                return;
             }
-            Item::Paste(_) => self.arrive(term, What::Paste, false, faults),
-            Item::Key(stroke, phase) => {
-                let key = name(&stroke.key);
-                match phase {
-                    Phase::Press | Phase::Repeat => {
-                        // A letter with a latched modifier is a key here.
-                        match stroke.text.as_deref().and_then(|text| text.chars().next()) {
-                            Some(char) => {
-                                let control = stroke.mods.has(Mods::CONTROL);
-                                self.arrive(term, What::Char(char), control, faults);
-                            }
-                            None => self.arrive(term, What::Key(key), false, faults),
-                        }
-                    }
-                    Phase::Release => {}
-                }
+            Item::Paste(_) => {
+                self.arrive(term, What::Paste, false, faults);
+                return;
             }
+            Item::Key(stroke, phase) => (stroke, phase),
+        };
+        let key = name(&stroke.key);
+        if *phase == Phase::Release {
+            self.released(term, key, faults);
+            return;
+        }
+        // A letter with a latched modifier is a key here. The accent of a
+        // dead key has no text.
+        let accent = stroke.key.chars().next().filter(|key| *key == '^');
+        let typed = stroke.text.as_deref().and_then(|text| text.chars().next());
+        let what = typed.or(accent).map_or(What::Key(key), What::Char);
+        let release = self.arrive(term, what, stroke.mods.has(Mods::CONTROL), faults);
+        let mine = |owed: &Owed| owed.term == term && owed.key == key;
+        if *phase == Phase::Press && app.reported && !self.owed.iter().any(mine) {
+            self.owed.push(Owed {
+                term,
+                key,
+                wanted: release && app.report_all,
+            });
         }
     }
 
-    pub fn owes(&mut self, term: Term, item: &Item, report_all: bool) {
-        if let Item::Key(stroke, phase) = item {
-            let key = name(&stroke.key);
-            match phase {
-                Phase::Press if report_all && !self.owed.contains(&(term, key)) => {
-                    self.owed.push((term, key));
-                }
-                Phase::Release => self.owed.retain(|owed| *owed != (term, key)),
-                Phase::Press | Phase::Repeat => {}
-            }
+    fn released(&mut self, term: Term, key: &'static str, faults: &mut Vec<Fault>) {
+        let pressed = |owed: &Owed| owed.key == key;
+        let mine = |owed: &Owed| owed.term == term && pressed(owed);
+        if let Some(at) = self.owed.iter().position(mine) {
+            self.owed.remove(at);
+        } else if self.owed.iter().any(pressed) {
+            faults.push(Fault::Misrouted);
+        } else {
+            faults.push(Fault::Doubled);
         }
     }
 
-    /// Compares the text of every open field, `held` by the input code and
-    /// by UIKit, with what was typed. `deleted`: the step may take a
-    /// character out of a field.
+    /// Every key is up and nothing is on its way: a program still waits for
+    /// a release.
+    pub fn stuck(&self) -> bool {
+        self.owed.iter().any(|owed| owed.wanted)
+    }
+
+    /// Compares the text of every open field with what was typed there, and
+    /// forgets what can no longer arrive.
     pub fn check(
         &mut self,
         app: &App,
         fields: &[((Surface, u8), String)],
-        held: &str,
-        deleted: bool,
+        way: Way,
         faults: &mut Vec<Fault>,
     ) {
+        for token in &mut self.tokens {
+            if token.spot.is_none_or(|spot| !app.exists(spot)) {
+                token.state = State::Void;
+            }
+        }
         for ((surface, field), text) in fields {
-            let spot = Some(Spot::Field(*surface, *field));
-            for (index, char) in text.char_indices() {
-                let before = text[..index].matches(char).count();
-                let known = self
-                    .tokens
-                    .iter()
-                    .filter(|token| token.what == What::Char(char) && token.spot == spot)
-                    .count();
-                if before >= known {
-                    let elsewhere = self
-                        .tokens
-                        .iter()
-                        .any(|token| token.what == What::Char(char) && token.spot != spot);
-                    faults.push(if elsewhere {
-                        Fault::Misrouted
-                    } else {
-                        Fault::Doubled
-                    });
-                }
+            self.check_field(Spot::Field(*surface, *field), text, way, faults);
+        }
+        for token in &mut self.tokens {
+            if token.state == State::Landed && std::mem::take(&mut token.composes) {
+                faults.push(Fault::Raw);
             }
         }
         let mut kept = Vec::new();
-        for mut token in std::mem::take(&mut self.tokens) {
-            let gone = token.spot.is_none_or(|spot| !app.exists(spot));
-            if gone {
-                token.state = State::Void;
-            }
-            let What::Char(char) = token.what else {
+        for token in std::mem::take(&mut self.tokens) {
+            let keep = match (token.what, token.state) {
                 // Keys and pastes are either sent or in the input code; the
                 // settled probe finds one that never comes.
-                if token.state != State::Void || token.what == What::PasteKey {
-                    kept.push(token);
+                (What::PasteKey, _) => true,
+                (What::Key(_) | What::Paste | What::Erase, state) => state != State::Void,
+                // `check_field` decided on these.
+                (What::Char(_), State::Landed) => true,
+                (What::Char(char), State::Void | State::Loose) => {
+                    way.held.contains(char) || shows(fields, token.spot, char)
                 }
-                continue;
-            };
-            let landed = fields.iter().any(|((surface, field), text)| {
-                token.spot == Some(Spot::Field(*surface, *field)) && text.contains(char)
-            });
-            if landed && token.state != State::Void {
-                token.state = State::Landed;
-                kept.push(token);
-                continue;
-            }
-            let held = held.contains(char);
-            match token.state {
-                State::Void if held || landed => kept.push(token),
-                State::Void => {}
-                // A deletion that waited can take a letter that waited too.
-                State::Open if deleted && !held && matches!(token.spot, Some(Spot::Field(..))) => {}
-                State::Landed if deleted || held => {
-                    if held {
-                        kept.push(token);
+                (What::Char(char), State::Open) => {
+                    let held = way.held.contains(char);
+                    if !held {
+                        faults.push(Fault::Lost);
                     }
+                    held
                 }
-                State::Open if held => kept.push(token),
-                State::Open | State::Landed => faults.push(Fault::Lost),
+            };
+            if keep {
+                kept.push(token);
             }
         }
         self.tokens = kept;
-        self.owed.retain(|(term, _)| app.alive(*term));
+        self.owed.retain(|owed| {
+            let comes = !way.quiet || way.waits || way.down.contains(&owed.key);
+            app.alive(owed.term) && (owed.wanted || comes)
+        });
+        self.owed.sort_by_key(|owed| (owed.term, owed.key));
+        for due in &mut self.due {
+            due.excused |= due.spot != app.cursor();
+        }
+        self.due.retain(|due| !(due.excused && way.quiet));
     }
+
+    /// One field: every character there was typed there, in this order, and
+    /// one that is missing was deleted or is on its way.
+    fn check_field(&mut self, spot: Spot, text: &str, way: Way, faults: &mut Vec<Fault>) {
+        let mut left: Vec<char> = text.chars().collect();
+        let mut take = |char: char| {
+            let at = left.iter().position(|left| *left == char);
+            at.map(|at| left.remove(at)).is_some()
+        };
+        let here = |token: &Token| token.spot == Some(spot);
+        let mut missing = Vec::new();
+        for (at, token) in self
+            .tokens
+            .iter_mut()
+            .enumerate()
+            .filter(|(_, one)| here(one))
+        {
+            let What::Char(char) = token.what else {
+                continue;
+            };
+            if matches!(token.state, State::Void | State::Loose) {
+                continue;
+            }
+            if take(char) {
+                token.state = State::Landed;
+            } else {
+                token.state = State::Open;
+                if !way.held.contains(char) {
+                    missing.push(at);
+                }
+            }
+        }
+        // What was taken back can still be shown until UIKit has heard of it.
+        let mut hidden = Vec::new();
+        for (at, token) in self.tokens.iter().enumerate().filter(|(_, one)| here(one)) {
+            if let What::Char(char) = token.what
+                && matches!(token.state, State::Void | State::Loose)
+                && !take(char)
+            {
+                hidden.push(at);
+            }
+        }
+        for char in left {
+            let elsewhere = |token: &Token| token.what == What::Char(char) && !here(token);
+            faults.push(if self.tokens.iter().any(elsewhere) {
+                Fault::Misrouted
+            } else {
+                Fault::Doubled
+            });
+        }
+        let moved = self.moved.contains(&spot);
+        let mut gone = Vec::new();
+        for at in missing.iter().rev().copied() {
+            // The Delete that took it: typed after it, with nothing between
+            // them that is still there or on its way.
+            let stays = |index: usize| {
+                let token = &self.tokens[index];
+                let typed = matches!(token.what, What::Char(_));
+                let there = matches!(token.state, State::Landed | State::Open);
+                typed && there && here(token) && !missing.contains(&index)
+            };
+            let delete = (at + 1..self.tokens.len()).find(|index| {
+                self.tokens[*index].what == What::Erase
+                    && here(&self.tokens[*index])
+                    && !gone.contains(index)
+                    && (moved || !(at + 1..*index).any(stays))
+            });
+            match delete {
+                Some(delete) => gone.extend([at, delete]),
+                None => {
+                    faults.push(Fault::Lost);
+                    gone.push(at);
+                }
+            }
+        }
+        if way.quiet {
+            for (at, token) in self.tokens.iter().enumerate() {
+                if token.what != What::Erase || !here(token) || gone.contains(&at) {
+                    continue;
+                }
+                gone.push(at);
+                // It took a letter that was taken back already, or it had
+                // nothing to take, or it did nothing.
+                if let Some(taken) = hidden.iter().rposition(|hidden| *hidden < at) {
+                    hidden.remove(taken);
+                    continue;
+                }
+                let before = |token: &Token| here(token) && token.state == State::Landed;
+                if way.strict && !moved && self.tokens[..at].iter().any(before) {
+                    faults.push(Fault::Lost);
+                }
+            }
+        }
+        let mut at = 0;
+        self.tokens.retain(|_| {
+            at += 1;
+            !gone.contains(&(at - 1))
+        });
+        if !moved {
+            let mut shown = text.chars();
+            let typed = |token: &&Token| here(token) && token.state == State::Landed;
+            let in_order = self.tokens.iter().filter(typed).all(
+                |token| matches!(token.what, What::Char(char) if shown.any(|shown| shown == char)),
+            );
+            if !in_order {
+                faults.push(Fault::Overtaken);
+            }
+        }
+    }
+}
+
+fn shows(fields: &[((Surface, u8), String)], spot: Option<Spot>, char: char) -> bool {
+    fields.iter().any(|((surface, field), text)| {
+        spot == Some(Spot::Field(*surface, *field)) && text.contains(char)
+    })
 }

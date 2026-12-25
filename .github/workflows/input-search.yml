@@ -44,7 +44,7 @@ jobs:
         run: |
           mkdir -p target/input-search
           out="target/input-search/$TIMING-$SURFACE"
-          target/release/sweep "$SURFACE" "$SIZE" 2000000 "$TIMING" 2700 "$out.json" | tee "$out.log"
+          target/release/sweep "$SURFACE" "$SIZE" 20000000 "$TIMING" 2700 "$out.json" | tee "$out.log"
           python3 - "$out.json" "$out.log" <<'PYTHON'
           import json
           import re

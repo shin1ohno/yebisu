@@ -29,8 +29,10 @@ pub enum Key {
 pub enum Source {
     /// Types letters as they are.
     Plain,
-    /// Composes: Japanese, Chinese, Korean.
+    /// Composes with marked text: Japanese, Chinese.
     Composing,
+    /// Korean: takes back what it inserted.
+    Syllables,
 }
 
 /// What UIKit does with a composition when it hears that the text changed.
@@ -57,6 +59,7 @@ pub enum Step {
     HideKeyboard,
     // The input source.
     SwitchSource,
+    SwitchKorean,
     /// The composition is accepted (Return, a candidate, a space).
     Accept,
     /// As `Accept`, with UIKit's unmark followed by the same insertion.
@@ -67,8 +70,13 @@ pub enum Step {
     /// Escape or an emptied composition.
     Abandon,
     // UIKit's own time.
-    /// The main queue runs its next block: text of a press, or a marker.
+    /// The next thing on the main queue: text of a press, or a marker.
     Turn,
+    /// The app's marker runs on an iPad. The app makes UIKit deliver what it
+    /// holds before it takes the marker for quiet.
+    Quiet,
+    /// UIKit marks the same text again, as with new candidates.
+    Remark,
     /// A frame was drawn and UIKit hears of the text the app changed.
     Told(Reset),
     /// UIKit makes the text view first responder, as asked.
@@ -139,11 +147,14 @@ impl Step {
             Self::Dictate => "dictate",
             Self::HideKeyboard => "hide-keyboard",
             Self::SwitchSource => "switch-source",
+            Self::SwitchKorean => "switch-korean",
             Self::Accept => "compose-accept",
             Self::AcceptTwice => "compose-accept-twice",
             Self::AcceptPart => "compose-accept-part",
             Self::Abandon => "compose-abandon",
             Self::Turn => "late-callback",
+            Self::Quiet => "asked-for-quiet",
+            Self::Remark => "compose-again",
             Self::Told(_) => "text-changed-told",
             Self::Acquire => "responder-gained",
             Self::Resign => "responder-lost",
@@ -172,12 +183,29 @@ impl Step {
         }
     }
 
+    /// UIKit's own doing, or a moment of time.
+    pub fn is_uikits(self) -> bool {
+        matches!(
+            self,
+            Self::Repeat
+                | Self::Turn
+                | Self::Quiet
+                | Self::Remark
+                | Self::Told(_)
+                | Self::Acquire
+                | Self::Resign
+                | Self::Lift(_)
+        )
+    }
+
     /// Whether a person does it.
     pub fn is_by_hand(self) -> bool {
         !matches!(
             self,
             Self::Repeat
                 | Self::Turn
+                | Self::Quiet
+                | Self::Remark
                 | Self::Told(_)
                 | Self::Acquire
                 | Self::Resign

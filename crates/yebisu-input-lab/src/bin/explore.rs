@@ -1,4 +1,4 @@
-//! `cargo run --release -p yebisu-input-lab --bin explore surfaces groups limit [mac|burst]`
+//! `cargo run --release -p yebisu-input-lab --bin explore surfaces groups limit [mac|burst|once]`
 //!
 //! `surfaces` and `groups` are comma-separated names, or `all`.
 use yebisu_input_lab::{
@@ -6,14 +6,13 @@ use yebisu_input_lab::{
     explore::{Group, Scope, explore},
     fresh::Fresh,
     machine::Machine,
-    sim::Sim,
     step::Step,
     uikit::Timing,
 };
 
 /// Prints what each step of `path` did.
 fn show(scope: &Scope, path: &[Step]) {
-    let mut sim = Sim::<Fresh>::new(scope.app.clone(), scope.timing);
+    let mut sim = scope.start::<Fresh>();
     for step in path {
         let events = sim.apply(*step);
         println!(
@@ -42,8 +41,10 @@ fn main() {
         .unwrap_or(300_000);
     let timing = match args.next().as_deref() {
         Some("mac") => Timing::Queued,
+        Some("stall") => Timing::Stalled,
         Some("burst") => Timing::Announced,
-        _ => Timing::AtOnce,
+        Some("once") => Timing::AtOnce,
+        _ => Timing::Pad,
     };
     let threads = std::thread::available_parallelism().map_or(4, usize::from);
     let scope = Scope {

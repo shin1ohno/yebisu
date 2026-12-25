@@ -4,6 +4,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 path = Path(__file__).resolve().parents[1] / "input-mutations.py"
@@ -40,6 +41,12 @@ class InputMutationsTests(unittest.TestCase):
             broken = Case(first.fault, first.part, (edit,))
             self.assertTrue(any(line.startswith(f"{first.name}: ") for line in module.problems([broken, *rest])), edit)
 
+    def test_a_mistake_that_no_longer_fits_the_source_is_reported(self):
+        first = module.SPECS[0]
+        broken = type(first)("broken", first.search, first.faults, ((first.edits[0][0], "no such text", "x"),))
+        self.assertTrue(any(line.startswith("broken: ") for line in module.problems(specs=[broken])))
+        self.assertEqual(len({case.name for case in module.SPECS}), len(module.SPECS))
+
     def test_only_a_failure_of_the_named_test_is_a_catch(self):
         self.assertEqual(module.verdict(FAILED, 101, TEST), ("CAUGHT", "F01 part 0: lost"))
         for output, code, word in (
@@ -47,9 +54,24 @@ class InputMutationsTests(unittest.TestCase):
             ("running 0 tests\ntest result: ok", 0, "DID NOT RUN"),
             (f"running 1 test\ntest {TEST} ... ok\n", 0, "SURVIVED"),
             (FAILED.replace(TEST, "past_faults::other"), 101, "SURVIVED"),
+            ("running 1 test\n\nHUNG after 1 s\n", -9, "HUNG"),
         ):
             with self.subTest(word=word):
                 self.assertEqual(module.verdict(output, code, TEST)[0], word)
+
+    def test_a_test_that_hangs_ends_with_what_it_started(self):
+        code = ("import subprocess, sys, time; "
+                "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)']); "
+                "print(child.pid, flush=True); time.sleep(60)")
+        result = module.bounded([sys.executable, "-c", code], 2)
+        self.assertIn("HUNG after 2 s", result.stdout)
+        child = int(result.stdout.split()[0])
+        for _ in range(50):
+            state = subprocess.run(["ps", "-o", "stat=", "-p", str(child)], capture_output=True, text=True).stdout.strip()
+            if not state or state.startswith("Z"):
+                return
+            time.sleep(0.1)
+        self.fail(f"process {child} is still running: {state}")
 
     def test_the_copy_is_the_original_again_after_a_case(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -68,6 +90,10 @@ class InputMutationsTests(unittest.TestCase):
             copy.write({two: "changed"})
             self.assertEqual((copy.tree / one).read_text(), "original")
             self.assertEqual((root / two).read_text(), "original")
+            # A change in the working tree meanwhile does not get into the copy.
+            (root / two).write_text("edited meanwhile")
+            copy.write({})
+            self.assertEqual((copy.tree / two).read_text(), "original")
 
     def test_a_new_copy_is_newer_than_the_build_of_the_last_one(self):
         # Cargo compares times: with the old ones, a build of a changed file would pass for the original's.
@@ -86,6 +112,7 @@ class InputMutationsTests(unittest.TestCase):
         result = subprocess.run([sys.executable, str(path), "--check-anchors"], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         records = json.loads((module.ROOT / module.RECORDS).read_text())
+        self.assertIn(f"and {len(module.SPECS)} mistakes", result.stdout)
         core = sum(part["layer"] == "core" for record in records for part in [record, *record.get("more", [])])
         self.assertIn(f"{core} cases", result.stdout)
 
