@@ -232,10 +232,12 @@ impl<'a> Hall<'a> {
         self.stage.host.say(&HostControl::Gallery { id, answer })
     }
 
-    /// Answers a list that has to come next with `rows` entries in all.
+    /// Answers a list that has to come next with `rows` entries in all, and lets
+    /// the gallery hear it: it asks one question at a time.
     fn answer_list(&mut self, rows: usize) -> Outcome<(u32, GalleryAsk)> {
         let (id, ask) = self.asked()?;
         self.answer_page(id, &ask, rows)?;
+        self.until("the answer", |gallery| !gallery.model.shelf.is_asked(id))?;
         Ok((id, ask))
     }
 
