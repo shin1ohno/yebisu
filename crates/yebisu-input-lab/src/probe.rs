@@ -109,7 +109,11 @@ impl<M: Machine> Sim<M> {
             } else if !self.uikit.marked.is_empty() && !self.input.marked(&self.app).is_empty() {
                 Step::Accept
             } else if self.waits_for_a_key() {
-                Step::Press(Key::Return)
+                if self.app.hardware {
+                    Step::Press(Key::Return)
+                } else {
+                    Step::SoftReturn
+                }
             } else if self.uikit.tell || !self.uikit.marked.is_empty() {
                 Step::Told(Reset::Forgets)
             } else if self.app.link == Link::Down {
