@@ -129,6 +129,22 @@ class ExplainTests(Case):
         self.assertEqual(summary, {"a::hangs": "did not end in time"})
         self.assertIn("b: 1 ran, 0 failed\n", printed)
 
+    def test_a_group_that_only_takes_long_goes_on(self):
+        ran = []
+
+        class Slow:
+            def run(self, arguments, _limit):
+                ran.append(arguments)
+                names = arguments[arguments.index("--exact") + 1:]
+                output = f"running {len(names)} tests\ntest {names[0]} ... ok\n"
+                last = "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured\n"
+                return (0, output + last) if len(names) == 1 else (None, output)
+
+        with contextlib.redirect_stdout(io.StringIO()):
+            found = explain.rest(Slow(), ["a::one", "a::three", "a::two"], None, explain.time.monotonic() + 60)
+        self.assertEqual(found, ({}, []))
+        self.assertEqual([len(arguments) for arguments in ran], [4, 3, 2])  # Never --test-threads=1.
+
     def test_what_does_not_fit_in_the_time_is_named(self):
         app = self.binary("yebisu-1", {"a::fails": "fail", "b::never": "ok"})
         text = log(section("yebisu-1", "test a::fails ... FAILED\ntest b::never ... ", "\n"))

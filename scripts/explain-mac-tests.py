@@ -228,7 +228,8 @@ def rest(runner, names, reports, deadline):
             if one_by_one and tests:
                 show(f"{tests[0]}: it {ended(status)}", output)
                 bad[tests.pop(0)] = ended(status)
-            one_by_one = True
+            # A group that only took too long goes on as it was.
+            one_by_one |= status is not None or not done
     return bad, left
 
 
