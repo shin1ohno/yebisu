@@ -5,7 +5,9 @@
 //! from an engine. Only the simplest case is worked out: if everything typed
 //! after a key is plain text, stands right before the caret in one row, and
 //! nothing follows the caret, then the screen after that key is the last one
-//! without those characters.
+//! without those characters. Unless the text from before the group moved: a
+//! word that wrapped while it was typed stood on the old row at first, and the
+//! last screen does not say for how long.
 
 use crate::{
     caret::{Caret, Line},
@@ -13,13 +15,21 @@ use crate::{
     session::Typed,
 };
 use std::sync::Arc;
-use unicode_width::UnicodeWidthChar;
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 use yebisu_predict::{Key, Style};
 
 /// The screen after each of a group's `keys`, where it can be known. The last
 /// key's is the server's own, `after`, and is not repeated.
-pub fn derive(timeline: &Timeline, after: &State, keys: &[Typed]) -> Vec<Option<State>> {
+pub fn derive(
+    timeline: &Timeline,
+    before: &State,
+    after: &State,
+    keys: &[Typed],
+) -> Vec<Option<State>> {
     let mut states: Vec<Option<State>> = keys.iter().map(|_| None).collect();
+    if !stands(before, after, keys) {
+        return states;
+    }
     let Some((row, caret)) = after.line() else {
         return states;
     };
@@ -39,6 +49,39 @@ pub fn derive(timeline: &Timeline, after: &State, keys: &[Typed]) -> Vec<Option<
         states[index - 1] = cut(after, caret, row, x);
     }
     states
+}
+
+/// Whether the text left of the caret before the group is still there after
+/// it, and what was typed did not wrap.
+fn stands(before: &State, after: &State, keys: &[Typed]) -> bool {
+    let (Some((old, from)), Some((new, to))) = (before.line(), after.line()) else {
+        return false;
+    };
+    let same = |a: &Row, b: &Row, end: usize| {
+        let look = |row: &Row, x: usize| row.cells.get(x).map_or(BLANK, |cell| cell.look);
+        (0..end).all(|x| look(a, x) == look(b, x))
+    };
+    if !same(old, new, usize::from(from.x)) {
+        return false;
+    }
+    let typed: Option<usize> = keys
+        .iter()
+        .map(|key| match &key.key {
+            Some(Key::Text(text)) => Some(text.width()),
+            _ => None,
+        })
+        .sum();
+    if let Some(typed) = typed {
+        return usize::from(from.x) + typed == usize::from(to.x);
+    }
+    // Other keys leave no width to check: a wrap changes the row above.
+    match (
+        before.row(i32::from(from.y) - 1),
+        after.row(i32::from(to.y) - 1),
+    ) {
+        (Some(old), Some(new)) => same(old, new, old.cells.len().max(new.cells.len())),
+        (old, new) => old.is_none() && new.is_none(),
+    }
 }
 
 /// Where `text` begins when it stands right before column `end`.

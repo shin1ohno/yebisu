@@ -450,3 +450,47 @@ fn a_program_that_paints_its_caret_is_scored_or_named() {
     let lost = load("_");
     assert_eq!((input(&lost), lost.mostly_unscored()), (0, Some((20, 0))));
 }
+
+#[test]
+fn a_word_that_wraps_inside_a_burst_is_not_held_against_the_engine() {
+    // A box of 20 columns: "fi" is on the first row, "ghters" comes at once.
+    let mut tape = Tape::new().out(0, "the quick brown fi");
+    for (at, c) in (1000..).step_by(5).zip("ghters".chars()) {
+        tape = tape.key(at, &c.to_string());
+    }
+    let tape = tape.out(1040, "\r\u{1b}[16C\u{1b}[K\r\nfighters");
+    // What each key really does: "figh" still fits, "fight" does not.
+    let truth = |pressed: usize| {
+        if pressed <= 2 {
+            return guess(18, &"gh"[..pressed]);
+        }
+        let mut overlay = guess(0, &"fighters"[..2 + pressed])?;
+        for cell in &mut overlay.cells {
+            cell.y = 1;
+        }
+        overlay.caret = Some((overlay.caret?.0, 1));
+        overlay.cells.extend(guess(16, "  ")?.cells);
+        Some(overlay)
+    };
+    let score = |lie: Option<(usize, char)>| {
+        let (keys, _) = play(&tape, "rtt100", |pressed, base| {
+            let mut overlay = (pressed > 0 && base == 1).then(|| truth(pressed))??;
+            if let Some((_, letter)) = lie.filter(|(at, _)| *at == pressed) {
+                overlay.cells[0].symbol = letter.to_string();
+            }
+            Some(overlay)
+        });
+        keys
+    };
+    let keys = score(None);
+    assert!(keys.iter().all(|key| key.wrong == 0 && !key.wrong_caret));
+    assert_eq!(keys.iter().filter(|key| key.unjudged).count(), 5);
+    assert!(keys[5].visible);
+    // A letter that is neither typed nor near is wrong on any of the keys,
+    // and on the last one, which has the server's own screen, every letter.
+    for (at, letter) in [(1, 'z'), (4, 'z'), (6, 'z'), (6, 'q')] {
+        let keys = score(Some((at, letter)));
+        assert!(keys[at - 1].wrong > 0, "{letter} at {at}");
+        assert_eq!(keys.iter().filter(|key| key.wrong > 0).count(), 1);
+    }
+}

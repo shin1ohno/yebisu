@@ -102,7 +102,8 @@ impl Truths {
             .filter(|(index, truth)| *index == truth.first)
             .flat_map(|(_, truth)| {
                 let after = timeline.state(truth.state);
-                derive(timeline, after, &keys[truth.first..=truth.last])
+                let before = timeline.state(truth.before);
+                derive(timeline, before, after, &keys[truth.first..=truth.last])
             })
             .collect();
         Self {

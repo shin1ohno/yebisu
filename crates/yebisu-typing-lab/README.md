@@ -113,7 +113,7 @@ showed what the keys before the last one did. If only plain text follows a key,
 and that text stands right before the caret in the last screen with nothing
 after it, then the screen after the key is the last one without that text, and
 a guess must equal it. Otherwise (an Enter at the end of a burst, a wrap, text
-after the caret) the key is `unjudged`: only a letter that stands nowhere near
+after the caret, or text from before the burst that moved) the key is `unjudged`: only a letter that stands nowhere near
 the line and was not typed is still called wrong.
 With `YEBISU_LAB_TRACE=1` both commands also print the engine's own view after
 every event (`Engine::trace`): how far the line is trusted, and what it holds

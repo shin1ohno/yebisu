@@ -52,9 +52,11 @@ What the user should have seen between the keys of a group is derived from the
 server's last screen of that group and the key log, never from the engine: when
 every later key is plain text and exactly those characters stand before the
 final caret on one row, the earlier state is that screen without them. A guess
-must equal such a state in every cell. Where nothing can be derived (Enter at
-the end of a burst, text after the caret) the key is **unjudged**: its count is
-printed beside the wrong number. A guess that still shows an earlier key's
+must equal such a state in every cell. Where nothing can be derived the key is
+**unjudged**: Enter at the end of a burst, text after the caret, or text from
+before the burst that no longer stands where it stood, because a word that
+wrapped was on the old row at first. The count of unjudged keys is printed
+beside the wrong number. A guess that still shows an earlier key's
 state is late, not wrong.
 
 Screens are compared relative to the caret's row, because an input box moves up
