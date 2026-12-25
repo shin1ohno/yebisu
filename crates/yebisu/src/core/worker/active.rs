@@ -104,7 +104,8 @@ impl Active {
                     .keep
                     .listed(id.as_str())
                     .filter(|_| fixed_columns.is_none());
-                let size = listed.or(*initial).unwrap_or_else(|| kept(id));
+                // It can be narrower on the computer than one can be here.
+                let size = screen::wide(listed.or(*initial).unwrap_or_else(|| kept(id)))?;
                 match backend.attach(id, size, role) {
                     Ok(terminal) => {
                         terminals.push(Viewer::new(terminal));

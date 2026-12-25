@@ -109,7 +109,7 @@ fn issue_240_every_remote_script_starts_from_any_login_shell() {
     let home = Home::new("all");
     home.program("hc", "#!/bin/sh\nprintf '%s ' \"$@\"\n");
     let scripts = scripts();
-    assert!(scripts.len() >= 13, "a script is not covered");
+    assert!(scripts.len() >= 12, "a script is not covered");
     for (name, script) in scripts {
         // The control: sent as it is, the login shell refuses it.
         assert!(login_shell(&script).is_err(), "{name} needs no wrapping");

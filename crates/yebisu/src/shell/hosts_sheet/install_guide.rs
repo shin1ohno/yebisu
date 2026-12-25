@@ -40,7 +40,7 @@ impl Smoke {
         let [what, command, then] = lines(session.flow.typed_host.trim());
         let command = div()
             .p(px(metric::INSET))
-            .rounded(px(radius::CONTROL))
+            .rounded(radius::of(radius::CONTROL))
             .bg(rgb(color::BACKGROUND))
             .font_family("SauceCodePro Nerd Font Mono")
             .child(command);

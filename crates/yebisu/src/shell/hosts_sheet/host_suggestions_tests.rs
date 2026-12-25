@@ -109,9 +109,18 @@ fn issue_1380_a_host_is_asked_only_by_its_button_and_a_row_only_types(cx: &mut T
         assert!(!this.nearby_needs_username());
     });
     tap(cx, "host-suggestion-2");
+    view.update(cx, |this, cx| {
+        // `sam` is the other row's account, and nobody typed it.
+        assert_eq!(this.setup_input.text, "100.64.0.7");
+        assert!(this.nearby_needs_username());
+        this.setup_input.set_text("kim@".into());
+        cx.notify();
+    });
+    cx.run_until_parked();
+    tap(cx, "host-suggestion-2");
     view.read_with(cx, |this, _| {
         // The user typed so far stays, as with a Bonjour row.
-        assert_eq!(this.setup_input.text, "sam@100.64.0.7");
+        assert_eq!(this.setup_input.text, "kim@100.64.0.7");
         assert!(
             this.setup.started.is_empty(),
             "nothing is scanned or trusted"

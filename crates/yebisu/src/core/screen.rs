@@ -232,6 +232,11 @@ pub(super) fn first_size(size: Size, saved: &Saved, column: Option<ColumnMetrics
 /// emulator has no room for a wide character: it panics, or never ends.
 pub(super) const LEAST_COLUMNS: u16 = crate::terminal::LEAST_COLUMNS;
 
+/// The size `size` a terminal has, or the next one that it can be given.
+pub(super) fn wide(size: Size) -> crate::Result<Size> {
+    Ok(Size::new(size.cols().max(LEAST_COLUMNS), size.rows())?)
+}
+
 /// What to send each terminal of the tab (plan v2 6.3, Herdr 2): its own
 /// tree rect while the panes share the column, else the whole column for
 /// the drawn pane and `None` for the others, which keep the size they last
@@ -243,8 +248,7 @@ pub(super) fn sizes(
 ) -> crate::Result<Vec<Option<Size>>> {
     let arranged = fitted(size, saved, column);
     let count = saved.ids.len().max(1);
-    let wide = |cols: u16, rows| Size::new(cols.max(LEAST_COLUMNS), rows);
-    let drawn = wide(size.cols(), size.rows())?;
+    let drawn = wide(size)?;
     let sizes = (0..count)
         .map(|index| {
             if arranged.single {
@@ -255,7 +259,7 @@ pub(super) fn sizes(
                 .rects
                 .get(index)
                 .ok_or(crate::Error::CoreState)?;
-            Ok(Some(wide(rect.cols, rect.rows)?))
+            Ok(Some(wide(Size::new(rect.cols, rect.rows)?)?))
         })
         .collect::<crate::Result<Vec<_>>>()?;
     #[cfg(test)]
