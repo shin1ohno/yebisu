@@ -75,6 +75,44 @@ fn a_long_command_has_an_unknown_answer_and_a_working_agent() {
     }
 }
 
+/// Another hook of the owner allowed the equal call before the device answered.
+#[test]
+fn an_earlier_decision_proves_no_later_answer() {
+    let (state, agent) = (State::new(), Agent::new());
+    let mut daemon = Daemon::start(state.path());
+    agent.calls("t1", "ls");
+    agent.calls("t2", "ls");
+    let ask = agent.event("PermissionRequest", "ls");
+    let one = agent.hook(state.path(), &ask);
+    assert_eq!(daemon.line(), "asked 1 once ls");
+    let two = agent.hook(state.path(), &ask);
+    assert_eq!(daemon.line(), "asked 2 once ls");
+    agent.takes("t1", "allow");
+    daemon.quiet_for(Duration::from_millis(1_300));
+    daemon.tell("answer 2 c1");
+    assert!(!two.finish().stdout.is_empty());
+    agent.ends_by("t2", "user_temporary");
+    let mut results = [daemon.line(), daemon.line()];
+    results.sort();
+    let expected = ["ended 1 AnsweredAtTerminal", "settled 2 true Ok(Lost)"];
+    assert_eq!(results, expected);
+    one.finish().assert_silent();
+}
+
+/// Its dialog was drawn as well, so a key can have let the call run.
+#[test]
+fn a_report_does_not_say_who_let_the_call_run() {
+    let (state, agent) = (State::new(), Agent::new());
+    let mut daemon = Daemon::start(state.path());
+    let hook = agent.asks(state.path(), "t1", "ls");
+    assert_eq!(daemon.line(), "asked 1 once ls");
+    daemon.tell("answer 1 c1");
+    assert!(!hook.finish().stdout.is_empty());
+    report(&state, &agent.event("PostToolUse", "ls"));
+    assert_eq!(daemon.line(), "settled 1 true Ok(Unknown)");
+    assert_eq!(daemon.line(), "resumed 1");
+}
+
 #[test]
 fn a_silent_agent_did_not_resume() {
     let (state, agent) = (State::new(), Agent::new());
@@ -330,25 +368,29 @@ fn a_question_ends_with_its_agent() {
     }
 }
 
-/// Where only `ps` shows the arguments, and the agent does not say what it is.
+/// Where only `ps` shows the arguments. What the agent says of itself counts
+/// more, because an option's value can look like `-p` there.
 #[test]
 fn a_run_without_a_dialog_is_recognised_from_its_options() {
     let state = State::new();
     let daemon = Daemon::start(state.path());
-    let cases: [(&[&str], bool); 6] = [
-        (&["-p", "do it"], false),
-        (&["--model", "opus", "--print", "do it"], false),
-        (&["--verbose", "-c", "-p"], false),
-        (&["run mkdir -p out"], true),
-        (&["--model", "opus", "run mkdir -p out"], true),
-        (&["--", "-p"], true),
+    let (silent, cli) = (json!({}), json!({"CLAUDE_CODE_ENTRYPOINT": "cli"}));
+    let cases: [(&[&str], &Value, bool); 8] = [
+        (&["-p", "do it"], &silent, false),
+        (&["--model", "opus", "--print", "do it"], &silent, false),
+        (&["--verbose", "-c", "-p"], &silent, false),
+        (&["run mkdir -p out"], &silent, true),
+        (&["--model", "opus", "run mkdir -p out"], &silent, true),
+        (&["--", "-p"], &silent, true),
+        (&["--system-prompt", "use -p always"], &silent, false),
+        (&["--system-prompt", "use -p always"], &cli, true),
     ];
     let mut asked = 0;
-    for (arguments, asks) in cases {
+    for (arguments, env, asks) in cases {
         let mut command = Command::new(hook_support::program());
         command.env("PLAYS_AGENT", "1").arg0("claude");
         let agent = Process::start(command.args(arguments));
-        let asking = hello(&question("ls"), &json!({}), agent.0.id());
+        let asking = hello(&question("ls"), env, agent.0.id());
         let mut client = send(&state, &framed(&asking));
         if asks {
             asked += 1;
