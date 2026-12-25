@@ -1,13 +1,13 @@
 //! UIKit's text system, through GPUI's text input handler. Every method asks
 //! the core at the moment it is called; the handler has no state.
-use super::wire;
-use crate::app::Smoke;
+use super::{effects::Effects, keymap::Keys, wire};
+use crate::{app::Smoke, input_target::Target};
 use gpui::{
     App, Bounds, ClipboardItem, Context, ElementInputHandler, Entity, EntityInputHandler,
     InputHandler, Pixels, Point, TextInputConfiguration, UTF16Selection, Window,
 };
 use std::ops::Range;
-use yebisu_input::{FieldEvent, Place};
+use yebisu_input::{Core, Effect, FieldEvent, Place};
 
 impl Smoke {
     /// UIKit is about to be given a printable press first, as its input
@@ -20,9 +20,28 @@ impl Smoke {
         first
     }
 
-    /// Text came: a failure told before it is over.
-    fn text_came(&mut self) {
-        self.actions.key_status = None;
+    /// Text comes from UIKit, and `give` tells the core. A failure told
+    /// before is over then, unless the text is no news: UIKit repeats the end
+    /// of a composition whose terminal is gone, which the failure is about.
+    fn text_comes(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        give: impl FnOnce(&mut Core<Target>, &mut Keys<'_>) -> Effects,
+    ) {
+        let told = self.actions.key_status.take();
+        self.before_input(window, cx);
+        let composing = self.composing_at_terminal();
+        let held = self.input_port.core.held_text().len();
+        let effects = self.with_core(give);
+        let news = effects.iter().any(|effect| *effect != Effect::AskQuiet)
+            || self.input_port.core.held_text().len() > held;
+        self.carry_out(effects, Some(window), cx);
+        if !news && self.actions.key_status.is_none() {
+            self.actions.key_status = told;
+        }
+        self.composition_began(composing, window);
+        cx.notify();
     }
 
     /// `before`: whether something was composed at the terminal already.
@@ -108,16 +127,10 @@ impl EntityInputHandler for Smoke {
             // The key it stands for, which a prefix or a latch may wait for.
             return self.tap_key(&stroke, window, cx);
         }
-        self.before_input(window, cx);
-        self.text_came();
         if self.herdr_prefix_context() {
             self.poll_host_keys(cx);
         }
-        let composing = self.composing_at_terminal();
-        let effects = self.with_core(|core, keys| core.insert(range, text, keys));
-        self.carry_out(effects, Some(window), cx);
-        self.composition_began(composing, window);
-        cx.notify();
+        self.text_comes(window, cx, |core, keys| core.insert(range, text, keys));
     }
 
     fn replace_and_mark_text_in_range(
@@ -128,14 +141,10 @@ impl EntityInputHandler for Smoke {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.before_input(window, cx);
-        self.text_came();
-        let composing = self.composing_at_terminal();
-        let effects = self.with_core(|core, keys| core.mark(range, text, selected, keys));
-        self.carry_out(effects, Some(window), cx);
-        self.composition_began(composing, window);
+        self.text_comes(window, cx, |core, keys| {
+            core.mark(range, text, selected, keys)
+        });
         self.marked_in_field(window, cx);
-        cx.notify();
     }
 
     fn set_selected_text_range(

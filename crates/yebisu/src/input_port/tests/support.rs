@@ -6,10 +6,12 @@ use gpui::{
 };
 use sheprd_client::{
     Client,
-    protocol::{ClientKeyCode, ClientKeyKind, ClientMessage, ClientPaneInputEvent},
+    protocol::{
+        ClientKeyCode, ClientKeyKind, ClientMessage, ClientPaneInputEvent, ClientShellPopupSurface,
+    },
 };
 use std::{
-    sync::{PoisonError, mpsc::Receiver},
+    sync::{Arc, PoisonError, mpsc::Receiver},
     time::{Duration, Instant},
 };
 
@@ -341,6 +343,27 @@ impl Desk<'_> {
             }
         }
     }
+}
+
+/// The host opens this popup over the pane, or closes the one there is.
+pub(crate) fn popup(live: &mut Live, id: Option<&str>) {
+    let Some(surface) = live.surface.as_mut() else {
+        return;
+    };
+    let surface = Arc::make_mut(surface);
+    surface.popup = id.map(|id| {
+        Box::new(ClientShellPopupSurface {
+            terminal_id: id.into(),
+            title: "popup".into(),
+            width: None,
+            height: None,
+            frame: surface.frame.clone(),
+            mouse_reporting: false,
+            sgr_pixel_mouse: false,
+            pixel_width: 0,
+            pixel_height: 0,
+        })
+    });
 }
 
 /// Taps `element`, as a finger does.

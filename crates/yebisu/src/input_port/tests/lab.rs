@@ -3,7 +3,7 @@
 //! orders, and its record of what was typed says where each character has to
 //! arrive, once. The lab proves the core against every order; this shows that
 //! the app tells the core what is open and does what the core asks.
-use super::support::{describe, fit};
+use super::support::{describe, fit, popup};
 use crate::{
     app::Smoke,
     input_port::{Surface as Real, keymap::AppCommand, native::View, wire, world::field},
@@ -19,7 +19,7 @@ use gpui::{
 };
 use sheprd_client::{
     ClientEvent,
-    protocol::{ClientMessage, ClientPaneInputEvent, ClientShellPopupSurface},
+    protocol::{ClientMessage, ClientPaneInputEvent},
 };
 use std::{
     cell::RefCell,
@@ -78,23 +78,6 @@ fn pane(name: Name) -> &'static str {
         Name::B => "w2:p2",
         Name::Popup => "popup",
         Name::Other => "none",
-    }
-}
-
-fn popup(live: &mut Live) {
-    if let Some(surface) = live.surface.as_mut() {
-        let surface = Arc::make_mut(surface);
-        surface.popup = Some(Box::new(ClientShellPopupSurface {
-            terminal_id: pane(Name::Popup).into(),
-            title: "popup".into(),
-            width: None,
-            height: None,
-            frame: surface.frame.clone(),
-            mouse_reporting: false,
-            sgr_pixel_mouse: false,
-            pixel_width: 0,
-            pixel_height: 0,
-        }));
     }
 }
 
@@ -266,7 +249,7 @@ impl Driver {
                     Arc::make_mut(snapshot).focused_pane_id = Some(pane(app.shown).into());
                 }
                 if app.popup {
-                    popup(&mut live);
+                    popup(&mut live, Some(pane(Name::Popup)));
                 }
                 if app.waiting
                     && let Some(surface) = live.surface.as_mut()

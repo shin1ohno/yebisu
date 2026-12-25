@@ -322,3 +322,48 @@ fn a_connection_without_a_writer_refuses_aloud_and_keeps_the_rest(cx: &mut TestA
         "a refused key replayed"
     );
 }
+
+/// Detach and Reconnect of a Herdr 2 host: what was being composed for the
+/// old connection is refused aloud, and the new one types at once.
+#[gpui::test]
+fn a_herdr_2_host_attached_again_types_without_a_tap(cx: &mut TestAppContext) {
+    let host = crate::core_mock::Host::default();
+    let recorded = || host.recorded(false).unwrap_or_else(|e| panic!("peer: {e}"));
+    let (backend, _old) = recorded();
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    cx.update(|window, _| window.activate_window());
+    // Herdr 2 has its own wire; this one stays silent.
+    let (_, wire) = mpsc::channel();
+    let mut desk = Desk { view, cx, wire };
+    desk.update(|this, _, cx| {
+        this.select_host("private-core");
+        this.connect_core_using(cx, move |_| Ok(backend));
+    });
+    desk.until("the first connection", Smoke::typing_is_live);
+    desk.mark("途中");
+    desk.uikit_holds("途中");
+    desk.update(|this, _, cx| {
+        this.detach_core();
+        this.sync_input(None, cx);
+    });
+    assert!(desk.notice().is_some(), "nobody was told");
+    let (backend, wire) = recorded();
+    desk.update(|this, _, cx| {
+        this.terminal.core_test_backend = Some(backend);
+        this.connect_terminal(cx);
+    });
+    desk.until("the second connection", Smoke::typing_is_live);
+    desk.press("ctrl-a");
+    desk.mark("あ");
+    desk.insert("亜");
+    desk.press("ctrl-e");
+    let mut bytes = Vec::new();
+    while !bytes.ends_with(&[5]) {
+        let (_, part) = wire
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap_or_else(|e| panic!("wire at {bytes:?}: {e}"));
+        bytes.extend(part);
+    }
+    assert_eq!(bytes, "\u{1}亜\u{5}".as_bytes());
+    assert_eq!(desk.notice(), None);
+}

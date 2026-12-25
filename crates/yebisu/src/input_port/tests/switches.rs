@@ -1,5 +1,5 @@
 //! What is typed while the person switches to another pane, host or space.
-use super::support::{Desk, terminal, terminal_on, texts};
+use super::support::{Desk, popup, terminal, terminal_on, texts};
 use crate::{app::Smoke, mock_peer, observation::Observation};
 use gpui::{EntityInputHandler as _, TestAppContext};
 use std::sync::mpsc::{self, Sender};
@@ -166,4 +166,39 @@ fn two_switches_keep_what_was_typed_for_each(cx: &mut TestAppContext) {
     desk.until("the first answer", |this| !this.typing_waits());
     assert_eq!(texts(&first), ["a"]);
     assert_eq!(desk.notice(), None);
+}
+
+/// A popup opens over a composition, gives way to another one and closes.
+/// Each composition is for the terminal it was begun in: the pane gets its
+/// own, and what belongs to a popup that is gone is refused aloud.
+#[gpui::test]
+fn a_popup_takes_only_what_is_typed_after_it_opened(cx: &mut TestAppContext) {
+    let mut desk = terminal(cx);
+    let mut change = |desk: &mut Desk<'_>, open: &'static str, shown: Option<&'static str>| {
+        desk.mark(open);
+        desk.uikit_holds(open);
+        desk.both(|live| popup(live, shown));
+        let refused = desk.notice().is_some();
+        desk.press("x");
+        assert_eq!(desk.notice(), None, "a key ends the notice");
+        refused
+    };
+    assert!(!change(&mut desk, "ペイン", Some("popup-1")));
+    desk.mark("いち");
+    desk.insert("一");
+    assert!(change(&mut desk, "に", Some("popup-2")));
+    assert!(change(&mut desk, "さん", None));
+    desk.mark("し");
+    desk.insert("四");
+    assert_eq!(
+        desk.received(),
+        [
+            "w1:p1:ペイン",
+            "popup-1:x",
+            "popup-1:一",
+            "popup-2:x",
+            "w1:p1:x",
+            "w1:p1:四"
+        ]
+    );
 }

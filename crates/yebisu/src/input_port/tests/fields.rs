@@ -1,6 +1,11 @@
 //! The one text field, in the sheet that has it first: Add host.
 use super::support::{Desk, terminal};
-use crate::{input_port::world::field::HOST, shell::add_host::SheetMode};
+use crate::{
+    app::Smoke,
+    input_port::world::field::{HOST, SMOKE},
+    setup::Reply,
+    shell::add_host::SheetMode,
+};
 use gpui::{ClipboardItem, EntityInputHandler, TestAppContext, point, px};
 
 const FIELD: &str = "target-field";
@@ -109,4 +114,24 @@ fn a_composition_stays_in_its_field_when_the_sheet_loses_the_cursor(cx: &mut Tes
     });
     assert_eq!(marked, None);
     assert_eq!(desk.received(), [""; 0]);
+}
+
+/// A saved host is read after the window is drawn, and may come late: it is
+/// the Host field's and changes no other field.
+#[gpui::test]
+fn a_host_that_loads_late_changes_only_its_own_field(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    let (_, wire) = std::sync::mpsc::channel();
+    let mut desk = Desk { view, cx, wire };
+    let loaded = |host: &str| Ok(Reply::Loaded(host.into(), "pin".into()));
+    desk.update(|this, _, _| {
+        this.apply_setup_result(loaded("user@saved"));
+        this.smoke_mode = true;
+    });
+    desk.update(|this, window, cx| this.focus_field(SMOKE, window, cx));
+    desk.insert("typed");
+    desk.update(|this, _, _| this.apply_setup_result(loaded("user@late")));
+    let smoke = desk.update(|this, _, _| this.field_text(SMOKE).map(str::to_owned));
+    assert_eq!(smoke.as_deref(), Some("typed"));
+    assert_eq!(host(&mut desk), "user@late");
 }
