@@ -6,6 +6,10 @@
 /// too.
 const PLACES: &str = r#""$(command -v yebisu-modhost 2>/dev/null || true)" "$HOME/.local/bin/yebisu-modhost" "$HOME/.cargo/bin/yebisu-modhost" "/opt/homebrew/bin/yebisu-modhost" "/usr/local/bin/yebisu-modhost""#;
 
+/// The protocol of the windows. 1 is that of the mods alone, which an older
+/// program speaks.
+const PROTOCOL: u32 = 2;
+
 /// What a shell answers when there is no such program.
 pub(crate) const NOT_FOUND: u32 = 127;
 
@@ -14,7 +18,7 @@ pub(crate) fn attach() -> String {
     let script = format!(
         r#"for path in {PLACES}; do
     if [ -n "$path" ] && [ -f "$path" ] && [ -x "$path" ]; then
-        exec "$path" attach
+        exec "$path" attach --proto {PROTOCOL}
     fi
 done
 exit {NOT_FOUND}"#

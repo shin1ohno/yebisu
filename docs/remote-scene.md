@@ -261,7 +261,9 @@ What it decides:
 - **Leaving the screen.** While iPadOS lets the links live on, the host hears `visible` off; after that the link ends and
   the last picture stays, dimmed. On the return the link is dialled at once.
 - **The host's program** is looked for by name, then in `~/.local/bin`, `~/.cargo/bin`, `/opt/homebrew/bin` and
-  `/usr/local/bin`. Exit status 127 means that there is none, and yebisu says so; it never installs it.
+  `/usr/local/bin`. Exit status 127 means that there is none, and yebisu says so; it never installs it. Another status
+  than 0 is an error, and yebisu dials again. Where the last words of the program say that it does not speak the protocol,
+  yebisu asks for an update of both and waits. Its words themselves are not shown.
 
 `YEBISU_REMOTE_SCENE_QA=<file>` in a Simulator build plays a recording from a stand-in host inside the app
 (`remote_scene/replay.rs`). `cargo run -p yebisu-scene-wire --example record-scene -- <out.scene> <out.json>` makes one

@@ -53,7 +53,8 @@ fn finds_the_program_where_a_login_shell_would() -> Outcome {
     let output = home.run(Path::new("/usr/bin:/bin"))?;
     let said = String::from_utf8(output.stdout)?;
     assert!(
-        said.trim().ends_with(".local/bin/yebisu-modhost attach"),
+        said.trim()
+            .ends_with(".local/bin/yebisu-modhost attach --proto 2"),
         "{said}"
     );
     assert_eq!(output.status.code(), Some(3), "its own exit status");

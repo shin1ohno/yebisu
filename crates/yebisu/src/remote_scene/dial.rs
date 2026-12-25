@@ -13,7 +13,17 @@ pub(crate) fn fault_of(exit: &TunnelExit) -> Option<Fault> {
             exit_status: Some(command::NOT_FOUND),
             ..
         } => Some(Fault::NotInstalled),
-        TunnelExit::Remote { .. } => None,
+        TunnelExit::Remote {
+            exit_status: None | Some(0),
+            ..
+        } => None,
+        TunnelExit::Remote { stderr_tail, .. } if is_another_version(stderr_tail) => {
+            Some(Fault::Version)
+        }
+        TunnelExit::Remote { .. } => Some(Fault::Other {
+            text: "yebisu-modhost ended with an error on this host.",
+            retry: true,
+        }),
         TunnelExit::Ssh(failure) => fault_of_ssh(*failure),
         TunnelExit::Jump {
             failure: JumpFailure::Session(failure),
@@ -27,6 +37,13 @@ pub(crate) fn fault_of(exit: &TunnelExit) -> Option<Fault> {
             retry: *failure != JumpFailure::Prohibited,
         }),
     }
+}
+
+/// Whether the program's last words are that it does not speak the protocol it
+/// was asked for. They decide only which sentence of yebisu is shown.
+fn is_another_version(stderr: &[u8]) -> bool {
+    let words = String::from_utf8_lossy(stderr);
+    words.contains("speak") && words.contains("protocol")
 }
 
 fn fault_of_ssh(failure: Failure) -> Option<Fault> {

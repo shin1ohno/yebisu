@@ -16,10 +16,36 @@ fn a_missing_program_is_said_as_such_and_not_dialled_again() {
         "yebisu-modhost is not installed on this host."
     );
     assert!(!Fault::NotInstalled.retries());
-    // Any other end is the program's own business.
+    // It ended as it should, or something else took it.
     assert_eq!(fault_of(&remote(Some(0))), None);
-    assert_eq!(fault_of(&remote(Some(1))), None);
     assert_eq!(fault_of(&remote(None)), None);
+}
+
+#[test]
+fn a_program_that_fails_is_named_without_its_words() -> Result<(), &'static str> {
+    let fault = fault_of(&remote(Some(1))).ok_or("nothing is said")?;
+    assert_eq!(
+        fault.to_string(),
+        "yebisu-modhost ended with an error on this host."
+    );
+    assert!(fault.retries());
+    Ok(())
+}
+
+#[test]
+fn a_program_of_another_version_waits_for_the_person() {
+    for words in [
+        // The one that serves single mods, and the one that serves windows.
+        "Error: attach speaks protocol 1 only; usage: yebisu-modhost attach --proto 1 ...",
+        "this yebisu-modhost does not speak protocol 2; update it",
+    ] {
+        let fault = fault_of(&TunnelExit::Remote {
+            exit_status: Some(1),
+            stderr_tail: words.as_bytes().to_vec(),
+        });
+        assert_eq!(fault, Some(Fault::Version), "{words}");
+    }
+    assert!(!Fault::Version.retries());
 }
 
 #[test]
