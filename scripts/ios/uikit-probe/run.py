@@ -383,6 +383,10 @@ class Play:
             cmd="slowtap", x=440, y=380)), daemon=True)
         self.tapping.start()
 
+    def do_native(self):
+        before = self.app.ask(cmd="native")["seq"]
+        self.app.settle(before - 1)
+
     def do_keep(self, mode):
         self.app.ask(cmd="keep", mode=mode)
 

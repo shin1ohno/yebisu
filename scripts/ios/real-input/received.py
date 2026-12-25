@@ -129,14 +129,48 @@ def joined(expected):
     return found
 
 
+def choices(expected):
+    """Every list an expected list allows: {"one-of": ["にほん", "日本"]} stands for either text."""
+    found = [[]]
+    for item in expected:
+        options = item["one-of"] if isinstance(item, dict) and "one-of" in item else [item]
+        found = [[*start, option] for start in found for option in options]
+    return [joined(option) for option in found]
+
+
+def allows(expected, found):
+    """Whether `found` is one of the lists `expected` allows. {"key": "left", "at-least": 3} stands for that key three
+    times or more in a row, as a key that is held gives."""
+    return any(_follows(option, found) for option in choices(expected))
+
+
+def _follows(expected, found):
+    at = 0
+    for item in expected:
+        if isinstance(item, dict) and "at-least" in item:
+            start = at
+            while at < len(found) and isinstance(found[at], dict) and found[at].get("key") == item["key"]:
+                at += 1
+            if at - start < item["at-least"]:
+                return False
+        elif at < len(found) and found[at] == item:
+            at += 1
+        else:
+            return False
+    return at == len(found)
+
+
 def shown(found):
     """One line for a table: に⟨return⟩."""
     words = []
     for item in found:
         if isinstance(item, str):
             words.append(item)
+        elif "one-of" in item:
+            words.append(" or ".join(item["one-of"]))
         elif "paste" in item:
             words.append(f"⟨paste {item['paste']}⟩")
         else:
-            words.append(f"⟨{item['key']}{' ' + item['state'] if 'state' in item else ''}⟩")
+            times = f" ×{item['at-least']}+" if "at-least" in item else ""
+            words.append(f"⟨{item['key']}{times}{' ' + item['state'] if 'state' in item else ''}⟩")
     return "".join(words) or "nothing"

@@ -13,6 +13,8 @@ final class ProbeController: UIViewController {
     private var views: [ProbeTextView] = []
     private var documents: [ProbeDocument] = []
     private var armed: [Armed] = []
+    /// UIKit's own field, while a scenario types into that instead (`@native`).
+    private var native: NativeField?
     private var viewCount = 0
     private var recorder: Recorder { Recorder.shared }
 
@@ -68,6 +70,8 @@ final class ProbeController: UIViewController {
             current?.wantedMode = command["mode"] as? String
         case "consume":
             current?.consume = ProbeTextView.Consume(rawValue: command["mode"] as? String ?? "") ?? .off
+        case "native":
+            takeNative()
         case "keep":
             current?.keep = Keep(command["mode"] as? String ?? "")
         case "stall":
@@ -96,6 +100,7 @@ final class ProbeController: UIViewController {
         state["app_language"] = UIApplicationLanguage.current ?? NSNull()
         state["mode"] = InputModes.describe(current?.textInputMode)
         state["armed"] = armed.map(\.hook)
+        if let native { state["mode"] = InputModes.describe(native.textInputMode) }
         state["documents"] = documents.map { ["id": $0.id, "text": $0.text as String] as [String: Any] }
         return state
     }
@@ -111,8 +116,22 @@ final class ProbeController: UIViewController {
         _ = fresh.becomeFirstResponder()
         old.forEach { $0.removeFromSuperview() }
         views = [fresh]
+        native?.removeFromSuperview()
+        native = nil
         recorder.view = fresh
         recorder.write("scenario.ready", ["mode": InputModes.describe(fresh.textInputMode)])
+    }
+
+    /// UIKit's own field takes the keyboard from the custom view, in the input source that is in use.
+    private func takeNative() {
+        let field = NativeField(frame: CGRect(x: 40, y: 80, width: 800, height: 60))
+        field.wantedMode = InputModes.identifier(current?.textInputMode)
+        field.hook = { [weak self] name in self?.fire(name) }
+        view.addSubview(field)
+        native = field
+        _ = field.becomeFirstResponder()
+        field.write("native.ready")
+        field.wantedMode = nil
     }
 
     private func addView(_ document: ProbeDocument) -> ProbeTextView {
@@ -259,6 +278,12 @@ final class ProbeController: UIViewController {
         case "selection":
             delegate?.selectionWillChange(view)
             delegate?.selectionDidChange(view)
+        case "two":
+            for number in 1...2 {
+                delegate?.textWillChange(view)
+                delegate?.textDidChange(view)
+                recorder.write("act.told", ["note": "tell \(number)"])
+            }
         default:
             delegate?.textWillChange(view)
             delegate?.textDidChange(view)
