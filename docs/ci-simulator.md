@@ -197,7 +197,9 @@ smoke check on the oldest installed runtime at or above `MinimumOSVersion` of
 `scripts/ios/Info.plist`. It installs no runtime. When the image has no runtime of
 exactly that version, the step says so in a warning and uses the next one; when
 the image has only one supported runtime, it stops there, because the run on the
-newest runtime covers it.
+newest runtime covers it. The step has a limit of 20 minutes: its first run on
+the hosted image (2026-12-25) did not end in 36, the job's own limit cancelled it,
+and a cancelled job kept no log.
 
 One exception keeps the job inside its 50 minutes (issue #235). On the
 `xcode-27` image a freshly booted Simulator blocks its first install for
