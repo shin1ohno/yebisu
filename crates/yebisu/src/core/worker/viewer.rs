@@ -170,7 +170,6 @@ pub(super) fn rejoin(
     // attached: a pane that comes back must not size the terminal there.
     let watching = active.watching();
     let mut back = false;
-    let mut driven = active.driven;
     let panes = active.terminals.iter_mut().zip(&mut active.screens);
     for (index, ((viewer, screen), id)) in panes.zip(&saved.ids).enumerate() {
         if !screen.ended {
@@ -186,7 +185,10 @@ pub(super) fn rejoin(
                         ..Viewer::new(terminal)
                     };
                     screen.rejoined();
-                    driven = driven.filter(|(driven, _)| *driven != index);
+                    if watching && let Some(sent) = active.sent.get_mut(index) {
+                        // One the mouse was in is only watched again.
+                        *sent = None;
+                    }
                     back = true;
                 }
                 Ok(Err(_)) | Err(TryRecvError::Disconnected) => viewer.failed(now),
@@ -203,7 +205,6 @@ pub(super) fn rejoin(
             }
         }
     }
-    active.driven = driven;
     Ok(back)
 }
 

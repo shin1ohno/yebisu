@@ -158,8 +158,7 @@ impl Smoke {
             self.handoff.preparing = true;
             self.handoff.message = true;
         }
-        // Return waits for the end of a tap or a drag that selects.
-        (self.terminal.input.ready && !self.handoff.blocks_input()).then_some(front)
+        self.terminal.input.ready.then_some(front)
     }
 
     fn step_compose(&mut self, cx: &mut Context<Self>) {
@@ -427,17 +426,20 @@ impl Smoke {
         }
     }
 
-    /// Sends one event before the keys that wait behind the message.
+    /// Sends one event before the keys that wait behind the message. Select,
+    /// which keeps the person's keys away from the terminal, is no reason to
+    /// leave a message without its Return.
     fn send_ahead(&mut self, event: ClientPaneInputEvent) -> bool {
         let Some(destination) = self.terminal.input.destination.clone() else {
             return false;
         };
-        let serial = self.handoff.serial;
-        let waiting = std::mem::take(&mut self.handoff.preparing);
-        let sent = self.send_terminal(GeneratedInput { destination, event });
-        // A changed target ended the wait and dropped the keys.
-        self.handoff.preparing = waiting && self.handoff.serial == serial;
-        sent
+        let input = GeneratedInput { destination, event };
+        if !self.terminal.input.queue(input) {
+            return false;
+        }
+        self.flush_terminal();
+        // A writer that failed has detached the input.
+        self.terminal.input.destination.is_some()
     }
 
     /// Presses a key for the message, in the keyboard mode of the program.

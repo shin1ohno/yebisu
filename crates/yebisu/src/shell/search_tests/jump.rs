@@ -171,6 +171,28 @@ fn a_plain_herdr2_shell_is_found_by_anything_and_opened(cx: &mut TestAppContext)
     assert_eq!(terminals(&fake)[0].title, "wt-pr-3754");
 }
 
+/// An agent has its row under AGENTS and no second one under TERMINALS.
+#[gpui::test]
+fn an_agent_is_listed_once(cx: &mut TestAppContext) {
+    let host = Host::default();
+    host.viewers().describe(
+        "t2",
+        json!({"status": {"app": "claude", "state": "working", "title": "Merge PR 12"}}),
+    );
+    let (view, _wire, cx) = herdr2(cx, &host);
+    wait(&view, cx, "the agent's row", |this| {
+        !this.sidebar_rows("").agents.is_empty()
+    });
+    let fake = install_fake(&view, cx);
+    opened(&view, &fake, cx);
+    for text in ["", "merge", "t2"] {
+        query(&fake, cx, text);
+        let rows = fake.shown().1.sections.into_iter().flat_map(|s| s.items);
+        let found = rows.filter(|row| row.title.contains("Merge PR 12"));
+        assert_eq!(found.count(), 1, "{text:?}: {:?}", fake.shown());
+    }
+}
+
 /// A helper without a status says who started it.
 #[gpui::test]
 fn a_helper_shell_names_the_terminal_that_started_it(cx: &mut TestAppContext) {
@@ -300,6 +322,30 @@ fn pulling_the_list_down_opens_search(cx: &mut TestAppContext) {
     pull(cx, 140.);
     assert_eq!(fake.presents(), 1, "a pull opens search once");
     assert_eq!(phase(&view, cx), Some(Phase::Presenting));
+}
+
+/// Halfway down the list the same movement only scrolls it back.
+#[gpui::test]
+fn pulling_a_list_that_is_scrolled_down_opens_nothing(cx: &mut TestAppContext) {
+    let (view, _receipts, cx) = terminal(cx);
+    cx.simulate_resize(size(px(1200.), px(420.)));
+    cx.run_until_parked();
+    let fake = install_fake(&view, cx);
+    pull(cx, -110.);
+    let offset = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |this, _| this.shell.rename.sidebar_scroll.offset().y)
+    };
+    let end = view.read_with(cx, |this, _| this.shell.rename.sidebar_scroll.max_offset());
+    assert!(
+        offset(cx) < px(-20.),
+        "scrolled down: {:?} of {end:?}",
+        offset(cx)
+    );
+    pull(cx, 140.);
+    assert_eq!(offset(cx), px(0.), "scrolled back to its top");
+    assert_eq!(fake.presents(), 0);
+    pull(cx, 140.);
+    assert_eq!(fake.presents(), 1, "from its top it is a pull");
 }
 
 /// ⌘P opens the same panel from the terminal, and the terminal gets nothing.
