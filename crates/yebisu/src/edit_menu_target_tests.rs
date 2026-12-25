@@ -14,7 +14,14 @@ use gpui::{
     VisualTestContext, point, px, size,
 };
 use sheprd_client::protocol::{ClientMessage, ClientPaneInputEvent};
-use std::time::{Duration, Instant};
+use sheprd_core_client::CoreBackend;
+use std::{
+    sync::mpsc::{Receiver, Sender},
+    time::{Duration, Instant},
+};
+
+#[path = "edit_menu_target_tests/notices.rs"]
+mod notices;
 
 const TOKEN: MenuToken = MenuToken::Recorded(1);
 
@@ -55,12 +62,21 @@ fn pump(
 
 /// Two drawn panes of a Herdr 2 tab, the second focused.
 fn herdr2(cx: &mut TestAppContext) -> (Entity<Smoke>, Probe, &mut VisualTestContext) {
+    let (view, probe, _, cx) = herdr2_line(cx);
+    (view, probe, cx)
+}
+
+/// The same with the line, to end it.
+fn herdr2_line(
+    cx: &mut TestAppContext,
+) -> (Entity<Smoke>, Probe, CoreBackend, &mut VisualTestContext) {
     let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
     cx.simulate_resize(size(px(1600.), px(1000.)));
     let probe = Probe::default();
     let (backend, _wire) = Host::default()
         .with_paste(false, probe.clone())
         .unwrap_or_else(|e| panic!("peer: {e}"));
+    let line = backend.clone();
     view.update(cx, |this, cx| {
         this.shell
             .single_pane
@@ -75,7 +91,7 @@ fn herdr2(cx: &mut TestAppContext) -> (Entity<Smoke>, Probe, &mut VisualTestCont
         this.terminal.input.ready && ids(this).len() == 2
     });
     prepare(&view, cx);
-    (view, probe, cx)
+    (view, probe, line, cx)
 }
 
 fn prepare(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
@@ -141,9 +157,17 @@ fn pane(
 
 /// A secondary click at `at`, then the menu's Paste.
 fn paste_at(view: &Entity<Smoke>, cx: &mut VisualTestContext, at: Point<Pixels>) {
+    open_menu(view, cx, at);
+    choose_paste(view, cx);
+}
+
+fn open_menu(view: &Entity<Smoke>, cx: &mut VisualTestContext, at: Point<Pixels>) {
     cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
     cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
     assert!(view.read_with(cx, |this, _| this.edit_menu.ticket.is_some()));
+}
+
+fn choose_paste(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
     cx.update(|window, cx| {
         view.update(cx, |this, cx| {
             this.native_menu_action(EditAction::Paste, Some(TOKEN), window, cx);
@@ -199,8 +223,17 @@ fn issue_6_a_paste_whose_pane_lost_out_reaches_no_pane(cx: &mut TestAppContext) 
     assert_eq!(pasted(&probe), []);
 }
 
-#[gpui::test]
-fn issue_6_paste_goes_to_the_herdr1_pane_the_menu_was_opened_on(cx: &mut TestAppContext) {
+/// Two panes of a Herdr 1 tab, drawn side by side. The peer answers a change
+/// of the focus when the sender says so.
+#[allow(clippy::type_complexity)]
+fn herdr1(
+    cx: &mut TestAppContext,
+) -> (
+    Entity<Smoke>,
+    Receiver<ClientMessage>,
+    Sender<()>,
+    &mut VisualTestContext,
+) {
     let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
     cx.simulate_resize(size(px(1600.), px(1000.)));
     let (client, receipts, release) =
@@ -235,6 +268,12 @@ fn issue_6_paste_goes_to_the_herdr1_pane_the_menu_was_opened_on(cx: &mut TestApp
         cx.notify();
     });
     cx.run_until_parked();
+    (view, receipts, release, cx)
+}
+
+#[gpui::test]
+fn issue_6_paste_goes_to_the_herdr1_pane_the_menu_was_opened_on(cx: &mut TestAppContext) {
+    let (view, receipts, release, cx) = herdr1(cx);
     let (pressed, at) = pane(&view, cx, false);
     paste_at(&view, cx, at);
     release

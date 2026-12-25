@@ -1,0 +1,89 @@
+//! A link in a mod's text opens as one in the terminal does. The mod speaks
+//! for the host, so its `localhost` is that host too: the link opens through
+//! the port forward that a link in the terminal uses, and asks for one in the
+//! same way. An address with a user name in it opens nothing.
+use super::{
+    localhost::{HOST, Open, forward, free_port, local, poll, sheet},
+    tap::{connected, finger},
+    touch::{self, centre},
+};
+use crate::{
+    app::Smoke,
+    forwards::{Forwards, worker},
+    mod_view::{Fixture, Session, fixtures::publication},
+};
+use gpui::{Entity, Modifiers, Pixels, Point, TestAppContext, VisualTestContext, point, px, size};
+use std::sync::Arc;
+
+/// `HOST`'s terminal beside a mod whose text is one link to `url`, and the
+/// point to tap on it.
+fn showing<'a>(
+    cx: &'a mut TestAppContext,
+    url: &str,
+) -> (Entity<Smoke>, &'a mut VisualTestContext, Point<Pixels>) {
+    let (view, cx, _wire) = connected(cx);
+    cx.simulate_resize(size(px(1376.), px(1032.)));
+    touch::activate(&view, cx);
+    let scene = Fixture::Text.nodes().and_then(|mut nodes| {
+        nodes[0].text = Some(format!("[the preview server]({url})"));
+        Session::named("preview")?.adopt(publication(1, 1, nodes)?)
+    });
+    view.update(cx, |this, cx| {
+        this.setup.hosts = vec!["other".into(), HOST.into()];
+        this.forwards = Forwards::with(Arc::new(Open), worker::listen);
+        this.install_mod_scene(scene);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let line = cx
+        .debug_bounds("mod-text-0-0")
+        .unwrap_or_else(|| panic!("the mod's text is not painted"));
+    (view, cx, line.origin + point(px(6.), px(8.)))
+}
+
+#[gpui::test]
+fn issue_1307_a_mods_localhost_link_asks_for_the_forward_too(cx: &mut TestAppContext) {
+    let port = free_port();
+    let (view, cx, at) = showing(cx, &format!("http://localhost:{port}/a?b=1#c"));
+    cx.simulate_click(at, Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(cx.opened_url(), None, "opened the iPad's own localhost");
+    assert_eq!(sheet(&view, cx), Some((HOST.into(), port.to_string())));
+    view.read_with(cx, |this, _| assert!(this.forwards.entries().is_empty()));
+
+    let submit = centre(cx, "forward-submit");
+    finger(cx, submit);
+    poll(&view, cx, |this| local(this, HOST, port).is_some());
+    let own = view.read_with(cx, |this, _| local(this, HOST, port));
+    let own = own.unwrap_or_else(|| panic!("not listening"));
+    assert_eq!(
+        cx.opened_url(),
+        Some(format!("http://127.0.0.1:{own}/a?b=1#c"))
+    );
+}
+
+#[gpui::test]
+fn issue_1307_a_mods_localhost_link_uses_the_forward_of_its_host(cx: &mut TestAppContext) {
+    let port = free_port();
+    let (view, cx, at) = showing(cx, &format!("http://127.0.0.1:{port}/a"));
+    let other = forward(&view, cx, "other", port);
+    let own = forward(&view, cx, HOST, port);
+    assert_ne!(own, other);
+    cx.simulate_click(at, Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(cx.opened_url(), Some(format!("http://127.0.0.1:{own}/a")));
+    assert_eq!(sheet(&view, cx), None);
+}
+
+/// The words before the `@` read as the address of somebody else.
+#[gpui::test]
+fn a_mods_link_with_a_user_name_or_password_opens_nothing(cx: &mut TestAppContext) {
+    let (view, cx, at) = showing(cx, "https://bank.example@evil.example/");
+    cx.simulate_click(at, Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(cx.opened_url(), None);
+    view.update(cx, |this, _| {
+        let status = this.terminal_status();
+        assert!(status.contains("user name or password"), "{status}");
+    });
+}

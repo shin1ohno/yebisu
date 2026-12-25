@@ -71,6 +71,7 @@ fn run(words: &[String], home: &Path) -> Output {
         .args(&words[1..])
         .env_clear()
         .env("HOME", home)
+        .env("SHELL", "")
         .env("PATH", "/usr/bin:/bin")
         .stdin(std::process::Stdio::null())
         .output()

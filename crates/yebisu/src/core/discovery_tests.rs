@@ -113,6 +113,7 @@ fn on_host(script: &str, home: &std::path::Path, path: &str) -> std::process::Ou
         .args(["-c", script])
         .env_clear()
         .env("HOME", home)
+        .env("SHELL", "")
         .env("PATH", path)
         .output()
         .unwrap_or_else(|e| panic!("sh: {e}"))

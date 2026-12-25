@@ -940,6 +940,20 @@ jobs:
         run: just guarded cargo fetch --locked
       - name: Test
         run: just test
+      # libtest says why a test failed only when its process ends, so a crash hides
+      # that and every later test. Runs them again; the job stays failed.
+      - name: Explain the failure
+        if: failure()
+        timeout-minutes: 17
+        run: python3 scripts/explain-mac-tests.py
+      - name: Upload the failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: check-mac-tests-failure
+          path: |
+            target/mac-tests/
+            target/disk.log
   p12-mutations:
     needs: changes
     if: needs.changes.outputs.p12-mutations == 'true'

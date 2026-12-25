@@ -4,7 +4,9 @@ use super::{
     find,
     herdr_doc_sync::{DocMailbox, DocWriter},
     keep::{self, Keep},
-    screen, sort_sessions,
+    screen,
+    shift_return::for_agent,
+    sort_sessions,
     status::StatusMailbox,
     store::{self, Saved, Workspace},
     vacate::{self, Removal},
@@ -348,6 +350,9 @@ pub(super) fn run(
                             probe.hold(&destination, &event, queued_epoch)?;
                         }
                         let index = saved.active;
+                        let agent = saved.ids.get(index);
+                        let agent = agent.is_some_and(|id| listing.runs_agent(id.as_str()));
+                        let event = if agent { for_agent(event) } else { event };
                         let room = (size, column.latest());
                         let target = (index, &event);
                         changed |=

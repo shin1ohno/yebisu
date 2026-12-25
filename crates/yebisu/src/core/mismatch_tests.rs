@@ -73,6 +73,7 @@ fn issue_136_the_hosts_program_is_followed_to_its_real_place() -> crate::Result<
         ])
         .env_clear()
         .env("HOME", &home)
+        .env("SHELL", "")
         .env("PATH", "/usr/bin:/bin")
         .output()?;
     let real = fs::canonicalize(store.join("herdr-core"))?;

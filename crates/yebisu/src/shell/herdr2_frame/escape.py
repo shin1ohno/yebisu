@@ -37,6 +37,8 @@ if not endpoint or session != selected:
 
 DATA, CLOSE = 0, 2
 HEADER = struct.Struct("<IBI")
+# The seconds without output that end a terminal's first paint.
+PAUSE = 0.15
 deadline = time.monotonic() + 3.0
 
 
@@ -145,14 +147,17 @@ try:
         leave(4, "not live")
     attached = call(2, "terminal.attach", dict(terminal=address, cols=seen["cols"], rows=seen["rows"]))
     channel = attached["channel"]
-    # The paint may come in pieces: it is over after a pause.
-    paint_by = time.monotonic() + 0.5
+    # The paint may come in pieces: it is over after a pause, and a busy computer makes some.
+    heard = time.monotonic()
+    paint_by = heard + 0.5
     while time.monotonic() < paint_by:
         frame = next(arriving)
-        if frame is None and painted:
-            break
-        if frame is not None and frame[0] == channel and frame[1] == DATA:
+        if frame is None:
+            if painted and time.monotonic() - heard > PAUSE:
+                break
+        elif frame[0] == channel and frame[1] == DATA:
             painted.extend(frame[2])
+            heard = time.monotonic()
     typed = True
     send(channel, DATA, escape_key(bytes(painted)))
     # Answered after the key, so leaving cannot overtake it.

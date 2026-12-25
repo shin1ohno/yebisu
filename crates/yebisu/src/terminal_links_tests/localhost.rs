@@ -23,9 +23,9 @@ use std::{
 };
 
 /// The host of `tap::connected`.
-const HOST: &str = "sandbox";
+pub(super) const HOST: &str = "sandbox";
 
-struct Open;
+pub(super) struct Open;
 
 impl Connector for Open {
     fn trusted(&self, _: &str) -> crate::Result<()> {
@@ -49,7 +49,7 @@ impl Link for Open {
     fn stop(&self) {}
 }
 
-fn free_port() -> NonZeroU16 {
+pub(super) fn free_port() -> NonZeroU16 {
     worker::listen(0)
         .and_then(|listener| listener.local_addr())
         .ok()
@@ -85,7 +85,11 @@ fn showing<'a>(
     (view, cx, at)
 }
 
-fn poll(view: &Entity<Smoke>, cx: &mut VisualTestContext, done: impl Fn(&Smoke) -> bool) {
+pub(super) fn poll(
+    view: &Entity<Smoke>,
+    cx: &mut VisualTestContext,
+    done: impl Fn(&Smoke) -> bool,
+) {
     let deadline = Instant::now() + Duration::from_secs(10);
     while !view.update(cx, |this, cx| {
         this.poll_forwards(cx);
@@ -97,14 +101,14 @@ fn poll(view: &Entity<Smoke>, cx: &mut VisualTestContext, done: impl Fn(&Smoke) 
     cx.run_until_parked();
 }
 
-fn local(this: &Smoke, host: &str, remote: NonZeroU16) -> Option<u16> {
+pub(super) fn local(this: &Smoke, host: &str, remote: NonZeroU16) -> Option<u16> {
     match this.forwards.get(host, remote.get())?.state {
         State::Listening { local, .. } => Some(local),
         _ => None,
     }
 }
 
-fn forward(
+pub(super) fn forward(
     view: &Entity<Smoke>,
     cx: &mut VisualTestContext,
     host: &str,
@@ -121,7 +125,7 @@ fn forward(
 }
 
 /// The sheet's host and the port in its field.
-fn sheet(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> Option<(String, String)> {
+pub(super) fn sheet(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> Option<(String, String)> {
     view.read_with(cx, |this, cx| {
         let sheet = &this.shell.forward_sheet;
         let field = sheet.field.as_ref()?.read(cx).text().to_owned();

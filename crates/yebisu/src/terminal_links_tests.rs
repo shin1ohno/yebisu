@@ -25,6 +25,8 @@ mod localhost;
 mod marked;
 #[path = "terminal_links_tests/menu.rs"]
 mod menu;
+#[path = "terminal_links_tests/mod_links.rs"]
+mod mod_links;
 #[path = "terminal_links_tests/paths.rs"]
 mod paths;
 #[path = "terminal_links_tests/picker.rs"]
