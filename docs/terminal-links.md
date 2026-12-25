@@ -152,6 +152,24 @@ thing. `machine` is a saved host's name or destination; `session` names a
 Herdr 2 session other than `default`; anything else in a link is not read
 (`deep_link.rs`).
 
+A terminal without a name is linked by its address and a mark of eight digits,
+`yebisu://open?machine=studio&terminal=t1&herdr=1f3a9c02`, since another Herdr
+gives out `t1` anew. The mark is the start of the SHA-256 of what tells one set
+of addresses from the next:
+
+- Herdr 1: its boot ID, as its panes are numbered anew at each start.
+- Herdr 2: the core's ID. Addresses there outlive a restart, and start over only
+  when the core's state is wiped, which gives it a new ID (the pinned
+  `sheprd-remote-control`, `hub/core.rs`, does the same). The boot ID that
+  yebisu gives a Herdr 2 connection is new after every reconnect, so it would
+  end every link and tell nothing.
+
+An address with another mark or without one is refused and says to copy the
+link again; a name never needs a mark. No link is made to an unnamed terminal of
+a machine that the core added (`box/t7`) or of a session that is not connected,
+as yebisu does not know which core gave out that address: `No link: give this
+terminal a name first`.
+
 Any app or web page can open such a link, so all it can do is show a terminal
 that already exists on a saved host that is already connected. It never
 connects, trusts or saves a host, opens another session, types, pastes, runs
@@ -325,8 +343,9 @@ its own pane's target.
   once its point and frame (`url_targets.surface`) held for two seconds, and
   `qa.state` `url_press` records the cell and row text each press read.
 
-- `yebisu://` links: `cargo test --locked -p yebisu deep_link`. The system
-  handing a link over is not tested here: O7 and O8 below.
+- `yebisu://` links: `cargo test --locked -p yebisu deep_link`; the mark of an
+  address is `deep_link::tests::address`. The system
+  handing a link over is not tested here: O7, O8 and O11 below.
 
 ## Device checks (owner)
 
@@ -342,6 +361,7 @@ first row, as an address from its top-left cell stays refused.
 | O4 | An address with Japanese (wide) characters that meets the row edge opens whole, with no stray space | | | | 2 | not run |
 | O5 | Back from Safari, a tap without Command opens nothing (focus and selection as before) | | | | 2 | not run |
 | O7 | Copy Link on an AGENTS row, paste it in Notes, tap it with yebisu in the background: that terminal is in front | | | | 2 | not run |
+| O11 | Copy Link on a terminal without a name; open it after a reconnect, after a restart of Herdr 2, and, on a sandbox host, after its state was wiped: the terminal is in front twice, then `may be another terminal now` | | | | 2 | not run |
 | O8 | The same with yebisu closed: it starts, connects as always, then shows the terminal | | | | 2 | not run |
 | O9 | Trackpad: Command held over a labelled link shows its address; a two-finger tap on a link shows the card | | | | 2 | not run |
 | O10 | A build with `YEBISU_MOD_FIXTURE=text`: touch and hold the link in the mod's text, lift, Open: Safari shows the card's address. A tap on the link opens nothing | | | | any | not run |

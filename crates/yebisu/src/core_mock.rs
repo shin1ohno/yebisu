@@ -766,7 +766,6 @@ pub(crate) fn named(
 #[cfg(test)]
 impl Host {
     /// A core that calls itself `id`.
-    #[cfg(not(target_os = "ios"))]
     pub(crate) fn with_core_id(id: &str) -> Self {
         Self {
             core_id: id.to_owned(),

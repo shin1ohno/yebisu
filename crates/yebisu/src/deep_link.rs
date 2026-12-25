@@ -1,6 +1,10 @@
 //! `yebisu://open?machine=<name>&terminal=<address or name>` (parity #1826):
 //! a link that brings one terminal to the front.
 //!
+//! An address such as `t1` is given out anew by another Herdr, so a link to a
+//! terminal without a name also says which Herdr it means, in `herdr=`. A link
+//! without that, or with another one, does not lead to an address.
+//!
 //! Any app or web page can ask the system to open such a link, so it is an
 //! untrusted request for one harmless thing: showing a terminal that already
 //! exists on a saved host that is already connected. It never connects,
@@ -25,6 +29,7 @@ use crate::{
     },
 };
 use gpui::{ClipboardItem, Context, Div, Role, Stateful, div, prelude::*, px};
+use sha2::{Digest as _, Sha256};
 use std::{
     fmt::Write as _,
     sync::{Arc, Mutex, PoisonError},
@@ -51,7 +56,27 @@ pub(crate) struct DeepLink {
     pub(crate) machine: String,
     /// The Herdr 2 session, when it is not the default one.
     pub(crate) session: Option<String>,
+    /// Its address where `herdr` is given, and its name where not.
     pub(crate) terminal: String,
+    /// The [`herdr_mark`] of the Herdr that gave out the address.
+    pub(crate) herdr: Option<String>,
+}
+
+/// The digits of a [`herdr_mark`].
+const MARK_DIGITS: usize = 8;
+
+/// A short mark of the Herdr whose addresses these are. `identity` is Herdr
+/// 1's boot ID, as its panes are numbered anew when it starts, and the ID of
+/// a Herdr 2 core: its addresses outlive a restart, and start over only when
+/// its state is wiped, which gives it a new ID.
+fn herdr_mark(identity: &str) -> String {
+    let digest = Sha256::digest(identity.as_bytes());
+    let mut mark = String::with_capacity(MARK_DIGITS);
+    for byte in digest.iter().take(MARK_DIGITS / 2) {
+        // Writing to a String does not fail.
+        let _ = write!(mark, "{byte:02x}");
+    }
+    mark
 }
 
 /// The link the system handed over last, until the view takes it, and the
@@ -112,23 +137,31 @@ pub(crate) fn parse(url: &str) -> Option<DeepLink> {
     if !head.eq_ignore_ascii_case(PREFIX) {
         return None;
     }
-    let (mut machine, mut session, mut terminal) = (None, None, None);
+    let (mut machine, mut session, mut terminal, mut herdr) = (None, None, None, None);
     for pair in query.split('&') {
         let (key, value) = pair.split_once('=')?;
         let slot = match key {
             "machine" => &mut machine,
             "session" => &mut session,
             "terminal" => &mut terminal,
+            "herdr" => &mut herdr,
             _ => continue,
         };
         if slot.replace(value_of(value)?).is_some() {
             return None;
         }
     }
+    let is_mark = |mark: &String| {
+        mark.len() == MARK_DIGITS && mark.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    };
+    if herdr.as_ref().is_some_and(|mark| !is_mark(mark)) {
+        return None;
+    }
     Some(DeepLink {
         machine: machine?,
         session,
         terminal: terminal?,
+        herdr,
     })
 }
 
@@ -148,7 +181,8 @@ fn written(link: &DeepLink) -> String {
     let pairs = [("machine", &link.machine)]
         .into_iter()
         .chain(session)
-        .chain([("terminal", &link.terminal)]);
+        .chain([("terminal", &link.terminal)])
+        .chain(link.herdr.as_ref().map(|mark| ("herdr", mark)));
     for (index, (key, value)) in pairs.enumerate() {
         if index > 0 {
             url.push('&');
@@ -304,8 +338,10 @@ impl Smoke {
         let mut connected = false;
         let mut loading = false;
         let mut untabbed = false;
-        // An address is exact; a name only counts where no address is.
-        let (mut addressed, mut named) = (Vec::new(), Vec::new());
+        // The Herdrs that have the address a link names, but not as the link
+        // means it: with another mark, or none.
+        let (mut addressed, mut elsewhere) = (Vec::new(), false);
+        let mut named = Vec::new();
         for kind in [HerdrKind::Herdr1, HerdrKind::Herdr2] {
             let Some(view) = self
                 .terminal_for(&host, kind)
@@ -326,18 +362,26 @@ impl Smoke {
                 };
                 (tap, kind)
             };
+            let meant = |identity: &str| link.herdr == Some(herdr_mark(identity));
             if kind == HerdrKind::Herdr1 {
                 if link.session.is_some() {
                     continue;
                 }
+                let meant = meant(&shown.boot_id);
                 for row in rows(&view.live) {
                     let Target::Agent(pane) = row.target else {
                         continue;
                     };
                     let name = shown.panes.iter().find(|p| p.pane_id == pane);
                     if pane == link.terminal {
-                        addressed.push(tap(pane));
-                    } else if name.and_then(|p| p.label.as_ref()) == Some(&link.terminal) {
+                        if meant {
+                            addressed.push(tap(pane));
+                        } else {
+                            elsewhere = true;
+                        }
+                    } else if link.herdr.is_none()
+                        && name.and_then(|p| p.label.as_ref()) == Some(&link.terminal)
+                    {
                         named.push(tap(pane));
                     }
                 }
@@ -365,14 +409,31 @@ impl Smoke {
                 untabbed |= !tab;
                 tab
             };
-            if terminals.title(&link.terminal).is_some() && in_tab(&link.terminal) {
-                addressed.push(tap(pane(&link.terminal)));
+            if terminals.title(&link.terminal).is_some() {
+                if !core.core_id().is_some_and(|id| meant(&id)) {
+                    elsewhere = true;
+                } else if in_tab(&link.terminal) {
+                    addressed.push(tap(pane(&link.terminal)));
+                }
             }
-            for address in terminals.named(&link.terminal) {
+            let names = match link.herdr {
+                Some(_) => Vec::new(),
+                None => terminals.named(&link.terminal),
+            };
+            for address in names {
                 if in_tab(&address) {
                     named.push(tap(pane(&address)));
                 }
             }
+        }
+        if addressed.is_empty() && elsewhere {
+            let terminal = &link.terminal;
+            return Found::Refused(match link.herdr {
+                Some(_) => format!(
+                    "{terminal} may be another terminal now, as Herdr started anew; copy its link again"
+                ),
+                None => format!("{terminal} is an address without its Herdr; copy its link again"),
+            });
         }
         let found = if addressed.is_empty() {
             named
@@ -398,11 +459,11 @@ impl Smoke {
     }
 
     /// The link to the terminal of an agent row: by the names a person gave,
-    /// which outlive its address, when each names one thing. `None` for a
-    /// host that is not saved, as no link could lead there.
-    pub(crate) fn deep_link_to(&self, id: &AgentIdentity) -> Option<String> {
+    /// which outlive its address, when each names one thing; else by its
+    /// address and the Herdr that gave it out. `Err` says why there is none.
+    pub(crate) fn deep_link_to(&self, id: &AgentIdentity) -> Result<String, &'static str> {
         if !self.setup.hosts.contains(&id.host) {
-            return None;
+            return Err("No link: save this host first");
         }
         let name = self.setup.host_name(&id.host).display().to_owned();
         let machine = match self.deep_link_host(&name) {
@@ -413,35 +474,53 @@ impl Smoke {
             Some((session, address)) if id.kind == HerdrKind::Herdr2 => (Some(session), address),
             _ => (None, id.pane.as_str()),
         };
-        let core = self
-            .terminal_for(&id.host, id.kind)
+        let view = self.terminal_for(&id.host, id.kind);
+        let core = view
             .and_then(|view| view.core.as_ref())
             .filter(|core| core.name() == session.unwrap_or(HERDR2_SESSION));
-        let terminal = core
-            .and_then(|core| core.terminals().name(address))
-            .filter(|name| {
-                core.is_some_and(|core| {
-                    core.terminals().title(name).is_none()
-                        && core.terminals().named(name).len() == 1
-                })
-            })
-            .unwrap_or_else(|| address.to_owned());
+        let named = core.and_then(|core| {
+            let terminals = core.terminals();
+            terminals
+                .name(address)
+                .filter(|name| terminals.title(name).is_none() && terminals.named(name).len() == 1)
+        });
+        let (terminal, herdr) = match named {
+            Some(name) => (name, None),
+            None => {
+                let identity = match id.kind {
+                    HerdrKind::Herdr1 => view
+                        .and_then(|view| snapshot(&view.live))
+                        .map(|shown| shown.boot_id.clone()),
+                    // The core of an added machine gives out `box/t7`, and
+                    // this one does not say which core that is.
+                    HerdrKind::Herdr2 => core
+                        .filter(|_| !address.contains('/'))
+                        .and_then(|core| core.core_id()),
+                };
+                let identity = identity.ok_or("No link: give this terminal a name first")?;
+                (address.to_owned(), Some(herdr_mark(&identity)))
+            }
+        };
         let url = written(&DeepLink {
             machine,
             session: session.map(str::to_owned),
             terminal,
+            herdr,
         });
-        parse(&url).is_some().then_some(url)
+        match parse(&url) {
+            Some(_) => Ok(url),
+            None => Err("No link: a name is too long or has hidden characters"),
+        }
     }
 
     /// Copy Link in an agent row's menu.
     pub(crate) fn copy_deep_link(&mut self, id: &AgentIdentity, cx: &mut Context<Self>) {
         let said = match self.deep_link_to(id) {
-            Some(url) => {
+            Ok(url) => {
                 cx.write_to_clipboard(ClipboardItem::new_string(url));
                 "Link copied"
             }
-            None => "No link: save this host first",
+            Err(reason) => reason,
         };
         self.notifications.set_status(said);
         cx.notify();
