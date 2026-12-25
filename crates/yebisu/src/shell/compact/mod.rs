@@ -415,6 +415,7 @@ impl Smoke {
                 color::RED
             }))
             .child(div().min_w_0().flex_1().truncate().child(line))
+            .children(self.render_prefix_chip())
             .children(self.render_mods_status(withdrawn, cx))
             .children(state.connected.then(|| self.compose_button(true, cx)))
             .children(self.render_quick_keys(&quick_keys, cx))

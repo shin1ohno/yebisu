@@ -690,24 +690,26 @@ impl Smoke {
 
     /// The prefix route of `terminal_key_down` for a key without a KeyDown
     /// of its own: the key band's keys and the text UIKit types, from the
-    /// software keyboard or through an IME. Returns whether the app took the
-    /// key; a replayed prefix and every other key are the caller's to send.
+    /// software keyboard or through an IME. The caller knows that the key is
+    /// for the terminal: a compact window's own row needs no focus. Returns
+    /// whether the app took the key; a replayed prefix and every other key
+    /// are the caller's to send.
     pub(crate) fn route_generated_key(
         &mut self,
         keystroke: Keystroke,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if !self.terminal_focus.is_focused(window) {
-            return false;
-        }
         self.actions.key_status = None;
         let event = KeyDownEvent {
             keystroke,
             is_held: false,
             prefer_character_input: false,
         };
-        match self.route_host_key(&event, cx) {
+        let route = self.route_host_key(&event, cx);
+        let unfocused = !self.terminal_focus.is_focused(window);
+        self.actions.host_keys.waits_unfocused(unfocused);
+        match route {
             Route::Consume(None) => true,
             Route::Consume(Some(command)) => {
                 self.run_key_command(command, true, false, window, cx);

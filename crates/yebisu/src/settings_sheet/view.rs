@@ -34,6 +34,7 @@ mod terminal_font;
 mod zoom;
 
 pub(crate) use feedback::FeedbackState;
+use key_rows::Leave;
 
 const DONE_LABEL: &str = "Done";
 
@@ -286,9 +287,13 @@ impl Smoke {
                 cx.stop_propagation();
             }))
             .child(
-                div().id("settings-backdrop").absolute().inset_0().on_click(
-                    cx.listener(|this, _, window, cx| this.end_settings_modal(window, cx)),
-                ),
+                div()
+                    .id("settings-backdrop")
+                    .absolute()
+                    .inset_0()
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.leave_settings_page(Leave::Sheet, window, cx);
+                    })),
             )
             .child(
                 div()
@@ -377,15 +382,15 @@ impl Smoke {
                     .font_weight(weight::SEMIBOLD)
                     .text_color(rgb(color::ACCENT))
                     .child(DONE_LABEL)
-                    .on_click(
-                        cx.listener(|this, _, window, cx| this.end_settings_modal(window, cx)),
-                    )
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.leave_settings_page(Leave::Sheet, window, cx);
+                    }))
                     .children(crate::qa_ax::mark(
                         crate::qa_ax::ids::SETTINGS_CLOSE,
                         DONE_LABEL,
                     )),
             );
-        let mut notices = Vec::new();
+        let mut notices = Vec::from_iter(self.unsaved_key_band(cx));
         if let Some((reason, retry)) = failure {
             notices.push(
                 div()
@@ -559,26 +564,30 @@ impl Smoke {
                 .font_weight(weight::SEMIBOLD)
         })
         .on_click(cx.listener(move |this, _, window, cx| {
-            this.key_ticket = None;
-            if this.leave_feedback(window, cx) {
-                window.dismiss_virtual_keyboard();
-            }
-            if let Some(host) = &mut this.settings {
-                host.keys.view_open();
-                host.erase.leave();
-            }
-            this.settings_family.close();
-            this.settings_page = page;
-            this.close_key_rows(cx);
-            this.read_key_on_page_open(cx);
-            if page == Page::Appearance {
-                this.open_host_entry(cx);
-            } else {
-                this.retire_host_entry(cx);
-            }
-            cx.notify();
+            this.leave_settings_page(Leave::Page(page), window, cx);
         }))
         .children(section_mark(section))
+    }
+
+    fn show_settings_page(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
+        self.key_ticket = None;
+        if self.leave_feedback(window, cx) {
+            window.dismiss_virtual_keyboard();
+        }
+        if let Some(host) = &mut self.settings {
+            host.keys.view_open();
+            host.erase.leave();
+        }
+        self.settings_family.close();
+        self.settings_page = page;
+        self.close_key_rows(cx);
+        self.read_key_on_page_open(cx);
+        if page == Page::Appearance {
+            self.open_host_entry(cx);
+        } else {
+            self.retire_host_entry(cx);
+        }
+        cx.notify();
     }
 
     /// The gap between the terminal's edge and its text.

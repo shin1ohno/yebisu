@@ -169,6 +169,65 @@ fn the_edit_keys_of_a_hardware_keyboard_edit(cx: &mut TestAppContext) {
     }
 }
 
+/// Command-Z in the message, from the keys that a person presses to what the
+/// agent gets.
+#[gpui::test]
+fn command_z_goes_back_in_the_message_and_never_to_a_sent_one(cx: &mut TestAppContext) {
+    let (view, cx, peer) = connected(cx, false);
+    let field = open(&view, cx);
+    press_return(&view, cx, false);
+    for word in ["fix", " ", "it"] {
+        for c in word.chars() {
+            type_text(&view, cx, &c.to_string());
+        }
+    }
+    for marked in ["ｋ", "かんじ", "漢字"] {
+        mark(&view, cx, marked);
+    }
+    // While the IME composes, its keys are not the field's.
+    cx.simulate_keystrokes("cmd-z");
+    assert_eq!(text(&view, cx), "fix it漢字");
+    type_text(&view, cx, "漢字");
+    for (keys, left) in [
+        ("cmd-z", "fix it"),
+        ("cmd-z", "fix "),
+        ("cmd-z", ""),
+        ("cmd-z", ""),
+        ("shift-cmd-z", "fix "),
+        ("shift-cmd-z", "fix it"),
+        ("cmd-a", "fix it"),
+        ("cmd-x", ""),
+        ("cmd-z", "fix it"),
+        ("shift-cmd-z", ""),
+        ("cmd-z", "fix it"),
+    ] {
+        cx.simulate_keystrokes(keys);
+        assert_eq!(text(&view, cx), left, "after {keys}");
+    }
+    let selected = field.read_with(cx, |field, _| field.composer().editor().selected());
+    assert_eq!(selected, 0..6, "the selection comes back");
+    // The text that UIKit asks for is the one that is shown.
+    let known = cx.update(|window, cx| {
+        field.update(cx, |field, cx| {
+            field.text_for_range(0..100, &mut None, window, cx)
+        })
+    });
+    assert_eq!(known.as_deref(), Some("fix it"));
+
+    cx.simulate_keystrokes("cmd-enter");
+    assert_eq!(peer.wait(&view, cx, 1), ["paste:fix it"]);
+    settle(&view, cx);
+    open(&view, cx);
+    cx.simulate_keystrokes("cmd-z");
+    cx.simulate_keystrokes("shift-cmd-z");
+    assert_eq!(text(&view, cx), "");
+    assert_eq!(
+        peer.received(&view, cx),
+        [""; 0],
+        "the terminal got the keys"
+    );
+}
+
 #[gpui::test]
 fn issue_1983_a_selection_that_the_system_sets_is_replaced(cx: &mut TestAppContext) {
     let (view, cx, _peer) = connected(cx, false);

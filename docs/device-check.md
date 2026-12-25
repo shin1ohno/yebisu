@@ -860,8 +860,46 @@ UIKit, a Japanese IME, the photo library or a microphone. Use a disposable termi
   the trackpad, and tap Quote: the sheet opens with the keyboard up and the caret below the quote, and Japanese typed
   there goes on under it. Close it, quote another line: it follows. Paste in Notes still gives the word. In the
   narrowest window Quote is in the … menu and Cancel is on the bar.
+- [ ] **Undo.** With a hardware keyboard write `fix it`, compose and confirm `漢字`, and press Command-Z three times:
+  the converted word goes in one step, then `it`, then the rest; Shift-Command-Z brings them back. Press Command-Z while
+  a word is still underlined: what iPadOS does then must not touch the text before it. Send, open the sheet again and
+  press Command-Z: the sent message does not come back.
 - [ ] **Away.** With text and a photo in the sheet, switch to another app for a minute and come back: both are there,
   and the message goes to the same pane.
+
+## Pane map and watched tabs (owner, physical iPad; pending)
+
+A Herdr 2 host with the herdr-app document open on the computer, a tab with three panes, one of them a working agent.
+Watch the computer's window during every step: nothing there may change its size unless the row says so.
+
+| # | Do | Expect |
+|---|---|---|
+| PM1 | Tap the current tab's small map; then close it and press Shift-Command-M | The map opens with every pane at its place and live text; Escape, Close and a tap beside it close it, and typing goes to the same terminal as before |
+| PM2 | In the map tap another tab, then a pane of it | Its panes are live too; the tap goes to that tab and that pane |
+| PM3 | Double-tap the tab's map | The tab's name can be edited; no map stays open |
+| PM4 | Open the map, go to the Home Screen for a minute, come back; then open Settings over it | The text is live again within a second; Settings closes the map |
+| PM5 | The map in portrait, in a third of Split View and in the narrowest Stage Manager window | Every pane can be tapped, names are cut and never overlap |
+| PM6 | Tap a helper that is in no tab | A peek with Open as tab; nothing opens on the computer before that button |
+| PM7 | On a Herdr 1 host open the map of a tab that was never on the iPad | It says how many panes the tab has; after the tab was open once, its layout |
+| WT1 | Open a tab that the computer shows, and only look, scroll and tap in a program that reads the mouse | It is drawn whole at the computer's size, with `Computer's size, … × …` and Fit to iPad at the bottom right; the program gets the tap |
+| WT2 | Tap Fit to iPad; open another such tab and type one letter, once with the software and once with a hardware keyboard | The tab takes the iPad's size, the letter arrives once and the button goes |
+| WT3 | Then resize the official app's window on the computer | The tab has the computer's size again on both screens, and the button is back |
+| WT4 | … menu, Always fit to iPad; open a third tab, then lock the iPad for a minute | It has the iPad's size at once, and again after the return; without the setting it keeps the computer's |
+
+## Latches and the key editor (owner, physical iPad; pending)
+
+`cat -v` in the terminal shows what arrives. Latches are ctrl, alt, shift and ⌘ of the key bar.
+
+| # | Do | Expect |
+|---|---|---|
+| KE1 | Tap ctrl, then c on the software keyboard; tap ctrl twice, then c | `^C` once and the key is no longer lit; then a plain `c` |
+| KE2 | Settings › Key bar, add shift; tap shift and Return, shift and Tab, alt and Delete | Each arrives with its modifier, once; the next Return is a plain one |
+| KE3 | Tap ctrl, compose `かな` with the Japanese keyboard and confirm it | The word arrives as it is; no letter of it becomes a control key |
+| KE4 | Tap ctrl, go to another pane or another tab, and type c | A plain `c`; the key is not lit |
+| KE5 | Move ctrl into ⋯, tap it there, look at ⋯, type c | ⋯ is lit while the latch waits; `^C` arrives |
+| KE6 | Narrowest window, no keyboard, a tap in the sidebar first: tap `prefix` on the compact row, then `tab` (Shortcut style: Herdr prefix) | The status bar shows the prefix with `…` until the second key; the software keyboard stays down |
+| KE7 | Key editor: type a label, then in turn Escape on a hardware keyboard, Cancel, a tap beside the sheet, another page | `This key is not saved.` under the title each time, above the keyboard; the same again or Discard goes on, Keep editing keeps the text |
+| KE8 | The same with nothing typed | It closes at once |
 
 ## SH1-152
 

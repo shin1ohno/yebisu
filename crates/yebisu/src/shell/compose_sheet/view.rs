@@ -29,7 +29,7 @@ const CHROME: f32 = metric::TOUCH + 4. * metric::SMALL_INSET + 2. * PADDING;
 const ROW: f32 = 22.;
 const HEADER_SIDE: f32 = 96.;
 /// How soon after the first tap a second one belongs to it.
-pub(super) const SECOND_TAP: Duration = Duration::from_millis(350);
+pub(crate) const SECOND_TAP: Duration = Duration::from_millis(350);
 /// A photo's card, its longest side in it, and the cross on it.
 pub(super) const CARD: f32 = 88.;
 const PICTURE: f32 = 80.;

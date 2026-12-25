@@ -367,6 +367,11 @@ impl ComposeField {
                 self.update(Msg::SelectAll, window, cx);
                 return true;
             }
+            ("z", true, _) => {
+                let msg = if extend { Msg::Redo } else { Msg::Undo };
+                self.update(msg, window, cx);
+                return true;
+            }
             ("c", true, _) => {
                 self.copy(cx);
                 return true;

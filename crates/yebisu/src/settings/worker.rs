@@ -15,6 +15,8 @@ pub(super) enum Request {
     SaveKeyRows {
         revision: u64,
         rows: Arc<KeyRows>,
+        /// The file there could not be read (`key_rows::save`).
+        replaces: bool,
     },
     #[cfg(test)]
     Barrier(mpsc::SyncSender<()>),
@@ -49,9 +51,11 @@ pub(super) fn start(
                     Request::Save { revision, values } => {
                         Completion::Saved(revision, store::save(&root, &values))
                     }
-                    Request::SaveKeyRows { revision, rows } => {
-                        Completion::KeyRowsSaved(revision, key_rows::save(&root, &rows))
-                    }
+                    Request::SaveKeyRows {
+                        revision,
+                        rows,
+                        replaces,
+                    } => Completion::KeyRowsSaved(revision, key_rows::save(&root, &rows, replaces)),
                     #[cfg(test)]
                     Request::Barrier(ack) => {
                         let _ = ack.send(());
