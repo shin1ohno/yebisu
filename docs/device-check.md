@@ -898,6 +898,8 @@ Watch the computer's window during every step: nothing there may change its size
 | KE4 | Tap ctrl, go to another pane or another tab, and type c | A plain `c`; the key is not lit |
 | KE5 | Move ctrl into ⋯, tap it there, look at ⋯, type c | ⋯ is lit while the latch waits; `^C` arrives |
 | KE6 | Narrowest window, no keyboard, a tap in the sidebar first: tap `prefix` on the compact row, then `tab` (Shortcut style: Herdr prefix) | The status bar shows the prefix with `…` until the second key; the software keyboard stays down |
+| SW1 | … menu, Swipe for arrow keys, at a question of Claude Code: swipe up, down, and hold a swipe for two seconds; then tap, and touch and hold a word | One arrow for each swipe and a repeat while held, nothing scrolls or coasts; the tap raises the keyboard and the held finger selects, as before |
+| SW2 | Tap `Swipe: arrows ✕` in the status bar and swipe | It scrolls again; the mode is also off after a restart of the app |
 | KE7 | Key editor: type a label, then in turn Escape on a hardware keyboard, Cancel, a tap beside the sheet, another page | `This key is not saved.` under the title each time, above the keyboard; the same again or Discard goes on, Keep editing keeps the text |
 | KE8 | The same with nothing typed | It closes at once |
 

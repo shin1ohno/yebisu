@@ -49,6 +49,7 @@ fn overflow_action(item: OverflowItem) -> Option<EntryAction> {
         | OverflowItem::PaneMap
         | OverflowItem::FitTab
         | OverflowItem::KeepSize
+        | OverflowItem::SwipeArrows
         | OverflowItem::Resume => None,
     }
 }

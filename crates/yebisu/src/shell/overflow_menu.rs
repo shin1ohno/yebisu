@@ -60,6 +60,8 @@ pub(crate) enum OverflowItem {
     FitTab,
     /// Whether this host's tabs keep the computer's size until a key.
     KeepSize,
+    /// A finger's swipe on the terminal: arrow keys, or scrolling again.
+    SwipeArrows,
     /// Continue the agent a host restart ended; drawn only with an offer.
     Resume,
 }
@@ -90,6 +92,7 @@ impl OverflowItem {
             Self::PaneMap => "Show all panes",
             Self::FitTab => "Fit to iPad",
             Self::KeepSize => "Keep the computer's size",
+            Self::SwipeArrows => "Swipe for arrow keys",
             Self::Resume => "Resume agent",
         }
     }
@@ -124,7 +127,7 @@ impl OverflowItem {
             Self::PaneMap => crate::qa_ax::mark(ids::MENU_PANE_MAP, label),
             Self::FitTab => crate::qa_ax::mark(ids::MENU_FIT_TAB, label),
             Self::KeepSize => crate::qa_ax::mark(ids::MENU_KEEP_SIZE, label),
-            Self::Resume => None,
+            Self::SwipeArrows | Self::Resume => None,
         }
     }
 }
@@ -275,6 +278,7 @@ impl Smoke {
         let fit = (herdr2 && self.terminal.live.watching).then(|| own(OverflowItem::FitTab));
         // Rarely used, so it moves no other row.
         let keep = herdr2.then(|| own(OverflowItem::KeepSize));
+        let swipe = own(OverflowItem::SwipeArrows);
         // Beside Next pane, with the other pane controls.
         let at = entries
             .iter()
@@ -282,7 +286,7 @@ impl Smoke {
             .map_or(0, |next| next + 1);
         let mut entries = entries;
         entries.insert(at, map);
-        let entries = fit.into_iter().chain(entries).chain(keep);
+        let entries = fit.into_iter().chain(entries).chain(keep).chain([swipe]);
         for mut menu_entry in entries {
             let item = menu_entry.item;
             if item == OverflowItem::CommandPalette {
@@ -369,6 +373,8 @@ impl Smoke {
                 "Unzoom pane"
             } else if item == OverflowItem::KeepSize && self.keeps_computer_size() {
                 "Always fit to iPad"
+            } else if item == OverflowItem::SwipeArrows && self.shell.frame.swipe_arrows {
+                "Swipe to scroll"
             } else {
                 item.label()
             };
@@ -532,6 +538,10 @@ impl Smoke {
             OverflowItem::FitTab => self.try_core_command(crate::core::Command::TakeSize),
             OverflowItem::KeepSize => {
                 self.set_keeps_computer_size(!self.keeps_computer_size(), cx);
+                Ok(())
+            }
+            OverflowItem::SwipeArrows => {
+                self.toggle_swipe_arrows(cx);
                 Ok(())
             }
             OverflowItem::Resume => {
