@@ -57,8 +57,10 @@ fn review_10988304163_the_list_goes_over_the_clipboard_and_opens_at_the_key_chec
         assert_eq!(this.setup.started, ["import list"]);
         this.setup.busy = false;
         let added = "Added 1 host.".to_owned();
-        this.apply_setup_result(Ok(Reply::Imported(saved.clone(), added.clone())));
-        assert_eq!(this.setup.hosts, [HOST]);
+        let mut after = saved.clone();
+        after.targets.push("new@other.invalid".into());
+        this.apply_setup_result(Ok(Reply::Imported(after, added.clone())));
+        assert_eq!(this.setup.hosts, [HOST, "new@other.invalid"]);
         assert_eq!(this.setup.status, added);
         cx.notify();
     });

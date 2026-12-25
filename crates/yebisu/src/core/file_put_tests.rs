@@ -121,7 +121,10 @@ fn review_9918424168_a_file_that_cannot_be_sent_says_why_and_types_nothing(
         .releases
         .push((1, json!({"path":"/late","bytes":5})));
     wait(&view, cx, |this| this.handoff.workers == 0);
-    assert!(inputs(&probe).is_empty());
+    // Input goes in order, so what was pasted would come before this key.
+    key(&view, cx, "typed");
+    wait(&view, cx, |_| !inputs(&probe).is_empty());
+    assert_eq!(inputs(&probe), [b"typed".to_vec()]);
 }
 
 /// Pastes with the hardware keyboard and waits until nothing is on its way.
