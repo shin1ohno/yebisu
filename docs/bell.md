@@ -165,6 +165,12 @@ the sandbox. What they cannot read counts as risky, too.
 
 Every command that prints for people has `--json` for programs.
 
+**A full disk.** Agents that build things fill disks. The devices then get one
+notice from the host itself, "このホストのディスクに空きがありません", and questions
+still arrive for a while, because the program keeps a small reserve. When that is
+gone they wait at their terminals until there is room again. `yebisu-bell status`
+shows both. With a full disk the program does not start.
+
 ### Another host
 
 1. On the hub: `yebisu-bell link new`. It shows a command with a code and waits.

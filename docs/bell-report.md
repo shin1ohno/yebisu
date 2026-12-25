@@ -357,7 +357,7 @@ A row:
 | `outcome`, `surface` | `{"result","detail"}`: `result` and `detail` as in the contract; where the person pressed |
 | `handed_over`, `handed`, `resumed` | only for the accepted answer: `applied`, `started`, `lost`, `unknown`; `resumed` is the time at which the agent was seen, not that of the line |
 | `proved` | only for a `started` one: `applied` or `lost`, what the agent said about it later |
-| `ended` | `by` and the span `after`; `by` is `device`, `terminal`, `expiry`, `agent_gone` or `program`; `null` while open |
+| `ended` | `by` and the span `after`; `by` is `device`, `terminal`, `expiry`, `agent_gone`, `no_room` or `program`; `null` while open |
 | `class`, `reason`, `settled` | above |
 
 `totals`:
@@ -373,7 +373,7 @@ A row:
 | each of these | `measured`, `unsure` (error above the limit), `missing`, `median_ms`, `p90_ms`, `p95_ms`, `max_ms` |
 | `answers` | `applied`, `started`, `lost`, `unknown`, `unfinished` (no line has the end); `surfaces`; `ends`; `refused` |
 | `surfaces` | `name` and `share` of the questions a person answered; `terminal` is one of them |
-| `ends` | `device`, `terminal`, `expiry`, `agent_gone`, `program`, `open` |
+| `ends` | `device`, `terminal`, `expiry`, `agent_gone`, `no_room`, `program`, `open` |
 | `refused` | `late`, the sum of `answered`, `answered_at_terminal`, `expired`, `withdrawn`, `unknown_question`; then `changed`, `not_offered`, `needs_more_trust`, `unauthorized`, `malformed`, `host_unreachable` |
 
 An entry of `found` has `broken`, `certain`, `record`, `seq`, `at_ms`,

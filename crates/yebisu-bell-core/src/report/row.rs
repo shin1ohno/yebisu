@@ -68,6 +68,8 @@ pub enum Ended {
     Terminal,
     Expiry,
     AgentGone,
+    /// The program had no place for it among its open questions.
+    NoRoom,
     /// The program gave up the question by stopping, restarting or missing
     /// changes. The agent may still have waited.
     Program,

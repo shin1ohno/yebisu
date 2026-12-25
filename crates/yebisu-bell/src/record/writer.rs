@@ -1,9 +1,10 @@
 //! The only writer of the record: one thread, one open file.
 
 use super::{
-    Append, Copies,
+    Append, Copies, Room,
     reader::{self, Item},
     recover::{Recovered, Recovery},
+    reserve::{Reserve, is_full},
 };
 use crate::{
     Error, Result,
@@ -33,6 +34,8 @@ pub(super) struct Writer {
     epoch: Epoch,
     /// The number of the last line on disk.
     last: u64,
+    reserve: Reserve,
+    room: Room,
     /// Held while this process writes; the system releases it at the end.
     _lock: File,
 }
@@ -42,6 +45,7 @@ impl Writer {
         folder: StateDir,
         clock: SharedClock,
         epoch: Epoch,
+        room: Room,
     ) -> Result<(Self, Recovered)> {
         let lock = lock(&folder)?;
         let names = reader::names(&folder)?;
@@ -76,6 +80,9 @@ impl Writer {
                 }
             }
         }
+        let mut reserve = Reserve::new(folder.clone());
+        reserve.keep(clock.mono_ms());
+        room.is_low(!reserve.is_there());
         let mut files = Files {
             folder,
             current: None,
@@ -88,6 +95,8 @@ impl Writer {
             clock,
             epoch,
             last,
+            reserve,
+            room,
             _lock: lock,
         };
         // A torn line stays as it is, because this record only grows. The next
@@ -128,7 +137,15 @@ impl Writer {
         let mut waiting = Vec::with_capacity(together.len());
         let mut written = Vec::new();
         let (at_ms, mono_ms) = (self.clock.wall_ms(), self.clock.mono_ms());
+        // Asked once for all: a full disk does not empty itself in between.
+        let others = together.iter().any(|append| append.can_wait);
+        let others = others && self.reserve.has_room_for_others();
         for append in together {
+            if append.can_wait && !others {
+                let error = Error::Refused("the room that is left is for this host's own lines");
+                let _ = append.done.send(Err(error));
+                continue;
+            }
             match self.encode(&append.events, last, at_ms, mono_ms) {
                 Ok(lines) => {
                     bytes.extend_from_slice(&lines);
@@ -143,7 +160,9 @@ impl Writer {
                 }
             }
         }
-        let result = self.files.append(&bytes, month(at_ms));
+        let result = self.save(&bytes, at_ms);
+        self.reserve.keep(mono_ms);
+        self.room.is_low(!self.reserve.is_there());
         if result.is_ok() {
             self.last = last;
             // Before anybody goes on, so a hub hears of a question's line first
@@ -158,10 +177,21 @@ impl Writer {
         }
     }
 
+    /// Appends, with the help of the reserve when the disk is full.
+    fn save(&mut self, bytes: &[u8], at_ms: u64) -> Result<()> {
+        let result = self.files.append(bytes, month(at_ms));
+        match result {
+            Err(error) if is_full(&error) && self.reserve.release() => {
+                self.files.append(bytes, month(at_ms))
+            }
+            result => result,
+        }
+    }
+
     fn append(&mut self, events: &[Event]) -> Result<()> {
         let at_ms = self.clock.wall_ms();
         let bytes = self.encode(events, self.last, at_ms, self.clock.mono_ms())?;
-        self.files.append(&bytes, month(at_ms))?;
+        self.save(&bytes, at_ms)?;
         self.last = self.last.saturating_add(count(events));
         Ok(())
     }

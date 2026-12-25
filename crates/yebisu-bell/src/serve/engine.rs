@@ -63,7 +63,7 @@ impl Engine {
             hub: hub.clone(),
             devices: opened.devices.clone(),
             book: opened.book.clone(),
-            record: Arc::new(opened.record.clone()),
+            record: Arc::new(opened.record.for_others()),
             copied: std::mem::take(&mut recovered.copied),
             clock: clock.clone(),
         });

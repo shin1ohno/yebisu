@@ -177,6 +177,8 @@ pub(super) fn status(status: &Status, hooks: Option<&hooks_install::Status>) -> 
     }
     let record = if status.record_failing {
         "CANNOT BE WRITTEN: no answer is handed to an agent"
+    } else if status.disk_low {
+        "written, but THE DISK IS FULL: only a small reserve is left"
     } else {
         "written"
     };
@@ -200,6 +202,14 @@ pub(super) fn status(status: &Status, hooks: Option<&hooks_install::Status>) -> 
         agents.finished,
         status.open
     );
+    if status.without_room > 0 {
+        line!(
+            out,
+            "NOT SHOWN      {} question(s), because more than 256 were open; the terminals of \
+             sessions that nobody needs any more can be closed",
+            status.without_room
+        );
+    }
     hub(&mut out, status);
     out.push_str(&hub_devices(&status.unaccepted));
     if status.hub.is_none() {

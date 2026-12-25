@@ -6,12 +6,13 @@ use super::{
     activity::Shown,
     deliver::{Content, Delivered, Delivery, TokenFate, Ways},
     line::Line,
-    queue::{Again, Closing, End, Notice},
+    probe::Probe,
+    queue::{Again, Closing, End, Notice, Trouble},
     stop::Stop,
 };
 use crate::{
     Error, Result,
-    apns::{DeviceToken, Sender, Verdict},
+    apns::{DeviceToken, Host, Sender, Verdict},
     clock::SharedClock,
     random,
 };
@@ -69,6 +70,7 @@ pub fn start<R: PushRecord, B: PushBodies>(
         lines: HashMap::new(),
         fleet: None,
         running: JoinSet::new(),
+        probe: Probe::default(),
         tickets: HashMap::new(),
         news,
     };
@@ -114,6 +116,7 @@ struct Planner<R, B> {
     lines: HashMap<DeviceId, Line>,
     fleet: Option<Fleet>,
     running: JoinSet<Delivered>,
+    probe: Probe,
     tickets: HashMap<Id, Ticket>,
     news: mpsc::Sender<PushNews>,
 }
@@ -129,6 +132,11 @@ impl<R: PushRecord, B: PushBodies> Planner<R, B> {
         self.devices(&devices.borrow_and_update().clone());
         loop {
             self.send_what_is_due();
+            self.probe.look(
+                self.waits_for_way(),
+                self.ways.apns.as_ref(),
+                Instant::now(),
+            );
             if !more_events && self.is_idle() {
                 return;
             }
@@ -150,9 +158,13 @@ impl<R: PushRecord, B: PushBodies> Planner<R, B> {
                     Ok((id, delivered)) => self.finished(id, Some(delivered)),
                     Err(error) => self.finished(error.id(), None),
                 },
+                found = self.probe.found() => if found {
+                    for line in self.lines.values_mut() {
+                        line.queue.way_found();
+                    }
+                },
                 () = tokio::time::sleep_until(wake.unwrap_or_else(Instant::now)),
                     if wake.is_some() => {}
-                else => return,
             }
         }
     }
@@ -286,7 +298,7 @@ impl<R: PushRecord, B: PushBodies> Planner<R, B> {
         let Ok(delivery) = self.delivery(device, TokenKind::Alert, content) else {
             let end = End {
                 reached: false,
-                again: Again::Later { outage: false },
+                again: Again::Later(Trouble::Device),
             };
             self.settle(device, &next.question, end);
             return true;
@@ -419,10 +431,12 @@ impl<R: PushRecord, B: PushBodies> Planner<R, B> {
         let again = match &delivered {
             _ if replaced && !reached => Again::Anew,
             Some(delivered) if !delivered.again => Again::Never,
-            Some(delivered) => Again::Later {
-                outage: delivered.reply.verdict != Verdict::Limited,
-            },
-            None => Again::Later { outage: false },
+            Some(delivered) if delivered.reply.had_no_way() => Again::Later(Trouble::Way),
+            Some(delivered) if delivered.reply.verdict == Verdict::Limited => {
+                Again::Later(Trouble::Device)
+            }
+            Some(_) => Again::Later(Trouble::Apple),
+            None => Again::Later(Trouble::Device),
         };
         match ticket.about {
             About::Notice(question) => self.settle(device, &question, End { reached, again }),
@@ -433,7 +447,7 @@ impl<R: PushRecord, B: PushBodies> Planner<R, B> {
                     _ if step == ActivityStep::Start && reached => Shown::Accepted,
                     (_, Again::Anew) => Shown::TryAgain(Duration::ZERO),
                     (Some(Verdict::Limited), _) => Shown::TryAgain(ACTIVITY_LIMITED),
-                    (_, Again::Later { .. }) => Shown::TryAgain(self.ways.pace.activity_every),
+                    (_, Again::Later(_)) => Shown::TryAgain(self.ways.pace.activity_every),
                     (_, Again::Never) => Shown::Refused,
                 };
                 let token = ticket.device.token(ticket.token).cloned();
@@ -500,6 +514,13 @@ impl<R: PushRecord, B: PushBodies> Planner<R, B> {
         let _ = self.news.try_send(news);
     }
 
+    /// Where a push would go that waits for a way to Apple.
+    fn waits_for_way(&self) -> Option<Host> {
+        let mut lines = self.lines.values();
+        let line = lines.find(|line| line.queue.waits_for_way())?;
+        Some(line.device.environment)
+    }
+
     fn is_idle(&self) -> bool {
         self.running.is_empty() && self.lines.values().all(|line| line.queue.is_idle())
     }
@@ -516,6 +537,7 @@ impl<R: PushRecord, B: PushBodies> Planner<R, B> {
                 [line.queue.next_wake(), activity.map(|due| due.at)]
             })
             .flatten()
+            .chain(self.probe.next_wake())
             .min()
     }
 }

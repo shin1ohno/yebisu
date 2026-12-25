@@ -104,6 +104,7 @@ async fn start(lost: &'static str, panics: bool) -> Typing {
         lifetime: Duration::from_secs(60),
         hold: Duration::from_secs(20),
         stop: stop_now,
+        signs: Arc::default(),
         limits: Limits::default(),
     };
     let (origin, mut events, _) = spawn(parts, source_events, Arc::new(terminals));

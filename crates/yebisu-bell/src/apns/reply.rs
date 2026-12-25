@@ -9,6 +9,8 @@
 use serde::Deserialize;
 use yebisu_bell_core::record::PushStatus;
 
+/// The reason when a connection had no free stream in time.
+pub(super) const BUSY: &str = "busy";
 /// The longest reason word kept. Apple's longest is about thirty characters.
 const MAX_REASON: usize = 64;
 
@@ -132,6 +134,12 @@ impl Reply {
             self.verdict,
             Verdict::Accepted | Verdict::Unreachable(Cause::Broken | Cause::Silent)
         )
+    }
+
+    /// Whether no connection could be opened, so another network would help.
+    pub fn had_no_way(&self) -> bool {
+        // "busy" had a connection and no free place on it.
+        self.verdict == Verdict::Unreachable(Cause::Connect) && self.reason.as_deref() != Some(BUSY)
     }
 
     pub fn status(&self) -> PushStatus {

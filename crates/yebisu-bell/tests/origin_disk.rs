@@ -15,6 +15,7 @@ use yebisu_bell::{
     source::{Channel, SourceEvent, SourceName},
 };
 use yebisu_bell_core::{
+    card::{Card, Kind},
     desk::{Closed, HandOver, Outcome},
     id::QuestionId,
     record::{EndedBy, Event, Handed},
@@ -41,6 +42,26 @@ async fn ask(rig: &mut Rig, disk: &mut mpsc::Receiver<Append>) -> origin_support
     let (question, lines) = tokio::join!(rig.ask(approval("ls")), write(disk));
     assert!(matches!(lines.as_slice(), [Event::Wait { .. }]));
     question
+}
+
+/// What the devices are told when the record cannot be written.
+async fn notice(rig: &mut Rig) -> Card {
+    let OriginEvent::Asked { card, held_ms: 0 } = rig.event().await else {
+        panic!("no notice");
+    };
+    card.check().unwrap();
+    assert_eq!(
+        (card.agent.as_str(), card.kind),
+        ("yebisu-bell", Kind::Text)
+    );
+    *card
+}
+
+/// Only the list of agents may have changed.
+fn nothing_new(rig: &mut Rig) {
+    while let Ok(event) = rig.events.try_recv() {
+        assert!(matches!(event, OriginEvent::Agents(_)), "{event:?}");
+    }
 }
 
 #[tokio::test]
@@ -74,8 +95,18 @@ async fn a_wait_that_cannot_be_recorded_stays_at_the_terminal() {
     };
     // The hook hears at once that nobody will answer over it.
     assert!(soon(answer).await.is_err());
+    // The devices hear that something is wrong, once, and nothing of this one.
+    let notice = notice(&mut rig).await;
+    assert_ne!(notice.question, *question);
+    assert!(!notice.body.contains("ls") && !notice.takes_answers());
     rig.poke().await;
-    assert!(rig.events.try_recv().is_err(), "a device heard of it");
+    nothing_new(&mut rig);
+    // It still does not work at the next look, and nobody is told again.
+    rig.clock.advance(5_000);
+    let (retried, ()) = tokio::join!(refuse(&mut disk), rig.poke());
+    assert_eq!(retried.len(), 4);
+    rig.poke().await;
+    nothing_new(&mut rig);
     // The disk works again, and so does everything else. The record first makes
     // up for the question that no device got.
     let (_, lines) = tokio::join!(rig.ask(approval("ls")), write(&mut disk));
@@ -88,7 +119,20 @@ async fn a_wait_that_cannot_be_recorded_stays_at_the_terminal() {
     };
     let owed = [refused[0].clone(), Event::Gap { source }, resolved];
     assert_eq!(lines[..3], owed);
-    assert!(matches!(lines[3..], [Event::Wait { .. }]));
+    // The report leaves the notice out, by the name of its source.
+    let [Event::Wait { source, .. }, Event::Wait { .. }] = &lines[3..] else {
+        panic!("{lines:?}");
+    };
+    assert_eq!(source, "ask_test");
+    // And the notice goes.
+    let ending = write(&mut disk).await;
+    assert!(
+        matches!(ending.as_slice(), [Event::Resolved { question, .. }] if *question == notice.question)
+    );
+    assert_eq!(
+        rig.closed().await,
+        (notice.question, Closed::Withdrawn, None)
+    );
 }
 
 #[tokio::test]
@@ -112,6 +156,7 @@ async fn an_answer_that_cannot_be_recorded_is_not_handed_over() {
     assert_eq!(soon(pressing).await.unwrap(), Outcome::Unknown);
     assert_eq!(rig.closed().await.1, Closed::Withdrawn);
     assert!(soon(question.answer).await.is_err(), "the agent got it");
+    notice(&mut rig).await;
     assert_eq!(rig.answer(retry).await, Outcome::Unknown);
 
     // What happened is owed, and comes before the next line.
@@ -127,7 +172,10 @@ async fn an_answer_that_cannot_be_recorded_is_not_handed_over() {
     .await;
     let lines = write(&mut disk).await;
     assert_eq!(lines[..3], ending[..]);
-    assert!(matches!(lines[3..], [Event::Wait { .. }]));
+    assert!(matches!(
+        lines[3..],
+        [Event::Wait { .. }, Event::Wait { .. }]
+    ));
     assert!(
         !ending
             .iter()
@@ -201,9 +249,11 @@ async fn an_applied_answer_is_reported_even_if_its_line_is_not_written() {
     // The agent has the answer; saying anything else would be wrong.
     assert_eq!(soon(pressing).await.unwrap(), Outcome::Applied);
     assert_eq!(rig.closed().await.1, Closed::Answered);
+    notice(&mut rig).await;
     rig.stop.send(true).unwrap();
+    // The end of the notice comes with it, at the first or the second try.
     let last = write(&mut disk).await;
-    assert_eq!(last, owed);
+    assert_eq!(last[..owed.len()], owed);
     soon(rig.task).await.unwrap().unwrap();
 }
 

@@ -2,7 +2,10 @@
 //! effect and cannot be written forbids the effect. A line about something that
 //! already happened is owed: it is written before the next line that can be.
 
-use crate::{Result, record::RecordHandle};
+use crate::{
+    Result,
+    record::{Disk, RecordHandle},
+};
 use yebisu_bell_core::{record::Event, report::RECORD_GAP};
 
 const MAX_OWED: usize = 1_024;
@@ -44,6 +47,10 @@ impl Journal {
         if !self.owed.is_empty() {
             self.note(Vec::new()).await;
         }
+    }
+
+    pub(super) fn disk(&self) -> Disk {
+        self.record.disk()
     }
 
     /// Keeps what has happened for the next line that can be written.

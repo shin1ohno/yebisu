@@ -244,8 +244,14 @@ fn answers(out: &mut String, report: &Report) {
     line(
         out,
         format_args!(
-            "  ended by: device {}, terminal {}, expiry {}, agent gone {}, program stopped {}, still open {}",
-            ends.device, ends.terminal, ends.expiry, ends.agent_gone, ends.program, ends.open
+            "  ended by: device {}, terminal {}, expiry {}, agent gone {}, no room {}, program stopped {}, still open {}",
+            ends.device,
+            ends.terminal,
+            ends.expiry,
+            ends.agent_gone,
+            ends.no_room,
+            ends.program,
+            ends.open
         ),
     );
     line(

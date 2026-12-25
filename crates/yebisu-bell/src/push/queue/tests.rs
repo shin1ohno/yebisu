@@ -11,11 +11,11 @@ const SENT: End = End {
 };
 const LOST: End = End {
     reached: false,
-    again: Again::Later { outage: true },
+    again: Again::Later(Trouble::Apple),
 };
 const LIMITED: End = End {
     reached: false,
-    again: Again::Later { outage: false },
+    again: Again::Later(Trouble::Device),
 };
 const REFUSED: End = End {
     reached: false,
@@ -223,6 +223,8 @@ fn the_end_of_an_outage_ends_its_pauses_and_no_others() {
         queue.finish(&card(number).question, end, now, &pace);
     }
     assert_eq!(next(&mut queue), None);
+    queue.way_found();
+    assert!(queue.next(8).is_none(), "nothing waited for a way");
     queue.outage_over();
     assert_eq!(next(&mut queue), Some(Notice::Ask(card(1))));
     assert_eq!(next(&mut queue), Some(Notice::Ask(card(3))));

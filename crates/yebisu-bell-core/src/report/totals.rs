@@ -187,6 +187,8 @@ pub struct Ends {
     pub terminal: u32,
     pub expiry: u32,
     pub agent_gone: u32,
+    #[serde(default)]
+    pub no_room: u32,
     pub program: u32,
     /// Still open at the end of the record.
     pub open: u32,
@@ -367,6 +369,7 @@ fn answers(index: &Index<'_>, judged: &Judged, options: &Options) -> Answers {
             Some(Ended::Terminal) => &mut ends.terminal,
             Some(Ended::Expiry) => &mut ends.expiry,
             Some(Ended::AgentGone) => &mut ends.agent_gone,
+            Some(Ended::NoRoom) => &mut ends.no_room,
             Some(Ended::Program) => &mut ends.program,
             None => &mut ends.open,
         } += 1;

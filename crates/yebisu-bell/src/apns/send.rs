@@ -9,6 +9,7 @@ use super::{
     Cause, Config, DeviceToken, Endpoint, Host, Priority, Push, PushType, Reply, Timing, Verdict,
     connect::Dialer,
     lane::{Lane, Stream},
+    reply::BUSY,
 };
 use crate::Result;
 use http_body_util::{BodyExt as _, Full, Limited};
@@ -137,6 +138,13 @@ impl Sender {
         reply
     }
 
+    /// Opens the connection to this environment, or finds it open. Sends nothing.
+    pub async fn is_reachable(&self, environment: Host) -> bool {
+        let opening = self.lane(environment).open(&self.dialer, environment);
+        let opened = tokio::time::timeout(self.timing.attempt, opening).await;
+        matches!(opened, Ok(Ok(_)))
+    }
+
     /// Offers the request until the server has looked at it.
     async fn carry(
         &self,
@@ -151,7 +159,7 @@ impl Sender {
         loop {
             let entering = async {
                 let connection = lane.open(&self.dialer, environment).await?;
-                waits_for = "busy";
+                waits_for = BUSY;
                 Ok(connection.enter().await)
             };
             let entered = tokio::select! {

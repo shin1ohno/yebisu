@@ -21,6 +21,7 @@ use yebisu_bell::{
     clock::Clock,
     origin::{
         Changes, Input, OriginEvent, OriginHandle, Roster, Screen,
+        signs::Signs,
         task::{Limits, OriginParts, SOURCE_EVENTS, spawn},
         terminal::{Pending, Place, Terminals},
     },
@@ -296,6 +297,7 @@ pub struct Rig {
 pub struct Setup {
     pub temp: Temp,
     pub clock: Arc<FakeClock>,
+    pub signs: Arc<Signs>,
     pub limits: Limits,
     pub terminals: FakeTerminals,
 }
@@ -305,6 +307,7 @@ impl Default for Setup {
         Self {
             temp: Temp::new(),
             clock: FakeClock::at(WALL),
+            signs: Arc::default(),
             limits: Limits::default(),
             terminals: FakeTerminals::default(),
         }
@@ -346,6 +349,7 @@ impl Setup {
             lifetime: Duration::from_secs(24 * 60 * 60),
             hold: Duration::from_secs(20),
             stop: stop_now,
+            signs: Arc::clone(&self.signs),
             limits: self.limits,
         };
         let (origin, events, task) = spawn(parts, source_events, terminals.clone());

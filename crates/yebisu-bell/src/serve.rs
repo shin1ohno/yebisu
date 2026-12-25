@@ -37,6 +37,7 @@ use crate::{
     http::{self, Server},
     hub::Hub,
     link::{Book, JoinCode},
+    origin::signs::Signs,
     paths::StateDir,
     random,
     record::{self, RecordHandle, Recovered},
@@ -45,8 +46,8 @@ use crate::{
 use announce::Health;
 use ask_test::{Asked, Tester};
 use engine::{Engine, gone, until};
-use std::{future::Future, sync::Arc};
-use tokio::{sync::mpsc, task::JoinSet};
+use std::{future::Future, sync::Arc, time::Duration};
+use tokio::{sync::mpsc, task::JoinSet, time::timeout};
 use yebisu_bell_core::id::HostId;
 
 /// What the disk holds at the start.
@@ -146,6 +147,7 @@ pub(crate) struct Program {
     pub(crate) book: Arc<Book>,
     pub(crate) server: Server,
     pub(crate) sources: mpsc::Sender<SourceEvent>,
+    signs: Arc<Signs>,
     pub(crate) sender: Option<Arc<Sender>>,
     key: PushKey,
     health: Arc<Health>,
@@ -231,6 +233,17 @@ pub async fn run(
     ended.map(drop).and(finished)
 }
 
+/// For a part to say why it ended, after another one has ended because of it.
+const CAUSE: Duration = Duration::from_millis(200);
+
+/// The error of the first of the ways in that ends by itself.
+async fn first_of(front: &mut JoinSet<Error>) -> Error {
+    match front.join_next().await {
+        Some(Ok(error)) => error,
+        Some(Err(_)) | None => Error::Stopped("a part of the program"),
+    }
+}
+
 async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> Result<T> + Send + 'static,
 ) -> Result<T> {
@@ -249,6 +262,7 @@ async fn serve(
     ready: impl FnOnce(&Status),
 ) -> Result<Option<Arc<Program>>> {
     let started_ms = opened.clock.wall_ms();
+    engine.home.begun().await?;
     let hooks = engine
         .home
         .hooks(&opened.state, &opened.config, opened.clock.clone())
@@ -283,6 +297,7 @@ async fn serve(
         book: opened.book,
         server,
         sources: engine.home.sources.clone(),
+        signs: engine.home.signs.clone(),
         sender: opened.sender,
         key: opened.key,
         health: engine.health.clone(),
@@ -293,13 +308,13 @@ async fn serve(
     front.spawn(async move { gone("the control socket", Ok(commands.await)) });
 
     let failed = async {
-        tokio::select! {
-            error = engine.failed() => error,
-            ended = front.join_next() => match ended {
-                Some(Ok(error)) => error,
-                Some(Err(_)) | None => Error::Stopped("a part of the program"),
-            },
-        }
+        let error = tokio::select! {
+            biased;
+            error = engine.failed() => return error,
+            error = first_of(front) => error,
+        };
+        // The ways in end when the origin does, and their word hides its own.
+        timeout(CAUSE, engine.failed()).await.unwrap_or(error)
     };
     match until(stop, failed).await {
         None => Ok(Some(program)),

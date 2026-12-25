@@ -7,6 +7,7 @@ use crate::{
     config::{Config, Identity},
     origin::{
         self, OriginEvent, OriginHandle, Roster,
+        signs::Signs,
         task::{OriginParts, millis},
     },
     paths::StateDir,
@@ -33,6 +34,8 @@ pub(super) struct Home {
     herdr: HerdrSource,
     end: watch::Sender<bool>,
     pub(super) deciding: JoinHandle<Result<()>>,
+    /// What the origin tells of itself.
+    pub(super) signs: Arc<Signs>,
     /// The Codex client, which ends with this value.
     _codex: JoinSet<()>,
 }
@@ -75,6 +78,7 @@ impl Home {
             following.spawn(codex::run(context));
         }
         let (end, stop) = watch::channel(false);
+        let signs = Arc::new(Signs::default());
         let origin = OriginParts {
             host: parts.identity.host(),
             name: parts.name,
@@ -86,6 +90,7 @@ impl Home {
             lifetime: config.lifetime(),
             hold: Duration::from_secs(config.policy.present_delay_seconds.into()),
             stop,
+            signs: Arc::clone(&signs),
             limits: origin::task::Limits::default(),
         };
         let terminals = Arc::new(HostTerminals(herdr.terminals()));
@@ -95,9 +100,20 @@ impl Home {
             herdr,
             end,
             deciding,
+            signs,
             _codex: following,
         };
         (home, handle, events)
+    }
+
+    /// Waits until the origin has written its first lines. Before that nothing
+    /// here works, and with a disk that is full it ends with that error.
+    pub(super) async fn begun(&mut self) -> Result<()> {
+        tokio::select! {
+            biased;
+            () = self.signs.begun() => Ok(()),
+            ended = &mut self.deciding => Err(super::engine::gone("the origin", ended)),
+        }
     }
 
     /// Lets Claude Code's hooks in.

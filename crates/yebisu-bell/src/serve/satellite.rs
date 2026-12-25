@@ -2,8 +2,9 @@
 //! has no devices, no push key and no server of its own.
 
 use super::{
-    Asked, Error, PushKey, Result, Status, Tester, Told, ask_test, blocking,
+    Asked, CAUSE, Error, PushKey, Result, Status, Tester, Told, ask_test, blocking,
     engine::{finish, gone, until},
+    first_of,
     home::{Home, HomeParts},
 };
 use crate::{
@@ -11,15 +12,17 @@ use crate::{
     config::{Config, Identity},
     control::{Side, Socket},
     link::{HubDevice, HubLink, Joined, Link, Local, Membership},
+    origin::signs::Signs,
     paths::StateDir,
     random,
-    record::{self, RecordHandle, Recovered},
+    record::{self, Disk, RecordHandle, Recovered},
     source::SourceEvent,
 };
 use std::{sync::Arc, time::Duration};
 use tokio::{
     sync::{mpsc, watch},
     task::{JoinHandle, JoinSet},
+    time::timeout,
 };
 use yebisu_bell_core::id::DeviceId;
 
@@ -35,6 +38,7 @@ pub(crate) struct Outpost {
     record: RecordHandle,
     membership: Arc<Membership>,
     sources: mpsc::Sender<SourceEvent>,
+    signs: Arc<Signs>,
     hub: watch::Receiver<HubLink>,
     local: watch::Receiver<Local>,
     started_ms: u64,
@@ -111,6 +115,7 @@ pub(super) async fn run(
         record: opened.record,
         membership: opened.membership,
         sources: home.sources.clone(),
+        signs: home.signs.clone(),
         hub,
         local,
     };
@@ -133,6 +138,7 @@ async fn serve(
     stop: impl Future<Output = ()>,
     ready: impl FnOnce(&Status),
 ) -> Result<()> {
+    home.begun().await?;
     let hooks = home
         .hooks(&outpost.state, &outpost.config, outpost.clock.clone())
         .await?;
@@ -142,14 +148,14 @@ async fn serve(
     let commands = socket.serve(Side::Satellite(Arc::new(outpost)));
     front.spawn(async move { gone("the control socket", Ok(commands.await)) });
     let failed = async {
-        tokio::select! {
-            ended = &mut home.deciding => gone("the origin", ended),
+        let error = tokio::select! {
+            biased;
+            ended = &mut home.deciding => return gone("the origin", ended),
             _ = linking => Error::Stopped("the link to the hub"),
-            ended = front.join_next() => match ended {
-                Some(Ok(error)) => error,
-                Some(Err(_)) | None => Error::Stopped("a part of the program"),
-            },
-        }
+            error = first_of(front) => error,
+        };
+        let cause = timeout(CAUSE, &mut home.deciding).await;
+        cause.map_or(error, |ended| gone("the origin", ended))
     };
     until(stop, failed).await.map_or(Ok(()), Err)
 }
@@ -168,6 +174,8 @@ impl Outpost {
             addresses: Vec::new(),
             without_effect: super::status::without_effect(&self.config),
             record_failing: self.record.failing(),
+            disk_low: self.record.disk() == Disk::Low,
+            without_room: self.signs.without_room(),
             push_key: PushKey::AtHub,
             push_refused: None,
             devices: Vec::new(),

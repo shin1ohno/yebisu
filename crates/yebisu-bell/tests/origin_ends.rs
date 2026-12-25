@@ -4,15 +4,16 @@
 
 mod origin_support;
 
-use origin_support::{HOUR, Rig, Setup, approval, asked, choice, pane, soon, take};
-use std::time::Duration;
+use origin_support::{HOUR, Question, Rig, Setup, approval, asked, choice, pane, soon, take};
+use std::{sync::Arc, time::Duration};
 use tokio::sync::oneshot;
 use yebisu_bell::{
     origin::{OriginEvent, task::Limits},
     source::{Channel, Episode, SourceEvent, SourceName},
 };
 use yebisu_bell_core::{
-    card::{Effect, Reply},
+    ask::Ask,
+    card::{Effect, Kind, Reply},
     desk::{Closed, HandOver, MAX_OPEN, Outcome},
     record::{EndedBy, Event},
     trust::Level,
@@ -30,13 +31,13 @@ fn last_resolved(events: &[Event]) -> (EndedBy, Closed) {
 }
 
 #[tokio::test]
-async fn a_question_expires_on_the_monotonic_clock() {
+async fn a_question_expires_whatever_the_wall_clock_says() {
     let mut rig = Rig::start();
     rig.snapshot().await;
     let mut question = rig.ask(approval("ls")).await;
     let card = question.card.clone();
-    // The wall clock is only shown; a wrong one cannot end a question.
-    rig.clock.set_wall(card.expires_ms + HOUR);
+    // A clock that is set back does not make it last longer.
+    rig.clock.set_wall(card.asked_ms - 24 * HOUR);
     rig.clock.advance(HOUR - 1);
     rig.poke().await;
     assert!(question.answer.try_recv().is_err());
@@ -48,6 +49,32 @@ async fn a_question_expires_on_the_monotonic_clock() {
     assert_eq!(rig.answer(late).await, expired);
     assert_eq!(rig.closed().await, (card.question, Closed::Expired, None));
     assert!(soon(question.answer).await.is_err(), "the hook still waits");
+    let expected = (EndedBy::Expiry, Closed::Expired);
+    assert_eq!(last_resolved(&rig.events_on_disk()), expected);
+}
+
+/// While a host sleeps only its wall clock goes on. The card says when the
+/// question ends, and the devices go by that.
+#[tokio::test]
+async fn the_sleep_of_the_host_counts() {
+    let mut rig = Rig::start();
+    rig.snapshot().await;
+    let question = rig.ask(approval("ls")).await;
+    let slept = rig.ask(approval("make")).await;
+    // Short of the end, it is still open in the morning.
+    rig.clock.set_wall(question.card.expires_ms - 1_000);
+    let early = rig.phone.press(&question.card, "c9");
+    assert_eq!(rig.answer(early).await, Outcome::NotOffered);
+    rig.clock.set_wall(slept.card.expires_ms + 5_000);
+    // The very first thing after waking up is a press.
+    let late = rig.phone.press(&slept.card, "c1");
+    let expired = Outcome::Closed(Closed::Expired);
+    assert_eq!(rig.answer(late).await, expired);
+    assert!(soon(slept.answer).await.is_err(), "the hook still waits");
+    for card in [&question.card, &slept.card] {
+        let ended = (card.question, Closed::Expired, None);
+        assert_eq!(rig.closed().await, ended);
+    }
     let expected = (EndedBy::Expiry, Closed::Expired);
     assert_eq!(last_resolved(&rig.events_on_disk()), expected);
 }
@@ -357,7 +384,9 @@ async fn an_adapters_mistake_costs_the_buttons_and_not_the_notice() {
 
 #[tokio::test]
 async fn too_many_questions_stay_at_the_terminal_and_in_the_record() {
-    let mut rig = Rig::start();
+    let setup = Setup::default();
+    let signs = Arc::clone(&setup.signs);
+    let mut rig = setup.start();
     rig.snapshot().await;
     let mut held = Vec::new();
     for _ in 0..MAX_OPEN {
@@ -388,7 +417,8 @@ async fn too_many_questions_stay_at_the_terminal_and_in_the_record() {
     else {
         panic!("{:?}", written.last());
     };
-    assert_eq!((question, *by), (ended, EndedBy::AgentGone));
+    assert_eq!((question, *by), (ended, EndedBy::NoRoom));
+    assert_eq!(signs.without_room(), 1);
     // One ends, and there is room again.
     rig.send(SourceEvent::Ended {
         source: SourceName::ClaudeHook,
@@ -398,4 +428,97 @@ async fn too_many_questions_stay_at_the_terminal_and_in_the_record() {
     .await;
     rig.closed().await;
     rig.ask(approval("fits")).await;
+}
+
+/// Sessions that were left open after a turn hold a place each. An agent that
+/// waits for permission needs one more than they do.
+#[tokio::test]
+async fn a_question_for_the_terminal_gives_its_place_to_one_that_can_be_answered() {
+    let setup = Setup::default();
+    let signs = Arc::clone(&setup.signs);
+    let mut rig = setup.start();
+    rig.snapshot().await;
+    let mut shown = Vec::new();
+    let mut held = Vec::new();
+    for number in 0..MAX_OPEN {
+        if number % 2 == 0 {
+            held.push(rig.ask(approval("ls")).await);
+            continue;
+        }
+        let kind = if number == 1 {
+            Kind::Approval
+        } else {
+            Kind::Text
+        };
+        let ask = Ask {
+            kind,
+            ..approval("how shall I go on?")
+        };
+        let episode = rig.episode();
+        let only = Channel::TerminalOnly;
+        rig.send(asked(SourceName::ClaudeHook, episode, None, ask, only))
+            .await;
+        let OriginEvent::Asked { card, .. } = rig.event().await else {
+            panic!("not asked");
+        };
+        shown.push(card.question);
+    }
+    // The ends of turns go first, the oldest of them before the others.
+    let first = shown.remove(0);
+    for expected in shown.into_iter().chain([first]) {
+        let episode = rig.episode();
+        let (channel, answer) = oneshot::channel();
+        held.push(Question {
+            answer,
+            ..held_like(&held[0], episode)
+        });
+        let once = Channel::Once(channel);
+        let ask = approval("make");
+        rig.send(asked(SourceName::ClaudeHook, episode, None, ask, once))
+            .await;
+        assert_eq!(rig.closed().await, (expected, Closed::Expired, None));
+        assert!(matches!(rig.event().await, OriginEvent::Asked { .. }));
+    }
+    assert_eq!(signs.without_room(), u64::try_from(MAX_OPEN / 2).unwrap());
+    let written = rig.events_on_disk();
+    let gave_way = |event: &&Event| {
+        matches!(
+            event,
+            Event::Resolved {
+                by: EndedBy::NoRoom,
+                ..
+            }
+        )
+    };
+    assert_eq!(written.iter().filter(gave_way).count(), MAX_OPEN / 2);
+    // None that can be answered does.
+    let episode = rig.episode();
+    let (channel, answer) = oneshot::channel();
+    let once = Channel::Once(channel);
+    rig.send(asked(
+        SourceName::ClaudeHook,
+        episode,
+        None,
+        approval("x"),
+        once,
+    ))
+    .await;
+    assert!(soon(answer).await.is_err());
+    for question in &mut held {
+        assert!(
+            question
+                .answer
+                .try_recv()
+                .is_err_and(|error| error == oneshot::error::TryRecvError::Empty)
+        );
+    }
+}
+
+/// The same card under another number, for a list.
+fn held_like(question: &Question, episode: Episode) -> Question {
+    Question {
+        card: question.card.clone(),
+        episode,
+        answer: oneshot::channel().1,
+    }
 }

@@ -99,6 +99,8 @@ fn status() -> Status {
         addresses: vec!["https://10.0.0.1:7444".to_owned()],
         without_effect: Vec::new(),
         record_failing: false,
+        disk_low: false,
+        without_room: 0,
         push_key: PushKey::Loaded {
             topic: "com.example.phone".to_owned(),
             environment: "production".to_owned(),
@@ -126,6 +128,10 @@ fn the_status_says_loudly_what_keeps_questions_away() {
     ill.record_failing = true;
     assert!(!ill.healthy());
     assert!(print::status(&ill, None).contains("CANNOT BE WRITTEN"));
+    let mut low = status();
+    (low.disk_low, low.without_room) = (true, 3);
+    let text = print::status(&low, None);
+    assert!(text.contains("DISK IS FULL") && text.contains("NOT SHOWN      3"));
     let mut ill = status();
     ill.push_key = PushKey::Missing;
     assert!(!ill.healthy());

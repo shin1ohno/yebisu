@@ -7,6 +7,7 @@ use crate::{
     config::Config,
     devices::DeviceKind,
     link::{HubDevice, HubLink, Linked},
+    record::Disk,
 };
 use serde::{Deserialize, Serialize};
 use yebisu_bell_core::{
@@ -74,6 +75,12 @@ pub struct Status {
     pub without_effect: Vec<String>,
     /// The record cannot be written. No answer is handed to an agent then.
     pub record_failing: bool,
+    /// Only the room that was kept for this moment is left.
+    #[serde(default)]
+    pub disk_low: bool,
+    /// Questions of this run that no device shows because too many were open.
+    #[serde(default)]
+    pub without_room: u64,
     pub push_key: PushKey,
     /// Apple's last refusal of the pushes themselves in this run.
     pub push_refused: Option<Refused>,
@@ -126,6 +133,8 @@ impl Program {
             addresses: self.server.addresses().borrow().to_vec(),
             without_effect: without_effect(&self.config),
             record_failing: self.record.failing(),
+            disk_low: self.record.disk() == Disk::Low,
+            without_room: self.signs.without_room(),
             push_key: self.key.clone(),
             push_refused: self.health.refused(),
             devices: self.listed(),
