@@ -128,7 +128,7 @@ same columns on every row (`terminal_view/selection_shape.rs`). Control-Shift-C
 and Control-Insert copy a selection too; without one the program gets them.
 
 A right click on a pane whose Herdr 1 setting sends right clicks to the pane
-copies the selection and ends it, or goes to a program that reads the mouse.
+copies a selection in that pane and ends it, or goes to a program that reads the mouse.
 Shift + right click still opens the menu (`edit_menu_gestures.rs`, issue 2064).
 Shift + click extends the selection shown from its anchor, in the anchor's pane;
 with nothing to extend it is an ordinary press (issue 1407). Turning Select off does the same.

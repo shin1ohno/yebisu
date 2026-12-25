@@ -66,9 +66,9 @@ impl Smoke {
             && self.terminal.geometry.contains(event.position)
             && !self.front_layers.covers(event.position, window)
         {
-            if !self.right_click_to_pane(event, cx)
-                && self.edit_menu_at(event.position, window, cx).is_some()
-            {
+            if self.right_click_to_pane(event, cx) {
+                self.dismiss_edit_menu(window);
+            } else if self.edit_menu_at(event.position, window, cx).is_some() {
                 crate::qa_ax::count("menu_presented");
             }
             window.prevent_default();
@@ -77,7 +77,7 @@ impl Smoke {
     }
 
     /// Takes a right click on a pane whose Herdr setting sends right clicks to
-    /// the pane: it copies a selection there is, else it goes to a program
+    /// the pane: it copies a selection in that pane, else it goes to a program
     /// that reads the mouse. Shift keeps the menu within reach.
     fn right_click_to_pane(&mut self, event: &MouseDownEvent, cx: &mut Context<Self>) -> bool {
         if event.button != MouseButton::Right || event.modifiers.shift {
@@ -101,7 +101,12 @@ impl Smoke {
         {
             return false;
         }
-        if self.copyable_selection().is_some() {
+        let area = surface.panes.iter().find(|pane| pane.pane_id == *id);
+        let in_pane = |(x, y)| area.is_some_and(|p| crate::terminal::in_rect(p.inner_rect, x, y));
+        if self
+            .copyable_selection()
+            .is_some_and(|selection| in_pane(selection.anchor))
+        {
             self.copy_selection(cx);
             // As a key does: the selection served its purpose.
             self.handoff.selection = None;
@@ -110,10 +115,7 @@ impl Smoke {
             cx.notify();
             return true;
         }
-        let reads_mouse = surface
-            .panes
-            .iter()
-            .any(|pane| pane.pane_id == *id && pane.mouse_reporting);
+        let reads_mouse = area.is_some_and(|pane| pane.mouse_reporting);
         let Some(destination) = self.terminal.input.destination.clone() else {
             return false;
         };

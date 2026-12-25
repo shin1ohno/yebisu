@@ -138,3 +138,97 @@ fn issue_2064_every_other_right_click_opens_the_menu(cx: &mut TestAppContext) {
         assert_eq!(received(&view, cx, &wire), []);
     }
 }
+
+/// A pane's setting is about that pane: a selection in another one stays,
+/// and its menu, the edit bar, moves to it as without the setting.
+#[gpui::test]
+fn issue_2064_a_right_click_leaves_another_panes_selection(cx: &mut TestAppContext) {
+    let (view, cx, wire, menus) = pane(cx, false, true);
+    view.update(cx, |this, cx| {
+        let live = &mut this.terminal.live;
+        let (Some(snapshot), Some(surface)) = (&live.snapshot, &live.surface) else {
+            panic!("no frame");
+        };
+        let (mut snapshot, mut surface) = ((**snapshot).clone(), (**surface).clone());
+        let Some(mut other) = snapshot.panes.iter().find(|p| p.pane_id == PANE).cloned() else {
+            panic!("no pane");
+        };
+        (other.pane_id, other.right_click_passthrough) = ("w1:p2".into(), true);
+        other.focused = false;
+        snapshot.panes.push(other);
+        let mut right = surface.panes[0].clone();
+        surface.panes[0].rect.width = 30;
+        surface.panes[0].inner_rect.width = 30;
+        (right.rect.x, right.rect.width) = (30, right.rect.width - 30);
+        right.inner_rect = right.rect;
+        (right.pane_id, right.focused) = ("w1:p2".into(), false);
+        right.mouse_reporting = true;
+        surface.panes.push(right);
+        let (snapshot, surface) = (Some(Arc::new(snapshot)), Some(Arc::new(surface)));
+        (live.snapshot, live.surface) = (snapshot.clone(), surface.clone());
+        match this.terminal.link.inbox.lock() {
+            Ok(mut live) => (live.snapshot, live.surface) = (snapshot, surface),
+            Err(_) => panic!("inbox"),
+        }
+        cx.notify();
+    });
+    ready(&view, cx);
+    let at = |cx: &mut VisualTestContext, cell| {
+        view.read_with(cx, |this, _| {
+            let surface = this.terminal.live.surface.as_ref()?;
+            this.terminal.geometry.cell_bounds(surface, cell)
+        })
+        .unwrap_or_else(|| panic!("{cell:?} is not drawn"))
+        .center()
+    };
+    cx.write_to_clipboard(ClipboardItem::new_string("before".into()));
+    let (from, to, other) = (at(cx, (1, 7)), at(cx, (4, 7)), at(cx, (40, 7)));
+    drag(cx, from, to);
+    right_click(cx, other, Modifiers::none());
+    assert_eq!(clipboard(cx).as_deref(), Some("before"));
+    assert_eq!(range(&view, cx), Some(((1, 7), (4, 7), false)));
+    assert!(cx.debug_bounds("edit-bar").is_some(), "no menu for it");
+    assert_eq!(menus.get(), 0);
+    // Without a selection the click is that pane's program's.
+    view.update(cx, |this, _| this.handoff.selection = None);
+    ready(&view, cx);
+    assert_eq!(received(&view, cx, &wire), []);
+    right_click(cx, other, Modifiers::none());
+    assert_eq!(menus.get(), 0);
+    ready(&view, cx);
+    assert_eq!(received(&view, cx, &wire).len(), 2, "down and up");
+    // And the pane without the setting keeps its menu.
+    right_click(cx, from, Modifiers::none());
+    assert_eq!(menus.get(), 1);
+    ready(&view, cx);
+    assert_eq!(received(&view, cx, &wire), []);
+}
+
+/// A Control-click asks for the menu, whatever the pane does with a right
+/// click.
+#[gpui::test]
+fn issue_2064_a_control_click_opens_the_menu(cx: &mut TestAppContext) {
+    let (view, cx, wire, menus) = pane(cx, true, true);
+    let at = cell(&view, cx, 5, 9);
+    cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::control());
+    cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::control());
+    assert_eq!(menus.get(), 1);
+    ready(&view, cx);
+    assert_eq!(received(&view, cx, &wire), []);
+}
+
+/// A click the pane takes closes the menu an earlier one opened.
+#[gpui::test]
+fn issue_2064_a_right_click_for_the_pane_closes_an_open_menu(cx: &mut TestAppContext) {
+    let (view, cx, _wire, menus) = pane(cx, true, true);
+    let at = cell(&view, cx, 5, 9);
+    right_click(cx, at, Modifiers::shift());
+    assert_eq!(menus.get(), 1);
+    ready(&view, cx);
+    view.read_with(cx, |this, _| assert!(this.edit_menu.ticket.is_some()));
+    right_click(cx, at, Modifiers::none());
+    view.read_with(cx, |this, _| {
+        assert!(this.edit_menu.ticket.is_none());
+        assert!(!this.edit_menu.offers_all, "Command-A is the program's");
+    });
+}
