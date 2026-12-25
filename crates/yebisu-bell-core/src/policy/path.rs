@@ -132,11 +132,10 @@ const RUN_FOLDERS: [&str; 23] = [
     "systemd",
 ];
 /// Two folders that mean this only together.
-const RUN_PAIRS: [(&str, &str); 4] = [
+const RUN_PAIRS: [(&str, &str); 3] = [
     (".github", "actions"),
     (".github", "workflows"),
     (".gitea", "workflows"),
-    ("state", "yebisu-bell"),
 ];
 /// First folders of an absolute path that belong to the system.
 const SYSTEM_FOLDERS: [&str; 10] = [
@@ -202,6 +201,68 @@ impl Parts {
         self.names
             .iter()
             .any(|name| folders.contains(&name.as_str()))
+    }
+}
+
+/// The settings of this program, which hold no secret and steer what it asks.
+const OWN_SETTINGS: &str = "config.toml";
+
+/// The folder where this program keeps the keys of the push service, of its
+/// certificate authority and of this host. Whoever has a copy can pose as this
+/// host to every device.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Own(Option<Vec<String>>);
+
+impl Own {
+    /// `folder` is where it really is; the usual place counts anyway.
+    pub fn new(folder: Option<&str>) -> Self {
+        let names = folder.map(|folder| Parts::new(folder).lower().names);
+        Self(names.filter(|names| !names.is_empty()))
+    }
+
+    /// Whether `path` is that folder or in it.
+    fn has(&self, path: &Parts) -> bool {
+        let usual = path.names.windows(2).any(|pair| {
+            let [first, second] = pair else { return false };
+            second == "yebisu-bell" && (first == "state" || first.contains("xdg_state_home"))
+        });
+        let first = path.names.first().map_or("", String::as_str);
+        if usual || (first.starts_with('$') && first.contains("yebisu_bell_state")) {
+            return true;
+        }
+        let Some(own) = &self.0 else { return false };
+        // `~` is some beginning of the real path; which one is not known here.
+        let from_home = path.absolute && first.starts_with(['~', '$']);
+        if from_home {
+            let rest = &path.names[1..];
+            (1..=rest.len()).any(|most| own.ends_with(&rest[..most]))
+        } else {
+            path.absolute && path.names.starts_with(own)
+        }
+    }
+
+    /// Why a call that names `path` is risky, whatever it does there. The two
+    /// sockets take commands, and everything else but the settings is secret or
+    /// says who asked what.
+    pub fn risk(&self, path: &str) -> Option<Risk> {
+        let path = Parts::new(path).lower();
+        if !self.has(&path) {
+            return None;
+        }
+        match path.file() {
+            OWN_SETTINGS => None,
+            file if file.ends_with(".sock") => Some(Risk::Unguarded),
+            _ => Some(Risk::Secret),
+        }
+    }
+
+    /// The same for writing, which can change what this program asks.
+    pub fn write_risk(&self, path: &str) -> Option<Risk> {
+        let settings = || {
+            self.has(&Parts::new(path).lower())
+                .then_some(Risk::RunsLater)
+        };
+        self.risk(path).or_else(settings)
     }
 }
 

@@ -117,10 +117,13 @@ impl Config {
     /// Reads `config.toml`; without one, every default applies.
     pub fn load(state: &StateDir) -> Result<Self> {
         let bytes = state.read(FILE, MAX_FILE)?.unwrap_or_default();
-        Self::parse(&bytes).map_err(|reason| {
+        let mut config = Self::parse(&bytes).map_err(|reason| {
             let source = IoError::new(ErrorKind::InvalidData, reason);
             paths::failed("use", &state.path().join(FILE))(source)
-        })
+        })?;
+        // The rules guard the keys where they are, not only in the usual place.
+        config.policy.state_folder = Some(state.path().to_string_lossy().into_owned());
+        Ok(config)
     }
 
     /// The reason names the key that is wrong.

@@ -4,6 +4,7 @@
 
 use std::ffi::OsString;
 use yebisu_bell::cli::{Change, Command, HELP, Hooks, Moment, parse};
+use yebisu_bell_core::policy::{Policy, Risk};
 
 fn words(line: &str) -> Vec<OsString> {
     line.split_whitespace().map(OsString::from).collect()
@@ -134,5 +135,58 @@ fn the_help_names_every_command() {
         "--since",
     ] {
         assert!(HELP.contains(command), "{command}");
+    }
+}
+
+/// The commands in the help, each as somebody would type it.
+fn commands() -> Vec<String> {
+    let lines = HELP.lines().filter_map(|line| line.strip_prefix("  "));
+    let named = lines.filter(|line| line.starts_with(|first: char| first.is_ascii_lowercase()));
+    let mut commands = Vec::new();
+    for line in named {
+        // What it does follows after two spaces, or on the next line.
+        let usage = line.split("  ").next().unwrap();
+        let mut variants = vec![String::new()];
+        for word in usage.split(' ') {
+            if word.starts_with('[') || word.ends_with(']') {
+                continue;
+            }
+            let choices: Vec<&str> = word.split('|').collect();
+            variants = variants
+                .iter()
+                .flat_map(|start| choices.iter().map(move |word| format!("{start} {word}")))
+                .collect();
+        }
+        commands.extend(variants);
+    }
+    commands
+}
+
+/// An agent may ask for a command of this program, too. One that is added later
+/// needs Face ID until somebody says here that it changes nothing.
+#[test]
+fn an_agent_needs_presence_for_every_command_that_changes_something() {
+    let harmless = [
+        " devices",
+        " links",
+        " hooks status",
+        " apns check",
+        " ask-test",
+        " status",
+        " report",
+    ];
+    let commands = commands();
+    assert!(commands.len() >= 19, "{commands:?}");
+    for expected in harmless
+        .iter()
+        .chain(&[" devices accept DEVICE", " service uninstall"])
+    {
+        assert!(commands.iter().any(|command| command == expected));
+    }
+    let policy = Policy::default();
+    for command in commands {
+        let risk = policy.command_risk(&format!("yebisu-bell{command}"));
+        let expected = (!harmless.contains(&command.as_str())).then_some(Risk::Unguarded);
+        assert_eq!(risk, expected, "{command}");
     }
 }
