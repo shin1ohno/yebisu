@@ -1,7 +1,7 @@
 //! Which steps are possible in a state.
 use crate::{
-    app::{Link, Name, Surface},
-    ghost::{Token, What},
+    app::{Link, Name, Spot, Surface},
+    ghost::{PASTED, Token, What},
     machine::Machine,
     sim::Sim,
     step::{Key, Reset, Source, Step},
@@ -19,10 +19,11 @@ impl<M: Machine> Sim<M> {
     pub fn steps(&self) -> Vec<Step> {
         let mut steps = Vec::new();
         let app = &self.app;
-        let up = app.link == Link::Up;
-        if self.uikit.timing.is_mac() && self.uikit.types() {
+        let chord = |job: &Job| matches!(job, Job::Chord(_));
+        let behind = self.uikit.types() || self.uikit.queue.iter().any(chord);
+        if self.uikit.timing.is_mac() && behind {
             // After a stall several key events reach the app before the main
-            // queue runs. Taps and the host come in their turn.
+            // queue runs. Taps come in their turn.
             self.typing_steps(&mut steps);
             let burst = self.uikit.timing == Timing::Announced;
             steps.retain(|step| match step {
@@ -30,6 +31,10 @@ impl<M: Machine> Sim<M> {
                 Step::Lift(_) => true,
                 _ => false,
             });
+            // What the host says can be on the queue before the text.
+            if !self.uikit.moved {
+                self.host_steps(&mut steps);
+            }
             steps.push(Step::Turn);
             return steps;
         }
@@ -59,40 +64,7 @@ impl<M: Machine> Sim<M> {
         } else if self.uikit.wanted {
             steps.push(Step::Acquire);
         }
-        if self.paste {
-            steps.extend([Step::PasteReady, Step::PasteFailed]);
-        }
-        if up {
-            match app.asked {
-                Some(_) => steps.extend([Step::Answer, Step::AnswerFailed]),
-                None => {
-                    if app.waiting {
-                        steps.push(Step::Frame);
-                    } else {
-                        steps.push(Step::Resize);
-                    }
-                    if app.popup {
-                        steps.push(Step::PopupGone);
-                    } else if app.shown != Name::Other {
-                        steps.push(Step::Popup);
-                        let other = if app.shown == Name::A {
-                            Name::B
-                        } else {
-                            Name::A
-                        };
-                        steps.push(Step::RemoteFocus(other));
-                    }
-                }
-            }
-            steps.extend([Step::ReportAll, Step::Drop]);
-        } else {
-            if app.link == Link::Down {
-                steps.push(Step::Redial);
-            } else {
-                // The new connection can fail before its first frame.
-                steps.extend([Step::Frame, Step::Drop]);
-            }
-        }
+        self.host_steps(&mut steps);
         steps.push(if app.background {
             Step::Return
         } else {
@@ -133,6 +105,53 @@ impl<M: Machine> Sim<M> {
         steps
     }
 
+    /// What the host, the connection or the clipboard does.
+    fn host_steps(&self, steps: &mut Vec<Step>) {
+        let app = &self.app;
+        let up = app.link == Link::Up;
+        if self.paste {
+            steps.extend([Step::PasteReady, Step::PasteFailed]);
+        }
+        if up {
+            match app.asked {
+                Some(_) => {
+                    steps.extend([Step::Answer, Step::AnswerEarly, Step::AnswerFailed]);
+                }
+                None => {
+                    if app.waiting {
+                        steps.push(Step::Frame);
+                    } else {
+                        steps.push(Step::Resize);
+                    }
+                    if app.popup {
+                        steps.push(Step::PopupGone);
+                    } else if app.shown != Name::Other {
+                        steps.push(Step::Popup);
+                        let other = if app.shown == Name::A {
+                            Name::B
+                        } else {
+                            Name::A
+                        };
+                        steps.push(Step::RemoteFocus(other));
+                    }
+                }
+            }
+            steps.extend([Step::ReportAll, Step::Drop]);
+        } else {
+            if app.link == Link::Down {
+                steps.push(Step::Redial);
+            } else {
+                // The new connection can fail before its first frame.
+                steps.extend([Step::Frame, Step::Drop]);
+            }
+        }
+        steps.push(if app.hardware {
+            Step::Detach
+        } else {
+            Step::Attach
+        });
+    }
+
     /// UIKit has a composition that the app ended.
     pub(crate) fn untold(&self) -> bool {
         (!self.uikit.marked.is_empty() && self.input.marked(&self.app).is_empty())
@@ -163,7 +182,7 @@ impl<M: Machine> Sim<M> {
                 .ghost
                 .tokens
                 .iter()
-                .filter(|token| token.spot == cursor)
+                .filter(|token| token.spot == cursor && token.what != What::Char(PASTED))
                 .count()
                 < self.field()
             && self.ahead() < self.most_ahead()
@@ -196,6 +215,8 @@ impl<M: Machine> Sim<M> {
                     Key::Escape,
                     Key::Delete,
                     Key::Arrow,
+                    Key::Tab,
+                    Key::Function,
                     Key::Interrupt,
                     Key::Control,
                 ];
@@ -209,7 +230,14 @@ impl<M: Machine> Sim<M> {
                 );
                 let pastes = |token: &&Token| matches!(token.what, What::Paste | What::PasteKey);
                 let pasting = self.ghost.tokens.iter().filter(pastes).count();
-                if !self.paste && pasting == 0 && free(Key::Paste) {
+                let pasted = |token: &Token| token.what == What::Char(PASTED);
+                let again = match cursor {
+                    Some(Spot::Field(..)) => {
+                        self.input.strict() && !self.ghost.tokens.iter().any(pasted)
+                    }
+                    _ => !self.paste && pasting == 0,
+                };
+                if again && free(Key::Paste) {
                     steps.push(Step::Press(Key::Paste));
                 }
             }

@@ -108,6 +108,9 @@ pub struct UiKit {
     /// Key events do not wait for the app's block on the main queue.
     pub stalled: bool,
     pub deep: bool,
+    /// The place changed while something was on the main queue of a Mac. Not
+    /// more than that fits in one turn of it.
+    pub moved: bool,
     /// Several keys are down, or were since one was.
     pub mixed: bool,
     /// A repeat of a held key is on its way.
@@ -146,6 +149,7 @@ impl UiKit {
             accent: None,
             accented: false,
             told_early: false,
+            moved: false,
             mixed: false,
             again: false,
             queue: VecDeque::new(),

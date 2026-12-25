@@ -6,7 +6,7 @@ use yebisu_input::{Answer, Mods, Quiet};
 
 use crate::{
     app::{Spot, Surface},
-    ghost::{Due, Fault, State, Token, What},
+    ghost::{Due, Fault, PASTED, State, Token, What},
     letters::converted,
     machine::{Did, Machine, Out},
     sim::{ACCENT, Event, Sim, stroke, takes_accent},
@@ -66,7 +66,14 @@ impl<M: Machine> Sim<M> {
                 self.expect(Did::Cancel(surface, field), cursor);
             }
             (Some(Spot::Field(..)), "backspace") => self.ghost.typed(What::Erase, cursor),
+            (Some(Spot::Field(surface, field)), "tab") => {
+                let count = surface.fields();
+                if count > 1 {
+                    self.expect(Did::Focus(surface, (field + 1) % count), cursor);
+                }
+            }
             (Some(spot @ Spot::Field(..)), "left") => {
+                self.ghost.selected.retain(|selected| *selected != spot);
                 if !self.ghost.moved.contains(&spot) {
                     self.ghost.moved.push(spot);
                 }
@@ -74,6 +81,12 @@ impl<M: Machine> Sim<M> {
             (None, "escape") if self.app.top().is_some() => self.expect(Did::Close, cursor),
             _ => {}
         }
+    }
+
+    /// With no cursor on the screen the person has to be told. An open
+    /// surface that waits for a tap on a field shows that by itself.
+    pub(crate) fn typed_nowhere(&mut self, cursor: Option<Spot>) {
+        self.ghost.unsaid |= self.input.strict() && cursor.is_none() && self.app.top().is_none();
     }
 
     fn expect(&mut self, did: Did, cursor: Option<Spot>) {
@@ -161,11 +174,22 @@ impl<M: Machine> Sim<M> {
             Key::Return if app_marked && self.accent_open() && !self.uikit.types() => {
                 self.expect_key("enter", cursor, control);
             }
+            // An open accent has no use for them.
+            Key::Escape | Key::Arrow | Key::Control
+                if app_marked && !waits && self.ghost.accents && self.accent_open() =>
+            {
+                if key == Key::Escape {
+                    // It may take the accent back as well.
+                    self.ghost.loosen(ACCENT);
+                }
+                let name = crate::ghost::name(&stroke.key);
+                self.expect_key(name, cursor, control || key == Key::Control);
+            }
             Key::Delete if app_marked && !composes => {}
             Key::Return if app_marked && !(composes && left.is_empty()) => {}
             // Known loss: behind a Delete that empties the composition UIKit
             // uses these up, and herdr-uikit tells nobody.
-            Key::Escape | Key::Arrow if app_marked => {}
+            Key::Escape | Key::Arrow | Key::Tab | Key::Function if app_marked => {}
             // So they are when the letter before them is only on its way.
             Key::Return if !coming.is_empty() => {}
             Key::Escape if !coming.is_empty() => self.ghost.void(&coming),
@@ -190,6 +214,8 @@ impl<M: Machine> Sim<M> {
                 if self.uikit.responder && (self.has_syllable() || self.waits_unmarked()) => {}
             Key::Delete => self.expect_key("backspace", cursor, control),
             Key::Arrow => self.expect_key("left", cursor, control),
+            Key::Tab => self.expect_key("tab", cursor, control),
+            Key::Function => self.expect_key("f1", cursor, control),
             Key::Interrupt => {
                 // In a field it says nothing about the composition.
                 if !waits && at_terminal {
@@ -203,6 +229,11 @@ impl<M: Machine> Sim<M> {
             // While a composition is open it is the input source's.
             Key::Control if app_marked && !waits => {}
             Key::Control => self.expect_key("e", cursor, true),
+            Key::Paste if matches!(cursor, Some(Spot::Field(..))) => {
+                if self.input.strict() {
+                    self.ghost.typed(What::Char(PASTED), cursor);
+                }
+            }
             Key::Paste => self.ghost.paste_key(cursor),
             Key::Open(surface) => {
                 // With Control latched it is another key.
@@ -211,6 +242,9 @@ impl<M: Machine> Sim<M> {
                     self.expect(did, cursor);
                 }
             }
+        }
+        if !matches!(key, Key::Open(_) | Key::Paste | Key::Accent) {
+            self.typed_nowhere(cursor);
         }
         // The input source's keys do not use the latch up.
         self.latched &= app_marked && !chord;
@@ -401,7 +435,12 @@ impl<M: Machine> Sim<M> {
         match key {
             Key::Arrow | Key::Delete => true,
             // A field and its surface hear of these once.
-            Key::Return | Key::Escape | Key::Control | Key::Interrupt => {
+            Key::Return
+            | Key::Escape
+            | Key::Tab
+            | Key::Function
+            | Key::Control
+            | Key::Interrupt => {
                 matches!(cursor, Some(Spot::Terminal(_) | Spot::Switch(_)))
             }
             _ => false,

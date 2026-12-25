@@ -69,6 +69,13 @@ impl<T: Clone + PartialEq> Core<T> {
         keys: &mut M,
     ) -> (Answer, Out<T, M::Command>) {
         let mut out = Vec::new();
+        let owed = self.owed.take().flatten();
+        if let Some(place) = owed.filter(|place| !repeat && *place != self.place) {
+            self.hold(&stroke.key, Claim::Spent);
+            self.press_elsewhere(place, stroke.clone(), keys, &mut out);
+            self.outbox.flush(&self.world, &mut out);
+            return (Answer::Taken, out);
+        }
         if self.pressed {
             // What UIKit takes back it puts back before the next press.
             self.took.clear();
@@ -183,6 +190,7 @@ impl<T: Clone + PartialEq> Core<T> {
             return (false, out);
         }
         self.pressed = false;
+        self.owed = None;
         self.took.clear();
         self.await_text(None, false);
         self.ask(&mut out);
@@ -301,7 +309,7 @@ impl<T: Clone + PartialEq> Core<T> {
             }
             if late.place != self.place {
                 for _ in 0..=late.repeats {
-                    self.press_elsewhere(late.place.clone(), late.stroke.clone(), out);
+                    self.press_elsewhere(late.place.clone(), late.stroke.clone(), keys, out);
                 }
                 continue;
             }
@@ -323,12 +331,19 @@ impl<T: Clone + PartialEq> Core<T> {
 
     /// A press that waited while its place was left. The place gets the key;
     /// an app shortcut for a view that is gone does nothing.
-    pub(crate) fn press_elsewhere<C>(
+    pub(crate) fn press_elsewhere<M: Keymap>(
         &mut self,
         place: Place<T>,
         stroke: Stroke,
-        out: &mut Out<T, C>,
+        keys: &mut M,
+        out: &mut Out<T, M::Command>,
     ) {
+        if stroke.mods.has(Mods::CONTROL)
+            && !matches!(keys.route(place.kind(), &stroke), Route::Type)
+        {
+            // A key of the app: the program there never gets it.
+            return;
+        }
         match place {
             Place::Terminal(to) if !stroke.mods.has(Mods::COMMAND) => {
                 self.tap_terminal(to, stroke, out);
@@ -520,7 +535,8 @@ impl<T: Clone + PartialEq> Core<T> {
             out.push(Effect::Run(command, self.place.kind()));
             return Answer::Taken;
         }
-        if stroke.mods.has(Mods::CONTROL) && self.world.options.arrival == Arrival::NextTurn {
+        let chord = stroke.mods.has(Mods::CONTROL) || stroke.mods.has(Mods::COMMAND);
+        if chord && self.world.options.arrival == Arrival::NextTurn {
             // herdr-uikit would unmark the text and use the key up.
             self.finish(out);
             return self.press(stroke, false, keys, out);

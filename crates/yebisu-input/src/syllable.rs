@@ -293,7 +293,7 @@ impl<T: Clone + PartialEq> Core<T> {
         if place == self.place {
             self.press(&delete, false, keys, out);
         } else {
-            self.press_elsewhere(place, delete, out);
+            self.press_elsewhere(place, delete, keys, out);
         }
     }
 

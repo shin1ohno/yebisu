@@ -23,6 +23,8 @@ pub enum Group {
     Held,
     /// Return, Escape, Delete, arrows, Control chords.
     Keys,
+    /// Tab and a function key.
+    Others,
     /// The program asks for key releases from the start, and can change its
     /// mind.
     Releases,
@@ -45,12 +47,15 @@ pub enum Group {
     Host,
     /// Disconnect, redial, background, another host.
     Connection,
+    /// The hardware keyboard goes away and comes back.
+    Keyboard,
 }
 
 impl Group {
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 16] = [
         Self::Held,
         Self::Keys,
+        Self::Others,
         Self::Releases,
         Self::Accent,
         Self::Compose,
@@ -63,6 +68,7 @@ impl Group {
         Self::Switch,
         Self::Host,
         Self::Connection,
+        Self::Keyboard,
     ];
     /// The group a step belongs to; `None` is in every search.
     pub fn of(step: Step) -> Option<Self> {
@@ -76,7 +82,9 @@ impl Group {
                 | Key::Interrupt
                 | Key::Control,
             ) => Self::Keys,
+            Step::Press(Key::Tab | Key::Function) => Self::Others,
             Step::ReportAll => Self::Releases,
+            Step::Detach | Step::Attach => Self::Keyboard,
             Step::Press(Key::Accent) => Self::Accent,
             Step::SwitchSource
             | Step::Accept

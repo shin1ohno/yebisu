@@ -22,19 +22,22 @@ pub enum Fault {
     Raw,
     /// The program was told of a press and never of its release.
     Stuck,
+    /// Something typed can no longer arrive, and the person was not told.
+    Silent,
     /// Typing does nothing until the terminal is tapped, or the software
     /// keyboard closed although a cursor is shown.
     Dead,
 }
 
 impl Fault {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Lost,
         Self::Doubled,
         Self::Misrouted,
         Self::Overtaken,
         Self::Raw,
         Self::Stuck,
+        Self::Silent,
         Self::Dead,
     ];
     pub const fn name(self) -> &'static str {
@@ -45,6 +48,7 @@ impl Fault {
             Self::Overtaken => "overtaken",
             Self::Raw => "raw",
             Self::Stuck => "stuck",
+            Self::Silent => "silent",
             Self::Dead => "dead",
         }
     }
@@ -97,11 +101,21 @@ pub struct Ghost {
     pub owed: Vec<Owed>,
     /// What the app has to be told of a key.
     pub due: Vec<Due>,
+    /// Something typed has no terminal any more, and nothing was said yet.
+    pub unsaid: bool,
+    /// A refusal was said in this step.
+    pub said: bool,
     /// The program wants releases now.
     pub asks: bool,
+    /// Escape, an arrow and a Control chord have to arrive also while an
+    /// accent waits for its letter. The core cannot do that yet, so searches
+    /// leave it off (tests/open_accent.rs).
+    pub accents: bool,
     /// Fields in which an arrow moved the caret: what is typed next stands
     /// anywhere.
     pub moved: Vec<Spot>,
+    /// A field whose text is selected: what is typed next takes its place.
+    pub selected: Vec<Spot>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -137,6 +151,9 @@ pub struct Way<'a> {
     pub strict: bool,
 }
 
+/// The clipboard's text, for a field. No letter has this name.
+pub const PASTED: char = '9';
+
 /// Key names are few and fixed.
 pub fn name(key: &str) -> &'static str {
     match key {
@@ -144,6 +161,8 @@ pub fn name(key: &str) -> &'static str {
         "escape" => "escape",
         "backspace" => "backspace",
         "left" => "left",
+        "tab" => "tab",
+        "f1" => "f1",
         "e" => "e",
         "c" => "c",
         _ => "other",
@@ -160,6 +179,17 @@ impl Ghost {
     }
 
     pub fn typed_with(&mut self, what: What, spot: Option<Spot>, control: bool) {
+        let replaces = matches!(what, What::Char(_) | What::Erase);
+        if let Some(at) = self.selected.iter().position(|one| Some(*one) == spot)
+            && replaces
+        {
+            self.selected.remove(at);
+            for token in &mut self.tokens {
+                if token.spot == spot {
+                    token.state = State::Void;
+                }
+            }
+        }
         let state = if spot.is_some() {
             State::Open
         } else {
@@ -205,6 +235,18 @@ impl Ghost {
         }
     }
 
+    /// The person was told that something did not arrive.
+    pub fn refused(&mut self, why: &str) {
+        // A field that does not take a character is another matter.
+        if ["_terminal_gone", "_switch_failed", "_no_cursor"]
+            .iter()
+            .any(|end| why.ends_with(end))
+        {
+            self.unsaid = false;
+            self.said = true;
+        }
+    }
+
     /// The app was told what a key came to.
     pub fn did(&mut self, did: Did, faults: &mut Vec<Fault>) {
         match self.due.iter().position(|due| due.did == did) {
@@ -213,6 +255,13 @@ impl Ghost {
             }
             // Nobody pressed a key for it, or once only.
             None => faults.push(Fault::Doubled),
+        }
+        if let Did::Focus(surface, field) = did {
+            let spot = Spot::Field(surface, field);
+            let shown = |token: &Token| token.spot == Some(spot) && token.state == State::Landed;
+            if self.tokens.iter().any(shown) && !self.selected.contains(&spot) {
+                self.selected.push(spot);
+            }
         }
     }
 
@@ -226,6 +275,7 @@ impl Ghost {
             }
         }
         self.moved.retain(|spot| !of(spot));
+        self.selected.retain(|spot| !of(spot));
         self.due.retain(|due| !due.spot.as_ref().is_some_and(of));
     }
 
@@ -243,27 +293,21 @@ impl Ghost {
         }
     }
 
-    /// The turn of a Control chord that waited has come: it acts where the cursor is
-    /// now, in the order it was pressed. `None`: the input source uses it.
+    /// The turn of a Control chord that waited has come: it acts in the place it
+    /// was pressed in, in the order it was pressed. `None`: the input source uses it.
     pub fn its_turn(&mut self, key: &'static str, spot: Option<Spot>) {
         let what = What::Key(key);
-        let at = self.tokens.iter().position(|token| token.what == what);
-        if let Some(at) = at {
+        let Some(at) = self.tokens.iter().position(|token| token.what == what) else {
+            // Its place is gone, or it was a field's.
+            return;
+        };
+        if spot.is_none() {
             self.tokens.remove(at);
-        }
-        if matches!(spot, Some(Spot::Terminal(_) | Spot::Switch(_))) {
-            let state = State::Open;
-            self.tokens.insert(
-                at.unwrap_or(0),
-                Token {
-                    what,
-                    spot,
-                    state,
-                    control: true,
-                    composes: false,
-                    release: self.asks,
-                },
-            );
+        } else if self.tokens[at].spot == spot {
+            let token = &mut self.tokens[at];
+            token.state = State::Open;
+            token.control = true;
+            token.release = self.asks;
         }
     }
 
@@ -439,9 +483,14 @@ impl Ghost {
     ) {
         for token in &mut self.tokens {
             if token.spot.is_none_or(|spot| !app.exists(spot)) {
+                // What was typed in a field goes with it, as the person sees.
+                let sent = !matches!(token.spot, Some(Spot::Field(..)) | None)
+                    && !matches!(token.what, What::PasteKey);
+                self.unsaid |= way.strict && sent && token.state == State::Open && !self.said;
                 token.state = State::Void;
             }
         }
+        self.said = false;
         for ((surface, field), text) in fields {
             self.check_field(Spot::Field(*surface, *field), text, way, faults);
         }
@@ -463,7 +512,7 @@ impl Ghost {
                     way.held.contains(char) || shows(fields, token.spot, char)
                 }
                 (What::Char(char), State::Open) => {
-                    let held = way.held.contains(char);
+                    let held = way.held.contains(char) || (char == PASTED && !way.quiet);
                     if !held {
                         faults.push(Fault::Lost);
                     }
@@ -512,7 +561,9 @@ impl Ghost {
                 token.state = State::Landed;
             } else {
                 token.state = State::Open;
-                if !way.held.contains(char) {
+                // A paste that waits its turn is held as a key.
+                let waits = char == PASTED && !way.quiet;
+                if !way.held.contains(char) && !waits {
                     missing.push(at);
                 }
             }

@@ -7,6 +7,7 @@ use yebisu_input::{
 
 use crate::{
     app::{App, Link, Name, Open, Surface, Term},
+    ghost::PASTED,
     machine::{Did, Machine, Out},
     step::Step,
     uikit::Timing,
@@ -100,7 +101,8 @@ fn world(app: &App, step: Option<Step>, arrival: Arrival) -> World<Term> {
         (Link::Up, None, Some(term)) => Dest::Live(term),
         _ => Dest::Gone,
     };
-    let answered = (step == Some(Step::Answer)).then_some(app.shown);
+    let answers = matches!(step, Some(Step::Answer | Step::AnswerEarly));
+    let answered = answers.then_some(app.shown);
     let answers = answered.map(|name| (request(name), app.term(name)));
     let named = match &dest {
         Dest::Pending(term) | Dest::Live(term) => Some(*term),
@@ -164,10 +166,32 @@ impl Fresh {
                         outs.push(Out::Close);
                     }
                 }
+                // The app reads the clipboard while it carries this out, so
+                // that no other key comes in between.
+                Effect::Field(id, FieldEvent::Paste) => {
+                    let effects = self.core.paste_text(id, &PASTED.to_string());
+                    let rest = self.outs(effects);
+                    outs.extend(rest);
+                }
                 Effect::Field(..) | Effect::Copy(_) | Effect::EndSelection => {}
                 Effect::Refused(why) => outs.push(Out::Refused(why.code())),
                 Effect::AskQuiet => outs.push(Out::AskQuiet),
             }
+        }
+        outs
+    }
+}
+
+impl Fresh {
+    /// Tab went to another field of the surface on top: the app is to know.
+    fn tabbed(&self, app: &App, mut outs: Vec<Out>) -> Vec<Out> {
+        if let Some(top) = app.top()
+            && let Place::Field(id) = self.core.place()
+            && let Some((surface, field)) = place(*id)
+            && surface == top.surface
+            && top.cursor != Some(field)
+        {
+            outs.push(Out::Did(Did::Focus(surface, field)));
         }
         outs
     }
@@ -211,7 +235,8 @@ impl Machine for Fresh {
 
     fn key_down(&mut self, app: &App, stroke: &Stroke, repeat: bool) -> (Answer, Vec<Out>) {
         let (answer, effects) = self.core.key_down(stroke, repeat, &mut Self::keys(app));
-        (answer, self.outs(effects))
+        let outs = self.outs(effects);
+        (answer, self.tabbed(app, outs))
     }
     fn key_up(&mut self, _: &App, key: &str) -> Vec<Out> {
         let effects = self.core.key_up(key);
@@ -259,11 +284,13 @@ impl Machine for Fresh {
             .then(|| self.core.document().and_then(|document| document.marked()))
             .flatten();
         let effects = self.core.insert(range, text, &mut Self::keys(app));
-        self.outs(effects)
+        let outs = self.outs(effects);
+        self.tabbed(app, outs)
     }
     fn mark(&mut self, app: &App, text: &str) -> Vec<Out> {
         let effects = self.core.mark(None, text, None, &mut Self::keys(app));
-        self.outs(effects)
+        let outs = self.outs(effects);
+        self.tabbed(app, outs)
     }
     fn band_control(&mut self, _: &App) -> Vec<Out> {
         self.core.toggle_latch(Mods::CONTROL);
@@ -283,7 +310,8 @@ impl Machine for Fresh {
     }
     fn quiet(&mut self, app: &App, did: Quiet) -> Vec<Out> {
         let effects = self.core.quiet(did, &mut Self::keys(app));
-        self.outs(effects)
+        let outs = self.outs(effects);
+        self.tabbed(app, outs)
     }
     fn told(&mut self, _: &App) -> Vec<Out> {
         Vec::new()

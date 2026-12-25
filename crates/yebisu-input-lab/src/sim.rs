@@ -7,7 +7,7 @@ use crate::{
     app::{App, Link, Name, Open, Spot, Surface},
     ghost::{Fault, Ghost, State, Way, What},
     letters::{Letters, marked},
-    machine::{Machine, Out, Replaced},
+    machine::{Did, Machine, Out, Replaced},
     step::{Key, Reset, Source, Step},
     uikit::{Job, Timing, UiKit},
 };
@@ -47,6 +47,8 @@ pub fn stroke(key: Key, char: char) -> Stroke {
         Key::Escape => Stroke::new("escape", Mods::NONE),
         Key::Delete => Stroke::new("backspace", Mods::NONE),
         Key::Arrow => Stroke::new("left", Mods::NONE),
+        Key::Tab => Stroke::new("tab", Mods::NONE),
+        Key::Function => Stroke::new("f1", Mods::NONE),
         Key::Interrupt => Stroke::new("c", Mods::CONTROL),
         Key::Control => Stroke::new("e", Mods::CONTROL),
         Key::Open(Surface::Find) => Stroke::new("f", Mods::COMMAND),
@@ -132,6 +134,8 @@ impl<M: Machine> Sim<M> {
             (spot, now) => spot == now,
         };
         self.latched &= stays(before);
+        self.uikit.moved |= !stays(before);
+        self.uikit.moved &= self.uikit.timing.is_mac() && !self.uikit.queue.is_empty();
         if !stays(before) {
             // Known loss: a Delete in a composition is UIKit's, and nobody
             // tells the app of it. With the place gone it may do nothing.
@@ -261,6 +265,7 @@ impl<M: Machine> Sim<M> {
                 let control = self.latched && !composing && !accent;
                 self.typed_accent(cursor);
                 self.ghost.typed_with(What::Char(char), cursor, control);
+                self.typed_nowhere(cursor);
                 self.latched &= composing;
                 self.run(Job::Letter(char), events, faults);
             }
@@ -270,6 +275,7 @@ impl<M: Machine> Sim<M> {
                 };
                 let control = std::mem::take(&mut self.latched);
                 self.ghost.typed_with(What::Char(char), cursor, control);
+                self.typed_nowhere(cursor);
                 self.uikit.open.clear();
                 let out = self.input.insert(&self.app, false, &char.to_string());
                 self.take(out, events, faults);
@@ -475,12 +481,18 @@ impl<M: Machine> Sim<M> {
                 app.menu = false;
                 app.older = app.asked.replace(name);
             }
-            Step::Answer => {
+            Step::Detach | Step::Attach => {
+                app.hardware = step == Step::Attach;
+                self.uikit.down.clear();
+                self.uikit.repeating = None;
+                self.uikit.mixed = false;
+            }
+            Step::Answer | Step::AnswerEarly => {
                 if let Some(name) = app.older.take().or_else(|| app.asked.take()) {
                     let term = app.term(name);
                     self.ghost.answered(term);
                     app.shown = name;
-                    app.waiting = false;
+                    app.waiting = step == Step::AnswerEarly;
                 }
             }
             Step::AnswerFailed => {
@@ -540,7 +552,15 @@ impl<M: Machine> Sim<M> {
                     self.ghost.sent(&self.app, term, &item, faults);
                     events.push(Event::Arrived(term, item));
                 }
-                Out::Did(did) => self.ghost.did(did, faults),
+                Out::Did(did) => {
+                    self.ghost.did(did, faults);
+                    if let Did::Focus(surface, field) = did
+                        && let Some(top) = self.app.open.last_mut()
+                        && top.surface == surface
+                    {
+                        top.cursor = Some(field);
+                    }
+                }
                 Out::Open(surface) => {
                     self.change(Step::TapOpen(surface));
                     let out = self.input.app_changed(&self.app, Step::TapOpen(surface));
@@ -563,7 +583,10 @@ impl<M: Machine> Sim<M> {
                         self.uikit.wanted = true;
                     }
                 }
-                Out::Refused(why) => events.push(Event::Refused(why)),
+                Out::Refused(why) => {
+                    self.ghost.refused(why);
+                    events.push(Event::Refused(why));
+                }
                 Out::Gone(surface) => {
                     let open = &mut self.app.open;
                     if let Some(at) = open.iter().rposition(|open| open.surface == surface) {

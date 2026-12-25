@@ -45,7 +45,7 @@ impl<T: Clone + PartialEq> Core<T> {
                 out.extend(self.tap(&enter, keys));
             } else {
                 self.settle(None, &mut out);
-                self.press_elsewhere(place, enter, &mut out);
+                self.press_elsewhere(place, enter, keys, &mut out);
                 self.outbox.flush(&self.world, &mut out);
             }
             return out;

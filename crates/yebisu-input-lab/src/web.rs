@@ -33,6 +33,8 @@ fn key(name: &str) -> Option<Key> {
         "escape" => Key::Escape,
         "delete" => Key::Delete,
         "arrow" => Key::Arrow,
+        "tab" => Key::Tab,
+        "function" => Key::Function,
         "interrupt" => Key::Interrupt,
         "control" => Key::Control,
         "paste" => Key::Paste,
@@ -79,7 +81,10 @@ pub fn step(name: &str) -> Option<Step> {
         "paste-failed" => Step::PasteFailed,
         "switch-tab" => Step::SwitchTab(if object == "B" { Name::B } else { Name::A }),
         "answer" => Step::Answer,
+        "answer-early" => Step::AnswerEarly,
         "answer-failed" => Step::AnswerFailed,
+        "detach" => Step::Detach,
+        "attach" => Step::Attach,
         "remote-focus" => Step::RemoteFocus(if object == "B" { Name::B } else { Name::A }),
         "popup" => Step::Popup,
         "popup-gone" => Step::PopupGone,
@@ -105,6 +110,8 @@ pub fn step_name(step: Step) -> String {
         Key::Escape => "escape".into(),
         Key::Delete => "delete".into(),
         Key::Arrow => "arrow".into(),
+        Key::Tab => "tab".into(),
+        Key::Function => "function".into(),
         Key::Interrupt => "interrupt".into(),
         Key::Control => "control".into(),
         Key::Paste => "paste".into(),
@@ -145,7 +152,10 @@ pub fn step_name(step: Step) -> String {
         Step::PasteFailed => "paste-failed".into(),
         Step::SwitchTab(name) => format!("switch-tab:{}", tab(name)),
         Step::Answer => "answer".into(),
+        Step::AnswerEarly => "answer-early".into(),
         Step::AnswerFailed => "answer-failed".into(),
+        Step::Detach => "detach".into(),
+        Step::Attach => "attach".into(),
         Step::RemoteFocus(name) => format!("remote-focus:{}", tab(name)),
         Step::Popup => "popup".into(),
         Step::PopupGone => "popup-gone".into(),
@@ -269,7 +279,9 @@ impl<M: Machine> Side<M> {
                     && app.shown != Name::Other
                     && app.shown != name
             }
-            Step::Answer | Step::AnswerFailed => up && app.asked.is_some(),
+            Step::Detach => app.hardware,
+            Step::Attach => !app.hardware,
+            Step::Answer | Step::AnswerEarly | Step::AnswerFailed => up && app.asked.is_some(),
             Step::RemoteFocus(name) => {
                 up && app.asked.is_none()
                     && !app.popup

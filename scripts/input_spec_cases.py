@@ -6,7 +6,7 @@ the specification was blind to them.
 """
 from dataclasses import dataclass
 
-from input_mutation_cases import CORE, LET_GO, NATIVE, OUTBOX, PRESS
+from input_mutation_cases import CORE, LET_GO, NATIVE, OUTBOX, PRESS, RELEASED
 
 __all__ = ["CORE", "SPECS", "Spec"]
 
@@ -69,4 +69,44 @@ SPECS = (
          ((PRESS, "                    release: options.report_all,\n", "                    release: true,\n"),)),
     Spec("a-release-for-the-terminal-shown-now", "find releases,keys,host 20000 ipad", ("misrouted",),
          ((PRESS, LET_GO, LET_GO.replace("push(to,", "push(self.world.reach.first().cloned().map_or(to, Slot::Known),")),)),
+    # What can no longer arrive is refused aloud.
+    Spec("nothing-is-ever-refused-aloud", "find connection 20000 ipad", ("silent",),
+         ((OUTBOX, "        out.push(Effect::Refused(why));\n", "        let _ = why;\n"),)),
+    Spec("a-composition-goes-with-its-terminal", "find compose,connection 20000 mac", ("silent",),
+         ((CORE, "            refuse(why, out);\n        }\n", "            let _ = why;\n        }\n"),)),
+    Spec("a-failed-switch-takes-its-text-along", "find switch 20000 ipad", ("silent",),
+         ((OUTBOX, "Slot::Expected(_) => Some(Why::SwitchFailed),", "Slot::Expected(_) => { continue; }"),)),
+    Spec("no-word-when-there-is-no-cursor", "find connection 20000 ipad", ("silent",),
+         ((PRESS, "                        refuse(Why::NoCursor, out);\n", ""),)),
+    # Command-V in a field.
+    Spec("field-paste-at-the-front", "find paste 20000 ipad", ("overtaken",),
+         ((NATIVE, "        self.insert_in_field(id, None, text, &mut out);\n        self.ask(&mut out);\n",
+           "        self.insert_in_field(id, Some(0..0), text, &mut out);\n        self.ask(&mut out);\n"),)),
+    Spec("field-paste-does-nothing", "find paste 20000 ipad", ("lost",),
+         ((PRESS, '            "v" if command && !repeat => Some(FieldEvent::Paste),\n', '            "v" if command && !repeat => None,\n'),)),
+    Spec("a-paste-behind-a-composition-is-lost", "find paste,compose 20000 ipad", ("lost",),
+         ((PRESS, "                || stroke.mods.has(Mods::COMMAND)\n", ""),)),
+    # Tab and a function key.
+    Spec("tab-stays-in-its-field", "hosts others 20000 ipad", ("lost",),
+         ((PRESS, "                self.next_field(id, mods.has(Mods::SHIFT), out);\n", ""),)),
+    Spec("tab-in-a-field-goes-to-the-terminal", "find others 20000 ipad", ("doubled",),
+         ((PRESS, "                Place::Field(id) => self.press_field(id, stroke, may_pass, out),\n",
+           "                Place::Field(id) => match self.world.dest.clone() {\n"
+           '                    crate::world::Dest::Live(target) if stroke.key == "tab" => {\n'
+           "                        self.press_terminal(Slot::Known(target), stroke, latched, may_pass, out)\n                    }\n"
+           "                    _ => self.press_field(id, stroke, may_pass, out),\n                },\n"),)),
+    Spec("a-function-key-is-lost", "find others 20000 ipad", ("lost",),
+         ((PRESS, "        let alt_key = option_is_alt && stroke.mods.has(Mods::ALT);\n        if may_pass",
+           '        if stroke.key == "f1" {\n            return Answer::Taken;\n        }\n'
+           "        let alt_key = option_is_alt && stroke.mods.has(Mods::ALT);\n        if may_pass"),)),
+    # Orders the search did not offer before.
+    Spec("late-text-goes-to-the-place-shown-now", "find compose,host 40000 mac", ("misrouted",),
+         ((NATIVE, "                return awaited.place;\n", "                return self.place.clone();\n"),)),
+    Spec("an-answer-counts-only-with-its-frame", "find switch 20000 ipad", ("lost", "silent"),
+         ((CORE, "            self.answered(asked, &target);\n",
+           "            if matches!(self.world.dest, Dest::Live(_)) {\n                self.answered(asked, &target);\n            }\n"),)),
+    Spec("keys-of-a-lost-keyboard-stay-down", "find keyboard,releases,keys 20000 ipad", ("stuck",),
+         ((CORE, RELEASED, ""),)),
+    Spec("a-lost-keyboard-keeps-swallowing-letters", "find keyboard,compose,host 60000 ipad", ("lost", "raw", "misrouted"),
+         ((CORE, "        if !self.has_own_key() {\n", "        if false {\n"),)),
 )

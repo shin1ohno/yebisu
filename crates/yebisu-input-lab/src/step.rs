@@ -17,6 +17,10 @@ pub enum Key {
     Arrow,
     /// Control-C: stops the program, and a composition.
     Interrupt,
+    /// A key for the program; in a surface it goes to the next field.
+    Tab,
+    /// F1: a key for the program that no field has a use for.
+    Function,
     /// Control-A: a control key with no meaning to the app.
     Control,
     /// The app's shortcut for a surface.
@@ -49,6 +53,9 @@ pub enum Step {
     Press(Key),
     Repeat,
     Lift(Key),
+    /// The hardware keyboard goes away. What was down on it never goes up.
+    Detach,
+    Attach,
     // The software keyboard and the key band.
     SoftLetter,
     SoftReturn,
@@ -96,6 +103,8 @@ pub enum Step {
     // The host.
     SwitchTab(Name),
     Answer,
+    /// The answer comes, and the frame of its terminal does not yet.
+    AnswerEarly,
     AnswerFailed,
     /// Another client or the program moves the focus.
     RemoteFocus(Name),
@@ -133,6 +142,8 @@ impl Step {
             Self::Press(Key::Escape) => "key-escape",
             Self::Press(Key::Delete) => "key-delete",
             Self::Press(Key::Arrow) => "key-arrow",
+            Self::Press(Key::Tab) => "key-tab",
+            Self::Press(Key::Function) => "key-function",
             Self::Press(Key::Interrupt) => "key-interrupt",
             Self::Press(Key::Control) => "key-control",
             Self::Press(Key::Open(_)) => "key-shortcut",
@@ -168,7 +179,10 @@ impl Step {
             Self::PasteFailed => "paste-failed",
             Self::SwitchTab(_) => "switch-asked",
             Self::Answer => "switch-answered",
+            Self::AnswerEarly => "switch-answered-early",
             Self::AnswerFailed => "switch-failed",
+            Self::Detach => "keyboard-detached",
+            Self::Attach => "keyboard-attached",
             Self::RemoteFocus(_) => "remote-focus",
             Self::Popup => "popup-open",
             Self::PopupGone => "popup-close",
@@ -212,7 +226,10 @@ impl Step {
                 | Self::PasteReady
                 | Self::PasteFailed
                 | Self::Answer
+                | Self::AnswerEarly
                 | Self::AnswerFailed
+                | Self::Detach
+                | Self::Attach
                 | Self::RemoteFocus(_)
                 | Self::Popup
                 | Self::PopupGone

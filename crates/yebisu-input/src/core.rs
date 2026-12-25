@@ -186,6 +186,10 @@ pub struct Core<T> {
     /// A key went down while text was marked: UIKit has it, and the app was
     /// not told which it was.
     pub(crate) hidden: bool,
+    /// A key went down that the app did not get yet: on a Mac herdr-uikit
+    /// keeps a Control chord behind typed text. With the place it went down
+    /// in, once that was left.
+    pub(crate) owed: Option<Option<Place<T>>>,
     /// A hardware key went down since the call before, and the app gets it.
     pub(crate) pressed: bool,
     /// What the hardware key that UIKit types now has typed last.
@@ -231,6 +235,7 @@ impl<T> Default for Core<T> {
             latch: Mods::NONE,
             dead: false,
             hidden: false,
+            owed: None,
             pressed: false,
             native: Native::default(),
             typing: None,
@@ -403,6 +408,9 @@ impl<T: Clone + PartialEq> Core<T> {
             return;
         }
         let old = std::mem::replace(&mut self.place, next);
+        if let Some(owed) = &mut self.owed {
+            owed.get_or_insert_with(|| old.clone());
+        }
         // The composition goes with its place, not with the press.
         self.ending = None;
         let was_quiet = self.left.is_none();
@@ -679,6 +687,9 @@ impl<T: Clone + PartialEq> Core<T> {
         let pressed = native.keys_down > self.native.keys_down;
         self.pressed = pressed && !marks;
         self.hidden |= pressed && marks;
+        if pressed && self.world.options.arrival == Arrival::NextTurn {
+            self.owed = Some(None);
+        }
         self.native = native;
         if !native.responder {
             if self.has_open_word() {

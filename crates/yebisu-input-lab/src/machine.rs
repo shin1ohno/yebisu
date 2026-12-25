@@ -47,6 +47,8 @@ pub enum Did {
     /// Return and Escape in a field, told to the surface.
     Submit(Surface, u8),
     Cancel(Surface, u8),
+    /// Tab went to this field, and selected its text.
+    Focus(Surface, u8),
     /// A shortcut of the app.
     Open(Surface),
     Close,
