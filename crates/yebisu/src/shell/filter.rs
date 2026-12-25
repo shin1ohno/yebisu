@@ -13,10 +13,7 @@
 //! color and the "Filtered by" row with its Clear button.
 use super::{
     HerdrKind,
-    sidebar::{
-        AgentRow,
-        model::{AgentLine, HostEntry},
-    },
+    sidebar::model::{AgentLine, HostEntry},
 };
 use crate::app::Smoke;
 use crate::shell::style::{color, metric};
@@ -97,7 +94,10 @@ pub(crate) fn matches(query: &str, text: &str) -> bool {
 /// The rows a query leaves, in their order. A row matches by its name or its
 /// host, so `pro-dev` lists that host's agents.
 #[cfg(test)]
-pub(crate) fn filter_rows<'a>(rows: &'a [AgentRow], query: &str) -> Vec<&'a AgentRow> {
+pub(crate) fn filter_rows<'a>(
+    rows: &'a [super::sidebar::AgentRow],
+    query: &str,
+) -> Vec<&'a super::sidebar::AgentRow> {
     rows.iter()
         .filter(|row| matches(query, &format!("{} {}", row.name, row.identity.host)))
         .collect()
