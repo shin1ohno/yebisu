@@ -1,9 +1,9 @@
-//! UIKit's Korean input source as recorded (docs/uikit-facts.md F14): it
+//! UIKit's Korean input source as recorded (docs/uikit-facts.md F23, F50): it
 //! marks nothing. With the next key it takes the open syllable back from the
 //! document and inserts a longer one. Two letters make a syllable here.
 use crate::{
     ghost::Fault,
-    letters::syllable,
+    letters::{but_last, syllable},
     machine::{Machine, Out},
     sim::{Event, Sim, stroke},
     step::{Key, Source},
@@ -37,38 +37,81 @@ impl<M: Machine> Sim<M> {
         events: &mut Vec<Event>,
         faults: &mut Vec<Fault>,
     ) {
-        let mut text = String::new();
-        if self.uikit.open.chars().count() < SYLLABLE && !self.uikit.open.is_empty() {
-            text = std::mem::take(&mut self.uikit.open);
-            self.take_back(&text, events, faults);
-        }
-        text.push(char);
-        let out = self.input.insert(&self.app, false, &syllable(&text));
-        self.take(out, events, faults);
-        self.uikit.open = text;
-    }
-
-    /// Delete takes the last letter off the syllable.
-    pub(crate) fn shorten_syllable(&mut self, events: &mut Vec<Event>, faults: &mut Vec<Fault>) {
         let mut text = std::mem::take(&mut self.uikit.open);
-        self.take_back(&text, events, faults);
-        if let Some(gone) = text.pop() {
-            // Without a document of its own the program has it already.
-            self.ghost.loosen(&gone.to_string());
-        }
-        if !text.is_empty() {
-            let out = self.input.insert(&self.app, false, &syllable(&text));
+        if text.chars().count() < SYLLABLE && !text.is_empty() {
+            let old = syllable(&text);
+            text.push(char);
+            self.rewrite(&old, &syllable(&text), events, faults);
+        } else {
+            if !text.is_empty() {
+                self.uikit.word.push(text);
+            }
+            text = char.into();
+            let new = syllable(&text);
+            self.uikit.read = self.reads() + &new;
+            let out = self.input.insert(&self.app, false, &new);
             self.take(out, events, faults);
         }
         self.uikit.open = text;
     }
 
-    /// UIKit selects what it inserted and deletes it. Where it does not find
-    /// it, herdr-uikit sends the Delete key.
-    fn take_back(&mut self, text: &str, events: &mut Vec<Event>, faults: &mut Vec<Fault>) {
-        let there = self.input.before_caret(&self.app).ends_with(text);
-        let out = if there {
-            self.input.erase(&self.app, text.chars().count())
+    /// Delete takes the last letter off the syllable. With none left UIKit
+    /// goes on with the syllable before.
+    pub(crate) fn shorten_syllable(&mut self, events: &mut Vec<Event>, faults: &mut Vec<Fault>) {
+        let mut text = std::mem::take(&mut self.uikit.open);
+        let old = syllable(&text);
+        let gone = text.pop();
+        if text.is_empty() {
+            self.uikit.read = but_last(&self.reads()).into();
+            self.take_back(1, events, faults);
+            text = self.uikit.word.pop().unwrap_or_default();
+        } else {
+            self.rewrite(&old, &syllable(&text), events, faults);
+        }
+        if let Some(gone) = gone {
+            // Without a document of its own the program has it already.
+            self.ghost.loosen(&gone.to_string());
+        }
+        if text.is_empty() {
+            self.uikit.forget_word();
+        }
+        self.uikit.open = text;
+    }
+
+    /// The text before the caret as the app shows it.
+    fn reads(&self) -> String {
+        Machine::before_caret(&*self.input, &self.app)
+    }
+
+    /// UIKit puts `new` in place of the syllable `old`. It goes by position and
+    /// not by what stands there: with a character before the syllable it
+    /// selects both, always, and inserts that one again in a call of its own
+    /// (docs/uikit-facts.md F23).
+    fn rewrite(&mut self, old: &str, new: &str, events: &mut Vec<Event>, faults: &mut Vec<Fault>) {
+        let before: Vec<char> = self.reads().chars().collect();
+        // One character, but for letters of the page that make none.
+        let width = old.chars().count();
+        let kept: String = before
+            .iter()
+            .take(before.len().saturating_sub(width))
+            .collect();
+        self.uikit.read = format!("{kept}{new}");
+        self.take_back(width + 1, events, faults);
+        if let Some(first) = kept.chars().next_back() {
+            let out = self.input.insert(&self.app, false, &first.to_string());
+            self.take(out, events, faults);
+        }
+        let out = self.input.insert(&self.app, false, new);
+        self.take(out, events, faults);
+    }
+
+    /// UIKit selects at most `count` characters before the caret and deletes
+    /// them. Where nothing stands there it deletes all the same (F50, F52),
+    /// and herdr-uikit sends the Delete key.
+    fn take_back(&mut self, count: usize, events: &mut Vec<Event>, faults: &mut Vec<Fault>) {
+        let there = self.reads().chars().count().min(count);
+        let out = if there > 0 {
+            self.input.erase(&self.app, there)
         } else {
             let delete = stroke(Key::Delete, ' ');
             let (_, mut out) = self.input.key_down(&self.app, &delete, false);
@@ -93,6 +136,9 @@ impl<M: Machine> Sim<M> {
             self.before_the_rest();
         }
         let before = self.input.before_caret(&self.app);
+        if before.is_empty() {
+            return Vec::new();
+        }
         let out = self.input.erase(&self.app, 1);
         let after = self.input.before_caret(&self.app);
         let gone = before.strip_prefix(after.as_str()).unwrap_or_default();
@@ -100,13 +146,18 @@ impl<M: Machine> Sim<M> {
         out
     }
 
-    /// UIKit was told. It goes on with a syllable that is still where it was
-    /// (docs/uikit-facts.md F10).
+    /// UIKit was told. It goes on with a syllable if the text before the caret
+    /// is what its own calls made of it (docs/uikit-facts.md F10, F26).
     pub(crate) fn close_syllable(&mut self) {
-        let before = self.input.before_caret(&self.app);
-        if !before.ends_with(&self.uikit.open) {
-            self.uikit.open.clear();
+        if self.text_moved() {
+            self.uikit.forget_word();
         }
+    }
+
+    /// The text before the caret is not what UIKit left there with its
+    /// syllable.
+    pub(crate) fn text_moved(&self) -> bool {
+        !self.uikit.open.is_empty() && self.reads() != self.uikit.read
     }
 
     /// The terminal shows text that waits and is not marked.

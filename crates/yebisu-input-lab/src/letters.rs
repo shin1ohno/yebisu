@@ -155,6 +155,12 @@ impl<M: Machine> Machine for Letters<M> {
     fn drains(&mut self) -> bool {
         self.0.drains()
     }
+    fn tells(&mut self) -> bool {
+        self.0.tells()
+    }
+    fn fill(&mut self, app: &App, of: Surface, field: u8, text: &str, selected: bool) -> bool {
+        self.0.fill(app, of, field, text, selected)
+    }
     fn forwarded_press(&mut self, repeat: bool) -> Vec<Out> {
         named(self.0.forwarded_press(repeat))
     }
@@ -186,18 +192,7 @@ impl<M: Machine> Machine for Letters<M> {
         letters(&self.0.waiting())
     }
     fn erase(&mut self, app: &App, count: usize) -> Vec<Out> {
-        let text = self.0.before_caret(app);
-        let mut found = 0;
-        let chars = text
-            .chars()
-            .rev()
-            .take_while(|char| {
-                let more = found < count;
-                found += letters(&char.to_string()).chars().count();
-                more
-            })
-            .count();
-        named(self.0.erase(app, chars))
+        named(self.0.erase(app, count))
     }
     fn band_control(&mut self, app: &App) -> Vec<Out> {
         named(self.0.band_control(app))

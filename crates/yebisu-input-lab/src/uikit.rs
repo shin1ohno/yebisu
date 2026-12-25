@@ -105,6 +105,12 @@ pub struct UiKit {
     pub whole: bool,
     /// The Korean syllable it inserted last and still works on.
     pub open: String,
+    /// The syllables of the same word before it, by their letters. A Delete
+    /// that takes the last letter of one goes on with the one before.
+    pub word: Vec<String>,
+    /// The text before the caret as its own calls should have left it, with
+    /// the word at the end. Empty without a word.
+    pub read: String,
     pub accent: Option<char>,
     /// The key translation of an iPad holds an accent for the next key,
     /// whatever that is and wherever the cursor is then.
@@ -159,6 +165,8 @@ impl UiKit {
             marked: String::new(),
             whole: false,
             open: String::new(),
+            word: Vec::new(),
+            read: String::new(),
             accent: None,
             dead: false,
             accented: false,
@@ -190,6 +198,12 @@ impl UiKit {
         } else {
             Step::Turn
         }
+    }
+    /// The next letter begins a syllable, whatever stands before it.
+    pub fn forget_word(&mut self) {
+        self.open.clear();
+        self.word.clear();
+        self.read.clear();
     }
     /// Whether a key waits on the main queue.
     pub fn types(&self) -> bool {

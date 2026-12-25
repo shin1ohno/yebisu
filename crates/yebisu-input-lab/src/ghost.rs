@@ -155,6 +155,10 @@ pub struct Way<'a> {
 /// The clipboard's text, for a field. No letter has this name.
 pub const PASTED: char = '9';
 
+/// What a field holds when it opens, where it holds anything. No letter has
+/// these names.
+pub const FILLED: &str = "78";
+
 /// Key names are few and fixed.
 pub fn name(key: &str) -> &'static str {
     match key {
@@ -206,6 +210,16 @@ impl Ghost {
             // A character has no release.
             release: self.asks && (control || matches!(what, What::Key(_))),
         });
+    }
+
+    /// The app put `FILLED` into a field that opened.
+    pub fn filled(&mut self, spot: Spot, selected: bool) {
+        for char in FILLED.chars() {
+            self.typed(What::Char(char), Some(spot));
+        }
+        if selected {
+            self.selected.push(spot);
+        }
     }
 
     /// The letter typed last is for the input source.
