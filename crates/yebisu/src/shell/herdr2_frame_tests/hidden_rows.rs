@@ -148,6 +148,19 @@ fn issue_497_a_space_of_an_unreachable_host_can_be_put_away(cx: &mut TestAppCont
             std::slice::from_ref(&a),
             "the reconnect undid it"
         );
+        // An agent there still says that it needs the user.
+        let agents = view.update(cx, |this, _| {
+            let core = this.terminal.core.as_ref();
+            let core = core.unwrap_or_else(|| panic!("no core"));
+            let blocked = super::raw("t30", Some("blocked"));
+            core.statuses_mailbox().publish(vec![blocked]);
+            this.sidebar_rows("").agents
+        });
+        let panes: Vec<_> = agents
+            .iter()
+            .map(|a| a.row.identity.pane.as_str())
+            .collect();
+        assert_eq!(panes, ["t30"], "the agent went with its space");
         assert!(host.doc().sets().is_empty());
         let sent = host.doc().methods();
         assert!(!sent.iter().any(|method| method == "terminal.kill"));
