@@ -22,7 +22,8 @@ TERMINALS = ("A", "B", "popup", "other")
 SURFACES = {"find": 1, "palette": 1, "search": 1, "hosts": 2, "forward": 1, "new-space": 0, "rename": 1, "settings": 1}
 PLACES = ("terminal", *SURFACES)
 SHORTCUTS = ("find", "palette", "settings")
-NAMED = ("return", "escape", "delete", "tab", "space", "left", "right", "up", "down", "caps", "globe")
+NAMED = ("return", "escape", "delete", "tab", "space", "left", "right", "up", "down", "caps", "globe",
+         "eisu", "kana")
 MODIFIERS = ("control", "option", "shift", "command")
 ALIASES = {"interrupt": "control-c", "paste": "command-v", "arrow": "left"}
 # Verb -> what stands after the colon: None nothing, "?" may be left out, else the name of a check below.

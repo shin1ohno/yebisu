@@ -12,7 +12,7 @@ from pathlib import Path
 import sys
 
 NAMES = {40: "return", 41: "escape", 42: "delete", 43: "tab", 44: "space", 57: "caps", 79: "right", 80: "left",
-         81: "down", 82: "up", 224: "control", 225: "shift", 226: "option", 227: "command"}
+         81: "down", 82: "up", 144: "kana", 145: "eisu", 224: "control", 225: "shift", 226: "option", 227: "command"}
 MODIFIERS = ((1 << 18, "control-"), (1 << 19, "option-"), (1 << 17, "shift-"), (1 << 20, "command-"))
 
 
@@ -39,6 +39,31 @@ def key_name(key):
     return held + name
 
 
+def misrouted(lines):
+    """What is wrong with the app's answers to "is text marked?", as sentences.
+
+    herdr-uikit asks once for every key that goes down, before it hands the key on; with text marked the app answers
+    none there, so that its core hears of the key first. Every other question is UIKit's and gets the truth.
+    """
+    wrong, waiting, name = [], 0, ""
+    for index, line in enumerate(lines):
+        event = line["event"]
+        if event == "down":
+            named = [key_name(key) for key in line["keys"] if key["usage"] < 224]
+            waiting, name = len(named), "+".join(named)
+        elif event == "app":
+            uikit = index + 1 < len(lines) and lines[index + 1]["event"] == "asked"
+            if waiting and not uikit:
+                waiting -= 1
+                if line["marked"] and not line["routes"]:
+                    wrong.append(f"{name}: went to UIKit unheard, text was marked")
+            elif line["marked"] and line["routes"]:
+                wrong.append(f"after {name}: {'UIKit' if uikit else 'somebody'} was told that no text is marked")
+        elif event != "asked":
+            waiting = 0
+    return wrong
+
+
 def detail(line):
     words = []
     if "keys" in line:
@@ -49,15 +74,23 @@ def detail(line):
         words.append(json.dumps(line["string"], ensure_ascii=False))
     if "view" in line:
         words.append(line["view"])
+    if "marked" in line:
+        words.append("marked" if line["marked"] else "nothing marked")
+    if line.get("routes"):
+        words.append("(answered none: a press is routed)")
     if "x" in line:
         words.append(f"{line['x']:.0f},{line['y']:.0f}")
     return " ".join(words)
 
 
-def render(lines):
+def render(lines, questions=False):
     first = next((line["t"] for line in lines if line["event"] == "down"), lines[0]["t"] if lines else 0)
-    out = []
+    out, now = [], first
     for line in lines:
+        # The app's own lines have no time: they stand where they were written.
+        now = line.setdefault("t", now)
+        if line["event"] in ("app", "asked") and not questions:
+            continue
         depth = line["in"].count(">") + 1 if line.get("in") else 0
         out.append(f"{line['t'] - first:9.1f}  {'  ' * depth}{line['event']} {detail(line)}".rstrip())
     return "\n".join(out) + "\n"
@@ -81,8 +114,12 @@ def marked_at(lines):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("files", nargs="+", type=Path)
-    for path in parser.parse_args().files:
-        sys.stdout.write(f"# {path.name}\n" + render(read(path)))
+    parser.add_argument("--questions", action="store_true", help="also who asked whether text is marked")
+    args = parser.parse_args()
+    for path in args.files:
+        lines = read(path)
+        sys.stdout.write(f"# {path.name}\n" + render(lines, args.questions))
+        sys.stdout.writelines(f"WRONG ANSWER {problem}\n" for problem in misrouted(lines))
 
 
 if __name__ == "__main__":

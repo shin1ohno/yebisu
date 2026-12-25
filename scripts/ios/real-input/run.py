@@ -64,7 +64,9 @@ def play_one(bench, machines, log, scenario, trace):
             for entry in sorted([*log.entries, *log.notes], key=lambda entry: entry["t"]):
                 stream.write(json.dumps({"scenario": scenario["id"], "try": number, **entry}) + "\n")
         kept = bench.callbacks(f"{scenario['id']}-{number}")
-        result["marked"] = callbacks.marked_at(callbacks.read(kept)) if kept else None
+        lines = callbacks.read(kept) if kept else []
+        result["marked"] = callbacks.marked_at(lines)
+        result["wrong_answers"] = callbacks.misrouted(lines)
         tries.append(result)
         say(f"{result['verdict'].upper():7} {scenario['id']} ({result['seconds']} s)", *result["problems"])
         if result["verdict"] == "pass":

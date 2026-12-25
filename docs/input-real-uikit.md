@@ -29,12 +29,15 @@ gh api -X POST repos/shin1ohno/yebisu/actions/workflows/real-input.yml/dispatche
 ```
 
 `HEAD` is the commit of `ref`. The inputs of a run hold 65,535 characters together; put a larger file on a branch. A run
-by hand is not cancelled by a push.
+by hand waits for no other run. A push waits for the run of an earlier push that has begun, and replaces one that has
+not. Macs are few: GitHub gives up on a job that found none in about 20 to 50 minutes ("not acquired by Runner"); start
+it again with `gh api -X POST repos/shin1ohno/yebisu/actions/runs/RUN/rerun-failed-jobs`.
 
 The job summary has the table. The artifact `real-input-table` has it as `table.json` for a page, and
 `real-input-<build>` has the evidence: `results.json`, `host.jsonl` (every byte with its time and connection),
-`callbacks/` (every key and every call of UIKit), screenshots of what did not pass, and the logs. A build of one
-commit is made once and kept in the Actions cache.
+`callbacks/` (every key and every call of UIKit), and the logs. What did not pass also has a screenshot, `qa.state` with
+the accessibility tree, and the app's typing record (`*.typing.txt`, not from the old build). A build of one commit is
+made once and kept in the Actions cache.
 
 On a Mac with Xcode 27.2, xcodegen and Python 3.9 or newer:
 
@@ -110,9 +113,10 @@ The words are those of the lab (`crates/yebisu-input-lab/src/web.rs`), with real
 | `{"field": "find:0", "shows": "abc"}` | Looks at a field now. Fields count from 0 |
 
 A key K is a character on a key cap of the language in use (`n`, `ㅎ`, `ㄋ`; for French AZERTY `^` is the dead
-circumflex), one of `return escape delete tab space left right up down caps`, or `paste` (Command-V), `interrupt`
-(Control-C), `open:find`, `open:palette`, `open:settings` (the app's shortcuts). `control-`, `option-`, `shift-` and
-`command-` go in front of it. `type:` takes characters only.
+circumflex), one of `return escape delete tab space left right up down caps eisu kana` (the last two are 英数 and
+かな beside the space bar of a Japanese keyboard), or `paste` (Command-V), `interrupt` (Control-C), `open:find`,
+`open:palette`, `open:settings` (the app's shortcuts). `control-`, `option-`, `shift-` and `command-` go in front of it.
+`type:` takes characters only.
 
 One scenario uses either the hardware or the software keyboard. The Simulator hides the software keyboard for good
 once a hardware key was sent, so scenarios with `soft` steps are played first, on a Simulator that has seen no key. The
@@ -160,8 +164,13 @@ python3 scripts/ios/real-input/callbacks.py callbacks/ja.palette.open-in-word-1.
 ```
 
 Each line has the time, the calls it happened inside of, and the text UIKit typed or marked; a press that waited says
-for how long. `marked` in `results.json` is what UIKit had marked when a shortcut went down, which is what the screen
-showed.
+for how long. `to UIKit` is a press the view handed on. `marked` in `results.json` is what UIKit had marked when a
+shortcut went down, which is what the screen showed.
+
+The new build also writes down who asked whether text is marked (`--questions` shows it). herdr-uikit asks once about
+every press, and the app answers none there so that its core hears of the key; UIKit has to get the truth. An answer that
+went to the wrong one is a `WRONG ANSWER` line, and `wrong_answers` in `results.json`. It does not fail a scenario by
+itself.
 
 ## How it works
 
@@ -186,8 +195,9 @@ key. On Herdr 2 the bytes are those the core would write to the program's PTY. H
 bytes are what Herdr writes for a program without a keyboard protocol.
 
 `test_build.py` adds to a commit, and refuses a tree it does not fit: the saved connection opens although the QA layer
-is on, what `clipboard:` names is on the clipboard, `qa.state` gets `texts`, and some controls get QA identifiers. It
-does not touch the code that takes keys or text. A tree that mentions `YEBISU_REAL_INPUT` is taken as it is, and has
+is on, what `clipboard:` names is on the clipboard, `qa.state` gets `texts`, and some controls get QA identifiers. A
+build whose core hears of every key also gets `real_input.rs`, which writes down answers and hands out the typing
+record. Apart from the one line that writes an answer down, the code that takes keys or text is not touched. A tree that mentions `YEBISU_REAL_INPUT` is taken as it is, and has
 to bring the same itself:
 
 - a launch with `YEBISU_REAL_INPUT` in the environment opens the saved connection (`launch_restore.rs`), and one with

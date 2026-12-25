@@ -53,7 +53,7 @@ def commit_of(revision):
 
 def preparation():
     """A new way to prepare or bundle a test build is a new build, also of the same commit."""
-    digest = hashlib.sha256((HERE / "test_build.py").read_bytes())
+    digest = hashlib.sha256((HERE / "test_build.py").read_bytes() + (HERE / "real_input.rs").read_bytes())
     return digest.hexdigest()[:12]
 
 
