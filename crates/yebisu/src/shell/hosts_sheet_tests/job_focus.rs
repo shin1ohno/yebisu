@@ -14,7 +14,7 @@ use crate::{
     setup::Reply,
     shell::hosts_sheet::jump_lines_view::LineError,
 };
-use gpui::{EntityInputHandler, px, size};
+use gpui::{Context, EntityInputHandler, px, size};
 use herdr_ssh::PermitSet;
 use sheprd_client::ssh::{HostKeyFingerprint, NewHostKey};
 use std::path::PathBuf;
@@ -36,7 +36,7 @@ fn add_host_window(cx: &mut TestAppContext) -> (Entity<Smoke>, &mut VisualTestCo
         ssh_options: Default::default(),
     };
     view.update(cx, |this, cx| {
-        this.apply_setup_result(Ok(Reply::Hosts(hosts, String::new())));
+        this.apply_setup_result(Ok(Reply::Hosts(hosts, String::new())), cx);
         this.setup.loaded = true;
         this.shell.hosts_sheet.auto_opened = true;
         // Host tests have no device key: each line names its set.
@@ -158,16 +158,16 @@ fn yt_13c_a_field_tapped_while_the_job_runs_takes_text_after_it(cx: &mut TestApp
 #[gpui::test]
 fn yt_13e_trust_leaves_the_text_input_alone(cx: &mut TestAppContext) {
     let (view, cx) = window(cx);
-    let compare = |this: &mut Smoke| {
+    let compare = |this: &mut Smoke, cx: &mut Context<Smoke>| {
         this.shell.hosts_sheet.add = Some(comparing());
-        this.set_host_text(HOST);
+        this.set_host_text(HOST, cx);
         this.setup.pending = Some((HOST.into(), pending_key()));
     };
-    view.update(cx, |this, _| compare(this));
+    view.update(cx, |this, cx| compare(this, cx));
     let (before, _) = text_input(&view, cx);
     let started = view.update(cx, |this, cx| {
         // The same session again: Trust starts from what the test set.
-        compare(this);
+        compare(this, cx);
         this.hosts_trust(cx);
         this.setup.busy
     });

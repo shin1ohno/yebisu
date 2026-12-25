@@ -13,13 +13,13 @@ impl Smoke {
         self.setup.epoch = self.setup.epoch.wrapping_add(1);
         self.setup.pending = None;
         self.setup.fingerprints.clear();
-        self.set_host_text(host);
+        self.set_host_text(host, cx);
         let over_terminal = self.shell.hosts_sheet.over_terminal || self.terminal.open;
         self.shell.hosts_sheet.open_add(mode, host);
         self.shell.hosts_sheet.name = NameEdit::new(self.setup.saved_name(host).map(str::to_owned));
         self.hosts_open_options(mode, host);
         self.et_open(mode, host, cx);
-        self.refill_host_fields();
+        self.refill_host_fields(cx);
         self.shell.hosts_sheet.over_terminal = over_terminal;
         self.actions.palette.retire();
         cx.notify();
@@ -51,14 +51,14 @@ impl Smoke {
 
     /// The flow follows the Host field until a job runs or the host is
     /// trusted; then the field follows the flow.
-    pub(crate) fn hosts_sync_field(&mut self) {
+    pub(crate) fn hosts_sync_field(&mut self, cx: &mut Context<Self>) {
         let text = self.host_text().to_owned();
         let Some(session) = self.shell.hosts_sheet.add.as_mut() else {
             return;
         };
         if !session.flow.edit_host(&text) && session.flow.typed_host != text {
             let typed = session.flow.typed_host.clone();
-            self.set_host_text(&typed);
+            self.set_host_text(&typed, cx);
         }
     }
 
@@ -68,11 +68,9 @@ impl Smoke {
         self.field_text(field::HOST).unwrap_or(&self.setup_target)
     }
 
-    pub(crate) fn set_host_text(&mut self, text: &str) {
+    pub(crate) fn set_host_text(&mut self, text: &str, cx: &mut Context<Self>) {
         text.clone_into(&mut self.setup_target);
-        if self.host_text() != text {
-            self.input_port.core.set_text(field::HOST, text);
-        }
+        self.set_field_text(field::HOST, text, cx);
     }
 
     /// The person changed the Host field: a scan of another name is void.
@@ -84,8 +82,8 @@ impl Smoke {
     }
 
     pub(crate) fn hosts_scan(&mut self, cx: &mut Context<Self>) {
-        self.hosts_sync_field();
-        self.hosts_sync_options();
+        self.hosts_sync_field(cx);
+        self.hosts_sync_options(cx);
         if self.setup.busy || self.nearby_needs_username() {
             return;
         }
@@ -116,7 +114,7 @@ impl Smoke {
     }
 
     pub(crate) fn hosts_trust(&mut self, cx: &mut Context<Self>) {
-        self.hosts_sync_field();
+        self.hosts_sync_field(cx);
         if self.setup.busy {
             return;
         }
@@ -157,7 +155,7 @@ impl Smoke {
     }
 
     pub(crate) fn hosts_sign_in(&mut self, cx: &mut Context<Self>) {
-        self.hosts_sync_field();
+        self.hosts_sync_field(cx);
         if self.setup.busy {
             return;
         }
@@ -174,7 +172,7 @@ impl Smoke {
             self.setup.epoch = self.setup.epoch.wrapping_add(1);
             self.hosts_read_key_after_sign_in(cx);
         }
-        self.set_host_text(&target);
+        self.set_host_text(&target, cx);
         let name = self.shell.hosts_sheet.name.name_to_save(&target);
         self.start_job(Job::Authenticate(target, name, pending), cx);
     }

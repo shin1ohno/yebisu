@@ -54,7 +54,7 @@ impl Smoke {
             4 => self.p13_press("enter", false, window, cx),
             5 => self.p13_press("shift-enter", false, window, cx),
             6 => {
-                self.p13_select_all();
+                self.p13_select_all(cx);
                 cx.write_to_clipboard(ClipboardItem::new_string("needle".into()));
                 self.p13_schedule(false);
             }
@@ -99,18 +99,18 @@ impl Smoke {
         let query = self.input_port.core.field(field::FIND);
         query.cloned().unwrap_or_default()
     }
-    pub(super) fn p13_select_all(&mut self) {
+    pub(super) fn p13_select_all(&mut self, cx: &mut Context<Self>) {
         let end = self.p13_query().len();
-        self.input_port.core.select(0..end);
+        self.select_in_field(field::FIND, 0..end, cx);
     }
     fn p13_type(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.p13_select_all();
+        self.p13_select_all(cx);
         self.replace_text_in_range(None, text, window, cx);
     }
     /// Marked text between committed text, with a part of it selected.
     fn p13_compose(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.p13_type("pre::post", window, cx);
-        self.input_port.core.select(4..4);
+        self.select_in_field(field::FIND, 4..4, cx);
         self.replace_and_mark_text_in_range(None, "変😀中", Some(1..3), window, cx);
     }
     /// What an input source says when Escape gives its composition up.

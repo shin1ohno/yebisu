@@ -133,11 +133,18 @@ fn hidden_palette_shortcut_keeps_core_text_and_paste_live(cx: &mut TestAppContex
                 !this.actions.palette.is_open(),
                 "core shortcut opened an invisible palette"
             );
-            this.replace_text_in_range(None, "TEXT", window, cx);
-            this.start_paste(false, cx);
-            this.replace_text_in_range(None, "END", window, cx);
         })
     });
+    // Text of one turn was typed before what the app does in it.
+    let steps: [fn(&mut Smoke, &mut gpui::Window, &mut gpui::Context<Smoke>); 3] = [
+        |this, window, cx| this.replace_text_in_range(None, "TEXT", window, cx),
+        |this, _, cx| this.start_paste(false, cx),
+        |this, window, cx| this.replace_text_in_range(None, "END", window, cx),
+    ];
+    for step in steps {
+        cx.update(|window, cx| view.update(cx, |this, cx| step(this, window, cx)));
+        cx.run_until_parked();
+    }
     let mut bytes = Vec::new();
     while !bytes.ends_with(b"END") {
         let (channel, part) = receive(&view, cx, &wire);
@@ -296,6 +303,12 @@ fn pane_exit_in_a_split_closes_it_and_keeps_other_pane_live(cx: &mut TestAppCont
         view.update(cx, |this, cx| {
             this.input_port.focus.focus(window, cx);
             this.sync_input(None, cx);
+        })
+    });
+    // UIKit is told of the other pane before anything is typed there.
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        view.update(cx, |this, cx| {
             this.replace_text_in_range(None, "SURVIVOR", window, cx);
         })
     });

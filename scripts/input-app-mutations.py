@@ -1,0 +1,146 @@
+#!/usr/bin/env python3
+"""Put each past input fault back into the app and require its test to fail.
+
+    input-app-mutations.py [CASE ...]        every case, or only the named ones (F36, F11.1)
+    input-app-mutations.py --check-anchors   only: every fault of the app has a case, every anchor is unique
+    input-app-mutations.py --list            the cases and their tests
+
+input-mutations.py does the same for the core, which builds in seconds. Here
+each case builds the app's tests again, on this computer: what only UIKit does
+is not in them. crates/yebisu-input-lab/past-faults.json names the faults
+(layer "app") and the test of each. The changes are made in a copy under
+target/input-app-mutations, never in the working tree.
+
+Prints `INPUT_MUTATION <case>: <test> CAUGHT|SURVIVED|HUNG|DID NOT COMPILE` for
+each case and why the test failed. Exits non-zero unless every case is caught
+and the unchanged copy passes.
+"""
+import argparse
+import importlib.util
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import time
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from input_app_mutation_cases import CASES, PINNED  # noqa: E402
+
+spec = importlib.util.spec_from_file_location("input_mutations", Path(__file__).with_name("input-mutations.py"))
+core = importlib.util.module_from_spec(spec)
+sys.modules.setdefault(spec.name, core)
+spec.loader.exec_module(core)
+
+ROOT = core.ROOT
+SRC = "crates/yebisu/src"
+TIMEOUT = 1800
+
+
+def listed(root=ROOT):
+    """{(fault, part): the path of its test}, for the faults of the app."""
+    return {key: part["check"] for key, part in core.parts(root).items() if part["layer"] == "app"}
+
+
+def problems(cases=CASES, pinned=PINNED, root=ROOT):
+    """What keeps the list and the cases from being complete."""
+    tests = listed(root)
+    covered = [(case.fault, case.part) for case in cases] + list(pinned)
+    found = [f"{fault} part {part}: a fault of the app without a case" for fault, part in sorted(set(tests) - set(covered))]
+    found += [f"{fault} part {part}: a case without a fault of the app" for fault, part in sorted(set(covered) - set(tests))]
+    found += [f"{fault} part {part}: two cases" for fault, part in sorted(set(covered)) if covered.count((fault, part)) > 1]
+    sources = "\n".join(path.read_text(encoding="utf-8") for path in sorted((root / SRC).rglob("*.rs")))
+    names = set(re.findall(r"#\[(?:gpui::)?test\]\s+fn (\w+)\(", sources))
+    for (fault, part), test in sorted(tests.items()):
+        if (fault, part) in pinned:
+            continue
+        if test.split("::")[-1] not in names:
+            found.append(f"{fault} part {part}: no test {test}")
+    return found + core.misplaced(cases, root)
+
+
+class Copy:
+    """The workspace as git knows it, with the changes of the working tree."""
+
+    def __init__(self, jobs, root=ROOT):
+        self.root, self.jobs = root, jobs
+        self.tree = root / "target" / "input-app-mutations"
+        shutil.rmtree(self.tree, ignore_errors=True)
+        files = subprocess.run(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+                               cwd=root, capture_output=True, text=True, check=True).stdout.split("\0")
+        for name in filter(None, files):
+            if (root / name).is_file():
+                (self.tree / name).parent.mkdir(parents=True, exist_ok=True)
+                # Without the old time: cargo would take the last run's build for this one's.
+                shutil.copyfile(root / name, self.tree / name)
+        self.changed = {}
+
+    def change(self, case):
+        """Makes the copy the original with the changes of `case`."""
+        for path, original in self.changed.items():
+            (self.tree / path).write_text(original, encoding="utf-8")
+        texts = core.mutated(case, self.tree)
+        self.changed = {path: (self.tree / path).read_text(encoding="utf-8") for path in texts}
+        for path, text in texts.items():
+            (self.tree / path).write_text(text, encoding="utf-8")
+
+    def test(self, *names):
+        # The dependencies are those of the working tree, so its build of them is used.
+        environment = os.environ | {"CARGO_TARGET_DIR": str(self.root / "target"), "CARGO_TERM_COLOR": "never"}
+        command = ["cargo", "test", "--locked", "-j", str(self.jobs), "-p", "yebisu", "--bin", "yebisu", "--", "--exact", *names]
+        return core.bounded(command, TIMEOUT, cwd=self.tree, env=environment)
+
+
+def run(cases, jobs):
+    tests = listed()
+    copy = Copy(jobs)
+    wanted = sorted({tests[case.fault, case.part] for case in cases})
+    clean = copy.test(*wanted)
+    if clean.returncode != 0 or f"running {len(wanted)} test" not in clean.stdout:
+        print(clean.stdout)
+        print("INPUT_MUTATIONS the unchanged copy FAILS")
+        return 1
+    failures = 0
+    start = time.monotonic()
+    for case in cases:
+        test = tests[case.fault, case.part]
+        copy.change(case)
+        result = copy.test(test)
+        word, why = core.verdict(result.stdout, result.returncode, test)
+        failures += word != "CAUGHT"
+        print(f"INPUT_MUTATION {case.name}: {test} {word} {why}".rstrip(), flush=True)
+        if word not in ("CAUGHT", "SURVIVED"):
+            print(result.stdout)
+    print(f"INPUT_MUTATIONS {len(cases) - failures} of {len(cases)} caught in {time.monotonic() - start:.0f} s")
+    return 1 if failures else 0
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("cases", nargs="*", metavar="CASE")
+    parser.add_argument("--check-anchors", action="store_true")
+    parser.add_argument("--list", action="store_true")
+    parser.add_argument("--jobs", type=int, default=2)
+    args = parser.parse_args(argv)
+    if found := problems():
+        print("\n".join(found), file=sys.stderr)
+        return 1
+    if args.check_anchors:
+        print(f"{len(CASES)} cases and {len(PINNED)} pins: every fault of the app has one, every anchor is unique, every test exists")
+        return 0
+    names = set(args.cases)
+    chosen = [case for case in CASES if not names or {case.name, case.fault} & names]
+    unknown = names - {name for case in chosen for name in (case.name, case.fault)}
+    if unknown:
+        parser.error(f"no such case: {', '.join(sorted(unknown))}")
+    if args.list:
+        tests = listed()
+        for case in chosen:
+            print(case.name, tests[case.fault, case.part])
+        return 0
+    return run(chosen, args.jobs)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

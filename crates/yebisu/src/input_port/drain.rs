@@ -17,7 +17,7 @@ use gpui::AsyncWindowContext;
 
 /// Tells the input delegate of the window's text view that the text will change
 /// and did. UIKit then forgets a composition it has, without a word (F9), so
-/// this is for `Core::drains` alone. The two messages go together: half a pair
+/// this is for `Core::drains` and `Core::tells` alone. The two messages go together: half a pair
 /// leaves UIKit's composition alive for good (F46). UIKit's callbacks enter the
 /// app before this returns, so nothing of it may be borrowed: call this from a
 /// task of the main thread, outside every `update`. Does nothing without a

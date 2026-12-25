@@ -41,8 +41,8 @@ pub(crate) struct InputPort {
     painted: BTreeMap<FieldId, field_paint::FieldPaint>,
     /// Where the press in a field began, for a drag that selects.
     drag_from: usize,
-    /// The Control key is down.
-    control: bool,
+    /// Counts key events and texts, to see whether one came since.
+    events: u64,
     /// What the core asked for while no window was at hand, and the window.
     later: effects::Effects,
     window: Option<AnyWindowHandle>,
@@ -71,7 +71,7 @@ impl InputPort {
             pastes: paste::Pastes::default(),
             painted: BTreeMap::new(),
             drag_from: 0,
-            control: false,
+            events: 0,
             later: effects::Effects::new(),
             window: None,
             keyboard: keyboard::Keyboard::default(),
@@ -98,6 +98,7 @@ impl Smoke {
         }
         // A host switch must not encode keys with the new view's defaults.
         self.sync_input_settings();
+        let took = self.takes_text();
         let world = self.input_world();
         let core = &self.input_port.core;
         let opened: Vec<FieldId> = world
@@ -107,7 +108,7 @@ impl Smoke {
             .map(|field| field.id)
             .filter(|id| core.field(*id).is_none())
             .collect();
-        let effects = self.with_core(|core, keys| core.sync(world, keys));
+        let mut effects = self.with_core(|core, keys| core.sync(world, keys));
         for view in self.board.terminals_mut(&mut self.terminal) {
             view.switch.forget_answers();
         }
@@ -116,9 +117,14 @@ impl Smoke {
             if !text.is_empty() {
                 self.input_port.core.set_text(id, &text);
                 if Self::field_opens_selected(id) && self.field_has_cursor(id) {
-                    self.input_port.core.select(0..usize::MAX);
+                    effects.extend(self.input_port.core.select_in(id, 0..usize::MAX));
                 }
             }
+        }
+        if self.takes_text() != took {
+            // UIKit asks with the next frame, and there may be no other
+            // reason for one (F21, cf3a6d9).
+            cx.notify();
         }
         self.carry_out(effects, window, cx);
     }
@@ -129,17 +135,17 @@ impl Smoke {
     /// from a key UIKit made by the count it hears first: the same state is
     /// not told twice before the key is handled (`press_over`).
     fn before_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // The place first: the press is judged by the text that is there.
+        self.sync_input(Some(window), cx);
         let native = self.native_state(window);
         if native != self.input_port.seen {
             self.observe_native(native, window, cx);
         }
-        self.sync_input(Some(window), cx);
     }
 
-    /// The key that just went down is dealt with, or a frame passed.
+    /// The key that just went down is dealt with.
     fn press_over(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let native = self.native_state(window);
-        self.observe_native(native, window, cx);
+        self.observe_native(self.input_port.seen, window, cx);
     }
 
     fn observe_native(
@@ -158,8 +164,9 @@ impl Smoke {
     /// Once per frame, when what is drawn is known: the core is told, the
     /// window's focus is where typing goes, and the keyboard is there.
     pub(crate) fn settle_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.press_over(window, cx);
         self.sync_input(Some(window), cx);
+        let native = self.native_state(window);
+        self.observe_native(native, window, cx);
         let focus = self.input_port.focus.clone();
         if !focus.is_focused(window) {
             focus.focus(window, cx);
@@ -229,10 +236,24 @@ impl Smoke {
 
     /// Puts `text` in an open field for the person, as a picked chip or a
     /// job's reply does. It is no edit, so no `Changed` follows.
-    pub(crate) fn set_field_text(&mut self, id: FieldId, text: &str) {
+    pub(crate) fn set_field_text(&mut self, id: FieldId, text: &str, cx: &mut Context<Self>) {
         if self.field_text(id).is_some_and(|shown| shown != text) {
             self.input_port.core.set_text(id, text);
+            // UIKit is told at once: what it types until then is for the old
+            // text and is dropped.
+            self.sync_input(None, cx);
         }
+    }
+
+    /// Puts the caret or a selection in a field for the person.
+    pub(crate) fn select_in_field(
+        &mut self,
+        id: FieldId,
+        range: Range<usize>,
+        cx: &mut Context<Self>,
+    ) {
+        let effects = self.input_port.core.select_in(id, range);
+        self.carry_out(effects, None, cx);
     }
 
     /// The text of a field of an open surface, marked text included.

@@ -300,3 +300,31 @@ fn sh1_156_covered_terminal_refuses_token_edit(cx: &mut TestAppContext) {
     });
     assert_eq!(calls.borrow().dismissed, vec![MenuToken::Recorded(1)]);
 }
+
+/// Past fault F11 (part 1): a menu command ran without looking again at what
+/// was selected when the menu came.
+#[gpui::test]
+fn a_copy_from_a_menu_of_another_selection_does_nothing(cx: &mut TestAppContext) {
+    let (view, cx, _) = fixture(cx);
+    let at = position(&view, cx);
+    hold(cx, at);
+    touch(cx, TouchPhase::Ended, at);
+    cx.update(|window, cx| {
+        view.update(cx, |this, cx| {
+            let ticket = this.edit_menu.ticket.as_ref();
+            let token = ticket.map(|ticket| ticket.token);
+            assert!(token.is_some(), "the menu is shown");
+            let surface = this.terminal.live.surface.as_ref();
+            let frame = surface.map(|surface| surface.frame.clone());
+            this.handoff.selection = Some(crate::handoff::Selection {
+                frame: std::sync::Arc::new(frame.unwrap_or_else(|| panic!("no surface"))),
+                anchor: (1, 2),
+                end: (6, 2),
+                dragging: false,
+            });
+            assert!(this.native_edit_availability().is_some_and(|e| e.copy));
+            this.native_menu_action(EditAction::Copy, token, window, cx);
+            assert_eq!(this.handoff.clipboard_writes, 0);
+        })
+    });
+}

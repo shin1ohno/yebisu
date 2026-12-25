@@ -1,7 +1,7 @@
 //! What is typed while the person switches to another pane, host or space.
 use super::support::{Desk, popup, terminal, terminal_on, texts};
 use crate::{app::Smoke, mock_peer, observation::Observation};
-use gpui::{EntityInputHandler as _, TestAppContext};
+use gpui::{EntityInputHandler as _, TestAppContext, px, size};
 use std::sync::mpsc::{self, Sender};
 
 /// A terminal whose peer answers a switch before it shows the result, and
@@ -53,6 +53,28 @@ fn keys_typed_during_a_switch_arrive_in_the_terminal_it_shows(cx: &mut TestAppCo
             "w2:p2:Left"
         ]
     );
+    assert_eq!(desk.notice(), None);
+}
+
+/// The window gets too small for a terminal while the switch is on its way,
+/// as when the keyboard comes. What was typed for the switch waits on.
+#[gpui::test]
+fn a_window_too_small_does_not_end_a_switch(cx: &mut TestAppContext) {
+    let (mut desk, release) = slow_host(cx);
+    desk.switch_to("w2:p2");
+    desk.press("p");
+    desk.cx.simulate_resize(size(px(260.), px(150.)));
+    desk.frames();
+    assert!(desk.update(|this, _, _| this.shell.fit.too_small.is_some()));
+    assert_eq!(desk.notice(), None, "it was taken for failed");
+    release.send(()).unwrap_or_else(|e| panic!("release: {e}"));
+    desk.until("the answer", |this| this.terminal.navigating.is_none());
+    desk.cx.simulate_resize(size(px(1200.), px(1000.)));
+    desk.frames();
+    desk.fit();
+    desk.until("the other pane", Smoke::typing_is_live);
+    desk.press("q");
+    assert_eq!(desk.received(), ["w2:p2:p", "w2:p2:q"]);
     assert_eq!(desk.notice(), None);
 }
 

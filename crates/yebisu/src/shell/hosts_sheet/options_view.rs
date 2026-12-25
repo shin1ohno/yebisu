@@ -86,7 +86,7 @@ impl Smoke {
 
     /// Feeds the field into the flow and returns the summary of the
     /// options the flow holds. A refused edit puts the flow's text back.
-    pub(super) fn hosts_sync_options(&mut self) -> Option<Summary> {
+    pub(super) fn hosts_sync_options(&mut self, cx: &mut Context<Self>) -> Option<Summary> {
         let saved = options_summary::saved_hosts(&self.setup);
         let typed = self.field_text(field::HOST_OPTIONS).map(str::to_owned);
         let session = self.shell.hosts_sheet.add.as_mut()?;
@@ -96,7 +96,7 @@ impl Smoke {
                 && session.flow.options_text != text
             {
                 let kept = session.flow.options_text.clone();
-                self.set_field_text(field::HOST_OPTIONS, &kept);
+                self.set_field_text(field::HOST_OPTIONS, &kept, cx);
             }
         }
         let flow = &self.shell.hosts_sheet.add.as_ref()?.flow;
