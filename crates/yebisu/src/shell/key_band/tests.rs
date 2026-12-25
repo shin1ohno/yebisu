@@ -469,20 +469,29 @@ pub(super) fn install(app: &mut Smoke, client: sheprd_client::Client) {
     app.terminal.open = true;
 }
 
+/// Returns once the view has painted a frame of the size it last asked for.
+/// The inbox can be ahead of the view: input ready by the inbox alone turns
+/// unready at the next paint, which syncs it with the view's older frame, and
+/// stays so until a poll, which the test clock never fires.
 pub(super) fn wait_for_terminal(view: &gpui::Entity<Smoke>, cx: &mut VisualTestContext) {
     let deadline = Instant::now() + Duration::from_secs(5);
-    while !view.update(cx, |app, cx| {
-        app.poll_terminal(cx);
-        app.refresh_terminal_input();
-        app.terminal.input.ready && !app.row_tabs().is_empty()
-    }) {
+    loop {
+        view.update(cx, |app, cx| {
+            app.poll_terminal(cx);
+            cx.notify();
+        });
+        cx.run_until_parked();
+        if view.read_with(cx, |app, _| {
+            app.terminal.input.ready && !app.row_tabs().is_empty()
+        }) {
+            return;
+        }
         assert!(
             Instant::now() < deadline,
             "private peer did not become ready"
         );
         std::thread::sleep(Duration::from_millis(5));
     }
-    cx.run_until_parked();
 }
 
 /// A software keyboard docked `height` points tall (none at 0), or a
