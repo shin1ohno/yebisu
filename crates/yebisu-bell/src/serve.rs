@@ -198,6 +198,9 @@ async fn serve(
     let hooks = listener.serve(context);
     front.spawn(async move { gone("the hook listener", Ok(hooks.await)) });
 
+    // Before the server: a command that comes as soon as the server answers has
+    // to find it. It is served once there is a program to ask.
+    let socket = Socket::bind(&opened.state).await?;
     let server = Server::start(http::Options {
         state_dir: opened.state.path().to_owned(),
         listen: opened
@@ -212,7 +215,6 @@ async fn serve(
         extra: axum::Router::new(),
     })
     .await?;
-    let socket = Socket::bind(&opened.state).await?;
     let program = Arc::new(Program {
         state: opened.state,
         config: opened.config,
