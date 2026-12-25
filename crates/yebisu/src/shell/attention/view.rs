@@ -3,7 +3,7 @@
 use super::{CardOf, Phase, Waiting, buttons::dense};
 use crate::{
     app::Smoke,
-    core::ask::{Sent, Shown, names_a_tool},
+    core::ask::{Ask, Sent, Shown, names_a_tool},
     shell::{
         HerdrKind,
         design::{self, Card, Design, OnScreen, QuestionForm},
@@ -38,10 +38,19 @@ pub(super) fn control(id: &AgentIdentity) -> String {
 
 /// The question as `room` lines; the report's words until it was read.
 pub(super) fn question(to: &Waiting, room: usize) -> Shown {
+    read(to, |ask| ask.shown(room))
+}
+
+/// Every line that can belong to the question.
+pub(super) fn whole(to: &Waiting) -> Shown {
+    read(to, Ask::all)
+}
+
+fn read(to: &Waiting, shown: impl Fn(&Ask) -> Shown) -> Shown {
     match &to.ask {
         Some(ask) if !ask.lines.is_empty() => match design::current().question_form {
-            QuestionForm::Whole => ask.shown(room),
-            QuestionForm::Facts => ask.without_input().shown(room),
+            QuestionForm::Whole => shown(ask),
+            QuestionForm::Facts => shown(&ask.without_input()),
         },
         _ => Shown {
             lines: vec![match to.report.trim() {
@@ -56,7 +65,7 @@ pub(super) fn question(to: &Waiting, room: usize) -> Shown {
 /// What it asks, in a line.
 pub(super) fn subject(to: &Waiting) -> String {
     match super::facts::of(to) {
-        Some(facts) => format!("{} {}", facts.verb, facts.subject.join(" ")),
+        Some(facts) => format!("{} {}", facts.verb, facts.in_a_line()),
         None => question(to, 1).lines.join(" "),
     }
 }
@@ -105,7 +114,11 @@ impl CardOf {
         if let Some(ask) = &self.to.ask {
             match super::facts::of(&self.to) {
                 Some(facts) => facts.hash(&mut hasher),
-                None => ask.shown(0).lines.hash(&mut hasher),
+                None if expanded => ask.all().lines.hash(&mut hasher),
+                None => {
+                    let shown = ask.shown(0);
+                    (shown.lines, shown.left, shown.above).hash(&mut hasher);
+                }
             }
             for choice in &ask.choices {
                 (&choice.key, &choice.label).hash(&mut hasher);
@@ -185,7 +198,10 @@ impl Smoke {
         let attention = &mut self.shell.attention;
         let placed = cards.iter().map(|card| {
             let expanded = attention.expanded.contains(card.id());
-            (card.id().clone(), card.print(expanded))
+            // The answers of a long question come when its end was read.
+            let print = card.print(expanded);
+            let print = print ^ u64::from(attention.reads_on(card.id()));
+            (card.id().clone(), print)
         });
         let placed = placed.collect();
         let guard = Duration::from_millis(design.guard_ms);
@@ -212,7 +228,9 @@ impl Smoke {
         let form = if expanded { Card::Full } else { design.card };
         let place = to.line.place(&self.setup.host_name(&id.host));
         let room = width - 2. * (metric::INSET + metric::LINE);
-        let spoken = question(to, 0).lines.join(" ");
+        let risk = super::facts::risk(to).map(|risk| format!("{}. ", risk.words()));
+        let spoken = whole(to).lines.join(" ");
+        let spoken = format!("{}{spoken}", risk.unwrap_or_default());
         let open = to.clone();
         let name = format!("attention-card-{}", control(id));
         let selector = name.clone();
@@ -331,41 +349,75 @@ impl Smoke {
             });
             div().flex().flex_col().w_full().children(words)
         };
-        let facts = super::facts::of(to).filter(|_| form == Card::Full);
-        if let Some(form) =
-            facts.and_then(|facts| super::facts::Form::of(facts, design, room, expanded))
-        {
+        let reading = Some(&self.shell.attention.reading);
+        let reading = reading.filter(|_| docked && !line_of_dock && form == Card::Full);
+        // In the dock the words have what the name, the mark and the answers
+        // leave: these stand still while a long question scrolls.
+        let within = |words: gpui::Div| match reading {
+            Some(reading) => div()
+                .id("attention-text")
+                .debug_selector(|| "attention-text".into())
+                .w_full()
+                .min_h_0()
+                .flex_initial()
+                .overflow_y_scroll()
+                .track_scroll(&reading.scroll)
+                .child(words)
+                .into_any_element(),
+            None => words.into_any_element(),
+        };
+        let frame = frame.when(reading.is_some(), |frame| frame.min_h_0().flex_initial());
+        let words = words.when(reading.is_some(), |words| words.min_h_0().flex_initial());
+        let is_long = reading.is_some_and(|reading| reading.is_long);
+        let known = (form == Card::Full).then_some(to);
+        let known = known.and_then(|to| super::facts::Form::of(to, design, room, expanded));
+        if let Some(form) = known {
             let more = self.more(card, &form.shown(), cx);
             // The name comes first where both have no room.
             let wide = room >= super::verbs::WIDE;
             let (beside, below) = match wide {
                 true => (Some(place), None),
-                false => (None, Some(place_line(place))),
+                false => (None, Some(place_line(place).flex_none())),
+            };
+            let told = form.head(design);
+            let (still, among) = match is_long {
+                true => (Some(told), None),
+                false => (None, Some(told)),
             };
             return frame
                 .py(px(metric::ROW_GAP))
                 .child(
                     words
-                        .child(head(beside))
+                        .child(head(beside).flex_none())
                         .children(below)
-                        .child(form.draw(design)),
+                        .children(still)
+                        .child(within(form.draw(design, among))),
                 )
-                .children(more.map(|more| div().flex().justify_end().child(more)))
+                .children(more.map(|more| div().flex().flex_none().justify_end().child(more)))
                 .children(refused)
                 .children(self.answers(card, design, room, cx))
                 .into_any_element();
         }
+        let mark = super::facts::marked(to).map(|mark| div().flex().flex_none().child(mark));
         match form {
             Card::Full => {
-                let room_for = if expanded { 0 } else { design.question_lines };
-                let shown = question(to, room_for);
+                let shown = match expanded {
+                    true => whole(to),
+                    false => question(to, design.question_lines),
+                };
                 let more = self.more(card, &shown, cx);
                 frame
                     .py(px(metric::ROW_GAP))
-                    .child(words.child(head(None)).child(lines(shown.lines)))
+                    .child(
+                        words
+                            .child(head(None).flex_none())
+                            .children(mark)
+                            .child(within(lines(shown.lines).flex_none())),
+                    )
                     .child(
                         div()
                             .flex()
+                            .flex_none()
                             .items_center()
                             .justify_between()
                             .gap(px(metric::INLINE_GAP))
@@ -377,16 +429,14 @@ impl Smoke {
                     .into_any_element()
             }
             Card::TwoLines => {
-                let (subject, _) = dense(to, design.question_size, room);
-                let mark = super::facts::marked(to).map(|mark| div().flex().child(mark));
+                let (subject, cut) = dense(to, design.question_size, room);
                 frame
                     .py(px(metric::INLINE_GAP))
                     .child(
                         words.child(head(Some(place))).children(mark).child(
                             line(subject)
                                 .font_weight(weight::MEDIUM)
-                                .line_clamp(2)
-                                .text_ellipsis(),
+                                .when(cut, |line| line.line_clamp(2).text_ellipsis()),
                         ),
                     )
                     .children(refused)
@@ -395,7 +445,8 @@ impl Smoke {
             }
             Card::OneLine => {
                 let (beside, answers) = self.inline_answers(card, design, room, cx);
-                let (subject, _) = dense(to, super::facts::small(design), beside);
+                let (subject, cut) = dense(to, super::facts::small(design), beside);
+                let cut = cut || card.refused.is_some();
                 let below = card.refused.clone().unwrap_or(subject);
                 let words = words
                     .flex_1()
@@ -418,8 +469,7 @@ impl Smoke {
                     )
                     .child(
                         div()
-                            .line_clamp(2)
-                            .text_ellipsis()
+                            .when(cut, |line| line.line_clamp(2).text_ellipsis())
                             .text_size(drawn(super::facts::small(design)))
                             .text_color(rgb(match card.refused {
                                 Some(_) => color::RED,

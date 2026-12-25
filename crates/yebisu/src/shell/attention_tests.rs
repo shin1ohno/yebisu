@@ -213,10 +213,10 @@ fn one_word_stands_for_the_same_answer_everywhere() {
 }
 
 #[test]
-fn a_command_too_long_for_a_card_is_read_in_the_whole_question() {
-    let facts = |command: &str, notes: usize| Facts {
+fn a_card_counts_what_it_leaves_out_and_shows_it_on_demand() {
+    let facts = |rows: &[String], notes: usize| Facts {
         verb: "Run",
-        subject: vec![command.to_owned()],
+        subject: rows.to_vec(),
         place: None,
         notes: vec![Note::Change("1 + a".into()); notes],
     };
@@ -224,14 +224,22 @@ fn a_command_too_long_for_a_card_is_read_in_the_whole_question() {
         question_lines: 4,
         ..design::Design::default()
     };
-    let form = |facts, expanded| facts::Form::of(facts, &design, 600., expanded);
-    let left = |form: Option<facts::Form>| form.map(|form| form.shown().left);
-    assert_eq!(left(form(facts("cargo test", 4), false)), Some(0));
-    assert_eq!(left(form(facts("cargo test", 9), false)), Some(5));
-    assert_eq!(left(form(facts("cargo test", 9), true)), Some(0));
-    // Twelve rows of 58 characters.
-    assert_eq!(left(form(facts(&"x".repeat(600), 0), false)), Some(0));
-    assert_eq!(left(form(facts(&"x".repeat(800), 0), false)), None);
+    let left = |facts, expanded| {
+        let form = facts::Form::new((facts, None), &design, 600., expanded);
+        form.shown().left
+    };
+    let test = ["cargo test".to_owned()];
+    assert_eq!(left(facts(&test, 4), false), 0);
+    assert_eq!(left(facts(&test, 9), false), 5);
+    assert_eq!(left(facts(&test, 9), true), 0);
+    // Twelve rows of 58 characters, in one line or in many.
+    assert_eq!(left(facts(&["x".repeat(600)], 0), false), 0);
+    assert_eq!(left(facts(&["x".repeat(800)], 0), false), 1);
+    for rows in [13, 20, 60] {
+        let steps: Vec<String> = (0..rows).map(|n| format!("echo step {n}")).collect();
+        assert_eq!(left(facts(&steps, 0), false), rows - 12);
+        assert_eq!(left(facts(&steps, 9), true), 0);
+    }
 }
 
 #[test]

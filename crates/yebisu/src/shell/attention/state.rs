@@ -7,6 +7,7 @@
 //! down.
 use super::Waiting;
 use crate::shell::sidebar::AgentIdentity;
+use gpui::{ScrollHandle, px};
 use std::{
     collections::{BTreeMap, BTreeSet},
     time::{Duration, Instant},
@@ -49,6 +50,63 @@ enum Aside {
     Opened(AgentIdentity),
 }
 
+/// The least height in which a question can be read.
+const LINE: f32 = 24.;
+
+/// How much of the docked question was on the screen. It has the height of
+/// the dock, so a longer one scrolls, and its answers wait for its end.
+#[derive(Debug, Default)]
+pub(super) struct Reading {
+    id: Option<AgentIdentity>,
+    /// Of its words and of the room for them.
+    print: u64,
+    pub(super) scroll: ScrollHandle,
+    /// A frame showed that it has less room than it needs.
+    pub(super) is_long: bool,
+    /// Its last line was on the screen.
+    pub(super) is_read: bool,
+    /// Frames that were built with it.
+    frames: usize,
+}
+
+impl Reading {
+    /// Takes what the last frame showed, before the next one is built.
+    fn look(&mut self) {
+        self.frames += 1;
+        if self.scroll.bounds().size.height <= px(0.) {
+            // Not drawn yet, or no room is left for a word of it.
+            self.is_long |= self.frames > 2;
+            return;
+        }
+        let below = self.scroll.max_offset().y;
+        self.is_long |= below > px(1.);
+        if !self.is_read && below + self.scroll.offset().y <= px(1.) {
+            self.is_read = true;
+            // The answers come now and take room from its end.
+            self.scroll.scroll_to_bottom();
+        }
+    }
+
+    /// Whether a line of it has room at all.
+    pub(super) fn has_room(&self) -> bool {
+        self.scroll.bounds().size.height >= px(LINE)
+    }
+
+    /// How much of it is below what is on the screen.
+    pub(super) fn below(&self) -> f32 {
+        f32::from(self.scroll.max_offset().y + self.scroll.offset().y).max(0.)
+    }
+
+    /// Goes on by a little less than what is on the screen.
+    pub(super) fn turn(&self) {
+        let page = self.scroll.bounds().size.height * 0.85;
+        let end = -self.scroll.max_offset().y;
+        let mut offset = self.scroll.offset();
+        offset.y = (offset.y - page).max(end);
+        self.scroll.set_offset(offset);
+    }
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct AttentionState {
     /// When each waiting agent was first drawn as waiting, and its rank.
@@ -58,6 +116,7 @@ pub(crate) struct AttentionState {
     drawn: Vec<Placed>,
     chosen: BTreeMap<AgentIdentity, Chosen>,
     pub(super) expanded: BTreeSet<AgentIdentity>,
+    pub(super) reading: Reading,
     aside: Option<Aside>,
     /// The user asked for the list, whatever the design does by itself.
     asked: bool,
@@ -126,6 +185,31 @@ impl AttentionState {
             .iter()
             .find(|card| card.id == *id)
             .is_some_and(|card| now.saturating_duration_since(card.since) >= guard)
+    }
+
+    /// The docked question, of which `print` tells the words and their room.
+    pub(super) fn reads(&mut self, id: &AgentIdentity, print: u64) -> &Reading {
+        let same = self.reading.id.as_ref() == Some(id) && self.reading.print == print;
+        if same {
+            self.reading.look();
+        } else {
+            self.reading = Reading {
+                id: Some(id.clone()),
+                print,
+                ..Reading::default()
+            };
+        }
+        &self.reading
+    }
+
+    /// Whether the end of this question is still to come on its docked card.
+    pub(super) fn reads_on(&self, id: &AgentIdentity) -> bool {
+        self.reading.id.as_ref() == Some(id) && !self.reading.is_read
+    }
+
+    /// No card is docked.
+    pub(super) fn reads_nothing(&mut self) {
+        self.reading = Reading::default();
     }
 
     /// A finger came down on a list: what it aims at stays until it lifts.

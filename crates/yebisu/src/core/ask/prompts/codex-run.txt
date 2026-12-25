@@ -1,16 +1,22 @@
-• I looked at the callers; nothing else uses it.
+› Push the branch
+
+
+◦ Running git push --force-with-lease origin fix/redirect-loop
 
 
   Would you like to run the following command?
 
-  Reason: Pushing needs the network, which the sandbox does not allow for
-  this folder
+  Environment: local
+
+  Reason: Pushing needs the network, which the sandbox does not allow for this
+  folder
 
   $ git push --force-with-lease origin fix/redirect-loop
 
 
 › 1. Yes, proceed (y)
-  2. Yes, and don't ask again for commands that start with `git push` (p)
+  2. Yes, and don't ask again for commands that start with `git push --force-
+     with-lease origin fix/redirect-loop` (p)
   3. No, and tell Codex what to do differently (esc)
 
   Press enter to confirm or esc to cancel

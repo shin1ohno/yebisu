@@ -3,7 +3,7 @@
 //! Terminal text is untrusted (`core/ask.rs`): a choice is only ever sent as
 //! the digit its own line names.
 use crate::{
-    core::ask::{self, Choice, Facts, Press},
+    core::ask::{self, Choice, Facts, Press, Risk},
     terminal_links::SOFT_WRAP,
 };
 use sheprd_client::{
@@ -14,8 +14,6 @@ use sheprd_client::{
 /// The widest row read, in cells, and the longest wrapped line, in bytes.
 const COLUMNS: usize = 400;
 const LONGEST: usize = 1200;
-/// The lines above the choices that tell one question from the next.
-const NEAR: usize = 3;
 /// What programs put before the choice Return would take.
 const MARKS: &str = "❯›▶▸●→>";
 const BORDERS: &str = "│┃║|";
@@ -24,11 +22,34 @@ const BORDERS: &str = "│┃║|";
 /// both the same answer.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Question {
-    pub(super) near: Vec<String>,
+    /// All that can belong to it: two questions may end with the same words.
+    pub(super) lines: Vec<String>,
     /// Empty when the screen names no choices.
     pub(crate) choices: Vec<Choice>,
     /// What decides it, when it is a permission prompt of a known program.
     pub(crate) facts: Option<Facts>,
+    pub(crate) risk: Option<Risk>,
+}
+
+impl Question {
+    /// The question without its words, for a pad that has room for its mark.
+    pub(super) fn marked(&self) -> Self {
+        Self {
+            risk: self.risk,
+            ..Self::default()
+        }
+    }
+
+    /// Whether an answer to the one is an answer to the other, at any width.
+    /// While nothing can be answered only the text goes on.
+    pub(super) fn same(&self, other: &Self) -> bool {
+        let words = |lines: &[String]| {
+            let all = lines.iter().flat_map(|line| line.chars());
+            all.filter(|c| !c.is_whitespace()).collect::<String>()
+        };
+        self.choices == other.choices
+            && (self.choices.is_empty() || words(&self.lines) == words(&other.lines))
+    }
 }
 
 /// The question in `pane` as `surface` draws it, and whether the pane is
@@ -103,10 +124,10 @@ pub(super) fn of(rows: &[String], columns: usize) -> Question {
     if ask.choices.iter().any(|choice| choice.press != Press::Key) {
         ask.choices.clear();
     }
-    let skip = ask.lines.len().saturating_sub(NEAR);
     Question {
         facts: ask.facts(),
-        near: ask.lines.split_off(skip),
+        risk: ask.risk(),
+        lines: ask.nearest().to_vec(),
         choices: ask.choices,
     }
 }

@@ -28,9 +28,11 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod dialog;
 mod facts;
 mod parse;
 mod risk;
+mod shell;
 mod short;
 pub(crate) use facts::{Facts, Note};
 pub(crate) use parse::{Ask, Choice, Press, Shown, names_a_tool, parse as parse_screen};

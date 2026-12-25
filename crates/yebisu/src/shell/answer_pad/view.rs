@@ -4,7 +4,7 @@ use super::{PadKey, Shown, words};
 use crate::{
     app::Smoke,
     shell::{
-        design::{self, Labels, QuestionForm},
+        design::{self, Labels},
         key_band,
         style::{color, metric, radius, text, tint, weight},
         tab_row::icons::Icon,
@@ -282,9 +282,35 @@ impl Smoke {
         )
     }
 
+    /// The choices under what they answer.
+    fn pad_of_choices(&self, pad: &Pad, space: Space, cx: &Context<Self>) -> (f32, Div) {
+        let design = design::current();
+        let question = &pad.shown.question;
+        let above = words::facts(question, &design, space.width);
+        let below = |room: f32| Space {
+            height: space.height - room,
+            ..space
+        };
+        // The buttons keep their place: what they answer stands above, when
+        // the terminal keeps its room. The mark alone always has its line.
+        let (height, row) = self.choices(pad, space, cx);
+        let above = match above {
+            Some((room, _)) if room + height > space.height && question.risk.is_some() => {
+                words::facts(&question.marked(), &design, space.width)
+            }
+            above => above.filter(|(room, _)| room + height <= space.height),
+        };
+        let Some((room, words)) = above else {
+            return (height, row);
+        };
+        let (height, row) = self.choices(pad, below(room), cx);
+        let both = div().flex().flex_col().size_full();
+        (room + height, both.child(words).child(row))
+    }
+
     /// The choices with their words side by side, below each other, or, in a
     /// window too short for that, as digits: the words are on the terminal.
-    fn pad_of_choices(&self, pad: &Pad, space: Space, cx: &Context<Self>) -> (f32, Div) {
+    fn choices(&self, pad: &Pad, space: Space, cx: &Context<Self>) -> (f32, Div) {
         let choices = &pad.shown.question.choices;
         let labels: Vec<_> = choices.iter().map(|c| c.label.as_str()).collect();
         let keys = |line: Div| {
@@ -297,24 +323,9 @@ impl Smoke {
         };
         let beside = space.width - 2. * (SIDE_KEY + GAP);
         let design = design::current();
-        let facts = pad.shown.question.facts.as_ref();
-        if let Some(facts) = facts.filter(|_| design.labels == Labels::Verb)
-            && let Some((height, row)) = pad.verbs(beside, cx)
-        {
-            // The buttons keep their place: what they answer stands above.
-            let form = design.question_form == QuestionForm::Facts;
-            let above = form
-                .then(|| words::facts(facts, &design, space.width))
-                .flatten();
-            let above = above.filter(|(room, _)| room + height <= space.height);
-            let row = keys(row);
-            return match above {
-                Some((room, words)) => {
-                    let both = div().flex().flex_col().size_full();
-                    (room + height, both.child(words).child(row))
-                }
-                None => (height, row),
-            };
+        let known = pad.shown.question.facts.is_some() && design.labels == Labels::Verb;
+        if known && let Some((height, row)) = pad.verbs(beside, cx) {
+            return (height, keys(row));
         }
         if !design.pad_stacked && side_by_side(&labels, beside, pad.height) {
             let list = (0..choices.len()).filter_map(|index| pad.choice(index, pad.height, cx));

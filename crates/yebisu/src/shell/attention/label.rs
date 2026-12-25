@@ -1,9 +1,12 @@
 //! The words on answer buttons: short, but never so short that two answers
 //! look alike or that an answer which outlives its question looks harmless.
-use crate::core::ask::{Choice, Press, without_hint};
-
-/// Average width of a character of button text, as a part of its size.
-const ADVANCE: f32 = 0.57;
+use crate::{
+    core::ask::{Choice, Press, without_hint},
+    shell::{
+        measure::{self, Face},
+        style::weight,
+    },
+};
 
 /// The words up to the first comma, bracket, dash or sentence end.
 fn clause(label: &str) -> &str {
@@ -72,36 +75,58 @@ pub(super) fn key(choice: &Choice) -> Option<&str> {
     (choice.press == Press::Key).then_some(choice.key.as_str())
 }
 
-/// Estimated width of `text` at `size` points; wide characters are as wide
-/// as the text is high.
+/// The width of `text` on a button at `size` points.
 pub(super) fn width(text: &str, size: f32) -> f32 {
-    let of = |c: char| if c.is_ascii() { ADVANCE } else { 1.0 };
-    text.chars().map(of).sum::<f32>() * size
+    measure::width(text, size, Face::Words(weight::MEDIUM))
+}
+
+/// Button text as it breaks into rows.
+struct Label {
+    /// The widths of its words, and of the space between two.
+    words: Vec<f32>,
+    space: f32,
+    /// Japanese breaks anywhere: the width of all of it.
+    whole: Option<f32>,
+}
+
+impl Label {
+    fn new(text: &str, size: f32) -> Self {
+        let whole = (!text.is_ascii()).then(|| width(text, size));
+        let words = text.split(' ').filter(|_| whole.is_none());
+        Self {
+            words: words.map(|word| width(word, size)).collect(),
+            space: width("a a", size) - 2. * width("a", size),
+            whole,
+        }
+    }
+
+    /// The rows it needs in `room` points.
+    fn rows(&self, room: f32) -> usize {
+        if let Some(whole) = self.whole {
+            // A little more, for the ends that wrapping leaves free.
+            return (whole * 1.08 / room.max(1.)).ceil() as usize;
+        }
+        // A word wider than the button would be broken.
+        if self.words.iter().any(|word| *word > room) {
+            return usize::MAX;
+        }
+        let mut rows = 1;
+        let mut used = 0.;
+        for word in &self.words {
+            if used > 0. && used + self.space + word > room {
+                rows += 1;
+                used = *word;
+            } else {
+                used += word + if used > 0. { self.space } else { 0. };
+            }
+        }
+        rows
+    }
 }
 
 /// The rows of text a button of `room` points needs for `text`.
 pub(super) fn rows(text: &str, size: f32, room: f32) -> usize {
-    let longest = text.split(' ').map(|word| width(word, size));
-    // A word wider than the button would be broken.
-    if text.is_ascii() && longest.fold(0., f32::max) > room {
-        return usize::MAX;
-    }
-    if !text.is_ascii() {
-        // Japanese breaks anywhere.
-        return lines(text, size, room);
-    }
-    let mut rows = 1;
-    let mut used = 0.;
-    for word in text.split(' ') {
-        let word = width(word, size);
-        if used > 0. && used + size * ADVANCE + word > room {
-            rows += 1;
-            used = word;
-        } else {
-            used += word + if used > 0. { size * ADVANCE } else { 0. };
-        }
-    }
-    rows
+    Label::new(text, size).rows(room)
 }
 
 /// The widths of buttons beside each other in `room` points, each at most
@@ -114,10 +139,11 @@ pub(super) fn widths(
     first: bool,
 ) -> Option<Vec<f32>> {
     const STEP: f32 = 4.;
-    let fits = |index: usize, width: f32| {
-        let (words, around): &(String, f32) = &words[index];
-        rows(words, size, width - around)
-    };
+    let labels: Vec<Label> = words
+        .iter()
+        .map(|(words, _)| Label::new(words, size))
+        .collect();
+    let fits = |index: usize, width: f32| labels[index].rows(width - words[index].1);
     let mut widths = vec![super::buttons::BUTTON; words.len()];
     let mut spare = room - widths.iter().sum::<f32>();
     while spare >= STEP {
@@ -140,12 +166,6 @@ pub(super) fn widths(
         widths.iter_mut().for_each(|width| *width += share);
     }
     Some(widths)
-}
-
-/// The rows of running text `room` points wide, which breaks where it must.
-/// A little more than its width, for the ends that wrapping leaves free.
-pub(super) fn lines(text: &str, size: f32, room: f32) -> usize {
-    (width(text, size) * 1.08 / room.max(1.)).ceil() as usize
 }
 
 /// Whether the choices are one yes and one no with something between: then

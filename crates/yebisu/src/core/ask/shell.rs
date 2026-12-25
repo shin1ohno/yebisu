@@ -1,0 +1,277 @@
+//! A command line as the simple commands it consists of, for the list of
+//! risks. It follows a shell where that decides what is a command: quotes,
+//! comments, substitutions and the text of a here-document. What a shell
+//! would refuse is read as if its quotes were letters, so that nothing
+//! behind an apostrophe goes unread.
+
+use super::parse::columns;
+
+/// The rows of a command as one text: `ended` between two of which the first
+/// may have ended there, and `broken` where the next word had no room.
+pub(super) fn join(rows: &[String], broken: &str, ended: &str) -> String {
+    let room = rows
+        .iter()
+        .map(|row| columns(row))
+        .max()
+        .unwrap_or_default();
+    let mut text = rows.first().cloned().unwrap_or_default();
+    for pair in rows.windows(2) {
+        // A program puts a word into the next row only when it does not fit.
+        let word = pair[1].split_whitespace().next().unwrap_or_default();
+        let fits = columns(&pair[0]) + 1 + columns(word) <= room;
+        // No command begins with these.
+        let goes_on = pair[1].starts_with(['>', '<', '|', '&']);
+        text.push_str(match fits {
+            true => ended,
+            false if goes_on => " ",
+            false => broken,
+        });
+        text.push_str(&pair[1]);
+    }
+    text
+}
+
+/// A word, and whether quotes held more than one word together.
+#[derive(Debug, PartialEq)]
+pub(super) struct Word {
+    pub(super) text: String,
+    pub(super) phrase: bool,
+}
+
+/// One program with its words.
+#[derive(Debug, Default, PartialEq)]
+pub(super) struct Simple {
+    pub(super) words: Vec<Word>,
+    /// The sign it ends with: `|` hands what it writes to the next one.
+    pub(super) end: char,
+    /// The here-document it reads.
+    pub(super) fed: String,
+}
+
+#[derive(Default)]
+struct Reader {
+    text: Vec<char>,
+    at: usize,
+    word: String,
+    /// Quotes stood in the word.
+    quoted: bool,
+    words: Vec<Word>,
+    all: Vec<Simple>,
+    /// The words that end the here-documents of this row, and the place of
+    /// the command each is for.
+    documents: Vec<(String, usize)>,
+}
+
+/// The commands of `line`; those in a substitution stand before the one they
+/// are a part of.
+pub(super) fn commands(line: &str) -> Vec<Simple> {
+    let mut reader = Reader {
+        text: line.chars().collect(),
+        ..Reader::default()
+    };
+    while let Some(c) = reader.next() {
+        reader.take(c);
+    }
+    reader.end_command('\n');
+    reader.all
+}
+
+impl Reader {
+    fn next(&mut self) -> Option<char> {
+        let c = self.text.get(self.at).copied();
+        self.at += usize::from(c.is_some());
+        c
+    }
+
+    fn peek(&self) -> Option<char> {
+        self.text.get(self.at).copied()
+    }
+
+    fn take(&mut self, c: char) {
+        match (c, self.peek()) {
+            ('\\', Some(next)) => {
+                self.at += 1;
+                // A line that goes on below.
+                if next != '\n' {
+                    self.word.push(next);
+                }
+            }
+            ('\'', _) => match self.find('\'') {
+                Some(end) => {
+                    self.quoted = true;
+                    self.word.extend(&self.text[self.at..end]);
+                    self.at = end + 1;
+                }
+                None => self.word.push(c),
+            },
+            ('"', _) => self.double(),
+            ('`', _) => match self.find('`') {
+                Some(end) => self.inner(end),
+                None => self.end_command(c),
+            },
+            ('$' | '<' | '>', Some('(')) => match self.closing(self.at) {
+                Some(end) => {
+                    self.word.push(c);
+                    self.word.push('(');
+                    self.at += 1;
+                    self.inner(end);
+                }
+                None => self.word.push(c),
+            },
+            // `${name}`
+            ('$', Some('{')) => match self.find('}') {
+                Some(end) => {
+                    self.word.push(c);
+                    self.word.extend(&self.text[self.at..=end]);
+                    self.at = end + 1;
+                }
+                None => self.word.push(c),
+            },
+            ('#', _) if self.word.is_empty() && !self.quoted => {
+                self.at = self.find('\n').unwrap_or(self.text.len());
+            }
+            ('<', Some('<')) => self.document(),
+            // `2>&1` and `&> log` are no ends.
+            ('&', next) if next == Some('>') || self.word.ends_with('>') => self.word.push(c),
+            ('\n', _) => {
+                self.end_command(c);
+                self.read_documents();
+            }
+            ('{' | '}', _) if self.word.is_empty() => self.end_command(c),
+            (';' | '|' | '&' | '(' | ')', _) => self.end_command(c),
+            _ if c.is_whitespace() => self.end_word(),
+            _ => self.word.push(c),
+        }
+    }
+
+    /// The next place of `wanted`.
+    fn find(&self, wanted: char) -> Option<usize> {
+        (self.at..self.text.len()).find(|at| self.text[*at] == wanted)
+    }
+
+    /// The bracket that closes the one at `open`.
+    fn closing(&self, open: usize) -> Option<usize> {
+        let mut depth = 0_usize;
+        let mut quote = None;
+        let mut at = open;
+        while let Some(c) = self.text.get(at) {
+            match (quote, c) {
+                (Some('"') | None, '\\') => at += 1,
+                (Some(mark), c) if mark == *c => quote = None,
+                (Some(_), _) => {}
+                (None, '\'' | '"') => quote = Some(*c),
+                (None, '(') => depth += 1,
+                (None, ')') if depth <= 1 => return Some(at),
+                (None, ')') => depth -= 1,
+                _ => {}
+            }
+            at += 1;
+        }
+        None
+    }
+
+    /// Reads a substitution that goes up to `end` and keeps its text.
+    fn inner(&mut self, end: usize) {
+        let text: String = self.text[self.at..end].iter().collect();
+        self.all.extend(commands(&text));
+        self.word.push_str(&text);
+        self.word.push(self.text[end]);
+        self.at = end + 1;
+    }
+
+    /// Text in double quotes: a backslash takes the next sign as it is, and a
+    /// substitution is a command there too.
+    fn double(&mut self) {
+        let (start, before, found) = (self.at, self.word.len(), self.all.len());
+        self.quoted = true;
+        while let Some(c) = self.next() {
+            match (c, self.peek()) {
+                ('"', _) => return,
+                ('\\', Some(next)) => {
+                    self.at += 1;
+                    if next != '\n' {
+                        self.word.push(next);
+                    }
+                }
+                ('$', Some('(')) if let Some(end) = self.closing(self.at) => {
+                    self.word.push_str("$(");
+                    self.at += 1;
+                    self.inner(end);
+                }
+                ('`', _) if let Some(end) = self.find('`') => {
+                    self.word.push(c);
+                    self.inner(end);
+                }
+                _ => self.word.push(c),
+            }
+        }
+        // Nothing closes them.
+        self.at = start;
+        self.word.truncate(before);
+        self.word.push('"');
+        self.all.truncate(found);
+        self.quoted = false;
+    }
+
+    /// `<<'EOF'`: the rows below are text up to that word. `<<<` is not one.
+    fn document(&mut self) {
+        self.at += 1;
+        if self.peek() == Some('<') {
+            self.at += 1;
+            return self.end_word();
+        }
+        self.end_word();
+        let row = &self.text[self.at..];
+        let row = &row[..row.iter().position(|c| *c == '\n').unwrap_or(row.len())];
+        let start = row.iter().take_while(|c| matches!(c, '-' | ' ')).count();
+        let ends = |c: &char| c.is_whitespace() || matches!(c, ';' | '|' | '&' | ')' | '<' | '>');
+        let length = row[start..].iter().take_while(|c| !ends(c)).count();
+        let name: String = row[start..start + length].iter().collect();
+        let name = name.replace(['\'', '"', '\\'], "");
+        self.at += start + length;
+        if !name.is_empty() {
+            self.documents.push((name, self.all.len()));
+        }
+    }
+
+    /// Below a row with here-documents: their text, when its end is there.
+    fn read_documents(&mut self) {
+        for (name, command) in std::mem::take(&mut self.documents) {
+            let rest: String = self.text[self.at..].iter().collect();
+            let mut length = 0;
+            let mut rows = rest.split_inclusive('\n');
+            let ends = rows.any(|row| {
+                length += row.chars().count();
+                row.trim() == name
+            });
+            if let Some(command) = self.all.get_mut(command).filter(|_| ends) {
+                let end = self.at + length;
+                command.fed.extend(&self.text[self.at..end]);
+                self.at = end;
+            }
+        }
+    }
+
+    fn end_word(&mut self) {
+        let text = std::mem::take(&mut self.word);
+        let phrase = std::mem::take(&mut self.quoted) && text.contains(char::is_whitespace);
+        if !text.is_empty() {
+            self.words.push(Word { text, phrase });
+        }
+    }
+
+    fn end_command(&mut self, end: char) {
+        self.end_word();
+        if !self.words.is_empty() {
+            self.all.push(Simple {
+                words: std::mem::take(&mut self.words),
+                end,
+                fed: String::new(),
+            });
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "shell_tests.rs"]
+mod tests;

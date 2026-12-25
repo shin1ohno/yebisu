@@ -3,6 +3,7 @@
 //!
 //! The list errs on the side of marking: a mark too many costs a second look,
 //! a mark too few costs the data. No mark never means that a command is safe.
+use super::shell::{self, Simple, commands};
 
 /// What a command may do that cannot be taken back.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -33,23 +34,26 @@ impl Risk {
 }
 
 /// A program and words that follow it, in this order; `|` parts alternatives.
-/// `-f` also stands in a group such as `-xfd`; `=` at the end of a word is
-/// any value; a word without a dash must be the whole word.
+/// `-f` also stands in a group such as `-xfd`; `=` or `*` at the end of a
+/// word is any ending; `--name=value` counts as two words.
 #[rustfmt::skip]
 const COMMANDS: &[(&str, Risk)] = &[
     // keep-sorted start
     ("ansible-playbook", Deploys),
-    ("aws delete-object|delete-objects|delete-bucket|delete-table|delete-stack|delete-db-instance|terminate-instances", Deletes),
+    ("aws delete-*|terminate-*", Deletes),
     ("aws s3 rm|rb", Deletes),
     ("aws s3 sync --delete", Deletes),
     ("az delete|purge", Deletes),
     ("bq rm", Deletes),
-    ("bun publish", Publishes),
     ("cap deploy", Deploys),
     ("cargo publish|yank", Publishes),
+    ("cargo xtask deploy|publish|release", Deploys),
     ("cdk deploy|destroy", Deploys),
+    ("curl -XDELETE", Deletes),
+    ("curl -X|--request DELETE|delete", Deletes),
     ("dd of=", Deletes),
     ("diskutil erasedisk|erasevolume|partitiondisk", Deletes),
+    ("docker build|buildx --push", Publishes),
     ("docker compose down -v|--volumes", Deletes),
     ("docker container|image|network|volume rm|prune", Deletes),
     ("docker push", Publishes),
@@ -66,10 +70,14 @@ const COMMANDS: &[(&str, Risk)] = &[
     ("gcloud delete", Deletes),
     ("gcloud deploy", Deploys),
     ("gem push|yank", Publishes),
+    ("gh api -XDELETE", Deletes),
     ("gh api -X|--method delete|DELETE", Deletes),
+    ("gh gist create", Publishes),
     ("gh pr merge", Publishes),
     ("gh release create|upload|edit", Publishes),
     ("gh release|repo|issue|run|secret|variable|cache delete", Deletes),
+    ("gh repo create --public", Publishes),
+    ("gh repo edit --visibility", Publishes),
     ("gh workflow run", Deploys),
     ("git branch -D|--delete|-d", Deletes),
     ("git checkout --|.", Deletes),
@@ -79,12 +87,12 @@ const COMMANDS: &[(&str, Risk)] = &[
     ("git push --delete|-d|--mirror|--prune", Deletes),
     ("git push --force|-f|--force-with-lease", Rewrites),
     ("git push --tags|--follow-tags", Publishes),
-    ("git push main|master|production|release", Publishes),
     ("git rebase", Rewrites),
     ("git reflog expire|delete", Deletes),
     ("git reset --hard", Deletes),
     ("git restore", Deletes),
     ("git stash drop|clear", Deletes),
+    ("git switch --discard-changes|-f|--force", Deletes),
     ("git tag -d|--delete", Deletes),
     ("git update-ref -d", Deletes),
     ("git worktree remove", Deletes),
@@ -93,20 +101,18 @@ const COMMANDS: &[(&str, Risk)] = &[
     ("helm uninstall|delete", Deletes),
     ("heroku apps:destroy|pg:reset", Deletes),
     ("heroku container:release", Deploys),
-    ("just deploy|publish|release", Deploys),
-    ("kubectl apply|create|replace|patch|scale|set|rollout|edit", Deploys),
+    ("kubectl apply|create|replace|patch|scale|set|edit", Deploys),
     ("kubectl delete|drain", Deletes),
-    ("make deploy|publish|release", Deploys),
+    ("kubectl rollout restart|undo", Deploys),
     ("mkfs", Deletes),
     ("mkfs.ext4", Deletes),
     ("mongo --eval", Deletes),
     ("mysqladmin drop", Deletes),
     ("netlify deploy", Deploys),
     ("npm publish|unpublish|deprecate|dist-tag", Publishes),
-    ("npm run deploy|publish|release", Deploys),
     ("oc apply|rollout", Deploys),
     ("oc delete", Deletes),
-    ("pnpm publish|deploy", Publishes),
+    ("podman build --push", Publishes),
     ("podman push", Publishes),
     ("podman rm|rmi|prune", Deletes),
     ("prisma migrate reset", Deletes),
@@ -131,93 +137,169 @@ const COMMANDS: &[(&str, Risk)] = &[
     ("tofu destroy", Deletes),
     ("truncate", Deletes),
     ("twine upload", Publishes),
+    ("unlink", Deletes),
     ("uv publish", Publishes),
     ("vercel --prod|deploy", Deploys),
     ("wipefs", Deletes),
     ("wrangler deploy|publish", Deploys),
-    ("yarn deploy|release", Deploys),
-    ("yarn publish", Publishes),
     // keep-sorted end
 ];
 
-/// Words of a database, in any program that takes them.
-const PHRASES: &[&str] = &[
+/// Calls that delete files or data, in the code of any language.
+const CALLS: &[&str] = &[
     // keep-sorted start
-    "delete from",
-    "drop column",
-    "drop database",
-    "drop index",
-    "drop schema",
-    "drop table",
+    "delete from ",
     "dropdatabase(",
+    "os.remove(",
+    "removedirs(",
+    "rmdir(",
     "rmsync(",
     "rmtree(",
-    "truncate table",
+    "truncate table ",
+    "unlink(",
+    "unlinksync(",
+    // keep-sorted end
+];
+/// What a database can drop.
+const DROPPED: &[&str] = &[
+    // keep-sorted start
+    "collection",
+    "column",
+    "constraint",
+    "database",
+    "domain",
+    "extension",
+    "function",
+    "index",
+    "keyspace",
+    "materialized",
+    "owned",
+    "policy",
+    "procedure",
+    "publication",
+    "role",
+    "schema",
+    "sequence",
+    "server",
+    "subscription",
+    "table",
+    "tablespace",
+    "trigger",
+    "type",
+    "user",
+    "view",
     // keep-sorted end
 ];
 
 /// Programs that only print or look for the words behind them.
 const TALKERS: &[&str] = &[
     // keep-sorted start
-    "cat", "echo", "grep", "head", "less", "man", "printf", "rg", "tail",
-    "which",
+    "ack", "ag", "cat", "echo", "egrep", "fgrep", "grep", "head", "less", "man", "more", "printf",
+    "rg", "tail", "tee", "type", "which",
     // keep-sorted end
 ];
-const SHELLS: &[&str] = &[
-    "bash", "dash", "fish", "node", "python", "python3", "sh", "zsh",
+/// Programs that run what they are given.
+const SHELLS: &[&str] = &["bash", "dash", "fish", "ksh", "sh", "zsh"];
+/// The same with a language of its own, in which commands stand in quotes.
+const LANGUAGES: &[&str] = &[
+    "bun",
+    "deno",
+    "node",
+    "osascript",
+    "perl",
+    "php",
+    "pwsh",
+    "python",
+    "python3",
+    "ruby",
 ];
-
-/// A word of a command, and whether quotes held more than one word together.
-struct Word {
-    text: String,
-    phrase: bool,
-}
-
-/// The simple commands of a command line, each as its words. What stands in
-/// quotes is one word, so that a message about `rm` is no `rm`.
-fn commands(line: &str) -> Vec<(Vec<Word>, char)> {
-    let mut all = Vec::new();
-    let (mut words, mut word) = (Vec::new(), String::new());
-    let (mut quote, mut quoted) = (None, false);
-    let mut chars = line.chars().peekable();
-    while let Some(c) = chars.next() {
-        match (quote, c) {
-            (Some(open), c) if c == open => quote = None,
-            (Some(_), c) => word.push(c),
-            (None, '\'' | '"') => (quote, quoted) = (Some(c), true),
-            // A line that goes on below.
-            (None, '\\') => {
-                if let Some(next) = chars.next().filter(|next| *next != '\n') {
-                    word.push(next);
-                }
-            }
-            (None, c) => {
-                let ends = matches!(c, '\n' | ';' | '|' | '&' | '(' | ')' | '`' | '{' | '}');
-                if !(ends || c.is_whitespace()) {
-                    word.push(c);
-                    continue;
-                }
-                if !word.is_empty() {
-                    let phrase = quoted && word.contains(char::is_whitespace);
-                    let text = std::mem::take(&mut word);
-                    words.push(Word { text, phrase });
-                }
-                quoted = false;
-                if ends && !words.is_empty() {
-                    all.push((std::mem::take(&mut words), c));
-                }
-            }
-        }
-    }
-    if !word.is_empty() {
-        let phrase = quoted && word.contains(char::is_whitespace);
-        words.push(Word { text: word, phrase });
-    }
-    if !words.is_empty() {
-        all.push((words, '\n'));
-    }
-    all
-}
+/// Words of a shell that run a file or a text in the shell itself.
+const RUNS_HERE: &[&str] = &[".", "eval", "source"];
+const DATABASES: &[&str] = &[
+    // keep-sorted start
+    "clickhouse-client",
+    "cockroach",
+    "duckdb",
+    "mariadb",
+    "mongosh",
+    "mysql",
+    "psql",
+    "snowsql",
+    "sqlcmd",
+    "sqlite3",
+    // keep-sorted end
+];
+/// Programs that run a task by the name a project gave it.
+const RUNNERS: &[&str] = &[
+    // keep-sorted start
+    "bun",
+    "bundle",
+    "bunx",
+    "changeset",
+    "composer",
+    "deno",
+    "flit",
+    "goreleaser",
+    "gradle",
+    "gradlew",
+    "hatch",
+    "invoke",
+    "just",
+    "lerna",
+    "make",
+    "mise",
+    "mvn",
+    "mvnw",
+    "npm",
+    "npx",
+    "nx",
+    "pdm",
+    "pnpm",
+    "pnpx",
+    "poe",
+    "poetry",
+    "rake",
+    "sbt",
+    "task",
+    "tox",
+    "turbo",
+    "uv",
+    "uvx",
+    "yarn",
+    // keep-sorted end
+];
+/// What those do with the name of a package and not of a task.
+const NOT_TASKS: &[&str] = &[
+    // keep-sorted start
+    "add",
+    "ci",
+    "explain",
+    "i",
+    "info",
+    "install",
+    "link",
+    "list",
+    "ls",
+    "outdated",
+    "pip",
+    "remove",
+    "show",
+    "test",
+    "uninstall",
+    "up",
+    "update",
+    "upgrade",
+    "view",
+    "why",
+    // keep-sorted end
+];
+/// Words in front of a program.
+const WRAPPERS: &[&str] = &[
+    // keep-sorted start
+    "!", "command", "do", "doas", "else", "env", "exec", "if", "nice", "nohup", "setsid", "sudo",
+    "then", "time", "timeout", "while", "xargs",
+    // keep-sorted end
+];
 
 /// The name of a program without its folder.
 fn program(word: &str) -> &str {
@@ -225,19 +307,15 @@ fn program(word: &str) -> &str {
 }
 
 fn stands(wanted: &str, word: &str) -> bool {
-    if let Some(name) = wanted.strip_suffix('=') {
-        return word
-            .split_once('=')
-            .is_some_and(|(before, _)| before == name);
+    if let Some(start) = wanted.strip_suffix(['=', '*']) {
+        let rest = word.strip_prefix(start);
+        return rest.is_some_and(|rest| wanted.ends_with('*') || rest.starts_with('='));
     }
     let group = |text: &str| {
         let letters = text.strip_prefix('-').filter(|rest| !rest.starts_with('-'));
         letters.map(str::to_owned)
     };
     word == wanted
-        || word
-            .split_once('=')
-            .is_some_and(|(name, _)| name.starts_with("--") && name == wanted)
         || match (group(wanted), group(word)) {
             (Some(letter), Some(all)) => letter.len() == 1 && all.contains(&letter),
             _ => false,
@@ -251,11 +329,12 @@ fn matches(pattern: &str, words: &[&str]) -> bool {
     let Some(name) = wanted.next() else {
         return false;
     };
-    let Some(at) = words.iter().position(|word| program(word) == name) else {
-        return false;
+    let after = |at: usize| {
+        let mut rest = words[at + 1..].iter();
+        let mut wanted = wanted.clone();
+        wanted.all(|any| rest.any(|word| any.split('|').any(|one| stands(one, word))))
     };
-    let mut rest = words[at + 1..].iter();
-    wanted.all(|any| rest.any(|word| any.split('|').any(|one| stands(one, word))))
+    (0..words.len()).any(|at| program(words[at]) == name && after(at))
 }
 
 /// What a push does by the way it names its branches: `+main`, `:old` and
@@ -265,73 +344,269 @@ fn pushes(words: &[&str]) -> Option<Risk> {
         .windows(2)
         .position(|pair| program(pair[0]) == "git" && pair[1] == "push")?;
     let names = words[at + 2..].iter().filter(|word| !word.starts_with('-'));
-    let of = |name: &&str| match name.rsplit_once(':') {
-        _ if name.starts_with('+') => Some(Rewrites),
-        Some(("", _)) => Some(Deletes),
-        Some((_, "main" | "master" | "production" | "release")) => Some(Publishes),
-        _ => None,
+    let of = |name: &&str| {
+        let (from, to) = name.rsplit_once(':').unwrap_or(("HEAD", name));
+        match to.strip_prefix("refs/heads/").unwrap_or(to) {
+            _ if name.starts_with('+') => Some(Rewrites),
+            _ if from.is_empty() => Some(Deletes),
+            "main" | "master" | "production" | "release" => Some(Publishes),
+            _ => None,
+        }
     };
     names.filter_map(of).max()
 }
 
+/// What the name of a script or a task tells: `deploy-prod.sh`, `db:reset`.
+fn told_by_name(name: &str) -> Option<Risk> {
+    let name = program(name).to_lowercase();
+    let parts: Vec<&str> = name.split([':', '-', '_', '.']).collect();
+    let has = |words: &[&str]| parts.iter().any(|part| words.contains(part));
+    let starts = |start: &str| parts.iter().any(|part| part.starts_with(start));
+    if has(&[
+        "check", "diff", "dry", "lint", "logs", "plan", "status", "test", "tests",
+    ]) {
+        return None;
+    }
+    let data = has(&["data", "database", "db"]);
+    if has(&["destroy", "nuke", "teardown", "wipe"])
+        || data && has(&["clear", "drop", "fresh", "purge", "reset", "truncate"])
+    {
+        Some(Deletes)
+    } else if starts("deploy") {
+        Some(Deploys)
+    } else if starts("publish") || has(&["release"]) && !has(&["build", "notes"]) {
+        Some(Publishes)
+    } else {
+        None
+    }
+}
+
+/// Whether a text for a database, or code, deletes data.
+fn deletes_data(text: &str, database: bool) -> bool {
+    let line = text.to_lowercase();
+    let line = line.split_whitespace().collect::<Vec<_>>().join(" ");
+    let sign = |c: char| !(c.is_alphanumeric() || c == '_');
+    let words: Vec<&str> = line.split(sign).filter(|word| !word.is_empty()).collect();
+    let drops = |pair: &[&str]| {
+        pair[0] == "drop" && DROPPED.contains(&pair[1]) || database && pair[0] == "truncate"
+    };
+    let alters = words.windows(2).position(|pair| pair == ["alter", "table"]);
+    CALLS.iter().any(|call| line.contains(call))
+        || words.windows(2).any(drops)
+        || alters.is_some_and(|at| words[at..].contains(&"drop"))
+}
+
 /// The worst that the command of these rows may do. A row ends where the
-/// command does, or where the terminal had no room for the next word.
+/// command does, or where the terminal had no room for the next word: all
+/// that can be meant is looked at.
 pub(super) fn of_rows(rows: &[String]) -> Option<Risk> {
-    of(&rows.join("\n")).max(of(&rows.join(" ")))
+    let read = |broken: &str| of(&shell::join(rows, broken, "\n"));
+    [read("\n"), read(" "), read("")]
+        .into_iter()
+        .max()
+        .flatten()
+}
+
+/// What the commands before a command hand on to it.
+#[derive(Default)]
+struct Flow {
+    /// A download comes through the pipe.
+    fetched: bool,
+    /// Printed words come through the pipe.
+    said: String,
+    /// The files that downloads were written to.
+    files: Vec<String>,
 }
 
 /// The worst that `command` may do, by the lists above.
 fn of(command: &str) -> Option<Risk> {
-    let line = command.to_lowercase();
-    let line = line.split_whitespace().collect::<Vec<_>>().join(" ");
-    let mut worst = PHRASES
+    let mut flow = Flow::default();
+    let commands = commands(command);
+    let risks = commands.iter().map(|command| of_one(command, &mut flow));
+    risks.max().flatten()
+}
+
+fn of_one(command: &Simple, flow: &mut Flow) -> Option<Risk> {
+    let given: Vec<&str> = command
+        .words
         .iter()
-        .any(|words| line.contains(words))
-        .then_some(Deletes);
-    let (mut fetched, mut opened) = (false, false);
-    for (words, end) in commands(command) {
-        let Some(first) = words.first().map(|word| program(&word.text)) else {
-            continue;
-        };
-        if TALKERS.contains(&first) {
-            fetched = false;
-            continue;
-        }
-        let plain: Vec<&str> = words.iter().map(|word| word.text.as_str()).collect();
-        let found = COMMANDS
-            .iter()
-            .filter(|(pattern, _)| matches(pattern, &plain));
-        worst = worst
-            .max(found.map(|(_, risk)| *risk).max())
-            .max(pushes(&plain));
-        let name = first.split('.').next().unwrap_or(first);
-        if matches!(name, "deploy" | "publish" | "release") {
-            worst = worst.max(Some(Deploys));
-        }
-        let runs = plain.iter().any(|word| SHELLS.contains(&program(word)));
-        let fetches = matches!(first, "curl" | "wget");
-        // `curl … | sh`, `bash <(curl …)` and `sh -c "$(curl …)"`.
-        let holds = |word: &&str| {
-            ["$(curl", "$(wget", "`curl", "`wget"]
-                .iter()
-                .any(|start| word.contains(start))
-        };
-        if fetched && runs || fetches && opened || runs && plain.iter().any(holds) {
-            worst = worst.max(Some(RunsDownload));
-        }
-        opened = runs && end == '(';
-        // A command in quotes: `sh -c 'npm ci && npm publish'`.
-        let inner = runs
-            || plain
-                .iter()
-                .any(|word| matches!(program(word), "eval" | "ssh" | "su"));
-        for word in words.iter().filter(|word| word.phrase && inner) {
-            worst = worst.max(of(&word.text));
-        }
-        fetched =
-            matches!(first, "curl" | "wget") && matches!(end, '|' | ')') || fetched && end == '|';
+        .map(|word| word.text.as_str())
+        .collect();
+    let set = |word: &str| {
+        word.split_once('=')
+            .is_some_and(|(name, _)| !name.contains('-'))
+    };
+    let skipped = |word: &&&str| {
+        WRAPPERS.contains(*word)
+            || word.starts_with('-')
+            || set(word)
+            || word.parse::<u32>().is_ok()
+    };
+    let at = given.iter().take_while(skipped).count();
+    let head = given.get(at).map_or("", |word| program(word));
+    let piped = command.end == '|';
+    let (fetched, said) = (flow.fetched, std::mem::take(&mut flow.said));
+    let has = |any: &[&str]| given.iter().any(|word| any.contains(&program(word)));
+    let fetches = matches!(head, "curl" | "wget");
+    flow.fetched = piped && (fetched || fetches);
+    let mut found = Vec::new();
+    if empties(&given[at..]) {
+        found.push(Deletes);
     }
-    worst
+    if TALKERS.contains(&head) {
+        if piped {
+            flow.said = format!("{said}\n{}\n{}", given[at + 1..].join(" "), command.fed);
+        }
+        found.extend(of_text(&command.fed));
+        return found.into_iter().max();
+    }
+    // `--name=value` is the name and the value.
+    let mut words = Vec::new();
+    for word in &given {
+        match word.split_once('=').filter(|_| word.starts_with("--")) {
+            Some((name, value)) => words.extend([name, value]),
+            None => words.push(word),
+        }
+    }
+    let listed = COMMANDS
+        .iter()
+        .filter(|(pattern, _)| matches(pattern, &words));
+    found.extend(listed.map(|(_, risk)| *risk));
+    found.extend(pushes(&given));
+
+    let shell = has(SHELLS);
+    let runs = shell || has(LANGUAGES);
+    let database = has(DATABASES);
+    // The words behind a program that runs scripts or tasks, and what stands
+    // where a program does.
+    let mut names: Vec<&str> = given.get(at).copied().into_iter().collect();
+    let first = given
+        .iter()
+        .skip(at + 1)
+        .find(|word| !word.starts_with('-'));
+    let tasks = has(RUNNERS) && !first.is_some_and(|word| NOT_TASKS.contains(word));
+    if tasks || runs || head == "ssh" || RUNS_HERE.contains(&head) {
+        let plain = command
+            .words
+            .iter()
+            .skip(at + 1)
+            .filter(|word| !word.phrase);
+        names.extend(
+            plain
+                .map(|word| word.text.as_str())
+                .filter(|word| !word.starts_with('-')),
+        );
+    }
+    found.extend(names.iter().filter_map(|name| told_by_name(name)));
+
+    // `curl … | sh`, `bash <(curl …)`, `eval "$(curl …)"`, and a file that
+    // was fetched before.
+    let here = runs || RUNS_HERE.contains(&head);
+    let inside = |word: &&str| {
+        ["(curl ", "(wget ", "`curl ", "`wget "]
+            .iter()
+            .any(|start| word.contains(start))
+    };
+    let known = |word: &&str| flow.files.iter().any(|file| program(word) == file);
+    if here && (fetched || given.iter().any(inside)) || names.iter().any(known) {
+        found.push(RunsDownload);
+    }
+    if fetches {
+        flow.files.extend(written(&given));
+    }
+
+    // A command or code in quotes: `sh -c 'npm ci && npm publish'`.
+    if here || matches!(head, "doas" | "ssh" | "su") || has(&["ssh", "su"]) {
+        for word in command.words.iter().filter(|word| word.phrase) {
+            found.extend(of(&word.text));
+            if has(LANGUAGES) {
+                let code = commands(&word.text);
+                let words = code.iter().flat_map(|command| &command.words);
+                let quoted = words.filter(|word| word.phrase);
+                found.extend(quoted.filter_map(|word| of(&word.text)));
+            }
+        }
+    }
+    let received = format!("{said}\n{}", command.fed);
+    found.extend(match here || head == "ssh" {
+        true => of(&received),
+        false => of_text(&command.fed),
+    });
+    // What a commit or a pull request is called deletes nothing.
+    let message = head == "gh" || head == "git" && has(&["commit", "tag"]);
+    let text = format!("{}\n{received}", given.join(" "));
+    if !message && deletes_data(&text, database) {
+        found.push(Deletes);
+    }
+    found.into_iter().max()
+}
+
+/// Text that is written somewhere: only what stands at the beginning of a
+/// row there can be a command.
+fn of_text(text: &str) -> Option<Risk> {
+    let leads = |row: &str| {
+        let commands = commands(row);
+        let words: Vec<&str> = commands
+            .first()?
+            .words
+            .iter()
+            .map(|word| word.text.as_str())
+            .collect();
+        let at = words
+            .iter()
+            .take_while(|word| WRAPPERS.contains(word))
+            .count();
+        let name = program(words.get(at)?);
+        let mine = |(pattern, _): &&(&str, Risk)| {
+            pattern.split(' ').next() == Some(name) && matches(pattern, &words)
+        };
+        let found = COMMANDS.iter().filter(mine).map(|(_, risk)| *risk).max();
+        found.max(pushes(&words))
+    };
+    text.lines().filter_map(leads).max()
+}
+
+/// `> file` with nothing to write there, `cat /dev/null > file`.
+fn empties(words: &[&str]) -> bool {
+    let into = |word: &str| {
+        let word = word.trim_start_matches(':');
+        word.starts_with('>') && !word.starts_with(">>") && !word.starts_with(">(")
+    };
+    let thrown = words.last().is_some_and(|word| word.ends_with("/dev/null"));
+    match words {
+        ["cp", "/dev/null", ..] => true,
+        [first, ..] if into(first) => !thrown,
+        [":" | "true", rest @ ..] | ["cat", "/dev/null", rest @ ..] => {
+            !thrown && rest.iter().any(|word| into(word))
+        }
+        _ => false,
+    }
+}
+
+/// The names of the files that a download is written to.
+fn written(words: &[&str]) -> Vec<String> {
+    let mut files = Vec::new();
+    for (index, word) in words.iter().enumerate() {
+        let next = words.get(index + 1).copied().unwrap_or_default();
+        let letters = word.strip_prefix('-').filter(|word| !word.starts_with('-'));
+        if letters.is_some_and(|all| all.ends_with(['o', 'O']) || all.contains('O'))
+            || matches!(*word, "--output" | "--output-document" | ">")
+        {
+            files.push(program(next).to_owned());
+        }
+        if let Some(file) = word
+            .strip_prefix("--output=")
+            .or_else(|| word.strip_prefix('>'))
+        {
+            files.push(program(file).to_owned());
+        }
+        // `curl -O` and `wget` name it as the address does.
+        if word.contains("://") {
+            files.push(program(word).to_owned());
+        }
+    }
+    files.retain(|file| !file.is_empty() && file != "-");
+    files
 }
 
 #[cfg(test)]

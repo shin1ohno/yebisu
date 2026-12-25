@@ -9,7 +9,7 @@ use crate::{
         design::{self, Card, Design, Inbox, OnScreen, QuestionForm},
         key_band::bar::Placement,
         style::{color, metric, text, weight},
-        text_size::TextPoints as _,
+        text_size::{TextPoints as _, drawn},
     },
 };
 use gpui::{
@@ -17,7 +17,10 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
     rgb,
 };
-use std::time::Instant;
+use std::{
+    hash::{DefaultHasher, Hash as _, Hasher as _},
+    time::Instant,
+};
 
 /// The widest card over the terminal column.
 const CARD_WIDTH: f32 = 720.;
@@ -289,6 +292,7 @@ impl Smoke {
     ) -> Option<AnyElement> {
         let mut design = design::current();
         if design.inbox != Inbox::Dock || self.inbox_covers_terminal() {
+            self.shell.attention.reads_nothing();
             return None;
         }
         let mut cards = self.listed_cards();
@@ -336,15 +340,38 @@ impl Smoke {
         let card = cards.get(next.unwrap_or(0))?;
         let gap = metric::INLINE_GAP;
         let id = card.id().clone();
-        let folds = self.dock_folds(&design, room) && !self.shell.attention.expanded.contains(&id);
+        let expanded = self.shell.attention.expanded.contains(&id);
+        let folds = self.dock_folds(&design, room) && !expanded;
         if folds {
             design.card = Card::OneLine;
         }
         // The count and "Later" stand beside the card where there is room.
         let sides = design.question_form == QuestionForm::Facts && width >= DOCK_SIDES;
-        let room = width - 2. * gap - if sides { 2. * (SIDE + gap) } else { 0. };
-        let width = room.min(CARD_WIDTH);
-        let drawn = self.draw_cards_as(&design, std::slice::from_ref(card), width, cx);
+        let height = match folds {
+            true => metric::TOUCH + 3. * gap,
+            false => dock_height(&design, sides),
+        };
+        // Whoever asked for all of a question gets the terminal's room for it.
+        let most = match expanded {
+            true => room,
+            false => (height * DOCK_RISE).min(room),
+        };
+        let most = most.max(height);
+        let beside = if sides { 2. * (SIDE + gap) } else { 0. };
+        let width = (width - 2. * gap - beside).min(CARD_WIDTH);
+        if folds || design.card != Card::Full && !expanded {
+            self.shell.attention.reads_nothing();
+        } else {
+            let mut print = DefaultHasher::new();
+            let sizes = [width, most, f32::from(drawn(1000.))].map(f32::to_bits);
+            (card.print(expanded), sizes).hash(&mut print);
+            let reading = self.shell.attention.reads(&id, print.finish());
+            if !reading.is_read && !reading.is_long {
+                // The next frame knows how much of it this one shows.
+                window.request_animation_frame();
+            }
+        }
+        let cards = self.draw_cards_as(&design, std::slice::from_ref(card), width, cx);
         let later = div()
             .id("attention-later")
             .debug_selector(|| "attention-later".into())
@@ -363,10 +390,6 @@ impl Smoke {
                 this.shell.attention.put_last(&id);
                 cx.notify();
             }));
-        let height = match folds {
-            true => metric::TOUCH + 3. * gap,
-            false => dock_height(&design, sides),
-        };
         let row = div()
             .flex()
             .flex_none()
@@ -405,7 +428,7 @@ impl Smoke {
             .flex_col()
             .w_full()
             .min_h(px(height))
-            .max_h(px(height * DOCK_RISE))
+            .max_h(px(most))
             .px(px(gap))
             .pb(px(gap))
             .bg(rgb(color::SURFACE))
@@ -424,8 +447,7 @@ impl Smoke {
                     .flex_col()
                     .items_center()
                     .justify_end()
-                    .overflow_y_scroll()
-                    .children(drawn),
+                    .children(cards),
             )
             .children(aside)
             .child(view::finger_layer(cx));

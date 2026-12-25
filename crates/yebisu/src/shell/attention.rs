@@ -210,7 +210,8 @@ impl Smoke {
             .attention
             .chosen(id)
             .is_some_and(|chosen| chosen.held.is_some() || (chosen.failed.is_none() && !back));
-        if answered || !self.shell.attention.stands(id, guard, now) {
+        let attention = &self.shell.attention;
+        if answered || !attention.stands(id, guard, now) || attention.reads_on(id) {
             return;
         }
         let undo = Duration::from_millis(design.undo_ms);

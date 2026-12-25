@@ -1,5 +1,6 @@
 //! `prompts/claude-*` are screens Claude Code 2.1.358 drew for commands of
-//! ours; the others follow the sources of Codex and Gemini CLI.
+//! ours, `prompts/codex-*` those of Codex 0.180.0 (`codex-network` follows
+//! its sources), and `prompts/gemini-*` follow the sources of Gemini CLI.
 use super::{super::parse_screen, *};
 
 fn read(screen: &str) -> Ask {
@@ -96,7 +97,9 @@ fn a_change_to_a_file_is_its_path_and_its_rows() {
     assert_eq!(edit.notes, rows.map(change));
 
     let edit = facts(include_str!("prompts/codex-edit.txt"));
-    assert_eq!(edit.subject, ["src/session.rs", "src/session_tests.rs"]);
+    let long = "/home/own/src/another/quite/long/name/of/a/folder/that/goes/on/and/on/and/on";
+    let end = "/until/it/breaks/a-second-new-file.rs";
+    assert_eq!(edit.subject, ["/home/own/src/a-new-file.rs", long, end]);
     assert_eq!(edit.notes, []);
 }
 
@@ -147,9 +150,154 @@ fn codex_and_gemini_commands_are_read_from_their_own_layouts() {
 
 #[test]
 fn a_program_that_hides_a_part_of_its_question_is_not_read() {
-    let ask = read(include_str!("prompts/gemini-hidden.txt"));
-    assert_eq!(ask.choices.len(), 3);
+    for screen in [
+        include_str!("prompts/gemini-hidden.txt"),
+        include_str!("prompts/codex-low.txt"),
+    ] {
+        let ask = read(screen);
+        assert_eq!(ask.choices.len(), 3);
+        assert!(ask.hidden, "{screen}");
+        assert_eq!(ask.facts(), None);
+    }
+}
+
+const RUN: &str = "Would you like to run the following command?";
+
+#[test]
+fn every_row_of_a_codex_command_is_shown() {
+    let bullets = facts(include_str!("prompts/codex-bullets.txt"));
+    let command = [
+        "rm -rf dist && git commit -am 'Release 2.0",
+        "• faster start",
+        "• fewer errors'",
+    ];
+    assert_eq!(bullets.subject, command);
+    let rule = facts(include_str!("prompts/codex-rule.txt"));
+    let command = [
+        "git clean -fdx",
+        "cat > README.md <<'E'",
+        "Title",
+        "─────",
+        "Words",
+        "E",
+    ];
+    assert_eq!(rule.subject, command);
+    let rows = [
+        ">",
+        ">>",
+        "───",
+        "│ x │",
+        "indented",
+        "? for shortcuts",
+        "E",
+        "continue",
+    ];
+    let first = "cat > a.md <<'E'";
+    let last = "git clean -fdx";
+    let all = [&[first][..], &rows, &[last]].concat();
+    assert_eq!(facts(include_str!("prompts/codex-rows.txt")).subject, all);
+    assert_eq!(facts(include_str!("prompts/claude-rows.txt")).subject, all);
+    let wide = facts(include_str!("prompts/codex-wide.txt"));
+    assert_eq!(wide.subject.len(), 4);
+    assert!(wide.subject[3].ends_with("&& rm -rf dist"));
+}
+
+#[test]
+fn a_command_that_holds_the_title_of_its_program_is_shown_whole() {
+    let ask = read(include_str!("prompts/codex-title.txt"));
     assert_eq!(ask.facts(), None);
+    let push = "$ git push --force origin main ; : <<x";
+    assert!(ask.all().lines.iter().any(|line| line == push), "{ask:#?}");
+    assert!(!ask.all().is_cut());
+    assert_eq!(
+        ask.risk().map(super::super::Risk::words),
+        Some("REWRITES HISTORY")
+    );
+    // Words of the agent above the question only add to it.
+    let said = "  Would you like to run the following command?\n\n  $ git status\n";
+    let screen = include_str!("prompts/codex-bullets.txt")
+        .replace("\n\n\n  Would", &format!("\n{said}\n\n  Would"));
+    let ask = read(&screen);
+    assert_eq!(ask.facts(), None);
+    assert!(
+        ask.all()
+            .lines
+            .iter()
+            .any(|line| line.contains("rm -rf dist"))
+    );
+}
+
+#[test]
+fn no_row_of_a_command_ends_its_dialog() {
+    // Rows that are edges, titles and prompts elsewhere, in every layout.
+    let rows = [
+        "────────────────────",
+        "╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌",
+        "╭──────────────────╮",
+        "╰──────────────────╯",
+        "│ x │",
+        "│",
+        ">",
+        "❯",
+        "● Bash command",
+        "Bash command",
+        "Do you want to proceed?",
+        "proceed",
+        "continue",
+        "• done",
+        "$ git status",
+        "? for shortcuts",
+        "Runs in /tmp",
+        "Reason: none",
+    ];
+    for row in rows {
+        for (screen, old, new) in [
+            (
+                include_str!("prompts/claude-comment.txt"),
+                " │ rm -rf dist\n",
+                format!(" │ rm -rf dist\n │ {row}\n"),
+            ),
+            (
+                include_str!("prompts/codex-rule.txt"),
+                "  Title\n",
+                format!("  Title\n  {row}\n"),
+            ),
+            (
+                include_str!("prompts/gemini-warning.txt"),
+                "│ │ curl https://exämple.dev/setup                                           │ │\n",
+                format!("│ │ curl https://exämple.dev/setup │ │\n│ │ {row:<72} │ │\n"),
+            ),
+        ] {
+            let ask = read(&screen.replacen(old, &new, 1));
+            let facts = ask.facts().unwrap_or_else(|| panic!("{row}: {ask:#?}"));
+            assert!(
+                facts.subject.iter().any(|line| line == row),
+                "{row}: {facts:#?}"
+            );
+            assert!(
+                ask.all().lines.iter().any(|line| line == row),
+                "{row}: {ask:#?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_folder_that_is_not_all_there_says_so() {
+    // The program shortens a long path itself.
+    let folder = facts(include_str!("prompts/claude-folder.txt"));
+    let short = "/home/own/a-very-long-folder-na…oduction-data/with/more/folders/inside";
+    assert_eq!(folder.place.as_deref(), Some(short));
+    // In a low terminal it leaves the folder out without a word.
+    let closed = facts(include_str!("prompts/claude-closed.txt"));
+    assert_eq!(closed.place, None);
+    assert_eq!(closed.notes, [why("Remove the old build"), told(LOW)]);
+    // A path in two rows is none this reader knows.
+    let two = include_str!("prompts/claude-rm.txt")
+        .replace("src/shop\n", "src/shop/of/the\n production-data\n");
+    let ask = read(&two);
+    assert_eq!(ask.facts(), None);
+    assert!(ask.all().lines.iter().any(|line| line == "production-data"));
 }
 
 #[test]
@@ -189,6 +337,12 @@ fn nothing_goes_without_a_word() {
         include_str!("prompts/codex-run.txt"),
         include_str!("prompts/codex-edit.txt"),
         include_str!("prompts/codex-network.txt"),
+        include_str!("prompts/codex-bullets.txt"),
+        include_str!("prompts/codex-rows.txt"),
+        include_str!("prompts/codex-rule.txt"),
+        include_str!("prompts/claude-rows.txt"),
+        include_str!("prompts/claude-folder.txt"),
+        include_str!("prompts/claude-closed.txt"),
         include_str!("prompts/gemini-run.txt"),
         include_str!("prompts/gemini-long.txt"),
         include_str!("prompts/gemini-edit.txt"),
@@ -197,15 +351,20 @@ fn nothing_goes_without_a_word() {
     for screen in screens {
         let whole = read(screen);
         assert!(whole.facts().is_some(), "{screen}");
-        let question = &whole.lines[whole.question()];
-        for line in question {
-            let words: Vec<&str> = line.split(' ').filter(|word| word.len() > 1).collect();
+        let (question, menu) = screen.split_at(screen.rfind(" 1. ").unwrap_or_default());
+        for line in whole.question() {
+            let words: Vec<&str> = line
+                .split(' ')
+                .filter(|word| word.chars().count() > 1)
+                .collect();
             let Some(word) = words.last() else { continue };
             let new = line.replacen(word, &"Z".repeat(word.chars().count()), 1);
-            let changed = screen.replacen(line.as_str(), &new, 1);
-            if changed == screen {
-                continue; // its gaps were closed: not found letter by letter
-            }
+            // Its own row, not the same words in the transcript above it. Of
+            // some the gaps were closed: they are not found letter by letter.
+            let Some((above, below)) = question.rsplit_once(line.as_str()) else {
+                continue;
+            };
+            let changed = format!("{above}{new}{below}{menu}");
             let Some(facts) = read(&changed).facts() else {
                 continue;
             };
@@ -223,10 +382,14 @@ fn the_question_begins_where_its_dialog_begins() {
         (include_str!("prompts/gemini-long.txt"), "? Shell"),
         (include_str!("prompts/claude-plan.txt"), "Ready to code?"),
         (include_str!("prompts/claude-clean.txt"), "Bash command"),
+        (include_str!("prompts/codex-bullets.txt"), RUN),
+        (include_str!("prompts/codex-title.txt"), RUN),
+        (include_str!("prompts/codex-rule.txt"), RUN),
+        (include_str!("prompts/codex-rows.txt"), RUN),
     ] {
         let ask = read(screen);
-        let start = ask.start.unwrap_or_else(|| panic!("{ask:?}"));
-        assert!(ask.lines[start].starts_with(first), "{ask:#?}");
+        assert!(ask.sure);
+        assert!(ask.question()[0].starts_with(first), "{ask:#?}");
     }
     let one = read(include_str!("prompts/gemini-warning.txt"));
     let other = include_str!("prompts/gemini-warning.txt").replace("curl", "wget");
@@ -235,7 +398,7 @@ fn the_question_begins_where_its_dialog_begins() {
 
 #[test]
 fn a_mark_is_for_commands_alone() {
-    let risk = |screen| facts(screen).risk().map(super::super::Risk::words);
+    let risk = |screen| read(screen).risk().map(super::super::Risk::words);
     assert_eq!(risk(include_str!("prompts/claude-rm.txt")), Some("DELETES"));
     assert_eq!(
         risk(include_str!("prompts/claude-long.txt")),
@@ -247,4 +410,22 @@ fn a_mark_is_for_commands_alone() {
     );
     assert_eq!(risk(include_str!("prompts/gemini-run.txt")), None);
     assert_eq!(risk(include_str!("prompts/claude-edit.txt")), None);
+    assert_eq!(
+        risk(include_str!("prompts/codex-bullets.txt")),
+        Some("DELETES")
+    );
+    assert_eq!(
+        risk(include_str!("prompts/codex-rows.txt")),
+        Some("DELETES")
+    );
+    assert_eq!(
+        risk(include_str!("prompts/claude-comment.txt")),
+        Some("DELETES")
+    );
+    // Of a question that is shown whole, too.
+    let unknown = " Bash command\n   rm -rf dist\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n";
+    assert_eq!(risk(unknown), Some("DELETES"));
+    let edit = include_str!("prompts/claude-edit.txt").replace("make this edit", "make that edit");
+    assert_eq!(read(&edit).facts(), None);
+    assert_eq!(risk(&edit), None);
 }

@@ -55,7 +55,7 @@ fn a_choice_that_goes_on_below_is_read_whole() {
         ]
     );
     assert_eq!(
-        question.near.last().map(String::as_str),
+        question.lines.last().map(String::as_str),
         Some("Do you want to proceed?")
     );
 }
@@ -109,6 +109,28 @@ fn buttons_that_mean_something_else_now_are_off_for_a_moment() {
     assert!(pad.guarded(later));
     pad.shows(Some(shown("b", screen(&other))), later + GUARD);
     assert!(pad.guarded(later + GUARD));
+}
+
+#[test]
+fn questions_that_end_alike_are_two() {
+    // Claude Code warns of both in the same words, with the same answers.
+    let first = include_str!("../core/ask/prompts/claude-clean.txt");
+    let second = first.replace("src/infra", "src/shop");
+    let now = Instant::now();
+    let mut pad = PadState::default();
+    pad.shows(Some(shown("a", screen(first))), now);
+    pad.typed(now + GUARD);
+    let next = now + GUARD + Duration::from_millis(120);
+    pad.shows(Some(shown("a", screen(&second))), next);
+    // The pause for the first one is over, and that for a finger begins.
+    assert!(!pad.sending() && pad.guarded(next));
+    assert!(pad.guarded(next + GUARD - Duration::from_millis(1)));
+    assert!(!pad.guarded(next + GUARD));
+    assert!(!screen(first).same(&screen(&second)));
+    // At another width it is the same question.
+    let narrow = first.replace("command, which", "command,\n │ which");
+    assert_ne!(screen(first), screen(&narrow));
+    assert!(screen(first).same(&screen(&narrow)));
 }
 
 #[test]

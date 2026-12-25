@@ -99,11 +99,7 @@ impl PadState {
     /// off for a moment: the finger was on its way to the old ones.
     pub(super) fn shows(&mut self, next: Option<Shown>, now: Instant) {
         let moved = match (&self.shown, &next) {
-            (Some(old), Some(new)) => {
-                let same = old.question.choices == new.question.choices
-                    && (new.question.choices.is_empty() || old.question.near == new.question.near);
-                old.agent != new.agent || !same
-            }
+            (Some(old), Some(new)) => old.agent != new.agent || !old.question.same(&new.question),
             (None, Some(_)) => true,
             (_, None) => false,
         };
@@ -113,7 +109,7 @@ impl PadState {
         if let Some(sent) = &mut self.sent {
             let since = now.saturating_duration_since(sent.at);
             let same = next.as_ref().is_some_and(|new| {
-                new.agent == sent.shown.agent && new.question == sent.shown.question
+                new.agent == sent.shown.agent && new.question.same(&sent.shown.question)
             });
             sent.left |= !same;
             let answered = match &next {
@@ -216,11 +212,7 @@ impl Smoke {
                 .surface
                 .as_deref()
                 .and_then(|surface| read::question(surface, pane))
-                .is_some_and(|(question, scrolled)| {
-                    let same = question.choices == shown.question.choices
-                        && (question.choices.is_empty() || question.near == shown.question.near);
-                    !scrolled && same
-                })
+                .is_some_and(|(question, scrolled)| !scrolled && question.same(&shown.question))
     }
 
     /// A press on the pad that drew `shown`. It types nothing when the

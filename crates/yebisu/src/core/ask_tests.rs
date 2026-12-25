@@ -56,7 +56,7 @@ fn a_framed_menu_of_another_program_is_read_too() {
 #[test]
 fn a_menu_in_columns_with_key_letters_is_read_by_its_letters() {
     let ask =
-        read("Allow command?\n  $ rm -r build\n\n› Yes, proceed (y)\n  Always (a)\n  No (esc)\n");
+        read("\nAllow command?\n  $ rm -r build\n\n› Yes, proceed (y)\n  Always (a)\n  No (esc)\n");
     assert_eq!(keys(&ask), ["y", "a", "esc"]);
     assert_eq!(ask.choices[2].press, Press::Escape);
     assert_eq!(ask.lines, ["Allow command?", "$ rm -r build"]);
@@ -162,6 +162,10 @@ fn a_line_prompt_offers_its_two_answers() {
         assert!(ask.lines[0].starts_with("Overwrite config.toml?"));
     }
     assert_eq!(keys(&read("Go on? (yes/no)")), ["yes", "no"]);
+    let ask = read("● Working\n● Overwrite it? [y/N]\n› ");
+    assert!(ask.sure && !ask.shown(0).is_cut());
+    // A shell says nothing of where a question begins.
+    assert!(read("rm -rf dist\nOverwrite it? [y/N]").all().is_cut());
     // Someone typed already; other answers exist; it is history.
     for text in [
         "Overwrite? [y/N] y",
@@ -195,13 +199,56 @@ fn press_enter_is_offered_when_it_chooses_nothing() {
 fn the_same_question_is_known_at_any_width() {
     let long = "● Bash(cargo test --workspace --all-features -- --nocapture tests::ask)";
     let narrow = "● Bash(cargo test --workspace --all-features\n  -- --nocapture tests::ask)";
-    let menu = "Do you want to proceed?\n❯ 1. Yes\n  2. No";
-    let wide = parse(&rows(&format!("old\n{long}\n{menu}")), 160);
+    let menu = "  Do you want to proceed?\n❯ 1. Yes\n  2. No";
+    let wide = parse(&rows(&format!("❯ old\n{long}\n{menu}")), 160);
     let thin = parse(&rows(&format!("{narrow}\n{menu}")), 50);
     assert!(wide.same(&thin) && thin.same(&wide));
     // The pointer moved, the agent's transcript above went on.
-    let moved = format!("new\nlines\n{long}\nDo you want to proceed?\n  1. Yes\n❯ 2. No");
+    let moved = format!("❯ new\n  lines\n{long}\n  Do you want to proceed?\n  1. Yes\n❯ 2. No");
     assert!(wide.same(&parse(&rows(&moved), 160)));
+}
+
+#[test]
+fn where_a_question_may_begin_above_its_mark_nothing_is_left_out() {
+    // A command printed at the left edge can hold every mark itself.
+    let menu = "\n❯ 1. Yes\n  2. No";
+    for mark in [
+        "• done",
+        "● Bash(ls)",
+        "────────\nls",
+        "Do you want to see it?\nls",
+    ] {
+        let ask = read(&format!("\nRun this?\nrm -rf dist\n\n{mark}{menu}"));
+        assert!(!ask.sure, "{mark}");
+        let first = ask.shown(0);
+        let shown = first.lines.iter().any(|line| line == "rm -rf dist");
+        assert!(first.is_cut() || shown, "{mark}: {first:?}");
+        let all = ask.all();
+        assert!(!all.is_cut() && all.lines.iter().any(|line| line == "rm -rf dist"));
+        // What stands above the mark is a part of what was read.
+        let other = read(&format!("\nRun this?\nrm -rf /\n\n{mark}{menu}"));
+        assert!(!ask.same(&other), "{mark}");
+        // On a full screen it may have begun above the edge.
+        let full = read(&format!("Run this?\nrm -rf dist\n\n{mark}{menu}"));
+        assert!(full.all().is_cut(), "{mark}");
+    }
+}
+
+#[test]
+fn a_command_keeps_the_rows_that_say_nothing_elsewhere() {
+    let ask = read(
+        "● Bash command\n  while read x\n  do continue\n  continue\n  proceed\n  done\n\
+         Proceed?\n❯ 1. Yes\n  2. No",
+    );
+    let rows = [
+        "Bash command",
+        "while read x",
+        "do continue",
+        "continue",
+        "proceed",
+        "done",
+    ];
+    assert_eq!(ask.all().lines, rows);
 }
 
 #[test]
@@ -257,7 +304,43 @@ fn a_card_never_drops_a_line_in_silence() {
     let shown = read(&many).shown(2);
     assert_eq!(shown.lines, ["line 38", "line 39"]);
     assert!(shown.above && shown.left == 0 && shown.is_cut());
-    assert!(!read(&many).shown(0).is_cut(), "as much as a card can show");
+    assert!(read(&many).shown(0).is_cut());
+    let all = read(&format!("\n{many}")).all();
+    assert!(!all.is_cut() && all.lines.len() == 40);
+    // More than any terminal has: then only the terminal has it all.
+    let more: String = (0..300).map(|n| format!("line {n}\n")).collect();
+    assert!(read(&more).all().is_cut());
+}
+
+#[test]
+fn a_long_question_is_counted_and_then_shown_whole() {
+    for count in [13, 20, 60] {
+        let steps: String = (1..count).map(|n| format!("  echo step {n}\n")).collect();
+        let text = format!("● Bash command\n  git push --force\n{steps}❯ 1. Yes\n  2. No");
+        let shown = read(&text).shown(0);
+        assert_eq!((shown.lines.len(), shown.left), (12, count - 12), "{count}");
+        assert_eq!(shown.lines[0], "git push --force");
+        let all = read(&text).all();
+        assert_eq!((all.lines.len(), all.is_cut()), (count + 1, false));
+    }
+}
+
+#[test]
+fn an_input_line_is_no_part_of_a_question() {
+    let idle = "› Ask Codex to do anything\n\n  high · ~/src\n  ? for shortcuts";
+    for text in [
+        format!("• Which name?\n\n{idle}"),
+        "● Which name?\n\n────\n❯ \n────\n  ? for shortcuts\n  ← for agents".to_owned(),
+        "● Which name?\n\n────\n❯ my own words\n────\n  ? for shortcuts".to_owned(),
+    ] {
+        let ask = read(&text);
+        assert!(ask.choices.is_empty() && ask.start == Some(0), "{ask:#?}");
+        assert!(ask.sure, "{ask:#?}");
+        assert_eq!(ask.without_input().all().lines, ["Which name?"], "{text}");
+    }
+    // The user's own message above is none.
+    let ask = read("❯ Do it\n\n● Which name?");
+    assert_eq!(ask.without_input().shown(0).lines, ["Which name?"]);
 }
 
 #[test]

@@ -2,13 +2,14 @@
 //! in their place when there is none, too little room or an answer to undo.
 use super::{
     CardOf, Phase, Waiting, facts, label, verbs,
-    view::{control, question},
+    view::{control, question, whole},
 };
 use crate::{
     app::Smoke,
     core::ask::{Choice, Shown, names_a_tool},
     shell::{
         design::{self, Card, Design, Labels, QuestionForm},
+        measure::{self, Face},
         style::{color, metric, radius, text, tint, weight},
         text_size::TextPoints as _,
     },
@@ -76,11 +77,14 @@ pub(super) fn dense(to: &Waiting, size: f32, room: f32) -> (String, bool) {
             lines: facts::told(&facts),
             ..Shown::default()
         },
-        None => question(to, 0),
+        None => whole(to),
     };
     let title = shown.lines.len() > 1 && names_a_tool(&shown.lines[0]);
     let lines = &shown.lines[usize::from(title)..];
-    let fits = |words: &String| label::lines(words, size, room) <= 2;
+    let fits = |words: &String| {
+        let rows = |weight| measure::rows(words, size, Face::Words(weight), room);
+        rows(weight::REGULAR).max(rows(weight::MEDIUM)) <= 2
+    };
     let all = lines.join(" · ");
     if fits(&all) {
         return (all, shown.is_cut());
@@ -161,6 +165,8 @@ impl Smoke {
         if !design.answer_on_card {
             return (room, Vec::new());
         }
+        // Why an answer did not arrive stands where the question would.
+        let covered = card.refused.is_some();
         let beside = room - 2. * metric::TOUCH;
         if choices.is_empty() {
             let reply = self.reply(card, design, "Open", cx);
@@ -194,8 +200,12 @@ impl Smoke {
         };
         let all: Vec<usize> = (0..choices.len()).collect();
         let (fits, words) = inline(choices, &labels, (room, facts::button(design), least));
-        let cut = !design.cut_answers && dense(&card.to, facts::small(design), words).1;
-        match if cut { Inline::None } else { fits } {
+        let cut = covered || dense(&card.to, facts::small(design), words).1;
+        match if cut && !design.cut_answers {
+            Inline::None
+        } else {
+            fits
+        } {
             Inline::All => (words, buttons(&all, cx)),
             Inline::Ends => {
                 let mut row = buttons(&[0, choices.len() - 1], cx);
@@ -226,6 +236,7 @@ impl Smoke {
         let around = div()
             .id("attention-beside")
             .w_full()
+            .flex_none()
             .pb(px(metric::ROW_GAP))
             .mb(px(-metric::ROW_GAP))
             .on_click(|_, _, cx| cx.stop_propagation());
@@ -258,18 +269,29 @@ impl Smoke {
                 );
             }
         };
-        let expanded = self.shell.attention.expanded.contains(card.id());
-        let cut = match design.card {
-            _ if expanded || design.cut_answers => false,
-            Card::Full => match facts::of(&card.to)
-                .and_then(|facts| facts::Form::of(facts, design, room, false))
-            {
-                Some(form) => form.shown().is_cut(),
-                None => question(&card.to, design.question_lines).is_cut(),
-            },
+        let attention = &self.shell.attention;
+        let expanded = attention.expanded.contains(card.id());
+        let full = expanded || design.card == Card::Full;
+        let cut = match facts::Form::of(&card.to, design, room, expanded) {
+            Some(form) if full => form.shown().is_cut(),
+            None if expanded => whole(&card.to).is_cut(),
+            None if full => question(&card.to, design.question_lines).is_cut(),
             _ => dense(&card.to, design.question_size, room).1,
         };
-        if cut {
+        // All of it does not fit the dock at once, or its end is still below.
+        let docked = design.inbox == design::Inbox::Dock && !self.inbox_covers_terminal();
+        let below = docked && full && attention.reading.is_long && attention.reads_on(card.id());
+        if design.cut_answers {
+            // Only to measure what it costs.
+        } else if whole(&card.to).is_cut()
+            || expanded && (cut || below && !attention.reading.has_room())
+        {
+            // Its terminal alone has all of it, or room for it.
+            let reply = self.reply(card, design, "Open to reply", cx);
+            return Some(reply.w_full().into_any_element());
+        } else if below && expanded {
+            return Some(self.turn(card, design, room, cx));
+        } else if cut || below {
             let all = self.more_button(card, "Show all to answer".into(), cx);
             let fill = Hsla::from(tint::SELECTED);
             return Some(
@@ -340,6 +362,49 @@ impl Smoke {
         Some(row.children(undo).into_any_element())
     }
 
+    /// The way to the rest of a question that is longer than the dock. It
+    /// stands where the last answer will, which refuses: a tap too many on it
+    /// allows nothing.
+    fn turn(
+        &self,
+        card: &CardOf,
+        design: &Design,
+        room: f32,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let below = self.shell.attention.reading.below();
+        let line = design.question_size * std::f32::consts::GOLDEN_RATIO;
+        let words = match (below / line).ceil() as usize {
+            0 | 1 => "1 more line".to_owned(),
+            lines => format!("{lines} more lines"),
+        };
+        let name = format!("attention-turn-{}", control(card.id()));
+        let selector = name.clone();
+        let button = div()
+            .id(gpui::ElementId::Name(name.into()))
+            .debug_selector(move || selector.clone())
+            .role(Role::Button)
+            .aria_label(format!("Read on: {words}"))
+            .flex()
+            .items_center()
+            .justify_center()
+            .w(px(room / 2.))
+            .h(px(design.button_height))
+            .rounded(px(radius::CONTROL))
+            .bg(Hsla::from(tint::SELECTED))
+            .text_points(facts::button(design))
+            .text_color(rgb(color::ACCENT))
+            .child(words)
+            .on_click(cx.listener(|this, _, _, cx| {
+                cx.stop_propagation();
+                this.shell.attention.finger_up();
+                this.shell.attention.reading.turn();
+                cx.notify();
+            }));
+        let row = div().flex().w_full().justify_end().child(button);
+        row.into_any_element()
+    }
+
     fn answer(
         &self,
         card: &CardOf,
@@ -394,11 +459,10 @@ impl Smoke {
         let name = format!("attention-answer-{}-{}", control(card.id()), choice.key);
         let selector = name.clone();
         let guard = Duration::from_millis(design.guard_ms);
+        let attention = &self.shell.attention;
         let ready = card.phase == Phase::Open
-            && self
-                .shell
-                .attention
-                .stands(card.id(), guard, Instant::now());
+            && attention.stands(card.id(), guard, Instant::now())
+            && !attention.reads_on(card.id());
         let chosen = card.phase == Phase::Answered(choice.key.clone());
         let ink = if ready || chosen {
             color::TEXT
