@@ -47,7 +47,7 @@ impl Open {
             }
         }
         let before = self.look().await;
-        if self.watch.closed(&before) {
+        if self.is_over(&before) {
             return HandOver::Lost;
         }
         self.page.answered();

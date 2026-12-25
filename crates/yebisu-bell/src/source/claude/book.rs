@@ -28,6 +28,11 @@ const MAX_NAME: usize = 256;
 /// Questions kept after their end, for all sessions together.
 const MAX_OVER: usize = 256;
 
+/// Ranks of an entry whose first look did not find the call in question: it
+/// found none at all, or only others.
+const NOTHING_KNOWN: usize = usize::MAX - 1;
+const ONLY_OTHERS: usize = usize::MAX;
+
 /// The session, subagent and call that an event names.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Subject {
@@ -167,8 +172,6 @@ impl Entry {
     /// the oldest. Taking a wrong one would hide a question that is open, or
     /// keep one that was answered at the terminal.
     fn rank(&self, report: &Subject) -> (usize, u8) {
-        const NOTHING_KNOWN: usize = usize::MAX - 1;
-        const ONLY_OTHERS: usize = usize::MAX;
         let named = match &report.id {
             id @ Some(_) if self.known() == id.as_ref() => 0,
             // Equal calls appear one after another, so the fewer there were at
@@ -329,6 +332,38 @@ impl Page {
                 }
             }
         });
+    }
+
+    /// Whether this question is the one that is over now that `settled`, some of
+    /// the calls that can be its own, were let run or refused. Its hook hears
+    /// nothing of that, so of equal calls that wait side by side only the order
+    /// tells whose they are, as with a report. Good enough to take a card away,
+    /// whose twin stays; it proves nothing about an answer.
+    pub fn takes<'a>(&self, settled: impl Iterator<Item = &'a Call>) -> bool {
+        let mut entries = self.book.entries();
+        let me = |entry: &Entry| entry.episode == self.episode;
+        let Some(subject) = entries.iter().find(|entry| me(entry)) else {
+            return false;
+        };
+        let mut about = subject.subject.clone();
+        let mut taken: Vec<Episode> = Vec::new();
+        for call in settled {
+            about.id = Some(call.id.clone());
+            let entry = entries
+                .iter_mut()
+                .filter(|entry| entry.can_have_run(&about) && !taken.contains(&entry.episode))
+                .min_by_key(|entry| entry.rank(&about))
+                .filter(|entry| entry.rank(&about).0 < NOTHING_KNOWN);
+            match entry {
+                Some(entry) if me(entry) => {
+                    entry.calls = vec![call.id.clone()];
+                    return true;
+                }
+                Some(entry) => taken.push(entry.episode),
+                None => {}
+            }
+        }
+        false
     }
 
     /// The calls that are known to belong to other questions.

@@ -134,6 +134,11 @@ impl Open {
         view
     }
 
+    /// Whether `view` shows that nobody is being asked this question any more.
+    pub(super) fn is_over(&self, view: &View) -> bool {
+        self.watch.closed(view) || self.page.takes(view.settled_ones())
+    }
+
     /// Waits until the agent shows that nobody is being asked any more, or is
     /// no longer there itself.
     async fn over(&mut self) -> Closed {
@@ -164,7 +169,7 @@ impl Open {
                 sleep(SURE).await;
                 view = self.look().await;
             }
-            if self.watch.closed(&view) {
+            if self.is_over(&view) {
                 return Closed::AnsweredAtTerminal;
             }
             if view.gone {

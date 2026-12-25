@@ -246,6 +246,9 @@ origin's own clock, which never goes back and counts the time that the host slep
   call has started or was decided, on `PostToolUse`, `PostToolUseFailure`, `Stop`, `SubagentStop`, `Interrupt` or
   `SessionEnd`, and when the agent's process is gone. The last two are `withdrawn`, the others `answered_at_terminal`.
   `UserPromptSubmit` ends no question about a call: the dialog can still be open.
+  Of equal calls that wait side by side, the start or refusal of one ends the question that the order says was about it:
+  a question is about a call that was there when it arrived, an answered one comes before an open one, and an older one
+  before a newer. That only takes a card away. It never says what became of an answer.
 - While a hook waits for a **subagent's** question or an **MCP form**, the terminal does not show it. It is held only
   while nobody is at that terminal, that is, after 60 s without a key (`policy.subagents`). When somebody comes back,
   the question ends as `withdrawn` and the same prompt follows as a new question that only the terminal can answer.
