@@ -417,6 +417,19 @@ impl StatusMailbox {
             remembered.offers = offers;
             changed
         };
+        let labels = {
+            let mut titles = self.titles.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut seen = titles.1.clone();
+            seen.note(terminals);
+            let labels = terminals
+                .iter()
+                .map(|terminal| (terminal.address.clone(), seen.label(terminal)))
+                .collect();
+            if seen != titles.1 {
+                *titles = (titles.0 + 1, seen);
+            }
+            labels
+        };
         let mut listing = self.listing.lock().unwrap_or_else(PoisonError::into_inner);
         listing.pids = terminals
             .iter()
@@ -424,10 +437,7 @@ impl StatusMailbox {
             .collect();
         listing.views = super::attach::views(terminals);
         listing.pinned = super::agent_labels::pinned(terminals);
-        listing.labels = terminals
-            .iter()
-            .map(|terminal| (terminal.address.clone(), super::worker::label(terminal)))
-            .collect();
+        listing.labels = labels;
         listing.lives(terminals);
         listing.lost = terminals
             .iter()
@@ -442,13 +452,6 @@ impl StatusMailbox {
         }
         listing.facts = facts;
         drop(listing);
-        let mut titles = self.titles.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut seen = titles.1.clone();
-        seen.note(terminals);
-        if seen != titles.1 {
-            *titles = (titles.0 + 1, seen);
-        }
-        drop(titles);
         terminals.iter().map(CoreStatus::from).collect()
     }
 

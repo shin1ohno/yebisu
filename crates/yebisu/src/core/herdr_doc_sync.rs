@@ -512,7 +512,7 @@ impl Reader {
                 .map(|terminal| terminal.address.clone())
                 .collect();
             self.seen.note(&list.terminals);
-            self.unlabelled = super::stranded::unlabelled(&list.terminals);
+            self.unlabelled = super::stranded::unlabelled(&list.terminals, &self.seen);
             self.stranded = match &read {
                 Read::Readable(view) => {
                     let time = (Instant::now(), self.period);

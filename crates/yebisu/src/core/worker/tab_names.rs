@@ -1,6 +1,6 @@
 //! A tab outside the shared document: how it starts and what it is called.
 use crate::core::{
-    folder, running,
+    folder, seen,
     start::Start,
     store::{Saved, Tab},
 };
@@ -29,19 +29,7 @@ pub(super) fn new_tab(info: &ListedTerminal) -> crate::Result<Tab> {
     })
 }
 
-/// What a tab outside the document is called: the terminal's own name, the
-/// program running in it now, its title, or the program it began with.
+/// What a tab outside the document is called (`seen`).
 pub(in crate::core) fn label(info: &ListedTerminal) -> String {
-    let began = info.argv.first().map(|arg| running::base(arg));
-    let now = info.foreground.as_ref().map(|now| {
-        let name = Some(now.name.as_str()).filter(|name| !name.is_empty());
-        let name = name.or_else(|| now.argv.first().map(String::as_str));
-        running::base(name.unwrap_or_default())
-    });
-    [info.name.as_deref(), now, info.title.as_deref(), began]
-        .into_iter()
-        .flatten()
-        .map(crate::shell::herdr2_frame::session::one_line)
-        .find(|text| !text.is_empty())
-        .unwrap_or_else(|| "Shell".to_owned())
+    seen::label(info)
 }

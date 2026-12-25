@@ -9,7 +9,7 @@ use crate::shell::herdr2_frame::{names, session::one_line};
 use std::collections::{BTreeMap, HashSet};
 
 /// What a tab is called, and whether that is automatic: its own name, else
-/// the title of its terminal `lead`, else its position (Design E). A name
+/// what its terminal `lead` is called (`seen`), else its position (Design E). A name
 /// that only repeats the agent's program was given by the official app, not
 /// by a person, so it gives way to the agent's title too.
 pub(super) fn tab_name(
@@ -19,7 +19,10 @@ pub(super) fn tab_name(
     seen: &Seen,
 ) -> (String, bool) {
     let name = one_line(&doc.name);
-    let title = lead.and_then(|lead| seen.title(lead));
+    // The pane's own name in the document is the first of all (#1401).
+    let given = lead.and_then(|lead| doc.blocks.titles.get(lead));
+    let title = given.map(String::as_str);
+    let title = title.or_else(|| lead.and_then(|lead| seen.title(lead)));
     let program = || lead.is_some_and(|lead| seen.is_program(lead, &name));
     match title {
         Some(title) if name.is_empty() || program() => (title.to_owned(), true),

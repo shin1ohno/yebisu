@@ -1,17 +1,34 @@
-//! What the last lists say about each live terminal beside its status: the
-//! title a tab without a name shows, and the folder its program is in.
+//! What the last lists say about each live terminal beside its status: what
+//! a tab without a name is called, and the folder its program is in.
+//!
+//! One rule names panes and tabs (#747, #1446): the name a person gave, the
+//! program's title, the program running now, the one the terminal began with.
+//! herdr-core keeps a title when the program that set it ends. Only a shell's
+//! title outlives another program, so one of an ended program is left out
+//! until a new one is set.
 //!
 //! herdr-core leaves the foreground process out when it cannot read it (a
 //! program that hides its folder). The folder seen last then stays, marked
 //! as not confirmed; where the terminal began is never taken for it.
-use super::{herdr_doc::SpaceView, other_machine};
+use super::{
+    herdr_doc::SpaceView,
+    other_machine,
+    running::{base, is_shell},
+};
 use crate::shell::herdr2_frame::session::one_line;
 use sheprd_core_client::wire::{Terminal, TerminalState};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Facts {
+    /// The name the terminal was given.
+    name: String,
+    /// The title of the agent's session or of the program, while it runs.
     title: String,
+    /// The terminal's title as listed, and the program that ran when it was
+    /// first listed.
+    listed: String,
+    titled_by: String,
     /// The reporting agent's program, as `plain` writes it.
     app: String,
     folder: String,
@@ -36,7 +53,7 @@ impl Seen {
         self.facts = live
             .map(|terminal| {
                 let old = before.remove(&terminal.address).unwrap_or_default();
-                (terminal.address.clone(), facts(terminal, old.folder))
+                (terminal.address.clone(), facts(terminal, old))
             })
             .collect();
         self.tells |= self.facts.values().any(|facts| facts.confirmed);
@@ -47,7 +64,8 @@ impl Seen {
         let mut changed = false;
         for (address, new) in &newer.facts {
             let known = self.facts.entry(address.clone()).or_default();
-            if known.title != new.title || known.app != new.app {
+            if (&known.name, &known.title, &known.app) != (&new.name, &new.title, &new.app) {
+                known.name.clone_from(&new.name);
                 known.title.clone_from(&new.title);
                 known.app.clone_from(&new.app);
                 changed = true;
@@ -56,9 +74,19 @@ impl Seen {
         changed
     }
 
+    /// The given name, else the title.
     pub(super) fn title(&self, address: &str) -> Option<&str> {
-        let title = self.facts.get(address)?.title.as_str();
-        (!title.is_empty()).then_some(title)
+        let facts = self.facts.get(address)?;
+        let mut names = [facts.name.as_str(), facts.title.as_str()].into_iter();
+        names.find(|name| !name.is_empty())
+    }
+
+    /// What a tab of `terminal`, noted before, is called without a document.
+    pub(super) fn label(&self, terminal: &Terminal) -> String {
+        match self.title(&terminal.address) {
+            Some(title) => title.to_owned(),
+            None => program_label(terminal),
+        }
     }
 
     /// Whether `name` is only the name of the agent that runs in `address`,
@@ -92,26 +120,57 @@ impl Seen {
     }
 }
 
-fn facts(terminal: &Terminal, before: String) -> Facts {
+/// `Seen::label` for a terminal nothing was noted about yet.
+pub(super) fn label(terminal: &Terminal) -> String {
+    let mut seen = Seen::default();
+    seen.note(std::slice::from_ref(terminal));
+    seen.label(terminal)
+}
+
+/// The program running in it now, or the one it began with.
+fn program_label(terminal: &Terminal) -> String {
+    let began = terminal.argv.first().map(|arg| base(arg));
+    [Some(program(terminal)), began]
+        .into_iter()
+        .flatten()
+        .map(one_line)
+        .find(|text| !text.is_empty())
+        .unwrap_or_else(|| "Shell".to_owned())
+}
+
+/// The program in the foreground; empty when the core does not say.
+fn program(terminal: &Terminal) -> &str {
+    let name = terminal.foreground.as_ref().and_then(|now| {
+        let name = Some(now.name.as_str()).filter(|name| !name.is_empty());
+        name.or_else(|| now.argv.first().map(String::as_str))
+    });
+    base(name.unwrap_or_default())
+}
+
+fn facts(terminal: &Terminal, before: Facts) -> Facts {
     let status = terminal.status.as_ref();
-    // A name someone gave the terminal comes first, as on its pane (#747).
-    let title = [
-        terminal.name.as_deref(),
-        status.map(|status| status.title.as_str()),
-        terminal.title.as_deref(),
-    ];
+    let listed = terminal.title.clone().unwrap_or_default();
+    let runs = program(terminal);
+    let titled_by = if listed == before.listed && !before.titled_by.is_empty() {
+        before.titled_by
+    } else {
+        runs.to_owned()
+    };
+    let ended = !runs.is_empty() && runs != titled_by && !is_shell(&titled_by);
+    let own = status.map(|status| steady(&status.title));
+    let title = own.filter(|title| !title.is_empty());
+    let title = title.or_else(|| (!ended).then(|| steady(&listed)));
+    let title = title.unwrap_or_default();
     let now = terminal.foreground.as_ref().map(|now| now.cwd.as_str());
     let now = now.filter(|folder| !folder.is_empty());
     Facts {
-        title: title
-            .into_iter()
-            .flatten()
-            .map(steady)
-            .find(|title| !title.is_empty())
-            .unwrap_or_default(),
+        name: terminal.name.as_deref().map(one_line).unwrap_or_default(),
+        title,
         app: status.map(|status| plain(&status.app)).unwrap_or_default(),
-        folder: now.map_or(before, str::to_owned),
+        folder: now.map_or(before.folder, str::to_owned),
         confirmed: now.is_some(),
+        listed,
+        titled_by,
     }
 }
 

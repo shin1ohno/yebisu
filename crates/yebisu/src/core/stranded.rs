@@ -8,7 +8,7 @@
 //! one counts as stranded after `grace`. One whose space is still there gets
 //! its place in the document (`adopt.rs`): it only counts when that did not
 //! work for much longer.
-use super::{herdr_doc::View, other_machine};
+use super::{herdr_doc::View, other_machine, seen::Seen};
 use sheprd_core_client::wire::{Terminal, TerminalState};
 use std::{
     collections::{BTreeMap, HashSet},
@@ -70,7 +70,7 @@ impl Stranded {
 
 /// The live terminals of this core's machine without a space's label, and
 /// what each is called: parked ones, and those no app placed.
-pub(super) fn unlabelled(terminals: &[Terminal]) -> Vec<(String, String)> {
+pub(super) fn unlabelled(terminals: &[Terminal], seen: &Seen) -> Vec<(String, String)> {
     terminals
         .iter()
         .filter(|terminal| {
@@ -79,6 +79,6 @@ pub(super) fn unlabelled(terminals: &[Terminal]) -> Vec<(String, String)> {
                 && other_machine(&terminal.address).is_none()
                 && space.is_none_or(String::is_empty)
         })
-        .map(|terminal| (terminal.address.clone(), super::worker::label(terminal)))
+        .map(|terminal| (terminal.address.clone(), seen.label(terminal)))
         .collect()
 }

@@ -141,6 +141,37 @@ fn issue_1933_a_name_given_to_the_terminal_comes_before_its_titles() {
         doc.take(read(&value, &mut seen, json!([terminal])), &mut workspace);
         assert_eq!(workspace.tabs[0].label, want);
     }
+    // The pane's own name in the document is a person's too (#1401).
+    let mut named = value;
+    named["spaces"][0]["tabs"][0]["root"]["children"][0]["title"] = json!("notes");
+    let list = json!([{"address": "t1", "name": "api", "title": "zsh"}]);
+    doc.take(read(&named, &mut seen, list), &mut workspace);
+    assert_eq!(workspace.tabs[0].label, "notes");
+}
+
+/// The title of a program that ended does not stay on the tab, though the
+/// core still lists it; a shell's own title stays through its programs.
+#[test]
+fn issue_1933_the_title_of_an_ended_program_leaves_the_tab() {
+    let value = space(json!([block("tb1", "", "t1")]));
+    let (mut doc, mut workspace) = (DocTabs::default(), Workspace::default());
+    let mut seen = Seen::default();
+    for (program, title, want) in [
+        ("zsh", "~/api", "~/api"),
+        ("cargo", "~/api", "~/api"),
+        ("claude", "✳ fix tests", "fix tests"),
+        ("-zsh", "✳ fix tests", "1"),
+        ("zsh", "~/web", "~/web"),
+        ("claude", "fix tests", "fix tests"),
+        ("codex", "fix tests", "1"),
+        // The core cannot tell what runs: nothing says that it ended.
+        ("", "fix tests", "fix tests"),
+    ] {
+        let list = json!([{"address": "t1", "title": title,
+            "foreground": {"pid": 7, "name": program}}]);
+        doc.take(read(&value, &mut seen, list), &mut workspace);
+        assert_eq!(workspace.tabs[0].label, want, "{program}: {title}");
+    }
 }
 
 /// In a split tab the name follows the pane in use.
@@ -343,7 +374,7 @@ fn issue_1875_only_labelled_terminals_count_and_only_after_a_while() {
     };
     assert_eq!((waits(0), waits(24), waits(25)), (0, 0, 2));
     // The others of this machine are in no space on purpose (#1976).
-    let parked = crate::core::stranded::unlabelled(&list);
+    let parked = crate::core::stranded::unlabelled(&list, &Seen::default());
     let parked = parked.iter().map(|(address, _)| address.as_str());
     assert_eq!(parked.collect::<Vec<_>>(), ["t4", "t5"]);
 }

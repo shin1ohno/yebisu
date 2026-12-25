@@ -375,10 +375,10 @@ fn a_narrow_column_draws_one_pane_and_the_tree_comes_back(cx: &mut TestAppContex
     let _ = std::fs::remove_dir_all(&rig.root);
 }
 
-/// A tab that has no name of its own is called after the program running in
-/// it now, not after the one it was opened with.
+/// A tab that has no name of its own is called after what runs in it now:
+/// the program's title, else the program. Neither stays once it ended.
 #[gpui::test]
-fn issue_1446_a_tab_is_named_after_the_program_running_now(cx: &mut TestAppContext) {
+fn issue_1446_a_tab_is_named_after_what_runs_now(cx: &mut TestAppContext) {
     use super::status::{PollPlan, StatusSource};
     use serde_json::json;
     let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
@@ -463,7 +463,7 @@ fn issue_1446_a_tab_is_named_after_the_program_running_now(cx: &mut TestAppConte
             .send(Command::CloseTab(spawned))
             .unwrap_or_else(|e| panic!("send: {e}"));
     });
-    labels(cx, ["claude", "Release notes"]);
+    labels(cx, ["Claude Code", "Release notes"]);
     // `/exit`: the title of the agent stays, the shell runs.
     host.doc().describe("t1", runs("-zsh"));
     host.doc().describe("t2", runs("-zsh"));
@@ -471,6 +471,8 @@ fn issue_1446_a_tab_is_named_after_the_program_running_now(cx: &mut TestAppConte
     host.doc().describe("t1", runs("codex"));
     host.doc().describe("t2", runs("codex"));
     labels(cx, ["codex", "Release notes"]);
+    host.doc().describe("t1", json!({"title": "fix the tests"}));
+    labels(cx, ["fix the tests", "Release notes"]);
     view.update(cx, |this, _| {
         this.terminal.core.take();
     });
