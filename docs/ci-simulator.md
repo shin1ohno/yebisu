@@ -35,7 +35,7 @@ new entries.
   only after both ended: a gate with a time limit also names the two when the
   diff selects them. A pull request does not run the other unit tests on macOS
   (owner decision 2026-12-24): a failure that only macOS shows appears in main's
-  `check-mac-tests`. The two source mutation jobs select
+  `check-mac-tests` (see **When the Mac's unit tests fail**). The two source mutation jobs select
   their cases as described under **Source mutations** below. The
   `smoke` and `menu` patterns still name the files each Simulator job drives:
   when the diff touches one, the `changes` log says
@@ -147,6 +147,38 @@ Measure occupancy and eviction per ref with
 merge, then decide on pruning stale build outputs. Close this follow-up once
 main's entries remain available across Cargo.lock changes and a new PR
 demonstrates a warm restore.
+
+## When the Mac's unit tests fail
+
+libtest prints why a test failed only when its whole process ends. On
+2026-12-25 (95d6c329) the `yebisu` binary ended with SIGSEGV after nine failed
+tests: the log named them without a reason, and some 2,500 tests have no result. So
+`check-mac-tests` has two steps that run only after a failure
+(`if: failure()`); the job stays failed.
+
+- **Explain the failure** (`scripts/explain-mac-tests.py`, 17 minutes at most)
+  reads the guard's log, `target/disk.log`, and prints
+  1. the crashed thread of each new report of a test binary in
+     `~/Library/Logs/DiagnosticReports` (`scripts/ios/crash_reports.py`);
+     libtest names a thread after its test;
+  2. each failed test again, alone with `RUST_BACKTRACE=1`; one that passes
+     alone runs in eight processes at once, which shows a test that needs a fast
+     computer (5 minutes for all of them);
+  3. after a crash the tests that never ran, one process for each top module,
+     and the test binaries that cargo did not reach. After a crash in such a
+     process its other tests run one by one, which names the test that crashes
+     (9 minutes for all of them).
+
+  The last lines list every test that failed and how it ended when it ran
+  again, and the modules that did not fit in the time.
+- **Upload the failure** keeps the whole outputs, the crash reports and the
+  guard's log as `check-mac-tests-failure`.
+
+What a Mac shows and Linux hides, from that run: `/bin/sh` is bash, which fills
+an unset `SHELL` with the account's login shell; `/etc/profile` evaluates `PATH`
+(`path_helper`); the first `python3` can take 5 s; and freed memory is
+overwritten at once. `MALLOC_PERTURB_=85` makes glibc do the last too, so a use
+after free crashes on Linux as well.
 
 ## Simulator smoke harness
 

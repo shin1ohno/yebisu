@@ -118,6 +118,7 @@ fn the_script_asks_the_connected_session_and_tailscale() {
             .args(["-c", &script])
             .env_clear()
             .env("HOME", &home)
+            .env("SHELL", "")
             .env("PATH", path)
             .output()
             .map(|output| output.stdout)

@@ -143,7 +143,8 @@ pub(super) fn paint_row(symbols: &[Option<&str>], font: Font) -> TerminalPainter
         )
         .size_full()
     });
-    cx.quit();
+    // Not through `cx`, the window's context: the quit frees that one.
+    context.quit();
     dispatcher.run_until_parked();
     painter.take()
 }

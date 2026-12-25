@@ -28,6 +28,7 @@ fn issue_282_a_folder_behind_a_link_is_a_folder_and_a_broken_link_is_not() -> cr
             .args(["-c", &program])
             .env_clear()
             .env("HOME", &home)
+            .env("SHELL", "")
             .env("PATH", "/usr/bin:/bin")
             .output()?;
         assert!(output.status.success(), "python3 {python}: {output:?}");
