@@ -194,7 +194,8 @@ pub(super) fn entity(text: &str, before: Option<char>) -> Option<(char, usize)> 
                 Some(hex) => u32::from_str_radix(hex, 16).ok()?,
                 None => number.parse().ok()?,
             };
-            char::from_u32(code).filter(|c| !super::hidden::hides(*c, before))?
+            // A carriage return would not be seen either.
+            char::from_u32(code).filter(|c| *c != '\r' && !super::hidden::hides(*c, before))?
         }
     };
     Some((c, name.len() + 2))

@@ -70,6 +70,9 @@ fn an_entity_brings_none_in() {
         assert_eq!(read("a&#x200d;b"), "a&#x200d;b");
         assert_eq!(read("a<b>&#x200d;</b>b"), "a&#x200d;b");
         assert_eq!(read("👩&#x200d;💻"), "👩\u{200d}💻");
+        assert_eq!(read("👩&#x200d;&#x200d;💻"), "👩\u{200d}&#x200d;💻");
+        // It would go to the clipboard, and with a paste to a shell.
+        assert_eq!(read("<pre>ls&#13;rm&#xd;</pre>"), "ls&#13;rm&#xd;");
     }
 }
 

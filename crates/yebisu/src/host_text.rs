@@ -55,10 +55,30 @@ fn reorders(ch: char) -> bool {
 /// `c` where a person has to see every character, after `before`: itself, or
 /// a sign for a control character or one that hides or reorders text.
 pub(crate) fn seen(c: char, before: Option<char>) -> char {
-    // A joiner builds emoji and Indic text; after ASCII it only makes two
-    // different names look alike.
-    let joins = c == '\u{200d}' && !before.is_some_and(|before| before.is_ascii());
-    if joins { c } else { visible(c) }
+    if matches!(c, JOINER | TEXT_LOOK | EMOJI_LOOK) {
+        let changes = before.is_some_and(|before| changes(c, before));
+        return if changes { c } else { '\u{fffd}' };
+    }
+    visible(c)
+}
+
+const JOINER: char = '\u{200d}';
+/// They choose how the emoji before them looks.
+const TEXT_LOOK: char = '\u{fe0e}';
+const EMOJI_LOOK: char = '\u{fe0f}';
+
+/// Whether `mark` can change what is drawn after `before`. It builds emoji and
+/// Indic text; after ASCII it only makes two different names look alike, and
+/// a run of marks can carry a hidden text.
+fn changes(mark: char, before: char) -> bool {
+    match before {
+        JOINER | TEXT_LOOK | '\u{fffd}' => false,
+        // As in the rainbow flag.
+        EMOJI_LOOK => mark == JOINER,
+        // The keycaps.
+        '0'..='9' | '#' | '*' => mark != JOINER,
+        before => !before.is_ascii() && !before.is_whitespace(),
+    }
 }
 
 fn visible(c: char) -> char {
@@ -67,14 +87,15 @@ fn visible(c: char) -> char {
         '\x7f' => '\u{2421}',
         // Also the blank Hangul letters, which are valid in names, and the
         // tags and variation selectors that can carry a whole hidden text;
-        // the last two selectors choose an emoji's look and stay.
+        // `seen` has the last two selectors.
         '\u{80}'..='\u{9f}'
         | '\u{ad}'
         | '\u{34f}'
         | '\u{61c}'
         | '\u{115f}'
         | '\u{1160}'
-        | '\u{180e}'
+        | '\u{17b4}'..='\u{17b5}'
+        | '\u{180b}'..='\u{180f}'
         | '\u{200b}'..='\u{200f}'
         | '\u{2028}'..='\u{202e}'
         | '\u{2060}'..='\u{206f}'
@@ -82,7 +103,9 @@ fn visible(c: char) -> char {
         | '\u{fe00}'..='\u{fe0d}'
         | '\u{feff}'
         | '\u{ffa0}'
-        | '\u{fff9}'..='\u{fffb}'
+        | '\u{fff0}'..='\u{fffb}'
+        | '\u{1bca0}'..='\u{1bca3}'
+        | '\u{1d173}'..='\u{1d17a}'
         | '\u{e0000}'..='\u{e0fff}' => '\u{fffd}',
         _ => c,
     }
