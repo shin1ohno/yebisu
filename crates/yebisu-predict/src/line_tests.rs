@@ -567,3 +567,20 @@ fn a_key_from_before_the_first_screen_is_no_proof() {
         }
     }
 }
+
+/// What came on the line by another way holds back the letters behind it
+/// until one of them shows.
+#[test]
+fn letters_go_on_behind_something_unknown() {
+    for (told, trip) in [(true, 100), (false, 100), (true, 30), (false, 30)] {
+        let mut stage = Stage::at("", "", told);
+        stage.told = told;
+        stage.print("$ ").wait(900).typed("x").wait(20).print("x");
+        stage.press(&Key::Other).typed("l");
+        assert_eq!(stage.drawn(), "", "{told}");
+        stage.wait(trip).print("pastedl");
+        stage.typed("s");
+        stage.wait(trip).print("s").typed("t");
+        assert_eq!(stage.drawn(), "t", "{told} {trip}");
+    }
+}

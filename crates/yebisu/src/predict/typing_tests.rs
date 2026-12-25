@@ -491,8 +491,13 @@ fn a_paste_holds_the_guesses_behind_it(cx: &mut TestAppContext) {
     assert!(desk.plain(), "drawn where the pasted text goes");
     desk.wait(30 * MS);
     desk.show(&["$ xpastedl"], (10, 0));
+    // Nobody knows what was pasted, so the line has to show typing again.
+    desk.wait(300 * MS);
     desk.text("s");
-    assert_eq!(desk.drawn_row(0), "$ xpastedls");
+    desk.wait(30 * MS);
+    desk.show(&["$ xpastedls"], (11, 0));
+    desk.text("t");
+    assert_eq!(desk.drawn_row(0), "$ xpastedlst");
 }
 
 #[gpui::test]
@@ -650,10 +655,11 @@ fn a_key_is_timed_from_its_press(cx: &mut TestAppContext) {
     assert_eq!(max(&mut desk), (Duration::ZERO, Duration::ZERO));
 }
 
-/// A frame of a size the client has not asked for holds input back; the
-/// guess waits with it.
+/// A frame of a size the client has not asked for holds input back. When it
+/// leaves, the line on the screen is one that the user had not seen while
+/// typing: it is drawn once it shows.
 #[gpui::test]
-fn held_input_is_guessed_when_it_leaves(cx: &mut TestAppContext) {
+fn held_input_is_not_drawn_on_a_line_that_came_after_it(cx: &mut TestAppContext) {
     let mut desk = Desk::echoing(cx);
     let mut odd = desk.page(&["$ x"], (3, 0));
     odd.width -= 1;
@@ -665,6 +671,10 @@ fn held_input_is_guessed_when_it_leaves(cx: &mut TestAppContext) {
     desk.insert("l");
     assert!(desk.plain(), "drawn although it was not sent");
     desk.show(&["$ x", "$ "], (2, 1));
-    assert_eq!(desk.drawn_row(1), "$ l");
+    assert!(desk.plain(), "drawn on a line that came after it");
     assert_eq!(desk.sent(), ["x", "l"]);
+    desk.wait(200 * MS);
+    desk.show(&["$ x", "$ l"], (3, 1));
+    desk.text("s");
+    assert_eq!(desk.drawn_row(1), "$ ls");
 }
