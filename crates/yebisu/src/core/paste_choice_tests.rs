@@ -200,7 +200,7 @@ fn issue_104_text_that_is_more_than_an_images_name_is_typed(cx: &mut TestAppCont
 
 #[gpui::test]
 fn issue_1285_paste_image_with_only_text_pastes_the_text_on_herdr_2(cx: &mut TestAppContext) {
-    let (view, cx, probe) = focused(cx, false);
+    let (view, cx, probe) = focused(cx, true);
     write(cx, Some("plain text"), false);
     assert_eq!(press(&view, cx, &probe, "cmd-shift-v"), ["plain text"]);
     assert!(probe.lock().puts.is_empty());
@@ -257,6 +257,21 @@ fn issue_1867_a_file_pasted_during_a_resize_is_not_its_name(cx: &mut TestAppCont
     });
     wait(&view, cx, |_| !probe.lock().inputs.is_empty());
     assert_eq!(inputs(&probe), [uploaded(0).into_bytes()]);
+}
+
+/// A shell would run the text: it gets nothing, and the notice says why.
+#[gpui::test]
+fn paste_image_with_only_text_sends_a_shell_nothing_on_herdr_2(cx: &mut TestAppContext) {
+    let (view, cx, probe) = focused(cx, false);
+    write(cx, Some("rm notes\n"), false);
+    let nothing: [&str; 0] = [];
+    assert_eq!(press(&view, cx, &probe, "cmd-shift-v"), nothing);
+    assert!(probe.lock().puts.is_empty());
+    let notice = view.read_with(cx, |this, _| this.paste_notice_text().map(str::to_owned));
+    assert_eq!(
+        notice.as_deref(),
+        Some("No supported clipboard representation")
+    );
 }
 
 /// An image waits for no frame of the new size either, unless keys typed

@@ -104,14 +104,14 @@ impl Smoke {
     /// The clipboard for a paste into the terminal at `destination`. `read`
     /// makes its choices for an agent, which looks at pictures. A shell or an
     /// editor gets the text that was copied, also when it is the address or
-    /// the name of the picture beside it.
+    /// the name of the picture beside it, and Paste image types no text there.
     pub(crate) fn read_for(
         &self,
         destination: &Destination,
         image_only: bool,
         cx: &mut App,
     ) -> crate::Result<Payload> {
-        if image_only || self.runs_agent(destination) {
+        if self.runs_agent(destination) {
             read(image_only, cx)
         } else {
             handoff_clipboard::read(image_only, cx)

@@ -175,3 +175,19 @@ fn issue_1285_paste_image_with_only_text_pastes_the_text(cx: &mut TestAppContext
     lift(cx, key);
     assert_eq!(events(&view, cx, &receipts), [paste("plain text")]);
 }
+
+#[gpui::test]
+fn paste_image_with_only_text_sends_a_shell_nothing(cx: &mut TestAppContext) {
+    let (view, cx, receipts) = herdr1(cx, false);
+    close_agent(&view, cx);
+    cx.write_to_clipboard(ClipboardItem::new_string("rm notes\n".into()));
+    let key = keystroke("cmd-shift-v", None);
+    press(&view, cx, key.clone(), false);
+    lift(cx, key);
+    assert_eq!(events(&view, cx, &receipts), []);
+    let notice = view.read_with(cx, |this, _| this.paste_notice_text().map(str::to_owned));
+    assert_eq!(
+        notice.as_deref(),
+        Some("No supported clipboard representation")
+    );
+}
