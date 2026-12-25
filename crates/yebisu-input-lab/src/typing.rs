@@ -54,7 +54,7 @@ impl<M: Machine> Sim<M> {
             _ => ' ',
         };
         let mut stroke = stroke(key, char);
-        let app_marked = self.input.composes(&self.app);
+        let marked = self.input.composes(&self.app);
         let unasked = self.input.holds_press(&self.app);
         // Whatever the key is, it uses the accent up. A letter has it in its
         // characters, wherever it is typed (F67, F70).
@@ -79,6 +79,9 @@ impl<M: Machine> Sim<M> {
             String::new()
         };
         let left = self.composition_left(cursor);
+        // A Delete that is on its way ends the composition as well. What is
+        // pressed behind it waits for that and is no key of the input source.
+        let app_marked = marked && !(composes && left.is_empty());
         for char in self.uikit.holds().chars() {
             self.ghost.excuse(char, cursor);
         }
@@ -202,12 +205,10 @@ impl<M: Machine> Sim<M> {
             Key::Delete if dead && self.ghost.accent_at(takes_accent(cursor)) => {
                 self.ghost.void(ACCENT);
             }
-            Key::Return if app_marked && !(composes && left.is_empty()) => {}
-            Key::Escape if zhuyin && composes && !(left.is_empty() && !app_marked) => {
+            Key::Return if app_marked => {}
+            Key::Escape if zhuyin && composes && !left.is_empty() => {
                 accepts = true;
             }
-            // Known loss: behind a Delete that empties the composition UIKit
-            // uses these up, and herdr-uikit tells nobody.
             Key::Escape | Key::Arrow | Key::Tab | Key::Function if app_marked => {}
             // So they are when the letter before them is only on its way.
             Key::Return if !coming.is_empty() => {
