@@ -4,7 +4,10 @@
 use super::{Hit, Painter, Room};
 use crate::{
     mod_view::{Kind, SceneNode, Style, lists::ListView, scene::List},
-    shell::style::{color, metric},
+    shell::{
+        scroll_indicator::contained,
+        style::{color, metric},
+    },
 };
 use gpui::{
     AnyElement, App, AvailableSpace, Bounds, Div, Pixels, Stateful, Window, canvas, div, point,
@@ -36,6 +39,8 @@ pub(super) fn rows(
     sized(element.flex().flex_col(), list, &node.style, room)
         .overflow_y_scroll()
         .track_scroll(&view.handle)
+        // The region around it may scroll too.
+        .on_scroll(contained(&view.handle))
         .child(
             canvas(
                 move |bounds, window, cx| rows.lay_out(bounds, window, cx),
@@ -96,7 +101,7 @@ impl Rows {
             let Some(element) = node
                 .children
                 .get(row)
-                .and_then(|&child| self.painter.node(child, self.room))
+                .and_then(|&child| self.painter.node(child, self.room, None))
             else {
                 y += step(self.view.height(list, row));
                 row += 1;
@@ -156,7 +161,7 @@ impl Rows {
             row -= 1;
             if !self.view.knows(list, row)
                 && let Some(&child) = node.children.get(row)
-                && let Some(element) = self.painter.node(child, self.room)
+                && let Some(element) = self.painter.node(child, self.room, None)
             {
                 let width = bounds.size.width;
                 let height = natural(&mut cell(element, None), width, window, cx);
@@ -221,7 +226,7 @@ fn high(element: Stateful<Div>, list: &List, style: &Style, room: Room) -> State
         element
     } else if room.gives_height(style) {
         element.min_h(px(list.least_height()))
-    } else if room.definite && room.kind == Kind::Column {
+    } else if room.takes_rest() {
         // It takes what its siblings leave.
         element.flex_1().min_h(px(list.least_height()))
     } else if room.definite && room.kind == Kind::Div {

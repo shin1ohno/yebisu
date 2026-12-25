@@ -90,8 +90,12 @@ impl Smoke {
         own || self.terminal.link_hover.trusts_keyboard() && window.modifiers().platform
     }
 
-    /// The shown frame, the cell under `position`, and the link there.
+    /// The shown frame, the cell under `position`, and the link there. Hidden
+    /// text shows no link, and what opening one says would name its address.
     pub(crate) fn link_at(&self, position: Point<Pixels>) -> Option<Pressed> {
+        if self.terminal_look.text_hidden {
+            return None;
+        }
         let (_, surface) = self.terminal.coherent_frame()?;
         let (column, row) = self.terminal.geometry.cell_at(&surface, position, None)?;
         // QA: where the press read, against which frame.

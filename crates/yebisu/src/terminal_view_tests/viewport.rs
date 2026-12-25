@@ -12,6 +12,8 @@ use std::{
 
 #[path = "cell_width.rs"]
 mod cell_width;
+#[path = "images.rs"]
+mod images;
 #[path = "reclaim.rs"]
 mod reclaim;
 
@@ -59,7 +61,7 @@ fn resize_fits_the_painted_terminal_across_chrome_states(cx: &mut TestAppContext
                 cx.notify();
             });
         });
-        cx.run_until_parked();
+        crate::terminal_view::settle::settled(cx);
         let slot = painted(cx, "shell-terminal");
         let tabs = painted(cx, "shell-tab-row");
         let status_height = layout::STATUS_BAR_HEIGHT;

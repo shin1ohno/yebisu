@@ -18,12 +18,23 @@ pub(crate) use {look::fill, shape::painted};
 
 use super::{
     Kind, Lists, ModViewState, Pictures, Scene, SceneNode, Selection, Style, TextHit, TextLayout,
-    TextView, notice, selection::Spot,
+    TextView,
+    heights::{Region, Scroller, is_measured},
+    motion::{Looping, looped},
+    notice,
+    selection::Spot,
 };
-use crate::shell::{style::text::BASE, text_size::TextPoints};
+use crate::{
+    motion::Motions,
+    shell::{
+        list_window::{ListView, ListWindow},
+        style::text::BASE,
+        text_size::TextPoints,
+    },
+};
 use gpui::{
     AnyElement, App, ClipboardItem, Div, FocusHandle, Keystroke, OperatingSystem, Pixels, Point,
-    Stateful, Window, div, prelude::*, px,
+    SharedString, Stateful, Styled, Window, div, prelude::*, px,
 };
 use std::{cell::Cell, rc::Rc, sync::Arc};
 
@@ -111,15 +122,26 @@ pub(crate) fn deliver(state: &mut ModViewState, hit: Hit, cx: &mut App) -> bool 
 const FADED_OPACITY: f32 = 0.4;
 
 /// The region `mod-slot`, sized by its parent: the scene's root, and one
-/// line when the latest publication was refused.
-pub(crate) fn slot(state: &ModViewState, focus: &FocusHandle, route: Route) -> AnyElement {
+/// line when the latest publication was refused. A scene taller than `region`
+/// scrolls, and what loops or plays in it moves in `motions`.
+pub(crate) fn slot(
+    state: &ModViewState,
+    region: Region,
+    motions: &Motions,
+    focus: &FocusHandle,
+    route: Route,
+) -> AnyElement {
     let inert = state.inert();
     let scene = state.scene.as_ref();
     if let Some(scene) = scene {
         state.pictures.follow(scene);
     }
     let watch = look::watch(state, route.clone());
+    let scroller = &state.scroller;
     let root = scene.and_then(|scene| {
+        let heights = scroller.heights(scene, region);
+        let height = heights.get(scene.root).copied().flatten();
+        let handle = scroller.indicator.handle();
         let painter = Painter {
             scene: scene.clone(),
             pictures: state.pictures.clone(),
@@ -132,8 +154,26 @@ pub(crate) fn slot(state: &ModViewState, focus: &FocusHandle, route: Route) -> A
             selection: state.selection,
             copy_on_select: state.copy_on_select,
             units: Rc::new(Cell::new(UNITS)),
+            motions: (!inert).then(|| motions.clone()),
+            ms: None,
+            scroller: scroller.clone(),
+            heights: heights.into(),
+            view: height.map(|height| (ListView::new(handle, region.height), height)),
         };
-        painter.node(scene.root, Room::REGION)
+        let root = painter.node(scene.root, Room::REGION, Some(0.))?;
+        // The root fills the region; one that needs more is as tall as it
+        // needs, which is what the region scrolls over. While that is being
+        // measured it has the region's height, in the last scene's.
+        let tall = scroller.whole().filter(|height| *height > region.height);
+        let root = div().size_full().child(root);
+        Some(match (tall, height) {
+            (None, _) => root,
+            (Some(tall), Some(_)) => root.flex_none().h(px(tall)),
+            (Some(tall), None) => {
+                let root = root.h(px(region.height));
+                div().flex_none().w_full().h(px(tall)).child(root)
+            }
+        })
     });
     let notice = state
         .notice()
@@ -155,9 +195,14 @@ pub(crate) fn slot(state: &ModViewState, focus: &FocusHandle, route: Route) -> A
         })
         .child(
             div()
+                .id("mod-scene")
                 .size_full()
+                .overflow_x_hidden()
+                .overflow_y_scroll()
+                .track_scroll(scroller.indicator.handle())
                 .when(inert, |scene| scene.opacity(FADED_OPACITY))
-                .children(root),
+                .children(root)
+                .child(scroller.indicator.thumb()),
         )
         .children(notice)
         .child(watch)
@@ -171,7 +216,7 @@ fn key_name(keystroke: &Keystroke) -> String {
 
 /// What a node's parent gives it to size itself in.
 #[derive(Clone, Copy)]
-struct Room {
+pub(super) struct Room {
     /// The parent has a height of its own, not its content's.
     definite: bool,
     kind: Kind,
@@ -199,7 +244,7 @@ impl Inherited {
 }
 
 impl Room {
-    const REGION: Self = Self {
+    pub(super) const REGION: Self = Self {
         definite: true,
         kind: Kind::Div,
         center: false,
@@ -210,7 +255,7 @@ impl Room {
     };
 
     /// Whether `style` gives a node here a height that is not its content's.
-    fn gives_height(self, style: &Style) -> bool {
+    pub(super) fn gives_height(self, style: &Style) -> bool {
         style.height.is_some()
             || self.definite
                 && (style.fill
@@ -221,7 +266,12 @@ impl Room {
                     })
     }
 
-    fn inside(self, node: &SceneNode) -> Self {
+    /// Whether a list here takes what its siblings leave.
+    pub(super) fn takes_rest(self) -> bool {
+        self.definite && self.kind == Kind::Column
+    }
+
+    pub(super) fn inside(self, node: &SceneNode) -> Self {
         Self {
             // A list's content is as high as its rows.
             definite: node.kind != Kind::List && self.gives_height(&node.style),
@@ -235,7 +285,7 @@ impl Room {
 /// Draws one frame. Its clones draw the rows of lists, once their place is
 /// known.
 #[derive(Clone)]
-struct Painter {
+pub(super) struct Painter {
     scene: Arc<Scene>,
     pictures: Pictures,
     /// A pointer is used, which can hover.
@@ -249,20 +299,181 @@ struct Painter {
     copy_on_select: bool,
     /// What this frame may still draw of its text views, with all clones.
     units: Rc<Cell<usize>>,
+    /// Where looping nodes and pictures move; `None` in the motion layer.
+    motions: Option<Motions>,
+    /// The motion layer's time; what stands still is as at 0.
+    ms: Option<f64>,
+    scroller: Scroller,
+    /// How tall each node is, as far as that is known.
+    heights: Rc<[Option<f32>]>,
+    /// The part of the region on screen and the scene's height, once known.
+    view: Option<(ListView, f32)>,
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many nodes this thread built elements for.
+    pub(crate) static BUILT: Cell<usize> = const { Cell::new(0) };
 }
 
 impl Painter {
-    fn node(&self, index: usize, room: Room) -> Option<AnyElement> {
+    /// Node `index`, whose top is `top` below the region's; `None` inside a
+    /// list, or anything else that scrolls by itself. A looping one only keeps
+    /// its place while the motion layer draws it.
+    fn node(&self, index: usize, room: Room, top: Option<f32>) -> Option<AnyElement> {
         let node = self.scene.node(index)?;
         if node.kind == Kind::HoverCard {
-            return self.node(node.trigger?, room);
+            return self.node(node.trigger?, room, top);
         }
+        if self.motions.is_some() && !node.loops.is_empty() {
+            return self.moving(index, node, room, top);
+        }
+        let children = self.children(index, node, room, top);
+        let element = self.element(index, node, room, children, top);
+        let element = match self.ms {
+            Some(ms) => looped(element, node, ms, (0., 0.)),
+            None => element,
+        };
+        Some(element.into_any_element())
+    }
+
+    /// Looping node `index` and its place in `motions`. The layer draws all of
+    /// it, so nothing in it moves by itself.
+    #[inline(never)]
+    fn moving(
+        &self,
+        index: usize,
+        node: &SceneNode,
+        room: Room,
+        top: Option<f32>,
+    ) -> Option<AnyElement> {
+        let motions = self.motions.as_ref()?;
+        let still = Self {
+            motions: None,
+            ..self.clone()
+        };
+        let children = still.children(index, node, room, top);
+        let element = still.element(index, node, room, children, top);
+        let key = self.key("node", index);
+        let looping = Looping {
+            painter: Self {
+                view: None,
+                ..still
+            },
+            index,
+            room,
+        };
+        let element = element
+            .when(motions.takes(&key), Styled::invisible)
+            .child(motions.slot(key, true, Rc::new(looping)));
+        Some(element.into_any_element())
+    }
+
+    /// Node `index` and what is in it, `ms` after the moving began, by itself.
+    pub(super) fn alone(
+        &self,
+        index: usize,
+        room: Room,
+        ms: f64,
+    ) -> Option<(&SceneNode, Stateful<Div>)> {
+        let node = self.scene.node(index)?;
+        let painter = Self {
+            ms: Some(ms),
+            units: Rc::new(Cell::new(UNITS)),
+            ..self.clone()
+        };
+        // It keeps the size of its place; the text around it goes on in it.
+        let room = Room {
+            text: room.text,
+            ..Room::REGION
+        };
+        let children = painter.children(index, node, room, None);
+        Some((node, painter.element(index, node, room, children, None)))
+    }
+
+    /// The name of what moves at node `index`, the same over the publications
+    /// of a view and different in each view on the screen.
+    fn key(&self, what: &str, index: usize) -> SharedString {
+        let scene = &self.scene;
+        let copy = scene.source.copy().unwrap_or_default();
+        format!(
+            "mod-{copy}-{}-{}-{what}-{index}",
+            scene.generation, scene.view
+        )
+        .into()
+    }
+
+    fn height(&self, index: usize) -> Option<f32> {
+        self.heights.get(index).copied().flatten()
+    }
+
+    /// What is drawn in node `index`, whose top is at `top`. A stack builds
+    /// only those in sight, with empty boxes for the others.
+    fn children(
+        &self,
+        index: usize,
+        node: &SceneNode,
+        room: Room,
+        top: Option<f32>,
+    ) -> Vec<AnyElement> {
         // A placeholder stands for all that is in it, and a list draws the
         // rows on the screen itself.
-        let whole = !matches!(node.kind, Kind::Unknown(_)) && node.list.is_none();
-        let children = node.children.iter().filter(|_| whole);
-        let children = children.filter_map(|&child| self.node(child, room.inside(node)));
-        Some(self.element(index, node, room, children.collect()))
+        if matches!(node.kind, Kind::Unknown(_)) || node.list.is_some() {
+            return Vec::new();
+        }
+        let room = room.inside(node);
+        // What scrolls by itself is not where the region has it.
+        let top = top.filter(|_| !node.style.scroll_y);
+        let top = top.map(|top| top + node.style.padding);
+        let view = self.view.filter(|_| self.is_stack(node));
+        if let Some(((view, length), top)) = view.zip(top) {
+            return self.in_sight(node, room, (view, length), top);
+        }
+        let mut children = Vec::with_capacity(node.children.len());
+        // A centred row's child is lower by half of what it leaves free.
+        let inner = self
+            .height(index)
+            .filter(|_| node.kind == Kind::Row && node.style.center)
+            .map(|height| height - 2. * node.style.padding);
+        for &child in &node.children {
+            let below = inner.zip(self.height(child));
+            let below = below.map_or(0., |(inner, child)| (inner - child) / 2.);
+            children.extend(self.node(child, room, top.map(|top| top + below)));
+        }
+        children
+    }
+
+    /// Whether the children of `node` stand one below the other, each where
+    /// the heights of those before it say.
+    fn is_stack(&self, node: &SceneNode) -> bool {
+        let floats = |child: &usize| self.scene.node(*child).is_some_and(|it| it.style.absolute);
+        node.kind != Kind::Row && !node.children.iter().any(floats)
+    }
+
+    fn in_sight(
+        &self,
+        node: &SceneNode,
+        room: Room,
+        (view, length): (ListView, f32),
+        top: f32,
+    ) -> Vec<AnyElement> {
+        let gap = if node.kind == Kind::Column {
+            node.style.gap
+        } else {
+            0.
+        };
+        let mut window = ListWindow::new(view, length).with_gap(gap);
+        window.past(top);
+        let mut at = top;
+        for &child in &node.children {
+            let height = self.height(child).unwrap_or_default();
+            window.row(height, false, || {
+                let child = self.node(child, room, Some(at));
+                child.unwrap_or_else(|| div().into_any_element())
+            });
+            at += height + gap;
+        }
+        window.finish()
     }
 
     /// Node `index` around its `children`. It takes much stack, so it is not
@@ -274,7 +485,10 @@ impl Painter {
         node: &SceneNode,
         room: Room,
         children: Vec<AnyElement>,
-    ) -> AnyElement {
+        top: Option<f32>,
+    ) -> Stateful<Div> {
+        #[cfg(test)]
+        BUILT.with(|built| built.set(built.get() + 1));
         let mut element = div()
             .id(("mod-node", index))
             .debug_selector(move || format!("mod-node-{index}"));
@@ -307,7 +521,13 @@ impl Painter {
             Some(list) => list::rows(element, index, node, list, room, self),
             None => element.children(children),
         };
-        element = measure::node(element, index, node, &self.route);
+        if top.is_some() && is_measured(node) && self.height(index).is_none() {
+            element = element.child(self.scroller.measure(index));
+        }
+        // The size and lines a runner hears of are those of its place.
+        if self.ms.is_none() {
+            element = measure::node(element, index, node, &self.route);
+        }
         if !self.inert && node.hover.is_some() {
             let route = self.route.clone();
             element = element.on_hover(move |over, window, cx| {
@@ -327,7 +547,7 @@ impl Painter {
                 route(Hit::Tap(index), window, cx);
             });
         }
-        element.into_any_element()
+        element
     }
 }
 

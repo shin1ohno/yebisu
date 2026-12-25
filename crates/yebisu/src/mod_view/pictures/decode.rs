@@ -4,6 +4,7 @@
 use super::{
     Error, Result,
     cost::largest_side,
+    frames::Frames,
     measure::is_small,
     resample::{Fit, resample},
 };
@@ -27,6 +28,7 @@ const VECTOR_STACK: usize = 32 << 20;
 #[derive(Clone)]
 pub(super) enum Source {
     Pixels(Arc<RenderImage>),
+    Playing(Frames),
     /// With the longest side it can be drawn at.
     Vector(Arc<ParsedSvg>, u32),
 }
@@ -53,9 +55,11 @@ pub(crate) struct Variant {
 }
 
 impl Source {
+    /// Reads `bytes`; the frames of an animation if they fit in `room` bytes.
     pub(super) fn read(
         manifest: &AssetManifest,
         bytes: &[u8],
+        room: usize,
         vectors: &SvgRenderer,
     ) -> Result<Self> {
         let format = match manifest.kind {
@@ -88,6 +92,9 @@ impl Source {
         if (width as usize, height as usize) != (manifest.width, manifest.height) {
             return Err(Error::Size);
         }
+        if let Some(frames) = Frames::read(manifest, bytes, room)? {
+            return Ok(Self::Playing(frames));
+        }
         let mut reader = ImageReader::with_format(Cursor::new(bytes), format);
         let mut held = Limits::default();
         held.max_image_width = Some(limits::IMAGE_DIMENSION as u32);
@@ -102,7 +109,16 @@ impl Source {
         Ok(Self::Pixels(Arc::new(texture(pixels))))
     }
 
-    /// The pixels of `variant`.
+    /// The texture of its own pixels, for a picture that has some.
+    pub(super) fn texture(&self) -> Option<&Arc<RenderImage>> {
+        match self {
+            Self::Pixels(image) => Some(image),
+            Self::Playing(frames) => Some(&frames.image),
+            Self::Vector(..) => None,
+        }
+    }
+
+    /// The pixels of `variant`. An animation has no other than its own.
     pub(super) fn render(
         &self,
         variant: Variant,
@@ -117,6 +133,7 @@ impl Source {
                 let pixels = resample(bytes, width, height, fit).ok_or(Error::Size)?;
                 Arc::new(textured(fit.w, fit.h, pixels)?)
             }
+            Self::Playing(_) => return Err(Error::Size),
             Self::Vector(vector, most) => {
                 // A smaller one is stretched where it is drawn.
                 let shrink = (*most as f32 / fit.width.max(fit.height) as f32).min(1.);

@@ -136,7 +136,7 @@ impl Smoke {
             expected_core_id: None,
             initial_doc_selection: None,
         };
-        let column = self.shell.single_pane.mailbox();
+        let column = self.shell.single_pane.mailbox().unseen();
         let dial = self.shell.demo.dial(dial_core);
         #[cfg(test)]
         let backend = terminal.core_test_backend.take();

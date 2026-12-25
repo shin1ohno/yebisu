@@ -16,6 +16,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "terminal_wheel_tests/click.rs"]
+mod click;
 #[path = "terminal_wheel_tests/coast.rs"]
 mod coast;
 #[path = "terminal_wheel_tests/herdr2.rs"]
@@ -24,6 +26,8 @@ mod herdr2;
 mod jump;
 #[path = "terminal_wheel_tests/links.rs"]
 mod links;
+#[path = "terminal_wheel_tests/page_keys.rs"]
+mod page_keys;
 #[path = "terminal_wheel_tests/sheets.rs"]
 mod sheets;
 #[path = "terminal_wheel_tests/sideways.rs"]
@@ -32,6 +36,12 @@ mod sideways;
 mod slide_selection;
 #[path = "terminal_wheel_tests/smooth.rs"]
 mod smooth;
+#[path = "terminal_wheel_tests/speed.rs"]
+mod speed;
+#[path = "terminal_wheel_tests/tap.rs"]
+mod tap;
+#[path = "terminal_wheel_tests/thumb.rs"]
+mod thumb;
 
 const END: &str = "issue-137-end";
 const FOCUSED: &str = "w1:p1";

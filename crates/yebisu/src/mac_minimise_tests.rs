@@ -54,7 +54,9 @@ fn wait_connected(window: WindowHandle<Smoke>, cx: &mut TestAppContext, views: u
         update(window, cx, |this, cx| {
             this.poll_terminal(cx);
             let terminals = this.board.terminals(&this.terminal);
-            let connected = terminals.filter(|t| t.live.connected && t.live.surface.is_some());
+            // A Herdr 2 view dialed off screen has its rows, and no frame yet.
+            let connected =
+                terminals.filter(|t| t.live.connected && (t.live.surface.is_some() || t.core_mode));
             connected.count() == views
         })
     });

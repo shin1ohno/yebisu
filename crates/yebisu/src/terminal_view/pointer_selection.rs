@@ -11,7 +11,7 @@ use gpui::{Context, MouseDownEvent, Window};
 pub(crate) struct TapCell(Option<(u16, u16)>);
 
 impl Smoke {
-    pub(super) fn pointer_down(
+    pub(crate) fn pointer_down(
         &mut self,
         event: &MouseDownEvent,
         window: &mut Window,

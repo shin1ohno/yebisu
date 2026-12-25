@@ -1,6 +1,7 @@
 //! A terminal's screen drawn small, with the terminal's own painter at one
 //! font size for the whole sheet, so its glyphs are shaped once.
 use crate::{
+    settings::terminal_look::TerminalLook,
     terminal_painter::{FaceOptions, Ground, TerminalPainter},
     theme::Theme,
 };
@@ -75,6 +76,9 @@ pub(super) struct Look {
     pub(super) face: Font,
     pub(super) options: FaceOptions,
     pub(super) theme: Theme,
+    /// Settings › Display, with its hidden text: a screen others see shows
+    /// none here either.
+    pub(super) chosen: TerminalLook,
     pub(super) size: f32,
 }
 
@@ -89,6 +93,10 @@ pub(super) fn live(screen: Screen, look: Look) -> AnyElement {
             let mut painter = look.painter.borrow_mut();
             painter.set_appearance(look.size, line, look.theme);
             painter.set_face_options(look.options);
+            // The screen as the computer has it: its cursor neither blinks nor
+            // turns hollow, whatever has the keys here.
+            painter.set_look(look.chosen, true);
+            painter.set_cursor_active(true);
             let cell = painter.cell_width(&face, window, cx);
             let over = f32::from(screen.0.height) * line - f32::from(bounds.size.height);
             let origin = bounds.origin - point(px(0.), px(over.max(0.)));

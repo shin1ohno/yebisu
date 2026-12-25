@@ -100,3 +100,51 @@ fn issue_492_a_synchronized_redraw_is_never_shown_half_done() -> crate::Result<(
     }
     panic!("no round stayed within {HELD:?}");
 }
+
+/// herdr-app #8: the hold on a hidden cursor ends in the worker, with no
+/// more output to wake it.
+#[test]
+fn issue_8_a_cursor_hidden_for_good_goes_without_more_output() -> crate::Result<()> {
+    let host = Host::default();
+    host.set_live(&["t1"]);
+    let (backend, _wire) = host.recorded(false)?;
+    let inbox = Arc::new(Mutex::new(Live::default()));
+    let _session = Session::start_named(
+        SessionTarget {
+            host: "hidden-cursor".into(),
+            name: "default".into(),
+            focus: Some("t1".into()),
+            expected_core_id: None,
+            initial_doc_selection: None,
+        },
+        1,
+        inbox.clone(),
+        move || Ok(backend),
+        None,
+        Mailbox::detached(),
+        Default::default(),
+    )?;
+    let print = |text: &str| host.history().deliver_fixture("t1", text.as_bytes());
+    let until = |visible: bool| {
+        let deadline = Instant::now() + BOUND;
+        loop {
+            let live = inbox.lock().unwrap_or_else(PoisonError::into_inner).clone();
+            let cursor = live
+                .surface
+                .and_then(|surface| surface.frame.cursor.clone());
+            if cursor.is_some_and(|cursor| cursor.visible == visible) {
+                return;
+            }
+            assert!(Instant::now() < deadline, "visible: {}", !visible);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    };
+    until(true);
+    print("\x1b[?25h\x1b[2J\x1b[HREADY");
+    published(&inbox, "READY", &mut Vec::new());
+    let began = Instant::now();
+    print("\x1b[?25l");
+    until(false);
+    assert!(began.elapsed() >= crate::live::cursor_hold::HOLD);
+    Ok(())
+}

@@ -11,6 +11,8 @@ mod copy_on_lift;
 mod hold_selection;
 #[path = "handoff_view/pane_tap.rs"]
 mod pane_tap;
+#[path = "handoff_view/tap_keyboard.rs"]
+pub(crate) mod tap_keyboard;
 #[path = "handoff_view/touch_selection.rs"]
 pub(crate) mod touch_selection;
 #[cfg(any(test, all(target_os = "ios", target_abi = "sim")))]
@@ -317,9 +319,10 @@ impl Smoke {
             if !self.find_handoff.paused {
                 self.terminal.input.fresh_gesture();
             }
-            self.request_terminal_keyboard(window, "terminal-tap");
-            if tap {
-                self.focus_pane_at(event.position, window, cx);
+            self.press_keyboard(event, window);
+            if tap && self.focus_pane_at(event.position, window, cx) {
+                // The keyboard stays for the pane that has the keys now.
+                self.handoff.keyboard_press = None;
             }
         }
         cx.notify();
@@ -338,6 +341,7 @@ impl Smoke {
         {
             return;
         }
+        self.keyboard_press_moved(event.position);
         self.selection_move_at(event.position, cx);
     }
     pub(crate) fn selection_move_at(
@@ -363,6 +367,7 @@ impl Smoke {
         if self.handoff.touch_owner.is_some() {
             return;
         }
+        self.keyboard_press_released(window);
         let tap = std::mem::take(&mut self.handoff.tap_to_type);
         let Some(selection) = &mut self.handoff.selection else {
             return;
@@ -382,10 +387,11 @@ impl Smoke {
             if !self.find_handoff.paused {
                 self.terminal.input.fresh_gesture();
             }
-            self.request_terminal_keyboard(window, "terminal-tap");
             if self.focus_pane_of(cell, cx) {
+                self.request_terminal_keyboard(window, "terminal-tap");
                 return;
             }
+            self.tap_keyboard(window);
         }
         if self.handoff.copy_on_select {
             self.copy_on_lift(window, cx);

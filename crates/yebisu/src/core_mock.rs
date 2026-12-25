@@ -3,6 +3,7 @@ pub(crate) mod agent_menu;
 pub(crate) mod doc;
 #[cfg(test)]
 pub(crate) mod faults;
+mod glyph_qa;
 pub(crate) mod history;
 pub(crate) mod paste;
 #[cfg(test)]
@@ -568,7 +569,10 @@ impl Host {
                             channel = Some(number);
                             viewers.attach(connection, number, &request["params"]);
                             let mut t = terminal(id);
-                            if !viewers.tracks_sizes() {
+                            // An observer is told the size the list says too.
+                            if !viewers.tracks_sizes()
+                                && request["params"]["observe"] != json!(true)
+                            {
                                 t["cols"] = request["params"]["cols"].clone();
                                 t["rows"] = request["params"]["rows"].clone();
                             }
@@ -625,8 +629,9 @@ impl Host {
                         };
                         let asked =
                             viewers.modes(channels.get(&channel).map_or("", String::as_str));
+                        let glyphs = glyph_qa::launch_output();
                         let output = format!(
-                            "{modes}{asked}\x1b[2J\x1b[H\x1b[38;2;136;192;208myebisu P9 Herdr 2\r\nprivate core wire peer · {} · pane {channel}\r\n日本語 IME · Split · Detach / Reattach\x1b[0m{links}\r\n$ ",
+                            "{modes}{asked}\x1b[2J\x1b[H\x1b[38;2;136;192;208myebisu P9 Herdr 2\r\nprivate core wire peer · {} · pane {channel}\r\n日本語 IME · Split · Detach / Reattach\x1b[0m{links}{glyphs}\r\n$ ",
                             channels
                                 .get(&channel)
                                 .map(String::as_str)
@@ -767,6 +772,15 @@ impl Host {
             core_id: id.to_owned(),
             ..Self::default()
         }
+    }
+
+    /// `recorded`, over a transport `control` can hold.
+    #[cfg(not(target_os = "ios"))]
+    pub(crate) fn controlled(
+        &self,
+        control: transport::Control,
+    ) -> crate::Result<(CoreBackend, Receipts)> {
+        self.with_transport(false, paste::Probe::default(), Some(control))
     }
 
     /// The opt-in server-history fixture (`core_mock/history.rs`).

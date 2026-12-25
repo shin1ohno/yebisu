@@ -17,6 +17,7 @@ use crate::{
 use gpui::{AnyElement, Context};
 
 mod agents;
+mod drawer;
 mod icons;
 mod menu;
 mod model;
@@ -34,6 +35,8 @@ pub(crate) struct RailState {
     pub(super) widths_recorded: bool,
     /// The sidebar filter text (`filter.rs`).
     pub(super) filter: String,
+    /// The sidebar is open over the terminals (`drawer.rs`).
+    drawer: bool,
     menu: Option<menu::RailMenu>,
     menu_generation: u64,
 }
@@ -206,6 +209,10 @@ impl Smoke {
             return;
         }
         self.dismiss_rail_menu();
+        if self.sidebar_look.opens_over {
+            self.shell.rail.drawer ^= true;
+            return;
+        }
         self.actions.board_hidden ^= true;
     }
 
@@ -216,13 +223,18 @@ impl Smoke {
             return false;
         }
         self.dismiss_rail_menu();
+        if self.sidebar_look.opens_over {
+            self.shell.rail.drawer = true;
+            return true;
+        }
         self.actions.board_hidden = false;
         true
     }
 
     /// The user's saved choice of mode; the window may still force the rail.
+    /// A sidebar that opens over the terminals leaves them the rail's room.
     pub(crate) fn sidebar_user_mode(&self) -> SidebarMode {
-        user_mode(self.actions.board_hidden)
+        user_mode(self.actions.board_hidden || self.sidebar_look.opens_over)
     }
 
     /// The rail column. The frame calls it only when the sidebar is collapsed
