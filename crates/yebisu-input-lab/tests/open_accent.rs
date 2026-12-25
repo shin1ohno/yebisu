@@ -11,7 +11,6 @@ use yebisu_input_lab::{
 /// Every fault of `order`, and of what follows it by itself.
 fn faults(order: &str, timing: Timing) -> Vec<Fault> {
     let mut sim = Sim::<Fresh>::new(App::default(), timing);
-    sim.ghost.accents = true;
     let mut faults = Vec::new();
     for word in order.split(' ') {
         let Some(step) = web::step(word) else {
@@ -41,15 +40,13 @@ fn return_arrives_behind_an_open_accent() {
     }
 }
 
-/// UIKit gets these keys, because text is marked, and does nothing with them
-/// that anybody could see: Escape has no callback at all (docs/uikit-facts.md
-/// F34). The person pressed a key and the program never hears of it.
+/// UIKit uses these keys up with the accent and tells nobody (F34). The app
+/// gets them, because it says that nothing is marked.
 #[test]
-#[ignore = "a loss of the present core: recordings are to decide how it is mended"]
 fn every_key_arrives_behind_an_open_accent() {
     let mut lost = Vec::new();
     for place in ["", "open:find "] {
-        for key in ["escape", "arrow", "control"] {
+        for key in ["escape", "arrow", "control", "tab", "function", "delete"] {
             let order = format!("{place}press:accent press:{key}");
             let found = faults(&order, Timing::Pad);
             if !found.is_empty() {

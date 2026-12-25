@@ -11,12 +11,11 @@ use crate::{
     machine::Machine,
     sim::{Event, Sim},
     step::{Key, Reset, Source, Step},
-    uikit::{Job, Timing},
+    uikit::{Job, Route, Timing},
 };
 
-/// A letter typed while the input source composes. The page draws a run of
-/// them as kana, pinyin or hangul.
-pub const COMPOSED: u32 = 0xE000;
+/// Steps UIKit takes by itself in a row, at most.
+const REST: usize = 32;
 
 fn surface(name: &str) -> Option<Surface> {
     Surface::ALL
@@ -194,11 +193,23 @@ fn spot(spot: Option<Spot>) -> Value {
     }
 }
 
+/// What the input source does not compose: digits, signs and the space in
+/// Korean, a space with nothing marked. The page gives the letters that it
+/// does compose other codes than ASCII.
+fn types_itself(source: Source, char: char) -> bool {
+    match source {
+        Source::Plain => false,
+        Source::Composing => char == ' ',
+        Source::Syllables => char.is_ascii(),
+    }
+}
+
 /// One version of the input code with its own copy of the world.
 #[derive(Clone)]
 pub struct Side<M> {
     sim: Sim<M>,
-    /// UIKit and the host answer by themselves after each step.
+    /// UIKit answers by itself after each step. Otherwise it does so in
+    /// `rest`, and before a step that cannot come first.
     flows: bool,
 }
 
@@ -214,33 +225,105 @@ impl<M: Machine> Side<M> {
         }
     }
 
-    /// Does a step if it is possible, and what UIKit does by itself after it.
+    /// Does a step if it is possible, and what UIKit does by itself before
+    /// and after it.
     pub fn apply(&mut self, step: Step, char: Option<char>) -> Value {
         let mut log = Vec::new();
+        for _ in 0..REST {
+            let Some(first) = self.first(step, char) else {
+                break;
+            };
+            self.take(first, &mut log);
+        }
         if self.possible(step) {
+            let source = self.sim.uikit.source;
+            let itself = char.is_some_and(|char| types_itself(source, char));
+            if itself {
+                // As in a layout that composes nothing. It ends the syllable.
+                self.sim.uikit.open.clear();
+                self.sim.uikit.source = Source::Plain;
+            }
             self.sim.next = char;
-            Self::log(step, self.sim.apply(step), &mut log);
+            self.take(step, &mut log);
             self.sim.next = None;
-            for _ in 0..32 {
-                let Some(step) = self.flows.then(|| self.own()).flatten() else {
-                    break;
-                };
-                Self::log(step, self.sim.apply(step), &mut log);
+            if itself {
+                self.sim.uikit.source = source;
+            }
+            if self.flows {
+                self.settle(&mut log);
             }
         }
         json!({"log": log, "state": self.state()})
+    }
+
+    /// Time passes until nothing is on its way out of UIKit.
+    pub fn rest(&mut self) -> Value {
+        let mut log = Vec::new();
+        self.settle(&mut log);
+        json!({"log": log, "state": self.state()})
+    }
+
+    fn settle(&mut self, log: &mut Vec<Value>) {
+        for _ in 0..REST {
+            let Some(step) = self.own() else {
+                break;
+            };
+            self.take(step, log);
+        }
     }
 
     /// What UIKit does next without anybody doing anything.
     fn own(&self) -> Option<Step> {
         let uikit = &self.sim.uikit;
         if !uikit.queue.is_empty() {
-            return Some(self.sim.uikit.next_turn());
+            return Some(uikit.next_turn());
         }
         if uikit.tell || self.sim.untold() {
             return Some(Step::Told(Reset::Forgets));
         }
         (!uikit.responder && uikit.wanted).then_some(Step::Acquire)
+    }
+
+    /// What comes before `step` can. `Sim::steps` does not offer a step until
+    /// then: the app's block runs before the next thing a person does, and a
+    /// finger does nothing while the text of a hardware key is on its way.
+    fn first(&self, step: Step, char: Option<char>) -> Option<Step> {
+        let uikit = &self.sim.uikit;
+        if step.is_uikits() {
+            return None;
+        }
+        let press = matches!(step, Step::Press(_));
+        if uikit.timing.is_mac() {
+            let waits = uikit.types() || (step.is_by_hand() && !uikit.queue.is_empty());
+            return waits.then_some(Step::Turn);
+        }
+        let itself = char.is_some_and(|char| types_itself(uikit.source, char));
+        let source = matches!(
+            step,
+            Step::Accept
+                | Step::AcceptTwice
+                | Step::AcceptPart
+                | Step::Abandon
+                | Step::SwitchSource
+                | Step::SwitchKorean
+                | Step::SoftLetter
+                | Step::SoftReturn
+                | Step::SoftDelete
+                | Step::BandControl
+                | Step::BandEscape
+                | Step::Dictate
+                | Step::HideKeyboard
+        );
+        if uikit.types() && (itself || source) {
+            return Some(Step::Turn);
+        }
+        // After a stall the next key does not wait.
+        let person = step.is_by_hand() && !(press && uikit.stalled);
+        if uikit.queue.contains(&Job::Marker) && (person || uikit.told_early) {
+            return Some(Step::Quiet);
+        }
+        let late = uikit.overdue && (uikit.tell || self.sim.untold());
+        (late && person).then_some(Step::Told(Reset::Forgets))
     }
 
     fn possible(&self, step: Step) -> bool {
@@ -250,9 +333,18 @@ impl<M: Machine> Side<M> {
         let soft = sim.uikit.responder && !sim.uikit.hidden;
         let up = app.link == Link::Up;
         match step {
-            Step::Press(key) => app.hardware && !down(key) && !app.background,
+            // The lab prepares one paste at a time.
+            Step::Press(key) => {
+                app.hardware && !down(key) && !app.background && !(key == Key::Paste && sim.paste)
+            }
             Step::Lift(key) => down(key),
-            Step::Repeat => sim.repeating().is_some(),
+            // It repeats when its text has come, and a letter that UIKit
+            // types only in a composition (docs/uikit-facts.md F37).
+            Step::Repeat => sim.repeating().is_some_and(|down| {
+                let typed = down.key.is_letter() && down.route == Route::UiKit;
+                let marks = sim.uikit.source == Source::Composing;
+                sim.uikit.queue.is_empty() && (marks || !typed || sim.uikit.timing.is_mac())
+            }),
             Step::SoftLetter
             | Step::SoftReturn
             | Step::SoftDelete
@@ -305,12 +397,25 @@ impl<M: Machine> Side<M> {
             Step::SwitchHost => {
                 up && app.asked.is_none() && app.top().is_none() && !app.popup && !app.waiting
             }
-            Step::SwitchSource | Step::SwitchKorean | Step::ReportAll => true,
+            // Not recorded on a Mac.
+            Step::SwitchKorean => !sim.uikit.timing.is_mac(),
+            Step::SwitchSource | Step::ReportAll => true,
         }
     }
 
-    fn log(step: Step, events: Vec<Event>, log: &mut Vec<Value>) {
-        let events: Vec<Value> = events
+    /// Does `step` and writes down what came of it, where the cursor was
+    /// and whether the input source was at work, so that it uses up the keys.
+    fn take(&mut self, step: Step, log: &mut Vec<Value>) {
+        let sim = &self.sim;
+        let uikit = &sim.uikit;
+        let cursor = spot(sim.app.cursor());
+        let composing = !uikit.marked.is_empty()
+            || !sim.input.marked(&sim.app).is_empty()
+            || (uikit.source == Source::Composing && uikit.types());
+        let syllable = sim.has_syllable() || !sim.input.waiting().is_empty();
+        let events: Vec<Value> = self
+            .sim
+            .apply(step)
             .into_iter()
             .map(|event| match event {
                 Event::Arrived(term, item) => {
@@ -327,7 +432,13 @@ impl<M: Machine> Side<M> {
                 Event::Fault(fault) => json!({"fault": fault.name()}),
             })
             .collect();
-        log.push(json!({"step": step_name(step), "events": events}));
+        log.push(json!({
+            "step": step_name(step),
+            "cursor": cursor,
+            "composing": composing,
+            "syllable": syllable,
+            "events": events,
+        }));
     }
 
     pub fn state(&self) -> Value {
@@ -381,13 +492,22 @@ impl<M: Machine> Side<M> {
             "menu": app.menu,
             "background": app.background,
             "marked": sim.input.marked(app),
+            // The end of a Korean word at the terminal, drawn like marked
+            // text.
+            "syllable": sim.input.waiting(),
             "held": sim.input.holds(),
             "uikit": {
                 "marked": sim.uikit.marked,
+                // Typed, and not with the app yet.
+                "holds": sim.uikit.holds(),
                 "queued": sim.uikit.queue.len(),
                 "responder": sim.uikit.responder,
                 "hidden": sim.uikit.hidden,
-                "composing": sim.uikit.source == Source::Composing,
+                "source": match sim.uikit.source {
+                    Source::Plain => "plain",
+                    Source::Composing => "composing",
+                    Source::Syllables => "syllables",
+                },
                 "down": sim.uikit.down.len(),
             },
             "paste": sim.paste,
@@ -420,10 +540,10 @@ pub struct Session {
 impl Session {
     pub fn new(request: &Value) -> Self {
         let flag = |name: &str, default: bool| request[name].as_bool().unwrap_or(default);
-        let timing = if flag("mac", false) {
-            Timing::Queued
-        } else {
-            Timing::Pad
+        let timing = match request["timing"].as_str() {
+            Some("mac") => Timing::Queued,
+            Some("stall") => Timing::Stalled,
+            _ => Timing::Pad,
         };
         let hardware = flag("hardware", true);
         let flows = flag("flows", true);
@@ -434,7 +554,8 @@ impl Session {
     }
 
     /// `{"new": {...}}` starts over; `{"step": name, "char": "k"}` does one
-    /// step in both versions; `{"flows": bool}` lets UIKit run by itself.
+    /// step in both versions, `rest` lets time pass; `{"flows": bool}` lets
+    /// UIKit run by itself after each step.
     pub fn call(&mut self, request: &Value) -> Value {
         if request["new"].is_object() {
             *self = Self::new(&request["new"]);
@@ -446,7 +567,11 @@ impl Session {
         let char = request["char"]
             .as_str()
             .and_then(|text| text.chars().next());
-        match request["step"].as_str().map(step) {
+        let name = request["step"].as_str();
+        if name == Some("rest") {
+            return json!({"fresh": self.fresh.rest(), "legacy": self.legacy.rest()});
+        }
+        match name.map(step) {
             Some(Some(step)) => json!({
                 "fresh": self.fresh.apply(step, char),
                 "legacy": self.legacy.apply(step, char),

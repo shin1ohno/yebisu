@@ -7,7 +7,7 @@ use yebisu_input::{Answer, Mods, Quiet, Stroke};
 use crate::{
     app::{Spot, Surface},
     ghost::{Due, Fault, PASTED, State, Token, What},
-    letters::converted,
+    letters::{but_last, converted},
     machine::{Did, Machine, Out},
     sim::{ACCENT, Event, QUOTE, SYMBOL, Sim, stroke, takes_accent},
     step::{Key, Source},
@@ -295,7 +295,7 @@ impl<M: Machine> Sim<M> {
             }
             // An open accent has no use for them.
             Key::Escape | Key::Arrow | Key::Control
-                if app_marked && !waits && self.ghost.accents && self.accent_open() =>
+                if app_marked && !waits && self.accent_open() =>
             {
                 if key == Key::Escape {
                     // It may take the accent back as well.
@@ -428,8 +428,8 @@ impl<M: Machine> Sim<M> {
                 if korean && let Some(gone) = before.strip_prefix(after.as_str()) {
                     // The app deletes a syllable whole, and the Delete that
                     // was expected stands for one letter of it.
-                    let last = gone.len() - usize::from(!syllable && !gone.is_empty());
-                    self.ghost.loosen(&gone[..last]);
+                    self.ghost
+                        .loosen(if syllable { gone } else { but_last(gone) });
                 }
             } else if key == Key::Delete {
                 // It counts when UIKit does it.
@@ -821,8 +821,7 @@ impl<M: Machine> Sim<M> {
                 }
                 let after = self.input.before_caret(&self.app);
                 if korean && let Some(gone) = before.strip_prefix(after.as_str()) {
-                    let last = gone.len().saturating_sub(1);
-                    self.ghost.loosen(&gone[..last]);
+                    self.ghost.loosen(but_last(gone));
                 }
                 out
             }
