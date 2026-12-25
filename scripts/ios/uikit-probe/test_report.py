@@ -61,13 +61,13 @@ class ReportTests(unittest.TestCase):
 class ScenarioTests(unittest.TestCase):
     def test_every_name_is_used_once_per_phase(self):
         for listed in (scenarios.HARDWARE, scenarios.TYPEKEY, scenarios.touches(), scenarios.TOUCH_HANGUL,
-                       scenarios.TOUCH_SYLLABLE):
+                       scenarios.TOUCH_SYLLABLE, scenarios.TOUCH_DELETES):
             names = [name for name, _, _ in listed]
             self.assertEqual(len(names), len(set(names)))
 
     def test_every_step_is_a_known_key_or_command(self):
         for listed in (scenarios.HARDWARE, scenarios.TYPEKEY, scenarios.touches(), scenarios.TOUCH_HANGUL,
-                       scenarios.TOUCH_SYLLABLE):
+                       scenarios.TOUCH_SYLLABLE, scenarios.TOUCH_DELETES):
             for name, _, steps in listed:
                 for word in steps.split():
                     with self.subTest(scenario=name, step=word):

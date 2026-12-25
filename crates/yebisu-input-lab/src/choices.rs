@@ -84,7 +84,7 @@ impl<M: Machine> Sim<M> {
                     }
                 }
             }
-            steps.push(Step::Drop);
+            steps.extend([Step::ReportAll, Step::Drop]);
         } else {
             if app.link == Link::Down {
                 steps.push(Step::Redial);
@@ -101,7 +101,12 @@ impl<M: Machine> Sim<M> {
         if self.uikit.timing == Timing::Pad && self.uikit.queue.contains(&Job::Marker) {
             // The app's block on the main queue comes before the next thing
             // a person does.
-            steps.retain(|step| !step.is_by_hand() || matches!(step, Step::Lift(_)));
+            let stalled = self.uikit.stalled;
+            steps.retain(|step| match step {
+                Step::Lift(_) => true,
+                Step::Press(_) => stalled,
+                step => !step.is_by_hand(),
+            });
         } else if !self.uikit.queue.is_empty() && self.uikit.timing != Timing::Pad {
             // Presses can come in a burst after a stall; a touch gets a turn
             // of its own.
@@ -118,7 +123,12 @@ impl<M: Machine> Sim<M> {
             steps.retain(|step| step.is_uikits());
         }
         if self.uikit.overdue && (self.uikit.tell || self.untold()) {
-            steps.retain(|step| !step.is_by_hand() || matches!(step, Step::Lift(_)));
+            let stalled = self.uikit.stalled;
+            steps.retain(|step| match step {
+                Step::Lift(_) => true,
+                Step::Press(_) => stalled,
+                step => !step.is_by_hand(),
+            });
         }
         steps
     }

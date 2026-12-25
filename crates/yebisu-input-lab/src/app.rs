@@ -130,6 +130,8 @@ pub struct App {
     pub waiting: bool,
     /// The program asked for key releases.
     pub report_all: bool,
+    /// It did at some time.
+    pub reported: bool,
     /// A hardware keyboard is attached.
     pub hardware: bool,
     /// An in-app menu, which takes no keys.
@@ -153,6 +155,7 @@ impl Default for App {
             older: None,
             waiting: false,
             report_all: false,
+            reported: false,
             hardware: true,
             menu: false,
             background: false,

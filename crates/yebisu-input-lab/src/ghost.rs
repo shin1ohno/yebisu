@@ -86,18 +86,31 @@ pub struct Token {
     pub control: bool,
     /// The input source is to have it and has not had it yet.
     pub composes: bool,
+    /// The program wanted releases when it was typed.
+    pub release: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Ghost {
     pub tokens: Vec<Token>,
-    /// Keys whose press a program was told of and whose release it is owed.
-    pub owed: Vec<(Term, &'static str)>,
+    /// Keys whose press a program was told of and whose release it was not.
+    pub owed: Vec<Owed>,
     /// What the app has to be told of a key.
     pub due: Vec<Due>,
+    /// The program wants releases now.
+    pub asks: bool,
     /// Fields in which an arrow moved the caret: what is typed next stands
     /// anywhere.
     pub moved: Vec<Spot>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Owed {
+    pub term: Term,
+    pub key: &'static str,
+    /// The program asked for releases when the key went down, and still did
+    /// when it got the press. Otherwise the release may come, and may not.
+    pub wanted: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -116,6 +129,10 @@ pub struct Way<'a> {
     pub held: &'a str,
     /// UIKit has nothing left to deliver and the app nothing to ask.
     pub quiet: bool,
+    /// Something waits for a terminal: its frame, an answer, a paste.
+    pub waits: bool,
+    /// The names of the hardware keys that are down.
+    pub down: &'a [&'static str],
     /// The input code is held to the new contract (`Machine::strict`).
     pub strict: bool,
 }
@@ -154,6 +171,8 @@ impl Ghost {
             state,
             control,
             composes: false,
+            // A character has no release.
+            release: self.asks && (control || matches!(what, What::Key(_))),
         });
     }
 
@@ -242,6 +261,7 @@ impl Ghost {
                     state,
                     control: true,
                     composes: false,
+                    release: self.asks,
                 },
             );
         }
@@ -285,6 +305,7 @@ impl Ghost {
                 state: State::Void,
                 control: false,
                 composes: false,
+                release: false,
             });
         }
     }
@@ -309,7 +330,8 @@ impl Ghost {
         })
     }
 
-    fn arrive(&mut self, term: Term, what: What, control: bool, faults: &mut Vec<Fault>) {
+    /// Whether the program wanted releases when `what` was typed.
+    fn arrive(&mut self, term: Term, what: What, control: bool, faults: &mut Vec<Fault>) -> bool {
         let same = |token: &Token| token.what == what && token.control == control;
         let here = |token: &Token| {
             same(token)
@@ -323,10 +345,13 @@ impl Ghost {
             if overtaken {
                 faults.push(Fault::Overtaken);
             }
-            if self.tokens.remove(at).composes {
+            let token = self.tokens.remove(at);
+            if token.composes {
                 faults.push(Fault::Raw);
             }
-        } else if let Some(at) = self
+            return token.release;
+        }
+        if let Some(at) = self
             .tokens
             .iter()
             .position(|token| same(token) && token.state != State::Landed)
@@ -337,50 +362,61 @@ impl Ghost {
         } else {
             faults.push(Fault::Doubled);
         }
+        false
     }
 
     /// A terminal got `item`.
-    pub fn sent(&mut self, term: Term, item: &Item, faults: &mut Vec<Fault>) {
-        match item {
+    pub fn sent(&mut self, app: &App, term: Term, item: &Item, faults: &mut Vec<Fault>) {
+        let (stroke, phase) = match item {
             Item::Text(text) => {
                 for char in text.chars() {
                     self.arrive(term, What::Char(char), false, faults);
                 }
+                return;
             }
-            Item::Paste(_) => self.arrive(term, What::Paste, false, faults),
-            Item::Key(stroke, phase) => {
-                let key = name(&stroke.key);
-                match phase {
-                    Phase::Press | Phase::Repeat => {
-                        let control = stroke.mods.has(Mods::CONTROL);
-                        // A letter with a latched modifier is a key here.
-                        // The accent of a dead key has no text.
-                        let accent = stroke.key.chars().next().filter(|key| *key == '^');
-                        let typed = stroke.text.as_deref();
-                        match typed.and_then(|text| text.chars().next()).or(accent) {
-                            Some(char) => {
-                                self.arrive(term, What::Char(char), control, faults);
-                            }
-                            None => self.arrive(term, What::Key(key), control, faults),
-                        }
-                    }
-                    Phase::Release => {}
-                }
+            Item::Paste(_) => {
+                self.arrive(term, What::Paste, false, faults);
+                return;
             }
+            Item::Key(stroke, phase) => (stroke, phase),
+        };
+        let key = name(&stroke.key);
+        if *phase == Phase::Release {
+            self.released(term, key, faults);
+            return;
+        }
+        // A letter with a latched modifier is a key here. The accent of a
+        // dead key has no text.
+        let accent = stroke.key.chars().next().filter(|key| *key == '^');
+        let typed = stroke.text.as_deref().and_then(|text| text.chars().next());
+        let what = typed.or(accent).map_or(What::Key(key), What::Char);
+        let release = self.arrive(term, what, stroke.mods.has(Mods::CONTROL), faults);
+        let mine = |owed: &Owed| owed.term == term && owed.key == key;
+        if *phase == Phase::Press && app.reported && !self.owed.iter().any(mine) {
+            self.owed.push(Owed {
+                term,
+                key,
+                wanted: release && app.report_all,
+            });
         }
     }
 
-    pub fn owes(&mut self, term: Term, item: &Item, report_all: bool) {
-        if let Item::Key(stroke, phase) = item {
-            let key = name(&stroke.key);
-            match phase {
-                Phase::Press if report_all && !self.owed.contains(&(term, key)) => {
-                    self.owed.push((term, key));
-                }
-                Phase::Release => self.owed.retain(|owed| *owed != (term, key)),
-                Phase::Press | Phase::Repeat => {}
-            }
+    fn released(&mut self, term: Term, key: &'static str, faults: &mut Vec<Fault>) {
+        let pressed = |owed: &Owed| owed.key == key;
+        let mine = |owed: &Owed| owed.term == term && pressed(owed);
+        if let Some(at) = self.owed.iter().position(mine) {
+            self.owed.remove(at);
+        } else if self.owed.iter().any(pressed) {
+            faults.push(Fault::Misrouted);
+        } else {
+            faults.push(Fault::Doubled);
         }
+    }
+
+    /// Every key is up and nothing is on its way: a program still waits for
+    /// a release.
+    pub fn stuck(&self) -> bool {
+        self.owed.iter().any(|owed| owed.wanted)
     }
 
     /// Compares the text of every open field with what was typed there, and
@@ -430,7 +466,11 @@ impl Ghost {
             }
         }
         self.tokens = kept;
-        self.owed.retain(|(term, _)| app.alive(*term));
+        self.owed.retain(|owed| {
+            let comes = !way.quiet || way.waits || way.down.contains(&owed.key);
+            app.alive(owed.term) && (owed.wanted || comes)
+        });
+        self.owed.sort_by_key(|owed| (owed.term, owed.key));
         for due in &mut self.due {
             due.excused |= due.spot != app.cursor();
         }

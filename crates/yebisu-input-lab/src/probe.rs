@@ -29,6 +29,9 @@ impl<M: Machine> Sim<M> {
         if sim.pending() {
             faults.push(Fault::Lost);
         }
+        if sim.ghost.stuck() {
+            faults.push(Fault::Stuck);
+        }
         while sim.app.top().is_some() {
             run(&mut sim, Step::TapClose, &mut faults);
             sim.settle(&mut faults, &run);
@@ -105,8 +108,10 @@ impl<M: Machine> Sim<M> {
                 Step::Lift(down.key)
             } else if !self.uikit.marked.is_empty() && !self.input.marked(&self.app).is_empty() {
                 Step::Accept
-            } else if self.waits_for_a_key() {
+            } else if self.waits_for_a_key() && self.app.hardware {
                 Step::Press(Key::Return)
+            } else if self.waits_for_a_key() {
+                Step::SoftReturn
             } else if self.uikit.tell || !self.uikit.marked.is_empty() {
                 Step::Told(Reset::Forgets)
             } else if self.app.link == Link::Down {

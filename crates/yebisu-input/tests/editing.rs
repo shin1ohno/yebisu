@@ -1,7 +1,7 @@
 //! Editing keys of a field and keys without a press of their own.
 use yebisu_input::{
-    Core, Dest, Document, Effect, Field, FieldId, Item, Layer, LayerId, Mods, NoKeys, Phase,
-    Stroke, World,
+    Accept, Core, Dest, Document, Effect, Field, FieldEvent, FieldId, Item, Layer, LayerId, Mods,
+    Native, NoKeys, Phase, Quiet, Stroke, Why, World,
 };
 
 const FIELD: FieldId = FieldId(1);
@@ -100,4 +100,42 @@ fn a_paste_is_held_until_it_is_ready_or_given_up() {
     assert!(taken && core.holds_paste(3));
     assert_eq!(sent(core.paste_ready(3)), [Item::Paste(3)]);
     assert!(!core.holds_paste(3));
+}
+
+/// A port typed with a Japanese input source on: the key types the digit, and
+/// one the software keyboard composed becomes a plain digit.
+#[test]
+fn a_field_for_digits_composes_nothing() {
+    let port = Field {
+        accept: Accept::Digits,
+        ..Field::line(FIELD, 5)
+    };
+    let mut core = Core::<u8>::default();
+    core.sync(
+        World {
+            layers: vec![Layer::with_field(LayerId(1), port)],
+            ..World::default()
+        },
+        &mut NoKeys,
+    );
+    core.observe::<()>(Native {
+        responder: true,
+        keys_down: 0,
+    });
+    assert!(!core.ime_press(false, &mut NoKeys).0);
+    core.mark(None, "\u{ff18}\u{ff10}", None, &mut NoKeys);
+    core.unmark(&mut NoKeys);
+    for _ in 0..2 {
+        assert!(core.drains());
+        core.quiet(Quiet::Delivered, &mut NoKeys);
+    }
+    let wide = core.insert(None, "\u{ff18}0", &mut NoKeys);
+    assert_eq!(
+        wide,
+        [Effect::Field(FIELD, FieldEvent::Changed)],
+        "{core:?}"
+    );
+    assert_eq!(core.field(FIELD).map(Document::text), Some("8080"));
+    let refused = core.insert(None, "\u{3042}", &mut NoKeys);
+    assert!(refused.contains(&Effect::Refused(Why::FieldRefused)));
 }

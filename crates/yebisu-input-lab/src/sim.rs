@@ -65,11 +65,15 @@ impl<M: Machine> Sim<M> {
     pub fn new(mut app: App, timing: Timing) -> Self {
         app.small = app.tight && !app.hardware;
         let input = Letters::new(&app, timing);
+        let ghost = Ghost {
+            asks: app.report_all,
+            ..Ghost::default()
+        };
         Self {
             app,
             uikit: UiKit::new(timing),
             input,
-            ghost: Ghost::default(),
+            ghost,
             paste: false,
             latched: false,
             next: None,
@@ -150,9 +154,17 @@ impl<M: Machine> Sim<M> {
         let fields = self.fields();
         let mut held = self.input.holds();
         held.push_str(&self.uikit.holds());
+        let down: Vec<_> = self
+            .uikit
+            .down
+            .iter()
+            .map(|down| crate::ghost::name(&stroke(down.key, down.char).key))
+            .collect();
         let way = Way {
             held: &held,
             quiet: self.uikit.queue.is_empty(),
+            waits: self.app.waiting || self.app.asked.is_some() || self.paste,
+            down: &down,
             strict: self.input.strict(),
         };
         self.ghost.check(&self.app, &fields, way, &mut faults);
@@ -233,7 +245,6 @@ impl<M: Machine> Sim<M> {
                 }
                 let out = self.input.key_up(&self.app, &stroke(key, down.char).key);
                 self.take(out, events, faults);
-                self.stuck(faults);
             }
             Step::SoftLetter => {
                 let Some(char) = self.letter() else {
@@ -482,7 +493,11 @@ impl<M: Machine> Sim<M> {
                     app.link = Link::Up;
                 }
             }
-            Step::ReportAll => app.report_all = !app.report_all,
+            Step::ReportAll => {
+                app.report_all = !app.report_all;
+                app.reported = true;
+                self.ghost.asks = app.report_all;
+            }
             Step::Drop => {
                 app.link = Link::Down;
                 app.asked = None;
@@ -517,8 +532,7 @@ impl<M: Machine> Sim<M> {
         for out in out {
             match out {
                 Out::Send(term, item) => {
-                    self.ghost.sent(term, &item, faults);
-                    self.ghost.owes(term, &item, self.app.report_all);
+                    self.ghost.sent(&self.app, term, &item, faults);
                     events.push(Event::Arrived(term, item));
                 }
                 Out::Did(did) => self.ghost.did(did, faults),
@@ -576,18 +590,6 @@ impl<M: Machine> Sim<M> {
         uikit.responder |= std::mem::take(&mut uikit.wanted);
         Replaced::Done {
             first_responder: uikit.responder,
-        }
-    }
-
-    fn stuck(&self, faults: &mut Vec<Fault>) {
-        let down: Vec<_> = self
-            .uikit
-            .down
-            .iter()
-            .map(|down| crate::ghost::name(&stroke(down.key, down.char).key))
-            .collect();
-        if self.ghost.owed.iter().any(|(_, key)| !down.contains(key)) {
-            faults.push(Fault::Stuck);
         }
     }
 }

@@ -22,6 +22,9 @@ pub enum Timing {
     /// resigning, makes it deliver what it holds.
     #[default]
     Pad,
+    /// As `Pad`, after a stall: several key events come before the main queue
+    /// runs. A simulation that starts with it has `Pad` and `stalled`.
+    Stalled,
     /// The text comes from a block on the main queue, as in an iPad app on
     /// a Mac. Each key event finds the main queue empty.
     Queued,
@@ -92,6 +95,8 @@ pub struct UiKit {
     /// UIKit heard of a change from a frame, with the app's block still on
     /// the main queue.
     pub told_early: bool,
+    /// Key events do not wait for the app's block on the main queue.
+    pub stalled: bool,
     /// Several keys are down, or were since one was.
     pub mixed: bool,
     /// A repeat of a held key is on its way.
@@ -117,8 +122,10 @@ pub struct UiKit {
 
 impl UiKit {
     pub fn new(timing: Timing) -> Self {
+        let stalled = timing == Timing::Stalled;
         Self {
-            timing,
+            timing: if stalled { Timing::Pad } else { timing },
+            stalled,
             source: Source::Plain,
             marked: String::new(),
             open: String::new(),

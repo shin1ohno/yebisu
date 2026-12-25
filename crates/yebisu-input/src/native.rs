@@ -1,7 +1,7 @@
 //! Text from UIKit: typed by the software keyboard, an input source, a dead
 //! key or dictation. A callback names neither the key nor the composition it
 //! comes from, so the core tells them apart by what it knows was pressed.
-use std::ops::Range;
+use std::{borrow::Cow, ops::Range};
 
 use crate::{
     core::{Age, Awaited, Core, Leaving, Out, Typed},
@@ -320,7 +320,7 @@ impl<T: Clone + PartialEq> Core<T> {
             }
             Place::Terminal(_) => out.push(Effect::EndSelection),
             Place::Field(id) => {
-                if !self.takes(id, text) {
+                if !self.takes(id, &self.as_taken(id, text)) {
                     refuse(Why::FieldRefused, out);
                     self.remember(text);
                     return;
@@ -495,8 +495,9 @@ impl<T: Clone + PartialEq> Core<T> {
                 return;
             }
             Some(field) if field.accept == Accept::Digits => {
-                digits = text.chars().filter(char::is_ascii_digit).collect();
-                if digits.trim() != text.trim() {
+                let half = self.as_taken(id, text);
+                digits = half.chars().filter(char::is_ascii_digit).collect();
+                if digits.trim() != half.trim() {
                     refuse(Why::FieldRefused, out);
                 }
                 &digits
@@ -519,6 +520,7 @@ impl<T: Clone + PartialEq> Core<T> {
     /// Composed text takes the place of the marked text. One the field cannot
     /// hold is refused, and the composition is over all the same.
     pub(crate) fn commit_in_field<C>(&mut self, id: FieldId, text: &str, out: &mut Out<T, C>) {
+        let text = &*self.as_taken(id, text);
         let marked = self.field(id).map_or(0, |doc| doc.marked_text().len());
         let fits = self.fits(id, marked, text);
         if let Some(document) = self.document_mut(id) {
@@ -531,6 +533,20 @@ impl<T: Clone + PartialEq> Core<T> {
         }
         if !fits {
             refuse(Why::FieldRefused, out);
+        }
+    }
+
+    pub(crate) fn wants_digits(&self, id: FieldId) -> bool {
+        let field = self.world.field(id);
+        field.is_some_and(|field| field.accept == Accept::Digits)
+    }
+
+    /// `text` as the field takes it. What is marked stays as UIKit has it.
+    fn as_taken<'t>(&self, id: FieldId, text: &'t str) -> Cow<'t, str> {
+        if self.wants_digits(id) {
+            half_width(text).into()
+        } else {
+            text.into()
         }
     }
 
@@ -748,4 +764,15 @@ impl<T: Clone + PartialEq> Core<T> {
     fn without_prefix(&self, text: &str) -> String {
         text.strip_prefix(&self.prefix).unwrap_or(text).into()
     }
+}
+
+/// An East Asian input source types the digits of a port as wide ones.
+fn half_width(text: &str) -> String {
+    let half = |char: char| match char {
+        '\u{ff10}'..='\u{ff19}' => char::from_digit(u32::from(char) - 0xff10, 10),
+        _ => None,
+    };
+    text.chars()
+        .map(|char| half(char).unwrap_or(char))
+        .collect()
 }

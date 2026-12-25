@@ -1,4 +1,4 @@
-//! `cargo run --release -p yebisu-input-lab --bin sweep surfaces size limit ipad|mac|burst|once [seconds] [out.json] [old]`
+//! `cargo run --release -p yebisu-input-lab --bin sweep surfaces size limit ipad|stall|mac|burst|once [seconds] [out.json] [old]`
 //!
 //! Searches every surface with every combination of `size` groups of events,
 //! and reports each fault once with a shortest path to it. The JSON file has
@@ -16,7 +16,6 @@ use yebisu_input_lab::{
     fresh::Fresh,
     legacy::Legacy,
     machine::Machine,
-    sim::Sim,
     step::Step,
     uikit::Timing,
 };
@@ -54,6 +53,7 @@ fn run<M: Machine + Sync>(past_faults: bool) {
     let limit = word(2).parse().unwrap_or(200_000);
     let timing = match word(3) {
         "mac" => Timing::Queued,
+        "stall" => Timing::Stalled,
         "burst" => Timing::Announced,
         "once" => Timing::AtOnce,
         _ => Timing::Pad,
@@ -184,7 +184,7 @@ fn record(scope: &Scope, found: &Found) -> Value {
 }
 
 fn show<M: Machine>(scope: &Scope, path: &[Step]) -> String {
-    let mut sim = Sim::<M>::new(scope.app.clone(), scope.timing);
+    let mut sim = scope.start::<M>();
     let mut text = format!("  in {}\n", scope.name);
     for step in path {
         let events = sim.apply(*step);

@@ -111,7 +111,12 @@ impl<T: Clone + PartialEq> Core<T> {
     /// goes on with what it has, and so does the place.
     pub(crate) fn resume(&mut self) {
         let place = self.place.clone();
-        let Some(leaving) = self.leaving.take_if(|leaving| leaving.owner == place) else {
+        // Two places that are gone are not the same place.
+        let back = place != Place::Nowhere;
+        let Some(leaving) = self
+            .leaving
+            .take_if(|leaving| back && leaving.owner == place)
+        else {
             return;
         };
         if !matches!(place, Place::Terminal(_)) {
@@ -184,6 +189,10 @@ impl<T: Clone + PartialEq> Core<T> {
             .document()
             .map_or_else(String::new, |document| document.marked_text().to_owned());
         text.pop();
+        if text.is_empty() {
+            self.drop_composition();
+            return;
+        }
         match self.place {
             Place::Terminal(_) => self.terminal.mark(Some(marked), &text, None),
             Place::Field(id) => {
@@ -193,11 +202,7 @@ impl<T: Clone + PartialEq> Core<T> {
             }
             Place::Nowhere => {}
         }
-        if text.is_empty() {
-            self.drop_composition();
-        } else {
-            self.finish(out);
-        }
+        self.finish(out);
     }
 
     /// Whether UIKit is to have this Delete: it takes a syllable apart, or a

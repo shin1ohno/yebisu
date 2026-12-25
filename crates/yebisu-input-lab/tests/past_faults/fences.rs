@@ -1,11 +1,11 @@
 //! Text of a composition that is over is recognised, and nothing else is
 //! taken for it.
 //!
-//! On an iPad UIKit says old text again when a key was on its way as the
-//! composition ended here: it lives on, and 0.4 s later UIKit marks it once
-//! more in the new place (docs/uikit-facts.md F9). The app then asks again
-//! before it takes the next key. On a Mac UIKit hears of the change with the
-//! next frame, and a key can come before that.
+//! UIKit says old text again when a key was on its way as the composition
+//! ended here: it lives on, and 0.4 s later UIKit marks it once more in the
+//! new place (docs/uikit-facts.md F9). So the app tells UIKit until nothing
+//! comes with that, and takes no key before, unless a stall brings several
+//! keys at once.
 use yebisu_input::{Core, Dest, Effect, Item, Mods, NoKeys, Stroke, World};
 
 use yebisu_input_lab::app::Surface;
@@ -49,7 +49,8 @@ fn f07_a_paste_ends_the_composition_and_keeps_its_text() {
 
 #[test]
 fn f15_a_key_does_not_let_old_text_through() {
-    arrives("F15", 0, &["A:k", "B:<ctrl-e>"]);
+    let run = arrives("F15", 0, &["A:k"]);
+    assert_eq!(run.field(Surface::Find, 0), "");
 }
 
 #[test]
@@ -100,7 +101,7 @@ fn f27_every_way_of_typing_ends_a_selection() {
 
 #[test]
 fn f31_a_fresh_key_does_not_wait_for_old_text() {
-    arrives("F31", 0, &["A:k", "B:<enter>"]);
+    arrives("F31", 0, &["A:ki", "A:<backspace>"]);
 }
 
 #[test]
