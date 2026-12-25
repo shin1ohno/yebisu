@@ -38,7 +38,7 @@ pub(crate) fn one_line(text: &str) -> String {
 /// What an agent's row calls it: first the name a person gave its tab (not
 /// when another agent shares the tab: the rows would start alike), then what
 /// it says it does, else its terminal's own title or name; else its program.
-fn agent_name(status: &CoreStatus, fact: Option<&Fact>, tab: Option<&str>) -> String {
+pub(crate) fn agent_name(status: &CoreStatus, fact: Option<&Fact>, tab: Option<&str>) -> String {
     let report = status.status.as_ref();
     let app = report.map_or("", |report| report.app.as_str());
     let first = |names: &[&str]| {

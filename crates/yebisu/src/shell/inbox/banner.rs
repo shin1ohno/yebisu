@@ -258,7 +258,7 @@ impl Smoke {
                     .mb(px(metric::INLINE_GAP))
                     .px(px(metric::INSET))
                     .py(px(metric::SMALL_INSET))
-                    .rounded(px(radius::POPOVER))
+                    .rounded(radius::of(radius::POPOVER))
                     .bg(rgb(color::RAISED))
                     .text_color(rgb(color::TEXT))
                     .shadow(vec![shadow::EDIT_BAR.box_shadow()])

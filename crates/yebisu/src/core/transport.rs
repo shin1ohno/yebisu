@@ -4,7 +4,7 @@
 //! start's bootstrap runs over the same pinned SSH dial (`dial.rs`), so a
 //! host without pins is refused over ET as over SSH. Device only: host
 //! tests drive `et/transport.rs` with a fake client.
-use super::{dial, history, ssh_stream};
+use super::{clipboard, dial, ssh_stream};
 use crate::et::{
     destination,
     registry::{self, Revisions},
@@ -12,7 +12,7 @@ use crate::et::{
     settings,
     transport::{self as et_transport, Env, Host},
 };
-use sheprd_core_client::{Core, CoreBackend};
+use sheprd_core_client::CoreBackend;
 use std::time::Duration;
 
 pub(crate) fn connect(host: &str, session: &str) -> crate::Result<CoreBackend> {
@@ -67,12 +67,9 @@ pub(crate) fn connect(host: &str, session: &str) -> crate::Result<CoreBackend> {
     let dialed = et_transport::dial(&facts, &command, env, bootstrap, || {
         dial::dial(host, &command)
     })?;
-    et_transport::core_over(
-        dialed,
-        |stream| Ok(history::backend(Core::over(stream)?)),
-        over_ssh,
-        || dial::dial(host, &command),
-    )
+    et_transport::core_over(dialed, clipboard::over, over_ssh, || {
+        dial::dial(host, &command)
+    })
 }
 
 /// Herdr 2 over an SSH exec channel, as every link was dialed before ET.
@@ -87,7 +84,7 @@ fn over_ssh(
         super::connect_history_stream(stream, crate::history_device::active().is_some())
     }
     #[cfg(target_abi = "sim")]
-    Ok(history::backend(Core::over(stream)?))
+    clipboard::over(stream)
 }
 
 /// Whether the saved `host` is reached through jumps; unknown counts as

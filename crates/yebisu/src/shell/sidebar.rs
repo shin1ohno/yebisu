@@ -66,7 +66,7 @@ pub(crate) struct SidebarState {
     selected_host: String,
     pins: RefCell<pins::Pins>,
     pin_store: pins::Store,
-    agent_menu: Option<agent_menu::AgentMenu>,
+    pub(in crate::shell) agent_menu: Option<agent_menu::AgentMenu>,
     /// The agents whose helpers are folded away (`family_rows.rs`).
     pub(in crate::shell) folded: BTreeSet<AgentIdentity>,
 }
@@ -133,12 +133,13 @@ impl SidebarState {
         }
     }
 
-    pub(super) fn sidebar_row_height(&self, base: f32) -> f32 {
+    pub(crate) fn sidebar_row_height(&self, base: f32) -> f32 {
         use crate::settings::sidebar_density::SidebarDensity;
+        let scale = super::text_size::interface_scale();
         // SidebarSpec.dc.html:27–30 defines Dense. Roomy adds one 8 pt gap.
         match self.density {
-            SidebarDensity::Dense => row_height(base, 1.),
-            SidebarDensity::Roomy => row_height(base, 1.) + super::style::metric::INLINE_GAP,
+            SidebarDensity::Dense => row_height(base, scale),
+            SidebarDensity::Roomy => row_height(base, scale) + super::style::metric::INLINE_GAP,
         }
     }
 

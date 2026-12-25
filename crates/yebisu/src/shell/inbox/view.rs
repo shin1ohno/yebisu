@@ -12,7 +12,7 @@ use crate::{
             model::{AgentLine, HostEntry},
         },
         style::{color, metric, radius, text, tint, weight},
-        text_size::TextPoints as _,
+        text_size::{self, TextPoints as _},
     },
 };
 use gpui::{AnyElement, Context, Role, div, prelude::*, px, rgb};
@@ -129,7 +129,7 @@ impl Smoke {
                 .items_center()
                 .justify_center()
                 .gap(px(metric::TIGHT_GAP))
-                .rounded(px(radius::CONTROL))
+                .rounded(radius::of(radius::CONTROL))
                 .text_points(text::BASE)
                 .text_color(rgb(color::MUTED))
                 .when(shown == view, |tab| {
@@ -294,7 +294,7 @@ impl Smoke {
                     .min_w_0()
                     .flex()
                     .flex_col()
-                    .line_height(px(text::AGENT_LINE))
+                    .line_height(text_size::line(text::AGENT_LINE))
                     .child(div().truncate().child(name))
                     .child(
                         div()

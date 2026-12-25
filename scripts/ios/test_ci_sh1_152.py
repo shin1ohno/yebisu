@@ -281,6 +281,7 @@ UNRELATED = {
                       "check does. Its hook is in terminal_view.rs, which the pattern matches",
     "tunnel_end": "ends a tunnel with the SDK teardown receipt: called from core.rs when a link is dropped and from host_settings",
     "upstream": "referenced only by settings_pages/INTEGRATION.md",
+    "window_title": "the window's name for the app switcher and the text-entry element's label; decides no selection, edit or menu",
 }
 
 

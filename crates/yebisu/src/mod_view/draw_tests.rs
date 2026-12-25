@@ -1,16 +1,18 @@
 //! R3 and R5 to R8 drawn with GPUI: element frames inside a 320 x 600 region
 //! at (100, 50), and the event targets taps and keys produce.
+use super::fixtures::{Session, dim, publication, style, with};
 use super::*;
 use gpui::{
     Bounds, Context, Entity, Modifiers, Pixels, Render, TestAppContext, VisualTestContext, Window,
     div, prelude::*, px, size,
 };
 use std::rc::Rc;
+use yebisu_mod_wire::{Argument, Component, Node, Op};
 
-const SLOT_X: f32 = 100.;
-const SLOT_Y: f32 = 50.;
-const SLOT_W: f32 = 320.;
-const SLOT_H: f32 = 600.;
+pub(super) const SLOT_X: f32 = 100.;
+pub(super) const SLOT_Y: f32 = 50.;
+pub(super) const SLOT_W: f32 = 320.;
+pub(super) const SLOT_H: f32 = 600.;
 
 /// Draws one region at the slot rectangle, as the shell does for M2.
 pub(super) struct Host {
@@ -32,11 +34,7 @@ impl Render for Host {
             })
             .ok();
         });
-        let region = self
-            .state
-            .scene
-            .clone()
-            .map(|scene| slot(&scene, self.state.faded, &focus, route));
+        let region = slot(&self.state, &focus, route);
         div().size_full().relative().child(
             div()
                 .absolute()
@@ -44,7 +42,7 @@ impl Render for Host {
                 .top(px(SLOT_Y))
                 .w(px(SLOT_W))
                 .h(px(SLOT_H))
-                .children(region),
+                .child(region),
         )
     }
 }
@@ -56,6 +54,13 @@ pub(super) fn host(
     let scene = fixture
         .adopt()
         .unwrap_or_else(|e| panic!("{}: {e}", fixture.name()));
+    host_scene(cx, scene)
+}
+
+pub(super) fn host_scene(
+    cx: &mut TestAppContext,
+    scene: Scene,
+) -> (Entity<Host>, &mut VisualTestContext) {
     let (view, cx) = cx.add_window_view(|_, _| {
         let mut state = ModViewState::default();
         state.install(Ok(scene));
@@ -74,7 +79,7 @@ pub(super) fn bounds(cx: &mut VisualTestContext, index: usize) -> Bounds<Pixels>
 }
 
 /// x, y, width, height relative to the region's origin.
-fn frame(cx: &mut VisualTestContext, index: usize) -> (f32, f32, f32, f32) {
+pub(super) fn frame(cx: &mut VisualTestContext, index: usize) -> (f32, f32, f32, f32) {
     let b = bounds(cx, index);
     (
         f32::from(b.origin.x) - SLOT_X,
@@ -241,4 +246,94 @@ fn r8_a_faded_region_still_draws_but_takes_no_taps_or_keys(cx: &mut TestAppConte
     cx.simulate_keystrokes("a");
     cx.run_until_parked();
     assert!(events(&view, cx).is_empty());
+}
+
+/// `#[gpui::test]` drops a returned error, so these tests panic with it.
+pub(super) fn ok<T>(result: Result<T>) -> T {
+    result.unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// Adopts `nodes` through the renderer and draws them.
+fn host_nodes(cx: &mut TestAppContext, nodes: Vec<Node>) -> (Entity<Host>, &mut VisualTestContext) {
+    let publish = ok(publication(1, 1, nodes));
+    host_scene(cx, ok(ok(Session::new()).adopt(publish)))
+}
+
+#[gpui::test]
+fn issue_929_a_growing_child_fills_what_its_siblings_leave(cx: &mut TestAppContext) {
+    let (_view, cx) = host_nodes(
+        cx,
+        vec![
+            with(
+                Component::VFlex,
+                None,
+                &[1, 4],
+                vec![ok(style("size_full"))],
+            ),
+            with(Component::VFlex, None, &[2], vec![ok(style("flex_1"))]),
+            // A second link of the chain, and a child as high as its parent.
+            with(Component::VFlex, None, &[3], vec![ok(style("flex_1"))]),
+            with(
+                Component::Text,
+                Some("top"),
+                &[],
+                vec![ok(style("size_full"))],
+            ),
+            with(Component::Div, None, &[], vec![dim("h", 40.)]),
+        ],
+    );
+    let rest = (0., 0., SLOT_W, SLOT_H - 40.);
+    assert_eq!(frame(cx, 1), rest);
+    assert_eq!(frame(cx, 2), rest);
+    assert_eq!(frame(cx, 3), rest);
+    assert_eq!(frame(cx, 4), (0., SLOT_H - 40., SLOT_W, 40.));
+}
+
+/// The colours the window painted at the region's whole rectangle.
+fn region_fills(cx: &mut VisualTestContext) -> Vec<gpui::Background> {
+    let region = bounds(cx, 0);
+    cx.update(|window, _| {
+        let region = region.scale(window.scale_factor());
+        let quads = window.painted_quads().into_iter();
+        quads
+            .filter(|quad| quad.bounds == region)
+            .map(|quad| quad.background)
+            .collect()
+    })
+}
+
+#[gpui::test]
+fn issue_1840_a_translucent_colour_reaches_the_window(cx: &mut TestAppContext) {
+    for (value, painted) in [("#ffffff80", 0xFFFF_FF80), ("#22aa33", 0x22AA_33FF)] {
+        let bg = Op::ParamStyle {
+            name: "bg".into(),
+            args: vec![Argument::Text(value.into())],
+        };
+        let ops = vec![ok(style("size_full")), bg];
+        let (_view, cx) = host_nodes(cx, vec![with(Component::Div, None, &[], ops)]);
+        assert_eq!(region_fills(cx), [gpui::rgba(painted).into()], "{value}");
+    }
+}
+
+#[gpui::test]
+fn issue_1643_a_refused_mods_last_view_is_dimmed(cx: &mut TestAppContext) {
+    let bg = Op::ParamStyle {
+        name: "bg".into(),
+        args: vec![Argument::Text("#ffffff".into())],
+    };
+    let ops = vec![ok(style("size_full")), bg];
+    let (view, cx) = host_nodes(cx, vec![with(Component::Div, None, &[], ops)]);
+    let alpha = |cx: &mut VisualTestContext| {
+        let fills = region_fills(cx);
+        assert_eq!(fills.len(), 1, "{fills:?}");
+        fills[0].as_solid().map_or(0., |color| color.a)
+    };
+    assert_eq!(alpha(cx), 1.);
+    view.update(cx, |host, cx| {
+        host.state.install(Err(Error::NoView));
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let dimmed = alpha(cx);
+    assert!((0.2..0.7).contains(&dimmed), "{dimmed}");
 }

@@ -154,12 +154,18 @@ impl Smoke {
     /// Fixed New space header, scrolling hosts and spaces, and fixed footer.
     pub(super) fn rail_column(&mut self, header: f32, cx: &mut Context<Self>) -> AnyElement {
         self.load_sidebar_agent_pins(cx);
-        let metrics = rail_metrics(1.0);
+        let drawn = rail_metrics(crate::shell::text_size::interface_scale());
+        // `text_points` scales these two sizes itself.
+        let metrics = RailMetrics {
+            label_pt: super::LABEL_PT,
+            badge_pt: crate::shell::rail_badges::BADGE_TEXT_PT,
+            ..drawn
+        };
         let mut items = rail_items(&self.rail_hosts(), &self.setup);
         let mut agents = self.rail_agent_items();
         self.rail_names(&mut items);
         self.rail_names(&mut agents);
-        let measure = badge_measure(cx, metrics.badge_pt);
+        let measure = badge_measure(cx, drawn.badge_pt);
         self.record_rail_badges(&items, &measure);
         let unread_agents = self.unread_agents();
         let list = div()
@@ -439,7 +445,7 @@ fn rail_item(
         .items_center()
         .justify_center()
         .gap(px(ROW_CONTENT_GAP))
-        .rounded(px(radius::RAIL_ITEM))
+        .rounded(radius::of(radius::RAIL_ITEM))
         .when(item.current, |button| {
             button
                 .bg(rgb(color::RAISED))
@@ -511,15 +517,15 @@ fn rail_item(
             MouseButton::Right,
             cx.listener({
                 let item = item.clone();
-                move |this, event: &MouseDownEvent, _, cx| {
-                    this.open_rail_menu(&item, event.position, cx);
+                move |this, event: &MouseDownEvent, window, cx| {
+                    this.open_rail_menu(&item, event.position, window, cx);
                     cx.stop_propagation();
                 }
             }),
         )
         .on_click(cx.listener(move |this, event, window, cx| {
             if let Some(at) = control_click(event) {
-                this.open_rail_menu(&pressed, at, cx);
+                this.open_rail_menu(&pressed, at, window, cx);
                 return;
             }
             this.open_rail_target(&target, window, cx);

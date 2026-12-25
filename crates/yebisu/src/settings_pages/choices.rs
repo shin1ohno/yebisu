@@ -12,6 +12,7 @@ pub(crate) enum Choice {
     StartSelection,
     Copy,
     Return,
+    IdleShell,
 }
 
 /// The Input page's rows, in canvas order.
@@ -30,6 +31,9 @@ pub(crate) const SELECTION: &[Choice] = INPUT.split_at(4).1;
 /// The Connection page's rows.
 pub(crate) const CONNECTION: [Choice; 1] = [Choice::Return];
 
+/// The Sidebar page's rows under the board's density.
+pub(crate) const CLOSING: [Choice; 1] = [Choice::IdleShell];
+
 impl Choice {
     pub(crate) const fn id(self) -> &'static str {
         match self {
@@ -40,6 +44,7 @@ impl Choice {
             Self::StartSelection => "start-selection",
             Self::Copy => "copy",
             Self::Return => "return",
+            Self::IdleShell => "idle-shell",
         }
     }
 
@@ -52,6 +57,7 @@ impl Choice {
             Self::StartSelection => "Start a selection",
             Self::Copy => "Copy",
             Self::Return => "Return",
+            Self::IdleShell => "Close an idle shell",
         }
     }
 
@@ -66,6 +72,7 @@ impl Choice {
             Self::StartSelection => "Default: drag on the terminal, as in other iPad apps.",
             Self::Copy => "Default: copy with the edit bar or ⌘C.",
             Self::Return => "When the app returns, reconnect automatically or wait for a tap.",
+            Self::IdleShell => "Closing anything that runs always asks first.",
         }
     }
 
@@ -80,6 +87,7 @@ impl Choice {
             Self::StartSelection => ["Double tap", "Drag"],
             Self::Copy => ["Manual", "On selection"],
             Self::Return => ["Tap", "Automatic"],
+            Self::IdleShell => ["At once", "Ask first"],
         }
     }
 
@@ -100,6 +108,7 @@ impl Choice {
             Self::StartSelection => values.drag_select,
             Self::Copy => values.copy_on_select,
             Self::Return => values.reconnect_automatic,
+            Self::IdleShell => values.ask_idle_shell,
         }
     }
 
@@ -114,6 +123,7 @@ impl Choice {
             Self::StartSelection => values.drag_select = value,
             Self::Copy => values.copy_on_select = value,
             Self::Return => values.reconnect_automatic = value,
+            Self::IdleShell => values.ask_idle_shell = value,
         }
     }
 }

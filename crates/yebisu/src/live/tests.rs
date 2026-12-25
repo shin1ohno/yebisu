@@ -152,10 +152,11 @@ fn ui_try_lock_never_waits_for_reader() {
 fn bounded_input_has_boot_and_popup_fence() {
     let pane = InputTarget::Pane("p".into());
     let mut held = HeldInput::new("boot".into(), pane.clone());
+    // Control characters: plain text typed in a row shares one slot.
     for n in 0..64 {
         assert!(
             held.push(sheprd_client::protocol::ClientPaneInputEvent::TextCommit(
-                n.to_string()
+                format!("{n}\r")
             ))
         );
     }
@@ -165,7 +166,7 @@ fn bounded_input_has_boot_and_popup_fence() {
         ))
     );
     assert!(
-        matches!(held.pop("boot",&pane),Some(sheprd_client::protocol::ClientPaneInputEvent::TextCommit(s)) if s=="0")
+        matches!(held.pop("boot",&pane),Some(sheprd_client::protocol::ClientPaneInputEvent::TextCommit(s)) if s=="0\r")
     );
     assert!(held.pop("boot", &InputTarget::Popup("p".into())).is_none());
     assert!(held.pop("boot", &pane).is_none());

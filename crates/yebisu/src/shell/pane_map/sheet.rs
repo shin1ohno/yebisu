@@ -20,7 +20,6 @@ use crate::{
         text_size::TextPoints as _,
     },
     terminal_painter::TerminalPainter,
-    theme::Theme,
 };
 use gpui::{
     AnyElement, AppLifecyclePhase, Context, KeyDownEvent, MouseDownEvent, Rgba, Role, Window, div,
@@ -404,7 +403,7 @@ impl Smoke {
             .max_h(px(height))
             .flex()
             .flex_col()
-            .rounded(px(radius::SHEET))
+            .rounded(radius::of(radius::SHEET))
             .bg(rgb(color::SURFACE))
             .text_color(rgb(color::TEXT))
             .border_1()
@@ -625,7 +624,7 @@ impl Smoke {
                     .w(px(TAB))
                     .h_full()
                     .px(px(metric::TIGHT_GAP))
-                    .rounded(px(radius::CONTROL))
+                    .rounded(radius::of(radius::CONTROL))
                     .when(selected, |tab| tab.bg(Rgba::from(tint::SELECTED)))
                     .child(super::mini::map(&map, TAB_MAP, current))
                     .child(
@@ -754,8 +753,9 @@ impl Smoke {
             .fold(most, f32::min);
         let look = self.shell.pane_map.open.as_ref().map(|open| Look {
             painter: open.painter.clone(),
-            family: self.terminal.font.family.clone().into(),
-            theme: Theme::from_palette(self.local_theme),
+            face: self.terminal.font.face(),
+            options: self.terminal.font.options(),
+            theme: self.terminal_theme(),
             size,
         });
         panes
@@ -808,7 +808,7 @@ impl Smoke {
             .flex()
             .flex_col()
             .overflow_hidden()
-            .rounded(px(radius::RAIL_ITEM))
+            .rounded(radius::of(radius::RAIL_ITEM))
             .border_1()
             .border_color(rgb(border))
             .bg(rgb(color::BACKGROUND))

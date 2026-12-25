@@ -1,0 +1,96 @@
+//! The style subset the prototype draws, read from wire operations.
+use crate::mod_view::{Error, Result};
+use yebisu_mod_wire as wire;
+
+/// The style subset, in points and 0xRRGGBBAA.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Style {
+    pub(crate) width: Option<f32>,
+    pub(crate) height: Option<f32>,
+    pub(crate) padding: f32,
+    pub(crate) gap: f32,
+    pub(crate) grow: bool,
+    pub(crate) fill: bool,
+    pub(crate) full_width: bool,
+    pub(crate) center: bool,
+    pub(crate) background: Option<u32>,
+    pub(crate) color: Option<u32>,
+}
+
+impl Style {
+    pub(super) fn nullary(&mut self, name: &str) -> Result<()> {
+        match name {
+            "flex_1" => self.grow = true,
+            "size_full" => self.fill = true,
+            "items_center" => self.center = true,
+            "w_full" => self.full_width = true,
+            other => return Err(Error::UnsupportedOp(other.into())),
+        }
+        Ok(())
+    }
+
+    pub(super) fn param(&mut self, name: &str, args: &[wire::Argument]) -> Result<()> {
+        match name {
+            "w" => self.width = Some(dimension(name, args)?),
+            "h" => self.height = Some(dimension(name, args)?),
+            "p" => self.padding = dimension(name, args)?,
+            "gap" => self.gap = dimension(name, args)?,
+            "bg" => self.background = color(args),
+            "text_color" => self.color = color(args),
+            other => return Err(Error::UnsupportedOp(other.into())),
+        }
+        Ok(())
+    }
+}
+
+/// A length the wire checked to be finite and positive, held to the wire's
+/// coordinate range so it stays finite as `f32`.
+pub(super) fn points(value: f64) -> f32 {
+    value.min(wire::limits::COORDINATE_ABS) as f32
+}
+
+fn dimension(name: &str, args: &[wire::Argument]) -> Result<f32> {
+    match args {
+        [wire::Argument::Dimension(v)] => Ok(points(*v)),
+        _ => Err(Error::StyleArgument(name.into())),
+    }
+}
+
+/// A colour as 0xRRGGBBAA: `#rgb`, `#rrggbb` or `#rrggbbaa` text, or the
+/// number of six or eight digits. An unreadable one is `None`, the node's
+/// default colour: one bad colour never hides a whole view.
+fn color(args: &[wire::Argument]) -> Option<u32> {
+    match args {
+        [wire::Argument::Text(text)] => hex(text),
+        [wire::Argument::Number(v)] if v.fract() == 0. && *v >= 0. => {
+            if *v <= f64::from(0xFF_FFFF_u32) {
+                Some(opaque(*v as u32))
+            } else {
+                (*v <= f64::from(u32::MAX)).then_some(*v as u32)
+            }
+        }
+        _ => None,
+    }
+}
+
+fn opaque(rgb: u32) -> u32 {
+    (rgb << 8) | 0xFF
+}
+
+fn hex(text: &str) -> Option<u32> {
+    let digits = text.strip_prefix('#')?;
+    // `from_str_radix` alone would take a leading `+`.
+    if !digits.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let value = u32::from_str_radix(digits, 16).ok()?;
+    match digits.len() {
+        3 => {
+            let digit = |shift: u32| ((value >> shift) & 0xF) * 0x11;
+            Some(opaque((digit(8) << 16) | (digit(4) << 8) | digit(0)))
+        }
+        6 => Some(opaque(value)),
+        8 => Some(value),
+        _ => None,
+    }
+}

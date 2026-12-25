@@ -5,6 +5,9 @@ use gpui::{AppContext, EntityInputHandler, TestAppContext};
 use sheprd_client::protocol::{ClientMessage, ClientPaneInputEvent};
 use std::time::Duration;
 
+#[path = "input_retirement_tests/w0i1_dropped_text.rs"]
+mod w0i1_dropped_text;
+
 fn discarded(this: &mut Smoke) {
     this.terminal.open = true;
     this.terminal.live.connected = true;

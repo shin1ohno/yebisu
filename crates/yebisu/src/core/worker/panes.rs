@@ -173,6 +173,30 @@ impl Panes<'_> {
         Ok(Some(Done::Changed))
     }
 
+    /// Close Terminal for one that is not in the tab in use: it ends, and
+    /// leaves the tab that lists it. A document space that is not drawn
+    /// loses its pane when the next reads find it ended (`ended_spaces.rs`).
+    pub(super) fn close_elsewhere(&self, workspace: &mut Workspace, address: &str) -> Done {
+        let Ok(id) = sheprd_backend::TerminalId::new(address.to_owned()) else {
+            return Done::Nothing;
+        };
+        let protected = workspace
+            .tabs
+            .iter()
+            .any(|tab| tab.layout.protected && tab.layout.ids.contains(&id));
+        if protected || self.doc.protects(address) {
+            return Done::Refused(PROTECTED.into());
+        }
+        if let Err(error) = self.backend.kill(&id) {
+            return Done::Refused(format!("Could not close Herdr 2 terminal: {error}"));
+        }
+        if ended::remove_terminal(workspace, &id) {
+            Done::Changed
+        } else {
+            Done::Nothing
+        }
+    }
+
     /// Zoom: the focused pane alone, or the tree back. A client view state
     /// of the tab: the tree, the other panes and their sizes stay.
     pub(super) fn zoom(&self, workspace: &mut Workspace) -> Done {
@@ -277,6 +301,14 @@ impl Panes<'_> {
             _ => Done::Changed,
         }
     }
+}
+
+/// Whether the terminal `address` is a pane of the tab in use.
+pub(super) fn drawn(workspace: &Workspace, address: &str) -> bool {
+    workspace
+        .tabs
+        .get(workspace.active)
+        .is_some_and(|tab| tab.layout.ids.iter().any(|id| id.as_str() == address))
 }
 
 /// Close Tab: every pane's terminal ends; a pane whose kill fails stays.

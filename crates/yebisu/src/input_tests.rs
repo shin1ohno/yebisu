@@ -1,5 +1,7 @@
 use super::Input;
 
+#[path = "input_tests/clipboard.rs"]
+mod clipboard;
 #[path = "input_tests/hosts_sheet.rs"]
 mod hosts_sheet;
 

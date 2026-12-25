@@ -1,5 +1,7 @@
 mod view;
-pub(crate) use view::{button, key_rows::KeyRowsView};
+pub(crate) use view::{
+    FeedbackState, button, family::Picker as FamilyPicker, key_rows::KeyRowsView,
+};
 // Modal adapter shared by production sheet and nested confirmation.
 use crate::app::Smoke;
 use gpui::{Context, Window};
@@ -55,20 +57,10 @@ impl Smoke {
         }
         if self.settings_fonts.is_empty() && !self.settings_fonts_loading {
             self.settings_fonts_loading = true;
+            let shown = self.settings_family.shown;
             let text_system = cx.text_system().clone();
             let work = cx.background_executor().spawn(async move {
-                let mut fonts = text_system.all_font_names();
-                fonts.retain(|family| {
-                    crate::settings::font::TerminalFont {
-                        size: None,
-                        family: family.clone(),
-                    }
-                    .validate()
-                    .is_ok()
-                });
-                fonts.sort();
-                fonts.dedup();
-                fonts
+                view::family::offered(&text_system, text_system.all_font_names(), shown)
             });
             cx.spawn(async move |weak, cx| {
                 let fonts = work.await;
@@ -133,9 +125,11 @@ impl Smoke {
             host.keys.view_open();
         }
         self.retire_host_entry(cx);
+        self.leave_feedback(window, cx);
         self.close_key_rows(cx);
         self.poll_settings(cx);
         self.settings_modal = false;
+        self.settings_family.close();
         // Recompute from current live state. No opening-time destination is retained.
         self.refresh_terminal_input();
         if self.terminal.open && self.terminal.input.ready {
@@ -177,6 +171,9 @@ mod publication_tests;
 mod publication_reproducers;
 
 #[cfg(test)]
+#[path = "settings_sheet/tests/look.rs"]
+mod look_tests;
+#[cfg(test)]
 #[path = "settings_sheet/tests/wave_one.rs"]
 mod wave_one_tests;
 
@@ -187,3 +184,11 @@ mod key_on_open_tests;
 #[cfg(test)]
 #[path = "settings_sheet/tests/window_controls.rs"]
 mod window_controls_tests;
+
+#[cfg(test)]
+#[path = "settings_sheet/tests/close_keys.rs"]
+mod close_keys_tests;
+
+#[cfg(test)]
+#[path = "settings_sheet/tests/look_choices.rs"]
+mod look_choices_tests;

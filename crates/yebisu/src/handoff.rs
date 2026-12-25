@@ -108,12 +108,40 @@ impl Handoff {
         if self.refused_tail {
             return false;
         }
+        let bytes = |input: &GeneratedInput| match &input.event {
+            ClientPaneInputEvent::TextCommit(text) => text.len(),
+            _ => 0,
+        };
+        let held: usize = self.held.iter().map(bytes).sum();
+        if held > 0 && held + bytes(&event) > TEXT_LIMIT {
+            self.cancel();
+            return false;
+        }
+        if self.held.len() >= EVENT_LIMIT {
+            self.join_held();
+        }
         if self.held.len() >= EVENT_LIMIT {
             self.cancel();
             return false;
         }
         self.held.push_back(event);
         true
+    }
+
+    /// Makes one event of each run of typed letters for one place. A full
+    /// queue behind a slow paste is nearly always such a run.
+    fn join_held(&mut self) {
+        let mut joined: VecDeque<GeneratedInput> = VecDeque::new();
+        for next in self.held.drain(..) {
+            let taken = joined.back_mut().is_some_and(|last| {
+                last.destination == next.destination
+                    && crate::link::join_typed(&mut last.event, &next.event)
+            });
+            if !taken {
+                joined.push_back(next);
+            }
+        }
+        self.held = joined;
     }
 }
 

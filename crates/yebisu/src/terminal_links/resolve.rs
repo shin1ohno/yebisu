@@ -256,7 +256,10 @@ impl Smoke {
             return Err(Refusal::NoAddress);
         }
         let text = region_text(&surface, ticket.origin, &regions).ok_or(Refusal::Changed)?;
-        let url = plain::web(&text).ok_or(Refusal::NoAddress)?;
+        // Herdr reads on into Chinese or Japanese text; the address ends
+        // before it, as it does where no row edge is met.
+        let address = text.get(..plain::address_end(&text));
+        let url = address.and_then(plain::web).ok_or(Refusal::NoAddress)?;
         Ok(Resolved {
             url,
             joined: regions.len() > 1,

@@ -6,14 +6,20 @@
 use super::TerminalView;
 use crate::{
     hosts::mutants::{Mutant, mutated},
-    shell::{rename::labels::ChipRename, style::color},
+    shell::rename::labels::ChipRename,
 };
 use gpui::{App, Bounds, Font, Pixels, Window, fill, rgba};
 use sheprd_client::protocol::{ClientShellSnapshot, PaneSurfaceFrame};
 use std::sync::Arc;
 
-/// The veil over a retained frame: the terminal's background at 60 %.
-const VEIL: u32 = (color::BACKGROUND << 8) | 0x99;
+/// The veil's strength over a retained frame: 60 %.
+const VEIL_ALPHA: u32 = 0x99;
+
+/// The veil for a theme's `0xRRGGBB` background. The shift drops anything above
+/// those 24 bits: the veil's strength is never the theme's.
+fn veil(background: u32) -> u32 {
+    (background << 8) | VEIL_ALPHA
+}
 
 /// A coherent snapshot and surface, and the selection they were shown in.
 pub(crate) struct RetainedFrame {
@@ -66,11 +72,13 @@ impl TerminalView {
         self.retained.is_some()
     }
 
-    /// Draws `frame` under a veil, without selection, search, link or
-    /// rename marks: none of them applies to a frame of an ended link.
+    /// Draws `frame` under a veil of the theme's `background`, without
+    /// selection, search, link or rename marks: none of them applies to a
+    /// frame of an ended link.
     pub(super) fn paint_retained(
         &mut self,
         (snapshot, surface): &Frame,
+        background: u32,
         font: &Font,
         bounds: Bounds<Pixels>,
         window: &mut Window,
@@ -86,7 +94,7 @@ impl TerminalView {
             window,
             cx,
         );
-        window.paint_quad(fill(bounds, rgba(VEIL)));
+        window.paint_quad(fill(bounds, rgba(veil(background))));
     }
 }
 

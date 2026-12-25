@@ -201,7 +201,17 @@ impl Smoke {
         let status = self.render_compact_status(geometry.width, window, cx);
         let panel = match self.shell.single_pane.compact.panel {
             Some(Panel::Sidebar) => Some(self.render_compact_sidebar(geometry.width, cx)),
-            Some(Panel::Tabs) => Some(self.render_compact_tabs(cx)),
+            Some(Panel::Tabs) => {
+                let menu = self.render_tab_menu(false, cx);
+                Some(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .child(self.render_compact_tabs(cx))
+                        .children(menu)
+                        .into_any_element(),
+                )
+            }
             None => None,
         };
         let overflow = self.render_overflow_menu_at(Some(TOP_BAR + RULE), cx);
@@ -322,7 +332,7 @@ impl Smoke {
                     .items_center()
                     .gap(px(SWITCHER_GAP))
                     .px(px(HEADER_SPACING))
-                    .rounded(px(radius::CONTROL))
+                    .rounded(radius::of(radius::CONTROL))
                     .child(dot(status))
                     .children(map.map(|map| self.compact_map_button(&map, cx)))
                     .child(
@@ -359,7 +369,7 @@ impl Smoke {
                     .items_center()
                     .justify_center()
                     .size(px(metric::TOUCH))
-                    .rounded(px(radius::CONTROL))
+                    .rounded(radius::of(radius::CONTROL))
                     .child(TabIcon::More.muted())
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.shell.single_pane.compact.panel = None;
@@ -442,10 +452,6 @@ impl Smoke {
         self.shell.single_pane.compact.panel.is_some()
     }
 
-    pub(crate) fn close_compact_panel(&mut self) {
-        self.shell.single_pane.compact.panel = None;
-    }
-
     fn toggle_compact_panel(&mut self, panel: Panel) {
         self.shell.frame.overflow_open = false;
         let state = &mut self.shell.single_pane.compact;
@@ -455,6 +461,11 @@ impl Smoke {
         {
             self.shell.single_pane.compact.reveal.ask(row);
         }
+    }
+
+    /// Closes the drawer or the tab list after a tap in it went elsewhere.
+    pub(crate) fn close_compact_panel(&mut self) {
+        self.shell.single_pane.compact.panel = None;
     }
 
     fn dismiss_compact_panel(

@@ -172,3 +172,77 @@ fn move_while_settings_own_text_is_reported_after(cx: &mut gpui::TestAppContext)
         "the move was not reported once text came back"
     );
 }
+
+/// What UIKit's accessibility element of the focused terminal reads for its
+/// frame, checked against the cursor's cell on the drawn grid.
+#[track_caller]
+fn accessibility_caret(
+    view: &gpui::Entity<crate::app::Smoke>,
+    cx: &mut gpui::VisualTestContext,
+) -> Bounds<gpui::Pixels> {
+    use gpui::EntityInputHandler;
+    cx.update(|window, cx| {
+        view.update(cx, |this, cx| {
+            assert!(this.accepts_text_input(window, cx), "no text element");
+            let selection = this
+                .selected_text_range(false, window, cx)
+                .unwrap_or_else(|| panic!("no caret"));
+            assert_eq!(selection.range, 0..0);
+            let caret = this
+                .bounds_for_range(selection.range, Bounds::default(), window, cx)
+                .unwrap_or_else(|| panic!("no caret rectangle"));
+            let geometry = this.terminal.geometry;
+            let surface = this.terminal.live.surface.as_deref();
+            assert_eq!(caret, geometry.cursor(surface), "not the drawn cursor");
+            let cursor = surface
+                .and_then(|surface| surface.frame.cursor.as_ref())
+                .unwrap_or_else(|| panic!("fixture cursor"));
+            let cell = size(px(geometry.cell_width), px(geometry.cell_height));
+            let at = point(
+                cell.width * f32::from(cursor.x),
+                cell.height * f32::from(cursor.y),
+            );
+            assert_eq!(caret, Bounds::new(geometry.grid.origin + at, cell));
+            let scale = window.scale_factor();
+            let origin = caret
+                .origin
+                .map(|value| window.pixel_snap(value).scale(scale));
+            let ink = gpui::rgba((crate::theme::Theme::default().cursor << 8) | 0x80);
+            assert!(
+                window
+                    .painted_quads()
+                    .iter()
+                    .any(|quad| quad.background == ink.into() && quad.bounds.origin == origin),
+                "no cursor is painted at the caret {caret:?}"
+            );
+            caret
+        })
+    })
+}
+
+#[gpui::test]
+fn issue_1802_the_accessibility_caret_is_the_cursor_cell(cx: &mut gpui::TestAppContext) {
+    let (view, cx, _wire) = connected(cx);
+    cx.update(|window, cx| {
+        view.update(cx, |this, cx| {
+            this.terminal_focus.focus(window, cx);
+            this.terminal.input.fresh_gesture();
+            cx.notify();
+        });
+    });
+    cx.run_until_parked();
+    let before = accessibility_caret(&view, cx);
+    let reports = invalidations(&view, cx);
+    redraw(&view, cx, |surface| {
+        let Some(cursor) = surface.frame.cursor.as_mut() else {
+            panic!("fixture cursor");
+        };
+        cursor.x += 5;
+    });
+    let after = accessibility_caret(&view, cx);
+    assert_eq!(
+        after.origin,
+        before.origin + point(before.size.width * 5., px(0.))
+    );
+    assert_eq!(invalidations(&view, cx), reports + 1, "UIKit was not told");
+}

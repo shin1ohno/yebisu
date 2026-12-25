@@ -223,6 +223,7 @@ impl EntityInputHandler for Smoke {
                 }
             } else if !text.is_empty() {
                 self.terminal.input.report_drop(&self.observation);
+                self.retire_after_dropped_text();
             }
             window.notify_text_input_changed(self.active_focus());
             cx.notify();
@@ -272,6 +273,7 @@ impl EntityInputHandler for Smoke {
             self.refresh_terminal_input();
             let starting = self.terminal.input.composition.marked.is_none();
             self.terminal.input.mark(text, selected);
+            self.retire_after_dropped_text();
             if starting && self.terminal.input.composition.marked.is_some() {
                 self.compose_started_at_bottom(window);
             }
@@ -320,7 +322,7 @@ impl EntityInputHandler for Smoke {
             range,
             t.geometry.cursor(t.live.surface.as_deref()),
             t.geometry.area(t.live.surface.as_deref()),
-            &gpui::font(t.font.family.clone()),
+            &t.font.face(),
             window,
         ))
     }
@@ -345,7 +347,7 @@ impl EntityInputHandler for Smoke {
             point,
             t.geometry.cursor(t.live.surface.as_deref()),
             t.geometry.area(t.live.surface.as_deref()),
-            &gpui::font(t.font.family.clone()),
+            &t.font.face(),
             window,
         )
     }

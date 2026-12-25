@@ -73,7 +73,8 @@ impl TerminalView {
         if !self.core_mode || !self.live.watching || size <= LEAST {
             return (size, line);
         }
-        let cell = self.own_size.cell_width(face, size, window);
+        // Wider or narrower as the owner chose, as the painter draws it.
+        let cell = self.own_size.cell_width(face, size, window) * self.font.options().cell_width;
         let (cols, rows) = (
             f32::from(surface.frame.width.max(1)),
             f32::from(surface.frame.height.max(1)),

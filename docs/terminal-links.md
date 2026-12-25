@@ -12,7 +12,7 @@ This works on Herdr 1 and Herdr 2 panes.
 | An address that meets a row's edge: it may have been wrapped into the next row, or the line may have ended there (see below) | Herdr 1: opens what Herdr says the address covers, the whole wrapped address shown in the status line (`Opening https://…`). Herdr 2: nothing; `Not opened: the address meets the line edge and may go on · Herdr cannot say where it ends` |
 | An explicit OSC 8 hyperlink whose target is `http` or `https` | Opens its target |
 | Another scheme (`mailto:`, `ssh://`, `javascript:` ...), as text or as an OSC 8 target | Nothing; the status line says `Not opened: <scheme>: link · only http and https addresses open` |
-| A file path (`/etc/hosts`, `~/a`, `./b`, `src/c.rs:12`) or a `file:` address | Nothing; `Not opened: a file path is on the host · only web addresses open` |
+| A file path (`/etc/hosts`, `~/a`, `./b`, `src/c.rs:12`, `C:\a.txt`, `\\server\share`) or a `file:` address | Nothing; `Not opened: a file path is on the host · only web addresses open` |
 | An OSC 8 hyperlink with no readable target | Nothing; `Not opened: the link names no web address` |
 | Anything else | The press is an ordinary tap or click |
 
@@ -117,6 +117,14 @@ Terminal content is untrusted (AGENTS.md):
   `http://` or `https://` stands and ends at a blank, a control character or
   one of `<>"'` and the backtick; prose punctuation after it (`.,;:!?`) and
   closing brackets it did not open are left out.
+- Chinese, Japanese or Korean text right after a letter or digit ends an
+  address or path too, as in `https://example.com/pathを参照`, and so do `、`
+  and `。`. Such text stays where it starts a path segment or a value
+  (`/wiki/日本語`) or is part of a host name (`terminal_links/text_end.rs`).
+  Herdr 1's answer for a wrapped address is cut the same way.
+- A word is a path only with the shape of one: it starts with `~/`, `./` or
+  `../`, is absolute with two folders or names, or ends in a file name with an
+  extension. `/help`, `and/or` and `example.com/docs` are ordinary text.
 - Wide characters are read by their lead cell, with either continuation shape
   Herdr 1 sends (a blank or an empty cell, `skip` false) and Herdr 2's.
 

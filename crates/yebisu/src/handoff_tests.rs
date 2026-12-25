@@ -252,6 +252,71 @@ fn held_input_is_fifo_and_failure_discards_tail() {
     assert!(h.held.is_empty());
 }
 
+/// Typing goes on while a picture is prepared. One event for each letter
+/// filled the queue at the 257th, and that cancelled the paste.
+#[test]
+fn a_long_run_of_typing_behind_a_paste_does_not_cancel_it() {
+    let commit = |epoch, text: &str| GeneratedInput {
+        destination: Destination {
+            generation: 1,
+            epoch,
+            boot: "b".into(),
+            target: crate::terminal::InputTarget::Pane("p".into()),
+        },
+        event: ClientPaneInputEvent::TextCommit(text.into()),
+    };
+    let mut h = Handoff {
+        preparing: true,
+        ..Handoff::default()
+    };
+    let typed: String = ('a'..='z').cycle().take(1_000).collect();
+    for letter in typed.chars() {
+        assert!(h.hold(commit(1, &letter.to_string())));
+    }
+    // A Return inside a run of text would be read as a pasted line break,
+    // and text for another place is not this one's.
+    for event in [commit(1, "\r"), commit(1, "x"), commit(2, "y")] {
+        assert!(h.hold(event));
+    }
+    assert!(h.preparing, "the paste goes on");
+    assert!(h.held.len() <= EVENT_LIMIT);
+    let mut held: Vec<(u64, String)> = Vec::new();
+    for input in &h.held {
+        let ClientPaneInputEvent::TextCommit(text) = &input.event else {
+            panic!("{input:?}");
+        };
+        let epoch = input.destination.epoch;
+        match held.last_mut() {
+            Some((at, run)) if *at == epoch && text != "\r" && run != "\r" => run.push_str(text),
+            _ => held.push((epoch, text.clone())),
+        }
+        assert!(text == "\r" || !text.contains('\r'), "{text:?}");
+    }
+    let expected = [(1, typed.as_str()), (1, "\r"), (1, "x"), (2, "y")];
+    assert_eq!(held, expected.map(|(epoch, text)| (epoch, text.to_owned())));
+}
+
+/// The queue stays bounded in bytes too.
+#[test]
+fn held_text_past_its_bound_still_ends_the_paste() {
+    let mut h = Handoff {
+        preparing: true,
+        ..Handoff::default()
+    };
+    let part = || GeneratedInput {
+        destination: Destination {
+            generation: 1,
+            epoch: 1,
+            boot: "b".into(),
+            target: crate::terminal::InputTarget::Pane("p".into()),
+        },
+        event: ClientPaneInputEvent::TextCommit("x".repeat(TEXT_LIMIT / 2)),
+    };
+    assert!(h.hold(part()) && h.hold(part()));
+    assert!(!h.hold(part()));
+    assert!(h.held.is_empty() && !h.preparing);
+}
+
 #[test]
 fn busy_paste_drops_only_the_tail_after_its_refusal() {
     let d = Destination {
