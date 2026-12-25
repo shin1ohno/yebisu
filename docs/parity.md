@@ -35,8 +35,9 @@ The owner asked for every screen and function of the official app in yebisu, wit
 - **Search** lists the terminals that have no AGENTS row under TERMINALS, the last used first. Command-P, the magnifier
   and pulling the sidebar's list down open it.
 - **Copy list / Paste list** (Hosts) carry addresses, names and SSH options to another iPad over the clipboard, never a
-  key or a fingerprint. A pasted host is not trusted, and one that would be trusted by a key confirmed for another
-  address is left out (`crates/yebisu/src/hosts/transfer.rs`).
+  key or a fingerprint. A pasted host is not trusted. One that would share its key with a host at another
+  address, saved here or in the list, is left out; two hosts of the list with one alias that is no address come together
+  (`crates/yebisu/src/hosts/transfer.rs`). The Trust step names every other host a key will be trusted for.
 - A machine that only a host's core reaches (`hc machine add --via`) is never an SSH host. Its plain terminals are rows
   under that host, six in the sidebar and all of them in Search, and open in that host's session; its agents stay in AGENTS.
 - Machines found in an SSH config or a tailnet are suggestions; nothing is read from a host without a tap, and trust

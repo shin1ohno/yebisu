@@ -101,6 +101,77 @@ fn review_10988304163_no_import_borrows_a_key_trusted_for_another_host() -> Resu
     Ok(())
 }
 
+/// Nothing is trusted yet here, but a key confirmed later for one host must
+/// not count for another that never asked for it.
+#[test]
+fn review_10988304163_an_imported_alias_widens_no_trust() -> Result<()> {
+    let evil = "x@evil.example";
+    let alias = |name: &str| options(&[], Some(name));
+    let import = |saved: &SavedHosts, list: &SavedHosts| -> Result<_> {
+        let b = Root::new("transfer-widen")?;
+        for target in &saved.targets {
+            let options = saved.options_of(target);
+            b.store().save_host(target, None, Some(&options), None)?;
+        }
+        let (after, answer) = b.store().import(&export(list))?;
+        assert_eq!(after, b.store().load_hosts()?);
+        Ok((after.targets, answer))
+    };
+    let saved = hosts(&[VPS], &[]);
+    let aliased = hosts(&[VPS], &[(VPS, alias("real.example")?)]);
+    // Its address, the alias it uses, and its address while it uses an alias.
+    for (saved, name) in [
+        (&saved, "VPS.example."),
+        (&aliased, "real.example"),
+        (&aliased, "vps.example"),
+    ] {
+        let list = hosts(&[evil], &[(evil, alias(name)?)]);
+        let left = (vec![VPS.to_owned()], added(0, 0, 1));
+        assert_eq!(import(saved, &list)?, left, "{name}");
+    }
+    // The address itself is the alias of a saved host.
+    let real = "x@real.example";
+    assert_eq!(import(&aliased, &hosts(&[real], &[]))?.1, added(0, 0, 1));
+    // The address of another host of the list, and what goes through it.
+    let list = hosts(
+        &[evil, BOX, DEV],
+        &[
+            (evil, alias("pro-dev.home.local")?),
+            (BOX, options(&[evil], None)?),
+        ],
+    );
+    let (targets, answer) = import(&SavedHosts::default(), &list)?;
+    assert_eq!((targets, answer), (vec![DEV.to_owned()], added(1, 0, 2)));
+    // One more account of the same computer has its keys, whatever their name.
+    let account = "me@vps.example";
+    let list = hosts(&[account], &[(account, alias("real.example")?)]);
+    assert_eq!(import(&aliased, &list)?.1, added(1, 0, 0));
+    // A key pinned under a name that no saved host has any more.
+    let b = Root::new("transfer-stranded")?;
+    b.pin("evil.example", K1)?;
+    let (_, answer) = b.store().import(&export(&hosts(&[evil], &[])))?;
+    assert_eq!(answer, added(0, 0, 1));
+    Ok(())
+}
+
+/// One computer under two addresses, on purpose. On an empty iPad both come
+/// untrusted, and the Trust step names the other before the tap.
+#[test]
+fn review_10988304163_two_own_hosts_with_one_alias_move_together() -> Result<()> {
+    let (lan, away) = ("me@10.0.0.2", "me@studio.tail1.example");
+    let one = options(&[], Some("studio"))?;
+    let list = hosts(&[lan, away], &[(lan, one.clone()), (away, one.clone())]);
+    let b = Root::new("transfer-shared")?;
+    let (saved, answer) = b.store().import(&export(&list))?;
+    assert_eq!(answer, added(2, 0, 0));
+    assert_eq!(
+        (&saved.targets, &saved.ssh_options),
+        (&list.targets, &list.ssh_options)
+    );
+    assert!(untrusted(&b.store(), lan) && untrusted(&b.store(), away));
+    Ok(())
+}
+
 #[test]
 fn review_10988304163_a_list_that_is_not_one_is_refused_whole() -> Result<()> {
     let b = Root::new("transfer-bad")?;
@@ -163,7 +234,7 @@ fn review_10988304163_the_status_says_what_the_import_did() {
         "Added 2 hosts",
         "compare its key",
         "1 already here",
-        "Left out 1 host that",
+        "Left out 1 host that would share another host's key.",
     ] {
         assert!(text.contains(words), "no {words:?} in {text}");
     }

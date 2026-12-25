@@ -104,3 +104,51 @@ fn review_10988304163_another_failure_keeps_retry(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("host-auth").is_some());
     assert!(cx.debug_bounds("host-check-key").is_none());
 }
+
+/// An alias makes one key count for every host that uses it: the Trust step
+/// names them, and says nothing for a key of one host.
+#[cfg(not(target_os = "ios"))]
+#[gpui::test]
+fn review_10988304163_trust_names_every_host_the_key_is_for(cx: &mut TestAppContext) {
+    use sheprd_client::ssh::HostKeyScan;
+    let (view, cx) = hosts_sheet(cx);
+    let (lan, away) = ("me@10.0.0.2", "me@studio.tail1.example");
+    let shared = crate::hosts::ssh_options::SshOptions {
+        jumps: Vec::new(),
+        host_key_alias: herdr_ssh::PinName::alias("studio").ok(),
+    };
+    let saved = SavedHosts {
+        targets: vec![lan.into(), away.into(), "root@10.0.0.2".into(), HOST.into()],
+        selected: lan.into(),
+        ssh_options: [lan, away, "root@10.0.0.2"]
+            .map(|host| (host.to_owned(), shared.clone()))
+            .into(),
+        ..Default::default()
+    };
+    view.update(cx, |this, _| {
+        this.apply_setup_result(Ok(Reply::Hosts(saved, String::new())));
+    });
+    const ALSO: &str = "This key will also be trusted for me@studio.tail1.example.";
+    for (host, options, also) in [(lan, shared, true), (HOST, Default::default(), false)] {
+        view.update(cx, |this, cx| {
+            this.hosts_open_add(SheetMode::Edit, host, cx);
+        });
+        draw(cx);
+        view.update(cx, |this, cx| {
+            let session = this.shell.hosts_sheet.add.as_mut();
+            assert!(session.and_then(|session| session.begin_scan()).is_some());
+            let key = HostKeyScan::New(trust::pending_key());
+            let found = Reply::Scanned(host.into(), options, key, FINGERPRINT.into());
+            this.apply_setup_result(Ok(found));
+            let session = this.shell.hosts_sheet.add.as_ref();
+            assert!(session.is_some_and(|session| session.flow.can_trust()));
+            cx.notify();
+        });
+        draw(cx);
+        assert_eq!(cx.debug_bounds(ALSO).is_some(), also, "{host}");
+        view.update(cx, |this, cx| {
+            this.hosts_close(cx);
+            this.open_hosts(cx);
+        });
+    }
+}

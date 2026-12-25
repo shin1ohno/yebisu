@@ -733,6 +733,11 @@ impl Smoke {
             check = check.child(div().id("scan-progress").child("Scanning…"));
         }
         if let (AddHostStep::Trust, Some(fingerprint)) = (flow.step, &flow.scanned_fingerprint) {
+            let also = self.trust_note();
+            let trust_label = match &also {
+                Some(also) => format!("Trust the compared fingerprint and save. {also}"),
+                None => "Trust the compared fingerprint and save".to_owned(),
+            };
             check = check.child(
                 div()
                     .id("fingerprint-box")
@@ -756,6 +761,10 @@ impl Smoke {
                             .font_family("SauceCodePro Nerd Font Mono")
                             .child(fingerprint.clone()),
                     )
+                    .children(also.map(|also| {
+                        let id = also.clone();
+                        div().debug_selector(move || id).child(also)
+                    }))
                     .children(self.compared_toggle(flow, cx))
                     .child(
                         div()
@@ -772,7 +781,7 @@ impl Smoke {
                             )
                             .child(
                                 button("host-trust", "Trust key", flow.can_trust(), true)
-                                    .aria_label("Trust the compared fingerprint and save")
+                                    .aria_label(trust_label)
                                     .font_weight(weight::SEMIBOLD)
                                     .relative()
                                     .on_click(cx.listener(|this, _, _, cx| this.hosts_trust(cx)))

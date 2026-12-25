@@ -17,8 +17,9 @@ pub(crate) const MAX_BYTES: usize = 65_536;
 pub(crate) struct Added {
     pub(crate) added: usize,
     pub(crate) already: usize,
-    /// Would have been trusted by a key confirmed for another address, or
-    /// goes through a host left out.
+    /// Would share a key with a host at another address: be trusted by one
+    /// confirmed there, or have its own trusted there. Or it goes through a
+    /// host left out.
     pub(crate) left_out: usize,
 }
 
@@ -41,7 +42,7 @@ impl Added {
         }
         if self.left_out > 0 {
             text.push_str(&format!(
-                " Left out {} {} that would use another host's key.",
+                " Left out {} {} that would share another host's key.",
                 self.left_out,
                 hosts(self.left_out)
             ));
@@ -97,15 +98,27 @@ fn same(a: &str, b: &str) -> bool {
     a == b || matches!((Target::parse(a), Target::parse(b)), (Ok(a), Ok(b)) if a == b)
 }
 
-/// Whether the pins under `name`, if any, were confirmed for `target`'s own
-/// address: a saved host there uses them.
-fn confirmed_here(saved: &SavedHosts, target: &str, name: &PinName) -> bool {
-    let Ok(target) = Target::parse(target) else {
-        return false;
-    };
+/// Whether the pins under `name`, if any, are for `target`'s own address: a
+/// saved host there uses them.
+fn used_here(saved: &SavedHosts, target: &str, name: &PinName) -> bool {
     saved.targets.iter().any(|other| {
-        Target::parse(other)
-            .is_ok_and(|other| other.host == target.host && other.port == target.port)
+        routes::same_address(other, target)
+            && routes::pin_name(saved, other).is_ok_and(|other| other == *name)
+    })
+}
+
+/// Whether `name` is the address of a host of `hosts` other than `target`'s.
+fn names_another(hosts: &SavedHosts, target: &str, name: &PinName) -> bool {
+    hosts.targets.iter().any(|other| {
+        !routes::same_address(other, target)
+            && Target::parse(other).is_ok_and(|other| other.pin_name() == *name)
+    })
+}
+
+/// Whether a saved host at another address keeps its key under `name`.
+fn used_elsewhere(saved: &SavedHosts, target: &str, name: &PinName) -> bool {
+    saved.targets.iter().any(|other| {
+        !routes::same_address(other, target)
             && routes::pin_name(saved, other).is_ok_and(|other| other == *name)
     })
 }
@@ -129,7 +142,13 @@ fn merge(
             continue;
         }
         let name = routes::pin_name(incoming, target)?;
-        if !pinned(&name)? || confirmed_here(before, target, &name) {
+        // Two hosts of the list may share an alias that is no address: the
+        // Trust step names both. Any other sharing is not taken from a list.
+        let shares = pinned(&name)?
+            || used_elsewhere(before, target, &name)
+            || names_another(before, target, &name)
+            || names_another(incoming, target, &name);
+        if !shares || used_here(before, target, &name) {
             fresh.push(target);
         }
     }

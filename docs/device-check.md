@@ -1428,6 +1428,7 @@ in time and what a real swipe, update or memory kill does.
 | L1 | iPad A: Hosts, Copy list. iPad B with the same Apple Account, Handoff on: Hosts, Paste list | iPadOS may ask to allow the paste; the hosts appear with their names and SSH options, and the status says how many |
 | L2 | iPad B: Open on one of them | It is refused with `Check the host key`; that opens Edit host, and Scan shows the fingerprint to compare |
 | L3 | Copy any other text and tap Paste list | `The clipboard has no yebisu host list.` or `No host was added: …`; the list is unchanged |
+| L4 | iPad A has one computer under two addresses, both with `-o HostKeyAlias=studio`; move the list to an iPad without hosts and Scan one | Both came. Above Trust key: `This key will also be trusted for` the other. After Trust key both open |
 
 ## Paste files copied in Files (App Store review 9918424168, herdr-app#810, #629, physical iPad)
 
