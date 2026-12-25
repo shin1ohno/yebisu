@@ -32,6 +32,8 @@ impl Smoke {
     fn copy_finished_selection(&mut self, cx: &mut Context<Self>) -> bool {
         self.copy_selection(cx);
         // As `copy_selection` reads it: a block is not the text between its ends.
-        self.handoff.clear_after_copy && self.selected_text(false).is_some()
+        // A plain tap's one cell is not copied, and goes all the same.
+        self.handoff.clear_after_copy
+            && (self.handoff.passive_highlight || self.selected_text(false).is_some())
     }
 }
