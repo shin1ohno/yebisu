@@ -19,7 +19,12 @@ fn review_10018315133_a_tap_on_the_terminal_brings_the_hidden_keyboard_back(
             this.observation = crate::observation::Observation::injected(records);
         });
         cx.run_until_parked();
-        // Showing the terminal asks once by itself.
+        // Showing the terminal asks once by itself, as soon as input is ready:
+        // the resize it sent may still hold that request back here.
+        ready(&view, cx);
+        view.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        assert!(!view.read_with(cx, |this, _| this.terminal.restore_keys));
         while recorded.try_recv().is_ok() {}
         cx.update(|window, cx| {
             view.update(cx, |this, cx| {
