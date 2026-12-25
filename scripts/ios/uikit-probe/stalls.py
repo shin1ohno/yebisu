@@ -53,10 +53,13 @@ TOUCH_CHANGES = {
     "none": "", "told-by-block": "@arm:touch:empty.late:inline", "touch-tells": "@arm:touch:empty.twice:inline",
     "letter-tells": "@arm:pressBegan.before#2:empty.twice:inline",
 }
-STALLS += [(f"E20.{SHORT[mode]}.{name}", mode,
-            f"@trace {arm} @stall:3000 @fast:{JOIN[mode][0]} @screentap @fast:{JOIN[mode][1]} @wait:3500 "
-            f"{JOIN[mode][2]} @wait:500 return")
-           for mode in (EN, JA, PINYIN, KO) for name, arm in TOUCH_CHANGES.items() if mode != EN or name == "none"]
+TAPS = [(f"E20.{SHORT[mode]}.{name}", mode,
+         f"@trace {arm} @stall:2500 @fast:{JOIN[mode][0]} @screentap @fast:{JOIN[mode][1]} @wait:3000 "
+         f"{JOIN[mode][2]} @wait:500 return")
+        for mode in (EN, JA, PINYIN, KO) for name, arm in TOUCH_CHANGES.items() if mode != EN or name == "none"]
+# In case `screentap` cannot be made: XCUITest's tap, started before the sleep. The timestamps tell when it came.
+TAPS += [(f"E20.en.soon-{delay}", EN, f"@trace @tapsoon @wait:{delay} @arm:pressBegan.after:stall.2000:inline "
+          "@fast:a @wait:1500 @fast:b @wait:2000 c") for delay in (200, 500, 900)]
 
 # E21: a dead key, then a key that is no letter; then an e, which would take the accent.
 DEAD = {FR: "[", INTL: "'"}
@@ -71,6 +74,15 @@ DEAD_KEYS += [(f"E21.{SHORT[mode]}.unmarked.{'-'.join(keys.split())}", mode,
 # Without a word to UIKit, and with one tell only, for comparison with `kept`.
 DEAD_KEYS += [(f"E21.{SHORT[mode]}.{action}.e", mode, f"{dead} @act:{action} e c return")
               for mode, dead in DEAD.items() for action in ("unmark.text", "unmark.twice", "clear.twice")]
+
+# E24: a dead key, then another place, then a letter. The accent waits in the key translation (E21 *.twice).
+DEAD_PLACES = [(f"E24.{SHORT[mode]}.{name}", mode, steps.format(dead=dead) + " e c return")
+               for mode, dead in DEAD.items() for name, steps in (
+                   ("place", "{dead} @act:place.twice"), ("leave", "{dead} @act:leave"),
+                   ("tap", "@arm:touch:leave:inline {dead} @screentap @wait:300"),
+                   ("shortcut", "@consume:shortcut @arm:kept:leave:inline {dead} !j"),
+                   ("shortcut-stalled", "@consume:shortcut @arm:kept:leave:inline @stall:400 @fast:{dead},!j,e @wait:900"),
+                   ("resign", "{dead} @act:resignPlace @wait:300"))]
 
 # E22: a held key while the one view answers from another document.
 HELD_PLACES = [(f"E22.{SHORT[mode]}.{action}", mode,
