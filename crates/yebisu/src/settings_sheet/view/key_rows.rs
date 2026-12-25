@@ -14,6 +14,7 @@ use crate::{
         },
     },
     shell::{
+        compose_sheet::SECOND_TAP,
         hosts_sheet::{FieldKind, OptionsField},
         key_band::bar::Layout,
         style::{color, metric, radius, text, tint, weight},
@@ -40,6 +41,8 @@ pub(crate) struct KeyRowsView {
     /// What the open editor began with.
     start: Option<(Editor, Texts)>,
     asked: Option<leave::Asked>,
+    /// When `page.confirm` was asked.
+    confirming: Option<std::time::Instant>,
     /// The field and the sheet's height that `reveal` last looked at.
     revealed: Revealed,
 }
@@ -239,13 +242,22 @@ impl Smoke {
     }
 
     fn confirm_key_rows(&mut self, confirm: Confirm, window: &mut Window, cx: &mut Context<Self>) {
-        let page = &mut self.shell.key_rows.page;
+        let now = cx.background_executor().now();
+        let KeyRowsView {
+            page, confirming, ..
+        } = &mut self.shell.key_rows;
         // The first press asks, the second one does it.
-        if page.confirm.take() != Some(confirm) {
+        if page.confirm != Some(confirm) {
             page.confirm = Some(confirm);
+            *confirming = Some(now);
             cx.notify();
             return;
         }
+        if confirming.is_some_and(|asked| now.saturating_duration_since(asked) < SECOND_TAP) {
+            // A double tap did not read the question.
+            return;
+        }
+        page.confirm = None;
         let surface = page.surface;
         let edit = match confirm {
             Confirm::ResetSurface => Edit::ResetSurface(surface),

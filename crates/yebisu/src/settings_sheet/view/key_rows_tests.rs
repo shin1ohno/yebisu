@@ -4,7 +4,10 @@ use crate::{
     app::Smoke,
     settings::SettingsHost,
     settings_pages::Page,
-    shell::key_band::{bar::Layout, bar_tests, tests as band},
+    shell::{
+        compose_sheet::SECOND_TAP,
+        key_band::{bar::Layout, bar_tests, tests as band},
+    },
 };
 use gpui::{Bounds, Entity, Pixels, TestAppContext, VisualTestContext, point, px};
 use sheprd_client::protocol::{ClientKeyCode, ClientMessage, ClientPaneInputEvent};
@@ -75,8 +78,10 @@ fn edit_keys(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
     });
 }
 
-/// Taps `id`, scrolled into view first as a person would.
+/// Taps `id`, scrolled into view first as a person would, and later than the
+/// second tap of a double tap comes.
 fn tap(cx: &mut VisualTestContext, id: &'static str) {
+    cx.executor().advance_clock(SECOND_TAP);
     let mut at = |id| cx.debug_bounds(id).unwrap_or_else(|| panic!("no {id}"));
     let (panel, header) = (at("settings-panel"), at("settings-header"));
     let list = Bounds::from_corners(header.bottom_left(), panel.bottom_right());
@@ -550,6 +555,58 @@ fn a_reset_that_was_not_confirmed_is_forgotten(cx: &mut TestAppContext) {
     assert!(changed != today && !changed.contains(&builtin("esc")));
     tap(cx, "key-rows-reset");
     assert_eq!(keys(&view, cx, Zone::Keys), today);
+    std::fs::remove_dir_all(root).unwrap_or_else(|error| panic!("{error}"));
+}
+
+/// "Tap again" is for a person who read it: the second tap of a double tap
+/// resets no bar, deletes no key and replaces no file.
+#[gpui::test]
+fn a_double_tap_does_not_answer_tap_again(cx: &mut TestAppContext) {
+    let double_tap = |cx: &mut VisualTestContext, id: &'static str| {
+        tap(cx, id);
+        let again = cx.debug_bounds(id).unwrap_or_else(|| panic!("no {id}"));
+        cx.simulate_click(again.center(), Default::default());
+        cx.run_until_parked();
+    };
+    let root = directory("double");
+    let (view, cx, _replies) = opened(cx, &root);
+    edit_keys(&view, cx);
+    tap(cx, "key-rows-key-alt");
+    tap(cx, "key-rows-left");
+    tap(cx, "key-rows-new");
+    tap(cx, "key-editor-pick-left");
+    tap(cx, "key-editor-save");
+    let changed = keys(&view, cx, Zone::Keys);
+    double_tap(cx, "key-rows-reset");
+    assert_eq!(keys(&view, cx, Zone::Keys), changed);
+    double_tap(cx, "key-rows-reset-all");
+    assert_eq!(keys(&view, cx, Zone::Keys), changed);
+    tap(cx, "key-rows-edit-1000");
+    double_tap(cx, "key-editor-delete");
+    let exists = |app: &Smoke| app.shell.frame.key_rows.custom(1000).is_some();
+    assert!(view.read_with(cx, |app, _| exists(app)));
+    // It still asks, and the next tap is the answer.
+    tap(cx, "key-editor-delete");
+    assert!(!view.read_with(cx, |app, _| exists(app)));
+    saved(&view, cx);
+
+    std::fs::write(root.join("yebisu-key-rows.json"), br#"{"version":2}"#)
+        .unwrap_or_else(|error| panic!("{error}"));
+    let host = SettingsHost::open(root.clone()).unwrap_or_else(|error| panic!("{error}"));
+    view.update(cx, |app, cx| {
+        app.settings = Some(host);
+        cx.notify();
+    });
+    let refused = |app: &Smoke| {
+        let host = app.settings.as_ref();
+        host.is_some_and(|host| host.key_rows.refused().is_some())
+    };
+    wait_for(&view, cx, "refused", refused);
+    double_tap(cx, "key-rows-replace");
+    assert!(view.read_with(cx, |app, _| refused(app)));
+    tap(cx, "key-rows-replace");
+    saved(&view, cx);
+    assert!(root.join("yebisu-key-rows.damaged").exists());
     std::fs::remove_dir_all(root).unwrap_or_else(|error| panic!("{error}"));
 }
 
