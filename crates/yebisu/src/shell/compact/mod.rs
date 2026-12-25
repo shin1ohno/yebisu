@@ -146,6 +146,13 @@ impl Smoke {
         Geometry::new(size, &self.platform_insets(window))
     }
 
+    /// Where the status bar starts in a compact window, measured from the
+    /// window's top; the key row is under it.
+    pub(in crate::shell) fn compact_status_top(&self, window: &Window) -> Option<f32> {
+        let geometry = self.compact_geometry(window)?;
+        Some(geometry.top + geometry.height - ROW_HEIGHT - STATUS_BAR_HEIGHT)
+    }
+
     /// The terminal's fit in a compact window of `size`; `None` for a wider
     /// one. Counts the pager's row whether or not it shows, so the app zoom
     /// this decides does not change with the number of panes.

@@ -76,7 +76,8 @@ On disk: the named groups of spaces, by host (74db7bb5: `issue_1136_*`).
 | Commit | Accepted now | Test |
 | --- | --- | --- |
 | 1ef8b967 | A tapped web address on the host itself (`localhost`, 127.0.0.1) opens on 127.0.0.1 through the port forward of the host whose terminal showed it. No text starts a forward: without one the Forward port sheet asks. | `issue_1307_*`, `issue_1192_*`, `issue_441_*` |
-| 1ef8b967 | The same address written another way (`127.1`, `0x7f.1`, `[::ffff:127.0.0.1]`) opened the iPad's own 127.0.0.1, where the forwards of other hosts listen. Fixed with this page. | `an_address_a_browser_reads_as_the_machine_itself_is_loopback_too` |
+| 1ef8b967 | The same address written another way (`127.1`, `0x7f.1`, `[::ffff:127.0.0.1]`, and with `%6c` or full-width letters) opened the iPad's own 127.0.0.1, where the forwards of other hosts listen. Fixed with this page; the host is read by the `url` crate, as a browser reads it. | `an_address_a_browser_reads_as_the_machine_itself_is_loopback_too` |
+| 1ef8b967 | The same address in a terminal of another machine, which only the host's core reaches, opened the port of the host. Fixed: it opens nothing, and the status line names the machine. | `issue_1192_an_address_of_another_machines_terminal_opens_no_port_of_the_host` |
 | a5cefaea, 1ef8b967 | The same for a link in a mod's text. | `issue_1307_a_mods_localhost_link_*` |
 | a5cefaea | A link in a mod's text with a user name or password in its address opened, which a link in the terminal does not. Fixed with this page. | `a_mods_link_with_a_user_name_or_password_opens_nothing` |
 | e811f664, 16a0516f, 4a99b5f5 | A program on Herdr 2 reads the iPad's clipboard (OSC 52), only with a setting that is off by default, and only from a pane in sight, with nothing over it, in an app in use. Text over the limit gets no answer, and answers are 250 ms apart. | `issue_373_*` |
