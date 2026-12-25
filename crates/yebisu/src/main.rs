@@ -19,7 +19,11 @@ mod app;
 #[cfg(any(target_os = "ios", test))]
 mod app_setup;
 #[cfg(any(target_os = "ios", test))]
+mod event_loop;
+#[cfg(any(target_os = "ios", test))]
 mod input;
+#[cfg(any(target_os = "ios", test))]
+mod wake;
 
 fn main() {
     #[cfg(target_os = "ios")]

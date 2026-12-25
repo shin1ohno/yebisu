@@ -25,16 +25,18 @@ impl Service {
         let worker_epoch = epoch.clone();
         std::thread::Builder::new()
             .name("yebisu-notification-sound".into())
-            .spawn(move || {
+            .spawn(crate::wake::inherit(move || {
                 while let Ok(job) = jobs.recv() {
                     if worker_epoch.load(Ordering::Acquire) != job.epoch || !(job.current)() {
                         let _ = results.try_send(Err(Failure::Stale));
+                        crate::wake::raise();
                         continue;
                     }
                     let result = play(&job, &worker_epoch);
                     let _ = results.try_send(result);
+                    crate::wake::raise();
                 }
-            })
+            }))
             .map_err(|_| Failure::Native)?;
         Ok(Self {
             sender,

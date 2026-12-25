@@ -5,7 +5,7 @@
 //! until dismissed or started again, and nothing reconnects on its own.
 //!
 //! The UI thread only starts, stops, pauses and resumes forwards and takes
-//! their workers' latest reports on its 33 ms poll; every step that blocks
+//! their workers' latest reports when one arrives; every step that blocks
 //! runs in [`worker`]. The list is not saved: each process starts with none
 //! (owner decision 8). While the app is off screen a forward pauses after
 //! [`PAUSE_GRACE`] and resumes on its previous local port when the app is
@@ -49,6 +49,8 @@ pub(crate) const PAUSE_GRACE: Duration = Duration::from_secs(5);
 const PAUSE_MARGIN: Duration = Duration::from_secs(2);
 /// How often the background task's holder checks the forwards.
 const PAUSER_NAP: Duration = Duration::from_millis(50);
+/// When a command its worker's full queue refused is sent again.
+const RESEND: Duration = Duration::from_millis(50);
 /// Shown once per process, with the first Open.
 pub(crate) const OPEN_HINT: &str = "Keep yebisu on screen beside Safari, or the forward pauses.";
 
@@ -418,6 +420,14 @@ impl Forwards {
 
     /// Takes each worker's latest report. `name` gives a host's display
     /// name for the status line.
+    /// Whether `poll` has a refused command to send again.
+    fn resends(&self) -> bool {
+        self.entries
+            .iter()
+            .filter_map(|forward| forward.worker.as_ref())
+            .any(Handle::resends)
+    }
+
     pub(crate) fn poll(&mut self, name: impl Fn(&str) -> String) -> Polled {
         let mut polled = Polled::default();
         let mut entries = std::mem::take(&mut self.entries);
@@ -541,7 +551,12 @@ fn hold<T: Send + 'static>(
 }
 
 impl Smoke {
-    /// The 33 ms poll's share: forwards of hosts no longer saved stop, and
+    /// When `poll_forwards` has something to do that nothing raises.
+    pub(crate) fn forwards_deadline(&self, now: Instant) -> Option<Instant> {
+        self.forwards.resends().then(|| now + RESEND)
+    }
+
+    /// The event loop's share: forwards of hosts no longer saved stop, and
     /// each worker's news reaches the rows and the status line.
     pub(crate) fn poll_forwards(&mut self, cx: &mut Context<Self>) {
         let mut changed = self.forwards.retain_hosts(&self.setup.hosts);
@@ -554,9 +569,11 @@ impl Smoke {
         }
         changed |= polled.changed;
         changed |= self.poll_forward_sheet();
-        crate::qa_ax::report("forwards", || self.forwards.qa_state());
-        let sheet = self.forward_sheet_qa(cx);
-        crate::qa_ax::report("forward_sheet", || sheet);
+        if crate::qa_ax::enabled() {
+            crate::qa_ax::report("forwards", || self.forwards.qa_state());
+            let sheet = self.forward_sheet_qa(cx);
+            crate::qa_ax::report("forward_sheet", || sheet);
+        }
         // forward-check.py authorizes this public line on its private sshd.
         #[cfg(all(target_os = "ios", target_abi = "sim"))]
         if let Some(line) = qa::device_key_line() {

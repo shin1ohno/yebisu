@@ -33,6 +33,19 @@ fn receive(worker: &Worker) -> Result<Reply> {
 }
 
 #[test]
+fn a_reply_raises_the_wake_of_the_thread_that_asked() -> Result<()> {
+    let (store, identity) = fixture("wake");
+    store.save_with_name(&identity.target, None)?;
+    let wake = crate::wake::tests::installed();
+    let worker = Worker::start()?;
+    worker.submit(Request::Load(identity))?;
+    crate::wake::tests::wait_raised(&wake);
+    assert!(worker.poll()?.is_some(), "raised before the reply was sent");
+    fs::remove_dir_all(&store.root)?;
+    Ok(())
+}
+
+#[test]
 fn saves_exact_bytes_and_reads_back() -> Result<()> {
     let (store, identity) = fixture("round");
     store.save_with_name(&identity.target, None)?;

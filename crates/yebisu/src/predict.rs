@@ -57,17 +57,21 @@ pub(crate) fn key(event: &ClientPaneInputEvent) -> Option<Key> {
 
 /// What the connection knows about the program beside its screen, and how
 /// many input commands of this connection the server has had. The one place
-/// that reads them from `Live`.
-///
-/// Herdr 2 tells neither here yet: its foreground program, bracketed paste
-/// and receipt count belong in this function once `Live` carries them.
+/// that reads them from `Live`. Herdr 2's belong to the focused pane, which
+/// is the target, and to the very frame (`live::TypingHint`).
 fn hint<'a>(live: &'a Live, target: &InputTarget, herdr1: bool) -> (Hint<'a>, Option<u64>) {
     let InputTarget::Pane(id) = target else {
         return (Hint::default(), None);
     };
     if !herdr1 {
-        // `alternate_screen_active` is a constant there (core/screen.rs).
-        return (Hint::default(), None);
+        let typing = &live.typing;
+        let hint = Hint {
+            program: typing.program.as_deref(),
+            bracketed_paste: typing.bracketed_paste,
+            alternate_screen: typing.alternate_screen,
+        };
+        // Zero until the first receipt, and for good without any.
+        return (hint, (live.received > 0).then_some(live.received));
     }
     let pane = live
         .surface
@@ -202,6 +206,13 @@ impl Predictor {
             }
         }
         changed |= self.feed(live, herdr1);
+        // Most receipts come without a frame, and for a key that is not
+        // echoed no frame follows.
+        if let Some(bound) = &self.bound
+            && let (_, Some(commands)) = hint(live, &bound.destination.target, herdr1)
+        {
+            self.receipt(commands, now);
+        }
         if self.engine.deadline().is_some_and(|due| due <= now) && self.engine.tick(now) {
             self.stale();
             changed = true;
@@ -260,15 +271,12 @@ impl Predictor {
         let Some(reader) = Reader::new(surface, &bound.region, herdr1) else {
             return false;
         };
-        let (hint, received) = hint(live, &bound.destination.target, herdr1);
+        let (hint, _) = hint(live, &bound.destination.target, herdr1);
         let arrived = *arrived;
         // A screen without cells leaves nothing to guess on, and draws nothing.
         let _ = self.engine.frame(arrived, &reader, hint);
         self.fed = true;
         self.stale();
-        if let Some(commands) = received {
-            self.receipt(commands, arrived);
-        }
         true
     }
 

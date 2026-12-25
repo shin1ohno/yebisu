@@ -45,6 +45,12 @@ pub(crate) fn is_shell(name: &str) -> bool {
     SHELLS.contains(&base(name))
 }
 
+/// The name of the program in `terminal`'s foreground, when it reports one.
+pub(crate) fn program(terminal: &Terminal) -> Option<&str> {
+    let name = base(&terminal.foreground.as_ref()?.name);
+    (!name.is_empty()).then_some(name)
+}
+
 /// Whether the live `terminal` runs a program or an agent. An ended one
 /// runs nothing; one that names no program runs its default shell.
 pub(crate) fn runs_program(terminal: &Terminal) -> bool {

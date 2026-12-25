@@ -51,7 +51,6 @@ fn fixture_workspace_uses_returned_ids_and_cleans_only_its_own() -> crate::Resul
     host.history().enable(100_000);
     let (backend, _receipts) = host.recorded(false)?;
     let before = backend
-        .core()
         .list(false)?
         .terminals
         .into_iter()
@@ -87,7 +86,6 @@ fn fixture_workspace_uses_returned_ids_and_cleans_only_its_own() -> crate::Resul
     drop(active);
     drop(lease);
     let after = backend
-        .core()
         .list(false)?
         .terminals
         .into_iter()
@@ -135,13 +133,12 @@ fn census_reads_the_actual_attached_emulator() -> crate::Result<()> {
     use crate::core::screen::Screen;
     use crate::core_mock::Host;
     use sheprd_backend::{
-        Backend as _, ClientMouseKind, ClientMousePosition, ClientPaneInputEvent, Role, Size,
-        Terminal as _, TerminalId,
+        ClientMouseKind, ClientMousePosition, ClientPaneInputEvent, Size, Terminal as _, TerminalId,
     };
     use std::time::{Duration, Instant};
 
     fn step(
-        terminal: &mut sheprd_core_client::CoreTerminal,
+        terminal: &mut crate::core::terminal::CoreTerminal,
         screen: &mut Screen,
     ) -> crate::Result<()> {
         for update in terminal.next(Duration::from_millis(5))? {
@@ -150,7 +147,7 @@ fn census_reads_the_actual_attached_emulator() -> crate::Result<()> {
         Ok(())
     }
     fn wait_at(
-        terminal: &mut sheprd_core_client::CoreTerminal,
+        terminal: &mut crate::core::terminal::CoreTerminal,
         screen: &mut Screen,
         offset: usize,
         first: usize,
@@ -180,7 +177,7 @@ fn census_reads_the_actual_attached_emulator() -> crate::Result<()> {
         }
     }
     fn scroll(
-        terminal: &mut sheprd_core_client::CoreTerminal,
+        terminal: &mut crate::core::terminal::CoreTerminal,
         kind: ClientMouseKind,
         lines: u16,
     ) -> crate::Result<()> {
@@ -197,8 +194,7 @@ fn census_reads_the_actual_attached_emulator() -> crate::Result<()> {
     let host = Host::default();
     host.history().enable(100_000);
     let (backend, _receipts) = host.recorded(false)?;
-    let mut terminal =
-        backend.attach(&TerminalId::new("t1")?, Size::new(120, 40)?, Role::Active)?;
+    let mut terminal = backend.attach(&TerminalId::new("t1")?, Size::new(120, 40)?)?;
     let mut screen = Screen::default();
     host.history().print("t1", 1_000);
     wait_at(&mut terminal, &mut screen, 0, 960)?;
@@ -298,7 +294,7 @@ fn worker_arms_all_fixture_panes_without_persisting_workspace() -> crate::Result
             (&inbox, &sessions, &removal),
             (&stopped, &epoch, &column, &ready),
             (receive, None),
-            Some(worker_root),
+            (Some(worker_root), Default::default()),
         );
         crate::history_device::set_test_active(None);
         result
@@ -348,13 +344,12 @@ fn worker_arms_all_fixture_panes_without_persisting_workspace() -> crate::Result
 fn paged_census_keeps_published_screen_and_restores_offset() -> crate::Result<()> {
     use crate::core::screen::Screen;
     use crate::core_mock::Host;
-    use sheprd_backend::{Backend as _, Role, Size, Terminal as _, TerminalId};
+    use sheprd_backend::{Size, Terminal as _, TerminalId};
     use std::time::{Duration, Instant};
     let host = Host::default();
     host.history().enable(100_000);
     let (backend, _) = host.recorded(false)?;
-    let mut terminal =
-        backend.attach(&TerminalId::new("t1")?, Size::new(120, 40)?, Role::Active)?;
+    let mut terminal = backend.attach(&TerminalId::new("t1")?, Size::new(120, 40)?)?;
     host.history().print("t1", 1_000);
     let mut visible = Screen::default();
     let deadline = Instant::now() + Duration::from_secs(30);
@@ -574,7 +569,7 @@ fn worker_rejects_a_real_early_tab_selection() -> crate::Result<()> {
         (&live, &sessions, &removal),
         (&stop, &epoch, &column, &ready),
         (receiver, None),
-        None,
+        Default::default(),
     );
     crate::history_device::set_test_active(None);
     let _ = done.send(());
@@ -841,7 +836,7 @@ fn worker_scans_four_full_panes_through_real_dispatch() -> crate::Result<()> {
             (&live, &sessions, &removal),
             (&stopped, &epoch, &column, &ready),
             (receive, None),
-            None,
+            Default::default(),
         );
         let timing = super::super::worker::pass_timing::take();
         receipt(format_args!("four-pane {timing}"));

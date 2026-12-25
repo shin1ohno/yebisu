@@ -5,7 +5,7 @@ use super::{Engine, pieces};
 use crate::{
     Hint, Key,
     editor::{Outcome, modelled},
-    learn::{asks_secrets, leaves_line},
+    learn::asks_secrets,
     trust,
 };
 use std::time::Duration;
@@ -64,22 +64,10 @@ impl Engine {
 
     /// The shell's line is gone with everything typed on it.
     fn give_up_line(&mut self, turned: bool) {
-        let submit = self
-            .pending
-            .iter()
-            .position(|pending| leaves_line(&pending.key));
-        match submit {
-            Some(at) if self.on_line() => {
-                if turned {
-                    self.withdraw();
-                }
-                self.leave_line(at);
-            }
-            // Nobody knows what the shell was told to do.
-            Some(_) => self.front.wary = true,
-            None => {}
+        if turned && self.on_line() {
+            self.withdraw();
         }
-        self.left = false;
+        self.hand_over();
         self.unlock();
         self.pending.clear();
     }
@@ -113,6 +101,10 @@ impl Engine {
         if name.is_some_and(asks_secrets) {
             return true;
         }
+        if self.in_box() && self.front.bracketed == Some(false) {
+            // Every agent turns it on for its box.
+            return true;
+        }
         if !self.editor.is_on() {
             // A shell inside an editor, or an editor that is starting.
             return name.is_some_and(modelled) && self.front.alternate == Some(true);
@@ -129,7 +121,7 @@ impl Engine {
 
     /// A border of a multiplexer is on the screen: the caret may be in the
     /// pane of another program.
-    fn divided(&self) -> bool {
+    pub(super) fn divided(&self) -> bool {
         let is = |x: u16, y: u16, signs: &[&str]| {
             self.grid
                 .slot(x, y)

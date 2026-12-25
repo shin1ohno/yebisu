@@ -307,6 +307,10 @@ struct Worker {
 }
 
 fn worker(host: Host) -> Worker {
+    worker_reading_every(host, Duration::from_millis(200))
+}
+
+fn worker_reading_every(host: Host, period: Duration) -> Worker {
     let (backend, _) = host
         .recorded(false)
         .unwrap_or_else(|e| panic!("mock core: {e}"));
@@ -320,7 +324,7 @@ fn worker(host: Host) -> Worker {
         crate::shell::single_pane::Mailbox::detached(),
         DocPlan {
             source: DocSource::Core,
-            period: Duration::from_millis(200),
+            period,
         },
     )
     .unwrap_or_else(|e| panic!("start: {e}"));
@@ -399,8 +403,9 @@ fn split_spawns_with_labels() {
 
 #[test]
 fn close_kills_without_doc_set() {
-    // Decision 7, AC9: the terminal ends; the tree keeps its block.
-    let worker = worker(seeded("two-spaces"));
+    // Decision 7, AC9: the terminal ends; the tree keeps its block (until
+    // two polls found it ended, `ended_spaces.rs`: none comes here).
+    let worker = worker_reading_every(seeded("two-spaces"), DOC_POLL);
     let (before, _) = worker.host.doc().doc();
     worker.send(Command::CloseTab(TB15.into()));
     let (probe, _) = worker
@@ -409,7 +414,6 @@ fn close_kills_without_doc_set() {
         .unwrap_or_else(|e| panic!("probe: {e}"));
     wait_until("t1 ended", || {
         probe
-            .core()
             .list(false)
             .is_ok_and(|list| list.terminals.iter().all(|t| t.address != "t1"))
     });
@@ -534,10 +538,7 @@ fn listed(host: &Host, addresses: &[&str]) -> Vec<bool> {
     let (probe, _) = host
         .recorded(false)
         .unwrap_or_else(|e| panic!("probe: {e}"));
-    let list = probe
-        .core()
-        .list(false)
-        .unwrap_or_else(|e| panic!("list: {e}"));
+    let list = probe.list(false).unwrap_or_else(|e| panic!("list: {e}"));
     addresses
         .iter()
         .map(|address| list.terminals.iter().any(|t| t.address == *address))
@@ -554,7 +555,6 @@ fn close_space_removes_it_and_ends_its_terminals() {
     let other = worker.host.recorded(false).map(|(probe, _)| probe);
     let other = other.unwrap_or_else(|e| panic!("probe: {e}"));
     let kept = other
-        .core()
         .run(&Default::default())
         .unwrap_or_else(|e| panic!("run: {e}"));
     worker.send(Command::CloseDocSpace(B1.into()));

@@ -21,6 +21,7 @@ pub(crate) enum Edit {
     BackspaceInside,
     /// A key that does what the user's own files say.
     Bound(Named),
+    Choose,
     Delete,
     End,
     Escape,
@@ -44,6 +45,7 @@ pub(crate) enum Edit {
     RowEnd,
     RowStart,
     RowUp,
+    Submit,
     Wide,
     WordLeft,
     WordRight,
@@ -236,7 +238,6 @@ pub(crate) struct Prompt {
 pub(crate) fn prompt(
     grid: &Grid,
     line: &Line,
-    program: Option<&str>,
     modes: (Option<bool>, Option<bool>),
     shape: u8,
 ) -> Prompt {
@@ -269,7 +270,8 @@ pub(crate) fn prompt(
     }
     Prompt {
         id: hasher.finish(),
-        trusted: end.is_some() && !program.is_some_and(asks_secrets),
+        // Any program may ask with these characters, and for a secret next.
+        trusted: false,
         trust: None,
     }
 }

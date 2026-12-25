@@ -6,7 +6,13 @@ use super::{
     lay::{Area, Looks, Numbers, Wrap},
     text::{After, Page, Place, Text, class},
 };
-use crate::{Hint, Style, grid::Grid, line::Glyph, sym::Sym};
+use crate::{
+    Hint, Style,
+    boxfind::{self, Sight},
+    grid::Grid,
+    line::Glyph,
+    sym::Sym,
+};
 use std::{
     collections::{HashMap, hash_map::DefaultHasher},
     hash::{Hash, Hasher},
@@ -99,7 +105,12 @@ pub(crate) fn kind(grid: &Grid, hint: Hint<'_>, before: Option<Kind>) -> Option<
             _ => Kind::Vim,
         });
     }
-    before.filter(|_| hint.alternate_screen == Some(true))
+    // An agent can follow an editor with no screen seen between them.
+    let agent = !hides
+        && grid
+            .caret
+            .is_some_and(|caret| matches!(boxfind::find(grid, caret), Sight::Open(_)));
+    before.filter(|_| hint.alternate_screen == Some(true) && !agent)
 }
 
 fn banner(grid: &Grid) -> Banner {

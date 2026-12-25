@@ -21,8 +21,9 @@ LONG = ["internationalization", "src/renderer/frame-buffer/compose_overlay.rs",
 JAPANESE = ["今日は天気がいいので散歩に行きました。", "この関数のテストを追加してください。", "「はい」と答えた。", "エラーが出ます", "カタカナとひらがな、漢字を混ぜる",
             "それでは、よろしくお願いします。", "（注）全角の括弧", "３つの例", "…と思う", "・箇条書き", "サーバー", "っていう", "々", "ァー", "！？"]
 MIXED = ["Claudeに頼む", "PRを出す", "v2の仕様", "testを実行", "mainブランチ", "50個", "rowとcolumn"]
+# Without Ctrl+D: in an empty box it quits the program.
 KEYS = ["<bs>"] * 6 + ["<left>"] * 4 + ["<right>"] * 3 + ["<a-b>", "<a-f>", "<c-w>", "<a-bs>", "<c-a>", "<c-e>", "<home>", "<end>",
-        "<c-u>", "<c-k>", "<up>", "<down>", "<delete>", "<c-d>", "<c-b>", "<c-f>", "<c-h>", "<a-d>", "<c-left>", "<c-right>",
+        "<c-u>", "<c-k>", "<up>", "<down>", "<delete>", "<c-b>", "<c-f>", "<c-h>", "<a-d>", "<c-left>", "<c-right>",
         "<up>", "<down>", "<s-enter>"]
 
 

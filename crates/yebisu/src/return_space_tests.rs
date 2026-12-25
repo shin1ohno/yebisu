@@ -24,7 +24,7 @@ fn wait_connected(view: &Entity<Smoke>, cx: &mut TestAppContext) {
     }
 }
 
-fn backend() -> sheprd_core_client::CoreBackend {
+fn backend() -> crate::core::Backend {
     crate::core_mock::recorded(false)
         .unwrap_or_else(|e| panic!("peer: {e}"))
         .0

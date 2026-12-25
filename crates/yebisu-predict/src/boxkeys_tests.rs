@@ -6,11 +6,15 @@ const CLAUDE: Manner = Manner {
     rule: Rule::Words,
     width: 36,
     old: false,
+    single: false,
+    packed: false,
 };
 const CODEX: Manner = Manner {
     rule: Rule::Breaks,
     width: 37,
     old: false,
+    single: false,
+    packed: false,
 };
 
 /// `|` marks the caret.
@@ -250,4 +254,55 @@ fn newline_keys_by_version() {
         .1
         .unwrap_or_default();
     assert!(line.line.glyphs.last().is_some_and(is_newline));
+}
+
+/// A folded paste is one letter for arrows and Backspace.
+#[test]
+fn a_chip_is_one_letter() {
+    let line = "see [Pasted text #1 +11 lines]| ok";
+    for manner in [CLAUDE, CODEX] {
+        assert_eq!(
+            text(manner, line, "c-b"),
+            "see |[Pasted text #1 +11 lines] ok"
+        );
+        assert_eq!(text(manner, line, "c-b c-f"), line);
+        assert_eq!(text(manner, line, "c-h"), "see | ok");
+        assert_eq!(
+            text(manner, line, "c-b c-h"),
+            "see|[Pasted text #1 +11 lines] ok"
+        );
+    }
+}
+
+/// Up to about 2.1.55 Ctrl+A and Ctrl+E go by rows, and End steps over the
+/// blank a row was broken at.
+#[test]
+fn old_versions_take_line_keys_for_row_keys() {
+    let old = Manner {
+        old: true,
+        ..CLAUDE
+    };
+    let line = format!("{ROWS}|");
+    assert_eq!(
+        text(old, &line, "c-a"),
+        ROWS.replace("on the mat", "|on the mat")
+    );
+    assert_eq!(text(old, &line, "c-a c-a"), ROWS.replace("lazy", "|lazy"));
+    assert_eq!(
+        text(old, &line, "home home home c-e"),
+        ROWS.replace("lazy", "|lazy")
+    );
+    assert_eq!(text(CLAUDE, &line, "c-a"), format!("|{ROWS}"));
+}
+
+/// End needs a proof only where a row was broken at a blank, not at the end
+/// of a line.
+#[test]
+fn end_is_doubted_only_on_a_broken_row() {
+    assert_eq!(
+        after(CLAUDE, "one t|wo\nthree", "end").1,
+        Some(Edit::RowEnd)
+    );
+    let line = format!("|{ROWS}");
+    assert_eq!(after(CLAUDE, &line, "end").1, Some(Edit::RowBreak));
 }

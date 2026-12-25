@@ -94,6 +94,9 @@ pub(crate) struct Line {
     /// The text was found on the screen, not typed here: it may be a message
     /// from the history, where up and down go on through the history.
     pub(crate) foreign: bool,
+    /// The box was emptied by a submit: what the program puts above it is
+    /// not known.
+    pub(crate) sent: bool,
 }
 
 impl Line {

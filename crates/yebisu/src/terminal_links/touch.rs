@@ -513,6 +513,9 @@ impl Smoke {
             .try_lock()
             .map(|live| live.link_resolve.purpose() == Some(Purpose::CardPreview(token)))
             .ok();
+        if waiting.is_none() {
+            crate::wake::retry();
+        }
         if waiting == Some(false) {
             if let Some(card) = self.terminal.url_actions.card.as_mut() {
                 card.proof = Proof::Refused(Refusal::Unanswered);

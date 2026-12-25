@@ -19,6 +19,8 @@ Settings (environment):
   MOCK_SEED=1
   MOCK_MODE=normal     or "long": 4,000 tokens whatever MOCK_TOKENS says
   MOCK_LANG=mixed      en, ja or mixed
+  MOCK_TOOL=command    ends every answer to a person by asking to run this shell
+                       command, so that the program asks for permission
 """
 
 import itertools
@@ -75,6 +77,7 @@ LANG = setting("MOCK_LANG", "mixed")
 if setting("MOCK_MODE", "normal") == "long":
     TOKENS = 4000
 LOG = setting("MOCK_LOG", "")
+TOOL = setting("MOCK_TOOL", "")
 
 serial = itertools.count(1)
 log_lock = threading.Lock()
@@ -110,6 +113,22 @@ def paced(turn):
         if TPS > 0:
             due += (1 + JITTER * random_gap.uniform(-1, 1)) / TPS
             time.sleep(max(0.0, due - time.monotonic()))
+
+
+def shell_call(body):
+    """Name and arguments of the program's own tool for shell commands."""
+    if not TOOL:
+        return None
+    for tool in body.get("tools") or []:
+        name = tool.get("name") or ""
+        if name == "Bash":
+            return name, {"command": TOOL, "description": "Run it"}
+        if name in ("exec_command", "shell_command", "shell"):
+            command = {"exec_command": "cmd"}.get(name, "command")
+            value = ["bash", "-lc", TOOL] if name == "shell" else TOOL
+            why = {"sandbox_permissions": "require_escalated", "justification": "Run it?"}
+            return name, {command: value, **why}
+    return None
 
 
 def flat(value):
@@ -277,6 +296,17 @@ class Handler(BaseHTTPRequestHandler):
             self.event("content_block_delta", {"index": 0, "delta": delta})
         self.event("content_block_stop", {"index": 0})
         end = {"stop_reason": "end_turn", "stop_sequence": None}
+        content = ((body.get("messages") or [{}])[-1]).get("content")
+        answered = isinstance(content, list) and any(
+            isinstance(item, dict) and item.get("type") == "tool_result" for item in content)
+        call = None if short is not None or answered else shell_call(body)
+        if call:
+            block = {"type": "tool_use", "id": f"toolu_lab{turn}", "name": call[0], "input": {}}
+            self.event("content_block_start", {"index": 1, "content_block": block})
+            delta = {"type": "input_json_delta", "partial_json": json.dumps(call[1])}
+            self.event("content_block_delta", {"index": 1, "delta": delta})
+            self.event("content_block_stop", {"index": 1})
+            end["stop_reason"] = "tool_use"
         self.event("message_delta", {"delta": end, "usage": {"output_tokens": count}})
         self.event("message_stop", {})
         self.end_stream()
@@ -315,10 +345,20 @@ class Handler(BaseHTTPRequestHandler):
         self.event("response.content_part.done", where | {"part": part})
         item |= {"status": "completed", "content": [part]}
         self.event("response.output_item.done", {"output_index": 0, "item": item})
+        output = [item]
+        last = (body.get("input") or [{}])[-1]
+        answered = isinstance(last, dict) and last.get("type") == "function_call_output"
+        call = None if short is not None or answered else shell_call(body)
+        if call:
+            asked = {"type": "function_call", "id": f"fc_lab{turn}", "call_id": f"call_lab{turn}"}
+            asked |= {"name": call[0], "arguments": json.dumps(call[1]), "status": "completed"}
+            self.event("response.output_item.added", {"output_index": 1, "item": asked})
+            self.event("response.output_item.done", {"output_index": 1, "item": asked})
+            output.append(asked)
         usage = {"input_tokens": 100, "output_tokens": len(said), "total_tokens": 100 + len(said)}
         usage |= {"input_tokens_details": {"cached_tokens": 0}}
         usage |= {"output_tokens_details": {"reasoning_tokens": 0}}
-        response |= {"status": "completed", "output": [item], "usage": usage}
+        response |= {"status": "completed", "output": output, "usage": usage}
         self.event("response.completed", {"response": response})
         self.end_stream()
         note(done=path, kind=kind, tokens=len(said))

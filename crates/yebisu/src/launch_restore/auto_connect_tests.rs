@@ -358,7 +358,7 @@ fn a_minimised_mac_window_asks_again_on_its_return(cx: &mut TestAppContext) {
     }
 }
 
-fn mock_backend() -> sheprd_core_client::CoreBackend {
+fn mock_backend() -> crate::core::Backend {
     crate::core_mock::recorded(false)
         .unwrap_or_else(|e| panic!("{e}"))
         .0

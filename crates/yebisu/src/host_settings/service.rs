@@ -49,6 +49,9 @@ struct Slot {
     unavailable: Option<Error>,
     started: bool,
     closed: bool,
+    /// Whoever asked for the newest read shows its result. The worker thread
+    /// outlives a window, so it does not keep one wake of its own.
+    asked: crate::wake::Wake,
 }
 
 struct Shared {
@@ -85,6 +88,7 @@ impl Service {
                     unavailable: None,
                     started: false,
                     closed: false,
+                    asked: Default::default(),
                 }),
                 wake: Condvar::new(),
                 #[cfg(test)]
@@ -108,6 +112,7 @@ impl Service {
             cancel.store(true, Ordering::Release);
         }
         slot.pending = None;
+        slot.asked = crate::wake::current();
         if slot.quarantined {
             slot.model.disconnect();
             slot.unavailable = Some(Error::UnsupportedTeardownFence);
@@ -172,6 +177,11 @@ impl Service {
         }
     }
 
+    /// When the read in flight times out, which `status` then notices.
+    pub(crate) fn deadline(&self) -> Option<Instant> {
+        self.shared.lock().model.deadline()
+    }
+
     #[cfg(test)]
     pub(super) fn before_publish(&self, hook: Arc<dyn Fn() + Send + Sync>) {
         *self
@@ -232,6 +242,8 @@ impl Shared {
             let outcome = self.run(&context, &cancel);
             self.publish(&context, &cancel, outcome);
             self.owner.disarm(&cancel);
+            let asked = self.lock().asked.clone();
+            asked.raise();
         }
     }
 

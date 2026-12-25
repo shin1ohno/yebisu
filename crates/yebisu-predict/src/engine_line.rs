@@ -67,9 +67,11 @@ impl Engine {
         }
         let _ = write!(
             told,
-            " left {} open {}",
+            " left {} open {} rtt {:?} due {:?}",
             self.left,
-            self.front.open.is_open()
+            self.front.open.is_open(),
+            self.rtt.least(),
+            self.deadline(),
         );
         if self.editor.is_on() {
             let _ = write!(told, " {}", self.editor.trace());
@@ -124,7 +126,8 @@ impl Engine {
                 && self
                     .grid
                     .caret
-                    .is_some_and(|c| insert_mode(&self.grid, c.y)))
+                    .is_some_and(|c| insert_mode(&self.grid, c.y))
+                && !self.divided())
     }
 
     /// The same for the line that is locked.
@@ -281,7 +284,7 @@ impl Engine {
 
     /// Whether the echo of `pending` proves that this line shows typing.
     pub(super) fn proves(&self, now: Duration, pending: &Pending) -> bool {
-        !self.on_line()
+        self.in_box()
             || pending.seen && telling(&pending.key) && pending.at + self.rtt.least() * 3 / 4 <= now
     }
 
@@ -721,9 +724,7 @@ impl Engine {
     /// `done` keys belong to what was before it.
     fn new_line(&mut self, now: Duration, mut found: Found, caret: Caret, done: usize) {
         self.pending.drain(..done.min(self.pending.len()));
-        for pending in &mut self.pending {
-            pending.seen = false;
-        }
+        self.unsee();
         let until = self.own_keys(now);
         // A line editor has a prompt: what stands on its own is that.
         let typed = self
@@ -747,9 +748,7 @@ impl Engine {
     ) {
         let kept = self.front.editing() || (self.front.bracketed.is_none() && floor > 0);
         if !kept {
-            for pending in &mut self.pending {
-                pending.seen = false;
-            }
+            self.unsee();
         }
         if count > 0 {
             self.blame(count);
@@ -800,6 +799,7 @@ impl Engine {
             prompt,
             proven,
             missed: None,
+            waits: false,
             born,
             shown: false,
             was: None,

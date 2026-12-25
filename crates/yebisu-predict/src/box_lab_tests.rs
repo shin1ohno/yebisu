@@ -57,7 +57,7 @@ pub(crate) fn read(path: &str) -> Option<Recording> {
         let (kind, _, rest) = (parts.next()?, parts.next()?, parts.next().unwrap_or(""));
         match kind {
             "c" => case = rest.to_owned(),
-            "k" => token = rest.to_owned(),
+            "k" => token = rest.replace("\\n", "\n"),
             "o" => {
                 emulator.feed(&bytes(rest));
                 drop(emulator.take_events());
@@ -135,6 +135,19 @@ fn box_dump() {
                 );
             }
             println!("-- {} {:?} {shown}", step.case, step.token);
+            if std::env::var_os("BOX_SHADE").is_some()
+                && let Some(cursor) = &step.frame.cursor
+            {
+                let width = usize::from(step.frame.width);
+                let cells = step.frame.cells.iter().skip(usize::from(cursor.y) * width);
+                let mut runs: Vec<(usize, u32)> = Vec::new();
+                for (x, cell) in cells.take(width).enumerate() {
+                    if runs.last().is_none_or(|run| run.1 != cell.bg) {
+                        runs.push((x, cell.bg));
+                    }
+                }
+                println!("   backgrounds from column: {runs:?}");
+            }
             let (low, high) = step.frame.cursor.as_ref().map_or((0, 0), |c| {
                 (
                     c.y.saturating_sub(around),
@@ -274,13 +287,25 @@ fn box_model() {
             old: ["\"2.0.", "\"2.1.55\""]
                 .iter()
                 .any(|version| recording.head.contains(version)),
+            single: false,
+            packed: false,
         };
         let mut state = Some(State::default());
         let mut before = None;
-        let mut late = 0;
+        let (mut late, mut other) = (0, 0);
         let mut case = "";
         let (mut same, mut silent, mut wrong) = (0, 0, 0);
         for step in &recording.steps {
+            // The view of agents has rules of its own.
+            let agents = (0..step.frame.height).any(|y| {
+                let text = row(&step.frame, y).replace(['«', '»'], "");
+                text.contains("enter to create") || text.contains("enter to return")
+            });
+            if agents {
+                other += 1;
+                state = None;
+                continue;
+            }
             if step.token == "clear" || step.token.is_empty() {
                 state = Some(State::default());
                 continue;
@@ -340,7 +365,9 @@ fn box_model() {
                 state = None;
             }
         }
-        println!("{path}: {same} same, {silent} silent, {late} late, {wrong} differ");
+        println!(
+            "{path}: {same} same, {silent} silent, {late} late, {other} in another view, {wrong} differ"
+        );
         total = (total.0 + same, total.1 + silent, total.2 + wrong);
     }
     println!(
@@ -358,6 +385,8 @@ struct Tally {
     silent: u32,
     wrong: u32,
     caret: u32,
+    /// Keys that were not drawn while an older guess no longer held.
+    stale: u32,
 }
 
 /// The whole engine on the recordings: every key at once, every screen
@@ -378,8 +407,8 @@ fn box_engine() {
         for lag in lags.split_whitespace().filter_map(|lag| lag.parse().ok()) {
             let tally = drive(&recording.steps, lag, path);
             println!(
-                "{path} lag {lag}: {} right, {} silent, {} wrong, {} wrong caret",
-                tally.right, tally.silent, tally.wrong, tally.caret
+                "{path} lag {lag}: {} right, {} silent, {} stale, {} wrong, {} wrong caret",
+                tally.right, tally.silent, tally.stale, tally.wrong, tally.caret
             );
             wrong += tally.wrong;
         }
@@ -448,10 +477,13 @@ fn drive(steps: &[Step], lag: usize, path: &str) -> Tally {
                 .cloned()
         });
         let caret = engine.overlay().and_then(|overlay| overlay.caret);
-        if let Some(bad) = bad {
+        let shown = engine.counters().drawn > drawn;
+        if bad.is_some() && !shown {
+            tally.stale += 1;
+        } else if let Some(bad) = bad {
             tally.wrong += 1;
             told += 1;
-            if told < 6 && !quiet {
+            if told < 40 && !quiet {
                 println!(
                     "WRONG {path} lag {lag} {} {:?}: {},{} drew {:?}, is {:?}; row {:?}",
                     step.case,
@@ -463,7 +495,7 @@ fn drive(steps: &[Step], lag: usize, path: &str) -> Tally {
                     row(truth, bad.y)
                 );
             }
-        } else if caret.is_none() || engine.counters().drawn == drawn {
+        } else if caret.is_none() || !shown {
             tally.silent += 1;
             if std::env::var_os("BOX_SILENT").is_some() {
                 println!("silent lag {lag} {} {:?}", step.case, step.token);
@@ -471,7 +503,7 @@ fn drive(steps: &[Step], lag: usize, path: &str) -> Tally {
         } else if caret != self::caret(truth) {
             tally.caret += 1;
             told += 1;
-            if told < 6 && !quiet {
+            if told < 40 && !quiet {
                 println!(
                     "CARET {path} lag {lag} {} {:?}: {:?}, is {:?}",
                     step.case,

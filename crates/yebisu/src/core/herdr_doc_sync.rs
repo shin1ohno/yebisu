@@ -6,10 +6,13 @@
 //! once at the start, again on every `doc` event for `herdr-app` newer than
 //! the version it holds and on every `missed`, and at least every
 //! `DOC_POLL` whatever the event stream does; a stream that ended is opened
-//! again at the next poll. With each read it lists the live terminals (a
-//! document block whose terminal is gone is not drawn). The result goes into
-//! a latest-state mailbox the session owns; a change marks the shared `Live`
-//! dirty, and the worker, the only publisher of the session's rows, takes it.
+//! again at the next poll. The events are read on a thread of their own
+//! (`doc_events.rs`), so an event, an intent and the end each wake this one,
+//! and before the next poll nothing else does. With each read it lists the
+//! live terminals (a document block whose terminal is gone is not drawn).
+//! The result goes into a latest-state mailbox the session owns; a change
+//! marks the shared `Live` dirty, and the worker, the only publisher of the
+//! session's rows, takes it.
 //!
 //! The same thread writes (#144 D4): the worker queues intents, and this
 //! thread applies each to the latest document, checks it (D-4) and sends it
@@ -22,16 +25,19 @@
 //! spaces that leaves empty (`ended_spaces`), from its own complete reads
 //! only, through the same intent path and checks.
 use super::{
+    Backend,
+    doc_events::{DocEvents, News},
     ended_spaces::{self, Listing, Tracker},
     herdr_doc::{self, Applied, Intent, View, WriteCheck},
+    signal::Signal,
 };
 use crate::live::Live;
 use serde_json::Value;
-use sheprd_core_client::{CoreBackend, Error as CoreError, event::Notice, wire::TerminalState};
+use sheprd_core_client::{Error as CoreError, wire::TerminalState};
 use std::{
     collections::BTreeMap,
     sync::{
-        Arc, Mutex, PoisonError,
+        Arc, Mutex, OnceLock, PoisonError,
         atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc,
     },
@@ -41,13 +47,9 @@ use std::{
 
 /// The longest the document goes unread, events or not (Design B-2, AC3).
 pub(crate) const DOC_POLL: Duration = Duration::from_secs(5);
-/// How long one wait for events lasts before the stop flag is checked.
-const EVENT_WAIT: Duration = Duration::from_millis(250);
 /// How long a new connection waits for its first read: herdr-core's own
 /// call timeout.
 const FIRST_READ: Duration = Duration::from_secs(10);
-/// How often a thread without a stream checks that it should stop.
-const STOP_CHECK: Duration = Duration::from_millis(50);
 /// Intents waiting for the reader; the worker never waits for a write.
 const WRITE_QUEUE: usize = 16;
 /// At most this many `doc.set`s per intent (owner decision 5).
@@ -105,12 +107,21 @@ pub(crate) struct WriteStats {
 
 /// The worker's end of the write queue.
 #[derive(Clone)]
-pub(crate) struct DocWriter(mpsc::SyncSender<Intent>);
+pub(crate) struct DocWriter(mpsc::SyncSender<Intent>, Signal);
 
 impl DocWriter {
     /// Queues `intent`; `Err` when the queue is full or the reader ended.
     pub(crate) fn send(&self, intent: Intent) -> crate::Result<()> {
-        self.0.try_send(intent).map_err(|_| crate::Error::CoreQueue)
+        self.0
+            .try_send(intent)
+            .map_err(|_| crate::Error::CoreQueue)?;
+        self.1.raise();
+        Ok(())
+    }
+
+    /// Writes became allowed (`DocControl::writes_ready`).
+    pub(super) fn ready(&self) {
+        self.1.raise();
     }
 }
 
@@ -151,9 +162,18 @@ enum Outcome {
 /// The session's latest document read. The count grows with each change,
 /// so the worker takes each one once.
 #[derive(Clone, Default)]
-pub(crate) struct DocMailbox(Arc<Mutex<(u64, Option<DocSnapshot>)>>);
+pub(crate) struct DocMailbox(
+    Arc<Mutex<(u64, Option<DocSnapshot>)>>,
+    /// Raised with each change: the worker's.
+    Arc<OnceLock<Signal>>,
+);
 
 impl DocMailbox {
+    /// `worker` hears of every change from now on.
+    pub(super) fn watch(&self, worker: Signal) {
+        let _ = self.1.set(worker);
+    }
+
     /// Stores `next`; true when it differs from what was there.
     pub(crate) fn publish(&self, next: DocSnapshot) -> bool {
         let mut slot = self.0.lock().unwrap_or_else(PoisonError::into_inner);
@@ -162,20 +182,30 @@ impl DocMailbox {
         }
         slot.0 += 1;
         slot.1 = Some(next);
+        drop(slot);
+        if let Some(worker) = self.1.get() {
+            worker.raise();
+        }
         true
     }
 
     /// The first read, so a new connection draws the right space at once;
     /// `None` when the session stopped or the read took longer than
     /// `FIRST_READ` (the session then draws its iPad-only tabs and takes
-    /// the read when it comes).
-    pub(crate) fn first(&self, seen: &mut u64, stop: &AtomicBool) -> Option<DocSnapshot> {
+    /// the read when it comes). `woken` is the worker's signal, which hears
+    /// of the read and of the stop (`watch`).
+    pub(super) fn first(
+        &self,
+        seen: &mut u64,
+        stop: &AtomicBool,
+        woken: &Signal,
+    ) -> Option<DocSnapshot> {
         let deadline = Instant::now() + FIRST_READ;
         while !stop.load(Ordering::Acquire) && Instant::now() < deadline {
             if let Some(snapshot) = self.since(seen) {
                 return Some(snapshot);
             }
-            std::thread::sleep(Duration::from_millis(5));
+            woken.wait_until(deadline);
         }
         None
     }
@@ -244,6 +274,8 @@ impl From<(Arc<AtomicBool>, Arc<AtomicBool>)> for DocControl {
 /// `status::JOIN_BOUND`.
 pub(crate) struct DocSync {
     stop: Arc<AtomicBool>,
+    /// Ends the thread's wait for an event or an intent.
+    woken: Signal,
     ended: mpsc::Receiver<()>,
     thread: Option<JoinHandle<()>>,
 }
@@ -253,7 +285,7 @@ impl DocSync {
     /// a plan without reads.
     pub(crate) fn start(
         plan: DocPlan,
-        (backend, host): (&CoreBackend, &str),
+        (backend, host): (&Backend, &str),
         mailbox: DocMailbox,
         inbox: Arc<Mutex<Live>>,
         control: impl Into<DocControl>,
@@ -270,7 +302,7 @@ impl DocSync {
         let (writer, writes) = mpsc::sync_channel(WRITE_QUEUE);
         let boot = format!(
             "{}#{}",
-            backend.core().hello().core.id,
+            backend.hello().core.id,
             READERS.fetch_add(1, Ordering::Relaxed)
         );
         let mut reader = Reader {
@@ -299,27 +331,34 @@ impl DocSync {
         };
         let stop = Arc::new(AtomicBool::new(false));
         let own = stop.clone();
+        let woken = Signal::default();
+        let signal = woken.clone();
         let (ended_tx, ended) = mpsc::channel::<()>();
         let stopped = move || own.load(Ordering::Acquire) || session_stop.load(Ordering::Acquire);
         let thread = std::thread::Builder::new()
             .name("yebisu-core-doc".into())
-            .spawn(move || {
+            .spawn(crate::wake::inherit(move || {
                 // Dropped when this thread ends: the guard's bounded wait.
                 let _ended = ended_tx;
-                let mut events = None;
+                let mut events: Option<DocEvents> = None;
                 let mut last_read: Option<Instant> = None;
                 while !stopped() {
-                    let mut due = last_read.is_none_or(|at| at.elapsed() >= reader.period);
-                    if due && events.is_none() {
-                        events = reader.backend.core().subscribe().ok();
+                    let next = last_read.map(|at| at + reader.period);
+                    // News, an intent, writes allowed or the end come first.
+                    if let Some(next) = next {
+                        signal.wait_until(next);
                     }
-                    match events.as_mut() {
-                        Some(subscription) => match subscription.next(EVENT_WAIT) {
-                            Ok(notices) => due |= notices.iter().any(|n| reader.news(n)),
+                    let mut due = next.is_none_or(|at| Instant::now() >= at);
+                    if let Some(open) = &events {
+                        let news = open.take();
+                        due |= reader.news(news);
+                        if news.ended {
                             // Polled from now on; opened again at the next poll.
-                            Err(_) => events = None,
-                        },
-                        None => wait(EVENT_WAIT, &stopped),
+                            events = None;
+                        }
+                    }
+                    if due && events.is_none() && !stopped() {
+                        events = DocEvents::open(&reader.backend, &signal);
                     }
                     let read = due && !stopped();
                     if read {
@@ -339,20 +378,23 @@ impl DocSync {
                             }
                             if let Some(intent) = unsent.take().or_else(|| writes.try_recv().ok()) {
                                 reader.write(intent, &stopped);
+                                // Another may wait behind it.
+                                signal.raise();
                             }
                         }
                     }
                     #[cfg(test)]
                     crate::core_mock::doc::startup_probe::pause(&reader.host, "doc-after-write");
                 }
-            })?;
+            }))?;
         Ok(Some((
             Self {
                 stop,
+                woken: woken.clone(),
                 ended,
                 thread: Some(thread),
             },
-            DocWriter(writer),
+            DocWriter(writer, woken),
         )))
     }
 }
@@ -360,6 +402,7 @@ impl DocSync {
 impl Drop for DocSync {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Release);
+        self.woken.raise();
         match self.ended.recv_timeout(super::status::JOIN_BOUND) {
             // Nothing is ever sent: the thread ended and dropped its sender.
             Err(mpsc::RecvTimeoutError::Disconnected) | Ok(()) => {
@@ -377,7 +420,7 @@ impl Drop for DocSync {
 }
 
 struct Reader {
-    backend: CoreBackend,
+    backend: Backend,
     #[cfg_attr(not(all(target_os = "ios", not(test))), allow(dead_code))]
     host: String,
     mailbox: DocMailbox,
@@ -406,24 +449,18 @@ struct Reader {
 }
 
 impl Reader {
-    /// Whether `notice` means the document may have changed.
-    fn news(&self, notice: &Notice) -> bool {
-        match notice {
-            Notice::Doc {
-                name,
-                machine: None,
-                version,
-                ..
-            } => name == herdr_doc::NAME && self.held.is_none_or(|held| *version > held),
-            Notice::Missed { .. } => true,
-            _ => false,
-        }
+    /// Whether `news` means the document may have changed.
+    fn news(&self, news: News) -> bool {
+        news.missed
+            || news
+                .version
+                .is_some_and(|version| self.held.is_none_or(|held| version > held))
     }
 
     fn read(&mut self, stopped: &impl Fn() -> bool) {
-        let core = self.backend.core();
+        let backend = self.backend.clone();
         self.doc = None;
-        let read = match core.doc_get(herdr_doc::NAME) {
+        let read = match backend.doc_get(herdr_doc::NAME) {
             Ok(doc) => {
                 self.held = Some(doc.version);
                 match herdr_doc::parse_view(&doc.value) {
@@ -451,7 +488,7 @@ impl Reader {
         // The full list, after the document: every terminal it names was
         // made before it was read. A failed list keeps the last one: a pane
         // is not dropped for it, and no space is removed.
-        let listing = core.list(true).ok().map(|list| {
+        let listing = backend.list(true).ok().map(|list| {
             let listing = Listing::new(&list.terminals);
             self.busy = list
                 .terminals
@@ -470,7 +507,7 @@ impl Reader {
         self.due = match (&self.doc, &read, listing) {
             (Some((value, _)), Read::Readable(view), Some(mut listing)) => {
                 let unlisted = ended_spaces::unlisted(value, view, &listing);
-                confirm_unlisted(core, &mut listing, unlisted, stopped);
+                confirm_unlisted(&backend, &mut listing, unlisted, stopped);
                 let found = ended_spaces::ended(value, view, &listing);
                 self.tracker.observe(&self.boot, Instant::now(), found)
             }
@@ -494,6 +531,8 @@ impl Reader {
             && let Ok(mut live) = self.inbox.lock()
         {
             live.dirty = true;
+            drop(live);
+            crate::wake::raise();
         }
     }
 
@@ -604,11 +643,7 @@ impl Reader {
             if sent.as_ref() == Some(&candidate) {
                 return Outcome::Lost;
             }
-            match self
-                .backend
-                .core()
-                .doc_set(herdr_doc::NAME, &candidate, version)
-            {
+            match self.backend.doc_set(herdr_doc::NAME, &candidate, version) {
                 Ok(_) => {
                     self.stats.writes += 1;
                     return Outcome::Saved;
@@ -636,7 +671,7 @@ impl Reader {
 /// Any other answer keeps it; an error or a timeout keeps it and every
 /// terminal not asked about yet, until a later read (issue 222).
 fn confirm_unlisted(
-    core: &sheprd_core_client::Core,
+    backend: &Backend,
     listing: &mut Listing,
     unlisted: Vec<String>,
     stopped: &impl Fn() -> bool,
@@ -645,7 +680,7 @@ fn confirm_unlisted(
         if stopped() {
             return;
         }
-        match core.get(&address) {
+        match backend.get(&address) {
             Err(CoreError::Refused {
                 kind: Some(kind), ..
             }) if kind == "not_found" => listing.not_found(&address),
@@ -655,15 +690,6 @@ fn confirm_unlisted(
                 return;
             }
         }
-    }
-}
-
-fn wait(period: Duration, stopped: &impl Fn() -> bool) {
-    let mut waited = Duration::ZERO;
-    while waited < period && !stopped() {
-        let step = STOP_CHECK.min(period - waited);
-        std::thread::sleep(step);
-        waited += step;
     }
 }
 

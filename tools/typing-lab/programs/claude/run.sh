@@ -2,7 +2,8 @@
 # Claude Code against the mock, past every first-run question.
 # LAB_VERSION: empty for the installed one, or a version fetch.sh installed.
 # Variants: default: as it starts for a new user; inline: "tui": "default", the
-# renderer that stays in the main screen.
+# renderer that stays in the main screen; vim: "editorMode": "vim"; suggest: asks
+# the model (here the mock) what the person may type next, and shows it in grey.
 set -euo pipefail
 . "$(dirname "$0")/../lib.sh"
 if [ -n "${LAB_VERSION:-}" ]; then
@@ -11,9 +12,14 @@ else
   program=/opt/node22/bin/claude
 fi
 [ -x "$program" ] || { echo "no Claude Code at $program (see fetch.sh)" >&2; exit 2; }
+tui=
+editor=normal
+quiet=(CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1)
 case ${variant:=default} in
-default) tui= ;;
+default) ;;
 inline) tui='"tui": "default", ' ;;
+vim) editor=vim ;;
+suggest) quiet=(CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=1) ;;
 *) lab_unknown ;;
 esac
 lab_git_project
@@ -26,6 +32,7 @@ mkdir -p "$home/.claude"
 cat >"$home/.claude.json" <<JSON
 {
   "autoUpdates": false,
+  "editorMode": "$editor",
   "customApiKeyResponses": { "approved": ["${key: -20}"], "rejected": [] },
   "hasCompletedOnboarding": true,
   "hasResetAutoModeOptInForDefaultOffer": true,
@@ -52,7 +59,7 @@ JSON
 lab_exec \
   ANTHROPIC_API_KEY="$key" \
   ANTHROPIC_BASE_URL="$mock" \
-  CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \
+  "${quiet[@]}" \
   DISABLE_AUTOUPDATER=1 \
   DISABLE_ERROR_REPORTING=1 \
   DISABLE_TELEMETRY=1 \

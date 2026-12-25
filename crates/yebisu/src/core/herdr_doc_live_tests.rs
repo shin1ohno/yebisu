@@ -12,6 +12,7 @@ use crate::core::{
     space_fleet::Fleet,
 };
 use serde_json::{Value, json};
+use sheprd_core_client::event::Notice;
 
 const SESSION: &str = "test-doc";
 
@@ -33,7 +34,6 @@ fn herdr_doc_live_version_check_events_and_restart() {
     let mut fleet = Fleet::start();
     fleet.add(SESSION);
     let (one, two) = (fleet.bridge(SESSION), fleet.bridge(SESSION));
-    let (one, two) = (one.core(), two.core());
     // A document never written.
     let first = one
         .doc_get(herdr_doc::NAME)
@@ -96,7 +96,6 @@ fn herdr_doc_live_version_check_events_and_restart() {
     fleet.restart(SESSION);
     let back = fleet
         .bridge(SESSION)
-        .core()
         .doc_get(herdr_doc::NAME)
         .unwrap_or_else(|e| panic!("get after restart: {e}"));
     assert_eq!((back.value.clone(), back.version), (written, after));

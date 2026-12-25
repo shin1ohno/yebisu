@@ -24,6 +24,25 @@ pub(crate) struct Manner {
     /// Claude Code up to about 2.1.55, told by its cursor: hidden below the
     /// box instead of on the caret. It knows fewer keys.
     pub(crate) old: bool,
+    /// Only the first row is understood: Claude Code's view of its agents
+    /// goes on at column 0 and one column further right.
+    pub(crate) single: bool,
+    /// Codex up to about 0.132, told by a caret behind a full row: newer
+    /// ones open an empty row for it. What it does then is not known.
+    pub(crate) packed: bool,
+}
+
+impl Manner {
+    /// The text on rows, if this box's rule is known for it.
+    pub(crate) fn rows(&self, text: &[Glyph]) -> Option<Rows> {
+        let rows = wrap::rows(text, self.rule, self.width)?;
+        let full = |(glyph, place): (&Glyph, &Option<(u16, u16)>)| {
+            place.is_some_and(|(x, _)| x + u16::from(glyph.width) >= self.width)
+        };
+        let known = !(self.single && rows.count > 1)
+            && !(self.packed && text.iter().zip(&rows.glyphs).any(full));
+        known.then_some(rows)
+    }
 }
 
 /// The kind of edit and its result; no result for a key whose effect only
@@ -36,6 +55,12 @@ pub(crate) fn press(
 ) -> (Option<Edit>, Option<State>) {
     let inside = !state.line.at_end();
     match key {
+        // Codex opens its help beside the box and leaves the box alone.
+        Key::Text(text)
+            if text == "?" && manner.rule == Rule::Breaks && state.line.glyphs.is_empty() =>
+        {
+            (Some(Edit::Choose), Some(state.clone()))
+        }
         Key::Text(text) => typed(state, text, style, None),
         Key::Paste(text) if text.chars().count() <= MAX_PASTE => {
             // Claude Code shows up to three pasted lines, and folds more.
@@ -186,6 +211,19 @@ fn chord(c: char, mods: Mods, inside: bool) -> Option<Edit> {
 /// `it's` for one word and `(a` for two.
 fn changed_as(state: &State, edit: Edit, manner: Manner) -> (Option<Edit>, Option<State>) {
     let mut next = changed(state, edit, manner);
+    // A key that would stop inside a chip does something else.
+    let inside = |at: usize| {
+        chips(&state.line)
+            .iter()
+            .any(|chip| chip.0 < at && at < chip.1)
+    };
+    let same = |next: &State| next.line.glyphs.len() == state.line.glyphs.len();
+    if next
+        .as_ref()
+        .is_some_and(|next| same(next) && inside(next.line.caret))
+    {
+        return (Some(edit), None);
+    }
     let kills = matches!(
         edit,
         Edit::KillEnd | Edit::KillNext | Edit::KillPart | Edit::KillStart | Edit::KillWord
@@ -198,7 +236,13 @@ fn changed_as(state: &State, edit: Edit, manner: Manner) -> (Option<Edit>, Optio
     };
     let line = &state.line;
     let kind = match edit {
-        Edit::RowEnd if blank_at(line, after.line.caret) => Edit::RowBreak,
+        Edit::RowEnd
+            if !manner.old
+                && blank_at(line, after.line.caret)
+                && !newline_at(line, after.line.caret) =>
+        {
+            Edit::RowBreak
+        }
         Edit::WordRight | Edit::KillNext => Edit::NewWords,
         Edit::WordLeft | Edit::KillPart if inner_mark(line, after.line.caret) => Edit::NewWords,
         Edit::KillWord if !plain_word(line, after.line.caret) => Edit::NewWords,
@@ -255,14 +299,14 @@ fn changed(state: &State, edit: Edit, manner: Manner) -> Option<State> {
         Edit::Backspace | Edit::BackspaceInside if at == 0 => {
             idle().filter(|_| line.mode.is_none())
         }
-        Edit::Backspace | Edit::BackspaceInside => kill(at - 1, at),
+        Edit::Backspace | Edit::BackspaceInside => kill(chip_before(line, at), at),
         Edit::Delete if at == end => idle(),
-        Edit::Delete => kill(at, at + 1),
+        Edit::Delete => kill(at, chip_after(line, at)),
         // In an empty box it opens the list of agents.
         Edit::MoveLeft if at == 0 => idle().filter(|_| end > 0),
-        Edit::MoveLeft => jump(at - 1),
+        Edit::MoveLeft => jump(chip_before(line, at)),
         Edit::MoveRight if at == end => idle(),
-        Edit::MoveRight => jump(at + 1),
+        Edit::MoveRight => jump(chip_after(line, at)),
         Edit::WordLeft => jump(word_left(line, rule)?),
         Edit::WordRight if at == end => idle(),
         Edit::WordRight => jump(word_right(line, rule)?),
@@ -271,7 +315,9 @@ fn changed(state: &State, edit: Edit, manner: Manner) -> Option<State> {
         Edit::KillWord => kill(word_left(line, rule)?, at),
         Edit::KillNext if at == end => idle(),
         Edit::KillNext => kill(at, word_right(line, rule)?),
-        Edit::Home if manner.old && at > 0 && newline_at(line, at - 1) => None,
+        // Old versions take Ctrl+A and Ctrl+E for Home and End.
+        Edit::Home if manner.old => changed(state, Edit::RowStart, manner),
+        Edit::End if manner.old => changed(state, Edit::RowEnd, manner),
         Edit::Home => jump(match (line_start(line, at), rule) {
             (start, Rule::Breaks) if start == at => line_start(line, at.saturating_sub(1)),
             (start, _) => start,
@@ -294,6 +340,14 @@ fn changed(state: &State, edit: Edit, manner: Manner) -> Option<State> {
         Edit::RowEnd => {
             let rows = laid(line, manner)?;
             let (x, y) = *rows.carets.get(at)?;
+            if manner.old {
+                // Old versions step over the blank the row was broken at.
+                let stop = row_end(line, &rows, y)?.1;
+                return jump(match stop == at && y + 1 < rows.count {
+                    true => row_end(line, &rows, y + 1)?.1,
+                    false => stop,
+                });
+            }
             // A second press goes on to the next row, but not the first one
             // after an up or down that stopped short on this row.
             let short = line.goal.is_some_and(|goal| goal > x);
@@ -329,6 +383,43 @@ fn changed(state: &State, edit: Edit, manner: Manner) -> Option<State> {
         Edit::RowDown => vertical(state, manner, true),
         _ => None,
     }
+}
+
+/// The folded pastes and pictures both programs show as `[Pasted …]` and
+/// `[Image …]` and treat as one letter: their starts and ends.
+fn chips(line: &Line) -> Vec<(usize, usize)> {
+    let symbol = |at: usize| line.glyphs.get(at).map_or("", |glyph| glyph.sym.as_str());
+    let starts = |at: usize, word: &str| {
+        word.chars()
+            .enumerate()
+            .all(|(offset, c)| symbol(at + offset).chars().eq([c]))
+    };
+    let mut chips = Vec::new();
+    for start in 0..line.glyphs.len() {
+        if symbol(start) == "["
+            && (starts(start, "[Pasted ") || starts(start, "[Image #"))
+            && let Some(end) = (start..line.glyphs.len()).find(|&at| symbol(at) == "]")
+        {
+            chips.push((start, end + 1));
+        }
+    }
+    chips
+}
+
+/// Where the letter or chip before `at` starts.
+fn chip_before(line: &Line, at: usize) -> usize {
+    let chip = chips(line)
+        .into_iter()
+        .find(|chip| chip.0 < at && at <= chip.1);
+    chip.map_or(at - 1, |chip| chip.0)
+}
+
+/// Where the letter or chip after `at` ends.
+fn chip_after(line: &Line, at: usize) -> usize {
+    let chip = chips(line)
+        .into_iter()
+        .find(|chip| chip.0 <= at && at < chip.1);
+    chip.map_or(at + 1, |chip| chip.1)
 }
 
 fn moved(state: &State, to: usize, goal: Option<u16>) -> Option<State> {
@@ -376,7 +467,7 @@ fn line_end(line: &Line, at: usize) -> usize {
 }
 
 fn laid(line: &Line, manner: Manner) -> Option<Rows> {
-    wrap::rows(&line.glyphs, manner.rule, manner.width)
+    manner.rows(&line.glyphs)
 }
 
 /// Where row `y` starts: after the blanks it swallowed.
@@ -429,7 +520,13 @@ fn vertical(state: &State, manner: Manner, down: bool) -> Option<State> {
     let (x, y) = *rows.carets.get(line.caret)?;
     let edge = if down { y + 1 == rows.count } else { y == 0 };
     if edge {
-        return at_the_edge(state, manner.rule, down);
+        // Old versions go to the text's start or end first, and it was not
+        // seen when they go on into the history.
+        return if manner.old {
+            None
+        } else {
+            at_the_edge(state, manner.rule, down)
+        };
     }
     let to = if down { y + 1 } else { y - 1 };
     let goal = line.goal.unwrap_or(x);

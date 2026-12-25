@@ -116,14 +116,23 @@ impl Desk {
     }
     fn show_in(&mut self, ms: u64, top: usize, rows: &[&str]) -> &mut Self {
         self.now += Duration::from_millis(ms);
+        self.show_as(Hint::default(), top, rows)
+    }
+    fn show_as(&mut self, hint: Hint<'_>, top: usize, rows: &[&str]) -> &mut Self {
         self.page = Page::new(top, rows, self.painted);
         self.engine.tick(self.now);
-        assert!(
-            self.engine
-                .frame(self.now, &self.page, Hint::default())
-                .is_ok()
-        );
+        assert!(self.engine.frame(self.now, &self.page, hint).is_ok());
         self
+    }
+    /// A full-screen program after 50 ms.
+    fn show_whole(&mut self, program: &'static str, top: usize, rows: &[&str]) -> &mut Self {
+        self.now += Duration::from_millis(50);
+        let hint = Hint {
+            program: Some(program),
+            bracketed_paste: Some(true),
+            alternate_screen: Some(true),
+        };
+        self.show_as(hint, top, rows)
     }
     fn wait(&mut self, ms: u64) -> &mut Self {
         self.now += Duration::from_millis(ms);
@@ -455,4 +464,339 @@ fn esc_leaves_the_text_and_a_second_one_is_not_guessed() {
     desk.show(26, &["=", "❯ /mod|", "=", NOTE]);
     desk.press(Named::Esc).press(Named::Esc).text("x");
     assert_eq!(desk.seen(27, 1).0, ["❯ /mod"]);
+}
+
+/// Rows that were blank before and after the box grew come back blank.
+#[test]
+fn a_box_under_blank_rows_shrinks_at_once() {
+    let mut desk = codex();
+    let shift = Mods {
+        shift: true,
+        ..Mods::NONE
+    };
+    desk.text("ab").with(Named::Enter, shift);
+    desk.show(23, &["", "", "› ab", "  |", "", SESSION])
+        .press(Named::Backspace);
+    let (rows, caret) = desk.seen(24, 4);
+    assert_eq!(rows, ["", "", "› ab", ""]);
+    assert_eq!(caret, Some((4, 26)));
+}
+
+/// The arrows go through an open list of commands, not through the text.
+#[test]
+fn arrows_in_a_list_of_commands_leave_the_text() {
+    let list = [
+        "  ❯ /model   Switch model",
+        "    /mobile",
+        "=",
+        "❯ /mo|",
+        "=",
+        NOTE,
+    ];
+    let mut desk = claude();
+    desk.text("/mo")
+        .show(24, &list)
+        .press(Named::Down)
+        .text("d");
+    assert_eq!(desk.seen(27, 1).0, ["❯ /mod"]);
+}
+
+/// After a key only the program knows, a text that was typed here is known
+/// again with its row ends: Ctrl+E passes a wrapped row.
+#[test]
+fn a_text_seen_again_is_the_one_that_was_typed() {
+    let rows = [
+        "=",
+        "❯ |the quick brown fox jumps over the",
+        "  lazy",
+        "=",
+        NOTE,
+    ];
+    let mut desk = claude();
+    desk.text(WORDS).text("azy");
+    desk.show(
+        25,
+        &[
+            "=",
+            "❯ the quick brown fox jumps over the",
+            "  lazy|",
+            "=",
+            NOTE,
+        ],
+    );
+    desk.press(Named::Up)
+        .press(Named::Up)
+        .show(25, &rows)
+        .wait(2000)
+        .show(25, &rows)
+        .wait(10);
+    let end = Key::Chord(
+        'e',
+        Mods {
+            ctrl: true,
+            ..Mods::NONE
+        },
+    );
+    desk.engine.key(desk.now, &end);
+    let caret = desk.engine.overlay().and_then(|overlay| overlay.caret);
+    assert_eq!(caret, Some((6, 27)));
+}
+
+/// Enter empties the box at once, and what is typed next stands in it.
+#[test]
+fn enter_takes_a_plain_text_out_of_the_box() {
+    let mut desk = claude();
+    desk.text("hi").press(Named::Enter);
+    assert_eq!(desk.seen(27, 1), (vec!["❯".into()], Some((2, 27))));
+    desk.text("ok");
+    assert_eq!(desk.seen(27, 1).0, ["❯ ok"]);
+    // The server is still a step behind, then has it all.
+    desk.show(26, &["=", "❯ hi|", "=", NOTE]);
+    assert_eq!(desk.seen(27, 1).0, ["❯ ok"]);
+    desk.show(24, &["❯ hi", "", "=", "❯ ok|", "=", NOTE]);
+    assert!(desk.silent());
+    assert_eq!(desk.engine.counters().repaired, 0);
+}
+
+/// What Enter does with a command or behind a backslash is not guessed.
+#[test]
+fn enter_is_not_guessed_where_it_may_not_send() {
+    for text in ["/model", "a \\", "see @src", "!ls"] {
+        let mut desk = claude();
+        desk.text(text);
+        let before = desk.seen(27, 1).0;
+        desk.press(Named::Enter);
+        assert_eq!(desk.seen(27, 1).0, before, "{text}");
+    }
+}
+
+/// Claude Code's view of its agents looks like the box and breaks its rows
+/// otherwise: only its first row is guessed.
+#[test]
+fn the_view_of_agents_is_known_for_one_row_only() {
+    let empty = "  «enter to return · ? for shortcuts»";
+    let typed = "  «enter to create · esc twice to clear»";
+    let task = "❯ |d«escribe a task for a new session»";
+    let mut desk = Desk::new(true);
+    desk.show(26, &["=", task, "=", empty]).text(WORDS);
+    assert_eq!(desk.seen(27, 1).0, [format!("❯ {WORDS}")]);
+    desk.show(26, &["=", &format!("❯ {WORDS}|"), "=", typed])
+        .text("a");
+    assert!(desk.silent());
+}
+
+/// Behind a text of several rows the program puts lines nobody can guess
+/// where the box was.
+#[test]
+fn enter_behind_two_rows_is_left_to_the_program() {
+    let mut desk = claude();
+    desk.text(WORDS).text("azy");
+    desk.show(
+        25,
+        &[
+            "=",
+            "❯ the quick brown fox jumps over the",
+            "  lazy|",
+            "=",
+            NOTE,
+        ],
+    );
+    desk.press(Named::Enter);
+    assert!(desk.silent());
+}
+
+/// A box this engine has no rule for: its text is not guessed up to the
+/// edge, where the program may move a word to the next row.
+#[test]
+fn an_unknown_box_is_not_guessed_at_its_right_edge() {
+    let (top, bottom) = ("▄".repeat(40), "▀".repeat(40));
+    let mut desk = Desk::new(true);
+    desk.show(10, &[&top, " > |", &bottom]).text("a");
+    desk.show(10, &[&top, " > a|", &bottom])
+        .text(&"b".repeat(31));
+    assert_eq!(desk.seen(11, 1).0, [format!(" > a{}", "b".repeat(31))]);
+    desk.text("cc");
+    assert_eq!(desk.seen(11, 1).0, [format!(" > a{}", "b".repeat(31))]);
+}
+
+/// A text that cannot be explained yet does not end the watch over a box in
+/// sight, and leaves no deadline in the past.
+#[test]
+fn a_box_in_sight_is_kept_while_its_text_is_unclear() {
+    let mut desk = claude();
+    desk.text("ab").show(26, &["=", "❯ ab|", "=", NOTE]);
+    desk.press(Named::Up).wait(20).press(Named::Backspace);
+    desk.show_in(90, 26, &["=", "❯ older|", "=", NOTE])
+        .wait(100);
+    let (now, deadline) = (desk.now, desk.engine.deadline());
+    assert!(deadline.is_none_or(|deadline| deadline > now));
+    // Both keys are overdue: the text is what they made of it.
+    desk.wait(2000).text("s");
+    assert_eq!(desk.seen(27, 1).0, ["❯ olders"]);
+}
+
+/// In an unknown box a commit that reaches the edge is not drawn in part.
+#[test]
+fn a_commit_shows_whole_or_not_at_all() {
+    let (top, bottom) = ("▄".repeat(40), "▀".repeat(40));
+    let mut desk = Desk::new(true);
+    desk.show(10, &[&top, " > |", &bottom]).text("a");
+    let near = format!(" > a{}", "b".repeat(28));
+    desk.show(10, &[&top, " > a|", &bottom])
+        .text(&"b".repeat(28));
+    desk.show(10, &[&top, &format!("{near}|"), &bottom]);
+    desk.engine.key(desk.now, &Key::Text("ください".into()));
+    assert_eq!(desk.seen(11, 1).0, std::slice::from_ref(&near));
+    let mut desk = claude();
+    desk.engine.key(desk.now, &Key::Text("日本語".into()));
+    assert_eq!(desk.seen(27, 1).0, ["❯ 日本語"]);
+}
+
+/// Commands in vim's normal mode do not teach that typing never shows.
+#[test]
+fn text_shows_again_after_vim_commands() {
+    let insert = "  -- INSERT --";
+    let mut desk = Desk::new(true);
+    desk.show(26, &["=", "❯ |", "=", insert]).text("ab");
+    desk.show(26, &["=", "❯ ab|", "=", insert])
+        .press(Named::Esc);
+    desk.show_in(60, 26, &["=", "❯ a|b", "=", NOTE])
+        .wait(900)
+        .text("0");
+    desk.show_in(60, 26, &["=", "❯ |ab", "=", NOTE])
+        .wait(900)
+        .text("x");
+    desk.show_in(60, 26, &["=", "❯ |b", "=", NOTE])
+        .wait(3000)
+        .text("i");
+    desk.show_in(60, 26, &["=", "❯ |b", "=", insert])
+        .wait(900)
+        .text("c");
+    assert_eq!(desk.seen(27, 1).0, ["❯ cb"]);
+}
+
+/// Rows that go on at column 0 between rules are no line editor's either.
+#[test]
+fn a_box_that_is_not_understood_is_left_alone() {
+    let note = "  «enter to create · esc twice to clear»";
+    let rows = ["=", "❯ a", "a longer second row|", "=", note];
+    let mut desk = Desk::new(true);
+    desk.show(25, &rows).text("b");
+    desk.show(25, &["=", "❯ a", "a longer second rowb|", "=", note])
+        .text("c");
+    assert!(desk.silent());
+}
+
+/// Old Codex leaves the caret behind a full row; once seen, full rows are
+/// left to it.
+#[test]
+fn an_old_codex_is_told_by_its_full_row() {
+    let full = "aaaaaaaaaa bbbbbbbbbb cccccccccc dddd";
+    let mut desk = codex();
+    desk.show(24, &["", "", &format!("› {full}|"), "", SESSION]);
+    desk.show(24, &["", "", "› |«Explain this codebase»", "", SESSION])
+        .text(full);
+    assert_eq!(
+        desk.seen(26, 1).0,
+        ["› aaaaaaaaaa bbbbbbbbbb cccccccccc ddd"]
+    );
+}
+
+#[test]
+fn a_box_right_after_an_editor_is_a_box() {
+    let mut desk = Desk::new(true);
+    desk.show_whole("vim", 26, &["|one", "~", "~", "~"]);
+    desk.text(":q");
+    assert_eq!(desk.engine.waiting(), 2);
+    // No shell's screen was seen between them; what was meant for the editor
+    // or the shell is not drawn in the box.
+    desk.show_whole("claude", 26, &["=", "❯ |", "=", NOTE]);
+    assert!(desk.silent());
+    desk.wait(5000)
+        .show_whole("claude", 26, &["=", "❯ |", "=", NOTE]);
+    desk.text("he");
+    assert_eq!(desk.seen(27, 1), (vec!["❯ he".into()], Some((4, 27))));
+}
+
+#[test]
+fn an_editor_over_a_box_takes_its_keys() {
+    let mut desk = Desk::new(true);
+    desk.show_whole("claude", 26, &["=", "❯ |", "=", NOTE]);
+    desk.text("he");
+    assert!(!desk.silent());
+    // Ctrl+G opens the text in an editor, in its normal mode.
+    desk.show_whole("vim", 26, &["|one", "~", "~", "~"]);
+    desk.text("dw");
+    let (rows, _) = desk.seen(26, 1);
+    assert!(!rows.iter().any(|row| row.contains("dw")), "{rows:?}");
+}
+
+fn told(program: &'static str, reads: bool, whole: bool) -> Hint<'static> {
+    Hint {
+        program: Some(program),
+        bracketed_paste: Some(reads),
+        alternate_screen: Some(whole),
+    }
+}
+
+/// The agent ends while keys are on their way: they may answer a question
+/// that the shell's next command asks.
+#[test]
+fn keys_typed_into_a_box_are_not_the_shells() {
+    let mut desk = Desk::new(true);
+    desk.wait(50)
+        .show_as(told("claude", true, false), 26, &["=", "❯ |", "=", NOTE]);
+    desk.text("/exit").press(Named::Enter).text("hunter2");
+    desk.painted = false;
+    desk.wait(60).show_as(
+        told("claude", false, false),
+        26,
+        &["=", "❯ /exit", "=", "|"],
+    );
+    assert!(desk.silent());
+    desk.show_as(told("bash", true, false), 28, &["$ read -s", "|"]);
+    assert!(desk.silent());
+    desk.wait(300).text("x");
+    assert!(desk.silent());
+    desk.show_as(told("bash", true, false), 28, &["$ read -s", "$ |"]);
+    assert!(desk.silent());
+}
+
+/// An agent reads with bracketed paste on; without it something else has
+/// the keys, whatever still stands on the screen.
+#[test]
+fn a_box_without_bracketed_paste_shows_nothing() {
+    let mut desk = Desk::new(true);
+    let rows = ["=", "❯ |", "=", NOTE];
+    desk.wait(50)
+        .show_as(told("claude", true, false), 26, &rows)
+        .text("a");
+    assert!(!desk.silent());
+    desk.show_as(told("claude", false, false), 26, &rows)
+        .text("bc");
+    assert!(desk.silent());
+}
+
+/// A program on the whole screen that is not known may use one mark for a
+/// name and for a password: each line has to show its own typing.
+#[test]
+fn a_form_shows_only_what_this_very_line_echoed() {
+    let form = told("form", false, true);
+    let mut desk = Desk::new(false);
+    desk.wait(50).show_as(form, 0, &["Name", "> |"]).text("b");
+    assert!(desk.silent());
+    desk.wait(60)
+        .show_as(form, 0, &["Name", "> b|"])
+        .wait(300)
+        .text("o");
+    assert_eq!(desk.seen(1, 1).0, ["> bo"]);
+    desk.wait(60).show_as(form, 0, &["Name", "> bo|"]);
+    desk.text("b").press(Named::Enter).text("hun");
+    desk.wait(60)
+        .show_as(form, 0, &["Name", "> bob", "Word", "> |"]);
+    assert!(desk.silent());
+    desk.wait(300).text("ter2");
+    assert!(desk.silent());
+    desk.wait(300).text("x");
+    assert!(desk.silent());
 }

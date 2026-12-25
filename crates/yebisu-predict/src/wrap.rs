@@ -1,6 +1,12 @@
 //! How agent input boxes put a text on rows: pure functions from the text and
-//! a width to cells. The rules were read off the running programs with
-//! tools/typing-lab/box and are checked against them there.
+//! a width to cells, checked against the running programs with
+//! tools/typing-lab/box.
+//!
+//! Written anew, no code copied. Claude Code behaves like the published
+//! `wrap-ansi` (MIT) with `hard` and without `trim`, less the blanks at the
+//! start of a continued row. Codex's rule and its word separators follow its
+//! source (openai/codex rust-v0.180.0, Apache-2.0: tui/src/bottom_pane/
+//! textarea.rs, textarea/wrapping.rs), which builds on `textwrap` (MIT).
 
 use crate::{Style, line::Glyph};
 

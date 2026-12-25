@@ -92,3 +92,20 @@ fn a_resized_terminal_has_screens_of_both_sizes() {
     let text = shown.text(&session.timeline).concat();
     assert!(text.ends_with("rld again"), "{text}");
 }
+
+#[test]
+fn a_line_that_wraps_into_an_empty_row_is_one_line() {
+    // Twenty characters and a space: the cursor is on an empty second row.
+    let session = Tape::new()
+        .out(1, "old\r\n12345678901234567890 \r\nend")
+        .session();
+    let shown = Shown {
+        base: 1,
+        ..Shown::default()
+    };
+    assert_eq!(shown.text(&session.timeline).len(), 4);
+    assert_eq!(
+        shown.joined(&session.timeline),
+        ["old", "12345678901234567890", "end"]
+    );
+}

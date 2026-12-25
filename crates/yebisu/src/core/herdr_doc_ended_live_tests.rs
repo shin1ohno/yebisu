@@ -70,8 +70,7 @@ fn herdr_doc_live_ended_spaces_after_exit_kill_and_restart() {
     );
     let mut fleet = Fleet::start();
     fleet.add(SESSION);
-    let setup = fleet.bridge(SESSION);
-    let core = setup.core();
+    let core = fleet.bridge(SESSION);
     let run = |argv: &[&str], keep: bool| {
         let argv = argv.iter().map(|a| (*a).to_owned()).collect::<Vec<_>>();
         core.run(&Run {
@@ -103,32 +102,25 @@ fn herdr_doc_live_ended_spaces_after_exit_kill_and_restart() {
         space("spU", &unkept), split]});
     core.doc_set(herdr_doc::NAME, &layout, 0)
         .unwrap_or_else(|e| panic!("set: {e}"));
-    let doc = |probe: &CoreBackend| {
+    let doc = |probe: &Backend| {
         probe
-            .core()
             .doc_get(herdr_doc::NAME)
             .unwrap_or_else(|e| panic!("get: {e}"))
             .value
     };
     // The exit and the kill end their spaces; the live ones stay.
     let first = reader(&mut fleet);
-    wait_for("spE and spK removed", || {
-        ids(&doc(&setup)) == ["spU", "spP"]
-    });
+    wait_for("spE and spK removed", || ids(&doc(&core)) == ["spU", "spP"]);
     // The split loses its ended pane; the live one takes its share.
     wait_for("the ended pane removed", || {
-        doc(&setup)["spaces"][1]["tabs"][0]["root"]["children"]
+        doc(&core)["spaces"][1]["tabs"][0]["root"]["children"]
             == json!([{"type": "block", "id": "pK", "content": {"terminal": kept},
                 "size": {"weight": 2.0}}])
     });
     std::thread::sleep(PERIOD * 5);
-    assert_eq!(
-        ids(&doc(&setup)),
-        ["spU", "spP"],
-        "a live space was removed"
-    );
+    assert_eq!(ids(&doc(&core)), ["spU", "spP"], "a live space was removed");
     // A restart: the first reader's connection is gone with the old boot.
-    drop(setup);
+    drop(core);
     fleet.restart(SESSION);
     drop(first);
     let unkept_after = listed(&fleet, &unkept);

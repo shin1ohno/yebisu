@@ -5,11 +5,12 @@
 use crate::{
     Overlay, OverlayCell, Style,
     apply::State,
+    boxfind::{self, Uncovers},
     boxkeys::Manner,
     field::{Laid, faint},
     grid::{Caret, CaretKind, Grid, Slot},
     line::{Glyph, Line},
-    wrap::{self, Rows},
+    wrap::Rows,
 };
 
 /// Which edge of a box stays when its text gets more or fewer rows.
@@ -79,7 +80,7 @@ impl Shape {
     }
 
     fn rows_of(&self, line: &Line) -> Option<Rows> {
-        wrap::rows(&line.glyphs, self.manner.rule, self.manner.width)
+        self.manner.rows(&line.glyphs)
     }
 
     /// As `Field::lay`: glyphs that are not drawn stand where the caret
@@ -127,6 +128,22 @@ impl Shape {
                 Edge::Band => grid.row_text(above).is_empty() && grid.row_text(below).is_empty(),
                 Edge::Frame => framed(grid, above, '╭') && framed(grid, below, '╰'),
             }
+    }
+
+    /// `line` with its caret at `at`, if this box on the confirmed screen
+    /// has just this text in it.
+    pub(crate) fn holds(&self, grid: &Grid, line: &Line, at: (u16, u16)) -> Option<Line> {
+        let rows = self.rows_of(line)?;
+        let same = rows.count == self.rows
+            && self.mode(grid, self.top) == line.mode
+            && self.filled(grid, self.top, &rows, line);
+        let caret = rows.carets.iter().rposition(|&place| place == at)?;
+        same.then(|| Line {
+            caret,
+            goal: None,
+            killed: false,
+            ..line.clone()
+        })
     }
 
     fn filled(&self, grid: &Grid, top: u16, rows: &Rows, line: &Line) -> bool {
@@ -183,6 +200,8 @@ impl Shape {
             .unwrap_or(edge)
             .max(edge);
         self.last = last;
+        self.manner.single = boxfind::is_agents_view(grid, &self);
+        self.manner.packed = self.edge == Edge::Band && grid.outside.packed;
         let spare = grid.rows.saturating_sub(last + 1);
         let outside = &grid.outside;
         self.grows = match (spare, self.edge) {
@@ -204,6 +223,7 @@ impl Shape {
     /// suggestion that stands after the text now.
     pub(crate) fn confirmed(&self, grid: &Grid, mut state: State) -> State {
         state.line.killed = false;
+        state.line.sent = false;
         let Some(rows) = self.rows_of(&state.line) else {
             return state;
         };
@@ -252,9 +272,17 @@ impl Shape {
         // known to move along; else nothing is drawn.
         let known = match self.grows {
             _ if less == 0 => true,
-            Grows::Up => {
-                grid.outside.shifts && !state.line.killed && less < 3 && self.top > less + 1
-            }
+            _ if state.line.sent => false,
+            Grows::Up if less > 2 || self.top <= less + 1 => false,
+            // Claude Code changes a hint above its box when text is killed.
+            Grows::Up if state.line.killed && self.edge != Edge::Band => false,
+            Grows::Up => match grid.outside.uncovers {
+                Uncovers::Moved => true,
+                Uncovers::Blank => {
+                    (0..less).all(|down| grid.row_text(self.top - 2 - down).is_empty())
+                }
+                Uncovers::Unknown => false,
+            },
             Grows::Down => {
                 self.edge == Edge::Band
                     || (edge + 1..=self.last).all(|y| grid.row_text(y).is_empty())

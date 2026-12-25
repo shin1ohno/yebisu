@@ -174,6 +174,7 @@ pub(crate) fn echoed(
     caret: Caret,
     line: &Line,
     counts: RangeInclusive<usize>,
+    boxed: bool,
 ) -> Option<Echo> {
     /// So many letters in a row are no chance.
     const SURE: usize = 3;
@@ -183,17 +184,27 @@ pub(crate) fn echoed(
         // Behind a submit, only a caret on another row proves that the submit
         // was taken: `sudo` typed, then a password, must never be confirmed
         // by the late echo of the command's own letters.
+        // A box stays where it is, and what comes before other keys that it
+        // had since does not matter.
         let submitted = keys
             .iter()
             .take(run.first)
-            .rfind(|(key, _)| crate::learn::leaves_line(key));
+            .rev()
+            .take(if boxed { 1 } else { usize::MAX })
+            .find(|(key, _)| crate::learn::leaves_line(key));
         let taken = submitted.is_none_or(|(_, sent)| sent.is_some_and(|sent| sent.y != caret.y));
         let sent = match run.first {
             0 => from.or_else(|| keys.first().and_then(|(_, sent)| *sent)),
             first => keys.get(first).and_then(|(_, sent)| *sent),
         };
+        // Keys before the run may have changed a box in ways nobody knows,
+        // or its last text is not known: then any other place will do.
+        let anywhere = boxed && (run.first > 0 || from.is_none());
         let whole = run.whole
             && sent.is_some_and(|sent| {
+                if anywhere {
+                    return (sent.x, sent.y) != (caret.x, caret.y);
+                }
                 // On its own row the caret went as far as the letters are
                 // wide: a key that never showed leaves them too short.
                 submitted.is_some() || sent.y != caret.y || sent.x + run.width == caret.x

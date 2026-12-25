@@ -234,6 +234,10 @@ impl Smoke {
         self.request_find_retirement(window, cx);
         cx.notify();
     }
+    /// When `poll_find` has something to do that nothing raises.
+    pub(crate) fn find_deadline(&self) -> Option<Instant> {
+        self.find.as_ref()?.search.deadline()
+    }
     pub(crate) fn poll_find(&mut self, cx: &mut Context<Self>) {
         let Some(bar) = self.find.as_mut() else {
             return;
@@ -265,10 +269,12 @@ impl Smoke {
             return;
         }
         if valid.is_none() {
+            crate::wake::retry();
             return;
         }
         let now = Instant::now();
         let Ok(mut live) = bar.inbox.try_lock() else {
+            crate::wake::retry();
             return;
         };
         // Recheck under the same lock used for enqueue and registration.
@@ -541,3 +547,7 @@ mod closing_press_tests;
 #[cfg(test)]
 #[path = "find/busy_open_tests.rs"]
 mod busy_open_tests;
+
+#[cfg(test)]
+#[path = "find/deadline_tests.rs"]
+mod deadline_tests;

@@ -494,6 +494,51 @@ fn a_receipt_names_the_keys_behind_it() {
     assert_eq!(view.predictor.numbers, [(4, 3)]);
 }
 
+/// Herdr 2 tells how many commands it has had though no frame comes, as
+/// under a prompt that does not echo.
+#[test]
+fn a_receipt_without_a_frame_is_heard() {
+    let mut view = View::new();
+    view.show(&["Password: "], (10, 0)).text("ab");
+    assert_eq!(view.predictor.numbers, [(1, 1), (2, 2)]);
+    view.wait(10_000 * MS);
+    assert_eq!(
+        view.predictor.unconfirmed(view.now),
+        None,
+        "no receipts yet"
+    );
+    view.live.received = 1;
+    view.wait(MS);
+    assert_eq!(view.predictor.numbers, [(2, 2)]);
+    let told = view.predictor.unconfirmed(view.now);
+    assert_eq!(told.map(|told| told.keys), Some(None), "one is on its way");
+    view.live.received = 2;
+    view.wait(MS);
+    assert_eq!(view.predictor.numbers, []);
+    assert_eq!(view.predictor.unconfirmed(view.now), None);
+}
+
+#[test]
+fn a_herdr_2_hint_is_the_focused_panes() {
+    let mut live = View::new().live;
+    let target = InputTarget::Pane("p".into());
+    assert_eq!(hint(&live, &target, false), (Hint::default(), None));
+    live.typing = crate::live::TypingHint {
+        program: Some("zsh".into()),
+        bracketed_paste: Some(true),
+        alternate_screen: Some(false),
+    };
+    live.received = 4;
+    let told = Hint {
+        program: Some("zsh"),
+        bracketed_paste: Some(true),
+        alternate_screen: Some(false),
+    };
+    assert_eq!(hint(&live, &target, false), (told, Some(4)));
+    let popup = InputTarget::Popup("p".into());
+    assert_eq!(hint(&live, &popup, false), (Hint::default(), None));
+}
+
 /// Herdr 1 sends reverse video as exchanged colours and hides the cursor
 /// under it (Claude Code): the drawn caret moves, no cursor appears, and the
 /// hidden one, which places the IME, moves along.

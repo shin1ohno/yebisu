@@ -7,10 +7,11 @@ pub(crate) mod paste;
 mod qa_tick_tests;
 #[cfg(test)]
 pub(crate) mod transport;
+use crate::core::Backend;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
 use sheprd_core_client::{
-    Core, CoreBackend, Method,
+    Method,
     frame::{Decoder, Frame, Kind, encode},
 };
 use std::{
@@ -110,18 +111,18 @@ impl QaTicks {
 
 type Receipts = mpsc::Receiver<(u32, Vec<u8>)>;
 #[cfg(test)]
-pub(crate) fn recorded(report_all: bool) -> crate::Result<(CoreBackend, Receipts)> {
+pub(crate) fn recorded(report_all: bool) -> crate::Result<(Backend, Receipts)> {
     Host::default().recorded(report_all)
 }
 impl Host {
-    pub(crate) fn recorded(&self, report_all: bool) -> crate::Result<(CoreBackend, Receipts)> {
+    pub(crate) fn recorded(&self, report_all: bool) -> crate::Result<(Backend, Receipts)> {
         self.with_paste(report_all, paste::Probe::default())
     }
     pub(crate) fn with_paste(
         &self,
         report_all: bool,
         probe: paste::Probe,
-    ) -> crate::Result<(CoreBackend, Receipts)> {
+    ) -> crate::Result<(Backend, Receipts)> {
         #[cfg(test)]
         {
             self.with_transport(report_all, probe, None)
@@ -134,12 +135,11 @@ impl Host {
         report_all: bool,
         probe: paste::Probe,
         #[cfg(test)] gate: Option<transport::Control>,
-    ) -> crate::Result<(CoreBackend, Receipts)> {
+    ) -> crate::Result<(Backend, Receipts)> {
         let namespace = self.terminals.clone();
         let doc = self.doc.clone();
         let history = self.history.connect();
         let (client, mut server) = UnixStream::pair()?;
-        client.set_read_timeout(Some(Duration::from_millis(10)))?;
         client.set_write_timeout(Some(Duration::from_secs(5)))?;
         server.set_read_timeout(Some(Duration::from_millis(10)))?;
         let (send, receive) = mpsc::channel();
@@ -511,12 +511,14 @@ impl Host {
             }
         });
         #[cfg(test)]
-        let client = transport::Guarded::new(client, gate.unwrap_or_default());
-        Ok((crate::core::history::backend(Core::over(client)?), receive))
+        let backend = transport::connect(client, gate.unwrap_or_default())?;
+        #[cfg(not(test))]
+        let backend = Backend::over(client)?;
+        Ok((backend, receive))
     }
 }
 #[cfg(all(target_os = "ios", target_abi = "sim"))]
-pub(crate) fn connect() -> crate::Result<CoreBackend> {
+pub(crate) fn connect() -> crate::Result<Backend> {
     static HOST: std::sync::OnceLock<Host> = std::sync::OnceLock::new();
     HOST.get_or_init(Host::default)
         .recorded(false)
@@ -552,7 +554,7 @@ fn offline_peers() -> &'static [OfflinePeer; 2] {
     })
 }
 #[cfg(all(target_os = "ios", target_abi = "sim", feature = "test-support"))]
-pub(crate) fn connect_offline_qa(host: &str) -> crate::Result<CoreBackend> {
+pub(crate) fn connect_offline_qa(host: &str) -> crate::Result<Backend> {
     let index = crate::offline_doc_qa::host_index(host).ok_or(crate::Error::CoreState)?;
     let peer = &offline_peers()[index];
     peer.host
@@ -602,15 +604,12 @@ fn record_put(request: &Value, decoded: usize) {
 pub(crate) fn controlled(
     probe: paste::Probe,
     control: transport::Control,
-) -> crate::Result<(CoreBackend, Receipts)> {
+) -> crate::Result<(Backend, Receipts)> {
     Host::default().with_transport(false, probe, Some(control))
 }
 
 #[cfg(test)]
-pub(crate) fn named(
-    mut probe: paste::Probe,
-    address: &str,
-) -> crate::Result<(CoreBackend, Receipts)> {
+pub(crate) fn named(mut probe: paste::Probe, address: &str) -> crate::Result<(Backend, Receipts)> {
     probe.spawn_address = Some(address.to_owned());
     let host = Host {
         terminals: Arc::new(Mutex::new(Vec::new())),

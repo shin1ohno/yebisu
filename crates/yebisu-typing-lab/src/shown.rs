@@ -5,6 +5,7 @@ use crate::{
     caret::{Caret, Line, suggested},
     screens::{BLANK, Cell, State, Timeline},
 };
+use sheprd_terminal::SOFT_WRAP;
 use unicode_width::UnicodeWidthChar;
 use yebisu_predict::{Overlay, Style};
 
@@ -219,6 +220,20 @@ impl Shown {
         let rows = (0..).map_while(|y| self.row(timeline, y));
         without_empty_end(rows.map(|row| line_text(timeline, &row)).collect())
     }
+
+    /// The same, but what this emulator took for one wrapped line is one.
+    pub fn joined(&self, timeline: &Timeline) -> Vec<String> {
+        let (mut lines, mut open) = (Vec::new(), String::new());
+        for row in (0..).map_while(|y| self.row(timeline, y)) {
+            open.push_str(&whole_text(timeline, &row));
+            let wraps = |cell: &Cell| cell.style.modifier & SOFT_WRAP != 0;
+            if !row.last().is_some_and(wraps) {
+                lines.push(std::mem::take(&mut open).trim_end().to_owned());
+            }
+        }
+        lines.push(open.trim_end().to_owned());
+        without_empty_end(lines)
+    }
 }
 
 /// The rows behind the lines of `hc read`, which joins what the terminal
@@ -238,8 +253,13 @@ pub fn wrapped(lines: &[String], cols: usize) -> Vec<String> {
         }
         rows.push(row);
     }
-    let rows = rows.iter().map(|row| row.trim_end().to_owned());
-    without_empty_end(rows.collect())
+    trimmed(&rows)
+}
+
+/// Right-trimmed lines without the empty ones at the end.
+pub fn trimmed(lines: &[String]) -> Vec<String> {
+    let lines = lines.iter().map(|line| line.trim_end().to_owned());
+    without_empty_end(lines.collect())
 }
 
 fn without_empty_end(mut rows: Vec<String>) -> Vec<String> {
@@ -250,7 +270,8 @@ fn without_empty_end(mut rows: Vec<String>) -> Vec<String> {
 }
 
 /// The rows of this screen beside the server's, matched from the last one up.
-/// Rows that only the server gives above the top belong to its history.
+/// Rows that only the server gives above the top belong to its history, and
+/// so does the start of a line whose end is the top row.
 pub fn beside_server(shown: &[String], server: &[String]) -> Vec<(String, String)> {
     let extra = server.len().saturating_sub(shown.len());
     let missing = shown.len().saturating_sub(server.len());
@@ -263,6 +284,9 @@ pub fn beside_server(shown: &[String], server: &[String]) -> Vec<(String, String
                 .and_then(|y| server.get(y + extra))
                 .cloned()
                 .unwrap_or_default();
+            if y == 0 && !row.is_empty() && other.ends_with(row.as_str()) {
+                return (row.clone(), row.clone());
+            }
             (row.clone(), other)
         })
         .collect()
