@@ -11,18 +11,11 @@ use std::time::Duration;
 
 const AUTO: &str = "Yes, and switch to auto mode · auto mode handles these prompts for you";
 
-/// What Claude Code asks before it runs `command`.
-fn run(command: &str, always: Option<&str>) -> Question {
-    let screen = [
-        "Bash command",
-        "What the agent says of it",
-        "",
-        EDGE,
-        command,
-        EDGE,
-        "",
-        "Do you want to proceed?",
-    ];
+/// What Claude Code asks before it runs `command`, of one row or of many.
+pub(super) fn run(command: &str, always: Option<&str>) -> Question {
+    let mut screen = vec!["Bash command", "What the agent says of it", "", EDGE];
+    screen.extend(command.lines());
+    screen.extend([EDGE, "", "Do you want to proceed?"]);
     let always = always.map(|what| format!("Yes, and don’t ask again for: {what} *"));
     let mut options = vec!["Yes".to_owned()];
     options.extend(always);
@@ -30,7 +23,7 @@ fn run(command: &str, always: Option<&str>) -> Question {
     Question {
         kind: "permission".into(),
         msg: "Claude needs your permission to use Bash".into(),
-        screen: screen.map(str::to_owned).to_vec(),
+        screen: screen.into_iter().map(str::to_owned).collect(),
         no: Some(options.len()),
         want: Some(1),
         options,
@@ -38,7 +31,7 @@ fn run(command: &str, always: Option<&str>) -> Question {
     }
 }
 
-fn dock() -> Design {
+pub(super) fn dock() -> Design {
     Design {
         inbox: Inbox::Dock,
         answer_on_card: true,
@@ -106,6 +99,12 @@ fn a_long_command_is_shown_whole_or_not_answered() {
         assert!(!answers || says(&mut screen, "npm publish"), "{times}");
         if !answers {
             press(&mut screen, "attention-more-studio-t2", 1.0);
+            for _ in 0..9 {
+                if says(&mut screen, "npm publish") {
+                    break;
+                }
+                press(&mut screen, "attention-turn-studio-t2", 1.0);
+            }
             assert!(says(&mut screen, "npm publish"), "{times}: on demand");
         }
     }

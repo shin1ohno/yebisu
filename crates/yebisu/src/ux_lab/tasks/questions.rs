@@ -348,6 +348,8 @@ impl Deck {
                     "\x1b[1mWould you like to make the following edits?\x1b[0m".into(),
                     String::new(),
                     "Description: \x1b[3mApply proposed file edits\x1b[0m".into(),
+                    // It names the whole path, in rows of its own when it is
+                    // long; the lab's person looks for the file in one row.
                     format!("Destination: \x1b[1m{file}\x1b[0m"),
                     String::new(),
                 ],
@@ -477,6 +479,8 @@ fn command_case(app: &str, folder: &str, command: (&str, &str, &str), means: Mea
             (
                 vec![
                     "\x1b[1mWould you like to run the following command?\x1b[0m".into(),
+                    String::new(),
+                    "Environment: local".into(),
                     String::new(),
                     format!("Reason: \x1b[3m{why}\x1b[0m"),
                     String::new(),

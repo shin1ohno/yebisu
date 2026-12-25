@@ -26,6 +26,8 @@ mod screen;
 mod search_view;
 mod sight;
 mod tasks;
+#[cfg(not(ux_lab_plain))]
+mod whole;
 mod world;
 
 use sheprd_core_client::CoreBackend;

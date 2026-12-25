@@ -5,9 +5,9 @@
 //! the lab has (the iPad takes them from Apple's symbol fonts) are drawn with
 //! near ones: `*` and `◆` for the stars of Claude Code and Gemini.
 //!
-//! The questions follow Claude Code 2.1.358 (drawn by the program itself in a
-//! terminal of 100 and 56 columns), and the sources and snapshots of Codex and
-//! Gemini CLI of December 2026.
+//! The questions follow Claude Code 2.1.358 and Codex 0.180.0 (drawn by the
+//! programs themselves in terminals of 56 to 100 columns), and the sources and
+//! snapshots of Gemini CLI of December 2026.
 use super::fleet::{Phase, Question};
 use unicode_width::{UnicodeWidthChar as _, UnicodeWidthStr as _};
 
@@ -309,13 +309,24 @@ impl Face<'_> {
                 rows.extend(wrap(&format!("  {line}"), self.cols, lead));
             }
             rows.push(String::new());
+            let menu = rows.len();
             self.options(&mut rows, "›", 0, self.cols);
             rows.push(String::new());
             rows.push(format!(
                 "{DIM}  Press enter to confirm or esc to cancel{OFF}"
             ));
-            if rows.len() > self.rows {
-                rows.retain(|row| !row.trim().is_empty());
+            // In a low terminal it closes the empty rows around its options.
+            // Then it cuts the question from below and says `[… 9 lines] ^a
+            // view all`; here the rest stands above the edge, for the reason
+            // told at `fit` (`core/ask/prompts/codex-low.txt` is such a screen).
+            let hint = rows.len() - 2;
+            for empty in [hint, menu - 1, menu - 2] {
+                if rows.len() > self.rows && rows[empty].trim().is_empty() {
+                    rows.remove(empty);
+                }
+            }
+            for row in rows.iter_mut().filter(|row| row.trim().is_empty()) {
+                row.clear();
             }
             return Block { rows, cursor: None };
         }
