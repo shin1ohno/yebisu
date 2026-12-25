@@ -194,7 +194,11 @@ Terminal content is untrusted (AGENTS.md):
   extension. `/help`, `and/or` and `example.com/docs` are ordinary text.
 - A path that fills its Herdr 2 row and goes on at the start of the next is one
   path, also without the emulator's wrap mark, as a program that breaks its own
-  lines leaves none. The touch card names it whole. Web addresses need the mark.
+  lines leaves none. The touch card names it whole, and Copy Path stays off, as
+  this is a guess. It is not made where the emulator wrapped the path's own line
+  or the next one (a program that breaks its lines leaves no such line), nor
+  where the next row starts in another colour or style: the path then ends at
+  the edge and can be copied. Web addresses need the mark.
 - Wide characters are read by their lead cell, with either continuation shape
   Herdr 1 sends (a blank or an empty cell, `skip` false) and Herdr 2's.
 
