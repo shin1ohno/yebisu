@@ -54,7 +54,7 @@ def fingers(watches):
 def answered(watch, dot):
     """Whether something larger than a key changed at the height of the mark
     soon after it came."""
-    y = dot.place[1] * P
+    y = dot.trail[0][1] * P
     return any(burst[2] == dot.region and burst[3] - 24 <= y <= burst[4] + 24 and 0.03 < burst[0] - dot.since < 1.0
                for burst in watch.changes if is_large(watch, burst))
 

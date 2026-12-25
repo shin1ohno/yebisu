@@ -35,19 +35,27 @@ class Dot:
     x: float
     y: float
     radius: float
-    strength: float
-    ground: object = field(repr=False)
+    ground: object
     region: str
-    place: tuple = ()
+    strength: float = 0.0
+    trail: list = field(default_factory=list)
     far: float = 0.0
     until: float | None = None
 
     def __post_init__(self):
-        self.place = self.x, self.y
+        self.trail = [(self.x, self.y)]
 
     def goes_to(self, x, y):
         self.x, self.y = x, y
-        self.far = max(self.far, float(numpy.hypot(x - self.place[0], y - self.place[1])))
+        self.trail.append((x, y))
+        self.far = max(self.far, self.off(*self.trail[0]))
+
+    def off(self, x, y):
+        return float(numpy.hypot(x - self.x, y - self.y))
+
+    def did(self, x, y):
+        """Whether a change here is the mark, or the place it has just left."""
+        return any(numpy.hypot(x - at[0], y - at[1]) < self.radius * 1.6 for at in self.trail[-3:])
 
 
 @dataclass(eq=False)
@@ -241,13 +249,21 @@ class Watch:
         for piece in found:
             middle_x, middle_y = (piece[1] + piece[3]) / 2 * TILE, (piece[0] + piece[2]) / 2 * TILE
             size = max(piece[2] - piece[0], piece[3] - piece[1]) * TILE
-            if any(size <= dot.radius * 3 and numpy.hypot(middle_x - dot.x, middle_y - dot.y) < dot.radius * 1.6
+            if any(size <= dot.radius * 3 and dot.did(middle_x, middle_y)
                    for dot in [*self.dots, *(dot for dot in self.gone[-4:] if now - dot.until < 0.35)]):
                 continue
             circle = disc(changed, sign, piece)
             if circle and len(self.dots) < 4:
                 x, y, radius = circle
-                dot = Dot(now, x, y, radius, 0.0, last, self.region(x * P, y * P))
+                # Over text a mark that travels is lost and found again.
+                dot = next((old for old in self.gone[-4:] if now - old.until < 0.1 and old.off(x, y) < 2 * REACH
+                            and abs(old.radius - radius) <= 0.25 * radius), None)
+                if dot:
+                    self.gone.remove(dot)
+                    dot.goes_to(x, y)
+                    dot.until, dot.ground = None, last
+                else:
+                    dot = Dot(now, x, y, radius, last, self.region(x * P, y * P))
                 dot.strength = self.differs(dot, picture)
                 self.dots.append(dot)
                 continue

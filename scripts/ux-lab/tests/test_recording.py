@@ -222,7 +222,7 @@ class Films(unittest.TestCase):
             self.assertEqual(key[2], 'keyboard')
 
     def test_the_pointer_of_a_trackpad_is_no_finger(self):
-        script = [*SCRIPT, *pointed(3.2, 700, 300), *pointed(10.0, 900, 350), *pointed(14.2, 600, 420)]
+        script = [*SCRIPT, *pointed(3.2, 700, 100), *pointed(10.0, 900, 350), *pointed(14.2, 1348, 420)]
         alone = self.read(False)[0]['touches']
         for dots in (False, True):
             act(Pad(dots), script, 18.0, self.films / 'pointer.mp4')
@@ -230,9 +230,22 @@ class Films(unittest.TestCase):
             self.assertEqual([touch[1:3] for touch in touches], [touch[1:3] for touch in alone], (dots, touches))
             self.assertEqual({touch[3] for touch in touches if touch[1] == 'tap'}, {int(dots)})
 
-    def test_marks_that_the_app_never_answers_are_no_fingers(self):
+    def test_what_a_pointer_presses_is_inferred(self):
+        """Somebody works with a trackpad: the pointer comes just before each
+        tap, travels to it and rests there."""
         script = list(SCRIPT)
-        for at, x, y in ((3.0, 700, 300), (6.1, 900, 350), (10.0, 600, 420), (14.4, 800, 200)):
+        for at, x, y in ((2.0, 150, 200), (5.0, 140, 330), (16.0, 160, 420)):
+            for step in range(7):
+                place = (x + 300 - 50 * step, y + 120 - 20 * step)
+                script.append((at - 0.3 + step / RATE, lambda pad, place=place: setattr(pad, 'pointer', place)))
+            script.append((at + 0.6, lambda pad: setattr(pad, 'pointer', None)))
+        act(Pad(False), script, 18.0, self.films / 'trackpad.mp4')
+        self.assertEqual(read(self.films / 'trackpad.mp4')['touches'], self.read(False)[0]['touches'])
+
+    def test_marks_that_the_app_never_answers_are_no_fingers(self):
+        # The second comes just before a tap, by chance.
+        script = list(SCRIPT)
+        for at, x, y in ((3.0, 1348, 300), (4.8, 1348, 350), (10.0, 1348, 420), (14.4, 1348, 200)):
             script += [(at, lambda pad, x=x, y=y: setattr(pad, 'pointer', (x, y))),
                        (at + 0.3, lambda pad: setattr(pad, 'pointer', None))]
         act(Pad(False), script, 18.0, self.films / 'marks.mp4')

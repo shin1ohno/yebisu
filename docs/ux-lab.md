@@ -299,7 +299,7 @@ and scrolls and 21 keys on today's design, 10 answers on cards):
 | today's design, finger not drawn | 48 of 51, within 75 ms | 3 taps that changed nothing | none |
 | today's design, finger drawn | 48 of 51, within 33 ms | the same 3 | none |
 | cards, finger drawn or not | 1 of 10, as a scroll | 9: no answer on a card is found as a tap | none |
-| today's design with a pointer that comes and goes 1 to 6 times | 22 of 24 | the same 2 | none |
+| today's design, a pointer that comes and goes 1 to 6 times, or presses every tap | 22 of 24 | 2 taps that changed nothing | none |
 
 The pointer and the keyboards of these tests are drawings. No real iPad video, and
 no real pointer, has been read yet.
