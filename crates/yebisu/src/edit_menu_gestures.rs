@@ -96,6 +96,7 @@ impl Smoke {
                         return;
                     }
                     let _ = entity.update(cx, |this, cx| {
+                        this.thumb_finger(event, cx);
                         match event.phase {
                             // A new press never continues an earlier hold.
                             TouchPhase::Started => this.handoff.hold = None,
@@ -111,7 +112,9 @@ impl Smoke {
                             {
                                 // A link outside an active selection: the link
                                 // card instead of the edit menu (option B).
-                                if !this.url_card_long_press(event.start_position, window, cx) {
+                                if !this.thumb_held(event.start_position)
+                                    && !this.url_card_long_press(event.start_position, window, cx)
+                                {
                                     this.edit_menu.gesture =
                                         this.edit_menu_at(event.start_position, window, cx);
                                     // Touch and hold, then drag selects

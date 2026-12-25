@@ -38,6 +38,8 @@ mod smooth;
 mod speed;
 #[path = "terminal_wheel_tests/tap.rs"]
 mod tap;
+#[path = "terminal_wheel_tests/thumb.rs"]
+mod thumb;
 
 const END: &str = "issue-137-end";
 const FOCUSED: &str = "w1:p1";

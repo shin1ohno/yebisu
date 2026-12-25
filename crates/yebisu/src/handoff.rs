@@ -44,6 +44,9 @@ pub(crate) struct Handoff {
     /// A press on a program that reads the mouse, until its release
     /// (terminal_tap.rs). Cleared by every `cancel`.
     pub click: Option<crate::terminal_tap::Click>,
+    /// A scroll thumb being dragged (terminal_wheel/scrollbar.rs). Cleared by
+    /// every `cancel`.
+    pub thumb: Option<crate::terminal_wheel::scrollbar::ThumbDrag>,
     pub stamp: Option<Stamp>,
     pub selection: Option<Selection>,
     pub select_mode: bool,
@@ -103,6 +106,7 @@ impl Handoff {
         self.touch_owner = None;
         self.hold = None;
         self.click = None;
+        self.thumb = None;
         if let Some(ticket) = self.core_ticket.take() {
             ticket.cancel();
         }

@@ -497,3 +497,33 @@ fn issue_1582_a_hover_sends_a_herdr1_pane_nothing(cx: &mut TestAppContext) {
 
 #[path = "herdr2_click.rs"]
 mod click;
+/// herdr-app #277 on Herdr 2, whose emulator holds the history: the thumb
+/// dragged to the top shows its oldest row, and dragged back its newest.
+#[gpui::test]
+fn issue_277_the_scroll_thumb_drags_a_herdr2_pane(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    cx.simulate_resize(size(px(1200.), px(1000.)));
+    let wire = start(&view, cx, "issue-277-thumb");
+    pump(&view, cx, |this| this.terminal.input.ready);
+    let pane = view.read_with(cx, |this, _| {
+        focused(this).unwrap_or_else(|| panic!("focus"))
+    });
+    typed(&view, cx, &wire, &"history\r\n".repeat(150));
+    pump(&view, cx, |this| {
+        offset(this) == Some(0) && lines(this).is_some_and(|lines| lines > 150)
+    });
+    let most = |this: &Smoke| {
+        let surface = this.terminal.live.surface.as_ref()?;
+        Some(surface.panes.first()?.scroll?.max_offset_from_bottom)
+    };
+    let (top, bottom) = thumb::track(&view, cx, &pane);
+    thumb::drag(&view, cx, bottom, top);
+    pump(&view, cx, |this| {
+        offset(this).is_some() && offset(this) == most(this)
+    });
+    view.read_with(cx, |this, _| assert!(this.handoff.selection.is_none()));
+    thumb::drag(&view, cx, top, bottom);
+    pump(&view, cx, |this| offset(this) == Some(0));
+    let (_, writes) = typed(&view, cx, &wire, "after-thumb");
+    assert_eq!(writes.len(), 1, "nothing for the program: {writes:?}");
+}

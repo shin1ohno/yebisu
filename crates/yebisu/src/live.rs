@@ -43,6 +43,9 @@ pub(crate) struct Live {
     /// The one rename in flight and Herdr's answer, apart from navigation's
     /// `pending_request` so navigation goes on while it waits (issue #143).
     pub rename: Option<crate::shell::rename::RenameTicket>,
+    /// The `pane.scroll` of a dragged scroll thumb until Herdr answers it: the
+    /// link has one request on its way at a time, and what is typed waits too.
+    pub scroll_request: Option<String>,
     pub failed_request: Option<String>,
     /// One correlated receipt survives later focus snapshots until the next move.
     pub completed_request: Option<String>,
@@ -105,6 +108,7 @@ impl Live {
             } => {
                 crate::find::adapter::receive(self, &request_id, &response);
                 crate::terminal_links::resolve::receive(self, &request_id, &response);
+                self.scroll_request.take_if(|asked| *asked == request_id);
                 if crate::shell::rename::RenameTicket::answer(
                     &mut self.rename,
                     &request_id,
@@ -125,6 +129,8 @@ impl Live {
                 }
             }
             ClientEvent::CommandRejected { request_id, reason } => {
+                self.scroll_request
+                    .take_if(|asked| Some(&*asked) == request_id.as_ref());
                 // A rename's rejection is its own: the status bar's text and
                 // navigation's slot stay as they are.
                 if crate::shell::rename::RenameTicket::reject(
@@ -149,6 +155,7 @@ impl Live {
                 self.connected = false;
                 self.search.clear();
                 self.rename = None;
+                self.scroll_request = None;
                 if self.version_mismatch.get().is_none() {
                     self.status = format!("Disconnected: {reason}");
                 }

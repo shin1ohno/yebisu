@@ -10,16 +10,23 @@ use crate::{
     upstream::wheel::{DEFAULT_MOUSE_SCROLL_LINES, WheelTarget, wheel_rows, wheel_target},
 };
 use gpui::{
-    Context, DispatchPhase, HitboxBehavior, ScrollDelta, ScrollEvent, Window, canvas, prelude::*,
-    px,
+    Context, DispatchPhase, HitboxBehavior, MouseMoveEvent, MouseUpEvent, ScrollDelta, ScrollEvent,
+    Window, canvas, prelude::*, px,
 };
+
+#[path = "terminal_wheel/scrollbar.rs"]
+pub(crate) mod scrollbar;
+
 /// Wheel scrolling draws Herdr 1 scrollback between rows (issue #137 PR 4,
 /// owner decision 5). yebisu has no setting for it yet; the fork's default.
 pub(crate) const DEFAULT_SMOOTH_SCROLL: bool = true;
 
 use sheprd_client::{
     Method,
-    protocol::{ClientMouseKind, ClientMousePosition, ClientPaneInputEvent, PaneSurfaceFrame},
+    protocol::{
+        ClientMouseKind, ClientMousePosition, ClientPaneInputEvent, PaneSurfaceFrame,
+        PaneSurfacePane,
+    },
 };
 
 impl Smoke {
@@ -31,12 +38,25 @@ impl Smoke {
         canvas(
             |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
             move |_, hitbox, window, _| {
+                let (moved, released) = (entity.clone(), entity.clone());
                 window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
                     // An occluding sheet or popover in front takes the scroll.
                     if phase != DispatchPhase::Bubble || !hitbox.should_handle_scroll(window) {
                         return;
                     }
                     let _ = entity.update(cx, |this, cx| this.terminal_wheel(event, window, cx));
+                });
+                // A dragged scroll thumb follows outside the terminal too.
+                window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                    if phase == DispatchPhase::Capture {
+                        let _ = moved.update(cx, |this, cx| this.thumb_pointer_moved(event, cx));
+                    }
+                });
+                window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
+                    if phase == DispatchPhase::Capture {
+                        let _ = released
+                            .update(cx, |this, cx| this.thumb_pointer_up(event, window, cx));
+                    }
                 });
             },
         )
@@ -204,6 +224,41 @@ impl Smoke {
     /// reads neither the mouse nor the alternate screen: a program would read
     /// it as reports or arrow keys. Returns whether a request was made.
     pub(crate) fn scroll_to_bottom(&mut self, pane_id: &str) -> bool {
+        let surface = self.terminal.live.surface.as_ref();
+        let offset = surface
+            .and_then(|surface| surface.panes.iter().find(|pane| pane.pane_id == pane_id))
+            .and_then(|pane| pane.scroll)
+            .map(|scroll| scroll.offset_from_bottom)
+            .filter(|offset| *offset > 0);
+        offset.is_some_and(|offset| self.scroll_pane(pane_id, offset, 0))
+    }
+
+    /// Whether `scroll_pane` can move `pane` (see there).
+    fn can_scroll(&self, pane: &PaneSurfacePane) -> bool {
+        !(pane.mouse_reporting || pane.alternate_screen_active)
+            || (self.terminal.core.is_none()
+                && Method::PaneScroll.advertised_in(&self.terminal.live.methods))
+    }
+
+    /// Asks Herdr 1 to show `pane_id` from `to` rows above its bottom.
+    fn request_scroll(
+        &self,
+        destination: &Destination,
+        pane_id: &str,
+        to: u64,
+    ) -> crate::Result<String> {
+        let link = &self.terminal.link;
+        let handle = link.handle.as_ref();
+        let params = serde_json::json!({"pane_id": pane_id, "offset_from_bottom": to});
+        handle
+            .ok_or_else(|| crate::Error::Ssh("Disconnected".into()))?
+            .request(&destination.boot, Method::PaneScroll, params)
+            .map_err(|error| crate::Error::Ssh(error.to_string()))
+    }
+
+    /// Moves `pane_id` from `from` rows above its bottom to `to`, by the ways
+    /// `scroll_to_bottom` names. Returns whether a request was made.
+    fn scroll_pane(&mut self, pane_id: &str, from: u64, to: u64) -> bool {
         let Some(destination) = self.terminal.input.destination.clone() else {
             return false;
         };
@@ -213,52 +268,36 @@ impl Smoke {
         let Some(pane) = surface.panes.iter().find(|pane| pane.pane_id == pane_id) else {
             return false;
         };
-        let Some(offset) = pane
-            .scroll
-            .map(|scroll| scroll.offset_from_bottom)
-            .filter(|offset| *offset > 0)
-        else {
+        if !self.can_scroll(pane) {
             return false;
-        };
-        let wheel = |offset: u64| ClientPaneInputEvent::Mouse {
-            kind: ClientMouseKind::ScrollDown,
+        }
+        let wheel = |from: u64, to: u64| ClientPaneInputEvent::Mouse {
+            kind: if to > from {
+                ClientMouseKind::ScrollUp
+            } else {
+                ClientMouseKind::ScrollDown
+            },
             position: ClientMousePosition::Cell { column: 0, row: 0 },
             geometry: None,
             modifiers: 0,
-            lines: u16::try_from(offset).unwrap_or(u16::MAX),
+            lines: u16::try_from(to.abs_diff(from)).unwrap_or(u16::MAX),
         };
-        let reads_wheel = pane.mouse_reporting || pane.alternate_screen_active;
         let result = if let Some(core) = &self.terminal.core {
-            if reads_wheel {
-                return false;
-            }
             // The emulator scrolls its own history; one event, any count.
             core.send(crate::core::Command::Wheel {
                 destination: destination.clone(),
                 pane: pane_id.to_owned(),
-                event: wheel(offset),
+                event: wheel(from, to),
             })
         } else if Method::PaneScroll.advertised_in(&self.terminal.live.methods) {
-            let Some(handle) = &self.terminal.link.handle else {
-                return false;
-            };
-            handle
-                .request(
-                    &destination.boot,
-                    Method::PaneScroll,
-                    serde_json::json!({"pane_id": pane_id, "offset_from_bottom": 0}),
-                )
-                .map(drop)
-                .map_err(|error| crate::Error::Ssh(error.to_string()))
-        } else if !reads_wheel {
-            // Without the method, the wheel scrolls the scrollback back down.
+            self.request_scroll(&destination, pane_id, to).map(drop)
+        } else {
+            // Without the method, the wheel scrolls the scrollback.
             self.terminal.link.send_wheel(
                 &destination,
                 &InputTarget::Pane(pane_id.to_owned()),
-                vec![wheel(offset)],
+                vec![wheel(from, to)],
             )
-        } else {
-            return false;
         };
         if let Err(error) = result {
             self.terminal.live.status = error.to_string();

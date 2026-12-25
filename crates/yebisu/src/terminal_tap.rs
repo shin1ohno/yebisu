@@ -31,11 +31,25 @@ pub(crate) struct Click {
 }
 
 impl Smoke {
-    /// The click a press may become. Called before `selection_down`: a press
+    /// A press on the terminal that nothing in front of its cells took.
+    pub(crate) fn terminal_press(
+        &mut self,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // Before `pointer_down`, which ends what was selected or composed,
+        // and drops clicks.
+        let click = self.tap_down(event);
+        self.pointer_down(event, window, cx);
+        self.handoff.click = click;
+    }
+
+    /// The click a press may become. Called before `pointer_down`: a press
     /// that ends a selection or a composition does only that. With "Start a
     /// selection: Double tap" the second press selects; else a quick second
     /// click is the program's too.
-    pub(crate) fn tap_down(&self, event: &MouseDownEvent) -> Option<Click> {
+    fn tap_down(&self, event: &MouseDownEvent) -> Option<Click> {
         let selects = event.click_count >= 2 && !self.handoff.drag_select;
         let kept = event.modifiers.shift || event.first_mouse;
         if selects || kept || self.handoff.blocks_input() {

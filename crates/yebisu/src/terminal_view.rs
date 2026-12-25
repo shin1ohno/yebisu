@@ -345,6 +345,7 @@ impl Smoke {
             }
             return;
         }
+        self.thumb_follow();
         self.take_shown_output(cx);
         self.poll_loading(std::time::Instant::now(), cx);
     }
@@ -693,11 +694,9 @@ impl Smoke {
                                 if this.command_press(event, window, cx) {
                                     return;
                                 }
-                                // Before `pointer_down`, which ends what
-                                // was selected or composed, and drops clicks.
-                                let click = this.tap_down(event);
-                                this.pointer_down(event, window, cx);
-                                this.handoff.click = click;
+                                if !this.thumb_down(event) {
+                                    this.terminal_press(event, window, cx);
+                                }
                             }
                         }),
                     )

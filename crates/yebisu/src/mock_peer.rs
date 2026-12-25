@@ -257,6 +257,7 @@ fn serve(
         let _ = receipts.send(message.clone());
         // Quiet fixtures must not mask missing UI invalidation with geometry responses.
         if fault == "quiet" || fault == "quiet-scroll" {
+            crate::mock_commands::answer_scroll(&mut server, &message)?;
             continue;
         }
         if let ClientMessage::ClientShellEndpointRequest { request, .. } = &message {
@@ -329,18 +330,8 @@ fn serve(
             }
             // Issue #143: a rename the host refuses, or never answers.
             if crate::mock_commands::is_rename(&request) && fault == "rename-error" {
-                write_message(
-                    &mut server,
-                    &ServerMessage::ClientShellEndpointResponseChunk {
-                        boot_id: "boot-v1".into(),
-                        request_id: id.clone(),
-                        final_chunk: true,
-                        data: serde_json::to_vec(
-                            &serde_json::json!({"id": id, "error": "workspace not found"}),
-                        )?,
-                    },
-                    MAX_FRAME_SIZE,
-                )?;
+                let refusal = serde_json::json!({"id": id, "error": "workspace not found"});
+                crate::mock_commands::answer(&mut server, id, &refusal)?;
                 continue;
             }
             if crate::mock_commands::is_rename(&request) && fault == "rename-silent" {

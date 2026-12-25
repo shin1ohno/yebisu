@@ -185,7 +185,7 @@ fn issue_1173_a_tap_on_a_program_hides_the_keyboard_too(cx: &mut TestAppContext)
             keyboard(&view, cx, 400.);
         }
         ready(&view, cx);
-        cx.simulate_event(gpui::MouseUpEvent {
+        cx.simulate_event(MouseUpEvent {
             position: at,
             click_count: count,
             ..Default::default()
