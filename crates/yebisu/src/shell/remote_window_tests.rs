@@ -130,13 +130,19 @@ impl<'a> App<'a> {
     /// A key goes through GPUI's dispatch, and what it types through the input
     /// handler that has the focus, as UIKit does it.
     fn letter(&mut self, key: &str) {
+        self.send_held();
+        self.cx.simulate_keystrokes(key);
+        self.send_held();
+    }
+
+    /// Every drawing asks the peer for the window's size, and the terminal holds
+    /// what is typed until the peer has it. This peer keeps its size.
+    fn send_held(&mut self) {
         self.act(|this, _, _| {
-            // The peer keeps its size, so a resize would hold the input.
             this.terminal.size = None;
             this.refresh_terminal_input();
+            this.flush_terminal();
         });
-        self.cx.simulate_keystrokes(key);
-        self.act(|this, _, _| this.flush_terminal());
     }
 
     /// Everything the terminal's peer has got until now.
@@ -162,6 +168,7 @@ impl<'a> App<'a> {
             if Instant::now() > end {
                 return Err(format!("no {text} for the terminal: {events:?}").into());
             }
+            self.send_held();
             events.extend(self.typed());
         }
         Ok(events)
