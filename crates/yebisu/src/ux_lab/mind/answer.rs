@@ -12,8 +12,9 @@ use crate::ux_lab::{
     person::{Colour, Hunt},
 };
 
-/// A terminal with fewer lines in sight shows no question of an agent whole.
-const LOW: usize = 8;
+/// A terminal lower than its eight lines shows no question of an agent whole,
+/// points.
+const LOW: f32 = 160.0;
 
 /// A way towards the next answer.
 enum Way {
@@ -468,10 +469,12 @@ impl Mind<'_> {
         self.opened_at = self.now();
         self.by_card = None;
         self.scrolled_back &= !turned;
-        if thing.asks() && question::asked(&self.pic.lines).is_none() && turned {
+        if thing.asks() && question::asked(&self.pic.lines).is_none() {
             // The first picture may be of the agent shown before; the rest of
             // the new one follows within a round trip.
-            self.watch(patience / 2.0, "the question", asks)?;
+            if turned {
+                self.watch(patience / 2.0, "the question", asks)?;
+            }
             self.uncover()?;
         }
         // The row may have been half in sight when the list still rolled.
@@ -491,16 +494,22 @@ impl Mind<'_> {
         Ok(turned)
     }
 
+    /// Too little of the terminal is in sight to read or to write in it.
+    pub(super) fn is_low(&self) -> bool {
+        self.pic.terminal.is_none_or(|at| at.h < LOW)
+    }
+
     /// The terminal is too low for the whole question: with an answer pad the
     /// software keyboard is of no use and goes, else the page moves down.
     fn uncover(&mut self) -> Go {
-        if !question::begins_above(&self.pic.lines) {
+        // Nobody goes through a question by three lines at a time.
+        let up = self.screen.hands.keyboard.is_up();
+        let low = up && self.is_low();
+        if !low && !question::begins_above(&self.pic.lines) {
             return Ok(());
         }
-        // Nobody goes through a question by three lines at a time.
         let pad = self.pic.doing(Does::AnswerShown).next().is_some();
-        let low = self.pic.lines.len() < LOW;
-        if (pad || low) && self.screen.hands.keyboard.is_up() {
+        if low || (pad && up) {
             self.hide_keyboard()?;
         } else if let Some(terminal) = self.pic.terminal {
             self.flick(terminal, -0.5)?;

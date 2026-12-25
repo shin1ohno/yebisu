@@ -594,6 +594,10 @@ impl Mind<'_> {
             self.press('\n')?;
             // The last letters have arrived by now, and nothing of the Return.
             self.look()?;
+            // Of a terminal under a keyboard there is nothing to see it by.
+            if self.is_low() {
+                return Ok(true);
+            }
             let before = self.pic.terminal_text();
             let patience = self.person.patience();
             if self.watch(patience, "it is sent", |p| p.terminal_text() != before)? {
@@ -617,7 +621,8 @@ impl Mind<'_> {
     pub(super) fn type_text(&mut self, text: &str) -> Go {
         self.look()?;
         let before = self.pic.all_words();
-        if self.type_from(text, Some(&before))? {
+        let before = (!self.is_low()).then_some(before);
+        if self.type_from(text, before.as_deref())? {
             return Ok(());
         }
         let seconds = self.person.react();
