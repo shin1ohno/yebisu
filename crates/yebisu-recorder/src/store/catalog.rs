@@ -27,6 +27,10 @@ const MAX_FILE: u64 = 1 << 30;
 const REMEMBER: u64 = 90 * 86_400_000;
 /// Lines beyond those needed after which the file is written anew.
 const SPARE: usize = 20_000;
+/// Set in the cursor of a reading that began from nothing and is not at its end.
+/// Such a reader misses nothing below `floor`: what went before it began was never
+/// named to it.
+const BEGUN: u64 = 1 << 63;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct Line {
@@ -154,18 +158,29 @@ impl Listing {
 
     /// The answer to `Ask::List`.
     pub fn after(&self, cursor: Option<u64>) -> Tell {
+        let begun = cursor.filter(|cursor| cursor & BEGUN != 0);
+        let begun = begun.map(|cursor| cursor & !BEGUN);
+        let begun = begun.filter(|cursor| *cursor <= self.last);
         let known = cursor.filter(|cursor| (self.floor..=self.last).contains(cursor));
+        let known = begun.or(known);
+        let is_whole = begun.is_some() || known.is_none();
         let start = known.unwrap_or(0);
         let from = self.lines.partition_point(|line| line.n <= start);
-        // One who starts from nothing has no use for what went.
+        // One who starts from nothing has no use for what went. One whose cursor
+        // is not known here may have what was forgotten since, and its report.
         let news = self.lines[from..].iter().filter(|line| {
-            self.counts(line) && (known.is_some() || matches!(line.change, Change::Added(_)))
+            self.counts(line)
+                && match line.change {
+                    Change::Added(_) => true,
+                    Change::Gone(_) => known.is_some(),
+                    Change::Forgotten(_) => cursor.is_some(),
+                }
         });
         let mut page: Vec<&Line> = news.take(MAX_CHANGES + 1).collect();
         let more = page.len() > MAX_CHANGES;
         page.truncate(MAX_CHANGES);
         let next = if more {
-            page.last().map_or(start, |line| line.n)
+            page.last().map_or(start, |line| line.n) | if is_whole { BEGUN } else { 0 }
         } else {
             self.last
         };

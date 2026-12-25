@@ -49,6 +49,7 @@ impl Pad {
             };
             assert!(changes.len() <= MAX_CHANGES);
             self.pages += 1;
+            assert!(self.pages < 100, "the list has no end");
             if reset {
                 self.resets += 1;
                 fresh = Some(BTreeMap::new());
@@ -160,6 +161,79 @@ fn a_shortened_list_says_the_same() {
     assert_eq!((old.resets, recent.resets), (1, 0));
     assert_eq!((old.files.len(), recent.files.len()), (6, 6));
     assert_eq!(old.files, recent.files);
+}
+
+/// A list of which old lines were dropped, with 5000 files older than those.
+fn thinned(path: &Path) -> Catalog {
+    let clock = Arc::new(AtomicU64::new(START));
+    let mut catalog = open(path, &clock);
+    catalog.change((0..5000).map(|index| Change::Added(info(1, index))));
+    let count = SPARE as u32;
+    catalog.change((0..count).map(|index| Change::Added(info(2, index))));
+    catalog.change((0..count).map(|index| Change::Gone(name(2, index))));
+    clock.fetch_add(REMEMBER + 1, Ordering::Relaxed);
+    ok(catalog.shorten());
+    catalog.change((0..3000).map(|index| Change::Added(info(3, index))));
+    catalog
+}
+
+#[test]
+fn a_new_ipad_reads_a_list_of_old_files_to_its_end() {
+    let folder = ok(tempfile::tempdir());
+    let path = folder.path().join("changes");
+    let mut catalog = thinned(&path);
+    assert!(catalog.listing().floor > MAX_CHANGES as u64);
+    let mut new = Pad::default();
+    new.sync(catalog.listing());
+    assert_eq!((new.files.len(), new.resets), (8000, 0));
+    // One that was away for too long is told so once.
+    let mut old = Pad {
+        cursor: Some(1),
+        ..Pad::default()
+    };
+    old.sync(catalog.listing());
+    assert_eq!((old.files.len(), old.resets), (8000, 1));
+    assert_eq!(old.cursor, new.cursor);
+
+    // A file that goes while the list is read, after it was named.
+    let mut slow = Pad::default();
+    let Tell::Changes { changes, next, .. } = catalog.listing().after(None) else {
+        panic!("another answer");
+    };
+    for change in changes {
+        if let Change::Added(info) = change {
+            slow.files.insert(info.name.clone(), info);
+        }
+    }
+    slow.cursor = Some(next);
+    catalog.change([Change::Gone(name(1, 0)), Change::Forgotten(uid(3))]);
+    let listing = ok(Listing::read(&path));
+    slow.sync(&listing);
+    assert_eq!((slow.files.len(), slow.resets), (4999, 0));
+    // From here on it is like any other.
+    new.sync(&listing);
+    assert_eq!((slow.cursor, slow.files), (new.cursor, new.files));
+    // A cursor that nobody gave is not known.
+    let Tell::Changes { reset, .. } = listing.after(Some(BEGUN | (listing.last + 1))) else {
+        panic!("another answer");
+    };
+    assert!(reset);
+}
+
+#[test]
+fn one_who_starts_over_hears_what_was_forgotten() {
+    let folder = ok(tempfile::tempdir());
+    let path = folder.path().join("changes");
+    let mut catalog = open(&path, &Arc::new(AtomicU64::new(START)));
+    catalog.change([Change::Added(info(1, 0)), Change::Added(info(2, 0))]);
+    ok(catalog.forget(uid(2)));
+    let hears = |cursor| {
+        let Tell::Changes { changes, .. } = catalog.listing().after(cursor) else {
+            panic!("another answer");
+        };
+        changes.contains(&Change::Forgotten(uid(2)))
+    };
+    assert!(hears(Some(77)) && !hears(None));
 }
 
 #[test]
