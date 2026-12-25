@@ -127,6 +127,8 @@ impl InputGeometry {
         terminal::input_cursor_bounds(surface, self.grid.origin, self.cell_width, self.cell_height)
     }
 
+    /// Where input lands and its composition stays: the popup, or the cells of
+    /// the pane that takes input.
     pub fn area(&self, surface: Option<&PaneSurfaceFrame>) -> Bounds<Pixels> {
         let grid = self.grid;
         let Some(surface) = surface else { return grid };
@@ -144,7 +146,28 @@ impl InputGeometry {
             );
         }
         if let Some(placement) = panes.iter().find(|placement| placement.pane.focused) {
-            return placement.body;
+            // The body can hold a scrollbar column and part of a cell more.
+            let rect = placement.pane.inner_rect;
+            let cells = Bounds::new(
+                placement.body.origin,
+                self.cell_size(rect.width, rect.height),
+            );
+            return placement.body.intersect(&cells);
+        }
+        if surface.popup.is_none()
+            && let Some(cursor) = &surface.frame.cursor
+            && let Some(rect) = surface
+                .panes
+                .iter()
+                .map(|pane| pane.inner_rect)
+                .find(|rect| terminal::in_rect(*rect, cursor.x, cursor.y))
+        {
+            let offset = self.cell_size(rect.x, rect.y);
+            let origin = grid.origin + point(offset.width, offset.height);
+            return grid.intersect(&Bounds::new(
+                origin,
+                self.cell_size(rect.width, rect.height),
+            ));
         }
         terminal::input_area(Some(surface), grid, self.cell_width, self.cell_height)
     }

@@ -33,8 +33,12 @@ a hidden host, a closed terminal and an app in the background never do
 
 Uncommitted IME text is drawn on the cells it will have once committed, with
 the caret, and the text after the cursor moves aside for it up to the first gap
-that is wide enough. Painting, candidate bounds and hit testing share that
-layout (`terminal_view/composition_cells.rs`).
+that is wide enough. Text that does not fit before the pane's last column moves
+back by whole cells, over what stands before the cursor; when it is wider than
+the pane, the clause being converted, else the end, stays in view. Painting,
+candidate bounds and hit testing share that layout and stay in the cells of the
+pane that takes input, without its scrollbar column
+(`terminal_view/composition_cells.rs`).
 
 The displayed snapshot and surface must match both boot and projection
 revision. A metadata-only revision waits while the old coherent pair remains

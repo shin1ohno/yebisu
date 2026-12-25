@@ -3,10 +3,10 @@
 //! painting, the IME's candidate bounds and hit testing share one layout.
 //! What stands after the cursor moves aside for the text being composed, as
 //! in any text field, instead of disappearing under it.
-use super::{Ground, TerminalPainter, composition, fit::Fitted};
+use super::{Ground, TerminalPainter, byte_index, composition, composition_origin, fit::Fitted};
 use crate::{handoff::cells::continuations, input::Input};
 use gpui::{
-    App, Bounds, ContentMask, Font, Pixels, Point, Rgba, ShapedLine, Window, fill, point, px, rgb,
+    App, Bounds, ContentMask, Font, Pixels, Point, ShapedLine, Size, Window, fill, point, px, rgb,
     size,
 };
 use sheprd_client::protocol::{CellData, FrameData, PaneSurfaceFrame};
@@ -30,13 +30,16 @@ pub(super) struct Composed {
     clusters: Vec<Cluster>,
     len: usize,
     pub(super) width: Pixels,
-    /// Whether the clusters are on cells; a text field's text is one line.
-    on_cells: bool,
+    /// The cell the clusters stand on; a text field's text is one line.
+    cell: Option<Size<Pixels>>,
+    /// The byte the IME works at, kept in view when the text is wider than
+    /// its pane; without one the end is.
+    active: Option<usize>,
 }
 
 impl Composed {
     /// The left edge of the character at byte `index`, or the text's end.
-    pub(super) fn x_for_index(&self, index: usize) -> Pixels {
+    fn x_for_index(&self, index: usize) -> Pixels {
         let Some(cluster) = self
             .clusters
             .iter()
@@ -45,7 +48,7 @@ impl Composed {
         else {
             return self.width;
         };
-        if !self.on_cells {
+        if self.cell.is_none() {
             return cluster.line.x_for_index(index);
         }
         if index == cluster.start {
@@ -56,8 +59,8 @@ impl Composed {
     }
 
     /// The byte index of the character edge nearest to `x`.
-    pub(super) fn closest_index_for_x(&self, x: Pixels) -> usize {
-        if let ([whole], false) = (self.clusters.as_slice(), self.on_cells) {
+    fn closest_index_for_x(&self, x: Pixels) -> usize {
+        if let ([whole], false) = (self.clusters.as_slice(), self.cell.is_some()) {
             return whole.line.closest_index_for_x(x);
         }
         self.clusters
@@ -66,20 +69,101 @@ impl Composed {
             .map_or(self.len, |cluster| cluster.start)
     }
 
+    /// Where the text starts: at the cursor, moved back by whole cells only
+    /// as far as it takes to stay inside `grid`.
+    fn origin(&self, cursor: Point<Pixels>, grid: Bounds<Pixels>) -> Point<Pixels> {
+        let Some(cell) = self.cell else {
+            return composition_origin(cursor, self.width, grid);
+        };
+        let back = |past: Pixels, cell: Pixels| cell * (past / cell - 0.01).ceil().max(0.);
+        let mut x = cursor.x - back(cursor.x + self.width - grid.right(), cell.width);
+        if let Some(active) = self.active
+            && x < grid.left()
+        {
+            x = x.max(grid.left() - self.x_for_index(active));
+        }
+        let y = cursor.y - back(cursor.y + cell.height - grid.bottom(), cell.height);
+        point(x, y)
+    }
+
+    /// The bounds of `range` (UTF-16) where it is drawn, cut to `grid`. A
+    /// caret, or a range out of view, is a cell wide where there is room.
+    pub(super) fn bounds(
+        &self,
+        text: &str,
+        range: Range<usize>,
+        cursor: Bounds<Pixels>,
+        grid: Bounds<Pixels>,
+    ) -> Bounds<Pixels> {
+        let origin = self.origin(cursor.origin, grid);
+        let start = origin.x + self.x_for_index(byte_index(text, range.start));
+        let end = origin.x + self.x_for_index(byte_index(text, range.end));
+        let (x, width) = if self.cell.is_some() {
+            let x = start.min(grid.right() - CARET_WIDTH).max(grid.left());
+            let end = end.min(grid.right());
+            let caret = cursor.size.width.min(grid.right() - x);
+            (x, if end > x { end - x } else { caret })
+        } else {
+            let width = (end - start).max(cursor.size.width);
+            (start.min(grid.right() - width).max(grid.left()), width)
+        };
+        Bounds::new(point(x, origin.y), size(width, cursor.size.height))
+    }
+
+    /// The UTF-16 index drawn nearest to `at`, if it is on the text's row.
+    pub(super) fn index(
+        &self,
+        text: &str,
+        at: Point<Pixels>,
+        cursor: Bounds<Pixels>,
+        grid: Bounds<Pixels>,
+    ) -> Option<usize> {
+        let origin = self.origin(cursor.origin, grid);
+        if at.y < origin.y || at.y >= origin.y + cursor.size.height {
+            return None;
+        }
+        let index = self.closest_index_for_x(at.x - origin.x);
+        Some(text[..index].encode_utf16().count())
+    }
+
+    /// Paints the text over the cells it covers. A layer of its own, painted
+    /// after the frame, keeps it above the cells and the cursor. It clips to
+    /// `grid`, so text wider than a popup never paints over the pane beneath.
     pub(super) fn paint(
         &self,
-        origin: Point<Pixels>,
-        height: Pixels,
-        metrics: Option<(Pixels, Pixels)>,
-        color: Rgba,
+        painter: &TerminalPainter,
+        cursor: Point<Pixels>,
+        grid: Bounds<Pixels>,
         window: &mut Window,
-    ) -> gpui::Result<()> {
-        self.clusters.iter().try_for_each(|cluster| {
-            let at = origin + point(cluster.x, px(0.));
-            let line = &cluster.line;
-            let metrics = metrics.unwrap_or((line.ascent, line.descent));
-            Fitted::new(line, at, cluster.width, height, metrics).paint(line, color, window)
-        })
+    ) {
+        let origin = self.origin(cursor, grid);
+        let height = px(painter.cell_height);
+        let bounds = Bounds::new(origin, size(self.width, height));
+        let color = rgb(painter.theme.foreground);
+        window.with_content_mask(Some(ContentMask { bounds: grid }), |window| {
+            window.paint_layer(bounds, |window| {
+                window.paint_quad(fill(bounds, rgb(painter.theme.background)));
+                window.paint_quad(fill(
+                    Bounds::new(
+                        origin + point(px(0.), height - px(2.)),
+                        size(self.width, px(1.)),
+                    ),
+                    color,
+                ));
+                let painted = self.clusters.iter().try_for_each(|cluster| {
+                    let at = origin + point(cluster.x, px(0.));
+                    #[cfg(test)]
+                    window_tests::note(at, cluster.width);
+                    let line = &cluster.line;
+                    // On the baseline of the cells beside it.
+                    let metrics = painter.line_metrics.unwrap_or((line.ascent, line.descent));
+                    Fitted::new(line, at, cluster.width, height, metrics).paint(line, color, window)
+                });
+                if painted.is_err() {
+                    tracing::warn!(category = "glyph_paint", "IME composition paint failed");
+                }
+            });
+        });
     }
 }
 
@@ -165,7 +249,8 @@ impl TerminalPainter {
             return Composed {
                 len: text.len(),
                 width: line.width,
-                on_cells: false,
+                cell: None,
+                active: None,
                 clusters: vec![Cluster {
                     start: 0,
                     x: px(0.),
@@ -194,8 +279,53 @@ impl TerminalPainter {
             clusters,
             len: text.len(),
             width: px(cells as f32 * cell_width),
-            on_cells: true,
+            cell: Some(size(px(cell_width), px(self.cell_height))),
+            active: None,
         }
+    }
+
+    /// `compose` for the terminal's composition, which keeps the clause being
+    /// converted, or the caret, in view.
+    fn compose_input(&self, input: &Input, font: &Font, window: &Window) -> Composed {
+        Composed {
+            active: Some(input.byte(input.selected.start)),
+            ..self.compose(&input.text, font, window)
+        }
+    }
+
+    /// The bounds of `range` (UTF-16) of the composition painted by
+    /// `paint_input_composition`, for the IME; the cursor without one.
+    pub(crate) fn input_bounds(
+        &self,
+        input: &Input,
+        range: Range<usize>,
+        cursor: Bounds<Pixels>,
+        area: Bounds<Pixels>,
+        font: &Font,
+        window: &Window,
+    ) -> Bounds<Pixels> {
+        if input.text.is_empty() {
+            return cursor;
+        }
+        self.compose_input(input, font, window)
+            .bounds(&input.text, range, cursor, area)
+    }
+
+    /// The UTF-16 index of the composition drawn at `at`.
+    pub(crate) fn input_index(
+        &self,
+        input: &Input,
+        at: Point<Pixels>,
+        cursor: Bounds<Pixels>,
+        area: Bounds<Pixels>,
+        font: &Font,
+        window: &Window,
+    ) -> Option<usize> {
+        if input.text.is_empty() || !area.contains(&at) {
+            return None;
+        }
+        self.compose_input(input, font, window)
+            .index(&input.text, at, cursor, area)
     }
 
     /// Paints the terminal's composition at the input cursor, the text after
@@ -215,8 +345,10 @@ impl TerminalPainter {
         if input.text.is_empty() {
             return;
         }
-        let width = self.compose(&input.text, font, window).width;
+        let composed = self.compose_input(input, font, window);
+        let width = composed.width;
         if let Some(cell_width) = self.cell_width
+            && composed.origin(cursor.origin, area) == cursor.origin
             && cursor.left() + width < area.right()
             && let Some(row) = after_cursor(surface)
             && let Some(tail) = pushed(row, (width / px(cell_width)).round() as usize)
@@ -239,15 +371,8 @@ impl TerminalPainter {
                 );
             });
         }
-        self.paint_composition(&input.text, cursor.origin, area, font, window);
-        let at = self.composition_bounds(
-            &input.text,
-            input.selected.clone(),
-            cursor,
-            area,
-            font,
-            window,
-        );
+        composed.paint(self, cursor.origin, area, window);
+        let at = composed.bounds(&input.text, input.selected.clone(), cursor, area);
         let mark = if input.selected.is_empty() {
             Bounds::new(at.origin, size(CARET_WIDTH, at.size.height))
         } else {
@@ -263,3 +388,6 @@ impl TerminalPainter {
 #[cfg(test)]
 #[path = "composition_cells_tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "composition_window_tests.rs"]
+mod window_tests;

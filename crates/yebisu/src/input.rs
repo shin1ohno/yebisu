@@ -388,8 +388,8 @@ impl EntityInputHandler for Smoke {
         } else {
             range
         };
-        Some(t.painter.composition_bounds(
-            &t.input.composition.text,
+        Some(t.painter.input_bounds(
+            &t.input.composition,
             range,
             t.geometry.cursor(t.live.surface.as_deref()),
             t.geometry.area(t.live.surface.as_deref()),
@@ -413,8 +413,8 @@ impl EntityInputHandler for Smoke {
             return None;
         }
         let t = &self.terminal;
-        t.painter.composition_index(
-            &t.input.composition.text,
+        t.painter.input_index(
+            &t.input.composition,
             point,
             t.geometry.cursor(t.live.surface.as_deref()),
             t.geometry.area(t.live.surface.as_deref()),

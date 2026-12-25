@@ -1267,6 +1267,18 @@ shows. Use a hardware keyboard unless the row says otherwise.
       marked text stands on the cells it keeps after Return, the caret moves in
       it with the arrow keys, the text after it moves aside, and the candidate
       window stays under the clause.
+- [ ] Composition at an edge: with the cursor two columns before the right edge
+      type `にほんご` and press Space. The text moves left by whole cells and
+      covers no scrollbar, the caret stands after its last character, and Return
+      brings back what it covered. Repeat in the left pane of a split: nothing
+      shows in the right pane.
+- [ ] Long conversion: in a compact window type
+      `きょうはいいてんきなのでさんぽにいきます` and press Space. The first
+      clause, underlined, is in view with the candidate window under it; the
+      right arrow key brings each next clause into view.
+- [ ] Composition and the keyboard: with the cursor in the last row and text
+      marked, dock and undock the software keyboard, then rotate. The marked
+      text stays above the keyboard and nothing is sent.
 - [ ] #239: with the 2-Set Korean keyboard, on the hardware and on the software
       keyboard, type `F12` in ABC, switch to Korean and type `가`. Expect
       `F12가`, not `F12ㄱㅏ` or `F12ㄱ가`; note the callbacks if it fails.
