@@ -185,3 +185,86 @@ fn issue_373_a_hidden_host_a_closed_terminal_and_the_background_get_nothing(
     peer.print("t3", ASK);
     answered(&view, cx, &peer, 1);
 }
+
+/// Polls until the request printed before has had time to be answered.
+fn settle(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
+    for _ in 0..40 {
+        view.update(cx, |this, cx| this.poll_terminal(cx));
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[gpui::test]
+fn issue_373_only_a_pane_on_screen_with_nothing_over_it_is_answered(cx: &mut TestAppContext) {
+    let (view, peer, cx) = open(cx, true);
+    // Zoom draws the focused pane alone; `t3` is attached and not seen.
+    view.update(cx, |this, _| this.core_command(Command::ToggleZoom));
+    let panes = |live: &Live| live.surface.as_ref().map(|s| s.panes.len());
+    poll_until(&view, cx, "zoomed", |live| panes(live) == Some(1));
+    peer.print("t3", ASK);
+    settle(&view, cx);
+    assert_eq!(peer.received(), [], "a pane behind the zoomed one");
+    view.update(cx, |this, _| this.core_command(Command::ToggleZoom));
+    poll_until(&view, cx, "both panes", |live| panes(live) == Some(2));
+
+    view.update(cx, |this, _| this.settings_modal = true);
+    ask(&view, cx, &peer, "COVERED");
+    settle(&view, cx);
+    assert_eq!(peer.received(), [], "under a sheet");
+    view.update(cx, |this, _| this.settings_modal = false);
+    settle(&view, cx);
+    assert_eq!(peer.received(), [], "kept for later");
+    peer.print("t3", ASK);
+    answered(&view, cx, &peer, 1);
+}
+
+/// The app switcher over an iPad app, and another app before a Mac's window
+/// or that window minimised: what is copied there is not the program's.
+#[gpui::test]
+fn issue_373_an_app_that_is_not_in_use_answers_nothing(cx: &mut TestAppContext) {
+    for (on_mac, minimised) in [(false, false), (true, false), (true, true)] {
+        let (view, peer, cx) = open(cx, true);
+        view.update(cx, |this, cx| {
+            this.on_mac = on_mac;
+            this.lifecycle(AppLifecyclePhase::Inactive, cx);
+            if minimised {
+                this.lifecycle(AppLifecyclePhase::Background, cx);
+            }
+        });
+        ask(&view, cx, &peer, "IDLE");
+        settle(&view, cx);
+        assert_eq!(peer.received(), [], "mac {on_mac}, minimised {minimised}");
+        // One nobody took meanwhile is not answered on the return.
+        peer.print("t3", ASK);
+        let inbox = view.read_with(cx, |this, _| this.terminal.link.inbox.clone());
+        until("a request nobody took", || {
+            let live = inbox.lock().unwrap_or_else(|e| e.into_inner());
+            !live.clipboard_asks.is_empty()
+        });
+        view.update(cx, |this, cx| {
+            this.lifecycle(AppLifecyclePhase::Foreground, cx);
+            this.lifecycle(AppLifecyclePhase::Active, cx);
+        });
+        settle(&view, cx);
+        assert_eq!(peer.received(), [], "mac {on_mac}: answered on the return");
+        peer.print("t3", ASK);
+        answered(&view, cx, &peer, 1);
+    }
+}
+
+/// A clipboard too long to answer with is not read for every request.
+#[gpui::test]
+fn issue_373_requests_for_a_huge_clipboard_are_spaced_too(cx: &mut TestAppContext) {
+    let (view, peer, cx) = open(cx, true);
+    let huge = "x".repeat(super::MAX_TEXT_BYTES + 1);
+    cx.write_to_clipboard(ClipboardItem::new_string(huge));
+    ask(&view, cx, &peer, "HUGE");
+    settle(&view, cx);
+    assert_eq!(peer.received(), []);
+    view.read_with(cx, |this, _| {
+        assert!(
+            this.clipboard_reads.last.is_some(),
+            "the next one reads again"
+        );
+    });
+}

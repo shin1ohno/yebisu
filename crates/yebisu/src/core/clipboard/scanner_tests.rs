@@ -114,3 +114,44 @@ fn a_write_that_never_ends_holds_a_bounded_amount() {
     scanner.feed(b"\x1b]52;c;aGk=\x07", |text| found.push(text));
     assert_eq!(found, ["hi"]);
 }
+
+/// Whether a program asked for the clipboard in `pieces`, and nothing copied.
+fn asked(pieces: &[&[u8]]) -> bool {
+    let mut scanner = Scanner::default();
+    let mut asked = false;
+    for piece in pieces {
+        scanner.feed(piece, |text| panic!("copied {text:?}"));
+        asked |= scanner.take_asked();
+        assert!(!scanner.take_asked(), "one request counted twice");
+    }
+    asked
+}
+
+#[test]
+fn issue_373_a_read_is_noted_at_every_split_and_only_when_whole() {
+    for output in [
+        "ls\x1b]52;c;?\x07$ ",
+        "ls\x1b]52;pc;?\x1b\\$ ",
+        "\x1b]52;;?\x07",
+    ] {
+        let output = output.as_bytes();
+        for split in 0..=output.len() {
+            assert!(asked(&[&output[..split], &output[split..]]), "at {split}");
+        }
+    }
+    for output in [
+        "\x1b]52;p;?\x07", // the primary selection
+        "\x1b]52;s0;?\x07",
+        "\x1b]52;x;?\x07",
+        "\x1b]52;c;??\x07",
+        "\x1b]52;c;?aGk\x07",
+        "\x1b]52;c;?\x18\x07", // cancelled
+        "\x1b]52;c;?\x1b[0m\x07",
+        "\x1b]52;c;?", // never ended
+        "\x1b]52;?\x07",
+        "\x1b]53;c;?\x07",
+        "52;c;?\x07",
+    ] {
+        assert!(!asked(&[output.as_bytes()]), "{output:?}");
+    }
+}

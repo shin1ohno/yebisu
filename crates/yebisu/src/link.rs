@@ -197,6 +197,14 @@ impl Link {
         live.drop_clipboard();
         true
     }
+    /// Drops the requests for the clipboard nobody took yet, as `drop_copies`.
+    pub fn drop_asks(&self) -> bool {
+        let Ok(mut live) = self.inbox.try_lock() else {
+            return false;
+        };
+        live.clipboard_asks.clear();
+        true
+    }
     pub fn current(&self, generation: u64) -> bool {
         self.generation == generation
     }

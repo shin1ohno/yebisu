@@ -345,6 +345,7 @@ impl Smoke {
             return;
         }
         self.settle_copies();
+        self.settle_clipboard_reads();
         if let Some(mut live) = self.terminal.link.take_update() {
             self.write_copies(&mut live, cx);
             let asks = std::mem::take(&mut live.clipboard_asks);

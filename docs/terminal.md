@@ -27,8 +27,9 @@ the background is dropped on both generations (`terminal_view/copies.rs`).
 
 A program's request for the clipboard (OSC 52 `?`) gets no answer unless the user
 sets Settings > Input > Programs read the clipboard to Allow (off by default).
-Then a Herdr 2 pane of the drawn tab gets the text, at most four times a second;
-a hidden host, a closed terminal and an app in the background never do
+Then a Herdr 2 pane that is drawn gets the text, at most four times a second; a
+pane behind a zoomed one, a hidden host, a closed or covered terminal and an app
+that is inactive, minimised or in the background never do
 (`terminal_view/clipboard_reads.rs`). Herdr 1 does not pass these requests on.
 
 Uncommitted IME text is drawn on the cells it will have once committed, with

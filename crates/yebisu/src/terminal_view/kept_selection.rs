@@ -50,7 +50,7 @@ impl Smoke {
         }
     }
 
-    fn terminal_covered(&self) -> bool {
+    pub(super) fn terminal_covered(&self) -> bool {
         self.input_modal()
             || self.find.is_some()
             || self.find_handoff.paused
