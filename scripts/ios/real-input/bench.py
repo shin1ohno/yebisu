@@ -230,6 +230,10 @@ class Bench:
             seen = {"error": str(error)}
         (self.out / f"{name}.json").write_text(json.dumps(seen, ensure_ascii=False, indent=0) + "\n")
 
+    def pauses(self):
+        """How exact the time between two keys was: a pace is only what the machine made of it."""
+        return self.keys.pauses() if self.keys else "no hardware keys"
+
     def close(self):
         if self.keys:
             self.keys.close()

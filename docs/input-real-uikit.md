@@ -76,6 +76,7 @@ It makes its own Simulator and deletes it, and it starts its own SSH servers on 
 |---|---|
 | `id` | Lower-case letters, digits, dots and dashes; unique in the file |
 | `about` | One sentence for the reader; may be left out |
+| `note` | What a reader of the table has to know, shown beside the name; may be left out |
 | `language` | `en`, `fr`, `ja` (romaji), `ja-kana`, `zh-pinyin`, `zh-zhuyin`, `ko`; or a list of up to three, the first one in use at the start |
 | `surface` | What the scenario is about, for the table: `terminal`, `find`, `palette`, `search` (of the sidebar), `hosts` (Add host), `new-space`, `forward`, `rename`, `settings` |
 | `host` | `herdr2` (default) or `herdr1`. Find, popups and a focus moved from outside exist on Herdr 1 only |
@@ -109,7 +110,7 @@ The words are those of the lab (`crates/yebisu-input-lab/src/web.rs`), with real
 | `remote-focus:B` `popup` `popup-gone` | Somebody else moves the focus; a program opens a popup (Herdr 1) |
 | `output:TEXT` `report-all` | The program in A prints; it asks for every key and its release |
 | `background` `foreground` `resize` | The home screen and back; the iPad is turned |
-| `wait:MS` `settle` | Time passes; until nothing more arrives |
+| `wait:MS` `settle` | Time passes; until nothing more arrives. Between keys the pause is exact to a few ms and comes on top of what the pace leaves after a key |
 | `{"field": "find:0", "shows": "abc"}` | Looks at a field now. Fields count from 0 |
 
 A key K is a character on a key cap of the language in use (`n`, `ㅎ`, `ㄋ`; for French AZERTY `^` is the dead
