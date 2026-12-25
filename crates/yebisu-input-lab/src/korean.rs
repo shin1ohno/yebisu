@@ -79,7 +79,8 @@ impl<M: Machine> Sim<M> {
     }
 
     pub(crate) fn erase_before_caret(&mut self) -> Vec<Out> {
-        if self.app.top().is_none() && !self.waits_unmarked() {
+        let marked = !self.input.marked(&self.app).is_empty();
+        if self.app.top().is_none() && !marked && !self.waits_unmarked() {
             // The program has it, and is told to delete it.
             let cursor = self.app.cursor();
             self.expect_key("backspace", cursor, false);
@@ -111,7 +112,6 @@ impl<M: Machine> Sim<M> {
     pub(crate) fn waits_for_a_key(&self) -> bool {
         self.uikit.responder
             && self.uikit.queue.is_empty()
-            && self.app.hardware
             && self.uikit.down.is_empty()
             && self.waits_unmarked()
     }

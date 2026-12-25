@@ -112,6 +112,7 @@ impl<T: Clone + PartialEq> Core<T> {
                 self.press(stroke, may_pass, keys, &mut out)
             }
         };
+        self.pressed = false;
         self.outbox.flush(&self.world, &mut out);
         self.ask(&mut out);
         (answer, out)
@@ -158,12 +159,15 @@ impl<T: Clone + PartialEq> Core<T> {
     }
 
     /// UIKit is about to be given a printable press first, because the input
-    /// source composes. Whether it should be. `alt`: Option is down.
+    /// source composes. Whether it should be: a field for digits has nothing
+    /// to compose. `alt`: Option is down.
     pub fn ime_press<M: Keymap>(&mut self, alt: bool, keys: &mut M) -> (bool, Out<T, M::Command>) {
         let mut out = Vec::new();
         let alt_key =
             alt && self.world.options.option_is_alt && matches!(self.place, Place::Terminal(_));
+        let digits = matches!(self.place, Place::Field(id) if self.wants_digits(id));
         if alt_key
+            || digits
             || !self.place.is_text()
             || !self.native.responder
             || keys.armed()
@@ -172,6 +176,7 @@ impl<T: Clone + PartialEq> Core<T> {
         {
             return (false, out);
         }
+        self.pressed = false;
         self.await_text(None, false);
         self.ask(&mut out);
         (true, out)
