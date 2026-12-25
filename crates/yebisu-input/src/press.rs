@@ -2,7 +2,7 @@
 //! the release follow the claim, whatever opened or closed since.
 use crate::{
     core::{Age, Awaited, Core, Ending, Late, Out},
-    effect::{Answer, Effect, FieldEvent, Item, Keymap, Phase, Route, Why},
+    effect::{Answer, Effect, Item, Keymap, Phase, Route, Why},
     key::{Mods, Stroke},
     outbox::refuse,
     world::{Arrival, FieldId, Place, Slot},
@@ -753,98 +753,5 @@ impl<T: Clone + PartialEq> Core<T> {
         self.dead = dead || accent.is_some();
         self.await_text(accent, dead);
         Answer::Pass
-    }
-
-    /// A field's own keys. The same in every field.
-    fn edit<C>(&mut self, id: FieldId, stroke: &Stroke, repeat: bool, out: &mut Out<T, C>) {
-        use crate::document::Step;
-        let before = self.field(id).cloned();
-        let mods = stroke.mods;
-        let command = mods.has(Mods::COMMAND);
-        let step = if command {
-            Step::Line
-        } else if mods.has(Mods::ALT) {
-            Step::Word
-        } else {
-            Step::Char
-        };
-        let event = match stroke.key.as_str() {
-            "enter" if !repeat => Some(FieldEvent::Submit(mods.has(Mods::SHIFT))),
-            "escape" if !repeat => Some(FieldEvent::Cancel),
-            "up" => Some(FieldEvent::Up),
-            "down" => Some(FieldEvent::Down),
-            "v" if command && !repeat => Some(FieldEvent::Paste),
-            "tab" if !repeat => {
-                self.next_field(id, mods.has(Mods::SHIFT), out);
-                None
-            }
-            key => {
-                let enabled = self.world.field(id).is_some_and(|field| field.enabled);
-                let Some(document) = self.document_mut(id) else {
-                    return;
-                };
-                let extend = mods.has(Mods::SHIFT);
-                let copy = document.selected_text().map(str::to_owned);
-                let changed = match key {
-                    "left" | "right" => {
-                        document.step(key == "left", step, extend);
-                        false
-                    }
-                    "home" | "end" => {
-                        document.step(key == "home", Step::Line, extend);
-                        false
-                    }
-                    "a" if command => {
-                        document.select_all();
-                        false
-                    }
-                    "backspace" | "delete" if enabled => document.delete(key == "backspace", step),
-                    "c" | "x" if command && !repeat => {
-                        if let Some(copy) = copy {
-                            out.push(Effect::Copy(copy));
-                            key == "x" && enabled && document.delete(true, Step::Char)
-                        } else {
-                            false
-                        }
-                    }
-                    _ => false,
-                };
-                changed.then_some(FieldEvent::Changed)
-            }
-        };
-        if self.field(id) != before.as_ref() {
-            self.edited_syllable();
-        }
-        if let Some(event) = event {
-            out.push(Effect::Field(id, event));
-        }
-    }
-
-    /// Tab goes round the fields of the surface.
-    fn next_field<C>(&mut self, id: FieldId, back: bool, out: &mut Out<T, C>) {
-        let Some(layer) = self
-            .world
-            .layers
-            .iter()
-            .find(|layer| layer.fields.iter().any(|field| field.id == id))
-        else {
-            return;
-        };
-        let count = layer.fields.len();
-        let Some(at) = layer.fields.iter().position(|field| field.id == id) else {
-            return;
-        };
-        let step = if back { count - 1 } else { 1 };
-        let next = layer.fields[(at + step) % count].id;
-        let layer = layer.id;
-        if next != id {
-            self.focus.retain(|(open, _)| *open != layer);
-            self.focus.push((layer, next));
-            self.settle_place(&mut crate::effect::NoKeys, &mut Vec::new());
-            if let Some(document) = self.document_mut(next) {
-                document.select_all();
-            }
-            out.push(Effect::Field(next, FieldEvent::Changed));
-        }
     }
 }

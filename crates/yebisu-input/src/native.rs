@@ -1,16 +1,16 @@
 //! Text from UIKit: typed by the software keyboard, an input source, a dead
 //! key or dictation. A callback names neither the key nor the composition it
 //! comes from, so the core tells them apart by what it knows was pressed.
-use std::{borrow::Cow, ops::Range};
+use std::ops::Range;
 
 use crate::{
     core::{Age, Awaited, Core, Leaving, Out, Typed},
     document::Document,
-    effect::{Effect, FieldEvent, Item, Keymap, Phase, Why},
+    effect::{Effect, Item, Keymap, Phase, Why},
     key::{Mods, Stroke},
     outbox::refuse,
     syllable::ends_in_syllable,
-    world::{Accept, Arrival, FieldId, Place, Slot},
+    world::{Arrival, Place, Slot},
 };
 
 impl<T: Clone + PartialEq> Core<T> {
@@ -310,15 +310,6 @@ impl<T: Clone + PartialEq> Core<T> {
         }
     }
 
-    /// The clipboard's text, for the field that asked with `FieldEvent::Paste`.
-    pub fn paste_text<C>(&mut self, id: FieldId, text: &str) -> Out<T, C> {
-        let mut out = Vec::new();
-        self.edited_syllable();
-        self.insert_in_field(id, None, text, &mut out);
-        self.ask(&mut out);
-        out
-    }
-
     /// A latch or a prefix waits for a key, and this letter is it: an input
     /// source must not take it for a word.
     fn takes_as_key<M: Keymap>(
@@ -513,94 +504,6 @@ impl<T: Clone + PartialEq> Core<T> {
         if options.report_all {
             self.send(to, Item::Key(stroke, Phase::Release), true, out);
         }
-    }
-
-    pub(crate) fn insert_in_field<C>(
-        &mut self,
-        id: FieldId,
-        range: Option<Range<usize>>,
-        text: &str,
-        out: &mut Out<T, C>,
-    ) {
-        let digits: String;
-        let text = match self.world.field(id) {
-            None => {
-                refuse(Why::FieldClosed, out);
-                return;
-            }
-            Some(field) if field.accept == Accept::Digits => {
-                let half = self.as_taken(id, text);
-                digits = half.chars().filter(char::is_ascii_digit).collect();
-                if digits.trim() != half.trim() {
-                    refuse(Why::FieldRefused, out);
-                }
-                &digits
-            }
-            Some(_) => text,
-        };
-        if text.is_empty() && range.is_none() {
-            return;
-        }
-        if !self.takes(id, text) {
-            refuse(Why::FieldRefused, out);
-            return;
-        }
-        if let Some(document) = self.document_mut(id) {
-            document.insert(range, text);
-            out.push(Effect::Field(id, FieldEvent::Changed));
-        }
-    }
-
-    /// Composed text takes the place of the marked text. One the field cannot
-    /// hold is refused, and the composition is over all the same.
-    pub(crate) fn commit_in_field<C>(&mut self, id: FieldId, text: &str, out: &mut Out<T, C>) {
-        let text = &*self.as_taken(id, text);
-        let marked = self.field(id).map_or(0, |doc| doc.marked_text().len());
-        let fits = self.fits(id, marked, text);
-        if let Some(document) = self.document_mut(id) {
-            if fits {
-                document.insert(None, text);
-            } else {
-                document.cancel();
-            }
-            out.push(Effect::Field(id, FieldEvent::Changed));
-        }
-        if !fits {
-            refuse(Why::FieldRefused, out);
-        }
-    }
-
-    pub(crate) fn wants_digits(&self, id: FieldId) -> bool {
-        let field = self.world.field(id);
-        field.is_some_and(|field| field.accept == Accept::Digits)
-    }
-
-    /// `text` as the field takes it. What is marked stays as UIKit has it.
-    fn as_taken<'t>(&self, id: FieldId, text: &'t str) -> Cow<'t, str> {
-        if self.wants_digits(id) {
-            half_width(text).into()
-        } else {
-            text.into()
-        }
-    }
-
-    /// Whether the field takes `text` over its selection.
-    fn takes(&self, id: FieldId, text: &str) -> bool {
-        let selected = self.field(id).and_then(Document::selected_text);
-        self.fits(id, selected.map_or(0, str::len), text)
-    }
-
-    /// Whether the field takes `text` in place of `replaced` bytes.
-    fn fits(&self, id: FieldId, replaced: usize, text: &str) -> bool {
-        let (Some(field), Some(document)) = (self.world.field(id), self.field(id)) else {
-            return false;
-        };
-        field.enabled
-            && document.text().len() - replaced + text.len() <= field.limit
-            && match field.accept {
-                Accept::Line => !text.chars().any(char::is_control),
-                Accept::Digits => text.chars().all(|char| char.is_ascii_digit()),
-            }
     }
 
     /// UIKit goes on with the composition here for a press that was made in
@@ -799,17 +702,6 @@ impl<T: Clone + PartialEq> Core<T> {
     fn without_prefix(&self, text: &str) -> String {
         text.strip_prefix(&self.prefix).unwrap_or(text).into()
     }
-}
-
-/// An East Asian input source types the digits of a port as wide ones.
-fn half_width(text: &str) -> String {
-    let half = |char: char| match char {
-        '\u{ff10}'..='\u{ff19}' => char::from_digit(u32::from(char) - 0xff10, 10),
-        _ => None,
-    };
-    text.chars()
-        .map(|char| half(char).unwrap_or(char))
-        .collect()
 }
 
 /// Whether a Delete makes `new` of the composition `old`. A letter can make

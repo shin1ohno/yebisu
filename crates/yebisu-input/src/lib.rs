@@ -12,6 +12,7 @@ pub mod core;
 pub mod document;
 pub mod effect;
 mod error;
+mod field;
 pub mod key;
 mod native;
 mod outbox;

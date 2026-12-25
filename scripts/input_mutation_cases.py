@@ -3,6 +3,7 @@ from dataclasses import dataclass
 
 CORE = "crates/yebisu-input/src/core.rs"
 NATIVE = "crates/yebisu-input/src/native.rs"
+FIELD_RS = "crates/yebisu-input/src/field.rs"
 OUTBOX = "crates/yebisu-input/src/outbox.rs"
 PRESS = "crates/yebisu-input/src/press.rs"
 WORLD = "crates/yebisu-input/src/world.rs"
