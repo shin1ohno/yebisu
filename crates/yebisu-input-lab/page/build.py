@@ -32,13 +32,15 @@ FAMILIES = {
            'Accent': 'アクセント'},
     '画面で打つ': {'Soft': '画面のキーボード', 'Band': '補助キー列'},
     '画面と貼り付け': {'Responder': '受け手の交代', 'Paste': '貼り付け', 'Menu': 'メニュー',
-                'Filled': '文字の入った欄', 'Job': '作業中の欄'},
+                'Filled': 'はじめから文字のある欄', 'Job': 'ホストの確認中の欄'},
     '端末と接続': {'Switch': 'タブ切替', 'Host': 'ホストの都合', 'Connection': '切断・背面'},
 }
 GROUPS = {group: name for family in FAMILIES.values() for group, name in family.items()}
 # On a Mac the lab has no software keyboard, so a search with these finds
 # nothing of its own (choices.rs).
 NOT_ON_A_MAC = {'Soft', 'Band'}
+# A search composes in one language (sweep.rs).
+LANGUAGES = {'Compose', 'Pinyin', 'Zhuyin'}
 SURFACES = {'find': '検索', 'palette': 'コマンド', 'search': 'サイドバー検索', 'hosts': 'ホスト追加', 'forward': 'ポート転送',
             'new-space': '新しいスペース', 'rename': '名前の変更', 'settings': '設定'}
 KINDS = {
@@ -62,7 +64,7 @@ KINDS = {
     'key-alt-dead': 'Alt として使うアクセントのキー',
     'key-arrow': '矢印キー',
     'key-comma': 'コンマ',
-    'key-command': '⌘+文字',
+    'key-command': 'Ctrl として使う ⌘+文字',
     'key-control': 'Ctrl+文字',
     'key-delete': '削除キー',
     'key-escape': 'Escape',
@@ -127,6 +129,34 @@ def between(text, start, end):
     return rest.partition(end)[0]
 
 
+def rules():
+    """What `sweep` leaves out and adds, from its source: the surfaces that can
+    open with text or do a job, and the triples that go with the pairs."""
+    app, sweep = (LAB / 'src/app.rs').read_text(), (LAB / 'src/bin/sweep.rs').read_text()
+    named = dict(re.findall(r'Self::(\w+) => "([a-z-]+)"', between(app, 'pub const fn name(self)', '\n    }')))
+    only = {
+        group: {named[surface] for surface in re.findall(r'Self::(\w+)', between(app, function, '\n    }'))}
+        for group, function in (('Filled', 'pub const fn opens_with('), ('Job', 'pub const fn has_a_job('))
+    }
+    triples = re.findall(r'\[((?:Group::\w+(?:, )?){3})\]', between(sweep, 'const TRIPLES', '];'))
+    if not all(only.values()) or not triples:
+        raise PageError('sweep.rs or app.rs no longer says which searches there are')
+    return only, [tuple(re.findall(r'Group::(\w+)', triple)) for triple in triples]
+
+
+def searches(groups, sizes, mac):
+    """The keys of all records that `sweep` makes of these groups."""
+    only, triples = rules()
+    picks = [picked for size in sizes if size != 3 for picked in combinations(groups, size)]
+    picks += [triple for triple in triples if {2, 3} & set(sizes) and set(triple) <= set(groups)]
+    return [
+        (surface, frozenset(picked), *window)
+        for surface in SURFACES for picked in picks
+        if len(LANGUAGES & set(picked)) < 2 and all(surface in only.get(group, SURFACES) for group in picked)
+        for window in windows(picked, mac)
+    ]
+
+
 def of_the_lab():
     """The kinds, groups and surfaces that the lab knows, from its source."""
     source = {name: (LAB / 'src' / f'{name}.rs').read_text() for name in ('step', 'explore', 'app')}
@@ -169,18 +199,14 @@ def load(paths):
     return records
 
 
-def faults(one):
-    return sum(one['faults'].values())
-
-
 def cell(wanted, records):
     """What came of the searches `wanted`. One that did not run, or that
     stopped at its limit, leaves the cell open."""
     here = [records[one] for one in wanted if one in records]
     closed = sum(one['closed'] for one in here)
-    found = sum(map(faults, here))
-    state = 'none' if not here else 'faults' if found else 'closed' if closed == len(wanted) else 'open'
-    return {'state': state, 'states': sum(one['states'] for one in here), 'closed': closed, 'of': len(wanted), 'faults': found}
+    faulty = sum(bool(one['faults']) for one in here)
+    state = 'closed' if not wanted else 'none' if not here else 'faults' if faulty else 'closed' if closed == len(wanted) else 'open'
+    return {'state': state, 'states': sum(one['states'] for one in here), 'closed': closed, 'of': len(wanted), 'faulty': faulty}
 
 
 def group_line(group, wanted, records):
@@ -196,10 +222,7 @@ def atlas(name, records, mac=False):
     are not whole."""
     groups = [group for group in GROUPS if not (mac and group in NOT_ON_A_MAC)]
     sizes = sorted({len(one['groups']) for one in records.values()})
-    wanted = [
-        (surface, frozenset(picked), *window)
-        for surface in SURFACES for size in sizes for picked in combinations(groups, size) for window in windows(picked, mac)
-    ]
+    wanted = searches(groups, sizes, mac)
     records = {one: record for one, record in records.items() if set(record['groups']) <= set(groups)}
     if strange := records.keys() - set(wanted):
         raise PageError(f'{name}: {len(strange)} records that `sweep` does not make, such as {sorted(map(str, strange))[0]}')
@@ -211,23 +234,21 @@ def atlas(name, records, mac=False):
     details = [group_line(group, wanted, records) for group in groups]
     ran = list(records.values())
     closed = sum(one['closed'] for one in ran)
+    faulty = sum(bool(one['faults']) for one in ran)
     stopped, missing = len(ran) - closed, len(wanted) - len(ran)
-    found = sum(map(faults, ran))
-    more = '出来事の種類を 1 つずつ加え' if sizes == [1] else f'出来事の種類を {"・".join(map(str, sizes))} つずつ組み合わせ'
-    lead = (f'画面 8 種類それぞれについて、{more}、起こり得る順番を機械がたどります。'
-            f'新しいコアでは {len(ran):,} 通りの探索で延べ {sum(one["states"] for one in ran):,} の状態、{sum(one["steps"] for one in ran):,} の出来事を試しました。'
-            f'文字が消える・二重になる・別の場所に届く・打てなくなるなどの違反が起きた状態は {found:,} 件です。')
+    lead = f'新しいコアを {len(ran):,} 通りの探索で調べ、延べ {sum(one["states"] for one in ran):,} の状態を見ました。'
+    lead += (f'文字が消える・二重になる・別の場所に届く・打てなくなるなどの違反は、{faulty:,} 通りで見つかっています。' if faulty
+             else '文字が消える・二重になる・別の場所に届く・打てなくなるなどの違反は、見つかっていません。')
     # The search of the workflow combines more; without it this is a part.
     few = max(sizes, default=0) < json.loads(PLAN.read_text())['size']
     if stopped or missing or few:
-        lead += 'この地図はまだ全体の一部です。'
-        lead += '2 種類以上を組み合わせた順番は、まだ含めていません。' if few else ''
-        lead += f'すべての順番を試し終えた探索は {closed:,} 通りです。'
+        lead += f'この地図はまだ全体の一部です。すべての順番を試し終えたのは {closed:,} 通りです。'
         lead += f'{stopped:,} 通りは上限で止まりました。' if stopped else ''
         lead += f'{missing:,} 通りはまだ動かしていません。' if missing else ''
+        lead += '2 種類の出来事を組み合わせた順番は、まだ含めていません。' if few else ''
     else:
         lead += 'どの探索も、新しい状態が出なくなるまで、すべての順番を試し終えました。'
-    summary = f'{name}: {len(ran)} of {len(wanted)} searches, {closed} closed, {found} faults'
+    summary = f'{name}: {len(ran)} of {len(wanted)} searches, {closed} closed, {faulty} faulty'
     return {
         'name': name, 'lead': lead, 'families': list(families), 'rows': rows,
         'whole': [one['name'] for one in details if one['state'] == 'closed'],
@@ -236,15 +257,15 @@ def atlas(name, records, mac=False):
 
 
 def against_old(records):
-    """The port of 2c5fd08 does not take syllables back, so its Korean says
-    nothing."""
+    """2c5fd08 types Korean by taking syllables back, and the record calls what
+    comes again doubled. So its Korean says nothing."""
     ran = [one for one in records.values() if 'Korean' not in one['groups']]
     faulty = sum(1 for one in ran if one['faults'])
     return f'同じ検査を今の版の写しにかけると、韓国語を除く {len(ran)} 通りの探索のうち {faulty} 通りで違反が出ます。'
 
 
 LAYERS = {'core': '入力コア', 'app': 'アプリのつなぎ目', 'none': '製品の不具合ではない'}
-STATUS = {'to be put back': '検査を準備中', 'waits for the port': '移植のあとで検査'}
+STATUS = {'to be put back': '検査を準備中', 'waits for the port': '移植のあとで検査', 'pinned': '部品の側で直り、その版に固定'}
 
 
 NONE = '対象外(製品の不具合ではない)'
@@ -261,7 +282,7 @@ def fix(record):
     elif done:
         now = '戻すと検査が気づく'
     elif caught:
-        now = 'コアの分は戻すと検査が気づく。アプリの分は移植のあと'
+        now = 'コアの分は戻すと検査が気づく。アプリの分は' + STATUS.get(next(part['status'] for part in parts if part not in caught), '検査を準備中')
     else:
         now = STATUS.get(next(part['status'] for part in parts if not part['status'].startswith('caught')), '検査を準備中')
     row = {'id': record['id'], 'sha': record['sha'], 'title': record['ja'], 'symptom': record['symptom'], 'done': done,
@@ -323,6 +344,12 @@ def filled(value, facts):
     return {name: filled(one, facts) for name, one in value.items()} if isinstance(value, dict) else value
 
 
+def session(told):
+    """The owner's session. It is open once `state` no longer begins with
+    "not yet"."""
+    return {**told, 'open': not told['state'].startswith('まだ'), 'minutes': sum(step['minutes'] for step in told['steps'])}
+
+
 def page(new, old, mac=None):
     """What data.js holds, and a line for each map."""
     if problems := unnamed(of_the_lab(), [*new.values(), *old.values(), *(mac or {}).values()]):
@@ -337,10 +364,9 @@ def page(new, old, mac=None):
         **compared(COMPARED.read_text()),
         **table['rows'][-1],
         'commit': unseen['commit'],
-        'caught': sum(row['done'] and row['now'] != NONE for row in listed),
-        'partly': sum('コアの分は' in row['now'] for row in listed),
-        'core_caught': sum(part['status'].startswith('caught') for part in parts),
-        'app_waiting': sum(part['status'] == 'waits for the port' for part in parts),
+        'put_back': sum(part['status'] != 'pinned' for part in parts),
+        'caught': sum(part['status'].startswith('caught') for part in parts),
+        'pinned': sum(part['status'] == 'pinned' for part in parts),
     }
     status = json.loads((HERE / 'status.json').read_text())
     if 'new_stall' in facts and 'old_stall' in facts:
@@ -348,22 +374,20 @@ def page(new, old, mac=None):
     del status['sealed_stall']
     status = filled(status, facts)
     maps = [atlas('iPad', new), *([atlas('Mac(想定)', mac, mac=True)] if mac else [])]
-    kinds = {}
-    for record in [*new.values(), *(mac or {}).values()]:
-        for kind, count in record['kinds'].items():
-            kinds[kind] = kinds.get(kind, 0) + count
+    kinds = {kind for record in [*new.values(), *(mac or {}).values()] for kind in record['kinds']}
     return {
         'surfaces': SURFACES,
         'timing': status['timing'],
         'presets': json.loads((HERE / 'presets.json').read_text()),
         'asks': status['asks'],
+        'session': session(json.loads((HERE / 'session.json').read_text())),
         'changes': status['changes'],
         'map': {
             'timings': [one for one, _ in maps],
             'note': status['map_note'] + against_old(old),
-            'kinds': [[KINDS[kind], count] for kind, count in sorted(kinds.items(), key=lambda item: -item[1])],
+            'kinds': [name for kind, name in KINDS.items() if kind in kinds],
         },
-        'fixes': {'lead': status['fixes_lead'], 'symptoms': SYMPTOMS, 'list': listed},
+        'fixes': {'lead': status['fixes_lead'], 'note': status['fixes_note'], 'symptoms': SYMPTOMS, 'list': listed},
         'sealed': {'lead': status['sealed_lead'], 'note': status['sealed_note'], **table},
         'progress': status['progress'],
         'stamp': status['stamp'],

@@ -10,7 +10,7 @@ use crate::{
     legacy::Legacy,
     machine::Machine,
     sim::{Event, Sim},
-    step::{Key, Reset, Source, Step},
+    step::{Key, Reset, Source, Step, Tongue},
     uikit::{Job, Route, Timing},
 };
 
@@ -206,11 +206,13 @@ fn spot(spot: Option<Spot>) -> Value {
 /// What a step types.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Typed {
+    /// The language to compose in from now on.
+    pub tongue: Option<Tongue>,
     /// The page gives every letter a code of its own, so that no two are taken
     /// for each other.
     pub char: Option<char>,
-    /// The input source does not compose it: a digit, a sign or the space in
-    /// Korean, a space with nothing marked.
+    /// The input source does not compose it: a digit or a sign in Korean, a
+    /// space on the software keyboard.
     pub itself: bool,
 }
 
@@ -224,9 +226,12 @@ pub struct Side<M> {
 }
 
 impl<M: Machine> Side<M> {
-    pub fn new(hardware: bool, timing: Timing, flows: bool) -> Self {
+    /// `filled`: fields open with the text they hold in the app, such as the
+    /// name to change. The port of 2c5fd08 leaves them empty.
+    pub fn new(hardware: bool, timing: Timing, flows: bool, filled: bool) -> Self {
         let app = App {
             hardware,
+            filled,
             ..App::default()
         };
         Self {
@@ -258,6 +263,11 @@ impl<M: Machine> Side<M> {
             self.sim.next = None;
             if typed.itself {
                 self.sim.uikit.source = source;
+            }
+            if let Some(tongue) = typed.tongue
+                && self.sim.uikit.marked.is_empty()
+            {
+                self.sim.app.tongue = tongue;
             }
             if self.flows {
                 self.settle(&mut log);
@@ -441,13 +451,21 @@ impl<M: Machine> Side<M> {
     fn take(&mut self, step: Step, log: &mut Vec<Value>) {
         let sim = &self.sim;
         let uikit = &sim.uikit;
-        let cursor = spot(sim.app.cursor());
+        // Behind a shortcut that waits it is the place that leads to.
+        let cursor = spot(sim.place_to_be());
         let accent = uikit.dead || uikit.accent.is_some() || sim.accent_open();
+        // Deletes on their way take the last of the composition: a key behind
+        // them is no longer for it.
+        let emptied = uikit.source == Source::Composing
+            && !uikit.marked.is_empty()
+            && sim.composition_left(sim.place_to_be()).is_empty();
         let composing = !sim.accent_open()
+            && !emptied
             && (!uikit.marked.is_empty()
                 || !sim.input.marked(&sim.app).is_empty()
                 || (uikit.source == Source::Composing && uikit.types()));
         let syllable = sim.has_syllable() || !sim.input.waiting().is_empty();
+        let here = uikit.dead && sim.ghost.accent_at(sim.place_to_be());
         let events: Vec<Value> = self
             .sim
             .apply(step)
@@ -473,7 +491,11 @@ impl<M: Machine> Side<M> {
             "composing": composing,
             "syllable": syllable,
             "accent": accent,
+            "accent_here": here,
             "events": events,
+            // The syllables UIKit works on, by their letters: one character
+            // each for the program.
+            "word": self.sim.uikit.word.iter().chain([&self.sim.uikit.open]).collect::<Vec<_>>(),
         }));
     }
 
@@ -533,8 +555,11 @@ impl<M: Machine> Side<M> {
             // text.
             "syllable": sim.input.waiting(),
             // The accent of a dead key, drawn there as well.
-            "accent": sim.input.accent_waits(),
-            "accented": uikit.dead || sim.accent_open(),
+            "accent": sim.input.accent_waits() && sim.ghost.accent_at(sim.app.cursor()),
+            "accented": uikit.dead
+                || uikit.accent.is_some()
+                || uikit.queue.iter().any(|job| matches!(job, Job::Accent(_)))
+                || sim.accent_open(),
             "takes_accent": self.takes_accent(),
             "held": sim.input.holds(),
             "uikit": {
@@ -588,9 +613,10 @@ impl Session {
         };
         let hardware = flag("hardware", true);
         let flows = flag("flows", true);
+        let filled = flag("filled", false);
         Self {
-            fresh: Side::new(hardware, timing, flows),
-            legacy: Side::new(hardware, timing, flows),
+            fresh: Side::new(hardware, timing, flows, filled),
+            legacy: Side::new(hardware, timing, flows, filled),
         }
     }
 
@@ -610,6 +636,12 @@ impl Session {
                 .as_str()
                 .and_then(|text| text.chars().next()),
             itself: request["itself"] == true,
+            tongue: match request["tongue"].as_str() {
+                Some("ja") => Some(Tongue::Japanese),
+                Some("zh") => Some(Tongue::Pinyin),
+                Some("zhuyin") => Some(Tongue::Zhuyin),
+                _ => None,
+            },
         };
         let name = request["step"].as_str();
         if name == Some("rest") {

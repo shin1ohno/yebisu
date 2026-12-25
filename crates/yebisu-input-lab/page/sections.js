@@ -7,7 +7,6 @@ const element = (name, className, text) => {
   if (text !== undefined) made.textContent = text;
   return made;
 };
-const number = (count) => count.toLocaleString('ja-JP');
 const short = new Intl.NumberFormat('ja-JP', {notation: 'compact', maximumFractionDigits: 1});
 
 $('bench-note').textContent = DATA.timing.about;
@@ -22,18 +21,21 @@ for (const ask of DATA.asks) {
   if (ask.points) item.append(list('ol', ask.points), ask.more);
   $('asks').append(item);
 }
-$('changes').append(element('h2', '', DATA.changes.title), element('p', '', DATA.changes.lead), list('ol', DATA.changes.points));
+$('changes-lead').textContent = DATA.changes.lead;
+$('changes-count').textContent = `変わる点の一覧(${DATA.changes.points.length} 点)`;
+$('changes-points').append(...DATA.changes.points.map((point) => element('li', '', point)));
 
 // What came of the searches behind one cell.
 const CELL = {
-  faults: (cell) => ['hit', `違反 ${number(cell.faults)}`], none: () => ['', 'まだ'], closed: () => ['ok', '全部'],
+  faults: (cell) => ['hit', `違反 ${cell.faulty}/${cell.of}`], none: () => ['', 'まだ'], closed: () => ['ok', '全部'],
   open: (cell) => ['open', `途中 ${cell.closed}/${cell.of}`],
 };
 for (const map of DATA.map.timings) {
   // The first map is the iPad's; another one is folded.
   const more = map !== DATA.map.timings[0];
   const part = element(more ? 'details' : 'div', 'map');
-  part.append(element(more ? 'summary' : 'h3', '', map.name), element('p', '', map.lead));
+  part.append(element(more ? 'summary' : 'h4', '', map.name));
+  if (more) part.append(element('p', '', map.lead));
   const table = element('table', 'grid');
   const head = element('tr');
   head.append(element('th', 'name', '開いている画面'));
@@ -69,11 +71,8 @@ for (const map of DATA.map.timings) {
   $('maps').append(part);
 }
 $('map-note').textContent = DATA.map.note;
-for (const [name, count] of DATA.map.kinds) {
-  const item = element('li', '', `${name} `);
-  item.append(element('b', '', number(count)));
-  $('kinds').append(item);
-}
+$('map-lead').textContent = DATA.map.timings[0].lead;
+$('map-kinds').textContent = `試す出来事は ${DATA.map.kinds.length} 種類です：${DATA.map.kinds.join('、')}`;
 
 {
   const {lead, note, columns, rows} = DATA.sealed;
@@ -91,6 +90,7 @@ for (const [name, count] of DATA.map.kinds) {
 }
 
 $('fixes-lead').textContent = DATA.fixes.lead;
+$('fixes-note').textContent = DATA.fixes.note;
 let filter = 'all';
 const drawFixes = () => {
   const body = $('fix-table').tBodies[0];
@@ -125,6 +125,8 @@ for (const [key, name] of [['all', 'すべて'], ...Object.entries(DATA.fixes.sy
   $('fix-filter').append(button);
 }
 drawFixes();
-for (const step of DATA.progress) $('progress').append(element('li', step.state, step.text));
+const LOOKS = {now: 'いま：', '': '次：', done: ''};
+for (const step of DATA.progress) $(step.state === 'done' ? 'progress-done' : 'progress').append(element('li', step.state, LOOKS[step.state] + step.text));
+$('done-count').textContent = `済んだこと(${$('progress-done').children.length} 件)`;
 $('stamp').textContent = DATA.stamp;
 }
