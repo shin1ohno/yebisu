@@ -2,7 +2,7 @@
 use super::support::{Desk, press_keys, terminal};
 use crate::{
     app::Smoke,
-    input_port::world::field::{HOST, SMOKE},
+    input_port::world::field::{HOST, HOST_NAME, SMOKE},
     setup::Reply,
     shell::add_host::SheetMode,
 };
@@ -124,16 +124,55 @@ fn a_host_that_loads_late_changes_only_its_own_field(cx: &mut TestAppContext) {
     let (_, wire) = std::sync::mpsc::channel();
     let mut desk = Desk { view, cx, wire };
     let loaded = |host: &str| Ok(Reply::Loaded(host.into(), "pin".into()));
-    desk.update(|this, _, _| {
-        this.apply_setup_result(loaded("user@saved"));
+    desk.update(|this, _, cx| {
+        this.apply_setup_result(loaded("user@saved"), cx);
         this.smoke_mode = true;
     });
     desk.update(|this, window, cx| this.focus_field(SMOKE, window, cx));
     desk.insert("typed");
-    desk.update(|this, _, _| this.apply_setup_result(loaded("user@late")));
+    desk.update(|this, _, cx| this.apply_setup_result(loaded("user@late"), cx));
     let smoke = desk.update(|this, _, _| this.field_text(SMOKE).map(str::to_owned));
     assert_eq!(smoke.as_deref(), Some("typed"));
     assert_eq!(host(&mut desk), "user@late");
+}
+
+/// The input source can still have what it typed into a text that the app
+/// replaced, as with the button that empties the search. UIKit is told at
+/// once, and what is typed from then on counts.
+#[gpui::test]
+fn typing_goes_on_after_the_app_replaced_the_text(cx: &mut TestAppContext) {
+    let mut desk = add_host(cx);
+    desk.insert("ab");
+    desk.update(|this, _, cx| this.set_host_text("", cx));
+    desk.cx.run_until_parked();
+    desk.insert("x");
+    assert_eq!(host(&mut desk), "x");
+}
+
+/// Until the block ran UIKit has the document of the field that was left. Its
+/// candidates go to the cursor that is drawn.
+#[gpui::test]
+fn candidates_follow_the_cursor_to_the_next_field(cx: &mut TestAppContext) {
+    let mut desk = add_host(cx);
+    desk.mark("ほ");
+    desk.uikit_holds("ほ");
+    desk.update(|this, window, cx| {
+        let at = |this: &mut Smoke, window: &mut gpui::Window, cx: &mut gpui::Context<Smoke>| {
+            this.bounds_for_range(0..1, gpui::Bounds::default(), window, cx)
+        };
+        let host = at(this, window, cx);
+        assert!(host.is_some());
+        this.focus_field(HOST_NAME, window, cx);
+        assert_eq!(this.marked_text_range(window, cx), Some(0..1), "too late");
+        let name = at(this, window, cx);
+        let caret = this
+            .input_port
+            .painted
+            .get(&HOST_NAME)
+            .map(|field| field.caret());
+        assert!(name.is_some() && name == caret && name != host, "{name:?}");
+    });
+    assert_eq!(host(&mut desk), "ほ");
 }
 
 /// An accent is drawn in the field at the caret, and is no part of its text.
@@ -156,7 +195,7 @@ fn an_accent_is_drawn_at_the_caret_of_its_field(cx: &mut TestAppContext) {
     desk.insert("cafs");
     let plain = caret_after(&mut desk, 4);
     desk.press("left");
-    desk.accent("'", "´");
+    desk.dead_key("´");
     assert_eq!(drawn(&mut desk).as_deref(), Some("caf´s"));
     assert_eq!(host(&mut desk), "cafs");
     assert_eq!(
@@ -170,7 +209,7 @@ fn an_accent_is_drawn_at_the_caret_of_its_field(cx: &mut TestAppContext) {
     desk.press_with_text("e", "é");
     assert_eq!(host(&mut desk), "cafés");
     assert_eq!(drawn(&mut desk).as_deref(), Some("cafés"));
-    desk.accent("'", "´");
+    desk.dead_key("´");
     // The field keeps it when it loses the cursor to a key.
     press_keys(&desk.view, desk.cx, "cmd-, escape");
     assert_eq!(host(&mut desk), "café´s");

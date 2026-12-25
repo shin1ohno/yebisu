@@ -83,7 +83,7 @@ impl Smoke {
                 return;
             };
             let _ = context.update(|_, cx| {
-                let _ = weak.update(cx, |this, _| this.p13_select_all());
+                let _ = weak.update(cx, |this, cx| this.p13_select_all(cx));
             });
             client.mark("P13-fresh");
             client.insert("P13-fresh");

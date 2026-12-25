@@ -127,7 +127,8 @@ impl Smoke {
         if let Some(range) = at
             && !port.core.composing()
         {
-            port.core.select(range);
+            let effects = port.core.select_in(id, range);
+            self.carry_out(effects, Some(window), cx);
         }
         cx.notify();
     }
@@ -152,7 +153,8 @@ impl Smoke {
             Some(port.drag_from.min(at)..port.drag_from.max(at))
         });
         if let Some(range) = range {
-            port.core.select(range);
+            let effects = port.core.select_in(id, range);
+            self.carry_out(effects, None, cx);
             cx.notify();
         }
     }

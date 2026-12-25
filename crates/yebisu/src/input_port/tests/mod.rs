@@ -7,6 +7,7 @@ mod gaps;
 mod keys;
 mod lab;
 mod native;
+mod past;
 mod recovery;
 pub(crate) mod support;
 mod switches;

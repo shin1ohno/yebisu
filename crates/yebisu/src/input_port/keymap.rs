@@ -8,7 +8,7 @@ use crate::{
 };
 use gpui::Keystroke;
 use std::sync::LazyLock;
-use yebisu_input::{Core, Keymap, Route, Stroke, Where};
+use yebisu_input::{Keymap, Recorder, Route, Stroke, Where};
 
 /// What a shortcut asks the app for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -182,7 +182,7 @@ impl Smoke {
     /// Runs `run` on the core with the shortcuts of this moment.
     pub(super) fn with_core<R>(
         &mut self,
-        run: impl FnOnce(&mut Core<crate::input_target::Target>, &mut Keys<'_>) -> R,
+        run: impl FnOnce(&mut Recorder<crate::input_target::Target>, &mut Keys<'_>) -> R,
     ) -> R {
         let mut keys = Keys {
             top: self.top_surface(),

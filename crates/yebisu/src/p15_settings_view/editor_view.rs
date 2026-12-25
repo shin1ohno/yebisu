@@ -36,7 +36,7 @@ impl Smoke {
         }
         // After another host or connection the field can still be there.
         let path = self.host_entry_path().to_owned();
-        self.set_field_text(field::SETTINGS_PATH, &path);
+        self.set_field_text(field::SETTINGS_PATH, &path, cx);
         cx.notify();
     }
 
@@ -149,7 +149,7 @@ impl Smoke {
                 && !self.host_entry_marked()
             {
                 let path = draft.path.clone();
-                self.set_field_text(field::SETTINGS_PATH, &path);
+                self.set_field_text(field::SETTINGS_PATH, &path, cx);
             }
             if let Some(identity) = self.host_entry.ready_read.take() {
                 self.dispatch_host_entry_read(identity);

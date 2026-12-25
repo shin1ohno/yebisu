@@ -1,7 +1,7 @@
 //! What a field takes of a text, and what it has when it refuses one.
 use yebisu_input::{
     Accept, Core, Document, Effect, Field, FieldEvent, FieldId, Layer, LayerId, Mods, Native,
-    NoKeys, Stroke, Why, World,
+    NoKeys, Recorder, Stroke, Why, World,
 };
 
 const FIELD: FieldId = FieldId(1);
@@ -251,4 +251,32 @@ fn keys_work_on_whole_characters_and_words() {
     key(&mut core, "left", Mods::ALT);
     key(&mut core, "backspace", Mods::ALT);
     assert_eq!(text(&core), "を始");
+}
+
+/// The app replaces a text that UIKit typed into, and says so with `sync`,
+/// though nothing else changed. What is typed next counts, and the trace has
+/// the call that asked for the block.
+#[test]
+fn a_field_listens_again_after_the_app_replaced_its_text() {
+    let mut core = Recorder::<u8>::default();
+    let world = World {
+        layers: vec![Layer::with_field(LayerId(1), Field::line(FIELD, 64))],
+        ..World::default()
+    };
+    core.sync(world.clone(), &mut NoKeys);
+    core.observe::<()>(Native {
+        responder: true,
+        keys_down: 0,
+    });
+    core.insert(None, "old", &mut NoKeys);
+    core.set_text(FIELD, "");
+    assert_eq!(core.sync(world.clone(), &mut NoKeys), [Effect::AskQuiet]);
+    assert_eq!(core.sync(world, &mut NoKeys), [], "once");
+    assert!(core.drains());
+    core.quiet(&mut NoKeys);
+    core.tells();
+    core.insert(None, "new", &mut NoKeys);
+    assert_eq!(text(&core), "new");
+    let record = core.trace().record().to_string();
+    assert_eq!(record.matches("shown").count(), 2, "{record}");
 }

@@ -113,6 +113,11 @@ pub struct Core<T> {
     /// Text that UIKit still has marked and that is over here: a letter that a
     /// latch took, or on a Mac a composition that a Control chord ended.
     pub(crate) over: String,
+    /// A key typed the text that came last, and no touch.
+    pub(crate) typed: bool,
+    /// The composition that ended last, if keys typed it and none came since.
+    /// UIKit can mark it once more as its candidates come (F78).
+    pub(crate) done: String,
     /// UIKit ended the composition while a key waited that can be meant for
     /// it. It is still marked here.
     pub(crate) ended: bool,
@@ -173,6 +178,8 @@ impl<T> Default for Core<T> {
             busy: false,
             stale: false,
             over: String::new(),
+            typed: false,
+            done: String::new(),
             ended: false,
             rest: String::new(),
             given: String::new(),
@@ -203,6 +210,8 @@ impl<T: Clone + PartialEq> Core<T> {
     pub fn sync<M: Keymap>(&mut self, world: World<T>, keys: &mut M) -> Out<T, M::Command> {
         let mut out = Vec::new();
         if world == self.world {
+            // The app may have replaced a field's text (`set_text`).
+            self.ask(&mut out);
             return out;
         }
         self.world = world;
@@ -435,9 +444,14 @@ impl<T: Clone + PartialEq> Core<T> {
         self.outbox.flush(&self.world, out);
     }
 
+    /// Whether something waits for the block that nobody asked for yet.
+    pub(crate) fn is_due(&self) -> bool {
+        !self.marker && (self.must_deliver() || self.owes_deletes() || self.moving)
+    }
+
     /// Asks for the block if something waits for it.
     pub(crate) fn ask<C>(&mut self, out: &mut Out<T, C>) {
-        if !self.marker && (self.must_deliver() || self.owes_deletes() || self.moving) {
+        if self.is_due() {
             self.marker = true;
             out.push(Effect::AskQuiet);
         }
@@ -517,6 +531,12 @@ impl<T: Clone + PartialEq> Core<T> {
             .filter(|late| matches!(late, Late::Key { lifted: false, .. }));
         let ours = |held: &&Held<T>| held.claim != Claim::Native;
         self.native.keys_down > self.held.iter().filter(ours).count() + late.count()
+    }
+
+    /// A letter is down that UIKit types, and repeats.
+    pub(crate) fn holds_a_letter(&self) -> bool {
+        let unlifted = |late: &&Late| matches!(late, Late::Key { lifted: false, .. });
+        self.native.keys_down > self.held.len() + self.late.iter().filter(unlifted).count()
     }
 
     /// The person tapped a field, or the terminal with no surface over it.
@@ -696,7 +716,8 @@ impl<T: Clone + PartialEq> Core<T> {
             .map(|(_, document)| document)
     }
     /// Replaces a field's text, such as a name to edit. What was composed
-    /// there is replaced with it.
+    /// there is replaced with it. `sync` follows at once: until UIKit was told
+    /// it can only say what it had typed into the old text.
     pub fn set_text(&mut self, id: FieldId, text: &str) {
         let front = self.front == Place::Field(id);
         if front && (self.busy || self.syllable || self.front_composing()) {

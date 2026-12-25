@@ -167,7 +167,7 @@ impl Smoke {
             Blocker::Inactive
         } else if self.handoff.is_selecting() {
             Blocker::Selecting
-        } else if self.find.is_some() {
+        } else if self.find_asked() {
             Blocker::Find
         } else if self.shell.panes.close.is_some() || self.shell.panes.resize.is_some() {
             Blocker::PaneControls

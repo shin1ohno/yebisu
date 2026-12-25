@@ -257,6 +257,7 @@ impl<T: Clone + PartialEq> Core<T> {
         self.end_accent(&mut out);
         self.owed = None;
         self.deaf = false;
+        self.done.clear();
         self.took.clear();
         self.busy = true;
         self.coming.push_back(Coming::Text);
@@ -281,7 +282,8 @@ impl<T: Clone + PartialEq> Core<T> {
         }
         if self.composes() {
             // UIKit loses letters that are still on their way when it gets a
-            // Return, or commits nothing (F74, F75). And behind a Delete that
+            // Return, or commits nothing (F74, F75), and an Escape then does
+            // nothing (F82, F83). And behind a Delete that
             // empties the composition it uses any such key up without a word.
             let is = |what: Coming<T>| self.coming.iter().filter(|one| **one == what).count();
             let deletes = is(Coming::Delete);
@@ -290,7 +292,7 @@ impl<T: Clone + PartialEq> Core<T> {
             return !may_pass
                 || !latched.is_empty()
                 || stroke.mods.has(Mods::COMMAND)
-                || (stroke.key == "enter" && self.awaits_text())
+                || (matches!(stroke.key.as_str(), "enter" | "escape") && self.awaits_text())
                 || (emptied && stroke.text.is_none() && stroke.key != "backspace")
                 || (stroke.interrupts() && matches!(self.place, Place::Terminal(_)));
         }

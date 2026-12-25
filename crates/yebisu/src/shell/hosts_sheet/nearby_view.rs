@@ -155,18 +155,18 @@ impl Smoke {
         let typed = fill(self.host_text(), &chosen.address);
         let changed = typed != self.host_text();
         if changed {
-            self.set_host_text(&typed);
+            self.set_host_text(&typed, cx);
             if Target::parse(&typed).is_err() && self.field_has_cursor(field::HOST) {
                 // The user name goes before the address.
-                self.input_port.core.select(0..0);
+                self.select_in_field(field::HOST, 0..0, cx);
             }
-            self.hosts_sync_field();
+            self.hosts_sync_field(cx);
             self.setup.pending = None;
             self.setup.fingerprints.clear();
         }
         let name = chosen.name.clone();
         self.shell.hosts_sheet.nearby.chosen = Some(chosen);
-        self.suggest_host_name(address, name);
+        self.suggest_host_name(address, name, cx);
         cx.notify();
     }
 

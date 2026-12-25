@@ -165,7 +165,7 @@ impl Smoke {
                         et.typed = saved.as_ref().map(field_text).unwrap_or_default();
                         et.saved = Some(saved);
                         let text = et.typed.clone();
-                        this.set_field_text(field::HOST_ET, &text);
+                        this.set_field_text(field::HOST_ET, &text, cx);
                     }
                     Err(error) => {
                         tracing::warn!(%error, "ET setting not read");

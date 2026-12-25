@@ -47,6 +47,14 @@ fn compose(core: &mut Core) {
     see(core, true, 0);
 }
 
+/// The same, and it goes on.
+fn compose_on(core: &mut Core) {
+    see(core, true, 1);
+    core.ime_press(false, &mut NoKeys);
+    core.mark(None, "に", None, &mut NoKeys);
+    see(core, true, 0);
+}
+
 /// Everything counted, but for nothing.
 fn counted(core: &Core) -> Vec<(&'static str, u32)> {
     let counts = core.counts().iter();
@@ -92,6 +100,21 @@ fn text_after_uikit_was_told_is_counted() {
     core.mark(None, "に", None, &mut NoKeys);
     let codes = counted(&core);
     assert!(codes.contains(&("input_text_after_told", 1)), "{codes:?}");
+}
+
+/// An arrow in a composition is UIKit's, and nobody hears of it again. That it
+/// brought no text says nothing about what comes later.
+#[test]
+fn a_key_that_the_input_source_keeps_is_not_waited_for() {
+    let mut core = core();
+    compose_on(&mut core);
+    assert!(core.composes());
+    see(&mut core, true, 1);
+    see(&mut core, true, 0);
+    core.sync(find(), &mut NoKeys);
+    delivered(&mut core);
+    core.insert(None, "k", &mut NoKeys);
+    assert_eq!(counted(&core), [("input_text_unasked", 1)]);
 }
 
 /// The core has forgotten the composition by then, and types it again.

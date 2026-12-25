@@ -101,7 +101,7 @@ fn nearby_rows_appear_and_disappear(cx: &mut TestAppContext) {
 fn nearby_tap_fills_host_and_name_but_preserves_hand_typed_name(cx: &mut TestAppContext) {
     let (fake, view, cx) = open(cx);
     view.update(cx, |this, cx| {
-        this.set_host_text("alex@");
+        this.set_host_text("alex@", cx);
         cx.notify();
     });
     fake.snapshots

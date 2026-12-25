@@ -30,9 +30,7 @@ impl Judge {
         let cursor = stage.cursor();
         let latched = self.latched;
         let Some(token) = accent.and_then(|accent| self.letter(accent)) else {
-            if dead && key.class == Class::Space {
-                stroke.text = Some(" ".into());
-            } else if dead && on_it {
+            if dead && on_it {
                 stroke.text = alone(key, &stroke);
             }
             return Some(stroke);

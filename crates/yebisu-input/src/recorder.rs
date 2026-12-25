@@ -99,7 +99,8 @@ impl<T: Clone + PartialEq, K: Keep<T>> Recorder<T, K> {
     }
 
     pub fn sync<M: Keymap>(&mut self, world: World<T>, keys: &mut M) -> Out<T, M::Command> {
-        if world == *self.core.world() {
+        if world == *self.core.world() && !self.core.is_due() {
+            // One with every frame would fill the trace.
             return Vec::new();
         }
         let begun = self

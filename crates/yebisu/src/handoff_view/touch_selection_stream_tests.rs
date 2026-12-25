@@ -3,11 +3,10 @@
 //! and when a pointer takes over; phases of no owned stream change
 //! nothing. Nothing reaches the terminal while a finger selects.
 use super::touch_selection_fixture::*;
-use crate::app::Smoke;
+use crate::{app::Smoke, input_port::tests::support::press_keys};
 use gpui::{
-    AppLifecyclePhase, DispatchPhase, Entity, EntityInputHandler, KeyDownEvent, KeyUpEvent,
-    Keystroke, Modifiers, MouseButton, Pixels, Point, TestAppContext, TouchDragEvent, TouchPhase,
-    VisualTestContext, point, px, size,
+    AppLifecyclePhase, DispatchPhase, Entity, Modifiers, MouseButton, Pixels, Point,
+    TestAppContext, TouchDragEvent, TouchPhase, VisualTestContext, point, px, size,
 };
 use sheprd_client::protocol::ClientPaneInputEvent;
 
@@ -237,25 +236,12 @@ fn pointer_events_and_a_second_finger_leave_the_touch_range(cx: &mut TestAppCont
 }
 
 fn letter(view: &Entity<Smoke>, cx: &mut VisualTestContext, key: &'static str) {
-    cx.update(|window, cx| {
-        view.update(cx, |this, cx| {
-            let keystroke = Keystroke::parse(key).unwrap_or_else(|e| panic!("key: {e}"));
-            this.input_key_down(
-                &KeyDownEvent {
-                    keystroke: keystroke.clone(),
-                    is_held: false,
-                    prefer_character_input: false,
-                },
-                window,
-                cx,
-            );
-            this.terminal.size = None;
-            this.sync_input(None, cx);
-            this.replace_text_in_range(None, key, window, cx);
-            this.input_key_up(&KeyUpEvent { keystroke }, window, cx);
-        })
+    press_keys(view, cx, key);
+    // What waits for the size goes out: this peer keeps its own.
+    view.update(cx, |this, cx| {
+        this.terminal.size = None;
+        this.sync_input(None, cx);
     });
-    cx.run_until_parked();
 }
 
 /// A fresh key while a finger drags resumes typing (the key reaches the

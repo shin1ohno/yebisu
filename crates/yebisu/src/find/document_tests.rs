@@ -27,8 +27,10 @@ fn d6_document_length_includes_suffix_after_caret_and_partial_emoji_cut(cx: &mut
         let after = this.text_for_range(3..6, &mut actual, window, cx);
         assert_eq!(after.as_deref(), Some("def"));
         assert_eq!(actual, Some(3..6));
-
-        compose_in_the_middle(this, window, cx);
+    });
+    compose_in_the_middle(&view, cx);
+    on(&view, cx, |this, window, cx| {
+        let mut actual = None;
         assert_eq!(
             this.text_length_utf16(window, cx),
             Some(13),

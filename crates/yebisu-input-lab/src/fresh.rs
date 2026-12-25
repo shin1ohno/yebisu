@@ -342,6 +342,9 @@ impl<K: Keep<Term> + Clone + Eq + Hash + Send> Machine for Fresh<K> {
     fn holds_press(&self, _: &App) -> bool {
         false
     }
+    fn last_word(&self) -> String {
+        self.core.last_word().to_owned()
+    }
     fn composes(&self, _: &App) -> bool {
         self.core.composes()
     }

@@ -235,7 +235,7 @@ impl Smoke {
         };
         if let Some(session) = &self.shell.hosts_sheet.add {
             let host = session.flow.typed_host.trim().to_owned();
-            self.set_host_text(&host);
+            self.set_host_text(&host, cx);
         }
         self.shell.hosts_sheet.close();
         match kind {

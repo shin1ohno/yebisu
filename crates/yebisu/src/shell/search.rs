@@ -191,7 +191,7 @@ impl Smoke {
     /// "Clear filter" of the empty results and the field's own ×: the panel
     /// stays, to search again.
     fn clear_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.input_port.core.set_text(field::SEARCH, "");
+        self.set_field_text(field::SEARCH, "", cx);
         self.clear_sidebar_filter();
         self.note_in_search(None);
         self.record_search("ClearRequested");

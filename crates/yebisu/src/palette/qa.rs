@@ -91,7 +91,7 @@ pub(crate) fn launch_fixture(smoke: &mut Smoke, cx: &mut gpui::Context<Smoke>) -
             .install(generation, crate::mock_peer::connect());
         smoke.terminal.open = true;
     } else {
-        smoke.set_host_text("qa@private-core");
+        smoke.set_host_text("qa@private-core", cx);
         smoke.connect_core(cx);
     }
     cx.notify();

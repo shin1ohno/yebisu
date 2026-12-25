@@ -32,7 +32,7 @@ impl Case {
             switch: Switch::default(),
         }
     }
-    fn dest(&self) -> Dest<Target> {
+    fn told(&self) -> Shown {
         dest(
             &Drawn {
                 live: &self.live,
@@ -43,7 +43,9 @@ impl Case {
             },
             [],
         )
-        .dest
+    }
+    fn dest(&self) -> Dest<Target> {
+        self.told().dest
     }
 }
 
@@ -162,6 +164,9 @@ fn the_place_follows_from_what_is_drawn() {
             },
             "{name}, a switch asked for"
         );
+        // Its answer is still to come, whatever covers the screen.
+        let waits = if shown { vec![] } else { vec![id] };
+        assert_eq!(waiting.told().waits, waits, "{name}, its answer");
     }
 }
 

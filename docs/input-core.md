@@ -85,24 +85,34 @@ of key listeners, all at the root of the window.
 - Key down, key up, modifiers and the `InputHandler` methods call the core and
   carry out its effects. `prefers_ime_for_printable_keys` is `Core::ime_press`.
 - `Core::observe` gets the native text view's state (first responder, a
-  hardware key down) before each callback and with each frame.
+  hardware key down) before each callback and with each frame, after `sync`.
 - `Effect::AskQuiet` asks for a block on the main queue. In it, in one task and
   each step outside any borrow of the app or the view:
   1. If `Core::drains` says so, the app tells UIKit that the text changed
      (`textWillChange:` and `textDidChange:`, always both). UIKit calls back
      synchronously with the text it still has.
-  2. `Core::quiet`. The app does what it answers, and calls `sync` if that
-     opened or closed something.
+  2. `Core::quiet`. The app does what it answers, and calls `sync`, as that can
+     have opened or closed something.
   3. If `Core::tells` says so, the app tells UIKit once more. A composition
      that outlived the first time ends with this one (F12, F13).
   If `drains` says no, a composition goes on here and telling UIKit would end
   it (F9).
-- herdr-uikit asks `marked_text_range` to decide where a press goes. While a
-  press is being routed the app answers that nothing is marked, so that the
-  core hears of every key and passes on what is for the composition. UIKit's
-  own questions get the document's range.
+- herdr-uikit asks `marked_text_range` to decide where a press goes, once for
+  each press and before anything else. While a press is being routed the app
+  answers that nothing is marked, so that the core hears of every key and
+  passes on what is for the composition. UIKit's own questions get the
+  document's range. The app knows a press by the count of keys down in
+  herdr-uikit's ledger, which is entered before the question: it is higher
+  than the presses that were asked about or told (`KeysDown`).
+- A repeat of a held key waits for one frame (16 ms). It counts only if no
+  other key event and no text came since and the key is still down: after a
+  stall herdr-uikit's timer fires before the release behind it is seen.
 - The caret a person sets in a field, or a name selected to be replaced, is
   `Core::select_in`; `Core::select` is UIKit's caret.
+- After `Core::set_text` the app calls `Core::sync` at once, so that UIKit is
+  told: until then it can only speak of the old text, and is not listened to.
+- UIKit reads the document of the place before until the block ran, but its
+  candidates go to the cursor that is drawn.
 - What the terminal shows at the cursor is `Core::waiting`: text and its
   offset in the document UIKit reads. Drawing and candidate bounds subtract
   the same offset.
@@ -249,7 +259,7 @@ ones left out.
 |---|---|
 | `sync` | what changed, then `shown`: `gone`, `expected:r1`, `pending:t1`, `live:t1`; `surfaces:n` (n stay open), `surface:s1:f1` (`f1` has the cursor), `field:f1:digits:off`; `answer:r1:t2`, `owed:r1`, `reach:t1` (each with `:off`), `options:acrn` (Option is Alt, Command is Control, releases, a Mac) |
 | `key_down`, repeat, `key_up`, `tap` | `key:`, `again:`, `up`, `tap:` with a class, `/` and modifiers `csamf`, and `:h0` or `:w0` for the key at that place among those held or waiting. Behind the class: `~` a letter without its text, or a key with one; `^` it types something else than its name, as an accent on it (`^2`: two characters); `^^` the accent that waits, so the dead key again; `^+` that accent and then what the key is for |
-| `ime_press`, latches | `ime`, `latch:c`, `unlatch`. `keeps:2` is `keep_syllables`, in the lab only. A press that UIKit gets unasked (`holds_press`) shows only as `see` |
+| `ime_press`, latches | `ime`, `latch:c`, `unlatch`. `keeps:2` is `keep_syllables`, in the lab only. A press in a composition that the app is not asked about shows only as `see` |
 | `insert`, `mark`, `unmark`, `select` | `insert:RANGE:TEXT`, `mark:RANGE:TEXT:SELECTION`, `unmark`, `select:RANGE`. A range is `-`, `marked`, `back2` (before the caret) or `3+2` (start and length) |
 | `observe`, `inactive` | `see:KEYS` and `:away` if not first responder, `inactive`. A look that changes nothing leaves no word |
 | the block of `AskQuiet` | `drains`, `quiet`, `tells`. What UIKit delivers because it is told stands behind the answer that tells it |
@@ -301,6 +311,10 @@ It cannot say:
 - whether an input source should have had a letter (`ime=n`), whether the
   modifiers and releases of a key arrived, or whether the drawing was right;
 - whether one letter that came again was typed again;
+- whether a Delete that UIKit was given (`key:delete=n`) took anything, or came
+  too late;
+- whether a key was rightly refused that waited behind a shortcut whose place
+  was left;
 - what depends on the content: a field that is full, word steps in text with
   spaces, more than 99 characters at once.
 
@@ -308,11 +322,10 @@ It takes eight answers of the app's shortcuts for one call. More keys than that
 can wait after a long stall, and the call is `PARTED` then.
 
 `scripts/input-mutations.py --trace` puts each past fault back into the core,
-records its order there and plays the trace: 24 of the 42 showed in the core
-before the front (rule 3 of `core.rs`). The others are the app's, take back or
-repeat one letter as a person can, or leave no letter in a wrong place. 22 of
-the changes do not fit the present core and have to be written anew. Of the
-other 20 the same 13 show as before.
+records its order there and plays the trace. The cases in `TRACED` have to show:
+22 of the 42. The others are the app's, take back or repeat one letter as a
+person can, leave no letter in a wrong place, or do no harm in the order they
+are played in (F06, F07.1, F15).
 
 ## Not covered here
 

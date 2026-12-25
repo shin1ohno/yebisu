@@ -254,13 +254,19 @@ fn real_key_adapter_runs_once_and_releases_without_terminal_input(cx: &mut TestA
                 assert!(this.terminal.navigating.is_some());
                 this.input_key_down(
                     &KeyDownEvent {
-                        keystroke: keystroke.clone(),
+                        keystroke,
                         is_held: true,
                         prefer_character_input: false,
                     },
                     window,
                     cx,
                 );
+            })
+        });
+        crate::input_port::tests::support::repeat_counts(cx);
+        cx.update(|window, cx| {
+            view.update(cx, |this, cx| {
+                let keystroke = uikit_event(base);
                 this.input_key_up(&KeyUpEvent { keystroke }, window, cx);
             })
         });
@@ -314,6 +320,23 @@ fn command_barrier_requires_its_reply_and_rejection_is_visible() {
         if failure {
             assert!(t.live.status.contains("denied"));
         }
+    }
+}
+
+/// Past fault F03 (part 1): Command-Shift-] is `}` with Command to UIKit, and
+/// the table did not know it. The next test has every such shortcut, on Apple
+/// systems.
+#[test]
+fn a_shifted_symbol_has_the_name_uikit_gives_it() {
+    for (written, name) in [("cmd-shift-]", "cmd-}"), ("cmd-shift-[", "cmd-{")] {
+        let parse = |key| Keystroke::parse(key).unwrap_or_else(|e| panic!("{key}: {e}"));
+        let mut binding = parse(written);
+        normalize_shortcut(&mut binding);
+        let uikit = parse(name);
+        assert_eq!(
+            (binding.key, binding.modifiers),
+            (uikit.key, uikit.modifiers)
+        );
     }
 }
 

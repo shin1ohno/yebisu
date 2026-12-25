@@ -3,7 +3,7 @@ use super::{keymap::AppCommand, wire, world::field};
 use crate::{app::Smoke, input_target::Target};
 use gpui::{ClipboardItem, Context, Window};
 use sheprd_client::protocol::ClientPaneInputEvent;
-use yebisu_input::{Effect, FieldEvent, FieldId, Item, Phase, Quiet, Why};
+use yebisu_input::{Effect, FieldEvent, FieldId, Item, Phase, Why};
 
 pub(super) type Effects = Vec<Effect<Target, AppCommand>>;
 
@@ -186,45 +186,48 @@ impl Smoke {
         }
     }
 
-    /// The clipboard into a field: one line, without the line break a copied
-    /// line often ends with.
+    /// The clipboard into a field: one line, or nothing and a notice.
     fn paste_into_field(&mut self, id: FieldId, window: &mut Window, cx: &mut Context<Self>) {
         let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
             return;
         };
-        let line = text.trim_end_matches(['\r', '\n']);
-        let effects = self.input_port.core.paste_text(id, line);
+        let effects = self.input_port.core.paste_text(id, &text);
         self.carry_out(effects, Some(window), cx);
     }
 
-    pub(super) fn input_quiet(&mut self, done: Quiet, window: &mut Window, cx: &mut Context<Self>) {
-        let effects = self.with_core(|core, keys| core.quiet(done, keys));
+    /// The middle of the block. A command that waited can open a surface, and
+    /// the core has to know of it before UIKit is told of the new document.
+    pub(super) fn input_quiet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let effects = self.with_core(|core, keys| core.quiet(keys));
         self.carry_out(effects, Some(window), cx);
+        self.sync_input(Some(window), cx);
     }
 
-    /// `Core::quiet` from a block of its own on the main queue. Where the core
-    /// says so, UIKit is told that the text changed first. An iPad's UIKit
-    /// then delivers the text of every press it still has (F7 of
-    /// docs/uikit-facts.md); a Mac's had delivered it by itself. Between two
-    /// `update`s a foreground task holds nothing of the app, so the callbacks
-    /// can enter it. The core may ask again at once; that ends.
+    /// The block that `Effect::AskQuiet` asks for, in one task of the main
+    /// thread. UIKit is told that the text changed where the core says so.
+    /// The first time it delivers the text of every press it still has (F7
+    /// of docs/uikit-facts.md) and forgets its composition; the second time
+    /// it reads the document of the new place. Between two `update`s a
+    /// foreground task holds nothing of the app, so the callbacks can enter
+    /// it. The core may ask again at once; that ends.
     fn ask_quiet(window: &Window, cx: &mut Context<Self>) {
         cx.spawn_in(window, async move |this, cx| {
-            let asked = this.update(cx, |this, _| (this.input_port.core.drains(), this.on_mac));
-            let done = match asked {
-                Ok((false, _)) => Quiet::Ran,
-                Ok((true, on_mac)) => {
-                    super::drain::tell_changed(cx);
-                    if on_mac {
-                        Quiet::Told
-                    } else {
-                        Quiet::Delivered
-                    }
-                }
-                Err(_) => return,
-            };
-            cx.update(|window, cx| this.update(cx, |this, cx| this.input_quiet(done, window, cx)))
-                .ok();
+            if this
+                .update(cx, |this, _| this.input_port.core.drains())
+                .ok()?
+            {
+                super::drain::tell_changed(cx);
+            }
+            cx.update(|window, cx| this.update(cx, |this, cx| this.input_quiet(window, cx)))
+                .ok()?
+                .ok()?;
+            if this
+                .update(cx, |this, _| this.input_port.core.tells())
+                .ok()?
+            {
+                super::drain::tell_changed(cx);
+            }
+            Some(()) // else the window is gone
         })
         .detach();
     }

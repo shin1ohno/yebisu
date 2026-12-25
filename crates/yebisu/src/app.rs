@@ -710,7 +710,7 @@ fn open_main_window(cx: &mut App) {
                     return;
                 }
                 this.setup.busy = false;
-                this.set_host_text("qa@private-core");
+                this.set_host_text("qa@private-core", cx);
                 this.connect_core(cx);
             });
         }
