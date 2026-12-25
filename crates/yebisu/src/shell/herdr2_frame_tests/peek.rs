@@ -216,3 +216,68 @@ fn a_look_in_another_session_does_not_end_the_agent(cx: &mut TestAppContext) {
     assert!(core.live().contains(&"box/t7".to_owned()), "it runs on");
     end_herdr2(&view, cx, &root);
 }
+
+/// A look that became a tab, because the person went to another tab or
+/// yebisu started again, asks before any close ends its agent, whatever the
+/// setting for plain shells says (F25).
+#[gpui::test]
+fn issue_170_a_former_look_asks_before_its_agent_ends(cx: &mut TestAppContext) {
+    use crate::shell::close_ask::tests::{hold, list, tap};
+    let core = crate::core_mock::Host::default();
+    let (view, _receipts, root, cx) = herdr2_on(cx, "peek-former", &[], &core);
+    view.update(cx, |this, _| this.shell.close.shells_at_once = true);
+    look(&view, cx);
+    for restarted in [false, true] {
+        if restarted {
+            view.update(cx, |this, _| this.shell.peek = None);
+            let _again = start_session(&view, cx, "yebisu", &root, &core);
+        } else {
+            click(cx, "shell-tab-1");
+            wait_for(&view, cx, "t1 is shown", |this| {
+                focused(this).as_deref() == Some("t1")
+            });
+            click(cx, H2_ROW);
+        }
+        wait_for(&view, cx, "t2 is shown", |this| {
+            focused(this).as_deref() == Some("t2")
+        });
+        list(
+            &view,
+            cx,
+            &[("t1", "shell"), ("t2", "agent"), ("t3", "shell")],
+        );
+        settle(&view, cx);
+        let at = tabs(&view, cx).iter().position(|tab| tab == &["t2"]);
+        let at = at.unwrap_or_else(|| panic!("the tab of t2"));
+        for way in ["x", "tab menu", "row menu", "Close Tab", "Close Pane"] {
+            match way {
+                "x" => close_t2(&view, cx),
+                "tab menu" => {
+                    hold(&view, cx, &format!("shell-tab-{at}"));
+                    tap(&view, cx, "shell-tab-menu-close");
+                }
+                "row menu" => {
+                    hold(&view, cx, H2_ROW);
+                    tap(&view, cx, "sidebar-agent-close");
+                }
+                _ => view.update(cx, |this, _| {
+                    let command = match way {
+                        "Close Tab" => Command::CloseTab,
+                        _ => Command::ClosePane,
+                    };
+                    this.run_action(command)
+                        .unwrap_or_else(|error| panic!("{way}: {error}"));
+                }),
+            }
+            settle(&view, cx);
+            view.update(cx, |this, _| {
+                assert!(this.close_question_open(), "{way}, {restarted}: asked");
+                this.shell.close.ask = None;
+                this.shell.panes.close = None;
+            });
+            settle(&view, cx);
+            assert!(core.live().contains(&"t2".to_owned()), "{way}: t2 runs on");
+        }
+    }
+    end_herdr2(&view, cx, &root);
+}
