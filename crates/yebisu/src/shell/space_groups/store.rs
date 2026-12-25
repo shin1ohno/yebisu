@@ -14,8 +14,13 @@ use std::{
 };
 
 const FILE: &str = "yebisu-space-groups.json";
-/// A file that could not be read is kept under this name, not overwritten.
-const SET_ASIDE: &str = "yebisu-space-groups.unreadable.json";
+/// A file that could not be read is kept under the first free of these
+/// names. No older copy is overwritten: once all are taken no more is kept.
+const SET_ASIDE: [&str; 3] = [
+    "yebisu-space-groups.unreadable.json",
+    "yebisu-space-groups.unreadable-2.json",
+    "yebisu-space-groups.unreadable-3.json",
+];
 const PENDING: &str = "yebisu-space-groups.pending";
 /// Room for `MAX_MEMBERS` of the longest members, escaped.
 const MAX_FILE: u64 = 2 * 1024 * 1024;
@@ -72,40 +77,43 @@ fn member_value(member: &Member) -> Value {
 }
 
 impl Book {
+    /// A file of another version or shape is refused whole. In one of ours,
+    /// a host, group or space that does not read is left out by itself.
     fn parse(bytes: &[u8]) -> Result<Self> {
         let file: Value = serde_json::from_slice(bytes).map_err(|_| invalid())?;
         if file["version"].as_u64() != Some(VERSION) {
             return Err(invalid());
         }
+        let hosts = file["hosts"].as_array().ok_or_else(invalid)?;
         let mut book = Self::default();
-        let mut room = MAX_MEMBERS;
-        for saved in file["hosts"].as_array().ok_or_else(invalid)? {
-            let host = text(&saved["host"]).ok_or_else(invalid)?;
-            let mut groups = Vec::new();
-            for group in saved["groups"].as_array().ok_or_else(invalid)? {
-                let members = group["spaces"].as_array().ok_or_else(invalid)?;
-                let members = members
-                    .iter()
-                    .take(room)
-                    .map(|space| member(space).ok_or_else(invalid))
-                    .collect::<Result<Vec<_>>>()?;
-                if members.is_empty() || groups.len() >= MAX_GROUPS {
-                    continue;
+        for saved in hosts {
+            let (Some(host), Some(groups)) = (text(&saved["host"]), saved["groups"].as_array())
+            else {
+                tracing::warn!("a saved host's space groups do not read");
+                continue;
+            };
+            for saved in groups {
+                let room = MAX_MEMBERS - book.members();
+                let name = saved["name"].as_str().and_then(clean_name);
+                let spaces = saved["spaces"].as_array().map_or(&[][..], Vec::as_slice);
+                let members = spaces.iter().filter_map(member).take(room);
+                let members = members.collect::<Vec<_>>();
+                if members.len() < spaces.len() {
+                    tracing::warn!("a saved space group lost spaces that do not read");
                 }
-                room -= members.len();
-                book.next_id += 1;
-                groups.push(Group {
-                    id: book.next_id,
-                    name: group["name"]
-                        .as_str()
-                        .and_then(clean_name)
-                        .ok_or_else(invalid)?,
-                    folded: group["folded"].as_bool().unwrap_or(false),
-                    members,
-                });
-            }
-            if !groups.is_empty() {
-                book.hosts.insert(host, groups);
+                let Some(name) = name.filter(|_| !members.is_empty()) else {
+                    continue;
+                };
+                if book.groups(&host).len() < MAX_GROUPS {
+                    book.next_id += 1;
+                    let id = book.next_id;
+                    book.hosts.entry(host.clone()).or_default().push(Group {
+                        id,
+                        name,
+                        folded: saved["folded"].as_bool().unwrap_or(false),
+                        members,
+                    });
+                }
             }
         }
         Ok(book)
@@ -128,7 +136,16 @@ impl Book {
         };
         book.or_else(|error| {
             tracing::warn!(%error, "space groups set aside");
-            fs::rename(root.join(FILE), root.join(SET_ASIDE))?;
+            for name in SET_ASIDE {
+                let aside = root.join(name);
+                // Free only when nothing at all is there.
+                if fs::symlink_metadata(&aside)
+                    .is_err_and(|error| error.kind() == ErrorKind::NotFound)
+                {
+                    fs::rename(root.join(FILE), aside)?;
+                    break;
+                }
+            }
             Ok(Self::default())
         })
     }

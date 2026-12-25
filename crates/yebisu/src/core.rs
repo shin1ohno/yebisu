@@ -195,8 +195,8 @@ pub(crate) enum Command {
     /// tabs for `None` (#144 D2, owner answer D2-1).
     SelectDocSpace(Option<String>),
     /// Herdr 2's New space: a space in the `default` core's document, never
-    /// another session (#144 decision 10).
-    NewDocSpace,
+    /// another session (#144 decision 10). `DocCatalog::made` names it.
+    NewDocSpace(u64),
     /// Renames a space of the `default` core's document; "" is the
     /// automatic name (#144 D3, Design E).
     RenameSpace {
@@ -312,6 +312,8 @@ pub(crate) struct DocCatalog {
     /// The version of the document read: a rename's name counts as shown
     /// once a later version is read (#144 D3, the optimistic label).
     pub(crate) version: u64,
+    /// The last `NewDocSpace` ticket carried out, and its space's id.
+    pub(crate) made: Option<(u64, String)>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

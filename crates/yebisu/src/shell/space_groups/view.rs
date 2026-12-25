@@ -1,8 +1,7 @@
 //! Draws a group's row in the sidebar and takes its taps (#1136).
-use super::{GONE, JOIN_WAIT, Joining, ListGroup, identity, menu::GroupMenu};
+use super::{GONE, ListGroup, menu::GroupMenu};
 use crate::{
     app::Smoke,
-    board::snapshot,
     shell::{
         HerdrKind,
         rename::{RenameAnchor, RenameObject, RenameTarget},
@@ -20,7 +19,6 @@ use crate::{
 use gpui::{
     AnyElement, ClickEvent, Context, MouseButton, MouseDownEvent, Role, div, prelude::*, px, rgb,
 };
-use std::time::Instant;
 
 /// "1 space", "3 spaces".
 fn count(spaces: usize) -> String {
@@ -44,8 +42,9 @@ impl Smoke {
         cx: &mut Context<Self>,
     ) -> Vec<ListRow> {
         self.flush_space_groups(cx);
-        let filtered = !query.trim().is_empty();
-        self.shell.sidebar.groups.arrange(rows, filtered)
+        // Menus and folds go by every row, not only by those a filter left.
+        let whole = (!query.trim().is_empty()).then(|| self.sidebar_rows("").rows);
+        self.shell.sidebar.groups.arrange(rows, whole)
     }
 
     pub(in crate::shell) fn group_row(
@@ -181,69 +180,6 @@ impl Smoke {
     ) {
         self.shell.sidebar.groups.book.get_mut().rename(id, text);
         self.flush_space_groups(cx);
-    }
-
-    /// "+" was used for `host`: when the space on screen is in a group
-    /// there, the space it makes joins that group (`join_new_space`).
-    pub(in crate::shell) fn expect_grouped_space(&mut self, host: &str, kind: HerdrKind) {
-        self.shell.sidebar.groups.joining = None;
-        let view = &self.terminal;
-        if view.reconnect.target != host || view.herdr_kind() != kind || !view.live.connected {
-            return;
-        }
-        let Some(shown) = identity::shown_space(view) else {
-            return;
-        };
-        let spaces = identity::spaces(view);
-        let groups = &mut self.shell.sidebar.groups;
-        let Some(member) = spaces.iter().find(|space| space.id == shown) else {
-            return;
-        };
-        let book = groups.book.get_mut();
-        let group = book
-            .groups(host)
-            .iter()
-            .find(|group| group.members.iter().any(|m| m.same_space(member)))
-            .map(|group| group.id);
-        groups.joining = group.map(|group| Joining {
-            host: host.to_owned(),
-            kind,
-            boot: snapshot(&view.live).map_or_else(String::new, |s| s.boot_id.clone()),
-            group,
-            known: spaces.into_iter().map(|space| space.id).collect(),
-            until: Instant::now() + JOIN_WAIT,
-        });
-    }
-
-    /// Puts the awaited new space in its group once this iPad shows it. Any
-    /// other host, boot or a late space ends the wait.
-    pub(super) fn join_new_space(&mut self) {
-        let Some(joining) = &self.shell.sidebar.groups.joining else {
-            return;
-        };
-        let view = &self.terminal;
-        let same = view.reconnect.target == joining.host
-            && view.herdr_kind() == joining.kind
-            && snapshot(&view.live).is_some_and(|shown| shown.boot_id == joining.boot)
-            && Instant::now() < joining.until;
-        let shown = identity::shown_space(view);
-        let new = shown.filter(|id| !joining.known.contains(id));
-        if same && new.is_none() {
-            return;
-        }
-        let member = new
-            .filter(|_| same)
-            .and_then(|id| identity::spaces(view).into_iter().find(|s| s.id == id));
-        let groups = &mut self.shell.sidebar.groups;
-        if let Some(joining) = groups.joining.take()
-            && let Some(member) = member
-        {
-            // The group may be gone or full by now: the space stays outside.
-            let _ = groups
-                .book
-                .get_mut()
-                .move_to(&joining.host, joining.group, member);
-        }
     }
 }
 

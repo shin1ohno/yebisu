@@ -5,8 +5,9 @@
 //! boot. Within one boot a member is its id. After a restart the id says
 //! nothing: the member is found again by the name a person gave the space,
 //! or by its checkout (repository and branch), and only while exactly one
-//! space had that mark before and exactly one has it now. Otherwise it
-//! leaves the group.
+//! space had that mark before and exactly one has it now. A daemon may list
+//! its spaces one after another as it restores them, so an older member is
+//! looked for during `RESTORE_WAIT`; then it leaves the group.
 //!
 //! Herdr 2's document spaces have random ids that stay in the document, and
 //! `default` is always the same session. Any other session is its name, which
@@ -23,10 +24,15 @@ use crate::{
     terminal_view::TerminalView,
 };
 use sheprd_client::protocol::{ClientShellSnapshot, ClientShellWorkspace};
+use std::time::{Duration, Instant};
 
 /// The longest id, name, repository or branch kept, in bytes. A longer one
 /// is not cut: two could then look alike.
 pub(super) const MAX_TEXT: usize = 512;
+
+/// How long after its first list a restarted Herdr 1 may still restore a
+/// member's space.
+pub(super) const RESTORE_WAIT: Duration = Duration::from_secs(60);
 
 /// What a Herdr 1 space is known by after a restart.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -177,6 +183,14 @@ fn sessions(view: &TerminalView) -> Vec<SessionInfo> {
     }
 }
 
+/// The names of every session `view`'s host lists, when the whole list was
+/// read.
+pub(super) fn listed_sessions(view: &TerminalView) -> Option<Vec<String>> {
+    let core = view.core.as_ref()?;
+    let whole = view.live.connected && core.discovered();
+    whole.then(|| sessions(view).into_iter().map(|row| row.name).collect())
+}
+
 /// The spaces `view`'s host has now.
 pub(super) fn spaces(view: &TerminalView) -> Vec<Member> {
     if view.core_mode {
@@ -204,8 +218,16 @@ pub(super) fn shown_space(view: &TerminalView) -> Option<String> {
 }
 
 impl Book {
-    fn herdr1_changes(groups: &mut [Group], now: &[Member], boot: &str) -> bool {
-        let mut changed = false;
+    /// Moves `groups` to the spaces listed `now`: whether they changed, and
+    /// whether a member of an older boot is still missing, which stays only
+    /// while `restoring`.
+    fn herdr1_changes(
+        groups: &mut [Group],
+        now: &[Member],
+        boot: &str,
+        restoring: bool,
+    ) -> (bool, bool) {
+        let (mut changed, mut missing) = (false, false);
         // Members of an earlier boot, before any is moved to this one.
         let stale = groups
             .iter()
@@ -218,7 +240,8 @@ impl Book {
                 let Mark::Herdr1 { boot: held, .. } = &member.mark else {
                     return true;
                 };
-                let found = if held == boot {
+                let current = held == boot;
+                let found = if current {
                     now.iter().find(|space| space.id == member.id)
                 } else {
                     member
@@ -226,6 +249,10 @@ impl Book {
                         .filter(|mark| count(&stale, mark) == 1)
                         .and_then(|mark| now.iter().find(|space| space.seen() == Some(mark)))
                 };
+                if found.is_none() && !current && restoring {
+                    missing = true;
+                    return true;
+                }
                 changed |= found != Some(&*member);
                 if let Some(space) = found {
                     member.clone_from(space);
@@ -233,10 +260,10 @@ impl Book {
                 found.is_some()
             });
         }
-        changed
+        (changed, missing)
     }
 
-    fn settle_herdr1(&mut self, host: &str, shown: &ClientShellSnapshot) {
+    pub(super) fn settle_herdr1(&mut self, host: &str, shown: &ClientShellSnapshot, now: Instant) {
         // An empty list may be a daemon still starting: it settles nothing.
         if shown.boot_id.is_empty() || shown.workspaces.is_empty() {
             return;
@@ -244,7 +271,20 @@ impl Book {
         let Some(groups) = self.hosts.get_mut(host) else {
             return;
         };
-        if Self::herdr1_changes(groups, &herdr1_spaces(shown), &shown.boot_id) {
+        let boot = &shown.boot_id;
+        let until = match self.restoring.get(host) {
+            Some((of, until)) if of == boot => *until,
+            _ => now + RESTORE_WAIT,
+        };
+        let (changed, missing) =
+            Self::herdr1_changes(groups, &herdr1_spaces(shown), boot, now < until);
+        if missing {
+            let restoring = (boot.clone(), until);
+            self.restoring.insert(host.to_owned(), restoring);
+        } else {
+            self.restoring.remove(host);
+        }
+        if changed {
             self.revision += 1;
             self.drop_empty(host);
         }
@@ -285,8 +325,9 @@ impl Book {
         }
     }
 
-    /// Frees the room of sessions that `now`, a whole list, no longer has.
-    pub(super) fn drop_ended_sessions(&mut self, host: &str, now: &[Member]) {
+    /// Frees the room of sessions that `listed`, the names of a whole list,
+    /// no longer has. One that did not answer is still listed.
+    pub(super) fn drop_ended_sessions(&mut self, host: &str, listed: &[String]) {
         let Some(groups) = self.hosts.get_mut(host) else {
             return;
         };
@@ -295,7 +336,7 @@ impl Book {
             let before = group.members.len();
             group.members.retain(|member| {
                 !matches!(&member.mark, Mark::Herdr2 { core: Some(_) })
-                    || now.iter().any(|space| space.id == member.id)
+                    || listed.contains(&member.id)
             });
             dropped |= group.members.len() != before;
         }
@@ -310,7 +351,7 @@ impl SpaceGroups {
     /// A Herdr 1 snapshot of `host` arrived: members follow it.
     pub(in crate::shell) fn settle_herdr1(&self, host: &str, shown: &ClientShellSnapshot) {
         if let Ok(mut book) = self.book.try_borrow_mut() {
-            book.settle_herdr1(host, shown);
+            book.settle_herdr1(host, shown, Instant::now());
         }
     }
 

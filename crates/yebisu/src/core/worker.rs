@@ -462,9 +462,9 @@ pub(super) fn run(
                         command_error = Some(error.to_string());
                     }
                 }
-                Command::NewDocSpace => {
-                    if let Err(error) = doc.new_space(&backend, doc_writer.as_ref(), &mut workspace)
-                    {
+                Command::NewDocSpace(ticket) => {
+                    let writer = doc_writer.as_ref();
+                    if let Err(error) = doc.new_space(ticket, &backend, writer, &mut workspace) {
                         command_error = Some(error.to_string());
                     }
                 }

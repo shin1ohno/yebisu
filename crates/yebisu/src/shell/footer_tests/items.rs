@@ -76,11 +76,21 @@ fn with_settings<'a>(
         std::fs::write(root.join("yebisu-settings.json"), document.to_string())
             .unwrap_or_else(|e| panic!("{e}"));
     }
-    let host = crate::settings::SettingsHost::open(root.clone()).unwrap_or_else(|e| panic!("{e}"));
+    let (view, cx) = start_app(cx, &root);
+    (root, view, cx)
+}
+
+/// An app started on the settings folder `root`.
+fn start_app<'a>(
+    cx: &'a mut TestAppContext,
+    root: &std::path::Path,
+) -> (Entity<Smoke>, &'a mut VisualTestContext) {
+    let host = crate::settings::SettingsHost::open(root.to_path_buf());
+    let host = host.unwrap_or_else(|e| panic!("{e}"));
     let (view, cx, _wire) = connected(cx);
     view.update(cx, |this, _| this.settings = Some(host));
     settle(&view, cx);
-    (root, view, cx)
+    (view, cx)
 }
 
 /// Waits until the settings are loaded and every change is on disk.
@@ -146,6 +156,31 @@ fn issue_1179_settings_can_stand_before_hosts(cx: &mut TestAppContext) {
     cx.simulate_click(gear, Modifiers::none());
     cx.run_until_parked();
     assert!(view.read_with(cx, |this, _| this.settings_modal));
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[gpui::test]
+fn issue_1179_a_tapped_order_is_in_the_file_and_in_the_next_app(cx: &mut TestAppContext) {
+    let (root, view, cx) = with_settings(cx, "issue-1179-tap", None);
+    for id in [
+        "shell-footer-settings",
+        "settings-page-sidebar",
+        "settings-nav-order-1",
+        "settings-close",
+    ] {
+        let at = place(cx, id).center();
+        cx.simulate_click(at, gpui::Modifiers::none());
+        cx.run_until_parked();
+    }
+    settle(&view, cx);
+    view.update(cx, |this, _| this.settings = None);
+    let stored = std::fs::read(root.join("yebisu-settings.json"));
+    let stored = stored.unwrap_or_else(|e| panic!("{e}"));
+    let stored: serde_json::Value =
+        serde_json::from_slice(&stored).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(stored["nav_order"], "settings-first");
+    let (next, cx) = start_app(cx, &root);
+    assert_eq!(settings_first(&next, cx), (true, true));
     let _ = std::fs::remove_dir_all(root);
 }
 

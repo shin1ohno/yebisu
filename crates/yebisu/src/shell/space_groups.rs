@@ -10,24 +10,19 @@
 //! host changes nothing, and a deleted host takes its groups with it. A
 //! group whose last space is gone goes too. The 72 pt rail has no room for a
 //! name, so it goes on listing every space in the host's order, ungrouped.
-use super::{
-    HerdrKind,
-    sidebar_list::{ListRow, ListSpace},
-};
+use super::sidebar_list::{ListRow, ListSpace};
 use sheprd_client::text::safe_text;
-use std::{
-    cell::RefCell,
-    collections::BTreeMap,
-    time::{Duration, Instant},
-};
+use std::{cell::RefCell, collections::BTreeMap, time::Instant};
 
 mod identity;
+mod joining;
 mod menu;
 mod rows;
 mod store;
 mod view;
 
 use identity::Member;
+pub(crate) use joining::created_space;
 pub(crate) use rows::ListGroup;
 pub(in crate::shell) use rows::indented;
 
@@ -38,8 +33,6 @@ const MAX_MEMBERS: usize = 256;
 /// The most characters a group's name keeps.
 const MAX_NAME: usize = 40;
 const DEFAULT_NAME: &str = "New group";
-/// How long a space made with "+" may take to appear and still join.
-const JOIN_WAIT: Duration = Duration::from_secs(10);
 
 const FULL: &str = "This host has the most groups yebisu keeps";
 const TOO_MANY: &str = "yebisu groups up to 256 spaces";
@@ -61,6 +54,9 @@ struct Group {
 struct Book {
     hosts: BTreeMap<String, Vec<Group>>,
     next_id: u64,
+    /// Each host whose daemon restarted while older members are still looked
+    /// for: its boot, and until when (`identity`). Not saved.
+    restoring: BTreeMap<String, (String, Instant)>,
     /// Counts the changes; `store` writes when it moved.
     revision: u64,
 }
@@ -193,21 +189,9 @@ impl Book {
     }
 
     fn forget_host(&mut self, host: &str) {
+        self.restoring.remove(host);
         self.revision += u64::from(self.hosts.remove(host).is_some());
     }
-}
-
-/// A space made with "+" while the current space was in a group: it joins
-/// that group once this iPad shows it.
-#[derive(Debug)]
-struct Joining {
-    host: String,
-    kind: HerdrKind,
-    boot: String,
-    group: u64,
-    /// The spaces there were before.
-    known: Vec<String>,
-    until: Instant,
 }
 
 /// The sidebar's groups and what is open on them.
@@ -222,13 +206,14 @@ pub(crate) struct SpaceGroups {
     /// The group folded by hand around the current space, and that space:
     /// only its row stays until the person goes elsewhere.
     tucked: Option<(u64, String)>,
-    /// The space rows of the last drawn list, so a menu acts on what the
-    /// person saw.
+    /// The space rows of the last drawn list, also those a filter left out.
     drawn: Vec<ListSpace>,
-    /// The row a long press is on.
-    pressed: Option<ListSpace>,
+    /// The row a long press is on, and the space it was then.
+    pressed: Option<(ListSpace, Member)>,
     menu: Option<menu::GroupMenu>,
-    joining: Option<Joining>,
+    joining: Option<joining::Joining>,
+    /// Counts the uses of "+" (`joining`).
+    tickets: u64,
 }
 
 impl SpaceGroups {
@@ -251,9 +236,13 @@ impl SpaceGroups {
     }
 
     /// The list to draw: `rows` with each host's groups before its other
-    /// spaces. A filter opens every group, so it never hides a match.
-    fn arrange(&mut self, rows: Vec<ListRow>, filtered: bool) -> Vec<ListRow> {
-        self.drawn = rows
+    /// spaces. A filter, whose `rows` are part of `whole`, opens every
+    /// group, so no match is hidden.
+    fn arrange(&mut self, rows: Vec<ListRow>, whole: Option<Vec<ListRow>>) -> Vec<ListRow> {
+        let filtered = whole.is_some();
+        self.drawn = whole
+            .as_ref()
+            .unwrap_or(&rows)
             .iter()
             .filter_map(|row| match row {
                 ListRow::Space(space) => Some(space.clone()),

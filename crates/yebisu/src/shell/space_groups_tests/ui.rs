@@ -2,18 +2,18 @@
 //! apart a group, with real presses, and what the host is sent: nothing.
 use crate::{
     app::Smoke,
-    board::snapshot,
+    board::{Navigation, Target, snapshot},
     shell::{
         HerdrKind,
         rename::{
             FieldDismiss, FieldEvent, FieldRestored,
             tests::{
                 close, commit, draw,
-                herdr2::{documented, finish, wait_until},
+                herdr2::{dial, documented, finish, wait_until},
                 install_fake, methods, push, status,
             },
         },
-        search::tests::{Receipts, terminal},
+        search::tests::{Receipts, connect, sent, terminal},
         sidebar::long_press::PressedRow,
         sidebar_list::ListRow,
     },
@@ -21,7 +21,8 @@ use crate::{
 use gpui::{
     Entity, LongPressEvent, Modifiers, TestAppContext, TouchPhase, VisualTestContext, px, size,
 };
-use std::{sync::Arc, time::Instant};
+use sheprd_client::ClientEvent;
+use std::{path::Path, sync::Arc, time::Instant};
 
 const W1: &str = "sidebar-space-A-w1";
 const W2: &str = "sidebar-space-A-w2";
@@ -159,64 +160,168 @@ fn issue_1136_a_menu_left_open_over_a_restart_moves_no_space(cx: &mut TestAppCon
 }
 
 #[gpui::test]
-fn issue_1136_a_new_space_joins_the_group_it_was_made_from(cx: &mut TestAppContext) {
+fn issue_1136_a_menu_left_open_over_a_new_connection_moves_no_space(cx: &mut TestAppContext) {
+    let (view, _receipts, cx) = terminal(cx);
+    draw(&view, cx);
+    long_press(cx, W2);
+    let menu = center(cx, ITEM);
+    view.update(cx, |this, _| this.terminal.link.generation += 1);
+    cx.simulate_click(menu, Modifiers::none());
+    cx.run_until_parked();
+    assert!(!painted(cx, NEW));
+    assert_eq!(status(&view, cx), "The space changed; open the menu again");
+}
+
+fn members(view: &Entity<Smoke>, cx: &mut VisualTestContext, host: &str) -> Vec<String> {
+    view.read_with(cx, |this, _| {
+        let book = this.shell.sidebar.groups.book.borrow();
+        let members = book.groups(host).iter().flat_map(|group| &group.members);
+        members.map(|m| m.id.clone()).collect()
+    })
+}
+
+#[gpui::test]
+fn issue_1136_a_filter_hides_no_group_from_the_menu(cx: &mut TestAppContext) {
     let (view, _receipts, cx) = grouped(cx);
-    let add = |view: &Entity<Smoke>, cx: &mut VisualTestContext, id: &'static str| {
-        change(view, cx, move |shown| {
-            let mut space = shown.workspaces[0].clone();
-            space.workspace_id = id.into();
-            shown.workspaces.push(space);
-            shown.focused_workspace_id = Some(id.into());
+    let filter = |view: &Entity<Smoke>, cx: &mut VisualTestContext, query: &'static str| {
+        view.update(cx, |this, cx| {
+            this.set_sidebar_filter(query);
+            cx.notify();
         });
+        cx.run_until_parked();
     };
-    let members = |view: &Entity<Smoke>, cx: &mut VisualTestContext| {
-        view.read_with(cx, |this, _| {
-            let book = this.shell.sidebar.groups.book.borrow();
-            let members = book.groups("A")[0].members.iter();
-            members.map(|m| m.id.clone()).collect::<Vec<_>>()
-        })
-    };
-    // From w1, which is in no group.
+    // Only w1 matches; "Work" and its w2 are not drawn.
+    filter(&view, cx, "repo");
+    assert!(painted(cx, W1) && !painted(cx, W2) && !painted(cx, WORK));
+    long_press(cx, W1);
+    tap(cx, ITEM);
+    tap(cx, "sidebar-group-menu-0");
+    assert_eq!(members(&view, cx, "A"), ["w2", "w1"], "in the same group");
+    // The filter holds the group open, so a tap on it folds nothing.
+    tap(cx, WORK);
+    filter(&view, cx, "");
+    assert!(painted(cx, W1) && painted(cx, W2));
+}
+
+/// "+" on host `A`, sent as `request`, or refused for `None`.
+fn plus(view: &Entity<Smoke>, cx: &mut VisualTestContext, request: Option<&str>) {
     view.update(cx, |this, _| {
-        this.expect_grouped_space("A", HerdrKind::Herdr1);
+        let joining = this.group_of_new_space("A", HerdrKind::Herdr1, 0);
+        this.terminal.navigating = request.map(|request| Navigation {
+            boot: "boot-v1".into(),
+            revision: 0,
+            target: Target::Command,
+            request: request.into(),
+        });
+        this.await_new_space(joining);
+        this.terminal.navigating = None;
     });
-    add(&view, cx, "w7");
-    assert_eq!(members(&view, cx), ["w2"]);
-    // From w2; a space that appears without being shown is someone else's.
-    change(&view, cx, |shown| {
-        shown.focused_workspace_id = Some("w2".into());
-    });
+}
+
+/// Herdr's answer to `request`: it made the space `id`.
+fn answer(view: &Entity<Smoke>, cx: &mut VisualTestContext, request: &str, id: &str) {
     view.update(cx, |this, _| {
-        this.expect_grouped_space("A", HerdrKind::Herdr1);
+        this.terminal.live.apply(ClientEvent::Response {
+            request_id: request.into(),
+            response: serde_json::json!({"id": request, "result": {
+                "type": "workspace_created", "workspace": {"workspace_id": id}}}),
+        });
     });
-    change(&view, cx, |shown| {
+}
+
+/// The space `id` appears on `A`, shown there at once when `focus`.
+fn appear(view: &Entity<Smoke>, cx: &mut VisualTestContext, id: &'static str, focus: bool) {
+    change(view, cx, move |shown| {
         let mut space = shown.workspaces[0].clone();
-        space.workspace_id = "w8".into();
+        space.workspace_id = id.into();
         shown.workspaces.push(space);
-    });
-    assert_eq!(members(&view, cx), ["w2"]);
-    add(&view, cx, "w9");
-    assert_eq!(members(&view, cx), ["w2", "w9"]);
-    // Only that one: the next new space is on its own, and so is a late one.
-    add(&view, cx, "w10");
-    view.update(cx, |this, _| {
-        this.expect_grouped_space("A", HerdrKind::Herdr1);
-        assert!(
-            this.shell.sidebar.groups.joining.is_none(),
-            "w10 has no group"
-        );
-    });
-    change(&view, cx, |shown| {
-        shown.focused_workspace_id = Some("w9".into());
-    });
-    view.update(cx, |this, _| {
-        this.expect_grouped_space("A", HerdrKind::Herdr1);
-        if let Some(joining) = this.shell.sidebar.groups.joining.as_mut() {
-            joining.until = Instant::now();
+        if focus {
+            shown.focused_workspace_id = Some(id.into());
         }
     });
-    add(&view, cx, "w11");
-    assert_eq!(members(&view, cx), ["w2", "w9"]);
+}
+
+fn show(view: &Entity<Smoke>, cx: &mut VisualTestContext, id: &'static str) {
+    change(view, cx, move |shown| {
+        shown.focused_workspace_id = Some(id.into());
+    });
+}
+
+#[gpui::test]
+fn issue_1136_only_the_space_the_plus_made_joins_the_group(cx: &mut TestAppContext) {
+    let (view, _receipts, cx) = grouped(cx);
+    // From w1, which is in no group.
+    plus(&view, cx, Some("r1"));
+    answer(&view, cx, "r1", "w3");
+    appear(&view, cx, "w3", true);
+    assert_eq!(members(&view, cx, "A"), ["w2"]);
+    // From w2: a "+" that was refused, or not answered, takes in no space of
+    // another client, not even one that is shown.
+    show(&view, cx, "w2");
+    plus(&view, cx, None);
+    appear(&view, cx, "w4", true);
+    show(&view, cx, "w2");
+    plus(&view, cx, Some("r2"));
+    appear(&view, cx, "w5", true);
+    answer(&view, cx, "r1", "w5");
+    draw(&view, cx);
+    assert_eq!(members(&view, cx, "A"), ["w2"]);
+    // Its own answer names the one, before or after it is listed.
+    answer(&view, cx, "r2", "w6");
+    draw(&view, cx);
+    assert_eq!(members(&view, cx, "A"), ["w2"]);
+    appear(&view, cx, "w6", false);
+    assert_eq!(members(&view, cx, "A"), ["w2", "w6"]);
+}
+
+#[gpui::test]
+fn issue_1136_a_late_space_or_one_of_another_boot_does_not_join(cx: &mut TestAppContext) {
+    let (view, _receipts, cx) = grouped(cx);
+    show(&view, cx, "w2");
+    plus(&view, cx, Some("r1"));
+    answer(&view, cx, "r1", "w3");
+    view.update(cx, |this, _| {
+        let joining = this.shell.sidebar.groups.joining.as_mut();
+        joining.unwrap_or_else(|| panic!("not waiting")).until = Instant::now();
+    });
+    appear(&view, cx, "w3", true);
+    assert_eq!(members(&view, cx, "A"), ["w2"], "too late");
+    // Give w2 a name, so that it is found after the restart.
+    change(&view, cx, |shown| {
+        shown.workspaces[1].label = "api".into();
+        shown.workspaces[1].custom_label = true;
+        shown.focused_workspace_id = Some("w2".into());
+    });
+    plus(&view, cx, Some("r2"));
+    answer(&view, cx, "r2", "w4");
+    change(&view, cx, |shown| {
+        shown.boot_id = "boot-v2".into();
+        let mut other = shown.workspaces[0].clone();
+        other.workspace_id = "w4".into();
+        shown.workspaces.push(other);
+    });
+    assert_eq!(members(&view, cx, "A"), ["w2"], "w4 is another space now");
+}
+
+#[gpui::test]
+fn issue_1136_a_group_is_named_after_the_person_went_to_another_host(cx: &mut TestAppContext) {
+    let (view, a, cx) = terminal(cx);
+    let fake = install_fake(&view, cx);
+    draw(&view, cx);
+    long_press(cx, W2);
+    tap(cx, ITEM);
+    draw(&view, cx);
+    push(&fake, cx, FieldEvent::Opened);
+    let b = connect(&view, cx, "B");
+    draw(&view, cx);
+    assert_eq!(fake.dismissed(), 0, "status {:?}", status(&view, cx));
+    commit(&fake, cx, "Work");
+    draw(&view, cx);
+    assert!(painted(cx, WORK), "status {:?}", status(&view, cx));
+    for receipts in [&a, &b] {
+        assert_eq!(methods(&view, receipts, cx), [""; 0]);
+        assert_eq!(sent(&view, receipts, cx), [""; 0]);
+    }
 }
 
 #[gpui::test]
@@ -232,6 +337,78 @@ fn issue_1136_the_rail_lists_every_space_of_a_folded_group(cx: &mut TestAppConte
     assert_eq!(names, ["A", "repo", "second"]);
 }
 
+/// Opens the long-press menu of the Herdr 2 space `id` as last drawn, and
+/// the group item's place.
+fn press_core(
+    view: &Entity<Smoke>,
+    cx: &mut VisualTestContext,
+    id: &str,
+) -> gpui::Point<gpui::Pixels> {
+    let row = PressedRow::Space {
+        host: "pro-dev".into(),
+        id: id.into(),
+        name: id.into(),
+    };
+    view.update(cx, |this, cx| {
+        this.sidebar_long_press(row, gpui::point(px(40.), px(200.)));
+        cx.notify();
+    });
+    cx.run_until_parked();
+    center(cx, ITEM)
+}
+
+/// What a poll of `pro-dev`'s other sessions answered.
+fn poll(view: &Entity<Smoke>, cx: &mut VisualTestContext, root: &Path, output: &str) {
+    view.update(cx, |this, _| {
+        let core = this.terminal.core.as_ref();
+        core.unwrap_or_else(|| panic!("no core"))
+            .publish_discovery(Some(root), "pro-dev", output.as_bytes())
+            .unwrap_or_else(|e| panic!("poll: {e}"));
+    });
+    draw(view, cx);
+}
+
+fn setup_on(core: &str) -> String {
+    format!(r#"["setup",["{core}",[{{"address":"t9","state":"live","name":"x"}}]]]"#)
+}
+
+const BUILD: &str = "default\0sp00000000000000000000000000000015";
+
+#[gpui::test]
+fn issue_1136_a_session_that_did_not_answer_keeps_its_group(cx: &mut TestAppContext) {
+    let (view, _host, cx, root) = documented(cx);
+    cx.simulate_resize(size(px(1200.), px(1000.)));
+    poll(&view, cx, &root, &setup_on("core-a"));
+    press_core(&view, cx, "setup");
+    tap(cx, ITEM);
+    assert_eq!(members(&view, cx, "pro-dev"), ["setup"]);
+    view.update(cx, |this, _| this.shell.rename.session = None);
+    poll(&view, cx, &root, r#"["setup","unknown"]"#);
+    // Another change to the groups, while it does not answer.
+    press_core(&view, cx, BUILD);
+    tap(cx, ITEM);
+    tap(cx, "sidebar-group-menu-1");
+    let held = members(&view, cx, "pro-dev");
+    finish(&view, cx, root);
+    assert_eq!(held, ["setup", BUILD]);
+}
+
+#[gpui::test]
+fn issue_1136_a_menu_left_open_groups_no_other_session_of_the_name(cx: &mut TestAppContext) {
+    let (view, _host, cx, root) = documented(cx);
+    cx.simulate_resize(size(px(1200.), px(1000.)));
+    poll(&view, cx, &root, &setup_on("core-a"));
+    let menu = press_core(&view, cx, "setup");
+    poll(&view, cx, &root, &setup_on("core-b"));
+    cx.simulate_click(menu, Modifiers::none());
+    cx.run_until_parked();
+    let held = members(&view, cx, "pro-dev");
+    let told = status(&view, cx);
+    finish(&view, cx, root);
+    assert_eq!(held, [""; 0]);
+    assert_eq!(told, "The space changed; open the menu again");
+}
+
 /// A Herdr 2 document space is grouped, "+" adds to its group, and a new
 /// connection to the host keeps both.
 #[gpui::test]
@@ -239,53 +416,47 @@ fn issue_1136_a_herdr_2_space_keeps_its_group_over_a_reconnect(cx: &mut TestAppC
     let (view, host, cx, root) = documented(cx);
     cx.simulate_resize(size(px(1200.), px(1000.)));
     draw(&view, cx);
-    let (row, selected) = view.update(cx, |this, _| {
-        let mut rows = this.sidebar_rows("").rows.into_iter();
-        let row = rows.find_map(|row| match row {
-            ListRow::Space(space) if space.entry.current => Some(space),
-            _ => None,
-        });
-        let selected = this.doc_names().and_then(|doc| doc.selected);
-        (row.unwrap_or_else(|| panic!("no current space")), selected)
-    });
+    let selected = view.read_with(cx, |this, _| this.doc_names().and_then(|doc| doc.selected));
     let sets = host.doc().sets().len();
-    let press = PressedRow::Space {
-        host: row.host.clone(),
-        id: row.entry.id.clone(),
-        name: row.entry.name.clone(),
-    };
-    view.update(cx, |this, cx| {
-        this.sidebar_long_press(press, gpui::point(px(40.), px(200.)));
-        cx.notify();
-    });
-    cx.run_until_parked();
+    press_core(&view, cx, BUILD);
     tap(cx, ITEM);
-    let members = |view: &Entity<Smoke>, cx: &mut VisualTestContext| {
-        view.read_with(cx, |this, _| {
-            let book = this.shell.sidebar.groups.book.borrow();
-            let groups = book.groups("pro-dev").iter();
-            let members = groups.flat_map(|group| &group.members);
-            members.map(|m| m.id.clone()).collect::<Vec<_>>()
-        })
-    };
-    assert_eq!(members(&view, cx), std::slice::from_ref(&row.entry.id));
+    assert_eq!(members(&view, cx, "pro-dev"), [BUILD]);
     assert_eq!(host.doc().sets().len(), sets, "the document is not written");
     view.update(cx, |this, _| {
-        this.expect_grouped_space("pro-dev", HerdrKind::Herdr2);
-        this.try_core_command(crate::core::Command::NewDocSpace)
+        let ticket = this.next_space_ticket();
+        let joining = this.group_of_new_space("pro-dev", HerdrKind::Herdr2, ticket);
+        this.try_core_command(crate::core::Command::NewDocSpace(ticket))
             .unwrap_or_else(|e| panic!("new space: {e}"));
+        this.await_new_space(joining);
     });
     wait_until(&view, cx, "the new space is drawn", |this| {
         this.doc_names().is_some_and(|doc| doc.selected != selected)
     });
     draw(&view, cx);
-    let grouped = members(&view, cx);
+    let grouped = members(&view, cx, "pro-dev");
     assert_eq!(grouped.len(), 2, "{grouped:?}");
-    view.update(cx, |this, cx| {
-        this.terminal.link.generation += 1;
-        cx.notify();
+
+    // The connection ends, and another one reads the same document.
+    let before = view.update(cx, |this, _| {
+        this.shell.rename.session = None;
+        this.terminal.core.take();
+        this.terminal.live.connected = false;
+        this.terminal.link.generation
     });
-    cx.run_until_parked();
-    assert_eq!(members(&view, cx), grouped);
+    draw(&view, cx);
+    assert_eq!(members(&view, cx, "pro-dev"), grouped, "while away");
+    dial(&view, cx, &host, &root);
+    draw(&view, cx);
+    let shown = view.update(cx, |this, cx| {
+        assert_ne!(this.terminal.link.generation, before, "a new connection");
+        let rows = this.sidebar_rows("").rows;
+        shape_of(&this.group_sidebar_rows(rows, "", cx))
+    });
+    assert_eq!(members(&view, cx, "pro-dev"), grouped);
     finish(&view, cx, root);
+    assert!(shown[1].starts_with("v New group"), "{shown:?}");
+    assert!(
+        grouped.contains(&shown[2]) && grouped.contains(&shown[3]),
+        "{shown:?}"
+    );
 }

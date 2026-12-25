@@ -302,7 +302,7 @@ fn core_action(
                 |doc| matches!(&doc.state, DocRows::Readable(spaces) if spaces.is_empty()),
             ) =>
         {
-            Ok(CoreCommand::NewDocSpace)
+            Ok(CoreCommand::NewDocSpace(0))
         }
         Tab => Ok(CoreCommand::NewTab),
         CloseTab => current

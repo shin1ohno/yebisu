@@ -13,6 +13,7 @@ use crate::{
         sidebar_list::ListSpace,
         style::{color, metric, radius},
     },
+    terminal_view::TerminalView,
 };
 use gpui::{AnyElement, Context, Pixels, Point, anchored, deferred, div, prelude::*, px, rgb};
 
@@ -24,6 +25,8 @@ pub(super) enum GroupMenu {
     /// Where the space of a drawn row goes.
     Move {
         space: Box<ListSpace>,
+        /// The space the row was when the menu opened.
+        member: Box<Member>,
         at: Point<Pixels>,
     },
     /// A group row's own menu.
@@ -44,23 +47,6 @@ pub(super) enum Item {
 }
 
 impl SpaceGroups {
-    /// A long press on `row`, as it was last drawn. A space id both of the
-    /// host's Herdrs use names no single row.
-    pub(in crate::shell) fn press(&mut self, row: &PressedRow) {
-        self.close_menu();
-        let PressedRow::Space { host, id, .. } = row else {
-            return;
-        };
-        let mut rows = self
-            .drawn
-            .iter()
-            .filter(|space| space.host == *host && space.entry.id == *id);
-        self.pressed = match (rows.next(), rows.next()) {
-            (Some(space), None) => Some(space.clone()),
-            _ => None,
-        };
-    }
-
     /// The groups the list shows for `host`, in order.
     fn shown(&self, host: &str) -> Vec<(u64, String)> {
         let book = self.book.borrow();
@@ -121,6 +107,33 @@ fn item(id: String, label: String) -> gpui::Stateful<gpui::Div> {
 }
 
 impl Smoke {
+    /// A long press on `row`, as it was last drawn. A space id both of the
+    /// host's Herdrs use names no single row, and a session that has not
+    /// answered is no certain space: neither gets the group item.
+    pub(in crate::shell) fn press_space_row(&mut self, row: &PressedRow) {
+        self.shell.sidebar.groups.close_menu();
+        let PressedRow::Space { host, id, .. } = row else {
+            return;
+        };
+        let drawn = self.shell.sidebar.groups.drawn.iter();
+        let mut rows = drawn.filter(|space| space.host == *host && space.entry.id == *id);
+        let (Some(space), None) = (rows.next(), rows.next()) else {
+            return;
+        };
+        let pressed = self.row_view(space).and_then(|view| {
+            let mut spaces = identity::spaces(view).into_iter();
+            let member = spaces.find(|member| member.is_row(space))?;
+            Some((space.clone(), member))
+        });
+        self.shell.sidebar.groups.pressed = pressed;
+    }
+
+    /// The connection `row` was drawn from, while it is still the one.
+    fn row_view(&self, row: &ListSpace) -> Option<&TerminalView> {
+        self.terminal_for(&row.host, row.kind)
+            .filter(|view| view.link.generation == row.generation)
+    }
+
     pub(super) fn open_group_menu(&mut self, menu: GroupMenu) {
         self.shell.sidebar.dismiss_menus();
         self.shell.sidebar.groups.menu = Some(menu);
@@ -133,7 +146,7 @@ impl Smoke {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let groups = &self.shell.sidebar.groups;
-        let space = groups.pressed.clone().filter(|_| groups.store.editable())?;
+        let (space, member) = groups.pressed.clone().filter(|_| groups.store.editable())?;
         let first = groups.shown(&space.host).is_empty();
         let label = if first {
             "New group…"
@@ -143,8 +156,11 @@ impl Smoke {
         let row = item("sidebar-long-press-group".into(), label.into());
         Some(
             row.on_click(cx.listener(move |this, _, _, cx| {
-                let space = Box::new(space.clone());
-                this.open_group_menu(GroupMenu::Move { space, at });
+                this.open_group_menu(GroupMenu::Move {
+                    space: Box::new(space.clone()),
+                    member: Box::new(member.clone()),
+                    at,
+                });
                 if first {
                     this.pick_group_item(Item::New, cx);
                 }
@@ -172,7 +188,7 @@ impl Smoke {
         if !groups.store.editable() {
             return Err(Error::NativeMenu("Space groups are unavailable"));
         }
-        let space = match (menu, item) {
+        let (space, member) = match (menu, item) {
             (GroupMenu::Group { host, id, .. }, Item::Rename) => {
                 self.begin_group_rename(&host, id);
                 return Ok(());
@@ -181,10 +197,10 @@ impl Smoke {
                 groups.book.get_mut().dissolve(id);
                 return Ok(());
             }
-            (GroupMenu::Move { space, .. }, _) => space,
+            (GroupMenu::Move { space, member, .. }, _) => (space, member),
             _ => return Err(Error::NativeMenu(CHANGED)),
         };
-        let member = self.grouped_member(&space)?;
+        let member = self.grouped_member(&space, &member)?;
         let book = self.shell.sidebar.groups.book.get_mut();
         match item {
             Item::Into(id) => book.move_to(&space.host, id, member),
@@ -204,26 +220,20 @@ impl Smoke {
         .map_err(Error::NativeMenu)
     }
 
-    /// The space of a drawn row, checked against its connection now: another
-    /// connection or boot, or a closed space, is refused, so a used-again id
-    /// never moves another space.
-    fn grouped_member(&mut self, row: &ListSpace) -> Result<Member> {
-        let view = self
-            .terminal_for(&row.host, row.kind)
-            .filter(|view| view.link.generation == row.generation)
+    /// `member`, the space of a menu's row, as its connection lists it now.
+    /// Another connection, boot or core, or a closed space, is refused, so
+    /// an id or name used again never moves another space.
+    fn grouped_member(&mut self, row: &ListSpace, member: &Member) -> Result<Member> {
+        let view = self.row_view(row).ok_or(Error::NativeMenu(CHANGED))?;
+        let mut spaces = identity::spaces(view).into_iter();
+        let now = spaces
+            .find(|space| space.same_space(member))
             .ok_or(Error::NativeMenu(CHANGED))?;
-        let spaces = identity::spaces(view);
-        let whole = view.live.connected && view.core.as_ref().is_some_and(|core| core.discovered());
-        let member = spaces
-            .iter()
-            .find(|space| space.is_row(row))
-            .cloned()
-            .ok_or(Error::NativeMenu(CHANGED))?;
-        if whole {
+        if let Some(listed) = identity::listed_sessions(view) {
             let book = self.shell.sidebar.groups.book.get_mut();
-            book.drop_ended_sessions(&row.host, &spaces);
+            book.drop_ended_sessions(&row.host, &listed);
         }
-        Ok(member)
+        Ok(now)
     }
 
     pub(in crate::shell) fn render_group_menu(

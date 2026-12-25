@@ -305,7 +305,6 @@ impl Smoke {
             return;
         }
         self.close_new_space(window, cx);
-        self.expect_grouped_space(&host, kind);
         self.start_space(host, kind, cx);
         cx.notify();
     }
@@ -331,6 +330,8 @@ impl Smoke {
         kind: HerdrKind,
         cx: &mut Context<Self>,
     ) {
+        let ticket = self.next_space_ticket();
+        let joining = self.group_of_new_space(&host, kind, ticket);
         match kind {
             HerdrKind::Herdr1 => self.new_herdr1_space(&host, cx),
             HerdrKind::Herdr2 => {
@@ -349,12 +350,13 @@ impl Smoke {
                         .connect_named_core(host, super::HERDR2_SESSION.into(), None, cx)
                         .is_ok();
                 if started
-                    && let Err(error) = self.try_core_command(crate::core::Command::NewDocSpace)
+                    && let Err(error) = self.try_core_command(crate::core::Command::NewDocSpace(ticket))
                 {
                     self.terminal.live.status = error.to_string();
                 }
             }
         }
+        self.await_new_space(joining);
     }
 
     fn select_new_space_host(&mut self, index: usize, cx: &mut Context<Self>) {

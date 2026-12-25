@@ -46,9 +46,20 @@ pub(crate) fn documented(
         serde_json::from_str(include_str!("../../../fixtures/herdr-app/two-spaces.json"))
             .unwrap_or_else(|e| panic!("fixture: {e}")),
     );
-    let (backend, _) = host.recorded(false).unwrap_or_else(|e| panic!("mock: {e}"));
     let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
-    let dir = root.clone();
+    dial(&view, cx, &host, &root);
+    (view, host, cx, root)
+}
+
+/// Connects `view` to the `default` core of `host`, again when it was before.
+pub(crate) fn dial(
+    view: &Entity<Smoke>,
+    cx: &mut VisualTestContext,
+    host: &Host,
+    root: &std::path::Path,
+) {
+    let (backend, _) = host.recorded(false).unwrap_or_else(|e| panic!("mock: {e}"));
+    let dir = root.to_path_buf();
     view.update(cx, |this, _| {
         this.select_host("pro-dev");
         let generation = this.terminal.link.reset_for_core();
@@ -70,10 +81,9 @@ pub(crate) fn documented(
             .unwrap_or_else(|e| panic!("start: {e}")),
         );
     });
-    wait_until(&view, cx, "the document is drawn", |this| {
+    wait_until(view, cx, "the document is drawn", |this| {
         this.terminal.live.connected && this.doc_names().is_some_and(|d| d.selected.is_some())
     });
-    (view, host, cx, root)
 }
 
 pub(crate) fn wait_until(

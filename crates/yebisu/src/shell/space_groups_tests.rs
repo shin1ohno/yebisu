@@ -1,16 +1,21 @@
 //! Named groups of spaces (#1136): the rules on plain data here, the disk in
 //! `disk`, the drawn sidebar and its menus on private peers in `ui`.
-use super::{identity::herdr1_spaces, *};
+use super::{
+    identity::{RESTORE_WAIT, herdr1_spaces},
+    *,
+};
 use crate::{
     core::{DocCatalog, DocRows, DocSpace, SessionInfo},
     setup::Setup,
     shell::{
+        HerdrKind,
         sidebar::model::{HostEntry, HostLink, SpaceEntry, SpaceInput, space_entry},
         sidebar_list::merge,
         sidebar_status::SidebarStatus,
     },
 };
 use sheprd_client::protocol::ClientShellSnapshot;
+use std::time::Duration;
 
 #[path = "space_groups_tests/disk.rs"]
 mod disk;
@@ -97,14 +102,14 @@ fn ids(groups: &SpaceGroups) -> Vec<String> {
 fn issue_1136_a_folded_group_shows_its_most_urgent_space_and_opens_for_the_current_one() {
     let (mut groups, _) = work(vec![space("b", "w1"), space("b", "w2")]);
     let folded = ["host", "> Work NeedsYou [\"Needs you\"]", "w3"];
-    assert_eq!(shape(&groups.arrange(rows("b", "w3"), false)), folded);
+    assert_eq!(shape(&groups.arrange(rows("b", "w3"), None)), folded);
     assert_eq!(
-        shape(&groups.arrange(rows("b", "w2"), false)),
+        shape(&groups.arrange(rows("b", "w2"), None)),
         ["host", "v Work NeedsYou []", "w1", "w2", "w3"],
         "the space on screen is never hidden"
     );
     assert_eq!(
-        shape(&groups.arrange(rows("b", "w3"), false)),
+        shape(&groups.arrange(rows("b", "w3"), None)),
         folded,
         "it folds again once the person is elsewhere"
     );
@@ -112,7 +117,7 @@ fn issue_1136_a_folded_group_shows_its_most_urgent_space_and_opens_for_the_curre
         groups.book.get_mut().remove(HOST, &space("b", id));
     }
     assert_eq!(
-        shape(&groups.arrange(rows("b", "w3"), false)),
+        shape(&groups.arrange(rows("b", "w3"), None)),
         ["host", "w1", "w2", "w3"],
         "an empty group is gone"
     );
@@ -121,9 +126,9 @@ fn issue_1136_a_folded_group_shows_its_most_urgent_space_and_opens_for_the_curre
 #[test]
 fn issue_1136_folding_around_the_current_space_keeps_its_row() {
     let (mut groups, id) = work(vec![space("b", "w1"), space("b", "w2")]);
-    groups.arrange(rows("b", "w1"), false);
+    groups.arrange(rows("b", "w1"), None);
     groups.toggle(id, true);
-    let tucked = groups.arrange(rows("b", "w1"), false);
+    let tucked = groups.arrange(rows("b", "w1"), None);
     assert_eq!(
         shape(&tucked),
         ["host", "> Work NeedsYou [\"Needs you\"]", "w1", "w3"]
@@ -137,20 +142,23 @@ fn issue_1136_folding_around_the_current_space_keeps_its_row() {
         "one of its two rows is set in"
     );
     // Another member, or leaving and coming back, opens it as before.
-    groups.arrange(rows("b", "w3"), false);
-    assert_eq!(groups.arrange(rows("b", "w1"), false).len(), 5);
+    groups.arrange(rows("b", "w3"), None);
+    assert_eq!(groups.arrange(rows("b", "w1"), None).len(), 5);
     // Opened by hand it stays open, and a filter opens any group.
-    groups.arrange(rows("b", "w3"), false);
-    assert_eq!(groups.arrange(rows("b", "w3"), true).len(), 5);
+    groups.arrange(rows("b", "w3"), None);
+    assert_eq!(
+        groups.arrange(rows("b", "w3"), Some(rows("b", "w3"))).len(),
+        5
+    );
     groups.toggle(id, false);
-    assert_eq!(groups.arrange(rows("b", "w3"), false).len(), 5);
+    assert_eq!(groups.arrange(rows("b", "w3"), None).len(), 5);
 }
 
 #[test]
 fn issue_1136_a_used_again_id_is_not_drawn_in_the_group() {
     let (mut groups, _) = work(vec![space("before", "w1")]);
     assert_eq!(
-        shape(&groups.arrange(rows("after", "w3"), false)),
+        shape(&groups.arrange(rows("after", "w3"), None)),
         ["host", "w1", "w2", "w3"]
     );
 }
@@ -202,15 +210,49 @@ fn issue_1136_a_restarted_host_keeps_members_only_where_they_are_certain() {
             ("w5", "new", true),
         ],
     );
+    let start = Instant::now();
+    let settle = |shown: &ClientShellSnapshot, at: Instant| {
+        groups.book.borrow_mut().settle_herdr1(HOST, shown, at);
+    };
     // A daemon that has not restored its spaces yet decides nothing.
-    groups.settle_herdr1(HOST, &shown("boot-2", &[]));
+    settle(&shown("boot-2", &[]), start);
     assert_eq!(ids(&groups), ["w1", "w2", "w4", "w5"]);
-    groups.settle_herdr1(HOST, &after);
+    settle(&after, start);
+    settle(&after, start + RESTORE_WAIT);
     assert_eq!(
         ids(&groups),
         ["w4", "w2"],
         "the named space and the checkout are found, a twin and a closed one are not"
     );
+}
+
+#[test]
+fn issue_1136_a_restart_that_lists_its_spaces_one_by_one_loses_none() {
+    let all = [
+        ("w1", "api", true),
+        ("w2", "web", true),
+        ("w3", "docs", true),
+    ];
+    let (mut groups, _) = work(herdr1_spaces(&shown("b1", &all)));
+    let start = Instant::now();
+    let settle = |groups: &SpaceGroups, shown: &ClientShellSnapshot, after: Duration| {
+        let mut book = groups.book.borrow_mut();
+        book.settle_herdr1(HOST, shown, start + after);
+    };
+    settle(&groups, &shown("b2", &all[..1]), Duration::ZERO);
+    // One still missing has an id of the last boot: nothing is drawn for it.
+    let drawn = groups.arrange(rows("b2", "w3"), None);
+    assert_eq!(shape(&drawn), ["host", "> Work Working []", "w2", "w3"]);
+    settle(&groups, &shown("b2", &all[..2]), Duration::from_secs(20));
+    assert_eq!(ids(&groups), ["w1", "w2", "w3"]);
+    // The wait counts from the first list, however often the list changes.
+    settle(&groups, &shown("b2", &all[..2]), RESTORE_WAIT);
+    assert_eq!(ids(&groups), ["w1", "w2"], "it does not wait for ever");
+    settle(&groups, &shown("b2", &all), RESTORE_WAIT);
+    assert_eq!(ids(&groups), ["w1", "w2"]);
+    // The next restart waits anew.
+    settle(&groups, &shown("b3", &all[..1]), RESTORE_WAIT * 3);
+    assert_eq!(ids(&groups), ["w1", "w2"]);
 }
 
 #[test]
@@ -254,6 +296,7 @@ fn session(name: &str, core: Option<&str>, doc: Option<DocRows>) -> SessionInfo 
             selected: None,
             local: Vec::new(),
             version: 1,
+            made: None,
         }),
     }
 }
@@ -312,7 +355,7 @@ fn issue_1136_herdr_2_members_follow_the_document_and_the_core() {
 fn issue_1136_names_and_numbers_are_bounded() {
     let mut book = Book::default();
     let long = format!("  a\u{202e}b\n{}", "x".repeat(200));
-    for n in 0..MAX_GROUPS {
+    for n in 0..32 {
         let id = book
             .create(HOST, space("b", &format!("w{n}")))
             .unwrap_or_else(|e| panic!("{e}"));
@@ -320,7 +363,11 @@ fn issue_1136_names_and_numbers_are_bounded() {
     }
     let names = book.groups(HOST).iter().map(|group| group.name.as_str());
     let names = names.collect::<Vec<_>>();
-    assert!(names[0].starts_with("ab x") && names[0].chars().count() <= MAX_NAME);
+    assert!(names[0].starts_with("ab x") && names[0].chars().count() <= 40);
+    assert!(
+        names[0].chars().count() > 30,
+        "a long name is cut, not refused"
+    );
     assert_eq!(
         names[1..3],
         ["New group", "New group 2"],
@@ -329,13 +376,13 @@ fn issue_1136_names_and_numbers_are_bounded() {
     assert_eq!(book.create(HOST, space("b", "more")), Err(FULL));
     // The only space of a group may still move to a group of its own.
     assert!(book.create(HOST, space("b", "w1")).is_ok());
-    assert_eq!(book.groups(HOST).len(), MAX_GROUPS);
+    assert_eq!(book.groups(HOST).len(), 32);
 
     let mut book = Book::default();
     let id = book
         .create(HOST, space("b", "w0"))
         .unwrap_or_else(|e| panic!("{e}"));
-    for n in 1..MAX_MEMBERS {
+    for n in 1..256 {
         assert_eq!(book.move_to(HOST, id, space("b", &format!("w{n}"))), Ok(()));
     }
     assert_eq!(book.move_to(HOST, id, space("b", "more")), Err(TOO_MANY));

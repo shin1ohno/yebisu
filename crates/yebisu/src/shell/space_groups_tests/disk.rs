@@ -56,11 +56,73 @@ fn issue_1136_an_unreadable_file_is_kept_aside() -> Result<()> {
     for broken in ["{", "[]", r#"{"version":9,"hosts":[]}"#] {
         fs::write(root.join(FILE), broken)?;
         assert_eq!(Book::load(&root)?, Book::default());
-        let aside = fs::read_to_string(root.join("yebisu-space-groups.unreadable.json"))?;
-        assert_eq!(aside, broken);
+        let aside = root.join("yebisu-space-groups.unreadable.json");
+        assert_eq!(fs::read_to_string(&aside)?, broken);
+        fs::remove_file(aside)?;
         sample().save(&root)?;
         assert_eq!(Book::load(&root)?.groups(HOST).len(), 1);
     }
+    fs::remove_dir_all(root)?;
+    Ok(())
+}
+
+#[test]
+fn issue_1136_no_older_unreadable_copy_is_overwritten() -> Result<()> {
+    let root = root("copies");
+    fs::create_dir_all(&root)?;
+    for broken in ["first", "second", "third", "fourth", "fifth"] {
+        fs::write(root.join(FILE), broken)?;
+        assert_eq!(Book::load(&root)?, Book::default());
+    }
+    let mut kept = Vec::new();
+    for file in fs::read_dir(&root)? {
+        let path = file?.path();
+        if path != root.join(FILE) {
+            kept.push(fs::read_to_string(path)?);
+        }
+    }
+    kept.sort();
+    assert_eq!(kept, ["first", "second", "third"]);
+    sample().save(&root)?;
+    assert_eq!(
+        Book::load(&root)?.groups(HOST).len(),
+        1,
+        "groups still work"
+    );
+    fs::remove_dir_all(root)?;
+    Ok(())
+}
+
+#[test]
+fn issue_1136_one_bad_record_costs_only_itself() -> Result<()> {
+    let root = root("record");
+    fs::create_dir_all(&root)?;
+    let good = |id: &str| serde_json::json!({"herdr": 1, "id": id, "boot": "b"});
+    let document = serde_json::json!({"version": 1, "hosts": [
+        {"host": HOST, "groups": [
+            {"name": "Work", "folded": true, "spaces": [good("w1"), {"herdr": 7}, good("w2")]},
+            {"name": 5, "spaces": [good("w3")]},
+            {"name": "Lost", "spaces": [{"herdr": 1, "id": "w4"}]},
+            "group",
+        ]},
+        {"host": "other", "groups": 3},
+        {"groups": []},
+        {"host": "mini", "groups": [{"name": "Play", "spaces": [good("w9")]}]},
+    ]});
+    fs::write(root.join(FILE), document.to_string())?;
+    let book = Book::load(&root)?;
+    let read = |host: &str| {
+        let groups = book.groups(host).iter();
+        let ids = |g: &Group| g.members.iter().map(|m| m.id.clone()).collect::<Vec<_>>();
+        groups.map(|g| (g.name.clone(), ids(g))).collect::<Vec<_>>()
+    };
+    assert_eq!(
+        read(HOST),
+        [("Work".into(), vec!["w1".into(), "w2".into()])]
+    );
+    assert_eq!(read("mini"), [("Play".into(), vec!["w9".into()])]);
+    assert_eq!(book.hosts.len(), 2);
+    assert!(root.join(FILE).exists(), "the file was not set aside");
     fs::remove_dir_all(root)?;
     Ok(())
 }
