@@ -148,7 +148,8 @@ fn join(host: &str) -> std::io::Result<discovery_feed::Reader> {
         std::thread::Builder::new()
             .name("yebisu-core-feed".into())
             .spawn(move || {
-                discovery_feed::run(&feed, &discovery_feed::SystemClock, || {
+                let trust = || crate::host_settings::authority::owner().revisions().ok();
+                discovery_feed::run(&feed, &discovery_feed::SystemClock, trust, || {
                     let opened = super::remote::open(&host, &script(true));
                     opened
                         .inspect_err(|error| tracing::warn!(%error, "Herdr 2 discovery"))

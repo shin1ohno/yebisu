@@ -4,7 +4,8 @@
 //! session (issue 2103). So the sessions of a host share one [`Feed`]: a worker
 //! holds one exec stream on which `discover.py` prints the lists, and keeps the
 //! latest answer for them. It connects again only when that stream ended, and
-//! ends with its last session.
+//! ends with its last session. A change of trust or of this iPad's key ends the
+//! stream too, so the next list comes over a connection checked anew.
 use std::{
     collections::BTreeMap,
     io::{self, Read, Write},
@@ -23,6 +24,11 @@ const LATER: Duration = Duration::from_secs(8);
 /// Before the next connect after a stream that ended.
 const RETRY: Duration = Duration::from_secs(5);
 
+/// The least time between two lists one session takes. A session that joins
+/// asks for a list at once; to the others two lists a moment apart are not the
+/// two polls in a row that a space must be missing from to lose its layout.
+const APART: Duration = Duration::from_secs(4);
+
 /// A host's answer: its list, or `None` when it could not be read.
 pub(super) type Answer = Option<Arc<[u8]>>;
 
@@ -31,6 +37,8 @@ struct State {
     /// Counts answers, so a reader never takes one twice.
     count: u64,
     latest: Answer,
+    /// When the latest came.
+    at: Option<Instant>,
     /// A session that just joined wants a list made after it did.
     wanted: bool,
 }
@@ -46,10 +54,11 @@ impl Feed {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn publish(&self, answer: Option<Vec<u8>>) {
+    fn publish(&self, answer: Option<Vec<u8>>, at: Instant) {
         let mut state = self.state();
         state.count += 1;
         state.latest = answer.map(Arc::from);
+        state.at = Some(at);
         drop(state);
         self.changed.notify_all();
     }
@@ -63,6 +72,8 @@ impl Feed {
 pub(super) struct Reader {
     feed: Arc<Feed>,
     seen: u64,
+    /// When the list it took last came; `None` after a failure.
+    listed: Option<Instant>,
 }
 
 impl Reader {
@@ -74,7 +85,11 @@ impl Reader {
         let seen = state.count;
         state.wanted = true;
         drop(state);
-        Self { feed, seen }
+        Self {
+            feed,
+            seen,
+            listed: None,
+        }
     }
 
     /// The next answer, waiting at most `wait` for it. Blocks: call it off the
@@ -90,6 +105,13 @@ impl Reader {
             return None;
         }
         self.seen = state.count;
+        let at = state.latest.as_ref().and(state.at);
+        if let (Some(last), Some(at)) = (self.listed, at)
+            && at.saturating_duration_since(last) < APART
+        {
+            return None;
+        }
+        self.listed = at;
         Some(state.latest.clone())
     }
 }
@@ -117,7 +139,11 @@ impl Feeds {
         let feed = Arc::new(Feed::default());
         start(Arc::downgrade(&feed))?;
         feeds.insert(host.to_owned(), Arc::downgrade(&feed));
-        Ok(Reader { feed, seen: 0 })
+        Ok(Reader {
+            feed,
+            seen: 0,
+            listed: None,
+        })
     }
 }
 
@@ -141,10 +167,12 @@ impl Clock for SystemClock {
 }
 
 /// A feed's worker: reads lists from the stream `open` gives until no session
-/// reads the feed. `open`'s stream must time its reads out soon. Blocks.
-pub(super) fn run<S: Read + Write>(
+/// reads the feed. `open`'s stream must time its reads out soon. `trust` changes
+/// with what a connection is allowed by; one made before a change ends. Blocks.
+pub(super) fn run<S: Read + Write, T: PartialEq>(
     feed: &Weak<Feed>,
     clock: &impl Clock,
+    trust: impl Fn() -> T,
     mut open: impl FnMut() -> Option<S>,
 ) {
     while feed.strong_count() > 0 {
@@ -152,11 +180,13 @@ pub(super) fn run<S: Read + Write>(
             // The new stream's first list is made after this.
             feed.take_wanted();
         }
+        // Before the connect: a change while it runs ends the stream too.
+        let allowed = trust();
         if let Some(stream) = open() {
-            follow(feed, clock, stream);
+            follow(feed, clock, || trust() == allowed, stream);
         }
         if let Some(feed) = feed.upgrade() {
-            feed.publish(None);
+            feed.publish(None, clock.now());
         }
         let ended = clock.now();
         while clock.now().saturating_duration_since(ended) < RETRY {
@@ -172,9 +202,14 @@ pub(super) fn run<S: Read + Write>(
     }
 }
 
-/// Publishes the lists of one stream until it ends, is late or prints what is
-/// no list.
-fn follow(feed: &Weak<Feed>, clock: &impl Clock, mut stream: impl Read + Write) {
+/// Publishes the lists of one stream until it ends, is late, is no longer
+/// `allowed` or prints what is no list.
+fn follow(
+    feed: &Weak<Feed>,
+    clock: &impl Clock,
+    allowed: impl Fn() -> bool,
+    mut stream: impl Read + Write,
+) {
     let mut held = Vec::new();
     let mut chunk = [0; 8192];
     let mut late = clock.now() + FIRST;
@@ -198,10 +233,13 @@ fn follow(feed: &Weak<Feed>, clock: &impl Clock, mut stream: impl Read + Write) 
                 ) => {}
             Err(_) => return,
         }
+        if !allowed() {
+            return;
+        }
         while let Some(end) = held.windows(NEXT.len()).position(|bytes| bytes == NEXT) {
             let rest = held.split_off(end + NEXT.len());
             held.truncate(end);
-            feed.publish(Some(std::mem::replace(&mut held, rest)));
+            feed.publish(Some(std::mem::replace(&mut held, rest)), clock.now());
             late = clock.now() + LATER;
         }
         if held.len() > MOST || clock.now() >= late {
