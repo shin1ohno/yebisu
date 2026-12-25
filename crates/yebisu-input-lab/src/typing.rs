@@ -423,17 +423,8 @@ impl<M: Machine> Sim<M> {
         }
         let out = match job {
             Job::Marker => {
-                // The app tells UIKit in the same block. With a key on its
-                // way a composition survives that.
-                let mut did = crate::machine::Quiet::Ran;
-                if self.input.drains() {
-                    did = crate::machine::Quiet::Told;
-                    if !self.uikit.has_key() {
-                        self.uikit.marked.clear();
-                        self.close_syllable();
-                    }
-                }
-                self.input.quiet(&self.app, did)
+                self.block(events, faults);
+                Vec::new()
             }
             Job::Chord(key) => {
                 if key == Key::Interrupt
@@ -516,7 +507,7 @@ impl<M: Machine> Sim<M> {
                 Vec::new()
             }
             Job::Return | Job::TappedReturn if composing => {
-                self.accept(false, events, faults);
+                self.accept(events, faults);
                 Vec::new()
             }
             Job::Return | Job::TappedReturn => {
@@ -525,9 +516,6 @@ impl<M: Machine> Sim<M> {
                 if job == Job::TappedReturn || self.uikit.source != Source::Composing {
                     let control = std::mem::take(&mut self.latched);
                     self.expect_key("enter", cursor, control);
-                    if self.input.accent_waits() {
-                        self.ghost.accent_waits_on();
-                    }
                 }
                 self.tap(Key::Return)
             }
@@ -585,28 +573,13 @@ impl<M: Machine> Sim<M> {
         out
     }
 
-    /// The composition is accepted: UIKit inserts its text, and at times
-    /// unmarks it first and then inserts the same text.
-    pub(crate) fn accept(&mut self, twice: bool, events: &mut Vec<Event>, faults: &mut Vec<Fault>) {
-        let text = self.uikit.marked.clone();
-        if self.uikit.timing == Timing::Pad && !twice {
-            // docs/uikit-facts.md F13, F14a: marked once more, then unmarked.
-            let out = self.input.mark(&self.app, &converted(&text));
-            self.take(out, events, faults);
-            self.uikit.marked.clear();
-            self.unmark(events, faults);
-            return;
-        }
-        // F14b: Escape in Zhuyin inserts the text. On a Mac an unmark can
-        // come before the same insertion.
-        if twice && self.uikit.timing != Timing::Pad {
-            let out = self.input.mark(&self.app, &converted(&text));
-            self.take(out, events, faults);
-            self.unmark(events, faults);
-        }
-        self.uikit.marked.clear();
-        let out = self.input.commit(&self.app, &text);
+    /// The composition is accepted: marked once more as it is to be, and then
+    /// unmarked (docs/uikit-facts.md F18, F19).
+    pub(crate) fn accept(&mut self, events: &mut Vec<Event>, faults: &mut Vec<Fault>) {
+        let text = std::mem::take(&mut self.uikit.marked);
+        let out = self.input.mark(&self.app, &converted(&text));
         self.take(out, events, faults);
+        self.unmark(events, faults);
     }
 
     /// `unmarkText`: herdr-uikit reads the app's marked text and commits it.

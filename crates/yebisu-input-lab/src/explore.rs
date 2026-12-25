@@ -95,12 +95,9 @@ impl Group {
             Step::Press(Key::Accent | Key::Quote) => Self::Accent,
             Step::Press(Key::Option) => Self::Option,
             Step::Press(Key::Prefix) => Self::Prefix,
-            Step::SwitchSource
-            | Step::Accept
-            | Step::AcceptTwice
-            | Step::AcceptPart
-            | Step::Remark
-            | Step::Abandon => Self::Compose,
+            Step::SwitchSource | Step::Accept | Step::AcceptPart | Step::Remark | Step::Abandon => {
+                Self::Compose
+            }
             Step::SwitchKorean => Self::Korean,
             Step::SoftLetter
             | Step::SoftReturn

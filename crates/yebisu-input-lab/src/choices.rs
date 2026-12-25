@@ -291,10 +291,6 @@ impl<M: Machine> Sim<M> {
         if composing && !self.uikit.types() {
             if self.uikit.source == Source::Composing {
                 steps.extend([Step::Accept, Step::Abandon]);
-                // No recording has it. A Mac cannot be recorded.
-                if self.uikit.timing.is_mac() {
-                    steps.push(Step::AcceptTwice);
-                }
             }
             if self.uikit.marked.chars().nth(1).is_some() {
                 steps.push(Step::AcceptPart);

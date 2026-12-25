@@ -135,8 +135,8 @@ pub struct Core<T> {
     /// What UIKit says is for nobody: the app replaced the text it works on.
     /// On a Mac also while a key of its own is down whose place was left.
     pub(crate) deaf: bool,
-    /// Text the place that is gone had was refused aloud.
-    pub(crate) told_gone: bool,
+    /// What was composed in a place that is gone, and was refused aloud.
+    pub(crate) refused: String,
     /// The block of `Effect::AskQuiet` is on the main queue.
     pub(crate) marker: bool,
     /// In that block: UIKit was made to deliver.
@@ -174,7 +174,7 @@ impl<T> Default for Core<T> {
             pressed: false,
             owed: None,
             deaf: false,
-            told_gone: false,
+            refused: String::new(),
             marker: false,
             drained: false,
             moving: false,
@@ -272,7 +272,7 @@ impl<T: Clone + PartialEq> Core<T> {
             let text = !self.front_text().is_empty() || self.late_types(keys);
             if let Some(why) = why(&self.front).filter(|_| text) {
                 refuse(why, out);
-                self.told_gone = true;
+                self.refused = self.front_text().to_owned();
             }
             if let Place::Field(id) = self.front
                 && let Some(document) = self.document_mut(id)
@@ -289,6 +289,9 @@ impl<T: Clone + PartialEq> Core<T> {
             *place = Place::Nowhere;
         }
         self.place = shown;
+        if let Some(accent) = &mut self.accent {
+            accent.void |= accent.place == Place::Nowhere;
+        }
     }
 
     /// Whether a key waits that the place at the front would have got.
@@ -366,7 +369,7 @@ impl<T: Clone + PartialEq> Core<T> {
             self.scratch = Document::default();
             self.given.clear();
             self.stale |= self.syllable || self.drained;
-            self.told_gone = false;
+            self.refused.clear();
             self.deaf = self.world.options.arrival == Arrival::NextTurn && self.has_own_key();
         }
     }
@@ -392,7 +395,7 @@ impl<T: Clone + PartialEq> Core<T> {
             }
             Place::Field(id) => self.commit_in_field(*id, text, out),
             Place::Nowhere => {
-                if !text.is_empty() && !std::mem::replace(&mut self.told_gone, true) {
+                if !text.is_empty() && *text != self.refused.replace(GAP, "") {
                     refuse(Why::NoCursor, out);
                 }
             }
@@ -428,9 +431,11 @@ impl<T: Clone + PartialEq> Core<T> {
     fn must_deliver(&self) -> bool {
         self.front != self.place
             || !self.late.is_empty()
-            || (self.stale && !self.front_composing())
+            || (self.stale && !self.drained && !self.front_composing())
             || self.has_idle_delete()
             || (self.deaf && !self.has_own_key())
+            // It is to go out at once when its key comes.
+            || (self.busy && self.accent_waits() && !self.front_composing())
     }
 
     /// First in the block that `Effect::AskQuiet` asked for: whether the app
@@ -580,7 +585,9 @@ impl<T: Clone + PartialEq> Core<T> {
         let Place::Terminal(slot) = self.place.clone() else {
             return (false, out);
         };
-        if self.front == self.place && (self.busy || self.front_composing()) && !self.drained {
+        self.leave_accent(&mut out);
+        let waits = self.busy || self.front_composing() || !self.late.is_empty();
+        if self.front == self.place && waits && !self.drained {
             self.late.push_back(Late::Paste { id, ready });
         } else {
             out.push(Effect::EndSelection);
@@ -628,7 +635,7 @@ impl<T: Clone + PartialEq> Core<T> {
         if !matches!(self.front, Place::Field(_)) {
             text.push_str(self.front_text());
         }
-        if let Some(accent) = &self.accent {
+        if let Some(accent) = self.accent.as_ref().filter(|accent| !accent.void) {
             text.push_str(&accent.text);
         }
         for late in &self.late {

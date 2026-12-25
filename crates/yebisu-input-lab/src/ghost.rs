@@ -268,7 +268,12 @@ impl Ghost {
 
     /// The app was told what a key came to.
     pub fn did(&mut self, did: Did, faults: &mut Vec<Fault>) {
-        match self.due.iter().position(|due| due.did == did) {
+        // What has to happen comes before what only may.
+        let of = |excused| {
+            let mut due = self.due.iter();
+            due.position(|due| due.did == did && due.excused == excused)
+        };
+        match of(false).or_else(|| of(true)) {
             Some(at) => {
                 self.due.remove(at);
             }
@@ -347,16 +352,6 @@ impl Ghost {
                 token.spot = spot;
                 token.state = State::Loose;
             }
-        }
-    }
-
-    /// A key was tapped on the glass, and the accent still waits: it comes
-    /// after that.
-    pub fn accent_waits_on(&mut self) {
-        let accent = |token: &Token| token.what == What::Char('^');
-        if let Some(at) = self.tokens.iter().position(accent) {
-            let token = self.tokens.remove(at);
-            self.tokens.push(token);
         }
     }
 
