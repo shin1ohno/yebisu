@@ -2,7 +2,11 @@
 use crate::shell::text_size::TextPoints as _;
 use crate::{
     app::Smoke,
-    settings::{SaveStatus, Values, agent_groups::AgentGroups, sidebar_density::SidebarDensity},
+    input_geometry::TerminalMargin,
+    settings::{
+        SaveStatus, Values, agent_groups::AgentGroups, input_options::TERMINAL_MARGIN,
+        sidebar_density::SidebarDensity,
+    },
     settings_pages::{
         Page,
         choices::{self, Choice},
@@ -484,6 +488,7 @@ impl Smoke {
                     .children(qa_mark),
             );
         }
+        view = view.child(self.settings_margin(values, enabled, cx));
         view = view.child(self.settings_family(&values.font.family, enabled, window, cx));
         let board = if values.board_hidden {
             "Board: Hidden"
@@ -562,6 +567,35 @@ impl Smoke {
             cx.notify();
         }))
         .children(section_mark(section))
+    }
+
+    /// The gap between the terminal's edge and its text.
+    fn settings_margin(
+        &self,
+        values: &Values,
+        enabled: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let mut options = segments("Terminal margin");
+        for (margin, label) in [
+            (TerminalMargin::Standard, "Standard"),
+            (TerminalMargin::Narrow, "Narrow"),
+        ] {
+            let id = format!("settings-margin-{label}");
+            options = options.child(
+                segment(id, label, values.margin == margin, enabled).on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        let mut values = this.settings_values();
+                        values.margin = margin;
+                        if let Some(host) = &mut this.settings {
+                            host.edit_choice(values.clone(), &TERMINAL_MARGIN);
+                        }
+                        this.apply_settings(values, cx);
+                    },
+                )),
+            );
+        }
+        choice_row("Terminal margin", Some("For a tab with one pane"), options).into_any_element()
     }
 
     fn settings_sidebar(

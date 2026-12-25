@@ -402,3 +402,38 @@ fn split_surface() -> PaneSurfaceFrame {
         .collect();
     surface
 }
+
+/// #1018: a person chooses the gap around the terminal text. The cells, the
+/// size the host is told and the IME candidate all follow the same gap.
+#[gpui::test]
+fn issue_1018_a_narrow_margin_gives_the_text_more_room(cx: &mut TestAppContext) {
+    let (view, cx) = terminal(cx);
+    let before = view.read_with(cx, |this, _| this.terminal.size);
+    view.update(cx, |this, cx| {
+        this.terminal.margin = crate::input_geometry::TerminalMargin::Narrow;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let area = cx
+        .debug_bounds("terminal-input")
+        .unwrap_or_else(|| panic!("terminal input"));
+    view.read_with(cx, |this, _| {
+        let geometry = this.terminal.geometry;
+        assert_eq!(geometry.grid.origin - area.origin, point(px(4.), px(4.)));
+        assert_eq!(area.size - geometry.grid.size, size(px(8.), px(8.)));
+        assert_eq!(geometry.canvas_bounds(), area);
+        let columns = |size: Option<sheprd_client::ConnectOptions>| {
+            let size = size.unwrap_or_else(|| panic!("no size"));
+            (size.surface_size.cols, size.surface_size.rows)
+        };
+        let (old, new) = (columns(before), columns(this.terminal.size));
+        assert!(new.0 > old.0 && new.1 >= old.1, "{old:?} to {new:?}");
+        let surface = this.terminal.live.surface.as_deref();
+        let surface = surface.unwrap_or_else(|| panic!("surface"));
+        let cursor = surface.frame.cursor.as_ref();
+        let cursor = cursor.unwrap_or_else(|| panic!("cursor"));
+        let at = geometry.cursor(Some(surface)).center();
+        let cell = geometry.cell_at(surface, at, None);
+        assert_eq!(cell, Some((cursor.x, cursor.y)));
+    });
+}

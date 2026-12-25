@@ -361,6 +361,7 @@ impl Smoke {
     pub(crate) fn carry_terminal_settings(&self, next: &mut TerminalView) {
         if self.settings.is_some() {
             next.compact = self.terminal.compact;
+            next.margin = self.terminal.margin;
             next.font = self.terminal.font.clone();
             // SH1-157 L1: app-wide Input options and Return (settings_view.rs).
             next.input.options.option_alt = self.terminal.input.options.option_alt;

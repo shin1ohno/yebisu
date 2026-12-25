@@ -68,6 +68,9 @@ impl Smoke {
             return;
         };
         let text = self.setup_input.text.clone();
+        // Once edited, the field is the person's, also if it reads the same.
+        let nearby = &mut self.shell.hosts_sheet.nearby;
+        nearby.filled = nearby.filled.take().filter(|(wrote, _)| *wrote == text);
         if !session.flow.edit_host(&text) && session.flow.typed_host != text {
             self.setup_input.set_text(session.flow.typed_host.clone());
         }

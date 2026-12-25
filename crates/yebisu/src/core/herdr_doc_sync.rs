@@ -304,6 +304,8 @@ impl DocSync {
             boot,
             tracker: Tracker::new(plan.period),
             due: Vec::new(),
+            adopter: Default::default(),
+            adopting: Vec::new(),
         };
         let mut unsent_taken = writes_ready.load(Ordering::Acquire);
         let mut unsent = if unsent_taken {
@@ -345,6 +347,7 @@ impl DocSync {
                     if writes_ready.load(Ordering::Acquire) && !stopped() {
                         if read {
                             reader.remove_ended(&stopped);
+                            reader.adopt(&stopped);
                         }
                         if last_read.is_some() {
                             if !unsent_taken {
@@ -416,6 +419,9 @@ struct Reader {
     tracker: Tracker,
     /// The removals the last read made due.
     due: Vec<Intent>,
+    /// Labelled terminals in no tab, and the places the last read gave them.
+    adopter: super::adopt::Adopter,
+    adopting: Vec<Intent>,
 }
 
 impl Reader {
@@ -436,6 +442,8 @@ impl Reader {
     fn read(&mut self, stopped: &impl Fn() -> bool) {
         let core = self.backend.core();
         self.doc = None;
+        // What the last read found may be out of date, even if the list fails.
+        self.adopting.clear();
         let read = match core.doc_get(herdr_doc::NAME) {
             Ok(doc) => {
                 self.held = Some(doc.version);
@@ -466,6 +474,11 @@ impl Reader {
         // is not dropped for it, and no space is removed.
         let listing = core.list(true).ok().map(|list| {
             let listing = Listing::new(&list.terminals);
+            if let Read::Readable(view) = &read {
+                self.adopting =
+                    self.adopter
+                        .observe(view, &list.terminals, Instant::now(), self.period);
+            }
             self.busy = list
                 .terminals
                 .iter()
@@ -526,6 +539,20 @@ impl Reader {
 }
 
 impl Reader {
+    /// Gives labelled terminals in no tab their place (`adopt`), each applied
+    /// to the latest document: one another app placed first is unchanged.
+    fn adopt(&mut self, stopped: &impl Fn() -> bool) {
+        for _ in 0..super::adopt::MAX_AT_ONCE {
+            let Some(intent) = self.adopting.pop().filter(|_| !stopped()) else {
+                break;
+            };
+            if let Outcome::Saved = self.send(&intent, stopped) {
+                // The next one may go beside it, so its place is found again.
+                self.read(stopped);
+            }
+        }
+    }
+
     /// Takes out what the last read made due (`ended_spaces`), one space
     /// at a time, each applied to the latest document and read back before
     /// the next; a space changed since it was judged stays. The user is

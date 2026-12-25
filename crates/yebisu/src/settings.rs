@@ -27,6 +27,7 @@ pub(crate) struct Values {
     pub host_theme: crate::theme_picker::ghostty::HostTheme,
     pub font: font::TerminalFont,
     pub compact: bool,
+    pub margin: crate::input_geometry::TerminalMargin,
     pub terminal_priority: bool,
     pub board_hidden: bool,
     pub drag_select: bool,
@@ -58,6 +59,7 @@ impl Default for Values {
             theme: crate::theme_picker::Palette::default(),
             host_theme: Default::default(),
             compact: false,
+            margin: Default::default(),
             terminal_priority: false,
             board_hidden: false,
             drag_select: true,
@@ -102,7 +104,8 @@ enum EditIntent {
     Snapshot,
     Density,
     Font(font::Key),
-    SidebarDensity,
+    /// A two-way choice (`input_options::FIELDS`) by its key.
+    Choice(&'static str),
     TextScale,
     Look(look::Key),
 }
@@ -196,7 +199,12 @@ impl SettingsHost {
 
     // Even the displayed Dense default is explicit when picked before loading.
     pub(crate) fn edit_sidebar_density(&mut self, values: Values) {
-        self.edit_values(values, EditIntent::SidebarDensity);
+        self.edit_choice(values, &sidebar_density::SIDEBAR_DENSITY);
+    }
+
+    /// As `edit_sidebar_density`, for the two-way choice `field`.
+    pub(crate) fn edit_choice(&mut self, values: Values, field: &input_options::Field) {
+        self.edit_values(values, EditIntent::Choice(field.key));
     }
 
     // Choosing 100%, the value shown before Loaded, still overrides the file.
@@ -224,7 +232,7 @@ impl SettingsHost {
                 EditIntent::Font(key) => self.edited_before_load.font.mark(key),
                 EditIntent::TextScale => self.edited_before_load.text_scale = true,
                 EditIntent::Look(key) => self.edited_before_load.look.choose(key),
-                EditIntent::Snapshot | EditIntent::SidebarDensity => {}
+                EditIntent::Snapshot | EditIntent::Choice(_) => {}
             }
         }
         if self.draft != values || pending_intent {
@@ -257,8 +265,7 @@ impl SettingsHost {
                     .iter_mut()
                     .zip(input_options::FIELDS)
                 {
-                    *edited |= (matches!(intent, EditIntent::SidebarDensity)
-                        && field.key == sidebar_density::SIDEBAR_DENSITY.key)
+                    *edited |= matches!(intent, EditIntent::Choice(key) if key == field.key)
                         || (field.get)(&self.draft) != (field.get)(&values);
                 }
             }

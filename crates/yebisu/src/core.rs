@@ -1,4 +1,7 @@
 //! Herdr 2 workspace. Each connection owns an immutable mailbox and bounded FIFO.
+mod adopt;
+#[cfg(test)]
+mod adopt_tests;
 pub(crate) mod agent_labels;
 mod attach;
 #[cfg(all(test, unix))]

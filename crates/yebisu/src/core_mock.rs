@@ -299,6 +299,14 @@ impl Host {
                             let size = (u16::from_le_bytes([a, b]), u16::from_le_bytes([c, d]));
                             sizes.ask(terminal, size, false);
                         }
+                        #[cfg(test)]
+                        if let (Kind::Resize, Some(terminal), &[a, b, ..]) = (
+                            frame.kind,
+                            channels.get(&frame.channel),
+                            frame.payload.as_slice(),
+                        ) {
+                            doc.record_columns(terminal, u16::from_le_bytes([a, b]));
+                        }
                         if frame.kind == Kind::Data {
                             probe.lock().inputs.push((
                                 channels.get(&frame.channel).cloned().unwrap_or_default(),

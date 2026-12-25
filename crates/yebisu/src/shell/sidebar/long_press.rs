@@ -6,6 +6,7 @@
 //! only on that row's host and space, and a row other than the selected
 //! host or the focused space lists its items disabled, with the reason.
 use super::agent_menu::AgentMenu;
+use crate::shell::menu_hover::MenuHover as _;
 use crate::shell::text_size::TextPoints as _;
 use crate::{
     app::Smoke,
@@ -163,6 +164,7 @@ impl Smoke {
                         format!("sidebar-long-press-{}", item.name()).into(),
                     ))
                     .debug_selector(move || format!("sidebar-long-press-{}", item.name()))
+                    .menu_hover(entry.enabled)
                     .min_h(px(ITEM_HEIGHT))
                     .px(px(metric::INSET))
                     .flex()

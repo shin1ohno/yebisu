@@ -1,4 +1,5 @@
 use super::{ITEM_GAP, RailItem, RailItemKind, RailTarget, rail_items};
+use crate::shell::menu_hover::MenuHover as _;
 use crate::shell::text_size::TextPoints as _;
 use crate::{
     app::Smoke,
@@ -241,6 +242,7 @@ impl Smoke {
                                     .child(reason),
                             )
                     })
+                    .menu_hover(reason.is_none() && !renaming)
                     .when(reason.is_none() && !renaming, |row| {
                         row.on_click(cx.listener(move |this, _, window, cx| {
                             if let Err(error) = this.pick_rail_action(action, window, cx) {

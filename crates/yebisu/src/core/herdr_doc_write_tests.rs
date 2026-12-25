@@ -672,3 +672,7 @@ fn issue_510_a_deleted_folder_stops_no_new_tab_pane_or_space() {
 /// Reports about where a tab's terminal starts and which tab is drawn.
 #[path = "herdr_doc_write_tests/reports.rs"]
 mod reports;
+
+/// A layout that others rearrange or fill.
+#[path = "herdr_doc_write_tests/others.rs"]
+mod others;

@@ -56,5 +56,14 @@ class Permissions(unittest.TestCase):
             self.assertNotIn(key, self.info)
 
 
+class Permissions(unittest.TestCase):
+    def test_issue_90_every_prompt_says_why(self):
+        # iPadOS ends an app that asks for one of these without a text.
+        info = plistlib.loads(PLIST.read_bytes())
+        for key in ("NSLocalNetworkUsageDescription", "NSMicrophoneUsageDescription",
+                    "NSSpeechRecognitionUsageDescription"):
+            self.assertTrue(info.get(key, "").strip(), key)
+
+
 if __name__ == "__main__":
     unittest.main()

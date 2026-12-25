@@ -37,6 +37,7 @@ pub(crate) struct TerminalView {
     pub open: bool,
     pub font: crate::settings::font::TerminalFont,
     pub compact: bool,
+    pub(crate) margin: crate::input_geometry::TerminalMargin,
     pub size: Option<ConnectOptions>,
     /// The size a Herdr 2 space's worker was sent last (`core_size.rs`).
     pub(crate) core_size: Option<core_size::CoreSize>,
@@ -375,7 +376,7 @@ impl Smoke {
                     terminal.painter.keys_elsewhere = keys_elsewhere;
                     terminal.painter.set_cursor_active(cursor_active);
                     let cell_width = terminal.painter.cell_width(&face,window,cx);
-                    terminal.geometry = crate::input_geometry::InputGeometry::from_canvas(bounds, cell_width, line_height);
+                    terminal.geometry = crate::input_geometry::InputGeometry::with_margin(bounds, cell_width, line_height, terminal.margin);
                     terminal.canvas_bounds = Some(bounds);
                     let shown = terminal.coherent_frame();
                     let retained = terminal.retained_frame(selection);

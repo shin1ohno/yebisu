@@ -6,6 +6,7 @@
 //! opens. A default value is not written, which keeps the file of an owner
 //! who never changed these options identical to the one older builds wrote.
 use super::Values;
+use crate::input_geometry::TerminalMargin;
 use serde_json::{Map, Value};
 
 /// One stored two-way choice: `off` is the name for `false`, `on` for `true`.
@@ -102,6 +103,22 @@ const SERVER_KEYBINDINGS: Field = Field {
     set: |v, on| v.use_server_keybindings = on,
 };
 
+/// Settings › Fonts: the gap around the terminal's cells.
+pub(crate) const TERMINAL_MARGIN: Field = Field {
+    key: "terminal_margin",
+    off: "standard",
+    on: "narrow",
+    default: false,
+    get: |v| v.margin == TerminalMargin::Narrow,
+    set: |v, on| {
+        v.margin = if on {
+            TerminalMargin::Narrow
+        } else {
+            TerminalMargin::Standard
+        }
+    },
+};
+
 /// Every two-way choice the settings file stores, in edit-tracking order
 /// (`Edited::choices` has one flag per entry).
 pub(crate) const FIELDS: &[&Field] = &[
@@ -115,6 +132,7 @@ pub(crate) const FIELDS: &[&Field] = &[
     &super::sidebar_view::SIDEBAR_VIEW,
     &super::sidebar_view::HOSTS_SECTION,
     &CLOSE_IDLE_SHELL,
+    &TERMINAL_MARGIN,
 ];
 
 /// Reads every field of `document` into `values`.

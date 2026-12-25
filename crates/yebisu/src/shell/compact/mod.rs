@@ -452,6 +452,20 @@ impl Smoke {
         self.shell.single_pane.compact.panel.is_some()
     }
 
+    /// Closes what lies over the terminal, a drawer, the tab list and every
+    /// open menu, for a tap elsewhere that chose an agent.
+    /// A panel in which a name is being typed stays, so the name is not lost.
+    pub(crate) fn show_only_terminal(&mut self) {
+        if !self.rename_open() {
+            self.close_list_over_terminal();
+        }
+        self.shell.frame.overflow_open = false;
+        self.shell.shortcuts.space_picker_open = false;
+        self.shell.rename.tab_menu = None;
+        self.dismiss_rail_menu();
+        self.shell.sidebar.dismiss_menus();
+    }
+
     fn toggle_compact_panel(&mut self, panel: Panel) {
         self.shell.frame.overflow_open = false;
         let state = &mut self.shell.single_pane.compact;
