@@ -422,7 +422,7 @@ the fields of its event. `?`: may be `null`.
 | `device_paired` | `device`, `kind` (`phone`, `tablet`, `watch`) | before the device learns of it |
 | `device_revoked` | `device` | a device lost its rights; one line for each |
 | `link_up`, `link_down` | `host` | a satellite connected or went away. A replaced connection writes both |
-| `refused_unsigned` | `count` | at most once an hour: envelopes since the last such line that were `unauthorized` or `malformed`. They have no line of their own |
+| `refused_unsigned` | `count` | at most once an hour, and before `stop`: envelopes since the last such line that were `unauthorized` or `malformed`. They have no line of their own |
 
 | `status` | Meaning | `reason`; Apple's word is `httpNNN` when it gave none |
 |---|---|---|
@@ -434,14 +434,14 @@ the fields of its event. `?`: may be `null`.
 | `skipped` | called back or never sent | `closed` (the question had ended); `attempt` 0 also `replaces` (see [Alerts](#alerts)) |
 
 A new run first ends what an earlier one left open: a `committed` without a result gets `handed_over` and
-`answer_decided` with `unknown`, and every open `wait` its `resolved`. One question can have several pushes of purpose
-`ask` on one device. All attempts of a push carry the same number. A token that Apple calls bad is tried once in Apple's
-other environment, as one more attempt. Every paired phone and tablet without an alert token gets an `attempt` 0 with
-`no_token` for each question. Each origin writes the lines about its own questions and answers, and the hub those about
-pushes, receipts, devices, links and `refused_unsigned`. For a question of a satellite the hub also writes `wait`,
-`resolved` and `resumed` into its own record, with the same `question` and the satellite's `host`, and one
-`answer_received` and one `answer_decided` for each press. It writes both for a press on one of its own questions, too,
-when the press never reached its origin.
+`answer_decided` with `unknown`, and every open `wait` its `resolved`. All attempts of a push carry the same number. A
+token that Apple calls bad is tried once in Apple's other environment, as one more attempt. Every paired phone and
+tablet without an alert token gets an `attempt` 0 with `no_token` for each question.
+
+Each origin writes the lines about its own questions and answers, and the hub those about pushes, receipts, devices,
+links and `refused_unsigned`. For a question of a satellite the hub also writes `wait`, `resolved` and `resumed` into
+its own record, with the same `question` and the satellite's `host`, and one `answer_received` and one `answer_decided`
+for each press. It writes both for a press on one of its own questions, too, when the press never reached its origin.
 
 ## Hub and satellites
 
