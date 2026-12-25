@@ -113,6 +113,11 @@ the status says when that is not all. A pane without a history, one the menu was
 opened on beside the focused one, and a host that cannot read it give what is
 drawn, and the edit bar offers Copy. Neither edge of a native action sends
 terminal keys.
+Copy mode (`handoff_view/copy_mode.rs`, parity #1287) starts from the palette,
+Shift-Command-C or Herdr's `prefix [` and selects by keys: h j k l and arrows, w b e,
+0 ^ $, gg G, Page Up/Down and Control-U/D/B/F, v, V and Control-V to mark, o for the
+other end, y or Return to copy, Escape or q to leave. No key reaches the terminal
+until it ends; the pane then returns to where it was scrolled.
 Physical Command-C/V retain the runtime Command/priority rule. Selection keeps
 native editing focus; text callbacks themselves enforce selection/input isolation.
 

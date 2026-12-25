@@ -123,7 +123,8 @@ pub(crate) fn supported(command: Command) -> bool {
     use Command::*;
     matches!(
         command,
-        Find | Tab
+        Find | CopyMode
+            | Tab
             // New space (plan v2 7.6): a Herdr 1 workspace, from the footer.
             | Workspace
             | SplitRight
@@ -255,7 +256,8 @@ fn core_recognizes(command: Command) -> bool {
     use Command::*;
     matches!(
         command,
-        Find | Tab
+        Find | CopyMode
+            | Tab
             | CloseTab
             | SplitRight
             | SplitDown
@@ -594,6 +596,10 @@ impl Smoke {
                 if let Some(asked) = self.ask_close_command(command) {
                     return asked;
                 }
+            }
+            Command::CopyMode => {
+                self.start_copy_mode();
+                return Ok(());
             }
             Command::ResizeMode if self.terminal.core_mode => {
                 self.toggle_resize_mode();

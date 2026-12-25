@@ -482,6 +482,9 @@ impl Smoke {
         if self.search_key(event, window, cx) {
             return;
         }
+        if self.copy_mode_key(event, window, cx) {
+            return;
+        }
         if self.terminal.input.is_ime_newline(event) {
             self.actions.consumed.insert(event.keystroke.key.clone());
             cx.stop_propagation();

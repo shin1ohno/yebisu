@@ -90,7 +90,7 @@ fn issue_871_command_a_and_command_c_take_the_whole_history(cx: &mut TestAppCont
             this.edit_menu.offers_all = true;
             this.native_menu_action(crate::edit_menu::EditAction::SelectAll, None, window, cx);
             this.edit_menu.offers_all = false;
-            assert!(this.all_selected().is_some());
+            assert!(this.unseen_selected().is_some());
         });
     });
     // Any key goes back to typing.
@@ -118,6 +118,7 @@ fn issue_871_a_history_longer_than_the_replay_says_what_was_copied(cx: &mut Test
         pane: "t1".into(),
         size: Size::new(80, 24).unwrap_or_else(|e| panic!("{e}")),
         rows: 1_000_000,
+        span: None,
         join_wrapped: false,
         reading: Arc::downgrade(&reading),
     };

@@ -3,7 +3,7 @@
 //! prints; Copy then asks the host for the text, as the iPad has only what is
 //! drawn: Herdr 1 with `pane.selection.read`, Herdr 2 with a second view
 //! (`core/read_all.rs`).
-use super::long_selection::{Long, pane_of};
+use super::long_selection::{Long, Unseen, pane_of};
 use crate::{
     app::Smoke,
     handoff::{Selection, Stamp, TEXT_LIMIT},
@@ -118,17 +118,18 @@ impl Smoke {
         Some((selection, long))
     }
 
-    /// Copies everything when Select All chose it. False when the selection
-    /// is another one.
-    pub(super) fn copy_all(&mut self, join_wrapped: bool, cx: &mut Context<Self>) -> bool {
-        let Some((pane, rows)) = self.all_selected() else {
+    /// Copies a selection only the host has whole: everything, when Select
+    /// All chose it, or rows that copy mode jumped over. False when the
+    /// selection is another one.
+    pub(super) fn copy_unseen(&mut self, join_wrapped: bool, cx: &mut Context<Self>) -> bool {
+        let Some(unseen) = self.unseen_selected() else {
             return false;
         };
         let Some(stamp) = self.handoff.stamp.clone() else {
             return false;
         };
         let reading = Arc::new(Reading::default());
-        if let Err(error) = self.ask_all(&stamp, &pane, rows, join_wrapped, &reading) {
+        if let Err(error) = self.ask_host(&stamp, unseen, join_wrapped, &reading) {
             self.terminal.live.status = error.to_string();
             return true;
         }
@@ -148,32 +149,32 @@ impl Smoke {
         true
     }
 
-    fn all_selected(&self) -> Option<(String, u64)> {
+    fn unseen_selected(&self) -> Option<Unseen> {
         let selection = self.copyable_selection()?;
         let long = self.handoff.long.as_ref()?;
         let surface = self.terminal.live.surface.as_ref()?;
-        long.is_all(selection)
-            .then(|| long.extent(surface))
+        long.shows(selection)
+            .then(|| long.unseen(surface))
             .flatten()
     }
 
-    fn ask_all(
+    fn ask_host(
         &mut self,
         stamp: &Stamp,
-        pane: &str,
-        rows: u64,
+        Unseen { pane, rows, span }: Unseen,
         join_wrapped: bool,
         reading: &Arc<Reading>,
     ) -> crate::Result<()> {
         let surface = self.terminal.live.surface.as_ref();
-        let rect = surface.and_then(|surface| Some(pane_of(surface, pane)?.inner_rect));
+        let rect = surface.and_then(|surface| Some(pane_of(surface, &pane)?.inner_rect));
         let lost = || crate::Error::Ssh("Copy refused: the terminal changed".into());
         let rect = rect.ok_or_else(lost)?;
         if let Some(core) = &self.terminal.core {
             return core.send(crate::core::Command::ReadAll(crate::core::read_all::Ask {
-                pane: pane.to_owned(),
+                pane,
                 size: Size::new(rect.width, rect.height).map_err(|_| lost())?,
                 rows,
+                span,
                 join_wrapped,
                 reading: Arc::downgrade(reading),
             }));
@@ -186,17 +187,18 @@ impl Smoke {
         }
         // Held over the request, so its answer finds the ticket.
         let mut live = self.terminal.link.inbox.lock().map_err(|_| lost())?;
-        let point = |row: u64, col: u16| TextPoint {
-            row: u32::try_from(row).unwrap_or(u32::MAX),
-            col,
-        };
+        let last = u32::try_from(rows.saturating_sub(1)).unwrap_or(u32::MAX);
+        let (from, to) = span.map_or(((0, 0), (last, rect.width.saturating_sub(1))), |span| {
+            (span.from, span.to)
+        });
+        let point = |(row, col)| TextPoint { row, col };
         let id = handle
             .read_selection(
                 &stamp.destination.boot,
                 &SelectionReadParams {
-                    pane_id: pane.to_owned(),
-                    anchor: point(0, 0),
-                    cursor: point(rows.saturating_sub(1), rect.width.saturating_sub(1)),
+                    pane_id: pane,
+                    anchor: point(from),
+                    cursor: point(to),
                     content_revision: None,
                 },
             )

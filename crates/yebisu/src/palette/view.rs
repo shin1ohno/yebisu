@@ -524,6 +524,7 @@ fn command_mark(command: Command, label: String) -> Option<AnyElement> {
         Command::Workspace => qa_ax::mark(ids::PALETTE_ROW_WORKSPACE, label),
         Command::RenameWorkspace => qa_ax::mark(ids::PALETTE_ROW_RENAME_WORKSPACE, label),
         Command::Find => qa_ax::mark(ids::PALETTE_ROW_FIND, label),
+        Command::CopyMode => qa_ax::mark(ids::PALETTE_ROW_COPY_MODE, label),
         Command::ToggleSidebar => qa_ax::mark(ids::PALETTE_ROW_TOGGLE_SIDEBAR, label),
         Command::IncreaseFontSize => qa_ax::mark(ids::PALETTE_ROW_ZOOM_IN, label),
         Command::DecreaseFontSize => qa_ax::mark(ids::PALETTE_ROW_ZOOM_OUT, label),

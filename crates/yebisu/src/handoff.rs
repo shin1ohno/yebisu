@@ -1,6 +1,6 @@
 //! Local selection and a bounded asynchronous paste barrier.
 use crate::{
-    handoff_view::{long_selection::Long, select_all::Reading},
+    handoff_view::{copy_mode::CopyMode, long_selection::Long, select_all::Reading},
     terminal_input::{Destination, GeneratedInput},
     terminal_painter::{Highlight, Tint},
 };
@@ -47,6 +47,8 @@ pub(crate) struct Handoff {
     /// What `selection` is the part on screen of, when it is longer
     /// (handoff_view/long_selection.rs).
     pub long: Option<Long>,
+    /// A cursor that keys move to select text (handoff_view/copy_mode.rs).
+    pub copy_mode: Option<CopyMode>,
     /// The text Copy waits for after Select All.
     pub reading: Option<Arc<Reading>>,
     pub select_mode: bool,
@@ -85,13 +87,16 @@ impl Handoff {
         }
     }
     pub fn blocks_input(&self) -> bool {
-        self.select_mode || (self.selection.is_some() && !self.passive_highlight)
+        self.select_mode
+            || self.copy_mode.is_some()
+            || (self.selection.is_some() && !self.passive_highlight)
     }
     /// Only a fresh terminal-owned key exits selection; paste FIFO is untouched.
     pub fn resume_typing(&mut self) {
         self.second_press.forget();
         self.touch_owner = None;
         self.hold = None;
+        self.copy_mode = None;
         self.select_mode = false;
         self.passive_highlight = self.keep_highlight_on_key;
         if self.keep_highlight_on_key {
@@ -105,6 +110,7 @@ impl Handoff {
     pub fn cancel(&mut self) {
         self.touch_owner = None;
         self.hold = None;
+        self.copy_mode = None;
         if let Some(ticket) = self.core_ticket.take() {
             ticket.cancel();
         }
@@ -123,6 +129,7 @@ impl Handoff {
         if self.message {
             self.touch_owner = None;
             self.hold = None;
+            self.copy_mode = None;
         } else {
             self.cancel();
         }

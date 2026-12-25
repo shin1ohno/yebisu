@@ -53,6 +53,7 @@ pub(crate) const PALETTE_ROW_RESIZE_DOWN: &str = "qa.palette.row.resize-down";
 pub(crate) const PALETTE_ROW_WORKSPACE: &str = "qa.palette.row.workspace";
 pub(crate) const PALETTE_ROW_RENAME_WORKSPACE: &str = "qa.palette.row.rename-workspace";
 pub(crate) const PALETTE_ROW_FIND: &str = "qa.palette.row.find";
+pub(crate) const PALETTE_ROW_COPY_MODE: &str = "qa.palette.row.copy-mode";
 pub(crate) const PALETTE_ROW_TOGGLE_SIDEBAR: &str = "qa.palette.row.toggle-sidebar";
 pub(crate) const PALETTE_ROW_ZOOM_IN: &str = "qa.palette.row.zoom-in";
 pub(crate) const PALETTE_ROW_ZOOM_OUT: &str = "qa.palette.row.zoom-out";

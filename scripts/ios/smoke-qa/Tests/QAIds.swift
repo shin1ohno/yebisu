@@ -44,6 +44,7 @@ enum QAIds {
     static let paletteRowWorkspace = "qa.palette.row.workspace"
     static let paletteRowRenameWorkspace = "qa.palette.row.rename-workspace"
     static let paletteRowFind = "qa.palette.row.find"
+    static let paletteRowCopyMode = "qa.palette.row.copy-mode"
     static let paletteRowToggleSidebar = "qa.palette.row.toggle-sidebar"
     static let editBarCopy = "qa.edit-bar.copy"
     static let editBarCopyOneLine = "qa.edit-bar.copy-one-line"

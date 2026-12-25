@@ -8,10 +8,13 @@
 //! the one it made (`Long::shows`).
 use crate::{
     app::Smoke,
+    core::read_all::Span,
+    find::rows::text,
     find_view::viewport_top,
     handoff::Selection,
+    handoff_view::copy_mode::Mark,
     terminal::{InputTarget, in_rect},
-    terminal_view::Shape,
+    terminal_view::{Shape, block_text},
 };
 use gpui::{Context, DispatchPhase, Hitbox, MouseMoveEvent, Pixels, Point, WeakEntity, Window};
 use sheprd_client::protocol::{
@@ -33,13 +36,24 @@ const ARRIVES: Duration = Duration::from_millis(600);
 const FASTEST: u16 = 8;
 /// The most cells kept: some 5,000 rows of 100 columns.
 const MAX_CELLS: usize = 500_000;
+/// How many rows of each end say where a selection is in the host's history.
+const SEEN: usize = 24;
 
 /// A cell of the pane: its row, counted from the top of the history, and its
 /// column in the frame.
-type Place = (u32, u16);
+pub(super) type Place = (u32, u16);
 
 /// A frame, and the anchor and end in it.
 type Part = (Arc<FrameData>, (u16, u16), (u16, u16));
+
+/// Text the host has and the iPad does not.
+pub(super) struct Unseen {
+    pub(super) pane: String,
+    /// The pane's rows, history and screen.
+    pub(super) rows: u64,
+    /// The whole pane without one.
+    pub(super) span: Option<Span>,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Edge {
@@ -57,6 +71,8 @@ pub(crate) struct Long {
     end: Place,
     /// Select All: whatever the pane has, now and later (`select_all.rs`).
     all: bool,
+    /// What it takes between its ends, as copy mode marks it.
+    mark: Mark,
     /// The drag is outside, and scrolls.
     edge: Option<Edge>,
     /// The offset from the bottom the pane had when a turn was sent.
@@ -96,6 +112,7 @@ impl Long {
             anchor: place(selection.anchor),
             end: place(selection.end),
             all: false,
+            mark: Mark::Cells,
             edge: None,
             sent: None,
             shown: None,
@@ -115,6 +132,7 @@ impl Long {
             anchor: (0, pane.inner_rect.x),
             end: (0, 0),
             all: true,
+            mark: Mark::Cells,
             edge: None,
             sent: None,
             shown: None,
@@ -124,12 +142,74 @@ impl Long {
         Some((long, part))
     }
 
-    pub(super) fn is_all(&self, selection: &Selection) -> bool {
-        self.all && self.shows(selection)
+    /// What copy mode marked in `pane`, with the rows `before` had seen.
+    pub(super) fn marked(
+        pane: &PaneSurfacePane,
+        mark: Mark,
+        (anchor, end): (Place, Place),
+        before: Option<Self>,
+    ) -> Self {
+        let (rows, shown) = before.map_or_else(Default::default, |long| (long.rows, long.shown));
+        Self {
+            pane: pane.pane_id.clone(),
+            rect: pane.inner_rect,
+            rows,
+            shown,
+            anchor,
+            end,
+            all: false,
+            mark,
+            edge: None,
+            sent: None,
+        }
+    }
+
+    /// What the host is asked for: the whole pane, or a selection with rows
+    /// that were never drawn. Rows count from the top of the history.
+    pub(super) fn unseen(&self, surface: &PaneSurfaceFrame) -> Option<Unseen> {
+        let (pane, rows) = self.extent(surface)?;
+        let right = self.rect.width.checked_sub(1)?;
+        let (first, last) = self.ends();
+        let span = if self.all {
+            None
+        } else if self.saw_all() {
+            return None;
+        } else {
+            let column = |column: u16| column.saturating_sub(self.rect.x).min(right);
+            let (from, to) = match self.mark {
+                Mark::Cells => (column(first.1), column(last.1)),
+                Mark::Lines => (0, right),
+                // The host reads no block.
+                Mark::Block => return None,
+            };
+            let kept = self.rows.range(first.0..=last.0);
+            let text = |(row, cells): (&u32, &Vec<CellData>)| (*row, text(cells));
+            Some(Span {
+                from: (first.0, from),
+                to: (last.0, to),
+                head: kept.clone().take(SEEN).map(text).collect(),
+                tail: kept.rev().take(SEEN).map(text).collect(),
+            })
+        };
+        Some(Unseen { pane, rows, span })
+    }
+
+    /// Why a selection with no text cannot be copied.
+    pub(super) fn refusal(&self) -> &'static str {
+        if self.mark == Mark::Block && !self.saw_all() {
+            "Not copied: move over the whole block first"
+        } else {
+            "The selection is too long to copy"
+        }
+    }
+
+    fn saw_all(&self) -> bool {
+        let (first, last) = self.ends();
+        (first.0..=last.0).all(|row| self.rows.contains_key(&row))
     }
 
     /// The pane and how many rows it has, history and screen.
-    pub(super) fn extent(&self, surface: &PaneSurfaceFrame) -> Option<(String, u64)> {
+    fn extent(&self, surface: &PaneSurfaceFrame) -> Option<(String, u64)> {
         let pane = pane_of(surface, &self.pane)?;
         let history = pane.scroll?.max_offset_from_bottom;
         Some((self.pane.clone(), history + u64::from(self.rect.height)))
@@ -146,6 +226,10 @@ impl Long {
         if row < first.0 || row > last.0 {
             return 0..0;
         }
+        if self.mark == Mark::Block {
+            let (left, right) = (self.anchor.1.min(self.end.1), self.anchor.1.max(self.end.1));
+            return left..right.saturating_add(1);
+        }
         let left = if row == first.0 { first.1 } else { self.rect.x };
         let right = if row == last.0 {
             last.1.saturating_add(1)
@@ -155,7 +239,7 @@ impl Long {
         left..right
     }
 
-    fn shows(&self, selection: &Selection) -> bool {
+    pub(super) fn shows(&self, selection: &Selection) -> bool {
         self.shown.as_ref().is_some_and(|(frame, anchor, end)| {
             Arc::ptr_eq(frame, &selection.frame)
                 && (*anchor, *end) == (selection.anchor, selection.end)
@@ -167,6 +251,13 @@ impl Long {
     /// it is drawn.
     fn absorb(&mut self, surface: &PaneSurfaceFrame) -> Option<Selection> {
         let pane = pane_of(surface, &self.pane)?;
+        self.see(surface)?;
+        self.part(surface, viewport_top(pane))
+    }
+
+    /// Takes the rows `surface` draws; `None` as `absorb` has it.
+    pub(super) fn see(&mut self, surface: &PaneSurfaceFrame) -> Option<()> {
+        let pane = pane_of(surface, &self.pane)?;
         if pane.inner_rect != self.rect || self.rect.width == 0 || self.rect.height == 0 {
             return None;
         }
@@ -175,7 +266,7 @@ impl Long {
             let last = self.extent(surface)?.1.checked_sub(1)?;
             let right = self.rect.x + self.rect.width - 1;
             self.end = (u32::try_from(last).ok()?, right);
-            return self.part(surface, top);
+            return Some(());
         }
         let width = usize::from(surface.frame.width);
         for line in 0..self.rect.height {
@@ -191,24 +282,30 @@ impl Long {
             {
                 return None;
             }
-            self.rows.insert(row, cells.to_vec());
+            if self.rows.contains_key(&row) || !self.full() {
+                self.rows.insert(row, cells.to_vec());
+            }
         }
         if let Some(edge) = self.edge {
             let last = u32::from(self.rect.height - 1);
             self.end = (if edge.up { top } else { top + last }, edge.column);
         }
-        self.part(surface, top)
+        Some(())
     }
 
     /// The part of the selection that `surface`, `top` its first row, draws.
-    fn part(&mut self, surface: &PaneSurfaceFrame, top: u32) -> Option<Selection> {
+    pub(super) fn part(&mut self, surface: &PaneSurfaceFrame, top: u32) -> Option<Selection> {
         let bottom = top + u32::from(self.rect.height - 1);
         let (first, last) = self.ends();
         if last.0 < top || first.0 > bottom {
             return None;
         }
+        let block = self.mark == Mark::Block;
         let cell = |(row, column): Place| {
-            if row < top {
+            if block {
+                let line = row.clamp(top, bottom) - top;
+                (column, self.rect.y + u16::try_from(line).unwrap_or(0))
+            } else if row < top {
                 (self.rect.x, self.rect.y)
             } else if row > bottom {
                 (
@@ -260,12 +357,24 @@ impl Long {
         };
         let column = |column: u16| column.saturating_sub(self.rect.x);
         let whole = Selection {
-            anchor: (column(first.1), 0),
-            end: (column(last.1), frame.height - 1),
+            anchor: (column(self.columns(first.0).start), 0),
+            end: (
+                column(self.columns(last.0).end).saturating_sub(1),
+                frame.height - 1,
+            ),
             frame: Arc::new(frame),
             dragging: false,
         };
-        whole.whole_text(join_wrapped)
+        match self.mark {
+            Mark::Cells => whole.whole_text(join_wrapped),
+            Mark::Block => block_text(&whole),
+            // Whole lines, without the blanks that fill them up.
+            Mark::Lines => {
+                let text = whole.whole_text(join_wrapped)?;
+                let lines: Vec<_> = text.split('\n').map(str::trim_end).collect();
+                Some(lines.join("\n"))
+            }
+        }
     }
 }
 

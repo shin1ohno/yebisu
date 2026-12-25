@@ -5,6 +5,8 @@ use crate::{
 };
 use gpui::{AnyElement, ClipboardItem, Context, Window, div, prelude::*, rgb};
 
+#[path = "handoff_view/copy_mode.rs"]
+pub(crate) mod copy_mode;
 #[path = "handoff_view/copy_on_lift.rs"]
 mod copy_on_lift;
 #[path = "handoff_view/hold_selection.rs"]
@@ -44,7 +46,7 @@ impl Smoke {
             None
         };
         self.sync_stamp(stamp);
-        if self.sync_long_selection() {
+        if self.sync_copy_mode() || self.sync_long_selection() {
             return;
         }
         let touch_dragging = self.handoff.touch_owner.is_some();
@@ -76,13 +78,20 @@ impl Smoke {
     pub(crate) fn copy_selection_as_one_line(&mut self, cx: &mut Context<Self>) {
         self.copy_selection_with(true, cx);
     }
-    fn copy_selection_with(&mut self, join_wrapped: bool, cx: &mut Context<Self>) {
+    /// Whether there was something to copy.
+    pub(super) fn copy_selection_with(
+        &mut self,
+        join_wrapped: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
         self.sync_handoff();
-        if self.copy_all(join_wrapped, cx) {
+        if self.copy_unseen(join_wrapped, cx) {
             cx.notify();
-            return;
+            return true;
         }
-        if let Some(text) = self.selected_text(join_wrapped) {
+        let text = self.selected_text(join_wrapped);
+        let copied = text.is_some();
+        if let Some(text) = text {
             #[cfg(test)]
             {
                 self.handoff.clipboard_writes += 1;
@@ -91,10 +100,11 @@ impl Smoke {
             #[cfg(any(test, all(target_os = "ios", target_abi = "sim")))]
             touch_selection_qa::record_copy(cx);
             self.terminal.live.status = "Selection copied".into();
-        } else if self.handoff.long.is_some() {
-            self.terminal.live.status = "The selection is too long to copy".into();
+        } else if let Some(long) = &self.handoff.long {
+            self.terminal.live.status = long.refusal().into();
         }
         cx.notify();
+        copied
     }
     pub(crate) fn start_paste(&mut self, image_only: bool, cx: &mut Context<Self>) {
         self.input_transition(|this| {
@@ -127,6 +137,7 @@ impl Smoke {
             cx.notify();
             return;
         }
+        self.handoff.copy_mode = None;
         self.handoff.selection = None;
         self.handoff.select_mode = false;
         self.terminal.input.discard();
