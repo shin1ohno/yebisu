@@ -1,0 +1,106 @@
+name: TestFlight phone
+# The iPhone, iPad and Apple Watch app (docs/testflight-phone.md). The rules are
+# those of testflight.yml: manual runs from main only, environment testflight with
+# the owner's approval for every run, and no secret while third-party code runs.
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+# One group with the iPad app: both use the same certificate and key.
+concurrency:
+  group: testflight
+  cancel-in-progress: false
+jobs:
+  phone:
+    if: >-
+      github.repository == 'shin1ohno/yebisu' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main'
+    environment: testflight
+    runs-on: xcode-27
+    timeout-minutes: 90
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      # Xcode 27.2 and iOS SDK 27.2: the same step as in testflight.yml.
+      - name: Require Xcode 27.2 and iOS SDK 27.2
+        run: |
+          xcodebuild -version
+          sdk=$(xcrun --sdk iphoneos --show-sdk-version)
+          if [ "$sdk" != "27.2" ]; then
+            echo "::error::iphoneos SDK is $sdk, not 27.2; check DEVELOPER_DIR and the xcode-27 image"
+            exit 1
+          fi
+      - name: Set job-private build paths
+        run: echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require the origin/main tip
+        run: |
+          git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+          head=$(git rev-parse HEAD)
+          tip=$(git rev-parse refs/remotes/origin/main)
+          if [ "$head" != "$tip" ]; then
+            echo "::error::HEAD $head is not the origin/main tip $tip; start a new run from main"
+            exit 1
+          fi
+      # Checks only; writes no files. Asks App Store Connect for the profiles, so a
+      # missing one is known now and not after the build.
+      - name: Validate environment secrets and profiles
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          PHONE_ASC_APP_ID: ${{ secrets.PHONE_ASC_APP_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          IOS_P12_BASE64: ${{ secrets.IOS_P12_BASE64 }}
+          IOS_P12_PASSWORD: ${{ secrets.IOS_P12_PASSWORD }}
+          PHONE_PROFILES_BASE64: ${{ secrets.PHONE_PROFILES_BASE64 }}
+        run: python3 -I -B scripts/ios/phone_distribution.py validate
+      - name: Record Xcode and SDKs
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          xcrun --sdk watchos --show-sdk-version
+          xcrun altool --help upload-package > "$RUNNER_TEMP/altool-upload-help.txt" 2>&1
+          grep -q -- '--p8-file-path' "$RUNNER_TEMP/altool-upload-help.txt"
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Build the unsigned archive
+        run: |
+          python3 scripts/guarded.py python3 -I -B scripts/ios/phone_distribution.py build \
+            --output "$RUNNER_TEMP/phone"
+      # The .p12, profiles and .p8 exist only from here, after the build.
+      - name: Write private signing and upload files
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          IOS_P12_BASE64: ${{ secrets.IOS_P12_BASE64 }}
+          PHONE_PROFILES_BASE64: ${{ secrets.PHONE_PROFILES_BASE64 }}
+        run: python3 -I -B scripts/ios/phone_distribution.py materialize
+      - name: Sign and package for TestFlight
+        env:
+          IOS_P12_PASSWORD: ${{ secrets.IOS_P12_PASSWORD }}
+        run: |
+          python3 -I -B scripts/ios/phone_distribution.py package \
+            --app "$RUNNER_TEMP/phone/YebisuPhone.xcarchive/Products/Applications/YebisuPhone.app" \
+            --ipa "$RUNNER_TEMP/yebisu-testflight-phone/YebisuPhone.ipa"
+      - name: Check and record the signed entitlements
+        run: |
+          python3 -I -B scripts/ios/phone_distribution.py entitlements \
+            --ipa "$RUNNER_TEMP/yebisu-testflight-phone/YebisuPhone.ipa" >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload to App Store Connect
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          PHONE_ASC_APP_ID: ${{ secrets.PHONE_ASC_APP_ID }}
+        run: |
+          python3 -I -B scripts/ios/phone_distribution.py upload \
+            --ipa "$RUNNER_TEMP/yebisu-testflight-phone/YebisuPhone.ipa"
+          echo 'Upload tool accepted the IPA. Check ASC processing and tester delivery separately.' >> "$GITHUB_STEP_SUMMARY"
+      - name: Remove private files
+        if: always()
+        run: rm -rf -- "$RUNNER_TEMP/yebisu-testflight-phone"

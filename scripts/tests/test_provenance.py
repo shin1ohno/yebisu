@@ -48,6 +48,7 @@ class ProvenanceTests(unittest.TestCase):
         self.assertEqual({r["kind"] for r in rows}, {"copy", "model"})
         self.assertEqual({r["upstream_repository"] for r in rows},
                          {UPSTREAM, "https://github.com/herdrdev/herdr",
+                          "https://github.com/herdrdev/herdr-core",
                           "https://github.com/shin1ohno/herdr-uikit",
                           "https://github.com/shin1ohno/herdr-gpui",
                           "https://github.com/MisterTea/EternalTerminal"})

@@ -17,6 +17,9 @@ CI = (ROOT / ".github/workflows/ci.yml").read_text()
 TESTFLIGHT = (ROOT / ".github/workflows/testflight.yml").read_text()
 PHONE = (ROOT / ".github/workflows/phone.yml").read_text()
 PAGES = (ROOT / ".github/workflows/phone-simulator.yml").read_text()
+TESTFLIGHT_PHONE = (ROOT / ".github/workflows/testflight-phone.yml").read_text()
+BELL_RELEASE = (ROOT / ".github/workflows/bell-release.yml").read_text()
+ALL = CI + TESTFLIGHT + PHONE + PAGES + TESTFLIGHT_PHONE + BELL_RELEASE
 DEVELOPER_DIR = "/Applications/Xcode_27.2.app/Contents/Developer"
 GATE = "Require Xcode 27.2 and iOS SDK 27.2"
 MACOS_JOBS = (
@@ -29,6 +32,8 @@ MACOS_JOBS = (
     (PHONE, "app"),
     (PHONE, "bell-mac"),
     (PAGES, "pages"),
+    (TESTFLIGHT_PHONE, "phone"),
+    (BELL_RELEASE, "mac"),
 )
 
 
@@ -53,11 +58,14 @@ def gate_script(body):
 
 class XcodeSelectionTests(unittest.TestCase):
     def test_every_runner_label_is_xcode_27_or_ubuntu(self):
-        labels = re.findall(r"^    runs-on: (\S+)$", CI + TESTFLIGHT + PHONE + PAGES, re.M)
-        self.assertEqual(len(labels), 18, "positive control: nine ubuntu and nine macOS jobs")
+        labels = re.findall(r"^    runs-on: (\S+)$", ALL, re.M)
+        self.assertEqual(len(labels), 21, "positive control: ten ubuntu and eleven macOS jobs")
         self.assertEqual(sorted(set(labels)), ["ubuntu-24.04", "ubuntu-latest", "xcode-27"])
         self.assertEqual(labels.count("xcode-27"), len(MACOS_JOBS))
-        self.assertNotIn("macos-", CI + TESTFLIGHT + PHONE + PAGES)
+        self.assertNotIn("macos-", ALL)
+        # One job runs on two processors and names its images in a matrix.
+        self.assertEqual(re.findall(r"^    runs-on: (\S+ .*)$", ALL, re.M), ["${{ matrix.runner }}"])
+        self.assertEqual(re.findall(r"^          - runner: (\S+)$", ALL, re.M), ["ubuntu-24.04", "ubuntu-24.04-arm"])
 
     def test_each_macos_job_selects_xcode_27_2_and_gates_on_sdk_27_2_first(self):
         for workflow, name in MACOS_JOBS:

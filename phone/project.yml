@@ -84,6 +84,8 @@ targets:
         UIBackgroundModes: [remote-notification]
         NSSupportsLiveActivities: true
         NSSupportsLiveActivitiesFrequentUpdates: true
+        # App Store Connect refuses an app without it (docs/testflight.md, 90502).
+        UIRequiredDeviceCapabilities: [arm64]
         UILaunchScreen: {}
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
