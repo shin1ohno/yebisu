@@ -23,5 +23,7 @@ pub use crate::{
     effect::{Answer, Effect, FieldEvent, Item, Keymap, NoKeys, Phase, Route, Why},
     error::{Error, Result},
     key::{Mods, Stroke},
-    world::{Accept, Dest, Field, FieldId, Layer, LayerId, Options, Place, Slot, Where, World},
+    world::{
+        Accept, Arrival, Dest, Field, FieldId, Layer, LayerId, Options, Place, Slot, Where, World,
+    },
 };

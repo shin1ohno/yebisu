@@ -1,4 +1,4 @@
-//! `cargo run --release -p yebisu-input-lab --bin sweep surfaces size limit ipad|mac|burst [seconds] [out.json] [old]`
+//! `cargo run --release -p yebisu-input-lab --bin sweep surfaces size limit ipad|mac|burst|once [seconds] [out.json] [old]`
 //!
 //! Searches every surface with every combination of `size` groups of events,
 //! and reports each fault once with a shortest path to it. The JSON file has
@@ -55,7 +55,8 @@ fn run<M: Machine + Sync>(past_faults: bool) {
     let timing = match word(3) {
         "mac" => Timing::Queued,
         "burst" => Timing::Announced,
-        _ => Timing::AtOnce,
+        "once" => Timing::AtOnce,
+        _ => Timing::Pad,
     };
     let seconds = word(4).parse().unwrap_or(55);
     let mut scopes = Vec::new();
@@ -69,13 +70,26 @@ fn run<M: Machine + Sync>(past_faults: bool) {
                 surfaces.push(Surface::Settings);
             }
             // Typing on glass is searched with and without a hardware
-            // keyboard next to it.
-            let soft = groups.contains(&Group::Soft) && timing == Timing::AtOnce;
-            for hardware in if soft { vec![true, false] } else { vec![true] } {
+            // keyboard next to it, and in a window its keyboard fills.
+            let soft = groups.contains(&Group::Soft) && !timing.is_mac();
+            let windows: &[(bool, bool)] = if soft {
+                &[(true, false), (false, false), (false, true)]
+            } else {
+                &[(true, false)]
+            };
+            for &(hardware, tight) in windows {
+                if tight && past_faults {
+                    // How 2c5fd08 lays such a window out is not ported.
+                    continue;
+                }
                 scopes.push(Scope {
-                    name: format!("{} {groups:?} hardware {hardware}", surface.name()),
+                    name: format!(
+                        "{} {groups:?} hardware {hardware} small {tight}",
+                        surface.name()
+                    ),
                     app: App {
                         hardware,
+                        tight,
                         ..App::default()
                     },
                     timing,
@@ -158,6 +172,7 @@ fn record(scope: &Scope, found: &Found) -> Value {
     json!({
         "surface": scope.surfaces.first().map(|surface| surface.name()),
         "hardware": scope.app.hardware,
+        "tight": scope.app.tight,
         "groups": scope.groups.iter().map(|group| format!("{group:?}")).collect::<Vec<_>>(),
         "states": found.states,
         "steps": found.steps,

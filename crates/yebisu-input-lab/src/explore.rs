@@ -74,6 +74,7 @@ impl Group {
             | Step::Accept
             | Step::AcceptTwice
             | Step::AcceptPart
+            | Step::Remark
             | Step::Abandon => Self::Compose,
             Step::SoftLetter
             | Step::SoftReturn

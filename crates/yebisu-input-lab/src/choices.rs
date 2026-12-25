@@ -5,7 +5,7 @@ use crate::{
     machine::Machine,
     sim::Sim,
     step::{Key, Reset, Source, Step},
-    uikit::{Down, Job, Timing},
+    uikit::{Down, Job, Route, Timing},
 };
 
 /// Characters a field may hold before the explorer stops typing into it.
@@ -20,7 +20,7 @@ impl<M: Machine> Sim<M> {
         let mut steps = Vec::new();
         let app = &self.app;
         let up = app.link == Link::Up;
-        if self.uikit.types() {
+        if self.uikit.timing.is_mac() && self.uikit.types() {
             // After a stall several key events reach the app before the main
             // queue runs. Taps and the host come in their turn.
             self.typing_steps(&mut steps);
@@ -37,12 +37,20 @@ impl<M: Machine> Sim<M> {
             self.typing_steps(&mut steps);
             self.surface_steps(&mut steps);
         }
-        if !self.uikit.queue.is_empty() {
+        if self.uikit.timing == Timing::Pad {
+            if self.uikit.types() {
+                steps.push(Step::Turn);
+            }
+            if self.uikit.queue.contains(&Job::Marker) {
+                steps.push(Step::Quiet);
+            }
+        } else if !self.uikit.queue.is_empty() {
             steps.push(Step::Turn);
         }
         if self.uikit.tell || self.untold() {
             steps.push(Step::Told(Reset::Forgets));
-            if !self.uikit.marked.is_empty() {
+            // Not seen on an iPad (docs/uikit-facts.md F7).
+            if !self.uikit.marked.is_empty() && self.uikit.timing != Timing::Pad {
                 steps.push(Step::Told(Reset::Commits));
             }
         }
@@ -90,10 +98,18 @@ impl<M: Machine> Sim<M> {
         } else {
             Step::Background
         });
-        if !self.uikit.queue.is_empty() {
-            // Presses can come in a burst; a touch gets a turn of its own.
-            steps.retain(|step| {
-                !step.is_by_hand() || matches!(step, Step::Press(_) | Step::Lift(_))
+        if self.uikit.timing == Timing::Pad && self.uikit.queue.contains(&Job::Marker) {
+            // The app's block on the main queue comes before the next thing
+            // a person does.
+            steps.retain(|step| !step.is_by_hand() || matches!(step, Step::Lift(_)));
+        } else if !self.uikit.queue.is_empty() && self.uikit.timing != Timing::Pad {
+            // Presses can come in a burst after a stall; a touch gets a turn
+            // of its own.
+            let burst = self.uikit.timing != Timing::Queued;
+            steps.retain(|step| match step {
+                Step::Press(_) => burst,
+                Step::Lift(_) => true,
+                step => !step.is_by_hand(),
             });
         }
         if self.uikit.overdue && (self.uikit.tell || self.untold()) {
@@ -184,7 +200,8 @@ impl<M: Machine> Sim<M> {
         // hardware key is down.
         if self.uikit.responder
             && !self.uikit.hidden
-            && self.uikit.timing == Timing::AtOnce
+            && !self.uikit.timing.is_mac()
+            && !self.uikit.types()
             && self.uikit.down.is_empty()
         {
             if room {
@@ -212,13 +229,20 @@ impl<M: Machine> Sim<M> {
             }
             steps.push(Step::HideKeyboard);
         }
-        if composing {
-            steps.extend([Step::Accept, Step::AcceptTwice, Step::Abandon]);
+        if composing && !self.uikit.types() {
+            if self.uikit.source == Source::Composing {
+                steps.extend([Step::Accept, Step::AcceptTwice, Step::Abandon]);
+            }
             if self.uikit.marked.chars().nth(1).is_some() {
                 steps.push(Step::AcceptPart);
             }
+            if self.uikit.timing == Timing::Pad {
+                steps.push(Step::Remark);
+            }
         }
-        steps.push(Step::SwitchSource);
+        if !self.uikit.types() {
+            steps.push(Step::SwitchSource);
+        }
     }
 
     pub(crate) fn repeating(&self) -> Option<Down> {
@@ -235,6 +259,20 @@ impl<M: Machine> Sim<M> {
 
     /// At most one repeat is on its way, so the state stays finite.
     fn repeats(&self, down: &Down) -> bool {
+        // A key repeats after 0.4 s, when the text of its press has come.
+        // The app's block does not leave room for one either.
+        if self.uikit.timing == Timing::Pad && !self.uikit.queue.is_empty() {
+            return false;
+        }
+        // A letter UIKit types does not repeat outside a composition
+        // (docs/uikit-facts.md F21).
+        if self.uikit.timing == Timing::Pad
+            && self.uikit.source == Source::Plain
+            && down.key.is_letter()
+            && down.route == Route::UiKit
+        {
+            return false;
+        }
         let waiting = |what| {
             self.ghost
                 .tokens
@@ -292,6 +330,10 @@ impl<M: Machine> Sim<M> {
                         steps.push(Step::SwitchTab(other));
                     }
                     steps.push(Step::SwitchHost);
+                }
+                // Another tab before the first switch is answered.
+                if app.link == Link::Up && app.asked == Some(Name::B) && app.older.is_none() {
+                    steps.push(Step::SwitchTab(Name::A));
                 }
             }
         }

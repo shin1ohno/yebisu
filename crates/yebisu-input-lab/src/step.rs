@@ -67,8 +67,13 @@ pub enum Step {
     /// Escape or an emptied composition.
     Abandon,
     // UIKit's own time.
-    /// The main queue runs its next block: text of a press, or a marker.
+    /// The next thing on the main queue: text of a press, or a marker.
     Turn,
+    /// The app's marker runs on an iPad. The app makes UIKit deliver what it
+    /// holds before it takes the marker for quiet.
+    Quiet,
+    /// UIKit marks the same text again, as with new candidates.
+    Remark,
     /// A frame was drawn and UIKit hears of the text the app changed.
     Told(Reset),
     /// UIKit makes the text view first responder, as asked.
@@ -144,6 +149,8 @@ impl Step {
             Self::AcceptPart => "compose-accept-part",
             Self::Abandon => "compose-abandon",
             Self::Turn => "late-callback",
+            Self::Quiet => "asked-for-quiet",
+            Self::Remark => "compose-again",
             Self::Told(_) => "text-changed-told",
             Self::Acquire => "responder-gained",
             Self::Resign => "responder-lost",
@@ -178,6 +185,8 @@ impl Step {
             self,
             Self::Repeat
                 | Self::Turn
+                | Self::Quiet
+                | Self::Remark
                 | Self::Told(_)
                 | Self::Acquire
                 | Self::Resign
