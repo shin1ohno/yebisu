@@ -41,7 +41,8 @@ CHECKOUT_STEP = f"Verify tested commit {MERGE}"
 # OtherSelectorTests runs both real selectors on every path these tests use, and only() refuses a path missing
 # from ONE_SELECTOR_PATHS, so a new path cannot skip that run.
 ONE_SELECTOR_PATHS = (
-    ".github/workflows/ci.yml", ".github/workflows/testflight.yml", "Cargo.lock", "crates/yebisu/src/actions.rs",
+    ".github/workflows/ci.yml", ".github/workflows/testflight.yml", ".github/workflows/testflight-phone.yml",
+    ".github/workflows/bell-release.yml", "Cargo.lock", "crates/yebisu/src/actions.rs",
     "crates/yebisu/src/actions_tests.rs", "crates/yebisu/src/actions_tests/mask.rs", "crates/yebisu/src/actionsx.rs",
     "crates/yebisu/src/app.rs", "crates/yebisu/src/core/paste.rs", "crates/yebisu/src/core/screen.rs",
     "crates/yebisu/src/core/screening.rs", "crates/yebisu/src/find/search.rs", "crates/yebisu/src/mock_peer.rs",
