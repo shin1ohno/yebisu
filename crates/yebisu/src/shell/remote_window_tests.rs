@@ -20,7 +20,7 @@ use std::{
     sync::mpsc,
     time::{Duration, Instant},
 };
-use yebisu_scene_client::{Fault, Status};
+use yebisu_scene_client::Fault;
 use yebisu_scene_wire::{ClientControl, Notes};
 
 const HOST: &str = "sandbox";
@@ -331,8 +331,11 @@ fn it_opens_only_over_the_terminal_and_only_for_a_saved_host() -> Outcome {
     Ok(())
 }
 
+/// The stand-in for the time that iPadOS grants is for host tests only.
+#[cfg(not(target_os = "ios"))]
 #[test]
 fn the_phases_of_the_app_reach_the_link() -> Outcome {
+    use yebisu_scene_client::Status;
     let mut cx = TestAppContext::single();
     let mut app = App::new(&mut cx)?;
     app.act(|this, _, _| {

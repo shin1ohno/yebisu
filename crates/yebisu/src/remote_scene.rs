@@ -570,6 +570,7 @@ impl Render for RemoteSurface {
 /// What tests of the app ask.
 #[cfg(test)]
 impl RemoteSurface {
+    #[cfg(not(target_os = "ios"))]
     pub(crate) fn status(&self) -> Status {
         self.status
     }
