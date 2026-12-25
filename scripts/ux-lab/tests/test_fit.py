@@ -244,16 +244,24 @@ class Files(unittest.TestCase):
         self.assertEqual(done.returncode, 1)
         self.assertIn('without touches', done.stderr)
 
-    def test_a_table_for_other_questions_is_told(self):
+    def test_a_table_for_other_questions_or_another_person_is_told(self):
         with tempfile.TemporaryDirectory() as folder:
-            page = Path(folder) / 'fleets.js'
-            with mock.patch.object(gaps, 'FLEETS', page):
-                self.assertFalse(gaps.is_stale({'fleets': 'x'}), 'no page here')
+            page, mind = Path(folder) / 'fleets.js', Path(folder) / 'answer.rs'
+            mind.write_text('one', encoding='utf-8')
+            with mock.patch.object(gaps, 'FLEETS', page), mock.patch.object(gaps, 'person_code', lambda: [mind]):
+                known = {'fleets': 'x', 'person_code': gaps.digest_of(mind)}
+                self.assertEqual(gaps.stale(known), '', 'no page here')
                 page.write_text('one', encoding='utf-8')
-                known = {'fleets': gaps.digest_of(page)}
-                self.assertFalse(gaps.is_stale(known))
+                known['fleets'] = gaps.digest_of(page)
+                self.assertEqual(gaps.stale(known), '')
                 page.write_text('two', encoding='utf-8')
-                self.assertTrue(gaps.is_stale(known))
+                self.assertIn('questions', gaps.stale(known))
+                mind.write_text('two', encoding='utf-8')
+                self.assertIn('questions of the page and the simulated person', gaps.stale(known))
+
+    def test_the_code_of_the_person_is_found(self):
+        self.assertLessEqual({'priors.json', 'answer.rs', 'attend.rs', 'eyes.rs', 'motor.rs'},
+                             {path.name for path in gaps.person_code()})
 
     def test_a_person_does_not_go_into_a_repository(self):
         self.assertTrue(fit.in_repository(HERE / 'owner.json'))

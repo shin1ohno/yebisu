@@ -200,8 +200,9 @@ def main():
     priors, table = json.loads(gaps.PUBLIC.read_text(encoding='utf-8')), gaps.load_table()
     if arguments.like not in priors['types']:
         sys.exit(f'no type {arguments.like}: {", ".join(priors["types"])}')
-    if gaps.is_stale(table):
-        print('gaps.json was made for other questions than the page asks now: run owners.py table', file=sys.stderr)
+    if changed := gaps.stale(table):
+        print(f'gaps.json was made before {changed} changed: run owners.py table with a lab of this commit',
+              file=sys.stderr)
     files = Files(arguments.files, table)
     if arguments.judge:
         print(foretell.judge(arguments.judge, files.found, table))

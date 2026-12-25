@@ -232,11 +232,13 @@ does in such a gap (`gaps.json`): the app's wait, search and reading, thought,
 noticing, and the finger's way by Fitts. The page asks the same in the same
 round, so the table knows each fleet by itself. A run gets these rows only when
 the agents that asked are the table's; else the rows of any fleet, and `fit.py`
-says so. The table must be made again when `fleets.js` changes. `fit.py` scales five
-numbers to the person: `a` and `b` of the hand, the speed of the eyes, the time
-of a thought, the time to notice. The public value and the published spread
-between people are the prior (empirical Bayes, the spread taken from the
-studies), so a number moves as far as the runs support and no further. Errors
+says so. When `fleets.js` or the code of the simulated person has changed since,
+`fit.py` asks for a new table (`owners.py table`, about 90 runs of a lab built from
+the same commit). It scales five numbers to the person: `a` and `b` of the hand,
+the speed of the eyes, the time of a thought, the time to notice. The public value
+and the published spread between people are the prior (empirical Bayes, the spread
+taken from the studies), so a number moves as far as the runs support and no
+further. Errors
 are heavy-tailed, a share of the gaps may be anything, and each kind of gap may
 differ from the lab's by some 12 %; in real work, which has a scatter of its own,
 by half and more, as nobody knows what was read. The intervals are the curvature

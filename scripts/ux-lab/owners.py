@@ -169,7 +169,8 @@ def make_table(arguments, designs):
     public = json.loads(gaps.PUBLIC.read_text(encoding='utf-8'))['types'][fitting.LIKE]
     table = {'about': 'What the lab\'s typical person does between two touches of the page\'s tasks, in seconds: '
                       'owners.py table. No data of a real person.',
-             'person': fitting.LIKE, 'runs': len(runs), 'fleets': gaps.digest_of(Path(arguments.site) / 'fleets.js'),
+             'person': fitting.LIKE, 'person_code': gaps.digest_of(*gaps.person_code()), 'runs': len(runs),
+             'fleets': gaps.digest_of(Path(arguments.site) / 'fleets.js'),
              **gaps.tabulate(runs, public)}
     # One entry a line, so that a change of the table can be read.
     lines = []

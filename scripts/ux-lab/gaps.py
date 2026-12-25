@@ -26,7 +26,8 @@ ACTS = ('tap', 'key', 'scroll')
 # A gap that begins with a question: one that came up, or was there already.
 QUESTION = ('asked>', 'ready>')
 PARTS = ('wait', 'read', 'search', 'think', 'notice')
-PUBLIC = Path(__file__).resolve().parents[2] / 'crates/yebisu/src/ux_lab/person/priors.json'
+LAB = Path(__file__).resolve().parents[2] / 'crates/yebisu/src/ux_lab'
+PUBLIC = LAB / 'person/priors.json'
 # Which act a touch on a control is; the start of its name decides (`mind/knows.rs`).
 OPENS = ('sidebar-core-agent-', 'sidebar-agent-', 'sidebar-core-space-', 'sidebar-space-', 'rail-item-',
          'search-result-', 'finder-row-', 'finder-space-', 'digest-open-', 'digest-next', 'attention-card-',
@@ -181,14 +182,25 @@ def load_table(path=TABLE):
     return json.loads(Path(path).read_text(encoding='utf-8'))
 
 
-def digest_of(path):
-    """Which questions the page asks: the table was made for these."""
-    return hashlib.sha256(Path(path).read_bytes()).hexdigest()[:16]
+def digest_of(*paths):
+    """What the table was made with: the page's questions, the lab's person."""
+    return hashlib.sha256(b''.join(Path(path).read_bytes() for path in paths)).hexdigest()[:16]
 
 
-def is_stale(table):
-    """Whether the page of this checkout asks others than the table knows."""
-    return FLEETS.exists() and digest_of(FLEETS) != table['fleets']
+def person_code():
+    """The files that decide what the lab's person does, and how fast."""
+    return [PUBLIC, *sorted(path for part in ('mind', 'person') for path in (LAB / part).glob('*.rs')
+                            if path.name != 'tests.rs')]
+
+
+def stale(table):
+    """What this checkout has changed since the table was made, in words."""
+    changed = []
+    if FLEETS.exists() and digest_of(FLEETS) != table['fleets']:
+        changed.append('the questions of the page')
+    if digest_of(*person_code()) != table['person_code']:
+        changed.append('the simulated person')
+    return ' and '.join(changed)
 
 
 def row_for(table, gap, foretold=False):
