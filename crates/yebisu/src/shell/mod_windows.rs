@@ -8,6 +8,7 @@ mod place;
 
 use super::{
     disconnect::DisconnectFade,
+    mod_links::{ModSurface, region},
     style::{color, metric, radius, shadow, text},
     text_size::TextPoints as _,
 };
@@ -139,6 +140,13 @@ impl ModWindows {
     /// Whether the person sees a window of `copy`.
     pub(in crate::shell) fn shows(&self, copy: &str) -> bool {
         self.open.iter().any(|open| open.key.0 == copy)
+    }
+
+    /// What window `overlay` of `copy` was drawn from, while it is open.
+    pub(in crate::shell) fn publication(&self, copy: &str, overlay: &str) -> Option<Arc<Scene>> {
+        let mut open = self.open.iter();
+        open.find(|open| open.key.0 == copy && open.key.1 == overlay)?;
+        self.scenes.get(copy)?.upgrade()
     }
 
     /// Takes the windows that went since the last frame.
@@ -316,7 +324,7 @@ impl Smoke {
     }
 
     /// The part of the app's window that nothing of the system covers.
-    fn mod_window_area(&self, window: &Window) -> Rect {
+    pub(crate) fn mod_window_area(&self, window: &Window) -> Rect {
         let viewport = window.viewport_size();
         let insets = self.platform_insets(window);
         let side = |inset: Pixels| f32::from(inset).max(0.);
@@ -331,12 +339,17 @@ impl Smoke {
         )
     }
 
-    fn mod_window_hit(&mut self, key: &Key, hit: mod_view::Hit, cx: &mut Context<Self>) {
-        if let mod_view::Hit::Link(url) = &hit {
-            self.open_mod_link(url, cx);
-            cx.notify();
+    fn mod_window_hit(
+        &mut self,
+        key: &Key,
+        hit: mod_view::Hit,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let surface = ModSurface::Window(key.0.clone(), key.1.clone());
+        let Some(hit) = self.mod_link_hit(&surface, hit, window, cx) else {
             return;
-        }
+        };
         let origin = matches!(hit, mod_view::Hit::Tap(_) | mod_view::Hit::Key(_))
             .then(|| self.viewed_origin());
         let mut open = self.shell.mod_windows.open.iter_mut();
@@ -365,9 +378,9 @@ fn draw(
     };
     let focus = open.state.focus_handle(cx);
     let (weak, key) = (cx.entity().downgrade(), open.key.clone());
-    let route: mod_view::Route = Rc::new(move |hit, _, cx| {
+    let route: mod_view::Route = Rc::new(move |hit, window, cx| {
         // The view may be gone; nothing to route then.
-        let _ = weak.update(cx, |this, cx| this.mod_window_hit(&key, hit, cx));
+        let _ = weak.update(cx, |this, cx| this.mod_window_hit(&key, hit, window, cx));
     });
     let title = if open.window.title.is_empty() {
         open.name.clone()
@@ -439,7 +452,7 @@ fn draw(
                     .border_color(rgb(color::MUTED)),
             )
     });
-    div()
+    let frame = div()
         .id(gpui::ElementId::Name(
             format!("mod-window-{}-{}", open.key.0, open.key.1).into(),
         ))
@@ -457,18 +470,9 @@ fn draw(
         .border_1()
         .border_color(rgb(color::SEPARATOR))
         .bg(rgb(color::BACKGROUND))
-        .shadow(vec![shadow::POPOVER.box_shadow()])
-        // A press, a touch or a scroll here never reaches the terminal.
-        .child(
-            canvas(
-                move |bounds, window, _| {
-                    front_layers.push(window.insert_hitbox(bounds, HitboxBehavior::Normal));
-                },
-                |_, _, _, _| {},
-            )
-            .absolute()
-            .size_full(),
-        )
+        .shadow(vec![shadow::POPOVER.box_shadow()]);
+    let surface = ModSurface::Window(open.key.0.clone(), open.key.1.clone());
+    region(frame, surface, front_layers, cx)
         .child(bar)
         .child(
             div()
@@ -567,6 +571,10 @@ fn follow_pointer(cx: &mut Context<Smoke>) -> AnyElement {
     .size_0()
     .into_any_element()
 }
+
+#[cfg(test)]
+#[path = "mod_windows_probe.rs"]
+mod probe;
 
 #[cfg(test)]
 #[path = "mod_windows_tests.rs"]

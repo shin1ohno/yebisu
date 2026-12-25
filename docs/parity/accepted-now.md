@@ -69,8 +69,7 @@ make yebisu draw a mod today, and the rows on mods are for the day it can.
 | fac7fd94, e80a1a79 | Resume types one of four fixed commands and Return, after a tap, into the pane the row was drawn for, if nothing was typed or pasted on that line here and the cursor stands at what looks like an empty prompt, or at the prompt that followed a Ctrl-C from here. | `issue_288_*` |
 | fac7fd94 | Resume would still add to a line typed elsewhere that nothing on the screen tells from a prompt: typed after the newest frame, not echoed, or ending like a prompt (`echo $`) behind a prompt without a usual end. | none: not visible |
 | 10fb6b2d | A theme's JSON is read from the clipboard, after a tap, and kept in a file of its own. | `issue_197_*`, `issue_1100_*` |
-| a5cefaea | A mod's text can hold links. Only http and https open, in the browser, by one tap. A link in a terminal still needs Command, or a long press and the card that names its address. | `issue_1071_*`, `only_checked_web_addresses_are_links` |
-| a5cefaea | The words of such a link may name another address than it opens, and no card shows the real one first; the status line names its host after the tap. | none |
+| a5cefaea | A mod's text can hold links, under the rule of a link in a terminal: Command opens one whose address was seen; otherwise, and after a long press or a secondary click, a card names the address and asks. A plain tap is the mod's. | `mod_links::tests::*`, `issue_1071_*`, `only_checked_web_addresses_are_links` |
 | a5cefaea | A mod's text is copied by Command-C, or on selection if both the mod and the person's setting want it. The mod never gets the text or the clipboard. | `issue_1174_*` |
 | a5cefaea | Characters without a width, and tag characters, stay in a mod's text and in what is copied from it. Control and turning marks are shown. | none |
 | 909bd053 | A mod's text fields are drawn; what is typed never changes them. | none |

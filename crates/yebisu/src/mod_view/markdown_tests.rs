@@ -91,7 +91,7 @@ fn only_checked_web_addresses_are_links() {
         "https://g.com/a_b_c",
     ];
     assert_eq!(links, expected);
-    let link = |offset| piece.link_at(offset).map(|link| &**link);
+    let link = |offset| piece.link_at(offset).map(|(link, _)| &**link);
     assert_eq!(link(0), Some(expected[0]));
     assert_eq!(link(4), None);
     assert_eq!(link(8), Some(expected[1]));

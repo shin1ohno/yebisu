@@ -12,7 +12,9 @@ use crate::{
     app::Smoke,
     shell::style::{color, metric, radius, shadow, text},
 };
-use gpui::{AnyElement, Window, anchored, deferred, div, point, prelude::*, px, rgb};
+use gpui::{
+    AnyElement, Pixels, Point, Window, anchored, deferred, div, point, prelude::*, px, rgb,
+};
 use sheprd_client::protocol::PaneSurfaceFrame;
 
 /// The most rows of text the box shows; an address starts with its host.
@@ -27,6 +29,18 @@ pub(super) fn hidden_target<'a>(surface: &PaneSurfaceFrame, link: &'a Link) -> O
 }
 
 impl Smoke {
+    /// The address of the hovered link in a mod's text that is drawn as other
+    /// words, and the place below its line.
+    fn mod_preview(&self) -> Option<(String, Point<Pixels>)> {
+        let (read, link) = self.terminal.link_hover.in_mod()?;
+        link.label()?;
+        let Target::Web(url) = super::named_target(&link.url) else {
+            return None;
+        };
+        self.mod_link_current(read)
+            .then(|| (url, point(link.at.x, link.at.y + link.line)))
+    }
+
     /// The box, or `None` while no labelled link is hovered with Command.
     pub(super) fn render_link_preview(&mut self, window: &Window) -> Option<AnyElement> {
         self.terminal.link_hover.previewed = None;
@@ -34,14 +48,22 @@ impl Smoke {
             return None;
         }
         let command = window.modifiers().platform && self.terminal.link_hover.trusts_keyboard();
-        let position = self.terminal.link_hover.position()?;
-        let link = self.terminal.hovered_web_link(command)?;
-        let (_, surface) = self.terminal.coherent_frame()?;
-        let target = hidden_target(&surface, &link)?.to_owned();
-        let canvas = self.terminal.canvas_bounds?;
+        let margin = px(metric::SMALL_INSET);
+        let (target, canvas, at) = match self.mod_preview() {
+            Some((target, at)) if command => (target, self.uncovered_window(window), at),
+            _ => {
+                let position = self.terminal.link_hover.position()?;
+                let link = self.terminal.hovered_web_link(command)?;
+                let (_, surface) = self.terminal.coherent_frame()?;
+                let target = hidden_target(&surface, &link)?.to_owned();
+                let canvas = self.terminal.canvas_bounds?;
+                // Below the hovered row, so it hides neither the link nor its line.
+                let y = position.y + px(self.terminal.geometry.cell_height);
+                (target, canvas, point(canvas.origin.x + margin, y))
+            }
+        };
         let shown = drawn(&target);
         self.terminal.link_hover.previewed = Some(target);
-        let margin = px(metric::SMALL_INSET);
         let width = (canvas.size.width - margin * 2.).max(px(0.));
         let body = div()
             .id("link-preview")
@@ -57,17 +79,10 @@ impl Smoke {
             .whitespace_normal()
             .line_clamp(MAX_LINES)
             .child(shown);
-        // Below the hovered row, so it hides neither the link nor its line.
-        let y = position.y + px(self.terminal.geometry.cell_height);
         Some(
-            deferred(
-                anchored()
-                    .position(point(canvas.origin.x + margin, y))
-                    .snap_to_window()
-                    .child(body),
-            )
-            .with_priority(1)
-            .into_any_element(),
+            deferred(anchored().position(at).snap_to_window().child(body))
+                .with_priority(1)
+                .into_any_element(),
         )
     }
 }

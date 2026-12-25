@@ -22,7 +22,7 @@ mod scene;
 mod selection;
 mod tables;
 
-pub(crate) use draw::{Hit, Route, deliver, slot};
+pub(crate) use draw::{Hit, LinkAt, LinkPress, Route, deliver, slot};
 pub(crate) use events::{EventKind, EventQueue, ModEvent, Origin, TextLayout};
 pub(crate) use fixtures::{Fixture, Session};
 pub(crate) use keep::Place;
@@ -285,7 +285,7 @@ impl ModViewState {
         match hit {
             Hit::Text(index, hit) => self.select(&scene, index, hit),
             // The owner of the region opens it.
-            Hit::Link(_) | Hit::Pointer(_) => false,
+            Hit::Link(..) | Hit::Pointer(_) => false,
             Hit::Resized => true,
             Hit::Hover(index, over) => {
                 let callback = scene.node(index).and_then(|node| node.hover);

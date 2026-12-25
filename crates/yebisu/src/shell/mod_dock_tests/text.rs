@@ -55,13 +55,20 @@ fn issue_1174_the_copy_setting_reaches_a_mods_text(cx: &mut TestAppContext) {
 fn issue_1071_a_link_in_a_mods_text_opens_in_the_browser(cx: &mut TestAppContext) {
     let (_view, cx) = text(cx, false);
     let line = painted(cx, "mod-text-0-1");
-    cx.simulate_click(line.origin + point(px(4.), px(6.)), Modifiers::none());
+    let command = Modifiers {
+        platform: true,
+        ..Modifiers::none()
+    };
+    cx.simulate_click(line.origin + point(px(4.), px(6.)), command);
     cx.run_until_parked();
     assert_eq!(cx.opened_url(), None);
     // Its words end the paragraph's last line.
     let mut at = point(line.left() + px(2.), line.bottom() - px(8.));
     while cx.opened_url().is_none() && at.x < line.right() {
-        cx.simulate_click(at, Modifiers::none());
+        // Its address shows beside the pointer first.
+        cx.simulate_mouse_move(at, None, command);
+        cx.run_until_parked();
+        cx.simulate_click(at, command);
         cx.run_until_parked();
         at.x += px(20.);
     }

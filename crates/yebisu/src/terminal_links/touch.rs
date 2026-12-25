@@ -13,13 +13,21 @@
 //! callback (Open, Copy/Paste…, Herdr's answer) and every draw compares the
 //! context of now with it, field by field, and any difference revokes the
 //! card: a stale button or answer can never open a target the screen no
-//! longer shows. The comparison is strict on purpose (plan 3, "Initial
+//! longer shows. A link in a mod's text gets the same card, tied to the
+//! mod's publication instead (`shell/mod_links.rs`).
+//! The comparison is strict on purpose (plan 3, "Initial
 //! implementation uses strict revision/geometry equality").
 use super::{
     Link, Refusal, Target, pane_hyperlink_at,
     resolve::{Purpose, Resolved},
 };
-use crate::{app::Smoke, terminal::in_rect, terminal_input::Destination};
+use crate::{
+    app::Smoke,
+    mod_view::LinkAt,
+    shell::mod_links::{ModLink, ModSurface},
+    terminal::in_rect,
+    terminal_input::Destination,
+};
 use gpui::{Context, Pixels, Point, Window};
 use sheprd_client::protocol::{PaneSurfaceFrame, SurfaceRect};
 
@@ -59,7 +67,14 @@ pub(crate) struct Card {
     pub(crate) destination: Option<String>,
     /// The path a refused file link names on the pane's host (`copy.rs`).
     pub(crate) path: Option<String>,
-    pub(crate) context: CardContext,
+    pub(crate) context: ReadFrom,
+}
+
+/// What the card's link was read from.
+#[derive(Debug, Clone)]
+pub(crate) enum ReadFrom {
+    Pane(Box<CardContext>),
+    Mod(ModLink),
 }
 
 /// Whether the card's destination is proven.
@@ -240,9 +255,12 @@ impl Smoke {
     /// read now at its point is the one it was shown in.
     pub(super) fn url_card_current(&self, card: &Card, window: Option<&Window>) -> bool {
         self.url_card_blocker(window).is_none()
-            && self
-                .url_card_context(card.context.point())
-                .is_some_and(|now| now == card.context)
+            && match &card.context {
+                ReadFrom::Pane(context) => self
+                    .url_card_context(context.point())
+                    .is_some_and(|now| now == **context),
+                ReadFrom::Mod(link) => self.mod_link_current(link),
+            }
     }
 
     /// A long press began at `at`: shows a card when a link is there and
@@ -327,6 +345,7 @@ impl Smoke {
             None => return false,
         };
         let token = self.terminal.url_actions.next_token();
+        let cell = context.cell;
         let mut card = Card {
             token,
             held,
@@ -334,17 +353,53 @@ impl Smoke {
             label,
             destination,
             path,
-            context,
+            context: ReadFrom::Pane(Box::new(context)),
         };
         if card.proof == Proof::Resolving
-            && !self.resolve_link(
-                &surface,
-                card.context.cell,
-                Purpose::CardPreview(card.token),
-            )
+            && !self.resolve_link(&surface, cell, Purpose::CardPreview(card.token))
         {
             card.proof = Proof::Refused(Refusal::Unproven);
         }
+        self.show_url_card(card, cx);
+        true
+    }
+
+    /// Shows the card for `link` in the text of the mod at `surface`, when
+    /// nothing blocks one; `held` as for a pane's (`url_card_show`). Returns
+    /// whether it took the press.
+    pub(crate) fn url_card_show_mod(
+        &mut self,
+        surface: &ModSurface,
+        link: &LinkAt,
+        held: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.url_card_blocker(Some(window)).is_some() {
+            return false;
+        }
+        let Some(read) = self.mod_link(surface, link) else {
+            return false;
+        };
+        let card = Card {
+            token: self.terminal.url_actions.next_token(),
+            held,
+            proof: match super::named_target(&link.url) {
+                Target::Web(url) => Proof::Proven(url),
+                Target::Refused(refusal) => Proof::Refused(refusal),
+                // A name alone never gives one.
+                Target::Terminal(_) => Proof::Refused(Refusal::Malformed),
+            },
+            label: link.label().map(str::to_owned),
+            destination: Some(link.url.clone()),
+            path: None,
+            context: ReadFrom::Mod(read),
+        };
+        self.show_url_card(card, cx);
+        true
+    }
+
+    fn show_url_card(&mut self, card: Card, cx: &mut Context<Self>) {
         // The native menu's gesture is not this one: its Cancelled must not
         // dismiss a menu this press never showed.
         self.edit_menu.gesture = None;
@@ -352,7 +407,6 @@ impl Smoke {
         self.url_card_receipt("shown");
         crate::qa_ax::count("url_card_shown");
         cx.notify();
-        true
     }
 
     /// The pressing finger lifted: the card may become confirmable.
@@ -414,10 +468,11 @@ impl Smoke {
             cx.notify();
             return;
         }
-        let joined = card
-            .context
-            .link
-            .as_ref()
+        let link = match &card.context {
+            ReadFrom::Pane(context) => context.link.as_ref(),
+            ReadFrom::Mod(_) => None,
+        };
+        let joined = link
             .is_some_and(|link| !link.continued.is_empty())
             .then_some(url.as_str());
         crate::qa_ax::count("url_card_open");
@@ -454,10 +509,14 @@ impl Smoke {
             cx.notify();
             return;
         }
+        // The card of a mod's link has no such button.
+        let ReadFrom::Pane(context) = &card.context else {
+            return;
+        };
         self.url_card_receipt("copy-paste");
         crate::qa_ax::count("url_card_copy_paste");
         if self
-            .present_edit_menu(card.context.point(), window, cx)
+            .present_edit_menu(context.point(), window, cx)
             .is_some()
         {
             crate::qa_ax::count("menu_presented");
@@ -571,7 +630,7 @@ impl Smoke {
         }
     }
 
-    /// A press outside an open card, on the terminal: it only dismisses the
+    /// A press outside an open card, on the terminal or a mod: it only dismisses the
     /// card. Returns whether it took the press.
     pub(crate) fn url_card_outside_down(&mut self, cx: &mut Context<Self>) -> bool {
         if self.terminal.url_actions.card.is_none() {

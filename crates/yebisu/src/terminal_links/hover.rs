@@ -6,7 +6,12 @@
 //! hover, so only a pointer shows it; links that open nothing show none.
 use super::{Link, Target};
 use crate::{
-    app::Smoke, input_geometry::PanePlacement, terminal::in_rect, terminal_view::TerminalView,
+    app::Smoke,
+    input_geometry::PanePlacement,
+    mod_view::LinkAt,
+    shell::mod_links::{ModLink, ModSurface},
+    terminal::in_rect,
+    terminal_view::TerminalView,
 };
 use gpui::{Context, ModifiersChangedEvent, MouseMoveEvent, Pixels, Point, Window};
 use sheprd_client::protocol::PaneSurfaceFrame;
@@ -18,6 +23,9 @@ use std::ops::Range;
 pub(crate) struct Hover {
     position: Option<Point<Pixels>>,
     shown: Vec<(u16, Range<u16>)>,
+    /// The link in a mod's text under the pointer, and where it goes. A mod
+    /// underlines its links itself.
+    in_mod: Option<(ModLink, LinkAt)>,
     /// The address the last draw showed beside a labelled link (`preview.rs`).
     pub(super) previewed: Option<String>,
     /// Whether the window was active at the last render.
@@ -33,6 +41,11 @@ impl Hover {
     /// Where the pointer rests over the terminal.
     pub(super) fn position(&self) -> Option<Point<Pixels>> {
         self.position
+    }
+
+    /// The link in a mod's text under the pointer.
+    pub(super) fn in_mod(&self) -> Option<&(ModLink, LinkAt)> {
+        self.in_mod.as_ref()
     }
 
     /// The address shown beside the hovered link now.
@@ -149,7 +162,41 @@ impl Smoke {
     ) {
         // The keyboard spoke: the window's modifiers are current again.
         self.terminal.link_hover.stale = false;
+        if self.terminal.link_hover.in_mod.is_some() {
+            // The preview comes and goes with Command.
+            cx.notify();
+        }
         self.refresh_link_hover(event.modifiers.platform, cx);
+    }
+
+    /// The pointer is over `link` in the text of the mod at `surface`.
+    pub(crate) fn link_hover_mod(
+        &mut self,
+        surface: &ModSurface,
+        link: LinkAt,
+        cx: &mut Context<Self>,
+    ) {
+        let before = self.terminal.link_hover.in_mod.take();
+        if before.is_none_or(|(_, before)| before.url != link.url) {
+            cx.notify();
+        }
+        let read = self.mod_link(surface, &link);
+        self.terminal.link_hover.in_mod = read.map(|read| (read, link));
+    }
+
+    /// The pointer is over no link of the mod at `surface`, unless it was
+    /// told of one at `at`.
+    pub(crate) fn link_hover_left_mod(
+        &mut self,
+        surface: &ModSurface,
+        at: Option<Point<Pixels>>,
+        cx: &mut Context<Self>,
+    ) {
+        let left =
+            |(read, link): &mut (ModLink, LinkAt)| read.surface == *surface && Some(link.at) != at;
+        if self.terminal.link_hover.in_mod.take_if(left).is_some() {
+            cx.notify();
+        }
     }
 
     /// The pointer left the terminal.

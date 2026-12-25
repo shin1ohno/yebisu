@@ -1,12 +1,14 @@
 //! The touch card's view (`touch.rs` owns its state): the literal
 //! destination, an explicit hyperlink's drawn text beside it, and Copy Link
 //! (or Copy Path), Open in Browser, Cancel and Copy/Paste…. It floats over the terminal near the
-//! press, inside the terminal's bounds, and reserves no layout height. It is
+//! press, inside the terminal's bounds, and reserves no layout height; for a
+//! link in a mod's text it floats over the whole window, without Copy/Paste…,
+//! which is the terminal's. It is
 //! a front layer: presses and scrolls on it never reach the terminal.
 use super::{
     copy::Copies,
     terminal::GO_LABEL,
-    touch::{Card, Phase, Proof},
+    touch::{Card, Phase, Proof, ReadFrom},
 };
 use crate::shell::text_size::TextPoints as _;
 use crate::{
@@ -15,7 +17,7 @@ use crate::{
 };
 use gpui::{
     AnyElement, Bounds, Context, Pixels, Role, Window, anchored, deferred, div, point, prelude::*,
-    px, rgb,
+    px, rgb, size,
 };
 
 /// The card's widest width and its fixed height, which the actions and a
@@ -100,6 +102,16 @@ pub(crate) fn heading(card: &Card) -> String {
 }
 
 impl Smoke {
+    /// The part of the app's window that nothing of the system covers: where
+    /// the card and the address of a mod's link are drawn.
+    pub(super) fn uncovered_window(&self, window: &Window) -> Bounds<Pixels> {
+        let area = self.mod_window_area(window);
+        Bounds::new(
+            point(px(area.x), px(area.y)),
+            size(px(area.width), px(area.height)),
+        )
+    }
+
     /// The card, or `None` without one. Called by the frame after the edit
     /// bar; a card whose context changed goes first (`revalidate_url_card`).
     pub(crate) fn render_url_card(
@@ -111,14 +123,20 @@ impl Smoke {
         let Some(card) = self.terminal.url_actions.card.clone() else {
             return self.render_link_preview(window);
         };
-        let canvas = self.terminal.canvas_bounds?;
+        let (canvas, at, line) = match &card.context {
+            ReadFrom::Pane(context) => (
+                self.terminal.canvas_bounds?,
+                context.point,
+                self.terminal.geometry.cell_height,
+            ),
+            ReadFrom::Mod(link) => {
+                let at = (f32::from(link.at.x), f32::from(link.at.y));
+                (self.uncovered_window(window), at, f32::from(link.line))
+            }
+        };
+        let of_pane = matches!(card.context, ReadFrom::Pane(_));
         let width = card_width(f32::from(canvas.size.width));
-        let (x, y) = card_origin(
-            card.context.point,
-            self.terminal.geometry.cell_height,
-            canvas,
-            (width, CARD_HEIGHT),
-        );
+        let (x, y) = card_origin(at, line, canvas, (width, CARD_HEIGHT));
         crate::qa_ax::report("url_card_bounds", || {
             serde_json::json!([x.round(), y.round(), width.round(), CARD_HEIGHT])
         });
@@ -193,7 +211,7 @@ impl Smoke {
             .child(
                 card_row()
                     .child(card_button(CardButton::Cancel, token, true, cx))
-                    .child(card_button(CardButton::CopyPaste, token, true, cx)),
+                    .children(of_pane.then(|| card_button(CardButton::CopyPaste, token, true, cx))),
             )
             .children(crate::qa_ax::mark(crate::qa_ax::ids::URL_CARD, CARD_LABEL));
         let layer =

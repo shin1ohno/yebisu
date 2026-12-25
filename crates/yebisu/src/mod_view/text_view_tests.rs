@@ -127,13 +127,19 @@ fn issue_1071_html_in_markdown_is_shown_as_typed(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn issue_1071_a_tap_opens_the_link_under_it(cx: &mut TestAppContext) {
+fn issue_1071_a_press_with_command_asks_for_the_link_under_it(cx: &mut TestAppContext) {
     let nodes = column(vec![markdown("see [this](https://e.com/a)", vec![])]);
     let (view, cx) = host_nodes(cx, nodes);
     let text = piece(cx, 0);
-    for at in [text.left() + px(2.), text.right() - px(4.)] {
-        cx.simulate_click(point(at, text.center().y), Modifiers::none());
-        cx.run_until_parked();
+    let command = Modifiers {
+        platform: true,
+        ..Modifiers::none()
+    };
+    for modifiers in [Modifiers::none(), command] {
+        for at in [text.left() + px(2.), text.right() - px(4.)] {
+            cx.simulate_click(point(at, text.center().y), modifiers);
+            cx.run_until_parked();
+        }
     }
     let opened = view.update(cx, |host, _| host.opened.clone());
     assert_eq!(opened, ["https://e.com/a"]);

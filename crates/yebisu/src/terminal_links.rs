@@ -42,6 +42,12 @@ pub(crate) fn web_address(value: &str) -> Option<String> {
     plain::web(value)
 }
 
+/// What the link `url` in a mod's text opens, with the refusals of a link in
+/// a pane.
+fn named_target(url: &str) -> Target {
+    plain::web(url).map_or(Target::Refused(Refusal::Malformed), plain::target)
+}
+
 /// The web address `text` starts with, read as in a pane, but ended by the
 /// signs of formatted text too.
 pub(crate) fn web_token(text: &str) -> Option<&str> {

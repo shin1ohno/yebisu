@@ -260,6 +260,13 @@ impl Smoke {
         self.sync_mod_region();
     }
 
+    /// The mod in the dock or over the terminal, while it is there.
+    pub(super) fn docked_mod(&self) -> Option<&ModViewState> {
+        let wants = matches!(self.shell.fit.mod_regions.m2, ModSlot::Wants(_));
+        let panels = &self.shell.mod_panels;
+        (wants && (panels.fits || panels.over)).then_some(&self.shell.mod_view)
+    }
+
     /// Asks the layout for M2 while a mod is open there.
     fn sync_mod_region(&mut self) {
         let shown = &self.shell.mod_view;

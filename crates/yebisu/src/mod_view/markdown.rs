@@ -2,7 +2,7 @@
 //! source comes from the wire, so it is read here once, on the background
 //! task that builds the scene, into bounded types; the UI thread only draws
 //! them. Nothing is loaded: an image is its words, a web address a link that
-//! opens only when it is tapped.
+//! opens only when the person asks for it.
 mod blocks;
 mod hidden;
 mod html;
@@ -59,7 +59,7 @@ pub(crate) struct Look {
     pub(crate) italic: bool,
     pub(crate) strike: bool,
     pub(crate) code: bool,
-    /// Which of [`Piece::links`] a tap opens.
+    /// Which of [`Piece::links`] these words name.
     pub(crate) link: Option<usize>,
     /// Which of [`Piece::images`] this text stands for.
     pub(crate) image: Option<usize>,
@@ -126,10 +126,13 @@ impl Piece {
         })
     }
 
-    /// The address a tap at `offset` opens.
-    pub(crate) fn link_at(&self, offset: usize) -> Option<&Arc<str>> {
+    /// The address of the link at `offset`, and the words it is drawn as.
+    pub(crate) fn link_at(&self, offset: usize) -> Option<(&Arc<str>, String)> {
         let (_, look) = self.ranges().find(|(range, _)| range.contains(&offset))?;
-        self.links.get(look.link?)
+        let link = look.link?;
+        let parts = self.ranges().filter(|(_, look)| look.link == Some(link));
+        let words = parts.filter_map(|(range, _)| self.text.get(range));
+        Some((self.links.get(link)?, words.collect()))
     }
 }
 
