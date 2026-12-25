@@ -6,7 +6,10 @@ use gpui::{
     PlatformInput, TestAppContext, VisualTestContext,
 };
 use sheprd_client::protocol::{ClientMessage, ClientPaneInputEvent};
-use std::{sync::mpsc::Receiver, time::Duration};
+use std::{
+    sync::mpsc::{Receiver, RecvTimeoutError},
+    time::{Duration, Instant},
+};
 
 pub(super) type Herdr2Wire = Receiver<(u32, Vec<u8>)>;
 
@@ -148,17 +151,21 @@ pub(super) fn bytes(
     const END: &[u8] = b"-END-";
     commit(view, cx, "-END-");
     let mut received = Vec::new();
+    let deadline = Instant::now() + Duration::from_secs(30);
     while !received.ends_with(END) {
-        // A send held for the surface size leaves on a later poll.
+        // A send held for the surface size leaves on a later poll, which may
+        // not be the next one.
         view.update(cx, |this, cx| {
             this.terminal.size = None;
             this.poll_terminal(cx);
             this.refresh_terminal_input();
             this.flush_terminal();
         });
-        let (channel, chunk) = receipts
-            .recv_timeout(Duration::from_secs(5))
-            .unwrap_or_else(|e| panic!("wire: {e}, {received:?}"));
+        let (channel, chunk) = match receipts.recv_timeout(Duration::from_millis(50)) {
+            Ok(sent) => sent,
+            Err(RecvTimeoutError::Timeout) if Instant::now() < deadline => continue,
+            Err(e) => panic!("wire: {e}, {received:?}"),
+        };
         assert_eq!(channel, 1);
         received.extend(chunk);
     }
