@@ -242,6 +242,10 @@ impl<T: Clone + PartialEq> Core<T> {
 
     fn await_text(&mut self, accent: Option<String>, dead: bool) {
         self.busy = true;
+        if self.world.options.arrival != Arrival::AnyTime {
+            // The accents of several dead keys come with the last of them.
+            self.awaited.retain(|one| !(dead && one.dead));
+        }
         self.awaited.push_back(Awaited {
             place: self.place.clone(),
             accent,
