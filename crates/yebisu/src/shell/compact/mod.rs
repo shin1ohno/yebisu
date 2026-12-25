@@ -258,7 +258,7 @@ impl Smoke {
                     .children(pad)
                     .children(self.render_qa_strip(cx))
                     .children(self.render_digest_next(cx))
-                    .children(self.render_waiting_dock((geometry.width, room), cx))
+                    .children(self.render_waiting_dock((geometry.width, room), window, cx))
                     .children(self.render_next_bar(cx))
                     .child(rule())
                     .child(status)

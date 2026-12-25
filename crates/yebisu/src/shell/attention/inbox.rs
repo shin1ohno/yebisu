@@ -284,6 +284,7 @@ impl Smoke {
     pub(crate) fn render_waiting_dock(
         &mut self,
         (width, room): (f32, f32),
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let mut design = design::current();
@@ -294,7 +295,21 @@ impl Smoke {
         cards.retain(|card| !self.is_answered_above(card));
         let count = open(&cards);
         // One that wants words still waits, but its place is the terminal.
-        cards.retain(|card| !wants_words(card) || !self.shows_agent(card.id()));
+        let above = cards
+            .iter()
+            .find(|card| wants_words(card) && self.shows_agent(card.id()));
+        let above = above.map(|card| card.id().clone());
+        cards.retain(|card| Some(card.id()) != above.as_ref());
+        if above.is_none()
+            && !cards.is_empty()
+            && self.dock_folds(&design, room)
+            && let Some(written) = self.shell.attention.written_to.clone()
+            && self.shows_agent(&written)
+        {
+            // It has its words: the keyboard makes room for the next question.
+            window.dismiss_virtual_keyboard();
+        }
+        self.shell.attention.written_to = above;
         let held = cards
             .iter()
             .rfind(|card| matches!(card.phase, Phase::Held(_)));
@@ -359,7 +374,7 @@ impl Smoke {
                     .children(undo),
             )
             .when(count > 1, |row| row.child(later));
-        let (above, aside) = match sides {
+        let (head, aside) = match sides {
             true => (None, Some(row)),
             false => (Some(row), None),
         };
@@ -383,7 +398,7 @@ impl Smoke {
             .border_color(rgb(color::RAISED))
             .occlude()
             .children(self.shell.attention.flash(None))
-            .children(above)
+            .children(head)
             .child(
                 div()
                     .id("attention-dock-card")

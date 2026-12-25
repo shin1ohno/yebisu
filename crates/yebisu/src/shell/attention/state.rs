@@ -68,6 +68,8 @@ pub(crate) struct AttentionState {
     /// The cards and the AGENTS rows drawn last, for a finger that is down.
     pub(super) still: Vec<Waiting>,
     pub(super) alerts: super::alert::Alerts,
+    /// The agent that is answered with words in the terminal above the dock.
+    pub(super) written_to: Option<AgentIdentity>,
     rows: Vec<AgentIdentity>,
 }
 

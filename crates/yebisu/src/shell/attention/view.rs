@@ -150,6 +150,19 @@ impl Smoke {
         cx.notify();
     }
 
+    /// A tap on a card opens its agent. The one line of a dock without room is
+    /// too low to aim at a part of it: a tap beside its answers shows all.
+    fn tap_card(&mut self, to: &Waiting, line: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let read = to.ask.as_ref();
+        if line && read.is_some_and(|ask| !ask.choices.is_empty()) {
+            self.shell.attention.finger_up();
+            window.dismiss_virtual_keyboard();
+            cx.notify();
+        } else {
+            self.open_waiting(to, window, cx);
+        }
+    }
+
     /// Cards below each other in `width` points, noting where each stands.
     pub(super) fn draw_cards(
         &mut self,
@@ -205,6 +218,7 @@ impl Smoke {
         let selector = name.clone();
         // The dock itself flashes: it is one place for every question.
         let docked = design.inbox == design::Inbox::Dock && !self.inbox_covers_terminal();
+        let line_of_dock = docked && design.card != design::current().card;
         let flash = self.shell.attention.flash(Some(id)).filter(|_| !docked);
         let frame = div()
             .id(gpui::ElementId::Name(name.into()))
@@ -228,7 +242,7 @@ impl Smoke {
             .relative()
             .children(flash.map(|light| light.rounded(px(radius::CARD))))
             .on_click(cx.listener(move |this, _, window, cx| {
-                this.open_waiting(&open, window, cx);
+                this.tap_card(&open, line_of_dock, window, cx);
             }));
         // VoiceOver reads this part as one button beside the answers; a finger
         // may land anywhere on the card.
@@ -246,7 +260,7 @@ impl Smoke {
             .gap(px(metric::TIGHT_GAP))
             .on_click(cx.listener(move |this, _, window, cx| {
                 cx.stop_propagation();
-                this.open_waiting(&open, window, cx);
+                this.tap_card(&open, line_of_dock, window, cx);
             }));
         let place_line = |words: String| {
             div()

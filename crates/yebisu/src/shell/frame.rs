@@ -407,7 +407,11 @@ impl Smoke {
                 ColumnSlot::StatusBar => {
                     let room = geometry.terminal.map_or(0., |rect| rect.height);
                     column
-                        .children(self.render_waiting_dock((geometry.tab_row.width, room), cx))
+                        .children(self.render_waiting_dock(
+                            (geometry.tab_row.width, room),
+                            window,
+                            cx,
+                        ))
                         .children(self.render_next_bar(cx))
                         .children(self.render_digest_next(cx))
                         .child(rule())
