@@ -321,7 +321,7 @@ const ALIKE: &[&[Step]] = &[
     ],
     &[Step::Press(Key::Delete), Step::SoftDelete],
     &[Step::SwitchSource, Step::SwitchKorean],
-    &[Step::Accept, Step::AcceptTwice, Step::AcceptPart],
+    &[Step::Accept, Step::AcceptPart],
 ];
 
 /// Which of `ALIKE` it is among, or its own kind.

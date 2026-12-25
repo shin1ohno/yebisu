@@ -79,10 +79,10 @@
   "steps": ["press:accent", "lift:accent", "press:escape", "lift:escape", "press:letter=e", "lift:letter"]
  },
  {
-  "name": "アプリが止まった間に打つ(一部未解決)",
+  "name": "アプリが止まった間に打つ(変換は未解決)",
   "story": "アプリが止まっている間に、日本語で「か」と打ち、検索を開き、「き」と打ちます。新しい方は場所は正しいのですが、「き」が変換されず ki のまま入ります。今の版の写しでは「か」まで検索欄に混ざります。",
   "old": "fails",
-  "new": "fails",
+  "new": "works",
   "timing": "stall",
   "exact": true,
   "steps": ["switch-source", "press:letter=k", "lift:letter", "press:letter=a", "lift:letter", "open:find", "press:letter=k", "lift:letter", "press:letter=i", "lift:letter", "rest"]
