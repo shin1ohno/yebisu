@@ -15,6 +15,11 @@ final class ProbeTextView: UIView, UITextInput {
         /// text over, tells UIKit and keeps the key. The software Return is `insertText("\n")`; UIKit is told of
         /// that one in the next main queue turn.
         case ends
+        /// While text is marked, as `ends` for every key that types no character: Tab, Delete, Control keys and
+        /// function keys too. A dead key's accent becomes plain text that way.
+        case endsAll
+        /// The view keeps Command keys, as the app's own shortcuts, and does nothing itself (hook `kept`).
+        case shortcut
     }
 
     let number: Int
@@ -155,7 +160,8 @@ final class ProbeTextView: UIView, UITextInput {
     ) {
         let described = presses.map(Self.describe)
         // `on` is this view, whichever view the recorder follows now.
-        recorder.write(selector, ["presses": described, "count": presses.count, "on": number])
+        recorder.write(
+            selector, ["presses": described, "count": presses.count, "on": number], calls: recorder.traceLoop)
         let label = described.compactMap { $0["usage"] as? Int }.map(String.init).joined(separator: "+")
         markers("\(hookName) \(label)")
         hook?(hookName + ".before")
@@ -165,8 +171,13 @@ final class ProbeTextView: UIView, UITextInput {
             guard let key = press.key else { continue }
             if began {
                 consumed.insert(key.keyCode.rawValue)
-                if consume == .ends {
+                if consume == .ends || consume == .endsAll {
                     end(key)
+                    continue
+                }
+                if consume == .shortcut {
+                    recorder.write("kept", ["on": number])
+                    hook?("kept")
                     continue
                 }
                 document.insert(key.characters)
@@ -187,11 +198,22 @@ final class ProbeTextView: UIView, UITextInput {
     /// HID usages of Return, Escape and the arrows.
     private static let endKeys: Set<Int> = [40, 41, 79, 80, 81, 82]
 
+    /// HID usages of the keys that type no character: Return to Tab, F1 to F12, Insert to the arrows.
+    private static func typesNothing(_ usage: Int) -> Bool {
+        (40...43).contains(usage) || (58...69).contains(usage) || (73...82).contains(usage)
+    }
+
     private func keeps(_ press: UIPress) -> Bool {
-        if consume == .ends {
-            guard let key = press.key else { return false }
-            let modifier = (224...231).contains(key.keyCode.rawValue)
-            return Self.endKeys.contains(key.keyCode.rawValue) || (key.modifierFlags.contains(.command) && !modifier)
+        if [.ends, .endsAll, .shortcut].contains(consume) {
+            guard let key = press.key, !(224...231).contains(key.keyCode.rawValue) else { return false }
+            let command = key.modifierFlags.contains(.command)
+            switch consume {
+            case .shortcut: return command
+            case .ends: return Self.endKeys.contains(key.keyCode.rawValue) || command
+            default:
+                return document.marked != nil
+                    && (Self.typesNothing(key.keyCode.rawValue) || command || key.modifierFlags.contains(.control))
+            }
         }
         guard consume != .off, let key = press.key, !key.characters.isEmpty,
               key.modifierFlags.isDisjoint(with: [.command, .control]),
@@ -225,6 +247,11 @@ final class ProbeTextView: UIView, UITextInput {
         perform(#selector(delayed(_:)), with: label as NSString, afterDelay: 0)
         // UIKit's keyboard tasks run by the same means.
         performSelector(onMainThread: #selector(performed(_:)), with: label as NSString, waitUntilDone: false)
+        CFRunLoopPerformBlock(CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue) {
+            MainActor.assumeIsolated {
+                Recorder.shared.write("marker", ["kind": "block", "of": label], quiet: true)
+            }
+        }
     }
 
     @objc private func performed(_ label: NSString) {
