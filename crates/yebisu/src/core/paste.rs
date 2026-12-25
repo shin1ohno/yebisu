@@ -1,5 +1,6 @@
 use super::{PasteOutcome, paste_path};
 use crate::{
+    core_file_paste::part,
     handoff_ticket::{PasteError, PasteTicket, Queued},
     terminal_input::Destination,
 };
@@ -50,7 +51,7 @@ impl Render {
     /// Whether the terminal in front is still the one of the paste. A sheet
     /// that opens starts a new input epoch, so that nothing typed before it
     /// arrives late. A message was sent on purpose and goes on.
-    fn takes(&self, now: &Destination, then: &Destination) -> bool {
+    pub(super) fn takes(&self, now: &Destination, then: &Destination) -> bool {
         match self {
             Self::Paths => now == then,
             Self::Message(_) => {
@@ -183,7 +184,11 @@ impl Uploads {
                                 return Err(failed(Error::Lost));
                             }
                             let put = backend.core().put(&address, name, bytes);
-                            put.map_err(|error| part(failed(error), name, sent, files.len()))
+                            put.map_err(|error| {
+                                let mut error = failed(error);
+                                error.text = part(error.text, name, sent, files.len());
+                                error
+                            })
                         })
                         .collect()
                 } else {
@@ -282,16 +287,6 @@ fn refuse(ticket: PasteTicket, reply: SyncSender<PasteOutcome>, error: PasteErro
         serial: ticket.serial,
         result: Err(error),
     });
-}
-
-/// `error` at the file `name`, after `sent` of `files`. Those that arrived
-/// stay on the host, so the person is told of them.
-fn part(mut error: PasteError, name: &str, sent: usize, files: usize) -> PasteError {
-    if files > 1 {
-        let why = &error.text;
-        error.text = format!("{name}: {why} ({sent} of {files} files sent, none pasted)");
-    }
-    error
 }
 
 fn failed(error: Error) -> PasteError {

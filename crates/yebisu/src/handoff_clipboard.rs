@@ -14,47 +14,57 @@ pub(crate) const IMAGES: &[&str] = &[
     "public.heif",
 ];
 
-#[cfg(target_os = "ios")]
-pub(crate) fn read(image_only: bool, _: &mut gpui::App) -> crate::Result<Payload> {
-    #[cfg(test)]
-    if let Some(result) = INJECTED.with(|value| value.borrow_mut().take()) {
-        return result;
+/// The first form of the clipboard that a paste takes. `data` gives the bytes
+/// of a kind that is there, or refuses more than so many.
+#[cfg(any(target_os = "ios", test))]
+fn choose(
+    image_only: bool,
+    data: impl Fn(&str, usize) -> Option<crate::Result<Vec<u8>>>,
+) -> crate::Result<Payload> {
+    if !image_only && let Some(text) = data(TEXT, TEXT_LIMIT) {
+        return String::from_utf8(text?)
+            .map(Payload::Text)
+            .map_err(|_| crate::Error::Ssh("Clipboard is not UTF-8".into()));
     }
-    use objc2_foundation::{NSArray, NSString};
-    use objc2_ui_kit::UIPasteboard;
-    let board = UIPasteboard::generalPasteboard();
-    let images = IMAGES.iter().map(|kind| (*kind, IMAGE_LIMIT));
-    let formats = std::iter::once((TEXT, TEXT_LIMIT)).chain(images);
-    for (index, (kind, limit)) in formats.enumerate() {
-        if index == 0 && image_only {
-            continue;
-        }
-        let kind = NSString::from_str(kind);
-        if !board.containsPasteboardTypes(&NSArray::from_slice(&[&*kind])) {
-            continue;
-        }
-        if let Some(data) = board.dataForPasteboardType(&kind) {
-            admit(index, data.len(), limit)?;
-            let bytes = data.to_vec();
-            return if index == 0 {
-                String::from_utf8(bytes)
-                    .map(Payload::Text)
-                    .map_err(|_| crate::Error::Ssh("Clipboard is not UTF-8".into()))
-            } else {
-                Ok(Payload::Image(bytes))
-            };
-        }
-    }
-    Err(crate::Error::Ssh(
-        "No supported clipboard representation".into(),
-    ))
+    let mut images = IMAGES.iter();
+    images
+        .find_map(|kind| data(kind, IMAGE_LIMIT))
+        .unwrap_or_else(|| {
+            Err(crate::Error::Ssh(
+                "No supported clipboard representation".into(),
+            ))
+        })
+        .map(Payload::Image)
 }
-#[cfg(not(target_os = "ios"))]
+
 pub(crate) fn read(image_only: bool, cx: &mut gpui::App) -> crate::Result<Payload> {
     #[cfg(test)]
     if let Some(result) = INJECTED.with(|value| value.borrow_mut().take()) {
         return result;
     }
+    #[cfg(test)]
+    if board::types().is_some() {
+        return choose(image_only, board::data);
+    }
+    read_there(image_only, cx)
+}
+
+#[cfg(target_os = "ios")]
+fn read_there(image_only: bool, _: &mut gpui::App) -> crate::Result<Payload> {
+    use objc2_foundation::{NSArray, NSString};
+    use objc2_ui_kit::UIPasteboard;
+    let board = UIPasteboard::generalPasteboard();
+    choose(image_only, |kind, limit| {
+        let kind = NSString::from_str(kind);
+        if !board.containsPasteboardTypes(&NSArray::from_slice(&[&*kind])) {
+            return None;
+        }
+        let data = board.dataForPasteboardType(&kind)?;
+        Some(admit(0, data.len(), limit).map(|()| data.to_vec()))
+    })
+}
+#[cfg(not(target_os = "ios"))]
+fn read_there(image_only: bool, cx: &mut gpui::App) -> crate::Result<Payload> {
     let item = cx
         .read_from_clipboard()
         .ok_or_else(|| crate::Error::Ssh("No supported clipboard representation".into()))?;
@@ -91,6 +101,10 @@ pub(crate) fn admit(_index: usize, len: usize, limit: usize) -> crate::Result<()
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "handoff_clipboard_board.rs"]
+pub(crate) mod board;
 
 #[cfg(test)]
 thread_local! { pub(crate) static INJECTED: std::cell::RefCell<Option<crate::Result<Payload>>> = const { std::cell::RefCell::new(None) }; }

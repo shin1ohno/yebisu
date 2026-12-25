@@ -55,15 +55,27 @@ pub enum Wanted<'a> {
     Address { place: usize, of: usize },
 }
 
+/// What the app that copied the item with this number calls it. It is no
+/// content of the clipboard. Main thread only.
+pub fn name(item: usize) -> Option<String> {
+    // SAFETY: the app reads its pasteboard on the main thread only.
+    let providers = unsafe { UIPasteboard::generalPasteboard().itemProviders() };
+    let provider = providers.iter().nth(item)?;
+    provider.suggestedName().map(|name| name.to_string())
+}
+
 /// A copied file on its way.
-pub struct Copied(Source);
+pub struct Copied {
+    name: Option<String>,
+    source: Source,
+}
 
 enum Source {
     /// The file where it is; reading it can need its security scope.
     InPlace(Retained<NSURL>),
     /// The system makes a copy, and first downloads the file if it must.
     Loading(Load),
-    Lost,
+    Lost(Missing),
 }
 
 struct Load {
@@ -136,7 +148,7 @@ impl Drop for Kept {
 
 /// Starts to get files, one answer for each, in order. When the clipboard is
 /// not the one of `change` any more, or has another count of addresses than
-/// its types say, no file is sure to be the one that is meant, and it is lost.
+/// its types say, no file is sure to be the one that is meant, and none comes.
 /// Main thread only, as every use of the pasteboard.
 pub fn begin(change: isize, wanted: &[Wanted<'_>]) -> Vec<Copied> {
     let board = UIPasteboard::generalPasteboard();
@@ -153,23 +165,35 @@ pub fn begin(change: isize, wanted: &[Wanted<'_>]) -> Vec<Copied> {
             board.changeCount() == change,
         )
     };
+    let lost = |missing| Copied {
+        name: None,
+        source: Source::Lost(missing),
+    };
+    let start = |file: &Wanted<'_>| match file {
+        Wanted::Data(item, kind) => {
+            let provider = providers.iter().nth(*item)?;
+            Some(Copied {
+                name: provider.suggestedName().map(|name| name.to_string()),
+                source: Source::Loading(load(&provider, kind)),
+            })
+        }
+        Wanted::Address { place, of } => {
+            let all = addresses.as_ref().filter(|all| all.len() == *of)?;
+            let address = all.iter().nth(*place)?;
+            address.isFileURL().then(|| Copied {
+                name: address.lastPathComponent().map(|name| name.to_string()),
+                source: Source::InPlace(address),
+            })
+        }
+    };
     wanted
         .iter()
         .map(|file| {
-            let source = match file {
-                _ if !same => None,
-                Wanted::Data(item, kind) => providers
-                    .iter()
-                    .nth(*item)
-                    .map(|item| Source::Loading(load(&item, kind))),
-                Wanted::Address { place, of } => addresses
-                    .as_ref()
-                    .filter(|all| all.len() == *of)
-                    .and_then(|all| all.iter().nth(*place))
-                    .filter(|address| address.isFileURL())
-                    .map(Source::InPlace),
-            };
-            Copied(source.unwrap_or(Source::Lost))
+            if same {
+                start(file).unwrap_or_else(|| lost(Missing::Unreadable))
+            } else {
+                lost(Missing::Replaced)
+            }
         })
         .collect()
 }
@@ -197,6 +221,8 @@ pub enum Missing {
     Stopped,
     /// It did not come in time, for example from iCloud.
     Late,
+    /// Something else was copied before it was asked for.
+    Replaced,
     Unreadable,
 }
 
@@ -223,10 +249,16 @@ impl Drop for Ready {
 }
 
 impl Copied {
-    /// Waits for the file, on a worker.
-    pub fn wait(self, stop: &dyn Fn() -> bool, limit: Duration) -> Result<Ready, Missing> {
-        match self.0 {
-            Source::Lost => Err(Missing::Unreadable),
+    /// What the file is called where it was copied, perhaps without its
+    /// extension.
+    pub fn name(&self) -> Option<&str> {
+        self.name.as_deref()
+    }
+
+    /// Waits for the file, on a worker, while it is `pending`.
+    pub fn wait(self, pending: &dyn Fn() -> bool, limit: Duration) -> Result<Ready, Missing> {
+        match self.source {
+            Source::Lost(missing) => Err(missing),
             Source::InPlace(address) => {
                 let path = address.path().ok_or(Missing::Unreadable)?;
                 // SAFETY: `Ready` ends the access if it began.
@@ -240,7 +272,7 @@ impl Copied {
             Source::Loading(load) => {
                 let end = Instant::now() + limit;
                 loop {
-                    if stop() {
+                    if !pending() {
                         return Err(Missing::Stopped);
                     }
                     match load.done.recv_timeout(POLL) {

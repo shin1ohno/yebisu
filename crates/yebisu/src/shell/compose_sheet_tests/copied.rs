@@ -1,7 +1,7 @@
 //! Copied files and TIFF pictures in a message: a picture is attached, and a
 //! file has its place in the terminal.
 use super::*;
-use crate::handoff::files::tests::{Folder, picture};
+use crate::clipboard_file::tests::{Folder, picture};
 use gpui::{ClipboardEntry, ClipboardItem};
 
 #[gpui::test]
@@ -33,7 +33,10 @@ fn a_message_takes_a_tiff_and_says_where_a_file_goes(cx: &mut TestAppContext) {
             .as_ref()
             .and_then(|open| open.notice.clone())
     });
-    assert_eq!(notice.as_deref(), Some(crate::handoff::files::NOTICE));
+    assert_eq!(
+        notice.as_deref(),
+        Some(crate::terminal_controls::clipboard::NO_FILES)
+    );
     // Its name beside it is text, which a message takes.
     cx.write_to_clipboard(ClipboardItem {
         entries: vec![

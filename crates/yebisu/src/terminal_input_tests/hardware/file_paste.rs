@@ -4,11 +4,14 @@
 use super::*;
 use crate::{
     app::Smoke,
-    handoff::files::tests::{Folder, picture},
+    clipboard_file::{
+        Refused,
+        tests::{Folder, missing, picture},
+    },
     shell::compose_sheet::host_files::HostFile,
 };
 use gpui::{ClipboardEntry, ClipboardItem, Entity, VisualTestContext};
-use sheprd_client::protocol::ClientMessage;
+use sheprd_client::protocol::{ClientClipboardImageTarget, ClientMessage};
 use std::{
     path::PathBuf,
     sync::{
@@ -59,8 +62,10 @@ fn names(stored: &Stored) -> Vec<String> {
     stored.iter().map(|(name, _)| name.clone()).collect()
 }
 
-fn status(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> String {
-    view.read_with(cx, |this, _| this.notifications.visible_status().to_owned())
+fn notice(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> String {
+    view.read_with(cx, |this, _| {
+        this.paste_notice_text().unwrap_or_default().to_owned()
+    })
 }
 
 fn text(text: &str) -> ClientPaneInputEvent {
@@ -127,7 +132,7 @@ fn a_host_that_takes_no_files_gets_no_paste(cx: &mut TestAppContext) {
     let (view, cx, receipts) = herdr1(cx, false);
     copy(cx, &paths);
     paste(&view, cx, "cmd-v");
-    assert_eq!(status(&view, cx), "Paste failed: this host takes no files");
+    assert_eq!(notice(&view, cx), "Paste failed: this host takes no files");
     let stored = host(&view, cx, |count, _| {
         if count == 1 {
             Ok(())
@@ -138,8 +143,8 @@ fn a_host_that_takes_no_files_gets_no_paste(cx: &mut TestAppContext) {
     paste(&view, cx, "cmd-v");
     assert_eq!(names(&stored), ["file-1.txt", "file-2.txt"]);
     assert_eq!(
-        status(&view, cx),
-        "Paste failed: the host took no file over SSH"
+        notice(&view, cx),
+        "b.txt: Paste failed: the host took no file over SSH (1 of 2 files sent, none pasted)"
     );
     assert_eq!(events(&view, cx, &receipts), []);
 }
@@ -216,40 +221,57 @@ fn a_file_paste_that_lost_its_terminal_pastes_nothing(cx: &mut TestAppContext) {
     }
 }
 
-/// Herdr 1 holds the place of a paste for a minute. The files that are left
-/// are of no use after it.
+/// Herdr 1's connection holds the place of a paste for a minute, and all that
+/// follows it waits. Ten files over a slow link take longer, so the place is
+/// taken when the last of them is on the host.
 #[gpui::test]
-fn a_file_paste_that_lost_its_place_sends_no_further_file(cx: &mut TestAppContext) {
+fn files_hold_no_place_in_the_line_while_they_are_sent(cx: &mut TestAppContext) {
     let folder = Folder::new();
-    let paths = [folder.file("a.txt", b"a"), folder.file("b.txt", b"b")];
+    let paths: Vec<_> = (0..10)
+        .map(|index| folder.file(format!("{index}.txt"), b"a"))
+        .collect();
     let (view, cx, receipts) = herdr1(cx, false);
-    let place = Arc::new(Mutex::new(None));
-    let taken = place.clone();
-    let stored = host(&view, cx, move |_, _| {
-        let place: &Mutex<Option<sheprd_client::clipboard::ClipboardImageCancellation>> = &taken;
-        if let Some(place) = place.lock().unwrap_or_else(|e| e.into_inner()).take() {
-            place.cancel();
+    let handle = view.read_with(cx, |this, _| this.terminal.link.handle.clone());
+    let handle = handle.unwrap_or_else(|| panic!("no handle"));
+    let (seen, passed) = std::sync::mpsc::channel();
+    let stored = host(&view, cx, move |count, _| {
+        if count == 10 {
+            // It gets through at once when nothing is in the line before it.
+            let target = ClientClipboardImageTarget::Pane("w1:p1".into());
+            let boot = "boot-v1";
+            let place = handle
+                .reserve_clipboard_input(boot, target)
+                .unwrap_or_else(|e| panic!("{e}"));
+            let done = place.cancellation_handle();
+            place
+                .complete_input(text("between"))
+                .unwrap_or_else(|e| panic!("{e}"));
+            let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            while !done.is_finished() && std::time::Instant::now() < end {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            let _ = seen.send(done.is_finished());
         }
         Ok(())
     });
     copy(cx, &paths);
-    view.update(cx, |this, cx| {
-        this.terminal.size = None;
-        this.start_paste(false, cx);
-        *place.lock().unwrap_or_else(|e| e.into_inner()) = this.handoff.cancellation.take();
-    });
-    cx.run_until_parked();
-    assert_eq!(names(&stored), ["file-1.txt"]);
-    assert_eq!(status(&view, cx), "Paste failed: the upload took too long");
-    assert_eq!(events(&view, cx, &receipts), []);
+    paste(&view, cx, "cmd-v");
+    assert_eq!(passed.try_recv(), Ok(true));
+    assert_eq!(names(&stored).len(), 10);
+    let all: Vec<_> = (1..=10)
+        .map(|n| format!("/tmp/y\\ b/file-{n}.txt"))
+        .collect();
+    assert_eq!(
+        events(&view, cx, &receipts),
+        [text("between"), text(&all.join(" "))]
+    );
 }
 
 #[gpui::test]
 fn a_file_that_still_comes_is_waited_for_no_longer_than_its_paste(cx: &mut TestAppContext) {
     let (view, cx, _receipts) = herdr1(cx, false);
     for cancelled in [false, true] {
-        cx.write_to_clipboard(ClipboardItem { entries: vec![] });
-        let stopped = crate::handoff::files::tests::coming();
+        let (_held, stopped) = missing(Refused::Cloud);
         view.update(cx, |this, cx| {
             this.terminal.size = None;
             this.start_paste(false, cx);

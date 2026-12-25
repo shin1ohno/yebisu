@@ -48,7 +48,7 @@ impl From<Refused> for AttachFailure {
 }
 
 /// Whether these first bytes of a file are of an HEIC or HEIF picture.
-pub(super) fn is_heic(head: &[u8]) -> bool {
+pub(crate) fn is_heic(head: &[u8]) -> bool {
     const BRANDS: [&[u8]; 8] = [
         b"heic", b"heix", b"hevc", b"hevx", b"heim", b"heis", b"mif1", b"msf1",
     ];
@@ -103,7 +103,7 @@ pub(crate) type HeicDecoder = fn(&[u8]) -> Result<Vec<u8>, Refused>;
 thread_local! { pub(crate) static HEIC_DECODER: std::cell::Cell<Option<HeicDecoder>> = const { std::cell::Cell::new(None) }; }
 
 /// The picture as a PNG of at most `limit` bytes, smaller until it fits.
-pub(super) fn png(bytes: Vec<u8>, limit: usize) -> Result<Vec<u8>, &'static str> {
+pub(crate) fn png(bytes: Vec<u8>, limit: usize) -> Result<Vec<u8>, &'static str> {
     let (mut image, _) = decode(bytes).map_err(Refused::text)?;
     loop {
         let mut out = Cursor::new(Vec::new());

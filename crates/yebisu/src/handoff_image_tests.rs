@@ -1,6 +1,6 @@
 //! What a photo becomes before it goes to a host.
 use super::*;
-use crate::handoff::files::tests::{heic, picture};
+use crate::clipboard_file::tests::{heic, picture};
 use image::{Rgb, RgbImage, Rgba, RgbaImage};
 
 fn encoded(image: &DynamicImage, format: ImageFormat) -> Vec<u8> {

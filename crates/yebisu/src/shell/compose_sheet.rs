@@ -334,7 +334,6 @@ impl Smoke {
                 field.update(cx, |field, cx| field.update(Msg::Paste(text), window, cx));
             }
             Ok(Payload::Image(bytes)) => self.attach_photo("Pasted image", bytes, cx),
-            Ok(Payload::Files(_)) => self.tell_compose_notice(crate::handoff::files::NOTICE, cx),
             Err(error) => {
                 self.tell_compose_notice(crate::core_paste_view::paste_error(error), cx);
             }

@@ -2,7 +2,8 @@
 //! and a paste made while the terminal waits for a frame of its new size.
 use crate::{
     app::Smoke,
-    handoff::{Payload, files},
+    clipboard_file,
+    handoff::Payload,
     handoff_clipboard::{self, IMAGES},
     paste_notice::NO_INPUT,
     shell::herdr2_frame::core_status_to_sidebar,
@@ -12,6 +13,9 @@ use crate::{
 use gpui::{App, Context, Keystroke};
 
 const TEXT: &[&str] = &[handoff_clipboard::TEXT];
+/// What the compose sheet says about a copied file.
+pub(crate) const NO_FILES: &str =
+    "A message takes text and pictures. Paste files into the terminal";
 const IMAGE_ENDINGS: &[&str] = &[
     ".avif", ".bmp", ".gif", ".heic", ".heif", ".jpeg", ".jpg", ".png", ".tif", ".tiff", ".webp",
 ];
@@ -21,8 +25,16 @@ const QUEUED_TEXT_LIMIT: usize = 64 * 1024;
 
 /// Whether the clipboard has one of `kinds`. It asks for the types only, so
 /// iPadOS shows no question about pasting from another app.
+fn holds(kinds: &[&str], cx: &App) -> bool {
+    #[cfg(test)]
+    if let Some(found) = handoff_clipboard::board::holds(kinds) {
+        return found;
+    }
+    holds_there(kinds, cx)
+}
+
 #[cfg(target_os = "ios")]
-fn holds(kinds: &[&str], _: &App) -> bool {
+fn holds_there(kinds: &[&str], _: &App) -> bool {
     use objc2_foundation::{NSArray, NSString};
     use objc2_ui_kit::UIPasteboard;
     let board = UIPasteboard::generalPasteboard();
@@ -32,7 +44,7 @@ fn holds(kinds: &[&str], _: &App) -> bool {
     })
 }
 #[cfg(not(target_os = "ios"))]
-fn holds(kinds: &[&str], cx: &App) -> bool {
+fn holds_there(kinds: &[&str], cx: &App) -> bool {
     let images = kinds == IMAGES;
     cx.read_from_clipboard().is_some_and(|item| {
         item.entries.iter().any(|entry| match entry {
@@ -67,14 +79,11 @@ fn names_an_image(text: &str) -> bool {
 /// the image beside it. `image_only` (Paste image) ignores text while there
 /// is an image, and takes the text when that is all there is (#1285).
 ///
-/// Copied files come only when there is neither: a message takes no files.
-/// `read_for_terminal` takes them first.
+/// This is for a message, which takes no other file than a picture, and for a
+/// terminal when `clipboard_file` found none. The files are not touched here.
 pub(crate) fn read(image_only: bool, cx: &mut App) -> crate::Result<Payload> {
-    if !holds(TEXT, cx)
-        && !holds(IMAGES, cx)
-        && let Some(files) = files::copied(cx)
-    {
-        return Ok(Payload::Files(files));
+    if !holds(TEXT, cx) && !holds(IMAGES, cx) && clipboard_file::held(cx) {
+        return Err(crate::Error::Ssh(NO_FILES.into()));
     }
     if image_only {
         let text_only = !holds(IMAGES, cx) && holds(TEXT, cx);
@@ -89,17 +98,6 @@ pub(crate) fn read(image_only: bool, cx: &mut App) -> crate::Result<Payload> {
         return Ok(image);
     }
     Ok(payload)
-}
-
-/// The clipboard for a paste into a terminal. Copied files come before every
-/// other form of the same clipboard, which is a name or a small preview of
-/// them. That holds for Paste image too: the button pastes what is there, as
-/// it does with text alone (#1285), and a copied picture is a file.
-pub(crate) fn read_for_terminal(image_only: bool, cx: &mut App) -> crate::Result<Payload> {
-    match files::copied(cx) {
-        Some(files) => Ok(Payload::Files(files)),
-        None => read(image_only, cx),
-    }
 }
 
 impl Smoke {
@@ -165,7 +163,7 @@ impl Smoke {
         if self.terminal.input.held_until_tap().is_some()
             || !self.terminal.input.composition.text.is_empty()
             || !self.types_into_agent()
-            || !(holds(TEXT, cx) || holds(IMAGES, cx) || files::held(cx))
+            || !(holds(TEXT, cx) || holds(IMAGES, cx) || clipboard_file::held(cx))
         {
             return false;
         }
@@ -188,7 +186,7 @@ impl Smoke {
             || self.new_space_open()
             || !holds(TEXT, cx)
             || (image_only && holds(IMAGES, cx))
-            || files::held(cx)
+            || clipboard_file::held(cx)
         {
             return false;
         }
