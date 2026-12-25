@@ -1,0 +1,8 @@
+//! Reports of whole nights, through the public interface only.
+
+mod built;
+mod gaps;
+mod limits;
+mod nights;
+mod tapes;
+mod verdicts;

@@ -3,13 +3,17 @@
 //! The payload carries its length, so a reader skips a tag it does not know
 //! and still finds the next entry; the unknown entry keeps its number. Facts
 //! that will grow fields (records, statuses) are JSON inside their payload.
+//!
+//! What [`Cursor::write`] accepts, [`Cursor::read`] gives back: a file that
+//! was written without an error and cannot be read is a loss nobody hears of.
+
+mod facts;
 
 use crate::{
     Error, Result,
     codec::{Reader, Writer},
     model::{Entry, Event, Gap, GapCause, MAX_PAYLOAD, MAX_TEXT, Moment, PaintReason},
 };
-use serde::{Serialize, de::DeserializeOwned};
 
 const RECORD: u8 = 1;
 const OUTPUT: u8 = 2;
@@ -25,9 +29,6 @@ const RESUMED: u8 = 11;
 const ENDED: u8 = 12;
 const CLOCK: u8 = 13;
 const COMPARED: u8 = 14;
-
-/// Bytes of a record, a status or a foreground program as JSON.
-const MAX_FACT: usize = 1 << 20;
 
 /// The position entries are written relative to.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -52,11 +53,25 @@ impl Decoded {
     }
 }
 
+/// What [`Cursor::skip`] moved over.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Skipped {
+    /// A keyframe, which the terminal did not send.
+    Keyframe,
+    /// Output or another paint: this many bytes the terminal sent.
+    Sent(usize),
+    /// Any other event, those of a newer version included.
+    Other,
+}
+
 impl Cursor {
     /// Appends `event`, `at` or later, and returns its number. An earlier
-    /// moment is written as the cursor's: moments never step back.
+    /// moment is written as the cursor's: moments never step back. A record, a
+    /// status or a foreground program above 1 MiB of JSON is written shortened,
+    /// with `…` where something is missing. After an error nothing has changed.
     pub fn write(&mut self, at: Moment, event: &Event, out: &mut Vec<u8>) -> Result<u64> {
         let at = at.max(self.at);
+        let step = at.since(self.at);
         let mut payload = Vec::new();
         let tag = encode(event, &mut payload)?;
         if payload.len() > MAX_PAYLOAD {
@@ -66,52 +81,58 @@ impl Cursor {
                 limit: MAX_PAYLOAD as u64,
             });
         }
-        out.push(tag);
-        out.number(at.since(self.at));
-        out.bytes(&payload);
         let seq = self.seq;
-        self.at = at;
-        self.seq += 1;
+        *self = self.after(at)?;
+        out.push(tag);
+        out.number(step);
+        out.bytes(&payload);
         Ok(seq)
     }
 
     pub fn read(&mut self, from: &mut Reader<'_>) -> Result<Decoded> {
-        let tag = from.byte("event tag")?;
-        let step = from.number("event time")?;
-        let at = Moment(
-            self.at
-                .0
-                .checked_add(step)
-                .ok_or(Error::Invalid("event time"))?,
-        );
-        let payload = from.bytes(MAX_PAYLOAD, "event payload")?;
+        let (after, tag, payload) = self.frame(from)?;
         let event = decode(tag, payload)?;
-        let seq = self.seq;
-        self.at = at;
-        self.seq = seq.checked_add(1).ok_or(Error::Invalid("event number"))?;
+        let (at, seq) = (after.at, self.seq);
+        *self = after;
         Ok(Decoded { at, seq, event })
     }
-}
 
-fn fact(value: &impl Serialize, out: &mut Vec<u8>) -> Result<()> {
-    serde_json::to_writer(out, value).map_err(|_| Error::Invalid("fact"))
-}
-
-fn parse<T: DeserializeOwned>(payload: &[u8], what: &'static str) -> Result<T> {
-    if payload.len() > MAX_FACT {
-        return Err(Error::TooLarge {
-            what,
-            got: payload.len() as u64,
-            limit: MAX_FACT as u64,
-        });
+    /// Moves over one entry as [`Self::read`] does, without its content.
+    pub fn skip(&mut self, from: &mut Reader<'_>) -> Result<Skipped> {
+        let (after, tag, payload) = self.frame(from)?;
+        *self = after;
+        Ok(match (tag, payload) {
+            (OUTPUT, bytes) => Skipped::Sent(bytes.len()),
+            (PAINT, [reason, ..]) if *reason == paint_code(PaintReason::Keyframe) => {
+                Skipped::Keyframe
+            }
+            (PAINT, [_, bytes @ ..]) => Skipped::Sent(bytes.len()),
+            _ => Skipped::Other,
+        })
     }
-    serde_json::from_slice(payload).map_err(|_| Error::Invalid(what))
+
+    /// The next entry's tag and payload, and the position after it.
+    fn frame<'a>(self, from: &mut Reader<'a>) -> Result<(Self, u8, &'a [u8])> {
+        let tag = from.byte("event tag")?;
+        let step = from.number("event time")?;
+        let at = self.at.0.checked_add(step);
+        let after = self.after(Moment(at.ok_or(Error::Invalid("event time"))?))?;
+        let payload = from.bytes(MAX_PAYLOAD, "event payload")?;
+        Ok((after, tag, payload))
+    }
+
+    /// The position after an entry at `at`.
+    fn after(self, at: Moment) -> Result<Self> {
+        let seq = self.seq.checked_add(1);
+        let seq = seq.ok_or(Error::Invalid("event number"))?;
+        Ok(Self { at, seq })
+    }
 }
 
 fn encode(event: &Event, out: &mut Vec<u8>) -> Result<u8> {
     Ok(match event {
         Event::Record(record) => {
-            fact(record, out)?;
+            facts::write(&**record, out)?;
             RECORD
         }
         Event::Output(bytes) => {
@@ -133,7 +154,7 @@ fn encode(event: &Event, out: &mut Vec<u8>) -> Result<u8> {
             TITLE
         }
         Event::Status(status) => {
-            fact(status, out)?;
+            facts::write(status, out)?;
             STATUS
         }
         Event::Turn(turn) => {
@@ -141,7 +162,7 @@ fn encode(event: &Event, out: &mut Vec<u8>) -> Result<u8> {
             TURN
         }
         Event::Foreground(program) => {
-            fact(program, out)?;
+            facts::write(program, out)?;
             FOREGROUND
         }
         Event::Gap(gap) => {
@@ -178,7 +199,7 @@ fn encode(event: &Event, out: &mut Vec<u8>) -> Result<u8> {
 fn decode(tag: u8, payload: &[u8]) -> Result<Option<Event>> {
     let mut from = Reader::new(payload);
     let event = match tag {
-        RECORD => Event::Record(Box::new(parse(payload, "terminal record")?)),
+        RECORD => Event::Record(Box::new(facts::parse(payload, "terminal record")?)),
         OUTPUT => Event::Output(payload.to_vec()),
         PAINT => {
             let reason = paint_reason(from.byte("paint reason")?)?;
@@ -194,9 +215,9 @@ fn decode(tag: u8, payload: &[u8]) -> Result<Option<Event>> {
                 .map_err(|_| Error::Invalid("title"))?
                 .to_owned(),
         ),
-        STATUS => Event::Status(parse(payload, "status")?),
+        STATUS => Event::Status(facts::parse(payload, "status")?),
         TURN => Event::Turn(from.number("turn")?),
-        FOREGROUND => Event::Foreground(parse(payload, "foreground program")?),
+        FOREGROUND => Event::Foreground(facts::parse(payload, "foreground program")?),
         GAP => Event::Gap(Gap {
             cause: cause(from.byte("gap cause")?)?,
             from: Moment(from.number("gap start")?),

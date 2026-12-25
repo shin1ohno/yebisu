@@ -22,6 +22,8 @@ write = ["dep:zstd"]
 alacritty_terminal = { version = "0.26.0", default-features = false }
 # NFKC for search; already locked through idna.
 icu_normalizer = { version = "2.4.0", default-features = false, features = ["compiled_data"] }
+# Finding words among those already written; the parser uses it as well.
+memchr = { version = "2", default-features = false, features = ["std"] }
 ring = { version = "0.17.14", optional = true }
 # zstd's decoder in Rust: no C on iOS and WebAssembly.
 ruzstd = { version = "0.8", default-features = false, features = ["std"] }

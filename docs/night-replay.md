@@ -151,11 +151,42 @@ body   one zstd frame of entries (`event_code`); the first is a `Record`, the se
 - The hash of the segment before it makes a lost file visible.
 - At rest it is inside a **sealed file**: 64 KiB blocks, each AES-256-GCM with the file's own random
   salt, the block number and a last-block flag bound in, so blocks can be read alone and none can be
-  dropped, swapped or cut off unnoticed. `live` uses the same blocks, shorter and appended.
+  dropped, swapped or cut off unnoticed.
+- `live` is sealed in appended blocks of up to 64 KiB. One that is damaged, missing or moved shows, and
+  costs its own append alone: what is intact before and behind it still reads. **Whole appends missing at
+  the end do not show**, and a crash of the host can leave just that. Therefore every restart leads to a
+  `Gap` up to the restart, also when `live` is undamaged; the overlap of the history alone can say that
+  nothing is missing. The gap starts at the last moment read, or at a later one up to which the journal
+  says that everything was synced. When `live` is damaged the journal's word does not count.
+- What is recorded is in `live` within 1 second and synced within 5. The journal names the moment up to
+  which that is done.
+- The head read without the body is a claim. With the body, its positions, keys and raw bytes are checked.
+- A record, a status or a foreground program is at most 1 MiB of JSON. A longer one is shortened, never
+  refused: a text that was cut ends in `…`, and `…+3` stands for three arguments or labels left out.
 - Forgetting a terminal removes `key` first. Everything sealed with it is unreadable from then on.
 
 Defaults until the owner chooses: keep 400 days of text, 30 days of replay, at most 50 GB per host.
 When the limit is reached the oldest replay goes first, then the oldest text, and the journal says so.
+
+## Command line
+
+| Command | Does |
+| --- | --- |
+| `run` | The daemon. |
+| `install [--dry-run]`, `uninstall [--forget-everything]` | The user service, keys and safe defaults; one command, no root. |
+| `status [--json]` | What is recorded, how much is stored, the losses of the last 24 hours. |
+| `pause`, `resume`, `forget` `<terminal>` | One terminal, by address, name or uid. |
+| `terminals [--from T] [--to T] --json` | One line each: uid, record, first and last moment, segments, gaps. |
+| `report --from T --to T [--json]` | The report, as text or as JSON. |
+| `search [--limit N] --json -- <words>` | One line per hit: `uid, at, seq, until, text, from, to`. |
+| `screen <uid> <at> [<seq>]` | The replayed screen at that place, as text. |
+| `export <uid> <dir>` | Segments in the clear, for tests and for the public page. |
+| `verify [--json]` | Reads everything: digests, missing numbers, undeclared holes. |
+| `import [--dry-run]` | Takes in existing session records now instead of in the background. |
+| `serve` | The sync service on stdin and stdout. |
+
+`T` is milliseconds since the epoch or `YYYY-MM-DDTHH:MM`. JSON output is one object per line and only
+grows fields. Exit code 0 is success, 1 a refusal with a reason on stderr, 2 a wrong command line.
 
 ## Text
 

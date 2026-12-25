@@ -1,5 +1,5 @@
 use super::*;
-use crate::model::{Foreground, Record, Status};
+use crate::model::{Foreground, MAX_ITEMS, Record, Status};
 
 fn ok<T>(result: Result<T>) -> T {
     result.unwrap_or_else(|error| panic!("{error}"))
@@ -157,6 +157,155 @@ fn damaged_bytes_are_errors_and_never_panics() {
             while !reader.is_empty() && cursor.read(&mut reader).is_ok() {}
         }
     }
+}
+
+/// What a source may put into a fact, at the limits: texts of 64 KiB, lists of
+/// 4096 entries or of entries of 64 KiB, and characters that JSON makes longer.
+fn facts_at_the_limits() -> Vec<Event> {
+    let texts = |character: &str| {
+        let text = character.repeat(MAX_TEXT / character.len());
+        let argv = |(count, len): (usize, usize)| vec![text[..len].to_owned(); count];
+        let labels = |(count, len): (usize, usize)| {
+            (0..count)
+                .map(|at| (format!("{at:04}{}", &text[4..len]), text[..len].to_owned()))
+                .collect()
+        };
+        let (many, long) = ((MAX_ITEMS, 1 << 10), (20, MAX_TEXT));
+        let record = |arguments, named| {
+            Event::Record(Box::new(Record {
+                session: text.clone(),
+                core: text.clone(),
+                address: text.clone(),
+                name: Some(text.clone()),
+                cwd: text.clone(),
+                parent: Some(text.clone()),
+                argv: argv(arguments),
+                labels: labels(named),
+                ..Record::default()
+            }))
+        };
+        vec![
+            record((0, 0), (0, 0)),
+            record((3, MAX_TEXT), (0, 0)),
+            record(long, (1, MAX_TEXT)),
+            record((1, MAX_TEXT), long),
+            record(many, many),
+            Event::Foreground(Some(Box::new(Foreground {
+                name: text.clone(),
+                argv: argv(long),
+                cwd: text.clone(),
+            }))),
+            Event::Status(Some(Box::new(Status {
+                app: text.clone(),
+                state: text.clone(),
+                kind: Some(text.clone()),
+                msg: text.clone(),
+                progress: Some(100),
+                title: text.clone(),
+            }))),
+            Event::Title(text.clone()),
+            Event::Ended {
+                code: Some(i32::MIN),
+                signal: Some(i32::MAX),
+                reason: text.clone(),
+            },
+        ]
+    };
+    ["x", "\u{1}", "\""].into_iter().flat_map(texts).collect()
+}
+
+#[test]
+fn what_is_written_without_an_error_reads_again() {
+    let mut events = facts_at_the_limits();
+    events.extend([
+        Event::Output(vec![0xff; MAX_PAYLOAD]),
+        Event::Paint {
+            reason: PaintReason::Keyframe,
+            bytes: vec![0xff; MAX_PAYLOAD - 1],
+        },
+        Event::Turn(u64::MAX),
+        Event::Clock(Moment(u64::MAX)),
+        Event::Size {
+            cols: u16::MAX,
+            rows: u16::MAX,
+        },
+        Event::Gap(Gap {
+            cause: GapCause::Unexplained,
+            from: Moment(u64::MAX),
+            to: Moment(0),
+            lines: Some(u64::MAX),
+        }),
+    ]);
+    for (number, event) in events.iter().enumerate() {
+        let mut bytes = Vec::new();
+        let mut writer = Cursor::default();
+        ok(writer.write(Moment(u64::MAX), event, &mut bytes));
+        let mut cursor = Cursor::default();
+        let mut reader = Reader::new(&bytes);
+        let read = cursor.read(&mut reader);
+        let read = ok(read.map_err(|error| {
+            panic!("event {number}: {error}");
+        }));
+        assert!(reader.is_empty());
+        assert_eq!(cursor, writer);
+        // What was read is written the same: `live` is copied into a segment.
+        let mut again = Vec::new();
+        let read = read.event.unwrap_or(Event::Paused);
+        ok(Cursor::default().write(Moment(u64::MAX), &read, &mut again));
+        assert!(again == bytes, "event {number}");
+    }
+}
+
+#[test]
+fn a_refused_event_leaves_no_trace() {
+    let mut bytes = vec![1, 2, 3];
+    let mut cursor = Cursor::default();
+    for event in [
+        Event::Output(vec![0; MAX_PAYLOAD + 1]),
+        Event::Paint {
+            reason: PaintReason::Redrawn,
+            bytes: vec![0; MAX_PAYLOAD],
+        },
+    ] {
+        assert!(cursor.write(Moment(9), &event, &mut bytes).is_err());
+    }
+    // No number is left for the entry after this one.
+    let mut last = Cursor {
+        at: Moment(1),
+        seq: u64::MAX,
+    };
+    assert!(last.write(Moment(9), &Event::Paused, &mut bytes).is_err());
+    assert_eq!((last.at, last.seq), (Moment(1), u64::MAX));
+    assert_eq!((cursor, bytes), (Cursor::default(), vec![1, 2, 3]));
+}
+
+#[test]
+fn skipping_and_reading_come_to_the_same_place() {
+    let mut events = every_event();
+    events.push(Event::Output(Vec::new()));
+    let mut bytes = Vec::new();
+    let mut writer = Cursor::default();
+    for (step, event) in (0..).zip(&events) {
+        ok(writer.write(Moment(step), event, &mut bytes));
+    }
+    let mut reader = Reader::new(&bytes);
+    let mut cursor = Cursor::default();
+    for event in &events {
+        let (mut read, mut from) = (cursor, reader.clone());
+        ok(read.read(&mut from));
+        let skipped = ok(cursor.skip(&mut reader));
+        let expected = match event {
+            Event::Paint {
+                reason: PaintReason::Keyframe,
+                ..
+            } => Skipped::Keyframe,
+            Event::Output(bytes) | Event::Paint { bytes, .. } => Skipped::Sent(bytes.len()),
+            _ => Skipped::Other,
+        };
+        assert_eq!(skipped, expected);
+        assert_eq!((cursor, reader.remaining()), (read, from.remaining()));
+    }
+    assert_eq!(cursor, writer);
 }
 
 #[test]

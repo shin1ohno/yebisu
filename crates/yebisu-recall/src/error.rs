@@ -21,6 +21,9 @@ pub enum Error {
     /// A file written by a newer version than this one reads.
     #[error("{what} has version {version}, which this build cannot read")]
     Version { what: &'static str, version: u32 },
+    /// The system refused to read a file, to compress or to give random bytes.
+    #[error("the system failed: {0}")]
+    Io(#[from] std::io::Error),
 }
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
