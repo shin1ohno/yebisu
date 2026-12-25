@@ -32,7 +32,7 @@ STEPS = {
     # The input source.
     "switch-source": "language",
     # The software keyboard.
-    "soft": "letters", "soft-return": None, "soft-delete": None, "soft-space": None, "hide-keyboard": None,
+    "soft": "soft", "soft-return": None, "soft-delete": None, "soft-space": None, "hide-keyboard": None,
     "band-control": None,
     # Touches.
     "open": "surface", "close": None, "tap-field": "number", "tap-terminal": None, "menu": None, "menu-gone": None,
@@ -45,6 +45,8 @@ STEPS = {
     # Time.
     "wait": "number", "settle": None,
 }
+SOFTWARE = ("soft", "soft-return", "soft-delete", "soft-space", "hide-keyboard", "band-control")
+HARDWARE = ("press", "lift", "key", "type", "switch-source")
 # Words of the lab that nobody can do here: they are what UIKit, the app or the lab's model do by themselves.
 BY_ITSELF = {
     "repeat": "a key repeats while it is held: press, wait, lift",
@@ -126,6 +128,7 @@ class Checker:
         if not isinstance(steps, list) or not steps:
             return self.add(where, "`steps` has to be a list with at least one step")
         self.steps(where, steps, languages, entry.get("host", "herdr2"))
+        self.one_keyboard(where, steps)
         self.expect(where, entry.get("expect"))
 
     def choice(self, where, entry, key, allowed, default):
@@ -158,6 +161,12 @@ class Checker:
                                      or step in ("open:find", "press:open:find", "key:open:find")):
                 self.add(spot, f"{step!r} needs `\"host\": \"herdr1\"`: Herdr 2 has none")
 
+    def one_keyboard(self, where, steps):
+        verbs = {step.partition(":")[0] for step in steps if isinstance(step, str)}
+        if verbs & set(SOFTWARE) and verbs & set(HARDWARE):
+            self.add(where, "one scenario uses either the software keyboard or the hardware keyboard: the Simulator "
+                            "hides the first for good when the second is used")
+
     def argument(self, kind, rest, current, languages):
         if kind == "key":
             return key_problem(rest, current)
@@ -166,6 +175,12 @@ class Checker:
             if not rest:
                 return "nothing to type"
             return f"the {current} keyboard has no key for {' '.join(missing)}" if missing else None
+        if kind == "soft":
+            only = layouts.SOFT_ONLY.get(current, "")
+            missing = [letter for letter in rest if letter not in only and not layouts.key_for(letter, current)]
+            if not rest:
+                return "nothing to touch"
+            return f"the {current} software keyboard has no key for {' '.join(missing)}" if missing else None
         if kind == "surface":
             return None if rest in SURFACES else f"one of {', '.join(SURFACES)}"
         if kind == "tab":
@@ -220,6 +235,12 @@ def languages_of(entry):
     """The input sources that are turned on, the one in use first."""
     value = entry.get("language")
     return [value] if isinstance(value, str) else value if isinstance(value, list) else []
+
+
+def by_touch(entry):
+    """Whether a scenario needs the software keyboard. The Simulator hides it as soon as a hardware key was sent, for
+    good, so these are played first."""
+    return any(isinstance(step, str) and step.partition(":")[0] in SOFTWARE for step in entry["steps"])
 
 
 def problems_of(suite):

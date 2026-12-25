@@ -32,7 +32,7 @@ class App:
         self.sent, self.find, self.is_open = [], "", False
         self.keys = self
         self.hands = mock.Mock()
-        self.shots = []
+        self.shots, self.held = [], set()
 
     # The key sender
 
@@ -40,6 +40,10 @@ class App:
         self.sent += lines
         for line in lines:
             verb, code = line.split()
+            if code in ("224", "227"):  # Control and Command: what comes with them is no text.
+                (self.held.add if verb == "down" else self.held.discard)(code)
+            if self.held:
+                continue
             letter = next((letter for letter in "abcdefghijklmnopqrstuvwxyz" if usage(letter) == int(code)), None)
             if verb != "down" or letter is None or self.deaf:
                 continue
@@ -51,7 +55,7 @@ class App:
     # The app
 
     def state(self):
-        return {"connected": True, "surface": 1, "host": self.one.target, "core": {"terminals": ["t1"], "active": 0},
+        return {"connected": True, "surface": 1, "host": self.one.target, "pane": "t1",
                 "texts": {"find": [self.find]} if self.is_open else {}, "frames": {}}
 
     def wait(self, what, check, limit=0, every=0):
@@ -118,6 +122,12 @@ class PlayTest(unittest.TestCase):
         self.play(entry)
         self.assertEqual(self.app.sent, ["down 224", "down 6", "sleep 60", "up 6", "up 224", "sleep 80"])
 
+    def test_a_shortcut_that_opens_nothing_is_a_fault_and_typing_goes_on(self):
+        entry = {**scenario(["key:open:find", "type:ab"]), "pace": "person"}
+        result = self.play(entry)
+        self.assertEqual(result["problems"], ["the shortcut opened no find (step 1, key:open:find)",
+                                              "A received ab, expected nothing"])
+
     def test_the_language_is_switched_as_often_as_it_takes(self):
         entry = {**scenario(["switch-source:ko", "type:ㅎ"]), "language": ["en", "ja", "ko"]}
         self.play(entry)
@@ -150,7 +160,7 @@ class TwiceTest(unittest.TestCase):
         self.assertTrue(run.never_started(results("step 1, close", "launch", "launch", "launch")))
 
     def test_a_part_of_a_name_chooses(self):
-        entries = [{"id": "ja.find.a"}, {"id": "en.find.a"}, {"id": "ja.terminal.b"}]
+        entries = [{"id": name, "steps": []} for name in ("ja.find.a", "en.find.a", "ja.terminal.b")]
         self.assertEqual([entry["id"] for entry in run.chosen(entries, "ja.,en.find")], [
             "ja.find.a", "en.find.a", "ja.terminal.b"])
         self.assertEqual(json.dumps(run.chosen(entries, "")), json.dumps(entries))

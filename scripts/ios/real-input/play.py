@@ -27,6 +27,7 @@ class Player:
         self.keyboard = Keyboard(bench.keys, self.languages[0], self.pace)
         self.open = []
         self.fields = []
+        self.faults = []
         self.copied = False  # Another app copied something, so the first paste may be asked about.
         self.step = "launch"
 
@@ -76,6 +77,8 @@ class Player:
             getattr(self, "do_" + verb.replace("-", "_"))(*([rest] if rest else []))
         self.step = "the end"
         self.settle()
+        if lost := self.screen.lost_touch():
+            raise BenchError(f"the Simulator lost the touch on {lost}")
         for name, text in self.scenario["expect"].get("fields", {}).items():
             self.look_at_field(name, text)
 
@@ -111,14 +114,16 @@ class Player:
 
     def verdict(self):
         """What is wrong, in words; empty when the scenario passed."""
-        problems = []
+        problems = list(self.faults)
         arrived = self.arrived()
         expected = {name: received.joined(items) for name, items
                     in self.scenario["expect"].get("terminals", {}).items()}
         for name in sorted(set(arrived) | set(expected)):
             wanted, got = expected.get(name, []), arrived.get(name, [])
             if wanted != got:
-                problems.append(f"{name} received {received.shown(got)}, expected {received.shown(wanted)}")
+                right = got and received.settled(got) == received.settled(wanted)
+                problems.append(f"{name} received {received.shown(got)}, expected {received.shown(wanted)}"
+                                + ("; a line editor would show it right" if right else ""))
         for look in self.fields:
             if look["shows"] != look["expected"]:
                 shown = "is not there" if look["shows"] is None else f"shows {look['shows']!r}"
@@ -144,7 +149,7 @@ class Player:
 
     def acted_by_key(self, name):
         if name.startswith("open:"):
-            self.opened(name[5:])
+            self.opened_by_shortcut(name[5:])
         elif name in ("paste", "command-v") and self.copied:
             self.screen.allow_paste()
 
@@ -153,6 +158,14 @@ class Player:
         if self.pace == "person":
             self.screen.wait_open(surface)
             self.look()
+
+    def opened_by_shortcut(self, surface):
+        """A shortcut that opens nothing is a fault of the app: the scenario goes on, as the person's fingers do."""
+        try:
+            self.opened(surface)
+        except BenchError:
+            self.open.remove(surface)
+            self.faults.append(f"the shortcut opened no {surface} ({self.step})")
 
     def top(self):
         """The surface on top: the one opened last that a key has not closed since."""
@@ -180,19 +193,19 @@ class Player:
             time.sleep(LOOK)
 
     def do_open(self, surface):
-        self.screen.open(surface)
+        self.screen.open(surface, self.pace == "person")
         self.opened(surface)
 
     def do_close(self):
         surface = self.top()
         self.open.pop()
-        self.screen.close(surface)
+        self.screen.close(surface, self.pace == "person")
         if self.pace == "person":
             self.screen.wait_closed(surface)
             self.look()
 
     def do_tap_field(self, number):
-        self.screen.tap_field(self.top(), int(number))
+        self.screen.tap_field(self.top(), int(number), self.pace == "person")
         self.look()
 
     def do_tap_terminal(self):
@@ -200,7 +213,7 @@ class Player:
         self.look()
 
     def do_switch_tab(self, name):
-        self.screen.switch_tab(name)
+        self.screen.switch_tab(name, self.pace == "person")
         if self.pace == "person" and not self.one.holding:
             self.bench.wait(f"terminal {name} is on the screen", lambda state: self.shows(name, state))
             self.look()
@@ -208,7 +221,7 @@ class Player:
     def do_switch_host(self):
         state = self.bench.state()
         name = "one" if state.get("host") == self.two.target else "two"
-        self.screen.switch_host(name)
+        self.screen.switch_host(name, self.pace == "person")
         if self.pace == "person":
             shown = "other" if name == "two" else "A"
             self.bench.wait(f"host {name} is on the screen", lambda state: self.shows(shown, state))
@@ -343,6 +356,8 @@ def play(bench, machines, log, scenario):
             player.finish()
         except BenchError as error:
             say("after", scenario["id"], error)
+    if player.copied and result["verdict"] != "pass":
+        bench.system_log(f"{scenario['id']}-pasteboard", time.monotonic() - started, "pasted", "tccd", "yebisu")
     result.update({"at": player.step, "arrived": player.arrived(), "fields": player.fields,
                    "seconds": round(time.monotonic() - started, 1)})
     return result
