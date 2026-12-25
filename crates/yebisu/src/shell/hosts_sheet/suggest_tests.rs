@@ -439,6 +439,9 @@ fn the_way_through_a_computer_changes_no_pin(cx: &mut TestAppContext) {
         let reply = scan(&hosts, target, &pending, |spec| {
             // The machine is looked up under its own name, not the computer's.
             assert!(!spec.pin_name().as_str().contains("studio"));
+            // The computer's own key is asked for on the way, by its pins.
+            let hops = spec.jumps().iter().map(|hop| hop.pin_name().as_str());
+            assert_eq!(hops.collect::<Vec<_>>(), ["studio.example"]);
             let shown = vec![sheprd_client::ssh::HostKeyFingerprint {
                 kind: offered.algorithm().to_owned(),
                 bits: 256,
