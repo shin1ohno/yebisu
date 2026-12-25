@@ -32,6 +32,7 @@ UNKNOWN_IS_NEW = (PRESS, ANSWER, RECORDED + "        let answer = if repeat && k
 SPENT = ("        let spent = self\n            .held\n            .iter()\n"
          "            .any(|held| held.key == stroke.key && held.claim == Claim::Spent);\n")
 FIELD_SHOWN = "                .map_or(Place::Nowhere, |(_, field)| Place::Field(*field)),\n"
+INTERRUPT_WAITS = "\n                || (stroke.interrupts() && matches!(self.place, Place::Terminal(_)));\n"
 NEW_WORLD = "        self.world = world;\n        for (asked, target)"
 RELEASED = ("            for held in std::mem::take(&mut self.held) {\n"
             "                self.lift(held.claim, &mut out);\n            }\n")
@@ -288,16 +289,10 @@ CASES = (
         "                Dest::Pending(_) => Place::Nowhere,\n                Dest::Live(target) => {\n                    Place::Terminal"),)),
     Case("F57", 0, ((ADAPTER, "        app.hardware || hidden || self.core.place().is_text()\n",
         "        app.hardware || hidden || (self.core.place().is_text() && !app.waiting)\n"),)),
-    Case("F60", 0, (
-        (PRESS, "                || (stroke.key == \"enter\" && self.awaits_text())\n"
-         "                || (stroke.interrupts() && matches!(self.place, Place::Terminal(_)));\n",
-         "                || (stroke.key == \"enter\" && self.awaits_text());\n"),
-    )),
+    Case("F60", 0, ((PRESS, INTERRUPT_WAITS, ";\n"),)),
     # Control-C acts before UIKit has delivered the letters typed before it.
     Case("F60", 1, (
-        (PRESS, "                || (stroke.key == \"enter\" && self.awaits_text())\n"
-         "                || (stroke.interrupts() && matches!(self.place, Place::Terminal(_)));\n",
-         "                || (stroke.key == \"enter\" && self.awaits_text());\n"),
+        (PRESS, INTERRUPT_WAITS, ";\n"),
         (PRESS, "            if self.composes() && may_pass {\n",
          "            if self.composes() && may_pass && !stroke.interrupts() {\n"),
     )),

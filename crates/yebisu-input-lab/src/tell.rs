@@ -21,6 +21,7 @@ impl<M: Machine> Sim<M> {
         let document = self.document();
         let shown = self.shown();
         let out = self.input.quiet(&self.app, did);
+        self.uikit.behind.clear();
         self.took_whole(&shown);
         self.take(out, events, faults);
         if self.input.tells() {

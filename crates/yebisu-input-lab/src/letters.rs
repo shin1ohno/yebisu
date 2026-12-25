@@ -48,7 +48,7 @@ pub fn but_last(text: &str) -> &str {
 }
 
 /// Marked text: the input source converted all but the last letter.
-pub fn marked(text: &str) -> String {
+fn marked(text: &str) -> String {
     let before = but_last(text);
     converted(before) + &text[before.len()..]
 }
@@ -77,6 +77,15 @@ fn zhuyin(text: &str) -> String {
     text.chars()
         .map(|char| letter(char).unwrap_or(char))
         .collect()
+}
+
+/// Marked text as the input source shows it, and commits it if it has to.
+pub fn shown(tongue: Tongue, text: &str) -> String {
+    match tongue {
+        Tongue::Japanese => marked(text),
+        Tongue::Pinyin => gapped(text),
+        Tongue::Zhuyin => zhuyin(text),
+    }
 }
 
 /// Marked text as the person reads it.
@@ -223,12 +232,7 @@ impl<M: Machine> Machine for Letters<M> {
         named(self.0.insert(app, false, &converted(text)))
     }
     fn mark(&mut self, app: &App, text: &str) -> Vec<Out> {
-        let shown = match app.tongue {
-            Tongue::Japanese => marked(text),
-            Tongue::Pinyin => gapped(text),
-            Tongue::Zhuyin => zhuyin(text),
-        };
-        named(self.0.mark(app, &shown))
+        named(self.0.mark(app, &shown(app.tongue, text)))
     }
     fn before_caret(&self, app: &App) -> String {
         read(&self.0.before_caret(app))

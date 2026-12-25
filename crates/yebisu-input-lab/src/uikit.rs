@@ -113,6 +113,8 @@ pub struct UiKit {
     pub accent: Option<char>,
     /// Where that accent was typed.
     pub accent_spot: Option<Spot>,
+    /// That place is gone. One that opens again is another.
+    pub accent_astray: bool,
     /// The key translation of an iPad holds an accent for the next key,
     /// whatever that is and wherever the cursor is then.
     pub dead: bool,
@@ -131,6 +133,8 @@ pub struct UiKit {
     /// Letters on their way whose composition a Return or an Escape behind
     /// them ends: the next key finds none.
     pub ended: String,
+    /// Letters that a key of the input source waits behind (behind.rs).
+    pub behind: String,
     /// Several keys are down, or were since one was.
     pub mixed: bool,
     /// A repeat of a held key is on its way.
@@ -171,11 +175,13 @@ impl UiKit {
             read: String::new(),
             accent: None,
             accent_spot: None,
+            accent_astray: false,
             dead: false,
             accented: false,
             told_early: false,
             moved: false,
             ended: String::new(),
+            behind: String::new(),
             mixed: false,
             again: false,
             queue: VecDeque::new(),
