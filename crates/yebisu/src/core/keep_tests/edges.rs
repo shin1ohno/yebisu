@@ -1,0 +1,210 @@
+//! What happens to a tab of the computer's when its panes change while this
+//! iPad looks: no key and no wheel turn is lost or reaches another pane, and
+//! the size is taken and given back only when it should be.
+use super::*;
+use crate::handoff::PublicationGate;
+use std::sync::mpsc::{SyncSender, TryRecvError, sync_channel};
+
+const MOUSE: &str = "\x1b[?1000h\x1b[?1006h";
+
+/// Panes one above the other in one tab, `share` parts of the height each.
+fn column(panes: &[(&str, f64)]) -> serde_json::Value {
+    let blocks = panes
+        .iter()
+        .map(|(terminal, share)| {
+            serde_json::json!({"id": format!("p-{terminal}"), "type": "block",
+                "size": {"weight": share}, "content": {"terminal": terminal}})
+        })
+        .collect::<Vec<_>>();
+    serde_json::json!({"spaces": [{"id": "sp1", "name": "Build", "folder": "", "tabs": [
+        {"id": "tb1", "name": "job", "root": {"id": "root", "type": "column",
+            "children": blocks}}]}]})
+}
+
+/// `t1`, `t2` and `t3` in one tab the computer shows, 80 columns wide.
+fn three(name: &str) -> Result<Fixture, Box<dyn std::error::Error>> {
+    let host = Host::default();
+    host.set_live(&["t1", "t2", "t3"]);
+    host.doc()
+        .set_silent(column(&[("t1", 1.0), ("t2", 2.0), ("t3", 3.0)]));
+    for (terminal, rows) in [("t1", 10), ("t2", 20), ("t3", 30)] {
+        host.viewers().size_elsewhere(terminal, (80, rows));
+    }
+    Fixture::on(host, name, true, (80, 62))
+}
+
+impl Fixture {
+    fn focus(&self, index: usize, pane: &str) -> crate::Result<()> {
+        self.session.send(Command::Focus(index))?;
+        wait("the focus", || self.focused().as_deref() == Some(pane));
+        Ok(())
+    }
+
+    /// The terminal the next bytes were written to, and those bytes.
+    fn typed(&self) -> Result<(String, Vec<u8>), Box<dyn std::error::Error>> {
+        let (channel, bytes) = self.wire.recv_timeout(Duration::from_secs(5))?;
+        let mut attaches = self.host.viewers().attaches().into_iter().rev();
+        let viewer = attaches
+            .find(|viewer| viewer.channel == channel)
+            .ok_or("an attached channel")?;
+        Ok((viewer.terminal, bytes))
+    }
+
+    /// Holds the worker where it reads its commands, until told to go on.
+    fn hold(&self) -> Result<SyncSender<()>, Box<dyn std::error::Error>> {
+        let (entered, arrived) = sync_channel(1);
+        let (go, release) = sync_channel(1);
+        let gate = PublicationGate { entered, release };
+        self.session.send(Command::PauseInput(gate))?;
+        arrived.recv_timeout(Duration::from_secs(5))?;
+        Ok(go)
+    }
+
+    /// The program of `terminal` prints `text`.
+    fn print(&self, terminal: &str, text: &str) {
+        self.host
+            .history()
+            .deliver_fixture(terminal, text.as_bytes());
+    }
+
+    fn reads_the_mouse(&self, pane: &str) -> bool {
+        self.live().surface.as_ref().is_some_and(|surface| {
+            surface
+                .panes
+                .iter()
+                .any(|known| known.pane_id == pane && known.mouse_reporting)
+        })
+    }
+
+    fn drawn(&self) -> String {
+        self.live().surface.as_ref().map_or_else(String::new, |s| {
+            s.frame
+                .cells
+                .iter()
+                .map(|cell| cell.symbol.as_str())
+                .collect()
+        })
+    }
+}
+
+fn wheel() -> ClientPaneInputEvent {
+    ClientPaneInputEvent::Mouse {
+        kind: ClientMouseKind::ScrollUp,
+        position: ClientMousePosition::Cell { column: 3, row: 4 },
+        geometry: None,
+        modifiers: 0,
+        lines: 1,
+    }
+}
+
+/// A pane before the focused one ends at the moment of the first key: the key
+/// goes to the pane it was typed at, not to the one that moved to its place.
+#[test]
+fn the_first_key_reaches_its_pane_when_another_one_just_ended() -> Outcome {
+    let fixture = three("edge-ended")?;
+    fixture.focus(1, "t2")?;
+    let go = fixture.hold()?;
+    fixture.host.doc().end_before_attach("t1");
+    fixture.type_text("a")?;
+    go.send(())?;
+    assert_eq!(fixture.typed()?, ("t2".to_owned(), b"a".to_vec()));
+    Ok(())
+}
+
+/// The program at the key's own pane ended: the key goes nowhere.
+#[test]
+fn a_key_for_a_pane_that_just_ended_reaches_no_other() -> Outcome {
+    let fixture = three("edge-gone")?;
+    fixture.focus(1, "t2")?;
+    let go = fixture.hold()?;
+    fixture.host.doc().end_before_attach("t2");
+    fixture.type_text("a")?;
+    go.send(())?;
+    wait("the pane is gone", || {
+        fixture.focused().is_some_and(|pane| pane != "t2")
+    });
+    fixture.settle();
+    assert_eq!(fixture.wire.try_recv(), Err(TryRecvError::Empty));
+    Ok(())
+}
+
+/// The pane the mouse was in is closed here: the pane that takes its place is
+/// only watched, and gets its own Esc and wheel turns.
+#[test]
+fn after_a_closed_pane_the_next_one_gets_its_input() -> Outcome {
+    let fixture = three("edge-closed")?;
+    for terminal in ["t1", "t2"] {
+        fixture.host.viewers().set_modes(terminal, MOUSE);
+        fixture.print(terminal, MOUSE);
+        wait("mouse reporting", || fixture.reads_the_mouse(terminal));
+    }
+    fixture.input(wheel())?;
+    assert_eq!(fixture.typed()?.0, "t1");
+    fixture.session.send(Command::ClosePane("t1".into()))?;
+    wait("t2 in front", || {
+        fixture.focused().as_deref() == Some("t2") && fixture.live().watching
+    });
+    let (outcomes, answers) = sync_channel(1);
+    let agent = yebisu_parity::inbox::AgentKey {
+        host: "edge-closed".into(),
+        herdr: yebisu_parity::inbox::Herdr::Two,
+        pane: "t2".into(),
+    };
+    // The peer reports the closing kill on the same receiver, as channel 0.
+    while fixture.wire.try_recv().is_ok() {}
+    fixture.session.send(Command::SendEscape {
+        address: "t2".into(),
+        reply: escape::Reply::new(agent, outcomes),
+    })?;
+    assert_eq!(fixture.typed()?, ("t2".to_owned(), b"\x1b".to_vec()));
+    answers.recv_timeout(Duration::from_secs(5))?.1?;
+    fixture.input(wheel())?;
+    let (terminal, bytes) = fixture.typed()?;
+    assert_eq!(terminal, "t2");
+    assert!(bytes.starts_with(b"\x1b[<64;"), "{bytes:?}");
+    Ok(())
+}
+
+/// Closing a pane this iPad does not draw is no other screen's doing: the tab
+/// stays this iPad's.
+#[test]
+fn closing_a_hidden_pane_keeps_the_size_this_ipad_took() -> Outcome {
+    let fixture = three("edge-hidden")?;
+    fixture.focus(2, "t3")?;
+    fixture.session.send(Command::TakeSize)?;
+    wait("the iPad's size", || !fixture.live().watching);
+    fixture.session.send(Command::ToggleZoom)?;
+    wait("one pane", || {
+        fixture
+            .live()
+            .surface
+            .as_ref()
+            .is_some_and(|surface| surface.panes.len() == 1)
+    });
+    fixture.settle();
+    fixture.session.send(Command::ClosePane("t1".into()))?;
+    wait("two panes left", || {
+        fixture.host.doc().named_terminals() == ["t2", "t3"]
+            || fixture.host.viewers().size("t3") == Some(HERE)
+    });
+    fixture.settle();
+    fixture.settle();
+    assert!(!fixture.live().watching, "nobody else sized the tab");
+    Ok(())
+}
+
+/// A cleared screen paints nothing, so its first frame is blank: it is still
+/// the frame of the new size, and what comes next is drawn in all of it.
+#[test]
+fn a_blank_screen_is_drawn_at_the_size_that_was_taken() -> Outcome {
+    let host = host()?;
+    host.history().enable(0);
+    let fixture = Fixture::on(host, "edge-blank", true, THERE)?;
+    fixture.type_text("a")?;
+    assert_eq!(fixture.typed()?.1, b"a");
+    fixture.print("t1", "\x1b[60;1Hlast-line");
+    wait("the last line of the iPad's size", || {
+        fixture.drawn().contains("last-line")
+    });
+    Ok(())
+}

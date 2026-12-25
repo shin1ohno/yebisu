@@ -9,7 +9,7 @@ use super::{
     vacate::{self, Removal},
 };
 use crate::{live::Live, shell::single_pane::Mailbox};
-use sheprd_backend::{Size, Terminal as _};
+use sheprd_backend::Size;
 use sheprd_core_client::{CoreBackend, wire::Terminal as ListedTerminal};
 use std::{
     path::{Path, PathBuf},
@@ -313,16 +313,8 @@ pub(super) fn run(
                         let index = saved.active;
                         let room = (size, column.latest());
                         let target = (index, &event);
-                        changed |= keep::before_input(
-                            &backend,
-                            &mut workspace,
-                            &mut active,
-                            target,
-                            room,
-                        )?;
-                        if let Some(terminal) = active.terminals.get_mut(index) {
-                            terminal.input(&event)?;
-                        }
+                        changed |=
+                            keep::input(&backend, &mut workspace, &mut active, target, room)?;
                     }
                 }
                 Command::Wheel {
@@ -353,16 +345,8 @@ pub(super) fn run(
                     {
                         let room = (size, column.latest());
                         let target = (index, &event);
-                        changed |= keep::before_input(
-                            &backend,
-                            &mut workspace,
-                            &mut active,
-                            target,
-                            room,
-                        )?;
-                        if let Some(terminal) = active.terminals.get_mut(index) {
-                            terminal.input(&event)?;
-                        }
+                        changed |=
+                            keep::input(&backend, &mut workspace, &mut active, target, room)?;
                     }
                 }
                 Command::SendEscape { address, reply } => {

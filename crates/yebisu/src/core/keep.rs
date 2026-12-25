@@ -12,7 +12,7 @@
 //! have its size from the start. A host can be set to fit every tab at once.
 use super::{status::StatusMailbox, store::Workspace, worker::Active};
 use crate::shell::single_pane::ColumnMetrics;
-use sheprd_backend::{ClientPaneInputEvent, Size};
+use sheprd_backend::{ClientPaneInputEvent, Size, Terminal as _};
 use sheprd_core_client::CoreBackend;
 use std::{
     collections::BTreeMap,
@@ -142,29 +142,38 @@ pub(super) fn take(
     Ok(true)
 }
 
-/// What an input for pane `index` needs first: a key takes the size, the
-/// mouse goes to a program that reads it at the size it has.
-pub(super) fn before_input(
+/// Gives pane `index` of the drawn tab `event`, after what it needs first: a
+/// key takes the size, the mouse goes to a program that reads it at the size
+/// it has. True when the tab was attached anew.
+pub(super) fn input(
     backend: &CoreBackend,
     workspace: &mut Workspace,
     active: &mut Active,
     (index, event): (usize, &ClientPaneInputEvent),
     room: Room,
 ) -> crate::Result<bool> {
-    if !active.watching() {
+    let drawn = |workspace: &Workspace| {
+        let tab = workspace.tabs.get(workspace.active);
+        tab.map(|tab| tab.layout.ids.clone()).unwrap_or_default()
+    };
+    let Some(id) = drawn(workspace).get(index).cloned() else {
         return Ok(false);
-    }
-    if matches!(event, ClientPaneInputEvent::Mouse { .. }) {
-        let id = workspace
-            .tabs
-            .get(workspace.active)
-            .and_then(|tab| tab.layout.ids.get(index));
-        if let Some(id) = id {
-            active.drive(backend, id, index)?;
+    };
+    let mut changed = false;
+    if active.watching() {
+        if matches!(event, ClientPaneInputEvent::Mouse { .. }) {
+            active.drive(backend, &id, index)?;
+        } else {
+            changed = take(backend, workspace, active, room)?;
         }
-        return Ok(false);
     }
-    take(backend, workspace, active, room)
+    // A pane that had ended left the tab meanwhile, and the ones after it
+    // moved up: only the pane the event is for gets it.
+    let place = drawn(workspace).iter().position(|known| *known == id);
+    if let Some(terminal) = place.and_then(|index| active.terminals.get_mut(index)) {
+        terminal.input(event)?;
+    }
+    Ok(changed)
 }
 
 /// Follows a changed rule, and what the host's lists say of the sizes: a tab

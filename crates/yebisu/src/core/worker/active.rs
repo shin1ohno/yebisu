@@ -161,17 +161,7 @@ impl Active {
             let Some(index) = self.screens.iter().position(|screen| screen.ended) else {
                 break;
             };
-            self.terminals.remove(index);
-            self.screens.remove(index);
-            self.driven = None;
-            if index < self.sent.len() {
-                self.sent.remove(index);
-            }
-            if !self.qa_ids.is_empty() {
-                self.qa_ids.remove(index);
-                self.qa_announced.remove(index);
-                self.qa_offsets.remove(index);
-            }
+            self.remove(index);
             ended::remove_pane(saved, index);
             closed = true;
         }
@@ -183,6 +173,33 @@ impl Active {
             self.terminals[saved.active].focus(true)?;
         }
         Ok(closed)
+    }
+
+    /// Pane `index` left the tab: every list of the panes forgets it.
+    pub(super) fn remove(&mut self, index: usize) {
+        self.terminals.remove(index);
+        self.screens.remove(index);
+        self.driven = match self.driven {
+            Some((driven, _)) if driven == index => None,
+            Some((driven, size)) if driven > index => Some((driven - 1, size)),
+            driven => driven,
+        };
+        if index < self.sent.len() {
+            self.sent.remove(index);
+        }
+        if !self.qa_ids.is_empty() {
+            self.qa_ids.remove(index);
+            self.qa_announced.remove(index);
+            self.qa_offsets.remove(index);
+        }
+    }
+
+    /// A new pane at `index` of a tab that has this iPad's size, attached
+    /// with `size`.
+    pub(super) fn insert(&mut self, index: usize, terminal: CoreTerminal, size: Size) {
+        self.terminals.insert(index, terminal);
+        self.screens.insert(index, Screen::default());
+        self.sent.insert(index.min(self.sent.len()), Some(size));
     }
 
     pub(in crate::core) fn watching(&self) -> bool {
@@ -225,22 +242,32 @@ impl Active {
     /// the program asked for: a paste would go without its brackets and a
     /// wheel turn nowhere.
     fn first_paint(&mut self, index: usize, deadline: Instant) -> crate::Result<()> {
-        while let Some(left) = deadline.checked_duration_since(Instant::now()) {
-            let updates = self.terminals[index].next(left.min(PAINT_WAIT))?;
-            let painted = updates.iter().any(|update| match update {
-                SurfaceUpdate::Frame(frame) => frame.cells.iter().any(|cell| cell.symbol != " "),
-                SurfaceUpdate::Rows { .. } | SurfaceUpdate::Ended(_) => true,
-                _ => false,
-            });
-            for update in updates {
-                // The blank frame of a new emulator is no screen.
-                if painted || !matches!(update, SurfaceUpdate::Frame(_)) {
-                    self.screens[index].apply(update);
+        // The blank frame of a new emulator is no screen, unless nothing
+        // follows it: then the program's own screen is blank. What changes
+        // after it is told against it, so it is never left out.
+        let mut blank = None;
+        let mut painted = false;
+        while !painted && let Some(left) = deadline.checked_duration_since(Instant::now()) {
+            for update in self.terminals[index].next(left.min(PAINT_WAIT))? {
+                match update {
+                    SurfaceUpdate::Frame(frame)
+                        if !painted && frame.cells.iter().all(|cell| cell.symbol == " ") =>
+                    {
+                        blank = Some(frame);
+                        continue;
+                    }
+                    SurfaceUpdate::Frame(_) => (painted, blank) = (true, None),
+                    SurfaceUpdate::Rows { .. } | SurfaceUpdate::Ended(_) => painted = true,
+                    _ => {}
                 }
+                if painted && let Some(frame) = blank.take() {
+                    self.screens[index].apply(SurfaceUpdate::Frame(frame));
+                }
+                self.screens[index].apply(update);
             }
-            if painted {
-                break;
-            }
+        }
+        if let Some(frame) = blank {
+            self.screens[index].apply(SurfaceUpdate::Frame(frame));
         }
         Ok(())
     }
