@@ -151,6 +151,12 @@ pub(crate) const GESTURES: &[Gesture] = &[
         "Sends that arrow, or repeats it",
         "shell/key_band/quick.rs",
     ),
+    row(
+        KEYS,
+        "Swipe on the terminal, after Swipe for arrow keys in the … menu",
+        "Sends that arrow; held, repeats it",
+        "shell/key_band/swipe.rs",
+    ),
 ];
 
 #[cfg(test)]

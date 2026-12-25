@@ -13,10 +13,13 @@ use std::{
     time::{Duration, Instant},
 };
 
-type Replies = Receiver<ClientMessage>;
+pub(super) type Replies = Receiver<ClientMessage>;
 
 /// A connected terminal in a window `width` wide, without any keyboard.
-fn bare(cx: &mut TestAppContext, width: f32) -> (Entity<Smoke>, &mut VisualTestContext, Replies) {
+pub(super) fn bare(
+    cx: &mut TestAppContext,
+    width: f32,
+) -> (Entity<Smoke>, &mut VisualTestContext, Replies) {
     let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
     cx.simulate_resize(size(px(1376.), px(1032.)));
     let (client, replies) =
@@ -31,11 +34,11 @@ fn bare(cx: &mut TestAppContext, width: f32) -> (Entity<Smoke>, &mut VisualTestC
     (view, cx, replies)
 }
 
-fn bounds(cx: &mut VisualTestContext, id: &'static str) -> gpui::Bounds<Pixels> {
+pub(super) fn bounds(cx: &mut VisualTestContext, id: &'static str) -> gpui::Bounds<Pixels> {
     cx.debug_bounds(id).unwrap_or_else(|| panic!("no {id}"))
 }
 
-fn tap(cx: &mut VisualTestContext, at: Point<Pixels>) {
+pub(super) fn tap(cx: &mut VisualTestContext, at: Point<Pixels>) {
     touch(cx, 7, TouchPhase::Started, at);
     touch(cx, 7, TouchPhase::Ended, at);
     cx.run_until_parked();
@@ -43,7 +46,7 @@ fn tap(cx: &mut VisualTestContext, at: Point<Pixels>) {
 
 /// The next pane input that arrives. Input that found the connection's queue
 /// full waits for the app's next poll, which nothing else runs here.
-fn arrived(
+pub(super) fn arrived(
     view: &Entity<Smoke>,
     cx: &mut VisualTestContext,
     replies: &Replies,
@@ -67,7 +70,7 @@ fn arrived(
 
 /// Every pane input that has arrived when `esc` arrives after it. Input waits
 /// for a frame of a new size, so that comes first.
-fn sent(
+pub(super) fn sent(
     view: &Entity<Smoke>,
     cx: &mut VisualTestContext,
     replies: &Replies,

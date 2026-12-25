@@ -23,6 +23,7 @@ mod hardware;
 mod hold;
 pub(crate) mod keys;
 pub(crate) mod quick;
+mod swipe;
 pub(crate) mod sync;
 #[cfg(not(test))]
 pub(super) use hardware::hardware_keyboard_attached;
@@ -607,5 +608,7 @@ mod hold_tests;
 mod pager_room_tests;
 #[cfg(test)]
 mod quick_tests;
+#[cfg(test)]
+mod swipe_tests;
 #[cfg(test)]
 pub(crate) mod tests;
