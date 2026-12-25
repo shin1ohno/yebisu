@@ -3,6 +3,7 @@ the agent really received."""
 
 from __future__ import annotations
 
+import json
 import random
 import signal
 import threading
@@ -254,8 +255,36 @@ class Trial:
         if shown:
             self.press_late(case, shown["card"], question.ways["deny"].pick, "unknown_question")
 
-    def at_the_terminal(self, case: str, agent: Claude) -> None:
-        """A question that yebisu-bell never sees behaves as without it."""
+    def restarted(self, agent: Claude) -> None:
+        """yebisu-bell is killed and comes back while a question waits. Its hook
+        is gone by then, so the devices learn that the terminal has to answer."""
+        case, question = "restarted while a question waits", bash(self.next(), agent.folder)
+        ident = self.script(agent, [(question, BY_ENTER)])[0]
+        row, shown = self.watch(case, agent, (question, BY_ENTER), ident, first=True)
+        self.host.stop(signal.SIGKILL)
+        self.host.start()
+        begun = time.time_ns()
+        again = self.host.phone.wait_card(
+            lambda card: card["question"] not in self.used and card["place"] == agent.folder.name, 10)
+        self.check(case, "the devices hear of the question again", again, agent.screen())
+        if again:
+            card = again["card"]
+            self.used.add(card["question"])
+            self.host.note(ev="told again", after_ms=(again["t"] - begun) / 1e6, card=card)
+            offered = [choice for part in card["parts"] for choice in part["choices"]]
+            self.check(case, "it can only be answered at the terminal", not offered and card["reply"] == "none")
+        if shown:
+            self.press_late(case, shown["card"], question.ways["deny"].pick, "unknown_question")
+        self.check(case, "the dialog is still there", is_dialog(agent.screen(), question.marker), agent.screen())
+        row["pressed"] = agent.keys("enter")
+        self.settle(row, question.ways["allow"], None)
+        if again:
+            gone = self.host.phone.wait_gone(again["card"]["question"])
+            self.check(case, "the second notice is withdrawn", gone, str(gone))
+        agent.wait_finished(self.turn)
+
+    def at_the_terminal(self, case: str, agent: Claude) -> Question:
+        """A question that only the terminal answers, with or without yebisu-bell."""
         question = bash(self.next(), agent.folder)
         row = {"case": case, "kind": question.kind, "way": BY_ENTER, "by": "terminal", "first": True,
                "id": self.script(agent, [(question, BY_ENTER)])[0], "pushed": None, "question": None}
@@ -267,6 +296,7 @@ class Trial:
         row["pressed"] = agent.keys("enter")
         self.settle(row, question.ways["allow"], None)
         agent.wait_finished(self.turn)
+        return question
 
     def present(self, agent: Claude, delay: int) -> None:
         """Somebody is at the terminal: the devices get a question later, or not
@@ -275,7 +305,7 @@ class Trial:
         self.host.configure(present_delay=delay)
         self.host.start()
         case = "somebody at the terminal"
-        self.at_the_terminal(case, agent)
+        in_time = self.at_the_terminal(case, agent)
         question, way = bash(self.next(), agent.folder), "words"
         ident = self.script(agent, [(question, way)])[0]
         row, _ = self.answer(case, agent, (question, way), ident, first=True)
@@ -283,8 +313,8 @@ class Trial:
         waited = (row["pushed"] - row["sent"]) / 1e9
         self.check(case, f"the push waits {delay} s", delay <= waited < delay + 1, f"{waited:.2f} s")
         agent.wait_finished(self.turn)
-        before = [c for c in self.host.phone.cards.values() if c["card"] and f"run-{self.number - 1} " in str(c["card"])]
-        self.check(case, "a question answered in time is not pushed", len(before) == 0, str(len(before)))
+        pushed = any(seen["card"] and in_time.fits(seen["card"]) for seen in self.host.phone.cards.values())
+        self.check(case, "a question answered in time is not pushed", not pushed)
         self.host.stop()
         self.host.configure()
         self.host.start()
@@ -320,7 +350,18 @@ class Trial:
         finally:
             terminal.close()
 
-    def uninstalled(self, agent: Claude, untouched: bytes) -> None:
+    def installed(self) -> None:
+        """Installs the hooks. Taking them out must leave the owner's bytes; that
+        is checked before Claude Code runs, because it writes this file too."""
+        settings = self.host.config / "settings.json"
+        untouched = settings.read_bytes()
+        self.host.bell("hooks", "install")
+        self.check("hooks", "install changes the settings", settings.read_bytes() != untouched)
+        self.host.bell("hooks", "uninstall")
+        self.check("hooks", "uninstall gives back the first bytes", settings.read_bytes() == untouched)
+        self.host.bell("hooks", "install")
+
+    def uninstalled(self, agent: Claude) -> None:
         """First the program is deleted and its entries stay; then they go too."""
         settings, case = self.host.config / "settings.json", "program deleted"
         self.host.stop()
@@ -330,9 +371,10 @@ class Trial:
         agent.start()
         self.at_the_terminal(case, agent)
         kept.rename(self.host.program)
+        case, before = "hooks uninstalled", json.loads(settings.read_text())
         self.host.bell("hooks", "uninstall")
-        case = "hooks uninstalled"
-        self.check(case, "the settings have their first bytes again", settings.read_bytes() == untouched)
+        before.pop("hooks")
+        self.check(case, "every other setting stays", json.loads(settings.read_text()) == before)
         agent.leave()
         agent.start()
         self.at_the_terminal(case, agent)

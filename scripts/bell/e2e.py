@@ -137,11 +137,10 @@ def inside(options: argparse.Namespace) -> int:
 def play(host: Host, options: argparse.Namespace) -> Trial:
     trial, cases = Trial(host, options.seed), options.cases
     host.folder("first")
-    untouched = (host.config / "settings.json").read_bytes()
     host.configure()
     host.start()
     host.pair()
-    host.bell("hooks", "install")
+    trial.installed()
     one = Claude(host, "one")
 
     def run(name: str, *steps: object) -> None:
@@ -157,10 +156,10 @@ def play(host: Host, options: argparse.Namespace) -> Trial:
     run("terminal", lambda: trial.terminal_first(one, options.rounds))
     run("race", lambda: trial.race(one, 2 * options.rounds))
     run("panes", lambda: trial.two_panes(Claude(host, "left"), Claude(host, "right"), options.rounds))
-    run("stopped", lambda: trial.stopped(one, 15), lambda: trial.stopped(one, 9))
+    run("stopped", lambda: trial.stopped(one, 15), lambda: trial.stopped(one, 9), lambda: trial.restarted(one))
     run("present", lambda: trial.present(one, 3))
     run("plain", lambda: trial.without_herdr(4))
-    run("uninstalled", lambda: trial.uninstalled(one, untouched))
+    run("uninstalled", lambda: trial.uninstalled(one))
     return trial
 
 

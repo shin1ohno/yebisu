@@ -228,7 +228,7 @@ class Claude:
 
     def start(self) -> None:
         self.herdr.call("pane.send_input", pane_id=self.pane, text=self.command, keys=["enter"])
-        if not self.wait(lambda screen: PROMPT.search(screen) and "mode on" in screen, 30):
+        if not self.wait(lambda screen: PROMPT.search(screen) and "mode on" in screen.rstrip().rpartition("\n")[2], 30):
             raise Failed(f"{self.name}: no prompt:\n{self.screen()}")
         time.sleep(0.5)
 
@@ -273,10 +273,14 @@ class Claude:
         if not self.wait(lambda screen: f"finished {script}" in screen and PROMPT.search(screen), timeout):
             raise Failed(f"{self.name}: the turn {script} did not end:\n{self.screen()}")
 
-    def leave(self) -> None:
-        self.type("/exit")
-        if not self.wait(lambda screen: "mode on" not in screen, 10):
-            raise Failed(f"{self.name}: Claude Code did not end")
+    def leave(self) -> float:
+        """Ends Claude Code with /exit; the seconds it took."""
+        begun = self.type("/exit")
+        # The shell is back; the list of commands hides Claude Code's own footer.
+        ended = self.wait(lambda screen: re.search(rf"/{self.name}[#$]\s*\Z", screen), 30)
+        if not ended:
+            raise Failed(f"{self.name}: Claude Code did not end:\n{self.screen()}")
+        return (ended - begun) / 1e9
 
 
 def copy_program(source: Path, root: Path) -> None:
