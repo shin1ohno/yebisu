@@ -136,3 +136,38 @@ fn issue_590_a_link_is_found_by_its_text(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(cx.opened_url().as_deref(), Some(LABELLED));
 }
+
+/// A mod's panels stand between the commands and the links: Up and Down take
+/// the rows in the order they are drawn, and the row taken is on the screen.
+#[gpui::test]
+fn issue_590_links_come_after_the_panels_of_mods(cx: &mut TestAppContext) {
+    let (view, cx, _wire) = connected(cx, true);
+    three_links(&view, cx);
+    view.update(cx, |this, cx| {
+        this.install_mod_scene(crate::mod_view::Fixture::Counter.adopt_as("Files"));
+        cx.notify();
+    });
+    cx.run_until_parked();
+    open_palette(&view, cx);
+    // From the first command upwards: the last link, the two before it, then the panel.
+    for row in [
+        "palette-link-2",
+        "palette-link-1",
+        "palette-link-0",
+        "palette-panel-0",
+    ] {
+        cx.simulate_keystrokes("up");
+        cx.run_until_parked();
+        let list = view.read_with(cx, |this, _| {
+            let session = this.actions.palette.session.as_ref();
+            session.map(|session| session.scroll.bounds())
+        });
+        let (Some(list), Some(drawn)) = (list, cx.debug_bounds(row)) else {
+            panic!("{row}: list {list:?} or the row is not there");
+        };
+        assert!(
+            drawn.top() >= list.top() && drawn.bottom() <= list.bottom(),
+            "{row} at {drawn:?} is outside {list:?}"
+        );
+    }
+}
