@@ -332,6 +332,7 @@ fn an_input_line_is_no_part_of_a_question() {
         format!("• Which name?\n\n{idle}"),
         "● Which name?\n\n────\n❯ \n────\n  ? for shortcuts\n  ← for agents".to_owned(),
         "● Which name?\n\n────\n❯ my own words\n────\n  ? for shortcuts".to_owned(),
+        "● Which name?\n\n› my own words\n  Allow all edits\n  ? for shortcuts".to_owned(),
     ] {
         let ask = read(&text);
         assert!(ask.choices.is_empty() && ask.start == Some(0), "{ask:#?}");

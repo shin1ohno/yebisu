@@ -658,7 +658,9 @@ fn above(rows: &[Row], screen: &[String], end: usize, menu: bool) -> Ask {
         (ask.start, ask.sure) = (Some(before), true);
         (ask.layout, ask.hidden, ask.closed) = (Some(layout), hidden, closed);
     } else {
-        ask.start = start(&ask.lines, &edges);
+        // Nothing at or below the input line begins a question.
+        let last = ask.input.unwrap_or(ask.lines.len());
+        ask.start = start(&ask.lines[..last], &edges);
         let begins = ask.start.and_then(|start| at.get(start));
         // The line above an input line is a part of it.
         let bottom = input.map_or(end, |input| {
