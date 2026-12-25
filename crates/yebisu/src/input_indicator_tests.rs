@@ -224,6 +224,8 @@ fn accessibility_caret(
 fn issue_1802_the_accessibility_caret_is_the_cursor_cell(cx: &mut gpui::TestAppContext) {
     let (view, cx, _wire) = connected(cx);
     cx.update(|window, cx| {
+        // The cursor of a window that is not in use is only an outline.
+        window.activate_window();
         view.update(cx, |this, cx| {
             this.terminal_focus.focus(window, cx);
             this.terminal.input.fresh_gesture();
