@@ -52,6 +52,42 @@ fn reorders(ch: char) -> bool {
     matches!(ch, '\u{61c}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')
 }
 
+/// `c` where a person has to see every character, after `before`: itself, or
+/// a sign for a control character or one that hides or reorders text.
+pub(crate) fn seen(c: char, before: Option<char>) -> char {
+    // A joiner builds emoji and Indic text; after ASCII it only makes two
+    // different names look alike.
+    let joins = c == '\u{200d}' && !before.is_some_and(|before| before.is_ascii());
+    if joins { c } else { visible(c) }
+}
+
+fn visible(c: char) -> char {
+    match c {
+        '\0'..='\x1f' => char::from_u32(0x2400 + u32::from(c)).unwrap_or('\u{fffd}'),
+        '\x7f' => '\u{2421}',
+        // Also the blank Hangul letters, which are valid in names, and the
+        // tags and variation selectors that can carry a whole hidden text;
+        // the last two selectors choose an emoji's look and stay.
+        '\u{80}'..='\u{9f}'
+        | '\u{ad}'
+        | '\u{34f}'
+        | '\u{61c}'
+        | '\u{115f}'
+        | '\u{1160}'
+        | '\u{180e}'
+        | '\u{200b}'..='\u{200f}'
+        | '\u{2028}'..='\u{202e}'
+        | '\u{2060}'..='\u{206f}'
+        | '\u{3164}'
+        | '\u{fe00}'..='\u{fe0d}'
+        | '\u{feff}'
+        | '\u{ffa0}'
+        | '\u{fff9}'..='\u{fffb}'
+        | '\u{e0000}'..='\u{e0fff}' => '\u{fffd}',
+        _ => c,
+    }
+}
+
 /// Characters that draw nothing or reorder what is drawn, so a person would
 /// not see all that a text holds. Joiners and variation selectors are part of
 /// emoji and scripts, and stay.

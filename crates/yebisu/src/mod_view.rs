@@ -416,5 +416,9 @@ mod field_tests;
 mod text_tests;
 
 #[cfg(test)]
+#[path = "mod_view/unseen_tests.rs"]
+mod unseen_tests;
+
+#[cfg(test)]
 #[path = "mod_view/bench_tests.rs"]
 mod bench_tests;

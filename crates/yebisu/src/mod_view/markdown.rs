@@ -4,13 +4,14 @@
 //! them. Nothing is loaded: an image is its words, a web address a link that
 //! opens only when the person asks for it.
 mod blocks;
-mod hidden;
+pub(super) mod hidden;
 mod html;
 mod inline;
 mod marks;
 mod rich;
 mod syntax;
 
+use crate::terminal_links;
 use std::sync::Arc;
 use yebisu_mod_wire::TextFormat;
 
@@ -278,6 +279,16 @@ impl Document {
 
 pub(crate) use marks::Mark;
 pub(crate) use syntax::Word;
+
+/// `value` when it is a web address. One with a sign in it is not the mod's.
+fn web_address(value: &str) -> Option<String> {
+    terminal_links::web_address(value).filter(|url| !url.contains(hidden::SIGN))
+}
+
+/// The web address `text` starts with, if any.
+fn web_token(text: &str) -> Option<&str> {
+    terminal_links::web_token(text).filter(|url| !url.contains(hidden::SIGN))
+}
 
 /// A document while it is read.
 struct Writer<'a> {

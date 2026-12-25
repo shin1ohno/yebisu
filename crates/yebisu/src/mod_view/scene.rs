@@ -29,7 +29,7 @@ pub(crate) use window::ModWindow;
 
 use super::{
     Error, Result, depth,
-    markdown::{Budget, Document},
+    markdown::{Budget, Document, hidden::shown},
     tables::{
         CONTENT, GROUP_HOVER, ON_CLICK, ON_HOVER, ON_KEY_DOWN, ON_SIZE_CHANGE, ON_TEXT_LAYOUT,
         OVERLAY_WINDOW, SCROLL_X, SCROLL_Y, SCROLLABLE, TRIGGER,
@@ -223,7 +223,7 @@ impl Reader<'_> {
             .transpose()?;
         let mut out = SceneNode {
             kind,
-            text: wire.text.clone(),
+            text: wire.text.as_deref().map(|text| shown(text).into_owned()),
             runs: Vec::new(),
             view: None,
             style: Style::default(),

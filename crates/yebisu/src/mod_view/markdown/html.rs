@@ -171,8 +171,9 @@ pub(super) fn markup(text: &str) -> Option<Markup<'_>> {
     }))
 }
 
-/// The character an entity at the start of `text` names, and its length.
-pub(super) fn entity(text: &str) -> Option<(char, usize)> {
+/// The character an entity at the start of `text`, after `before`, names, and
+/// its length. One that would not be seen stays as it was typed.
+pub(super) fn entity(text: &str, before: Option<char>) -> Option<(char, usize)> {
     let head = text.get(..text.floor_char_boundary(ENTITY))?;
     let (name, _) = head.strip_prefix('&')?.split_once(';')?;
     let c = match name {
@@ -193,7 +194,7 @@ pub(super) fn entity(text: &str) -> Option<(char, usize)> {
                 Some(hex) => u32::from_str_radix(hex, 16).ok()?,
                 None => number.parse().ok()?,
             };
-            char::from_u32(code).filter(|c| !super::hidden::hides(*c))?
+            char::from_u32(code).filter(|c| !super::hidden::hides(*c, before))?
         }
     };
     Some((c, name.len() + 2))
@@ -206,7 +207,7 @@ fn words(text: &str) -> String {
     while let Some(at) = rest.find('&') {
         let (before, after) = rest.split_at(at);
         words.push_str(before);
-        let (c, len) = entity(after).unwrap_or(('&', 1));
+        let (c, len) = entity(after, words.chars().next_back()).unwrap_or(('&', 1));
         words.push(c);
         rest = after.get(len..).unwrap_or_default();
     }
@@ -318,7 +319,7 @@ impl Page<'_, '_> {
             Style::Code
         } else if let Some(url) = tag
             .attribute("href")
-            .and_then(|url| crate::terminal_links::web_address(&url))
+            .and_then(|url| super::web_address(&url))
         {
             self.rich.links.push(url);
             Style::Link(self.rich.links.len() - 1)

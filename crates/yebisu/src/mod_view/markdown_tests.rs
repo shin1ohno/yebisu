@@ -366,10 +366,11 @@ fn nothing_in_the_text_hides_or_turns_what_is_read() {
     ];
     assert_eq!(texts(&read(source)), expected);
     assert_eq!(texts(&Document::plain("a\u{202e}b")), ["a\u{fffd}b"]);
-    // Joined emoji and right-to-left words stay as they are.
+    // Joined emoji and right-to-left words stay as they are; a mark that
+    // turns what is after it does not.
     assert_eq!(
         texts(&read("👩\u{200d}💻 שלום\u{200f}")),
-        ["👩\u{200d}💻 שלום\u{200f}"]
+        ["👩\u{200d}💻 שלום\u{fffd}"]
     );
 }
 
