@@ -270,13 +270,16 @@ pub(super) async fn enrol_watch(
             keys: body.keys,
             seal: body.seal,
         };
-        app.auth
+        let voucher = app
+            .auth
             .vouch(&session, &body.challenge, &body.signature, &watch)?;
         let watch = Claimant {
             name: device_name(&watch.name)?,
             ..watch
         };
-        let device = app.store(watch.into_device(Some(session.device))).await?;
+        let mut new = watch.into_device(Some(session.device));
+        new.voucher = Some(voucher);
+        let device = app.store(new).await?;
         json(
             &Versioned {
                 v: 1,

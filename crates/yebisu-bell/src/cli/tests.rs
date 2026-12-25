@@ -75,7 +75,8 @@ fn a_device_is_found_only_when_there_is_no_doubt() {
         device(0xbb, "iPhone", Reach::Ok),
         device(0xcc, "iPad", Reach::Ok),
     ];
-    let find = |wanted: &str| remote::find(&devices, wanted).ok();
+    let names = || devices.iter().map(|known| (known.device, &*known.name));
+    let find = |wanted: &str| remote::find(names(), wanted).ok();
     assert_eq!(find("iPad"), Some(devices[2].device));
     assert_eq!(find(&"bb".repeat(16)), Some(devices[1].device));
     assert_eq!(find(&"BB".repeat(16)), Some(devices[1].device));
@@ -106,6 +107,9 @@ fn status() -> Status {
         devices: vec![device(1, "iPhone", Reach::Ok)],
         open: 1,
         agents: Counts::default(),
+        links: Vec::new(),
+        hub: None,
+        unaccepted: Vec::new(),
     }
 }
 
@@ -153,6 +157,7 @@ fn the_test_question_ends_with_the_times_of_every_device() {
         ..Trace::default()
     };
     let told = Told {
+        hub: None,
         question: QuestionId::from_bytes([1; 16]),
         answered: Some(Answered {
             device: DeviceId::from_bytes([1; 16]),

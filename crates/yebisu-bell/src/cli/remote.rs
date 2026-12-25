@@ -12,7 +12,8 @@ use crate::{
 use serde::Serialize;
 use yebisu_bell_core::id::DeviceId;
 
-const ODD: Error = Error::Unsupported("the running yebisu-bell gave an unexpected answer");
+pub(super) const ODD: Error =
+    Error::Unsupported("the running yebisu-bell gave an unexpected answer");
 
 /// Sends a request that has one reply.
 fn ask(state: &StateDir, request: &Request) -> Result<Reply> {
@@ -22,12 +23,19 @@ fn ask(state: &StateDir, request: &Request) -> Result<Reply> {
 fn listed(state: &StateDir) -> Result<Vec<DeviceStatus>> {
     match ask(state, &Request::Devices)? {
         Reply::Devices { devices } => Ok(devices),
+        Reply::HubDevices { .. } => Err(Error::Refused(
+            "this host is a satellite; run this command on its hub",
+        )),
         _ => Err(ODD),
     }
 }
 
 pub(super) fn devices(state: &StateDir, out: &Out) -> Result<bool> {
-    let devices = listed(state)?;
+    let devices = match ask(state, &Request::Devices)? {
+        Reply::Devices { devices } => devices,
+        Reply::HubDevices { devices } => return super::link::hub_devices(&devices, out),
+        _ => return Err(ODD),
+    };
     if !out.json(&devices)? {
         out.text(&print::devices(&devices))?;
     }
@@ -35,7 +43,9 @@ pub(super) fn devices(state: &StateDir, out: &Out) -> Result<bool> {
 }
 
 pub(super) fn revoke(state: &StateDir, wanted: &str, out: &Out) -> Result<bool> {
-    let device = find(&listed(state)?, wanted)?;
+    let listed = listed(state)?;
+    let names = listed.iter().map(|known| (known.device, &*known.name));
+    let device = find(names, wanted)?;
     let reply = ask(state, &Request::Revoke { device })?;
     let Reply::Revoked { devices } = &reply else {
         return Err(ODD);
@@ -54,15 +64,18 @@ pub(super) fn revoke(state: &StateDir, wanted: &str, out: &Out) -> Result<bool> 
 
 /// The device with this identifier, or else the only one of this name. Revoking
 /// the wrong one leaves the lost one in force, so nothing is guessed.
-pub(super) fn find(devices: &[DeviceStatus], wanted: &str) -> Result<DeviceId> {
+pub(super) fn find<'a>(
+    devices: impl Iterator<Item = (DeviceId, &'a str)> + Clone,
+    wanted: &str,
+) -> Result<DeviceId> {
     if let Ok(device) = DeviceId::parse(&wanted.to_ascii_lowercase())
-        && devices.iter().any(|known| known.device == device)
+        && devices.clone().any(|(known, _)| known == device)
     {
         return Ok(device);
     }
-    let mut named = devices.iter().filter(|known| known.name == wanted);
+    let mut named = devices.filter(|(_, name)| *name == wanted);
     match (named.next(), named.next()) {
-        (Some(only), None) => Ok(only.device),
+        (Some((only, _)), None) => Ok(only),
         (None, _) => Err(Error::NotFound(
             "device; `yebisu-bell devices` lists identifiers and names",
         )),

@@ -7,8 +7,10 @@
 //!
 //! - [`reader`]: every line back, damage included;
 //! - [`recover`]: what an earlier run left open;
+//! - `copies`: the lines that a satellite's hub writes down too;
 //! - `writer`: the thread, the files and the repair of a torn end.
 
+mod copies;
 pub mod reader;
 pub mod recover;
 mod writer;
@@ -24,8 +26,9 @@ use std::{
 use tokio::sync::{mpsc, oneshot};
 use yebisu_bell_core::{id::Epoch, record::Event};
 
+pub use copies::Copies;
 pub use reader::{Damage, Fault, Item, Reader, contents, read};
-pub use recover::{Decided, Recovered};
+pub use recover::{Copied, Decided, Recovered};
 
 /// The directory inside the state directory.
 const FOLDER: &str = "record";
@@ -47,6 +50,7 @@ pub struct RecordHandle {
     epoch: Epoch,
     queue: mpsc::Sender<Append>,
     failing: Arc<AtomicBool>,
+    copies: Copies,
 }
 
 impl RecordHandle {
@@ -58,8 +62,14 @@ impl RecordHandle {
             epoch,
             queue,
             failing: Arc::default(),
+            copies: Copies::default(),
         };
         (handle, appends)
+    }
+
+    /// The lines for this host's hub.
+    pub(crate) fn copies(&self) -> &Copies {
+        &self.copies
     }
 
     /// The run that every line of this handle belongs to.
@@ -113,9 +123,10 @@ pub fn open(
     let folder = state.directory(FOLDER)?;
     let (writer, recovered) = writer::Writer::open(folder, clock, epoch)?;
     let (handle, appends) = RecordHandle::new(epoch);
+    let copies = handle.copies.clone();
     thread::Builder::new()
         .name("bell-record".to_owned())
-        .spawn(move || writer.run(appends))
+        .spawn(move || writer.run(appends, &copies))
         .map_err(paths::failed("start the writer of", state.path()))?;
     Ok((handle, recovered))
 }

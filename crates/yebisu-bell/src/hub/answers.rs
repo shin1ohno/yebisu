@@ -69,8 +69,8 @@ enum Stage {
 
 #[derive(Debug)]
 struct Known {
-    /// SHA-256 of the signed bytes.
-    content: [u8; 32],
+    /// SHA-256 of the signed bytes; `None` when only the record knows of it.
+    content: Option<[u8; 32]>,
     stage: Stage,
 }
 
@@ -105,7 +105,9 @@ impl Presses {
     ) -> Result<Step> {
         let before = match self.known.get(&press) {
             None => Reached::Nothing,
-            Some(known) if known.content != content => return Ok(Step::Told(Outcome::Malformed)),
+            Some(known) if known.content.is_some_and(|known| known != content) => {
+                return Ok(Step::Told(Outcome::Malformed));
+            }
             Some(known) => match &known.stage {
                 Stage::UnderWay(ended) => return Ok(Step::Wait(ended.clone())),
                 Stage::Over(Reached::Decided(outcome)) => return Ok(Step::Told(*outcome)),
@@ -122,6 +124,7 @@ impl Presses {
         }
         let (told, ended) = watch::channel(None);
         let stage = Stage::UnderWay(ended);
+        let content = Some(content);
         self.known.insert(press, Known { content, stage });
         Ok(Step::Go { before, told })
     }
@@ -147,7 +150,19 @@ impl Presses {
         // What this run has seen itself is newer than the record of another one.
         if let Entry::Vacant(free) = self.known.entry(press) {
             let stage = Stage::Over(Reached::Decided(outcome));
+            let content = Some(content);
             free.insert(Known { content, stage });
+            self.keep(press);
+        }
+    }
+
+    fn remember_left(&mut self, press: Press) {
+        if let Entry::Vacant(free) = self.known.entry(press) {
+            let stage = Stage::Over(Reached::Host);
+            free.insert(Known {
+                content: None,
+                stage,
+            });
             self.keep(press);
         }
     }
@@ -320,6 +335,16 @@ impl Hub {
         let mut presses = lock(&self.0.presses);
         for decided in known {
             presses.remember(decided);
+        }
+    }
+
+    /// Tells the hub which presses an earlier run had received and not seen
+    /// decided, oldest first. They may have reached their host just before that
+    /// run ended, so while the host is away nobody can say that they failed.
+    pub fn remember_undecided(&self, known: impl IntoIterator<Item = (DeviceId, RequestId)>) {
+        let mut presses = lock(&self.0.presses);
+        for press in known {
+            presses.remember_left(press);
         }
     }
 }

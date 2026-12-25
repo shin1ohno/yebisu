@@ -13,15 +13,16 @@
 pub mod client;
 mod server;
 
-pub(crate) use server::Socket;
+pub(crate) use server::{Side, Socket};
 
 use crate::{
     apns::Reply as Apple,
+    link::{HubDevice, Linked},
     serve::{DeviceStatus, Status, Told},
 };
 use serde::{Deserialize, Serialize};
 use yebisu_bell_core::{
-    id::{DeviceId, QuestionId},
+    id::{DeviceId, HostId, QuestionId},
     record::PushStatus,
 };
 
@@ -47,6 +48,24 @@ pub enum Request {
     },
     AskTest,
     ApnsCheck,
+    /// Opens a join code. It ends with the connection.
+    LinkNew,
+    /// The hosts that joined this hub.
+    Links,
+    /// On the hub: takes a linked host out.
+    Unlink {
+        host: HostId,
+    },
+    /// On a satellite: joins the hub of this code.
+    Join {
+        code: String,
+    },
+    /// On a satellite: forgets the hub.
+    Leave,
+    /// On a satellite: the answers of this device count from now on.
+    Accept {
+        device: DeviceId,
+    },
 }
 
 /// What the person types while a device waits to be paired.
@@ -90,6 +109,30 @@ pub enum Reply {
     },
     TestOver(Told),
     Apns(Checked),
+    /// Another host may join with this code.
+    JoinCode {
+        code: String,
+        lifetime_ms: u64,
+    },
+    /// It did.
+    Linked {
+        host: HostId,
+        name: String,
+    },
+    Links {
+        links: Vec<Linked>,
+    },
+    Unlinked {},
+    /// This host has a hub now. The answers of these devices count here.
+    Joined {
+        hub: String,
+        devices: Vec<HubDevice>,
+    },
+    /// The devices of the hub, on a satellite.
+    HubDevices {
+        devices: Vec<HubDevice>,
+    },
+    Accepted {},
     /// Nothing was done, or not all of it; the text is for the person.
     Failed {
         error: String,

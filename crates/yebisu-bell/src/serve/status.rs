@@ -4,7 +4,9 @@
 use super::{Program, Reach, Refused};
 use crate::{
     apns::{Host, Sender},
+    config::Config,
     devices::DeviceKind,
+    link::{HubDevice, HubLink, Linked},
 };
 use serde::{Deserialize, Serialize};
 use yebisu_bell_core::{
@@ -18,6 +20,8 @@ use yebisu_bell_core::{
 pub enum PushKey {
     /// There is no `apns/config.json`: only an opened app shows questions.
     Missing,
+    /// This is a satellite; its hub has the key.
+    AtHub,
     /// The reason names the file or the field, never its content.
     Unusable { reason: String },
     Loaded {
@@ -77,6 +81,15 @@ pub struct Status {
     /// Open questions on all hosts.
     pub open: usize,
     pub agents: Counts,
+    /// On a hub: the hosts that joined it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub links: Vec<Linked>,
+    /// On a satellite: how it stands with its hub.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hub: Option<HubLink>,
+    /// On a satellite: devices of the hub whose answers do not count here.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unaccepted: Vec<HubDevice>,
 }
 
 impl Program {
@@ -111,26 +124,53 @@ impl Program {
             started_ms: self.started_ms,
             now_ms: self.clock.wall_ms(),
             addresses: self.server.addresses().borrow().to_vec(),
-            without_effect: self
-                .config
-                .policy
-                .without_effect()
-                .into_iter()
-                .map(str::to_owned)
-                .collect(),
+            without_effect: without_effect(&self.config),
             record_failing: self.record.failing(),
             push_key: self.key.clone(),
             push_refused: self.health.refused(),
             devices: self.listed(),
             open: state.cards.len(),
             agents: counts.fold(Counts::default(), Counts::plus),
+            links: self.linked(),
+            hub: None,
+            unaccepted: Vec::new(),
         }
     }
+
+    /// The hosts that joined this hub, by name.
+    pub(crate) fn linked(&self) -> Vec<Linked> {
+        let state = self.hub.state().borrow().clone();
+        let connected = |host| {
+            let mut hosts = state.hosts.iter();
+            hosts.any(|known| known.host == host && known.reachable)
+        };
+        let mut links: Vec<Linked> = self
+            .book
+            .list()
+            .into_iter()
+            .map(|satellite| Linked {
+                connected: connected(satellite.host),
+                satellite,
+            })
+            .collect();
+        links.sort_by(|a, b| a.satellite.name.cmp(&b.satellite.name));
+        links
+    }
+}
+
+/// The keys of the policy that this version reads and does not follow.
+pub(super) fn without_effect(config: &Config) -> Vec<String> {
+    let keys = config.policy.without_effect().into_iter();
+    keys.map(str::to_owned).collect()
 }
 
 impl Status {
     /// Whether questions reach a closed app and answers their agents.
     pub fn healthy(&self) -> bool {
-        !self.record_failing && matches!(self.push_key, PushKey::Loaded { .. })
+        let reaches = match &self.hub {
+            Some(hub) => matches!(hub, HubLink::Connected { .. }),
+            None => matches!(self.push_key, PushKey::Loaded { .. }),
+        };
+        !self.record_failing && reaches
     }
 }

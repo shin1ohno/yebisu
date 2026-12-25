@@ -470,23 +470,25 @@ for each press. It writes both for a press on one of its own questions, too, whe
 
 ## Hub and satellites
 
-- A satellite opens a WebSocket at `GET /v1/link` over the pinned TLS of [bell-api.md](bell-api.md). The hub sends a
-  nonce that it accepts once, and the satellite signs it with its identity key. The hub checks that the key hashes to
-  the host identifier and that the owner has approved this host.
+- A satellite dials `GET /v1/link` over the pinned TLS of [bell-api.md](bell-api.md); the messages are in
+  [bell-link.md](bell-link.md). The hub sends a nonce that it accepts once, and the satellite signs it with its identity
+  key. The hub checks that the key hashes to the host identifier and that the owner has approved this host.
 - The satellite repeats every check of an answer against the public keys of the devices. It got them when the owner
-  approved the link, and it hears of a revocation at once.
+  approved the link, and it hears of a revocation at once, or before the next answer if it was away. The hub alone
+  cannot give a device a right there: one that is paired later must be accepted on the satellite, or be the watch of an
+  accepted phone.
 - After every connect the satellite sends a snapshot: its name, epoch, open cards and agents. It replaces everything the
   hub knew; a question that is missing from it ended as `withdrawn`. Then follow the events `asked` (card and `source`),
-  `closed` (question, reason, the press that closed it and whether that press was `started`), `resumed` and `agents` (the complete list), in order and
-  counted. A gap closes the link, and it starts again with a snapshot.
+  `closed` (question, reason, the press that closed it and whether that press was `started`), `resumed` and `agents` (the
+  complete list), in order and counted. A gap closes the link, and it starts again with a snapshot. The lines for the
+  hub's record travel beside them.
 - A host speaks for itself only. A card with another `host`, a card that breaks a rule, or a question number of another
   host ends the link.
 - Envelopes are passed on unopened. `host_unreachable` is reported only when the envelope certainly did not leave. When
-  the link breaks after that, the device gets 504 `undecided`; its next copy asks the satellite again.
+  the link breaks after that, the hub asks the satellite once more over a new connection while the person still waits;
+  without one the result is `unknown`.
 - While a link is down, its host is shown with `reachable: false` and its questions stay visible. Nothing is queued: an
   answer that cannot be decided now is refused now. When the owner unlinks a host, its questions end as `withdrawn`.
-- Not fixed in this version: the framing of the messages, the join code, the approval, and how a satellite comes to
-  trust a device that is paired later.
 
 ## Limits
 

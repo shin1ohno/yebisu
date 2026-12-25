@@ -1,7 +1,7 @@
 //! The only writer of the record: one thread, one open file.
 
 use super::{
-    Append,
+    Append, Copies,
     reader::{self, Item},
     recover::{Recovered, Recovery},
 };
@@ -57,12 +57,25 @@ impl Writer {
                 Item::Line(line) => {
                     last = last.max(line.seq);
                     damaged_end = false;
-                    recovery.take(&line.event);
+                    recovery.take(&line);
                 }
                 Item::Damaged(_) => damaged_end = true,
             }
         }
         let unended = lines.is_unended();
+        // A run that lasts for months began in an older file.
+        for name in names[..newest].iter().rev() {
+            if recovery.knows_home() {
+                break;
+            }
+            for item in reader::Reader::over(&folder, vec![name.clone()]) {
+                if let Item::Line(line) = item?
+                    && let Event::Start { host, .. } = line.event
+                {
+                    recovery.home(host);
+                }
+            }
+        }
         let mut files = Files {
             folder,
             current: None,
@@ -90,7 +103,7 @@ impl Writer {
         Ok((writer, recovery.finish()))
     }
 
-    pub(super) fn run(mut self, mut appends: mpsc::Receiver<Append>) {
+    pub(super) fn run(mut self, mut appends: mpsc::Receiver<Append>, copies: &Copies) {
         while let Some(first) = appends.blocking_recv() {
             let mut last = first.last;
             let mut together = vec![first];
@@ -101,7 +114,7 @@ impl Writer {
                 last = next.last;
                 together.push(next);
             }
-            self.write(together);
+            self.write(together, copies);
             if last {
                 return;
             }
@@ -109,16 +122,20 @@ impl Writer {
     }
 
     /// Writes what waits with one sync, and tells every caller the result.
-    fn write(&mut self, together: Vec<Append>) {
+    fn write(&mut self, together: Vec<Append>, copies: &Copies) {
         let mut bytes = Vec::new();
         let mut last = self.last;
         let mut waiting = Vec::with_capacity(together.len());
+        let mut written = Vec::new();
         let (at_ms, mono_ms) = (self.clock.wall_ms(), self.clock.mono_ms());
         for append in together {
             match self.encode(&append.events, last, at_ms, mono_ms) {
                 Ok(lines) => {
                     bytes.extend_from_slice(&lines);
+                    let numbers = last.saturating_add(1)..;
                     last = last.saturating_add(count(&append.events));
+                    let line = |(seq, event)| self.line(seq, event, at_ms, mono_ms);
+                    written.extend(numbers.zip(append.events).map(line));
                     waiting.push(append.done);
                 }
                 Err(error) => {
@@ -129,6 +146,9 @@ impl Writer {
         let result = self.files.append(&bytes, month(at_ms));
         if result.is_ok() {
             self.last = last;
+            // Before anybody goes on, so a hub hears of a question's line first
+            // and only then of the question.
+            copies.written(written);
         }
         for done in waiting {
             let _ = done.send(match &result {
@@ -146,17 +166,21 @@ impl Writer {
         Ok(())
     }
 
+    fn line(&self, seq: u64, event: Event, at_ms: u64, mono_ms: u64) -> Line {
+        Line {
+            seq,
+            at_ms,
+            mono_ms,
+            epoch: self.epoch,
+            event,
+        }
+    }
+
     fn encode(&self, events: &[Event], last: u64, at_ms: u64, mono_ms: u64) -> Result<Vec<u8>> {
         let mut bytes = Vec::with_capacity(events.len() * 256);
         for (seq, event) in (last.saturating_add(1)..).zip(events) {
             let start = bytes.len();
-            let line = Line {
-                seq,
-                at_ms,
-                mono_ms,
-                epoch: self.epoch,
-                event: event.clone(),
-            };
+            let line = self.line(seq, event.clone(), at_ms, mono_ms);
             serde_json::to_writer(&mut bytes, &line).map_err(|_| yebisu_bell_core::Error::Json)?;
             bytes.push(b'\n');
             // The reader refuses longer lines, so writing one would lose it.

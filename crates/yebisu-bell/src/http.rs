@@ -27,6 +27,7 @@ mod terminal;
 pub use listener::Peer;
 pub use network::Network;
 pub use places::Place;
+pub(crate) use reply::Refusal;
 
 use crate::{
     Error, Result,

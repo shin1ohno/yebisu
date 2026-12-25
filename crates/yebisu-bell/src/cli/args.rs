@@ -13,7 +13,12 @@ yebisu-bell - answer waiting agents from the iPhone, the iPad and the Apple Watc
   devices                     list the paired devices
   revoke DEVICE               remove one; DEVICE is an identifier or a name
   link new                    let another host join this hub
+  links                       list the hosts that joined this hub
+  unlink HOST                 take one out; HOST is an identifier or a name
   join CODE                   connect this host to a hub
+  devices accept DEVICE       on a joined host: a device that was paired after it
+                              joined may answer here, too
+  unlink                      on a joined host: forget the hub
   apns check                  ask Apple whether the push key is accepted
   ask-test                    send a harmless question through the whole path
   status                      health of the running program
@@ -56,7 +61,10 @@ pub enum Command {
     Devices,
     Revoke { device: String },
     LinkNew,
+    Links,
+    Unlink { host: Option<String> },
     Join { code: String },
+    Accept { device: String },
     ApnsCheck,
     AskTest,
     Status,
@@ -125,6 +133,17 @@ pub fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Line, Wron
         },
         ["revoke"] => return Err("revoke needs a device; `yebisu-bell devices` lists them".into()),
         ["link", "new"] => Command::LinkNew,
+        ["links"] => Command::Links,
+        ["unlink"] => Command::Unlink { host: None },
+        ["unlink", host] => Command::Unlink {
+            host: Some((*host).to_owned()),
+        },
+        ["devices", "accept", device] => Command::Accept {
+            device: (*device).to_owned(),
+        },
+        ["devices", "accept"] => {
+            return Err("accept needs a device; `yebisu-bell devices` lists them".into());
+        }
         ["join", code] => Command::Join {
             code: (*code).to_owned(),
         },

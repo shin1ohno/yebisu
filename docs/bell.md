@@ -88,7 +88,9 @@ Question text is sealed to each device's key before it leaves the hub for Apple.
 | Dangerous call that no rule recognises | rules raise the need for what they know and for what they cannot read | they help against slips and are no security boundary; a script file is not opened |
 | A key pressed at the terminal just after a device answered | nothing: it reaches the agent's next question, as it does without yebisu-bell whenever a question changes under a person's hands | glance at the terminal before typing when a phone may have answered |
 | Another program of the same user on a host | nothing: it can already type into every terminal of that user | use a separate user for agents you do not trust |
-| Compromised hub | satellites check each signature themselves | it can hide questions, and see their text |
+| Compromised hub | satellites check each signature themselves, against the devices the owner accepted on that host; it cannot add one, bring a revoked one back, or type into their terminals | it can hide questions, see their text and terminals, hold back a genuine answer and deliver it later while the question is still open, and keep quiet about a revoked device; `yebisu-bell unlink` on the satellite ends all of it |
+| Compromised satellite | it speaks for itself only | it can show made-up questions of its own, and it sees the public keys of the devices |
+| Somebody sees a join code | it works once, for ten minutes, and `link new` names who used it | whoever is faster joins as a host; `yebisu-bell unlink HOST` |
 
 ## Operating it
 
@@ -104,6 +106,8 @@ Files, in `$YEBISU_BELL_STATE`, else `$XDG_STATE_HOME/yebisu-bell`, else
 | `identity.key` | this origin's P-256 key; its public half is the host identifier |
 | `tls/` | the hub's own certificate authority and certificates |
 | `devices.json` | paired devices: public keys, push tokens, times |
+| `links.json` | the hosts that joined this hub |
+| `link.json` | on a satellite: its hub, and the devices it accepts |
 | `apns/AuthKey.p8` | the owner's push key, only on the hub |
 | `apns/config.json` | `{"key_id":"ABC1234567","team_id":"ABC1234567","topic":"com.shin1ohno.yebisu.phone"}` |
 | `record/*.jsonl` | the host record; never question text |
@@ -151,12 +155,40 @@ the sandbox. What they cannot read counts as risky, too.
 | `yebisu-bell hooks install`, `uninstall`, `status` | the entries in Claude Code's user settings |
 | `yebisu-bell pair` | show the QR code, then take the six digits that the device shows |
 | `yebisu-bell devices`, `revoke DEVICE` | list, remove |
-| `yebisu-bell link new`, `join CODE` | connect another host to the hub |
+| `yebisu-bell link new`, `links`, `unlink HOST` | on the hub: let another host join, list, take out |
+| `yebisu-bell join CODE`, `unlink` | on the other host: join the hub, forget it |
+| `yebisu-bell devices accept DEVICE` | on a joined host: a device that was paired after it joined may answer here too |
 | `yebisu-bell apns check` | ask Apple whether the key, team and topic are accepted |
 | `yebisu-bell ask-test` | a harmless question through the whole path; the report leaves it out |
 | `yebisu-bell status`, `report [--since DATE] [--json]` | health; the one-by-one comparison |
 
 Every command that prints for people has `--json` for programs.
+
+### Another host
+
+1. On the hub: `yebisu-bell link new`. It shows a command with a code and waits.
+2. On the other host: run that command. It names the devices that may answer for
+   this host from now on; if one is not yours, run `yebisu-bell unlink`. Without a `config.toml` it also writes
+   `role = "satellite"`.
+3. There: `yebisu-bell service install` and `yebisu-bell hooks install`, then
+   `yebisu-bell ask-test`.
+
+A satellite dials the hub and listens nowhere. It needs no push key and no
+pairing. When a device is paired later, run `yebisu-bell devices accept` on each satellite;
+the watch of an accepted phone needs nothing, and neither does the first device of
+a hub that had none.
+
+On macOS a launch agent may need "Local Network" in the privacy settings before
+it can dial an address of the LAN. This was not tried yet.
+
+The app shows a satellite's terminals and does not type into them. Only the hub
+sees who is typing, so whoever has the hub could run anything here. To allow it
+all the same, add this to the satellite's `config.toml`:
+
+```toml
+[link]
+typing = true
+```
 
 ## What proves it
 

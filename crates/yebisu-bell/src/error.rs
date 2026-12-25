@@ -45,6 +45,9 @@ pub enum Error {
     /// The Codex app server of this user cannot be used.
     #[error(transparent)]
     Codex(#[from] crate::source::codex::Error),
+    /// The link to another host, or what that host said.
+    #[error(transparent)]
+    Link(#[from] crate::link::Error),
     /// Git could not tell what changed.
     #[error(transparent)]
     Changes(#[from] crate::changes::Error),

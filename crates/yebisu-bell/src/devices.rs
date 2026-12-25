@@ -57,6 +57,19 @@ impl DeviceKind {
     }
 }
 
+/// How a phone vouched for its watch. The hub keeps it, so a satellite can see
+/// for itself that a phone it trusts wanted this watch.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Voucher {
+    /// The hub's challenge, base64url.
+    pub nonce: String,
+    /// The watch's name as it was signed.
+    pub name: String,
+    pub seal: PublicKey,
+    /// Of the phone's presence key.
+    pub signature: String,
+}
+
 /// A device somebody approved, before the store gives it an identifier.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NewDevice {
@@ -67,6 +80,7 @@ pub struct NewDevice {
     pub seal: PublicKey,
     /// The phone that vouched for it; `None` when it was approved at the hub.
     pub enrolled_by: Option<DeviceId>,
+    pub voucher: Option<Voucher>,
 }
 
 impl NewDevice {
@@ -101,6 +115,8 @@ pub struct Device {
     /// whoever held the phone may have enrolled a watch of their own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub enrolled_by: Option<DeviceId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voucher: Option<Voucher>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -388,6 +404,7 @@ fn enter(
         // the device no longer has.
         push: None,
         enrolled_by: new.enrolled_by,
+        voucher: new.voucher.clone(),
     };
     match devices.iter_mut().find(|known| known.device == device) {
         Some(known) => Some(std::mem::replace(known, fresh)),

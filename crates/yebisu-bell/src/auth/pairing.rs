@@ -38,6 +38,7 @@ impl Claimant {
             keys: self.keys,
             seal: self.seal,
             enrolled_by,
+            voucher: None,
         }
     }
 }
