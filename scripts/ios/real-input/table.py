@@ -35,6 +35,9 @@ def got_of(result):
     if result["verdict"] in ("blocked", "missing"):
         return "; ".join(result["problems"])
     words = [f"{name}: {received.shown(items)}" for name, items in result["arrived"].items() if items]
+    if any(problem.endswith("show it right") for problem in result["problems"]):
+        words[-1] += " (a line editor would show it right)"
+    words += [problem for problem in result["problems"] if problem.startswith("the shortcut")]
     words += [f"{look['field']} shows {'no field' if look['shows'] is None else look['shows'] or 'nothing'}"
               for look in result["fields"]]
     return "; ".join(words) or "nothing anywhere"

@@ -25,6 +25,12 @@ class ReceivedTest(unittest.TestCase):
                 ([b"\xe3\x81"], ["\\xe3\\x81"])):
             self.assertEqual(received.items_of(pieces), wanted)
 
+    def test_deletes_are_carried_out_as_a_line_editor_does(self):
+        delete = {"key": "delete"}
+        self.assertEqual(received.settled(["ㅎ", delete, "하", delete, "한ㄱ", delete, "글", {"key": "return"}]),
+                         ["한글", {"key": "return"}])
+        self.assertEqual(received.settled([delete, "a", delete, delete, "b"]), [delete, delete, "b"])
+
     def test_a_line_for_the_table(self):
         self.assertEqual(received.shown(["に", {"key": "return"}, {"paste": "a"}]), "に⟨return⟩⟨paste a⟩")
         self.assertEqual(received.joined(["a", "", "b", {"key": "up"}, "c"]), ["ab", {"key": "up"}, "c"])
