@@ -11,13 +11,16 @@ mod attach_tests;
 pub(crate) mod clipboard;
 #[cfg(target_os = "ios")]
 mod dial;
+#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
 mod discovery;
-#[cfg(test)]
-use discovery::DISCOVER;
+#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+mod discovery_feed;
 #[cfg(all(target_os = "ios", not(test)))]
 use discovery::start_discovery;
 #[cfg(target_os = "ios")]
 pub(crate) use discovery::{probe_running_spaces, probe_spaces};
+#[cfg(all(test, not(target_os = "ios")))]
+mod discovery_links_tests;
 #[cfg(test)]
 mod discovery_tests;
 mod doc_recent;
@@ -89,6 +92,8 @@ mod leftover_space_tests;
 #[cfg(all(test, unix))]
 mod live_core_tests;
 pub(crate) mod liveness;
+#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+mod mismatch;
 mod named_close;
 #[cfg(all(test, unix))]
 mod named_close_live_tests;
@@ -120,6 +125,8 @@ mod regression_tests;
 #[cfg(any(target_os = "ios", test))]
 pub(crate) mod remote;
 pub(crate) mod remote_core;
+#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+pub(crate) mod remote_env;
 pub(crate) mod resume;
 mod running;
 pub(crate) mod running_only;
@@ -867,7 +874,9 @@ pub(crate) fn remote_scripts() -> Vec<(&'static str, String)> {
         address: "t1".into(),
     };
     vec![
-        ("discovery", DISCOVER.to_owned()),
+        ("discovery", discovery::script(false)),
+        ("Herdr 2 path", remote_core::path_script()),
+        ("discovery feed", discovery::script(true)),
         ("Herdr 2 check", remote_core::installed_script()),
         ("Herdr 1 check", HERDR1_CHECK.to_owned()),
         (
@@ -935,7 +944,8 @@ pub(crate) const CORE_CHANGED: &str = "herdr2_core_changed";
 /// The diagnostics code of a Herdr 2 link that ended with `error`.
 fn ended_code(dialed: bool, error: &crate::Error) -> &'static str {
     match error {
-        crate::Error::Core(sheprd_core_client::Error::Compat(_)) => "herdr2_incompatible",
+        crate::Error::Core(sheprd_core_client::Error::Compat(_))
+        | crate::Error::CoreMismatch(_) => "herdr2_incompatible",
         crate::Error::CoreStart(_) => "herdr2_start_failed",
         _ if !dialed => "herdr2_dial_failed",
         crate::Error::CoreChanged => CORE_CHANGED,

@@ -81,3 +81,72 @@ fn a_damaged_list_leaves_the_demo_open() {
     let _ = fs::remove_dir_all(root);
     assert!(opened.is_ok(), "{opened:?}");
 }
+
+fn save_hosts(root: &Path, targets: &[&str]) {
+    let body = json!({"version": 1, "targets": targets, "selected": targets[0], "names": {}});
+    let made = fs::create_dir_all(root)
+        .and_then(|()| fs::write(root.join("yebisu-hosts.json"), body.to_string()));
+    assert!(made.is_ok(), "{made:?}");
+}
+
+/// The person's own tap repairs a damaged list, and no other host is opened
+/// up by it: what the list held is not known.
+#[test]
+fn issue_2076_a_tap_repairs_a_damaged_list_and_keeps_every_other_host_on() {
+    let root = container("repaired");
+    let on = |host: &str| choice(&root, host);
+    let (yes, no) = (
+        Choice {
+            on: true,
+            damaged: false,
+        },
+        Choice {
+            on: false,
+            damaged: false,
+        },
+    );
+    for wanted in [false, true] {
+        save_hosts(&root, &[HOST, "me@one", "me@two"]);
+        assert!(fs::write(root.join(FILE), "{\"ver").is_ok());
+        assert_eq!(
+            on(HOST),
+            Choice {
+                on: true,
+                damaged: true
+            }
+        );
+        assert!(choose(&root, HOST, wanted).is_ok());
+        assert_eq!(on(HOST), if wanted { yes } else { no });
+        assert_eq!([on("me@one"), on("me@two")], [yes, yes]);
+        let aside = fs::read_to_string(root.join(DAMAGED));
+        assert_eq!(aside.ok().as_deref(), Some("{\"ver"));
+    }
+    // Which hosts to keep on is not known: nothing is replaced.
+    assert!(fs::write(root.join(FILE), "{").is_ok());
+    assert!(fs::write(root.join("yebisu-hosts.json"), "{").is_ok());
+    assert!(choose(&root, HOST, false).is_err());
+    assert_eq!(
+        fs::read_to_string(root.join(FILE)).ok().as_deref(),
+        Some("{")
+    );
+    // Neither is a list that is there but cannot be read.
+    save_hosts(&root, &[HOST]);
+    let unreadable =
+        fs::remove_file(root.join(FILE)).and_then(|()| fs::create_dir(root.join(FILE)));
+    assert!(unreadable.is_ok(), "{unreadable:?}");
+    assert!(choose(&root, HOST, false).is_err());
+    assert!(is_on(&root, HOST));
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn issue_2076_the_refusal_says_where_the_choice_is() {
+    let refused = Error::SpaceNotRunning {
+        space: "default".into(),
+        host: HOST.into(),
+    };
+    let text = refused.to_string();
+    for part in ["Start it there", "Reconnect", LABEL, "in Edit host"] {
+        assert!(text.contains(part), "{part}: {text}");
+    }
+}

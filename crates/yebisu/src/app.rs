@@ -109,6 +109,7 @@ pub(crate) struct Smoke {
     pub(crate) launch: crate::launch_restore::LaunchRestore,
     /// Links other apps ask yebisu to open (`deep_link.rs`).
     pub(crate) deep_links: crate::deep_link::DeepLinks,
+    pub(crate) paste_notice: Option<crate::paste_notice::PasteNotice>,
     /// Whether ended Herdr 2 links are dialed again on their own.
     pub(crate) redial: crate::core_redial::Policy,
     /// `follow_lifecycle`; ends with the view.
@@ -300,6 +301,7 @@ impl Smoke {
             history_qa: None,
             launch: Default::default(),
             deep_links: Default::default(),
+            paste_notice: None,
             redial: Default::default(),
             _lifecycle_events: None,
         }
@@ -390,6 +392,7 @@ impl Render for Smoke {
             .size_full()
             .child(rendered)
             .child(self.render_notification(window, cx))
+            .children(self.render_paste_notice(window, cx))
             .children(self.render_palette(window, cx))
             .children(self.render_hosts_sheet(window, cx))
             .children(self.render_forward_sheet(window, cx))
@@ -728,6 +731,7 @@ fn open_main_window(cx: &mut App) {
             this.start_settings(cx);
             this.query_notification_permission();
             this.read_first_run(cx);
+            this.read_hidden_spaces(cx);
             this.start_job(crate::setup::Job::Load, cx);
             #[cfg(target_abi = "sim")]
             this.start_launch_restore(cx);

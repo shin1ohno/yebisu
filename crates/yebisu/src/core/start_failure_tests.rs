@@ -133,3 +133,43 @@ fn an_end_without_a_reason_keeps_the_clients_error() {
     let stopped = Some(TunnelExit::Ssh(Failure::Cancelled));
     assert_eq!(text(stopped, false, &[]), lost);
 }
+
+/// The desktop app said "not installed" for a core that was there but could
+/// not be reached, and hid the core's own advice.
+#[test]
+fn issue_623_a_core_that_refuses_is_not_called_missing() {
+    let missing = text(remote(Some(127), b""), false, &[]);
+    assert!(missing.contains("install Herdr 2"), "{missing}");
+    let hint = "stop it with hc server stop in an elevated terminal";
+    let refused = text(
+        remote(Some(1), format!("{hint}\r\n").as_bytes()),
+        false,
+        &[],
+    );
+    assert!(refused.ends_with(hint), "{refused}");
+    for wrong in ["install", "found", "lost"] {
+        assert!(!refused.contains(wrong), "{wrong}: {refused}");
+    }
+    for text in [missing, refused] {
+        assert_eq!(offline_reason(&text), OfflineReason::HerdrNotRunning);
+    }
+}
+
+#[test]
+fn issue_126_the_hosts_reason_for_not_starting_is_shown() {
+    let reason = "cannot start core: systemd-run: unrecognized option '--same-dir'";
+    let shown = text(
+        remote(Some(1), format!("{reason}\n\u{1b}[31m").as_bytes()),
+        false,
+        &[],
+    );
+    assert!(
+        shown.contains("herdr-core on the host") && shown.ends_with(reason),
+        "{shown}"
+    );
+    assert!(!shown.chars().any(char::is_control), "{shown:?}");
+    let long = text(remote(Some(1), &[b'x'; 4096]), false, &[]);
+    assert!(long.chars().count() <= 300, "{long}");
+    let silent = text(remote(Some(1), b""), false, &[]);
+    assert!(silent.ends_with("(exit 1)"), "{silent}");
+}

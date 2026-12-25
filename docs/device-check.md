@@ -1275,6 +1275,10 @@ reports for a trackpad with a hardware keyboard.
 | CF3 | With a host whose login shell is fish or nushell: open its Herdr 2 space, open New space, and start a link over EternalTerminal | Herdr 2 is offered, its spaces are listed, and the link starts | Pending |
 | CF4 | In a pane run `while :; do date; sleep 1; done`; lock the iPad for 60 s and unlock | The clock moves within 1 s and a typed key echoes, without a relaunch | Pending |
 | CF5 | The same pane on an external monitor under Stage Manager: turn the monitor off and on | As CF4 | Pending |
+| CF6 | Add a host three times: with a name that does not exist, with a port nothing listens on, and with an address that is off | The notice names the name lookup, the port that accepts nothing, and the port that did not answer | Pending |
+| CF7 | On a Linux host with no Herdr 2 server running and `PATH="$HOME/.local/bin:$PATH"` in `~/.profile` only: open a new Herdr 2 space, then run `env` in a new tab | `~/.local/bin` is in `PATH`; no `SSH_CONNECTION`, `SSH_CLIENT`, `SSH_TTY` or `CLAUDE_CODE_*` is there; the other variables are those of a space opened with the earlier build | Pending |
+| CF8 | Keep two Herdr 2 spaces of one host open for 5 minutes; on the host count the sign-ins in the sshd log and create a space from another client | One sign-in per link and one for discovery, not one every 5 s; the new space comes to the sidebar within 6 s | Pending |
+| CF9 | Connect to a host whose herdr-core is older than 0.1.13 and was installed with Nix or Homebrew | The status names the version and the package manager, not `hc update`; the sidebar says "Version mismatch" | Pending |
 
 ## Known limit: stretched window on the iPad mini (A20 Pro) with a beta iPadOS
 
@@ -1377,9 +1381,72 @@ the lookup on iPadOS needs a real device.
 |---|---|---|---|
 | PC1 | Forward port 3389 of a Windows host with Windows App installed and tap the forward's row | Windows App opens a connection to `127.0.0.1`; the status line names an RDP app. Without Windows App nothing opens and the line still says so | Pending |
 | PC2 | Restore the iPad's backup onto another iPad and open Hosts | "This iPad's key is new" names the saved hosts beside the key line; a host leaves the text once it accepts the key | Pending |
-| PC3 | Edit a host, turn on "Connect only to a running Herdr 2", stop herdr-core there and tap Reconnect | The status says the space is not running; no `herdr-core` process appears on the host. Started by hand, Reconnect connects | Pending |
+| PC3 | Edit a host, turn on "Connect only to a running Herdr 2", stop herdr-core there and tap Reconnect | The status says the space is not running; no `herdr-core` process appears on the host. Started by hand, Reconnect connects; the status also names the switch in Edit host | Pending |
 | PC4 | Add a Linux or Mac host without any Herdr | The notice is followed by text that names the host, `~/.local/bin` and the installer command to run there yourself; no button installs anything | Pending |
 | PC5 | On a host whose core has a `--via` machine with a plain shell, connect | `machine/t…` has a row under the host and in Search; a tap opens it in that host's session | Pending |
-| PC6 | Connected to a host with Tailscale and added machines, open Add host and tap "Ask … for machines" | Machines and their state are listed; an SSH row only fills the Host field, a `--via` row opens a shell on it | Pending |
+| PC6 | Connected to a host with Tailscale and added machines, open Add host and tap "Ask … for machines" | Machines and their state are listed; an SSH row only fills the Host field, a `--via` row opens a shell on it. While it asks, the button is Cancel and ends it at once; then each host has a line with its result | Pending |
 | PC7 | On a Herdr 2 host with telnet, type `telnet <address> <port>` in the palette and press Return | A tab runs telnet on the host. Without telnet on the host the status says it was not found | Pending |
 | PC8 | Turn Remote Login off on a Mac in the tailnet and add it by its MagicDNS name | The notice names System Settings > General > Sharing | Pending |
+
+## A launch after a crash (herdr-app#1683, #2123, physical iPad)
+
+A mark in the state directory stays from launch until the app has run 30 s
+with the same connections or was left. Return: Automatic, a terminal open.
+iPadOS tells the app that it is inactive, in the background or that its window
+closed, and gives it time to take the mark away; it says nothing when it ends
+the app later. Host tests send those phases; only an iPad shows that they come
+in time and what a real swipe, update or memory kill does.
+
+| # | Do | Expect |
+|---|---|---|
+| G1 | Open yebisu and, within 30 s and with yebisu in front, end the process from Xcode or Instruments; open it again | Nothing is dialed. The terminal area shows the host and `The last launch did not finish · tap Reconnect`; Hosts and Settings open |
+| G2 | Tap Reconnect, wait 40 s, end the process the same way, open yebisu again | It connects by itself |
+| G3 | Open yebisu and force quit it from the app switcher within 10 s; open it again. On a Mac, quit with Command-Q instead | It connects by itself |
+| G4 | After G1, with nothing tapped, force quit yebisu from the app switcher and open it again | It connects by itself |
+| G5 | Open yebisu, go to the Home Screen at once (within 1 s), force quit; also: install an update while it is in the background; also: open yebisu, then heavy apps until iPadOS ends it. Open it again each time | It connects by itself each time |
+
+## Which hosts answer (App Store review 12581314086, physical iPad)
+
+| # | Do | Expect |
+|---|---|---|
+| R1 | Save one host that is on and one that is off; tap Hosts | `Checking…`, then `Reachable` with a green dot and, after the connect timeout, `No answer`; no terminal opens and the hosts' logs show no sign-in |
+| R2 | Return: Tap reconnect, force quit, open yebisu with no terminal | The list that opens by itself asks nobody; close it and tap Hosts, and it asks |
+| R3 | Save a host behind a jump; tap Hosts with no connection, then again with the jump connected | First its row says nothing and the jump's log shows no sign-in; then it says `Reachable` or `No answer` |
+
+## Hide a space of an unreachable host (herdr-app#497, physical iPad)
+
+| # | Do | Expect |
+|---|---|---|
+| H1 | Turn a Herdr 2 host off, long-press one of its space rows and tap Hide on this iPad | Only that row leaves the sidebar and the rail |
+| H2 | Turn the host on, reconnect, force quit and open yebisu again | The row stays away; the space still runs on the computer and in the official app |
+| H3 | Long-press the host row and tap Show hidden spaces | The row is back |
+
+## The host list on a second iPad (App Store review 10988304163, two iPads)
+
+| # | Do | Expect |
+|---|---|---|
+| L1 | iPad A: Hosts, Copy list. iPad B with the same Apple Account, Handoff on: Hosts, Paste list | iPadOS may ask to allow the paste; the hosts appear with their names and SSH options, and the status says how many |
+| L2 | iPad B: Open on one of them | It is refused with `Check the host key`; that opens Edit host, and Scan shows the fingerprint to compare |
+| L3 | Copy any other text and tap Paste list | `The clipboard has no yebisu host list.` or `No host was added: …`; the list is unchanged |
+| L4 | iPad A has one computer under two addresses, both with `-o HostKeyAlias=studio`; move the list to an iPad without hosts and Scan one | Both came. Above Trust key: `This key will also be trusted for` the other. After Trust key both open |
+
+## Paste files copied in Files (App Store review 9918424168, herdr-app#810, #629, physical iPad)
+
+What Files puts on the clipboard cannot be tested on a host: check the name
+and every type below. Use a Herdr 2 terminal at a shell prompt.
+
+| # | Do | Expect |
+|---|---|---|
+| P1 | In Files, touch and hold a small PDF, Copy; in yebisu, Paste | `Sending files`, then the path of the file on the host at the prompt, spaces escaped, no Return. The host file is identical and has the PDF's name (`pasted-file.pdf` when iPadOS does not give the name) |
+| P2 | The same with a `.txt`, a `.zip`, a file with a Japanese name and one that is only in iCloud | As P1; the app stays responsive while iCloud fetches the file |
+| P3 | The same with a 100 MB video | A notice over the terminal says `Paste refused: … is too large; 2 MiB at most` for 8 seconds, also in a narrow window; nothing is typed |
+| P4 | Copy text, a picture and a link in Safari, and paste each | As before: the text, the picture's path; a link that has no text is refused, with the notice |
+| P5 | Select three files in Files, Copy, and paste | Three paths in the order of Files, one space between them |
+| P6 | Copy a file that is only in iCloud, turn Airplane Mode on, connect the host over a USB or LAN link that stays up, and paste | `… is not downloaded, or is no file`; nothing is sent |
+
+## Machines of a connected host's SSH config (herdr-app#586, physical iPad)
+
+| # | Do | Expect |
+|---|---|---|
+| C1 | On a connected host write `Include config.d/*` first in `~/.ssh/config`, a `Host` there and one in the main file; in Add host tap Look on a saved host… and the host | Both are listed with `SSH config` and the address; `Host *` is not |
+| C2 | Tap a machine whose config has `ProxyJump` to a saved host | Host and SSH options are filled and the host key is read to compare; nothing is trusted |

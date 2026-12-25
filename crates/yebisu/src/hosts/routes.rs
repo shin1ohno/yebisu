@@ -42,6 +42,12 @@ pub(crate) fn pin_name(saved: &SavedHosts, target: &str) -> Result<PinName> {
     }
 }
 
+/// Whether two targets are the same host and port, whatever the account.
+pub(crate) fn same_address(a: &str, b: &str) -> bool {
+    matches!((Target::parse(a), Target::parse(b)),
+        (Ok(a), Ok(b)) if a.host == b.host && a.port == b.port)
+}
+
 fn alias<'a>(saved: &'a SavedHosts, target: &str) -> Option<&'a PinName> {
     saved
         .ssh_options

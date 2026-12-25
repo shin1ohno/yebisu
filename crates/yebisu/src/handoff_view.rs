@@ -115,6 +115,7 @@ impl Smoke {
             || self.terminal.input.holds_back()
         {
             self.terminal.live.status = "Paste refused: preparation busy or frame pending".into();
+            self.refuse_paste("Paste refused: the one before is not finished", cx);
             self.handoff.refused_tail = self.handoff.preparing;
             cx.notify();
             return;
@@ -231,6 +232,7 @@ impl Smoke {
                         }
                     }
                     Err(e) => {
+                        this.refuse_paste(&e.to_string(), cx);
                         this.handoff.cancel();
                         this.terminal.live.status = e.to_string();
                     }

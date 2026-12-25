@@ -57,6 +57,7 @@ struct Recorder {
     calls: RefCell<Vec<Call>>,
     direct: Direct,
     routed: Routed,
+    stage: Option<Stage>,
 }
 
 impl Scanner for Recorder {
@@ -71,6 +72,10 @@ impl Scanner for Recorder {
         self.calls.borrow_mut().push(Call::Routed(spec.clone()));
         (self.routed)()
     }
+
+    fn stage(&self, _: &str) -> Option<Stage> {
+        self.stage
+    }
 }
 
 fn recorder(direct: Direct, routed: Routed) -> Recorder {
@@ -78,6 +83,7 @@ fn recorder(direct: Direct, routed: Routed) -> Recorder {
         calls: RefCell::new(Vec::new()),
         direct,
         routed,
+        stage: None,
     }
 }
 
@@ -269,6 +275,29 @@ fn review_12381026352_a_host_not_reached_is_not_called_untrusted() -> Row {
     let error = direct_error(DIRECT, || Ok(HostKeyScan::Refused(SshFailure::HostKey)))?;
     check(
         matches!(error, Error::UntrustedHost),
+        "a refused key is not an untrusted host",
+    )
+}
+
+/// A key exchange that never ends is the scan's "unreachable" too: the text
+/// says how far the connection came, and never speaks of a key.
+#[test]
+fn issue_1405_a_stalled_key_exchange_is_named_and_is_no_key_mismatch() -> Row {
+    let mut scanner = recorder(UNREACHED, || Err(ScanStop::RouteUnknown));
+    scanner.stage = Some(Stage::Negotiation);
+    let Err(error) = gate(&saved()?, DIRECT, &scanner) else {
+        return Err("the check passed".into());
+    };
+    let text = error.to_string();
+    check(matches!(error, Error::Ssh(_)), &text)?;
+    check(
+        text.contains("did not answer in time") && text.contains("SSH negotiation"),
+        &text,
+    )?;
+    check(offline_reason(&text) == OfflineReason::NoAnswer, &text)?;
+    let changed = direct_error(DIRECT, || Ok(HostKeyScan::Refused(SshFailure::HostKey)))?;
+    check(
+        matches!(changed, Error::UntrustedHost),
         "a refused key is not an untrusted host",
     )
 }

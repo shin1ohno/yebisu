@@ -176,6 +176,7 @@ pub(crate) struct ShellState {
     pub(crate) hosts_sheet: hosts_sheet::HostsSheetState,
     pub(crate) single_pane: single_pane::SinglePaneState,
     pub(crate) herdr2: herdr2_frame::Herdr2State,
+    pub(crate) hidden_spaces: herdr2_frame::hidden::HiddenSpaces,
     pub(crate) fit: fit::FitState,
     pub(crate) search: search::SearchState,
     pub(crate) rename: rename::RenameState,

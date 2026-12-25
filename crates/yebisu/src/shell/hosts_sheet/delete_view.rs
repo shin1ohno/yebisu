@@ -92,7 +92,14 @@ impl Smoke {
                     .flex()
                     .items_center()
                     .gap(px(metric::INLINE_GAP))
-                    .child(div().flex_1().min_w_0().overflow_hidden().child(label))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .child(label)
+                            .children(self.host_state_line(index, host)),
+                    )
                     .child(open)
                     .child(edit)
                     .children(

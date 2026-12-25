@@ -22,7 +22,9 @@ mod escape;
 mod field_paint;
 mod field_selection;
 pub(crate) mod first_run;
+pub(crate) mod host_state;
 mod host_suggestions;
+mod host_transfer;
 mod install_guide;
 mod job_focus;
 mod jump_lines_view;
@@ -110,11 +112,14 @@ pub(crate) struct HostsSheetState {
     pub(crate) delete: Option<delete::DeleteConfirm>,
     /// Each Hosts row's sideways scroll (a left swipe shows its Delete).
     pub(crate) swipes: delete::Swipes,
+    /// Which saved hosts answer.
+    pub(crate) states: host_state::HostStates,
 }
 
 impl HostsSheetState {
     pub(crate) fn open_list(&mut self) {
         self.list_open = true;
+        self.states.opened();
     }
 
     pub(crate) fn open_add(&mut self, mode: SheetMode, host: &str) {
@@ -133,6 +138,7 @@ impl HostsSheetState {
 
     pub(crate) fn close(&mut self) {
         self.list_open = false;
+        self.states.closed();
         self.add = None;
         self.delete = None;
         self.swipes.close_all();
@@ -257,6 +263,7 @@ impl HostsSheetState {
             Err(error) => {
                 let reason = error.to_string();
                 if session.signing_in {
+                    session.key_refused = matches!(error, crate::Error::UntrustedHost);
                     self.pending_open = session.finish_sign_in(Err(reason));
                 } else if session.flow.scanning && session.flow.step == AddHostStep::Trust {
                     session.finish_trust(Err(reason));
@@ -273,6 +280,7 @@ impl Smoke {
     /// Footer Hosts: open the host list. `true` means handled.
     pub(crate) fn open_hosts(&mut self, cx: &mut Context<Self>) -> bool {
         self.shell.hosts_sheet.open_list();
+        self.shell.hosts_sheet.states.tapped();
         self.shell.hosts_sheet.over_terminal = self.terminal.open;
         self.hosts_sheet_takes_input();
         cx.notify();

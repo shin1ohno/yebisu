@@ -7,7 +7,11 @@
 //! suggestion. An SSH suggestion is text for the Host field, scanned and
 //! compared like typed text. A machine reached by a command (`--via`) or by
 //! Herdr's own network is no SSH host: it opens through the host that knows it.
-use crate::{Result, core::remote_core, host_text::excerpt};
+use crate::{
+    Result,
+    core::{remote_core, remote_env},
+    host_text::excerpt,
+};
 use herdr_ssh::Target;
 use serde_json::Value;
 use std::net::Ipv4Addr;
@@ -49,13 +53,14 @@ pub(crate) enum Reach {
 
 /// The script for `/bin/sh`: Herdr's machines when a Herdr 2 `session` of the
 /// host is connected (its server runs, so none is started; the caller checks that
-/// again for a host that takes only a running one), then Tailscale's.
+/// again for a host that takes only a running one), then Tailscale's. In the login
+/// shell's environment, as the connection's own command (`core/remote_env.rs`).
 pub(crate) fn script(session: Option<&str>) -> Result<String> {
     let machines = session
         .map(|session| remote_core::machines_script(session, MACHINES_LIMIT))
         .transpose()?
         .unwrap_or_default();
-    Ok(format!(
+    Ok(remote_env::prepare(&format!(
         r#"printf '\000{MACHINES}\000'
 {machines}printf '\000{TAILNET}\000'
 for path in "$(command -v tailscale 2>/dev/null || :)" /usr/local/bin/tailscale /opt/homebrew/bin/tailscale /Applications/Tailscale.app/Contents/MacOS/Tailscale; do
@@ -65,7 +70,7 @@ for path in "$(command -v tailscale 2>/dev/null || :)" /usr/local/bin/tailscale 
 done
 printf '\000{END}\000'
 "#
-    ))
+    )))
 }
 
 /// What the script printed, without the machines among `saved`. A part that is

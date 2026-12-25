@@ -225,6 +225,29 @@ fn issue_796_escape_leaves_a_job_and_a_composition_alone(cx: &mut TestAppContext
     cx.simulate_keystrokes("escape");
     assert!(visible(cx), "closed over a composition");
     view.update(cx, |this, _| this.setup_input.marked = None);
+    // The Name field has its own composition.
+    draw(cx);
+    let name = cx
+        .debug_bounds("host-name-field")
+        .unwrap_or_else(|| panic!("no Name field"));
+    cx.simulate_click(name.center(), gpui::Modifiers::default());
+    let compose = |cx: &mut VisualTestContext, text: &str| {
+        cx.update(|window, cx| {
+            view.update(cx, |this, cx| {
+                let sheet = &this.shell.hosts_sheet;
+                let field = sheet.name.clone().unwrap_or_else(|| panic!("no field"));
+                field.update(cx, |field, cx| {
+                    gpui::EntityInputHandler::replace_and_mark_text_in_range(
+                        field, None, text, None, window, cx,
+                    );
+                });
+            });
+        });
+    };
+    compose(cx, "か");
+    cx.simulate_keystrokes("escape");
+    assert!(visible(cx), "closed over a composition in Name");
+    compose(cx, "");
     cx.simulate_keystrokes("escape");
     assert!(!visible(cx));
 }

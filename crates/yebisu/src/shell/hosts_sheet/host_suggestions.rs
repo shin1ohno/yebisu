@@ -15,6 +15,10 @@ use crate::{
     terminal_view::TerminalView,
 };
 use gpui::{AnyElement, Context, Role, div, prelude::*, px, rgb};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 use yebisu_parity::machines::{self, Address, SshTarget};
 
 const NOTE: &str =
@@ -38,46 +42,70 @@ struct Row {
 }
 
 #[cfg(test)]
-pub(super) type Runner = dyn Fn(&str, &str) -> crate::Result<Vec<u8>> + Send + Sync;
+pub(super) type Runner =
+    dyn Fn(&str, &str, &Arc<AtomicBool>) -> crate::Result<Vec<u8>> + Send + Sync;
 
 #[derive(Default)]
 pub(super) struct Asked {
-    busy: bool,
-    /// The answer: the rows, and the hosts that did not answer.
+    /// The stop flag of the ask that runs.
+    running: Option<Arc<AtomicBool>>,
+    /// The answer: the rows, and one line per host with its result.
     answer: Option<(Vec<Row>, Vec<String>)>,
-    /// Bumped with each sheet, so a late reply of an earlier one is dropped.
+    /// Bumped with each sheet and each Cancel, so a late reply is dropped.
     epoch: u64,
+    /// How long a test's answer is on its way.
     #[cfg(test)]
-    pub(super) runner: Option<std::sync::Arc<Runner>>,
+    pub(super) delay: std::time::Duration,
+    #[cfg(test)]
+    pub(super) runner: Option<Arc<Runner>>,
 }
 
 impl std::fmt::Debug for Asked {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Asked")
-            .field("busy", &self.busy)
+            .field("running", &self.running)
             .field("answer", &self.answer)
             .finish_non_exhaustive()
     }
 }
 
 impl Asked {
+    /// Ends the ask that runs, if any, and forgets its answer.
     pub(super) fn reset(&mut self) {
-        self.busy = false;
+        if let Some(stop) = self.running.take() {
+            stop.store(true, Ordering::Relaxed);
+        }
         self.answer = None;
         self.epoch = self.epoch.wrapping_add(1);
     }
 }
 
+/// One host's result in a few words.
+fn result_line(host: &str, running: bool, machines: Option<usize>) -> String {
+    let count = match machines {
+        None => return format!("{host}: no answer"),
+        Some(0) => "no machines".to_owned(),
+        Some(1) => "1 machine".to_owned(),
+        Some(count) => format!("{count} machines"),
+    };
+    match (running, machines) {
+        (true, _) => format!("{host}: {count}"),
+        (false, Some(0)) => format!("{host}: Herdr 2 is not running"),
+        (false, _) => format!("{host}: Herdr 2 is not running, {count}"),
+    }
+}
+
 #[cfg(target_os = "ios")]
-fn run(host: &str, script: &str) -> crate::Result<Vec<u8>> {
-    let timeout = std::time::Duration::from_secs(8);
-    crate::core::remote::run_ssh_command(host, script, timeout, suggestions::OUTPUT_LIMIT, || false)
+fn run(host: &str, script: &str, stop: &Arc<AtomicBool>) -> crate::Result<Vec<u8>> {
+    let timeout = crate::core::remote_env::with_shell(std::time::Duration::from_secs(8));
+    let stopped = || stop.load(Ordering::Relaxed);
+    crate::core::remote::run_ssh_command(host, script, timeout, suggestions::OUTPUT_LIMIT, stopped)
         .map(|(_, output)| output)
         .map_err(|error| crate::Error::Ssh(error.to_string()))
 }
 
 #[cfg(not(target_os = "ios"))]
-fn run(host: &str, _: &str) -> crate::Result<Vec<u8>> {
+fn run(host: &str, _: &str, _: &Arc<AtomicBool>) -> crate::Result<Vec<u8>> {
     Err(crate::Error::Ssh(format!("no SSH here: {host}")))
 }
 
@@ -114,29 +142,47 @@ impl Smoke {
     fn ask_hosts(&mut self, cx: &mut Context<Self>) {
         let askers = self.connected_askers();
         let asked = &mut self.shell.hosts_sheet.suggestions;
-        if asked.busy || askers.is_empty() {
+        if asked.running.is_some() || askers.is_empty() {
             return;
         }
-        asked.busy = true;
+        let stop = Arc::new(AtomicBool::new(false));
+        asked.running = Some(stop.clone());
         asked.answer = None;
         let epoch = asked.epoch;
         #[cfg(test)]
         let runner = asked.runner.clone();
+        #[cfg(test)]
+        let late = cx.background_executor().timer(asked.delay);
         let work = cx.background_executor().spawn(async move {
-            let ask = |asker: &Asker| {
+            // Whether the host's Herdr 2 runs, and what it printed.
+            let ask = |asker: &Asker| -> (bool, crate::Result<Vec<u8>>) {
                 // `hc` may start a server that stopped under its connection:
                 // a host that takes only a running one is checked first, and
                 // else asked for its tailnet alone (herdr-app#2076).
-                let running = |session: &&str| running_only::admit(&asker.host, session).is_ok();
-                let script = suggestions::script(asker.session.as_deref().filter(running))?;
-                #[cfg(test)]
-                if let Some(runner) = &runner {
-                    return runner(&asker.host, &script);
+                let mut session = asker.session.as_deref();
+                match session.map_or(Ok(()), |name| running_only::admit(&asker.host, name)) {
+                    Ok(()) => {}
+                    Err(crate::Error::SpaceNotRunning { .. }) => session = None,
+                    Err(error) => return (true, Err(error)),
                 }
-                run(&asker.host, &script)
+                let running = session.is_some() || asker.session.is_none();
+                let output = suggestions::script(session).and_then(|script| {
+                    #[cfg(test)]
+                    if let Some(runner) = &runner {
+                        return runner(&asker.host, &script, &stop);
+                    }
+                    run(&asker.host, &script, &stop)
+                });
+                (running, output)
             };
-            let answers = askers.into_iter().map(|asker| (ask(&asker), asker));
-            answers.collect::<Vec<_>>()
+            let answers = askers
+                .into_iter()
+                .take_while(|_| !stop.load(Ordering::Relaxed))
+                .map(|asker| (ask(&asker), asker))
+                .collect::<Vec<_>>();
+            #[cfg(test)]
+            late.await;
+            answers
         });
         cx.spawn(async move |weak, cx| {
             let answers = work.await;
@@ -145,13 +191,15 @@ impl Smoke {
                     return;
                 }
                 let mut rows: Vec<Row> = Vec::new();
-                let mut silent = Vec::new();
-                for (answer, asker) in answers {
-                    let Ok(output) = answer else {
-                        silent.push(this.setup.host_name(&asker.host).display().to_owned());
-                        continue;
-                    };
-                    for found in suggestions::parse(&output, &this.setup.hosts) {
+                let mut results = Vec::new();
+                for ((running, answer), asker) in answers {
+                    let found = answer
+                        .ok()
+                        .map(|output| suggestions::parse(&output, &this.setup.hosts));
+                    let host = this.setup.host_name(&asker.host);
+                    let count = found.as_ref().map(Vec::len);
+                    results.push(result_line(host.display(), running, count));
+                    for found in found.into_iter().flatten() {
                         // Two hosts of one tailnet list the same machines.
                         let known = matches!(found.reach, Reach::Ssh(_))
                             && rows.iter().any(|row| row.found.reach == found.reach);
@@ -162,8 +210,8 @@ impl Smoke {
                     }
                 }
                 let asked = &mut this.shell.hosts_sheet.suggestions;
-                asked.busy = false;
-                asked.answer = Some((rows, silent));
+                asked.running = None;
+                asked.answer = Some((rows, results));
                 cx.notify();
             });
         })
@@ -241,34 +289,37 @@ impl Smoke {
             .map(|asker| self.setup.host_name(&asker.host).display().to_owned())
             .collect::<Vec<_>>()
             .join(", ");
-        let label = if asked.busy {
-            format!("Asking {names}\u{2026}")
+        let running = asked.running.is_some();
+        let (label, note) = if running {
+            ("Cancel".to_owned(), format!("Asking {names}\u{2026}"))
         } else {
-            format!("Ask {names} for machines")
+            (format!("Ask {names} for machines"), NOTE.to_owned())
         };
-        let idle = !asked.busy && !askers.is_empty() && self.nearby_editable();
+        let enabled = running || (!askers.is_empty() && self.nearby_editable());
         let mut block = div()
             .flex()
             .flex_col()
             .gap(px(metric::INLINE_GAP))
             .child(
-                button("host-suggestions-ask", label, idle, false).on_click(cx.listener(
+                button("host-suggestions-ask", label, enabled, false).on_click(cx.listener(
                     move |this, _, _, cx| {
-                        if this.nearby_editable() {
+                        if running {
+                            this.shell.hosts_sheet.suggestions.reset();
+                            cx.notify();
+                        } else if this.nearby_editable() {
                             this.ask_hosts(cx);
                         }
                     },
                 )),
             )
-            .child(div().text_color(rgb(color::MUTED)).child(NOTE));
-        if let Some((rows, silent)) = &asked.answer {
-            if !silent.is_empty() {
-                let text = format!("{} did not answer.", silent.join(", "));
-                block = block.child(div().text_color(rgb(color::MUTED)).child(text));
-            }
-            if rows.is_empty() {
-                block = block.child("No other machine was found.");
-            }
+            .child(div().text_color(rgb(color::MUTED)).child(note));
+        if let Some((rows, results)) = &asked.answer {
+            block = block.children(results.iter().enumerate().map(|(index, line)| {
+                div()
+                    .debug_selector(move || format!("host-suggestions-result-{index}"))
+                    .text_color(rgb(color::MUTED))
+                    .child(line.clone())
+            }));
             let list = rows.iter().enumerate();
             block = block.children(list.map(|(index, row)| self.suggestion_row(index, row, cx)));
         }

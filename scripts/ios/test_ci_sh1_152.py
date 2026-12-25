@@ -477,6 +477,8 @@ class PathFilterTests(unittest.TestCase):
         names, dirs = menu_names_and_dirs()
         self.assertIn("settings_view", names)
         self.assertIn("handoff_clipboard", names)
+        # The menu's Paste asks for a copied file first.
+        self.assertIn("clipboard_file", names)
         self.assertIn("core", dirs)
         for name in names:
             with self.subTest(name=name):

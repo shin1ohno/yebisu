@@ -289,3 +289,26 @@ fn a_look_reads_a_config_as_a_paste_does() {
     let bad: Vec<_> = cases.iter().filter_map(|(n, c)| differs(n, c)).collect();
     assert!(bad.is_empty(), "\n{}", bad.join("\n"));
 }
+
+#[test]
+fn issue_586_a_wildcard_include_is_followed_whatever_slash_the_path_has() {
+    for (name, include) in [
+        ("slash", "config.d/*"),
+        ("backslash", "config.d\\*"),
+        ("home", "~/.ssh/config.d/?0-*"),
+        ("home-backslash", "~\\.ssh\\config.d\\*"),
+    ] {
+        let home = Home::new(&format!("include-{name}"));
+        // Each file includes itself too, which ends.
+        let config = format!("Include {include} config\nHost direct-box\n");
+        home.write(".ssh/config", &config);
+        let a = format!("Include {include}\nHost included-box\n");
+        home.write(".ssh/config.d/10-a", &a);
+        home.write(".ssh/config.d/20-b", "Host *.corp\n  User corp\n");
+        home.write(".ssh/config.d/.40-d", "Host dot\n");
+        home.write(".ssh/config.d/deep/30-c", "Host deep\n");
+        let found = answered("me@studio.example", "studio", &home.look());
+        let names: Vec<_> = found.candidates.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, ["included-box", "direct-box"], "{include}");
+    }
+}

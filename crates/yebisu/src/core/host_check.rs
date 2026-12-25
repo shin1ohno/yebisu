@@ -3,6 +3,8 @@
 //! connection starts it from (`remote_core.rs`).
 #[cfg(any(target_os = "ios", test))]
 use super::remote_core;
+#[cfg(target_os = "ios")]
+use super::remote_env;
 use crate::{Error, Result, host_text::excerpt};
 
 /// What the check's exit code and output say: installed or not, or why it
@@ -61,7 +63,7 @@ pub(crate) fn found(host: &str) -> Result<Found> {
 #[cfg(target_os = "ios")]
 fn check(host: &str, script: &str) -> Result<bool> {
     use crate::shell::hosts_sheet::{connect_error, stored_chain};
-    let timeout = std::time::Duration::from_secs(3);
+    let timeout = remote_env::with_shell(std::time::Duration::from_secs(3));
     let (exit, output) = super::remote::run_ssh_command(host, script, timeout, 16_384, || false)
         .map_err(|error| connect_error(error, &stored_chain(host), host))?;
     outcome(exit.code(), &output)

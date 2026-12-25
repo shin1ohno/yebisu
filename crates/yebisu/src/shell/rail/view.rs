@@ -108,6 +108,7 @@ impl Smoke {
                         host.spaces
                             .iter()
                             .enumerate()
+                            .filter(|(_, space)| !self.shell.hidden_spaces.hides(name, &space.id))
                             .map(|(index, space)| RailSpace {
                                 workspace_id: space.id.clone(),
                                 number: index + 1,

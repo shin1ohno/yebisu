@@ -425,6 +425,8 @@ impl Smoke {
                 }
                 ListRow::Space(space) => {
                     !self.shell.sidebar.host_collapsed(&space.host)
+                        && !(space.kind == HerdrKind::Herdr2
+                            && self.shell.hidden_spaces.hides(&space.host, &space.entry.id))
                         && filter::matches(query, &format!("{} {}", space.entry.name, space.host))
                 }
                 ListRow::Machine(terminal) => {

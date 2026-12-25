@@ -22,8 +22,8 @@ pub(crate) struct Upload {
 
 /// The text of the paste.
 pub(crate) enum Render {
-    /// The path of the one file.
-    Path,
+    /// The path of each file, with a space between.
+    Paths,
     /// A message of the compose sheet, with a path for each photo.
     Message(Template),
 }
@@ -33,7 +33,15 @@ impl Upload {
     pub fn image(png: Vec<u8>) -> Self {
         Self {
             files: vec![("paste.png".into(), Arc::new(png))],
-            render: Render::Path,
+            render: Render::Paths,
+        }
+    }
+
+    /// Copied files under their own names, whose paths are the whole paste.
+    pub fn files(files: impl Iterator<Item = (String, Vec<u8>)>) -> Self {
+        Self {
+            files: files.map(|(name, bytes)| (name, Arc::new(bytes))).collect(),
+            render: Render::Paths,
         }
     }
 }
@@ -44,7 +52,7 @@ impl Render {
     /// arrives late. A message was sent on purpose and goes on.
     fn takes(&self, now: &Destination, then: &Destination) -> bool {
         match self {
-            Self::Path => now == then,
+            Self::Paths => now == then,
             Self::Message(_) => {
                 now.generation == then.generation
                     && now.boot == then.boot
@@ -61,9 +69,13 @@ impl Render {
             )
         };
         match (self, paths) {
-            (Self::Path, [path]) => paste_path::escape(path)
+            (Self::Paths, []) => Err(unsafe_path()),
+            (Self::Paths, paths) => paths
+                .iter()
+                .map(|path| paste_path::escape(path))
+                .collect::<Result<Vec<_>, _>>()
+                .map(|paths| paths.join(" "))
                 .map_err(|text| PasteError::new(SendFailure::BadAnswer, text)),
-            (Self::Path, _) => Err(unsafe_path()),
             (Self::Message(template), paths) => template.render(paths).map_err(|_| unsafe_path()),
         }
     }

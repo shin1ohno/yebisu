@@ -116,7 +116,8 @@ def config():
             if argument in seen or files >= MAX_FILES:
                 continue
             seen.add(argument)
-            pattern = os.path.join(folder, os.path.expanduser(argument))
+            # A config from Windows writes `config.d\*`; there `/` works as well.
+            pattern = os.path.join(folder, os.path.expanduser(argument.replace("\\", "/")))
             texts = [read(path) for path in sorted(glob.glob(pattern))[:MAX_FILES]]
             texts = [text for text in texts if text is not None]
             files += len(texts)
@@ -158,8 +159,10 @@ def tailscale():
 
 def machines():
     """The list of the running `default` herdr-core, if it has one."""
+    # Windows has no user numbers.
+    user = os.getuid() if hasattr(os, "getuid") else 0
     state = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.join(home, ".local/state"), "herdr-core")
-    runtime = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}", "herdr-core")
+    runtime = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{user}", "herdr-core")
     places = [os.path.join(runtime, "default.sock"), os.path.join(state, "default", "default.sock")]
     for place in places:
         try:

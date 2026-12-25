@@ -123,6 +123,10 @@ mod mock_commands;
 mod review_r5_tests;
 
 #[cfg(any(target_os = "ios", test))]
+mod clipboard_file;
+#[cfg(any(target_os = "ios", test))]
+mod core_file_paste;
+#[cfg(any(target_os = "ios", test))]
 mod core_paste_view;
 #[cfg(any(target_os = "ios", test))]
 mod handoff;
@@ -132,6 +136,8 @@ mod handoff_clipboard;
 mod handoff_ticket;
 #[cfg(any(target_os = "ios", test))]
 mod handoff_view;
+#[cfg(any(target_os = "ios", test))]
+mod paste_notice;
 
 #[cfg(all(target_os = "ios", target_abi = "sim"))]
 mod handoff_qa;
