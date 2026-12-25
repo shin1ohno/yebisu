@@ -196,7 +196,7 @@ fn drop_relisted_of(hosts: &mut [HostEntry], processes: &Processes, own: &[OwnAg
 
 /// The same for all terminals: search finds one of a connected host there,
 /// and not a second time among the ones another host relists.
-fn drop_relisted_terminals(hosts: &mut [HostEntry], processes: &Processes) {
+pub(super) fn drop_relisted_terminals(hosts: &mut [HostEntry], processes: &Processes) {
     let own = hosts
         .iter()
         .flat_map(|host| {
