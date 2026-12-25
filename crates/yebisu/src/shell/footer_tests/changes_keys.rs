@@ -58,6 +58,17 @@ fn the_changes_view_sends_the_terminal_nothing(cx: &mut TestAppContext) {
     view.update(cx, |this, _| {
         assert_eq!(this.key_owner(), KeyOwner::Terminal)
     });
+    // Under load the peer's next frame may still be on its way; until then the
+    // terminal has no destination and takes no key.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !view.update(cx, |this, cx| {
+        this.poll_terminal(cx);
+        this.refresh_terminal_input();
+        this.terminal.input.ready
+    }) {
+        assert!(Instant::now() < deadline, "no terminal to type into");
+        std::thread::sleep(Duration::from_millis(5));
+    }
     cx.simulate_keystrokes("z");
     let (keys, sizes) = sent(&view, cx, &wire);
     assert!(
