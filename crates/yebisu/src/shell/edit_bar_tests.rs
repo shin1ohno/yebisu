@@ -23,3 +23,5 @@ mod status;
 mod support;
 #[path = "edit_bar_tests/visibility.rs"]
 mod visibility;
+#[path = "edit_bar_tests/widths.rs"]
+mod widths;

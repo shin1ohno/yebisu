@@ -52,14 +52,18 @@ fn issue_1110_a_narrow_bar_leaves_quote_to_the_menu_and_keeps_cancel() {
     assert!(!items(true, false).contains(&Quote));
     // 64 + 140 + 74 + 68 + 112 + 44, 5 dividers and a 10 px margin each side.
     assert_eq!(fit(all.clone(), 527., EditBarItem::width).shown, all);
-    let image = fit(all.clone(), 526.9, EditBarItem::width);
-    assert_eq!(image.overflow, [PasteImage]);
-    assert_eq!(
-        fit(all.clone(), 414., EditBarItem::width).overflow,
-        [PasteImage]
-    );
+    // Quote gives way first. Under 452 Paste image goes too, and its room
+    // is enough for Quote again.
+    for width in [526.9, 452.] {
+        let row = fit(all.clone(), width, EditBarItem::width);
+        assert_eq!(row.overflow, [Quote], "{width}");
+    }
+    for width in [451.9, 414.] {
+        let row = fit(all.clone(), width, EditBarItem::width);
+        assert_eq!(row.overflow, [PasteImage], "{width}");
+    }
     let narrow = fit(all, 413.9, EditBarItem::width);
-    assert_eq!(narrow.overflow, [PasteImage, Quote]);
+    assert_eq!(narrow.overflow, [Quote, PasteImage]);
     assert_eq!(narrow.shown, [Copy, CopyOneLine, Paste, Cancel]);
 }
 
