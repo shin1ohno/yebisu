@@ -52,6 +52,8 @@ pub enum Did {
     /// A shortcut of the app.
     Open(Surface),
     Close,
+    /// The letter after the prefix key.
+    Chord,
 }
 
 /// What came of `Out::Replace`.
@@ -85,7 +87,8 @@ pub trait Machine: Clone + Eq + Hash + Send {
         Vec::new()
     }
     /// Whether a printable press goes to the input source first.
-    fn ime_press(&mut self, app: &App) -> (bool, Vec<Out>);
+    /// `alt`: Option is down.
+    fn ime_press(&mut self, app: &App, alt: bool) -> (bool, Vec<Out>);
     /// `whole`: UIKit names the marked range, as when it unmarks.
     fn insert(&mut self, app: &App, whole: bool, text: &str) -> Vec<Out>;
     fn mark(&mut self, app: &App, text: &str) -> Vec<Out>;

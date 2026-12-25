@@ -120,8 +120,8 @@ impl<M: Machine> Machine for Letters<M> {
     fn forwarded_press(&mut self, repeat: bool) -> Vec<Out> {
         named(self.0.forwarded_press(repeat))
     }
-    fn ime_press(&mut self, app: &App) -> (bool, Vec<Out>) {
-        let (first, outs) = self.0.ime_press(app);
+    fn ime_press(&mut self, app: &App, alt: bool) -> (bool, Vec<Out>) {
+        let (first, outs) = self.0.ime_press(app, alt);
         (first, named(outs))
     }
     fn insert(&mut self, app: &App, whole: bool, text: &str) -> Vec<Out> {

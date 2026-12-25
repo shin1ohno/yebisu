@@ -109,4 +109,15 @@ SPECS = (
          ((CORE, RELEASED, ""),)),
     Spec("a-lost-keyboard-keeps-swallowing-letters", "find keyboard,compose,host 60000 ipad", ("lost", "raw", "misrouted"),
          ((CORE, "        if !self.has_own_key() {\n", "        if false {\n"),)),
+    # A prefix chord, a plain quote, and Option as Alt.
+    Spec("a-composing-letter-misses-its-chord", "find prefix,compose,soft 20000 ipad", ("lost",),
+         ((NATIVE, "!(keys.armed() || !self.latch.is_empty())", "self.latch.is_empty()"),)),
+    Spec("a-chord-outlives-its-place", "find prefix,switch 20000 ipad", ("lost",),
+         ((CORE, "        keys.disarm();\n", ""),)),
+    Spec("a-plain-quote-waits-for-uikit", "find accent,keys 20000 ipad", ("lost", "overtaken"),
+         ((PRESS, "        let sure = stroke.text.is_none() || self.world.options.arrival != Arrival::AnyTime;\n", "        let sure = true;\n"),)),
+    Spec("an-input-source-takes-alt-b", "find option,compose 20000 ipad", ("lost",),
+         ((PRESS, "        if alt_key\n            || digits\n", "        if digits\n"),)),
+    Spec("option-types-its-symbol-at-the-terminal", "find option 20000 ipad", ("lost", "doubled"),
+         ((PRESS, "        if let Some(text) = stroke.plain_text(option_is_alt) {\n", "        if let Some(text) = stroke.plain_text(false) {\n"),)),
 )
