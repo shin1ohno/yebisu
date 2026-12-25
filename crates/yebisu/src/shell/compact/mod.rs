@@ -411,8 +411,8 @@ impl Smoke {
         // keys that a person put on it and may be scrolled away.
         let row = &self.shell.frame.key_rows;
         let row = row.entries(key_rows::Surface::Compact, key_rows::Zone::Keys);
-        let quick_keys =
-            self.quick_keys_now(compact_quick_room(width, state.connected), &row, window);
+        let room = compact_quick_room(width, state.connected) - self.swipe_chip_room(true);
+        let quick_keys = self.quick_keys_now(room, &row, window);
         div()
             .id("shell-compact-status")
             .aria_label(accessibility_label)
@@ -430,7 +430,7 @@ impl Smoke {
             }))
             .child(div().min_w_0().flex_1().truncate().child(line))
             .children(self.render_prefix_chip())
-            .children(self.render_swipe_chip(cx))
+            .children(self.render_swipe_chip(true, cx))
             .children(self.render_mods_status(withdrawn, cx))
             .children(state.connected.then(|| self.compose_button(true, cx)))
             .children(self.render_quick_keys(&quick_keys, cx))
