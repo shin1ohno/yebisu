@@ -161,7 +161,7 @@ fn a_damaged_file_that_was_moved_does_not_stop_the_new_one() {
     host.retry();
     wait(&mut host, |h| h.save_status() == SaveStatus::Saved);
     assert_eq!(aside(&root), b"{broken");
-    assert_eq!(*open(&root).key_rows.rows(), KeyRows::default());
+    assert_eq!(*open(&root).key_rows.rows(), KeyRows::default().into());
     remove(&root);
 }
 
