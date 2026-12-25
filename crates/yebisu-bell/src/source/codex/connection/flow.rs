@@ -108,7 +108,10 @@ impl Connection {
             let home = self.threads.get(&question.request.thread);
             let folder = home.map(|thread| thread.home.folder.clone());
             let folder = folder.unwrap_or_default();
-            let (events, open) = study.open(question.episode, question.seen_mono_ms, folder);
+            let told = &self.context.told;
+            let repeats = told.as_episode(&question.id, &question.request, question.episode);
+            let (episode, seen) = (question.episode, question.seen_mono_ms);
+            let (events, open) = study.open(episode, seen, folder, repeats);
             question.stage = Stage::Open(Box::new(open));
             for event in events {
                 self.tell(event).await;

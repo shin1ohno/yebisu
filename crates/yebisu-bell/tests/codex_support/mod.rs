@@ -209,6 +209,7 @@ impl Host {
             episode,
             ask,
             channel,
+            repeats,
             ..
         } = self.event().await
         else {
@@ -223,6 +224,7 @@ impl Host {
             episode,
             ask: *ask,
             answer,
+            repeats,
         }
     }
 
@@ -250,6 +252,7 @@ pub struct Asked {
     pub episode: Episode,
     pub ask: Ask,
     pub answer: Option<oneshot::Sender<HandOff>>,
+    pub repeats: Option<Episode>,
 }
 
 pub fn picks(choice: &str) -> Vec<PartAnswer> {

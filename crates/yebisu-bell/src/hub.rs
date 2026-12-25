@@ -74,6 +74,8 @@ pub enum HubEvent {
         card: Box<Card>,
         /// How much later than now the devices are to be alerted.
         held: Duration,
+        /// See [`crate::origin::OriginEvent::Asked`].
+        repeats: Option<QuestionId>,
     },
     Closed {
         host: HostId,
@@ -90,6 +92,7 @@ impl HubEvent {
         Self::Asked {
             card: Box::new(card),
             held: Duration::ZERO,
+            repeats: None,
         }
     }
 }

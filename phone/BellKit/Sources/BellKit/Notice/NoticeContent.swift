@@ -52,6 +52,13 @@ public struct NoticeContent: Hashable, Sendable {
         )
     }
 
+    /// The same without a sound and without lighting the screen.
+    func quietly() -> Self {
+        var quiet = self
+        (quiet.urgency, quiet.sound) = (.passive, false)
+        return quiet
+    }
+
     /// Takes the place of a question that ended: no sound and nothing to press.
     static func gone(
         _ reason: ClosedReason, about brief: Brief?, question: QuestionId, push: PushId, open: Int?

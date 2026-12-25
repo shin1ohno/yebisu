@@ -14,12 +14,14 @@
 //! The parts: [`device`] is what a device registered, [`seam`] is what other
 //! modules provide, `queue` orders the notices of one device, `activity` paces
 //! its Live Activity, `line` keeps both with its tokens, `deliver` runs the
-//! attempts, `probe` finds the end of an outage, `planner` ties them together.
+//! attempts, `probe` finds the end of an outage, `alerted` keeps a question that
+//! comes back from ringing twice, `planner` ties them together.
 
 pub mod device;
 pub mod seam;
 
 mod activity;
+mod alerted;
 mod bodies;
 mod deliver;
 mod line;
@@ -63,6 +65,8 @@ pub enum PushEvent {
         /// Somebody is at the terminal: the devices are alerted this much later,
         /// if the question is still open then.
         held: Duration,
+        /// The question that this one repeats.
+        repeats: Option<QuestionId>,
     },
     Closed {
         question: QuestionId,
@@ -155,7 +159,30 @@ pub struct Pushes {
 
 impl Pushes {
     pub async fn asked(&self, card: Arc<Card>, held: Duration) -> Result<()> {
-        self.send(PushEvent::Asked { card, held }).await
+        self.send(PushEvent::Asked {
+            card,
+            held,
+            repeats: None,
+        })
+        .await
+    }
+
+    /// A question that opened in place of `earlier`, about the very same request of
+    /// an agent that has waited all the time. Whoever was alerted for that one gets
+    /// it without a sound.
+    pub async fn asked_again(
+        &self,
+        card: Arc<Card>,
+        held: Duration,
+        earlier: QuestionId,
+    ) -> Result<()> {
+        let repeats = Some(earlier);
+        self.send(PushEvent::Asked {
+            card,
+            held,
+            repeats,
+        })
+        .await
     }
 
     pub async fn closed(&self, question: QuestionId, reason: Closed) -> Result<()> {

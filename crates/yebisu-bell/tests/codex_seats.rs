@@ -92,6 +92,47 @@ async fn closing_any_terminal_withdraws_before_the_answer() {
     assert!(host.asked().await.answer.is_none());
 }
 
+/// Each closed terminal could end and repeat every question. They come back once,
+/// each with the word which one it was, so that nobody is alerted again.
+#[tokio::test]
+async fn questions_come_back_once_when_terminals_close() {
+    let mut host = Host::new();
+    let mine = seat(1, &host.work());
+    let idle = |pid| seat(pid, Path::new(ELSEWHERE));
+    host.sit(&[mine.clone(), idle(2), idle(3), idle(4)]);
+    let mut server = host.server().await;
+    host.joined(&mut server).await;
+    let mut open = Vec::new();
+    for (number, item) in ["a", "b", "c"].into_iter().enumerate() {
+        server.command(json!(number), item).await;
+        let asked = host.asked().await;
+        assert!(asked.answer.is_some() && asked.repeats.is_none());
+        open.push(asked);
+    }
+    let first: Vec<_> = open.iter().map(|asked| asked.episode).collect();
+    host.sit(&[mine.clone(), idle(3), idle(4)]);
+    let mut ended = Vec::new();
+    for _ in &first {
+        ended.push(host.ended().await.0);
+    }
+    ended.sort_unstable();
+    assert_eq!(ended, first);
+    let mut repeated = Vec::new();
+    for _ in &first {
+        let again = host.asked().await;
+        assert!(again.answer.is_none() && !first.contains(&again.episode));
+        repeated.extend(again.repeats);
+    }
+    repeated.sort_unstable();
+    assert_eq!(repeated, first);
+    // The others may close as well. Nothing more is known then than before.
+    for left in [vec![mine.clone(), idle(4)], vec![mine]] {
+        host.sit(&left);
+        tokio::time::sleep(Duration::from_secs(6)).await;
+    }
+    host.quiet().await;
+}
+
 #[tokio::test]
 async fn after_a_new_connection_an_unrelated_terminal_proves_nothing() {
     for restart in [false, true] {
@@ -113,7 +154,10 @@ async fn after_a_new_connection_an_unrelated_terminal_proves_nothing() {
         drop(server);
         let mut server = waiting(&host).await;
         server.command(json!(0), "a").await;
-        assert!(host.asked().await.answer.is_none(), "restart: {restart}");
+        let again = host.asked().await;
+        assert!(again.answer.is_none(), "restart: {restart}");
+        // The same request, as far as this run remembers.
+        assert_eq!(again.repeats, (!restart).then_some(asked.episode));
         // Nor does another one in the thread's own folder.
         host.sit(&[idle, seat(3, &host.work())]);
         tokio::time::sleep(Duration::from_secs(6)).await;

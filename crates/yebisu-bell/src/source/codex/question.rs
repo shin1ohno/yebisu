@@ -264,6 +264,7 @@ impl Study {
         episode: Episode,
         seen_mono_ms: u64,
         folder: PathBuf,
+        repeats: Option<Episode>,
     ) -> ([SourceEvent; 2], Open) {
         let sure = self.shown == Shown::Surely;
         let answerable = self.prepared.responder.is_answerable() && sure;
@@ -282,6 +283,7 @@ impl Study {
             seen_mono_ms,
             lifetime_ms: self.lifetime_ms,
             attended: self.attended,
+            repeats,
         };
         let folder = SourceEvent::Folder {
             source: SOURCE,

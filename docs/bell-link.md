@@ -41,7 +41,7 @@ hub        {"v":1,"hub","nonce"}
 satellite  {"v":1,"host","identity","signature","name","join"?}
 hub        {"at","say":{"welcome":KNOWN}}  or  {"at","say":{"refused":WORD}}
 satellite  {"event":{"n":1,"event":{"snapshot":{"name","epoch","cards","agents"}}}}
-           {"event":{"n":2,"event":{"asked":{"card","held_ms"}}}}, also closed, agents
+           {"event":{"n":2,"event":{"asked":{"card","held_ms","repeats"?}}}}, also closed, agents
 hub        {"at","say":{"known":KNOWN}}
 hub        {"at","say":{"ask":{"id","ask":{"answer":ENVELOPE}}}}, also evidence,
            changes, screen, input

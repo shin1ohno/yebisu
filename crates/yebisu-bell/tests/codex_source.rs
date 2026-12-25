@@ -260,6 +260,7 @@ async fn a_lost_connection_ends_its_questions_and_the_next_brings_them_again() {
     server.reply(&resume, host.thread()).await;
     let again = host.asked().await;
     assert!(again.episode != open.episode && again.episode != sent.episode);
+    assert_eq!(again.repeats, None);
     assert_eq!(host.events.try_recv().ok().map(|_| ()), None);
 }
 

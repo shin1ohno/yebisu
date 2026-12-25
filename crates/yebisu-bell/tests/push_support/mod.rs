@@ -40,11 +40,12 @@ pub struct OpenBodies {
 }
 
 impl PushBodies for OpenBodies {
-    fn ask(&self, to: &Addressed<'_>, card: &Card) -> Result<Push> {
+    fn ask(&self, to: &Addressed<'_>, card: &Card, loud: bool) -> Result<Push> {
         if self.broken.contains(&card.question) {
             return Err(Error::Unsupported("test"));
         }
-        Ok(alert(to, "ask", card, &card.title))
+        let kind = if loud { "ask" } else { "ask_again" };
+        Ok(alert(to, kind, card, &card.title))
     }
 
     fn gone(&self, to: &Addressed<'_>, card: &Card, reason: Closed) -> Result<Push> {

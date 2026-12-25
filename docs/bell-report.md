@@ -127,8 +127,10 @@ both cannot be told apart from one that alerted once.
 3. `device_revoked`: the device was removed within the limit.
 4. `replaces`: somebody came back to the terminal of a subagent. Its question
    ended there and then for the devices, and the same question, which now only
-   the terminal can answer, took its place. The hub does not alert for it again
-   and says so in the record (`attempt` 0, `skipped`, `replaces`).
+   the terminal can answer, took its place. Or any terminal of Codex was closed,
+   and until it is known again who shows the question, only the terminal can
+   answer it. The hub does not alert for it again and says so in the record
+   (`attempt` 0, `skipped`, `replaces`).
 
 "By itself" means answered (at the terminal or on another device), expired, or
 the agent is gone. It does not include a program that stopped, restarted,

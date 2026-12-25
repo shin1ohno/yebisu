@@ -164,6 +164,10 @@ pub enum OriginEvent {
         /// Somebody was at the terminal: the devices are to be told only this
         /// much later, if the question is still open then.
         held_ms: u64,
+        /// An earlier question about the very same request, which was withdrawn
+        /// although its agent went on waiting.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        repeats: Option<QuestionId>,
     },
     Closed {
         question: QuestionId,
@@ -183,6 +187,7 @@ impl OriginEvent {
         Self::Asked {
             card: Box::new(card),
             held_ms: 0,
+            repeats: None,
         }
     }
 }

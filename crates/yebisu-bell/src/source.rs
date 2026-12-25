@@ -95,6 +95,10 @@ pub enum SourceEvent {
         lifetime_ms: u64,
         /// Somebody has just used the agent's terminal and probably sees it.
         attended: bool,
+        /// An earlier episode of this source about the very same request, which
+        /// was withdrawn although the agent went on waiting. Who was alerted for
+        /// that one hears no second alarm.
+        repeats: Option<Episode>,
     },
     /// The episode ended without a device.
     Ended {

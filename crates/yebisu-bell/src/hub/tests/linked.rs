@@ -17,10 +17,7 @@ async fn linked(hub: &Hub, said: OriginEvent) -> Result<mpsc::Sender<OriginEvent
 }
 
 fn asked(card: Card) -> OriginEvent {
-    OriginEvent::Asked {
-        card: Box::new(card),
-        held_ms: 0,
-    }
+    OriginEvent::asked(card)
 }
 
 fn named(number: u16, name: &str) -> Card {
@@ -47,6 +44,37 @@ async fn it_is_shown_under_the_owner_s_name_for_it() {
     assert_eq!(state.hosts[0].name, "studio");
     let shown: Vec<QuestionId> = state.cards.iter().map(|card| card.question).collect();
     assert_eq!(shown, [card(1).question, card(4).question]);
+}
+
+/// The push side has to know that nobody needs to hear of it a second time.
+#[tokio::test]
+async fn it_says_which_question_another_one_repeats() {
+    let mut bench = bench();
+    let events = linked(&bench.hub, asks(Vec::new())).await.unwrap();
+    let again = OriginEvent::Asked {
+        card: Box::new(card(2)),
+        held_ms: 0,
+        repeats: Some(card(1).question),
+    };
+    // As it travels over the link, also from a host that does not know the word.
+    let again = serde_json::to_vec(&again).unwrap();
+    events
+        .send(serde_json::from_slice(&again).unwrap())
+        .await
+        .unwrap();
+    let plain = serde_json::to_value(asked(card(3))).unwrap();
+    assert!(plain["asked"].get("repeats").is_none());
+    events
+        .send(serde_json::from_value(plain).unwrap())
+        .await
+        .unwrap();
+    let mut told = Vec::new();
+    while told.len() < 2 {
+        if let Some(HubEvent::Asked { repeats, .. }) = bench.events.recv().await {
+            told.push(repeats);
+        }
+    }
+    assert_eq!(told, [Some(card(1).question), None]);
 }
 
 /// The devices hear of every question, and lines about each are written.

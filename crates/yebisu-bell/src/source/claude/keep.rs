@@ -91,6 +91,9 @@ impl Open {
             seen_mono_ms: kept.seen_mono_ms,
             lifetime_ms,
             attended: kept.attended,
+            // What a subagent asks again is asked at its terminal, where somebody
+            // is; the push side knows such a one without a word.
+            repeats: None,
         };
         shared.context.events.send(asked).await.ok()?;
         if let Some(folder) = kept.folder.clone() {

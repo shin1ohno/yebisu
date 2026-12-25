@@ -513,6 +513,7 @@ pub fn asked(
         seen_mono_ms: 1_000,
         lifetime_ms: HOUR,
         attended: false,
+        repeats: None,
     }
 }
 

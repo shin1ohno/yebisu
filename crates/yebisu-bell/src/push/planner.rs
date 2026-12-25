@@ -4,6 +4,7 @@ use super::{
     ActivityStep, ActivityView, EVENTS, Fleet, NEWS, Pace, PushBodies, PushDevice, PushDevices,
     PushEvent, PushNews, PushRecord, Pushes, Running, TokenKind,
     activity::Shown,
+    alerted::Alerted,
     deliver::{Content, Delivered, Delivery, TokenFate, Ways},
     line::Line,
     probe::Probe,
@@ -67,6 +68,7 @@ pub fn start<R: PushRecord, B: PushBodies>(
         }),
         open: Vec::new(),
         withdrawn: VecDeque::new(),
+        alerted: Alerted::default(),
         lines: HashMap::new(),
         fleet: None,
         running: JoinSet::new(),
@@ -113,6 +115,7 @@ struct Planner<R, B> {
     open: Vec<Arc<Card>>,
     /// Questions that were withdrawn a moment ago, and when.
     withdrawn: VecDeque<(Arc<Card>, Instant)>,
+    alerted: Alerted,
     lines: HashMap<DeviceId, Line>,
     fleet: Option<Fleet>,
     running: JoinSet<Delivered>,
@@ -172,7 +175,11 @@ impl<R: PushRecord, B: PushBodies> Planner<R, B> {
     fn event(&mut self, event: PushEvent) {
         let now = Instant::now();
         match event {
-            PushEvent::Asked { card, held } => {
+            PushEvent::Asked {
+                card,
+                held,
+                repeats,
+            } => {
                 if self.open.iter().any(|open| open.question == card.question) {
                     return;
                 }
@@ -180,29 +187,41 @@ impl<R: PushRecord, B: PushBodies> Planner<R, B> {
                 if room {
                     self.open.push(card.clone());
                 }
-                let quiet = room && self.replaces(&card, now);
+                let earlier = repeats.filter(|_| room);
+                let alerted = earlier.and_then(|earlier| self.alerted.opens(&card, &earlier));
+                let same = room && alerted.is_none() && self.replaces(&card, now);
                 let due = (!held.is_zero()).then(|| now + held);
                 let mut untold = Vec::new();
                 for line in self.lines.values_mut() {
                     line.activity.question_changed(true, now, &self.ways.pace);
-                    if quiet || !(room && line.queue.ask(card.clone(), due)) {
-                        untold.push(line.device.device);
+                    let device = line.device.device;
+                    let again = alerted
+                        .as_ref()
+                        .is_some_and(|alerted| alerted.contains(&device));
+                    if same || again && !card.takes_answers() {
+                        untold.push((device, PushStatus::Skipped, REPLACES));
+                    } else if !(room && line.queue.ask(card.clone(), due)) {
+                        untold.push((device, PushStatus::Limited, "queue_full"));
+                    } else if again {
+                        line.queue.hush(&card.question);
                     }
                 }
-                let (status, reason) = if quiet {
-                    (PushStatus::Skipped, REPLACES)
-                } else {
-                    (PushStatus::Limited, "queue_full")
-                };
-                for device in untold {
+                for (device, status, reason) in untold {
                     self.note(device, card.clone(), status, reason);
                 }
             }
             PushEvent::Closed { question, reason } => {
                 let ended = self.open.iter().position(|open| open.question == question);
                 let ended = ended.map(|at| self.open.remove(at));
-                if let Some(card) = ended.filter(|_| reason == Closed::Withdrawn) {
-                    self.withdrawn.push_back((card, now));
+                if let Some(card) = ended {
+                    let reached = |line: &&Line| line.queue.may_show(&question);
+                    let reached = self.lines.values().filter(reached);
+                    let reached = reached.map(|line| line.device.device).collect();
+                    let is_withdrawn = reason == Closed::Withdrawn;
+                    self.alerted.closes(&card, is_withdrawn.then_some(reached));
+                    if is_withdrawn {
+                        self.withdrawn.push_back((card, now));
+                    }
                 }
                 let mut never_sent = Vec::new();
                 for line in self.lines.values_mut() {
@@ -292,6 +311,7 @@ impl<R: PushRecord, B: PushBodies> Planner<R, B> {
             return false;
         };
         let content = match next.notice {
+            Notice::Ask(card) if next.silent => Content::Again(card),
             Notice::Ask(card) => Content::Ask(card),
             Notice::Gone(card, reason) => Content::Gone(card, reason),
         };

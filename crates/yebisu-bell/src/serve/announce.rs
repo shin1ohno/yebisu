@@ -49,7 +49,14 @@ pub(super) async fn announce(
 
 async fn tell(pushes: &Pushes, event: HubEvent) -> Result<()> {
     match event {
-        HubEvent::Asked { card, held } => pushes.asked(Arc::from(card), held).await,
+        HubEvent::Asked {
+            card,
+            held,
+            repeats,
+        } => match repeats {
+            Some(earlier) => pushes.asked_again(Arc::from(card), held, earlier).await,
+            None => pushes.asked(Arc::from(card), held).await,
+        },
         HubEvent::Closed {
             question, reason, ..
         } => pushes.closed(question, reason).await,

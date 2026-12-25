@@ -64,7 +64,7 @@ const HUB: Notices = Notices {
 fn a_question_and_its_end_open_on_the_device() {
     let (phone, card) = (Phone::new(), card());
     let to = phone.addressed();
-    let ask = HUB.ask(&to, &card).unwrap();
+    let ask = HUB.ask(&to, &card, true).unwrap();
     let opened = open_alert(&phone.key, &ask.body).unwrap();
     assert_eq!(opened.kind, AlertType::Ask);
     assert_eq!(opened.card, Some(card.clone()));
@@ -84,8 +84,32 @@ fn a_question_and_its_end_open_on_the_device() {
     assert!(gone.expires_s > ask.expires_s);
 
     // Every push has randomness of its own.
-    assert_ne!(HUB.ask(&to, &card).unwrap().body, ask.body);
+    assert_ne!(HUB.ask(&to, &card, true).unwrap().body, ask.body);
     assert!(open_alert(&Phone::new().key, &ask.body).is_err());
+}
+
+/// The same question for a device that was alerted for it before.
+#[test]
+fn a_question_that_comes_back_makes_no_noise() {
+    let (phone, card) = (Phone::new(), card());
+    let to = phone.addressed();
+    let aps = |loud| {
+        let push = HUB.ask(&to, &card, loud).unwrap();
+        let opened = open_alert(&phone.key, &push.body).unwrap();
+        assert_eq!(
+            (opened.kind, opened.card),
+            (AlertType::Ask, Some(card.clone()))
+        );
+        assert_eq!((push.priority, push.expires_s), (Priority::Now, 5_000));
+        serde_json::from_slice::<serde_json::Value>(&push.body).unwrap()["aps"].take()
+    };
+    let (loud, silent) = (aps(true), aps(false));
+    assert_eq!(loud["interruption-level"], "time-sensitive");
+    assert_eq!(loud["sound"], "default");
+    assert_eq!(silent["interruption-level"], "passive");
+    assert!(silent.get("sound").is_none());
+    assert_eq!(silent["alert"], loud["alert"]);
+    assert_eq!(silent["mutable-content"], 1);
 }
 
 #[test]

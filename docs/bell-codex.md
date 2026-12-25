@@ -50,7 +50,9 @@ a terminal (`shown.rs`, `turns.rs`). A device can answer only while it is sure:
   seconds in which no Codex came or went.
 - A question that is not surely shown is told about four seconds later as one for
   the terminal, if any Codex terminal is there, and once more, answerable, when a
-  sure sign comes. The agent does wait, so silence would be wrong.
+  sure sign comes. The agent does wait, so silence would be wrong. Each time it
+  says which question it repeats, also over a new connection, and whoever was
+  alerted once gets the repetition without a sound.
 - After a restart of this program or a new connection the server sends open
   requests again. `codex-seats.json` in the state directory says which programs
   were there when a turn asked (thread, turn, process numbers and start times, no

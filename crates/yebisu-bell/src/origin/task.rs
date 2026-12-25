@@ -190,6 +190,7 @@ struct Asked {
     seen_mono_ms: u64,
     lifetime_ms: u64,
     attended: bool,
+    repeats: Option<Episode>,
 }
 
 impl Owner {
@@ -299,6 +300,7 @@ impl Owner {
                 seen_mono_ms,
                 lifetime_ms,
                 attended,
+                repeats,
             } => {
                 let asked = Asked {
                     source,
@@ -309,6 +311,7 @@ impl Owner {
                     seen_mono_ms,
                     lifetime_ms,
                     attended,
+                    repeats,
                 };
                 self.asked(asked).await;
             }
@@ -450,7 +453,13 @@ impl Owner {
             abandoned: false,
         });
         let card = Box::new(card);
-        self.outbox.send(OriginEvent::Asked { card, held_ms });
+        let repeats = asked.repeats;
+        let repeats = repeats.and_then(|earlier| self.questions.asked_as((asked.source, earlier)));
+        self.outbox.send(OriginEvent::Asked {
+            card,
+            held_ms,
+            repeats,
+        });
         self.merge_agents();
     }
 

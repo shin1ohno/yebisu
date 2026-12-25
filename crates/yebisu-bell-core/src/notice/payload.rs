@@ -173,6 +173,15 @@ impl<'a> Frame<'a> {
         }
     }
 
+    pub(super) const fn ask_again(push: PushId) -> Self {
+        Self::Alert {
+            push,
+            cover: COVER,
+            level: "passive",
+            sound: None,
+        }
+    }
+
     pub(super) const fn gone(push: PushId) -> Self {
         Self::Alert {
             push,

@@ -34,6 +34,8 @@ pub(super) struct Ways<R, B> {
 #[derive(Clone, Debug)]
 pub(super) enum Content {
     Ask(Arc<Card>),
+    /// The same for a device that was alerted for it before.
+    Again(Arc<Card>),
     Gone(Arc<Card>, Closed),
     Activity {
         step: ActivityStep,
@@ -45,7 +47,7 @@ pub(super) enum Content {
 impl Content {
     fn purpose(&self) -> PushPurpose {
         match self {
-            Self::Ask(_) => PushPurpose::Ask,
+            Self::Ask(_) | Self::Again(_) => PushPurpose::Ask,
             Self::Gone(..) => PushPurpose::Gone,
             Self::Activity { .. } => PushPurpose::Activity,
         }
@@ -53,7 +55,7 @@ impl Content {
 
     fn question(&self) -> Option<QuestionId> {
         match self {
-            Self::Ask(card) | Self::Gone(card, _) => Some(card.question),
+            Self::Ask(card) | Self::Again(card) | Self::Gone(card, _) => Some(card.question),
             Self::Activity { view, .. } => view.card.as_ref().map(|card| card.question),
         }
     }
@@ -276,7 +278,8 @@ impl<R: PushRecord, B: PushBodies> Ways<R, B> {
             now_ms: self.clock.wall_ms(),
         };
         let push = match &delivery.content {
-            Content::Ask(card) => self.bodies.ask(&to, card)?,
+            Content::Ask(card) => self.bodies.ask(&to, card, true)?,
+            Content::Again(card) => self.bodies.ask(&to, card, false)?,
             Content::Gone(card, reason) => self.bodies.gone(&to, card, *reason)?,
             Content::Activity { step, view, urgent } => {
                 self.bodies.activity(&to, *step, view, *urgent)?

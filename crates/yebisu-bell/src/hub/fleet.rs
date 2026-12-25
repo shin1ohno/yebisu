@@ -332,7 +332,11 @@ impl Fleet {
                 }
                 self.note_link(host, now_ms);
             }
-            OriginEvent::Asked { card, held_ms } => {
+            OriginEvent::Asked {
+                card,
+                held_ms,
+                repeats,
+            } => {
                 if !genuine(&card, host) || foreign(std::slice::from_ref(&*card)) {
                     return None;
                 }
@@ -348,7 +352,11 @@ impl Fleet {
                     view.place(&card, now_ms);
                     view.cards.push((*card).clone());
                     let held = Duration::from_millis(held_ms).min(LONGEST_HOLD);
-                    self.news.push_back(HubEvent::Asked { card, held });
+                    self.news.push_back(HubEvent::Asked {
+                        card,
+                        held,
+                        repeats,
+                    });
                 }
             }
             OriginEvent::Closed {

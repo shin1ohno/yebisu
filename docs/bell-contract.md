@@ -340,6 +340,11 @@ What the hub sends:
   Apple could be opened at all, the hub looks for one every 1 to 5 s, without a line, and they follow as soon as there is.
 - A question that only the terminal can answer, and that comes within 5 s after one of the same agent and place was
   withdrawn, is not pushed as an alert (`attempt` 0, `skipped`, `replaces`); it changes the state and the Live Activity.
+- A source can withdraw a question although its agent waits on, and tell it again under another number: closing any Codex
+  terminal does that to every open question of Codex on the host, up to twice. It then says which question it repeats.
+  Every device that was alerted for that one, or for those before it, gets the `ask` `passive` and without `sound`, and
+  none at all (`replaces`) while only the terminal can answer. So a question alerts a device once, however often it comes
+  back. A device shows every `ask` as loud as its `aps` says.
 - After a restart of the hub, the notices of its own earlier questions are not replaced; a press on one gets
   `unknown_question`. Questions of satellites that are still open are pushed again.
 
@@ -495,10 +500,10 @@ reached its origin.
   cannot give a device a right there: one that is paired later must be accepted on the satellite, be vouched for by an
   accepted device with its `presence` key, or be the watch of an accepted phone.
 - After every connect the satellite sends a snapshot: its name, epoch, open cards and agents. It replaces everything the
-  hub knew; a question that is missing from it ended as `withdrawn`. Then follow the events `asked`, `closed` (question,
-  reason, the press that closed it and whether that press was `started`) and `agents` (the complete list), in order and
-  counted. A gap closes the link, and it starts again with a snapshot. The lines for the hub's record travel beside
-  them.
+  hub knew; a question that is missing from it ended as `withdrawn`. Then follow the events `asked` (the card, and the
+  question that it repeats), `closed` (question, reason, the press that closed it and whether that press was `started`)
+  and `agents` (the complete list), in order and counted. A gap closes the link, and it starts again with a snapshot.
+  The lines for the hub's record travel beside them.
 - A host speaks for itself only. A card with another `host`, a card that breaks a rule, or a question number of another
   host ends the link.
 - Envelopes are passed on unopened. `host_unreachable` is reported only when the envelope certainly did not leave. When

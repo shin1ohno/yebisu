@@ -36,6 +36,8 @@ pub(super) struct Next {
     pub(super) notice: Notice,
     /// All attempts of an earlier push about the same thing failed.
     pub(super) repeated: bool,
+    /// See [`Queue::hush`].
+    pub(super) silent: bool,
     /// Requested when the question closes.
     pub(super) stop: Stop,
 }
@@ -101,6 +103,7 @@ struct Entry {
     phase: Phase,
     tried: bool,
     reached: bool,
+    silent: bool,
     round: usize,
 }
 
@@ -151,10 +154,26 @@ impl Queue {
                 phase,
                 tried: false,
                 reached: false,
+                silent: false,
                 round: 0,
             },
         );
         true
+    }
+
+    /// The device was alerted for this question under another number, so it gets
+    /// this one without a sound.
+    pub(super) fn hush(&mut self, question: &QuestionId) {
+        if let Some(entry) = self.entries.get_mut(question) {
+            entry.silent = true;
+        }
+    }
+
+    /// Whether the device may have the notice of an open question, or gets it now.
+    pub(super) fn may_show(&self, question: &QuestionId) -> bool {
+        self.entries
+            .get(question)
+            .is_some_and(|entry| entry.reached || matches!(entry.phase, Phase::OnItsWay { .. }))
     }
 
     pub(super) fn close(&mut self, question: &QuestionId, reason: Closed) -> Closing {
@@ -209,6 +228,7 @@ impl Queue {
                 question,
                 notice,
                 repeated: entry.round > 0,
+                silent: entry.silent,
                 stop,
             });
         }

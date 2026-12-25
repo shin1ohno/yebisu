@@ -108,7 +108,8 @@ pub struct ActivityView {
 /// Builds finished pushes, sealed to the device, with their headers. Called on
 /// an async task, so no IO. Errors must not quote the card.
 pub trait PushBodies: Send + Sync + 'static {
-    fn ask(&self, to: &Addressed<'_>, card: &Card) -> Result<Push>;
+    /// Not `loud` when the device was alerted for the same question before.
+    fn ask(&self, to: &Addressed<'_>, card: &Card, loud: bool) -> Result<Push>;
 
     /// Replaces the notice of `card`, so with the same collapse identifier.
     fn gone(&self, to: &Addressed<'_>, card: &Card, reason: Closed) -> Result<Push>;

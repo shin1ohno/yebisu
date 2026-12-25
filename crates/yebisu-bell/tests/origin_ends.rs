@@ -103,6 +103,38 @@ async fn the_timer_ends_a_question_that_nobody_touches() {
     assert_eq!(reason, Closed::Expired);
 }
 
+/// A source gives the same request up and tells it again, hours later if need be.
+#[tokio::test]
+async fn a_question_that_is_told_again_names_the_earlier_one() {
+    let mut rig = Rig::start();
+    rig.snapshot().await;
+    let first = rig.ask(approval("ls")).await;
+    rig.send(SourceEvent::Ended {
+        source: SourceName::ClaudeHook,
+        episode: first.episode,
+        how: Closed::Withdrawn,
+    })
+    .await;
+    rig.closed().await;
+    rig.clock.advance(20 * HOUR);
+    for (source, expected) in [
+        // Another source's episodes are others.
+        (SourceName::Codex, None),
+        (SourceName::ClaudeHook, Some(first.card.question)),
+    ] {
+        let only = Channel::TerminalOnly;
+        let mut again = asked(source, rig.episode(), None, approval("ls"), only);
+        if let SourceEvent::Asked { repeats, .. } = &mut again {
+            *repeats = Some(first.episode);
+        }
+        rig.send(again).await;
+        let OriginEvent::Asked { repeats, .. } = rig.event().await else {
+            panic!("not asked");
+        };
+        assert_eq!(repeats, expected);
+    }
+}
+
 #[tokio::test]
 async fn an_expiry_does_not_take_back_an_answer_on_its_way() {
     let mut rig = Rig::start();
