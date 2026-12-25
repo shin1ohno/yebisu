@@ -194,11 +194,10 @@ impl Link {
                 }
             }
         }
-        for version in events {
+        for mut event in events {
             self.seen += 1;
-            let line = json!({"jsonrpc": "2.0", "method": "event", "params": {
-                "seq": self.seen, "type": "doc",
-                "data": {"name": DOCUMENT, "version": version}}});
+            event["seq"] = self.seen.into();
+            let line = json!({"jsonrpc": "2.0", "method": "event", "params": event});
             for channel in self.subscriptions.clone() {
                 self.send(channel, Kind::Data, format!("{line}\n").as_bytes())?;
             }

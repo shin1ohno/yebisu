@@ -6,7 +6,7 @@
 //! who want to look: it taps what it is told and saves a picture each time.
 use super::{
     goal::Outcome,
-    screen::{Device, Screen},
+    screen::Screen,
     tasks::{self, run},
 };
 use crate::edit_menu::EditAction;
@@ -18,7 +18,8 @@ use std::{panic::AssertUnwindSafe, time::Duration};
 #[serde(default)]
 struct Job {
     design: serde_json::Value,
-    device: Device,
+    /// The name of a device, or one in full.
+    device: serde_json::Value,
     /// Whose fleet to show.
     task: String,
     seed: u64,
@@ -31,7 +32,7 @@ impl Default for Job {
     fn default() -> Self {
         Self {
             design: serde_json::Value::Null,
-            device: Device::default(),
+            device: serde_json::Value::Null,
             task: "clear-ten".into(),
             seed: 1,
             seconds: 6.0,
@@ -97,7 +98,8 @@ fn look() {
         .unwrap_or_default();
     super::choose(&job.design).unwrap_or_else(|e| panic!("design: {e}"));
     let setup = tasks::make(&job.task, job.seed).unwrap_or_else(|| panic!("no task {}", job.task));
-    let mut screen = Screen::boot(&setup.fleet, job.device).unwrap_or_else(|e| panic!("{e}"));
+    let device = run::device(&job.device).unwrap_or_else(|e| panic!("{e}"));
+    let mut screen = Screen::boot(&setup.fleet, device).unwrap_or_else(|e| panic!("{e}"));
     screen.hands.wait(Duration::from_secs_f64(job.seconds));
     let watch = run::Watch::start(&mut screen, &setup).unwrap_or_else(|e| panic!("{e}"));
     let goal = serde_json::to_string(&setup.goal).unwrap_or_default();

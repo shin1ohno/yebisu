@@ -57,8 +57,8 @@ pub(super) struct Machine {
     viewers: BTreeMap<u64, Viewer>,
     pub(super) document: Value,
     version: u64,
-    /// `doc` events so far: the version each one announced.
-    pub(super) events: Vec<u64>,
+    /// The events so far, as `type` and `data` of the wire.
+    pub(super) events: Vec<Value>,
     down: Vec<(f64, f64)>,
     news: Vec<Entry>,
 }
@@ -172,6 +172,12 @@ impl Machine {
             for viewer in self.viewers.values_mut().filter(|v| v.address == address) {
                 viewer.output.push_str(&output);
             }
+        }
+        if !news.is_empty() {
+            let status = agent.status();
+            self.events
+                .push(json!({"type": "status", "terminal": address,
+                "data": {"reported": status.is_some(), "status": status}}));
         }
         self.record(address, news);
         Some(result)
@@ -316,7 +322,8 @@ impl Machine {
                 }
                 self.document = params["value"].clone();
                 self.version += 1;
-                self.events.push(self.version);
+                self.events.push(json!({"type": "doc",
+                    "data": {"name": DOCUMENT, "version": self.version}}));
                 Ok(json!({"version": self.version}))
             }
             _ => Ok(json!({})),

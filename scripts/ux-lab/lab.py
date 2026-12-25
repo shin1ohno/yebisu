@@ -192,9 +192,9 @@ def build(arguments):
     (WORK / name).mkdir(parents=True, exist_ok=True)
     base, tree = prepare(name, commit, 2 if arguments.fast else 0, arguments.tests)
     environment = dict(os.environ, RUSTFLAGS='--cfg ux_lab', CARGO_TARGET_DIR=str(base / 'build'))
-    action = ['check', '--tests'] if arguments.check else ['test', '--no-run']
-    command = ['python3', ROOT / 'scripts/guarded.py', 'cargo', *action, '-p', 'yebisu', '--bin', 'yebisu',
-               '--profile', 'ux-lab']
+    # With `--bin`, a check would also take the program without its tests.
+    action = ['check', '--tests'] if arguments.check else ['test', '--no-run', '--bin', 'yebisu']
+    command = ['python3', ROOT / 'scripts/guarded.py', 'cargo', *action, '-p', 'yebisu', '--profile', 'ux-lab']
     with slot():
         result = subprocess.run([str(part) for part in command], cwd=tree, env=environment,
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)

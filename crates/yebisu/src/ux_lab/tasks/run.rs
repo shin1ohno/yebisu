@@ -52,23 +52,24 @@ fn failed(what: String) -> crate::Error {
     std::io::Error::other(what).into()
 }
 
+/// The device of this name, or the one given in full.
+pub(crate) fn device(device: &Value) -> crate::Result<Device> {
+    match device {
+        Value::Null => Ok(Device::default()),
+        Value::String(name) => {
+            Device::named(name).ok_or_else(|| failed(format!("no device {name}")))
+        }
+        device => {
+            serde_json::from_value(device.clone()).map_err(|e| failed(format!("device: {e}")))
+        }
+    }
+}
+
 impl Job {
     fn label(&self) -> Value {
         match self.name.as_str() {
             "" => self.design.clone(),
             name => name.into(),
-        }
-    }
-
-    fn device(&self) -> crate::Result<Device> {
-        match &self.device {
-            Value::Null => Ok(Device::default()),
-            Value::String(name) => {
-                Device::named(name).ok_or_else(|| failed(format!("no device {name}")))
-            }
-            device => {
-                serde_json::from_value(device.clone()).map_err(|e| failed(format!("device: {e}")))
-            }
         }
     }
 
@@ -227,7 +228,7 @@ impl Watch {
 pub(crate) fn run(job: &Job) -> crate::Result<Record> {
     choose(&job.design).map_err(|e| failed(format!("design: {e}")))?;
     let setup = job.setup()?;
-    let device = job.device()?;
+    let device = device(&job.device)?;
     let name = device.name.clone();
     let mut person = Person::named(&job.person, job.seed)?;
     let mut screen = Screen::boot(&setup.fleet, device)?;
