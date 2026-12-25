@@ -67,12 +67,16 @@ pub(crate) fn shortcut_rows_in_context(
         shortcut_eligible: actions::catalog_context_available(terminal)
             && !actions::command_priority_masked(terminal, state),
     });
-    let available = actions::catalog_context_available(terminal)
-        && !actions::command_priority_masked(terminal, state);
+    let available =
+        actions::catalog_context_available(terminal) && !actions::key_path_masked(terminal, state);
     rows.push(ShortcutRow {
         command_id: None,
         label: "Go through the sidebar".into(),
-        shortcuts: vec!["⇧⌘L".into()],
+        shortcuts: if state.herdr_prefix {
+            state.host_shortcut_labels(terminal, Command::WorkspacePicker)
+        } else {
+            vec!["⇧⌘L".into()]
+        },
         available,
         reason: None,
         shortcut_eligible: available,

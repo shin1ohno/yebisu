@@ -629,3 +629,29 @@ fn palette_escape_sequence(cx: &mut TestAppContext, lose_release: bool) {
         }
     }
 }
+
+/// No key runs two things: yebisu's own chords are none of the catalog's, nor
+/// each other's.
+#[test]
+fn no_chord_has_two_meanings() {
+    let own = [
+        "cmd-,",
+        "cmd-/",
+        "cmd-c",
+        "cmd-v",
+        "cmd-shift-v",
+        "cmd-alt-c",
+        "cmd-e",
+        "cmd-p",
+        "cmd-shift-l",
+        "cmd-shift-m",
+    ];
+    let rows = catalog(&terminal());
+    let listed = rows.iter().flat_map(|row| row.shortcuts.iter().copied());
+    let mut seen = BTreeSet::new();
+    for chord in own.into_iter().chain(listed) {
+        let key = Keystroke::parse(chord).unwrap_or_else(|e| panic!("{chord}: {e}"));
+        let name = format!("{:?} {}", key.modifiers, key.key);
+        assert!(seen.insert(name), "{chord} is bound twice");
+    }
+}

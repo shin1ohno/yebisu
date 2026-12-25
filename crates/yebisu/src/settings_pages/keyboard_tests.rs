@@ -167,3 +167,31 @@ fn catalog_availability(terminal: &TerminalView, row: &actions::Action) -> bool 
         .find(|catalog| catalog.label == row.label)
         .is_some_and(|catalog| catalog.available)
 }
+
+/// Shift-Command-L is off in the Herdr prefix style, which has the host's own
+/// key for it, on both Herdrs: the page names the key that works.
+#[test]
+fn the_sidebars_key_is_the_one_of_the_style_in_use() {
+    let mut terminal = TerminalView {
+        open: true,
+        ..TerminalView::default()
+    };
+    terminal.reconnect.target = "sandbox".into();
+    terminal.live.connected = true;
+    let mut actions = Actions::default();
+    actions
+        .host_keys
+        .set_test_config(&terminal, "[keys]\nprefix = 'ctrl+a'");
+    let shown = |terminal: &TerminalView, actions: &Actions| {
+        let mut rows = shortcut_rows(terminal, actions).into_iter();
+        let row = rows.find(|row| row.label == "Go through the sidebar");
+        row.unwrap_or_else(|| panic!("the row")).shortcuts
+    };
+    assert_eq!(shown(&terminal, &actions), ["⇧⌘L"]);
+    actions.herdr_prefix = true;
+    assert_eq!(shown(&terminal, &actions), ["ctrl+a w"]);
+    let command = Command::WorkspacePicker;
+    let labels = actions.host_shortcut_labels(&terminal, command);
+    terminal.core_mode = true;
+    assert_eq!(actions.host_shortcut_labels(&terminal, command), labels);
+}

@@ -274,6 +274,7 @@ fn core_recognizes(command: Command) -> bool {
             | Palette
             | NextAgent
             | PreviousAgent
+            | WorkspacePicker
     )
 }
 
