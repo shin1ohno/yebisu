@@ -27,6 +27,8 @@ pub enum SourceName {
     Codex,
     /// Agent states and screens of the local Herdr servers.
     Herdr,
+    /// `yebisu-bell ask-test`. The report leaves its questions out.
+    AskTest,
 }
 
 /// An accepted answer for the source that asked. The source drops `done`

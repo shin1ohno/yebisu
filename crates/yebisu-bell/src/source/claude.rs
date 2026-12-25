@@ -107,7 +107,10 @@ pub struct Place {
 /// Finds the terminal that a hook's `HERDR_*` and `HC_*` variables name. The
 /// hook knows its pane, but not the server's boot, so whoever talks to the
 /// terminal servers provides this.
-pub type Locate = Arc<dyn Fn(BTreeMap<String, String>) -> Located + Send + Sync>;
+///
+/// Variables are inherited, so two of them can name two terminals. The number of
+/// the process that asks decides then.
+pub type Locate = Arc<dyn Fn(BTreeMap<String, String>, Option<u32>) -> Located + Send + Sync>;
 pub type Located = Pin<Box<dyn Future<Output = Option<Place>> + Send>>;
 
 /// When a subagent's hook may wait although that hides its dialog; the values

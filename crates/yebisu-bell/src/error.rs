@@ -59,6 +59,15 @@ pub enum Error {
     /// Too much of the same at once; nothing was done.
     #[error("too many requests at once")]
     Busy,
+    /// The service manager of this host did not do what was asked.
+    #[error("{program}: {reason}")]
+    Command {
+        program: &'static str,
+        reason: String,
+    },
+    /// What the running program said to a command.
+    #[error("{0}")]
+    Program(String),
     /// No decision came in time. The same request may be sent again.
     #[error("not decided yet")]
     Undecided,

@@ -79,8 +79,10 @@ impl From<Error> for Refusal {
             Error::Herdr(_) => Self::new(Http::BAD_GATEWAY, "terminal_unavailable"),
             Error::Changes(_) => Self::new(Http::BAD_GATEWAY, "changes_unavailable"),
             Error::Certificates(_)
+            | Error::Command { .. }
             | Error::File { .. }
             | Error::Listen { .. }
+            | Error::Program(_)
             | Error::PushKey(_)
             | Error::Random
             | Error::Settings { .. }

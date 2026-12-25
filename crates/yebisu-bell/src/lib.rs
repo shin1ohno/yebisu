@@ -17,6 +17,8 @@
 //! - [`push`]: decides what each device is told, in which order, and records it;
 //!   [`apns`] carries it to Apple;
 //! - `hub`: devices, pushes and the phone-facing server;
+//! - [`serve`]: starts all of this in order and ends it; [`control`]: how the
+//!   commands reach it; [`cli`], [`service`], [`hooks_install`]: the commands;
 //! - `link`: the same origin interface over the network, for other hosts;
 //! - [`record`]: the host record, written by one thread for every task;
 //! - [`config`], [`paths`], [`random`]: the owner's settings, the private state
@@ -26,8 +28,10 @@ pub mod addresses;
 pub mod apns;
 pub mod auth;
 pub mod changes;
+pub mod cli;
 pub mod clock;
 pub mod config;
+pub mod control;
 pub mod devices;
 mod error;
 pub mod herdr;
@@ -41,6 +45,8 @@ pub mod paths;
 pub mod push;
 pub mod random;
 pub mod record;
+pub mod serve;
+pub mod service;
 pub mod source;
 pub mod terminals;
 #[cfg(test)]

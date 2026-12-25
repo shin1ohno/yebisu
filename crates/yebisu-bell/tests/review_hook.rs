@@ -298,7 +298,7 @@ async fn one_decision_does_not_prove_two_answers() {
         events: sender,
         clock: SystemClock::shared(),
         adapter: Arc::new(fake::Fake),
-        locate: Arc::new(|_| Box::pin(async { None })),
+        locate: Arc::new(|_, _| Box::pin(async { None })),
         subagents: Subagents::Never,
         lifetime_ms: u64::MAX,
     }));

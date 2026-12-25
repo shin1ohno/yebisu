@@ -63,7 +63,7 @@ async fn listen(state: std::path::PathBuf) -> ExitCode {
         events,
         clock: SystemClock::shared(),
         adapter: Arc::new(fake::Fake),
-        locate: Arc::new(|env| {
+        locate: Arc::new(|env, _| {
             let key = AgentKey::Session(format!("in {:?}", env.values()));
             let claim = Box::new(Claim(key.clone()));
             Box::pin(async move { Some(Place { key, claim }) })

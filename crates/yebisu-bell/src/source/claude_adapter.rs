@@ -1,10 +1,6 @@
 //! Joins the listener to `yebisu_bell_core::agent::claude`, which understands
 //! Claude Code's requests and writes its answers, and to the Herdr source,
 //! which knows the terminals.
-//!
-//! It needs the core's `agent` and `policy` modules and this crate's `herdr`
-//! and `source::herdr`. Declare it in `source.rs` (`pub mod claude_adapter;`)
-//! once they are there.
 
 use super::{
     claude::{Adapter, Answering, Locate, Place, Question, Subagents},
@@ -72,11 +68,14 @@ impl From<Hold> for Subagents {
 /// Names the terminal of a question, and claims it for as long as the question
 /// is open: the Herdr source would only say that something waits there.
 pub fn locate(locator: Locator, claims: Claims) -> Locate {
-    Arc::new(move |env| {
+    Arc::new(move |env, agent| {
         let (locator, claims) = (locator.clone(), claims.clone());
         Box::pin(async move {
             let whereabouts = Whereabouts::from_env(|name| env.get(name).map(Into::into));
-            let key = locator.locate(&whereabouts).await?;
+            let key = match agent {
+                Some(agent) => locator.locate_process(&whereabouts, agent).await?,
+                None => locator.locate(&whereabouts).await?,
+            };
             Some(Place {
                 claim: Box::new(claims.claim(key.clone())),
                 key,

@@ -30,7 +30,7 @@ use yebisu_bell_core::{
     desk::{Closed, Desk, HandOver},
     id::{DeviceId, Epoch, HostId, QuestionId, RequestId},
     record::{EndedBy, Event},
-    report::SOURCES_GAP,
+    report::{SOURCES_GAP, TEST_SOURCE},
 };
 
 /// Source events waiting for the owner task; a good size for their channel.
@@ -656,9 +656,10 @@ fn source_name(source: SourceName) -> &'static str {
         SourceName::ClaudeHook => "claude_hook",
         SourceName::Codex => "codex",
         SourceName::Herdr => "herdr",
+        SourceName::AskTest => TEST_SOURCE,
     }
 }
 
-pub(super) fn millis(duration: Duration) -> u64 {
+pub(crate) fn millis(duration: Duration) -> u64 {
     u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
 }

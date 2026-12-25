@@ -298,7 +298,7 @@ async fn terminal(shared: &Shared, hello: &Hello<Box<RawValue>>, session: String
             claim: Box::new(()),
         });
     }
-    let located = (shared.context.locate)(hello.env.clone());
+    let located = (shared.context.locate)(hello.env.clone(), hello.agent());
     timeout(LOCATE, located).await.ok().flatten()
 }
 
