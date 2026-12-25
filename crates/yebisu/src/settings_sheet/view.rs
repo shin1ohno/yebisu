@@ -515,6 +515,7 @@ impl Smoke {
         );
         view.child(self.settings_terminal_face(values, enabled, window, cx))
             .child(self.settings_interface_look(values, enabled, cx))
+            .child(self.settings_choices(&[(None, &choices::TERMINAL)], values, enabled, cx))
             .into_any_element()
     }
     /// The Shortcuts section: the read-only shortcut list. Its priority
@@ -898,6 +899,8 @@ fn choice_mark(choice: Choice, value: bool, label: &'static str) -> Option<AnyEl
         (Choice::StartSelection, true) => crate::qa_ax::mark(ids::SETTINGS_START_DRAG, label),
         (Choice::Copy, false) => crate::qa_ax::mark(ids::SETTINGS_COPY_MANUAL, label),
         (Choice::Copy, true) => crate::qa_ax::mark(ids::SETTINGS_COPY_ON_SELECTION, label),
+        (Choice::Pictures, false) => crate::qa_ax::mark(ids::SETTINGS_PICTURES_OFF, label),
+        (Choice::Pictures, true) => crate::qa_ax::mark(ids::SETTINGS_PICTURES_ON, label),
         _ => None,
     }
 }

@@ -45,12 +45,16 @@ use rows::{current_info, publish_sessions, refresh, save};
 /// Why a terminal is not opened: it ended.
 const TERMINAL_GONE: &str = "Herdr 2 terminal no longer exists";
 
+/// Said until the person acts, when a terminal attached again shows the text
+/// of before without its pictures: the host does not keep them.
+const PICTURES_MISSING: &str = "Pictures printed earlier are not shown again";
+
 pub(super) fn run(
     backend: CoreBackend,
     target: SessionTarget,
     generation: u64,
     outputs: (&Arc<Mutex<Live>>, &SessionList, &Mutex<Option<Removal>>),
-    controls: (&AtomicBool, &AtomicU64, &Mailbox, &AtomicBool),
+    controls: (&AtomicBool, &AtomicU64, &Mailbox, &AtomicBool, &AtomicBool),
     (commands, doc_io, statuses): (
         Receiver<Queued>,
         Option<(DocMailbox, DocWriter)>,
@@ -88,7 +92,7 @@ pub(super) fn run(
     let statuses = statuses.filter(|_| !qa_active);
     // The server has run at least this long when this connection is made.
     let connected_at = Instant::now();
-    let (stop, input_epoch, column, writes_ready) = controls;
+    let (stop, input_epoch, column, writes_ready, shown) = controls;
     let _disconnect = super::paste::Disconnect(backend.clone());
     let mut uploads = super::paste::Uploads::default();
     let copies = super::clipboard::of(&backend);
@@ -184,6 +188,7 @@ pub(super) fn run(
     writes_ready.store(true, Ordering::Release);
     // Attaching first drops what finished while no client was attached.
     workspace.keep = Keep::new(&host, &available);
+    workspace.pictures = column.pictures.clone();
     if column.first_size().is_some() {
         // The view knows its size: a first attach at the old one would reflow
         // the terminal twice (herdr-app #1276).
@@ -706,8 +711,14 @@ pub(super) fn run(
             };
             #[cfg(not(any(test, all(target_os = "ios", not(target_abi = "sim")))))]
             let qa_drained = false;
+            active.set_cell(column.latest())?;
+            active.set_answering(shown.load(Ordering::Acquire));
             if !qa_drained {
                 changed |= poll::drain(&mut active, (saved, size), &mut pass, &mut epoch)?;
+            }
+            if active.lacks_pictures() {
+                set_notice(session_list, PICTURES_MISSING);
+                changed = true;
             }
             // Before a pane whose program just ended leaves the tab.
             copies.deliver(&saved.ids, inbox);

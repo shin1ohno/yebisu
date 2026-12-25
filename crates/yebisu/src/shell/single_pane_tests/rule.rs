@@ -93,6 +93,7 @@ fn minimum_cells_follow_the_cell_size() {
         height: 600.0,
         cell_width,
         cell_height,
+        scale: 1.,
         focus_only: false,
         margin: Default::default(),
     };

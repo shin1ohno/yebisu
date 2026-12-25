@@ -15,6 +15,7 @@ fn column(width: f32) -> ColumnMetrics {
         height: 600.0,
         cell_width: 10.0,
         cell_height: 20.0,
+        scale: 2.,
         focus_only: false,
         margin: Default::default(),
     }
