@@ -217,12 +217,23 @@ fn a_look_in_another_session_does_not_end_the_agent(cx: &mut TestAppContext) {
     end_herdr2(&view, cx, &root);
 }
 
+/// The host lists `t2` as an agent and the others as shells. The worker takes
+/// the names of the tabs from that list later, which moves what is pressed.
+fn list_agent(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
+    let all = [("t1", "shell"), ("t2", "agent"), ("t3", "shell")];
+    crate::shell::close_ask::tests::list(view, cx, &all);
+    wait_for(view, cx, "the tabs' names", |this| {
+        this.core_tabs().iter().all(|tab| tab.label == "zsh")
+    });
+    settle(view, cx);
+}
+
 /// A look that became a tab, because the person went to another tab or
 /// yebisu started again, asks before any close ends its agent, whatever the
 /// setting for plain shells says (F25).
 #[gpui::test]
 fn issue_170_a_former_look_asks_before_its_agent_ends(cx: &mut TestAppContext) {
-    use crate::shell::close_ask::tests::{hold, list, tap};
+    use crate::shell::close_ask::tests::{hold, tap};
     let core = crate::core_mock::Host::default();
     let (view, _receipts, root, cx) = herdr2_on(cx, "peek-former", &[], &core);
     view.update(cx, |this, _| this.shell.close.shells_at_once = true);
@@ -241,12 +252,7 @@ fn issue_170_a_former_look_asks_before_its_agent_ends(cx: &mut TestAppContext) {
         wait_for(&view, cx, "t2 is shown", |this| {
             focused(this).as_deref() == Some("t2")
         });
-        list(
-            &view,
-            cx,
-            &[("t1", "shell"), ("t2", "agent"), ("t3", "shell")],
-        );
-        settle(&view, cx);
+        list_agent(&view, cx);
         let at = tabs(&view, cx).iter().position(|tab| tab == &["t2"]);
         let at = at.unwrap_or_else(|| panic!("the tab of t2"));
         for way in ["x", "tab menu", "row menu", "Close Tab", "Close Pane"] {
@@ -286,7 +292,7 @@ fn issue_170_a_former_look_asks_before_its_agent_ends(cx: &mut TestAppContext) {
 /// and the menu.
 #[gpui::test]
 fn issue_170_a_former_look_asks_in_a_compact_window(cx: &mut TestAppContext) {
-    use crate::shell::close_ask::tests::{hold, list, tap};
+    use crate::shell::close_ask::tests::{hold, tap};
     let core = crate::core_mock::Host::default();
     let (view, _receipts, root, cx) = herdr2_on(cx, "peek-compact", &[], &core);
     view.update(cx, |this, _| this.shell.close.shells_at_once = true);
@@ -308,9 +314,7 @@ fn issue_170_a_former_look_asks_in_a_compact_window(cx: &mut TestAppContext) {
         settle(&view, cx);
         let compact = view.read_with(cx, |this, _| this.compact_active());
         assert_eq!(compact, width < 400.);
-        let all = [("t1", "shell"), ("t2", "agent"), ("t3", "shell")];
-        list(&view, cx, &all);
-        settle(&view, cx);
+        list_agent(&view, cx);
         let at = tabs(&view, cx).iter().position(|tab| tab == &["t2"]);
         let at = at.unwrap_or_else(|| panic!("the tab of t2"));
         for way in ways {
