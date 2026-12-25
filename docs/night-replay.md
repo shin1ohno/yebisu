@@ -298,6 +298,11 @@ Text goes into immutable index files, newest first. Each is searched alone, so n
 file and files merge in the background on the host; the iPad only receives and reads them.
 
 - A result is a line with its place, the terminal's title and program, and the matched part.
+- One hit for each line in which a match ends. Hits whose signs `>` and `|` stand as typed come first, then the
+  newest. At equal words the caller puts a terminal's hit before an imported record's: the file does not.
+- A file holds at most 64 MB of text and takes 70 to 95% of it on disk, so a year of 5 GB needs up to 4.8 GB on the
+  iPad. A match that runs over the end of a file is found once the files are merged; a file therefore ends at a
+  line that does not go on.
 - Budget: 100 ms per keystroke with a year of text on the iPad, at most 300 MB of memory.
 - Imported session records (Claude Code, Codex) are text with origin `claude_record` or `codex_record`.
   They open as text, not as a replay. When a terminal recording shows the same words, it comes first.
