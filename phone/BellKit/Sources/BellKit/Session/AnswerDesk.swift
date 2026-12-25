@@ -138,6 +138,8 @@ public actor AnswerDesk {
         let question = press.card.question
         let known = await feed.item(question)?.push
         guard let push = press.push ?? known else { return }
-        try? stores.receipts.note(.pressed, push: push, question: question, surface: press.surface, at: atMs)
+        try? stores.receipts.note(
+            .pressed, push: push, question: question, surface: Receipt.Surface(handling: press.surface), at: atMs
+        )
     }
 }

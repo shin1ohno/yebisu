@@ -29,7 +29,7 @@ public struct HubCall<Value: Sendable>: Sendable {
 extension HubCall where Value: Decodable {
     init(_ request: HubRequest) {
         let limit = request.maxReply
-        self.init(request) { try BoundedJSON.decode(Value.self, from: $0, limit: limit) }
+        self.init(request) { try BoundedJSON.decode(Versioned<Value>.self, from: $0, limit: limit).body }
     }
 }
 
@@ -92,13 +92,10 @@ struct EvidenceReply: Decodable, Sendable {
     let evidence: String
 }
 
-/// The calls, by the paths of docs/bell-contract.md, "Phone-facing API".
+/// The calls, by the paths of docs/bell-api.md.
 public enum HubAPI {
     /// The longest a poll is held by the hub.
     public static let longestWait: Duration = .seconds(25)
-    /// JSON may write a line feed or a quote as two bytes.
-    static let maxEvidenceReply = 2 * 512 * 1024 + BoundedJSON.body
-    static let maxScreen = 512 * 1024
 
     public static let ping = HubCall<Pong>(HubRequest(.get, "/v1/ping", timeout: .seconds(4)))
 
@@ -111,9 +108,9 @@ public enum HubAPI {
     /// The evidence of a card. It counts only when it is what that card's hash
     /// covers, and when the hub still shows the same card.
     public static func evidence(for card: Card) -> HubCall<Evidence> {
-        let request = HubRequest(.get, "/v1/questions/\(card.question.hex)", maxReply: maxEvidenceReply)
+        let request = HubRequest(.get, "/v1/questions/\(card.question.hex)", maxReply: BoundedJSON.longReply)
         return HubCall(request) { body in
-            let reply = try BoundedJSON.decode(EvidenceReply.self, from: body, limit: maxEvidenceReply)
+            let reply = try question(in: body)
             guard reply.card.digest == card.digest else { throw BellError.digest }
             return try Evidence(reply.evidence, for: card)
         }
@@ -121,16 +118,22 @@ public enum HubAPI {
 
     /// The card of a question whose push had room only for a brief.
     public static func card(_ question: QuestionId) -> HubCall<Card> {
-        let request = HubRequest(.get, "/v1/questions/\(question.hex)", maxReply: maxEvidenceReply)
+        let request = HubRequest(.get, "/v1/questions/\(question.hex)", maxReply: BoundedJSON.longReply)
         return HubCall(request) { body in
-            let card = try BoundedJSON.decode(EvidenceReply.self, from: body, limit: maxEvidenceReply).card
+            let card = try Self.question(in: body).card
             guard card.question == question else { throw BellError.shape("card") }
             return card
         }
     }
 
+    private static func question(in body: Data) throws -> EvidenceReply {
+        try BoundedJSON.decode(Versioned<EvidenceReply>.self, from: body, limit: BoundedJSON.longReply).body
+    }
+
     public static func changes(_ question: QuestionId) -> HubCall<ChangeList> {
-        HubCall(HubRequest(.get, "/v1/questions/\(question.hex)/changes", timeout: .seconds(15)))
+        HubCall(HubRequest(
+            .get, "/v1/questions/\(question.hex)/changes", timeout: .seconds(15), maxReply: BoundedJSON.longReply
+        ))
     }
 
     public static func screen(
@@ -138,7 +141,7 @@ public enum HubAPI {
     ) -> HubCall<TermScreen> {
         poll(
             "/v1/agents/\(segment(agent))/screen", since: since, wait: wait, query: ["host=\(host.hex)"],
-            maxReply: maxScreen
+            maxReply: BoundedJSON.longReply
         )
     }
 

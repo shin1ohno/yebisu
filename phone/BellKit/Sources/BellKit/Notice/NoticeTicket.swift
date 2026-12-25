@@ -75,7 +75,7 @@ public enum NoticePress: Hashable, Sendable {
             case let .failure(problem): return .unsendable(problem)
             }
         case .allow: content = Permission(card).flatMap { card.answer(picking: $0.allow.id) }
-        case .deny: content = Permission(card).flatMap { card.answer(picking: $0.deny.id) }
+        case .deny: content = (card.onlyDeny ?? Permission(card)?.deny).flatMap { card.answer(picking: $0.id) }
         default:
             let choices = card.quickPicks ?? []
             content = action.pick.flatMap { choices.indices.contains($0) ? card.answer(picking: choices[$0].id) : nil }

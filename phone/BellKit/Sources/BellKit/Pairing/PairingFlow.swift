@@ -123,6 +123,10 @@ public struct PairingFlow: Sendable {
         case denied
         /// The digits do not belong to this device's keys: somebody is in between.
         case tampered
+        /// The hub takes no more claims from this address for a while.
+        case tooManyTries(HubRefusal)
+        /// The hub has as many devices as it can, or one with such a key.
+        case noRoom(HubRefusal)
         case refused(status: Int)
 
         public var message: String {
@@ -131,6 +135,7 @@ public struct PairingFlow: Sendable {
             case .used: "このコードは使用済みです。新しいコードを表示してください。"
             case .expired: "コードの期限が切れました。新しいコードを表示してください。"
             case .denied: "ホスト側で拒否されました。"
+            case let .tooManyTries(refusal), let .noRoom(refusal): refusal.message
             case .tampered: "確認番号が一致しません。ペアリングを中止しました。"
             case .refused: "ホストが受け付けませんでした。アプリとホストの版を確認してください。"
             }
@@ -162,9 +167,12 @@ public struct PairingFlow: Sendable {
             let state: ClaimState
             do {
                 state = try await call(HubAPI.claimState(claim.claim), at: link)
-            } catch .unreachable, .refused(status: 429) {
+            } catch {
+                switch error {
                 // The code still waits at the hub; the network may come back.
-                continue
+                case .unreachable, .tooManyTries: continue
+                default: throw error
+                }
             }
             switch state {
             case .waiting: continue
@@ -188,8 +196,10 @@ public struct PairingFlow: Sendable {
             return try call.value(of: try await transport.send(call.request, to: link.address))
         } catch let refusal as HubRefusal {
             switch refusal.word {
-            case "pairing_used": throw .used
-            case "pairing_expired", "pairing_invalid": throw .expired
+            case .pairingUsed: throw .used
+            case .pairingExpired, .pairingInvalid: throw .expired
+            case .slowDown: throw .tooManyTries(refusal)
+            case .refused: throw .noRoom(refusal)
             default: throw refusal.status >= 500 ? .unreachable : .refused(status: refusal.status)
             }
         } catch is TransportFailure {

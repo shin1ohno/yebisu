@@ -15,7 +15,7 @@ enum Strings {
         case let error as PairingLink.Problem: error.message
         case let error as PairingFlow.Failure: error.message
         case let error as SigningFailure: AnswerReport(.unsigned(error)).body
-        case let error as HubRefusal: refusal(error)
+        case let error as HubRefusal: error.message
         case HubClient.Failure.notPaired, Bell.Failure.notPaired:
             "このデバイスは登録されていません。ペアリングをやり直してください。"
         case Bell.Failure.locked: "iPhoneのロックを一度解除してから、もう一度開いてください。"
@@ -26,21 +26,6 @@ enum Strings {
         case is BellError: "ホストの応答を読めません。アプリとホストの版を確認してください。"
         case HubStore.Failure.stillThere: "登録を削除できませんでした。もう一度試してください。"
         default: "うまくいきませんでした。もう一度試してください。"
-        }
-    }
-
-    /// The hub's words are in `crates/yebisu-bell/src/http/reply.rs`.
-    private static func refusal(_ refusal: HubRefusal) -> String {
-        switch refusal.word {
-        case "not_found": "もう終了しています。"
-        case "needs_presence": "本人確認が必要です。"
-        case "host_unreachable": "エージェントのホストに接続できません。"
-        case "too_large": "大きすぎて表示できません。端末で確認してください。"
-        case "undecided": "結果を確認できません。端末で確認してください。"
-        default:
-            refusal.isTemporary
-                ? "ホストが応答できませんでした。少し待ってからもう一度試してください。"
-                : "ホストが受け付けませんでした。アプリとホストの版を確認してください。"
         }
     }
 
@@ -89,6 +74,7 @@ enum Strings {
         case let .offline(age): ("ホストに接続できません", shownAge(age) + "つながると自動で更新します。")
         case let .connecting(age): ("ホストに接続しています", shownAge(age))
         case let .refused(count): ("確認できない質問が\(count)件あります", "内容を確認できないため表示していません。端末で回答し、アプリとホストの版を確認してください。")
+        case .tooMany: ("質問が多いため、一部は内容を省いています", "開くと内容を読み込みます。")
         case .missing: ("まだ表示していない質問があります", "下に引いて更新してください。")
         }
     }

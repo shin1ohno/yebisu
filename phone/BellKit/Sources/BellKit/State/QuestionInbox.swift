@@ -106,13 +106,18 @@ public struct QuestionInbox: Codable, Hashable, Sendable {
         hosts = state.hosts
         refusedCards = state.refusedCards
         complete = !state.cut && state.refusedCards == 0
-        announced = state.cards.count
         for card in state.cards { open(card, heard: number) }
+        // A cut state leaves cards out, but its agents still name their questions.
+        // Without their cards they are shown as incomplete and loaded when opened.
+        let named = state.cut ? state.hosts.flatMap(\.agents).flatMap(\.questions) : []
+        for question in named where entries[question] == nil { entries[question] = Entry(heard: number) }
+        for question in named { reopen(question, heard: number) }
+        announced = Set(state.cards.map(\.question) + named).count
         // An outcome that did not end its question says nothing here.
         for recent in state.recent {
             if let reason = recent.outcome.endsQuestion { end(recent.question, reason, at: number, final: true) }
         }
-        let listed = Set(state.cards.map(\.question))
+        let listed = Set(state.cards.map(\.question) + named)
         for (question, entry) in entries {
             if complete, entry.heard < number, !listed.contains(question) {
                 end(question, .withdrawn, at: number, final: false)
@@ -197,6 +202,9 @@ public struct QuestionInbox: Codable, Hashable, Sendable {
     public var missesSome: Bool {
         missesQuestions || entries.values.contains { $0.ended == nil && $0.card == nil }
     }
+
+    /// The newest state had no room for everything, so asking again brings no more.
+    public var isCut: Bool { stateMs != nil && !complete && refusedCards == 0 }
 
     /// The same for whole questions: this device cannot even count them.
     public var missesQuestions: Bool { announced > entries.values.count { $0.ended == nil } }

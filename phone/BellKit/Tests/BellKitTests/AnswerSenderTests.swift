@@ -181,7 +181,7 @@ struct AnswerSenderTests {
             .closed(.withdrawn), .closed(.unknownQuestion), .changed, .notOffered, .needsMoreTrust, .unauthorized,
             .malformed, .hostUnreachable,
         ])
-        #expect(try JSONDecoder().decode(Outcome.self, from: Data(#"{"result":"paused","detail":null}"#.utf8)) == .unknown)
+        #expect(try JSONDecoder().decode(Outcome.self, from: Data(#"{"result":"paused","detail":null}"#.utf8)) == .other)
         #expect(try JSONDecoder().decode(Outcome.self, from: Data(#"{"result":"applied","detail":null}"#.utf8)) == .applied)
     }
 }

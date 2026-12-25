@@ -151,14 +151,14 @@ struct SuspensionTests {
         let journal = try ReceiptJournal(folder: scratch.url)
         for index in 0..<30 {
             try journal.note(
-                index < bad ? .cleared : .shown, push: byte(UInt8(index)), question: byte(1), surface: .notice, at: start + UInt64(index)
+                index < bad ? .cleared : .shown, push: byte(UInt8(index)), question: byte(1), surface: .app, at: start + UInt64(index)
             )
         }
         let client = try client(hub)
         #expect(try await time.run { try await client.upload(journal) } == (30 - bad, bad))
         #expect(journal.waiting == 0 && journal.refused == bad)
         // One that takes nothing at all proves nothing about a single receipt.
-        try journal.note(.cleared, push: byte(99), question: byte(1), surface: .notice, at: start)
+        try journal.note(.cleared, push: byte(99), question: byte(1), surface: .app, at: start)
         await #expect(throws: HubRefusal.self) { try await time.run { try await client.upload(journal) } }
         #expect(journal.waiting == 1 && journal.refused == bad)
     }

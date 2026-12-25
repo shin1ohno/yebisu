@@ -23,12 +23,13 @@ public struct AnswerReport: Hashable, Sendable {
     public let end: End
 
     public init(_ end: End) {
-        self.end = end
+        // Nobody here knows what a word of a newer host means, so nothing is known.
+        self.end = end == .decided(.other) ? .undecided : end
     }
 
     public var tone: Tone {
         switch end {
-        case .decided(.applied): .success
+        case .decided(.applied), .decided(.started): .success
         case .decided(.lost), .decided(.unknown), .decided(.closed), .undecided: .caution
         default: .failure
         }
@@ -51,7 +52,7 @@ public struct AnswerReport: Hashable, Sendable {
 
     public var title: String {
         switch end {
-        case .decided(.applied): "回答しました"
+        case .decided(.applied), .decided(.started): "回答しました"
         case .decided(.lost), .decided(.closed): "回答は使われませんでした"
         case .decided(.unknown), .undecided: "結果を確認できません"
         default: "回答できませんでした"
@@ -71,13 +72,14 @@ public struct AnswerReport: Hashable, Sendable {
         }
     }
 
-    private static func isBusy(_ status: Int) -> Bool { status == 408 || status == 429 || status >= 500 }
+    private static func isBusy(_ status: Int) -> Bool { [408, 429, 503].contains(status) }
 
     private static func body(_ outcome: Outcome) -> String {
         switch outcome {
         case .applied: "エージェントが受け取りました。"
+        case .started: "エージェントが再開しました。"
         case .lost, .closed(.answeredAtTerminal): "端末で先に回答されていました。"
-        case .unknown: "エージェントが受け取ったか分かりません。端末で確認してください。"
+        case .unknown, .other: "エージェントが受け取ったか分かりません。端末で確認してください。"
         case .closed(.answered): "ほかのデバイスで回答済みです。"
         case .closed(.expired): "質問の期限が切れていました。"
         case .closed(.withdrawn), .closed(.unknownQuestion): "この質問はもう終了しています。"

@@ -50,6 +50,8 @@ public struct Offers: Hashable, Sendable {
         let open = Self(buttons: [.open], form: false, note: .answerInApp)
         switch card.kind {
         case .approval, .plan:
+            // A card can offer nothing but to refuse; that needs no app either.
+            if let deny = card.onlyDeny { return Self(buttons: words + [.open, .choice(deny)], form: false, note: nil) }
             guard let permission = Permission(card), permission.deny.need == .locked else { return open }
             guard permission.allow.need <= .unlocked, reply || ActivityRoom.showsWhole(card) else {
                 return Self(buttons: words + [.open, .choice(permission.deny)], form: false, note: .allowInApp)
@@ -102,9 +104,10 @@ enum ActivityRoom {
     static let cells = 40
 
     /// Whether the question and everything it is about are in sight. What is
-    /// allowed must have been readable to its end, which is where a danger hides. A
-    /// body that the host has cut allows nothing here anyway: it needs presence.
+    /// allowed must have been readable to its end, which is where a danger hides.
     static func showsWhole(_ card: Card) -> Bool {
+        // A cut plan can be approved elsewhere without its end, not here.
+        guard !card.bodyCut else { return false }
         var used = 0
         for text in card.parts.map(\.text) + [card.body] where !text.isEmpty {
             for line in text.unicodeScalars.split(separator: "\n", omittingEmptySubsequences: false) {
@@ -156,6 +159,14 @@ extension Card {
     public func answer(picking choice: CardChoice.ID) -> AnswerContent? {
         guard parts.count == 1, parts[0].choices.contains(where: { $0.id == choice }) else { return nil }
         return AnswerContent(answers: [PartAnswer(choices: [choice])])
+    }
+
+    /// The choice of a permission that can only be refused, on a locked device.
+    var onlyDeny: CardChoice? {
+        guard kind == .approval || kind == .plan, choices.count == 1, choices[0].effect == .deny,
+              choices[0].need == .locked
+        else { return nil }
+        return choices[0]
     }
 
     /// The options that may be numbered in a notice: one part, one pick, 2 to 4

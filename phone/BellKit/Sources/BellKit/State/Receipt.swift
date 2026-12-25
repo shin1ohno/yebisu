@@ -13,6 +13,15 @@ public struct Receipt: Codable, Hashable, Sendable {
         case cleared
     }
 
+    /// Which part of this app noticed it. Unlike an answer, a receipt does not say
+    /// where the person pressed: the app handles a press on a notice as well.
+    public enum Surface: String, Sendable, CaseIterable {
+        case `extension`, app
+        case watchApp = "watch_app"
+
+        init(handling press: BellKit.Surface) { self = press == .watchApp ? .watchApp : .app }
+    }
+
     public let push: PushId
     /// `nil` when the push could not be opened.
     public let question: QuestionId?

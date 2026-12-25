@@ -64,7 +64,7 @@ final class QuestionReader {
             let card = try await state.call(HubAPI.card(question))
             lookup = .found(card)
             return card
-        } catch let refusal as HubRefusal where refusal.word == "not_found" {
+        } catch let refusal as HubRefusal where refusal.word == .notFound {
             lookup = .over
         } catch {
             if !Task.isCancelled { lookup = .failed }

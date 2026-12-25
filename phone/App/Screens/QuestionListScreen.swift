@@ -142,7 +142,7 @@ private struct FeedNoticeRow: View {
         switch notice {
         case .notPaired: "iphone.slash"
         case .offline, .connecting: "wifi.slash"
-        case .refused, .missing: "exclamationmark.triangle"
+        case .refused, .missing, .tooMany: "exclamationmark.triangle"
         }
     }
 }
