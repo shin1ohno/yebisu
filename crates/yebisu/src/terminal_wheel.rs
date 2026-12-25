@@ -151,9 +151,10 @@ impl Smoke {
             && surface.popup.is_none()
     }
 
-    /// Herdr 1 takes the pane's events in one message; the Herdr 2 worker
-    /// writes each to the pane's own terminal.
-    fn send_wheel(
+    /// Sends events to a pane that need not be the focused one. Herdr 1 takes
+    /// them in one message; the Herdr 2 worker writes each to the pane's own
+    /// terminal.
+    pub(crate) fn send_wheel(
         &self,
         destination: &Destination,
         pane: &InputTarget,
