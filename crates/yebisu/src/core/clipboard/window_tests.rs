@@ -16,14 +16,14 @@ use std::{
 /// The terminal a fresh session opens on the private peer is `t3`.
 type Wire = Receiver<(u32, Vec<u8>)>;
 
-struct Peer {
+pub(super) struct Peer {
     host: Host,
-    probe: Probe,
+    pub(super) probe: Probe,
     wire: Wire,
 }
 
 impl Peer {
-    fn print(&self, terminal: &str, output: &str) {
+    pub(super) fn print(&self, terminal: &str, output: &str) {
         self.host
             .history()
             .deliver_fixture(terminal, output.as_bytes());
@@ -35,7 +35,7 @@ fn dial(host: &Host, probe: &Probe) -> (CoreBackend, Wire) {
         .unwrap_or_else(|e| panic!("peer: {e}"))
 }
 
-fn open(cx: &mut TestAppContext) -> (Entity<Smoke>, Peer, &mut VisualTestContext) {
+pub(super) fn open(cx: &mut TestAppContext) -> (Entity<Smoke>, Peer, &mut VisualTestContext) {
     let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
     let (host, probe) = (Host::default(), Probe::default());
     let (backend, wire) = dial(&host, &probe);
@@ -49,22 +49,22 @@ fn open(cx: &mut TestAppContext) -> (Entity<Smoke>, Peer, &mut VisualTestContext
     (view, peer, cx)
 }
 
-fn put(cx: &mut VisualTestContext, text: &str) {
+pub(super) fn put(cx: &mut VisualTestContext, text: &str) {
     cx.write_to_clipboard(ClipboardItem::new_string(text.into()));
 }
 
-fn pasteboard(cx: &mut VisualTestContext) -> Option<String> {
+pub(super) fn pasteboard(cx: &mut VisualTestContext) -> Option<String> {
     cx.read_from_clipboard().and_then(|item| item.text())
 }
 
-fn text(live: &Live) -> String {
+pub(super) fn text(live: &Live) -> String {
     live.surface
         .as_ref()
         .map(|s| s.frame.cells.iter().map(|c| c.symbol.as_str()).collect())
         .unwrap_or_default()
 }
 
-fn until(what: &str, mut done: impl FnMut() -> bool) {
+pub(super) fn until(what: &str, mut done: impl FnMut() -> bool) {
     let deadline = Instant::now() + Duration::from_secs(20);
     while !done() {
         assert!(Instant::now() < deadline, "timed out: {what}");
@@ -72,7 +72,7 @@ fn until(what: &str, mut done: impl FnMut() -> bool) {
     }
 }
 
-fn wait(
+pub(super) fn wait(
     view: &Entity<Smoke>,
     cx: &mut VisualTestContext,
     what: &str,
@@ -87,14 +87,14 @@ fn wait(
 }
 
 /// Polls until the pasteboard reads `expected`.
-fn copied(view: &Entity<Smoke>, cx: &mut VisualTestContext, expected: &str) {
+pub(super) fn copied(view: &Entity<Smoke>, cx: &mut VisualTestContext, expected: &str) {
     until(expected, || {
         view.update(cx, |this, cx| this.poll_terminal(cx));
         pasteboard(cx).as_deref() == Some(expected)
     });
 }
 
-fn send(view: &Entity<Smoke>, cx: &mut VisualTestContext, command: Command) {
+pub(super) fn send(view: &Entity<Smoke>, cx: &mut VisualTestContext, command: Command) {
     view.update(cx, |this, _| {
         this.terminal
             .core

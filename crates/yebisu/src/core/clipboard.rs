@@ -317,6 +317,9 @@ impl<S: Write> Write for Tap<S> {
 }
 
 #[cfg(test)]
+#[path = "clipboard/issue_tests.rs"]
+mod issue_tests;
+#[cfg(test)]
 #[path = "clipboard/tap_tests.rs"]
 mod tap_tests;
 #[cfg(test)]
