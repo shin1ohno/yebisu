@@ -1,0 +1,7 @@
+{
+    "about": "A push that changes this file runs a night (.github/workflows/ux-lab.yml).",
+    "night": 1,
+    "designs": 1024,
+    "shards": 12,
+    "minutes": 60
+}

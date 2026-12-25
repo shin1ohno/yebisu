@@ -260,8 +260,9 @@ impl Mind<'_> {
         if !self.go_to(Wanted::Name(first))? {
             return Ok(());
         }
-        // With the software keyboard up only one pane has room.
-        if self.pic.doing(Does::Pane).next().is_some() && self.screen.hands.keyboard.is_up() {
+        // With the software keyboard up only one pane has room and is drawn;
+        // whoever put the two side by side knows that.
+        if self.screen.hands.keyboard.is_up() {
             self.hide_keyboard()?;
         }
         self.look()?;

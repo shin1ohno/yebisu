@@ -1,6 +1,6 @@
 name: UX lab
 # docs/ux-lab.md: the complete app without a display, in simulated time.
-#   nightly, or by hand   a tournament of 1,000 and more whole-app designs, in
+#   nightly, by hand, or  a tournament of 1,000 and more whole-app designs, in
 #                         rounds of up to 20 shards; the report is an artifact
 #                         and the summary of the run
 #   pull request          the same tasks before and after a change of the shell
@@ -23,6 +23,12 @@ on:
         description: 'Minutes a shard may run; what was not run is reported'
         type: number
         default: 90
+  # GitHub starts the two above only from the default branch. Until the lab is
+  # there, and for a night on a branch's own designs, a push that changes this
+  # file asks for one with the numbers in it.
+  push:
+    branches: ['claude/**']
+    paths: ['scripts/ux-lab/night.json']
   pull_request:
     paths:
       - 'crates/yebisu/src/shell/**'
@@ -49,6 +55,8 @@ jobs:
       shards: ${{ steps.shards.outputs.shards }}
       before: ${{ steps.commits.outputs.before }}
       after: ${{ steps.commits.outputs.after }}
+      designs: ${{ steps.shards.outputs.designs }}
+      minutes: ${{ steps.shards.outputs.minutes }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -75,17 +83,26 @@ jobs:
         id: shards
         if: github.event_name != 'pull_request'
         env:
-          COUNT: ${{ inputs.shards || 20 }}
+          INPUTS: ${{ toJSON(inputs) }}
         run: |
           python3 - <<'PYTHON'
           import json
           import os
 
-          count = int(float(os.environ["COUNT"]))
-          if not 1 <= count <= 20:
-              raise SystemExit("shards: 1 to 20")
+          asked = json.loads(os.environ["INPUTS"]) or {}
+          if os.environ["GITHUB_EVENT_NAME"] == "push":
+              with open("scripts/ux-lab/night.json") as request:
+                  asked = json.load(request)
+          limits = {"designs": (1024, 1, 8192), "shards": (20, 1, 20), "minutes": (90, 1, 140)}
+          night = {}
+          for name, (usual, least, most) in limits.items():
+              night[name] = int(float(asked.get(name) or usual))
+              if not least <= night[name] <= most:
+                  raise SystemExit(f"{name}: {least} to {most}")
+          night["shards"] = list(range(1, night["shards"] + 1))
           with open(os.environ["GITHUB_OUTPUT"], "a") as output:
-              print("shards=" + json.dumps(list(range(1, count + 1))), file=output)
+              for name, value in night.items():
+                  print(f"{name}={json.dumps(value)}", file=output)
           PYTHON
       - &packages
         name: Install the renderer and the fonts
@@ -105,10 +122,10 @@ jobs:
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
           rustup toolchain install && rustup show active-toolchain
       # What Cargo downloads and the compiled dependencies, one entry for each
-      # lock file. Only a night on main saves: a pull request's entry would
-      # push main's out of the repository's 10 GB (see ci.yml).
+      # lock file. Only a night on main saves: a branch's entry would push
+      # main's out of the repository's 10 GB (see ci.yml).
       - name: Dependencies
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && github.event_name != 'push'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with: &dependencies
           path: |
@@ -121,7 +138,7 @@ jobs:
           restore-keys: |
             ux-lab-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-
       - name: Dependencies (restore only)
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' || github.event_name == 'push'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with: *dependencies
       - name: Fetch
@@ -163,7 +180,7 @@ jobs:
       - name: Plan the night
         if: github.event_name != 'pull_request'
         env:
-          DESIGNS: ${{ inputs.designs || 1024 }}
+          DESIGNS: ${{ steps.shards.outputs.designs }}
         run: |
           python3 scripts/ux-lab/tournament.py plan --lab programs/after --baseline-lab programs/before \
             --folder night --designs "$DESIGNS" --previous last/best.json
@@ -230,7 +247,7 @@ jobs:
       - name: Run the shard
         env:
           SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
-          MINUTES: ${{ inputs.minutes || 90 }}
+          MINUTES: ${{ needs.build.outputs.minutes }}
         run: |
           python3 scripts/ux-lab/tournament.py run --lab programs/after --baseline-lab programs/before \
             --folder night --round "$ROUND" --shard "$SHARD" --minutes "$MINUTES"
