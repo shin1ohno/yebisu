@@ -22,6 +22,7 @@ fn stale_response_and_actions_cannot_reconnect_or_replay(cx: &mut TestAppContext
             tag: "old".into(),
             target: target(),
             received: Instant::now(),
+            with: Vec::new(),
         });
         this.open_notification("old", false, cx);
         assert!(this.notifications.posted.is_empty());
@@ -36,6 +37,7 @@ fn stale_response_and_actions_cannot_reconnect_or_replay(cx: &mut TestAppContext
             tag: "action".into(),
             target: target(),
             received: Instant::now(),
+            with: Vec::new(),
         });
         this.open_notification("action", true, cx);
         assert!(this.notifications.status.contains("InvalidTarget"));
@@ -65,6 +67,7 @@ fn inactive_removes_foreground_effects_but_background_invalidates_taps() {
         tag: "current".into(),
         target: target(),
         received: Instant::now(),
+        with: Vec::new(),
     });
     state.toast = Some(Toast {
         tag: "current".into(),
@@ -103,6 +106,7 @@ fn modal_response_is_consumed_without_focus_command_or_key_owner_change(cx: &mut
             tag: "modal".into(),
             target: target(),
             received: Instant::now(),
+            with: Vec::new(),
         });
         this.open_notification("modal", false, cx);
         assert!(this.settings_modal);
@@ -199,6 +203,7 @@ fn reader_lock_contention_never_cancels_a_valid_posted_notification(cx: &mut Tes
             tag: "current".into(),
             target,
             received: Instant::now(),
+            with: Vec::new(),
         });
         let inbox = this.terminal.link.inbox.clone();
         with_reader_lock(&inbox, || {
@@ -287,6 +292,7 @@ fn refused_tap_keeps_the_open_terminal_and_busy_keeps_the_single_use_tag(cx: &mu
                 tag: tag.into(),
                 target,
                 received: Instant::now(),
+                with: Vec::new(),
             });
         }
         this.open_notification("gone", false, cx);
@@ -326,6 +332,7 @@ fn lifecycle_phases_gate_foreground_effects_and_background_clears_pending(cx: &m
             tag: "current".into(),
             target,
             received: Instant::now(),
+            with: Vec::new(),
         });
         this.notifications.toast = Some(Toast {
             tag: "current".into(),
@@ -586,6 +593,7 @@ fn a_minimised_mac_window_still_posts_to_the_system(cx: &mut TestAppContext) {
                 tag: "before".into(),
                 target,
                 received: Instant::now(),
+                with: Vec::new(),
             });
             this.lifecycle(Phase::Inactive, cx);
             this.lifecycle(Phase::Background, cx);
@@ -630,6 +638,7 @@ fn tap_agents_notification(
                 ..target()
             },
             received: Instant::now(),
+            with: Vec::new(),
         });
     });
     for _ in 0..50 {
@@ -768,6 +777,7 @@ fn issue_1021_a_finish_that_was_none_is_not_told(cx: &mut TestAppContext) {
             tag: "attention".into(),
             target: target.clone(),
             received: Instant::now(),
+            with: Vec::new(),
         });
         this.collect_notifications(cx);
         assert_eq!(this.notifications.posted.len(), 1);

@@ -121,6 +121,7 @@ fn exercise(
                     workspace: None,
                 },
                 received: start,
+                with: Vec::new(),
             });
         }
         match case {

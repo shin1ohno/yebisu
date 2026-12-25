@@ -26,6 +26,8 @@ struct Posted {
     tag: String,
     target: TargetContext,
     received: Instant,
+    /// The other agents that a joined one tells of, the newest last.
+    with: Vec<TargetContext>,
 }
 pub(crate) struct Toast {
     tag: String,
@@ -212,7 +214,14 @@ impl State {
     /// was lost (`true`), what the system shows stays and can be tapped.
     fn revoke(&mut self, gone: &[(TargetContext, bool)]) {
         let (mut tags, mut closed) = (Vec::new(), Vec::new());
-        for posted in std::mem::take(&mut self.posted) {
+        for (target, _) in gone.iter().filter(|(_, lost)| !lost) {
+            let who = again::who(target);
+            for told in self.finished.values_mut() {
+                told.retain(|known| *known != who);
+            }
+        }
+        for mut posted in std::mem::take(&mut self.posted) {
+            posted.pass_on(gone);
             match gone.iter().find(|(target, _)| *target == posted.target) {
                 None => self.posted.push_back(posted),
                 Some((_, lost)) => {
@@ -402,10 +411,12 @@ impl State {
             let all = self.joined(topic, target.herdr);
             self.finished.insert(tag.clone(), all);
         }
+        let with = self.told_with(topic, &target);
         self.posted.push_back(Posted {
             tag,
             target,
             received: event.received,
+            with,
         });
     }
     /// Posts news of `who`, an agent or a terminal of a Herdr 2 host, to the

@@ -31,6 +31,7 @@ fn returned<'a>(
             tag,
             target,
             received,
+            with: Vec::new(),
         });
         this.terminal.reconnect.automatic = false;
         this.lifecycle(Phase::Background, cx);
@@ -131,6 +132,7 @@ fn a_lost_link_keeps_its_notification_and_leaves_the_rest(cx: &mut TestAppContex
                 workspace: None,
             },
             received,
+            with: Vec::new(),
         };
         let news = [posted("open", PANE), posted("closed", "w9:p9")];
         this.notifications.posted.extend(news);

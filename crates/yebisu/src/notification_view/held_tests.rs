@@ -184,3 +184,56 @@ fn review_7773661454_the_second_toast_is_silent(cx: &mut TestAppContext) {
     let heard = ["w1:p1", "w1:p1", "w1:p2"].map(|pane| sounds(cx, pane));
     assert_eq!(heard, [true, false, true]);
 }
+
+/// Two agents share one notification, and the pane of the newer one closes:
+/// the other one's news stays, and a tap leads to it.
+#[gpui::test]
+fn a_joined_notification_stays_for_the_agents_that_are_left(cx: &mut TestAppContext) {
+    for route in [Route::System, Route::Toast] {
+        for kind in [Kind::Finished, Kind::NeedsAttention] {
+            let status = match kind {
+                Kind::Finished => AgentStatus::Done,
+                _ => AgentStatus::Blocked,
+            };
+            let (view, cx) = window(cx);
+            lists(&view, cx, &["w1:p1", "w1:p2"], status);
+            view.update(cx, |this, _| this.notifications.policy.route = route);
+            deliver(&view, cx, from("w1:p1", kind));
+            deliver(&view, cx, from("w1:p2", kind));
+            let newest = |cx: &mut VisualTestContext| {
+                view.read_with(cx, |this, _| {
+                    let posted = this.notifications.posted.back();
+                    posted.map(|posted| (posted.tag.clone(), posted.target.pane.clone()))
+                })
+            };
+            let joined = newest(cx).unwrap_or_else(|| panic!("posted"));
+            assert_eq!(joined.1.as_deref(), Some("w1:p2"));
+            lists(&view, cx, &["w1:p1"], status);
+            pass(&view, cx, Duration::ZERO);
+            assert_eq!(newest(cx), Some((joined.0, Some("w1:p1".into()))));
+            let drawn = titles(&view, cx).is_some();
+            assert_eq!(drawn, route == Route::Toast, "{kind:?}");
+            // The last one's pane closes too: nothing is left to tell.
+            lists(&view, cx, &[], status);
+            pass(&view, cx, Duration::ZERO);
+            assert_eq!(newest(cx), None);
+            assert_eq!(titles(&view, cx), None);
+        }
+    }
+}
+
+/// The one that is left works again: the news of it was false.
+#[gpui::test]
+fn a_joined_finish_is_taken_back_for_the_agent_that_is_left(cx: &mut TestAppContext) {
+    let (view, cx) = window(cx);
+    lists(&view, cx, &["w1:p1", "w1:p2"], AgentStatus::Done);
+    view.update(cx, |this, _| this.notifications.policy.route = Route::Toast);
+    deliver(&view, cx, from("w1:p1", Kind::Finished));
+    deliver(&view, cx, from("w1:p2", Kind::Finished));
+    lists(&view, cx, &["w1:p1"], AgentStatus::Done);
+    pass(&view, cx, Duration::ZERO);
+    assert!(titles(&view, cx).is_some());
+    lists(&view, cx, &["w1:p1"], AgentStatus::Working);
+    pass(&view, cx, Duration::ZERO);
+    assert_eq!(titles(&view, cx), None);
+}

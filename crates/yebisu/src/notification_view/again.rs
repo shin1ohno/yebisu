@@ -11,7 +11,36 @@ pub(super) fn who(target: &TargetContext) -> String {
     format!("{}\0{:?}", target.host, target.pane)
 }
 
+impl Posted {
+    /// A joined notification whose own agent's pane closed goes on for the
+    /// newest of the others, and a tap opens that one.
+    pub(super) fn pass_on(&mut self, gone: &[(TargetContext, bool)]) {
+        let closed = |target: &TargetContext| gone.contains(&(target.clone(), false));
+        if closed(&self.target) {
+            self.with.retain(|other| !closed(other));
+            if let Some(next) = self.with.pop() {
+                self.target = next;
+            }
+        }
+    }
+}
+
 impl State {
+    /// The agents besides `target` that the joined notification of `topic`
+    /// tells of, by the notifications they had before.
+    pub(super) fn told_with(&self, topic: Topic, target: &TargetContext) -> Vec<TargetContext> {
+        let all = self.joined(topic, target.herdr);
+        let mut with = Vec::<TargetContext>::new();
+        for posted in &self.posted {
+            let other = &posted.target;
+            let told = other.herdr == target.herdr && all.contains(&who(other));
+            if told && other != target && !with.contains(other) {
+                with.push(other.clone());
+            }
+        }
+        with
+    }
+
     /// The agents of `working` did not finish: takes back the notifications
     /// that tell of nobody else. True when there was one.
     fn withdraw(&mut self, working: &[TargetContext]) -> bool {
@@ -20,6 +49,9 @@ impl State {
             self.leave_join(Topic::Finished, target.herdr, &who);
             for told in self.finished.values_mut() {
                 told.retain(|known| *known != who);
+            }
+            for posted in &mut self.posted {
+                posted.with.retain(|other| other != target);
             }
         }
         let empty = self.finished.iter().filter(|(_, told)| told.is_empty());
