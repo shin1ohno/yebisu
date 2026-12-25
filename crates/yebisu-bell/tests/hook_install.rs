@@ -55,7 +55,7 @@ fn a_new_file_has_exactly_these_entries() {
     assert_eq!(hooks.install().unwrap(), Outcome::Changed { backup: None });
     let command = r"test -x '/opt/it'\''s here/yebisu-bell' || exit 0; exec '/opt/it'\''s here/yebisu-bell' hook claude --state '/state/yebisu-bell' 2>/dev/null # yebisu-bell";
     let quiet = json!({"type": "command", "command": command, "async": true});
-    let question = json!({"type": "command", "command": command, "timeout": 86400});
+    let question = json!({"type": "command", "command": command, "timeout": 691_200});
     let written: Value = serde_json::from_str(&read(&directory)).unwrap();
     assert_eq!(
         written,
@@ -188,7 +188,7 @@ fn status_says_what_is_there() {
     assert!(!settings(&directory).exists(), "asking must not write");
 
     hooks.install().unwrap();
-    let broken = read(&directory).replacen("86400", "5", 1).replacen(
+    let broken = read(&directory).replacen("691200", "5", 1).replacen(
         "{\n  \"hooks\"",
         "{\n  \"disableAllHooks\": true,\n  \"hooks\"",
         1,

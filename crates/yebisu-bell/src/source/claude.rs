@@ -75,8 +75,10 @@ pub const CLIENTS: usize = 128;
 pub const HELD: usize = 96;
 /// Questions watched without a client: terminal-only and just answered ones.
 const WATCHED: usize = 256;
-/// Seconds the installed hook may run, in `settings.json`.
-pub const HOOK_TIMEOUT_S: u64 = 86_400;
+/// Seconds the installed hook may run, in `settings.json`: a day more than the
+/// longest `lifetime_minutes`, so that the owner's setting ends a question and
+/// not Claude Code, which would do it without a word.
+pub const HOOK_TIMEOUT_S: u64 = 8 * 86_400;
 
 /// Turns the decision a device made into the line the agent reads. `None` when
 /// the answer cannot be expressed.

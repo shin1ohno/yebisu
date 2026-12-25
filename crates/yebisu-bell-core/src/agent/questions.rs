@@ -163,8 +163,14 @@ fn complete(questions: &[Question]) -> String {
         if at > 0 {
             out.push('\n');
         }
+        let header = text::clean_line(&question.header);
+        let header = if header.is_empty() {
+            header
+        } else {
+            format!(" 【{header}】")
+        };
         out.push_str(&format!(
-            "質問 {}/{}\n{}\n",
+            "質問 {}/{}{header}\n{}\n",
             at + 1,
             questions.len(),
             question.text
