@@ -1,6 +1,6 @@
 //! The writing thread of one connection.
 
-use std::io::Write;
+use std::{io::Write, time::Instant};
 
 use yebisu_scene_wire::{ClientControl, ClientMessage, Result as WireResult};
 
@@ -10,13 +10,16 @@ use crate::{
     reader::{EndsWith, Session},
 };
 
-/// Sends `hello`, then what is queued.
+/// Sends `hello`, then what is queued. After a failure it sends nothing more
+/// but stays: a host that hangs up may have said why, and the reader is the one
+/// to find that out.
 pub(crate) fn run(session: &Session, mut stream: Box<dyn Write + Send>, hello: ClientControl) {
     let _ends = EndsWith(&session.outbox);
     let mut writer = Writer {
         session,
         epoch: session.decoder().epoch(),
     };
+    let mut fails = false;
     let mut next = Some(Item::Control(hello));
     while let Some(item) = next {
         // What could not be sent was checked when it was queued.
@@ -24,13 +27,15 @@ pub(crate) fn run(session: &Session, mut stream: Box<dyn Write + Send>, hello: C
             session.outbox.end(Fault::Broken);
             return;
         };
-        if stream
-            .write_all(&bytes)
-            .and_then(|()| stream.flush())
-            .is_err()
+        if !fails
+            && stream
+                .write_all(&bytes)
+                .and_then(|()| stream.flush())
+                .is_err()
         {
-            session.outbox.end(Fault::Lost);
-            return;
+            fails = true;
+            let until = Instant::now() + session.timing.verdict;
+            session.outbox.unheard(until);
         }
         next = session.outbox.next();
     }

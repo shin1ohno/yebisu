@@ -6,7 +6,10 @@ use std::{collections::BTreeMap, sync::Arc};
 use crate::{Event, Fit, News, OpenWindow, Placement, Point, Shown};
 
 /// The pictures the app holds. The newest `main` window covers all windows
-/// opened before it; smaller ones opened after it lie on top.
+/// opened before it; smaller ones opened after it lie on top. That is what the
+/// host does too: it paints no covered window. The last picture of one is
+/// kept, because the host sends none if it looks the same when it is seen
+/// again.
 #[derive(Debug, Default)]
 pub struct Screen {
     connection: u64,

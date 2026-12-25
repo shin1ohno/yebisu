@@ -304,7 +304,7 @@ pub struct Ui {
 }
 
 impl Ui {
-    fn new(link: Link) -> Self {
+    pub fn new(link: Link) -> Self {
         Self {
             bell: link.doorbell(),
             link,

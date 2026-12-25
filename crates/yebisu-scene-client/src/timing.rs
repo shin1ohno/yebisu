@@ -17,8 +17,9 @@ pub struct Timing {
     pub longest_wait: Duration,
     /// A connection that lived this long starts the waits over.
     pub stable: Duration,
-    /// How long the link waits for the connector to say why the host ended
-    /// the stream.
+    /// How long the link waits to hear why a connection ended: for the
+    /// host's last words when nothing can be sent any more, and for the
+    /// connector when the host ended the stream.
     pub verdict: Duration,
 }
 

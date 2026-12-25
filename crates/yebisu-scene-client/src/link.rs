@@ -402,6 +402,7 @@ impl<C: Connect> Supervisor<C> {
             outbox: Arc::new(Outbox::default()),
             mailbox: self.shared.mailbox.clone(),
             connection: self.connection,
+            timing: self.timing,
         };
         session.mailbox.open(self.connection);
         wishes.uplink = Some(session.uplink());

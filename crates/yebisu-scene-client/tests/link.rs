@@ -3,7 +3,7 @@
 mod support;
 
 use std::{
-    io::{ErrorKind, Read},
+    io::{ErrorKind, Read, Write},
     os::unix::net::UnixStream,
     sync::{Arc, Mutex, atomic::Ordering, mpsc},
     time::{Duration, Instant},
@@ -16,11 +16,11 @@ use support::{
     rung,
 };
 use yebisu_scene_client::{
-    Error, Fault, Halves, Link, MAX_WAITING_INPUT, Point, Status, Surroundings, Timing,
+    Error, Fault, Halves, Link, MAX_WAITING_EVENTS, MAX_WAITING_INPUT, Status, Timing,
 };
 use yebisu_scene_wire::{
     Area, Button, ClientControl, ClientMessage, FrameEncoder, HostControl, Kinds, Mods, Notes,
-    Region, Viewport,
+    Pick, Region, Viewport,
 };
 
 fn press(win: u32, x: f32) -> ClientControl {
@@ -511,82 +511,108 @@ fn events_wait_in_order_and_state_does_not() -> Outcome {
     Ok(())
 }
 
-const SMALL: Viewport = Viewport {
-    width: 60,
-    height: 40,
-    scale: 2.0,
-};
-
 #[test]
-fn a_popup_lies_over_the_window_and_takes_the_input() -> Outcome {
-    let (mut ui, mut host, _hosts) = connected()?;
-    host.show(&picture(1, VIEWPORT, 1, 1))?;
-    ui.until_shade(1)?;
-    host.open(2, false)?;
-    ui.until(|ui| ui.news.windows.len() == 2)?;
-    assert_eq!(ui.shades(), [1], "it has no picture yet");
-    host.show(&picture(2, SMALL, 2, 1))?;
-    ui.until_shade(2)?;
-    assert_eq!(ui.shades(), [1, 2]);
-    assert_eq!(ui.screen.title(), Some("window 1"));
-    // Both go on.
-    for shade in 10..15 {
-        host.wait_ready()?;
-        host.show(&picture(1, VIEWPORT, shade, 1))?;
-        ui.until(|ui| ui.shades() == [shade, 2])?;
+fn a_goodbye_is_heard_although_nothing_can_be_sent() -> Outcome {
+    let network = Network::default();
+    let (mut ui, hosts) = network.link(quick())?;
+    let mut host = arrival(&hosts)?;
+    host.greet()?;
+    ui.until(|ui| ui.status == Status::Online)?;
+    // The reader has to wait for this UI, so it is behind when the host hangs
+    // up and the person taps.
+    let notify = HostControl::Notify {
+        tag: String::new(),
+        title: "news".to_owned(),
+        body: String::new(),
+    };
+    for _ in 0..=MAX_WAITING_EVENTS {
+        host.say(&notify)?;
     }
-    // 100 by 80 points at 10, 20; the popup is 30 by 20 in the middle.
-    let around = Surroundings {
-        width: 200.0,
-        height: 200.0,
-        scale: 2.0,
-        ..Surroundings::default()
-    };
-    let mut fit = around.fit().ok_or("no room")?;
-    (fit.bounds.x, fit.bounds.y) = (10.0, 20.0);
-    (fit.bounds.width, fit.bounds.height) = (100.0, 80.0);
-    let hit = |x, y| {
-        let (shown, at) = ui.screen.hit(&fit, Point { x, y })?;
-        Some((shown.window(), at.x, at.y))
-    };
-    assert_eq!(hit(45.0, 50.0), Some((2, 0.0, 0.0)));
-    assert_eq!(hit(44.0, 50.0), Some((1, 34.0, 30.0)));
-    assert_eq!(hit(5.0, 50.0), None);
-    host.say(&HostControl::Closed { win: 2 })?;
-    ui.until_shade(14)?;
-    assert_eq!(ui.shades(), [14]);
-    // The last window closes: its picture stays, but takes no input.
-    host.say(&HostControl::Closed { win: 1 })?;
-    ui.until(|ui| ui.news.windows.is_empty())?;
-    assert!(ui.screen.front().is_none() && !ui.screen.is_live());
-    assert_eq!(ui.shades(), [14]);
+    host.say(&HostControl::Error {
+        text: "Another client shows the windows now.".to_owned(),
+    })?;
+    drop(host);
+    let uplink = ui.link.uplink().ok_or("no uplink")?;
+    eventually(|| uplink.send(press(1, 1.0)).is_err())?;
+    assert!(!uplink.is_open());
+    ui.until(|ui| ui.status == Status::Failed(Fault::Dismissed))?;
+    assert_eq!(network.dials.load(Ordering::SeqCst), 1, "it takes no turns");
     Ok(())
 }
 
 #[test]
-fn a_new_main_window_covers_all_before_it() -> Outcome {
-    let (mut ui, mut host, _hosts) = connected()?;
-    host.show(&picture(1, VIEWPORT, 1, 1))?;
-    host.open(2, false)?;
-    host.show(&picture(2, SMALL, 2, 1))?;
-    ui.until(|ui| ui.shades() == [1, 2])?;
-    host.open(3, true)?;
-    ui.until(|ui| ui.news.windows.len() == 3)?;
-    assert_eq!(ui.shades(), [1, 2], "nothing to cover them with yet");
-    host.wait_ready()?;
-    host.show(&picture(3, VIEWPORT, 3, 1))?;
-    ui.until(|ui| ui.shades() == [3])?;
-    assert_eq!(ui.screen.title(), Some("window 3"));
-    // Late pictures of the covered ones are not painted and hold nothing up.
-    for shade in 10..20 {
-        host.wait_ready()?;
-        host.show(&picture(1, VIEWPORT, shade, 1))?;
-        ui.until(|ui| ui.taken.contains(&shade))?;
-        assert_eq!(ui.shades(), [3]);
+fn a_host_that_takes_nothing_has_little_time_for_a_reason() -> Outcome {
+    let (ours, mut theirs) = UnixStream::pair()?;
+    let mut waiting = Some(ours);
+    let dial = move || {
+        let ours = waiting.take().ok_or(Fault::Unreachable)?;
+        let mut halves = Halves::from_stream(ours, || None).map_err(|_| Fault::Lost)?;
+        // The reading half still stands and stays silent.
+        halves.write = Box::new(Shut);
+        Ok(halves)
+    };
+    let timing = Timing {
+        verdict: Duration::from_millis(50),
+        first_wait: PATIENCE,
+        longest_wait: PATIENCE,
+        ..quick()
+    };
+    let mut ui = Ui::new(Link::start(client(), dial, timing)?);
+    let hello = HostControl::Hello {
+        version: String::new(),
+        herdr: String::new(),
+        wire: 1,
+    };
+    theirs.write_all(&hello.to_bytes(1)?)?;
+    let lost = |ui: &Ui| matches!(ui.status, Status::Waiting { fault, .. } if fault == Fault::Lost);
+    ui.until(lost)
+}
+
+/// A half that has been closed.
+struct Shut;
+
+impl Write for Shut {
+    fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+        Err(ErrorKind::BrokenPipe.into())
     }
-    host.wait_ready()?;
-    host.say(&HostControl::Closed { win: 3 })?;
-    ui.until(|ui| ui.shades() == [19, 2])
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn questions_of_an_ended_connection_are_dropped() -> Outcome {
+    let (mut ui, mut first, hosts) = connected()?;
+    ui.until(|ui| ui.status == Status::Online)?;
+    let pick = |id| HostControl::Pick {
+        id,
+        pick: Pick::default(),
+    };
+    let link = HostControl::OpenUrl {
+        url: "https://example.com/".to_owned(),
+    };
+    for control in [HostControl::ClipboardRead { id: 1 }, link.clone(), pick(7)] {
+        first.say(&control)?;
+    }
+    drop(first);
+    // Nobody has looked at any of them yet.
+    let mut second = arrival(&hosts)?;
+    second.greet()?;
+    second.say(&pick(7))?;
+    ui.until(|ui| {
+        ui.events
+            .last()
+            .is_some_and(|event| event.control == pick(7))
+    })?;
+    let heard: Vec<_> = ui
+        .events
+        .iter()
+        .map(|event| event.control.clone())
+        .collect();
+    assert_eq!(heard, [link, pick(7)]);
+    assert!(ui.events.last().is_some_and(|event| event.from.is_open()));
+    Ok(())
 }
 
 #[test]

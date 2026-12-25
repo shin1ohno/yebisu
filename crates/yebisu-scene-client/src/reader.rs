@@ -14,7 +14,7 @@ use yebisu_scene_wire::{
 };
 
 use crate::{
-    Fault, Shown, Uplink,
+    Fault, Shown, Timing, Uplink,
     health::Health,
     mailbox::{Event, Host, Mailbox, OpenWindow},
     outbox::Outbox,
@@ -31,6 +31,7 @@ pub(crate) struct Session {
     pub outbox: Arc<Outbox>,
     pub mailbox: Arc<Mailbox>,
     pub connection: u64,
+    pub timing: Timing,
 }
 
 impl Session {

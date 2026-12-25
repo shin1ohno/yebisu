@@ -45,7 +45,15 @@ struct Waiting {
     ping: Option<u32>,
     /// Epoch and id of the newest acknowledged frame, sent or not.
     acknowledged: (u32, u32),
+    /// Nothing can be sent any more; the connection ends then at the latest.
+    unheard: Option<Instant>,
     over: Option<Fault>,
+}
+
+impl Waiting {
+    fn is_open(&self) -> bool {
+        self.over.is_none() && self.unheard.is_none()
+    }
 }
 
 /// Shared by the UI, the reader and the writer of one connection. No lock is
@@ -69,7 +77,7 @@ impl Outbox {
             control.verify()?;
         }
         let mut waiting = self.lock();
-        if waiting.over.is_some() {
+        if !waiting.is_open() {
             return Err(Error::Offline);
         }
         if let Some(first) = new.first()
@@ -131,6 +139,15 @@ impl Outbox {
         }
     }
 
+    /// The host takes nothing any more. It may have said why, so the reader
+    /// goes on to the end of the stream, or until `until`.
+    pub fn unheard(&self, until: Instant) {
+        let mut waiting = self.lock();
+        waiting.unheard.get_or_insert(until);
+        waiting.input.clear();
+        self.supervisor.notify_all();
+    }
+
     /// Ends the connection. The first reason stays.
     pub fn end(&self, fault: Fault) {
         self.end_locked(&mut self.lock(), fault);
@@ -147,11 +164,22 @@ impl Outbox {
         self.lock().over
     }
 
+    pub fn is_open(&self) -> bool {
+        self.lock().is_open()
+    }
+
     /// Blocks until the connection is over or it is `until`.
     pub fn wait_over(&self, until: Instant) -> Option<Fault> {
         let mut waiting = self.lock();
         while waiting.over.is_none() {
-            let left = until.checked_duration_since(Instant::now())?;
+            let now = Instant::now();
+            let last = waiting.unheard;
+            if last.is_some_and(|last| now >= last) {
+                self.end_locked(&mut waiting, Fault::Lost);
+                break;
+            }
+            let until = last.map_or(until, |last| last.min(until));
+            let left = until.checked_duration_since(now)?;
             let woken = self.supervisor.wait_timeout(waiting, left);
             waiting = woken.unwrap_or_else(PoisonError::into_inner).0;
         }
@@ -293,9 +321,9 @@ impl Uplink {
         self.outbox.push(pieces.map(message))
     }
 
-    /// Whether this connection still stands.
+    /// Whether this connection still stands and takes messages.
     pub fn is_open(&self) -> bool {
-        self.outbox.over().is_none()
+        self.outbox.is_open()
     }
 
     /// Counts the connections of a [`Link`](crate::Link), from 1.

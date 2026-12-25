@@ -33,7 +33,8 @@ pub struct Host {
 }
 
 /// Something that happened once. Answers go to the connection that asked, so
-/// a question of an earlier one can no longer be answered by mistake.
+/// a question of an earlier one can no longer be answered by mistake. Take a
+/// question off the screen when [`Uplink::is_open`] says that nobody waits.
 #[derive(Clone, Debug)]
 pub struct Event {
     /// Never `hello`, `window`, `closed`, `cursor` or `pong`: those are state
@@ -51,7 +52,7 @@ pub struct News {
     /// Counts connections, from 1; 0 before the first one.
     pub connection: u64,
     pub host: Option<Arc<Host>>,
-    /// The windows of this connection, in the order they were opened.
+    /// The windows of this connection, the one at the back first.
     pub windows: Arc<Vec<OpenWindow>>,
     /// GPUI's name of the pointer's shape.
     pub cursor: Option<Arc<str>>,
@@ -121,7 +122,8 @@ impl Mailbox {
     }
 
     /// Lets connection `connection` write, and forgets the state of the one
-    /// before. Events that the UI has not seen yet stay.
+    /// before. Events that the UI has not seen yet stay, except questions: no
+    /// answer would arrive, and the host asks again for what it still needs.
     pub fn open(&self, connection: u64) {
         let mut inbox = self.lock();
         let old = std::mem::take(&mut inbox.frames);
@@ -131,6 +133,10 @@ impl Mailbox {
         inbox.windows = Arc::default();
         inbox.cursor = None;
         inbox.round_trip = None;
+        inbox.events.retain(|event| {
+            use HostControl::{ClipboardRead, Pick};
+            !matches!(event.control, ClipboardRead { .. } | Pick { .. })
+        });
         drop(inbox);
         drop(old);
     }
@@ -179,11 +185,13 @@ impl Mailbox {
 
     pub fn window(&self, connection: u64, window: OpenWindow) {
         self.change(connection, |inbox| {
+            // The host counts windows up as they open, and tells of a covered
+            // one only once it is seen. So the number says what lies on top,
+            // not the order of the messages.
             let windows = Arc::make_mut(&mut inbox.windows);
-            match windows.iter_mut().find(|open| open.win == window.win) {
-                Some(open) => *open = window,
-                None => windows.push(window),
-            }
+            let from = windows.partition_point(|open| open.win < window.win);
+            let to = windows.partition_point(|open| open.win <= window.win);
+            windows.splice(from..to, [window]);
         });
     }
 
