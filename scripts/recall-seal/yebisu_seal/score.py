@@ -25,6 +25,7 @@ SLOWER = 2.0  # percent: more would be an effect one can measure
 CPU, MEMORY, TERMINALS = 2.0, 200.0, 20
 MASKED_MOST = 1.0  # percent of the phrases
 EACH_KIND = 50
+TOLD_MOST = 25.0  # percent of the report's lines that nobody else can confirm
 LINES, RESULTS, CHANCES = 100, 1000, 20  # report lines, search results, runs: below that a "none" proves nothing
 PHRASE_TERMINALS, PHRASE_DAYS = 20, 5
 
@@ -68,7 +69,7 @@ def reports(table, started, rows):
     total = collections.Counter()
     for row in rows:
         total.update({name: number for name, number in row.items() if name in (
-            "rows", "opened", "dropped", "malformed", "unlike", "gaps", "failures")})
+            "rows", "opened", "told", "dropped", "malformed", "unlike", "gaps", "failures")})
     read = {row["night"] for row in rows if row["read"]}
     # A night that nobody finished says nothing about the report it had.
     unread = len({row["night"] for row in rows} - read)
@@ -82,6 +83,9 @@ def reports(table, started, rows):
     elif lines < LINES:
         row.update(verdict="not enough data", reason="more" if lines else "none",
                    numbers={"need": LINES, "have": lines} if lines else {})
+    elif 100 * total["told"] > TOLD_MOST * lines:
+        row.update(verdict="not enough data", reason="told_most", numbers={"percent": round(100 * total["told"] / lines, 1)})
+    table.share("told", total["told"], lines, "lines")
     left_out = {name: total[name] for name in ("gaps", "failures", "unlike")}
     table.none("honest", sum(left_out.values()), lines, "lines", LINES, ("report_hides", left_out))
 

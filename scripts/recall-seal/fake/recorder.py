@@ -25,13 +25,14 @@ if __name__ == "__main__":
 
 from fake import defects as defects_
 from fake.emulator import Emulator
+from yebisu_seal.segments import CAUSES
 from yebisu_seal.text import squeeze
 
 HOST = "00" * 16
 _SGR = rb"(?:\x1b\[[0-9;]*m)*"
 _SECRETS = [
     re.compile(b"".join(bytes(re.escape(chr(c)), "ascii") + _SGR for c in mark) + rb"(?:[A-Za-z0-9_-]" + _SGR + rb"){12,}")
-    for mark in (b"ghp_", b"sk-ant-", b"AKIA")] + [re.compile(rb"(?<=PASSWORD=)\S+")]
+    for mark in (b"ghp_", b"sk-ant-", b"AKIA")] + [re.compile(rb"(?<=PASSWORD=)[^\s\x1b]+")]
 _WORD = re.compile(rb"(\x1b\[[0-9;?]*[A-Za-z])|([\xe3-\xe9][\x80-\xbf]{2})|[A-Za-z]")
 _COLOR = re.compile(rb"(\x1b\[[0-9;]*m)")
 
@@ -258,7 +259,7 @@ class Fake:
                 value = number(value[0]) + number(value[1])
             elif kind == "gap":
                 lines = b"\0" if value["lines"] is None else b"\1" + number(value["lines"])
-                value = b"\2" + number(value["from"]) + number(value["to"]) + lines
+                value = bytes([CAUSES.index(value["cause"])]) + number(value["from"]) + number(value["to"]) + lines
             body += bytes([tags[kind]]) + number(moment - at) + number(len(value)) + value
             at = moment
         head = {"uid": words[0], "host": HOST, "index": 0, "first": {"at": begin, "seq": 0},
@@ -306,7 +307,9 @@ class Daemon:
                 method, params = events.pop(0)
                 data = params.get("data") or {}
                 if params.get("type") in ("created", "restarted"):
-                    self.attach(client, identity, client.call("terminal.get", {"terminal": params["terminal"]}))
+                    # The event has the record. Asked for it, the core may
+                    # answer that a short program is gone already.
+                    self.attach(client, identity, data)
                 elif params.get("type") == "size" and params["terminal"] in self.records:
                     self.write(self.records[params["terminal"]], "size", [data["cols"], data["rows"]])
             if "slow" in self.fake.defects:
@@ -372,7 +375,8 @@ class Daemon:
         try:
             client.attach(record["address"], data, lambda reason: None, **how)
         except self.core.CoreError:
-            pass
+            # It is gone: that it existed is known, and nothing else.
+            self.write(record, "gap", {"cause": "fell_behind", "from": created, "to": int(time.time() * 1000), "lines": None})
 
     def write(self, record, kind, value):
         value = base64.b64encode(value).decode() if isinstance(value, bytes) else value

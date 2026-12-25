@@ -19,7 +19,8 @@ from .segments import Gap, read_export
 
 MAX_OUTPUT = 256 << 20
 SHORTEST = 4  # characters of a quote; fewer are on almost every screen
-OUTCOMES = ("unwatched", "waits", "failed", "stopped", "finished", "working", "other")
+OUTCOMES = ("unwatched", "waits", "failed", "stopped", "ended", "finished", "working", "other")
+UNKNOWN = "unknown"  # at work when its recording stopped, which has a count of its own
 
 
 class RecorderFailed(Exception):
@@ -49,13 +50,23 @@ class Hit:
 
 
 @dataclass
+class Line:
+    """One statement of the report, and the places that show it."""
+
+    places: list  # (uid, moment, number, quote), empty when it has none
+    by: str = "screen"
+    fact: dict = field(default_factory=dict)
+
+
+@dataclass
 class Report:
     """What `report --json` says, as far as it can be checked."""
 
-    lines: list = field(default_factory=list)  # the evidence of each line, empty when it has none
+    lines: list = field(default_factory=list)
     rows: list = field(default_factory=list)  # (uid, outcome, the names it goes by)
     malformed: int = 0  # rows and lines that nobody can read
-    dropped: int = 0
+    dropped: int = 0  # rows without a proof
+    omitted: int = 0  # rows for which there was no room; the counts have them
     unlisted: int = 0
     counts: dict = field(default_factory=dict)
     missing: list = field(default_factory=list)  # (first, last, the terminals, none for all)
@@ -203,11 +214,13 @@ class Recorder:
                     report.malformed += 1
                     continue
                 names = [name for name in (row.get("task"), row.get("terminal")) if isinstance(name, str) and name.strip()]
-                report.rows.append((str(row.get("uid")), row["outcome"], names))
+                outcome = row["outcome"].replace(" ", "_")
+                stopped = outcome == "working" and row.get("unknown_since") is not None
+                report.rows.append((str(row.get("uid")), UNKNOWN if stopped else outcome, names))
                 facts = row.get("facts")
                 for line in facts if isinstance(facts, list) and facts else [row]:
                     if isinstance(line, dict):
-                        report.lines.append(self._places(line.get("evidence")))
+                        report.lines.append(self._line(line))
                     else:
                         report.malformed += 1
         return report
@@ -215,9 +228,10 @@ class Recorder:
     @staticmethod
     def _foot(report, thing):
         counts = thing.get("counts") if isinstance(thing.get("counts"), dict) else {}
-        report.counts = {name: _count(counts.get(name)) for name in OUTCOMES if name in counts}
+        report.counts = {name: _count(counts.get(name)) for name in (*OUTCOMES, UNKNOWN) if name in counts}
         report.unlisted += _count(counts.get("unlisted"))
         report.dropped += _count(thing.get("dropped"))
+        report.omitted += _count(thing.get("omitted"))
         for gap in thing["missing"] if isinstance(thing.get("missing"), list) else []:
             try:
                 uids = {str(uid) for uid in gap.get("uids") or []}
@@ -226,15 +240,16 @@ class Recorder:
                 report.malformed += 1
 
     @staticmethod
-    def _places(evidence):
-        places = []
+    def _line(line):
+        evidence, places = line.get("evidence"), []
+        by = str(evidence.get("by") or "screen") if isinstance(evidence, dict) else "screen"
         for piece in evidence if isinstance(evidence, list) else [evidence]:
             if not isinstance(piece, dict):
                 continue
             place = piece.get("place") if isinstance(piece.get("place"), dict) else piece
             if isinstance(place.get("uid"), str) and "at" in place and isinstance(piece.get("quote"), str):
                 places.append((place["uid"], _moment(place["at"]), place.get("seq"), piece["quote"]))
-        return places
+        return Line(places, by, line["fact"] if isinstance(line.get("fact"), dict) else {})
 
     def search(self, words, limit=1000):
         hits = []

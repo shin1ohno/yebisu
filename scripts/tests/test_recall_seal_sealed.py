@@ -9,6 +9,7 @@ from pathlib import Path
 import pty
 import select
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -263,9 +264,11 @@ class BuildTests(RootTests):
         waits.write_text("sleep 60; true\n")
 
         def daemon(place):
-            process = subprocess.Popen([str(self.root / place / NAME), "run"], cwd=self.root, stdin=subprocess.DEVNULL)
+            # The shell's own child would outlive it and hold the runner's pipe.
+            process = subprocess.Popen([str(self.root / place / NAME), "run"], cwd=self.root, stdin=subprocess.DEVNULL,
+                                       start_new_session=True)
             self.addCleanup(process.wait)
-            self.addCleanup(process.kill)
+            self.addCleanup(os.killpg, process.pid, signal.SIGKILL)
             time.sleep(0.3)
             return process.pid
 

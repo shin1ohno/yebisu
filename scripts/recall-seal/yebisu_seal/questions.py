@@ -71,7 +71,7 @@ class Sources:
     pulls: list = field(default_factory=list)  # (created, merged, title)
     whole: bool = True  # whether every pull request of the night is there
     checks: list = field(default_factory=list)  # (title, whether its last checks failed)
-    exits: list = field(default_factory=list)  # (moment, failed, label)
+    exits: list = field(default_factory=list)  # (moment, failed or None, label)
     states: list = field(default_factory=list)  # (state at the end of the night, label)
     watched: bool = False  # whether `watch` was there, so that no outage means none
     outages: list = field(default_factory=list)  # moments at which one began
@@ -95,6 +95,21 @@ def label(terminal):
         argv = [str(part) for part in terminal.get("argv") or []]
         words = argv[-1] if len(argv) == 3 and argv[1] in ("-c", "-lc") else shlex.join(argv)
     return " ".join(str(words).split())[:80]
+
+
+SHELLS = ("ash", "bash", "csh", "dash", "elvish", "fish", "ksh", "mksh", "nu", "powershell", "pwsh", "sh", "tcsh", "xonsh", "zsh")
+
+
+def failed(row):
+    """Whether a program that ended says itself that it failed: None when its
+    exit code does not tell. One that was killed did not choose it, and a
+    shell passes on that of the last command somebody typed."""
+    if not row.get("exit_code"):
+        return False if row.get("exit_code") == 0 else None
+    argv = row.get("argv")
+    shell = argv is not None and (not argv or (os.path.basename(str(argv[0])).lstrip("-") in SHELLS and all(
+        str(word).startswith("-") and (str(word).startswith("--") or "c" not in str(word)) for word in argv[1:])))
+    return None if shell or row.get("reason") not in (None, "", "exited") else True
 
 
 def repositories(terminals):
@@ -175,7 +190,7 @@ def gather(terminals, first, last, ledger=None, github=True):
     for row in terminals:
         at = row.get("finished_ms") or 0
         if row.get("state") == "finished" and first <= at <= last and row.get("exit_code") is not None:
-            sources.exits.append((at, row["exit_code"] != 0, label(row)))
+            sources.exits.append((at, failed(row), label(row)))
     if ledger and not ledger.written:
         sources.tasks = ledger.tasks
     elif ledger:
@@ -255,9 +270,9 @@ def pool(sources, first, last, dice, language="ja"):
     before = [subject for at, subject in sources.commits if not inside(at) and subject not in committed]
     made += [_choice("committed", subject, before, dice) for subject in dict.fromkeys(committed)]
     failed = [name for _, bad, name in sources.exits if bad]
-    fine = [name for _, bad, name in sources.exits if not bad and name not in failed]
+    fine = [name for _, bad, name in sources.exits if bad is False and name not in failed]
     made += [_choice("failed", name, fine, dice) for name in dict.fromkeys(failed)]
-    if sources.exits:
+    if sources.exits and all(bad is not None for _, bad, _ in sources.exits):
         made.append(_count("failed_count", len(failed), dice))
     bad = [title for title, failed in sources.checks if failed]
     good = [title for title, failed in sources.checks if not failed and title not in bad]

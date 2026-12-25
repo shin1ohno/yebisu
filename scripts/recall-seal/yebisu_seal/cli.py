@@ -54,7 +54,7 @@ def parser():
         to.add_argument("--settle", type=int, default=900, help="seconds the recorder has to store something")
         to.add_argument("--screens", type=int, default=2000, help="screens at most")
         to.add_argument("--left-out", action="append", default=[], metavar="PATTERN", help="a name, directory, label or session "
-                        "that the recorder is told to leave out; may be given more than once")
+                        "that you told the recorder to leave out or to pause; may be given more than once")
 
     def measuring(to):
         to.add_argument("--pairs", type=int, default=20, help="pairs of the program that works like an agent")

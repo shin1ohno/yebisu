@@ -63,8 +63,8 @@ does not run. The commands for that are
 Nothing is recorded for a few seconds, about 26 times. Leave both out and the recorder is only paused. That can show that it
 slows programs down, but not that it does not.
 
-If you told the recorder to leave terminals out, say so here as well: `--left-out 'secret-*'`, once for each name,
-directory, label or session. Otherwise they count as missing.
+If you told the recorder to leave terminals out, or paused some, say so here as well: `--left-out 'secret-*'`, once for each
+name, directory, label or session. Otherwise they count as missing, and a pause as a gap without a cause.
 
 **`review`**, only when the score shows phrases that were masked without a secret: it shows you each of them and asks
 whether it is one.
@@ -86,6 +86,10 @@ whether it is one.
 - A declared gap accounts only for output that came in it. When nothing had failed, at most 0.1% of the time and of the
   output may lie in declared gaps, and one gap in which nothing failed and nothing was lost forbids a pass.
 - A failure counts as tried when output of three terminals was found shortly before and after it.
+- No screen shows an exit code or a program's status, so a report line about one is held against what the core says. Where
+  only the recorder saw it, such as a silence, the line is counted, and more than a quarter of such lines forbid a pass.
+- A program failed when it ended by itself with an exit code other than 0. One that was killed did not choose its code, and
+  a shell only passes on that of the last command.
 - A capture, a phrase and a night count once. When the recorder's program or the examiner's changes, a new period starts:
   only recordings of the new one count, and the table says how many earlier periods there were.
 - With `watch --generated` everything is marked as a test and the table judges nothing.

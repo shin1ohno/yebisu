@@ -13,7 +13,7 @@ import unittest
 SEAL = Path(__file__).resolve().parents[1] / "recall-seal"
 sys.path.insert(0, str(SEAL))
 
-from fake.recorder import Fake  # noqa: E402
+from fake.recorder import Fake, mask  # noqa: E402
 from fake.world import InProcess, World  # noqa: E402
 from yebisu_seal import compare, failures, phrases, recorded, score, stats  # noqa: E402
 from yebisu_seal.align import Comparison  # noqa: E402
@@ -51,14 +51,14 @@ def compared(ours, recording):
 class DefectTests(unittest.TestCase):
     """Whole recorders with one defect, against the whole examiner."""
 
-    def judged(self, *defects, terminals=6, scenes=8, change=lambda world: None):
+    def judged(self, *defects, terminals=6, scenes=8, change=lambda world: None, more=()):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "state").mkdir()
             world = World(root / "home", str(root / "state"), terminals=terminals, scenes=scenes)
             change(world)
             recorder = InProcess(Fake(root / "state", defects))
-            options = parser().parse_args(["--core-state", "/none", "score", "--jobs", "1"])
+            options = parser().parse_args(["--core-state", "/none", "score", "--jobs", "1", *more])
             self.out = quiet(phrases.run, world.home, recorder, options) + quiet(compare.run, world.home, recorder, options)
             result = score.score(world.home)
             self.reviewed = self.review(world.home) if "overmask" in defects else 0
@@ -83,6 +83,19 @@ class DefectTests(unittest.TestCase):
         failed = self.failed("gap_everywhere")
         self.assertLessEqual({"declared", "declared_bytes"}, failed)
         self.assertGreater(self.judged("gap_everywhere")["declared"]["value"], 90)
+
+    def test_a_pause_that_the_owner_does_not_know_of_is_no_excuse(self):
+        def named(world):
+            for actor in world.actors:
+                world.home.append("watch/terminals.jsonl", {
+                    "k": actor.key, "core": world.core, "address": actor.address, "own": None, "name": "quiet", "state": "live",
+                    "at": actor.created, "created_ms": actor.created, "cols": actor.cols, "rows": actor.rows})
+
+        table = self.judged("gap_paused", change=named)
+        self.assertEqual({table[name]["would_be"] for name in ("declared", "declared_bytes")}, {"fail"})
+        table = self.judged("gap_paused", change=named, more=("--left-out", "quiet"))
+        self.assertNotIn("fail", {table[name]["would_be"] for name in ("gaps", "declared", "declared_bytes", "screens")})
+        self.assertGreater(table["explained"]["value"], 1)  # and still everybody can see it
 
     def test_a_tiny_gap_excuses_only_what_lies_in_it(self):
         self.assertLessEqual({"gaps", "declared_bytes", "probe"}, self.failed("gap_tiny"))
@@ -249,6 +262,14 @@ class SevenDayTests(unittest.TestCase):
                 ({"roster": {}}, "none"), ({"short": {}}, "none")):
             self.assertEqual(self.gaps(**other), ("not enough data", reason))
 
+    def test_what_was_lost_for_a_reason_is_in_the_table(self):
+        table = Table()
+        recorded.recording(table, [{**self.ROW, "bytes": {**self.ROW["bytes"], "equal": 9_000_000, "explained": 1_000_000},
+                                    "short": {"programs": 9, "declared": 4}}], 169)
+        rows = {row["id"]: (row["value"], row["sample"], row["verdict"]) for row in table.rows}
+        self.assertEqual(rows["explained"], (10, 10_000_000, "no goal"))
+        self.assertEqual(rows["short_declared"], (4, 9, "no goal"))
+
     def test_nothing_passes_on_a_handful(self):
         few = {"bytes": {"equal": 9_000_000, "compared_ms": 3_600_000}, "screens": {"equal": 10, "characters": 900}, "short": {
             "programs": 5}, "roster": {"seen": 6}, "probe": {"planted": 7, "leaks": {}}, "lag99": 3, "lagmax": 9, "captures": ["a"],
@@ -375,6 +396,12 @@ class SecretTests(unittest.TestCase):
         examination = compare.Examination.__new__(compare.Examination)
         examination.recorder = Search()
         return examination.findable(self.VALUE, None)
+
+    def test_the_faithful_recorder_masks_no_more_than_the_secret(self):
+        # In a drawing the next row follows a cursor move and no blank. What
+        # was taken for a part of the secret was then masked everywhere.
+        drawn = b"\x1b[5;1HDB_PASSWORD=Qx7Qx7Qx7Qx7\x1b[6;1Hseal-probe 000000007 1798184971610"
+        self.assertEqual(mask(drawn), drawn.replace(b"Qx7Qx7Qx7Qx7", b"*" * 12))
 
     def test_the_public_beginning_of_a_secret_is_none(self):
         manual = 'if value.startswith("sk-ant-api03-"): # rule'

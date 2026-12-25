@@ -116,6 +116,13 @@ class Examination:
     def of(self, facts):
         return self.terminal(facts["core"], facts["address"], facts["created_ms"])
 
+    def explained(self, key):
+        """Whether something accounts for a gap of this terminal: a failure
+        that we saw or, for a pause, the owner. That the owner paused it is
+        otherwise only the recorder's word, and that is what we examine."""
+        ordered = left_out(self.known.get(key) or {}, self.options.left_out)
+        return lambda gap: (ordered and gap.cause == "paused") or self.failures.explain(gap)
+
     def recording(self, terminal):
         """What the recorder has of a terminal; None when it refuses."""
         if terminal is None:
@@ -163,7 +170,7 @@ class Examination:
                         total["refused"] += 1  # not used up: it is asked for again
                         break
                     total["damaged"] += recording.damaged
-                    comparison = Comparison(recording, self.settled, self.secrets, self.failures.explain)
+                    comparison = Comparison(recording, self.settled, self.secrets, self.explained(key))
                 names.append(name)
                 for run in capture.runs:
                     comparison.run(run)
@@ -171,7 +178,7 @@ class Examination:
                 continue
             comparison.finish()
             total.update(comparison.tally)
-            total.update(compared_ms=comparison.compared_ms, declared_ms=comparison.declared_ms, paused_ms=comparison.paused_ms)
+            total.update(compared_ms=comparison.compared_ms, declared_ms=comparison.declared_ms)
             for lag, count in comparison.lags.items():
                 lags[abs(lag)] += count
             spans += [[key, facts["core"], *span] for span in stretches_of(comparison.spans)]
@@ -210,7 +217,7 @@ class Examination:
                 verdicts.append(verdict)
             gaps = [gap for gap in self.recorder.gaps(terminal) if gap.lines != 0 and gap.covers(middle, middle, SLACK)]
             if gaps:
-                return "explained" if all(map(self.failures.explain, gaps)) else "declared", 0, 0
+                return "explained" if all(map(self.explained(row["k"]), gaps)) else "declared", 0, 0
         except (RecorderFailed, Refusal):
             return "refused", 0, 0
         # Of a screen that changes all the time we may have missed the moment.
@@ -347,7 +354,7 @@ def run(home, recorder, options):
     say("compared", captures=len(result["captures"]), megabytes=round(sum(count[name] for name in (
         "equal", "masked", "overmasked", "missing", "declared", "explained", "recovered", "different")) / 1e6, 2),
         **{name: count[name] for name in ("missing", "extra", "recovered", "masked", "overmasked", "different", "pending", "refused")},
-        declared=count["declared"] + count["explained"] + count["paused"], unread=result["unread"])
+        declared=count["declared"] + count["explained"], unread=result["unread"])
     looked = ("equal", "masked", "declared", "different", "absent", "moving", "blank", "refused")
     seen["declared"] += seen["explained"]
     say("screens", count=sum(seen[name] for name in looked), **{name: seen[name] for name in looked})

@@ -1,7 +1,8 @@
 """Recorders that are wrong in ways that once went unnoticed. Each is named
 after what it does; `test_recall_seal_review.py` says which score has to fail.
 
-In the events: gap_everywhere, gap_tiny, gap_false, twice, late, very_late.
+In the events: gap_everywhere, gap_tiny, gap_paused, gap_false, twice, late,
+very_late.
 In the answers: stars, last_row, blank, hour_off, noise, refuse, forgets,
 no_report, no_json, hides, folds, foot, bare_quote.
 """
@@ -13,8 +14,8 @@ from fake.emulator import Emulator
 LOST = range(17, 23)  # of every forty outputs
 
 
-def _gap(at, end, lines=None):
-    return [at, "gap", {"cause": "unexplained", "from": at, "to": end, "lines": lines}]
+def _gap(at, end, lines=None, cause="unexplained"):
+    return [at, "gap", {"cause": cause, "from": at, "to": end, "lines": lines}]
 
 
 def spoil(events, meta, defects):
@@ -24,6 +25,9 @@ def spoil(events, meta, defects):
     if "gap_tiny" in defects:
         # One line and one millisecond for every stretch that is gone.
         return _without(events, lambda at: _gap(at, at, 1))
+    if "gap_paused" in defects:
+        # Says that the owner wanted it so.
+        return [_gap(events[0][0], events[-1][0], cause="paused")] + _without(events)
     if "gap_false" in defects:
         # Everything is there, but it says that something may be missing.
         middle = len(events) // 2

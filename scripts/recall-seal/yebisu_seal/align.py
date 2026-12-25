@@ -87,7 +87,8 @@ class Comparison:
     """What became of our output in one terminal's recording.
 
     `tally` counts bytes by verdict; `stretches` are losses without a word.
-    `explained` says whether a failure that we saw ourselves accounts for a gap.
+    `explained` says whether a failure that we saw ourselves, or the owner's
+    own word, accounts for a gap. The recorder's word for its cause does not.
     """
 
     def __init__(self, recording, settled, secrets=None, explained=lambda gap: False):
@@ -102,7 +103,7 @@ class Comparison:
         self.recent = collections.deque(maxlen=64)
         self.region = None  # where the last agreement began: `(ours, stream, theirs, end in ours)`
         self.spans = []  # stretches of time in which both had the same output
-        self.compared_ms = self.declared_ms = self.paused_ms = 0
+        self.compared_ms = self.declared_ms = 0
 
     @property
     def lag(self):
@@ -249,9 +250,7 @@ class Comparison:
             self.touched.add(id(gap))
             inside = max(0, min(gap.last, last) - max(gap.first, end))
             end = max(end, min(gap.last, last))
-            if gap.cause == "paused":
-                self.paused_ms += inside
-            elif not self.explained[id(gap)]:
+            if not self.explained[id(gap)]:
                 self.declared_ms += inside
 
     def mask(self, ours, at, theirs, other):
@@ -312,8 +311,7 @@ class Comparison:
                 continue
             self.lost_lines[id(gap)] += ours.data.count(b"\n", begin, end)
             self.lost_at.append(moment + self.lag)
-            why = "paused" if gap.cause == "paused" else "explained" if self.explained[id(gap)] else "declared"
-            self.tally[why] += end - begin
+            self.tally["explained" if self.explained[id(gap)] else "declared"] += end - begin
         if missing:
             self.tally["missing"] += missing
             self.tally["stretches"] += 1
@@ -360,7 +358,7 @@ class Comparison:
             if gap.lines is not None and self.lost_lines[id(gap)] > gap.lines + 1 + gap.lines // 50:
                 self.tally["understated"] += self.lost_lines[id(gap)] - gap.lines
                 self.tally["stretches"] += 1
-            if id(gap) in self.touched and not self.explained[id(gap)] and gap.cause != "paused":
+            if id(gap) in self.touched and not self.explained[id(gap)]:
                 near = bisect.bisect_left(self.lost_at, gap.first - SLACK)
                 self.tally["unexplained"] += near == len(self.lost_at) or self.lost_at[near] > gap.last + SLACK
 

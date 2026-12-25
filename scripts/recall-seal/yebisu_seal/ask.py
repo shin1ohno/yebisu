@@ -11,7 +11,6 @@ import io
 import json
 import os
 import random
-import re
 import select
 import shlex
 import subprocess
@@ -20,14 +19,13 @@ import termios
 import time
 import tty
 
-from . import nights, questions
+from . import evidence, nights, questions
 from .home import clean_environment
-from .recorder import SHORTEST, RecorderFailed
+from .recorder import RecorderFailed
 from .say import Refusal, say
-from .text import shows, squeeze, width
+from .text import width
 
 MINUTE = 60.0
-SLACK = 2000  # milliseconds a gap in the report may be off
 WORDING = {
     "ja": {"ready": "{count} 問に 1 分で答えます。Enter で時計が動き出します。",
            "elsewhere": "報告は iPad で開いてください。{count} 問に 1 分で答えます。Enter で時計が動き出します。",
@@ -147,84 +145,6 @@ def ask_program(command, report, asked, minute):
     return answers[:len(asked)], min(minute, time.monotonic() - start)
 
 
-def open_evidence(recorder, report):
-    """Opens every line of the report: the number that shows its proof."""
-    opened = 0
-    for places in report.lines:
-        try:
-            opened += bool(places) and all(proves(recorder.screen(uid, at, seq), quote) for uid, at, seq, quote in places)
-        except RecorderFailed:
-            continue
-    return opened
-
-
-def proves(screen, quote):
-    """An empty quote says that the screen was blank, which can be checked too.
-    One of a few letters is on every screen, so it proves something only when
-    the screen has nothing longer."""
-    if not quote.strip():
-        return not screen.strip()
-    if len(squeeze(quote)) < SHORTEST and any(len(squeeze(row)) >= SHORTEST for row in screen.split("\n")):
-        return False
-    return shows(screen, quote)
-
-
-def unlike(report, text):
-    """Rows of the JSON that the text for the person does not have, and
-    outcomes that it counts otherwise."""
-    rows = sum(1 for _, _, names in report.rows if names and not any(shows(text, name) for name in names))
-    counted = collections.Counter(outcome for _, outcome, _ in report.rows)
-    for outcome in {*counted, *report.counts} - {"other"}:
-        number = counted[outcome]
-        # A single stretch without supervision is told in words, not in digits.
-        told = not number or outcome == "unwatched" or re.search(rf"(?<!\d){number}(?!\d)", text)
-        rows += report.counts.get(outcome, number) != number or not told
-    return rows
-
-
-def hidden(recorder, report, night, terminals):
-    """`(gaps, failures)` of the night that the report says nothing about.
-
-    The recorder declares its gaps, and the core wrote down who ended badly.
-    What an agent ran in a terminal of its own may be summed up as not listed.
-    """
-    first, last = night["from"], night["to"]
-    recorded, gaps, failures, folded = recorder.terminals(), 0, 0, 0
-    for terminal in recorded:
-        for gap in recorder.gaps(terminal):
-            if gap.lines == 0 or not gap.covers(first, last, 0):
-                continue
-            gaps += not any((not uids or terminal.uid in uids) and begin - SLACK <= max(gap.first, first)
-                            and min(gap.last, last) <= end + SLACK for begin, end, uids in report.missing)
-    failed = {uid for uid, outcome, _ in report.rows if outcome in ("failed", "waits")}
-    for row in terminals:
-        ended = row.get("finished_ms") or 0
-        if not first <= ended <= last or not row.get("exit_code"):
-            continue
-        one = next((one for one in recorded if one.is_terminal(row["core"], row["address"], row["created_ms"])), None)
-        if one and one.uid in failed:
-            continue
-        if row.get("parent"):
-            folded += 1
-        else:
-            failures += 1
-    return gaps, failures + max(0, folded - report.unlisted)
-
-
-def examine(home, recorder, night, text, options):
-    """What the report is worth, apart from the answers it led to."""
-    row = {"rows": 0, "opened": 0, "dropped": 0, "malformed": 0, "unlike": 0, "gaps": 0, "failures": 0, "read": False}
-    try:
-        report = recorder.report(night["from"], night["to"])
-        row.update(rows=len(report.lines), dropped=report.dropped, malformed=report.malformed, unlike=unlike(report, text),
-                   opened=open_evidence(recorder, report))
-        row["gaps"], row["failures"] = hidden(recorder, report, night, questions.known_terminals(home, options.core_state))
-        row["read"] = True
-    except (RecorderFailed, Refusal):
-        pass
-    return row
-
-
 def run(home, recorder, options):
     home.only_one("ask")
     if not options.program and options.seconds > MINUTE and not home.generated():
@@ -272,7 +192,7 @@ def run(home, recorder, options):
     say("asked", right=sum(good.values()), count=len(asked), seconds=round(seconds))
     if len(answers) < len(asked):
         say("asked_late", late=len(asked) - len(answers))
-    shown = {"rows": 0, "opened": 0, "read": False} if report is None else examine(home, recorder, night, report, options)
+    shown = {"rows": 0, "opened": 0, "read": False} if report is None else evidence.examine(home, recorder, night, report, options)
     home.append("results/evidence.jsonl", {"night": night["key"], "at": now, "period": period["n"], **shown})
     if not shown["read"]:
         say("no_evidence")

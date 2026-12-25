@@ -57,6 +57,7 @@ def recording(table, rows, hours):
     gaps(table, total, probe, roster, short, refused, compared, len(terminals), hours, tried, last["unread"])
     table.none("roster", roster["absent"], roster["seen"], "terminals", KNOWN_TERMINALS)
     table.none("short", short["lost"] + short["absent"], short["programs"], "programs", SHORT_PROGRAMS)
+    table.add("short_declared", short["declared"], None, "", short["programs"], "programs")
     table.add("probe", probe["lost"], 0, "", probe["lines"], "lines", verdict="fail" if probe["lost"] else "no goal")
     for kind in TRIED:
         good, seen, noted = tried.get(kind, (0, 0, 0))
@@ -105,9 +106,12 @@ def declared(table, total):
     hours = (total["compared_ms"] + total["declared_ms"]) / 3_600_000
     table.limited("declared", 100 * total["declared_ms"] / 3_600_000 / hours if hours else None, DECLARED_MOST,
                   round(hours, 1) if hours > 1 else hours, "terminal hours", HOURS)
-    printed = sum(total[name] for name in ("equal", "masked", "overmasked", "missing", "different", "declared"))
+    printed = sum(total[name] for name in ("equal", "masked", "overmasked", "missing", "different", "declared", "explained"))
     table.limited("declared_bytes", 100 * total["declared"] / printed if printed else None, DECLARED_MOST, printed, "bytes",
                   CAPTURED_BYTES)
+    # No goal, but it must be seen: a recorder that fails all the time, or
+    # that takes minutes to come back, loses it here.
+    table.add("explained", 100 * total["explained"] / printed if printed else None, None, "%", printed, "bytes")
 
 
 def output(table, rows, total):
