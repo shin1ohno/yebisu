@@ -29,6 +29,8 @@ pub(crate) mod header_swipe;
 pub(crate) mod herdr2_frame;
 pub(crate) mod host_add;
 pub(crate) mod host_menus;
+pub(crate) mod host_programs;
+pub(crate) mod host_script;
 pub(crate) mod hosts_sheet;
 pub(crate) mod inbox;
 pub(crate) mod jump;
@@ -41,10 +43,15 @@ pub(crate) mod mod_panels;
 pub(crate) mod mod_windows;
 pub(crate) mod mods;
 pub(crate) mod mods_list;
+pub(crate) mod new_tab_menu;
+pub(crate) mod other_pane;
 pub(crate) mod overflow_menu;
 pub(crate) mod overlay;
+pub(crate) mod own_commands;
 pub(crate) mod pane_controls;
+pub(crate) mod pane_grip;
 pub(crate) mod pane_map;
+pub(crate) mod prompt_sheet;
 pub(crate) mod qa_strip;
 pub(crate) mod rail;
 pub(crate) mod rail_badges;
@@ -65,10 +72,15 @@ pub(crate) mod space_groups;
 pub(crate) mod status_bar;
 pub(crate) mod style;
 pub(crate) mod swipe;
+pub(crate) mod tab_history;
 pub(crate) mod tab_row;
 pub(crate) mod text_size;
 pub(crate) mod toast;
+pub(crate) mod worktree;
 // keep-sorted end
+
+#[cfg(test)]
+pub(crate) mod shared_doc_rig;
 
 #[cfg(test)]
 #[path = "shell/tests.rs"]
@@ -202,6 +214,8 @@ pub(crate) struct ShellState {
     pub(crate) indicators: scroll_indicator::Indicators,
     /// The tab strip's place, and the tab it last brought into view.
     pub(crate) tab_strip: tab_row::reveal::TabStrip,
+    /// The tabs shown before, for Back and Forward.
+    pub(crate) tab_history: tab_history::TabHistory,
     /// #238 E-1 spike: the mod scene drawn in M2.
     pub(crate) mod_view: crate::mod_view::ModViewState,
     pub(crate) mod_windows: mod_windows::ModWindows,
@@ -215,4 +229,11 @@ pub(crate) struct ShellState {
     pub(crate) compose: compose_sheet::ComposeState,
     pub(crate) pane_map: pane_map::PaneMapState,
     pub(crate) demo: demo::DemoState,
+    /// The + button's menu, the person's own commands, and the sheet that
+    /// asks for a line or two of text.
+    pub(crate) new_tab: new_tab_menu::NewTabMenuState,
+    pub(crate) own_commands: own_commands::Store,
+    pub(crate) host_programs: host_programs::HostPrograms,
+    pub(crate) prompt: Option<prompt_sheet::Prompt>,
+    pub(crate) worktree: worktree::WorktreeState,
 }

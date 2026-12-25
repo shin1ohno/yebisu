@@ -199,6 +199,7 @@ fn herdr2_agent_rows_take_the_icon_from_the_status_app() {
             tree: None,
             zoomed: false,
             protected: false,
+            blocks: Default::default(),
         }],
         confirmed: true,
         core_id: None,

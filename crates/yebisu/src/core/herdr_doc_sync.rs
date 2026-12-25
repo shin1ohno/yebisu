@@ -30,8 +30,10 @@
 //! only, through the same intent path and checks.
 use super::{
     ended_spaces::{self, Listing, Tracker},
-    herdr_doc::{self, Applied, Intent, View, WriteCheck},
+    herdr_doc::{self, Applied, Intent, SpaceView, View, WriteCheck},
     herdr_doc_pace::{Look, Pace, lists_again},
+    seen::Seen,
+    stranded::Stranded,
 };
 use crate::live::Live;
 use serde_json::Value;
@@ -68,6 +70,7 @@ pub(crate) const MAX_SENDS: usize = 3;
 /// The notices of an intent that was not saved.
 pub(crate) const CHANGED_ELSEWHERE: &str = "Changed elsewhere; the iPad change was not saved";
 const REFUSED: &str = "The herdr-app layout change failed a check and was not sent";
+const UNKNOWN: &str = "Connection lost; the iPad change is sent again once it is back";
 const NOT_READABLE: &str = "Can't read the herdr-app layout; the iPad change was not sent";
 
 /// Every reader so far: one per connection, so one per herdr-core boot.
@@ -95,6 +98,26 @@ pub(crate) struct DocSnapshot {
     /// Automatic space names by folder (owner decision 9).
     pub(crate) names: BTreeMap<String, String>,
     pub(crate) stats: WriteStats,
+    /// Titles and folders of the live terminals.
+    pub(crate) seen: Seen,
+    /// The live terminals a tab lost, those of one tab together.
+    pub(crate) stranded: Vec<Vec<String>>,
+    /// The live terminals of this core that no app gave a space, and what
+    /// each is called (`doc_tabs/unplaced.rs`).
+    pub(crate) unlabelled: Vec<(String, String)>,
+}
+
+impl DocSnapshot {
+    /// Whether the read says what the document holds.
+    pub(super) fn answered(&self) -> bool {
+        matches!(&self.read, Read::Readable(_))
+    }
+
+    /// Whether the official app keeps its spaces here: a terminal in none of
+    /// them is then out of sight on purpose.
+    pub(super) fn has_spaces(&self) -> bool {
+        matches!(&self.read, Read::Readable(view) if !view.spaces.is_empty())
+    }
 }
 
 /// What became of the intents so far (`qa.state.herdr_doc`, the status).
@@ -109,6 +132,9 @@ pub(crate) struct WriteStats {
     pub(crate) last: Option<String>,
     /// What the user is told about the last intent, when it was not saved.
     pub(crate) notice: Option<String>,
+    /// The last new space that was not saved, and why. It stays when later
+    /// intents finish, so the session takes it whatever came in between.
+    pub(crate) refused_space: Option<(String, String)>,
     /// Intents finished, so a notice shows again for the next one.
     pub(crate) finished: u64,
     /// Spaces whose ended panes (and tabs, or the whole space) were taken
@@ -320,6 +346,10 @@ impl DocSync {
             adopter: Default::default(),
             adopting: Vec::new(),
             settled: false,
+            seen: Seen::default(),
+            unplaced: Stranded::default(),
+            stranded: Vec::new(),
+            unlabelled: Vec::new(),
         };
         let mut unsent_taken = writes_ready.load(Ordering::Acquire);
         let mut unsent = if unsent_taken {
@@ -453,6 +483,10 @@ struct Reader {
     /// The last look was complete and left nothing to look at again: only
     /// an event can change what it found.
     settled: bool,
+    seen: Seen,
+    unplaced: Stranded,
+    stranded: Vec<Vec<String>>,
+    unlabelled: Vec<(String, String)>,
 }
 
 impl Reader {
@@ -527,6 +561,18 @@ impl Reader {
                 .filter(|terminal| super::running::runs_program(terminal))
                 .map(|terminal| terminal.address.clone())
                 .collect();
+            self.seen.note(&list.terminals);
+            self.unlabelled = super::stranded::unlabelled(&list.terminals, &self.seen);
+            self.stranded = match &read {
+                Read::Readable(view) => {
+                    let time = (Instant::now(), self.period);
+                    self.unplaced
+                        .observe(time, view, &list.terminals, |terminal| {
+                            self.adopter.takes(view, terminal)
+                        })
+                }
+                _ => Vec::new(),
+            };
             self.live = list
                 .terminals
                 .into_iter()
@@ -560,11 +606,26 @@ impl Reader {
             busy: self.busy.clone(),
             names: self.names.clone(),
             stats: self.stats.clone(),
+            seen: self.seen.clone(),
+            stranded: self.stranded.clone(),
+            unlabelled: self.unlabelled.clone(),
         };
         if self.mailbox.publish(snapshot)
             && let Ok(mut live) = self.inbox.lock()
         {
             live.dirty = true;
+        }
+    }
+
+    /// The spaces of `view`, each in the folder it is called after.
+    fn placed(&self, view: &View) -> View {
+        let spaces = view.spaces.iter().map(|space| SpaceView {
+            name: space.name.clone(),
+            folder: self.seen.space_folder(space).0,
+            ..SpaceView::default()
+        });
+        View {
+            spaces: spaces.collect(),
         }
     }
 
@@ -575,8 +636,9 @@ impl Reader {
         let Some(namer) = &self.namer else {
             return true;
         };
-        let Some(folders) = self.asked.next(view, Instant::now(), self.period) else {
-            return self.asked.settled(view);
+        let placed = self.placed(view);
+        let Some(folders) = self.asked.next(&placed, Instant::now(), self.period) else {
+            return self.asked.settled(&placed);
         };
         if let Some(names) = namer(&self.host, &folders, stopped) {
             self.names = names;
@@ -638,8 +700,18 @@ impl Reader {
             Outcome::Lost => ("conflict-lost".to_owned(), Some(CHANGED_ELSEWHERE)),
             Outcome::Refused(gate) => (format!("check-failed:{gate}"), Some(REFUSED)),
             Outcome::NotReadable => ("not-readable".to_owned(), Some(NOT_READABLE)),
-            Outcome::Unknown => ("unknown".to_owned(), None),
+            Outcome::Unknown => ("unknown".to_owned(), Some(UNKNOWN)),
         };
+        // An unknown one is sent again: its terminal waits for that.
+        let started = match outcome {
+            Outcome::Lost | Outcome::Refused(_) | Outcome::NotReadable => started(&intent),
+            _ => Vec::new(),
+        };
+        if let (false, Some(notice), Intent::NewSpace { space_id, .. }) =
+            (started.is_empty(), notice, &intent)
+        {
+            self.stats.refused_space = Some((space_id.clone(), notice.to_owned()));
+        }
         if let Outcome::Unknown = outcome {
             unsent().insert(self.host.clone(), intent);
         }
@@ -648,6 +720,35 @@ impl Reader {
         self.stats.notice = notice.map(str::to_owned);
         self.stats.finished += 1;
         self.read(stopped);
+        for (terminal, tab) in started {
+            self.end_unplaced(&terminal, &tab);
+        }
+    }
+
+    /// Ends `terminal`, started for the new tab `tab` that was not saved, so
+    /// it does not run on unseen. One that another app took into the
+    /// document meanwhile stays, and so does one that ran before its tab was
+    /// asked for: it has another tab's label, or none. The document is read
+    /// once more for it; while it cannot be read, nobody can say that the
+    /// terminal is in no tab, and `stranded` brings it back later.
+    fn end_unplaced(&self, terminal: &str, tab: &str) {
+        let core = self.backend.core();
+        let own = |known: &sheprd_core_client::wire::Terminal| {
+            known.labels.get("herdr.tab").map(String::as_str) == Some(tab)
+        };
+        if !core.get(terminal).is_ok_and(|known| own(&known)) {
+            return;
+        }
+        let doc = core.doc_get(herdr_doc::NAME).ok();
+        let view = doc.and_then(|doc| herdr_doc::parse_view(&doc.value).ok());
+        let Some(view) = view else { return };
+        let mut tabs = view.spaces.iter().flat_map(|space| &space.tabs);
+        if tabs.any(|tab| tab.terminals.iter().any(|known| known == terminal)) {
+            return;
+        }
+        if let Err(error) = core.kill(terminal) {
+            tracing::warn!(%error, "End the terminal of a tab that was not saved");
+        }
     }
 
     fn send(&mut self, intent: &Intent, stopped: &impl Fn() -> bool) -> Outcome {
@@ -694,6 +795,24 @@ impl Reader {
             }
         }
         Outcome::Lost
+    }
+}
+
+/// The terminals an intent places, each with its tab. A split's is on screen
+/// already: it comes back as a tab (`stranded`).
+fn started(intent: &Intent) -> Vec<(String, String)> {
+    match intent {
+        Intent::NewTab {
+            terminal, tab_id, ..
+        }
+        | Intent::NewSpace {
+            terminal, tab_id, ..
+        } => vec![(terminal.clone(), tab_id.clone())],
+        Intent::PutBack(closed) => {
+            let new = closed.panes.iter().map(|(_, new)| new.clone());
+            new.map(|new| (new, closed.tab_id.clone())).collect()
+        }
+        _ => Vec::new(),
     }
 }
 

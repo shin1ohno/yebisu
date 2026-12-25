@@ -19,6 +19,9 @@ fn document(read: Read) -> (DocTabs, Workspace) {
             busy: Vec::new(),
             names: Default::default(),
             stats: Default::default(),
+            seen: Default::default(),
+            stranded: Vec::new(),
+            unlabelled: Vec::new(),
         },
         &mut workspace,
     );

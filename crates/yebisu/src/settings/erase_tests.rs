@@ -140,10 +140,12 @@ fn naming(root: &Path) -> Vec<PathBuf> {
 #[test]
 fn issue_269_an_erase_leaves_no_host_pin_layout_or_key() {
     let (store, layouts, layout) = fixture("all");
+    // What the app read of the shells before must not come back with the next.
+    must(crate::host_shell::choose(HOSTS[1], "/usr/bin/fish"));
     // The hosts, their pins, ET, running only, the approval and the key's
     // memory; a layout, its agents and its copy; three more of each of the
-    // eight, and the six of them that no store above wrote.
-    assert_eq!(naming(&store.root).len(), 6 + 3 + 24 + 6, "a weak fixture");
+    // nine, and the seven of them that no store above wrote.
+    assert_eq!(naming(&store.root).len(), 6 + 3 + 27 + 7, "a weak fixture");
     let provider = Recording::new(Ok(()));
     let (saved, report) = must(erase(&store, Some(&layouts), &provider));
     assert_eq!(provider.erases.load(Ordering::SeqCst), 1);
@@ -158,6 +160,7 @@ fn issue_269_an_erase_leaves_no_host_pin_layout_or_key() {
     }
     assert_eq!(report.kept, []);
     assert_eq!(report.left, []);
+    assert_eq!(must(crate::host_shell::of(HOSTS[1])), "");
     assert_eq!(report.key, Ok(()));
     let text = report.lines().join("\n");
     for host in HOSTS {
@@ -219,6 +222,7 @@ fn issue_269_a_new_state_file_says_whether_it_names_a_host() {
         "yebisu-host-settings-files",
         "yebisu-last-key",
         // Choices of this iPad, and the names of mods.
+        "yebisu-commands",
         "yebisu-key-rows",
         "yebisu-mod-loading-{}",
         "yebisu-settings",

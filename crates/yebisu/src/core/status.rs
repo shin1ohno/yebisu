@@ -129,13 +129,24 @@ pub(crate) struct StatusMailbox {
     busy: Arc<Mutex<Option<Vec<String>>>>,
     /// The processes and views of the same list, kept and cleared together.
     listing: Arc<Mutex<Listing>>,
-    /// The last list described a terminal in a new way (`kin::Facts`), which
-    /// the next `publish` reports as a change even with the same statuses.
+    /// The last list described a terminal in a new way (`kin::Facts`), or
+    /// calls one by another name, which the next `publish` reports as a change even with the same statuses.
     described: Arc<AtomicBool>,
     /// The agents these lists showed (`resume.rs`): only the poll's thread
     /// takes this lock, which it may hold over a file.
     agents: Arc<Mutex<Option<super::resume::Watch>>>,
     offers: super::resume::Offers,
+    /// The titles listed last, and how often they changed.
+    titles: Arc<Mutex<(u64, super::seen::Seen)>>,
+    spaces: Arc<Mutex<Spaces>>,
+}
+
+#[derive(Default)]
+struct Spaces {
+    /// How many new spaces were asked for.
+    asked: u64,
+    /// Which one was refused last and why, until the sheet takes it.
+    refused: Option<(u64, String)>,
 }
 
 /// What one list says about its terminals beside their statuses.
@@ -284,6 +295,49 @@ impl StatusMailbox {
         &self.offers
     }
 
+    /// A New space command was queued.
+    pub(crate) fn ask_space(&self) {
+        self.spaces
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .asked += 1;
+    }
+
+    /// The number of the New space asked for last.
+    pub(crate) fn asked_space(&self) -> u64 {
+        self.spaces
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .asked
+    }
+
+    /// The New space of number `ask` was refused: the worker counts them in
+    /// the order they were queued.
+    pub(super) fn refuse_space(&self, ask: u64, reason: &str) {
+        self.spaces
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .refused = Some((ask, reason.to_owned()));
+    }
+
+    /// Why New space `ask` was refused, once; another's reason is not told.
+    pub(crate) fn take_space_refusal(&self, ask: u64) -> Option<String> {
+        let mut spaces = self.spaces.lock().unwrap_or_else(PoisonError::into_inner);
+        let (_, reason) = spaces.refused.take_if(|(refused, _)| *refused == ask)?;
+        Some(reason)
+    }
+
+    /// Puts the titles listed last into `known` with their count; true when
+    /// they changed since that count.
+    pub(super) fn titles_since(&self, known: &mut (u64, super::seen::Seen)) -> bool {
+        let titles = self.titles.lock().unwrap_or_else(PoisonError::into_inner);
+        let changed = titles.0 != known.0;
+        if changed {
+            known.clone_from(&titles);
+        }
+        changed
+    }
+
     pub(crate) fn latest(&self) -> Option<Vec<CoreStatus>> {
         self.statuses
             .lock()
@@ -375,6 +429,15 @@ impl StatusMailbox {
             .cloned()
     }
 
+    /// What each terminal of the last list is called (`seen`).
+    pub(super) fn labels(&self) -> BTreeMap<String, String> {
+        self.listing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .labels
+            .clone()
+    }
+
     pub(crate) fn pinned(&self) -> super::agent_labels::Pinned {
         self.listing
             .lock()
@@ -426,6 +489,19 @@ impl StatusMailbox {
         *self.busy.lock().unwrap_or_else(PoisonError::into_inner) =
             Some(super::running::busy(terminals));
         let facts = Arc::new(super::kin::facts(terminals, own));
+        let labels = {
+            let mut titles = self.titles.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut seen = titles.1.clone();
+            seen.note(terminals);
+            let labels = terminals
+                .iter()
+                .map(|terminal| (terminal.address.clone(), seen.label(terminal)))
+                .collect();
+            if seen != titles.1 {
+                *titles = (titles.0 + 1, seen);
+            }
+            labels
+        };
         let mut listing = self.listing.lock().unwrap_or_else(PoisonError::into_inner);
         listing.pids = terminals
             .iter()
@@ -438,10 +514,8 @@ impl StatusMailbox {
             .collect();
         listing.views = super::attach::views(terminals);
         listing.pinned = super::agent_labels::pinned(terminals);
-        listing.labels = terminals
-            .iter()
-            .map(|terminal| (terminal.address.clone(), super::worker::label(terminal)))
-            .collect();
+        let relabelled = listing.labels != labels;
+        listing.labels = labels;
         listing.folders = terminals
             .iter()
             .filter_map(|terminal| {
@@ -468,7 +542,7 @@ impl StatusMailbox {
             .collect();
         listing.asked = Some(asked);
         listing.serial += 1;
-        if listing.facts != facts {
+        if relabelled || listing.facts != facts {
             self.described.store(true, Ordering::Release);
         }
         listing.facts = facts;

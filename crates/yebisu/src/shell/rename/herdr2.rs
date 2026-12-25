@@ -92,7 +92,10 @@ pub(crate) fn command_unavailable(
         return Some(no_names(terminal));
     };
     let held = match command {
-        C::RenameWorkspace => doc.selected.is_some(),
+        C::RenameWorkspace => doc
+            .selected
+            .as_ref()
+            .is_some_and(|id| doc.spaces.iter().any(|space| space.id == *id)),
         C::RenameTab => doc
             .drawn
             .iter()

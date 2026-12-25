@@ -30,6 +30,7 @@ pub(super) fn tab(id: &str, panes: &[&str]) -> TabInfo {
         tree: None,
         zoomed: false,
         protected: false,
+        blocks: Default::default(),
     }
 }
 
@@ -38,6 +39,7 @@ pub(super) fn space(id: &str, name: &str, tabs: Vec<TabInfo>) -> DocSpace {
         id: id.into(),
         name: name.into(),
         auto_name: false,
+        unconfirmed: false,
         folder: String::new(),
         tabs,
         busy: Vec::new(),
@@ -66,6 +68,8 @@ pub(super) fn readable(
         state: DocRows::Readable(spaces),
         selected: selected.map(str::to_owned),
         local: local.iter().map(|t| vec![(*t).to_owned()]).collect(),
+
+        unplaced: None,
         version: 1,
         made: None,
     }
@@ -158,6 +162,8 @@ fn unreadable_shows_one_row_with_reason() {
         state: DocRows::Unreadable,
         selected: None,
         local: vec![vec!["t1".into()]],
+
+        unplaced: None,
         version: 1,
         made: None,
     };
@@ -382,7 +388,7 @@ fn a_document_change_elsewhere_keeps_the_input_epoch(cx: &mut TestAppContext) {
     // tabs, or whose terminals ended, out of the document one poll period
     // after it first reads it (`core/ended_spaces.rs`), so the third row
     // would otherwise be drawn only until then.
-    host.set_live(&["t1", "t2", "t30", "t40"]);
+    host.set_live(&["t1", "t2", "t30"]);
     let mut doc: serde_json::Value =
         serde_json::from_str(include_str!("../../../fixtures/herdr-app/two-spaces.json"))
             .unwrap_or_else(|e| panic!("fixture: {e}"));
@@ -426,6 +432,7 @@ fn a_document_change_elsewhere_keeps_the_input_epoch(cx: &mut TestAppContext) {
             ]}
         }]}));
     }
+    host.set_live(&["t1", "t2", "t30", "t40"]);
     host.doc().set_external(doc);
     wait_for(&view, cx, "the third space's row", |this| spaces(this) == 3);
     assert!(
@@ -590,4 +597,16 @@ fn issue_486_a_large_host_reads_each_pane_once_per_rebuild() {
         "{read} pane reads for {} panes and {AGENTS} agents",
         SPACES * PANES
     );
+}
+
+/// herdr-app #2069: a space called after a folder nobody confirms says so.
+#[test]
+fn issue_2069_an_unconfirmed_folder_is_marked_in_the_row() {
+    let mut hidden = space("a", "b", Vec::new());
+    hidden.unconfirmed = true;
+    let doc = readable(vec![hidden, space("b", "c", Vec::new())], None, &[]);
+    let rows = rows_of(&[session("default", Vec::new(), Some(doc))], &[]);
+    let details = rows.iter().map(|(_, detail, ..)| detail.as_str());
+    let want = ["No agent · Folder not confirmed", "No agent"];
+    assert_eq!(details.collect::<Vec<_>>(), want);
 }

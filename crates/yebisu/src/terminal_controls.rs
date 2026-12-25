@@ -217,6 +217,7 @@ impl Smoke {
         // input unready here held it behind later requests (P13 D5) and made
         // start_paste refuse a paste during a publication (L14).
         if let Ok(live) = terminal.link.inbox.try_lock() {
+            terminal.input.guards_focus = !terminal.core_mode;
             terminal
                 .input
                 .sync(&live, terminal.link.generation, terminal.size);
@@ -403,7 +404,7 @@ impl Smoke {
         }
         // An open link card: Escape only closes it; other keys close it
         // and go on as before (option B).
-        if self.url_card_key(&event.keystroke.key, cx) {
+        if self.url_card_key(&event.keystroke.key, cx) || self.grip_key(&event.keystroke.key, cx) {
             self.actions.consumed.insert(event.keystroke.key.clone());
             cx.stop_propagation();
             window.prevent_default();

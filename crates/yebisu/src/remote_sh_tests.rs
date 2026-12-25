@@ -106,6 +106,15 @@ fn scripts() -> Vec<(&'static str, String)> {
         "EternalTerminal start",
         yebisu_et::bootstrap::COMMAND.to_owned(),
     ));
+    let fixed = [
+        (
+            "New space folders",
+            crate::shell::herdr2_frame::folder_script(),
+        ),
+        ("+ menu programs", crate::shell::host_programs::script()),
+        ("worktree", crate::shell::worktree::script()),
+    ];
+    all.extend(fixed);
     all.push((
         "Herdr keys",
         crate::actions::herdr_keys::READ_CONFIG.to_owned(),

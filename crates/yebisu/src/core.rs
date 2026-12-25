@@ -13,6 +13,7 @@ pub(crate) use catalog::{
     DocCatalog, DocRows, DocSpace, InitialDocSelection, SessionInfo, TabInfo, other_machine,
 };
 pub(crate) mod clipboard;
+pub(crate) mod closed;
 mod command;
 use command::Queued;
 pub(crate) use command::{Command, PasteOutcome};
@@ -30,6 +31,7 @@ pub(crate) use discovery::{probe_running_spaces, probe_spaces};
 mod discovery_links_tests;
 #[cfg(test)]
 mod discovery_tests;
+mod doc_panes;
 mod doc_recent;
 mod doc_tabs;
 #[cfg(test)]
@@ -53,13 +55,16 @@ use session_lists::{SessionList, SessionLists, merged_sessions, sort_sessions};
 #[cfg_attr(not(target_os = "ios"), allow(dead_code))]
 mod start_failure;
 pub(crate) use start_failure::StartFailure;
+mod start;
 mod start_selection;
 // The document write path (#144 D4) uses `apply`, `check_write` and `new_id`.
 mod folder;
 #[cfg_attr(not(test), allow(dead_code))]
 mod herdr_doc;
+pub(crate) mod herdr_doc_blocks;
 #[cfg(test)]
 mod herdr_doc_close_tests;
+mod herdr_doc_move;
 mod herdr_doc_pace;
 mod herdr_doc_prune;
 #[cfg(test)]
@@ -67,16 +72,13 @@ mod herdr_doc_prune_tests;
 #[cfg(test)]
 mod herdr_doc_remove_tests;
 pub(crate) mod herdr_doc_sync;
+mod herdr_doc_tabs;
 #[cfg(test)]
 mod herdr_doc_tests;
 mod herdr_doc_tree;
 #[cfg_attr(not(test), allow(dead_code))]
 mod herdr_doc_twins;
 pub(crate) mod history;
-#[cfg_attr(not(test), allow(dead_code))]
-pub(crate) mod host_check;
-#[cfg(test)]
-pub(crate) use host_check::HERDR1_CHECK;
 #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
 #[allow(dead_code)]
 mod history_device;
@@ -89,6 +91,8 @@ mod history_tests;
 #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
 #[allow(dead_code)]
 mod history_transport;
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) mod host_check;
 #[cfg(test)]
 mod image_tests;
 mod keep;
@@ -110,6 +114,7 @@ mod openers;
 mod pane_faults_tests;
 #[cfg(test)]
 mod pane_store_tests;
+mod pane_titles;
 pub(crate) mod pane_tree;
 #[cfg(test)]
 mod pane_tree_tests;
@@ -141,6 +146,7 @@ pub(crate) mod running_only;
 #[cfg(all(test, unix))]
 mod saved_space_tests;
 mod screen;
+mod seen;
 #[cfg(all(test, unix))]
 mod space_fleet;
 #[cfg(target_os = "ios")]
@@ -149,9 +155,14 @@ pub(crate) mod status;
 #[cfg(all(test, unix))]
 mod stop_guard_tests;
 mod store;
+mod stranded;
 #[cfg(all(test, unix))]
 mod sync_update_tests;
 pub(crate) mod tab_program;
+#[cfg(test)]
+mod test_support;
+#[cfg(test)]
+pub(crate) use test_support::{listed_spaces, remote_scripts, running_spaces};
 #[cfg(test)]
 mod tests;
 // The dial: ET or SSH (E2a).
@@ -165,17 +176,20 @@ mod vacate_tests;
 mod worker;
 
 use crate::live::Live;
-pub(crate) use doc_tabs::NO_CLOSE_DOCUMENT;
+pub(crate) use doc_tabs::{NO_CLOSE_DOCUMENT, UNPLACED};
+pub(crate) use herdr_doc_move::{Moved, Side};
 pub(crate) use named_close::{
     Listed, NOT_ANSWERING as NAMED_CLOSE_NOT_ANSWERING, PROTECTED as NAMED_CLOSE_PROTECTED,
     STARTED_SINCE as NAMED_CLOSE_STARTED_SINCE, listed_closable,
 };
 use sheprd_backend::Size;
+pub(crate) use start::{Start, line, words};
 use std::sync::{
     Arc, Mutex, OnceLock,
     atomic::{AtomicBool, AtomicU64, Ordering},
     mpsc::{self, SyncSender},
 };
+pub(crate) use worker::{ONE_SHOWN, PROTECTED, aimed};
 
 pub(crate) struct SessionTarget {
     pub(crate) host: String,
@@ -654,46 +668,6 @@ impl Session {
         }
         Ok(())
     }
-}
-
-#[cfg(test)]
-pub(crate) fn listed_spaces(output: &[u8]) -> std::collections::BTreeSet<String> {
-    poll::listed_spaces(output)
-}
-
-#[cfg(test)]
-pub(crate) fn running_spaces(output: &[u8]) -> std::collections::BTreeSet<String> {
-    poll::running_spaces(output)
-}
-
-/// The scripts of this module that a host runs, for `remote_sh_tests.rs`.
-#[cfg(test)]
-pub(crate) fn remote_scripts() -> Vec<(&'static str, String)> {
-    let expect = vacate::Expect::seen("c0ffee".into(), None);
-    let elsewhere = escape::Elsewhere {
-        session: "space-1".into(),
-        core_id: "c0ffee".into(),
-        address: "t1".into(),
-    };
-    vec![
-        ("discovery", discovery::script(false)),
-        ("Herdr 2 path", remote_core::path_script()),
-        ("discovery feed", discovery::script(true)),
-        ("Herdr 2 check", remote_core::installed_script()),
-        ("Herdr 1 check", HERDR1_CHECK.to_owned()),
-        (
-            "space stop",
-            vacate::stop_command("space-1", &expect).unwrap_or_else(|e| panic!("stop: {e}")),
-        ),
-        (
-            "connect",
-            remote_core::connect_script("default").unwrap_or_else(|e| panic!("{e}")),
-        ),
-        (
-            "Esc elsewhere",
-            escape::command(&elsewhere).unwrap_or_else(|e| panic!("{e}")),
-        ),
-    ]
 }
 
 /// Removes every Herdr 2 layout this iPad saved for `host` under `root`

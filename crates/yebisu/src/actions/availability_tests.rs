@@ -19,6 +19,7 @@ fn session() -> SessionInfo {
             tree: None,
             zoomed: false,
             protected: false,
+            blocks: Default::default(),
         }],
         confirmed: true,
         core_id: None,
@@ -276,6 +277,8 @@ fn issue_1899_new_tab_with_no_space_open_starts_a_shared_space_on_herdr2() {
             state,
             selected: None,
             local: Vec::new(),
+
+            unplaced: None,
             version: 1,
         })
     };
@@ -310,6 +313,7 @@ fn issue_1899_new_tab_with_no_space_open_starts_a_shared_space_on_herdr2() {
         id: "sp1".into(),
         name: "Build".into(),
         auto_name: false,
+        unconfirmed: false,
         folder: String::new(),
         tabs: Vec::new(),
         busy: Vec::new(),
@@ -318,4 +322,90 @@ fn issue_1899_new_tab_with_no_space_open_starts_a_shared_space_on_herdr2() {
         core_action(Command::Tab, &current),
         Ok(CoreCommand::NewTab)
     ));
+}
+
+/// Move Tab Left and Right on both Herdrs: one place, round the end.
+#[test]
+fn issue_1003_the_tab_in_use_moves_one_place() {
+    use super::availability::evaluate;
+    use crate::core::Command as CoreCommand;
+    use sheprd_client::protocol::ClientShellSnapshot;
+    let (left, right) = (Command::MoveTabPrevious, Command::MoveTabNext);
+    for command in [left, right] {
+        assert!(super::supported(command) && super::core_recognizes(command));
+        assert_eq!(
+            core_action(command, &session()).err(),
+            Some(UnavailableReason::NeedTwoTabs)
+        );
+    }
+    let mut current = session();
+    current.tabs = ["a", "b", "c"]
+        .map(|id| TabInfo {
+            id: id.into(),
+            active: id == "b",
+            ..current.tabs[0].clone()
+        })
+        .into();
+    for (command, expected) in [(left, false), (right, true)] {
+        match core_action(command, &current) {
+            Ok(CoreCommand::MoveTab(id, forward)) => {
+                assert_eq!((id.as_str(), forward), ("b", expected));
+            }
+            _ => panic!("{command:?}"),
+        }
+    }
+
+    let mut fixture = serde_json::from_str::<ClientShellSnapshot>(crate::mock_peer::SNAPSHOT)
+        .unwrap_or_else(|error| panic!("snapshot: {error}"));
+    let mut terminal = without_spaces();
+    terminal.live.methods = vec!["tab.move".into()];
+    terminal.live.snapshot = Some(std::sync::Arc::new(fixture.clone()));
+    assert_eq!(
+        evaluate(&terminal, left, None),
+        Err(UnavailableReason::NeedTwoTabs)
+    );
+    let mut second = fixture.tabs[0].clone();
+    second.tab_id = "w1:t2".into();
+    fixture.tabs.push(second);
+    let request = super::availability::request(left, &fixture);
+    let (method, params) = request.unwrap_or_else(|| panic!("no request"));
+    assert_eq!(method.as_str(), "tab.move");
+    assert_eq!(
+        params,
+        serde_json::json!({"tab_id": "w1:t1", "insert_index": 2})
+    );
+    terminal.live.snapshot = Some(std::sync::Arc::new(fixture));
+    assert_eq!(evaluate(&terminal, left, None), Ok(()));
+}
+
+/// New Worktree is offered where one can be made, and says where it goes.
+#[test]
+fn issue_855_a_new_worktree_uses_the_hosts_directory() {
+    use super::availability::evaluate;
+    use sheprd_client::protocol::ClientShellSnapshot;
+    let mut fixture = serde_json::from_str::<ClientShellSnapshot>(crate::mock_peer::SNAPSHOT)
+        .unwrap_or_else(|error| panic!("snapshot: {error}"));
+    fixture.worktree_directory = "/srv/trees".into();
+    if let Some(tree) = &mut fixture.workspaces[0].worktree {
+        tree.label = "yebisu".into();
+    }
+    let mut terminal = without_spaces();
+    let worktree = Command::NewWorktree;
+    assert!(super::supported(worktree));
+    assert_eq!(
+        evaluate(&terminal, worktree, None),
+        Err(UnavailableReason::MissingTarget)
+    );
+    terminal.live.snapshot = Some(std::sync::Arc::new(fixture));
+    assert_eq!(
+        evaluate(&terminal, worktree, None),
+        Err(UnavailableReason::MissingMethod)
+    );
+    terminal.live.methods = vec!["worktree.create".into()];
+    assert_eq!(evaluate(&terminal, worktree, None), Ok(()));
+    let origin = crate::shell::worktree::origin(&terminal, None);
+    let origin = origin.unwrap_or_else(|why| panic!("{why}"));
+    let place = origin.place("fix/ime");
+    assert_eq!(place.as_deref(), Some("/srv/trees/yebisu/fix-ime"));
+    assert_eq!(origin.place(""), None);
 }

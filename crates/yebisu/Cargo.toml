@@ -43,6 +43,10 @@ chrono = { version = "0.4", default-features = false, features = ["clock"] }
 # The QA layer's pasteboard read-back digest (qa_ax_keys.rs); herdr-ssh already
 # builds this version for every target, so no new crate is compiled.
 sha2 = "0.11"
+# The folder of a worktree for a branch in any script (shell/worktree.rs);
+# the versions `url`'s domain names already build.
+icu_normalizer = { version = "2.4", default-features = false, features = ["compiled_data"] }
+icu_properties = { version = "2.4", default-features = false, features = ["compiled_data"] }
 # Option E (#238): mod_view/ draws what this receiver adopts.
 yebisu-mod-renderer.workspace = true
 yebisu-mod-wire.workspace = true
@@ -60,6 +64,9 @@ yebisu-parity = { path = "../yebisu-parity" }
 gpui.workspace = true
 # Named only to match the SDK's typed device-key errors in key_ops/provider.rs.
 sheprd-credentials.workspace = true
+# Reads the Keychain entries `host_env.rs` keeps; the version sheprd-credentials
+# already builds.
+secrecy = "0.10.3"
 herdr-uikit.workspace = true
 # The photo picker and dictation of the compose sheet.
 yebisu-native = { path = "../yebisu-native" }

@@ -268,11 +268,9 @@ impl Smoke {
         let item = &menu.item;
         match action {
             Action::Open => None,
-            Action::NewTab if item.herdr == HerdrKind::Herdr2 => {
-                Some("New tab is not available on Herdr 2")
-            }
             Action::NewTab if !item.connected => Some("Not connected"),
             Action::NewTab if menu.tab_target.is_none() => Some("No space selected"),
+            Action::NewTab if item.herdr == HerdrKind::Herdr2 => self.rail_herdr2_tab(menu).err(),
             Action::NewTab => None,
             Action::Pin { .. } | Action::LeaveDemo => None,
             Action::Rename => {
@@ -294,6 +292,37 @@ impl Smoke {
                 .and_then(|entry| entry.reason)
             }
         }
+    }
+
+    /// Where New tab of a Herdr 2 row opens: in the row's space of the
+    /// shared layout, or, for the open host's own row, where the user is.
+    fn rail_herdr2_tab(&self, menu: &RailMenu) -> Result<Option<MenuScope>, &'static str> {
+        let scope = match &menu.item.target {
+            RailTarget::Host(host) => {
+                let open = self.terminal.core_mode && *host == self.terminal.reconnect.target;
+                return if open {
+                    Ok(None)
+                } else {
+                    Err("Select this host first")
+                };
+            }
+            _ => match &menu.tab_target {
+                Some(RailTarget::Space {
+                    host, workspace_id, ..
+                }) => MenuScope {
+                    host: host.clone(),
+                    space: Some(workspace_id.clone()),
+                },
+                _ => return Err("No space selected"),
+            },
+        };
+        if scope.host != self.terminal.reconnect.target {
+            return Err("Select this host first");
+        }
+        if !self.terminal.core_mode || !self.shown_space_exists(&scope) {
+            return Err("Open this space first");
+        }
+        Ok(Some(scope))
     }
 
     fn new_rail_menu(&self, item: &RailItem, at: Point<Pixels>) -> RailMenu {
@@ -419,6 +448,15 @@ impl Smoke {
         }
         match action {
             Action::Open => self.open_rail_target(&item.target, window, cx),
+            Action::NewTab if item.herdr == HerdrKind::Herdr2 => {
+                match self
+                    .rail_herdr2_tab(&menu)
+                    .map_err(crate::Error::NativeMenu)?
+                {
+                    Some(shown) => self.start_tab_in(&shown, Vec::new())?,
+                    None => self.run_action(Command::Tab)?,
+                }
+            }
             Action::NewTab => {
                 let Some(RailTarget::Space {
                     host,

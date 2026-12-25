@@ -5,6 +5,7 @@ use super::{
     herdr_doc_sync::{DocMailbox, DocWriter},
     keep::{self, Keep},
     screen, sort_sessions,
+    start::Start,
     status::StatusMailbox,
     store::{self, Saved, Workspace},
     vacate::{self, Removal},
@@ -23,7 +24,10 @@ use std::{
 };
 
 pub(super) mod active;
+mod aim;
 mod failure;
+mod focus;
+mod moves;
 mod panes;
 #[cfg(test)]
 pub(super) mod pass_timing;
@@ -38,7 +42,9 @@ pub(super) use tab_names::label;
 use tab_names::{new_tab, spawn_tab};
 
 pub(super) use active::Active;
+pub(crate) use aim::aimed;
 use panes::{Done, Panes};
+pub(crate) use panes::{ONE_SHOWN, PROTECTED};
 use removal::{Vacated, clear_notice, forget_space, notice, set_notice, vacate_space};
 use rows::{current_info, publish_sessions, refresh, save};
 
@@ -126,13 +132,13 @@ pub(super) fn run(
     if qa_active {
         #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
         super::history_device::verify_fixture_list(&workspace, &available)?;
-    } else if expected_core_id.is_some() {
-        tab_commands::reconcile_live(&mut workspace, &available);
     } else {
         tab_commands::reconcile(&mut workspace, &available);
     }
     // #144 D2: the document decides what is drawn before anything attaches.
     let mut doc = DocTabs::default();
+    (doc.host, doc.session) = (host.clone(), name.clone());
+    super::closed::serve((&host, &name), &backend.core().hello().core.id);
     let mut doc_seen = 0;
     let first = doc_mailbox
         .as_ref()
@@ -141,6 +147,12 @@ pub(super) fn run(
     crate::core_mock::doc::startup_probe::pause(&host, "after-read");
     if stop.load(Ordering::Acquire) {
         return Ok(());
+    }
+    // A terminal in no space may be parked there: only where no document
+    // says so does each live one get a tab of its own.
+    if !qa_active && expected_core_id.is_some() && !first.as_ref().is_some_and(|f| f.has_spaces()) {
+        let unread = doc_mailbox.is_some() && !first.as_ref().is_some_and(|f| f.answered());
+        tab_commands::reconcile_first(&mut workspace, &mut doc, &available, unread);
     }
     if let Some(snapshot) = first {
         doc.take(snapshot, &mut workspace);
@@ -156,19 +168,14 @@ pub(super) fn run(
     }
     #[cfg(test)]
     crate::core_mock::doc::startup_probe::pause(&host, "before-attach");
-    if let Some(address) = &focus
-        && !qa_active
-    {
-        doc.focus(address, &mut workspace);
-    }
     if let Some(address) = focus
         && !qa_active
-        && !tab_commands::focus_existing_or_create(&mut workspace, &address, &available)
     {
-        return Err(crate::Error::Ssh(TERMINAL_GONE.into()));
+        let doc = (&mut doc, doc_writer.as_ref());
+        tab_commands::focus_first(&mut workspace, doc, &address, &available)?;
     }
     let size = match column.first_size() {
-        Some(size) => size,
+        Some(size) => screen::wide(size)?,
         None => Size::new(80, 24)?,
     };
     let size = active_layout(&workspace).map_or(size, |saved| {
@@ -233,6 +240,7 @@ pub(super) fn run(
     let stopper = vacate::stopper(&host);
     let mut watch = vacate::Watch::default();
     let mut finder = find::Finder::default();
+    let mut aim = aim::Aim::default();
     #[cfg(test)]
     let mut publication_probe: Option<Box<super::publication_probe::AfterCompare>> = None;
     while !stop.load(Ordering::Acquire) {
@@ -269,7 +277,7 @@ pub(super) fn run(
                 persist = view != workspace.doc_view || migrated != workspace.migrated;
                 refresh(&mut sessions, &name, &workspace, &doc);
                 rows_changed = true;
-                command_error = doc.notice();
+                command_error = doc.notice(&listing);
             }
         }
         // A tab without a name follows the program running in it.
@@ -288,6 +296,7 @@ pub(super) fn run(
             if stop.load(Ordering::Acquire) {
                 return Ok(());
             }
+            let command = focus::resolved(command, &workspace);
             if qa_active
                 && !matches!(
                     &command.command,
@@ -297,6 +306,7 @@ pub(super) fn run(
                         | Command::Returned
                         | Command::SelectTab(_)
                         | Command::Focus(_)
+                        | Command::FocusAddress(_)
                 )
             {
                 return Err(crate::Error::HistoryObservation(
@@ -307,7 +317,11 @@ pub(super) fn run(
             if let Some(gate) = &mut gate
                 && !gate.progress.finished()
                 && (matches!(&command.command, Command::Input(..) | Command::Wheel { .. })
-                    || (gate.started() && matches!(&command.command, Command::Focus(_)))
+                    || (gate.started()
+                        && matches!(
+                            &command.command,
+                            Command::Focus(_) | Command::FocusAddress(_)
+                        ))
                     || matches!(&command.command, Command::Resize(next) if gate.started() && *next != size))
             {
                 if gate.cancel(&mut active)? {
@@ -318,11 +332,23 @@ pub(super) fn run(
                 ));
             }
             let queued_epoch = command.input_epoch;
+            let command = match aim.take(command.command, focused(&workspace)) {
+                Ok(command) => command,
+                Err(changed) => {
+                    command_error = Some(changed.into());
+                    continue;
+                }
+            };
+            let command = match command {
+                Command::NewTab => Command::Open(Start::default()),
+                Command::RunTab(program) => Command::Open(program.into()),
+                command => command,
+            };
             // The user acts: a failed stop's notice has been seen.
-            if !matches!(command.command, Command::Resize(_) | Command::Returned) {
+            if !matches!(command, Command::Resize(_) | Command::Returned) {
                 clear_notice(session_list);
             }
-            match command.command {
+            match command {
                 Command::Input(destination, event) => {
                     let Some(saved) = active_layout(&workspace) else {
                         continue;
@@ -461,29 +487,28 @@ pub(super) fn run(
                             "epoch":epoch, "view_columns":next.cols(), "live_rows":next.rows()}),
                         )?;
                     }
-                    size = next;
+                    size = screen::wide(next)?;
                     changed = true;
                 }
                 // #144 D4: a terminal with the official labels, then the
                 // intent; the tab is drawn once the document has it.
-                Command::NewTab | Command::RunTab(_) if doc.drawing_space() => {
-                    let program = tab_commands::program(&command.command);
+                Command::Open(start)
+                    if start.space.is_some()
+                        || (doc.drawing_space() && !doc.drawing_unplaced(&workspace)) =>
+                {
                     let writer = doc_writer.as_ref();
-                    if let Err(error) = doc.new_tab(&backend, writer, &mut workspace, &program) {
+                    if let Err(error) = doc.new_tab(&backend, writer, &mut workspace, &start) {
                         command_error = Some(error.to_string());
                     }
                 }
                 Command::NewDocSpace(_)
+                | Command::NewDocSpaceIn(..)
                 | Command::RenameSpace { .. }
                 | Command::CloseDocSpace(_)
                 | Command::RenameTab { .. } => {
-                    let writer = doc_writer.as_ref();
-                    let done = tab_commands::in_document(
-                        command.command,
-                        &backend,
-                        (&mut doc, writer),
-                        &mut workspace,
-                    );
+                    let doc = (&mut doc, doc_writer.as_ref());
+                    let done =
+                        tab_commands::in_document(command, &backend, doc, &listing, &mut workspace);
                     if let Err(error) = done {
                         command_error = Some(error.to_string());
                     }
@@ -512,13 +537,11 @@ pub(super) fn run(
                         command_error = Some(error.to_string());
                     }
                 }
-                Command::NewTab | Command::RunTab(_) => {
-                    let program = tab_commands::program(&command.command);
+                Command::Open(start) => {
                     let place = (size, column.latest());
-                    let workspace = &mut workspace;
-                    match tab_commands::create(&backend, workspace, &mut doc, place, &program)? {
-                        Ok(opened) => {
-                            active = opened;
+                    match tab_commands::create(&backend, &mut workspace, &mut doc, place, &start)? {
+                        Ok(next) => {
+                            active = next;
                             persist = true;
                             changed = true;
                             epoch += 1;
@@ -584,8 +607,13 @@ pub(super) fn run(
                     changed = true;
                     epoch += 1;
                 }
-                Command::CloseTab(id) => {
-                    let place = (id.as_str(), size, column.latest());
+                Command::CloseTab(_) | Command::CloseTabHiding { .. } => {
+                    let (id, asked) = match command {
+                        Command::CloseTab(id) => (id, Vec::new()),
+                        Command::CloseTabHiding { id, hidden } => (id, hidden),
+                        _ => continue,
+                    };
+                    let place = ((id.as_str(), asked.as_slice()), size, column.latest());
                     if panes::close_tab(
                         &backend,
                         &mut workspace,
@@ -602,7 +630,7 @@ pub(super) fn run(
                     if !tab_commands::focus_address(
                         &backend,
                         &mut workspace,
-                        &mut doc,
+                        (&mut doc, doc_writer.as_ref()),
                         &mut active,
                         &address,
                         size,
@@ -621,6 +649,9 @@ pub(super) fn run(
                 | Command::Orientation
                 | Command::ResizePane(_)
                 | Command::MoveDivider { .. }
+                | Command::Move { .. }
+                | Command::MoveTab(..)
+                | Command::Reopen
                 | Command::ClosePane(_)
                 | Command::CloseTerminal(_) => {
                     let panes = Panes {
@@ -632,7 +663,7 @@ pub(super) fn run(
                         place: (&host, &name),
                     };
                     let done = panes.carry_out(
-                        command.command,
+                        command,
                         &mut workspace,
                         &mut active,
                         &mut command_error,
@@ -673,6 +704,12 @@ pub(super) fn run(
             && !uploads.waiting()
             && keep::follow(&backend, &mut workspace, &mut active, &listing, room)?
         {
+            changed = true;
+        }
+        aim.settle(focused(&workspace));
+        if let Some(unread) = doc.unread_variables() {
+            // Over every screen until the user acts: the new tab draws next.
+            set_notice(session_list, &unread);
             changed = true;
         }
         let saving = (root.as_deref(), host.as_str(), name.as_str());
@@ -809,7 +846,7 @@ pub(super) fn run(
         if changed {
             revision += 1;
             let mut live = active_layout(&workspace).map_or_else(
-                || screen::no_tabs(epoch),
+                || screen::no_tabs(epoch, workspace.tabs.is_empty()),
                 |saved| {
                     screen::publish(
                         &active.screens,
@@ -862,8 +899,16 @@ pub(super) fn run(
     Ok(())
 }
 
+/// The tab in use, when it has a terminal: a document tab may have none.
 fn active_layout(workspace: &Workspace) -> Option<&Saved> {
-    workspace.tabs.get(workspace.active).map(|tab| &tab.layout)
+    let tab = workspace.tabs.get(workspace.active)?;
+    Some(&tab.layout).filter(|layout| !layout.ids.is_empty())
+}
+
+/// The terminal of the pane in use.
+fn focused(workspace: &Workspace) -> Option<&str> {
+    let saved = active_layout(workspace)?;
+    saved.ids.get(saved.active).map(|id| id.as_str())
 }
 
 fn active_layout_mut(workspace: &mut Workspace) -> Option<&mut Saved> {
@@ -871,4 +916,5 @@ fn active_layout_mut(workspace: &mut Workspace) -> Option<&mut Saved> {
         .tabs
         .get_mut(workspace.active)
         .map(|tab| &mut tab.layout)
+        .filter(|layout| !layout.ids.is_empty())
 }

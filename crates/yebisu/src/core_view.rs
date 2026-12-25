@@ -332,17 +332,27 @@ impl Smoke {
             let closes = matches!(
                 command,
                 Command::CloseTab(_)
+                    | Command::CloseTabHiding { .. }
                     | Command::ClosePane(_)
                     | Command::CloseTerminal(_)
                     | Command::CloseDocSpace(_)
                     | Command::CloseNamedSpace { .. }
             );
-            let sent = core.send(command);
+            let changes = crate::actions::moves::changes_panes(&command);
+            use Command::{NewDocSpace, NewDocSpaceIn};
+            let asks = matches!(command, NewDocSpace(_) | NewDocSpaceIn(..));
+            let sent = core.send(crate::core::aimed(command, &this.terminal.live));
             if closes && sent.is_ok() {
                 this.shell.inbox.unasked_after_close();
             }
+            if asks && sent.is_ok() {
+                core.statuses_mailbox().ask_space();
+            }
             // A Herdr 2 switch has no navigation to finish; restore now.
             if sent.is_ok() {
+                if changes {
+                    this.note_pane_change();
+                }
                 this.terminal.restore_keys = true;
             }
             sent

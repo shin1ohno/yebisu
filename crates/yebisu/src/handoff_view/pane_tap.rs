@@ -8,7 +8,7 @@ use gpui::{Context, Pixels, Point, Window};
 
 impl Smoke {
     /// Focuses the pane drawn at `at`, its padding and its name included.
-    pub(super) fn focus_pane_at(
+    pub(crate) fn focus_pane_at(
         &mut self,
         at: Point<Pixels>,
         window: &Window,

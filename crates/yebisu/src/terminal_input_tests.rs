@@ -15,6 +15,8 @@ use std::sync::Arc;
 mod hardware;
 #[path = "terminal_input_tests/key_drop.rs"]
 mod key_drop;
+#[path = "terminal_input_tests/taken_focus.rs"]
+mod taken_focus;
 #[path = "terminal_input_tests/w0i1_burst.rs"]
 mod w0i1_burst;
 #[path = "terminal_input_tests/w0i1_typing.rs"]

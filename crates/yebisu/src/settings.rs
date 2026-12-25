@@ -69,6 +69,8 @@ pub(crate) struct Values {
     pub typing_pulse: bool,
     /// Whether terminals of Herdr 2 attach with pictures (pictures.rs).
     pub pictures: bool,
+    /// A flat shadow under each pane of a split (herdr-app #1517).
+    pub pane_shadow: bool,
 }
 
 impl Default for Values {
@@ -106,6 +108,7 @@ impl Default for Values {
             look: Default::default(),
             typing_pulse: false,
             pictures: true,
+            pane_shadow: false,
         }
     }
 }

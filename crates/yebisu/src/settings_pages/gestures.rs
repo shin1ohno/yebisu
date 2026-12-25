@@ -86,6 +86,12 @@ pub(crate) const GESTURES: &[Gesture] = &[
         "shell/pane_controls.rs",
     ),
     row(
+        PANES,
+        "Drag a pane by the top edge of its frame",
+        "Moves the pane beside another one",
+        "shell/pane_grip.rs",
+    ),
+    row(
         MODS,
         "Touch and hold text, then drag",
         "Selects it, to copy",

@@ -39,6 +39,9 @@ fn snapshot(value: &Value, live: &[&str]) -> DocSnapshot {
         busy: Vec::new(),
         names: BTreeMap::new(),
         stats: Default::default(),
+        seen: Default::default(),
+        stranded: Vec::new(),
+        unlabelled: Vec::new(),
     }
 }
 
@@ -760,3 +763,101 @@ fn issue_1883_a_document_tab_closed_here_stays_closed_until_it_is_opened() {
         [pair("1", &["t1"]), pair("logs", &["box/t7"])]
     );
 }
+
+/// Space A's only tab is a stack of `t1` and `t2`; space B holds `t3`.
+fn stack_and_plain() -> Value {
+    let block = |id: &str, t: &str| serde_json::json!({"id": id, "type": "block", "content": {"terminal": t}});
+    serde_json::json!({"spaces": [
+        {"id": "spa", "tabs": [{"id": "tba", "root": {"id": "tba", "type": "stack",
+            "children": [block("p1", "t1"), block("p2", "t2")]}}]},
+        {"id": "spb", "tabs": [{"id": "tbb", "root": {"id": "tbb", "type": "row",
+            "children": [block("p3", "t3"), block("p4", "t4")]}}]},
+    ]})
+}
+
+/// herdr-app #1606: each tab remembers which terminal of its stack shows,
+/// and Zoom, through another space and a relaunch.
+#[test]
+fn issue_1606_a_tab_keeps_its_shown_terminal_through_another_space() {
+    let live = ["t1", "t2", "t3", "t4"];
+    let mut workspace = Workspace::default();
+    let mut doc = DocTabs::default();
+    doc.take(snapshot(&stack_and_plain(), &live), &mut workspace);
+    assert_eq!(workspace.doc_view.space.as_deref(), Some("spa"));
+    workspace.tabs[0].layout.active = 1;
+    doc.select(Some("spb".into()), &mut workspace);
+    workspace.tabs[0].layout.active = 1;
+    workspace.tabs[0].layout.zoomed = true;
+    doc.select(Some("spa".into()), &mut workspace);
+    assert_eq!(workspace.tabs[0].layout.active, 1, "the stack's t2");
+    // The app quits here: the layout file brings the same terminals back.
+    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join(format!("../../target/doc-panes-{}", std::process::id()));
+    store::save_workspace(Some(&root), "pro-dev", "default", &doc.saved(&workspace))
+        .unwrap_or_else(|e| panic!("save: {e}"));
+    let mut workspace = store::load_workspace(Some(&root), "pro-dev", "default")
+        .unwrap_or_else(|e| panic!("load: {e}"));
+    let _ = std::fs::remove_dir_all(&root);
+    let mut doc = DocTabs::default();
+    doc.take(snapshot(&stack_and_plain(), &live), &mut workspace);
+    assert_eq!(workspace.tabs[0].layout.active, 1, "after a relaunch");
+    doc.select(Some("spb".into()), &mut workspace);
+    let layout = &workspace.tabs[0].layout;
+    assert_eq!((layout.active, layout.zoomed), (1, true));
+    // Its terminal ended meanwhile: the tab's first one, tiled.
+    doc.select(Some("spa".into()), &mut workspace);
+    doc.take(snapshot(&stack_and_plain(), &live[..3]), &mut workspace);
+    doc.select(Some("spb".into()), &mut workspace);
+    let layout = &workspace.tabs[0].layout;
+    assert_eq!((layout.active, layout.zoomed), (0, false));
+}
+
+/// herdr-app #1210: a mod's pane is listed under its tab by name while it
+/// is open, a tab with nothing else is a tab too, and the iPad never starts
+/// on one it cannot draw.
+#[test]
+fn issue_1210_mod_panes_are_listed_while_they_are_open() {
+    let value = |ask: bool| {
+        let mut row = vec![
+            serde_json::json!({"id": "p1", "type": "block", "content": {"terminal": "t1"}}),
+            serde_json::json!({"id": "p2", "type": "block", "content": {"mod": "ask", "props": {}}}),
+        ];
+        row.truncate(if ask { 2 } else { 1 });
+        serde_json::json!({"spaces": [{"id": SP1, "tabs": [
+            {"id": "tb2", "root": {"id": "tb2", "type": "block", "content": {"mod": "notes\u{1b}]0;x"}}},
+            {"id": "tb1", "root": {"id": "tb1", "type": "row", "children": row}},
+        ]}]})
+    };
+    let listed = |doc: &DocTabs, workspace: &Workspace| {
+        let catalog = doc.catalog(workspace).unwrap_or_else(|| panic!("catalog"));
+        let DocRows::Readable(spaces) = catalog.state else {
+            panic!("readable");
+        };
+        let tabs = spaces[0].tabs.iter();
+        tabs.map(|tab| tab.blocks.others.iter().map(|pane| pane.name.clone()))
+            .map(Iterator::collect)
+            .collect::<Vec<Vec<_>>>()
+    };
+    let mut workspace = Workspace::default();
+    let mut doc = DocTabs::default();
+    doc.take(snapshot(&value(true), &["t1"]), &mut workspace);
+    let notes = vec!["notes ]0;x".to_owned()];
+    assert_eq!(
+        listed(&doc, &workspace),
+        [notes.clone(), vec!["ask".into()]]
+    );
+    assert_eq!(drawn(&workspace), [pair("1", &[]), pair("2", &["t1"])]);
+    assert_eq!(workspace.active, 1, "the first tab with a terminal");
+    assert!(workspace.tabs.iter().all(|tab| tab.layout.protected));
+    // Closed on the computer: gone here at the next read.
+    doc.take(snapshot(&value(false), &["t1"]), &mut workspace);
+    assert_eq!(listed(&doc, &workspace), [notes, Vec::new()]);
+    // A tab whose only terminal ended is no such tab.
+    doc.take(snapshot(&value(false), &[]), &mut workspace);
+    assert_eq!(drawn(&workspace), [pair("1", &[])]);
+}
+
+/// The names of tabs and spaces, and what the document holds that yebisu
+/// does not draw.
+#[path = "doc_tabs_tests/names.rs"]
+mod names;

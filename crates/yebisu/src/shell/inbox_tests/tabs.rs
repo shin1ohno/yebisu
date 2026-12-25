@@ -89,8 +89,10 @@ fn issue_2125_the_tabs_own_name_comes_first() {
             tree: None,
             zoomed: false,
             protected: false,
+            blocks: Default::default(),
         };
         let space = DocSpace {
+            unconfirmed: false,
             id: "sp1".into(),
             name: "feat-some-long-branch-name".into(),
             auto_name: false,
@@ -107,6 +109,7 @@ fn issue_2125_the_tabs_own_name_comes_first() {
             created: 0,
             doc: Some(DocCatalog {
                 made: None,
+                unplaced: None,
                 state: DocRows::Readable(vec![space]),
                 selected: None,
                 local: Vec::new(),

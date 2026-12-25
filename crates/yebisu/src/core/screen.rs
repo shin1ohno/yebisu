@@ -143,7 +143,8 @@ pub(super) struct Arranged {
 ///
 /// Each pane's size is its tree rect, which counts the one line cell between
 /// neighbours (plan v2 7.14), so this rule, the size sent and the rect drawn
-/// agree. A frame too small to hold the panes and their lines is one pane.
+/// agree. A frame too small to hold the panes and their lines, or to give
+/// each `LEAST_COLUMNS`, is one pane, also before the column is measured.
 pub(super) fn arrange(size: Size, saved: &Saved, column: Option<ColumnMetrics>) -> Arranged {
     watched(saved, column).unwrap_or_else(|| fitted(size, saved, column))
 }
@@ -200,7 +201,8 @@ fn is_single(
     column: Option<ColumnMetrics>,
 ) -> bool {
     let count = saved.ids.len().max(1);
-    if count >= 2 && (!layout.fits || saved.zoomed || saved.protected) {
+    let thin = || layout.rects.iter().any(|rect| rect.cols < LEAST_COLUMNS);
+    if count >= 2 && (!layout.fits || saved.zoomed || saved.protected || thin()) {
         return true;
     }
     let Some(column) = column else {
@@ -319,11 +321,17 @@ pub(super) fn pane_sizes(
     sizes(size, &flat(count, vertical, active)?, column)
 }
 /// The view of a session with no tab to draw.
-pub(super) fn no_tabs(epoch: u64) -> Live {
+/// `none`: it has none at all; else its tab has panes of other apps only.
+pub(super) fn no_tabs(epoch: u64, none: bool) -> Live {
     let mut live = Live::default();
     live.connected = true;
     live.dirty = true;
-    live.status = "Herdr 2 · No tabs".into();
+    live.status = if none {
+        "Herdr 2 · No tabs"
+    } else {
+        "Herdr 2 · Shown on the computer"
+    }
+    .into();
     live.input_epoch = epoch;
     live
 }

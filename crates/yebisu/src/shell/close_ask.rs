@@ -80,10 +80,29 @@ impl Runs {
     }
 }
 
+/// The most hidden panes a question names.
+const NAMED: usize = 3;
+
+/// What a tab's close says of the panes it hides, called `names`: they end
+/// with it, and the person cannot see them (herdr-app #1251).
+fn hidden_detail(names: &[String]) -> Option<String> {
+    let named = names.iter().take(NAMED).map(|name| menu_name(name));
+    let mut named = named.collect::<Vec<_>>().join(", ");
+    if names.len() > NAMED {
+        named = format!("{named} and {} more", names.len() - NAMED);
+    }
+    match names.len() {
+        0 => None,
+        1 => Some(format!("A hidden pane ends too: {named}.")),
+        count => Some(format!("{count} hidden panes end too: {named}.")),
+    }
+}
+
 /// What a confirmed question closes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum What {
-    /// The tab `id` with the terminals the question was about.
+    /// The tab `id` with the terminals the question was about, those it
+    /// hides last.
     Tab { id: String, terminals: Vec<String> },
     /// One terminal: Herdr 1's pane id, Herdr 2's address.
     Terminal(String),
@@ -206,11 +225,36 @@ impl Smoke {
                 Some(herdr1_panes(shown, |pane| pane.tab_id == id))
             }
             HerdrKind::Herdr2 => {
-                let tab = self.core_tabs().into_iter().find(|tab| tab.id == id)?;
+                let mut tab = self.core_tabs().into_iter().find(|tab| tab.id == id)?;
+                tab.panes.append(&mut tab.blocks.undrawn);
                 let runs = self.core_runs(&tab.panes);
                 Some((tab.panes, runs))
             }
         }
+    }
+
+    /// The panes that Herdr 2's drawn tab `id` hides.
+    fn hidden_panes(&self, id: &str) -> Vec<String> {
+        let mut tabs = self.core_tabs().into_iter();
+        let tab = tabs.find(|tab| self.terminal.core_mode && tab.id == id);
+        tab.map(|tab| tab.blocks.undrawn).unwrap_or_default()
+    }
+
+    /// The tab whose close is what closing the terminal `id` comes to: `id`
+    /// is all it draws, and it hides others.
+    pub(crate) fn hiding_tab_of(&self, id: &str) -> Option<String> {
+        let mut tabs = self.core_tabs().into_iter();
+        let tab = tabs.find(|tab| tab.active && tab.panes == [id])?;
+        (self.terminal.core_mode && !tab.blocks.undrawn.is_empty()).then_some(tab.id)
+    }
+
+    /// What `panes` are called, as on their frames.
+    fn pane_names(&self, panes: &[String]) -> Vec<String> {
+        let core = self.terminal.core.as_ref();
+        let names = core.map(|core| core.given_names(self.terminal.live.input_epoch));
+        let names = names.unwrap_or_default();
+        let name = |pane: &String| names.get(pane).unwrap_or(pane).clone();
+        panes.iter().map(name).collect()
     }
 
     /// Close was chosen for the tab `id` drawn on `shown`: asks, or closes
@@ -237,7 +281,11 @@ impl Smoke {
             .find(|(tab, ..)| tab == id)
             .map(|(_, label, _)| label)
             .unwrap_or_default();
-        let detail = runs.detail(terminals.len());
+        let hidden = hidden_detail(&self.pane_names(&self.hidden_panes(id)));
+        let mut detail = runs.detail(terminals.len());
+        if let Some(hidden) = hidden {
+            detail = format!("{detail} {hidden}");
+        }
         let what = What::Tab {
             id: id.to_owned(),
             terminals,
@@ -281,7 +329,12 @@ impl Smoke {
                 }
                 runs
             }
-            HerdrKind::Herdr2 => self.core_runs(&[id.to_owned()]),
+            HerdrKind::Herdr2 => {
+                if let Some(tab) = self.hiding_tab_of(id) {
+                    return self.ask_close_tab(shown, &tab, at);
+                }
+                self.core_runs(&[id.to_owned()])
+            }
         };
         let name = name
             .chars()
@@ -340,9 +393,12 @@ impl Smoke {
                     HerdrKind::Herdr1 => {
                         self.close_tab_by_id(&shown.host, &id, &shown.boot, shown.generation)
                     }
-                    HerdrKind::Herdr2 => {
-                        self.core_tab_action(&shown.host, shown.generation, &id, true)
-                    }
+                    HerdrKind::Herdr2 => match self.hidden_panes(&id) {
+                        hidden if hidden.is_empty() => {
+                            self.core_tab_action(&shown.host, shown.generation, &id, true)
+                        }
+                        hidden => self.try_core_command(CoreCommand::CloseTabHiding { id, hidden }),
+                    },
                 }
             }
             What::Terminal(id) => {
@@ -721,3 +777,7 @@ pub(crate) mod tests;
 #[cfg(test)]
 #[path = "close_edges_tests.rs"]
 mod edges_tests;
+
+#[cfg(test)]
+#[path = "close_hidden_tests.rs"]
+mod hidden_tests;

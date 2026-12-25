@@ -266,6 +266,7 @@ HELPER_USERS = {
         "core/screen_tests/hidden.rs", "core/screen_tests/keyboard_zoom.rs", "core/screen_tests/links.rs",
         "core/screen_tests/minimum.rs", "core/screen_tests/narrow.rs", "core/screen_tests/scroll.rs",
         "core/screen_tests/tree.rs", "core/screen_tests/wrap.rs"],
+    "core/test_support.rs": ["launch_restore/auto_connect_tests.rs", "launch_restore_tests.rs", "remote_sh_tests.rs"],
     "shell/edit_bar_tests/support.rs": [
         "shell/edit_bar_tests/cancel.rs", "shell/edit_bar_tests/chrome.rs", "shell/edit_bar_tests/scroll.rs",
         "shell/edit_bar_tests/status.rs", "shell/edit_bar_tests/visibility.rs"],
@@ -304,6 +305,12 @@ HELPER_USERS = {
     "keyboard_requests_tests.rs": ["shell/tab_row_tests.rs"],
     "shell/search_tests.rs": ["shell/tab_row_tests.rs"],
     "shell/search_tests/fake.rs": ["shell/tab_row_tests.rs"],
+    "shell/shared_doc_rig.rs": [
+        "host_env_tests.rs", "shell/close_hidden_tests.rs", "shell/herdr2_frame/new_space/folders_tests.rs",
+        "shell/host_programs_tests.rs", "shell/new_tab_menu_tests.rs", "shell/other_pane_tests.rs",
+        "shell/pane_grip_tests.rs", "shell/resume_offer_tests.rs", "shell/tab_history_tests.rs",
+        "shell/tab_row_tests/names.rs", "shell/tab_row_tests/pointer.rs", "shell/worktree_tests.rs",
+        "terminal_view/pane_status_tests.rs"],
     "shell/search_tests/terminal.rs": ["shell/tab_row_tests.rs"],
     "offline_doc_qa.rs": ["core_mock.rs"],
     "qa_ax_peer.rs": ["core_mock.rs", "mock_peer.rs", "qa_ax_peer_tests.rs"],

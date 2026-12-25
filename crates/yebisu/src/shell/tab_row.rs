@@ -5,8 +5,8 @@
 //! from the tab body (S-9).
 pub(super) mod icons;
 pub(crate) mod menu;
+mod order;
 pub(crate) mod reveal;
-mod titles;
 mod widths;
 
 use super::{
@@ -256,15 +256,13 @@ fn printable_name(name: &str) -> String {
 impl Smoke {
     pub(super) fn row_tabs(&self) -> Vec<TabEntry> {
         if self.terminal.core_mode {
-            let tabs = self.core_tabs();
-            let titles = self.followed_titles(&tabs);
-            return tabs
+            return self
+                .core_tabs()
                 .into_iter()
-                .zip(titles)
                 .enumerate()
-                .map(|(index, (tab, title))| {
+                .map(|(index, tab)| {
                     let number = index + 1;
-                    let label = printable_name(title.as_deref().unwrap_or(&tab.label));
+                    let label = printable_name(&tab.label);
                     let label = if label.trim().is_empty() || label == number.to_string() {
                         number.to_string()
                     } else {
@@ -374,6 +372,7 @@ impl Smoke {
             cx,
             |this, cx| this.tab_row_command(Command::Tab, cx),
         );
+        let new_tab = self.new_tab_press(new_tab, cx);
         let pinned = div()
             .debug_selector(|| "shell-tab-pinned".into())
             .flex()
@@ -416,6 +415,7 @@ impl Smoke {
                 .children(switcher)
                 .child(strip)
                 .children(self.render_tab_menu(true, cx))
+                .children(self.render_new_tab_menu(cx))
                 .child(new_tab)
                 .child(div().flex_1())
                 .children(mods)
@@ -485,6 +485,22 @@ impl Smoke {
             .border_color(rgb(color::RAISED))
             .text_color(rgb(appearance.text))
             .when_some(appearance.fill, |tab, fill| tab.bg(gpui::Rgba::from(fill)))
+            // Under a pointer the fill reaches the tab's edge: its border
+            // takes the same color (herdr-app #1766).
+            .when(!focused, |tab| {
+                let ink = rgb(color::RAISED);
+                tab.hover(move |tab| tab.bg(ink).border_color(ink))
+            })
+            // A middle click closes the tab, as its × does (#1399).
+            .on_aux_click(cx.listener({
+                let (host, id, boot) = (host.clone(), id.clone(), boot.clone());
+                move |this, event: &gpui::ClickEvent, window, cx| {
+                    if event.is_middle_click() && this.terminal.core_mode == core_mode {
+                        let shown = (&*host, &*id, &*boot, generation);
+                        this.close_shown_tab(shown, event.position(), window, cx);
+                    }
+                }
+            }))
             .on_mouse_down(MouseButton::Right, cx.listener(secondary))
             .when(focused, |tab| {
                 tab.child(
@@ -589,23 +605,35 @@ impl Smoke {
                                 cx.notify();
                                 return;
                             }
-                            let shown = Shown {
-                                host: host.clone(),
-                                kind: this.terminal.herdr_kind(),
-                                boot: boot.clone(),
-                                generation,
-                            };
-                            let result = this.ask_close_tab(shown, &id, Some(event.position()));
-                            if let Err(error) = result {
-                                this.terminal.live.status = error.to_string();
-                            }
-                            window.dismiss_virtual_keyboard();
-                            cx.stop_propagation();
-                            cx.notify();
+                            let shown = (&*host, &*id, &*boot, generation);
+                            this.close_shown_tab(shown, event.position(), window, cx);
                         }),
                     ),
             )
             .into_any_element()
+    }
+
+    /// Close Tab from the tab itself: its × or a middle click on it, `at`
+    /// that place. It asks first as every close does (`close_ask.rs`).
+    fn close_shown_tab(
+        &mut self,
+        (host, id, boot, generation): (&str, &str, &str, u64),
+        at: gpui::Point<gpui::Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let shown = Shown {
+            host: host.to_owned(),
+            kind: self.terminal.herdr_kind(),
+            boot: boot.to_owned(),
+            generation,
+        };
+        if let Err(error) = self.ask_close_tab(shown, id, Some(at)) {
+            self.terminal.live.status = error.to_string();
+        }
+        window.dismiss_virtual_keyboard();
+        cx.stop_propagation();
+        cx.notify();
     }
 
     fn pinned_button(

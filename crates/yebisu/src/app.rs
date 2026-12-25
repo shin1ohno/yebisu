@@ -390,6 +390,7 @@ impl Render for Smoke {
         self.sync_handoff();
         self.sync_mod_panels(window);
         self.settle_host_keys(window);
+        self.note_shown_tab();
         let rendered = self.render_screen(window, cx);
         self.publish_native_edits(window);
         let screen = div()
@@ -402,6 +403,7 @@ impl Render for Smoke {
             .children(self.render_hosts_sheet(window, cx))
             .children(self.render_forward_sheet(window, cx))
             .children(self.render_changes(window, cx))
+            .children(self.render_prompt(window, cx))
             .children(self.render_mods_overlay(window, cx))
             .children(self.render_new_space(cx))
             .children(self.render_close_picker(cx))
@@ -432,6 +434,17 @@ impl Render for Smoke {
             }))
             // Whatever has the focus: Option held numbers the agents (#890).
             .on_modifiers_changed(cx.listener(|this, event, _, cx| this.option_changed(event, cx)))
+            // A mouse's side buttons, before anything under the pointer.
+            .capture_any_mouse_down(cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
+                if this.side_button(event.button, cx) {
+                    cx.stop_propagation();
+                }
+            }))
+            .capture_any_mouse_up(cx.listener(|_, event: &gpui::MouseUpEvent, _, cx| {
+                if let gpui::MouseButton::Navigate(_) = event.button {
+                    cx.stop_propagation();
+                }
+            }))
             .child(screen)
             // QA accessibility layer: qa.state from the first frame (qa_ax.rs).
             .children(self.qa_ax_root(cx))

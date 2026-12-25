@@ -21,6 +21,7 @@ pub(crate) enum Choice {
     PrefixRepeat,
     VimMoves,
     ControlJ,
+    PaneShadow,
 }
 
 /// The Input page's rows, in canvas order.
@@ -56,6 +57,8 @@ pub(crate) const CLOSING: [Choice; 1] = [Choice::IdleShell];
 
 /// The Display page's last row.
 pub(crate) const TERMINAL: [Choice; 1] = [Choice::Pictures];
+/// The Display page's rows about the panes of a split.
+pub(crate) const PANES: [Choice; 1] = [Choice::PaneShadow];
 
 impl Choice {
     pub(crate) const fn id(self) -> &'static str {
@@ -76,6 +79,7 @@ impl Choice {
             Self::PrefixRepeat => "prefix-repeat",
             Self::VimMoves => "vim-moves",
             Self::ControlJ => "control-j",
+            Self::PaneShadow => "pane-shadow",
         }
     }
 
@@ -97,6 +101,7 @@ impl Choice {
             Self::PrefixRepeat => "After the Herdr prefix",
             Self::VimMoves => "Pane keys in Vim",
             Self::ControlJ => "Control-J",
+            Self::PaneShadow => "Pane shadow",
         }
     }
 
@@ -126,6 +131,7 @@ impl Choice {
                 "Who gets the pane keys your Herdr config binds without the prefix while Vim runs. Herdr 2 only."
             }
             Self::ControlJ => "Some Japanese input methods switch to kana with it.",
+            Self::PaneShadow => "A flat edge under each pane of a split.",
         }
     }
 
@@ -149,6 +155,7 @@ impl Choice {
             Self::PrefixRepeat => ["One key", "Repeat"],
             Self::VimMoves => ["Herdr", "Vim"],
             Self::ControlJ => ["Terminal", "Input method"],
+            Self::PaneShadow => ["Off", "On"],
         }
     }
 
@@ -178,6 +185,7 @@ impl Choice {
             Self::PrefixRepeat => values.prefix_repeat,
             Self::VimMoves => values.vim_moves,
             Self::ControlJ => values.control_j_ime,
+            Self::PaneShadow => values.pane_shadow,
         }
     }
 
@@ -201,6 +209,7 @@ impl Choice {
             Self::PrefixRepeat => values.prefix_repeat = value,
             Self::VimMoves => values.vim_moves = value,
             Self::ControlJ => values.control_j_ime = value,
+            Self::PaneShadow => values.pane_shadow = value,
         }
     }
 }

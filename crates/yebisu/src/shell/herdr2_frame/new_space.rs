@@ -21,6 +21,10 @@ use crate::{
 use gpui::{AnyElement, Context, Window, div, prelude::*, px, rgb};
 use std::collections::BTreeMap;
 
+mod folders;
+#[cfg(test)]
+pub(crate) use folders::script as folder_script;
+
 #[derive(Debug, Eq, PartialEq)]
 struct HostChoice {
     name: HostName,
@@ -34,6 +38,8 @@ pub(super) struct Chooser {
     selected_host: Option<usize>,
     checking: bool,
     error: Option<String>,
+    /// The folder a Herdr 2 space starts in.
+    folders: folders::Folders,
     focus: Option<gpui::FocusHandle>,
 }
 
@@ -47,6 +53,9 @@ impl Chooser {
 
     fn select_host(&mut self, index: usize) {
         self.error = None;
+        if self.selected_host != Some(index) {
+            self.folders.reset();
+        }
         self.selected_host = Some(index);
         self.choice = self
             .hosts
@@ -131,9 +140,28 @@ impl Chooser {
             && self.error.is_none()
     }
 
+    /// What Create makes; not before the folder shown is known.
     fn selection(&self) -> Option<(&str, HerdrKind)> {
+        self.choice_now().filter(|_| !self.folders.waiting())
+    }
+
+    /// The host and Herdr chosen, whether or not they are ready to use.
+    fn choice_now(&self) -> Option<(&str, HerdrKind)> {
         let (index, kind) = self.choice?;
         Some((self.hosts.get(index)?.name.destination(), kind))
+    }
+
+    fn host(&self) -> Option<&str> {
+        self.choice_now().map(|(host, _)| host)
+    }
+
+    /// Herdr 2's command for the chosen folder; `ticket` names the space it
+    /// makes (`DocCatalog::made`).
+    fn command(&self, ticket: u64) -> crate::core::Command {
+        match self.folders.chosen() {
+            Some(folder) => crate::core::Command::NewDocSpaceIn(ticket, folder.to_owned()),
+            None => crate::core::Command::NewDocSpace(ticket),
+        }
     }
 }
 
@@ -164,6 +192,19 @@ fn make_host(name: HostName, kinds: Vec<HerdrKind>) -> HostChoice {
     HostChoice {
         name,
         kinds: new_space_choices(&kinds),
+    }
+}
+
+/// The host's own words, and what to do about a shell it cannot start.
+fn refusal_text(reason: &str) -> String {
+    let reason = super::session::one_line(reason);
+    if reason.contains("cannot start") {
+        format!(
+            "{reason}. If this is the login shell, set shell = [\"/bin/zsh\", \"-l\"] in \
+             ~/.config/herdr-core/config.toml on that host."
+        )
+    } else {
+        reason
     }
 }
 
@@ -206,6 +247,11 @@ impl Smoke {
             host.kinds.extend_from_slice(known);
             host.kinds = new_space_choices(&host.kinds);
         }
+        self.show_new_space(Chooser::new(hosts), cx);
+    }
+
+    fn show_new_space(&mut self, mut chooser: Chooser, cx: &mut Context<Self>) {
+        self.shell.herdr2.asked_space = None;
         self.input_transition(|this| {
             if let Some(core) = &this.terminal.core {
                 core.invalidate_input();
@@ -214,11 +260,14 @@ impl Smoke {
             this.terminal.input.fence();
             this.terminal.needs_focus = false;
             this.actions.palette.retire();
-            this.actions.consumed.clear();
+            // A sheet that comes back may do so before the Return that asked
+            // for the space is let go: its repeats stay consumed.
+            if chooser.error.is_none() {
+                this.actions.consumed.clear();
+            }
             this.cover_selection();
             this.handoff.cancel();
             this.handoff.select_mode = false;
-            let mut chooser = Chooser::new(hosts);
             chooser.focus = Some(cx.focus_handle());
             this.shell.herdr2.new_space = Some(chooser);
         });
@@ -304,8 +353,13 @@ impl Smoke {
             cx.notify();
             return;
         }
+        if kind == HerdrKind::Herdr2 && self.list_unread(cx) {
+            cx.notify();
+            return;
+        }
+        let asked = self.shell.herdr2.new_space.take();
         self.close_new_space(window, cx);
-        self.start_space(host, kind, cx);
+        self.start_asked_space(asked, host, kind, cx);
         cx.notify();
     }
 
@@ -330,8 +384,21 @@ impl Smoke {
         kind: HerdrKind,
         cx: &mut Context<Self>,
     ) {
+        self.start_asked_space(None, host, kind, cx);
+    }
+
+    /// `start_space` for the sheet `asked`, which comes back when the host
+    /// refuses the space.
+    fn start_asked_space(
+        &mut self,
+        asked: Option<Chooser>,
+        host: String,
+        kind: HerdrKind,
+        cx: &mut Context<Self>,
+    ) {
         let ticket = self.next_space_ticket();
         let joining = self.group_of_new_space(&host, kind, ticket);
+        let command = asked.as_ref().map(|chooser| chooser.command(ticket));
         match kind {
             HerdrKind::Herdr1 => self.new_herdr1_space(&host, cx),
             HerdrKind::Herdr2 => {
@@ -349,11 +416,19 @@ impl Smoke {
                     || self
                         .connect_named_core(host, super::HERDR2_SESSION.into(), None, cx)
                         .is_ok();
-                if started
-                    && let Err(error) =
-                        self.try_core_command(crate::core::Command::NewDocSpace(ticket))
-                {
-                    self.terminal.live.status = error.to_string();
+                if started {
+                    let command = command.unwrap_or(crate::core::Command::NewDocSpace(ticket));
+                    let sent = self.try_core_command(command);
+                    let generation = self.terminal.link.generation;
+                    let core = self.terminal.core.as_ref();
+                    let ask = core.map(|core| core.statuses_mailbox().asked_space());
+                    self.shell.herdr2.asked_space = asked
+                        .filter(|_| sent.is_ok())
+                        .zip(ask)
+                        .map(|(chooser, ask)| (chooser, generation, ask));
+                    if let Err(error) = sent {
+                        self.terminal.live.status = error.to_string();
+                    }
                 }
             }
         }
@@ -454,10 +529,44 @@ impl Smoke {
         .detach();
     }
 
+    /// Brings the sheet back with the reason when the host refused the space
+    /// asked for last, as long as its connection is the one drawn. It takes
+    /// the keyboard, so it waits while the user types.
+    fn show_refused_space(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let asked = self.shell.herdr2.asked_space.as_ref();
+        let Some((generation, ask)) = asked.map(|(_, generation, ask)| (*generation, *ask)) else {
+            return;
+        };
+        if generation != self.terminal.link.generation || !self.terminal.core_mode {
+            self.shell.herdr2.asked_space = None;
+            return;
+        }
+        // It waits behind another sheet or field.
+        if self.keys_elsewhere(window, cx) || self.actions.palette.is_open() {
+            return;
+        }
+        if let Some(left) = self.terminal.input.typing_for() {
+            self.shell.herdr2.refusal_wait = Some(cx.spawn(async move |weak, cx| {
+                cx.background_executor().timer(left).await;
+                let _ = weak.update(cx, |_, cx| cx.notify());
+            }));
+            return;
+        }
+        let core = self.terminal.core.as_ref();
+        let refused = core.and_then(|core| core.statuses_mailbox().take_space_refusal(ask));
+        if let Some(reason) = refused
+            && let Some((mut chooser, ..)) = self.shell.herdr2.asked_space.take()
+        {
+            chooser.error = Some(refusal_text(&reason));
+            self.show_new_space(chooser, cx);
+        }
+    }
+
     pub(crate) fn prepare_new_space(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         #[cfg(all(target_os = "ios", target_abi = "sim", not(test)))]
         self.advance_wave1_fixture(window, cx);
         self.remember_connected_core();
+        self.show_refused_space(window, cx);
         let Some(focus) = self
             .shell
             .herdr2
@@ -468,7 +577,8 @@ impl Smoke {
             return;
         };
         self.terminal.needs_focus = false;
-        if !focus.is_focused(window) {
+        // The folder step's path field is in the sheet too.
+        if !focus.contains_focused(window, cx) {
             focus.focus(window, cx);
             window.dismiss_virtual_keyboard();
             window.notify_text_input_changed(&self.terminal_focus);
@@ -624,6 +734,7 @@ impl Smoke {
                         .child(status),
                 )
             })
+            .children(self.render_folders(cx))
             .children(chooser.error.as_ref().map(|reason| {
                 div()
                     .debug_selector(|| "new-space-error".into())
@@ -654,6 +765,15 @@ impl Smoke {
                     ),
             )
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                let mut chooser = this.shell.herdr2.new_space.iter();
+                let own = chooser.any(|chooser| {
+                    let focus = chooser.focus.as_ref();
+                    focus.is_some_and(|focus| focus.is_focused(window))
+                });
+                // Keys typed into the folder's path are the field's.
+                if !own {
+                    return;
+                }
                 this.new_space_key(event, window, cx);
                 cx.stop_propagation();
                 window.prevent_default();
