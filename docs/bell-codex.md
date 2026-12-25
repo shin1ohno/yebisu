@@ -70,5 +70,28 @@ server alone for three seconds.
 
 ## Measured
 
-Codex 0.180.0 on Linux, with a scripted model and no account, 2026-12-25.
+With the real Codex 0.180.0 on Linux beside this source, a scripted model, no
+account and no network, on 2026-12-25. These are test numbers.
 
+- From Enter to the question at the origin, the model's turn included: 66 to
+  207 ms, median 87 ms (20 questions).
+- From the answer to the result at the model: 25 to 71 ms.
+- The same question answered at the terminal and from a device with opposite
+  answers, up to 30 ms apart or the device up to 400 ms late: 1,200 questions
+  with this version of the source and 1,312 with two earlier ones. No answer
+  reached another request, and every word the source gave (`applied`, `lost`, or
+  closed at the terminal) agreed with what Codex had done. Of the 1,200, the
+  device won 340, the terminal 860; 107 answers had been sent and lost.
+- A question that a key answered within 3 ms was over before the thread could be
+  joined. It is not told, and nothing is lost by that.
+- Terminal killed with a question open: noticed at the next look; an answer sent
+  50 ms after the kill was not passed on, and the command did not run.
+- Server killed with a question open: ended after 7 to 9 ms. The next server's
+  questions arrived and could be answered.
+- With `thread_unload_delay_secs = 2` the server put the thread away after its
+  terminal had left, with and without this program.
+- In a pane of Herdr 0.9.5 with the whole program: one `wait` line per question,
+  none from the Herdr source beside it.
+
+Not measured: macOS, a real account or model, other versions of Codex, the
+second question after a failed run in the sandbox, network approvals.
