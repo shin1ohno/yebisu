@@ -221,6 +221,35 @@ impl HostKeys {
         self.press_owner = None;
     }
 
+    /// Who a prefix belongs to: any change ends it.
+    fn owner(terminal: &TerminalView, selection: u64) -> (u64, u64, u64) {
+        (
+            selection,
+            terminal.link.generation,
+            terminal.input.retirement_revision(),
+        )
+    }
+
+    fn owned_by(&self, owner: (u64, u64, u64)) -> bool {
+        // The command a mode just ran may itself have retired text.
+        match (self.press_owner, self.prefix.mode) {
+            (Some(last), Some(_)) => (last.0, last.1) == (owner.0, owner.1),
+            (last, _) => last == Some(owner),
+        }
+    }
+
+    /// Ends a prefix or a mode that no key can go on with: the terminal does
+    /// not have the keys (`here`), or it is another one. Without this a
+    /// resize mode would wait for the user's return, and the status bar would
+    /// name a key that does something else by now.
+    pub(crate) fn settle(&mut self, terminal: &TerminalView, selection: u64, here: bool) {
+        if (self.prefix.armed.is_some() || self.prefix.mode.is_some())
+            && !(here && connected(terminal) && self.owned_by(Self::owner(terminal, selection)))
+        {
+            self.clear_press();
+        }
+    }
+
     /// The host's first Herdr prefix (its `[keys].prefix`, or Herdr's
     /// default while that is unknown), for the keyboard bar's prefix entry.
     pub(crate) fn prefix_keystroke(&self, terminal: &TerminalView) -> Option<Keystroke> {
@@ -293,17 +322,8 @@ impl HostKeys {
             return Route::Native;
         }
         let current = self.current(terminal);
-        let owner = (
-            selection,
-            terminal.link.generation,
-            terminal.input.retirement_revision(),
-        );
-        // The command a mode just ran may itself have retired text.
-        let same = match (self.press_owner, self.prefix.mode) {
-            (Some(last), Some(_)) => (last.0, last.1) == (owner.0, owner.1),
-            (last, _) => last == Some(owner),
-        };
-        if !same {
+        let owner = Self::owner(terminal, selection);
+        if !self.owned_by(owner) {
             self.prefix.clear();
         }
         self.press_owner = Some(owner);

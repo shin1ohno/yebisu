@@ -188,3 +188,83 @@ fn issue_679_vim_gets_a_direct_pane_key_and_a_shell_does_not(cx: &mut TestAppCon
         }
     }
 }
+
+/// Leaving the terminal ends what the next key would have done: nobody comes
+/// back to a resize mode, and the chip never promises what a key will not do.
+#[gpui::test]
+fn issue_950_a_mode_ends_when_the_terminal_loses_the_keys(cx: &mut TestAppContext) {
+    type Step = fn(&mut Smoke, &mut gpui::Window, &mut gpui::Context<Smoke>);
+    let ways: [(&str, Step, Step); 3] = [
+        (
+            "Settings",
+            Smoke::begin_settings_modal,
+            Smoke::end_settings_modal,
+        ),
+        (
+            "a sheet",
+            |this, window, cx| {
+                this.setup.hosts = vec!["sandbox".into()];
+                this.open_forward_sheet("sandbox".into(), window, cx);
+                assert!(this.forward_sheet_open());
+            },
+            Smoke::close_forward_sheet,
+        ),
+        (
+            "another field",
+            |this, window, cx| this.focus.focus(window, cx),
+            |this, window, cx| this.terminal_focus.focus(window, cx),
+        ),
+    ];
+    for (name, leave, back) in ways {
+        for keys in [&["ctrl-a", "r"][..], &["ctrl-a"]] {
+            let (view, cx, _receipts) = herdr1(cx, true);
+            for key in keys {
+                press(&view, cx, key);
+            }
+            assert!(chip(&view, cx).is_some(), "{name}");
+            for step in [leave, back] {
+                cx.update(|window, cx| {
+                    view.update(cx, |this, cx| {
+                        step(this, window, cx);
+                        cx.notify();
+                    });
+                });
+                cx.run_until_parked();
+                assert_eq!(chip(&view, cx), None, "{name} {keys:?}");
+            }
+        }
+    }
+}
+
+#[gpui::test]
+fn issue_950_a_mode_ends_with_the_window_and_the_host(cx: &mut TestAppContext) {
+    let (view, cx, _receipts) = herdr1(cx, true);
+    press(&view, cx, "ctrl-a");
+    press(&view, cx, "r");
+    assert!(chip(&view, cx).is_some());
+    cx.deactivate_window();
+    cx.run_until_parked();
+    cx.update(|window, _| window.activate_window());
+    assert_eq!(chip(&view, cx), None, "another app was in front");
+
+    for keys in [&["ctrl-a", "r"][..], &["ctrl-a"]] {
+        focus(&view, cx, true);
+        for key in keys {
+            press(&view, cx, key);
+        }
+        assert!(chip(&view, cx).is_some());
+        view.update(cx, |this, cx| {
+            this.select_host("another");
+            cx.notify();
+        });
+        assert_eq!(chip(&view, cx), None, "another host");
+        view.update(cx, |this, cx| {
+            this.select_host("sandbox");
+            cx.notify();
+        });
+        wait_until(&view, cx, "the first host", |this| {
+            this.terminal.input.ready
+        });
+        assert_eq!(chip(&view, cx), None, "back on the first host");
+    }
+}

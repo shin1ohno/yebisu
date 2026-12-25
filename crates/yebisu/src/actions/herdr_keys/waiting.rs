@@ -5,7 +5,7 @@ use crate::{
     app::Smoke,
     shell::style::{color, metric, radius},
 };
-use gpui::{AnyElement, Context, KeyDownEvent, div, prelude::*, px, rgb};
+use gpui::{AnyElement, Context, KeyDownEvent, Window, div, prelude::*, px, rgb};
 
 impl Smoke {
     pub(crate) fn route_host_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) -> Route {
@@ -35,6 +35,16 @@ impl Smoke {
             .detach();
         }
         route
+    }
+
+    /// Before each draw: what waits for a key ends when the terminal has
+    /// none to give (`HostKeys::settle`).
+    pub(crate) fn settle_host_keys(&mut self, window: &Window) {
+        // Find, the palette and every field of a sheet take the focus.
+        let here = self.terminal_focus.is_focused(window) && !self.input_modal();
+        self.actions
+            .host_keys
+            .settle(&self.terminal, self.board.selection, here);
     }
 
     /// `ctrl+b …` in the status bar while a prefix waits for its key (#1488).

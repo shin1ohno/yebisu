@@ -362,6 +362,7 @@ impl Render for Smoke {
                     this.shell.inbox.note_window(window.is_window_active());
                     if !window.is_window_active() {
                         this.drop_closing_press();
+                        this.actions.host_keys.clear_press();
                         this.dismiss_edit_menu(window);
                         // Before any late callback: a link card never
                         // outlives the scene's activity (option B).
@@ -379,6 +380,7 @@ impl Render for Smoke {
         // after the screen; a selection it ended there left the bar drawn
         // with nothing to act on, and nothing asked for another frame.
         self.sync_handoff();
+        self.settle_host_keys(window);
         let rendered = self.render_screen(window, cx);
         self.publish_native_edits(window);
         let screen = div()
