@@ -19,6 +19,9 @@ fn review_8293375600_only_an_address_and_a_port_make_a_telnet_tab() {
     for refused in [
         "",
         "telnet",
+        "telnet -l",
+        "telnet -lroot 23",
+        "telnet --help",
         "telnet -l root",
         "telnet -n/tmp/trace 23",
         "telnet 10.0.0.5 0",
