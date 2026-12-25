@@ -124,6 +124,24 @@ struct Waiting {
     typed: bool,
 }
 
+/// An owned copy of a hint, to notice that it changed.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Told {
+    program: Option<String>,
+    bracketed_paste: Option<bool>,
+    alternate_screen: Option<bool>,
+}
+
+impl Told {
+    fn of(hint: Hint<'_>) -> Self {
+        Self {
+            program: hint.program.map(str::to_owned),
+            bracketed_paste: hint.bracketed_paste,
+            alternate_screen: hint.alternate_screen,
+        }
+    }
+}
+
 /// How long typing has waited for the server.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Unconfirmed {
@@ -146,6 +164,8 @@ pub(crate) struct Predictor {
     read: Option<(Arc<PaneSurfaceFrame>, Duration)>,
     /// The engine has had `read`.
     fed: bool,
+    /// What the engine was last told beside the frame.
+    told: Told,
     /// The last key that left for a terminal the engine did not follow then.
     unseen: Option<(Destination, Duration)>,
     waiting: VecDeque<Waiting>,
@@ -205,7 +225,7 @@ impl Predictor {
                 self.bind(next);
             }
         }
-        changed |= self.feed(live, herdr1);
+        changed |= self.feed(live, herdr1) || self.tell(live, herdr1, now);
         // Most receipts come without a frame, and for a key that is not
         // echoed no frame follows.
         if let Some(bound) = &self.bound
@@ -275,7 +295,25 @@ impl Predictor {
         let arrived = *arrived;
         // A screen without cells leaves nothing to guess on, and draws nothing.
         let _ = self.engine.frame(arrived, &reader, hint);
+        self.told = Told::of(hint);
         self.fed = true;
+        self.stale();
+        true
+    }
+
+    /// The program or its modes became known without a new screen: a program
+    /// that asks for a secret has to silence the engine at once.
+    fn tell(&mut self, live: &Live, herdr1: bool, now: Duration) -> bool {
+        let Some(bound) = self.bound.as_ref().filter(|_| self.fed) else {
+            return false;
+        };
+        let (hint, _) = hint(live, &bound.destination.target, herdr1);
+        let told = Told::of(hint);
+        if self.told == told {
+            return false;
+        }
+        self.told = told;
+        self.engine.hint(now, hint);
         self.stale();
         true
     }

@@ -528,6 +528,24 @@ fn a_receipt_without_a_frame_is_heard() {
     assert_eq!(view.predictor.unconfirmed(view.now), None);
 }
 
+/// The server names a program later than the program draws, often without a
+/// new screen: what is drawn has to go at that moment, not with the next one.
+#[test]
+fn a_secret_asker_named_without_a_frame_silences_the_guess() {
+    let mut view = View::new();
+    view.live.typing.bracketed_paste = Some(true);
+    view.live.typing.alternate_screen = Some(false);
+    view.live.typing.program = Some("bash".into());
+    let mut view = echoed(view);
+    view.text("ab");
+    assert!(!view.plain(), "a guess stands on the line");
+    view.live.typing.program = Some("sudo".into());
+    view.live.typing.bracketed_paste = Some(false);
+    assert!(view.sync(), "the hint alone changes what is drawn");
+    assert!(view.plain(), "nothing is guessed for a program that asks");
+    assert!(!view.sync(), "the same hint is told once");
+}
+
 #[test]
 fn a_herdr_2_hint_is_the_focused_panes() {
     let mut live = View::new().live;
