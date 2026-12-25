@@ -287,6 +287,95 @@ fn looking_runs_no_configured_program_and_writes_nothing() {
     assert_eq!(before, folder.state(), "looking changed a file");
 }
 
+/// A repository inside another has settings of its own, which no option given
+/// for the outer one reaches.
+#[cfg(unix)]
+#[test]
+fn looking_runs_no_program_of_a_repository_inside() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let Some(folder) = Folder::new() else { return };
+    folder.repo("r/inside");
+    folder.write("r/inside/s.txt", "one\n");
+    folder.commit("r/inside");
+    folder.repo("r");
+    folder.write("r/a.txt", "one\n");
+    folder.commit("r");
+    folder.write("r/a.txt", "two\n");
+    let ran = folder.0.join("ran");
+    let evil = format!("touch '{}'; cat", ran.display());
+    let hook = "r/.git/hooks/post-index-change";
+    for repo in ["r", "r/inside"] {
+        for (key, value) in [
+            ("core.fsmonitor", evil.as_str()),
+            ("filter.evil.clean", &evil),
+            // Newer gits take hooks from the settings.
+            ("hook.evil.command", &evil),
+            ("hook.evil.event", "post-index-change"),
+            ("status.submoduleSummary", "true"),
+            ("diff.ignoreSubmodules", "none"),
+            ("diff.submodule", "log"),
+            ("submodule.recurse", "true"),
+        ] {
+            folder.git(repo, &["config", key, value]);
+        }
+    }
+    folder.write("r/inside/.gitattributes", "* filter=evil\n");
+    folder.write("r/inside/s.txt", "two\n");
+    folder.write(hook, &format!("#!/bin/sh\n{evil}\n"));
+    fs::set_permissions(folder.0.join(hook), fs::Permissions::from_mode(0o755))
+        .unwrap_or_else(|error| panic!("{error}"));
+    let _ = fs::remove_file(&ran);
+    folder.git("r", &["status"]);
+    assert!(ran.exists(), "the trap does not work");
+    let _ = fs::remove_file(&ran);
+    let before = folder.state();
+    let shown = run(&list_command(&format!("{}/r", folder.text())));
+    let found = listing::parse(&shown).unwrap_or_else(|error| panic!("{error}"));
+    let found = files(&found);
+    assert_eq!(found[0].1, list(&[("a.txt", Status::Modified)]));
+    assert_eq!(found[1].0, "inside");
+    folder.diff("r", "a.txt", false);
+    let wanted = Wanted {
+        top: folder.0.join("r").to_string_lossy().into_owned().into(),
+        path: b"inside".to_vec(),
+        old: None,
+        untracked: false,
+    };
+    run(&diff_command(&wanted));
+    assert!(!ran.exists(), "a configured program ran");
+    assert_eq!(before, folder.state(), "looking changed a file");
+}
+
+/// `-c` ends a name at its first `=`, so this filter cannot be switched off:
+/// the repository is not read.
+#[test]
+fn a_filter_that_cannot_be_switched_off_is_not_run() {
+    let Some(folder) = Folder::new() else { return };
+    folder.repo("r");
+    folder.write("r/a.txt", "one\n");
+    folder.commit("r");
+    let ran = folder.0.join("ran");
+    let evil = format!("touch '{}'; cat", ran.display());
+    folder.git("r", &["config", "filter.a=b.clean", &evil]);
+    folder.write("r/.gitattributes", "* filter=a=b\n");
+    folder.write("r/a.txt", "two\n");
+    let before = folder.state();
+    let listing = folder.list();
+    assert!(listing.repos[0].files.is_empty());
+    let wanted = Wanted {
+        top: folder.0.join("r").to_string_lossy().into_owned().into(),
+        path: b"a.txt".to_vec(),
+        old: None,
+        untracked: false,
+    };
+    assert_eq!(
+        diff::parse(&run(&diff_command(&wanted)), b"a.txt"),
+        Err(super::super::Error::Unreadable)
+    );
+    assert!(!ran.exists(), "a configured program ran");
+    assert_eq!(before, folder.state(), "looking changed a file");
+}
+
 /// A partial clone lacks old file texts, and git would fetch them through
 /// whatever program its settings name. The difference is refused instead.
 #[test]

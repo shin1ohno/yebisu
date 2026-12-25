@@ -45,6 +45,8 @@ yebisu-mod-renderer.workspace = true
 yebisu-mod-wire.workspace = true
 # Measures a mod's SVG before usvg, which already builds this version, reads it.
 roxmltree = "0.21.1"
+# Counts what drawing a mod's SVG takes; GPUI builds this version and features.
+usvg = { version = "0.46.0", default-features = false, features = ["text", "system-fonts", "memmap-fonts"] }
 # The ET client of Herdr 2 links (et/client.rs, docs/et-transport.md).
 yebisu-et = { path = "../yebisu-et" }
 # Pure logic of the inbox, swipes, pane map, compose, key bar and demo; the

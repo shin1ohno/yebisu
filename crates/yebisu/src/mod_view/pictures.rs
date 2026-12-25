@@ -4,6 +4,7 @@
 //! A mod that shows live frames publishes a new picture 30 times a second.
 //! The picture a node showed stays until the next one is decoded, so there is
 //! no blank frame between them, and is given back at once after that.
+mod cost;
 mod decode;
 mod measure;
 mod resample;
@@ -147,6 +148,15 @@ impl Decoded {
         let render = |&variant: &Variant| Some((variant, source.render(variant, vectors).ok()?));
         let renditions = variants.iter().filter_map(render).collect();
         Ok(Self { source, renditions })
+    }
+
+    /// The longest side of each size, as it was drawn.
+    #[cfg(test)]
+    pub(crate) fn sides(&self) -> Vec<u32> {
+        let sizes = self.renditions.iter().map(|(_, image)| image.size(0));
+        sizes
+            .map(|size| u32::from(size.width.max(size.height)))
+            .collect()
     }
 }
 

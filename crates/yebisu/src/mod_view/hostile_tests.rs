@@ -1,7 +1,9 @@
 //! What a mod publishes to harm the app: pictures and shapes that would take
 //! the stack, the memory or the UI thread.
 use super::draw_tests::host_scene;
-use super::fixtures::{Session, dim, manifest, method, picture, publication, style, with};
+use super::fixtures::{
+    Session, dim, manifest, method, overlay_window, picture, publication, style, with,
+};
 use super::pictures::{Decoded, Error as PictureError, Fit, Pictures, Variant};
 use super::*;
 use gpui::{SvgRenderer, TestAppContext};
@@ -15,6 +17,11 @@ fn adopt(nodes: Vec<Node>) -> Scene {
 /// Reads and draws an SVG on a thread with the stack of a GCD worker. A stack
 /// that is too small ends the whole test process.
 fn drawn(inside: String) -> std::result::Result<(), PictureError> {
+    drawn_at(inside, 20).map(|_| ())
+}
+
+/// The side an SVG of 20 points is drawn with where `side` pixels are shown.
+fn drawn_at(inside: String, side: u32) -> std::result::Result<u32, PictureError> {
     let text =
         format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20">{inside}</svg>"#);
     let mut asset = scene::Asset {
@@ -23,12 +30,12 @@ fn drawn(inside: String) -> std::result::Result<(), PictureError> {
     asset.manifest.kind = AssetKind::Svg;
     let variant = Variant {
         fit: Fit {
-            width: 20,
-            height: 20,
+            width: side,
+            height: side,
             x: 0,
             y: 0,
-            w: 20,
-            h: 20,
+            w: side,
+            h: side,
         },
         pixelated: false,
         ink: None,
@@ -36,9 +43,10 @@ fn drawn(inside: String) -> std::result::Result<(), PictureError> {
     let worker = std::thread::Builder::new().stack_size(512 << 10);
     let read = worker.spawn(move || {
         let vectors = SvgRenderer::new(Arc::new(()));
-        Decoded::read(&asset, text.as_bytes(), &[variant], &vectors).map(|_| ())
+        Decoded::read(&asset, text.as_bytes(), &[variant], &vectors).map(|read| read.sides())
     });
-    read.unwrap().join().unwrap()
+    let sides = read.unwrap().join().unwrap()?;
+    Ok(sides[0])
 }
 
 /// `count` elements of `kind`, each with what is in it drawn through the next.
@@ -95,6 +103,152 @@ fn issue_1767_an_svg_cannot_take_the_stack_or_the_memory() {
         ("markers", marked(20_000)),
     ] {
         assert!(matches!(drawn(refused), Err(PictureError::Large)), "{name}");
+    }
+}
+
+/// `step` of a filter over the whole picture.
+fn filtered(region: &str, step: &str) -> String {
+    format!(
+        "<filter id='f' {region}>{step}</filter>\
+         <g filter='url(#f)'><rect width='20' height='20'/></g>"
+    )
+}
+
+/// Without a check these end the app for want of memory.
+#[test]
+fn an_svg_is_drawn_no_larger_than_its_layers_allow() {
+    let tile = |side: &str| {
+        format!(
+            "<pattern id='p' patternUnits='userSpaceOnUse' width='{side}' height='{side}'>\
+             <rect width='9' height='9'/></pattern><rect width='9' height='9' fill='url(#p)'/>"
+        )
+    };
+    let wide = "x='-1000' y='-1000' width='2001' height='2001'";
+    let deep = |depth: usize| {
+        let (open, close) = ("<g opacity='.9'>".repeat(depth), "</g>".repeat(depth));
+        format!("{open}<rect x='-40' y='-40' width='100' height='100'/>{close}")
+    };
+    let mask = "<mask id='m'><rect width='20' height='20'/></mask>";
+    for (name, inside) in [
+        ("a large tile", tile("300")),
+        ("layers in layers", deep(9)),
+        ("a wide step", filtered("x='-9' width='40'", "<feFlood/>")),
+        (
+            "many steps",
+            filtered("", &"<feFlood result='a'/>".repeat(40)),
+        ),
+        (
+            "masks in masks",
+            format!(
+                "{mask}{}",
+                deep(9).replace("opacity='.9'", "mask='url(#m)'")
+            ),
+        ),
+    ] {
+        let side = drawn_at(inside, 2_048).unwrap();
+        assert!((64..2_048).contains(&side), "{name}: {side}");
+    }
+    for (name, inside) in [
+        ("an endless tile", tile("90000000")),
+        ("an endless step", filtered(wide, "<feFlood/>")),
+    ] {
+        let read = drawn_at(inside, 2_048);
+        assert!(matches!(read, Err(PictureError::Large)), "{name}");
+    }
+}
+
+/// Without a check these take minutes, hours or have no end.
+#[test]
+fn an_svg_is_drawn_no_larger_than_its_time_allows() {
+    let matrix = "1 ".repeat(1_600);
+    let shapes = "<rect width='20' height='20'/>".repeat(3_000);
+    for (name, inside) in [
+        (
+            "a wide morphology",
+            filtered("", "<feMorphology operator='dilate' radius='4'/>"),
+        ),
+        (
+            "a large matrix",
+            filtered(
+                "",
+                &format!("<feConvolveMatrix order='40' kernelMatrix='{matrix}'/>"),
+            ),
+        ),
+        ("many shapes", shapes),
+    ] {
+        let side = drawn_at(inside, 2_048).unwrap();
+        assert!((64..2_048).contains(&side), "{name}: {side}");
+    }
+    let octaves = "<feTurbulence baseFrequency='.05' numOctaves='4000000000'/>";
+    let endless = drawn_at(filtered("", octaves), 2_048);
+    assert!(matches!(endless, Err(PictureError::Large)));
+}
+
+/// A shape takes its colour and its markers from the elements it is in.
+#[test]
+fn what_an_svg_gives_to_every_shape_counts_for_every_shape() {
+    let rects = |count: usize| "<rect width='1' height='1'/>".repeat(count);
+    let line = |corners: usize| format!("<path d='M0 0{}' stroke='red'/>", "L1 1".repeat(corners));
+    let marker = format!("<marker id='a'>{}</marker>", rects(100));
+    let tile = |count: usize| {
+        let inside = rects(count);
+        format!("<pattern id='p' width='1' height='1'>{inside}</pattern>")
+    };
+    let long = format!(
+        "<defs><path id='l' d='M0 0{}'/></defs>",
+        "L1 1".repeat(50_000)
+    );
+    drawn(format!("{marker}<g marker-mid='url(#a)'>{}</g>", line(9))).unwrap();
+    drawn(format!("{}<g fill='url(#p)'>{}</g>", tile(9), rects(9))).unwrap();
+    drawn(format!("{long}{}", "<use href='#l'/>".repeat(9))).unwrap();
+    let shown = format!("<defs><g id='s'>{}</g></defs>", rects(3_000));
+    let sheet = "<style>.a{fill:url(#p)}</style>";
+    for (name, inside) in [
+        (
+            "markers",
+            format!("{marker}<g marker-mid='url(#a)'>{}</g>", line(20_000)),
+        ),
+        (
+            "colours",
+            format!("{}<g fill='url(#p)'>{}</g>", tile(3_000), rects(3_000)),
+        ),
+        (
+            "colours of a style sheet",
+            format!("{sheet}{}<g class='a'>{}</g>", tile(3_000), rects(3_000)),
+        ),
+        (
+            "colours of a use",
+            format!("{}{shown}<use href='#s' fill='url(#p)'/>", tile(3_000)),
+        ),
+        (
+            "a long path in many places",
+            format!("{long}{}", "<use href='#l'/>".repeat(3_000)),
+        ),
+        ("letters", format!("<text>{}</text>", "w".repeat(200_000))),
+    ] {
+        let read = drawn(inside);
+        assert!(matches!(read, Err(PictureError::Large)), "{name}");
+    }
+}
+
+/// What people draw stays as sharp as the screen.
+#[test]
+fn an_ordinary_svg_is_drawn_at_its_full_size() {
+    let shadow = "<feOffset dy='1'/><feGaussianBlur stdDeviation='.5'/>\
+        <feBlend in='SourceGraphic'/>";
+    let inside = "<linearGradient id='g'><stop stop-color='red'/></linearGradient>\
+        <pattern id='h' width='.1' height='.1'><path d='M0 0L1 1' stroke='red'/></pattern>\
+        <clipPath id='c'><circle cx='9' cy='9' r='9'/></clipPath>\
+        <g clip-path='url(#c)' opacity='.8'><rect width='20' height='20' fill='url(#g)'/>\
+        <rect width='9' height='9' fill='url(#h)'/></g>\
+        <path d='M1 1L19 19' stroke='blue' stroke-dasharray='1 2'/><text y='9'>yebisu</text>";
+    let icons = "<path d='M2 2h3v3h-3z'/>".repeat(500);
+    for inside in [
+        inside.to_owned(),
+        filtered("", shadow),
+        format!("<g opacity='.5'>{icons}</g>"),
+    ] {
+        assert_eq!(drawn_at(inside, 2_048).unwrap(), 2_048);
     }
 }
 
@@ -249,4 +403,27 @@ fn issue_1492_a_mesh_shown_in_many_places_counts_each_time() {
     assert_eq!(mesh(&[1; 10]).nodes[1].kind, Kind::Path);
     let refused = mesh(&[1; 11]);
     assert_eq!(refused.nodes[1].kind, Kind::Unknown(Component::Path));
+}
+
+/// A window's title bar is the app's: the mod's words in it are one line, and
+/// nothing in them hides or turns what is read.
+#[test]
+fn a_windows_title_is_one_plain_line() {
+    let title = |title: &str| {
+        let line = with(Component::Text, Some("docked"), &[], vec![]);
+        let root = with(Component::Div, None, &[], vec![]);
+        let publish = publication(1, 1, vec![line]).unwrap();
+        let publish = overlay_window(publish, ("notes", title, true), vec![root]).unwrap();
+        let scene = Session::new().unwrap().adopt(publish).unwrap();
+        scene.windows[0].title.clone()
+    };
+    assert_eq!(title("Notes 日本"), "Notes 日本");
+    assert_eq!(
+        title("\u{202e}My\n\tno\u{200b}tes\u{7}\u{2066}"),
+        "My notes"
+    );
+    // The window then has the name of its mod.
+    assert_eq!(title("\u{2067}\u{feff} \n"), "");
+    let long = title(&"title ".repeat(40_000));
+    assert!(long.chars().count() <= 80, "{}", long.len());
 }
