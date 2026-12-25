@@ -105,6 +105,11 @@ impl Stroke {
         }
     }
 
+    /// Return, Escape and Delete are the input source's while it composes.
+    pub(crate) fn edits(&self) -> bool {
+        self.mods.is_empty() && matches!(self.key.as_str(), "enter" | "escape" | "backspace")
+    }
+
     /// What the accent of this dead key looks like alone, if the key is named
     /// for it or it is one of the US layout's. Empty if nobody can say.
     pub(crate) fn accent(&self) -> String {
