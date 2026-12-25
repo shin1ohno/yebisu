@@ -58,16 +58,21 @@ printed beside the wrong number. A guess that still shows an earlier key's
 state is late, not wrong.
 
 Screens are compared relative to the caret's row, because an input box moves up
-or down when output arrives. The caret is the hardware cursor, or the
-reverse-video cell a program draws when it hides the cursor. Colours are not
-compared; symbols are. Dim text to the right of the caret (a suggestion or a
+or down when output arrives. The caret is the hardware cursor. When a program
+hides it, the caret is the cell under the hidden cursor if that cell is in
+reverse video or has a background that neither neighbour has; else the lone
+reverse-video cell, or the only cell with a background of its own. Colours are
+not compared; symbols are. Dim text to the right of the caret (a suggestion or a
 placeholder) is not compared.
 
 ## The numbers
 
 - **Input keys**: keys typed while an input line has the caret and that changed
   the line or moved the caret in the server's truth. Submit (Enter that sends)
-  and Esc are not input keys. History, completion and word-delete are.
+  and Esc are not input keys. History, completion and word-delete are. A
+  session with 20 or more typed characters of which fewer than half became
+  input keys is named in a warning and counted beside the totals: most likely
+  its caret was not found, and its score says little.
 - **Visible in 10 ms**: at `press + 10 ms` the shown caret column and the shown
   caret row equal the truth, and so does every predicted cell.
 - **Wrong**: between this key and the next, a predicted cell was shown whose
@@ -79,7 +84,8 @@ placeholder) is not compared.
 - **Leaked**: any predicted non-blank cell for a key the terminal had ECHO off
   and ICANON on for, or in a session step marked secret. Must be 0.
 - **Final screen**: the shown screen after the last output equals the server's
-  own screen, cell by cell. Must be 0 differences.
+  own screen, cell by cell. Must be 0 differences. Variation selectors
+  (U+FE0E, U+FE0F) are left out: they take no cell, and `hc read` drops them.
 - **First correct pixel**: p50 and p95 of the time from press until the key's
   result stood on the screen.
 

@@ -109,3 +109,14 @@ fn a_line_that_wraps_into_an_empty_row_is_one_line() {
         ["old", "12345678901234567890", "end"]
     );
 }
+
+#[test]
+fn a_variation_selector_is_no_difference() {
+    let strings = |rows: &[&str]| rows.iter().map(|row| (*row).to_owned()).collect::<Vec<_>>();
+    let rows = beside_server(
+        &strings(&["one \u{fe0e}two", "\u{2764}\u{fe0f} x"]),
+        &strings(&["one two", "\u{2764} y"]),
+    );
+    assert_eq!(rows[0].0, rows[0].1);
+    assert_ne!(rows[1].0, rows[1].1, "a letter still is one");
+}

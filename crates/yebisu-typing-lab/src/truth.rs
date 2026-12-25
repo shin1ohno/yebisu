@@ -44,6 +44,11 @@ pub struct Truth {
 }
 
 impl Truth {
+    /// Whether `key`, whose truth this is, is an input key.
+    pub fn is_input(&self, key: &Typed) -> bool {
+        key.note.input && !key.is_secret() && (self.changed || self.is_group())
+    }
+
     pub fn is_group(&self) -> bool {
         self.first != self.last
     }

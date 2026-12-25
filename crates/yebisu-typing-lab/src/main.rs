@@ -193,6 +193,13 @@ fn load(paths: &[PathBuf], jobs: usize) -> Result<Vec<Loaded>> {
         .into_iter()
         .collect::<Result<Vec<_>>>()?;
     for recording in &loaded {
+        if let Some((typed, input)) = recording.mostly_unscored() {
+            eprintln!(
+                "WARNING {}: only {input} of {typed} typed characters became input keys; \
+                 is its caret found?",
+                recording.path.display()
+            );
+        }
         for step in &recording.shown_secrets {
             eprintln!(
                 "NOT SCORED {} step {step}: marked secret, but the server showed it",

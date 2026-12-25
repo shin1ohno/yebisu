@@ -80,14 +80,19 @@ pub struct Row {
     pub cells: Box<[Cell]>,
     /// Columns where one lone glyph is in reverse video.
     pub reversed: Box<[u16]>,
+    /// Columns whose cell stands out from both neighbours, by reverse video
+    /// or by its own background.
+    pub painted: Box<[u16]>,
 }
 
 impl Row {
     pub fn new(cells: Vec<Cell>) -> Self {
         let reversed = caret::lone_reversed(&cells);
+        let painted = caret::painted(&cells);
         Self {
             cells: cells.into(),
             reversed: reversed.into(),
+            painted: painted.into(),
         }
     }
 }
