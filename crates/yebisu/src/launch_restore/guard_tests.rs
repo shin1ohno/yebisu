@@ -147,6 +147,113 @@ fn issue_2123_launches_that_never_settle_stay_closed_until_one_does(cx: &mut Tes
     view.read_with(cx, |this, _| assert!(dialed(this), "still closed"));
 }
 
+/// iPadOS ends an app that was left without a word, so each of these is the
+/// last the app hears. The app switcher makes the scene inactive before the
+/// swipe; closing the window disconnects it.
+#[gpui::test]
+fn issue_1683_a_quick_close_costs_no_tap(cx: &mut TestAppContext) {
+    use AppLifecyclePhase::{Active, Background, Disconnected, Inactive};
+    for (index, phases) in [
+        &[Inactive][..],
+        &[Inactive, Background],
+        &[Inactive, Background, Disconnected],
+        &[Disconnected],
+        // Back, and away again.
+        &[Inactive, Background, Active, Inactive],
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        // After a launch that went well, and after one that crashed.
+        for crashed in [false, true] {
+            let root = Root::new(&format!("quick-{index}-{crashed}"));
+            if crashed {
+                drop(start(&root, cx));
+                root.wait_marked(true);
+            }
+            {
+                let (view, cx) = start(&root, cx);
+                view.read_with(cx, |this, _| assert_eq!(dialed(this), !crashed));
+                for phase in phases {
+                    view.update(cx, |this, cx| this.lifecycle(*phase, cx));
+                }
+                root.wait_marked(false);
+            }
+            let (view, cx) = start(&root, cx);
+            view.read_with(cx, |this, _| {
+                assert!(dialed(this), "{phases:?} after a crash: {crashed}");
+            });
+        }
+    }
+}
+
+static HELD: AtomicUsize = AtomicUsize::new(0);
+
+struct Held;
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        HELD.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+fn granted() -> Option<store::Hold> {
+    HELD.fetch_add(1, Ordering::SeqCst);
+    Some(Box::new(Held))
+}
+
+/// A suspended app writes nothing more: background time is held from the
+/// moment it is left until the mark is off the disk.
+#[gpui::test]
+fn issue_1683_the_app_is_not_suspended_before_its_mark_is_gone(cx: &mut TestAppContext) {
+    let root = Root::new("pending");
+    // Left before the record is read, then while the writer is busy.
+    let (view, cx) = smoke(cx);
+    view.update(cx, |this, cx| {
+        launch(this, None, true, never_called());
+        this.launch.background = Some(granted);
+        this.launch_from(root.0.clone(), cx);
+        this.lifecycle(AppLifecyclePhase::Inactive, cx);
+    });
+    assert_eq!(HELD.load(Ordering::SeqCst), 1, "suspended while it loads");
+    cx.run_until_parked();
+    let released = |count: usize| {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while HELD.load(Ordering::SeqCst) != count {
+            assert!(Instant::now() < deadline, "not {count} held");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    released(0);
+    assert!(!root.marked(), "marked after it was left");
+    view.update(cx, |this, cx| this.lifecycle(AppLifecyclePhase::Active, cx));
+    root.wait_marked(true);
+    let resume = view.update(cx, |this, cx| {
+        let writer = this.launch.writer.as_ref();
+        let resume = writer.unwrap_or_else(|| panic!("no writer")).pause();
+        this.lifecycle(AppLifecyclePhase::Inactive, cx);
+        this.lifecycle(AppLifecyclePhase::Background, cx);
+        resume
+    });
+    std::thread::sleep(Duration::from_millis(50));
+    assert!(root.marked());
+    assert_eq!(HELD.load(Ordering::SeqCst), 1, "suspended with its mark");
+    drop(resume);
+    released(0);
+    assert!(!root.marked(), "background time ended before the mark did");
+}
+
+/// Command-Q on a Mac, or iPadOS ending an app that still runs: the app hears
+/// that it quits and no phase.
+#[gpui::test]
+fn issue_1683_a_quit_is_no_crash(cx: &mut TestAppContext) {
+    let root = Root::new("quit");
+    let (_view, cx) = start(&root, cx);
+    root.wait_marked(true);
+    cx.quit();
+    assert!(!root.marked(), "the process ends when the quit returns");
+}
+
 #[gpui::test]
 fn issue_1683_leaving_the_app_is_no_crash(cx: &mut TestAppContext) {
     let root = Root::new("left");

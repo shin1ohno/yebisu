@@ -1392,12 +1392,18 @@ the lookup on iPadOS needs a real device.
 
 A mark in the state directory stays from launch until the app has run 30 s
 with the same connections or was left. Return: Automatic, a terminal open.
+iPadOS tells the app that it is inactive, in the background or that its window
+closed, and gives it time to take the mark away; it says nothing when it ends
+the app later. Host tests send those phases; only an iPad shows that they come
+in time and what a real swipe, update or memory kill does.
 
 | # | Do | Expect |
 |---|---|---|
 | G1 | Open yebisu and, within 30 s and with yebisu in front, end the process from Xcode or Instruments; open it again | Nothing is dialed. The terminal area shows the host and `The last launch did not finish · tap Reconnect`; Hosts and Settings open |
 | G2 | Tap Reconnect, wait 40 s, end the process the same way, open yebisu again | It connects by itself |
 | G3 | Open yebisu and force quit it from the app switcher within 10 s; open it again. On a Mac, quit with Command-Q instead | It connects by itself |
+| G4 | After G1, with nothing tapped, force quit yebisu from the app switcher and open it again | It connects by itself |
+| G5 | Open yebisu, go to the Home Screen at once (within 1 s), force quit; also: install an update while it is in the background; also: open yebisu, then heavy apps until iPadOS ends it. Open it again each time | It connects by itself each time |
 
 ## Which hosts answer (App Store review 12581314086, physical iPad)
 

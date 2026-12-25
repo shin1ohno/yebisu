@@ -157,8 +157,14 @@ fn set_mark(root: &Path, mark: bool) {
 
 enum Change {
     Record(Record),
-    Mark(bool),
+    /// The background time is given back once the mark is on disk.
+    Mark(bool, Option<Hold>),
+    #[cfg(test)]
+    Pause(mpsc::Receiver<()>),
 }
+
+/// Background time the system granted; dropping it, on any thread, ends it.
+pub(super) type Hold = Box<dyn Send>;
 
 /// The one thread that writes the record and the mark; a burst of changes
 /// writes each once.
@@ -173,16 +179,23 @@ impl Writer {
             .spawn(move || {
                 while let Ok(first) = receiver.recv() {
                     let (mut record, mut mark) = (None, None);
+                    let mut holds = Vec::new();
                     for change in std::iter::once(first).chain(receiver.try_iter()) {
                         match change {
                             Change::Record(newer) => record = Some(newer),
-                            Change::Mark(newer) => mark = Some(newer),
+                            Change::Mark(newer, hold) => {
+                                mark = Some(newer);
+                                holds.extend(hold);
+                            }
+                            #[cfg(test)]
+                            Change::Pause(until) => drop(until.recv()),
                         }
                     }
                     // The mark first: the app may be suspended at any moment.
                     if let Some(mark) = mark {
                         set_mark(&root, mark);
                     }
+                    drop(holds);
                     if let Some(Err(error)) = record.map(|record| save(&root, &record)) {
                         tracing::warn!(%error, "launch record not saved");
                     }
@@ -195,8 +208,16 @@ impl Writer {
         self.queue(Change::Record(record));
     }
 
-    pub(super) fn mark(&self, mark: bool) {
-        self.queue(Change::Mark(mark));
+    pub(super) fn mark(&self, mark: bool, hold: Option<Hold>) {
+        self.queue(Change::Mark(mark, hold));
+    }
+
+    /// Stops the thread until the answer is dropped or sent to.
+    #[cfg(test)]
+    pub(super) fn pause(&self) -> mpsc::Sender<()> {
+        let (resume, until) = mpsc::channel();
+        self.queue(Change::Pause(until));
+        resume
     }
 
     fn queue(&self, change: Change) {

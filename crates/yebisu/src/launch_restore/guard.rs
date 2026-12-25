@@ -1,10 +1,15 @@
 //! A launch that ended before it was stable (herdr-app#1683, #2123). Content
 //! that crashes or freezes the app would do it again at every launch, because
 //! the launch opens it again. A mark is on disk from before the restore until
-//! the app has run undisturbed for [`SETTLED`] or was left the normal way. A
-//! launch that finds the mark opens nothing by itself: the saved terminal
-//! waits for Reconnect, and Hosts and Settings work.
-use super::store::Writer;
+//! the app has run undisturbed for [`SETTLED`] or was left. A launch that
+//! finds the mark opens nothing by itself: the saved terminal waits for
+//! Reconnect, and Hosts and Settings work.
+//!
+//! An app that is left may be ended at any time without a word, so leaving
+//! takes the mark away at once, also from a launch that opened nothing:
+//! closing the app never costs a tap at the next start. A frozen app hears of
+//! no phase and keeps its mark, and so does one ended while it is in front.
+use super::store::{Hold, Writer};
 use std::time::{Duration, Instant};
 
 /// How long the same connections must be shown before a launch counts as
@@ -56,24 +61,28 @@ impl Guard {
             Some((since, before)) if before == shown => {
                 let tried = !self.unfinished || shown.connected;
                 if tried && now.saturating_duration_since(since) >= SETTLED {
-                    self.settle(writer);
+                    self.write(false, writer, None);
+                    *self = Self::default();
                 }
             }
             _ => self.since = Some((now, shown)),
         }
     }
 
-    fn settle(&mut self, writer: Option<&Writer>) {
-        self.write(false, writer);
-        *self = Self::default();
-    }
-
-    /// The app is inactive or in the background: ending it now is no crash.
-    pub(super) fn leave(&mut self, connected: bool, writer: Option<&Writer>) {
-        if self.marked && (connected || !self.unfinished) {
-            self.write(false, writer);
+    /// The app is inactive, in the background or quits: ending it now is no
+    /// crash. `hold` keeps it running until the mark is off the disk. A held
+    /// launch that connected is held no more; any other opens nothing when
+    /// the app comes back.
+    pub(super) fn leave(
+        &mut self,
+        connected: bool,
+        writer: Option<&Writer>,
+        hold: impl FnOnce() -> Option<Hold>,
+    ) {
+        if self.marked {
+            self.write(false, writer, hold());
             self.left = true;
-            self.unfinished = false;
+            self.unfinished &= !connected;
         }
     }
 
@@ -81,14 +90,14 @@ impl Guard {
     pub(super) fn back(&mut self, writer: Option<&Writer>) {
         if std::mem::take(&mut self.left) {
             self.since = None;
-            self.write(true, writer);
+            self.write(true, writer, None);
         }
     }
 
-    fn write(&mut self, mark: bool, writer: Option<&Writer>) {
+    fn write(&mut self, mark: bool, writer: Option<&Writer>, hold: Option<Hold>) {
         self.marked = mark;
         if let Some(writer) = writer {
-            writer.mark(mark);
+            writer.mark(mark, hold);
         }
     }
 }

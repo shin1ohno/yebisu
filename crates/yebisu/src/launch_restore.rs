@@ -23,13 +23,20 @@ use crate::{
     app::Smoke,
     shell::{HerdrKind, herdr2_frame::HERDR2_SESSION},
 };
-use gpui::{AppLifecyclePhase, Context};
-use std::{collections::BTreeSet, path::PathBuf, time::Instant};
+use gpui::{AppLifecyclePhase, Context, Subscription};
+use std::{
+    collections::BTreeSet,
+    path::PathBuf,
+    time::{Duration, Instant},
+};
 
 /// The status of a restored terminal that waits for Reconnect.
 pub(crate) const TAP_RECONNECT: &str = "Not connected · tap Reconnect";
 /// The same after a launch that crashed, froze or was killed (`guard.rs`).
 pub(crate) const UNFINISHED: &str = "The last launch did not finish · tap Reconnect";
+
+/// The most a quit waits for the disk; GPUI ends the wait after 200 ms.
+const QUIT_WAIT: Duration = Duration::from_millis(150);
 
 /// What was open: the shown terminal, then the hidden ones.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -75,10 +82,18 @@ pub(crate) struct LaunchRestore {
     written: Option<Record>,
     writer: Option<store::Writer>,
     pub(crate) guard: guard::Guard,
+    /// The app is not in front: its last phase but Foreground is not Active.
+    pub(crate) away: bool,
+    /// Keeps an app that was left running until its record is read.
+    loading: Option<store::Hold>,
+    /// `launch_quit`; ends with the view.
+    _quit: Option<Subscription>,
     /// Space checks still running: the record is not rewritten meanwhile.
     pending: usize,
     /// Hosts asked which servers answer (`auto_connect.rs`), one at a time.
     probing: BTreeSet<String>,
+    #[cfg(test)]
+    background: Option<fn() -> Option<store::Hold>>,
     #[cfg(test)]
     pub(crate) probe: Option<std::sync::Arc<SpaceProbe>>,
     #[cfg(test)]
@@ -125,6 +140,17 @@ fn usable(result: crate::Result<Option<Record>>) -> Option<Record> {
         .flatten()
 }
 
+#[cfg(target_os = "ios")]
+fn hold() -> Option<store::Hold> {
+    herdr_uikit::BackgroundTask::begin("Ending the launch watch")
+        .map(|task| Box::new(task) as store::Hold)
+}
+
+#[cfg(not(target_os = "ios"))]
+fn hold() -> Option<store::Hold> {
+    None
+}
+
 fn probe_spaces(
     host: &str,
     #[cfg_attr(not(target_os = "ios"), allow(unused_variables))] wanted: Option<&str>,
@@ -156,6 +182,7 @@ impl Smoke {
 
     fn launch_from(&mut self, root: PathBuf, cx: &mut Context<Self>) {
         self.launch.phase = Phase::Loading;
+        self.launch._quit = Some(cx.on_app_quit(Self::launch_quit));
         match store::Writer::start(root.clone()) {
             Ok(writer) => self.launch.writer = Some(writer),
             Err(error) => tracing::warn!(%error, "launch record writer"),
@@ -169,9 +196,11 @@ impl Smoke {
                 this.launch.guard = guard::Guard::started(unfinished);
                 this.launch.phase = Phase::Loaded(usable(result));
                 // Left while the record was read: no phase follows until Active.
-                if this.terminal.reconnect.suspended {
+                let loading = this.launch.loading.take();
+                if this.launch.away {
                     this.launch_lifecycle(AppLifecyclePhase::Background);
                 }
+                drop(loading);
             });
         })
         .detach();
@@ -232,14 +261,49 @@ impl Smoke {
     /// Every scene phase (`reconnect.rs`): leaving the app is no crash.
     pub(crate) fn launch_lifecycle(&mut self, phase: AppLifecyclePhase) {
         let connected = self.terminal.live.connected;
-        let LaunchRestore { guard, writer, .. } = &mut self.launch;
+        #[cfg(test)]
+        let hold = self.launch.background.unwrap_or(hold);
         match phase {
-            AppLifecyclePhase::Active => guard.back(writer.as_ref()),
+            AppLifecyclePhase::Active => {
+                self.launch.away = false;
+                self.launch.loading = None;
+                let LaunchRestore { guard, writer, .. } = &mut self.launch;
+                guard.back(writer.as_ref());
+            }
             AppLifecyclePhase::Foreground => {}
             AppLifecyclePhase::Inactive
             | AppLifecyclePhase::Background
-            | AppLifecyclePhase::Disconnected => guard.leave(connected, writer.as_ref()),
+            | AppLifecyclePhase::Disconnected => {
+                self.launch.away = true;
+                if matches!(self.launch.phase, Phase::Loading) && self.launch.loading.is_none() {
+                    self.launch.loading = hold();
+                }
+                let LaunchRestore { guard, writer, .. } = &mut self.launch;
+                guard.leave(connected, writer.as_ref(), hold);
+            }
         }
+    }
+
+    /// The process ends when this is done: a quit from the front has no phase
+    /// before it. The mark goes first, with a bounded wait.
+    fn launch_quit(&mut self, cx: &mut Context<Self>) -> impl Future<Output = ()> + use<> {
+        let (gone, wait) = std::sync::mpsc::channel::<()>();
+        let hold = move || Some(Box::new(gone) as store::Hold);
+        let LaunchRestore {
+            phase,
+            guard,
+            writer,
+            ..
+        } = &mut self.launch;
+        if let (Phase::Loading, Some(writer)) = (phase, writer.as_ref()) {
+            writer.mark(false, hold());
+        } else {
+            guard.leave(false, writer.as_ref(), hold);
+        }
+        // Ends when the writer lets `gone` go.
+        cx.background_executor().spawn(async move {
+            let _ = wait.recv_timeout(QUIT_WAIT);
+        })
     }
 
     /// `Return: Automatic`, unless the last launch did not finish.
