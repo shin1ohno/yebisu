@@ -32,6 +32,9 @@ use yebisu_parity::inbox::{AgentKey, Banner, Group, Herdr, News};
 
 /// How long a banner stays, as the toast does.
 const SHOWN_MS: u64 = 5_000;
+/// How long an agent that rings on is quiet after it alerted, unless the
+/// person opens it.
+const BELL_MS: u64 = 60_000;
 /// Most banners drawn at once; the rest are counted under them.
 const MOST: usize = 3;
 /// How long a tap waits for its host after the app comes back.
@@ -60,7 +63,7 @@ pub(super) struct Banners {
     /// news (herdr-app #999).
     held: VecDeque<Shown>,
     posted: VecDeque<(String, AgentKey, String)>,
-    /// When each agent's bell was told last.
+    /// When each agent's bell was told last, while that keeps it quiet.
     rang: BTreeMap<AgentKey, u64>,
     /// The tapped one whose host is not back yet, until this time.
     tapped: Option<(AgentKey, String, u64)>,
@@ -173,7 +176,8 @@ impl Smoke {
 
     /// An agent that works on and rings asks for the person without waiting
     /// (herdr-app issue 1780). Its state stays; one that is in front, waits or
-    /// has finished is told of already. One banner at a time for each agent.
+    /// has finished is told of already. A burst of bells alerts once, and one that
+    /// rings on alerts again after `BELL_MS`, or once the person has opened it.
     pub(super) fn poll_bells(
         &mut self,
         now: u64,
@@ -188,9 +192,10 @@ impl Smoke {
                 rung.extend(bells.map(|address| feed::core_key(host, core.name(), &address)));
             }
         }
+        let quiet = &mut self.shell.inbox.banners.rang;
+        quiet.retain(|key, at| now.saturating_sub(*at) < BELL_MS && !viewed.contains(key));
         for key in rung.into_iter().filter(|key| !viewed.contains(key)) {
-            let told = self.shell.inbox.banners.rang.get(&key);
-            if told.is_some_and(|at| now.saturating_sub(*at) < SHOWN_MS) {
+            if self.shell.inbox.banners.rang.contains_key(&key) {
                 continue;
             }
             let row = self.inbox_row(&feed::identity(&key));
@@ -212,11 +217,10 @@ impl Smoke {
                 epoch: row.epoch.clone(),
                 until_ms: now,
             };
-            let rang = &mut self.shell.inbox.banners.rang;
-            rang.retain(|_, at| now.saturating_sub(*at) < SHOWN_MS);
-            rang.insert(key, now);
             // Told at once: no later look could say whether a bell still waits.
-            self.tell(news, now, minute(), cx);
+            if self.tell(news, now, minute(), cx) {
+                self.shell.inbox.banners.rang.insert(key, now);
+            }
         }
     }
 
@@ -247,18 +251,19 @@ impl Smoke {
         }
     }
 
-    /// Tells of `news` now, as the notification settings want it.
-    fn tell(&mut self, news: Shown, now: u64, minute: u16, cx: &mut Context<Self>) {
+    /// Tells of `news` now, as the notification settings want it; false when
+    /// they want nothing told.
+    fn tell(&mut self, news: Shown, now: u64, minute: u16, cx: &mut Context<Self>) -> bool {
         let policy = &self.notifications.policy;
         let key = &news.banner.key;
         if policy.suppression(minute).is_some()
             || !policy.wants(news.topic)
             || (self.shell.sidebar).is_agent_muted(&feed::identity(key), &news.epoch)
         {
-            return;
+            return false;
         }
         match policy.route {
-            Route::Off => {}
+            Route::Off => return false,
             Route::System => {
                 // Herdr 1's own event posts it already.
                 if key.herdr == Herdr::Two {
@@ -273,7 +278,7 @@ impl Smoke {
             }
             Route::Toast => {
                 if !self.notifications.active {
-                    return;
+                    return false;
                 }
                 let until_ms = now.saturating_add(SHOWN_MS);
                 let shown = &mut self.shell.inbox.banners.shown;
@@ -281,6 +286,7 @@ impl Smoke {
                 cx.notify();
             }
         }
+        true
     }
 
     /// The end of a long Herdr 2 command, unless the person watches it
@@ -404,6 +410,7 @@ impl Smoke {
             other(key)
         });
         banners.tapped.take_if(|(key, ..)| !other(key));
+        banners.rang.retain(|key, _| other(key));
         self.notifications.withdraw(tags);
         self.notifications.forget_host(host);
     }

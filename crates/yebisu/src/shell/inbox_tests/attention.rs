@@ -218,9 +218,44 @@ fn a_bell_of_a_resting_or_a_watched_agent_is_silent(cx: &mut TestAppContext) {
     end_herdr2(&view, cx, &root);
 }
 
+/// One alert for a burst of bells, then one a minute at most, until the
+/// person opens the agent: the next bell after that is told at once.
+#[gpui::test]
+fn issue_1780_a_ringing_agent_alerts_once_a_minute_until_it_is_opened(cx: &mut TestAppContext) {
+    let (view, _receipts, root, cx) = herdr2(cx, "bell-minute");
+    view.update(cx, |this, _| {
+        this.notifications.policy.route = Route::System
+    });
+    lists(&view, cx, working("working", Value::Null));
+    let key = crate::shell::inbox::feed::core_key("pro-dev", "yebisu", "t2");
+    // At second `at` a bell rings; whether that alerted.
+    let ring = |view: &Entity<Smoke>, cx: &mut VisualTestContext, at: u64, front: bool| {
+        view.update(cx, |this, cx| {
+            let before = this.shell.inbox.banners.posted_to();
+            let core = this.terminal.core.as_ref();
+            core.unwrap_or_else(|| panic!("core")).ring_for_test("t2");
+            let viewed = front.then(|| key.clone()).into_iter().collect();
+            this.poll_bells(at * 1_000, &viewed, cx);
+            this.shell.inbox.banners.posted_to() != before
+        })
+    };
+    let told = |view: &Entity<Smoke>, cx: &mut VisualTestContext, seconds: &[u64]| {
+        let told = seconds.iter().map(|at| ring(view, cx, *at, false));
+        told.collect::<Vec<_>>()
+    };
+    let bells = [
+        1_000, 1_001, 1_006, 1_030, 1_059, 1_060, 1_061, 1_119, 1_120,
+    ];
+    let alerts = [true, false, false, false, false, true, false, false, true];
+    assert_eq!(told(&view, cx, &bells), alerts);
+    assert!(!ring(&view, cx, 1_130, true), "it is in front");
+    assert_eq!(told(&view, cx, &[1_131, 1_140]), [true, false]);
+    end_herdr2(&view, cx, &root);
+}
+
 /// With System, a bell that rings on posts one notification, not one a bell.
 #[gpui::test]
-fn a_bell_that_rings_on_posts_once_in_five_seconds(cx: &mut TestAppContext) {
+fn a_bell_that_rings_on_posts_once_a_minute(cx: &mut TestAppContext) {
     let (view, _receipts, root, cx) = herdr2(cx, "bell-posts");
     lists(&view, cx, working("idle", Value::Null));
     view.update(cx, |this, _| {
@@ -236,12 +271,12 @@ fn a_bell_that_rings_on_posts_once_in_five_seconds(cx: &mut TestAppContext) {
     assert!(first.is_some());
     assert_eq!(posted(&view, cx), first);
     cx.executor()
-        .advance_clock(std::time::Duration::from_secs(6));
+        .advance_clock(std::time::Duration::from_secs(61));
     assert_ne!(posted(&view, cx), first);
     // More than the 64 that a tap can open: the system forgets the oldest.
     for _ in 0..70 {
         cx.executor()
-            .advance_clock(std::time::Duration::from_secs(6));
+            .advance_clock(std::time::Duration::from_secs(61));
         posted(&view, cx);
     }
     view.update(cx, |this, cx| {

@@ -215,6 +215,8 @@ diagnostics and documented limits, not behaviour defects.
   A closed pane, a reconnect to the same daemon and another setting do not end the wait; an agent that ended does, and
   so does the person who has the agent in front when the time is over.
 - News that lost its target (a closed pane, another daemon) is taken back alone, without a word over the terminal.
+- A bell of a Herdr 2 agent that works on is told as "Needs you": once for a burst, then at most once a minute until
+  the person opens the agent. A bell that Mute or Quiet hours held back does not count.
 - An agent is muted from its row's menu (kept on this iPad) or by the terminal label `herdr.mute` on Herdr 2.
 - The app icon's badge is the number of agents in the Inbox's Needs you and Done groups. It is off by default, because
   iPadOS asks before it allows one, and it keeps its last number in the background.
