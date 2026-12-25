@@ -647,7 +647,9 @@ impl Judge {
         let window: Vec<Spot> = self.window.iter().flatten().copied().collect();
         for char in text.chars().filter(|char| !call.spelled.new.contains(char)) {
             let state = self.letter(char).map(|token| token.state);
-            let again = typed && self.accent != Some(char);
+            // One that is still marked goes on, though its place is gone.
+            let goes_on = state == Some(State::Over) && self.marked.contains(&char);
+            let again = typed && self.accent != Some(char) && !goes_on;
             if state.is_some_and(|state| state != State::Way) && again {
                 self.said(char, window.clone(), call.at, false);
             } else if let Some(state) = state.filter(|_| self.accent != Some(char)) {

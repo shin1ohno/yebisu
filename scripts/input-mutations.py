@@ -323,7 +323,7 @@ def search(cases, jobs, states=STATES):
 # The mistakes that a trace alone shows. The others are mistakes of the app around the core (F02, F52, F57), take one
 # letter back or bring it again as a person can (F14.1, F15, F60), or leave no letter in a wrong place. F24 keeps two
 # letters for ever: the program `trace` lists them as on their way, and does not call it wrong.
-TRACED = ("F01", "F03", "F04", "F06", "F07.1", "F10", "F10.1", "F13", "F14", "F15.1", "F15.2", "F18", "F25", "F30.1",
+TRACED = ("F01", "F03", "F04", "F10", "F10.1", "F13", "F14", "F15.1", "F15.2", "F18", "F25", "F30.1",
           "F31.1", "F33", "F38", "F40", "F41", "F42", "F43", "F49", "F53", "F55.1")
 
 

@@ -312,11 +312,10 @@ It takes eight answers of the app's shortcuts for one call. More keys than that
 can wait after a long stall, and the call is `PARTED` then.
 
 `scripts/input-mutations.py --trace` puts each past fault back into the core,
-records its order there and plays the trace: 24 of the 42 showed in the core
-before the front (rule 3 of `core.rs`). The others are the app's, take back or
-repeat one letter as a person can, or leave no letter in a wrong place. 22 of
-the changes do not fit the present core and have to be written anew. Of the
-other 20 the same 13 show as before.
+records its order there and plays the trace. The cases in `TRACED` have to show:
+22 of the 42. The others are the app's, take back or repeat one letter as a
+person can, leave no letter in a wrong place, or do no harm in the order they
+are played in (F06, F07.1, F15).
 
 ## Not covered here
 
