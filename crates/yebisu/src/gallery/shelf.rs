@@ -179,6 +179,7 @@ impl Shelf {
     }
 
     /// Whether an answer is on its way.
+    #[cfg(test)]
     pub(super) fn waits(&self) -> bool {
         self.asked.is_some()
     }

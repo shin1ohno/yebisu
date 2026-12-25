@@ -28,12 +28,11 @@ pub(crate) mod command;
 pub(crate) mod dial;
 #[cfg(feature = "gallery-list")]
 mod gallery;
-#[cfg(not(feature = "gallery-list"))]
-#[path = "remote_scene/no_gallery.rs"]
-mod gallery;
 mod gradient;
 mod ime;
 mod keys;
+#[cfg(not(feature = "gallery-list"))]
+mod no_gallery;
 pub(crate) mod notice;
 mod paint;
 mod pointer;
@@ -136,6 +135,7 @@ pub(crate) struct RemoteSurface {
     pointer: pointer::Pointer,
     ime: ime::Composition,
     notice: notice::Notice,
+    #[cfg(feature = "gallery-list")]
     gallery: gallery::Slot,
 }
 
@@ -184,6 +184,7 @@ impl RemoteSurface {
             pointer: pointer::Pointer::default(),
             ime: ime::Composition::default(),
             notice: notice::Notice::default(),
+            #[cfg(feature = "gallery-list")]
             gallery: gallery::Slot::default(),
         }
     }

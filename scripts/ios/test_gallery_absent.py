@@ -157,8 +157,9 @@ class SourceTests(unittest.TestCase):
         self.assertEqual(main.count("mod gallery;"), 1)
         self.assertIn('#[cfg(all(feature = "gallery-list", any(target_os = "ios", test)))]\nmod gallery;', main)
         surface = (ROOT / "crates/yebisu/src/remote_scene.rs").read_text()
-        self.assertIn('#[cfg(feature = "gallery-list")]\nmod gallery;\n#[cfg(not(feature = "gallery-list"))]\n'
-                      '#[path = "remote_scene/no_gallery.rs"]\nmod gallery;', surface)
+        self.assertIn('#[cfg(feature = "gallery-list")]\nmod gallery;', surface)
+        self.assertIn('#[cfg(not(feature = "gallery-list"))]\nmod no_gallery;', surface)
+        self.assertEqual(len(re.findall(r"\bmod \w*gallery;", surface)), 2)
 
     def test_the_marker_is_used_so_it_is_in_the_program(self):
         text = (ROOT / "crates/yebisu/src/gallery.rs").read_text()

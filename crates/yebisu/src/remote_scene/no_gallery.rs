@@ -4,9 +4,6 @@ use super::RemoteSurface;
 use gpui::{AnyElement, App, Context, Window};
 use yebisu_scene_wire::HostControl;
 
-#[derive(Debug, Default)]
-pub(super) struct Slot;
-
 impl RemoteSurface {
     pub(super) const fn gallery_is_shown(&self) -> bool {
         false
