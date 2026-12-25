@@ -8,7 +8,7 @@ use crate::{
     live::Live,
     shell::single_pane::ColumnMetrics,
 };
-use sheprd_backend::{FrameData, KeyReporting, ScrollPosition, Size, SurfaceUpdate};
+use sheprd_backend::{Exit, FrameData, KeyReporting, ScrollPosition, Size, SurfaceUpdate};
 use sheprd_client::protocol::{
     CellData, ClientShellPane, ClientShellSnapshot, PaneSurfaceFrame, PaneSurfacePane,
     PaneSurfaceScrollMetrics, SurfaceRect,
@@ -20,8 +20,8 @@ pub(super) struct Screen {
     pub frame: Option<FrameData>,
     pub keys: KeyReporting,
     pub ended: bool,
-    /// The program's exit code, when the stream's end gave one.
-    pub exit_code: Option<i32>,
+    /// How it ended: `None` while it runs, or when the core did not say.
+    pub exit: Option<Exit>,
     /// The terminal could not be attached; `frame` says so. `ended` is set
     /// too: the pane reads nothing and takes no input.
     pub absent: bool,
@@ -34,6 +34,11 @@ pub(super) struct Screen {
     pub bell: bool,
 }
 impl Screen {
+    /// The program's exit code, when the stream's end gave one.
+    pub fn exit_code(&self) -> Option<i32> {
+        self.exit?.code
+    }
+
     pub fn apply(&mut self, update: SurfaceUpdate) {
         match update {
             SurfaceUpdate::Frame(frame) => self.frame = Some(frame),
@@ -58,7 +63,7 @@ impl Screen {
             SurfaceUpdate::Scroll(position) => self.scroll = Some(position),
             SurfaceUpdate::Ended(exit) => {
                 self.ended = true;
-                self.exit_code = exit.code;
+                self.exit = Some(exit);
             }
             SurfaceUpdate::Title(title) => {
                 self.title = (!title.trim().is_empty()).then_some(title);
@@ -577,7 +582,10 @@ pub(super) fn publish_for(
             .iter()
             .enumerate()
             .filter(|(_, s)| s.ended && s.absent == absent)
-            .map(|(index, _)| (index + 1).to_string())
+            .map(|(index, screen)| match screen.exit {
+                Some(exit) => format!("{} ({})", index + 1, ending(exit)),
+                None => (index + 1).to_string(),
+            })
             .collect();
         if !panes.is_empty() {
             live.status
@@ -586,6 +594,29 @@ pub(super) fn publish_for(
     }
     live.dirty = true;
     live
+}
+
+/// How a program ended, in a few words: only a code other than 0 is an error.
+fn ending(exit: Exit) -> String {
+    match exit.code {
+        Some(0) => "finished".to_owned(),
+        Some(code) => format!("exit code {code}"),
+        None => "stopped".to_owned(),
+    }
+}
+
+/// What to say of the panes of a split that close because their program
+/// failed: nothing else would tell that it did.
+pub(super) fn failures(screens: &[Screen]) -> Option<String> {
+    let failed = |screen: &Screen| screen.exit.filter(|exit| exit.code.is_some_and(|c| c != 0));
+    let said = screens
+        .iter()
+        .enumerate()
+        .filter(|_| screens.len() > 1)
+        .filter_map(|(index, screen)| Some((index, failed(screen)?)))
+        .map(|(index, exit)| format!("Pane {} closed: {}", index + 1, ending(exit)))
+        .collect::<Vec<_>>();
+    (!said.is_empty()).then(|| said.join(", "))
 }
 
 /// Whether a tree has a split inside a split.

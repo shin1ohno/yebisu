@@ -398,7 +398,7 @@ impl PagedCensus {
             frame: visible.frame.clone(),
             keys: visible.keys,
             ended: visible.ended,
-            exit_code: None,
+            exit: visible.exit,
             absent: false,
             title: visible.title.clone(),
             scroll: visible.scroll,

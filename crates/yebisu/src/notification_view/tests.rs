@@ -719,3 +719,105 @@ fn issue_1137_a_row_menu_does_not_come_back_with_the_drawer(cx: &mut TestAppCont
     assert!(cx.debug_bounds("shell-compact-sidebar").is_some());
     assert!(cx.debug_bounds(EDIT).is_none(), "the old menu is back");
 }
+
+/// A compaction in the middle of a task says "finished"; the agent goes on.
+#[gpui::test]
+fn issue_1021_a_finish_that_was_none_is_not_told(cx: &mut TestAppContext) {
+    use sheprd_client::protocol::AgentStatus;
+    let view = cx.new(Smoke::new);
+    view.update(cx, |this, cx| {
+        this.notifications.policy.route = Route::Toast;
+        let target = current_target(this);
+        let status = |this: &mut Smoke, status| {
+            let inbox = &this.terminal.link.inbox;
+            let mut live = inbox.lock().unwrap_or_else(|e| e.into_inner());
+            let mut snapshot = live.snapshot.as_deref().cloned();
+            for agent in snapshot.iter_mut().flat_map(|s| &mut s.agents) {
+                agent.agent_status = status;
+            }
+            live.snapshot = snapshot.map(std::sync::Arc::new);
+        };
+        let finished = |this: &mut Smoke, cx: &mut Context<Smoke>| {
+            let live = ready_live();
+            let received = Instant::now() - Duration::from_secs(2);
+            let event = Event::capture(&live, semantic(&live), received)
+                .unwrap_or_else(|e| panic!("capture: {e:?}"));
+            let waiting = &mut this.notifications.waiting;
+            waiting.push_back((event, target.clone()));
+            this.collect_notifications(cx);
+            let state = &this.notifications;
+            assert!(state.waiting.is_empty());
+            (state.toast.is_some(), state.posted.len())
+        };
+        status(this, AgentStatus::Working);
+        assert_eq!(finished(this, cx), (false, 0));
+        status(this, AgentStatus::Done);
+        assert_eq!(finished(this, cx), (true, 1));
+        this.collect_notifications(cx);
+        assert_eq!(
+            this.notifications.posted.len(),
+            1,
+            "it stays while it is true"
+        );
+        status(this, AgentStatus::Working);
+        this.collect_notifications(cx);
+        assert!(this.notifications.toast.is_none());
+        assert!(this.notifications.posted.is_empty());
+        // One that needs the person stays although the agent works.
+        this.notifications.posted.push_back(Posted {
+            tag: "attention".into(),
+            target: target.clone(),
+            received: Instant::now(),
+        });
+        this.collect_notifications(cx);
+        assert_eq!(this.notifications.posted.len(), 1);
+    });
+}
+
+/// "2 agents finished" stays while one of them works again, and one that
+/// the system was not given yet is never sent.
+#[gpui::test]
+fn issue_1021_a_joined_finish_stays_for_the_other_agents(cx: &mut TestAppContext) {
+    let view = cx.new(Smoke::new);
+    view.update(cx, |this, cx| {
+        this.notifications.policy.route = Route::System;
+        let target = current_target(this);
+        let working = |this: &mut Smoke, on: bool| {
+            let inbox = &this.terminal.link.inbox;
+            let mut live = inbox.lock().unwrap_or_else(|e| e.into_inner());
+            let mut snapshot = live.snapshot.as_deref().cloned();
+            for agent in snapshot.iter_mut().flat_map(|s| &mut s.agents) {
+                agent.agent_status = if on {
+                    AgentStatus::Working
+                } else {
+                    AgentStatus::Done
+                };
+            }
+            live.snapshot = snapshot.map(std::sync::Arc::new);
+        };
+        for others in [false, true] {
+            this.notifications.invalidate();
+            // The system still has an earlier request.
+            this.notifications.sending = true;
+            working(this, false);
+            if others {
+                let now = Instant::now();
+                let state = &mut this.notifications;
+                state.join(Topic::Finished, target.herdr, "another agent", now);
+            }
+            let live = ready_live();
+            let received = Instant::now() - Duration::from_secs(2);
+            let event = Event::capture(&live, semantic(&live), received)
+                .unwrap_or_else(|e| panic!("capture: {e:?}"));
+            let waiting = &mut this.notifications.waiting;
+            waiting.push_back((event, target.clone()));
+            this.collect_notifications(cx);
+            assert_eq!(this.notifications.outbox.len(), 1);
+            working(this, true);
+            this.collect_notifications(cx);
+            let left = usize::from(others);
+            assert_eq!(this.notifications.outbox.len(), left);
+            assert_eq!(this.notifications.posted.len(), left);
+        }
+    });
+}

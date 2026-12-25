@@ -356,3 +356,70 @@ fn a_helper_that_a_shell_started_counts_in_the_shells_space() {
     let host = crate::hosts::HostName::new("pro-dev");
     assert_eq!(lines[0].place(&host), "alpha · pro-dev");
 }
+
+/// The name a client gave the terminal, then the one it was started with,
+/// then what the agent says itself.
+#[test]
+fn issue_888_a_terminals_name_label_is_its_rows_name() {
+    let claude = |address: &str, mut more: Value| {
+        more["address"] = json!(address);
+        more["status"] = json!({"app": "claude", "state": "idle"});
+        more
+    };
+    let label = json!({"herdr.name": "Fix login"});
+    let list = [
+        claude("t1", json!({"name": "api", "labels": label})),
+        claude(
+            "t2",
+            json!({"name": "docs", "labels": {"herdr.name": " \n"}}),
+        ),
+        claude("t3", json!({})),
+    ];
+    let lines = draw(&list);
+    assert_eq!(
+        names(&lines),
+        [("t1", "Fix login"), ("t2", "docs"), ("t3", "claude")]
+    );
+}
+
+#[test]
+fn issue_488_claude_without_its_integration_is_an_agent() {
+    let list = [
+        silent("t1", &["/Users/me/.local/bin/claude"]),
+        silent("t2", &["-zsh"]),
+    ];
+    assert_eq!(agents(&list), ["t1: claude (Claude, Unknown)"]);
+    let (spaces, _) = draw_in(&alpha(&[&["t1", "t2"]]), &SidebarState::default(), &list);
+    assert_eq!(spaces[0].detail, "claude · Unknown", "not No agent");
+}
+
+#[test]
+fn issue_736_kimi_is_listed_without_a_report() {
+    let list = [
+        silent("t1", &["kimi"]),
+        silent("t2", &["zsh"]),
+        // Installed with Python, the process is the interpreter's.
+        silent("t3", &["/usr/bin/python3.13", "/home/u/.local/bin/kimi"]),
+    ];
+    assert_eq!(
+        agents(&list),
+        [
+            "t1: kimi · tab 1 · pane t1 (Kimi, Unknown)",
+            "t3: kimi · tab 1 · pane t3 (Kimi, Unknown)"
+        ]
+    );
+}
+
+#[test]
+fn issue_442_hermes_behind_its_launcher_is_not_a_shell() {
+    let python = |address: &str, argv: &[&str]| {
+        json!({"address": address, "argv": ["zsh"], "status": null,
+            "foreground": {"pid": 5, "name": "python3.14", "argv": argv}})
+    };
+    let launcher = ["python3", "-I", "-c", "from hermes_cli import main; main()"];
+    let list = [
+        python("t7", &launcher),
+        python("t8", &["python3", "build.py"]),
+    ];
+    assert_eq!(agents(&list), ["t7: hermes (Hermes, Unknown)"]);
+}

@@ -13,6 +13,7 @@ use crate::{live::Live, shell::herdr2_frame::CoreStatus};
 use sheprd_core_client::wire::{Terminal, TerminalState};
 use std::{
     collections::{BTreeMap, BTreeSet},
+    path::PathBuf,
     sync::{
         Arc, Mutex, PoisonError,
         atomic::{AtomicBool, Ordering},
@@ -22,6 +23,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub(crate) mod resume;
 mod stream;
 
 /// How often the statuses are listed while the core sends no events.
@@ -167,6 +169,8 @@ pub(crate) struct StatusMailbox {
     wanted: Arc<AtomicBool>,
     /// The long commands that ended between two lists (`finished`).
     pub(super) commands: Arc<Mutex<super::finished::Commands>>,
+    /// The agents that ran in the terminals (`resume`).
+    memory: Arc<Mutex<resume::Memory>>,
 }
 
 /// What one list says about its terminals beside their statuses.
@@ -186,6 +190,8 @@ struct Listing {
     pinned: super::agent_labels::Pinned,
     /// Those it muted.
     muted: super::agent_labels::Pinned,
+    /// The terminals whose shell waits at its prompt.
+    prompts: BTreeSet<String>,
     /// What a tab of each terminal is called (`worker::label`).
     labels: BTreeMap<String, String>,
     /// The live terminals of the last list.
@@ -340,6 +346,28 @@ impl StatusMailbox {
             .clone()
     }
 
+    /// The agent that ended with its host in the terminal `address`, while
+    /// that waits at its prompt.
+    pub(crate) fn lost_agent(&self, address: &str) -> Option<resume::Agent> {
+        let listing = self.listing.lock().unwrap_or_else(PoisonError::into_inner);
+        if !listing.prompts.contains(address) {
+            return None;
+        }
+        drop(listing);
+        self.memory
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .lost(address)
+    }
+
+    /// Remembers the agents of `host` in the store at `root`; called on the
+    /// worker's thread before the poll starts.
+    pub(super) fn remember(&self, root: Option<PathBuf>, host: &str, core: &str) {
+        let (host, core) = (host.to_owned(), core.to_owned());
+        let place = resume::Place { root, host, core };
+        *self.memory.lock().unwrap_or_else(PoisonError::into_inner) = resume::Memory::load(place);
+    }
+
     /// What the last list says of each terminal beside its status.
     pub(crate) fn facts(&self) -> Arc<Facts> {
         self.listing
@@ -396,6 +424,11 @@ impl StatusMailbox {
             .iter()
             .map(|terminal| (terminal.address.clone(), super::worker::label(terminal)))
             .collect();
+        listing.prompts = terminals
+            .iter()
+            .filter(|terminal| super::running::at_prompt(terminal))
+            .map(|terminal| terminal.address.clone())
+            .collect();
         listing.lives(terminals);
         listing.lost = terminals
             .iter()
@@ -411,6 +444,10 @@ impl StatusMailbox {
         listing.facts = facts;
         drop(listing);
         self.note_commands(terminals);
+        self.memory
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .note(terminals);
         terminals.iter().map(agents::seen).collect()
     }
 

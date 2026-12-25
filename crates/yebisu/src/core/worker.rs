@@ -786,9 +786,14 @@ pub(super) fn run(
             changed |= active.note_sizes(saved);
         }
         // A pane whose program ended closes at once; the session goes on.
+        let failed = screen::failures(&active.screens);
         if let Some(saved) = active_layout_mut(&mut workspace)
             && active.close_ended(saved, statuses.as_ref())?
         {
+            if let Some(failed) = failed {
+                // Kept over every screen until the user acts.
+                set_notice(session_list, &failed);
+            }
             active.resize(saved, size, column.latest())?;
             epoch += 1;
             changed = true;

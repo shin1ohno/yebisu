@@ -11,7 +11,7 @@ use chrono::Timelike;
 use gpui::{Context, Pixels, SharedString, WindowInsets, px};
 use sheprd_client::protocol::{AgentStatus, SemanticNotificationKind as Kind};
 use std::{
-    collections::VecDeque,
+    collections::{BTreeSet, VecDeque},
     sync::mpsc,
     time::{Duration, Instant},
 };
@@ -19,6 +19,7 @@ use std::{
 /// How long the on-screen status line stays, like the toast's five seconds.
 pub(crate) const STATUS_TTL: Duration = Duration::from_secs(5);
 
+mod again;
 mod away;
 
 struct Posted {
@@ -47,6 +48,8 @@ pub(crate) struct State {
     status_until: Option<Instant>,
     pub toast: Option<Toast>,
     posted: VecDeque<Posted>,
+    /// The tags of the posted "Agent finished".
+    finished: BTreeSet<String>,
     away: away::Away,
     waiting: VecDeque<(Event, TargetContext)>,
     joins: Vec<outbox::Join>,
@@ -127,6 +130,7 @@ impl Default for State {
             status_until: None,
             toast: None,
             posted: VecDeque::new(),
+            finished: BTreeSet::new(),
             away: away::Away::default(),
             waiting: VecDeque::new(),
             joins: Vec::new(),
@@ -260,6 +264,7 @@ impl State {
                 .collect::<Vec<_>>(),
         );
         self.posted.clear();
+        self.finished.clear();
         self.away = away::Away::default();
     }
     /// Records the latest outcome. The text stays in `status` (the notification
@@ -388,10 +393,12 @@ impl State {
         if self.posted.len() >= 64
             && let Some(old) = self.posted.pop_front()
         {
+            self.finished.remove(&old.tag);
             #[cfg(target_os = "ios")]
             herdr_uikit::remove_notifications(&[old.tag]);
-            #[cfg(not(target_os = "ios"))]
-            let _ = old;
+        }
+        if event.kind == Kind::Finished {
+            self.finished.insert(tag.clone());
         }
         self.posted.push_back(Posted {
             tag,
@@ -556,6 +563,9 @@ impl Smoke {
             self.notifications.revoke(&gone);
             cx.notify();
         }
+        if self.withdraw_unfinished() {
+            cx.notify();
+        }
         let mut events = Vec::new();
         for terminal in self.board.terminals_mut(&mut self.terminal) {
             if let Some(error) = terminal.live.notifications.failure.take() {
@@ -621,6 +631,9 @@ impl Smoke {
                 }
             };
             changed = true;
+            if valid.is_ok() && event.kind == Kind::Finished && self.works_again(&target) {
+                continue;
+            }
             match valid {
                 Ok(_) if self.notification_muted(&target) => {
                     self.notifications

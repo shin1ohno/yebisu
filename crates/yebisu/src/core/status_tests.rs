@@ -427,3 +427,101 @@ fn issue_1597_an_idle_host_is_not_asked_again_and_again() {
     followed.wait_for("blocked");
     wait_until("lists again", || followed.lists() > 5);
 }
+
+/// A list of `t3`, whose own process is `pid`: with `agent` it runs that,
+/// without one its shell waits.
+fn t3(pid: i32, agent: Option<&[&str]>) -> Vec<Terminal> {
+    let (argv, report) = match agent {
+        Some(argv) => (
+            argv,
+            Some(serde_json::json!({"app": argv[0], "state": "working"})),
+        ),
+        None => (&["-zsh"][..], None),
+    };
+    vec![wire(serde_json::json!({
+        "address": "t3", "state": "live", "pid": pid, "argv": ["zsh"], "cwd": "/home/u/repo",
+        "status": report,
+        "foreground": {"pid": pid + i32::from(agent.is_some()), "name": argv[0], "argv": argv},
+    }))]
+}
+
+#[test]
+fn issue_429_an_agent_that_ended_with_its_host_can_be_resumed() {
+    let pi: &[&str] = &["pi", "--session", "abc"];
+    let mailbox = StatusMailbox::default();
+    let _ = mailbox.note_now(&t3(100, Some(pi)));
+    assert_eq!(mailbox.lost_agent("t3"), None, "it runs");
+    let _ = mailbox.note_now(&[]);
+    let _ = mailbox.note_now(&t3(200, None));
+    let lost = mailbox
+        .lost_agent("t3")
+        .unwrap_or_else(|| panic!("a record"));
+    assert_eq!(lost.kind.label(), "pi");
+    assert_eq!(lost.folder, "/home/u/repo");
+    assert_eq!(lost.session.as_deref(), Some("abc"));
+    let line = lost.resume().unwrap_or_default();
+    assert_eq!(line, "pi --session abc", "and no Return");
+    // It is offered until an agent runs there again.
+    let _ = mailbox.note_now(&t3(200, Some(&["vim"])));
+    assert_eq!(mailbox.lost_agent("t3"), None, "the shell is busy");
+    let _ = mailbox.note_now(&t3(200, None));
+    assert_eq!(mailbox.lost_agent("t3"), Some(lost));
+    let _ = mailbox.note_now(&t3(200, Some(pi)));
+    let _ = mailbox.note_now(&t3(200, None));
+    assert_eq!(mailbox.lost_agent("t3"), None, "the person ended it");
+}
+
+#[test]
+fn a_resume_line_never_guesses_a_session_nor_types_what_a_shell_would_run() {
+    let line = |argv: &[&str]| {
+        let mailbox = StatusMailbox::default();
+        let _ = mailbox.note_now(&t3(100, Some(argv)));
+        let _ = mailbox.note_now(&t3(200, None));
+        mailbox.lost_agent("t3").and_then(|lost| lost.resume())
+    };
+    for (argv, expected) in [
+        (&["pi"][..], Some("pi --resume")),
+        (&["pi", "--session", "a; rm -rf ~"], Some("pi --resume")),
+        (&["pi", "--session", "a\rb"], Some("pi --resume")),
+        (&["pi", "--session=$(x)"], Some("pi --resume")),
+        (
+            &["claude", "-r", "0b7c-1f"],
+            Some("claude --resume 0b7c-1f"),
+        ),
+        (&["claude", "--resume", "--model"], Some("claude --resume")),
+        (&["codex", "resume", "0199"], Some("codex resume 0199")),
+        (&["codex"], Some("codex resume")),
+        (&["gemini"], None),
+        (&["vim"], None),
+    ] {
+        assert_eq!(line(argv).as_deref(), expected, "{argv:?}");
+    }
+}
+
+/// The app itself was ended in between: the agents are remembered on disk,
+/// for their own core only, until the host is deleted.
+#[test]
+fn remembered_agents_outlive_the_app() -> crate::Result<()> {
+    let root = std::env::temp_dir().join(format!("yebisu-agents-{}", std::process::id()));
+    let open = |core: &str| {
+        let mailbox = StatusMailbox::default();
+        mailbox.remember(Some(root.clone()), "mac", core);
+        mailbox
+    };
+    let _ = open("core-a").note_now(&t3(100, Some(&["pi", "--session", "abc"])));
+    let other = open("core-b");
+    let _ = other.note_now(&t3(200, None));
+    assert_eq!(other.lost_agent("t3"), None);
+    let _ = open("core-a").note_now(&t3(200, None));
+    let again = open("core-a");
+    let _ = again.note_now(&t3(200, None));
+    let session = again.lost_agent("t3").and_then(|lost| lost.session);
+    assert_eq!(session.as_deref(), Some("abc"));
+    assert!(crate::core::store::sessions(Some(&root), "mac")?.is_empty());
+    crate::core::store::forget_host(Some(&root), "mac")?;
+    let gone = open("core-a");
+    let _ = gone.note_now(&t3(200, None));
+    assert_eq!(gone.lost_agent("t3"), None);
+    std::fs::remove_dir_all(root)?;
+    Ok(())
+}

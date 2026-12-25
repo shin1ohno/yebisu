@@ -58,6 +58,8 @@ pub(crate) enum OverflowItem {
     FitTab,
     /// Whether this host's tabs keep the computer's size until a key.
     KeepSize,
+    /// Types the command that resumes the agent the host's restart ended.
+    Resume,
 }
 
 impl OverflowItem {
@@ -85,6 +87,7 @@ impl OverflowItem {
             Self::PaneMap => "Show all panes",
             Self::FitTab => "Fit to iPad",
             Self::KeepSize => "Keep the computer's size",
+            Self::Resume => super::herdr2_frame::resume::LABEL,
         }
     }
 }
@@ -117,6 +120,7 @@ impl OverflowItem {
             Self::PaneMap => crate::qa_ax::mark(ids::MENU_PANE_MAP, label),
             Self::FitTab => crate::qa_ax::mark(ids::MENU_FIT_TAB, label),
             Self::KeepSize => crate::qa_ax::mark(ids::MENU_KEEP_SIZE, label),
+            Self::Resume => crate::qa_ax::mark(ids::MENU_RESUME, label),
         }
     }
 }
@@ -255,6 +259,7 @@ impl Smoke {
         let entries = menu_entries_for_frame(&state, compact_top.is_some());
         let own = |item| entry(item, state.connected, NOT_CONNECTED);
         let fit = (herdr2 && self.terminal.live.watching).then(|| own(OverflowItem::FitTab));
+        let resume = (self.resume_line().is_some()).then(|| own(OverflowItem::Resume));
         // Rarely used, so it moves no other row.
         let keep = herdr2.then(|| own(OverflowItem::KeepSize));
         // Beside Next pane, with the other pane controls.
@@ -264,7 +269,7 @@ impl Smoke {
             .map_or(0, |next| next + 1);
         let mut entries = entries;
         entries.insert(at, map);
-        let entries = fit.into_iter().chain(entries).chain(keep);
+        let entries = resume.into_iter().chain(fit).chain(entries).chain(keep);
         for mut menu_entry in entries {
             let item = menu_entry.item;
             if item == OverflowItem::CommandPalette {
@@ -512,6 +517,7 @@ impl Smoke {
                 self.set_keeps_computer_size(!self.keeps_computer_size(), cx);
                 Ok(())
             }
+            OverflowItem::Resume => self.type_resume_line(),
         };
         if let Err(e) = result {
             self.terminal.live.status = e.to_string();

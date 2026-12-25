@@ -219,7 +219,7 @@ impl Active {
             let closing = panes.zip(&saved.ids).position(|((screen, viewer), id)| {
                 screen.ended
                     && !screen.absent
-                    && viewer.may_close(id.as_str(), screen.exit_code, statuses, now)
+                    && viewer.may_close(id.as_str(), screen.exit_code(), statuses, now)
             });
             let Some(index) = closing else {
                 break;
@@ -416,7 +416,8 @@ impl Active {
     pub(super) fn over(&self, saved: &Saved) -> bool {
         !self.screens.is_empty()
             && self.screens.iter().zip(&saved.ids).all(|(screen, id)| {
-                let confirmed = other_machine(id.as_str()).is_none() || screen.exit_code.is_some();
+                let confirmed =
+                    other_machine(id.as_str()).is_none() || screen.exit_code().is_some();
                 screen.ended && !screen.absent && confirmed
             })
     }

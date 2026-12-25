@@ -566,6 +566,52 @@ pub(super) fn forget_host(root: Option<&Path>, host: &str) -> crate::Result<()> 
     Ok(())
 }
 
+/// The host's remembered agents (`status/resume.rs`), by core id. The name
+/// has the host's prefix, so `forget_host` removes it, and is no session's:
+/// those are hex digits.
+fn agents_stem(host: &str) -> String {
+    format!("{}agents", prefix(host))
+}
+
+/// `null` when nothing was saved.
+pub(super) fn load_agents(root: Option<&Path>, host: &str) -> crate::Result<serde_json::Value> {
+    let Some(root) = root else {
+        return Ok(serde_json::Value::Null);
+    };
+    let mut bytes = Vec::new();
+    match std::fs::File::open(root.join(format!("{}.json", agents_stem(host)))) {
+        Ok(file) => file
+            .take((MAX_STATE_BYTES + 1) as u64)
+            .read_to_end(&mut bytes)?,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(serde_json::Value::Null);
+        }
+        Err(error) => return Err(error.into()),
+    };
+    serde_json::from_slice(&bytes).map_err(|_| crate::Error::CoreState)
+}
+
+/// Replaces what is remembered for `core` and keeps the host's other cores.
+pub(super) fn save_agents(
+    root: Option<&Path>,
+    host: &str,
+    core: &str,
+    value: serde_json::Value,
+) -> crate::Result<()> {
+    let Some(root) = root else {
+        return Ok(());
+    };
+    let _storage = LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut all = load_agents(Some(root), host).unwrap_or_default();
+    if !all.is_object() {
+        all = serde_json::json!({});
+    }
+    all[core] = value;
+    write_value(root, &agents_stem(host), &all)
+}
+
 fn save_value(
     root: Option<&Path>,
     host: &str,
@@ -575,11 +621,15 @@ fn save_value(
     let Some(root) = root else {
         return Ok(());
     };
-    let bytes = serde_json::to_vec(&value).map_err(|_| crate::Error::CoreState)?;
+    write_value(root, &stem(host, session), &value)
+}
+
+/// Writes `<stem>.json` in `root`.
+fn write_value(root: &Path, stem: &str, value: &serde_json::Value) -> crate::Result<()> {
+    let bytes = serde_json::to_vec(value).map_err(|_| crate::Error::CoreState)?;
     if bytes.len() > MAX_STATE_BYTES {
         return Err(crate::Error::CoreState);
     }
-    let stem = stem(host, session);
     let (name, pending) = (format!("{stem}.json"), format!("{stem}.pending"));
     Ok(crate::persist::write_atomic(root, &name, &pending, &bytes)?)
 }

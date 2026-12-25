@@ -106,6 +106,7 @@ enum QAIds {
     static let menuFitTab = "qa.menu.fit-tab"
     static let menuKeepSize = "qa.menu.keep-size"
     static let fitTab = "qa.terminal.fit-tab"
+    static let menuResume = "qa.menu.resume"
     static let paneCloseConfirm = "qa.pane.close.confirm"
     static let paneCloseCancel = "qa.pane.close.cancel"
     static let resizeRight = "qa.resize.right"

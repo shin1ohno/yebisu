@@ -573,6 +573,8 @@ impl Session {
                     // (stopped, joined within status::JOIN_BOUND) when the
                     // worker returns.
                     let listed = mailbox.clone();
+                    let core_id = &backend.core().hello().core.id;
+                    mailbox.remember(root.clone(), &target.host, core_id);
                     let _statuses = poll
                         .start(&backend, mailbox, shared.clone(), stopped.clone())
                         // The sidebar loses its statuses, not the session.

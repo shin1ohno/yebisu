@@ -55,6 +55,20 @@ pub(crate) fn given_name(terminal: &Terminal) -> Option<String> {
     .find(|name| !name.is_empty())
 }
 
+/// The known agent in the live `terminal`, by its program or by its report,
+/// and its command line.
+pub(crate) fn running(terminal: &Terminal) -> Option<(AgentIcon, Vec<String>)> {
+    if terminal.state == TerminalState::Finished || shell_is_back(terminal) {
+        return None;
+    }
+    let reported = || Some(terminal.status.as_ref()?.app.clone());
+    let app = known(terminal).or_else(reported)?;
+    let agent = AgentIcon::from_app(Some(&app));
+    AgentIcon::ALL_KNOWN
+        .contains(&agent)
+        .then(|| (agent, command(terminal)))
+}
+
 /// The known agent that runs in `terminal` now, by the word it would report.
 fn known(terminal: &Terminal) -> Option<String> {
     let process = terminal.foreground.as_ref().map(|fg| fg.name.as_str());

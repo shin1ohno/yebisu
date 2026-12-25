@@ -44,6 +44,11 @@ impl Session {
             .map(|backend| backend.core().hello().core.id.clone())
     }
 
+    /// The agent that ended with its host in this session's `address`.
+    pub(crate) fn lost_agent(&self, address: &str) -> Option<super::status::resume::Agent> {
+        self.statuses.lost_agent(address)
+    }
+
     /// The pinned terminals of `session`: this session's from its own list,
     /// another's from the discovery poll.
     pub(crate) fn shared_pins(&self, session: &str) -> Pinned {

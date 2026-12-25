@@ -16,6 +16,7 @@ pub(crate) mod names;
 mod new_space;
 pub(crate) mod panes;
 mod removed;
+pub(crate) mod resume;
 pub(crate) mod session;
 pub(crate) mod sidebar;
 

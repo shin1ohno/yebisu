@@ -118,6 +118,22 @@ impl State {
         tag
     }
 
+    /// Whether the notification `tag` of `topic` tells of other agents too.
+    pub(super) fn tells_of_others(&self, tag: &str, topic: Topic, herdr: HerdrKind) -> bool {
+        let shown = |join: &Join| {
+            join.tag.as_deref() == Some(tag)
+                || self.toast.as_ref().is_some_and(|toast| toast.tag == tag)
+        };
+        self.joins.iter().any(|join| {
+            join.topic == topic && join.herdr == herdr && join.who.len() > 1 && shown(join)
+        })
+    }
+
+    /// Drops the notifications `tags` that the system has not been given.
+    pub(super) fn unsend(&mut self, tags: &[String]) {
+        self.outbox.retain(|post| !tags.contains(&post.tag));
+    }
+
     fn queue(&mut self, post: Post) {
         if self.outbox.len() >= notifications::LIMIT {
             self.outbox.pop_front();
