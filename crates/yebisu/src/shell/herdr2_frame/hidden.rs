@@ -6,10 +6,11 @@
 //!
 //! An agent in a hidden space stays in AGENTS while its host is connected: it
 //! may need the user.
-use super::session::offline_target;
+use super::session::{offline_target, split_space_identity};
 use crate::{
     Error, Result,
     app::Smoke,
+    core::UNPLACED,
     shell::{
         HerdrKind,
         host_menus::{HostMenuItem, MenuEntry, MenuItemId, SpaceMenuItem},
@@ -189,9 +190,10 @@ impl Smoke {
     }
 
     /// `space` is a row kept from a Herdr 2 link that is gone. Not the demo's:
-    /// nothing of it is saved, and it is always in reach.
+    /// nothing of it is saved, and it is always in reach. Nor "Not in a
+    /// space": hidden, it would hide every terminal that ever has none.
     fn space_hideable(&self, host: &str, space: &str) -> bool {
-        if crate::shell::demo::is(host) {
+        if crate::shell::demo::is(host) || split_space_identity(space).1 == Some(UNPLACED) {
             return false;
         }
         self.terminal_for(host, HerdrKind::Herdr2)
