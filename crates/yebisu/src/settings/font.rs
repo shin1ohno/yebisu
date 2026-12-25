@@ -19,10 +19,11 @@ const FEATURES_MAX: usize = 16;
 /// The face in the app bundle: terminal text and every Nerd Font icon.
 pub(crate) const BUNDLED: &str = "SauceCodePro Nerd Font Mono";
 
-/// Names after the first in a `terminal_font_family` list.
+/// Most names in `terminal_font_fallbacks`.
 const MAX_FALLBACKS: usize = 7;
 /// How far the rows may close up or spread, times the usual line height.
 pub(crate) const LINE_HEIGHTS: std::ops::RangeInclusive<f32> = 0.8..=2.0;
+const FALLBACKS: &str = "terminal_font_fallbacks";
 const LINE_HEIGHT: &str = "terminal_line_height";
 const CJK: &str = "terminal_cjk_font_family";
 
@@ -30,8 +31,7 @@ const CJK: &str = "terminal_cjk_font_family";
 pub(crate) struct TerminalFont {
     pub size: Option<f32>,
     pub family: String,
-    /// The other names of a `terminal_font_family` list, tried in order for
-    /// a character the first has none for.
+    /// More names, tried in order for a character `family` has none for.
     pub fallbacks: Vec<String>,
     /// The family Chinese, Japanese and Korean text falls to; the system
     /// picks one without it.
@@ -187,17 +187,22 @@ impl TerminalFont {
             font.family = names.next().unwrap_or_default();
             font.fallbacks = names.collect();
         }
-        if let Some(family) = present(CJK) {
-            let name = family
-                .as_str()
-                .ok_or_else(|| Error::Settings("invalid terminal CJK font family".into()))?;
-            font.cjk = Some(name.into());
+        // Keys a build before them ignores, and which in turn never fail the
+        // file: a value this build cannot use leaves the default.
+        if let Some(names) = present(FALLBACKS).and_then(families)
+            && names.len() <= MAX_FALLBACKS
+            && names.iter().all(|name| valid_family(name))
+        {
+            font.fallbacks = names;
         }
-        if let Some(height) = present(LINE_HEIGHT) {
-            font.line_height = height
-                .as_f64()
-                .ok_or_else(|| Error::Settings("invalid terminal line height".into()))?
-                as f32;
+        font.cjk = present(CJK)
+            .and_then(Value::as_str)
+            .filter(|name| valid_family(name))
+            .map(str::to_owned);
+        if let Some(height) = present(LINE_HEIGHT).and_then(Value::as_f64)
+            && LINE_HEIGHTS.contains(&(height as f32))
+        {
+            font.line_height = height as f32;
         }
         if let Some(weight) = value.get(WEIGHT) {
             font.weight = whole(weight).ok_or_else(|| invalid(WEIGHT))?;
@@ -229,19 +234,19 @@ impl TerminalFont {
     /// two keys older builds always wrote.
     pub(super) fn save(&self, document: &mut Map<String, Value>) {
         document.insert("terminal_font_size".into(), Value::from(self.size));
-        let family = if self.fallbacks.is_empty() {
-            Value::from(self.family.as_str())
-        } else {
-            std::iter::once(&self.family)
-                .chain(&self.fallbacks)
-                .map(String::as_str)
-                .collect()
-        };
-        document.insert("terminal_font_family".into(), family);
+        // One name, always: older builds refuse the file for anything else.
+        document.insert(
+            "terminal_font_family".into(),
+            Value::from(self.family.as_str()),
+        );
         let default = Self::default();
         // Two decimals: 0.9, not the 0.8999999761581421 an f32 widens to.
         let height = (f64::from(self.line_height) * 100.).round() / 100.;
         for (key, value) in [
+            (
+                FALLBACKS,
+                (!self.fallbacks.is_empty()).then(|| self.fallbacks.clone().into()),
+            ),
             (CJK, self.cjk.as_deref().map(Value::from)),
             (LINE_HEIGHT, (height != 1.).then(|| height.into())),
             (

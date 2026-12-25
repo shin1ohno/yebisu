@@ -62,8 +62,8 @@ fn issue_694_cjk_text_takes_the_family_the_person_chose() {
     assert_eq!(fallbacks(&bundled), ["Hiragino Sans"]);
     assert_eq!(TerminalFont::default().face().fallbacks, None);
     for bad in [serde_json::json!("x".repeat(200)), serde_json::json!(["a"])] {
-        let refused = error(from(serde_json::json!({"terminal_cjk_font_family": bad})));
-        assert!(refused.contains("CJK font family"), "{refused}");
+        let font = from(serde_json::json!({"terminal_cjk_font_family": bad}));
+        assert_eq!(font.unwrap_or_else(|e| panic!("{e}")).cjk, None);
     }
 }
 
@@ -83,9 +83,55 @@ fn issue_66_the_line_height_follows_its_setting() {
         serde_json::json!(0.79),
         serde_json::json!("1"),
     ] {
-        let refused = error(from(serde_json::json!({"terminal_line_height": bad})));
-        assert!(refused.contains("terminal line height"), "{refused}");
+        assert_eq!(
+            metrics(serde_json::json!({"terminal_line_height": bad})),
+            (14., 20.)
+        );
     }
+}
+
+/// The owner moves between builds: one that knows a single family, as 2c5fd08,
+/// refuses the whole file when `terminal_font_family` is no string.
+#[test]
+fn issue_937_an_older_build_still_reads_the_file() {
+    let root = directory("look-older");
+    let file = root.join("yebisu-settings.json");
+    let stored = Values {
+        font: TerminalFont {
+            family: "Menlo".into(),
+            fallbacks: vec!["Sarasa Mono SC".into(), "Iosevka".into()],
+            ..TerminalFont::default()
+        },
+        ..Values::default()
+    };
+    store::save(&root, &stored).unwrap_or_else(|e| panic!("{e}"));
+    let read = || {
+        let bytes = fs::read(&file).unwrap_or_else(|e| panic!("{e}"));
+        serde_json::from_slice::<serde_json::Value>(&bytes).unwrap_or_else(|e| panic!("{e}"))
+    };
+    assert_eq!(read()["terminal_font_family"], "Menlo");
+    let load = || store::load(&root).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(load(), stored);
+    // A list written by hand is read, and saved in the form both builds know.
+    let mut listed = read();
+    listed["terminal_font_family"] = serde_json::json!(["Menlo", "Sarasa Mono SC", "Iosevka"]);
+    fs::write(&file, listed.to_string()).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(load(), stored);
+    store::save(&root, &load()).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(read()["terminal_font_family"], "Menlo");
+    // Values of a later build that this one cannot use keep their defaults
+    // and leave the rest of the file alone.
+    let mut later = read();
+    later["terminal_font_fallbacks"] = "auto".into();
+    later["terminal_line_height"] = "auto".into();
+    later["terminal_cjk_font_family"] = serde_json::json!(["a"]);
+    fs::write(&file, later.to_string()).unwrap_or_else(|e| panic!("{e}"));
+    let loaded = load().font;
+    assert_eq!(
+        (loaded.family.as_str(), loaded.line_height, loaded.cjk),
+        ("Menlo", 1., None)
+    );
+    fs::remove_dir_all(root).unwrap_or_else(|e| panic!("{e}"));
 }
 
 /// Every key comes back as it was stored, a choice made before the file was
@@ -133,6 +179,7 @@ fn the_looks_survive_a_restart_and_an_early_edit() {
     assert_eq!(load(), Values::default());
     let document = read();
     for key in [
+        "terminal_font_fallbacks",
         "terminal_cjk_font_family",
         "terminal_line_height",
         "cursor_style",
