@@ -287,8 +287,12 @@ impl<M: Machine> Sim<M> {
                 self.ghost
                     .typed_with(What::Char(char), takes_accent(cursor), control);
                 if !self.latched && !self.uikit.responder {
-                    // Nobody can say what the key would have typed.
-                    self.ghost.loosen(ACCENT);
+                    if self.input.strict() {
+                        // The keyboard keeps it for the next letter.
+                        self.uikit.dead = true;
+                    } else {
+                        self.ghost.loosen(ACCENT);
+                    }
                 }
             }
             Key::Accent if !self.uikit.responder => {

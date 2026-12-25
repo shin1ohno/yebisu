@@ -22,7 +22,7 @@ use crate::{
     key::{Mods, Stroke},
     outbox::{Outbox, refuse},
     press::{Claim, Held},
-    syllable::ends_in_syllable,
+    syllable::{WORD, ends_in_syllable},
     world::{Arrival, Dest, FieldId, LayerId, Place, Quiet, Slot, World},
 };
 
@@ -174,6 +174,8 @@ pub struct Core<T> {
     pub(crate) left: Option<Place<T>>,
     /// The part of a Korean word that the program has.
     pub(crate) given: String,
+    /// The syllables of a word that are kept.
+    pub(crate) word: usize,
     /// The jamo UIKit took back and did not insert again yet.
     pub(crate) took: String,
     /// UIKit inserted a Korean syllable and can still take it back.
@@ -238,6 +240,7 @@ impl<T> Default for Core<T> {
             retell: false,
             syllable: false,
             given: String::new(),
+            word: WORD,
             took: String::new(),
             outbox: Outbox::default(),
             latch: Mods::NONE,
