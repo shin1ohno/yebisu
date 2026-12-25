@@ -79,18 +79,23 @@ fn waiting_for(app: &App, devices: &[Device], asking: &Device) -> Vec<Waiting> {
         names.collect::<Vec<_>>()
     };
     let others = devices.iter().filter(|one| one.device != asking.device);
+    // Every open app asks this again and again, and nearly always nobody waits. So
+    // that is looked at first, before any signature.
+    let waiting = others
+        .map(|one| (one, waits(one)))
+        .filter(|(_, hosts)| !hosts.is_empty());
     // One signature is for all hosts, so nobody is asked for a second one.
-    let unsigned = others.filter(|one| !one.is_endorsed(&app.hub.host(), asking));
-    let listed = unsigned.map(|one| Waiting {
+    let unsigned = waiting.filter(|(one, _)| !one.is_endorsed(&app.hub.host(), asking));
+    let listed = unsigned.map(|(one, hosts)| Waiting {
         device: one.device,
         name: one.name.clone(),
         kind: one.kind,
         keys: one.keys.clone(),
         seal: one.seal.clone(),
         paired_ms: one.paired_ms,
-        hosts: waits(one),
+        hosts,
     });
-    listed.filter(|one| !one.hosts.is_empty()).collect()
+    listed.collect()
 }
 
 #[derive(Deserialize)]
