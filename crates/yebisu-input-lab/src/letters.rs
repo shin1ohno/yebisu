@@ -149,9 +149,6 @@ impl<M: Machine> Machine for Letters<M> {
     fn key_up(&mut self, app: &App, key: &str) -> Vec<Out> {
         named(self.0.key_up(app, key))
     }
-    fn control_down(&mut self) {
-        self.0.control_down();
-    }
     fn drains(&mut self) -> bool {
         self.0.drains()
     }
@@ -163,9 +160,6 @@ impl<M: Machine> Machine for Letters<M> {
     }
     fn fill(&mut self, app: &App, of: Surface, field: u8, text: &str, selected: bool) -> bool {
         self.0.fill(app, of, field, text, selected)
-    }
-    fn forwarded_press(&mut self, repeat: bool) -> Vec<Out> {
-        named(self.0.forwarded_press(repeat))
     }
     fn ime_press(&mut self, app: &App, alt: bool) -> (bool, Vec<Out>) {
         let (first, outs) = self.0.ime_press(app, alt);

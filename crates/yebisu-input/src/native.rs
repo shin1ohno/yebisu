@@ -87,6 +87,11 @@ impl<T: Clone + PartialEq> Core<T> {
         }
         if !text.is_empty() {
             self.leave_accent(&mut out);
+        } else if !self.awaits_delete() && !self.front_composing() && self.deletes_accent() {
+            // UIKit does not know of it and took the character before it.
+            self.stale = true;
+            self.ask(&mut out);
+            return out;
         }
         self.busy = true;
         self.end_ended(&mut out);
@@ -105,7 +110,10 @@ impl<T: Clone + PartialEq> Core<T> {
         if !text.is_empty() && !again {
             self.coming.pop_front_if(|one| *one != Coming::Delete);
         }
-        self.syllable = ends_in_syllable(&text);
+        if !text.is_empty() {
+            // Behind a deletion UIKit still is in the word (F50).
+            self.syllable = ends_in_syllable(&text);
+        }
         if self.has_open_word() {
             self.edit_word(range, &text, &mut out);
         } else if self.is_marked() {
@@ -358,7 +366,7 @@ impl<T: Clone + PartialEq> Core<T> {
         self.ended = false;
         if self.has_open_word() {
             self.give_word(out);
-            self.edited();
+            self.stale = true;
         } else if self.is_marked() {
             let text = self.front_text().to_owned();
             self.commit(&text, out);
