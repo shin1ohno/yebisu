@@ -121,6 +121,28 @@ by the counters below and by the owner's session.
 | A8 | While text is marked, herdr-uikit gives every key but Command and Control chords to UIKit without asking the app | `key_routing.rs` |
 | A9 | A change of input source ends a composition as Return does, when Control is released (Korean: without a callback). Caps Lock changes nothing. Escape drops a Japanese or Pinyin composition and commits a Zhuyin one | F20, F47, F48 |
 
+## What the search leaves out
+
+"No fault" holds within these limits (`choices.rs`, `explore.rs`). An order
+outside them has not been tried.
+
+| | Left out | Why |
+|---|---|---|
+| L1 | More than two characters on their way to one place, more than two keys whose text is late, more than two keys down | The states grow too many. `fast` takes three and four of the first two, and does not close |
+| L2 | A second key that types nothing while the first has not arrived | The same. Two letters and one such key are searched |
+| L3 | More than two groups of events in one search | The same. Some faults need three: the prefix key, a composition and a popup |
+| L4 | A second switch, a popup or a change by another client before a switch is answered | `World` has one open request. The second switch is still to be modelled |
+| L5 | A touch, or anything else done by hand, while something is on the main queue or the app's block is to run | A touch gets a turn of its own (A4); key presses are searched there as `stall` and `burst` |
+| L6 | On a Mac, more from the host once the place changed with something on the main queue | More than that does not fit in one turn of the queue |
+| L7 | Typing on the software keyboard with a hardware key down, and on a Mac at all | A3; a Mac has none |
+| L8 | Option with a letter in a composition, or while text is late | What an input source makes of it is not recorded |
+| L9 | A plain quote with an input source that composes, and the accent key behind the prefix key | Not recorded |
+| L10 | The prefix key after a stall (`stall`, `burst`) | The letter is given to UIKit before the shortcuts have seen the prefix key: a known fault, which the fork would have to mend |
+| L11 | A key release that is lost with the keyboard still attached | The lab takes the app's count of keys that are down as right. A keyboard that goes away is searched |
+| L12 | UIKit committing a composition when it is told, on an iPad | Never seen there (F7). Searched on a Mac |
+| L13 | Escape, an arrow and a Control chord behind an open accent | They are lost today. The ignored test `every_key_arrives_behind_an_open_accent` shows it |
+| L14 | A repeat of a letter that UIKit types outside a composition, or of any key while text is late on an iPad | UIKit does not repeat it, and a repeat begins after 0.4 s (F37) |
+
 ## What a device reports
 
 Counts and static codes only, never a key or text: how often input was refused
