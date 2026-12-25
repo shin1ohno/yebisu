@@ -1,5 +1,10 @@
 use super::*;
-use crate::layout::{self, Insets, Rect, Size, TOAST_SIZE};
+use crate::{
+    layout::{self, Insets, Rect, Size, TOAST_SIZE},
+    mock_peer,
+    shell::key_band::tests::{set_insets, wait_for_terminal},
+};
+use gpui::{TestAppContext, size};
 
 /// The toast's rect as `notification_view` places it: right-aligned,
 /// `overlay_bottom` plus `toast_lift` above the window's bottom edge.
@@ -63,4 +68,43 @@ fn notification_toast_clears_status_bar() {
         toast_lift_points(1032.0, top, 0.0, Some((10.0, 340.0))),
         20.0 + STATUS_BAR_HEIGHT + RULE + TOAST_GAP
     );
+}
+
+/// The notice of a refused paste stays for seconds and takes the taps on it.
+/// In a narrow window the status bar, with Return, the arrows and Compose,
+/// stands above the key row.
+#[gpui::test]
+fn issue_810_a_notice_leaves_the_keys_of_every_layout_in_reach(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    let (client, _) = mock_peer::connect_recorded(1).unwrap_or_else(|error| panic!("{error}"));
+    view.update(cx, |app, _| {
+        app.select_host("toast-peer");
+        let generation = app.terminal.link.reset();
+        app.terminal.link.install(generation, Ok(client));
+        app.terminal.open = true;
+    });
+    for (width, height, keyboard) in [
+        (1376., 1032., 0.),
+        (1376., 1032., 498.),
+        (820., 1180., 0.),
+        (320., 1180., 0.),
+        (320., 1180., 320.),
+    ] {
+        cx.simulate_resize(size(px(width), px(height)));
+        set_insets(&view, cx, keyboard, false);
+        wait_for_terminal(&view, cx);
+        view.update(cx, |app, cx| app.refuse_paste("Not pasted", cx));
+        cx.run_until_parked();
+        let case = format!("{width} x {height}, keyboard {keyboard}");
+        let [Some(notice), Some(terminal)] =
+            ["paste-notice", "shell-terminal"].map(|name| cx.debug_bounds(name))
+        else {
+            panic!("{case}: not drawn");
+        };
+        assert!(
+            notice.bottom() <= terminal.bottom(),
+            "{case}: {notice:?} below {terminal:?}"
+        );
+        assert!(notice.top() >= terminal.top(), "{case}: {notice:?}");
+    }
 }

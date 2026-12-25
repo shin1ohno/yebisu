@@ -81,6 +81,7 @@ fn issue_590_keys_choose_and_open_a_link_on_the_screen(cx: &mut TestAppContext) 
     let link = |url: &str, label: Option<&str>| ScreenLink {
         url: url.into(),
         label: label.map(str::to_owned),
+        machine: None,
     };
     assert_eq!(
         links,
