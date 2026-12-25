@@ -225,6 +225,13 @@ impl<M: Machine> Sim<M> {
         if !waits && !matches!(key, Key::Open(_) | Key::Paste | Key::Accent) {
             self.typed_nowhere(cursor);
         }
+        let accepts = chord && key != Key::Interrupt && !(app_marked && key == Key::Control);
+        for char in left.chars().filter(|_| accepts) {
+            // It ended the composition before it.
+            if !self.uikit.ended.contains(char) {
+                self.uikit.ended.push(char);
+            }
+        }
         // The input source's keys do not use the latch up.
         self.latched &= app_marked && !chord;
         // herdr-uikit's routing (key_routing.rs).
@@ -247,7 +254,8 @@ impl<M: Machine> Sim<M> {
             key,
             char,
             route,
-            spot: cursor.filter(|_| !chorded),
+            // For a surface that is still to open it does not repeat.
+            spot: cursor.filter(|_| !chorded && cursor == self.app.cursor()),
             control,
             accented,
         });
@@ -272,7 +280,9 @@ impl<M: Machine> Sim<M> {
             route = Route::App;
             self.uikit.queue.push_back(Job::Chord(key));
         } else if !uikit_first {
+            let shown = self.shown();
             let (answer, asks) = self.input.key_down(&self.app, &stroke, false);
+            self.took_whole(&shown);
             if answer == Answer::Taken {
                 route = Route::App;
             }
@@ -422,6 +432,7 @@ impl<M: Machine> Sim<M> {
             let control = std::mem::take(&mut self.latched);
             self.expect_delete(cursor, control);
         }
+        let shown = self.shown();
         let out = match job {
             Job::Marker => {
                 self.block(events, faults);
@@ -561,6 +572,7 @@ impl<M: Machine> Sim<M> {
             }
             Job::Delete | Job::Again | Job::Tapped | Job::Declined => self.delete_before_caret(job),
         };
+        self.took_whole(&shown);
         self.take(out, events, faults);
     }
 

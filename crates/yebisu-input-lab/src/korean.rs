@@ -4,7 +4,8 @@
 use yebisu_input::Answer;
 
 use crate::{
-    ghost::Fault,
+    app::Spot,
+    ghost::{Fault, What},
     letters::{but_last, syllable},
     machine::{Machine, Out},
     sim::{Event, Sim, stroke},
@@ -36,6 +37,7 @@ impl<M: Machine> Sim<M> {
         events: &mut Vec<Event>,
         faults: &mut Vec<Fault>,
     ) {
+        self.uikit.word_spot = self.ghost.spot_of(char).or(self.uikit.word_spot);
         let mut text = std::mem::take(&mut self.uikit.open);
         if text.chars().count() < SYLLABLE && !text.is_empty() {
             let old = syllable(&text);
@@ -73,12 +75,26 @@ impl<M: Machine> Sim<M> {
             self.take(out, events, faults);
             text = self.uikit.word.pop().unwrap_or_default();
         } else {
+            self.typed_again(&text);
             self.rewrite(&old, &syllable(&text), events, faults);
         }
         if text.is_empty() {
             self.uikit.forget_word();
         }
         self.uikit.open = text;
+    }
+
+    /// The program can have the syllable already. Then the Delete takes it
+    /// there, and what is left of it is typed again (F50).
+    fn typed_again(&mut self, left: &str) {
+        let spot = self.uikit.word_spot;
+        if matches!(spot, Some(Spot::Terminal(term)) if self.app.alive(term)) {
+            for char in left.chars() {
+                if self.ghost.has_arrived(char, spot) {
+                    self.ghost.typed(What::Char(char), spot);
+                }
+            }
+        }
     }
 
     /// The text before the caret as the app shows it.

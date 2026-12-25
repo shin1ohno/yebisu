@@ -5,7 +5,7 @@ use yebisu_input::{Item, Mods, Stroke};
 
 use crate::{
     app::{App, Link, Name, Open, Spot, Surface},
-    ghost::{FILLED, Fault, Ghost, State, Way, What, opens},
+    ghost::{FILLED, Fault, Ghost, State, Way, What},
     letters::{Letters, marked},
     machine::{Did, Machine, Out, Replaced},
     step::{Key, Reset, Source, Step},
@@ -134,9 +134,7 @@ impl<M: Machine> Sim<M> {
             self.uikit.overdue = self.uikit.tell || self.untold();
         }
         self.observe(&mut events, &mut faults);
-        let shown = self.shown();
         self.act(step, &mut events, &mut faults);
-        self.took_whole(&shown);
         if self.uikit.queue.is_empty() {
             self.ghost.tokens.retain(|token| {
                 let key = matches!(token.what, What::Key(_));
@@ -197,11 +195,8 @@ impl<M: Machine> Sim<M> {
                 self.ghost.loosen(&self.uikit.holds());
             }
         }
-        let comes = |spot| opens(&self.ghost.due, spot);
         for down in &mut self.uikit.down {
-            if !down.spot.is_some_and(comes) {
-                down.spot = cursor.filter(|_| stays(down.spot));
-            }
+            down.spot = cursor.filter(|_| stays(down.spot));
         }
         let fields = self.fields();
         let mut held = self.input.holds();
@@ -227,6 +222,11 @@ impl<M: Machine> Sim<M> {
             dead: self.uikit.dead,
         };
         self.ghost.check(&self.app, &fields, way, &mut faults);
+        // A letter that is there, or gone, says nothing about the next one.
+        let ghost = &self.ghost;
+        self.uikit
+            .ended
+            .retain(|char| ghost.spot_of(char).is_some());
         faults.sort();
         faults.dedup();
         events.extend(faults.into_iter().map(Event::Fault));

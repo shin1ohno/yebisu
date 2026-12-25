@@ -16,7 +16,9 @@ impl<M: Machine> Sim<M> {
             did = Quiet::Delivered;
             self.tell(events, faults);
         }
+        let shown = self.shown();
         let out = self.input.quiet(&self.app, did);
+        self.took_whole(&shown);
         self.take(out, events, faults);
         if self.input.tells() {
             self.tell(events, faults);

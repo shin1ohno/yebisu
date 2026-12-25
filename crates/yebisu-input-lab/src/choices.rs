@@ -87,6 +87,11 @@ impl<M: Machine> Sim<M> {
                 step => !step.is_by_hand(),
             });
         }
+        if self.ghost.due.iter().any(|due| due.excused) {
+            // A shortcut that waits may act or not, since its place was left:
+            // nobody can say what a key behind it is for.
+            steps.retain(|step| !matches!(step, Step::Press(_)));
+        }
         if self.uikit.told_early {
             // What the host says comes over the main queue as well, behind
             // the block.

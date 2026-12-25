@@ -95,6 +95,14 @@ pub struct Token {
     pub undone: Undone,
 }
 
+impl Token {
+    /// The place in the order of a Delete that is to arrive only if the letter
+    /// it took does.
+    fn is_a_place(&self) -> bool {
+        matches!(self.what, What::Key(_)) && self.undone == Undone::With
+    }
+}
+
 /// Whether a Delete took a character back before it arrived.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Undone {
@@ -186,7 +194,7 @@ pub fn name(key: &str) -> &'static str {
 }
 
 /// A shortcut that waits is to open the surface of `spot`.
-pub fn opens(due: &[Due], spot: Spot) -> bool {
+fn opens(due: &[Due], spot: Spot) -> bool {
     let Spot::Field(surface, _) = spot else {
         return false;
     };
@@ -365,7 +373,8 @@ impl Ghost {
     /// may go to the cursor, and it may not.
     pub fn excuse(&mut self, char: char, spot: Option<Spot>) {
         for token in &mut self.tokens {
-            if token.what == What::Char(char) && token.state == State::Void && spot.is_some() {
+            let nowhere = token.state == State::Void && token.spot.is_none();
+            if token.what == What::Char(char) && nowhere && spot.is_some() {
                 token.spot = spot;
                 token.state = State::Loose;
             }
@@ -439,6 +448,33 @@ impl Ghost {
                 };
             }
         }
+        self.typed(What::Key("backspace"), spot);
+        if let Some(delete) = self.tokens.last_mut() {
+            delete.state = State::Void;
+            delete.undone = Undone::With;
+        }
+    }
+
+    /// A letter went out that a Delete took back: so has the Delete to, in the
+    /// place it has in the order.
+    fn sends_its_delete(&mut self, spot: Option<Spot>) {
+        let waits = |token: &&mut Token| token.is_a_place() && token.spot == spot;
+        if let Some(delete) = self.tokens.iter_mut().find(waits) {
+            delete.state = State::Open;
+            delete.undone = Undone::No;
+        }
+    }
+
+    /// Where the letter `char` was typed that is not lost sight of yet.
+    pub fn spot_of(&self, char: char) -> Option<Spot> {
+        let mut tokens = self.tokens.iter().rev();
+        tokens.find(|token| token.what == What::Char(char))?.spot
+    }
+
+    /// Nothing typed at `spot` as `char` is on its way.
+    pub fn has_arrived(&self, char: char, spot: Option<Spot>) -> bool {
+        let there = |token: &Token| token.what == What::Char(char) && token.spot == spot;
+        !self.tokens.iter().any(there)
     }
 
     /// The input source took `text` out of its composition. In a field the
@@ -521,19 +557,7 @@ impl Ghost {
                 faults.push(Fault::Raw);
             }
             if token.undone == Undone::Last {
-                // The letter went out all the same: so has its Delete to.
-                let what = What::Key("backspace");
-                self.tokens.insert(
-                    at,
-                    Token {
-                        what,
-                        state: State::Open,
-                        control: false,
-                        undone: Undone::No,
-                        release: self.asks,
-                        ..token
-                    },
-                );
+                self.sends_its_delete(token.spot);
             }
             return token.release;
         }
@@ -635,7 +659,7 @@ impl Ghost {
                 token.state = State::Void;
             }
         }
-        self.said = false;
+        let said = std::mem::take(&mut self.said);
         for ((surface, field), text) in fields {
             self.check_field(Spot::Field(*surface, *field), text, way, faults);
         }
@@ -644,9 +668,16 @@ impl Ghost {
                 faults.push(Fault::Raw);
             }
         }
+        let taken: Vec<_> = self
+            .tokens
+            .iter()
+            .filter(|token| token.undone == Undone::Last && token.state != State::Void)
+            .map(|token| token.spot)
+            .collect();
         let mut kept = Vec::new();
         for token in std::mem::take(&mut self.tokens) {
             let keep = match (token.what, token.state) {
+                _ if token.is_a_place() => taken.contains(&token.spot),
                 // Keys and pastes are either sent or in the input code; the
                 // settled probe finds one that never comes.
                 (What::PasteKey, _) => true,
@@ -658,7 +689,9 @@ impl Ghost {
                 }
                 (What::Char(char), State::Open) => {
                     let held = way.held.contains(char) || (char == PASTED && !way.quiet);
-                    if !held {
+                    // The surface it was typed for does not open any more.
+                    let ahead = token.spot.is_some_and(|spot| !app.exists(spot));
+                    if !held && !(ahead && said) {
                         faults.push(Fault::Lost);
                     }
                     held
