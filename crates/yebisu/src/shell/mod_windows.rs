@@ -216,7 +216,7 @@ impl ModWindows {
             let mut open = at.map_or_else(
                 || Open {
                     key: key.clone(),
-                    name: mod_label(scene.source.name(), copy),
+                    name: String::new(),
                     window: window.clone(),
                     state: ModViewState::default(),
                     refused: false,
@@ -225,6 +225,7 @@ impl ModWindows {
             );
             open.state.install(Ok((*window.view).clone()));
             open.window = window.clone();
+            open.name = mod_label(scene.source.name(), copy);
             let at = at.unwrap_or(self.open.len());
             self.open.insert(at, open);
         }
@@ -388,103 +389,20 @@ fn draw(
     front_layers: crate::front_layer::FrontLayers,
     cx: &mut Context<Smoke>,
 ) -> AnyElement {
-    let id = open.key.1.clone();
-    let selector = move |part: &str| {
-        let name = format!("mod-window-{id}{part}");
-        move || name
-    };
     let focus = open.state.focus_handle(cx);
     let (weak, key) = (cx.entity().downgrade(), open.key.clone());
     let route: mod_view::Route = Rc::new(move |hit, window, cx| {
         // The view may be gone; nothing to route then.
         let _ = weak.update(cx, |this, cx| this.mod_window_hit(&key, hit, window, cx));
     });
-    let spoken = open.spoken();
-    let key = open.key.clone();
-    let close = div()
-        .id("mod-window-close")
-        .debug_selector(selector("-close"))
-        .role(Role::Button)
-        .aria_label(format!("Close {spoken}"))
-        .flex_none()
-        .h_full()
-        .px(px(metric::INSET))
-        .flex()
-        .items_center()
-        .text_color(rgb(color::MUTED))
-        .child("Close")
-        .on_click(cx.listener(move |this, _, _, cx| {
-            this.shell.mod_windows.close(&key);
-            cx.stop_propagation();
-            cx.notify();
-        }));
-    let bar = div()
-        .id("mod-window-title")
-        .debug_selector(selector("-title"))
-        .role(Role::Group)
-        .aria_label(spoken.clone())
-        .flex_none()
-        .h(px(metric::TOUCH))
-        .w_full()
-        .flex()
-        .items_center()
-        .bg(rgb(color::RAISED))
-        .child(
-            grip(open.key.clone(), Grip::Title, rect, cx)
-                .flex_1()
-                .min_w_0()
-                .h_full()
-                .pl(px(metric::INSET))
-                .flex()
-                .items_center()
-                .gap(px(metric::INLINE_GAP))
-                // The title is the mod's own, so it only gets the room and
-                // the look that the name leaves.
-                .child(
-                    div()
-                        .debug_selector(selector("-mod"))
-                        .truncate()
-                        .text_points(text::NAME)
-                        .child(open.name.clone()),
-                )
-                .children(open.title().map(|title| {
-                    div()
-                        .debug_selector(selector("-words"))
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_points(text::SECONDARY)
-                        .text_color(rgb(color::MUTED))
-                        .child(title.to_owned())
-                })),
-        )
-        .child(close);
-    let corner = open.window.resizable.then(|| {
-        grip(open.key.clone(), Grip::Corner, rect, cx)
-            .debug_selector(selector("-corner"))
-            .role(Role::Button)
-            .aria_label(format!("Resize {spoken}"))
-            .absolute()
-            .right_0()
-            .bottom_0()
-            .size(px(CORNER))
-            .flex()
-            .items_end()
-            .justify_end()
-            .p(px(metric::TIGHT_GAP))
-            .child(
-                div()
-                    .size(px(metric::DOT))
-                    .border_r_2()
-                    .border_b_2()
-                    .border_color(rgb(color::MUTED)),
-            )
-    });
+    let bar = title_bar(open, rect, cx);
+    let corner = open.window.resizable;
+    let corner = corner.then(|| resize_corner(open, rect, cx));
     let frame = div()
         .id(gpui::ElementId::Name(
             format!("mod-window-{}-{}", open.key.0, open.key.1).into(),
         ))
-        .debug_selector(selector(""))
+        .debug_selector(selector(open, ""))
         .absolute()
         .left(px(rect.x))
         .top(px(rect.y))
@@ -510,6 +428,100 @@ fn draw(
         )
         .children(corner)
         .into_any_element()
+}
+
+/// The debug selector of a part of `open`'s window.
+fn selector(open: &Open, part: &str) -> impl FnOnce() -> String + use<> {
+    let name = format!("mod-window-{}{part}", open.key.1);
+    move || name
+}
+
+fn close_button(open: &Open, cx: &mut Context<Smoke>) -> Stateful<Div> {
+    let key = open.key.clone();
+    div()
+        .id("mod-window-close")
+        .debug_selector(selector(open, "-close"))
+        .role(Role::Button)
+        .aria_label(format!("Close {}", open.spoken()))
+        .flex_none()
+        .h_full()
+        .px(px(metric::INSET))
+        .flex()
+        .items_center()
+        .text_color(rgb(color::MUTED))
+        .child("Close")
+        .on_click(cx.listener(move |this, _, _, cx| {
+            this.shell.mod_windows.close(&key);
+            cx.stop_propagation();
+            cx.notify();
+        }))
+}
+
+/// The bar with the mod's name, its own title and Close.
+fn title_bar(open: &Open, rect: Rect, cx: &mut Context<Smoke>) -> Stateful<Div> {
+    div()
+        .id("mod-window-title")
+        .debug_selector(selector(open, "-title"))
+        .role(Role::Group)
+        .aria_label(open.spoken())
+        .flex_none()
+        .h(px(metric::TOUCH))
+        .w_full()
+        .flex()
+        .items_center()
+        .bg(rgb(color::RAISED))
+        .child(
+            grip(open.key.clone(), Grip::Title, rect, cx)
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .pl(px(metric::INSET))
+                .flex()
+                .items_center()
+                .gap(px(metric::INLINE_GAP))
+                // The title is the mod's own, so it only gets the room and
+                // the look that the name leaves.
+                .child(
+                    div()
+                        .debug_selector(selector(open, "-mod"))
+                        .truncate()
+                        .text_points(text::NAME)
+                        .child(open.name.clone()),
+                )
+                .children(open.title().map(|title| {
+                    div()
+                        .debug_selector(selector(open, "-words"))
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_points(text::SECONDARY)
+                        .text_color(rgb(color::MUTED))
+                        .child(title.to_owned())
+                })),
+        )
+        .child(close_button(open, cx))
+}
+
+fn resize_corner(open: &Open, rect: Rect, cx: &mut Context<Smoke>) -> Stateful<Div> {
+    grip(open.key.clone(), Grip::Corner, rect, cx)
+        .debug_selector(selector(open, "-corner"))
+        .role(Role::Button)
+        .aria_label(format!("Resize {}", open.spoken()))
+        .absolute()
+        .right_0()
+        .bottom_0()
+        .size(px(CORNER))
+        .flex()
+        .items_end()
+        .justify_end()
+        .p(px(metric::TIGHT_GAP))
+        .child(
+            div()
+                .size(px(metric::DOT))
+                .border_r_2()
+                .border_b_2()
+                .border_color(rgb(color::MUTED)),
+        )
 }
 
 /// A part of `key`'s window that moves or resizes it.

@@ -471,10 +471,12 @@ impl Smoke {
 /// What the app calls the copy `id` of a mod, everywhere.
 pub(super) fn mod_label(name: Option<&str>, id: &str) -> String {
     let label = plain_name(name.unwrap_or(id));
-    if label.trim().is_empty() {
+    let label = label.trim();
+    // The blank Braille pattern is a letter, and nothing is seen of it.
+    if label.chars().all(|c| c.is_whitespace() || c == '\u{2800}') {
         "Mod".into()
     } else {
-        label
+        label.to_owned()
     }
 }
 

@@ -14,6 +14,9 @@ use gpui::{
 use std::time::{Duration, Instant};
 use yebisu_mod_wire::{Argument, Component, Op};
 
+#[path = "mod_windows_tests/names.rs"]
+mod names;
+
 fn terminal(cx: &mut TestAppContext) -> (Entity<Smoke>, &mut VisualTestContext) {
     let (client, _) = mock_peer::connect_quiet().unwrap_or_else(|e| panic!("peer: {e}"));
     let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
