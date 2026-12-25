@@ -87,7 +87,9 @@ fn what_is_wrong_with_the_state_directory_or_the_port_is_said_in_one_line() {
     );
 
     let host = Host::new("role = \"satellite\"\n");
-    assert!(stderr(&host.run("serve")).contains("satellite"));
+    fs::write(host.state().join("link.json"), "{}").unwrap();
+    let complaint = stderr(&host.run("serve"));
+    assert!(complaint.contains("link.json"), "{complaint}");
 
     let host = Host::new(HERE);
     fs::set_permissions(host.state(), fs::Permissions::from_mode(0o755)).unwrap();
@@ -104,6 +106,28 @@ fn what_is_wrong_with_the_state_directory_or_the_port_is_said_in_one_line() {
         ["start", "stop"],
         "the record still ends well"
     );
+}
+
+/// Before it has joined a hub, a satellite runs, says so, and holds no agent up.
+#[test]
+fn a_satellite_without_a_hub_runs_and_says_so() {
+    let host = Host::new("role = \"satellite\"\nname = \"mini\"\n");
+    let running = host.serve();
+    let (status, well) = host.json("status");
+    assert_eq!(status["hub"], json!({ "state": "not_joined" }));
+    assert_eq!(status["push_key"], json!({ "state": "at_hub" }));
+    assert!(!well);
+    let text = String::from_utf8(host.run("status").stdout).unwrap();
+    assert!(
+        text.contains("yebisu-bell join") && !text.contains("push key"),
+        "{text}"
+    );
+    assert_eq!(host.json("devices").0, json!([]));
+    assert!(!host.run("ask-test").status.success());
+    running.signal("TERM");
+    let (took, well) = running.ended();
+    assert!(well && took < Duration::from_secs(4), "{took:?}");
+    assert_eq!(host.events(), ["start", "stop"]);
 }
 
 #[test]

@@ -218,3 +218,22 @@ fn the_key_shows_in_no_debug_output() {
         "{shown}"
     );
 }
+
+/// Only the hub sees who types, so a satellite lets it type only when asked to.
+#[test]
+fn a_hub_may_type_only_where_a_satellite_says_so() {
+    let temp = Temp::new();
+    let state = temp.state();
+    let satellite = "role = \"satellite\"\n";
+    assert!(!config(&state, satellite).unwrap().typing);
+    let typing = |text: &str| config(&state, &format!("{satellite}[link]\n{text}"));
+    assert!(typing("typing = true").unwrap().typing);
+    assert!(typing("").is_err() && typing("type = true").is_err());
+    let error = config(&state, "[link]\ntyping = true")
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("only a satellite"), "{error}");
+    let trial = "[trial]\napns_endpoint = \"http://127.0.0.1:1\"\ndial = \"127.0.0.1:2\"";
+    let dial = config(&state, trial).unwrap().trial.unwrap().dial;
+    assert_eq!(dial, Some("127.0.0.1:2".parse().unwrap()));
+}

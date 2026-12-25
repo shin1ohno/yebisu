@@ -109,7 +109,12 @@ impl Agent {
     }
 
     pub fn command(&self, state: &Path) -> Command {
-        let mut command = Hook::command(state);
+        self.command_of(&super::program(), state)
+    }
+
+    /// The hook of another build of the program.
+    pub fn command_of(&self, program: &Path, state: &Path) -> Command {
+        let mut command = Hook::command_of(program, state);
         command
             .env("CLAUDE_CONFIG_DIR", self.config.path())
             .env("CLAUDE_CODE_ENTRYPOINT", "cli")

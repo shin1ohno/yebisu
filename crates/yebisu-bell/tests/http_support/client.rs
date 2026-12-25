@@ -149,16 +149,20 @@ impl Client {
     }
 
     pub async fn connect(&self) -> io::Result<Connection> {
+        Ok(Connection {
+            stream: self.stream().await?,
+            left: Vec::new(),
+        })
+    }
+
+    /// A connection for something else than HTTP requests.
+    pub async fn stream(&self) -> io::Result<TlsStream<TcpStream>> {
         let tcp = TcpStream::connect(self.address).await?;
         tcp.set_nodelay(true)?;
         let name = ServerName::IpAddress(self.dialled.into());
-        let stream = TlsConnector::from(self.config.clone())
+        TlsConnector::from(self.config.clone())
             .connect(name, tcp)
-            .await?;
-        Ok(Connection {
-            stream,
-            left: Vec::new(),
-        })
+            .await
     }
 
     /// One request on a connection of its own.

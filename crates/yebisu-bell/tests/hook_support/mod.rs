@@ -120,7 +120,11 @@ pub struct Hook {
 
 impl Hook {
     pub fn command(state: &Path) -> Command {
-        let mut command = Command::new(program());
+        Self::command_of(&program(), state)
+    }
+
+    pub fn command_of(program: &Path, state: &Path) -> Command {
+        let mut command = Command::new(program);
         command
             .env_clear()
             .args(["hook", "claude", "--state"])
@@ -161,8 +165,12 @@ impl Hook {
     }
 
     /// Waits for the end, at most ten seconds.
-    pub fn finish(mut self) -> Left {
-        let end = Instant::now() + Duration::from_secs(10);
+    pub fn finish(self) -> Left {
+        self.finish_within(Duration::from_secs(10))
+    }
+
+    pub fn finish_within(mut self, limit: Duration) -> Left {
+        let end = Instant::now() + limit;
         let mut stdout = self.child.stdout.take();
         let mut stderr = self.child.stderr.take();
         // Read beside it: a long answer does not fit into the pipe.

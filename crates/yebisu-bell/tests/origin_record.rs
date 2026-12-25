@@ -18,8 +18,9 @@ use yebisu_bell::{
 };
 use yebisu_bell_core::{
     desk::{Closed, Outcome},
-    id::{DeviceId, Digest, Epoch, QuestionId, RequestId},
+    id::{DeviceId, Digest, Epoch, HostId, QuestionId, RequestId},
     record::{EndedBy, Event, Handed},
+    trust::Level,
 };
 
 /// The first moment of January 2027.
@@ -493,4 +494,96 @@ async fn a_damaged_hash_does_not_stop_the_next_start() {
     drop(record);
     let (_, recovered) = reopen(&temp, &clock, 3);
     assert!(recovered.closing.is_empty());
+}
+
+/// A hub's record has copies of its satellites' lines. The start of the hub does
+/// not end their questions, however old the line is that says whose record it is.
+#[tokio::test]
+async fn a_hub_does_not_end_the_questions_of_its_satellites() {
+    let temp = Temp::new();
+    let clock = FakeClock::at(WALL);
+    let (record, _) = open(&temp, &clock, 1);
+    let of = |host: HostId, seed| match wait(seed) {
+        Event::Wait {
+            question,
+            agent,
+            source,
+            kind,
+            answerable,
+            seen_ms,
+            expires_ms,
+            held_ms,
+            ..
+        } => Event::Wait {
+            question,
+            host,
+            agent,
+            source,
+            kind,
+            answerable,
+            seen_ms,
+            expires_ms,
+            held_ms,
+        },
+        other => other,
+    };
+    let (here, there) = (HostId::from_bytes([1; 32]), HostId::from_bytes([2; 32]));
+    let start = Event::Start {
+        host: here,
+        version: "1".to_owned(),
+    };
+    record.append(start).await.unwrap();
+    for month in 1..4 {
+        clock.set_wall(WALL + month * 32 * 86_400_000);
+        let seed = u8::try_from(month).unwrap();
+        let lines = vec![
+            of(there, seed),
+            of(here, seed + 10),
+            of(there, seed + 20),
+            resolved(seed + 20, EndedBy::Device, Closed::Answered),
+        ];
+        record.append_all(lines).await.unwrap();
+    }
+    drop(record);
+    let (_, recovered) = reopen(&temp, &clock, 2);
+    let gone = |seed| resolved(seed, EndedBy::AgentGone, Closed::Withdrawn);
+    assert_eq!(recovered.closing, [gone(12), gone(13)]);
+    let copied: Vec<_> = recovered
+        .copied
+        .iter()
+        .map(|copied| (copied.question, copied.host, copied.resolved))
+        .collect();
+    let expected = [(2, false), (22, true), (3, false), (23, true)];
+    assert_eq!(
+        copied,
+        expected.map(|(seed, ended)| (question(seed), there, ended))
+    );
+    // Only its own lines would go to a hub of its own.
+    assert_eq!(recovered.lines.len(), 2);
+}
+
+/// A hub that was killed cannot know whether a satellite got the press it had
+/// just passed on, but it knows that there was one.
+#[tokio::test]
+async fn a_press_without_a_decision_is_remembered_as_such() {
+    let temp = Temp::new();
+    let clock = FakeClock::at(WALL);
+    let (record, _) = open(&temp, &clock, 1);
+    let received = |seed| Event::AnswerReceived {
+        question: question(seed),
+        device: DEVICE,
+        request: request(seed),
+        level: Level::Locked,
+        surface: "notice".to_owned(),
+        sent_ms: 0,
+    };
+    let lines = vec![
+        received(1),
+        received(2),
+        decided(1, Outcome::HostUnreachable),
+    ];
+    record.append_all(lines).await.unwrap();
+    drop(record);
+    let (_, recovered) = reopen(&temp, &clock, 2);
+    assert_eq!(recovered.undecided, [(DEVICE, request(2))]);
 }

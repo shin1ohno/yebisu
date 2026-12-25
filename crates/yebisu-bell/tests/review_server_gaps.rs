@@ -89,6 +89,7 @@ fn a_device_revoked_while_it_pairs_again_does_not_come_back() {
         },
         seal: public(&key(1, 3)),
         enrolled_by: None,
+        voucher: None,
     };
     for round in 0..12u64 {
         let device = devices.add(phone(), 1).unwrap();
