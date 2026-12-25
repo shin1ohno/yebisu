@@ -4,7 +4,7 @@ use super::agent_menu::{end_herdr2, focused, herdr2, middle, settle, wait_for};
 use crate::{
     app::Smoke,
     core::kin::{Fact, Facts},
-    shell::herdr2_frame::CoreStatus,
+    shell::{herdr2_frame::CoreStatus, sidebar_status::SidebarStatus},
 };
 use gpui::{Entity, TestAppContext, TouchEvent, TouchPhase, VisualTestContext};
 use serde_json::json;
@@ -101,6 +101,63 @@ fn a_helper_is_drawn_under_its_agent_and_folds_away(cx: &mut TestAppContext) {
     assert_eq!(view.read_with(cx, |this, _| focused(this)), before);
     tap(cx, "pane-map-open-tab");
     wait_for(&view, cx, "the helper opened", |this| {
+        focused(this).as_deref() == Some("t2")
+    });
+    end_herdr2(&view, cx, &root);
+}
+
+/// What a host lists, up to the rows: a helper in a tab of its own and one on
+/// an added machine stand under the agent that started them, each with its
+/// own status, and a tap on the helper goes to its tab.
+#[gpui::test]
+fn issue_1188_helpers_a_host_lists_stand_under_their_parent(cx: &mut TestAppContext) {
+    let (view, _receipts, root, cx) = herdr2(cx, "issue-1188");
+    for address in ["t2", "t1"] {
+        view.update(cx, |this, _| {
+            this.try_core_command(crate::core::Command::FocusAddress(address.into()))
+                .unwrap_or_else(|e| panic!("{e}"));
+        });
+        wait_for(&view, cx, "a tab of its own", |this| {
+            focused(this).as_deref() == Some(address)
+        });
+    }
+    let listed = [
+        ("t1", None, "working"),
+        ("t2", Some("t1"), "done"),
+        ("box/t7", Some("t1"), "blocked"),
+    ]
+    .map(|(address, parent, state)| {
+        serde_json::from_value(json!({
+            "address": address, "state": "live", "parent": parent,
+            "status": {"app": "claude", "state": state, "title": address},
+        }))
+        .unwrap_or_else(|e| panic!("terminal: {e}"))
+    });
+    view.update(cx, |this, _| {
+        let core = this.terminal.core.as_ref();
+        let core = core.unwrap_or_else(|| panic!("core"));
+        core.statuses_mailbox().publish_list(&listed);
+        let rows = this.sidebar_rows("").families;
+        let mut drawn: Vec<_> = rows
+            .iter()
+            .map(|row| {
+                let pane = row.line.row.identity.pane.rsplit('\0').next();
+                (pane.unwrap_or_default(), row.depth, row.line.row.status)
+            })
+            .collect();
+        assert_eq!(drawn.remove(0), ("t1", 0, SidebarStatus::Working));
+        drawn.sort_unstable_by_key(|(pane, ..)| *pane);
+        assert_eq!(
+            drawn,
+            [
+                ("box/t7", 1, SidebarStatus::NeedsYou),
+                ("t2", 1, SidebarStatus::Done),
+            ]
+        );
+    });
+    settle(&view, cx);
+    tap(cx, HELPER);
+    wait_for(&view, cx, "the helper's tab", |this| {
         focused(this).as_deref() == Some("t2")
     });
     end_herdr2(&view, cx, &root);
