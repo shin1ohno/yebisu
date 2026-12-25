@@ -10,6 +10,7 @@ pub(crate) use style::Style;
 
 use super::{
     Error, Result,
+    motion::{self, Loop},
     tables::{ON_CLICK, ON_KEY_DOWN},
 };
 use yebisu_mod_wire as wire;
@@ -39,6 +40,8 @@ pub(crate) struct SceneNode {
     pub(crate) click: Option<u64>,
     pub(crate) key: Option<u64>,
     pub(crate) children: Vec<usize>,
+    /// At most one for a property.
+    pub(crate) loops: Vec<Loop>,
 }
 
 #[cfg(test)]
@@ -123,6 +126,7 @@ fn node(
         click: None,
         key: None,
         children: wire.children.clone(),
+        loops: Vec::new(),
     };
     for op in &wire.ops {
         apply(&mut out, op)?;
@@ -142,9 +146,19 @@ fn apply(node: &mut SceneNode, op: &wire::Op) -> Result<()> {
             }
             Ok(())
         }
-        wire::Op::Method { name, .. }
-        | wire::Op::ActionCallback { name, .. }
-        | wire::Op::Slot { name, .. } => Err(Error::UnsupportedOp(name.clone())),
+        wire::Op::Method { name, args } => match name.as_str() {
+            motion::LOOP => {
+                let new = Loop::parse(args)?;
+                node.loops.retain(|old| old.property != new.property);
+                node.loops.push(new);
+                Ok(())
+            }
+            motion::TRANSITION => motion::check_transition(args),
+            other => Err(Error::UnsupportedOp(other.into())),
+        },
+        wire::Op::ActionCallback { name, .. } | wire::Op::Slot { name, .. } => {
+            Err(Error::UnsupportedOp(name.clone()))
+        }
         wire::Op::StateStyle { name, .. } => Err(Error::UnsupportedOp(format!("{name:?}"))),
     }
 }

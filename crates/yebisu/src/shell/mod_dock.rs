@@ -107,7 +107,13 @@ impl Smoke {
                     .absolute()
                     .size_full(),
                 )
-                .child(mod_view::slot(&self.shell.mod_view, region, &focus, route))
+                .child(mod_view::slot(
+                    &self.shell.mod_view,
+                    region,
+                    &self.motions,
+                    &focus,
+                    route,
+                ))
                 .into_any_element(),
         )
     }

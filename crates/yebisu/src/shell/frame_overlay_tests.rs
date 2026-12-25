@@ -273,3 +273,6 @@ mod wave1_follow_up;
 mod working_ring;
 #[path = "frame_overlay_tests/working_still.rs"]
 mod working_still;
+
+#[path = "frame_overlay_tests/toast_press.rs"]
+mod toast_press;

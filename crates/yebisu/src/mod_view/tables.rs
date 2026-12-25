@@ -24,7 +24,9 @@ pub(crate) fn tables() -> wire::ValidationTables {
             .map(|(index, name)| (*index, (*name).to_string()))
             .collect::<BTreeMap<_, _>>(),
         param_styles: PARAM_STYLES.iter().map(|s| (*s).to_string()).collect(),
-        methods: BTreeSet::new(),
+        methods: [super::motion::LOOP, super::motion::TRANSITION]
+            .map(str::to_string)
+            .into(),
         callbacks: [ON_CLICK, ON_KEY_DOWN]
             .iter()
             .map(|s| (*s).to_string())

@@ -26,9 +26,10 @@ fn turning(
 ) -> (Entity<Smoke>, working_still::Costs, &mut VisualTestContext) {
     let (view, costs, cx) = working(cx);
     view.update(cx, |this, _| this.sidebar_look.working_turns = true);
+    let motions = view.read_with(cx, |this, _| this.motions.clone());
     let app = view.clone();
     cx.update(|window, cx| {
-        window.replace_root(cx, |_, cx| MotionRoot::new(app, cx));
+        window.replace_root(cx, |_, cx| MotionRoot::new(app.into(), motions, cx));
         window.activate_window();
     });
     cx.run_until_parked();

@@ -458,7 +458,7 @@ pub(crate) fn dim(name: &str, value: f64) -> Op {
     }
 }
 
-fn rgb(name: &str, value: u32) -> Op {
+pub(super) fn rgb(name: &str, value: u32) -> Op {
     Op::ParamStyle {
         name: name.into(),
         args: vec![Argument::Number(f64::from(value))],

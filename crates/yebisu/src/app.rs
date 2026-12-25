@@ -814,7 +814,8 @@ fn open_main_window(cx: &mut App) {
         let focus = entity.read(cx).focus.clone();
         focus.focus(window, cx);
         crate::motion::follow_system(cx);
-        cx.new(|cx| crate::motion::MotionRoot::new(entity, cx))
+        let motions = entity.read(cx).motions.clone();
+        cx.new(|cx| crate::motion::MotionRoot::new(entity.into(), motions, cx))
     }) {
         Ok(_) => {
             crate::diagnostics::record("window_opened");

@@ -203,7 +203,7 @@ impl State {
     pub fn visible_status(&self) -> &str {
         self.visible_status_at(Instant::now())
     }
-    fn fail(&mut self, error: Failure) {
+    pub(crate) fn fail(&mut self, error: Failure) {
         self.set_status(format!("Notifications: {error:?}"));
     }
     fn submit(
@@ -638,6 +638,8 @@ impl Smoke {
             self.notifications.toast.is_some() || !status.is_empty() || !controls.is_empty();
         let mut panel = div()
             .debug_selector(|| "notification-panel".into())
+            // A press on it is not for what it lies over, which stops moving.
+            .block_mouse_except_scroll()
             .absolute()
             .bottom(overlay_bottom(&window.insets()) + self.toast_lift(window))
             .right_0()

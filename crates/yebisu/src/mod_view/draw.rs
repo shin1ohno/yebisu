@@ -6,14 +6,18 @@ mod list;
 use super::{
     Kind, ModViewState, Scene, SceneNode, Style,
     heights::{Region, Scroller, is_text},
+    motion::Looping,
     notice,
 };
-use crate::shell::list_window::{ListView, ListWindow};
-use gpui::{
-    AnyElement, App, Div, FocusHandle, Keystroke, OperatingSystem, Role, Stateful, Window, div,
-    prelude::*, px, rgba,
+use crate::{
+    motion::Motions,
+    shell::list_window::{ListView, ListWindow},
 };
-use std::rc::Rc;
+use gpui::{
+    AnyElement, App, Div, FocusHandle, Keystroke, OperatingSystem, Role, SharedString, Stateful,
+    Window, div, prelude::*, px, rgba,
+};
+use std::{rc::Rc, sync::Arc};
 
 /// What the drawn region reports to its owner.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -33,27 +37,32 @@ const FADED_OPACITY: f32 = 0.4;
 
 /// The region `mod-slot`, sized by its parent: the scene's root, and one
 /// line when the latest publication was refused. A scene taller than `region`
-/// scrolls.
+/// scrolls, and its looping nodes move in `motions`.
 pub(crate) fn slot(
     state: &ModViewState,
     region: Region,
+    motions: &Motions,
     focus: &FocusHandle,
     route: Route,
 ) -> AnyElement {
     let inert = state.inert();
-    let scene = state.scene.as_deref();
+    let scene = state.scene.as_ref();
     let scroller = &state.scroller;
     let root = scene.and_then(|scene| {
         let heights = scroller.heights(scene, region);
         let height = heights.get(scene.root).copied().flatten();
         let handle = scroller.indicator.handle();
-        let painter = Painter {
-            scene,
+        let shared = Shared {
+            scene: scene.clone(),
             inert,
-            focus,
-            route: &route,
-            scroller,
-            heights,
+            focus: focus.clone(),
+            route: route.clone(),
+            scroller: scroller.clone(),
+            heights: heights.into(),
+        };
+        let painter = Painter {
+            shared: &shared,
+            motions: (!inert).then_some(motions),
             view: height.map(|height| (ListView::new(handle, region.height), height)),
         };
         // The root fills the region; one that needs more is as tall as it
@@ -144,22 +153,74 @@ impl Room {
     }
 }
 
-struct Painter<'a> {
-    scene: &'a Scene,
+/// What every draw of a scene needs, also the motion layer's of one node.
+#[derive(Clone)]
+pub(super) struct Shared {
+    pub(super) scene: Arc<Scene>,
     inert: bool,
-    focus: &'a FocusHandle,
-    route: &'a Route,
-    scroller: &'a Scroller,
-    heights: Vec<Option<f32>>,
+    focus: FocusHandle,
+    route: Route,
+    scroller: Scroller,
+    heights: Rc<[Option<f32>]>,
+}
+
+/// What every node of one draw needs.
+pub(super) struct Painter<'a> {
+    shared: &'a Shared,
+    /// Where looping nodes move; `None` in the motion layer itself.
+    motions: Option<&'a Motions>,
     /// The part of the region on screen and the scene's height, once known.
     view: Option<(ListView, f32)>,
 }
 
-impl Painter<'_> {
+#[cfg(test)]
+thread_local! {
+    /// How many nodes this thread built elements for.
+    pub(crate) static BUILT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+impl<'a> Painter<'a> {
+    /// For one node that the motion layer draws, with all its children.
+    pub(super) fn alone(shared: &'a Shared) -> Self {
+        Self {
+            shared,
+            motions: None,
+            view: None,
+        }
+    }
+
     /// Node `index`, whose top is `top` below the region's; `None` inside a
-    /// list, which scrolls by itself.
+    /// list, which scrolls by itself. A looping one only keeps its place while
+    /// the motion layer draws it.
     fn node(&self, index: usize, room: Room, top: Option<f32>) -> Option<Stateful<Div>> {
-        let node = self.scene.node(index)?;
+        let node = self.shared.scene.node(index)?;
+        let element = self.element(index, node, room, top);
+        let motions = self.motions.filter(|_| !node.loops.is_empty());
+        let Some(motions) = motions.cloned() else {
+            return Some(element);
+        };
+        let key = SharedString::from(format!("mod-{}-{index}", self.shared.scene.generation));
+        let looping = Looping {
+            shared: self.shared.clone(),
+            index,
+        };
+        let element = element
+            .relative()
+            .when(motions.takes(&key), Styled::invisible)
+            .child(motions.slot(key, true, Rc::new(looping)));
+        Some(element)
+    }
+
+    /// The element of `node`, still.
+    pub(super) fn element(
+        &self,
+        index: usize,
+        node: &SceneNode,
+        room: Room,
+        top: Option<f32>,
+    ) -> Stateful<Div> {
+        #[cfg(test)]
+        BUILT.with(|built| built.set(built.get() + 1));
         let mut element = div()
             .id(("mod-node", index))
             .debug_selector(move || format!("mod-node-{index}"));
@@ -176,7 +237,9 @@ impl Painter<'_> {
             element = element.child(text.clone());
         }
         if top.is_some() && is_text(node) && self.height(index).is_none() {
-            element = element.relative().child(self.scroller.measure(index));
+            element = element
+                .relative()
+                .child(self.shared.scroller.measure(index));
         }
         element = match &node.list {
             Some(list) => {
@@ -191,9 +254,9 @@ impl Painter<'_> {
                 element.children(self.children(index, room.inside(node), top))
             }
         };
-        if !self.inert && (node.click.is_some() || node.key.is_some()) {
-            let route = self.route.clone();
-            let focus = self.focus.clone();
+        if !self.shared.inert && (node.click.is_some() || node.key.is_some()) {
+            let route = self.shared.route.clone();
+            let focus = self.shared.focus.clone();
             let takes_keys = node.key.is_some();
             element = element.on_click(move |_, window, cx| {
                 // The innermost node with a callback is the target (R5).
@@ -204,11 +267,11 @@ impl Painter<'_> {
                 route(Hit::Tap(index), window, cx);
             });
         }
-        Some(element)
+        element
     }
 
     fn height(&self, index: usize) -> Option<f32> {
-        self.heights.get(index).copied().flatten()
+        self.shared.heights.get(index).copied().flatten()
     }
 
     /// The children of `node`, the first of which is at `top`. A stack builds
@@ -218,7 +281,7 @@ impl Painter<'_> {
             self.node(child, room, top)
                 .map(IntoElement::into_any_element)
         };
-        let Some(node) = self.scene.node(index) else {
+        let Some(node) = self.shared.scene.node(index) else {
             return Vec::new();
         };
         let view = self.view.filter(|_| node.kind != Kind::Row);

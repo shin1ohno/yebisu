@@ -5,8 +5,8 @@
 use super::{sidebar_status::SidebarStatus, style::color};
 use crate::{app::Smoke, motion::Moving};
 use gpui::{
-    AnyElement, App, Div, PathBuilder, Pixels, Point, SharedString, Window, canvas, div, point,
-    prelude::*, px, rgb,
+    AnyElement, App, Div, PathBuilder, Pixels, Point, SharedString, Size, Window, canvas, div,
+    point, prelude::*, px, rgb,
 };
 use std::{rc::Rc, time::Duration};
 
@@ -30,7 +30,7 @@ fn angle(ms: f64) -> f64 {
 }
 
 impl Moving for WorkingRing {
-    fn draw(&self, ms: f64, _: &mut Window, _: &mut App) -> AnyElement {
+    fn draw(&self, _: Size<Pixels>, ms: f64, _: &mut Window, _: &mut App) -> AnyElement {
         let turned = angle(ms);
         canvas(
             |_, _, _| (),

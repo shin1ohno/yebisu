@@ -11,6 +11,7 @@ mod draw;
 mod events;
 mod fixtures;
 mod heights;
+mod motion;
 mod notice;
 mod scene;
 mod tables;
@@ -193,6 +194,10 @@ mod events_tests;
 #[cfg(test)]
 #[path = "mod_view/draw_tests.rs"]
 mod draw_tests;
+
+#[cfg(test)]
+#[path = "mod_view/motion_tests.rs"]
+mod motion_tests;
 
 #[cfg(test)]
 #[path = "mod_view/bench_tests.rs"]

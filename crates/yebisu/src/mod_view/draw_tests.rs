@@ -2,6 +2,7 @@
 //! at (100, 50), and the event targets taps and keys produce.
 use super::fixtures::{Session, dim, publication, style, with};
 use super::*;
+use crate::motion::Motions;
 use gpui::{
     Bounds, Context, Entity, Modifiers, Pixels, Render, TestAppContext, VisualTestContext, Window,
     div, prelude::*, px, size,
@@ -21,10 +22,12 @@ const REGION: Region = Region {
 /// Draws one region at the slot rectangle, as the shell does for M2.
 pub(super) struct Host {
     pub(super) state: ModViewState,
+    pub(super) motions: Motions,
 }
 
 impl Render for Host {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.motions.clear();
         let focus = self
             .state
             .focus
@@ -38,7 +41,7 @@ impl Render for Host {
             })
             .ok();
         });
-        let region = slot(&self.state, REGION, &focus, route);
+        let region = slot(&self.state, REGION, &self.motions, &focus, route);
         div().size_full().relative().child(
             div()
                 .absolute()
@@ -68,7 +71,10 @@ pub(super) fn host_scene(
     let (view, cx) = cx.add_window_view(|_, _| {
         let mut state = ModViewState::default();
         state.install(Ok(scene));
-        Host { state }
+        Host {
+            state,
+            motions: Motions::default(),
+        }
     });
     cx.simulate_resize(size(px(800.), px(800.)));
     cx.run_until_parked();
@@ -357,7 +363,10 @@ fn column(rows: usize, gap: f64, row: impl Fn(usize) -> Node) -> Scene {
         .unwrap_or_else(|e| panic!("{e}"))
 }
 
-fn scene_host(cx: &mut TestAppContext, scene: Scene) -> (Entity<Host>, &mut VisualTestContext) {
+pub(super) fn scene_host(
+    cx: &mut TestAppContext,
+    scene: Scene,
+) -> (Entity<Host>, &mut VisualTestContext) {
     let (view, cx) = host(cx, Fixture::Counter);
     install(&view, cx, scene);
     (view, cx)
