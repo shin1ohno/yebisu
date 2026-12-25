@@ -20,6 +20,8 @@ write = ["dep:zstd"]
 # The emulator behind sheprd-terminal, at the same version, for its grid and
 # the parser's handler: a recording needs every row before it is destroyed.
 alacritty_terminal = { version = "0.26.0", default-features = false }
+# Checksums of the parts of an index file; already locked through png and flate2.
+crc32fast = "1.5"
 # NFKC for search; already locked through idna.
 icu_normalizer = { version = "2.4.0", default-features = false, features = ["compiled_data"] }
 # Finding words among those already written; the parser uses it as well.

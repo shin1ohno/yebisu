@@ -7450,6 +7450,7 @@ name = "yebisu-recall"
 version = "0.1.1"
 dependencies = [
  "alacritty_terminal",
+ "crc32fast",
  "icu_normalizer",
  "memchr",
  "ring",

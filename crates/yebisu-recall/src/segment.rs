@@ -13,7 +13,7 @@
 mod blocks;
 #[cfg(feature = "write")]
 mod builder;
-mod inflate;
+pub(crate) mod inflate;
 
 #[cfg(feature = "write")]
 pub use builder::{Builder, LEVEL};
