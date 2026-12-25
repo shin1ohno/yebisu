@@ -213,11 +213,13 @@ impl<M: Machine> Sim<M> {
             && matches!(key, Key::Interrupt | Key::Control | Key::Prefix);
         let control = self.latched && !app_marked;
         let at_terminal = matches!(cursor, Some(Spot::Terminal(_) | Spot::Switch(_)));
+        let back = cursor.is_some() && self.maybe_armed == cursor;
         let chorded = at_terminal && !app_marked && !waits && key != Key::Prefix && self.armed;
         match key {
             // One that came after makes it no clearer.
-            Key::Prefix if at_terminal && !waits && self.maybe_armed => {}
-            _ if at_terminal && !waits && std::mem::take(&mut self.maybe_armed) => {
+            Key::Prefix if at_terminal && !waits && back => {}
+            _ if at_terminal && !waits && back => {
+                self.maybe_armed = None;
                 self.excuse_chord(key, char, cursor, &stroke, control);
             }
             _ if chorded => {
@@ -438,8 +440,10 @@ impl<M: Machine> Sim<M> {
             self.uikit.wanted = true;
         }
         self.take(out, events, faults);
-        let prefix = key == Key::Prefix && (self.armed || self.maybe_armed);
-        self.prefix_waits |= prefix && !self.uikit.queue.is_empty();
+        let prefix = key == Key::Prefix && at_terminal && (waits || !app_marked);
+        if prefix && !self.uikit.queue.is_empty() {
+            self.prefix_waits = cursor;
+        }
     }
 
     /// The app hears of a press that UIKit gets without asking it.
@@ -605,7 +609,7 @@ impl<M: Machine> Sim<M> {
                 let mut did = Quiet::Ran;
                 if self.input.drains() {
                     did = Quiet::Told;
-                    if !self.uikit.types() {
+                    if !self.uikit.has_key() {
                         self.uikit.marked.clear();
                         self.close_syllable();
                     }
@@ -622,10 +626,11 @@ impl<M: Machine> Sim<M> {
                 let chorded = std::mem::take(&mut self.armed);
                 let at_terminal = matches!(cursor, Some(Spot::Terminal(_) | Spot::Switch(_)));
                 if key == Key::Prefix {
-                    // It means what it means here and now.
-                    self.armed = at_terminal && !chorded;
-                    self.maybe_armed = false;
-                    self.prefix_waits = false;
+                    // It is for the place it was pressed in.
+                    let here = at_terminal && self.prefix_waits == cursor;
+                    self.armed = here && !chorded;
+                    self.maybe_armed = None;
+                    self.prefix_waits = None;
                 } else {
                     let name = crate::ghost::name(&stroke(key, ' ').key);
                     self.ghost.its_turn(name, cursor.filter(|_| !chorded));

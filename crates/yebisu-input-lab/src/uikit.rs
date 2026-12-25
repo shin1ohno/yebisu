@@ -180,6 +180,12 @@ impl UiKit {
     pub fn types(&self) -> bool {
         self.queue.iter().any(|job| *job != Job::Marker)
     }
+    /// Whether UIKit itself has a key it has not finished. A Control chord
+    /// that waits, and its release, are in herdr-uikit's queue (`key_queue.rs`).
+    pub fn has_key(&self) -> bool {
+        let forks = |job: &Job| matches!(job, Job::Marker | Job::Chord(_) | Job::ChordUp(_));
+        !self.queue.iter().all(forks)
+    }
     /// Text still on its way out of UIKit. What it has marked is not: the
     /// app was told of it.
     pub fn holds(&self) -> String {

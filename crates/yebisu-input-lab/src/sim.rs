@@ -39,11 +39,11 @@ pub struct Sim<M> {
     pub latched: bool,
     /// The prefix key was pressed, and the next key here is its command.
     pub armed: bool,
-    /// Its place was left while the prefix key waited. Back there, the next
-    /// key may be its command or not.
-    pub maybe_armed: bool,
-    /// The prefix key waits behind text.
-    pub prefix_waits: bool,
+    /// This place was left while its prefix key waited. Back there, the next
+    /// key may be its command or not. In any other place it is not.
+    pub maybe_armed: Option<Spot>,
+    /// Where the prefix key was pressed that waits behind text.
+    pub prefix_waits: Option<Spot>,
     /// The letter the next key types, when the page chooses it.
     pub next: Option<char>,
 }
@@ -96,8 +96,8 @@ impl<M: Machine> Sim<M> {
             paste: false,
             latched: false,
             armed: false,
-            maybe_armed: false,
-            prefix_waits: false,
+            maybe_armed: None,
+            prefix_waits: None,
             next: None,
         }
     }
@@ -156,13 +156,23 @@ impl<M: Machine> Sim<M> {
         self.latched &= stays(before);
         self.uikit.moved |= !stays(before);
         self.uikit.moved &= self.uikit.timing.is_mac() && !self.uikit.queue.is_empty();
+        if stays(before) && before != cursor {
+            // The terminal that a switch waited for is there.
+            for place in [&mut self.maybe_armed, &mut self.prefix_waits] {
+                if place.is_some() && *place == before {
+                    *place = cursor;
+                }
+            }
+        }
         if !stays(before) {
             self.maybe_armed = self.prefix_waits;
             self.armed = false;
             // A Control-C that waited comes too late for what it was to stop.
             self.ghost.interrupted_too_late();
         }
-        self.prefix_waits &= !self.uikit.queue.is_empty();
+        if self.uikit.queue.is_empty() {
+            self.prefix_waits = None;
+        }
         if !stays(before) {
             // Known loss: a Delete in a composition is UIKit's, and nobody
             // tells the app of it. With the place gone it may do nothing.
@@ -441,11 +451,12 @@ impl<M: Machine> Sim<M> {
                 }
                 if self.input.marked(&self.app).is_empty() {
                     self.close_syllable();
+                    let shown = marked(&self.says());
                     let text = std::mem::take(&mut self.uikit.marked);
                     match reset {
                         Reset::Forgets => {}
                         Reset::Commits => {
-                            let out = self.input.insert(&self.app, false, &marked(&text));
+                            let out = self.input.insert(&self.app, false, &shown);
                             self.take(out, events, faults);
                         }
                         Reset::Keeps => self.uikit.marked = text,
