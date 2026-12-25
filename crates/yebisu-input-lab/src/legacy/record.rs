@@ -2,12 +2,12 @@
 //! state after it. A test in a checkout of 2c5fd08 repeats the calls on the
 //! real application and compares (README.md).
 use serde_json::{Value, json};
-use yebisu_input::{Answer, Item, Mods, Phase, Quiet, Stroke};
+use yebisu_input::{Answer, Item, Mods, Phase, Stroke};
 
 use super::{Legacy, native::Phase as Field, retirement::Task};
 use crate::{
     app::{App, Link, Surface},
-    machine::{Machine, Out, Replaced},
+    machine::{Machine, Out, Quiet, Replaced},
     step::Step,
     uikit::Timing,
     web::step_name,

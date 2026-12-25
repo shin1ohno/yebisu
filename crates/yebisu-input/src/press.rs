@@ -1,10 +1,11 @@
 //! Key presses. Each press is claimed once, when it goes down; repeats and
 //! the release follow the claim, whatever opened or closed since.
 use crate::{
-    core::{Age, Awaited, Core, Ending, Late, Out},
-    effect::{Answer, Effect, FieldEvent, Item, Keymap, Phase, Route, Why},
+    core::{Coming, Core, Late, Out},
+    effect::{Answer, Effect, Item, Keymap, Phase, Route, Why},
     key::{Mods, Stroke},
     outbox::refuse,
+    syllable::is_zhuyin,
     world::{Arrival, FieldId, Place, Slot},
 };
 
@@ -71,95 +72,110 @@ impl<T: Clone + PartialEq> Core<T> {
         keys: &mut M,
     ) -> (Answer, Out<T, M::Command>) {
         let mut out = Vec::new();
-        let owed = self.owed.take().flatten();
-        let chord = !repeat && stroke.mods.has(Mods::CONTROL);
-        if let Some(place) = owed.filter(|place| chord && *place != self.place) {
-            self.hold(&stroke.key, Claim::Spent);
-            self.press_elsewhere(place, stroke.clone(), keys, &mut out);
-            self.outbox.flush(&self.world, &mut out);
-            return (Answer::Taken, out);
-        }
-        if self.pressed {
-            // What UIKit takes back it puts back before the next press.
-            self.took.clear();
-        }
-        if !repeat {
-            self.overtakes_accent(stroke);
-        }
-        if !repeat && self.follows_accent(stroke, self.pressed, &mut out) {
-            self.hold_on(stroke);
-            self.pressed = false;
-            self.ask(&mut out);
-            return (Answer::Taken, out);
-        }
-        if !repeat && self.opens_unseen_accent(stroke) {
-            self.hold(&stroke.key, Claim::Spent);
-            self.pressed = false;
-            self.ask(&mut out);
-            return (Answer::Taken, out);
-        }
-        if !repeat && self.takes_back(stroke) {
-            self.take_back(&mut out);
-            return (Answer::Taken, out);
-        }
+        let owed = self.owed.take();
+        let owed = owed.filter(|place| stroke.mods.has(Mods::CONTROL) && *place != self.place);
+        let pressed = std::mem::take(&mut self.pressed);
+        // Without a press UIKit made it of one it was given: Return on the
+        // software keyboard, or a Delete that found nothing before the caret.
+        let uikits = may_pass
+            && !pressed
+            && stroke.mods.is_empty()
+            && stroke.plain_text(false).is_none()
+            && self.world.options.arrival == Arrival::AnyTime
+            && !self.is_marked();
         let answer = if repeat {
-            let waits = self
-                .late
-                .iter_mut()
-                .find(|late| late.stroke.key == stroke.key && !late.lifted);
-            if let Some(late) = waits {
-                if late.place == self.place {
-                    late.repeats = late.repeats.saturating_add(1);
-                }
-                Answer::Taken
+            self.goes_on(stroke, keys, &mut out)
+        } else if uikits {
+            self.press_at_front(stroke, keys, &mut out);
+            Answer::Taken
+        } else if let Some(place) = owed {
+            self.hold(&stroke.key, Claim::Spent);
+            if place == self.front {
+                self.wait(stroke.clone(), Mods::NONE, keys);
             } else {
-                self.repeat(stroke, keys, &mut out)
+                self.press_elsewhere(place, stroke, Mods::NONE, keys, &mut out);
             }
+            Answer::Taken
         } else {
-            self.rest.clear();
-            // A second press without a release: the release was lost.
-            self.release(&stroke.key, &mut out);
-            // UIKit keeps its own order: an accent and its letter go there at
-            // once.
-            self.ends_composition(stroke);
-            let uikits = self.accents(stroke) || self.takes_syllable_apart(stroke);
-            let to_uikit = may_pass && self.late.is_empty() && uikits;
-            // Without a press it is a key UIKit made of one it was given
-            // before those that wait.
-            let in_turn = may_pass
-                && !self.pressed
-                && stroke.mods.is_empty()
-                && self.world.options.arrival == Arrival::AnyTime;
-            if !to_uikit && !in_turn && self.must_wait(stroke.mods.has(Mods::CONTROL)) {
-                // Only the first one finishes the command.
-                let armed = keys.armed() && !self.late.iter().any(|late| late.armed);
-                self.late.push_back(Late {
-                    place: self.place.clone(),
-                    stroke: stroke.clone(),
-                    lifted: false,
-                    armed,
-                    repeats: 0,
-                });
-                Answer::Taken
-            } else {
-                self.press(stroke, may_pass, keys, &mut out)
-            }
+            self.goes_down(stroke, pressed, may_pass, keys, &mut out)
         };
-        self.pressed = false;
         self.outbox.flush(&self.world, &mut out);
         self.ask(&mut out);
         (answer, out)
     }
 
+    fn goes_down<M: Keymap>(
+        &mut self,
+        stroke: &Stroke,
+        pressed: bool,
+        may_pass: bool,
+        keys: &mut M,
+        out: &mut Out<T, M::Command>,
+    ) -> Answer {
+        if pressed {
+            // What UIKit takes back it puts back before the next press.
+            self.took.clear();
+        }
+        self.rest.clear();
+        // A second press without a release: the release was lost.
+        self.release(&stroke.key, out);
+        let mut stroke = stroke.clone();
+        if !pressed {
+            self.leave_accent(out);
+        } else if self.follows_accent(&mut stroke, out) {
+            self.hold_on(&stroke);
+            return Answer::Taken;
+        }
+        let latched = self.take_latch(&mut stroke);
+        if pressed && self.opens_accent(&stroke, latched, keys.armed(), out) {
+            self.hold(&stroke.key, Claim::Spent);
+            return Answer::Taken;
+        }
+        if self.front == self.place {
+            // UIKit keeps its own order.
+            let uikits = may_pass
+                && self.late.is_empty()
+                && (self.goes_to_uikit(&stroke, latched)
+                    || self.takes_syllable_apart(&stroke, pressed));
+            if !uikits && self.must_wait(&stroke, latched, may_pass) {
+                self.wait(stroke, latched, keys);
+                return Answer::Taken;
+            }
+        }
+        self.press(stroke, latched, may_pass, pressed, keys, out)
+    }
+
+    fn goes_on<M: Keymap>(
+        &mut self,
+        stroke: &Stroke,
+        keys: &mut M,
+        out: &mut Out<T, M::Command>,
+    ) -> Answer {
+        let here = self.front == self.place;
+        for late in &mut self.late {
+            if let Late::Key {
+                stroke: waits,
+                lifted: false,
+                repeats,
+                ..
+            } = late
+                && waits.key == stroke.key
+            {
+                *repeats = repeats.saturating_add(u8::from(here));
+                return Answer::Taken;
+            }
+        }
+        self.repeat(stroke, keys, out)
+    }
+
     pub fn key_up<C>(&mut self, key: &str) -> Out<T, C> {
         let mut out = Vec::new();
-        if let Some(late) = self
-            .late
-            .iter_mut()
-            .rev()
-            .find(|late| late.stroke.key == key && !late.lifted)
-        {
-            late.lifted = true;
+        let waits = self.late.iter_mut().rev().find_map(|late| match late {
+            Late::Key { stroke, lifted, .. } if stroke.key == key && !*lifted => Some(lifted),
+            _ => None,
+        });
+        if let Some(lifted) = waits {
+            *lifted = true;
         } else {
             self.release(key, &mut out);
         }
@@ -180,11 +196,9 @@ impl<T: Clone + PartialEq> Core<T> {
     pub fn toggle_latch<C>(&mut self, mods: Mods) -> (Mods, Out<T, C>) {
         let mut out = Vec::new();
         if matches!(self.place, Place::Terminal(_)) {
-            if self.has_open_word() {
+            if self.front == self.place && self.has_open_word() {
                 // The next letter is a key, and no part of a syllable.
-                self.edited_syllable();
-                self.finish(&mut out);
-                self.outbox.flush(&self.world, &mut out);
+                self.late.push_back(Late::End);
                 self.ask(&mut out);
             }
             self.latch = if self.latch.has(mods) {
@@ -207,14 +221,19 @@ impl<T: Clone + PartialEq> Core<T> {
         let alt_key =
             alt && self.world.options.option_is_alt && matches!(self.place, Place::Terminal(_));
         let digits = matches!(self.place, Place::Field(id) if self.wants_digits(id));
+        // UIKit has text that is over here, and a press comes before the block
+        // that is to tell it, as after a stall. It would make one word of the
+        // letter and that text, in the wrong place. The letter is typed as it
+        // is instead.
+        let untold = self.world.options.arrival == Arrival::AnyTime && self.marker && self.stale;
         if alt_key
             || digits
+            || untold
             || !self.place.is_text()
+            || self.front != self.place
             || !self.native.responder
-            || keys.armed()
-            || !self.latch.is_empty()
+            || self.takes_keys(keys)
             || !self.late.is_empty()
-            || self.must_be_told()
         {
             return (false, out);
         }
@@ -222,203 +241,208 @@ impl<T: Clone + PartialEq> Core<T> {
         self.end_accent(&mut out);
         self.pressed = false;
         self.owed = None;
+        self.deaf = false;
         self.took.clear();
-        self.await_text(None, false);
-        self.ask(&mut out);
-        (true, out)
-    }
-
-    /// UIKit has a composition that is over here, and a press comes before the
-    /// block that is to tell it, as after a stall. It would make one word of
-    /// the letter and that composition, in the wrong place. The letter is typed
-    /// as it is instead, once the block ran.
-    fn must_be_told(&self) -> bool {
-        self.marker
-            && self.world.options.arrival == Arrival::AnyTime
-            && (self.left.is_some()
-                || self.leaving.is_some()
-                || self.ending.is_some()
-                // One that UIKit ended itself it does not go on with.
-                || self.settled.as_ref().is_some_and(|settled| !settled.echo))
-    }
-
-    fn await_text(&mut self, accent: Option<String>, dead: bool) {
         self.busy = true;
-        if self.world.options.arrival != Arrival::AnyTime {
-            // The accents of several dead keys come with the last of them.
-            self.awaited.retain(|one| !(dead && one.dead));
+        self.coming.push_back(Coming::Text);
+        self.ask(&mut out);
+        (self.late.is_empty(), out)
+    }
+
+    /// Whether the next letter is a key, for a latch or an app's prefix.
+    pub(crate) fn takes_keys<M: Keymap>(&self, keys: &M) -> bool {
+        self.front == self.place && (keys.armed() || !self.latch.is_empty())
+    }
+
+    /// A press at the front must not overtake text typed before it, and one
+    /// that ends the composition does it once UIKit has delivered all of it.
+    fn must_wait(&self, stroke: &Stroke, latched: Mods, may_pass: bool) -> bool {
+        if !self.late.is_empty() {
+            return true;
         }
-        self.awaited.push_back(Awaited {
-            place: self.place.clone(),
-            accent,
-            dead,
-            before_control: false,
-            age: Age::Fresh,
-            muted: false,
-            delete: false,
+        if stroke.mods.has(Mods::CONTROL) && self.world.options.arrival == Arrival::NextTurn {
+            // herdr-uikit held it back itself until that text came.
+            return false;
+        }
+        if self.is_marked() {
+            return !may_pass
+                || !latched.is_empty()
+                || stroke.mods.has(Mods::COMMAND)
+                || (stroke.interrupts() && matches!(self.place, Place::Terminal(_)));
+        }
+        self.busy || self.front_composing()
+    }
+
+    fn wait<M: Keymap>(&mut self, stroke: Stroke, latched: Mods, keys: &M) {
+        let first = |late: &Late| matches!(late, Late::Key { armed: true, .. });
+        // Only the first one finishes the command.
+        let armed = keys.armed() && self.front == self.place && !self.late.iter().any(first);
+        self.late.push_back(Late::Key {
+            stroke,
+            latched,
+            lifted: false,
+            armed,
+            repeats: 0,
         });
     }
 
-    /// A letter or accent of a press is still to come.
-    pub(crate) fn awaits_text(&self) -> bool {
-        self.awaited.iter().any(|one| !one.delete)
-    }
-
-    pub(crate) fn awaits_delete(&self) -> bool {
-        self.awaited.iter().any(|one| one.delete)
-    }
-
-    /// UIKit got a press, or repeats one, that `ime_press` and `key_down` did
-    /// not bring: a key during a composition, or a held letter. herdr-uikit
-    /// does not say so today. Without it a burst of keys after a stall can be
-    /// taken apart in the wrong order on a Mac.
-    pub fn forwarded_press<C>(&mut self, repeat: bool) -> Out<T, C> {
-        let mut out = Vec::new();
-        let muted = repeat && self.muted.is_some() && !self.composing();
-        self.await_text(None, false);
-        if let Some(awaited) = self.awaited.back_mut() {
-            awaited.muted = muted;
-        }
-        self.ask(&mut out);
-        out
-    }
-
-    /// A shortcut, or a key that means "stop" to the program, ends the
-    /// composition once UIKit has typed what was pressed before it.
-    fn ends_composition(&mut self, stroke: &Stroke) {
-        let drop = matches!(self.place, Place::Terminal(_)) && stroke.interrupts();
-        if self.world.options.arrival == Arrival::AnyTime
-            && self.composing()
-            && self.ending.is_none()
-            && (drop
-                || stroke.mods.has(Mods::COMMAND)
-                || (self.has_open_word() && !self.takes_syllable_apart(stroke)))
-        {
-            self.ending = Some(Ending {
-                age: Age::Fresh,
-                drop,
-            });
-        }
-    }
-
-    /// The Control key went down.
-    pub fn control_down(&mut self) {
-        for awaited in &mut self.awaited {
-            awaited.before_control = true;
-        }
-    }
-
-    /// A press must not overtake text typed before it. On a Mac herdr-uikit
-    /// holds Control chords back itself, so one can come after a later letter
-    /// was pressed; when Control went down tells which came first.
-    fn must_wait(&self, control: bool) -> bool {
-        // Until UIKit was quiet after its place was left, nothing is certain.
-        if self.ending.is_some() || self.left.is_some() {
-            return true;
-        }
-        if control && self.composing() {
-            // It is for the composition as it is, or stops all of it.
-            return !self.late.is_empty();
-        }
-        !self.late.is_empty()
-            || (self.busy && self.world.options.arrival == Arrival::AnyTime && !self.composing())
-            || self
-                .awaited
-                .iter()
-                .any(|awaited| awaited.accent.is_none() && (awaited.before_control || !control))
-            || self.leaving.is_some()
-    }
-
-    /// Runs the presses that waited, in order, as far as they can go.
+    /// Runs what waited, in order, as far as it can go. UIKit has delivered
+    /// all that was typed before.
     pub(crate) fn run_late<M: Keymap>(&mut self, keys: &mut M, out: &mut Out<T, M::Command>) {
-        if self.marker && self.world.options.arrival == Arrival::AnyTime {
-            // More of what was typed before them can come until the block runs.
-            return;
-        }
         while let Some(late) = self.late.pop_front() {
-            let rest = std::mem::take(&mut self.late);
-            let blocked = self.must_wait(late.stroke.mods.has(Mods::CONTROL));
-            self.late = rest;
-            if blocked {
-                self.late.push_front(late);
-                return;
+            if std::mem::take(&mut self.ended) && self.native.responder {
+                // UIKit ended it for a key before this one.
+                self.finish(out);
             }
-            if late.place != self.place {
-                if late.armed {
-                    // It would have finished a command there.
-                    keys.disarm();
+            let (stroke, latched, lifted, armed, repeats) = match late {
+                Late::Key {
+                    stroke,
+                    latched,
+                    lifted,
+                    armed,
+                    repeats,
+                } => (stroke, latched, lifted, armed, repeats),
+                Late::Paste { id, ready } => {
+                    self.finish(out);
+                    match self.front.clone() {
+                        Place::Terminal(to) => self.send(to, Item::Paste(id), ready, out),
+                        _ => refuse(Why::TerminalGone, out),
+                    }
                     continue;
                 }
-                for _ in 0..=late.repeats {
-                    self.press_elsewhere(late.place.clone(), late.stroke.clone(), keys, out);
+                Late::Insert(text) => {
+                    self.finish(out);
+                    self.type_at(&self.front.clone(), &text, out);
+                    self.edited();
+                    continue;
+                }
+                Late::End => {
+                    self.finish(out);
+                    continue;
+                }
+            };
+            if self.front != self.place {
+                // An app's chord that began there means nothing here.
+                if !armed {
+                    for _ in 0..=repeats {
+                        self.press_elsewhere(self.front.clone(), &stroke, latched, keys, out);
+                    }
                 }
                 continue;
             }
-            if late.armed && !keys.armed() {
+            if armed && !keys.armed() {
                 // The place was left in between, and that ended the command.
                 continue;
             }
             let before = out.len();
-            if !self.follows_accent(&late.stroke, true, out) {
-                self.press(&late.stroke, false, keys, out);
+            self.press(stroke.clone(), latched, false, true, keys, out);
+            for _ in 0..repeats {
+                self.repeat(&stroke, keys, out);
             }
-            for _ in 0..late.repeats {
-                self.repeat(&late.stroke, keys, out);
-            }
-            if late.lifted {
-                self.release(&late.stroke.key, out);
+            if lifted {
+                self.release(&stroke.key, out);
             }
             if out[before..].iter().any(Effect::may_move) {
-                // The next press is for what this one opens or closes; the
-                // app has to say what that is first.
+                // What waits behind it is for what this one opens or closes;
+                // the app has to say what that is first.
+                self.moving = true;
                 return;
             }
         }
     }
 
-    /// A press that waited while its place was left. The place gets the key;
-    /// an app shortcut for a view that is gone does nothing.
-    pub(crate) fn press_elsewhere<M: Keymap>(
+    /// A key that UIKit made itself works where UIKit does.
+    fn press_at_front<M: Keymap>(
         &mut self,
-        place: Place<T>,
-        stroke: Stroke,
+        stroke: &Stroke,
         keys: &mut M,
         out: &mut Out<T, M::Command>,
     ) {
-        if stroke.mods.has(Mods::CONTROL)
-            && !matches!(keys.route(place.kind(), &stroke), Route::Type)
-        {
-            // A key of the app: the program there never gets it, and a prefix
-            // means nothing in another place.
+        if stroke.key == "backspace" {
+            self.pop_delete();
+            if let Some(accent) = &mut self.accent
+                && !accent.void
+                && accent.place == self.front
+            {
+                accent.void = true;
+                return;
+            }
+        }
+        self.leave_accent(out);
+        if self.front == self.place {
+            let mut stroke = stroke.clone();
+            let latched = self.take_latch(&mut stroke);
+            self.press(stroke, latched, false, false, keys, out);
+        } else {
+            self.press_elsewhere(self.front.clone(), stroke, Mods::NONE, keys, out);
+        }
+    }
+
+    /// The modifiers latched on the key band are for this key.
+    fn take_latch(&mut self, stroke: &mut Stroke) -> Mods {
+        if !matches!(self.place, Place::Terminal(_)) {
+            return Mods::NONE;
+        }
+        let latched = std::mem::take(&mut self.latch);
+        stroke.mods = stroke.mods.with(latched);
+        latched
+    }
+
+    /// A press that was made while the cursor was in `place`. That gets the
+    /// key; an app shortcut for a view that was left does nothing.
+    pub(crate) fn press_elsewhere<M: Keymap>(
+        &mut self,
+        place: Place<T>,
+        stroke: &Stroke,
+        latched: Mods,
+        keys: &mut M,
+        out: &mut Out<T, M::Command>,
+    ) {
+        let chord = stroke.mods.has(Mods::CONTROL) || stroke.mods.has(Mods::COMMAND);
+        if chord && !matches!(keys.route(place.kind(), stroke), Route::Type) {
+            // The program there never gets it, and a prefix means nothing in
+            // another place.
             keys.disarm();
             return;
         }
-        if let Some(leaving) = self.leaving.take_if(|leaving| leaving.owner == place) {
-            if stroke.interrupts() && matches!(place, Place::Terminal(_)) {
-                self.remember(&leaving.text);
-            } else {
-                self.leaving = Some(leaving);
-                self.settle(None, out);
-            }
+        if place == self.front && self.front_composing() && self.ends_with(stroke, out) {
+            return;
         }
         match place {
-            Place::Terminal(to) if !stroke.mods.has(Mods::COMMAND) => {
-                self.tap_terminal(to, stroke, out);
-            }
-            Place::Field(id) if self.world.field(id).is_some() => match stroke.plain_text(false) {
-                Some(text) => {
-                    let text = text.to_owned();
-                    self.insert_in_field(id, None, &text, out);
-                }
-                None => self.edit(id, &stroke, false, out),
+            Place::Terminal(to) => self.tap_terminal(to, stroke, latched, out),
+            Place::Field(id) => match stroke.plain_text(false) {
+                Some(text) => self.insert_in_field(id, None, text, out),
+                None => self.edit(id, stroke, false, out),
             },
-            Place::Field(_) if stroke.plain_text(false).is_some() => {
-                refuse(Why::FieldClosed, out);
-            }
             // It was pressed while no terminal was shown.
-            Place::Nowhere if self.world.layers.is_empty() => refuse(Why::NoCursor, out),
-            _ => {}
+            Place::Nowhere => refuse(Why::NoCursor, out),
         }
+    }
+
+    /// The composition at the front ends with a key that UIKit cannot be given
+    /// any more. Return, Escape and Delete mean what they mean to an input
+    /// source; whether the key is used up by that.
+    fn ends_with<C>(&mut self, stroke: &Stroke, out: &mut Out<T, C>) -> bool {
+        if self.has_open_word() {
+            self.finish(out);
+            return false;
+        }
+        let plain = stroke.mods.is_empty();
+        match stroke.key.as_str() {
+            // Zhuyin commits it (docs/uikit-facts.md F20).
+            "escape" if plain && !is_zhuyin(self.front_text()) => self.drop_composition(),
+            "enter" | "escape" if plain => self.finish(out),
+            "backspace" if plain => self.shorten(out),
+            _ if stroke.interrupts() && matches!(self.front, Place::Terminal(_)) => {
+                self.drop_composition();
+                return false;
+            }
+            _ => {
+                self.finish(out);
+                return false;
+            }
+        }
+        true
     }
 
     pub(crate) fn hold(&mut self, key: &str, claim: Claim<T>) {
@@ -452,8 +476,7 @@ impl<T: Clone + PartialEq> Core<T> {
     }
 
     /// The place changes: terminals get the releases they asked for, and no
-    /// key held now does anything until it is pressed again. What UIKit types
-    /// for one it has is muted (`Core::muted`).
+    /// key held now does anything until it is pressed again.
     pub(crate) fn let_go(&mut self, old: &Place<T>) {
         self.rest.clear();
         for held in &mut self.held {
@@ -480,7 +503,7 @@ impl<T: Clone + PartialEq> Core<T> {
         keys: &mut M,
         out: &mut Out<T, M::Command>,
     ) -> Answer {
-        if self.composing() && !self.has_open_word() {
+        if self.front == self.place && self.is_marked() {
             // Text typed since is not committed yet; a repeat would pass it.
             return Answer::Taken;
         }
@@ -510,9 +533,9 @@ impl<T: Clone + PartialEq> Core<T> {
             Some(Claim::Native)
                 if stroke.key == "backspace"
                     && !self.awaits_delete()
-                    && !self.takes_syllable_apart(stroke) =>
+                    && !self.takes_syllable_apart(stroke, false) =>
             {
-                self.press(stroke, false, keys, out)
+                self.press(stroke.clone(), Mods::NONE, false, false, keys, out)
             }
             Some(Claim::Native) => Answer::Pass,
             Some(Claim::Runs) => {
@@ -525,36 +548,42 @@ impl<T: Clone + PartialEq> Core<T> {
         }
     }
 
-    /// `may_pass`: UIKit can still be given this press.
+    /// A press at the place shown now. `latched`: the modifiers that came from
+    /// the key band. `may_pass`: UIKit can still be given it. `pressed`: on a
+    /// keyboard.
     pub(crate) fn press<M: Keymap>(
         &mut self,
-        stroke: &Stroke,
+        stroke: Stroke,
+        latched: Mods,
         may_pass: bool,
+        pressed: bool,
         keys: &mut M,
         out: &mut Out<T, M::Command>,
     ) -> Answer {
-        let at_terminal = matches!(self.place, Place::Terminal(_));
-        let mut stroke = stroke.clone();
-        let mut latched = Mods::NONE;
-        if at_terminal && !self.latch.is_empty() {
-            latched = std::mem::take(&mut self.latch);
-            stroke.mods = stroke.mods.with(latched);
-        }
-        if self.takes_syllable_apart(&stroke) && may_pass {
-            self.hold(&stroke.key, Claim::Native);
-            self.await_text(None, false);
-            if let Some(awaited) = self.awaited.back_mut() {
-                awaited.delete = true;
+        if self.front == self.place {
+            if may_pass && self.takes_syllable_apart(&stroke, pressed) {
+                self.hold(&stroke.key, Claim::Native);
+                self.busy = true;
+                self.coming.push_back(Coming::Delete);
+                return Answer::Pass;
             }
-            return Answer::Pass;
-        }
-        if self.composing() {
-            if self.has_open_word() {
-                self.finish(out);
-            } else if at_terminal && stroke.interrupts() {
-                self.drop_composition();
-            } else {
-                return self.press_while_composing(&stroke, may_pass, keys, out);
+            if self.is_marked() {
+                if stroke.mods.has(Mods::CONTROL) && may_pass {
+                    if self.world.options.arrival == Arrival::AnyTime {
+                        // It is for the composition as it is.
+                        self.hold(&stroke.key, Claim::Native);
+                        return Answer::Pass;
+                    }
+                    // herdr-uikit would unmark the text and use the key up.
+                    self.over = self.front_text().to_owned();
+                } else if may_pass {
+                    self.hold(&stroke.key, Claim::Native);
+                    return Answer::Pass;
+                }
+            }
+            if self.front_composing() && self.ends_with(&stroke, out) {
+                self.hold_on(&stroke);
+                return Answer::Taken;
             }
         }
         match keys.route(self.place.kind(), &stroke) {
@@ -573,7 +602,8 @@ impl<T: Clone + PartialEq> Core<T> {
                 Place::Terminal(to) => self.press_terminal(to, stroke, latched, may_pass, out),
                 Place::Field(id) => self.press_field(id, stroke, may_pass, out),
                 Place::Nowhere => {
-                    if self.world.layers.is_empty() {
+                    let fields = self.world.layers.last().map(|layer| layer.fields.len());
+                    if fields.is_none_or(|fields| fields > 0 && stroke.text.is_some()) {
                         refuse(Why::NoCursor, out);
                     }
                     self.hold(&stroke.key, Claim::Spent);
@@ -583,57 +613,11 @@ impl<T: Clone + PartialEq> Core<T> {
         }
     }
 
-    /// The composition is UIKit's: its keys go there. An app shortcut ends it
-    /// and runs, on an iPad as on a Mac: its text arrives once, before
-    /// anything the command does (UIKit commits it for Command-V too, F22).
-    fn press_while_composing<M: Keymap>(
-        &mut self,
-        stroke: &Stroke,
-        may_pass: bool,
-        keys: &mut M,
-        out: &mut Out<T, M::Command>,
-    ) -> Answer {
-        if stroke.mods.has(Mods::COMMAND)
-            && let Route::Run(command) = keys.route(self.place.kind(), stroke)
-        {
-            self.finish(out);
-            let repeats = keys.repeats(stroke);
-            let claim = if repeats { Claim::Runs } else { Claim::Spent };
-            self.hold(&stroke.key, claim);
-            out.push(Effect::Run(command, self.place.kind()));
-            return Answer::Taken;
-        }
-        let chord = stroke.mods.has(Mods::CONTROL) || stroke.mods.has(Mods::COMMAND);
-        if chord && self.world.options.arrival == Arrival::NextTurn {
-            // herdr-uikit would unmark the text and use the key up.
-            self.finish(out);
-            return self.press(stroke, false, keys, out);
-        }
-        if may_pass {
-            self.hold(&stroke.key, Claim::Native);
-            return Answer::Pass;
-        }
-        // The press waited behind the first letter of this composition, so
-        // UIKit no longer takes it: Return and Escape mean what they mean to
-        // an input source, any other key ends the composition first.
-        match stroke.key.as_str() {
-            "enter" => self.finish(out),
-            "escape" => self.drop_composition(),
-            "backspace" if stroke.mods.is_empty() => self.shorten(out),
-            _ => {
-                self.finish(out);
-                return self.press(stroke, false, keys, out);
-            }
-        }
-        self.hold_on(stroke);
-        Answer::Taken
-    }
-
     /// The key is used up. Held down it goes on as the key it is without a
     /// composition or an accent.
     fn hold_on(&mut self, stroke: &Stroke) {
         let claim = match (self.place.clone(), stroke.key.as_str()) {
-            (Place::Terminal(to), _) => Claim::Sent {
+            (Place::Terminal(to), "enter" | "escape" | "backspace") => Claim::Sent {
                 to,
                 stroke: stroke.clone(),
                 release: false,
@@ -647,53 +631,85 @@ impl<T: Clone + PartialEq> Core<T> {
         self.hold(&stroke.key, claim);
     }
 
-    /// `latched`: the modifiers of `stroke` that came from the key band.
-    fn press_terminal<C>(
-        &mut self,
-        to: Slot<T>,
-        mut stroke: Stroke,
-        latched: Mods,
-        may_pass: bool,
-        out: &mut Out<T, C>,
-    ) -> Answer {
+    /// What a terminal gets for a key: its text, or the key itself. `None` for
+    /// a Command key, which nothing there takes.
+    fn terminal_item(&self, stroke: &Stroke, latched: Mods) -> Option<Item> {
         let options = self.world.options;
+        let mut stroke = stroke.clone();
         if options.command_is_control && stroke.mods.has(Mods::COMMAND) {
             stroke.mods = stroke.mods.without(Mods::COMMAND).with(Mods::CONTROL);
         }
         if stroke.mods.has(Mods::COMMAND) {
-            // No shortcut and nothing a terminal can be sent.
-            self.hold(&stroke.key, Claim::Native);
-            return Answer::Pass;
+            return None;
         }
         // Alt on the key band is Alt, whatever Option on a keyboard is.
         let option_is_alt = options.option_is_alt || latched.has(Mods::ALT);
-        let alt_key = option_is_alt && stroke.mods.has(Mods::ALT);
-        if may_pass && !alt_key && self.is_accented(&stroke) {
-            return self.pass(&stroke);
+        Some(match stroke.plain_text(option_is_alt) {
+            Some(text) => Item::Text(text.into()),
+            None => Item::Key(stroke, Phase::Press),
+        })
+    }
+
+    fn press_terminal<C>(
+        &mut self,
+        to: Slot<T>,
+        stroke: Stroke,
+        latched: Mods,
+        may_pass: bool,
+        out: &mut Out<T, C>,
+    ) -> Answer {
+        let Some(item) = self.terminal_item(&stroke, latched) else {
+            self.hold(&stroke.key, Claim::Native);
+            return if may_pass {
+                Answer::Pass
+            } else {
+                Answer::Taken
+            };
+        };
+        if may_pass && self.goes_to_uikit(&stroke, latched) {
+            return self.pass(stroke);
         }
         out.push(Effect::EndSelection);
-        if let Some(text) = stroke.plain_text(option_is_alt) {
-            let text = text.to_owned();
-            self.hold(
-                &stroke.key,
-                Claim::Typed {
-                    place: Place::Terminal(to.clone()),
-                    text: text.clone(),
-                },
-            );
-            self.send(to, Item::Text(text), true, out);
-        } else {
-            self.hold(
-                &stroke.key,
-                Claim::Sent {
-                    to: to.clone(),
-                    stroke: stroke.clone(),
-                    release: options.report_all,
-                },
-            );
-            self.send(to, Item::Key(stroke, Phase::Press), true, out);
-        }
+        let claim = match &item {
+            Item::Key(stroke, _) => Claim::Sent {
+                to: to.clone(),
+                stroke: stroke.clone(),
+                release: self.world.options.report_all,
+            },
+            _ => Claim::Typed {
+                place: Place::Terminal(to.clone()),
+                text: stroke.alone().unwrap_or_default(),
+            },
+        };
+        self.hold(&stroke.key, claim);
+        self.send(to, item, true, out);
         Answer::Taken
+    }
+
+    /// A key that goes down and up at once in a terminal.
+    pub(crate) fn tap_terminal<C>(
+        &mut self,
+        to: Slot<T>,
+        stroke: &Stroke,
+        latched: Mods,
+        out: &mut Out<T, C>,
+    ) {
+        let Some(item) = self.terminal_item(stroke, latched) else {
+            return;
+        };
+        if self.place == Place::Terminal(to.clone()) {
+            out.push(Effect::EndSelection);
+        }
+        let release = match &item {
+            Item::Key(stroke, _) if self.world.options.report_all => {
+                Some(Item::Key(stroke.clone(), Phase::Release))
+            }
+            _ => None,
+        };
+        self.send(to.clone(), item, true, out);
+        if let Some(release) = release {
+            self.send(to, release, true, out);
+        }
     }
 
     fn press_field<C>(
@@ -703,148 +719,24 @@ impl<T: Clone + PartialEq> Core<T> {
         may_pass: bool,
         out: &mut Out<T, C>,
     ) -> Answer {
-        if may_pass && self.is_accented(&stroke) {
-            return self.pass(&stroke);
+        if may_pass && self.goes_to_uikit(&stroke, Mods::NONE) {
+            return self.pass(stroke);
         }
         if let Some(text) = stroke.plain_text(false) {
-            let text = text.to_owned();
-            self.hold(
-                &stroke.key,
-                Claim::Typed {
-                    place: Place::Field(id),
-                    text: text.clone(),
-                },
-            );
-            self.insert_in_field(id, None, &text, out);
+            let claim = Claim::Typed {
+                place: Place::Field(id),
+                text: stroke.alone().unwrap_or_default(),
+            };
+            self.hold(&stroke.key, claim);
+            self.insert_in_field(id, None, text, out);
         } else {
-            self.hold(
-                &stroke.key,
-                Claim::Edits {
-                    field: id,
-                    stroke: stroke.clone(),
-                },
-            );
+            let claim = Claim::Edits {
+                field: id,
+                stroke: stroke.clone(),
+            };
+            self.hold(&stroke.key, claim);
             self.edit(id, &stroke, false, out);
         }
         Answer::Taken
-    }
-
-    /// Whether the layout may make an accent of this key, or put one on it.
-    /// On an iPad a dead key has no text of its own; on a Mac that is not
-    /// recorded, and every character some layout holds back counts.
-    fn is_accented(&self, stroke: &Stroke) -> bool {
-        let sure = stroke.text.is_none() || self.world.options.arrival != Arrival::AnyTime;
-        self.native.responder
-            && ((sure && stroke.may_be_dead()) || (self.dead && stroke.plain_text(false).is_some()))
-    }
-
-    /// `is_accented` where the place takes the text.
-    fn accents(&self, stroke: &Stroke) -> bool {
-        let options = self.world.options;
-        let alt_key = options.option_is_alt && stroke.mods.has(Mods::ALT);
-        self.place.is_text() && self.latch.is_empty() && !alt_key && self.is_accented(stroke)
-    }
-
-    /// UIKit types this key; its text comes back for the place now.
-    fn pass(&mut self, stroke: &Stroke) -> Answer {
-        self.hold(&stroke.key, Claim::Native);
-        let accent = stroke.may_be_dead().then(|| stroke.text.clone()).flatten();
-        let dead = stroke.text.is_none();
-        self.dead = dead || accent.is_some();
-        self.await_text(accent, dead);
-        Answer::Pass
-    }
-
-    /// A field's own keys. The same in every field.
-    fn edit<C>(&mut self, id: FieldId, stroke: &Stroke, repeat: bool, out: &mut Out<T, C>) {
-        use crate::document::Step;
-        let before = self.field(id).cloned();
-        let mods = stroke.mods;
-        let command = mods.has(Mods::COMMAND);
-        let step = if command {
-            Step::Line
-        } else if mods.has(Mods::ALT) {
-            Step::Word
-        } else {
-            Step::Char
-        };
-        let event = match stroke.key.as_str() {
-            "enter" if !repeat => Some(FieldEvent::Submit(mods.has(Mods::SHIFT))),
-            "escape" if !repeat => Some(FieldEvent::Cancel),
-            "up" => Some(FieldEvent::Up),
-            "down" => Some(FieldEvent::Down),
-            "v" if command && !repeat => Some(FieldEvent::Paste),
-            "tab" if !repeat => {
-                self.next_field(id, mods.has(Mods::SHIFT), out);
-                None
-            }
-            key => {
-                let enabled = self.world.field(id).is_some_and(|field| field.enabled);
-                let Some(document) = self.document_mut(id) else {
-                    return;
-                };
-                let extend = mods.has(Mods::SHIFT);
-                let copy = document.selected_text().map(str::to_owned);
-                let changed = match key {
-                    "left" | "right" => {
-                        document.step(key == "left", step, extend);
-                        false
-                    }
-                    "home" | "end" => {
-                        document.step(key == "home", Step::Line, extend);
-                        false
-                    }
-                    "a" if command => {
-                        document.select_all();
-                        false
-                    }
-                    "backspace" | "delete" if enabled => document.delete(key == "backspace", step),
-                    "c" | "x" if command && !repeat => {
-                        if let Some(copy) = copy {
-                            out.push(Effect::Copy(copy));
-                            key == "x" && enabled && document.delete(true, Step::Char)
-                        } else {
-                            false
-                        }
-                    }
-                    _ => false,
-                };
-                changed.then_some(FieldEvent::Changed)
-            }
-        };
-        if self.field(id) != before.as_ref() {
-            self.edited_syllable();
-        }
-        if let Some(event) = event {
-            out.push(Effect::Field(id, event));
-        }
-    }
-
-    /// Tab goes round the fields of the surface.
-    fn next_field<C>(&mut self, id: FieldId, back: bool, out: &mut Out<T, C>) {
-        let Some(layer) = self
-            .world
-            .layers
-            .iter()
-            .find(|layer| layer.fields.iter().any(|field| field.id == id))
-        else {
-            return;
-        };
-        let count = layer.fields.len();
-        let Some(at) = layer.fields.iter().position(|field| field.id == id) else {
-            return;
-        };
-        let step = if back { count - 1 } else { 1 };
-        let next = layer.fields[(at + step) % count].id;
-        let layer = layer.id;
-        if next != id {
-            self.focus.retain(|(open, _)| *open != layer);
-            self.focus.push((layer, next));
-            self.settle_place(&mut crate::effect::NoKeys, &mut Vec::new());
-            if let Some(document) = self.document_mut(next) {
-                document.select_all();
-            }
-            out.push(Effect::Field(next, FieldEvent::Changed));
-        }
     }
 }

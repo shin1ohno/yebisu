@@ -17,17 +17,17 @@ function table(text) {
   return new Map(words.filter((_, at) => at % 2 === 0).map((key, at) => [key, words[at * 2 + 1]]));
 }
 
-// The core takes letters of Korean for Korean by their code (document.rs,
-// syllable.rs), and leaves the private ones as they are.
-const PLACES = {ko: [0xad00, 10000], other: [0xe000, 5888]};
+// The core takes letters of Korean for Korean by their code (syllable.rs),
+// and the lab reads syllables with some first consonants as its own names
+// (letters.rs); these have others. Private codes mean nothing to either.
+const PLACES = {ko: [0xb9c8, 7644], other: [0xe000, 5888]};
 const typed = new Map();
 const chosen = new Set();
 let count = 0;
 
-/** A letter that `source` works on, in the `word`th word. Digits and spaces
-    stand for themselves, and in Korean all that is no letter. */
+/** A code of its own for a letter that `source` works on, in the `word`th
+    word. */
 const encode = (source, char, word) => {
-  if ((source === 'ko' ? /[^a-z]/i : /[0-9 ]/).test(char)) return char;
   const [first, many] = PLACES[source] ?? PLACES.other;
   const code = String.fromCharCode(first + (count++ % many));
   typed.set(code, {source, char: source === 'ko' && !JAMO.has(char) ? char.toLowerCase() : char, word});
@@ -36,8 +36,10 @@ const encode = (source, char, word) => {
 const plain = (code) => typed.get(code)?.char ?? code;
 const label = (code) => {
   const one = typed.get(code);
-  return code === ' ' ? '␣' : one?.source === 'ko' ? JAMO.get(one.char) : plain(code);
+  return plain(code) === ' ' ? '␣' : one?.source === 'ko' ? JAMO.get(one.char) : plain(code);
 };
+/** The letter came with the accent of a dead key. */
+const accent = (code) => { if (typed.has(code)) typed.get(code).accent = true; };
 const isKorean = (code) => typed.get(code)?.source === 'ko';
 
 /** Cuts `text` into the longest entries of `words`; other letters stay. */
@@ -82,6 +84,12 @@ const hangul = (jamo) => {
   return out;
 };
 
+/** What an accent and the next letter make: one letter if there is one, and
+    with a space the accent alone (docs/uikit-facts.md F33, F69). */
+const accented = (char) => {
+  const both = `${char}\u0302`.normalize('NFC');
+  return char === ' ' ? '^' : [...both].length === 1 ? both : `^${char}`;
+};
 /** `text` and the `tail` still being typed, as pieces to draw. A syllable
     that the tail is part of is drawn with it, a `raw` letter as it is. */
 const show = (text, tail = '', raw = new Set()) => {
@@ -97,6 +105,11 @@ const show = (text, tail = '', raw = new Set()) => {
   for (let at = 0; at < all.length;) {
     const one = raw.has(all[at]) ? undefined : typed.get(all[at]);
     let end = at + 1;
+    if (all[at] === '^' && typed.get(all[end])?.accent) {
+      add(accented(plain(all[end])), end + 1);
+      at += 2;
+      continue;
+    }
     const goes = (other) => one && other?.word === one.word && other.source === one.source;
     while (end < all.length && goes(typed.get(all[end])) && (one.source === 'ko' || end !== edge)) end++;
     const run = all.slice(at, end).map(plain).join('');
@@ -112,5 +125,5 @@ const show = (text, tail = '', raw = new Set()) => {
 };
 /** The person took what the input source offers for the word. */
 const choose = (word) => chosen.add(word);
-return {JAMO, encode, plain, label, isKorean, show, choose};
+return {JAMO, encode, plain, label, accent, isKorean, show, choose};
 })();

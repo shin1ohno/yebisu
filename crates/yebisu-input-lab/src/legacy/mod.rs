@@ -88,9 +88,8 @@ struct View {
     /// What the reader published last, as the destination it names.
     published: Option<Term>,
     /// The host named another pane and its surface has not come: the reader
-    /// keeps the last pair that belongs together (live.rs:222-316), and this
-    /// is the pane it names.
-    behind: Option<Term>,
+    /// drops the old one (live.rs:254-277), and there is no destination.
+    unframed: bool,
     /// The mailbox is dirty: the next poll takes it.
     dirty: bool,
     /// `size`: whether a frame asked for the window's size since the dial.
@@ -111,7 +110,7 @@ impl View {
             epoch: 1,
             generation: 1,
             published: None,
-            behind: None,
+            unframed: false,
             dirty: true,
             sized: false,
             asked: true,
@@ -199,7 +198,7 @@ impl Legacy {
     }
 
     fn front(&self, app: &App) -> Option<Term> {
-        self.view().behind.or_else(|| app.front())
+        app.front().filter(|_| !self.view().unframed)
     }
 
     /// terminal_input.rs:20-39 `destination`, of the state the app shows. The
@@ -278,7 +277,7 @@ impl Legacy {
     }
 
     /// Where the next letter from the software keyboard goes.
-    fn place(&self) -> &'static str {
+    fn place(&self, app: &App) -> &'static str {
         if let Some(native) = &self.native {
             return if native.open() {
                 native.surface.name()
@@ -290,6 +289,8 @@ impl Legacy {
             Handler::None => "nowhere (nothing has the focus)",
             Handler::Smoke if self.hosts.is_some() => "host field",
             Handler::Smoke if self.find.is_some() => "nowhere (search is open)",
+            Handler::Smoke if self.view().navigating => "nowhere (waits for the tab)",
+            Handler::Smoke if self.front(app).is_none() => "nowhere (no terminal is shown)",
             Handler::Smoke => "terminal",
             Handler::Name => "name field",
             Handler::Port => "port field",
@@ -407,7 +408,7 @@ impl Machine for Legacy {
     fn drains(&mut self) -> bool {
         false
     }
-    fn quiet(&mut self, app: &App, _: yebisu_input::Quiet) -> Vec<Out> {
+    fn quiet(&mut self, app: &App, _: crate::machine::Quiet) -> Vec<Out> {
         let mut world = Self::world(app);
         if let Some(task) = self.tasks.pop_front() {
             self.run_task(task, &mut world);
@@ -478,7 +479,7 @@ impl Machine for Legacy {
             (Some(_), Some(_)) => "yes, keys blocked".into(),
         };
         vec![
-            ("place", self.place().into()),
+            ("place", self.place(app).into()),
             ("fence", fence.into()),
             ("find handoff", find.into()),
             ("palette retiring", retiring),

@@ -12,6 +12,7 @@ pub mod core;
 pub mod document;
 pub mod effect;
 mod error;
+mod field;
 pub mod key;
 mod native;
 mod outbox;
@@ -26,7 +27,6 @@ pub use crate::{
     error::{Error, Result},
     key::{Mods, Stroke},
     world::{
-        Accept, Arrival, Dest, Field, FieldId, Layer, LayerId, Options, Place, Quiet, Slot, Where,
-        World,
+        Accept, Arrival, Dest, Field, FieldId, Layer, LayerId, Options, Place, Slot, Where, World,
     },
 };

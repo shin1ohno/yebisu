@@ -1,82 +1,18 @@
 {
+ "commit": "8732a83",
  "rows": [
-  {
-   "name": "端末",
-   "all": 53,
-   "new": 53,
-   "old": 38
-  },
-  {
-   "name": "タブ切替",
-   "all": 34,
-   "new": 34,
-   "old": 8
-  },
-  {
-   "name": "切断・背面",
-   "all": 28,
-   "new": 28,
-   "old": 20
-  },
-  {
-   "name": "押しっぱなし",
-   "all": 27,
-   "new": 27,
-   "old": 14
-  },
-  {
-   "name": "貼り付け",
-   "all": 24,
-   "new": 24,
-   "old": 11
-  },
-  {
-   "name": "検索 ⌘F",
-   "all": 20,
-   "new": 20,
-   "old": 14
-  },
-  {
-   "name": "ホスト",
-   "all": 19,
-   "new": 19,
-   "old": 9
-  },
-  {
-   "name": "コマンド画面 ⌘K",
-   "all": 17,
-   "new": 17,
-   "old": 5
-  },
-  {
-   "name": "名前の変更",
-   "all": 16,
-   "new": 16,
-   "old": 7
-  },
-  {
-   "name": "サイドバーの検索",
-   "all": 15,
-   "new": 15,
-   "old": 5
-  },
-  {
-   "name": "設定",
-   "all": 15,
-   "new": 15,
-   "old": 6
-  },
-  {
-   "name": "新しいスペース",
-   "all": 15,
-   "new": 15,
-   "old": 2
-  },
-  {
-   "name": "ポート転送",
-   "all": 13,
-   "new": 13,
-   "old": 9
-  }
+  {"name": "端末", "all": 100, "new": 100, "old": 75, "new_stall": 93, "old_stall": 76},
+  {"name": "タブ切替", "all": 49, "new": 49, "old": 9, "new_stall": 42, "old_stall": 9},
+  {"name": "切断・背面", "all": 39, "new": 39, "old": 28, "new_stall": 37, "old_stall": 28},
+  {"name": "押しっぱなし", "all": 37, "new": 37, "old": 20, "new_stall": 37, "old_stall": 20},
+  {"name": "貼り付け", "all": 32, "new": 32, "old": 17, "new_stall": 32, "old_stall": 17},
+  {"name": "検索 ⌘F", "all": 30, "new": 30, "old": 18, "new_stall": 29, "old_stall": 18},
+  {"name": "ホスト", "all": 28, "new": 28, "old": 12, "new_stall": 22, "old_stall": 14},
+  {"name": "コマンド画面 ⌘K", "all": 22, "new": 22, "old": 17, "new_stall": 21, "old_stall": 7},
+  {"name": "名前の変更", "all": 22, "new": 22, "old": 18, "new_stall": 18, "old_stall": 11},
+  {"name": "サイドバーの検索", "all": 21, "new": 21, "old": 14, "new_stall": 17, "old_stall": 8},
+  {"name": "設定", "all": 19, "new": 19, "old": 9, "new_stall": 18, "old_stall": 7},
+  {"name": "新しいスペース", "all": 19, "new": 19, "old": 10, "new_stall": 19, "old_stall": 2},
+  {"name": "ポート転送", "all": 16, "new": 16, "old": 11, "new_stall": 16, "old_stall": 12}
  ]
 }

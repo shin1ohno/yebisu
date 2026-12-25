@@ -6,7 +6,7 @@ the specification was blind to them.
 """
 from dataclasses import dataclass
 
-from input_mutation_cases import CORE, LET_GO, NATIVE, OUTBOX, PRESS, RELEASED
+from input_mutation_cases import CORE, FIELD_RS, LET_GO, NATIVE, OUTBOX, PRESS, RELEASED
 
 __all__ = ["CORE", "SPECS", "Spec"]
 
@@ -25,17 +25,17 @@ SPECS = (
     # Fields: the order of the text, one letter for one Delete, repeats, and
     # an event or a command for every key that is no text.
     Spec("field-text-at-the-front", "find none 20000 ipad", ("overtaken",),
-         ((NATIVE, "            document.insert(range, text);\n", "            document.insert(range.or(Some(0..0)), text);\n"),)),
+         ((FIELD_RS, "            document.insert(range, text);\n", "            document.insert(range.or(Some(0..0)), text);\n"),)),
     Spec("field-return-does-nothing", "find keys 20000 ipad", ("lost",),
-         ((PRESS, '            "enter" if !repeat => Some(FieldEvent::Submit(mods.has(Mods::SHIFT))),\n', '            "enter" => None,\n'),)),
+         ((FIELD_RS, '            "enter" if !repeat => Some(FieldEvent::Submit(mods.has(Mods::SHIFT))),\n', '            "enter" => None,\n'),)),
     Spec("field-return-again-while-held", "find held,keys 20000 ipad", ("doubled",),
-         ((PRESS, '            "enter" if !repeat => ', '            "enter" => '),)),
+         ((FIELD_RS, '            "enter" if !repeat => ', '            "enter" => '),)),
     Spec("field-escape-does-nothing", "find keys 20000 ipad", ("lost",),
-         ((PRESS, '            "escape" if !repeat => Some(FieldEvent::Cancel),\n', '            "escape" => None,\n'),)),
+         ((FIELD_RS, '            "escape" if !repeat => Some(FieldEvent::Cancel),\n', '            "escape" => None,\n'),)),
     Spec("field-delete-takes-all", "find keys 20000 ipad", ("lost",),
-         ((PRESS, '=> document.delete(key == "backspace", step)', '=> document.delete(key == "backspace", Step::Line)'),)),
+         ((FIELD_RS, '=> document.delete(key == "backspace", step)', '=> document.delete(key == "backspace", Step::Line)'),)),
     Spec("field-delete-does-nothing", "find keys 20000 ipad", ("lost",),
-         ((PRESS, '=> document.delete(key == "backspace", step)', "=> false"),)),
+         ((FIELD_RS, '=> document.delete(key == "backspace", step)', "=> false"),)),
     Spec("field-letter-does-not-repeat", "find held 20000 ipad", ("lost",),
          ((PRESS, "                    Place::Field(id) => self.insert_in_field(id, None, &text, out),\n", "                    Place::Field(_) => {}\n"),)),
     Spec("shortcut-does-nothing", "find none 20000 ipad", ("lost",),
@@ -80,15 +80,15 @@ SPECS = (
          ((PRESS, "                        refuse(Why::NoCursor, out);\n", ""),)),
     # Command-V in a field.
     Spec("field-paste-at-the-front", "find paste 20000 ipad", ("overtaken",),
-         ((NATIVE, "        self.insert_in_field(id, None, text, &mut out);\n        self.ask(&mut out);\n",
+         ((FIELD_RS, "        self.insert_in_field(id, None, text, &mut out);\n        self.ask(&mut out);\n",
            "        self.insert_in_field(id, Some(0..0), text, &mut out);\n        self.ask(&mut out);\n"),)),
     Spec("field-paste-does-nothing", "find paste 20000 ipad", ("lost",),
-         ((PRESS, '            "v" if command && !repeat => Some(FieldEvent::Paste),\n', '            "v" if command && !repeat => None,\n'),)),
+         ((FIELD_RS, '            "v" if command && !repeat => Some(FieldEvent::Paste),\n', '            "v" if command && !repeat => None,\n'),)),
     Spec("a-paste-behind-a-composition-is-lost", "find paste,compose 20000 ipad", ("lost",),
          ((PRESS, "                || stroke.mods.has(Mods::COMMAND)\n", ""),)),
     # Tab and a function key.
     Spec("tab-stays-in-its-field", "hosts others 20000 ipad", ("lost",),
-         ((PRESS, "                self.next_field(id, mods.has(Mods::SHIFT), out);\n", ""),)),
+         ((FIELD_RS, "                self.next_field(id, mods.has(Mods::SHIFT), out);\n", ""),)),
     Spec("tab-in-a-field-goes-to-the-terminal", "find others 20000 ipad", ("doubled",),
          ((PRESS, "                Place::Field(id) => self.press_field(id, stroke, may_pass, out),\n",
            "                Place::Field(id) => match self.world.dest.clone() {\n"

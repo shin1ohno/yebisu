@@ -1,7 +1,7 @@
 //! Which steps are possible in a state.
 use crate::{
     app::{Link, Name, Spot, Surface},
-    ghost::{PASTED, Token, What},
+    ghost::{FILLED, PASTED, Token, What},
     machine::{Did, Machine},
     sim::{QUOTE, SYMBOL, Sim},
     step::{Key, Reset, Source, Step},
@@ -12,6 +12,11 @@ use crate::{
 const FIELD: usize = 2;
 /// Presses whose text UIKit still owes.
 const AHEAD: usize = 2;
+
+/// Text in a field that nobody typed.
+fn by_the_app(token: &Token) -> bool {
+    matches!(token.what, What::Char(char) if char == PASTED || FILLED.contains(char))
+}
 
 impl<M: Machine> Sim<M> {
     /// Every step that can happen now. `extra` allows steps that only the
@@ -155,10 +160,7 @@ impl<M: Machine> Sim<M> {
     /// UIKit has a composition that the app ended.
     pub(crate) fn untold(&self) -> bool {
         (!self.uikit.marked.is_empty() && self.input.marked(&self.app).is_empty())
-            || !self
-                .input
-                .before_caret(&self.app)
-                .ends_with(&self.uikit.open)
+            || self.text_moved()
     }
 
     fn field(&self) -> usize {
@@ -177,12 +179,17 @@ impl<M: Machine> Sim<M> {
     fn typing_steps(&self, steps: &mut Vec<Step>) {
         let app = &self.app;
         let cursor = app.cursor();
+        // The fields of a surface share its letters.
+        let near = |spot| match (spot, cursor) {
+            (Some(Spot::Field(one, _)), Some(Spot::Field(other, _))) => one == other,
+            (spot, cursor) => spot == cursor,
+        };
         let room = self.letter().is_some()
             && self
                 .ghost
                 .tokens
                 .iter()
-                .filter(|token| token.spot == cursor && token.what != What::Char(PASTED))
+                .filter(|token| near(token.spot) && !by_the_app(token))
                 .count()
                 < self.field()
             && self.ahead() < self.most_ahead()

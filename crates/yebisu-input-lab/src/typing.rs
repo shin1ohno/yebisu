@@ -2,7 +2,7 @@
 //! working on it.
 use std::collections::VecDeque;
 
-use yebisu_input::{Answer, Mods, Quiet, Stroke};
+use yebisu_input::{Answer, Mods, Stroke};
 
 use crate::{
     app::{Spot, Surface},
@@ -96,6 +96,28 @@ impl<M: Machine> Sim<M> {
             self.expect_key(key, cursor, true);
         } else if matches!(cursor, Some(Spot::Terminal(_) | Spot::Switch(_))) {
             self.ghost.typed_with(What::Key(key), cursor, true);
+        }
+    }
+
+    /// All of `letters` are repeats of a key whose place was left: whether they
+    /// compose anything here is not judged.
+    fn may_not_be_here(&self, letters: &str, cursor: Option<Spot>) -> bool {
+        letters.chars().all(|char| {
+            let here = |token: &&Token| token.what == What::Char(char) && token.spot == cursor;
+            let mut tokens = self.ghost.tokens.iter().filter(here);
+            tokens.all(|token| token.state == State::Loose)
+        })
+    }
+
+    /// What `expect` records may happen, and may not.
+    fn either(&mut self, expect: impl FnOnce(&mut Self)) {
+        let (tokens, dues) = (self.ghost.tokens.len(), self.ghost.due.len());
+        expect(self);
+        for token in self.ghost.tokens.iter_mut().skip(tokens) {
+            token.state = State::Loose;
+        }
+        for due in self.ghost.due.iter_mut().skip(dues) {
+            due.excused = true;
         }
     }
 
@@ -325,8 +347,16 @@ impl<M: Machine> Sim<M> {
             // uses these up, and herdr-uikit tells nobody.
             Key::Escape | Key::Arrow | Key::Tab | Key::Function if app_marked => {}
             // So they are when the letter before them is only on its way.
-            Key::Return if !coming.is_empty() => self.uikit.ended.push_str(&coming),
+            Key::Return if !coming.is_empty() => {
+                if self.may_not_be_here(&coming, cursor) {
+                    self.either(|sim| sim.expect_key("enter", cursor, control));
+                }
+                self.uikit.ended.push_str(&coming);
+            }
             Key::Escape if !coming.is_empty() => {
+                if self.may_not_be_here(&coming, cursor) {
+                    self.either(|sim| sim.expect_key("escape", cursor, control));
+                }
                 self.ghost.void(&coming);
                 self.uikit.ended.push_str(&coming);
             }
@@ -335,7 +365,12 @@ impl<M: Machine> Sim<M> {
             // It takes the last letter of what is there when its turn comes,
             // and the character before it when nothing is.
             Key::Delete if composes => match left.chars().next_back() {
-                Some(last) => self.ghost.loosen(&last.to_string()),
+                Some(last) => {
+                    if !app_marked && self.may_not_be_here(&left, cursor) {
+                        self.either(|sim| sim.expect_key("backspace", cursor, control));
+                    }
+                    self.ghost.loosen(&last.to_string());
+                }
                 None => self.expect_key("backspace", cursor, control),
             },
             // Behind another one it may take the syllable apart or find it
@@ -439,6 +474,9 @@ impl<M: Machine> Sim<M> {
             let (answer, asks) = self.input.key_down(&self.app, &stroke, false);
             if answer == Answer::Taken {
                 route = Route::App;
+                // The key translation has the accent all the same (F67).
+                self.uikit.dead |=
+                    key == Key::Accent && self.uikit.timing == Timing::Pad && !control;
                 let after = self.input.before_caret(&self.app);
                 if korean && let Some(gone) = before.strip_prefix(after.as_str()) {
                     // The app deletes a syllable whole, and the Delete that
@@ -624,7 +662,7 @@ impl<M: Machine> Sim<M> {
             match job {
                 Job::Letter(char) if here(char) => letters.push(*char),
                 // It takes the last one of them away.
-                Job::Delete | Job::Declined => {
+                Job::Delete | Job::Again | Job::Declined => {
                     letters.pop();
                 }
                 _ => {}
@@ -656,9 +694,9 @@ impl<M: Machine> Sim<M> {
             Job::Marker => {
                 // The app tells UIKit in the same block. With a key on its
                 // way a composition survives that.
-                let mut did = Quiet::Ran;
+                let mut did = crate::machine::Quiet::Ran;
                 if self.input.drains() {
-                    did = Quiet::Told;
+                    did = crate::machine::Quiet::Told;
                     if !self.uikit.has_key() {
                         self.uikit.marked.clear();
                         self.close_syllable();
@@ -845,7 +883,7 @@ impl<M: Machine> Sim<M> {
                 let delete = stroke(Key::Delete, ' ');
                 let (answer, mut out) = self.input.key_down(&self.app, &delete, false);
                 out.extend(self.input.key_up(&self.app, &delete.key));
-                if answer == Answer::Pass {
+                if answer == Answer::Pass && !before.is_empty() {
                     // herdr-uikit deletes what it reads before the caret.
                     out.extend(self.input.erase(&self.app, 1));
                 }
