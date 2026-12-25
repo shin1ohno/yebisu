@@ -103,7 +103,10 @@ impl View {
 
 /// A view whose line `$ x` was seen echoing.
 fn echoing() -> View {
-    let mut view = View::new();
+    echoed(View::new())
+}
+
+fn echoed(mut view: View) -> View {
     view.show(&["$ "], (2, 0)).wait(100 * MS).text("x");
     assert!(view.plain(), "nothing is drawn before an echo is proven");
     view.wait(20 * MS).show(&["$ x"], (3, 0));
@@ -262,10 +265,14 @@ fn keys_for_another_terminal_are_never_drawn_on_this_one() {
 }
 
 /// Keys that left while the view showed its scrollback change the line: the
-/// first guess after it waits for their effect.
+/// first guess after it waits for their effect. The line keeps its trust only
+/// where the server says that a line editor still reads.
 #[test]
 fn a_key_sent_unseen_holds_guesses_until_it_shows() {
-    let mut view = echoing();
+    let mut view = View::new();
+    view.live.typing.bracketed_paste = Some(true);
+    view.live.typing.alternate_screen = Some(false);
+    let mut view = echoed(view);
     view.blocked = true;
     view.sync();
     view.text("a");
@@ -275,7 +282,10 @@ fn a_key_sent_unseen_holds_guesses_until_it_shows() {
     assert!(view.plain(), "drawn at the place of the key before it");
     view.wait(30 * MS).show(&["$ xab"], (5, 0));
     view.text("c");
-    assert_eq!(view.row(0), "$ xabc");
+    assert!(view.plain(), "what was sent unseen may be a command");
+    view.wait(30 * MS).show(&["$ xabc"], (6, 0));
+    view.text("d");
+    assert_eq!(view.row(0), "$ xabcd");
 }
 
 #[test]
@@ -405,13 +415,13 @@ fn a_popup_is_guessed_in_its_own_frame() {
         }));
         surface
     };
-    let (empty, one) = (popup(&["> "], (2, 0)), popup(&["> x"], (3, 0)));
+    let (empty, one) = (popup(&["$ "], (2, 0)), popup(&["$ x"], (3, 0)));
     view.show_surface(empty).wait(50 * MS).text("x");
     view.wait(20 * MS).show_surface(one);
     view.text("y");
     let drawn = view.drawn();
     let popup = drawn.popup.as_ref().unwrap_or_else(|| panic!("the popup"));
-    assert_eq!(row(&popup.frame, 0), "> xy");
+    assert_eq!(row(&popup.frame, 0), "$ xy");
     assert_eq!(
         popup.frame.cursor.as_ref().map(|c| (c.x, c.y)),
         Some((4, 0))

@@ -730,3 +730,73 @@ fn an_editor_over_a_box_takes_its_keys() {
     let (rows, _) = desk.seen(26, 1);
     assert!(!rows.iter().any(|row| row.contains("dw")), "{rows:?}");
 }
+
+fn told(program: &'static str, reads: bool, whole: bool) -> Hint<'static> {
+    Hint {
+        program: Some(program),
+        bracketed_paste: Some(reads),
+        alternate_screen: Some(whole),
+    }
+}
+
+/// The agent ends while keys are on their way: they may answer a question
+/// that the shell's next command asks.
+#[test]
+fn keys_typed_into_a_box_are_not_the_shells() {
+    let mut desk = Desk::new(true);
+    desk.wait(50)
+        .show_as(told("claude", true, false), 26, &["=", "❯ |", "=", NOTE]);
+    desk.text("/exit").press(Named::Enter).text("hunter2");
+    desk.painted = false;
+    desk.wait(60).show_as(
+        told("claude", false, false),
+        26,
+        &["=", "❯ /exit", "=", "|"],
+    );
+    assert!(desk.silent());
+    desk.show_as(told("bash", true, false), 28, &["$ read -s", "|"]);
+    assert!(desk.silent());
+    desk.wait(300).text("x");
+    assert!(desk.silent());
+    desk.show_as(told("bash", true, false), 28, &["$ read -s", "$ |"]);
+    assert!(desk.silent());
+}
+
+/// An agent reads with bracketed paste on; without it something else has
+/// the keys, whatever still stands on the screen.
+#[test]
+fn a_box_without_bracketed_paste_shows_nothing() {
+    let mut desk = Desk::new(true);
+    let rows = ["=", "❯ |", "=", NOTE];
+    desk.wait(50)
+        .show_as(told("claude", true, false), 26, &rows)
+        .text("a");
+    assert!(!desk.silent());
+    desk.show_as(told("claude", false, false), 26, &rows)
+        .text("bc");
+    assert!(desk.silent());
+}
+
+/// A program on the whole screen that is not known may use one mark for a
+/// name and for a password: each line has to show its own typing.
+#[test]
+fn a_form_shows_only_what_this_very_line_echoed() {
+    let form = told("form", false, true);
+    let mut desk = Desk::new(false);
+    desk.wait(50).show_as(form, 0, &["Name", "> |"]).text("b");
+    assert!(desk.silent());
+    desk.wait(60)
+        .show_as(form, 0, &["Name", "> b|"])
+        .wait(300)
+        .text("o");
+    assert_eq!(desk.seen(1, 1).0, ["> bo"]);
+    desk.wait(60).show_as(form, 0, &["Name", "> bo|"]);
+    desk.text("b").press(Named::Enter).text("hun");
+    desk.wait(60)
+        .show_as(form, 0, &["Name", "> bob", "Word", "> |"]);
+    assert!(desk.silent());
+    desk.wait(300).text("ter2");
+    assert!(desk.silent());
+    desk.wait(300).text("x");
+    assert!(desk.silent());
+}

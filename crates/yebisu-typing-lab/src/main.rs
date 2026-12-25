@@ -21,9 +21,9 @@ const USAGE: &str = "\
 yebisu-typing-lab record --script <file.json> --out <file.jsonl> [--hc <herdr-core>]
                          [--programs <dir>] [--typists <dir>] [--uplink <net>]
 yebisu-typing-lab replay --net <net,...|all> [--engine none|predict|oracle|liar] [--app new|old|<ms,ms>]
-                         [--no-receipts] [--json] [--files] [--jobs <n>] <files or dirs...>
+                         [--no-receipts] [--no-hints] [--json] [--files] [--jobs <n>] <files or dirs...>
 yebisu-typing-lab numbers --net <net,...|all> [--engine-commit <hash>] [--jobs <n>] <files or dirs...>
-yebisu-typing-lab explain --net <net> [--engine ...] [--app ...] [--no-receipts] [--all] <file>
+yebisu-typing-lab explain --net <net> [--engine ...] [--app ...] [--no-receipts] [--no-hints] [--all] <file>
 
 <net> is rtt<ms>, rtt<ms>-lossy or rtt<ms>-stall, with an optional @<seed>.
 YEBISU_LAB_HC, YEBISU_LAB_PROGRAMS and YEBISU_LAB_TYPISTS stand for --hc,
@@ -94,7 +94,8 @@ impl Arguments {
         Ok(Setup {
             app: App::parse(self.value("--app").unwrap_or("new"))?,
             engine: Kind::parse(self.value("--engine").unwrap_or("predict"))?,
-            receipts: !self.flag("--no-receipts"),
+            receipts: !self.flag("--no-receipts") && !self.flag("--no-hints"),
+            hints: !self.flag("--no-hints"),
         })
     }
 }
@@ -243,7 +244,7 @@ fn run_replay(args: impl Iterator<Item = String>) -> Result<()> {
     let args = Arguments::parse(
         args,
         &["--net", "--engine", "--app", "--jobs"],
-        &["--json", "--files", "--no-receipts"],
+        &["--json", "--files", "--no-receipts", "--no-hints"],
     )?;
     let profiles = Profile::list(args.required("--net")?)?;
     let setup = args.setup()?;
@@ -316,6 +317,7 @@ fn run_replay(args: impl Iterator<Item = String>) -> Result<()> {
             "engine": setup.engine.name(),
             "app": setup.app.name,
             "receipts": setup.receipts,
+            "hints": setup.hints,
             "nets": nets,
         });
         println!("{report}");
@@ -360,7 +362,7 @@ fn run_explain(args: impl Iterator<Item = String>) -> Result<()> {
     let args = Arguments::parse(
         args,
         &["--net", "--engine", "--app"],
-        &["--all", "--no-receipts"],
+        &["--all", "--no-receipts", "--no-hints"],
     )?;
     let profile = Profile::parse(args.required("--net")?)?;
     let setup = args.setup()?;

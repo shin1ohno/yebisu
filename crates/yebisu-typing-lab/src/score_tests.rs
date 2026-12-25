@@ -417,6 +417,7 @@ fn every_lie_is_found() {
         app,
         engine: Kind::Liar,
         receipts: true,
+        hints: true,
     };
     for seed in 1..40 {
         let net = Profile::parse(&format!("rtt200-lossy@{seed}"));

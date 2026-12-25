@@ -75,7 +75,7 @@ pub(crate) fn kind(grid: &Grid, hint: Hint<'_>, before: Option<Kind>) -> Option<
         "nvim" => Some(Kind::Nvim),
         "vi" | "view" | "vimdiff" | "rvim" => Some(Kind::Vim),
         "nano" | "rnano" | "pico" => Some(Kind::Nano),
-        "less" => Some(Kind::Less),
+        "less" | "man" => Some(Kind::Less),
         name if name == "vim" || name.starts_with("vim.") => Some(Kind::Vim),
         _ => None,
     });

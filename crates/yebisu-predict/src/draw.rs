@@ -41,7 +41,8 @@ pub(crate) fn fit(
             return false;
         }
         let shift = i32::from(caret.y) - i32::from(laid.caret.1);
-        if fixed && shift != 0 {
+        let below = i32::from(laid.end.1) + 1 - i32::from(grid.rows);
+        if fixed && shift != -below.max(0) {
             return false;
         }
         let row = |y: u16| u16::try_from(i32::from(y) + shift).ok();
@@ -51,9 +52,10 @@ pub(crate) fn fit(
             .iter()
             .zip(&laid.places)
             .all(|(glyph, &(x, y))| {
-                row(y)
-                    .and_then(|y| grid.slot(x, y))
-                    .is_some_and(|slot| same_symbol(slot.sym.as_str(), glyph.sym.as_str()))
+                row(y).and_then(|y| grid.slot(x, y)).is_some_and(|slot| {
+                    let shown = slot.sym.as_str();
+                    same_symbol(shown, glyph.sym.as_str()) || lock.folds && glyph.alike(shown)
+                })
             });
         same && (laid.end.1..=reach.0).all(|y| {
             let from = if y == laid.end.1 {
@@ -113,6 +115,9 @@ pub(crate) fn confirmed(grid: &Grid, field: Field, mut state: State) -> State {
         for (glyph, &(x, y)) in state.line.glyphs.iter_mut().zip(&laid.places) {
             glyph.guess = false;
             if let Some(slot) = grid.slot(x, y) {
+                if slot.sym != glyph.sym && glyph.alike(slot.sym.as_str()) {
+                    glyph.show_as(slot.sym.as_str());
+                }
                 glyph.style = slot.style;
                 if (x, y) == laid.caret {
                     glyph.style = under_caret(grid, slot.style);
@@ -156,51 +161,111 @@ pub(crate) struct Echo {
     pub(crate) count: usize,
     /// Characters of them that stand before the caret.
     pub(crate) glyphs: usize,
+    /// One of them is neither a blank nor a mask: it was not there by chance.
+    pub(crate) telling: bool,
 }
 
 /// The most pending keys whose typed characters stand right before the caret
-/// as an echo: put there since those keys were sent, not found there.
+/// as an echo: put there since those keys were sent, not found there. `from`:
+/// where the caret stood before all of them, if that is known.
 pub(crate) fn echoed(
     keys: &[(&Key, Option<Caret>)],
+    from: Option<Caret>,
     caret: Caret,
     line: &Line,
     counts: RangeInclusive<usize>,
+    boxed: bool,
 ) -> Option<Echo> {
-    counts.rev().filter(|&count| count > 0).find_map(|count| {
-        let mut at = line.caret;
-        let mut glyphs = 0;
-        let mut index = count;
-        // The typed characters before the caret, newest first.
-        while let Some(before) = index.checked_sub(1)
-            && let Some((Key::Text(text), _)) = keys.get(before)
-        {
-            for c in text.chars().rev() {
-                at = at.checked_sub(1)?;
-                let mut buffer = [0; 4];
-                let shown = line.glyphs.get(at)?;
-                if shown.sym.as_str() != &*c.encode_utf8(&mut buffer) {
-                    return None;
-                }
-                glyphs += 1;
-            }
-            index = before;
-        }
+    /// So many letters in a row are no chance.
+    const SURE: usize = 3;
+    let mut best: Option<Echo> = None;
+    for count in counts.rev().filter(|&count| count > 0) {
+        let run = run(keys, line, count);
         // Behind a submit, only a caret on another row proves that the submit
         // was taken: `sudo` typed, then a password, must never be confirmed
         // by the late echo of the command's own letters.
-        let submitted = index
-            .checked_sub(1)
-            .and_then(|before| keys.get(before))
-            .filter(|(key, _)| crate::learn::leaves_line(key));
-        let moved = match submitted {
-            Some((_, sent)) => sent.is_some_and(|sent| sent.y != caret.y),
-            None => keys
-                .get(index)
-                .and_then(|(_, sent)| *sent)
-                .is_none_or(|sent| (sent.x, sent.y) != (caret.x, caret.y)),
+        // A box stays where it is, and what comes before other keys that it
+        // had since does not matter.
+        let submitted = keys
+            .iter()
+            .take(run.first)
+            .rev()
+            .take(if boxed { 1 } else { usize::MAX })
+            .find(|(key, _)| crate::learn::leaves_line(key));
+        let taken = submitted.is_none_or(|(_, sent)| sent.is_some_and(|sent| sent.y != caret.y));
+        let sent = match run.first {
+            0 => from.or_else(|| keys.first().and_then(|(_, sent)| *sent)),
+            first => keys.get(first).and_then(|(_, sent)| *sent),
         };
-        (glyphs > 0 && moved).then_some(Echo { count, glyphs })
-    })
+        // Keys before the run may have changed a box in ways nobody knows,
+        // or its last text is not known: then any other place will do.
+        let anywhere = boxed && (run.first > 0 || from.is_none());
+        let whole = run.whole
+            && sent.is_some_and(|sent| {
+                if anywhere {
+                    return (sent.x, sent.y) != (caret.x, caret.y);
+                }
+                // On its own row the caret went as far as the letters are
+                // wide: a key that never showed leaves them too short.
+                submitted.is_some() || sent.y != caret.y || sent.x + run.width == caret.x
+            });
+        // Where the caret was is not known for a key sent before the first
+        // screen: then nothing tells that its letter was put there since.
+        let fits = taken && sent.is_some() && run.glyphs > 0 && (whole || run.glyphs >= SURE);
+        if fits && best.as_ref().is_none_or(|best| run.glyphs > best.glyphs) {
+            best = Some(Echo {
+                count,
+                glyphs: run.glyphs,
+                telling: run.telling,
+            });
+        }
+    }
+    best
+}
+
+/// The letters of the first `count` keys that stand before the caret in a
+/// row, from the newest back.
+struct Run {
+    /// The key it begins with, if it is whole.
+    first: usize,
+    glyphs: usize,
+    width: u16,
+    /// Every letter typed since the last other key stands there.
+    whole: bool,
+    telling: bool,
+}
+
+fn run(keys: &[(&Key, Option<Caret>)], line: &Line, count: usize) -> Run {
+    let mut run = Run {
+        first: count,
+        glyphs: 0,
+        width: 0,
+        whole: true,
+        telling: false,
+    };
+    let mut at = line.caret.min(line.glyphs.len());
+    while let Some(before) = run.first.checked_sub(1)
+        && let Some((Key::Text(text), _)) = keys.get(before)
+    {
+        for c in text.chars().rev() {
+            let shown = at.checked_sub(1).and_then(|at| line.glyphs.get(at));
+            let mut buffer = [0; 4];
+            match shown {
+                Some(shown) if shown.sym.as_str() == &*c.encode_utf8(&mut buffer) => {
+                    run.glyphs += 1;
+                    run.telling |= !c.is_whitespace() && !crate::trust::mask(c);
+                    run.width += u16::from(shown.width);
+                    at -= 1;
+                }
+                _ => {
+                    run.whole = false;
+                    return run;
+                }
+            }
+        }
+        run.first = before;
+    }
+    run
 }
 
 /// The cells in which `state` differs from the confirmed screen.
@@ -210,6 +275,9 @@ pub(crate) fn overlay(grid: &Grid, lock: &Lock, state: &State) -> Option<Overlay
     }
     let base = lock.field.lay(&lock.base.line, grid.rows)?;
     let laid = lock.field.lay(&state.line, grid.rows)?;
+    if laid.end.1.max(laid.caret.1) >= grid.rows {
+        return crate::scroll::overlay(grid, lock, state, &laid);
+    }
     let mut cells = Vec::new();
     let look = match lock.caret.kind {
         CaretKind::Drawn(look) => Some(look),
@@ -246,6 +314,15 @@ pub(crate) fn overlay(grid: &Grid, lock: &Lock, state: &State) -> Option<Overlay
         let style = caret_style(glyph.style, (x, y));
         let symbol = glyph.sym.as_str();
         put(x, y, symbol, style, glyph.width, glyph.guess);
+    }
+    let marks = lock.field.marks(&laid, &state.line);
+    for &(x, y) in &marks {
+        put(x, y, "\\", Style::default(), 1, false);
+    }
+    for (x, y) in lock.field.marks(&base, &lock.base.line) {
+        if !marks.contains(&(x, y)) {
+            put(x, y, " ", Style::default(), 1, false);
+        }
     }
     // The suggestion that is left, then blanks over what stood there before.
     let (mut x, y) = laid.end;

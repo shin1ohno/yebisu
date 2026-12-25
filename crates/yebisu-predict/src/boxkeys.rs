@@ -116,7 +116,7 @@ fn typed(
     // At the start of the text these switch the box's mode or open a panel.
     let switches = start && matches!(first, '!' | '?' | '#' | '&');
     let edit = kind.unwrap_or(match first {
-        _ if switches => Edit::First(first),
+        _ if switches => Edit::First(first.into()),
         '\n' => Edit::Newline,
         _ if !line.at_end() => Edit::InsertInside,
         c if c.width() == Some(2) => Edit::Wide,

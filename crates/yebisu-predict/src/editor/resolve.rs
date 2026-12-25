@@ -349,6 +349,7 @@ impl Editor {
         {
             self.learn_sign(sign, view.mode);
         }
+        self.quiet |= typed;
         self.missed = None;
         self.stuck = false;
         if self.glanced(&view, grid)
@@ -674,6 +675,7 @@ impl Editor {
 
     /// Takes the screen as it is, with the first `count` keys in it.
     fn adopt(&mut self, count: usize, mut view: View, grid: &Grid) {
+        self.quiet = false;
         self.count_repair(count);
         self.blame(count);
         if count > 0 {

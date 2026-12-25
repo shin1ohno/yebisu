@@ -79,7 +79,9 @@ must be all that were told, or the scorer is too lenient.
 `--app new` adds one 120 Hz frame (8.3 ms) before a change is on the display.
 `--app old` also adds what the polling app adds: U(0,8) + U(0,10) ms to a key
 and U(0,33) ms to a frame. `--app 1,2` or `1,2,0` gives key, frame and display
-delays in ms. `--no-receipts` stops the answers for `Engine::received`.
+delays in ms. `--no-receipts` stops the answers for `Engine::received`;
+`--no-hints` also keeps the program's name, bracketed paste and the alternate
+screen from the engine, as on Herdr 1.
 `--files` lists every recording, `--json` prints everything.
 
 `numbers --net all <files>` prints one JSON for the public table: the old app
@@ -113,6 +115,12 @@ after it, then the screen after the key is the last one without that text, and
 a guess must equal it. Otherwise (an Enter at the end of a burst, a wrap, text
 after the caret) the key is `unjudged`: only a letter that stands nowhere near
 the line and was not typed is still called wrong.
+With `YEBISU_LAB_TRACE=1` both commands also print the engine's own view after
+every event (`Engine::trace`): how far the line is trusted, and what it holds
+of each pending key. It shows no text.
+
+Start `record` without a shell's `&`, or through `env --default-signal=INT`: a
+job in the background ignores Ctrl-C, and Python and Node inherit that.
 
 ## Limits
 

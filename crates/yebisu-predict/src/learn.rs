@@ -1,9 +1,10 @@
 //! What this connection has shown about its programs: which prompts echo,
 //! and which kinds of edit came out as guessed. Hashes and counts only.
 
-use crate::{Key, Named, grid::Grid, line::Line};
+use crate::{Key, Named, grid::Grid, line::Line, trust::Trust};
 use std::{
     collections::{HashMap, HashSet, hash_map::DefaultHasher},
+    fmt,
     hash::{Hash, Hasher},
 };
 
@@ -15,13 +16,16 @@ const RETRY: u32 = 4;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Edit {
     // keep-sorted start
+    Accept,
     Backspace,
     BackspaceInside,
+    /// A key that does what the user's own files say.
+    Bound(Named),
     Choose,
     Delete,
     End,
     Escape,
-    First(char),
+    First(Mark),
     Home,
     Insert,
     InsertInside,
@@ -35,6 +39,7 @@ pub(crate) enum Edit {
     Newline,
     NewWords,
     Paste,
+    Redraw,
     RowBreak,
     RowDown,
     RowEnd,
@@ -46,6 +51,22 @@ pub(crate) enum Edit {
     WordRight,
     Wrap,
     // keep-sorted end
+}
+
+/// A character that some programs take as a command, unprinted.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct Mark(char);
+
+impl From<char> for Mark {
+    fn from(c: char) -> Self {
+        Self(c)
+    }
+}
+
+impl fmt::Debug for Mark {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("#")
+    }
 }
 
 impl Edit {
@@ -66,10 +87,11 @@ impl Edit {
 
     /// Edits whose meaning differs between programs: one right guess has to
     /// be seen before the next is drawn.
-    fn needs_proof(self) -> bool {
+    pub(crate) fn needs_proof(self) -> bool {
         matches!(
             self,
-            Self::Home
+            Self::Bound(_)
+                | Self::Home
                 | Self::End
                 | Self::KillEnd
                 | Self::KillStart
@@ -143,17 +165,18 @@ impl Learned {
 
     /// Whether a guess of this kind may be drawn. `boxed`: the program is
     /// one whose keys are known, so only its version may differ.
-    pub(crate) fn reliable(&self, prompt: u64, edit: Edit, boxed: bool) -> bool {
+    /// `known`: what the key does was observed on this very line editor.
+    pub(crate) fn reliable(&self, prompt: u64, edit: Edit, boxed: bool, known: bool) -> bool {
         if boxed && edit.is_plain() {
             return true;
         }
         match self.edits.get(&(prompt, edit)) {
             // Kinds that came out differently in versions which look alike.
             None if boxed => {
-                edit == Edit::First('!')
+                edit == Edit::First('!'.into())
                     || !matches!(edit, Edit::First(_) | Edit::RowBreak | Edit::NewWords)
             }
-            None => !edit.needs_proof(),
+            None => known || !edit.needs_proof(),
             Some(record) if record.bad == 0 => true,
             Some(record) => record.streak >= RETRY.saturating_mul(record.bad),
         }
@@ -173,7 +196,7 @@ fn sigil(text: &str) -> Option<char> {
 
 /// Programs that ask for secrets: their prompts are never trusted from
 /// memory, whatever they look like.
-fn asks_secrets(program: &str) -> bool {
+pub(crate) fn asks_secrets(program: &str) -> bool {
     let name = program.rsplit('/').next().unwrap_or(program);
     [
         // keep-sorted start
@@ -206,6 +229,8 @@ fn asks_secrets(program: &str) -> bool {
 pub(crate) struct Prompt {
     pub(crate) id: u64,
     pub(crate) trusted: bool,
+    /// Set where the rules of `trust.rs` decide instead of `trusted`.
+    pub(crate) trust: Option<Trust>,
 }
 
 /// `modes` are the hint's terminal modes: a shell's own prompt and a command
@@ -213,17 +238,17 @@ pub(crate) struct Prompt {
 pub(crate) fn prompt(
     grid: &Grid,
     line: &Line,
-    program: Option<&str>,
     modes: (Option<bool>, Option<bool>),
     shape: u8,
 ) -> Prompt {
     let mut hasher = DefaultHasher::new();
     modes.hash(&mut hasher);
-    if insert_mode(grid) {
+    if insert_mode(grid, grid.caret.map_or(0, |caret| caret.y)) {
         "insert".hash(&mut hasher);
         return Prompt {
             id: hasher.finish(),
             trusted: true,
+            trust: None,
         };
     }
     let text: String = line
@@ -245,13 +270,15 @@ pub(crate) fn prompt(
     }
     Prompt {
         id: hasher.finish(),
-        trusted: end.is_some() && !program.is_some_and(asks_secrets),
+        // Any program may ask with these characters, and for a secret next.
+        trusted: false,
+        trust: None,
     }
 }
 
 /// Vim's own mode line, on one of the last two rows.
-fn insert_mode(grid: &Grid) -> bool {
-    (grid.rows.saturating_sub(2)..grid.rows).any(|y| {
+pub(crate) fn insert_mode(grid: &Grid, caret: u16) -> bool {
+    (grid.rows.saturating_sub(2).max(caret + 1)..grid.rows).any(|y| {
         let text = grid.row_text(y);
         let text = text.trim_start();
         text.starts_with("-- INSERT")

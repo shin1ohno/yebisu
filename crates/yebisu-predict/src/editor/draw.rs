@@ -10,6 +10,9 @@ impl Editor {
         if self.on.is_none() || self.missed.is_some() {
             return;
         }
+        if !self.vouched() {
+            return self.hide();
+        }
         let away = |base: &super::View| {
             base.mode.types()
                 && grid.caret.zip(self.area).is_some_and(|(caret, area)| {

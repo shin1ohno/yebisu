@@ -254,7 +254,24 @@ fn an_edit_inside_the_line_moves_its_tail() {
 fn debug_output_never_contains_text() {
     let mut desk = at_known_prompt();
     desk.text("secretword");
-    assert!(!format!("{:?}", desk.engine.grid).contains("secretword"));
+    assert!(!desk.drawn().is_empty());
+    let key = Key::Text("secretword".into());
+    let paste = Key::Paste("secretword".into());
+    let engine = &desk.engine;
+    let all = format!(
+        "{:?} {:?} {engine:?} {:#?} {:?}",
+        engine.grid,
+        engine.overlay(),
+        engine.lock,
+        (key, paste),
+    );
+    let chord = format!("{:?}", Key::Chord('\u{e9}', Mods::NONE));
+    assert!(
+        !all.contains("secret") && !chord.contains('\u{e9}'),
+        "{all}"
+    );
+    let letters = |text: &str| text.matches("\"s\"").count() + text.matches("'s'").count();
+    assert_eq!(letters(&all), 0, "{all}");
 }
 
 /// On the last row a submit scrolls the screen: the next prompt stands where

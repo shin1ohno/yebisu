@@ -4,7 +4,7 @@
 use super::{Engine, Lock, Pending, typed_style};
 use crate::{
     Key, Named, Style,
-    apply::{State, apply},
+    apply::State,
     boxed::{self, Edge, Shape},
     boxfind::{self, Sight, field},
     boxkeys::{self, press},
@@ -42,6 +42,7 @@ pub(super) fn prompt(field: &Field) -> Option<Prompt> {
     Some(Prompt {
         id: hasher.finish(),
         trusted: true,
+        trust: None,
     })
 }
 
@@ -173,7 +174,7 @@ impl Engine {
     ) -> (Option<Edit>, Option<State>) {
         let style = typed_style(state);
         let Some(shape) = shape(field) else {
-            return apply(state, key, style);
+            return self.pressed_in_line(state, key, style);
         };
         // Esc closes a menu at most, unless the box knows vim's modes; a
         // second one would clear the text.

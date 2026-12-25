@@ -19,6 +19,7 @@ mod others;
 mod read;
 mod resolve;
 mod rows;
+mod safe;
 mod teach;
 mod text;
 mod vi;
@@ -28,6 +29,7 @@ use crate::{Hint, Key, Named, Overlay, grid::Grid, rtt::Rtt};
 use habits::{Act, Habits, Kind};
 use lay::{Area, Looks};
 use read::{Banner, Sign};
+pub(crate) use safe::modelled;
 use std::{
     collections::{HashMap, VecDeque},
     time::Duration,
@@ -66,7 +68,7 @@ struct Sent {
     drawn: bool,
 }
 
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub(crate) struct Editor {
     /// The editor on the screen.
     on: Option<Kind>,
@@ -96,6 +98,14 @@ pub(crate) struct Editor {
     /// Guesses up to this key are not shown: a later one has changed the
     /// screen in a way only the program knows.
     outdated: u64,
+    /// The keys up to this one may have brought another program into the
+    /// window: nothing is drawn until the screen speaks for the editor.
+    strange: Option<u64>,
+    /// Letters were typed by its keys, and the mode was not on the screen.
+    unsaid: bool,
+    /// Typing showed just where this editor puts it, without a mode on the
+    /// screen: it is set up not to name it.
+    quiet: bool,
     /// Nothing more to try until another screen comes.
     stuck: bool,
     numbered: u64,
@@ -143,6 +153,7 @@ impl Editor {
                 drawn: false,
             });
         }
+        self.suspect();
         self.draw(grid);
         let sent = || self.pending.iter().skip(first);
         if sent().all(|sent| sent.drawn) {
@@ -237,6 +248,9 @@ impl Editor {
         self.area = None;
         self.overlay = None;
         self.missed = None;
+        self.strange = None;
+        self.unsaid = false;
+        self.quiet = false;
         self.stuck = false;
         for sent in &mut self.pending {
             sent.view = View::new(Mode::Unknown, None);
@@ -295,7 +309,11 @@ impl Editor {
             return false;
         }
         if grid.caret.is_some() {
+            let modes: Vec<Mode> = self.pending.iter().map(|sent| sent.view.mode).collect();
             self.reconcile(now, grid, sign);
+            let found = modes.len().saturating_sub(self.pending.len());
+            let last = found.checked_sub(1).and_then(|last| modes.get(last));
+            self.judge(sign.banner, last.copied());
         }
         self.earlier.clone_from(grid);
         self.draw(grid);
@@ -321,7 +339,10 @@ impl Editor {
         };
         self.missed = None;
         self.stuck = false;
+        self.strange = (kind.vi() && first).then_some(self.numbered);
         self.escaped = None;
+        self.unsaid = false;
+        self.quiet = false;
         self.banners = false;
         self.area = None;
         self.base = Some(View::new(mode, None));
@@ -456,3 +477,7 @@ fn agree(sign: Option<Mode>, mode: Mode) -> bool {
 #[cfg(test)]
 #[path = "../editor_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "../editor_safe_tests.rs"]
+mod safe_tests;

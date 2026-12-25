@@ -20,6 +20,12 @@ pub(crate) enum Wrap {
     Unknown,
     /// The next row starts at the field's `cont` column, mid-word if need be.
     Char,
+    /// The same, but the caret stays behind a full row until more is typed:
+    /// the terminal's own wrap, without a line editor.
+    Late,
+    /// As `Late`, and a `\\` stands behind each row that goes on: Python's
+    /// own prompt.
+    Slash,
     /// An agent's input box, which has its own rules.
     Box(Shape),
 }
@@ -47,37 +53,63 @@ pub(crate) struct Laid {
 }
 
 impl Field {
-    /// Places `line`; `None` when a glyph has no known place, or would need
-    /// the screen to scroll.
+    /// Places `line`; `None` when a glyph has no known place. Rows from
+    /// `rows` on are below the screen, which will have scrolled.
     pub(crate) fn lay(&self, line: &Line, rows: u16) -> Option<Laid> {
         if let Wrap::Box(shape) = self.wrap {
             return shape.lay(line, rows);
         }
         let (mut x, mut y) = (self.left, self.top);
+        let late = matches!(self.wrap, Wrap::Late | Wrap::Slash);
         let mut places = Vec::with_capacity(line.glyphs.len());
         let mut caret = None;
         for (index, glyph) in line.glyphs.iter().enumerate() {
-            if x + u16::from(glyph.width) > self.right {
-                self.next_row(&mut x, &mut y, rows)?;
+            if index == line.caret && late {
+                caret = Some((x, y));
             }
-            if index == line.caret {
+            if x + u16::from(glyph.width) > self.right {
+                self.next_row(&mut x, &mut y)?;
+            }
+            if index == line.caret && !late {
                 caret = Some((x, y));
             }
             places.push((x, y));
             x += u16::from(glyph.width);
         }
-        if x >= self.right {
-            self.next_row(&mut x, &mut y, rows)?;
+        if x >= self.right && !late {
+            self.next_row(&mut x, &mut y)?;
+        }
+        if y >= rows && y - (rows - 1) > self.top {
+            // The line's own first row would leave the screen.
+            return None;
+        }
+        let mut caret = caret.unwrap_or((x, y));
+        if self.wrap == Wrap::Late {
+            // The terminal's cursor has no place behind the last column.
+            caret.0 = caret.0.min(self.right.saturating_sub(1));
         }
         Some(Laid {
             places,
-            caret: caret.unwrap_or((x, y)),
+            caret,
             end: (x, y),
         })
     }
 
-    fn next_row(&self, x: &mut u16, y: &mut u16, rows: u16) -> Option<()> {
-        if self.wrap == Wrap::Unknown || *y + 1 >= rows {
+    /// What stands behind the rows of `laid` that go on.
+    pub(crate) fn marks(&self, laid: &Laid, line: &Line) -> Vec<(u16, u16)> {
+        if self.wrap != Wrap::Slash {
+            return Vec::new();
+        }
+        let steps = laid.places.iter().zip(laid.places.iter().skip(1));
+        steps
+            .zip(&line.glyphs)
+            .filter(|((here, next), _)| here.1 != next.1)
+            .map(|((here, _), glyph)| (here.0 + u16::from(glyph.width), here.1))
+            .collect()
+    }
+
+    fn next_row(&self, x: &mut u16, y: &mut u16) -> Option<()> {
+        if self.wrap == Wrap::Unknown {
             return None;
         }
         (*x, *y) = (self.cont, *y + 1);
@@ -125,18 +157,12 @@ pub(crate) fn find(grid: &Grid, caret: Caret) -> Option<Found> {
         Sight::Closed => return None,
         Sight::None => {}
     }
-    let wrapped = |y: u16| {
-        grid.cols
-            .checked_sub(1)
-            .and_then(|x| grid.slot(x, y))
-            .is_some_and(|slot| slot.style.modifier & SOFT_WRAP != 0)
-    };
     let mut top = caret.y;
-    while top > 0 && wrapped(top - 1) {
+    while top > 0 && wrapped(grid, top - 1) {
         top -= 1;
     }
     let mut last = caret.y;
-    while last + 1 < grid.rows && wrapped(last) {
+    while last + 1 < grid.rows && wrapped(grid, last) {
         last += 1;
     }
     let right = border(grid, caret)
@@ -154,6 +180,20 @@ pub(crate) fn find(grid: &Grid, caret: Caret) -> Option<Found> {
             Wrap::Unknown
         },
     };
+    read(grid, caret, field, last)
+}
+
+/// The terminal itself went on from row `y` to the next.
+pub(crate) fn wrapped(grid: &Grid, y: u16) -> bool {
+    grid.cols
+        .checked_sub(1)
+        .and_then(|x| grid.slot(x, y))
+        .is_some_and(|slot| slot.style.modifier & SOFT_WRAP != 0)
+}
+
+/// Reads the text of `field` down to row `last`.
+pub(crate) fn read(grid: &Grid, caret: Caret, field: Field, last: u16) -> Option<Found> {
+    let (top, right) = (field.top, field.right);
     let (end, ghost_end) = extent(grid, caret, last, right);
     let mut line = Line::default();
     let mut ghost = Vec::new();
@@ -161,7 +201,8 @@ pub(crate) fn find(grid: &Grid, caret: Caret) -> Option<Found> {
     for y in top..=last {
         for x in 0..right {
             let here = (y, x);
-            if here == (caret.y, caret.x) {
+            // Behind a full row the caret stands before the next one's text.
+            if here >= (caret.y, caret.x) && at_caret.is_none() {
                 at_caret = Some(line.glyphs.len());
             }
             if here >= ghost_end.max(end) && here >= (caret.y, caret.x) {

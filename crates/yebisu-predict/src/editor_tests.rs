@@ -9,17 +9,17 @@ use crate::{Cell, Cursor, Engine, Hint, Key, Mods, Named, Screen, Style, line::G
 use std::time::Duration;
 use unicode_width::UnicodeWidthChar;
 
-const COLS: u16 = 30;
+pub(super) const COLS: u16 = 30;
 const ROWS: u16 = 8;
 
 /// A screen written as text rows; the last one is the row for commands.
-struct Page {
+pub(super) struct Page {
     cells: Vec<(String, bool)>,
     cursor: Cursor,
 }
 
 impl Page {
-    fn new(rows: &[&str], x: u16, y: u16) -> Self {
+    pub(super) fn new(rows: &[&str], x: u16, y: u16) -> Self {
         let mut cells = Vec::new();
         for y in 0..usize::from(ROWS) {
             let mut row = Vec::new();
@@ -59,17 +59,17 @@ impl Screen for Page {
     }
 }
 
-struct Desk {
-    engine: Engine,
-    now: Duration,
+pub(super) struct Desk {
+    pub(super) engine: Engine,
+    pub(super) now: Duration,
     program: &'static str,
 }
 
-const INSERT: &str = "-- INSERT --";
+pub(super) const INSERT: &str = "-- INSERT --";
 
 impl Desk {
     /// A shell, then the editor's first screen.
-    fn new(program: &'static str, rows: &[&str], x: u16, y: u16) -> Self {
+    pub(super) fn new(program: &'static str, rows: &[&str], x: u16, y: u16) -> Self {
         let mut desk = Self {
             engine: Engine::new(),
             now: Duration::ZERO,
@@ -87,7 +87,7 @@ impl Desk {
         desk
     }
 
-    fn wait(&mut self, ms: u64) -> &mut Self {
+    pub(super) fn wait(&mut self, ms: u64) -> &mut Self {
         self.now += Duration::from_millis(ms);
         while let Some(due) = self.engine.deadline().filter(|due| *due <= self.now) {
             self.engine.tick(due);
@@ -97,7 +97,7 @@ impl Desk {
         self
     }
 
-    fn show(&mut self, rows: &[&str], x: u16, y: u16) -> &mut Self {
+    pub(super) fn show(&mut self, rows: &[&str], x: u16, y: u16) -> &mut Self {
         let hint = Hint {
             program: Some(self.program),
             bracketed_paste: Some(true),
@@ -108,20 +108,20 @@ impl Desk {
         self
     }
 
-    fn text(&mut self, text: &str) -> &mut Self {
+    pub(super) fn text(&mut self, text: &str) -> &mut Self {
         for c in text.chars() {
             self.engine.key(self.now, &Key::Text(c.to_string()));
         }
         self
     }
 
-    fn press(&mut self, named: Named) -> &mut Self {
+    pub(super) fn press(&mut self, named: Named) -> &mut Self {
         self.engine.key(self.now, &Key::Named(named, Mods::NONE));
         self
     }
 
     /// The guessed characters of one row, and the caret.
-    fn row(&self, y: u16) -> String {
+    pub(super) fn row(&self, y: u16) -> String {
         let mut row = vec![' '; usize::from(COLS)];
         for cell in self.engine.overlay().iter().flat_map(|guess| &guess.cells) {
             if cell.y == y
@@ -133,11 +133,11 @@ impl Desk {
         String::from_iter(row).trim_end().to_owned()
     }
 
-    fn caret(&self) -> Option<(u16, u16)> {
+    pub(super) fn caret(&self) -> Option<(u16, u16)> {
         self.engine.overlay().and_then(|overlay| overlay.caret)
     }
 
-    fn silent(&self) -> bool {
+    pub(super) fn silent(&self) -> bool {
         self.engine.overlay().is_none_or(|overlay| {
             overlay
                 .cells
@@ -147,10 +147,10 @@ impl Desk {
     }
 }
 
-const FILE: [&str; 8] = ["one", "two", "three", "~", "~", "~", "~", ""];
+pub(super) const FILE: [&str; 8] = ["one", "two", "three", "~", "~", "~", "~", ""];
 const TYPING: [&str; 8] = ["one", "two", "three", "~", "~", "~", "~", INSERT];
 
-fn typing() -> Desk {
+pub(super) fn typing() -> Desk {
     let mut desk = Desk::new("vim", &FILE, 0, 0);
     desk.wait(300).text("i").wait(50).show(&TYPING, 0, 0);
     desk
