@@ -725,7 +725,6 @@ impl Smoke {
             check = check
                 .children(self.nearby_list(window, cx))
                 .children(self.source_controls(cx))
-                .children(self.suggestions_block(cx))
                 .child(div().text_color(rgb(color::MUTED)).child("Name"))
                 .child(name);
         }

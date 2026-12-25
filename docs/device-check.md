@@ -1384,7 +1384,7 @@ the lookup on iPadOS needs a real device.
 | PC3 | Edit a host, turn on "Connect only to a running Herdr 2", stop herdr-core there and tap Reconnect | The status says the space is not running; no `herdr-core` process appears on the host. Started by hand, Reconnect connects; the status also names the switch in Edit host | Pending |
 | PC4 | Add a Linux or Mac host without any Herdr | The notice is followed by text that names the host, `~/.local/bin` and the installer command to run there yourself; no button installs anything | Pending |
 | PC5 | On a host whose core has a `--via` machine with a plain shell, connect | `machine/t…` has a row under the host and in Search; a tap opens it in that host's session | Pending |
-| PC6 | Connected to a host with Tailscale and added machines, open Add host and tap "Ask … for machines" | Machines and their state are listed; an SSH row only fills the Host field, a `--via` row opens a shell on it. While it asks, the button is Cancel and ends it at once; then each host has a line with its result | Pending |
+| PC6 | Connected to a host with Tailscale and added machines, open Add host, tap Look on a saved host… and the host | Nothing is asked before the second tap. Its SSH config's, Tailscale's and Herdr's machines are one list, each once, with who named it and whether it is online; a `--via` machine is below it and opens a shell through the host. While it looks, the button is Cancel and ends it at once; then the host has a line with its result | Pending |
 | PC7 | On a Herdr 2 host with telnet, type `telnet <address> <port>` in the palette and press Return | A tab runs telnet on the host. Without telnet on the host the status says it was not found | Pending |
 | PC8 | Turn Remote Login off on a Mac in the tailnet and add it by its MagicDNS name | The notice names System Settings > General > Sharing | Pending |
 
@@ -1461,7 +1461,7 @@ a host of its own once both list a terminal of one address with other processes.
 | W3 | Turn Wi-Fi on and open the LAN address from Hosts | Its rows lead again; opening another space of it does not move them to the other address |
 | W4 | Let an agent finish in the background, both connected, notifications on | One notification |
 | W5 | Save the same Mac with another user | Two host rows |
-| W7 | Read one finished agent in the Inbox, leave another unread, then turn Wi-Fi off and on | Each agent stands once; the read one stays read and the unread one unread over either address; a banner's tap opens the agent over the address that is connected |
+| W6 | Read one finished agent in the Inbox, leave another unread, then turn Wi-Fi off and on | Each agent stands once; the read one stays read and the unread one unread over either address; a banner's tap opens the agent over the address that is connected |
 
 ## Machines of a connected host's SSH config (herdr-app#586, physical iPad)
 

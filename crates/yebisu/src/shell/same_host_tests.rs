@@ -564,3 +564,24 @@ fn issue_1987_the_demo_is_never_another_name_of_a_real_host(cx: &mut TestAppCont
         assert_eq!(shown(this).0, hosts(&[demo, real]));
     });
 }
+
+#[gpui::test]
+fn issue_1987_add_host_offers_a_look_on_the_machine_once(cx: &mut TestAppContext) {
+    let machine = core("c0ffee");
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    cx.simulate_resize(gpui::size(gpui::px(1376.), gpui::px(2000.)));
+    view.update(cx, |this, _| save(this, &[(LAN, K1), (WAN, K1)]));
+    connect(WAN, &machine, &view, cx);
+    connect(LAN, &machine, &view, cx);
+    view.update(cx, |this, cx| {
+        this.shell.hosts_sheet.over_terminal = true;
+        this.hosts_open_add(crate::shell::add_host::SheetMode::Add, "", cx);
+    });
+    cx.run_until_parked();
+    let look = cx.debug_bounds("suggest-look");
+    let look = look.unwrap_or_else(|| panic!("no look")).center();
+    cx.simulate_click(look, gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("suggest-look-0").is_some());
+    assert!(cx.debug_bounds("suggest-look-1").is_none());
+}
