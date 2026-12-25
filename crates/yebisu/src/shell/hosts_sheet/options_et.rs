@@ -8,10 +8,7 @@
 //! or cleared included, ends the host's running ET sessions. The read and
 //! the write run off the UI thread. The block appears only in a build with
 //! an ET client (`et::seam::offered`).
-use super::{
-    options_field::{FieldKind, OptionsField},
-    view::button,
-};
+use super::{fields::ET_PLACEHOLDER, view::button};
 use crate::{
     app::Smoke,
     et::{
@@ -19,12 +16,13 @@ use crate::{
         seam, settings,
     },
     hosts::mutants::{Mutant, mutated},
+    input_port::world::field,
     shell::{
         add_host::SheetMode,
         style::{color, metric},
     },
 };
-use gpui::{AnyElement, Context, Entity, div, prelude::*, px, rgb};
+use gpui::{AnyElement, Context, div, prelude::*, px, rgb};
 use std::path::PathBuf;
 
 pub(crate) const HEADING: &str = "Herdr 2 transport";
@@ -89,7 +87,9 @@ pub(crate) struct EtEdit {
     /// The destination limit chosen on screen; Tailscale only unless the
     /// saved setting says otherwise.
     pub(crate) limit: Limit,
-    pub(super) field: Option<Entity<OptionsField>>,
+    /// The destination as typed, kept while SSH is chosen and the field is
+    /// not there.
+    pub(crate) typed: String,
     /// The last read or write that failed.
     pub(crate) failure: Option<&'static str>,
     /// A read or a write is in flight.
@@ -162,11 +162,10 @@ impl Smoke {
                     Ok(saved) => {
                         et.chosen = shown(saved.as_ref());
                         et.limit = saved.as_ref().map_or_else(Limit::default, HostEt::limit);
-                        if let (Some(field), Some(host)) = (&et.field, &saved) {
-                            let text = field_text(host);
-                            field.update(cx, |field, _| field.set_text(text));
-                        }
+                        et.typed = saved.as_ref().map(field_text).unwrap_or_default();
                         et.saved = Some(saved);
+                        let text = et.typed.clone();
+                        this.set_field_text(field::HOST_ET, &text);
                     }
                     Err(error) => {
                         tracing::warn!(%error, "ET setting not read");
@@ -201,15 +200,10 @@ impl Smoke {
         cx.notify();
     }
 
-    /// The destination field's text, empty before the field is drawn.
-    fn et_typed(&self, cx: &Context<Self>) -> String {
-        self.shell
-            .hosts_sheet
-            .et
-            .field
-            .as_ref()
-            .map(|field| field.read(cx).text().to_owned())
-            .unwrap_or_default()
+    /// The block takes a change: it was read, and nothing reads or writes.
+    pub(super) fn et_idle(&self) -> bool {
+        let et = &self.shell.hosts_sheet.et;
+        et.saved.is_some() && !et.busy && !self.setup.busy
     }
 
     /// Save transport has a valid change to write and nothing else runs: a
@@ -223,9 +217,8 @@ impl Smoke {
 
     /// Writes the chosen transport in the background.
     pub(super) fn et_save(&mut self, cx: &mut Context<Self>) {
-        let typed = self.et_typed(cx);
         let et = &self.shell.hosts_sheet.et;
-        let wanted = wanted(et.chosen, &typed, et.limit);
+        let wanted = wanted(et.chosen, &et.typed, et.limit);
         if !self.et_can_save(&wanted) {
             return;
         }
@@ -266,21 +259,14 @@ impl Smoke {
     /// The block under SSH options: the transport, the destination and its
     /// limit for ET, and Save transport. `None` unless an Edit host sheet
     /// offers ET.
-    pub(super) fn et_block(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        self.shell.hosts_sheet.et.host.as_ref()?;
-        let typed = self.et_typed(cx);
+    pub(super) fn et_block(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let et = &self.shell.hosts_sheet.et;
+        et.host.as_ref()?;
         let chosen = et.chosen;
         let limit = et.limit;
-        let idle = et.saved.is_some() && !et.busy && !self.setup.busy;
-        let saved_text = et
-            .saved
-            .as_ref()
-            .and_then(Option::as_ref)
-            .map(field_text)
-            .unwrap_or_default();
+        let idle = self.et_idle();
         let failure = et.failure;
-        let wanted = wanted(chosen, &typed, limit);
+        let wanted = wanted(chosen, &et.typed, limit);
         let can_save = self.et_can_save(&wanted);
         let on = |transport: Transport| if chosen == transport { "on" } else { "off" };
         let ssh = button("host-et-ssh", "SSH", idle, chosen == Transport::Ssh)
@@ -307,15 +293,11 @@ impl Smoke {
             );
         if chosen == Transport::Et {
             let field = self
-                .shell
-                .hosts_sheet
-                .et
-                .field
-                .get_or_insert_with(|| {
-                    cx.new(|cx| OptionsField::of(FieldKind::EtDestination, saved_text, cx))
-                })
-                .clone();
-            field.update(cx, |field, _| field.set_enabled(idle));
+                .sheet_field(field::HOST_ET, "host-et-destination", ET_PLACEHOLDER, cx)
+                .children(crate::qa_ax::mark(
+                    crate::qa_ax::ids::HOSTS_ET_DESTINATION,
+                    "ET destination",
+                ));
             let (label, note) = match limit {
                 Limit::Tailscale => (DESTINATION_LABEL, NOTE),
                 Limit::Any => (DESTINATION_LABEL_ANY, NOTE_ANY),
@@ -327,7 +309,7 @@ impl Smoke {
                 .child(limit_choice(limit, idle, cx))
                 .child(div().text_color(rgb(color::MUTED)).child(note));
             if let Err(error) = wanted
-                && !typed.trim().is_empty()
+                && !et.typed.trim().is_empty()
             {
                 block = block.child(div().text_color(rgb(color::RED)).child(error.text()));
             }

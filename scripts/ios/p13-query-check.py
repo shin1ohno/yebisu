@@ -15,26 +15,21 @@ import subprocess
 ROOT = Path(__file__).resolve().parents[2]
 # Test-support Cut/first-query helper (herdr-uikit PR 14), unchanged at the pinned commit.
 SDK = '70a6c3a1835be0871c73339eef5d2b647c1eface'
-FIELD = 'crates/yebisu/src/find/field.rs'
+HANDLER = 'crates/yebisu/src/input_port/handler.rs'
 QUERIES = 'crates/yebisu/src/find/native_queries.rs'
-LENGTH = '''    fn text_length_utf16(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<usize> {
-        if let Some(length) = self.forward(cx, |s, cx| s.text_length_utf16(window, cx)) {
-            return length;
-        }
-        Some(self.input.text.encode_utf16().count())
-    }
+LENGTH = '        Some(self.input_port.core.document()?.len())\n'
+# The length up to the caret or the end of the marked text, without a suffix.
+SHORT = '''        let typed = self.input_port.core.document()?;
+        Some(typed.selected().end.max(typed.marked().map_or(0, |marked| marked.end)))
 '''
-CUT = '''            window,
-            cx,
-        );
-    }
-    pub(crate) fn key('''
+CUT = '''                    self.replace_text_in_range(Some(selected), "", window, cx);
+'''
 FIRST = '    finish(client.cut_and_observe_selection());\n'
 # Defers the same first query to the next native turn; the caret may look right.
 LATER = '    let _ = client.cut_and_observe_selection_next_turn(finish);\n'
 CASES = {
-    'D6': (FIELD, LENGTH, '', 'p13-native-document-end'),
-    'wrong-cut-caret': (FIELD, CUT, CUT.replace('        );\n    }', '        );\n        self.input.selected = 0..0;\n    }'), 'p13-native-cut-caret'),
+    'D6': (HANDLER, LENGTH, SHORT, 'p13-native-document-end'),
+    'wrong-cut-caret': (HANDLER, CUT, CUT + '                    self.input_port.core.select(0..0);\n', 'p13-native-cut-caret'),
     'cut-first-query-order': (QUERIES, FIRST, LATER, 'p13-cut-first-query-order'),
 }
 # The only legal milestone order (SDK NativeCutPhase); refusals carry no phase claim.
@@ -126,10 +121,10 @@ def observation(row, client, selected, length, assertion='p13-native-document-en
 
 def validate(records, messages):
     query_rows = [r for r in records if r.get('kind') == 'p13-native-query']
-    if len(query_rows) != 5 or [r.get('label') for r in query_rows] != ['Q01', 'Q02', 'Q03', 'Q04', 'Q05-current']:
+    if len(query_rows) != 5 or [r.get('label') for r in query_rows] != ['Q01', 'Q02', 'Q03', 'Q04', 'Q05']:
         raise ValueError('p13-query-coverage')
-    old = query_rows[0].get('captured')
-    if type(old) is not int or old < 0:
+    client = query_rows[0].get('captured')
+    if type(client) is not int or client < 0:
         raise ValueError('p13-captured-client-identity')
     expected = [('Q01', 3, 3, 6, 'abcdef', None),
                 ('Q02', 5, 7, 13, 'pre:変😀中:post', {'start': 4, 'end': 8}),
@@ -137,14 +132,14 @@ def validate(records, messages):
                 ('Q04', 4, 4, 9, 'pre::post', None)]
     for row, (label, start, end, length, text, marked) in zip(query_rows, expected):
         selected = {'start': start, 'end': end}
-        observation(row, old, selected, length)
+        observation(row, client, selected, length)
         if row.get('text') != text or row.get('marked') != marked or row.get('model_selection') != selected:
             raise ValueError('p13-query-consumer-state: ' + label)
         for result in row.get('setup', []):
-            sample(result, old, True, 'p13-query-setup')
+            sample(result, client, True, 'p13-query-setup')
     if len(query_rows[0].get('setup', [])) != 1 or len(query_rows[1].get('setup', [])) != 3 or any('setup' in r for r in query_rows[2:]):
         raise ValueError('p13-query-setup-only')
-    sample(query_rows[0].get('one'), old, 4, 'p13-native-position')
+    sample(query_rows[0].get('one'), client, 4, 'p13-native-position')
     if query_rows[0].get('overflow') != {'error': 'IntegerOutOfRange'}:
         raise ValueError('p13-query-numeric-error')
     if query_rows[0].get('clipboard') != 'p13-query-sentinel':
@@ -153,24 +148,17 @@ def validate(records, messages):
         raise ValueError('p13-native-cut-clipboard')
     if any(r.get('kind') == 'p13-query-cut-scheduled' for r in records):
         raise ValueError('p13-cut-first-query-order: timer-scheduled Cut')
-    if not any(r.get('kind') == 'p13-query-escape' and r.get('handled') is True for r in records):
-        raise ValueError('p13-native-escape-not-handled')
-    current = query_rows[4]
-    observation(current, old + 1, {'start': 6, 'end': 6}, 6)
-    # A real current length6 positive precedes the retained old pair check.
-    observation(current.get('old', {}), old, None, 0, 'p13-q05-retained-client-not-current')
-    # Readiness is read on the first native turn after GPUI drew past the accepted ack.
-    if current.get('settled') is not True:
-        raise ValueError('p13-query-current-not-settled')
-    if current.get('ready') != [True, True, True] or current.get('paused') is not False:
-        raise ValueError('p13-query-current-not-ready')
-    if not any(r.get('kind') == 'p13-native-retirement' and r.get('accepted') is True
-               and r.get('retired') == old and r.get('replacement') == old + 1 for r in records):
-        raise ValueError('p13-query-retirement-ack')
+    if not any(r.get('kind') == 'p13-query-abandon' for r in records):
+        raise ValueError('p13-query-abandon')
+    # The same text view answers for the terminal once the search is closed.
+    after = query_rows[4]
+    observation(after, client, {'start': 6, 'end': 6}, 6, 'p13-q05-terminal-document')
+    if after.get('same_client') is not True or after.get('ready') != [True, True, True]:
+        raise ValueError('p13-query-not-ready')
     done = [r for r in records if r.get('kind') == 'p13-query-done']
-    if len(done) != 1 or done[0].get('captured') != old:
+    if len(done) != 1 or done[0].get('captured') != client:
         raise ValueError('p13-query-done')
-    load_base().barriers(records, ('query-old-after-close', 'query-fresh-after-close'),
+    load_base().barriers(records, ('query-closed', 'query-after-close'),
                          'p13-query-barrier-before-flush')
     phase = 'search'
     seen, wire = [], []
@@ -184,10 +172,10 @@ def validate(records, messages):
             raise ValueError('p13-query-popup-wire')
         if 'ClientShellPaneInput' in message:
             payload = message['ClientShellPaneInput']
-            if phase != 'query-old-after-close' or payload.get('pane_id') != 'w1:p1':
+            if phase != 'query-closed' or payload.get('pane_id') != 'w1:p1':
                 raise ValueError('p13-query-stale-wire')
             wire.extend(payload['events'])
-    if seen != ['query-before-close', 'query-old-after-close', 'query-fresh-after-close'] or wire != [{'TextCommit': 'Q05-fresh'}]:
+    if seen != ['query-before-close', 'query-closed', 'query-after-close'] or wire != [{'TextCommit': 'Q05-fresh'}]:
         raise ValueError('p13-query-fresh-wire-count')
     print('P13 native query receipt validation PASS; provenance separate; physical IME/B1/B2 UNVERIFIED', flush=True)
 

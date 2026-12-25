@@ -332,7 +332,7 @@ fn a_finger_drag_selects_on_herdr2(cx: &mut TestAppContext) {
         this.connect_core_using(cx, move |_| Ok(backend));
     });
     pump(&view, cx, |this| {
-        this.terminal.live.connected && this.terminal.input.ready
+        this.terminal.live.connected && this.typing_is_live()
     });
     let text = "abcdEFGH 日本語XY";
     view.update(cx, |this, _| {
@@ -344,7 +344,7 @@ fn a_finger_drag_selects_on_herdr2(cx: &mut TestAppContext) {
             .as_ref()
             .unwrap_or_else(|| panic!("core session"))
             .send(Command::Input(
-                destination,
+                destination.into(),
                 ClientPaneInputEvent::TextCommit(text.into()),
             ))
             .unwrap_or_else(|e| panic!("command: {e}"));
@@ -375,12 +375,12 @@ fn a_finger_drag_selects_on_herdr2(cx: &mut TestAppContext) {
     });
     assert!(skip, "Herdr 2 marks 日's second cell skip");
     for (from, to, expected) in [(col, col + 7, "abcdEFGH"), (col + 16, col + 10, "日本語XY")] {
-        view.update(cx, |this, _| {
-            this.refresh_terminal_input();
+        view.update(cx, |this, cx| {
+            this.sync_input(None, cx);
             this.toggle_selection();
         });
         cx.run_until_parked();
-        view.update(cx, |this, _| this.refresh_terminal_input());
+        view.update(cx, |this, cx| this.sync_input(None, cx));
         let start = cell(&view, cx, from, row);
         touch(cx, 7, TouchPhase::Started, start);
         let lift = cell(&view, cx, to, row);

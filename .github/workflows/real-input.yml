@@ -24,8 +24,9 @@ on:
         default: ''
 permissions:
   contents: read
+# A newer push replaces a run that a push started. A run by hand is never cancelled.
 concurrency:
-  group: real-input-${{ github.ref }}
+  group: real-input-${{ github.event_name == 'push' && github.ref || github.run_id }}
   cancel-in-progress: true
 jobs:
   plan:

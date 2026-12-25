@@ -223,28 +223,8 @@ impl Smoke {
             .inset_0()
             .occlude()
             .bg::<Rgba>(tint::SHEET_SCRIM.into())
-            .track_focus(&self.settings_focus)
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_scroll(|_, _, cx| cx.stop_propagation())
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                #[cfg(all(target_os = "ios", target_abi = "sim", feature = "test-support"))]
-                crate::p11_observer::callback(&this.observation, "sheet-modal", "down");
-                if this.host_entry_accepts_key(event, window) {
-                    return;
-                }
-                this.actions.consumed.insert(event.keystroke.key.clone());
-                cx.stop_propagation();
-                window.prevent_default();
-                if event.keystroke.key == "escape" && !event.is_held {
-                    this.settings_escape(window, cx);
-                }
-            }))
-            .on_key_up(cx.listener(|this, event: &KeyUpEvent, _, cx| {
-                #[cfg(all(target_os = "ios", target_abi = "sim", feature = "test-support"))]
-                crate::p11_observer::callback(&this.observation, "sheet-modal", "up");
-                this.actions.consumed.remove(&event.keystroke.key);
-                cx.stop_propagation();
-            }))
             .child(
                 div().id("settings-backdrop").absolute().inset_0().on_click(
                     cx.listener(|this, _, window, cx| this.end_settings_modal(window, cx)),
@@ -540,7 +520,7 @@ impl Smoke {
             if page == Page::Appearance {
                 this.open_host_entry(cx);
             } else {
-                this.retire_host_entry(cx);
+                this.retire_host_entry();
             }
             cx.notify();
         }))

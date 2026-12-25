@@ -74,16 +74,14 @@ impl Smoke {
         let request = handle
             .focus_tab(boot, id)
             .map_err(|e| crate::Error::Ssh(e.to_string()))?;
-        terminal.navigating = Some(crate::board::Navigation {
+        let navigation = crate::board::Navigation {
             boot: boot.into(),
             revision: s.revision,
-            target: crate::board::Target::Command,
-            request: request.clone(),
-        });
-        terminal.input.detach();
-        live.pending_request = Some(request);
-        live.completed_request = None;
-        live.failed_request = None;
+            target: crate::board::Target::Tab(id.into()),
+            request,
+        };
+        let state = (&mut terminal.navigating, &mut terminal.switch);
+        navigation.begin(handle, &mut live, state, true);
         self.actions.palette.retire();
         Ok(())
     }

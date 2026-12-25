@@ -1,0 +1,96 @@
+//! Moments in which the terminal on screen cannot take a key at once: its
+//! frame is on the way (SH1-420), it ended, or its host went.
+use super::support::{Desk, terminal};
+use gpui::TestAppContext;
+use sheprd_client::{ClientEvent, VersionMismatch};
+use std::sync::Arc;
+
+fn w1(events: &[&str]) -> Vec<String> {
+    events.iter().map(|e| format!("w1:p1:{e}")).collect()
+}
+
+/// The frame of the shown terminal is behind its snapshot, or there again.
+fn behind(desk: &mut Desk<'_>, behind: bool) {
+    desk.both(|live| {
+        if let Some(surface) = live.surface.as_mut() {
+            let revision = &mut Arc::make_mut(surface).projection_revision;
+            *revision = if behind {
+                *revision + 100
+            } else {
+                *revision - 100
+            };
+        }
+    });
+}
+
+#[gpui::test]
+fn text_typed_while_a_frame_is_on_the_way_arrives_after_it(cx: &mut TestAppContext) {
+    let mut desk = terminal(cx);
+    desk.mark("かな");
+    behind(&mut desk, true);
+    assert!(!desk.update(|this, _, _| this.typing_is_live()));
+    for _ in 0..3 {
+        desk.frames();
+        assert!(desk.accepts(), "the software keyboard would close");
+    }
+    desk.insert("仮名");
+    desk.press("x");
+    desk.press("ctrl-a");
+    desk.mark("に");
+    assert_eq!(desk.update(|this, _, _| this.composed().to_owned()), "に");
+    behind(&mut desk, false);
+    desk.insert("二");
+    assert_eq!(desk.received(), w1(&["仮名", "x", "ctrl-a", "二"]));
+    assert_eq!(desk.notice(), None);
+}
+
+#[gpui::test]
+fn a_connection_that_ends_refuses_aloud_and_gives_up_the_keyboard(cx: &mut TestAppContext) {
+    for (end, waiting) in [
+        ("disconnected", false),
+        ("disconnected", true),
+        ("version", false),
+        ("suspended", false),
+    ] {
+        let mut desk = terminal(cx);
+        if waiting {
+            behind(&mut desk, true);
+            desk.press("w");
+        }
+        match end {
+            "disconnected" => desk.both(|live| {
+                live.apply(ClientEvent::Disconnected {
+                    reason: "test".into(),
+                    ssh: None,
+                });
+            }),
+            "version" => desk.both(|live| {
+                live.apply(ClientEvent::VersionMismatch(
+                    VersionMismatch::DaemonOutdated {
+                        server_version: None,
+                    },
+                ));
+            }),
+            _ => desk.update(|this, _, _| this.terminal.reconnect.suspended = true),
+        }
+        desk.frames();
+        assert!(!desk.accepts(), "{end}: the keyboard stays for nobody");
+        assert_eq!(desk.notice().is_some(), waiting, "{end}: what waited");
+        desk.insert("late");
+        assert!(desk.notice().is_some(), "{end}: nobody was told");
+        assert!(!desk.update(|this, _, _| this.typing_waits()), "{end}");
+        desk.view
+            .update(desk.cx, |this, _| this.terminal.link.pause());
+    }
+}
+
+#[gpui::test]
+fn a_connection_without_a_terminal_takes_no_text(cx: &mut TestAppContext) {
+    let mut desk = terminal(cx);
+    assert!(desk.accepts());
+    desk.both(|live| {
+        live.snapshot = None;
+        live.surface = None;
+    });
+    assert!(!desk.accepts());
+}

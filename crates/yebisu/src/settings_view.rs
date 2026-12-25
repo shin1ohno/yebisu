@@ -132,7 +132,7 @@ impl Smoke {
     /// because the toolbar and QA edit it and the next poll reads it back.
     /// Called before the live values are read (`poll_settings`,
     /// `settings_lifecycle`) and before a key is encoded
-    /// (`refresh_terminal_input`).
+    /// (`sync_input`).
     pub(crate) fn sync_input_settings(&mut self) {
         let Some(host) = &mut self.settings else {
             return;

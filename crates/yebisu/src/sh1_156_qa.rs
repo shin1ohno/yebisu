@@ -1,8 +1,9 @@
-//! Simulator-only SH1-156 fixture for scripts/ios/sh1-156-check.py: leaves a
-//! discarded composition, as the owner's device had before the failing click.
-//! The composition goes through the adapter UIKit's setMarkedText calls and the
-//! production discard. It sends no input: the XCTest clicks and types through
-//! UIKit, and the check reads the private peer's receipts.
+//! Simulator-only SH1-156 fixture for scripts/ios/sh1-156-check.py: a
+//! composition loses its place, as the owner's device had before the failing
+//! click. The composition goes through the adapter UIKit's setMarkedText calls,
+//! and Settings opens over it, which commits it to the terminal. The XCTest
+//! then clicks and types through UIKit, and the check reads the private peer's
+//! receipts.
 use crate::app::Smoke;
 use gpui::{AnyElement, Context, EntityInputHandler, div, prelude::*, rgb};
 
@@ -19,21 +20,20 @@ impl Smoke {
                 .bg(rgb(0x3b4252))
                 .child(DISCARD)
                 .on_click(cx.listener(|this, _, window, cx| {
-                    this.terminal_focus.focus(window, cx);
-                    this.refresh_terminal_input();
+                    this.input_port.focus.focus(window, cx);
                     // The user was typing: the composition starts as fresh input.
-                    this.terminal.input.fresh_gesture();
                     this.replace_and_mark_text_in_range(None, "てすと", Some(0..3), window, cx);
-                    let marked = this.terminal.input.composition.text.clone();
-                    this.terminal.input.discard();
+                    let marked = this.input_port.core.composition().text().to_owned();
+                    // What used to discard it: a sheet over the terminal.
+                    this.begin_settings_modal(window, cx);
+                    this.end_settings_modal(window, cx);
                     this.observation.record(serde_json::json!({
                         "kind": "sh1-156-discarded",
                         "marked": marked,
-                        "fenced": this.terminal.input.requires_gesture(),
+                        "waiting": !this.input_port.core.is_idle(),
                         "drag_select": this.handoff.drag_select,
                         "select_mode": this.handoff.select_mode,
                     }));
-                    window.notify_text_input_changed(&this.terminal_focus);
                     crate::qa_ax::count("sh156_discarded");
                     cx.notify();
                 }))

@@ -27,14 +27,12 @@ fn create_second(stage: usize, cx: &mut App) {
             let generation = this.terminal.link.reset();
             this.terminal.link.install(generation, crate::mock_peer::connect());
             this.terminal.open = true;
-            this.terminal.needs_focus = true;
             cx.spawn(async |weak, cx| {
                 // Move to w1:p3 once this scene's own peer connection has a destination.
                 for attempt in 0..40 {
                     cx.background_executor().timer(Duration::from_millis(250)).await;
                     let done = weak.update(cx, |this, cx| {
                         this.poll_terminal(cx);
-                        this.refresh_terminal_input();
                         this.sync_handoff();
                         if this.handoff.stamp.is_none() && attempt < 39 {
                             return false;
@@ -57,7 +55,7 @@ fn create_second(stage: usize, cx: &mut App) {
             }).detach();
             cx.notify();
         });
-        let focus = view.read(cx).terminal_focus.clone();
+        let focus = view.read(cx).input_port.focus.clone();
         focus.focus(window, cx);
         view
     });

@@ -1,19 +1,12 @@
 name: Input search
 # Tries every order of key, composition, paste, surface and connection events against the input core
 # (crates/yebisu-input) until no new state appears, one job for each surface. A job fails on a fault, and on a
-# search that stopped at the limit.
+# search that stopped at the limit. It takes hours: change search.json to start it.
 on:
   push:
     branches: [claude/bold-franklin-h02sqp]
-    paths:
-      - 'crates/yebisu-input/src/**'
-      - 'crates/yebisu-input-lab/src/**'
-      - '.github/workflows/input-search.yml'
+    paths: [crates/yebisu-input-lab/search.json]
   workflow_dispatch:
-    inputs:
-      size:
-        description: How many groups of events one search combines
-        default: '2'
 permissions:
   contents: read
 concurrency:
@@ -27,11 +20,10 @@ jobs:
         surface: [find, palette, search, hosts, forward, new-space, rename, settings]
         timing: [ipad, mac]
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 350
     env:
       SURFACE: ${{ matrix.surface }}
       TIMING: ${{ matrix.timing }}
-      SIZE: ${{ inputs.size || '2' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -44,7 +36,9 @@ jobs:
         run: |
           mkdir -p target/input-search
           out="target/input-search/$TIMING-$SURFACE"
-          target/release/sweep "$SURFACE" "$SIZE" 20000000 "$TIMING" 2700 "$out.json" | tee "$out.log"
+          size=$(python3 -c 'import json; print(int(json.load(open("crates/yebisu-input-lab/search.json"))["size"]))')
+          limit=$(python3 -c 'import json; print("%d+%d" % tuple(json.load(open("crates/yebisu-input-lab/search.json"))["limits"]))')
+          target/release/sweep "$SURFACE" "$size" "$limit" "$TIMING" 18000 "$out.json" | tee "$out.log"
           python3 - "$out.json" "$out.log" <<'PYTHON'
           import json
           import re

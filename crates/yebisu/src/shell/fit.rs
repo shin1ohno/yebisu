@@ -28,7 +28,7 @@ use crate::{
     },
     text_scale::Step,
 };
-use gpui::{AnyElement, Context, Edges, Pixels, Window, canvas, div, prelude::*, px, rgb};
+use gpui::{AnyElement, Context, Edges, Pixels, Window, div, prelude::*, px, rgb};
 
 /// The title shown in place of the terminal.
 pub(crate) const TOO_SMALL_TITLE: &str = "Window too small";
@@ -271,12 +271,8 @@ pub(crate) fn controls_reach(sample: Edges<Pixels>) -> ControlsReach {
 impl Smoke {
     /// "Window too small" in place of the terminal; `None` draws as today.
     ///
-    /// The screen keeps the terminal's focus and text input handler (#265):
-    /// without them GPUI reports text focus lost, herdr-uikit hands the first
-    /// responder to the drawing view and a docked software keyboard hides,
-    /// the window grows back, the terminal returns with focus and the
-    /// keyboard rises again, about every 0.47 s. Nothing typed meanwhile
-    /// reaches the terminal (`TerminalInput::hold_for_size`).
+    /// The keyboard stays meanwhile (`Smoke::takes_text`), and what is typed
+    /// is refused.
     pub(crate) fn render_too_small(
         &mut self,
         window: &mut Window,
@@ -287,18 +283,15 @@ impl Smoke {
         let verdict = too_small(compact.unwrap_or(layout.terminal));
         let keys_hidden = self.key_surface_now(window) == key_band::bar::Surface::None;
         if verdict.is_some() || (compact.is_none() && keys_hidden) {
-            self.shell.frame.key_band.clear();
+            self.input_port.core.clear_latch();
         }
         self.shell.fit.too_small = verdict;
-        self.terminal.input.hold_for_size(verdict.is_some());
         let verdict = verdict?;
-        let entity = cx.entity();
         Some(
             div()
                 .id("shell-too-small")
                 .debug_selector(|| "shell-too-small".into())
                 .relative()
-                .track_focus(&self.terminal_focus)
                 .size_full()
                 .flex()
                 .flex_col()
@@ -320,23 +313,6 @@ impl Smoke {
                         ))),
                 )
                 .children(self.too_small_zoom_reset(cx))
-                .child(
-                    canvas(
-                        |_, _, _| (),
-                        move |bounds, (), window, cx| {
-                            let focus = entity.read(cx).terminal_focus.clone();
-                            window.handle_input(
-                                &focus,
-                                crate::actions::herdr_keys::TerminalInputHandler::new(
-                                    bounds, entity,
-                                ),
-                                cx,
-                            );
-                        },
-                    )
-                    .absolute()
-                    .size_full(),
-                )
                 .into_any_element(),
         )
     }
@@ -360,7 +336,7 @@ impl Smoke {
         })
     }
 
-    pub(super) fn hardware_keyboard_attached(&self) -> bool {
+    pub(crate) fn hardware_keyboard_attached(&self) -> bool {
         #[cfg(test)]
         {
             self.shell.fit.hardware_keyboard_attached

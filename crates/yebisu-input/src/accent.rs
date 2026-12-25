@@ -22,8 +22,12 @@ impl<T: Clone + PartialEq> Core<T> {
     pub fn accent(&self) -> Option<&str> {
         self.accent
             .as_ref()
-            .filter(|accent| accent.place == self.place)
+            .filter(|accent| accent.place == self.place && !self.is_for_digits(&accent.place))
             .map(|accent| accent.text.as_str())
+    }
+
+    fn is_for_digits(&self, place: &Place<T>) -> bool {
+        matches!(place, Place::Field(id) if self.wants_digits(*id))
     }
 
     /// One waits, here or in a place that was left.
@@ -81,12 +85,19 @@ impl<T: Clone + PartialEq> Core<T> {
         }
     }
 
-    /// Another key goes down. Whether it is used up by the accent.
-    pub(crate) fn follows_accent<C>(&mut self, stroke: &Stroke, out: &mut Out<T, C>) -> bool {
+    /// Another key goes down. Whether it is used up by the accent. `pressed`:
+    /// on a keyboard. The key translation keeps the accent past a key that is
+    /// tapped on the glass, so it waits on.
+    pub(crate) fn follows_accent<C>(
+        &mut self,
+        stroke: &Stroke,
+        pressed: bool,
+        out: &mut Out<T, C>,
+    ) -> bool {
         let Some(accent) = &self.accent else {
             return false;
         };
-        let here = accent.place == self.place;
+        let here = accent.place == self.place && !self.is_for_digits(&accent.place);
         if here && stroke.key == "backspace" && stroke.mods == Mods::NONE {
             if let Some(accent) = self.accent.take() {
                 self.remember(&accent.text);
@@ -96,7 +107,10 @@ impl<T: Clone + PartialEq> Core<T> {
         }
         let options = self.world.options;
         let alt_key = options.option_is_alt && matches!(self.place, Place::Terminal(_));
-        if self.pressed && stroke.text.as_deref() == Some(accent.text.as_str()) {
+        if !pressed {
+            return false;
+        }
+        if stroke.text.as_deref() == Some(accent.text.as_str()) {
             // The dead key again: one accent is typed, and one waits (F69).
             let text = accent.text.clone();
             self.end_accent(out);
@@ -111,7 +125,7 @@ impl<T: Clone + PartialEq> Core<T> {
         let on_it = stroke
             .plain_text(alt_key)
             .is_some_and(|text| text.to_lowercase() != stroke.key.to_lowercase());
-        if on_it && self.latch.is_empty() && self.pressed {
+        if on_it && self.latch.is_empty() {
             if let Some(accent) = self.accent.take() {
                 self.remember(&accent.text);
             }
@@ -120,6 +134,25 @@ impl<T: Clone + PartialEq> Core<T> {
             self.end_accent(out);
         }
         false
+    }
+
+    /// A dead key while UIKit gets no keys: the next letter has the accent all
+    /// the same. What it looks like alone is known if the key is named for it.
+    pub(crate) fn opens_unseen_accent(&mut self, stroke: &Stroke) -> bool {
+        if self.native.responder
+            || !self.pressed
+            || stroke.text.is_some()
+            || !stroke.may_be_dead()
+            || self.world.options.arrival != Arrival::AnyTime
+        {
+            return false;
+        }
+        let named = !stroke.key.chars().any(char::is_alphanumeric);
+        self.accent = named.then(|| Accent {
+            place: self.place.clone(),
+            text: stroke.key.clone(),
+        });
+        true
     }
 
     /// A letter comes before UIKit marked the accent, as after a stall. It is

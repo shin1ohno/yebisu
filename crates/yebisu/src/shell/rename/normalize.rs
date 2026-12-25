@@ -14,3 +14,25 @@ pub(crate) fn normalize_name(text: &str) -> String {
         .collect();
     line.trim().chars().take(MAX_CHARS).collect()
 }
+
+/// What Return does with the text in the field.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Decision {
+    Send(String),
+    /// Nothing to send: the name is what it was.
+    Unchanged,
+    /// The name is empty and must not be.
+    Refuse,
+}
+
+/// Return with `text` in a field that opened with `initial`.
+pub(crate) fn decide(initial: &str, text: &str, allows_empty: bool) -> Decision {
+    let name = normalize_name(text);
+    if name == initial.trim() {
+        Decision::Unchanged
+    } else if name.is_empty() && !allows_empty {
+        Decision::Refuse
+    } else {
+        Decision::Send(name)
+    }
+}

@@ -75,7 +75,10 @@ fn typed(
     command(
         view,
         cx,
-        Command::Input(destination, ClientPaneInputEvent::TextCommit(text.into())),
+        Command::Input(
+            destination.into(),
+            ClientPaneInputEvent::TextCommit(text.into()),
+        ),
     );
     let deadline = Instant::now() + Duration::from_secs(10);
     let mut seen = Vec::new();
@@ -105,7 +108,7 @@ fn focus(view: &Entity<Smoke>, cx: &mut VisualTestContext, pane: &str) {
     let index = index(view, cx, pane);
     command(view, cx, Command::Focus(index));
     pump(view, cx, |this| {
-        focused(this).as_deref() == Some(pane) && this.terminal.input.ready
+        focused(this).as_deref() == Some(pane) && this.typing_is_live()
     });
 }
 
@@ -149,7 +152,7 @@ fn a_swipe_over_a_herdr2_pane_reaches_its_terminal(cx: &mut TestAppContext) {
     let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
     cx.simulate_resize(size(px(1200.), px(1000.)));
     let wire = start(&view, cx, "issue-137-core-swipe");
-    pump(&view, cx, |this| this.terminal.input.ready);
+    pump(&view, cx, |this| this.typing_is_live());
     let pane = view.read_with(cx, |this, _| {
         focused(this).unwrap_or_else(|| panic!("focus"))
     });
@@ -203,7 +206,7 @@ fn the_core_writes_the_wheel_to_the_named_pane_in_a_split(cx: &mut TestAppContex
             view,
             cx,
             Command::Wheel {
-                destination,
+                destination: destination.into(),
                 pane: pane.into(),
                 event: wheel_up(3),
             },
@@ -213,18 +216,19 @@ fn the_core_writes_the_wheel_to_the_named_pane_in_a_split(cx: &mut TestAppContex
     let (_, writes) = typed(&view, cx, &wire, "after-wheel");
     assert_eq!(reports(&writes, second_channel), 3, "{writes:?}");
     assert_eq!(reports(&writes, first_channel), 0, "{writes:?}");
-    // Aimed at a layout that has changed since: nothing is written.
+    // Aimed before the focus moved: the wheel names its pane, not a layout.
     command(
         &view,
         cx,
         Command::Wheel {
-            destination: stale,
+            destination: stale.into(),
             pane: second.clone(),
             event: wheel_up(3),
         },
     );
     let (_, writes) = typed(&view, cx, &wire, "after-stale");
-    assert_eq!(reports(&writes, second_channel), 0, "{writes:?}");
+    assert_eq!(reports(&writes, second_channel), 3, "{writes:?}");
+    assert_eq!(reports(&writes, first_channel), 0, "{writes:?}");
 
     // The second pane's program ends; its pane closes and gets nothing.
     focus(&view, cx, &second);
@@ -272,7 +276,7 @@ fn herdr2_returns_to_the_bottom_unless_the_program_reads_the_mouse(cx: &mut Test
     let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
     cx.simulate_resize(size(px(1200.), px(1000.)));
     let wire = start(&view, cx, "issue-137-core-bottom");
-    pump(&view, cx, |this| this.terminal.input.ready);
+    pump(&view, cx, |this| this.typing_is_live());
     let pane = view.read_with(cx, |this, _| {
         focused(this).unwrap_or_else(|| panic!("focus"))
     });
@@ -305,9 +309,8 @@ fn herdr2_returns_to_the_bottom_unless_the_program_reads_the_mouse(cx: &mut Test
     back(&view, cx);
     cx.update(|window, cx| {
         view.update(cx, |this, cx| {
-            this.terminal_focus.focus(window, cx);
-            this.refresh_terminal_input();
-            this.terminal.input.fresh_gesture();
+            this.input_port.focus.focus(window, cx);
+            this.sync_input(None, cx);
             gpui::EntityInputHandler::replace_and_mark_text_in_range(
                 this, None, "k", None, window, cx,
             );
@@ -315,9 +318,7 @@ fn herdr2_returns_to_the_bottom_unless_the_program_reads_the_mouse(cx: &mut Test
     });
     pump(&view, cx, |this| offset(this) == Some(0));
     // A program that reads the mouse would read the wheel as reports.
-    view.update(cx, |this, _| {
-        this.terminal.input.composition = Default::default();
-    });
+    view.update(cx, |this, cx| this.compose("", cx));
     back(&view, cx);
     let returned = view.update(cx, |this, _| {
         let Some(shown) = this.terminal.live.surface.as_ref() else {

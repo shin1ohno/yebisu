@@ -91,9 +91,9 @@ CASES = [
     # L5 (plan v2 7.10): the edit bar drawn without a selection (display condition).
     ("edit-bar-condition", "shell/edit_bar.rs", "    if selecting {\n        vec![", "    if true {\n        vec![",
      "shell::edit_bar::tests::visibility::edit_bar_only_while_selecting"),
-    # L5: Cancel no longer lets typing resume.
-    ("edit-bar-cancel-resume", "shell/edit_bar.rs", "            self.terminal.input.fresh_gesture();\n",
-     "            let _ = ();\n", "shell::edit_bar::tests::cancel::cancel_resumes_typing"),
+    # L5: Cancel leaves Select mode on, which holds typing back.
+    ("edit-bar-cancel-resume", "shell/edit_bar.rs", "        self.handoff.select_mode = false;\n",
+     "", "shell::edit_bar::tests::cancel::cancel_ends_select_mode_and_the_selection"),
     # L5: the status bar wording that explains the pause.
     ("edit-bar-wording", "shell/edit_bar.rs",
      'const PAUSED_TYPING_STATUS: &str = "Typing is paused until you cancel the selection";',
@@ -112,9 +112,8 @@ CASES = [
      ".auto_open(false, self.setup.hosts.len());",
      "shell::hosts_sheet::tests::first_run::first_run_opens_add_host_sheet_over_empty_frame"),
     # L9 (plan v2 7.15): input queued while the window is too small (Q1, D2).
-    ("l9-no-send-too-small", "terminal_input.rs", "        if self.size_hold {\n            return false;\n",
-     "        if false {\n            return false;\n",
-     "shell::fit::tests::too_small::too_small_window_message_and_no_send"),
+    ("l9-no-send-too-small", "input_target/send.rs", " && self.shell.fit.too_small.is_none()", "",
+     "input_port::tests::terminal::a_window_too_small_keeps_the_keyboard_and_refuses_aloud"),
     # L9: Mods shown with nothing withdrawn (Q3).
     ("l9-mods-condition", "shell/mods.rs", "    (withdrawn > 0).then(|| format!(\"Mods {withdrawn}\"))",
      "    true.then(|| format!(\"Mods {withdrawn}\"))",

@@ -108,6 +108,12 @@ fn named(outs: Vec<Out>) -> Vec<Out> {
     outs.into_iter()
         .map(|out| match out {
             Out::Send(term, Item::Text(text)) => Out::Send(term, Item::Text(letters(&text))),
+            // A letter with a modifier of the key band.
+            Out::Send(term, Item::Key(mut stroke, phase)) => {
+                stroke.key = letters(&stroke.key);
+                stroke.text = stroke.text.as_deref().map(letters);
+                Out::Send(term, Item::Key(stroke, phase))
+            }
             out => out,
         })
         .collect()

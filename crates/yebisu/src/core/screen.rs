@@ -327,7 +327,7 @@ pub(super) fn publish_for(
             "rects": rects.iter().map(|r| [r.x, r.y, r.cols, r.rows]).collect::<Vec<_>>(),
         })
     });
-    let boot = format!("core-{generation}");
+    let boot = boot(generation);
     let id = saved
         .ids
         .get(saved.active)
@@ -458,6 +458,11 @@ pub(super) fn publish_for(
     }
     live.dirty = true;
     live
+}
+
+/// The boot id of a Herdr 2 connection's states: herdr-core names none.
+pub(super) fn boot(generation: u64) -> String {
+    format!("core-{generation}")
 }
 
 /// Whether a tree has a split inside a split.

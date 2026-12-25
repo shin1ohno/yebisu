@@ -13,7 +13,6 @@ fn status_detail_mark_and_panel_disappear_with_the_message(cx: &mut TestAppConte
     let (view, cx) = terminal(cx);
     let set_status = |cx: &mut VisualTestContext, status: &str| {
         view.update(cx, |this, _| {
-            this.terminal.input.fresh_gesture();
             this.terminal.live.status = status.into();
         });
         redraw(&view, cx);

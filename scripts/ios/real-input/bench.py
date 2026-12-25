@@ -7,6 +7,7 @@ from importlib import util
 import json
 import os
 from pathlib import Path
+import select
 import shutil
 import subprocess
 import sys
@@ -42,6 +43,24 @@ def say(*words):
 def run(*command, check=True, **options):
     say("$", *command)
     return subprocess.run([str(word) for word in command], check=check, text=True, **options)
+
+
+class Keys(HidTyper):
+    """The key sender. Its answers are read here because the probe's reader waits for the pipe although a line may
+    already be in Python's buffer, which happens when many keys are sent as one block."""
+    pending = b""
+
+    def _line(self, limit):
+        source = self.process.stdout.fileno()
+        end = time.monotonic() + limit
+        while b"\n" not in self.pending:
+            ready, _, _ = select.select([source], [], [], max(0, end - time.monotonic()))
+            data = os.read(source, 65536) if ready else b""
+            if not data:
+                raise ProbeError(f"simkeys gave no answer (exit {self.process.poll()})")
+            self.pending += data
+        line, self.pending = self.pending.split(b"\n", 1)
+        return line.decode(errors="replace").strip()
 
 
 class Hands:
@@ -141,7 +160,7 @@ class Bench:
             except (ProbeError, BenchError):
                 time.sleep(2)
         try:
-            self.keys = HidTyper(self.tool, self.device, dict(os.environ))
+            self.keys = Keys(self.tool, self.device, dict(os.environ))
         except ProbeError as error:
             raise BenchError(str(error)) from error
 
@@ -189,6 +208,14 @@ class Bench:
         run("xcrun", "simctl", "io", self.device, "screenshot", self.out / f"{name}.png", check=False,
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
+    def system_log(self, name, seconds, *processes):
+        """What the system's own processes wrote, for example why a paste was refused."""
+        wanted = " OR ".join(f'process == "{process}"' for process in processes)
+        with (self.out / f"{name}.log").open("w") as stream:
+            run("xcrun", "simctl", "spawn", self.device, "log", "show", "--last", f"{int(seconds)}s", "--style",
+                "compact", "--info", "--debug", "--predicate", wanted, check=False, stdout=stream,
+                stderr=subprocess.STDOUT)
+
     def keep_screen(self, name):
         """What was on the screen when a scenario did not pass: a picture, `qa.state` and the accessibility tree."""
         self.shot(name)
@@ -226,4 +253,4 @@ def brief(state):
     return json.dumps(shown, ensure_ascii=False)[:900]
 
 
-__all__ = ["Bench", "BenchError", "HidTyper", "MODIFIERS", "ProbeError", "brief", "run", "say", "usage"]
+__all__ = ["Bench", "BenchError", "MODIFIERS", "ProbeError", "brief", "run", "say", "usage"]

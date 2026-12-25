@@ -20,7 +20,16 @@ order can happen.
 | Some scenarios only | `only`: parts of their ids, for example `ja.,find` |
 | Without the button | change `scripts/ios/real-input/run.json` (the same three settings) and push to `claude/bold-franklin-h02sqp` or a branch named `real-input/...` |
 
-GitHub offers the button once the workflow is on the default branch. Until then use the last way.
+GitHub shows the button once the workflow is on the default branch. The API starts it on any branch that has it:
+
+```sh
+gh api -X POST repos/shin1ohno/yebisu/actions/workflows/real-input.yml/dispatches \
+  -f ref=claude/bold-franklin-h02sqp -f 'inputs[builds]=old=2c5fd08 new=HEAD' \
+  -f "inputs[suite_text]=$(cat my-suite.json)"
+```
+
+`HEAD` is the commit of `ref`. The inputs of a run hold 65,535 characters together; put a larger file on a branch. A run
+by hand is not cancelled by a push.
 
 The job summary has the table. The artifact `real-input-table` has it as `table.json` for a page, and
 `real-input-<build>` has the evidence: `results.json`, `host.jsonl` (every byte with its time and connection),
@@ -99,10 +108,14 @@ The words are those of the lab (`crates/yebisu-input-lab/src/web.rs`), with real
 | `wait:MS` `settle` | Time passes; until nothing more arrives |
 | `{"field": "find:0", "shows": "abc"}` | Looks at a field now. Fields count from 0 |
 
-A key K is a character on a key cap of the language in use (`n`, `ㅎ`, `ㄋ`, `ぬ`; for French AZERTY `^` is the dead
+A key K is a character on a key cap of the language in use (`n`, `ㅎ`, `ㄋ`; for French AZERTY `^` is the dead
 circumflex), one of `return escape delete tab space left right up down caps`, or `paste` (Command-V), `interrupt`
 (Control-C), `open:find`, `open:palette`, `open:settings` (the app's shortcuts). `control-`, `option-`, `shift-` and
 `command-` go in front of it. `type:` takes characters only.
+
+One scenario uses either the hardware or the software keyboard. The Simulator hides the software keyboard for good
+once a hardware key was sent, so scenarios with `soft` steps are played first, on a Simulator that has seen no key. The
+Kana source takes romaji from the attached US keyboard; its kana are keys of the software keyboard: `soft:さくら`.
 
 The lab's words for what UIKit or the app does by itself (`turn`, `accept`, `told`, `acquire`) are not steps here.
 The check says what to write instead.
@@ -114,7 +127,9 @@ The check says what to write instead.
 listed must receive nothing**, so text in the wrong place always fails. `fields` lists fields that are open at the
 end, like the check in between: `{"find:0": "abc"}`.
 
-Write what a person expects who looks at the screen. The file knows nothing of the inside of the app.
+Write what a person expects who looks at the screen. The file knows nothing of the inside of the app. What UIKit does
+in its own text fields is right by definition: ん at the end of a word is typed `nn` (`nihon` and Return commit にほn),
+and Escape has to be pressed twice before a Japanese word is gone.
 
 A file is checked completely before anything runs; every mistake is named with its scenario and step.
 
@@ -128,7 +143,9 @@ A file is checked completely before anything runs; every mistake is named with i
 | not driven | A touch found no control, or the app never got as far. It says nothing about the input |
 | not played | The job's time was over |
 
-What did not pass is played a second time, from a fresh start of the app.
+What did not pass is played a second time, from a fresh start of the app. "A line editor would show it right" means
+that the program got wrong characters and then Delete keys that take them back: a shell shows the right word, a program
+that acts on every key does not.
 
 ## How it works
 

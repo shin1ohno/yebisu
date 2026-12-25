@@ -13,7 +13,7 @@ use crate::{
     layout::{ControlsReach, Size},
     shell::{fit, text_size},
 };
-use gpui::{Context, Keystroke, Pixels, Subscription, Task, Window, WindowInsets, px};
+use gpui::{Context, Keystroke, Pixels, Task, Window, WindowInsets, px};
 use sheprd_commands::Command;
 use std::time::{Duration, Instant};
 
@@ -101,7 +101,7 @@ const KEYS: [(&str, Step); 4] = [
 ];
 
 impl Step {
-    fn for_key(key: &Keystroke) -> Option<Self> {
+    pub(crate) fn for_key(key: &Keystroke) -> Option<Self> {
         if !key.modifiers.platform || key.modifiers.number_of_modifiers() != 1 {
             return None;
         }
@@ -135,7 +135,6 @@ pub(crate) struct TextScaleState {
     /// Points per GPUI pixel in the frame being drawn, as herdr-uikit reports
     /// it; a change asked for arrives with a later frame.
     pub(crate) in_force: f32,
-    keys: Option<Subscription>,
     last_key: Option<Instant>,
     /// Runs while the terminal keeps its old size after a step.
     resize_hold: Option<Task<()>>,
@@ -153,7 +152,6 @@ impl Default for TextScaleState {
             chosen: TextScale::default(),
             limit: TextScale::default(),
             in_force: 1.0,
-            keys: None,
             last_key: None,
             resize_hold: None,
             #[cfg(test)]
@@ -268,33 +266,10 @@ impl Smoke {
         fit::too_small(terminal).is_none()
     }
 
-    /// Takes the zoom keys before the prefix route, sheets, fields and the
-    /// terminal, and also while nothing has focus.
-    pub(crate) fn install_text_scale_keys(&mut self, window: &Window, cx: &mut Context<Self>) {
-        if self.text_scale.keys.is_some() {
-            return;
-        }
-        let owner = window.window_handle();
-        let view = cx.entity().downgrade();
-        self.text_scale.keys = Some(cx.intercept_keystrokes(move |event, window, app| {
-            if window.window_handle() != owner {
-                return;
-            }
-            if let Some(step) = Step::for_key(&event.keystroke) {
-                let _ = view.update(app, |this, cx| this.text_scale_key(step, window, cx));
-            }
-        }));
-    }
-
-    fn text_scale_key(&mut self, step: Step, window: &mut Window, cx: &mut Context<Self>) {
-        if self.terminal_claims_command_keys(window) {
-            return;
-        }
-        cx.stop_propagation();
-        window.prevent_default();
-        self.actions.host_keys.clear_press();
+    /// A zoom key, pressed or held (`input_port::keymap`).
+    pub(crate) fn text_scale_key(&mut self, step: Step, cx: &mut Context<Self>) {
         // A resize would move the text being composed.
-        if self.terminal.input.composition.marked.is_some() {
+        if self.input_port.core.composing() {
             return;
         }
         let now = cx.background_executor().now();
@@ -310,18 +285,16 @@ impl Smoke {
         }
     }
 
-    /// "Command: Ctrl" with "Shortcut priority: Terminal" gives every ⌘ key to
-    /// the terminal while it has the keys.
-    fn terminal_claims_command_keys(&mut self, window: &Window) -> bool {
-        // A host just selected may still hold a new view's defaults.
-        self.sync_input_settings();
-        crate::actions::command_priority_masked(&self.terminal, &self.actions)
-            && self.terminal.open
-            && self.terminal_send_allowed()
-            && self.terminal_focus.is_focused(window)
-            && !self.input_modal()
-            && self.find.is_none()
-            && !self.actions.palette.is_open()
+    /// Whether a held key is a zoom key: it goes on stepping, where every
+    /// other shortcut runs once per press.
+    pub(crate) fn zoom_repeats(&mut self, key: &Keystroke, cx: &mut Context<Self>) -> bool {
+        let masked = crate::actions::command_priority_masked(&self.terminal, &self.actions);
+        let Some(step) = Step::for_key(key).filter(|_| !(masked && self.terminal_has_keys()))
+        else {
+            return false;
+        };
+        self.text_scale_key(step, cx);
+        true
     }
 
     /// `run_action`, or one step of the app zoom, which needs `cx`.
