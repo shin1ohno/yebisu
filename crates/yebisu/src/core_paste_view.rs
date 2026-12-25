@@ -109,7 +109,7 @@ impl Smoke {
             }
             let (reply, receive) = mpsc::sync_channel(1);
             let sent = weak
-                .update(cx, |this, _| -> Result<(), String> {
+                .update(cx, |this, _| -> Result<u32, String> {
                     this.sync_handoff();
                     if this.handoff.serial != serial
                         || this.handoff.stamp.as_ref() != Some(&stamp)
@@ -118,6 +118,8 @@ impl Smoke {
                         return Err("Paste cancelled: target changed".into());
                     }
                     let upload = prepared?;
+                    // Each file has its own time to arrive.
+                    let files = u32::try_from(upload.files.len()).unwrap_or(1).max(1);
                     this.terminal
                         .core
                         .as_ref()
@@ -128,11 +130,13 @@ impl Smoke {
                             upload,
                             reply,
                         })
-                        .map_err(|_| "Paste failed: connection busy".to_owned())
+                        .map_err(|_| "Paste failed: connection busy".to_owned())?;
+                    Ok(files)
                 })
                 .unwrap_or_else(|_| Err("Paste failed: connection lost".into()));
             let result = match sent {
-                Ok(()) => {
+                Ok(files) => {
+                    let timeout = timeout * files;
                     #[cfg(test)]
                     let task = crate::core::paste_test_support::outcome(
                         cx.background_executor(),
@@ -169,6 +173,7 @@ impl Smoke {
                         crate::qa_ax::core::count("pasted_images");
                     }
                     Err(error) => {
+                        this.refuse_paste(&error, cx);
                         this.handoff.cancel();
                         this.terminal.live.status = error;
                         crate::qa_ax::core::count("paste_failures");

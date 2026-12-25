@@ -284,7 +284,7 @@ impl Smoke {
             self.handoff.clipboard_reads += 1;
         }
         if let Some(read) = crate::clipboard_file::copied(cx).filter(|_| !image_only) {
-            return self.start_core_file(read, cx);
+            return self.start_core_files(read, cx);
         }
         match crate::terminal_controls::clipboard::read(image_only, cx) {
             Ok(crate::handoff::Payload::Text(text)) if text.len() <= crate::handoff::TEXT_LIMIT => {
@@ -297,11 +297,12 @@ impl Smoke {
                 crate::qa_ax::core::count("pasted_texts");
             }
             Ok(payload @ crate::handoff::Payload::Image(_)) => self.start_core_image(payload, cx),
-            Ok(_) => {
-                self.terminal.live.status =
-                    "Herdr 2 paste needs text within the clipboard limit".into()
+            Ok(_) => self.refuse_paste("Paste refused: text exceeds 2 MiB", cx),
+            Err(error) => {
+                let error = crate::core_paste_view::paste_error(error);
+                self.refuse_paste(&error, cx);
+                self.terminal.live.status = error;
             }
-            Err(error) => self.terminal.live.status = crate::core_paste_view::paste_error(error),
         }
         cx.notify();
     }

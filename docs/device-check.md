@@ -1422,17 +1422,19 @@ with the same connections or was left. Return: Automatic, a terminal open.
 | L2 | iPad B: Open on one of them | It is refused with `Check the host key`; that opens Edit host, and Scan shows the fingerprint to compare |
 | L3 | Copy any other text and tap Paste list | `The clipboard has no yebisu host list.` or `No host was added: …`; the list is unchanged |
 
-## Paste a file copied in Files (App Store review 9918424168, physical iPad)
+## Paste files copied in Files (App Store review 9918424168, herdr-app#810, #629, physical iPad)
 
 What Files puts on the clipboard cannot be tested on a host: check the name
 and every type below. Use a Herdr 2 terminal at a shell prompt.
 
 | # | Do | Expect |
 |---|---|---|
-| P1 | In Files, touch and hold a small PDF, Copy; in yebisu, Paste | `Sending the file`, then the path of the file on the host at the prompt, spaces escaped, no Return. The host file is identical and has the PDF's name (`pasted-file.pdf` when iPadOS does not give the name) |
+| P1 | In Files, touch and hold a small PDF, Copy; in yebisu, Paste | `Sending files`, then the path of the file on the host at the prompt, spaces escaped, no Return. The host file is identical and has the PDF's name (`pasted-file.pdf` when iPadOS does not give the name) |
 | P2 | The same with a `.txt`, a `.zip`, a file with a Japanese name and one that is only in iCloud | As P1; the app stays responsive while iCloud fetches the file |
-| P3 | The same with a 100 MB video | `… was not sent: a pasted file can have 2 MiB`; nothing is typed |
-| P4 | Copy text, a picture and a link in Safari, and paste each | As before: the text, the picture's path; a link that has no text is refused |
+| P3 | The same with a 100 MB video | A notice over the terminal says `Paste refused: … is too large; 2 MiB at most` for 8 seconds, also in a narrow window; nothing is typed |
+| P4 | Copy text, a picture and a link in Safari, and paste each | As before: the text, the picture's path; a link that has no text is refused, with the notice |
+| P5 | Select three files in Files, Copy, and paste | Three paths in the order of Files, one space between them |
+| P6 | Copy a file that is only in iCloud, turn Airplane Mode on, connect the host over a USB or LAN link that stays up, and paste | `… is not downloaded, or is no file`; nothing is sent |
 
 ## Machines of a connected host's SSH config (herdr-app#586, physical iPad)
 

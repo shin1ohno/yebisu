@@ -152,3 +152,34 @@ fn review_10988304163_the_status_says_what_the_import_did() {
     }
     assert_eq!(added(0, 0, 0).text(), "No new host.");
 }
+
+#[test]
+fn review_6669762507_an_empty_ipad_gets_the_hosts_and_none_of_the_trust() -> Result<()> {
+    let (one, two) = ("a@one.invalid", "b@two.invalid");
+    let a = Root::new("transfer-one")?;
+    save_pinned(&a, &[(one, K1), (two, K2)])?;
+    a.store().save_host(one, Some("Studio"), None, None)?;
+    let jump = options(&[one], None)?;
+    a.store().save_host(two, None, Some(&jump), None)?;
+    let text = export(&a.store().load_hosts()?);
+    for key in [
+        K1,
+        K2,
+        "ssh-ed25519",
+        "SHA256",
+        "PRIVATE",
+        "fingerprint",
+        "pin",
+    ] {
+        assert!(!text.contains(key), "{key} in {text}");
+    }
+    let b = Root::new("transfer-new")?;
+    let (saved, _) = b.store().import(&text)?;
+    assert_eq!(saved.targets, [one, two]);
+    assert_eq!(saved.names.get(one).map(String::as_str), Some("Studio"));
+    assert_eq!(saved.options_of(two), jump);
+    for target in [one, two] {
+        assert!(matches!(b.store().pins(target)?, herdr_ssh::Pins::None));
+    }
+    Ok(())
+}

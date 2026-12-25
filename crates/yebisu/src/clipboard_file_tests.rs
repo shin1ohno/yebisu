@@ -28,8 +28,12 @@ fn a_file_name_from_another_app_is_cleaned() {
 
 #[test]
 fn a_file_is_told_from_a_link_by_its_types_alone() {
-    let items = |types: &[&str]| vec![types.iter().map(|t| (*t).to_owned()).collect::<Vec<_>>()];
-    let kind = |types: &[&str]| file_type(&items(types)).map(str::to_owned);
+    let item = |types: &[&str]| types.iter().map(|t| (*t).to_owned()).collect::<Vec<_>>();
+    let kind = |types: &[&str]| {
+        let found = file_types(&[item(types)])?;
+        assert_eq!(found[0].0, 0);
+        Some(found[0].1.clone())
+    };
     assert_eq!(
         kind(&["com.adobe.pdf", FILE_URL]).as_deref(),
         Some("com.adobe.pdf")
@@ -40,7 +44,18 @@ fn a_file_is_told_from_a_link_by_its_types_alone() {
     );
     assert_eq!(kind(&["public.url", "public.url-name"]), None);
     assert_eq!(kind(&["com.apple.uikit.color", "dyn.ah62d4"]), None);
-    assert_eq!(file_type(&[]), None);
+    assert_eq!(file_types(&[]), None);
+    // Several files keep their places and their order.
+    let several = [
+        item(&["com.adobe.pdf"]),
+        item(&["public.url"]),
+        item(&["public.zip-archive"]),
+    ];
+    let found = [
+        (0, "com.adobe.pdf".to_owned()),
+        (2, "public.zip-archive".to_owned()),
+    ];
+    assert_eq!(file_types(&several).as_deref(), Some(&found[..]));
     // Text and pictures are pasted as before.
     assert_eq!(
         kind(&["com.apple.flat-rtfd", "public.utf8-plain-text"]),

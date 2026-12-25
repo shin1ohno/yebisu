@@ -1,7 +1,8 @@
-//! A file on the clipboard, as the Files app's Copy leaves it, for a Herdr 2
+//! Files on the clipboard, as the Files app's Copy leaves it, for a Herdr 2
 //! paste (`core_file_paste.rs`). Text or a picture that
 //! `handoff_clipboard` reads goes before it. Whether there is a file is read
-//! from the types alone; its bytes are read on a worker.
+//! from the types alone; the bytes are read on a worker, all of them before
+//! the first is sent.
 use crate::{Error, Result};
 
 /// The bytes of one file, and what it is called.
@@ -11,8 +12,11 @@ pub(crate) struct File {
     pub(crate) bytes: Vec<u8>,
 }
 
-/// Reads the file; blocks, so only on a worker.
-pub(crate) type Read = Box<dyn FnOnce() -> Result<File> + Send>;
+/// Reads the files, in the clipboard's order; blocks, so only on a worker.
+pub(crate) type Read = Box<dyn FnOnce() -> Result<Vec<File>> + Send>;
+
+/// Files sent with one paste.
+const MOST: usize = 10;
 
 /// The longest name sent to a host, in bytes.
 const NAME_LIMIT: usize = 120;
@@ -50,69 +54,106 @@ pub(crate) fn clean_name(name: &str) -> String {
     format!("{}{extension}", &stem[..end])
 }
 
-/// Refused before, or right after, the bytes are in memory.
-fn admit(name: &str, len: u64) -> Result<()> {
-    if len > crate::handoff::CORE_IMAGE_LIMIT as u64 {
-        return Err(Error::Ssh(format!(
-            "{name} was not sent: a pasted file can have 2 MiB"
-        )));
+fn refused(why: &str) -> Error {
+    Error::Ssh(format!("Paste refused: {why}"))
+}
+
+fn admit_count(count: usize) -> Result<()> {
+    if count > MOST {
+        return Err(refused(&format!("{count} files; {MOST} at most")));
     }
     Ok(())
 }
 
+/// Refused before, or right after, the bytes are in memory.
+fn admit(name: &str, len: u64) -> Result<()> {
+    if len > crate::handoff::CORE_IMAGE_LIMIT as u64 {
+        return Err(refused(&format!("{name} is too large; 2 MiB at most")));
+    }
+    Ok(())
+}
+
+/// The Files app offers a file that is only in iCloud too, and a folder.
+fn not_there(name: &str) -> Error {
+    refused(&format!("{name} is not downloaded, or is no file"))
+}
+
 #[cfg(target_os = "ios")]
 pub(crate) fn copied(_: &gpui::App) -> Option<Read> {
-    use objc2_foundation::NSString;
     use objc2_ui_kit::UIPasteboard;
     let types = UIPasteboard::generalPasteboard().pasteboardTypesForItemSet(None)?;
     let items: Vec<Vec<String>> = types
         .iter()
         .map(|item| item.iter().map(|kind| kind.to_string()).collect())
         .collect();
-    let kind = file_type(&items)?.to_owned();
+    let kinds = file_types(&items)?;
     // Files on iCloud Drive may be fetched only now.
     Some(Box::new(move || {
-        let board = UIPasteboard::generalPasteboard();
-        let data = |kind: &str| board.dataForPasteboardType(&NSString::from_str(kind));
-        let name = data(FILE_URL)
-            .and_then(|url| String::from_utf8(url.to_vec()).ok())
-            .and_then(|url| url_name(&url))
-            .map_or_else(|| unnamed(&kind), |name| clean_name(&name));
-        let bytes = data(&kind)
-            .ok_or_else(|| Error::Ssh(format!("{name} could not be read from the clipboard")))?;
-        admit(&name, bytes.len() as u64)?;
-        Ok(File {
-            name,
-            bytes: bytes.to_vec(),
-        })
+        admit_count(kinds.len())?;
+        kinds
+            .into_iter()
+            .map(|(index, kind)| {
+                let name = data(FILE_URL, index)
+                    .and_then(|url| String::from_utf8(url.to_vec()).ok())
+                    .and_then(|url| url_name(&url))
+                    .map_or_else(|| unnamed(&kind), |name| clean_name(&name));
+                let bytes = data(&kind, index).ok_or_else(|| not_there(&name))?;
+                admit(&name, bytes.len() as u64)?;
+                Ok(File {
+                    name,
+                    bytes: bytes.to_vec(),
+                })
+            })
+            .collect()
     }))
+}
+
+/// What the clipboard's item `index` holds as `kind`.
+#[cfg(target_os = "ios")]
+fn data(kind: &str, index: usize) -> Option<objc2::rc::Retained<objc2_foundation::NSData>> {
+    use objc2_foundation::{NSIndexSet, NSString};
+    let item = NSIndexSet::indexSetWithIndex(index);
+    objc2_ui_kit::UIPasteboard::generalPasteboard()
+        .dataForPasteboardType_inItemSet(&NSString::from_str(kind), Some(&item))?
+        .iter()
+        .next()
 }
 
 #[cfg(not(target_os = "ios"))]
 pub(crate) fn copied(cx: &gpui::App) -> Option<Read> {
-    use std::io::Read as _;
     let item = cx.read_from_clipboard()?;
-    let file_only =
-        |entry: &gpui::ClipboardEntry| matches!(entry, gpui::ClipboardEntry::ExternalPaths(_));
-    if !item.entries.iter().all(file_only) {
-        return None;
+    let mut paths = Vec::new();
+    for entry in item.entries {
+        match entry {
+            gpui::ClipboardEntry::ExternalPaths(more) => paths.extend_from_slice(more.paths()),
+            _ => return None,
+        }
     }
-    let path = item.entries.into_iter().find_map(|entry| match entry {
-        gpui::ClipboardEntry::ExternalPaths(paths) => paths.paths().first().cloned(),
-        _ => None,
-    })?;
-    Some(Box::new(move || {
-        let name = clean_name(&path.to_string_lossy());
-        let unread = |error: std::io::Error| Error::Ssh(format!("{name} was not read: {error}"));
-        let file = std::fs::File::open(&path).map_err(unread)?;
-        admit(&name, file.metadata().map_err(unread)?.len())?;
-        let mut bytes = Vec::new();
-        file.take(crate::handoff::CORE_IMAGE_LIMIT as u64 + 1)
-            .read_to_end(&mut bytes)
-            .map_err(unread)?;
-        admit(&name, bytes.len() as u64)?;
-        Ok(File { name, bytes })
-    }))
+    (!paths.is_empty()).then(|| -> Read {
+        Box::new(move || {
+            admit_count(paths.len())?;
+            paths.iter().map(|path| read_path(path)).collect()
+        })
+    })
+}
+
+#[cfg(not(target_os = "ios"))]
+fn read_path(path: &std::path::Path) -> Result<File> {
+    use std::io::Read as _;
+    let name = clean_name(&path.to_string_lossy());
+    let unread = |_: std::io::Error| not_there(&name);
+    let file = std::fs::File::open(path).map_err(unread)?;
+    let about = file.metadata().map_err(unread)?;
+    if !about.is_file() {
+        return Err(not_there(&name));
+    }
+    admit(&name, about.len())?;
+    let mut bytes = Vec::new();
+    file.take(crate::handoff::CORE_IMAGE_LIMIT as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(unread)?;
+    admit(&name, bytes.len() as u64)?;
+    Ok(File { name, bytes })
 }
 
 #[cfg_attr(not(any(target_os = "ios", test)), allow(dead_code))]
@@ -128,20 +169,25 @@ const READ_THERE: [&str; 5] = [
     "org.webmproject.webp",
 ];
 
-/// The type that holds the bytes of a copied file: the first of the first
-/// item that is no address of something else. `None` with text or a picture
-/// on the clipboard.
+/// The items that are files, and the type that holds the bytes of each: its
+/// first that is no address of something else. `None` without one, and with
+/// text or a picture on the clipboard.
 #[cfg(any(target_os = "ios", test))]
-fn file_type(items: &[Vec<String>]) -> Option<&str> {
+fn file_types(items: &[Vec<String>]) -> Option<Vec<(usize, String)>> {
     let mut types = items.iter().flatten();
     if types.any(|kind| READ_THERE.contains(&kind.as_str())) {
         return None;
     }
-    items
-        .first()?
+    let found: Vec<_> = items
         .iter()
-        .map(String::as_str)
-        .find(|kind| kind.contains('.') && !is_address(kind))
+        .enumerate()
+        .filter_map(|(index, item)| {
+            let mut kinds = item.iter();
+            let kind = kinds.find(|kind| kind.contains('.') && !is_address(kind))?;
+            Some((index, kind.clone()))
+        })
+        .collect();
+    (!found.is_empty()).then_some(found)
 }
 
 /// A link, an app's own object, or a type made up for a file extension that

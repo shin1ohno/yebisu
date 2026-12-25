@@ -106,6 +106,7 @@ pub(crate) struct Smoke {
     pub(crate) history_qa: Option<Arc<crate::history_device::HistoryQa>>,
     /// Cold-launch restore of what was open, and its record.
     pub(crate) launch: crate::launch_restore::LaunchRestore,
+    pub(crate) paste_notice: Option<crate::paste_notice::PasteNotice>,
     /// Whether ended Herdr 2 links are dialed again on their own.
     pub(crate) redial: crate::core_redial::Policy,
     /// `follow_lifecycle`; ends with the view.
@@ -294,6 +295,7 @@ impl Smoke {
             #[cfg(all(target_os = "ios", not(target_abi = "sim")))]
             history_qa: None,
             launch: Default::default(),
+            paste_notice: None,
             redial: Default::default(),
             _lifecycle_events: None,
         }
@@ -383,6 +385,7 @@ impl Render for Smoke {
             .size_full()
             .child(rendered)
             .child(self.render_notification(window, cx))
+            .children(self.render_paste_notice(window, cx))
             .children(self.render_palette(window, cx))
             .children(self.render_hosts_sheet(window, cx))
             .children(self.render_forward_sheet(window, cx))
