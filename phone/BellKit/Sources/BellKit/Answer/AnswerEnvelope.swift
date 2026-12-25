@@ -57,6 +57,8 @@ public struct AnswerEnvelope: Hashable, Sendable {
     /// `r || s` in base64url; empty until it is signed.
     public internal(set) var signature: String
 
+    var content: AnswerContent { AnswerContent(answers: answers, reply: reply) }
+
     /// The bytes a device signs.
     public var signedBytes: Data {
         var framed = Framed(.answer)

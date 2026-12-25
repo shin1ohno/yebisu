@@ -74,6 +74,27 @@ public actor HubFeed {
         current?.cancel()
     }
 
+    /// Asks for the state once, beside the polling or without it. Returns when it is
+    /// taken, or after `limit`.
+    func look(within limit: Duration = .seconds(5)) async {
+        let number = inbox.ask()
+        let (client, pace) = (client, pace)
+        let state = await withTaskGroup(of: HubState?.self) { group in
+            group.addTask { try? await client.call(HubAPI.state()) }
+            group.addTask {
+                try? await pace.sleep(limit)
+                return nil
+            }
+            let first = await group.next() ?? nil
+            group.cancelAll()
+            return first
+        }
+        guard let state else { return }
+        inbox.take(state, askedAt: number)
+        clock = await client.clock
+        show()
+    }
+
     public func take(_ alert: PushAlert) {
         inbox.take(alert)
         show()

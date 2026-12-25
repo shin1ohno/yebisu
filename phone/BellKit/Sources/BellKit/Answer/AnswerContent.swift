@@ -40,3 +40,15 @@ public struct AnswerContent: Hashable, Sendable {
         return need
     }
 }
+
+extension Card {
+    /// The button that gives this answer; `nil` when it is not a single one of this
+    /// card. The person's own words are not repeated anywhere: a notice may stand on
+    /// a locked screen.
+    func button(for content: AnswerContent) -> String? {
+        guard parts.count == 1, content.answers.count == 1, let answer = content.answers.first,
+              answer.text == nil, answer.choices.count == 1
+        else { return nil }
+        return parts[0].choices.first { $0.id == answer.choices[0] }?.label
+    }
+}

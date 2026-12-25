@@ -72,9 +72,19 @@ struct QuestionPageTests {
         }
     }
 
+    /// Somebody may accept this device on the agent's host while the page is open, and
+    /// nothing tells the page.
+    @Test func aDeviceThatIsNotAcceptedYetMayAnswerAgain() throws {
+        let card = try Sample.card()
+        let page = page(inbox([card]), report: .decided(.unauthorized), answered: card.digest)
+        #expect(page.stage == .open(Offers.of(card, on: .app)))
+        #expect(page.report?.end == .decided(.unauthorized), "the explanation stays")
+        #expect(page.report?.body.contains("もう一度回答") == true)
+    }
+
     @Test func aRefusalForGoodTakesTheButtonsAwayFromThatCardOnly() throws {
         let card = try Sample.card()
-        for end in [AnswerReport.End.decided(.changed), .decided(.notOffered), .decided(.unauthorized), .refused(status: 400)] {
+        for end in [AnswerReport.End.decided(.changed), .decided(.notOffered), .refused(status: 400)] {
             #expect(page(inbox([card]), report: end, answered: card.digest).stage == .refused)
             // Without knowing which card it was, the safe side.
             #expect(page(inbox([card]), report: end).stage == .refused)

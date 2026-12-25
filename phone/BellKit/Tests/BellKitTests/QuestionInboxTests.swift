@@ -251,4 +251,17 @@ struct QuestionInboxTests {
         #expect(open(inbox) == cards.map(\.question))
         #expect(Set(open(inbox)).isDisjoint(with: told))
     }
+
+    /// Of a host whose link is down the hub repeats what it knew before the answer.
+    @Test func aHostOutOfReachProvesNothingAboutAnAnswer() throws {
+        let card = try Sample.card()
+        var inbox = QuestionInbox()
+        inbox.take(Sample.state([card]), askedAt: inbox.ask())
+        inbox.sending(card.question)
+        inbox.took(AnswerReport(.undecided), for: card.question)
+        inbox.take(Sample.state([card], rev: 2, reachable: false), askedAt: inbox.ask())
+        #expect(inbox.item(card.question)?.standing == .undecided)
+        inbox.take(Sample.state([card], rev: 3), askedAt: inbox.ask())
+        #expect(inbox.item(card.question)?.standing == .open)
+    }
 }

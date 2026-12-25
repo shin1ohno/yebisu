@@ -4,39 +4,8 @@ import CryptoKit
 import Crypto
 #endif
 import Foundation
-import Synchronization
 import Testing
 @testable import BellKit
-
-/// Counts what goes to a hub, and holds or breaks it when a test wants.
-private final class Tap: HubTransport {
-    struct State {
-        var paths: [String] = []
-        var answers: [Data] = []
-        var hold: Duration = .zero
-        var failure: TransportFailure?
-    }
-
-    let hub: SampleHub
-    let time: VirtualTime
-    let state = Mutex(State())
-
-    init(_ hub: SampleHub, _ time: VirtualTime) { (self.hub, self.time) = (hub, time) }
-
-    func send(_ request: HubRequest, to address: String) async throws -> HubReply {
-        let (hold, failure) = state.withLock { state in
-            state.paths.append(String(request.path.prefix { $0 != "?" }))
-            if request.path == "/v1/answer", let body = request.body { state.answers.append(body) }
-            return (state.hold, state.failure)
-        }
-        try await time.sleep(hold)
-        let reply = failure == .notConnected ? nil : try await hub.send(request, to: address)
-        if let failure { throw failure }
-        return try #require(reply)
-    }
-
-    func count(_ path: String) -> Int { state.withLock { $0.paths.count { $0 == path } } }
-}
 
 struct HubSessionTests {
     private let time = VirtualTime()
