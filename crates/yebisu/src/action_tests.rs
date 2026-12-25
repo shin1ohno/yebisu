@@ -182,9 +182,12 @@ fn tab_and_pane_commands_fence_focus_resize_and_input_before_api_reply(cx: &mut 
             this.terminal.resize_if_ready(ConnectOptions::default());
             assert!(this.terminal.size.is_some());
         });
+        // The server hears the theme once the switch is over.
+        let resized = std::iter::from_fn(|| receipts.recv_timeout(Duration::from_secs(30)).ok())
+            .find(|message| !matches!(message, ClientMessage::ClientShellHostTheme { .. }));
         assert!(matches!(
-            receipts.recv_timeout(Duration::from_secs(30)),
-            Ok(ClientMessage::ClientShellResize { .. })
+            resized,
+            Some(ClientMessage::ClientShellResize { .. })
         ));
     }
 }
@@ -382,7 +385,9 @@ fn palette_escape_fresh_press_recovers_after_release_lost_on_hosts(cx: &mut Test
 fn is_layout_notification(message: &ClientMessage) -> bool {
     matches!(
         message,
-        ClientMessage::ClientShellResize { .. } | ClientMessage::ClientShellFocus { .. }
+        ClientMessage::ClientShellResize { .. }
+            | ClientMessage::ClientShellFocus { .. }
+            | ClientMessage::ClientShellHostTheme { .. }
     )
 }
 
