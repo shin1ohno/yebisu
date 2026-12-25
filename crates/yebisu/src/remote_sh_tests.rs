@@ -91,7 +91,7 @@ fn scripts() -> Vec<(&'static str, String)> {
     ));
     all.push((
         "changes",
-        crate::shell::changes::list_script("/tmp").unwrap_or_else(|e| panic!("changes: {e}")),
+        crate::shell::changes::list_script("/usr/bin").unwrap_or_else(|e| panic!("changes: {e}")),
     ));
     all.push((
         "Ghostty colours",
