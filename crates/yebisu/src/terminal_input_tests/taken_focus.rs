@@ -92,3 +92,83 @@ fn issue_883_a_focus_the_user_can_expect_takes_the_typing() {
         assert!(input.commit("ls").is_some(), "{name}");
     }
 }
+
+/// The new focus is known before its frame: for a moment typing has no
+/// destination at all. The rest of the line still waits.
+#[test]
+fn issue_883_a_frame_that_comes_later_does_not_end_the_guard() {
+    let mut input = typing();
+    let mut live = at(7, "w1:p1", None);
+    let next = at(8, "w1:p9", None);
+    let snapshot = next.snapshot.unwrap_or_else(|| panic!("snapshot"));
+    live.apply(ClientEvent::Snapshot(snapshot));
+    input.sync(&live, 1, None);
+    assert_eq!(target(&input), None, "no frame of the new pane yet");
+    assert!(input.commit("ne").is_none());
+    live.apply(ClientEvent::Surface(Arc::new(mock_peer::surface(8))));
+    input.sync(&live, 1, None);
+    assert_eq!(target(&input), Some(InputTarget::Pane("w1:p9".into())));
+    assert_eq!(input.held_until_tap(), Some(FOCUS_TAKEN));
+    assert!(input.commit("ne").is_none(), "typed into the new pane");
+}
+
+/// Someone who looks through the candidates types nothing for a while, and
+/// is still in the middle of a word.
+#[test]
+fn issue_883_an_open_composition_is_typing_however_old() {
+    let mut input = typing();
+    input.mark("かな", None);
+    input.typed_at = Instant::now().checked_sub(TYPING * 2);
+    input.sync(&at(8, "w1:p9", None), 1, None);
+    assert_eq!(input.held_until_tap(), Some(FOCUS_TAKEN));
+    assert!(
+        input.commit("仮名").is_none(),
+        "committed into the new pane"
+    );
+}
+
+/// The hold ends without a tap when the typing can only be meant for the
+/// pane in use: the one typed into, or one this iPad chose.
+#[test]
+fn issue_883_the_hold_ends_where_the_typing_is_meant() {
+    let mut input = typing();
+    input.sync(&at(8, "w1:p9", None), 1, None);
+    assert_eq!(input.held_until_tap(), Some(FOCUS_TAKEN));
+    // A sheet that opens and closes chooses no pane.
+    input.detach();
+    input.sync(&at(8, "w1:p9", None), 1, None);
+    assert_eq!(input.held_until_tap(), Some(FOCUS_TAKEN));
+    input.sync(&at(9, "w1:p1", None), 1, None);
+    assert_eq!(input.held_until_tap(), None);
+    let rest = input.commit("ne").unwrap_or_else(|| panic!("held"));
+    assert_eq!(rest.destination.target, InputTarget::Pane("w1:p1".into()));
+
+    // The fixture's pane under another id stands for the user's new one.
+    let third = |revision| {
+        let mut live = at(revision, "w1:p7", None);
+        if let Some(snapshot) = &mut live.snapshot {
+            let snapshot = Arc::make_mut(snapshot);
+            let mut pane = snapshot.panes[0].clone();
+            pane.pane_id = "w1:p7".into();
+            snapshot.panes.push(pane);
+        }
+        live
+    };
+    for (own, held) in [(true, None), (false, Some(FOCUS_TAKEN))] {
+        let mut input = typing();
+        input.sync(&at(8, "w1:p9", None), 1, None);
+        if own {
+            input.detach();
+            input.guards_focus = true;
+            input.sync(&at(8, "w1:p9", None), 1, None);
+        }
+        input.sync(&third(9), 1, None);
+        assert_eq!(input.held_until_tap(), held, "own command: {own}");
+    }
+    // A field that closed under the user still needs its tap (#270).
+    let mut input = typing();
+    input.hold_until_tap("The name field closed");
+    input.sync(&at(8, "w1:p9", None), 1, None);
+    input.sync(&at(9, "w1:p1", None), 1, None);
+    assert_eq!(input.held_until_tap(), Some("The name field closed"));
+}

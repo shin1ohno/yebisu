@@ -179,6 +179,11 @@ pub(crate) struct TerminalInput {
     /// chose where typing goes (a command, a switch, a tap).
     typed_at: Option<Instant>,
     chosen_at: Option<Instant>,
+    /// Where that key or text went. It outlasts the moments without a
+    /// destination: a new focus shows before its frame does.
+    typed_into: Option<Destination>,
+    /// The pane that took the focus while its typing waits (`FOCUS_TAKEN`).
+    taken_by: Option<InputTarget>,
 }
 
 /// How long after a key the user still counts as typing (herdr-app #883).
@@ -195,7 +200,19 @@ impl TerminalInput {
             self.reported.set(None);
         }
         if self.destination != next {
-            if self.guards_focus && self.taken(live, next.as_ref()) {
+            if !self.composition.text.is_empty() {
+                // Choosing among candidates sends nothing for a while.
+                self.note_typing();
+            }
+            if self.tap_hold == Some(FOCUS_TAKEN) {
+                if self.focus_is_meant(next.as_ref()) {
+                    self.tap_hold = None;
+                } else if let Some(next) = &next {
+                    self.taken_by = Some(next.target.clone());
+                }
+            }
+            if self.guards_focus && self.tap_hold.is_none() && self.taken(live, next.as_ref()) {
+                self.taken_by = next.as_ref().map(|next| next.target.clone());
                 self.tap_hold = Some(FOCUS_TAKEN);
             }
             self.discard();
@@ -214,12 +231,27 @@ impl TerminalInput {
         self.stalled &= sized && self.pending.is_some();
         self.ready = sized && !self.stalled;
     }
+    fn note_typing(&mut self) {
+        self.typed_at = Some(Instant::now());
+        self.typed_into.clone_from(&self.destination);
+    }
+    /// Whether typing held for a pane that took the focus may go on without
+    /// a tap: the pane typed into has the focus again, or this iPad chose
+    /// another one since.
+    fn focus_is_meant(&self, next: Option<&Destination>) -> bool {
+        let Some(next) = next else { return false };
+        let back = self.typed_into.as_ref().is_some_and(|old| {
+            (old.generation, &old.boot, &old.target) == (next.generation, &next.boot, &next.target)
+        });
+        let chosen = self.chosen_at.is_some_and(|at| at.elapsed() < TYPING);
+        back || (chosen && self.taken_by.as_ref() != Some(&next.target))
+    }
     /// Whether `next` is a pane that another client focused while the user
     /// types into one that is still there. A closed pane's neighbour takes
     /// the typing as always, and so does a pane this iPad chose.
     fn taken(&self, live: &Live, next: Option<&Destination>) -> bool {
         let recent = |at: Option<Instant>| at.is_some_and(|at| at.elapsed() < TYPING);
-        let (Some(old), Some(next)) = (&self.destination, next) else {
+        let (Some(old), Some(next)) = (&self.typed_into, next) else {
             return false;
         };
         let (InputTarget::Pane(old_pane), InputTarget::Pane(pane)) = (&old.target, &next.target)
@@ -247,6 +279,8 @@ impl TerminalInput {
         let size_hold = self.size_hold;
         let tap_hold = self.tap_hold;
         let typed_at = self.typed_at;
+        let typed_into = self.typed_into.take();
+        let taken_by = self.taken_by.take();
         let options = std::mem::take(&mut self.options);
         *self = Self::default();
         self.options = options;
@@ -256,6 +290,8 @@ impl TerminalInput {
         self.size_hold = size_hold;
         self.tap_hold = tap_hold;
         self.typed_at = typed_at;
+        self.typed_into = typed_into;
+        self.taken_by = taken_by;
         self.chosen_at = Some(Instant::now());
     }
     /// L9: while `hold` is true the window is too small for one pane (Q1,
@@ -374,6 +410,15 @@ impl TerminalInput {
             observation.record(serde_json::json!({"kind":"input-dropped", "reason":reason}));
         }
     }
+    /// How much longer the user counts as typing into the terminal, if they
+    /// do: a sheet nobody asked for just now waits that long.
+    pub fn typing_for(&self) -> Option<Duration> {
+        if !self.composition.text.is_empty() {
+            return Some(TYPING);
+        }
+        let left = TYPING.checked_sub(self.typed_at?.elapsed())?;
+        (!left.is_zero()).then_some(left)
+    }
     pub fn requires_gesture(&self) -> bool {
         self.cancelled
     }
@@ -428,7 +473,7 @@ impl TerminalInput {
             self.reject_mark(text);
             return;
         }
-        self.typed_at = Some(Instant::now());
+        self.note_typing();
         self.composition = Input::default();
         self.composition.replace(None, text, true, selected);
     }
@@ -532,6 +577,7 @@ impl TerminalInput {
         }
         if !matches!(input.event, ClientPaneInputEvent::Mouse { .. }) {
             self.typed_at = Some(Instant::now());
+            self.typed_into = Some(input.destination.clone());
         }
         self.pending
             .get_or_insert_with(|| HeldInput::new(target.boot.clone(), target.target.clone()))
