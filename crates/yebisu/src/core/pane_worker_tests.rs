@@ -863,3 +863,7 @@ fn issue_1648_an_ipad_only_tab_moves_beside_the_pane_in_use(cx: &mut TestAppCont
     rig.stop(cx);
     let _ = std::fs::remove_dir_all(&rig.root);
 }
+
+/// Reports about commands that follow each other at once.
+#[path = "pane_worker_tests/quick.rs"]
+mod quick;

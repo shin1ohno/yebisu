@@ -2,6 +2,7 @@
 //! Keyless native menus and Settings labels also derive from this catalog.
 pub(crate) mod availability;
 pub(crate) mod herdr_keys;
+pub(crate) mod moves;
 pub(crate) mod presentation;
 
 use crate::{
@@ -28,6 +29,9 @@ pub(crate) struct Actions {
     /// Why the last key binding's command did not run. Kept apart from the
     /// live status, which each live update replaces (L57).
     pub key_status: Option<KeyStatus>,
+    /// The publication (connection, epoch) drawn when a change of the
+    /// Herdr 2 panes was sent (`moves.rs`).
+    pub panes_changing: Option<(u64, u64)>,
 }
 
 /// A key binding's failure reason, for the terminal it happened on: another
@@ -66,6 +70,7 @@ impl Default for Actions {
             use_server_keybindings: true,
             host_keys: herdr_keys::HostKeys::default(),
             key_status: None,
+            panes_changing: None,
         }
     }
 }
@@ -555,6 +560,11 @@ impl Smoke {
         }
         self.handoff.cancel();
         self.handoff.selection = None;
+        if let Some(step) = moves::step(command)
+            && moves::follows_pane_change(&self.terminal, &self.actions, command)
+        {
+            return self.try_core_command(CoreCommand::FocusPane(step));
+        }
         if !catalog(&self.terminal)
             .iter()
             .any(|a| a.info.command == command && a.available)
@@ -605,7 +615,10 @@ impl Smoke {
                 }
                 // Close Pane asks first; the confirmation sends it.
                 CoreCommand::ClosePane(pane) => self.ask_close_pane(pane),
-                _ => self.try_core_command(action)?,
+                _ => {
+                    let step = moves::step(command).map(CoreCommand::FocusPane);
+                    self.try_core_command(step.unwrap_or(action))?;
+                }
             }
             return Ok(());
         }

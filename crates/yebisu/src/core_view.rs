@@ -331,12 +331,16 @@ impl Smoke {
                     | Command::CloseDocSpace(_)
                     | Command::CloseNamedSpace { .. }
             );
+            let changes = crate::actions::moves::changes_panes(&command);
             let sent = core.send(crate::core::aimed(command, &this.terminal.live));
             if closes && sent.is_ok() {
                 this.shell.inbox.unasked_after_close();
             }
             // A Herdr 2 switch has no navigation to finish; restore now.
             if sent.is_ok() {
+                if changes {
+                    this.note_pane_change();
+                }
                 this.terminal.restore_keys = true;
             }
             sent

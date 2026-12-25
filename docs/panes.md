@@ -22,7 +22,7 @@ column is full. The limits that remain are the existing ones:
 | Split right / Split down | ⌘D / ⇧⌘D, `…` menu, palette | A new terminal beside the focused pane, focused. Beside it in the same row (column) when the pane's parent runs that way, taking half its share; otherwise the pane is wrapped in a new column (row). |
 | Pane 1 … Pane N | `…` menu (one row per pane), compact pager | Focuses that pane. The pager keeps its three-dot window and "Pane i of N". |
 | Next / Previous pane | ⌥⌘] / ⌥⌘[, `…` menu (Next) | Every pane in tree order, wrapping. |
-| Focus left/right/up/down | ⌥⌘ arrows | The nearest pane on that side: beside the pane first, then the closest, then tree order. Nothing at the edge. |
+| Focus left/right/up/down | ⌥⌘ arrows | The nearest pane on that side: beside the pane first, then the closest, then tree order. Nothing at the edge. Given right after a split or another move, it counts from the panes that one leaves. |
 | Zoom pane | ⇧⌘↩, `…` menu | The focused pane alone; the tree, the other panes and their sizes stay. Again to return. A split ends Zoom. |
 | Close pane… | ⌘W, `…` menu | Always asks. Close ends that terminal only; its neighbours take its room (a row or column left with one pane is replaced by it). The pane before it takes the focus. The last pane is Close Tab. A changed pane or connection refuses the old question. |
 | Toggle split direction | `…` menu | Turns the split nearest the focused pane, nothing else. |
@@ -59,6 +59,13 @@ version 3 write over an older file, the file is copied once to
 renamed back over the layout file. An older build cannot read version 3.
 
 ## The shared `herdr-app` document
+
+A live terminal of the host that is in no space (parked on the desktop, or
+begun by `hc run`) and in no tab of the iPad's own is listed in the row "Not in
+a space", the last of the host's Herdr 2 rows, while there is one
+(`core/doc_tabs/unplaced.rs`). The row draws each as a tab. It exists on the
+iPad only: nothing of it is written to the document, to a label or to the iPad
+file. Its tabs cannot be split; a new tab from there is one of the iPad's own.
 
 `core/herdr_doc_tree.rs`: a tab whose tree holds only terminal blocks in rows
 and columns (any number of children, any depth, `weight` or `px` sizes) is
