@@ -6,6 +6,7 @@ use crate::{
     handoff::Payload,
     handoff_view::touch_selection_fixture::{clipboard, range, ready, received, touch},
     settings::look::InterfaceText,
+    shell::edit_bar::place::CANVAS_MARGIN,
 };
 use gpui::{
     Entity, Modifiers, MouseButton, TestAppContext, TouchPhase, VisualTestContext, px, size,
@@ -396,4 +397,36 @@ fn issue_1110_cancel_is_in_view_at_every_width_and_text_size(cx: &mut TestAppCon
         assert!(quoted, "{points:?}: Quote is never on the bar");
     }
     assert_eq!(wrong, []);
+}
+
+/// Placed as the menu of a selection at the terminal's right edge, the bar
+/// keeps its distance from that edge when its text is larger too.
+#[gpui::test]
+fn issue_1110_the_bar_beside_a_selection_is_placed_by_its_real_width(cx: &mut TestAppContext) {
+    let (view, cx, _wire) = showing(cx, "quote-beside", &[(9, "done")]);
+    view.update(cx, |this, cx| {
+        this.look.interface_text = InterfaceText::from_points(18.).unwrap_or_default();
+        cx.notify();
+    });
+    ready(&view, cx);
+    drag(&view, cx, (74, 9), (79, 9));
+    view.update(cx, |this, cx| {
+        this.place_edit_bar_at_selection();
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let bar = cx
+        .debug_bounds("edit-bar")
+        .unwrap_or_else(|| panic!("no bar"));
+    let cell = view.read_with(cx, |this, _| {
+        let surface = this.terminal.live.surface.as_ref()?;
+        this.terminal.geometry.cell_bounds(surface, (79, 9))
+    });
+    let canvas = view.read_with(cx, |this, _| this.terminal.canvas_bounds);
+    let (Some(cell), Some(canvas)) = (cell, canvas) else {
+        panic!("the terminal is not drawn");
+    };
+    assert!(bar.bottom() <= cell.top(), "above the selection");
+    let edge = canvas.right() - px(CANVAS_MARGIN);
+    assert!((bar.right() - edge).abs() <= px(1.), "{bar:?}, {edge:?}");
 }
