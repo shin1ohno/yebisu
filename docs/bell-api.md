@@ -146,7 +146,7 @@ next change or after `wait`, at most 25 s.
 | `state` | `working`, `waiting`, `finished` (nobody has looked yet), `idle`, `unknown`; `since_ms` since when |
 | `questions` | the open questions of this agent, oldest first |
 | `terminal` | whether the app may open the agent's terminal |
-| `recent` | how the newest 32 questions ended, newest first; `request` when a device answered |
+| `recent` | how the newest 32 questions ended, newest first; `request` when a device answered, whose `outcome` is then the result it got |
 | `cut` | optional: `true` when the state did not fit into 64 KiB. It then has the newest 8 questions, then the oldest; agents that wait or work before others, in a quarter of the room; `recent` last |
 
 A question missing from a state without `cut` has ended, if the device heard of it before it asked for this state. A
@@ -187,6 +187,10 @@ included:
 429, 503, 504 or a broken connection: the origin decides once, and every copy gets that result. After 504 or without any
 reply the result is not known. The device says so, and offers the question again only when a state it asked for later
 still lists it.
+
+`started` comes about a second after the press when the allowed command runs on. The device says the same as for
+`applied`, that the agent goes on; this result is final, too, and nothing follows it. A device that does not know a word
+in `result` shows it like `unknown`.
 
 `POST /v1/receipts` takes a [batch](bell-contract.md#receipts). Status 200,
 `{"v":1,"accepted":3,"now_ms":1798104301500}`, means that all of them are in the record and may be forgotten.
