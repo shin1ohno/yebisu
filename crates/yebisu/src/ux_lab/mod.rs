@@ -24,6 +24,7 @@ mod screen;
 mod search_view;
 mod sight;
 mod tasks;
+mod trace;
 #[cfg(ux_web)]
 pub(crate) mod web;
 mod world;

@@ -101,7 +101,7 @@ impl Device {
 /// Runs `work` in real time, outside the virtual clock
 /// (scripts/ux-lab/virtual_clock.c reads the two marked sleeps): software
 /// Vulkan has threads of its own.
-fn outside<R>(work: impl FnOnce() -> R) -> R {
+pub(super) fn outside<R>(work: impl FnOnce() -> R) -> R {
     std::thread::sleep(Duration::from_nanos(999_999_001));
     let result = work();
     std::thread::sleep(Duration::from_nanos(999_999_002));
@@ -141,6 +141,16 @@ pub(crate) struct Look {
 fn name_of(target: &gpui::DrawnTarget) -> Option<String> {
     let id = || target.element.as_ref()?.last().map(ToString::to_string);
     target.selector.clone().or_else(id)
+}
+
+/// The control a touch at `at` would press, by the app's own hit test.
+pub(super) fn drawn_name_at(window: &gpui::Window, at: Point<Pixels>) -> Option<String> {
+    window.drawn_hits_at(at).iter().find_map(|id| {
+        let target = window.drawn_target(*id)?;
+        (target.click || target.press)
+            .then(|| name_of(target))
+            .flatten()
+    })
 }
 
 /// The folder of one run; the next run must not find its layouts.
@@ -345,14 +355,11 @@ impl Screen {
     /// The control a touch at `at` would press, by the app's own hit test.
     pub(crate) fn control_at(&mut self, at: Point<Pixels>) -> Option<String> {
         let window = self.hands.window;
-        let found = self.hands.cx.update_window(window, |_, window, _| {
-            window.drawn_hits_at(at).iter().find_map(|id| {
-                let target = window.drawn_target(*id)?;
-                (target.click || target.press)
-                    .then(|| name_of(target))
-                    .flatten()
-            })
-        });
+        let named = |window: &mut gpui::Window| drawn_name_at(window, at);
+        let found = self
+            .hands
+            .cx
+            .update_window(window, |_, window, _| named(window));
         found.ok().flatten()
     }
 

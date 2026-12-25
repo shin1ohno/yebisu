@@ -36,6 +36,12 @@ scripts/ux-lab/tournament.py     a night, or two commits compared: the commands
   jobs.py night.py               lab processes; rounds, shards, ranking
   stats.py report.py             bounds, veto, effects; Markdown and JSON
 scripts/ux-lab/web/              the same app in a browser; the comparison page
+scripts/ux-lab/fit.py            the person fitted to the owner, from runs and timings
+  fitting.py foretell.py         the most likely numbers; how well they foretell unseen runs
+  gaps.py gaps.json              what happens between two touches
+  recording.py watching.py       timings out of a screen recording, on the owner's machine
+  touching.py                    which changes of the picture were touches
+  owners.py                      made-up owners and films, to test the above
 .github/workflows/ux-lab.yml     the night on 20 machines; before/after on a pull request
 crates/yebisu/src/ux_lab/        compiled only with cfg(ux_lab)
   fleet.rs agent.rs face.rs      agents on a plan, their keys and their looks
@@ -45,6 +51,7 @@ crates/yebisu/src/ux_lab/        compiled only with cfg(ux_lab)
   web.rs                         the browser's entry, compiled only there
   person/                        timing, noticing, reading, slips, decisions
   tasks/                         fleets from a seed, tasks, one run, its score
+  trace.rs                       the touches of a run, and its film
   catchup.rs                     checks of the summary, the finder and lost hosts
 crates/yebisu/src/shell/design.rs   the switchable design; default = today's app
 ```
@@ -75,8 +82,9 @@ One run = one design x task x device x person x seed, one JSON line:
 ```
 
 `YEBISU_UX_JOBS` names a file with one job per line, `{design, task, device,
-person, seed}` and, when wanted, `name` (what the record calls the design) and
-`pictures` (a folder for the first and the last screen). Each job gets an app
+person, seed}` and, when wanted, `name` (what the record calls the design),
+`pictures` (a folder for the first and the last screen), `person_file` (below),
+`touches` (adds every touch and step to the record) and `film` (`trace.rs`). Each job gets an app
 of its own and prints one line `RECORD {..}`; a job that breaks prints a record
 with `error` and ends the process.
 
@@ -177,10 +185,127 @@ design that wins here but not there is out.
 ## Fitting to the owner
 
 `person/` starts from `ux_lab/person/priors.json` (each value with its source).
-`scripts/ux-lab/fit.py` turns a recording's event list (time, touch, place, what
-was on screen) into the parameters that recordings can constrain, holds back a
-part of the recordings, and reports how well the fitted user predicts the held
-back times and mistakes. Until then every report says "public timing data".
+Until the owner has played, every report says "public timing data".
+
+What the owner does. The first line is what counts; the recording is extra:
+
+1. On the iPad used every day, open the published comparison page and play its three tasks twice or more on both designs: ten minutes. There is nothing to send.
+2. For a recording of real work: turn on a Focus, so that no message is filmed, leave trackpad and mouse alone if you can, and start Screen Recording from Control Center with the microphone off.
+3. Open yebisu over the whole screen, work as always for 30 minutes, and stop at the red mark in the status bar.
+4. Send the video to the Mac by AirDrop. It shows terminal text: it goes nowhere else.
+5. On the Mac, once: `brew install ffmpeg uv`. uv brings Python and numpy when a program below needs them.
+6. In a checkout of this repository: `uv run scripts/ux-lab/recording.py VIDEO --out ~/work.json --hold-back 0.25 --sealed ~/held.json`
+7. Read `work.json` (times only) and attach it where you talk with whoever fits the person. Leave `held.json` on the Mac until the keeper of the sealed runs asks for it; nobody else gets it. Delete the video.
+
+Whoever fits the person exports the collection `results` of the page's database
+to a file outside the repository, as JSON or one document a line, and runs
+`uv run scripts/ux-lab/fit.py results.jsonl work.json --out owner.json`. The page
+offers no export of its own, and opened anywhere but at its published address it
+keeps its runs in that browser alone.
+
+**The finger is not in the video.** iPadOS has no switch for it: none was found up to
+iPadOS 27 (December 2026). AssistiveTouch draws only gestures replayed from its
+menu; the pointer of a trackpad is filmed. Only an app can draw its own
+touches, and yebisu does not yet. So `recording.py` infers touches from what only a
+touch does (a list follows the finger, a key turns dark, another terminal is
+shown) and marks each as inferred with how far off it may be. Round marks count
+as fingers only when most of these touches had one under them, and a mark that
+travels while no list follows is a pointer. With a hardware keyboard no key is
+seen, and a tap that changes little is not found.
+
+**What the file cannot tell.** No place is written but the region of the app that
+answered, no change as small as a key can make (5 % of its region, and never less
+than twice the space bar of the small keyboard), no tap whose mark went back at
+once, and of keys typed one after the other only the first and the last. So three
+texts of 5, 7 and 10 letters typed in the same time leave the same file, on a docked
+keyboard and on a floating one over any part of the app (`tests/test_recording.py`).
+How long the typing took is told, and typing that redraws much of the screen with
+every key, as the search does, shows its rhythm.
+
+| File | Holds |
+|---|---|
+| a run of the page | `job`, `which`, `round`, `seconds`, `size`, `touches`: `[ms since the start, tap/key/scroll/asked/answered/answered-wrong, x, y, control or host/agent]`; a list `asked` or `answered` beside it is read too |
+| `round` in it | how many results of this task on this design the page had before, so it counts from 0; the questions are those of `makeFleet(job, round + 1)`. This number from 1 on is the `fleet` of `fit.py` and `gaps.json` |
+| `recording.py` | `touches`, `changes`, `pauses`, `parts`, all described by `--help`; it refuses to write any word that is not on its list |
+| `gaps.json` | what the lab's typical person does between two touches, by kind of gap and fleet, who asks in each fleet, and how many questions were found late: made by `owners.py table`, no real person's data |
+| `owner.json` | `priors.json` with one type, `owner`; a job names it with `"person": "owner", "person_file": "/path/owner.json"`. It describes a person and stays out of the repository |
+
+**Method.** The time between two touches is the sum of what the lab's person
+does in such a gap (`gaps.json`): the app's wait, search and reading, thought,
+noticing, and the finger's way by Fitts. The page asks the same in the same
+round, so the table knows each fleet by itself. A run gets these rows only when
+the agents that asked are the table's; else the rows of any fleet, and `fit.py`
+says so. When `fleets.js` or the code of the simulated person has changed since,
+`fit.py` asks for a new table (`owners.py table`, about 90 runs of a lab built from
+the same commit). It scales five numbers to the person: `a` and `b` of the hand,
+the speed of the eyes, the time of a thought, the time to notice. The public value
+and the published spread between people are the prior (empirical Bayes, the spread
+taken from the studies), so a number moves as far as the runs support and no
+further. Errors
+are heavy-tailed, a share of the gaps may be anything, and each kind of gap may
+differ from the lab's by some 12 %; in real work, which has a scatter of its own,
+by half and more, as nobody knows what was read. The intervals are the curvature
+at the best point. Slips, typing, scrolling and the scatter of the finger stay
+public. After a change of `priors.json` fit again: the file holds all of its
+fields.
+
+**What the fit leaves out, and counts aloud.** A question of `one` whose first touch
+comes 2.5 times later than after noticing was not noticed but found by looking
+around. The same holds for every question of a fleet that nobody in the lab
+noticed: today's design does not show those of fleets 2 and 3 before one
+scrolls, and the lab's person finds them after about a minute. Neither says how
+fast somebody notices; how often one looks around stays a judgement
+(`check_every_s`), because on the page the owner waits for the question and at
+work does not. A question that was there before the page's clock started has no
+noticing in it either: its gap counts from the start, with less trust. Gaps of
+more than 60 seconds are breaks.
+
+**Check.** Each task in turn is left out and foretold by a fit of the others,
+then each fleet. `fit.py` prints two errors beside the public person's: of the
+steps the lab knows, without late questions and breaks, and of the whole seconds
+the page showed. It writes no person file, and ends with 1, unless all left-out
+runs together are foretold better than by the public person and within 50 %, and
+the page's times scatter at most 1.5 times as much as the lab's person's;
+`--unchecked` overrules it. `--judge` tries a finished person file on files no
+fit has seen, the sealed runner's part. `owners.py test` plays made-up owners
+with known numbers:
+
+| 24 made-up owners, 8 runs each (2 rounds of `one` and `ten` on both designs) | Error of the fit | Of the public person |
+|---|---|---|
+| speed of the eyes (log) | 0.13 | 0.25 |
+| time of a thought (log) | 0.24 | 0.37 |
+| time to notice (log) | 0.30 | 0.36 |
+| `a` and `b` of the hand (log) | 0.18, 0.18 | 0.20, 0.19 |
+| steps of a run of `ten`, fitted without `ten` | 7 % (the true numbers: 5 %) | 14 % |
+| steps of a run of `one`, fitted without `one` | 13 % (13 %) | 16 % |
+| whole seconds of a run of `one`, fitted without `one` | 18 % (17 %) | 20 % |
+| seconds in the lab when the person file plays all of it itself, 5 owners | 11 % | 22 % |
+
+The 90 % intervals held the truth in 79 to 96 % of the owners. For `one` the fit
+was better than the public person in only 16 of 24. The program refused 2 of the 24,
+who were close to the public person, and all of 480 sets of 8 or 16 runs whose
+times were drawn at random or shuffled. Of 60 owners drawn from the table instead
+of played in the lab it refused 27, and 19 after 16 runs: being wrong on that side
+only leaves the public person in use. These owners are the lab's own persons, so
+they look around as it does: whether a real owner finds a hidden question after a
+minute too, and how well whole seconds of `one` are foretold then, is not known.
+The page hardly shows the hand: a gap of seconds holds less
+than half a second of finger. A recording of real work alone teaches these
+numbers next to nothing, however long, because it does not say what was read; its
+use is to show how real days look and to be the sealed runner's share.
+
+`recording.py` on films of the lab (four runs, 4.5 minutes, 61 touches: 30 taps
+and scrolls and 21 keys on today's design, 10 answers on cards):
+
+| | Found | Not found | Too many |
+|---|---|---|---|
+| today's design, finger not drawn | 48 of 51, within 75 ms | 3 taps that changed nothing | none |
+| today's design, finger drawn | 48 of 51, within 33 ms | the same 3 | none |
+| cards, finger drawn or not | 1 of 10, as a scroll | 9: no answer on a card is found as a tap | none |
+| today's design, a pointer that comes and goes 1 to 6 times, or presses every tap | 22 of 24 | 2 taps that changed nothing | none |
+
+The pointer and the keyboards of these tests are drawings. No real iPad video, and
+no real pointer, has been read yet.
 
 ## Contract between tasks, person and screen
 

@@ -487,3 +487,23 @@ fn keys_lie_inside_the_keyboard() {
     }
     assert!(has_digits((1376.0, 1032.0)) && !has_digits((1210.0, 834.0)));
 }
+
+#[test]
+fn a_person_file_gives_that_person() -> crate::Result<()> {
+    let mut priors: serde_json::Value =
+        serde_json::from_str(include_str!("priors.json")).unwrap_or_default();
+    let mut owner = priors["types"]["desk_expert"].take();
+    owner["read_jp_cpm"] = serde_json::json!({"value": 400.0, "sd": 0.0, "source": "O1"});
+    priors["types"] = serde_json::json!({ "owner": owner });
+    let path = std::env::temp_dir().join(format!("yebisu-person-{}.json", std::process::id()));
+    std::fs::write(&path, priors.to_string())?;
+    let file = path.to_str();
+    let person = Person::named("owner", 1, file);
+    let nobody = Person::named("desk_expert", 1, file);
+    std::fs::remove_file(&path)?;
+    assert_eq!(person?.traits.read_jp_cpm, 400.0);
+    assert!(nobody.is_err(), "the file replaces the public types");
+    assert!(Person::named("desk_expert", 1, file).is_err(), "no file");
+    assert!(Person::named("desk_expert", 1, None).is_ok());
+    Ok(())
+}

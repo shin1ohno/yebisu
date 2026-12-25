@@ -6,6 +6,7 @@ use super::{
         goal::Outcome,
         mind::{self, Person},
         screen::{Device, Screen},
+        trace::{Film, Reel, Trace},
         world::World,
     },
     Place, Setup,
@@ -30,11 +31,18 @@ pub(crate) struct Job {
     /// The name of a device, or one in full.
     pub(crate) device: Value,
     pub(crate) person: String,
+    /// A file with the numbers of `person` (`Priors` as JSON), such as the
+    /// owner's; the public ones when missing.
+    pub(crate) person_file: Option<String>,
     pub(crate) seed: u64,
     /// A file with the task instead (`Setup` as JSON); `task` only names it.
     pub(crate) setup: Option<String>,
     /// A folder for a picture of the first and the last screen.
     pub(crate) pictures: Option<String>,
+    /// Adds the touches to the record, as the comparison page keeps them, and
+    /// each step with its time.
+    pub(crate) touches: bool,
+    pub(crate) film: Option<Reel>,
 }
 
 #[derive(Debug, serde::Serialize)]
@@ -46,6 +54,11 @@ pub(crate) struct Record {
     seed: u64,
     #[serde(flatten)]
     score: Score,
+    /// `trace.rs`; `[ms since the start, what, ms]` for each step.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    touches: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    did: Option<Value>,
 }
 
 fn failed(what: String) -> crate::Error {
@@ -229,15 +242,31 @@ pub(crate) fn run(job: &Job) -> crate::Result<Record> {
     let setup = job.setup()?;
     let device = job.device()?;
     let name = device.name.clone();
-    let mut person = Person::named(&job.person, job.seed)?;
+    let mut person = Person::named(&job.person, job.seed, job.person_file.as_deref())?;
     let mut screen = Screen::boot(&setup.fleet, device)?;
     screen
         .hands
         .wait(Duration::from_secs_f64(setup.warm_up_seconds));
     picture(&mut screen, job, "start")?;
     let watch = Watch::start(&mut screen, &setup)?;
+    let start = watch.start;
+    if job.touches {
+        screen.hands.trace = Some(Trace::new(screen.world.clone()));
+    }
+    if let Some(reel) = &job.film {
+        screen.hands.film = Some(Film::new(reel, screen.world.clone())?);
+    }
     let outcome = mind::pursue(&mut screen, &mut person, &setup.goal, setup.limit_seconds);
     let score = watch.end(&mut screen, &setup, &outcome);
+    screen.hands.film = None;
+    let touches = screen.hands.trace.take().map(|trace| trace.told(start));
+    let did = job.touches.then(|| {
+        let ms = |seconds: f64| (seconds * 1000.0).round() as i64;
+        let steps = outcome.steps.iter();
+        steps
+            .map(|step| serde_json::json!([ms(step.at), step.what, ms(step.seconds)]))
+            .collect()
+    });
     picture(&mut screen, job, "end")?;
     drop(screen);
     quiet();
@@ -248,5 +277,7 @@ pub(crate) fn run(job: &Job) -> crate::Result<Record> {
         person: job.person.clone(),
         seed: job.seed,
         score,
+        touches,
+        did,
     })
 }
