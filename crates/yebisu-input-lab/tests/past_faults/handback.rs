@@ -68,7 +68,7 @@ fn f52_no_order_makes_the_keyboard_come_and_go() {
         groups: vec![Group::Soft, Group::Compose, Group::Connection],
         surfaces: vec![Surface::Find, Surface::Settings],
         past_faults: false,
-        limit: 60_000,
+        limit: 200_000,
     };
     let found = explore::<Fresh>(&scope, 2);
     assert!(found.faults.is_empty(), "{:?}", found.faults);

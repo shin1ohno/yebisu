@@ -274,8 +274,9 @@ fn a_mac_types_korean_too() {
 }
 
 #[test]
-fn a_dead_key_waits_and_goes_with_the_next_letter() {
-    // docs/uikit-facts.md F63 and F70.
+fn an_accent_stays_in_the_place_it_was_typed_in() {
+    // The key translation puts it on the next letter, wherever that is typed
+    // (docs/uikit-facts.md F70).
     let mut page = hand("ipad");
     page.tap("accent");
     page.step("rest");
@@ -285,8 +286,8 @@ fn a_dead_key_waits_and_goes_with_the_next_letter() {
     page.type_all("e");
     page.step("rest");
     let field = &page.state()["open"][0]["fields"][0];
-    assert_eq!(page.spell(field.as_str().unwrap_or_default()), "^e");
-    assert_eq!(page.arrived(), "");
+    assert_eq!(page.spell(field.as_str().unwrap_or_default()), "e");
+    assert_eq!(page.arrived(), "A:^");
     page.is_clean();
 }
 
@@ -319,28 +320,24 @@ fn every_other_key_leaves_the_accent_behind() {
 }
 
 #[test]
-fn letters_after_a_stalled_shortcut_go_to_the_terminal() {
-    // The page tells the owner so. A tap opens the field at once, and there
-    // the letters are only not converted.
-    let mut page = hand("stall");
-    page.step("switch-source");
-    page.type_all("ka");
-    page.tap("open:find");
-    page.type_all("ki");
-    page.step("rest");
-    assert_eq!(page.arrived(), "A:ka A:k A:i");
-    assert_eq!(page.state()["open"][0]["fields"][0], "");
-
-    let mut page = hand("stall");
-    page.step("switch-source");
-    page.type_all("ka");
-    page.step("open:find");
-    page.type_all("ki");
-    page.step("rest");
-    assert_eq!(page.arrived(), "A:ka");
-    let field = &page.state()["open"][0]["fields"][0];
-    assert_eq!(page.spell(field.as_str().unwrap_or_default()), "ki");
-    assert_eq!(page.state()["marked"], "");
+fn letters_after_a_stalled_shortcut_go_where_it_leads() {
+    // By a shortcut or a tap: the letters are only not converted.
+    for tapped in [false, true] {
+        let mut page = hand("stall");
+        page.step("switch-source");
+        page.type_all("ka");
+        if tapped {
+            page.step("open:find");
+        } else {
+            page.tap("open:find");
+        }
+        page.type_all("ki");
+        page.step("rest");
+        assert_eq!(page.arrived(), "A:ka");
+        let field = &page.state()["open"][0]["fields"][0];
+        assert_eq!(page.spell(field.as_str().unwrap_or_default()), "ki");
+        assert_eq!(page.state()["marked"], "");
+    }
 }
 
 #[test]

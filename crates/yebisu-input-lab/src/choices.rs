@@ -268,7 +268,11 @@ impl<M: Machine> Sim<M> {
             && !self.uikit.types()
             && self.uikit.down.is_empty()
         {
-            if room {
+            // Whether a field for digits takes Zhuyin's letters is not recorded.
+            let digits = matches!(cursor, Some(Spot::Field(surface, _)) if surface.digits());
+            let zhuyin = self.app.tongue == Tongue::Zhuyin;
+            let foreign = digits && zhuyin && self.uikit.source == Source::Composing;
+            if room && !foreign {
                 steps.push(Step::SoftLetter);
                 if !composing && self.uikit.accent.is_none() {
                     steps.push(Step::Dictate);
