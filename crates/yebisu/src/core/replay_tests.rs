@@ -64,3 +64,16 @@ fn issue_871_what_is_the_programs_stays() {
     let late = [&[b' '; PREFACE + 1], CLEAR].concat();
     assert_eq!(Replay::new(size()).next(&late), late);
 }
+
+/// Once somebody types, a line break at the end of an output is no longer
+/// held back, and what was held comes first.
+#[test]
+fn issue_871_an_answer_to_typing_comes_whole() {
+    let mut replay = Replay::new(size());
+    assert_eq!(replay.next(CLEAR), b"");
+    assert_eq!(replay.next(b"$ \n"), b"$ ");
+    replay.over();
+    assert_eq!(replay.next(b"one\r\n"), b"\none\r\n");
+    assert_eq!(replay.next(b"two\r\n"), b"two\r\n");
+    assert_eq!(replay.rest(), b"");
+}
