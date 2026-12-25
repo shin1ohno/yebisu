@@ -6,7 +6,7 @@ use yebisu_input::{Item, Phase};
 use crate::{
     app::{App, Link, Name, Spot, Surface, Term},
     fresh::Fresh,
-    ghost::{State, What},
+    ghost::{PASTED, State, Token, What},
     legacy::Legacy,
     machine::Machine,
     sim::{Event, Sim},
@@ -193,15 +193,15 @@ fn spot(spot: Option<Spot>) -> Value {
     }
 }
 
-/// What the input source does not compose: digits, signs and the space in
-/// Korean, a space with nothing marked. The page gives the letters that it
-/// does compose other codes than ASCII.
-fn types_itself(source: Source, char: char) -> bool {
-    match source {
-        Source::Plain => false,
-        Source::Composing => char == ' ',
-        Source::Syllables => char.is_ascii(),
-    }
+/// What a step types.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Typed {
+    /// The page gives every letter a code of its own, so that no two are taken
+    /// for each other.
+    pub char: Option<char>,
+    /// The input source does not compose it: a digit, a sign or the space in
+    /// Korean, a space with nothing marked.
+    pub itself: bool,
 }
 
 /// One version of the input code with its own copy of the world.
@@ -227,26 +227,25 @@ impl<M: Machine> Side<M> {
 
     /// Does a step if it is possible, and what UIKit does by itself before
     /// and after it.
-    pub fn apply(&mut self, step: Step, char: Option<char>) -> Value {
+    pub fn apply(&mut self, step: Step, typed: Typed) -> Value {
         let mut log = Vec::new();
         for _ in 0..REST {
-            let Some(first) = self.first(step, char) else {
+            let Some(first) = self.first(step, typed.itself) else {
                 break;
             };
             self.take(first, &mut log);
         }
         if self.possible(step) {
             let source = self.sim.uikit.source;
-            let itself = char.is_some_and(|char| types_itself(source, char));
-            if itself {
+            if typed.itself {
                 // As in a layout that composes nothing. It ends the syllable.
                 self.sim.uikit.open.clear();
                 self.sim.uikit.source = Source::Plain;
             }
-            self.sim.next = char;
+            self.sim.next = typed.char;
             self.take(step, &mut log);
             self.sim.next = None;
-            if itself {
+            if typed.itself {
                 self.sim.uikit.source = source;
             }
             if self.flows {
@@ -287,7 +286,7 @@ impl<M: Machine> Side<M> {
     /// What comes before `step` can. `Sim::steps` does not offer a step until
     /// then: the app's block runs before the next thing a person does, and a
     /// finger does nothing while the text of a hardware key is on its way.
-    fn first(&self, step: Step, char: Option<char>) -> Option<Step> {
+    fn first(&self, step: Step, itself: bool) -> Option<Step> {
         let uikit = &self.sim.uikit;
         if step.is_uikits() {
             return None;
@@ -297,7 +296,6 @@ impl<M: Machine> Side<M> {
             let waits = uikit.types() || (step.is_by_hand() && !uikit.queue.is_empty());
             return waits.then_some(Step::Turn);
         }
-        let itself = char.is_some_and(|char| types_itself(uikit.source, char));
         let source = matches!(
             step,
             Step::Accept
@@ -326,6 +324,17 @@ impl<M: Machine> Side<M> {
         (late && person).then_some(Step::Told(Reset::Forgets))
     }
 
+    /// Whether a dead key begins an accent. All accents have one name, so the
+    /// record knows one at a time, as the search does (`Sim::typing_steps`).
+    fn takes_accent(&self) -> bool {
+        let uikit = &self.sim.uikit;
+        uikit.source == Source::Plain
+            && !uikit.dead
+            && !uikit.accented
+            && uikit.accent.is_none()
+            && !self.sim.accent_used()
+    }
+
     fn possible(&self, step: Step) -> bool {
         let sim = &self.sim;
         let app = &sim.app;
@@ -333,17 +342,31 @@ impl<M: Machine> Side<M> {
         let soft = sim.uikit.responder && !sim.uikit.hidden;
         let up = app.link == Link::Up;
         match step {
-            // The lab prepares one paste at a time.
             Step::Press(key) => {
-                app.hardware && !down(key) && !app.background && !(key == Key::Paste && sim.paste)
+                let takes = match key {
+                    Key::Accent => self.takes_accent(),
+                    // The lab prepares one paste at a time, and knows one
+                    // pasted text in the open fields.
+                    Key::Paste => {
+                        let pasted = |token: &Token| token.what == What::Char(PASTED);
+                        let field = matches!(app.cursor(), Some(Spot::Field(..)));
+                        !sim.paste && !(field && sim.ghost.tokens.iter().any(pasted))
+                    }
+                    _ => true,
+                };
+                app.hardware && !down(key) && !app.background && takes
             }
             Step::Lift(key) => down(key),
             // It repeats when its text has come, and a letter that UIKit
             // types only in a composition (docs/uikit-facts.md F37).
             Step::Repeat => sim.repeating().is_some_and(|down| {
                 let typed = down.key.is_letter() && down.route == Route::UiKit;
-                let marks = sim.uikit.source == Source::Composing;
-                sim.uikit.queue.is_empty() && (marks || !typed || sim.uikit.timing.is_mac())
+                let types = match sim.uikit.source {
+                    Source::Composing => true,
+                    Source::Plain => sim.uikit.timing.is_mac(),
+                    Source::Syllables => false,
+                };
+                sim.uikit.queue.is_empty() && down.key != Key::Accent && (types || !typed)
             }),
             Step::SoftLetter
             | Step::SoftReturn
@@ -397,9 +420,7 @@ impl<M: Machine> Side<M> {
             Step::SwitchHost => {
                 up && app.asked.is_none() && app.top().is_none() && !app.popup && !app.waiting
             }
-            // Not recorded on a Mac.
-            Step::SwitchKorean => !sim.uikit.timing.is_mac(),
-            Step::SwitchSource | Step::ReportAll => true,
+            Step::SwitchSource | Step::SwitchKorean | Step::ReportAll => true,
         }
     }
 
@@ -409,9 +430,11 @@ impl<M: Machine> Side<M> {
         let sim = &self.sim;
         let uikit = &sim.uikit;
         let cursor = spot(sim.app.cursor());
-        let composing = !uikit.marked.is_empty()
-            || !sim.input.marked(&sim.app).is_empty()
-            || (uikit.source == Source::Composing && uikit.types());
+        let accent = uikit.dead || uikit.accent.is_some() || sim.accent_open();
+        let composing = !sim.accent_open()
+            && (!uikit.marked.is_empty()
+                || !sim.input.marked(&sim.app).is_empty()
+                || (uikit.source == Source::Composing && uikit.types()));
         let syllable = sim.has_syllable() || !sim.input.waiting().is_empty();
         let events: Vec<Value> = self
             .sim
@@ -437,6 +460,7 @@ impl<M: Machine> Side<M> {
             "cursor": cursor,
             "composing": composing,
             "syllable": syllable,
+            "accent": accent,
             "events": events,
         }));
     }
@@ -444,6 +468,7 @@ impl<M: Machine> Side<M> {
     pub fn state(&self) -> Value {
         let sim = &self.sim;
         let app = &sim.app;
+        let uikit = &sim.uikit;
         let open: Vec<Value> = app
             .open
             .iter()
@@ -495,6 +520,10 @@ impl<M: Machine> Side<M> {
             // The end of a Korean word at the terminal, drawn like marked
             // text.
             "syllable": sim.input.waiting(),
+            // The accent of a dead key, drawn there as well.
+            "accent": sim.input.accent_waits(),
+            "accented": uikit.dead || sim.accent_open(),
+            "takes_accent": self.takes_accent(),
             "held": sim.input.holds(),
             "uikit": {
                 "marked": sim.uikit.marked,
@@ -564,17 +593,20 @@ impl Session {
             self.fresh.flows = flows;
             self.legacy.flows = flows;
         }
-        let char = request["char"]
-            .as_str()
-            .and_then(|text| text.chars().next());
+        let typed = Typed {
+            char: request["char"]
+                .as_str()
+                .and_then(|text| text.chars().next()),
+            itself: request["itself"] == true,
+        };
         let name = request["step"].as_str();
         if name == Some("rest") {
             return json!({"fresh": self.fresh.rest(), "legacy": self.legacy.rest()});
         }
         match name.map(step) {
             Some(Some(step)) => json!({
-                "fresh": self.fresh.apply(step, char),
-                "legacy": self.legacy.apply(step, char),
+                "fresh": self.fresh.apply(step, typed),
+                "legacy": self.legacy.apply(step, typed),
             }),
             Some(None) => json!({"error": "unknown step"}),
             None => json!({

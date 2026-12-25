@@ -34,11 +34,19 @@ impl Page {
         }
     }
 
-    fn code(&mut self, char: char) -> char {
-        if char.is_ascii_digit() || char == ' ' {
-            return char;
+    /// The code for a letter, and whether the input source leaves it alone.
+    fn code(&mut self, char: char) -> (char, bool) {
+        let itself = match self.source {
+            "ko" => !char.is_ascii_alphabetic(),
+            "ja" => char == ' ',
+            _ => false,
+        };
+        let in_port = self.state()["cursor"]["field"] == "forward";
+        if in_port && char.is_ascii_digit() {
+            return (char, itself);
         }
-        let first = if self.source == "ko" { 0xad00 } else { 0xe000 };
+        let korean = self.source == "ko" && !itself;
+        let first = if korean { 0xb9c8 } else { 0xe000 };
         let Some(code) = u32::try_from(self.letters.len())
             .ok()
             .and_then(|at| char::from_u32(first + at))
@@ -46,7 +54,7 @@ impl Page {
             panic!("no code for {char}");
         };
         self.letters.insert(code, char);
-        code
+        (code, itself)
     }
 
     fn spell(&self, text: &str) -> String {
@@ -65,7 +73,9 @@ impl Page {
         }
         let mut request = json!({"step": step});
         if let Some(char) = char.chars().next() {
-            request["char"] = self.code(char).to_string().into();
+            let (code, itself) = self.code(char);
+            request["char"] = code.to_string().into();
+            request["itself"] = itself.into();
         }
         self.answer = self.session.call(&request);
         assert!(self.answer["error"].is_null(), "no step {word}");
@@ -254,8 +264,106 @@ fn only_a_stalled_app_gets_keys_before_its_block_runs() {
 }
 
 #[test]
-fn a_mac_has_no_korean() {
+fn a_mac_types_korean_too() {
     let mut page = hand("mac");
     page.step("switch-korean");
-    assert_eq!(page.state()["uikit"]["source"], "plain");
+    page.type_all("gks");
+    page.tap("return");
+    assert_eq!(page.arrived(), "A:g A:k A:s A:<enter>");
+    page.is_clean();
+}
+
+#[test]
+fn a_dead_key_waits_and_goes_with_the_next_letter() {
+    // docs/uikit-facts.md F63 and F70.
+    let mut page = hand("ipad");
+    page.tap("accent");
+    page.step("rest");
+    assert_eq!(page.state()["accent"], true);
+    assert_eq!(page.state()["takes_accent"], false);
+    page.step("open:find");
+    page.type_all("e");
+    page.step("rest");
+    let field = &page.state()["open"][0]["fields"][0];
+    assert_eq!(page.spell(field.as_str().unwrap_or_default()), "^e");
+    assert_eq!(page.arrived(), "");
+    page.is_clean();
+}
+
+#[test]
+fn one_accent_is_offered_at_a_time() {
+    let mut page = hand("ipad");
+    page.step("open:find");
+    page.tap("accent");
+    page.type_all("o");
+    page.step("rest");
+    assert_eq!(page.state()["takes_accent"], false);
+    page.step("press:accent");
+    assert_eq!(page.answer["fresh"]["log"], json!([]));
+    page.step("close");
+    assert_eq!(page.state()["takes_accent"], true);
+    page.is_clean();
+}
+
+#[test]
+fn every_other_key_leaves_the_accent_behind() {
+    for (key, wire) in [("escape", "escape"), ("arrow", "left"), ("return", "enter")] {
+        let mut page = hand("ipad");
+        page.tap("accent");
+        page.tap(key);
+        page.type_all("e");
+        page.step("rest");
+        assert_eq!(page.arrived(), format!("A:^ A:<{wire}> A:e"));
+        page.is_clean();
+    }
+}
+
+#[test]
+fn letters_after_a_stalled_shortcut_go_to_the_terminal() {
+    // The page tells the owner so. A tap opens the field at once, and there
+    // the letters are only not converted.
+    let mut page = hand("stall");
+    page.step("switch-source");
+    page.type_all("ka");
+    page.tap("open:find");
+    page.type_all("ki");
+    page.step("rest");
+    assert_eq!(page.arrived(), "A:ka A:k A:i");
+    assert_eq!(page.state()["open"][0]["fields"][0], "");
+
+    let mut page = hand("stall");
+    page.step("switch-source");
+    page.type_all("ka");
+    page.step("open:find");
+    page.type_all("ki");
+    page.step("rest");
+    assert_eq!(page.arrived(), "A:ka");
+    let field = &page.state()["open"][0]["fields"][0];
+    assert_eq!(page.spell(field.as_str().unwrap_or_default()), "ki");
+    assert_eq!(page.state()["marked"], "");
+}
+
+#[test]
+fn a_held_delete_and_a_quick_escape_behave_as_the_page_says() {
+    let mut page = hand("ipad");
+    page.type_all("ls");
+    page.step("switch-source");
+    page.type_all("k");
+    page.step("rest");
+    page.step("press:delete");
+    page.step("rest");
+    page.step("repeat");
+    page.step("rest");
+    page.step("lift:delete");
+    // It has emptied the composition and stops in front of `ls`.
+    assert_eq!(page.arrived(), "A:l A:s");
+
+    let mut page = hand("ipad");
+    page.step("switch-source");
+    page.type_all("k");
+    page.step("rest");
+    page.tap("delete");
+    page.tap("escape");
+    page.step("rest");
+    assert_eq!(page.arrived(), "");
 }
