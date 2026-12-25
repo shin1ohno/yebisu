@@ -388,7 +388,63 @@ Frames recorded from herdr-app 0.1.21 in a 1194 by 834 window at scale 2, 2026-1
 | keyframes of 711 gallery screens: median, largest | 9,900, 15,500 |
 
 Encoding took 0.7 to 1.8 ms and decoding 0.2 to 0.5 ms per frame in a release build on a loaded four-core Linux
-host; 65,000 operations took about 50 ms and 15 ms. Not measured: the iPad, and links with real delay.
+host; 65,000 operations took about 50 ms and 15 ms. Not measured: the iPad.
+
+### Over SSH, 2026-12-25
+
+The whole path on one Linux machine: this surface in GPUI's test window (1194 by 834 points at scale 2), yebisu's own SSH
+client (`herdr-ssh`, with a software key in the place of the iPad's), OpenSSH 9.6, `attach`, `serve`, herdr-app 0.1.21 with
+herdr-core 0.1.23 and mods of the gallery in a sandbox. Two network namespaces, joined by a program that holds back IP
+packets, are the line, so TCP is real. Four cores, busy with other work (load 4 to 23). "Painted" is GPUI's drawing, 1 ms
+after decoding; the GPU and the wait for the display are not in it, and nothing here was measured on an iPad.
+
+Milliseconds, median / 95th percentile of 100, from the lifted finger or the letter to the painted picture, with the
+host's processes ahead of the other work. Without that the medians were mostly up to 1.8 times as long, at worst 4 times.
+
+| Added round trip | 0 | 20 | 60 | 120 |
+| -- | -- | -- | -- | -- |
+| tab: next picture | 7 / 21 | 28 / 45 | 67 / 73 | 127 / 136 |
+| tab: the other terminal is there | 30 / 60 | 53 / 96 | 88 / 93 | 150 / 166 |
+| row of the sidebar: the other space is there | 31 / 56 | 51 / 83 | 88 / 98 | 150 / 163 |
+| button of a mod: its new state is there | 30 / 50 | 51 / 69 | 89 / 108 | 152 / 162 |
+| letter in a mod's text field | 12 / 29 | 29 / 49 | 70 / 92 | 131 / 146 |
+| letter in a terminal of the window | 23 / 35 | 42 / 57 | 82 / 90 | 142 / 149 |
+| list behind a finger of 1,000 points/s; as many points | 9 / 22 | 40 / 74 | 79 / 112 | 134 / 152 |
+| pictures a second of that list | 62 | 46 | 41 | 37 to 51 |
+| dialling to the first picture | 197 | 387 | 851 | 1,663 |
+
+Bytes a second on the line at 60 ms, IP and SSH included, before and after `NOTES` were told by the ones before and light
+pictures went ahead:
+
+| | Before | Now |
+| -- | -- | -- |
+| nothing happens: a terminal; four mods | 24; 84 | 24; 57 |
+| an agent writes 25 words a second below a spinner | 62,000 | 8,900 |
+| a build prints 20 lines a second | 31,500 | 9,300 |
+| a program prints without end | 131,000 | 182,000, 45% more pictures |
+| scrolling | 50,000 | 30,000, 37% more pictures |
+| one tap | 1,250 to 2,100 | 700 to 1,100 |
+
+The iPad sends 34 to 40 bytes a second while nothing happens. On a line of 1 Mbit/s a letter beside a program that prints
+without end takes 173 / 202 ms, as before (152 / 236).
+
+**yebisu's own terminal** against 2c5fd08, 13 runs of 300 letters each in turns: key to drawn echo 3.87 ms (2c5fd08:
+3.88), 95th percentile 6.45 (6.23), CPU per letter 2.71 ms (2.67). After a remote window was open and closed: 3.78 ms, 2.70
+ms. While one is open the terminal gets no keys. CPU of yebisu while nothing happens, 60 s each: 2c5fd08 0.25 to 0.33% of
+a core, the branch 0.28 to 0.32%, with a remote window that shows four mods 0.28 to 0.32%. On the host the window takes
+1.4%, `serve` 0.04%, and without a client 1.1 to 1.2%.
+
+**When something breaks**, at 60 ms:
+
+| | What the person sees | Comes back by itself |
+| -- | -- | -- |
+| no packet for 5 s | "Waiting for the host" in the bar after 3 to 5 s; a tap is done late | 0.2 to 4 s after the line |
+| no packet for 60 s | after 12 to 15 s the picture is dimmed: "The host does not answer." | 2 s after the line, 18 s after 68 s; at most about 30 s |
+| the connection's sshd killed | after 1 s, dimmed: "The host cannot be reached." | 3 s after the kill |
+| sshd gone for 20 s | the same | 13 s after it is there again |
+| no `yebisu-modhost` | "yebisu-modhost is not installed on this host." | no, "Try Again" |
+| one that serves single mods only (stand-in) | "yebisu and yebisu-modhost do not fit together. Update both." | no, "Try Again" |
+
 
 ## Not decided
 
