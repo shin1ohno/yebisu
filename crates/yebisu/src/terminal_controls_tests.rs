@@ -53,16 +53,26 @@ fn link_peer(view: &Entity<Smoke>, cx: &mut TestAppContext) -> Receiver<ClientMe
 
 /// The UI observes a ready target on the frame before the gesture. A draw
 /// resizes the request to the test window, which the fixture surface does
-/// not match, so observe it in the same update that sends.
+/// not match, so observe it in the same update that sends. The answer to that
+/// resize may be in the mailbox's lock at this moment: a refresh then keeps
+/// the state it had, as in the app, where the next pass reads it.
 fn observe_ready_target(this: &mut Smoke) {
-    this.terminal.size = None;
-    this.refresh_terminal_input();
-    this.sync_handoff();
-    assert!(
-        this.terminal.input.ready && this.handoff.stamp.is_some(),
-        "no ready target before the gesture: destination={:?}",
-        this.terminal.input.destination
-    );
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        this.terminal.size = None;
+        this.refresh_terminal_input();
+        this.sync_handoff();
+        if this.terminal.input.ready && this.handoff.stamp.is_some() {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "no ready target before the gesture: ready={} destination={:?}",
+            this.terminal.input.ready,
+            this.terminal.input.destination
+        );
+        std::thread::sleep(Duration::from_millis(1));
+    }
 }
 
 /// A request on the same ordered writer as input, like the P13 probe barrier.
