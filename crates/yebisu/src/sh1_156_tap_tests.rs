@@ -397,3 +397,82 @@ fn sh1_156_settings_close_returns_keyboard_focus_to_the_terminal(cx: &mut TestAp
     );
     view.update(cx, |this, _| this.terminal.link.pause());
 }
+
+/// A finger's tap as UIKit's touches, through GPUI's recognizer.
+fn finger(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
+    let position = terminal_point(view, cx);
+    for phase in [gpui::TouchPhase::Started, gpui::TouchPhase::Ended] {
+        cx.simulate_event(gpui::TouchEvent {
+            id: gpui::TouchId(14),
+            phase,
+            position,
+            predicted_position: None,
+            force: None,
+        });
+    }
+    cx.run_until_parked();
+}
+
+/// App Store review 14171597453: one tap on the terminal asks for the
+/// keyboard once, with Start: Drag and with Start: Select, and what is typed
+/// then arrives once. That iPadOS shows the keyboard is a device check.
+#[gpui::test]
+fn review_14171597453_a_tap_asks_for_the_keyboard_and_letters_arrive(cx: &mut TestAppContext) {
+    for drag in [true, false] {
+        let (view, cx, wire) = connected(cx);
+        let (records, recorded) = mpsc::sync_channel(256);
+        view.update(cx, |this, _| {
+            this.handoff.drag_select = drag;
+            this.observation = crate::observation::Observation::injected(records);
+        });
+        crate::terminal_controls::keyboard_requests::take();
+        finger(&view, cx);
+        let reasons: Vec<_> = recorded
+            .try_iter()
+            .filter(|record| record["kind"] == "keyboard-request")
+            .map(|record| record["reason"].clone())
+            .collect();
+        assert_eq!(reasons, ["terminal-tap"], "Start: Drag {drag}");
+        assert_eq!(
+            crate::terminal_controls::keyboard_requests::take(),
+            1,
+            "requests that reached GPUI, Start: Drag {drag}"
+        );
+        typed(&view, cx, "a");
+        assert_eq!(
+            received(&view, cx, &wire),
+            [ClientPaneInputEvent::TextCommit("a".into())],
+            "Start: Drag {drag}"
+        );
+        view.update(cx, |this, _| this.terminal.link.pause());
+    }
+}
+
+/// #203: after one tap the terminal is an editable text element with its
+/// caret at 0, and a phrase a dictation app inserts arrives in one piece,
+/// with no clipboard. A real dictation keyboard is a device check.
+#[gpui::test]
+fn issue_203_a_dictation_app_finds_a_text_element_to_write_into(cx: &mut TestAppContext) {
+    const PHRASE: &str = "fix the login bug";
+    let (view, cx, wire) = connected(cx);
+    finger(&view, cx);
+    cx.update(|window, cx| {
+        view.update(cx, |this, cx| {
+            assert!(this.accepts_text_input(window, cx), "no text element");
+            let caret = this.selected_text_range(false, window, cx);
+            assert_eq!(caret.map(|caret| caret.range), Some(0..0));
+            this.terminal.size = None;
+            this.refresh_terminal_input();
+            this.replace_text_in_range(None, PHRASE, window, cx);
+            this.flush_terminal();
+        })
+    });
+    assert_eq!(
+        received(&view, cx, &wire),
+        [ClientPaneInputEvent::TextCommit(PHRASE.into())]
+    );
+    view.update(cx, |this, _| {
+        assert_eq!(this.handoff.clipboard_reads, 0);
+        this.terminal.link.pause();
+    });
+}

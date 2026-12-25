@@ -1,7 +1,7 @@
 //! What a node has beyond its box and text: a label, the styles of its
 //! states, a picture or a shape.
 use super::{Kind, Picture, SceneNode, Shape};
-use crate::mod_view::{Error, Result, tables};
+use crate::mod_view::{Error, Result, markdown::hidden::shown, tables};
 use yebisu_mod_wire as wire;
 
 /// The longest label and group name read, in bytes.
@@ -31,7 +31,7 @@ impl Look {
     /// Reads method `name`, if it belongs here.
     pub(super) fn method(&mut self, name: &str, args: &[wire::Argument]) -> Result<bool> {
         match name {
-            tables::LABEL => self.label = Some(words(name, args)?),
+            tables::LABEL => self.label = Some(shown(&words(name, args)?).into_owned()),
             tables::GROUP => {
                 self.group = Some(if args.is_empty() {
                     String::new()

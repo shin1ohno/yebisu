@@ -128,3 +128,38 @@ fn hosts_close_returns_terminal_focus(cx: &mut TestAppContext) {
         })
     });
 }
+
+/// #689: Close on the Hosts list and on the Forward port sheet is a button
+/// that a finger can press; the sheet goes and the terminal takes text again.
+#[gpui::test]
+fn issue_689_the_close_buttons_end_their_sheets(cx: &mut TestAppContext) {
+    let (view, cx, wire) = connected(cx);
+    view.update(cx, |this, _| this.setup.hosts = vec!["sandbox".into()]);
+    for (close, sheet) in [
+        ("hosts-close", "hosts-overlay"),
+        ("forward-close", "forward-overlay"),
+    ] {
+        cx.update(|window, cx| {
+            view.update(cx, |this, cx| match close {
+                "hosts-close" => this.footer_tap(FooterItem::Hosts, window, cx),
+                _ => this.open_forward_sheet("sandbox".into(), window, cx),
+            })
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds(sheet).is_some(), "{sheet} is not shown");
+        let button = cx
+            .debug_bounds(close)
+            .unwrap_or_else(|| panic!("{close} is not painted"));
+        assert!(button.size.height >= px(44.), "{close}: {button:?}");
+        cx.simulate_click(button.center(), gpui::Modifiers::none());
+        cx.run_until_parked();
+        assert!(cx.debug_bounds(sheet).is_none(), "{sheet} stayed");
+        pane_input(&view, cx, &wire);
+        cx.simulate_input("z");
+        assert_eq!(
+            pane_input(&view, cx, &wire),
+            [ClientPaneInputEvent::TextCommit("z".into())],
+            "{close}: typing after it"
+        );
+    }
+}

@@ -712,8 +712,10 @@ jobs:
       - name: Verify installed keyless native menus
         run: just guarded python3 scripts/ios/p12-ci.py
       # Nightly and by hand only: a second Simulator's first install takes minutes.
+      # The step's own limit: one that hung took the whole job's time, and its log was lost.
       - name: Launch on the oldest supported iPadOS
         if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        timeout-minutes: 20
         run: just guarded python3 scripts/ios/ci-smoke.py --oldest
       # Issue #142 stage 4 (Owner decision 5): more than 3 proven resends in this job fail it.
       - name: Simulator input resend budget

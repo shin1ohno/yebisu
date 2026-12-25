@@ -112,6 +112,7 @@ fn issue_560_a_day_of_busy_output_keeps_bounded_memory(cx: &mut TestAppContext) 
                         &[],
                         None,
                         Some(PlacedImages {
+                            ready: &[],
                             placements: &placements,
                             images: &images,
                             target: ImageTarget::Main,

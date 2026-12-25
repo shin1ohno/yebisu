@@ -10,8 +10,9 @@ use crate::{
         herdr2_frame::{CoreStatus, session::catalog_content},
         sidebar::{
             SPACE_ROW_HEIGHT, SidebarState,
-            model::{SpaceInput, snapshot_content, space_entry},
+            model::{HostEntry, HostLink, SpaceInput, agents_list, snapshot_content, space_entry},
         },
+        sidebar_status::SidebarStatus,
         style::metric,
     },
 };
@@ -177,22 +178,15 @@ fn core_status(address: &str, app: &str) -> CoreStatus {
     }
 }
 
-#[test]
-fn herdr2_agent_rows_take_the_icon_from_the_status_app() {
-    // Status.app as Claude Code 2.1.330 and Codex 0.167.0 report it on
-    // pro-dev's Herdr 2 (2026-11-23), and a program that names nothing.
-    let statuses = vec![
-        core_status("t1", "claude-code"),
-        core_status("t2", "codex"),
-        core_status("t3", ""),
-    ];
-    let session = SessionInfo {
+/// The session `default` with `panes` in its one tab.
+fn session(panes: &[&str]) -> SessionInfo {
+    SessionInfo {
         name: "default".into(),
         tabs: vec![TabInfo {
             id: "default".into(),
             label: "default".into(),
             active: true,
-            panes: vec!["t1".into(), "t2".into(), "t3".into()],
+            panes: panes.iter().map(|pane| (*pane).into()).collect(),
             focused_pane: 0,
             vertical: false,
             auto_name: false,
@@ -205,7 +199,19 @@ fn herdr2_agent_rows_take_the_icon_from_the_status_app() {
         statuses: Vec::new(),
         created: 0,
         doc: None,
-    };
+    }
+}
+
+#[test]
+fn herdr2_agent_rows_take_the_icon_from_the_status_app() {
+    // Status.app as Claude Code 2.1.330 and Codex 0.167.0 report it on
+    // pro-dev's Herdr 2 (2026-11-23), and a program that names nothing.
+    let statuses = vec![
+        core_status("t1", "claude-code"),
+        core_status("t2", "codex"),
+        core_status("t3", ""),
+    ];
+    let session = session(&["t1", "t2", "t3"]);
     let state = SidebarState::default();
     let (spaces, lines) = catalog_content("pro-dev", 1, "default", &[session], &statuses, &state);
     let icons = lines
@@ -221,6 +227,51 @@ fn herdr2_agent_rows_take_the_icon_from_the_status_app() {
         ]
     );
     assert_eq!(spaces[0].detail, "agent t1 · Working");
+}
+
+/// herdr-app #280: an agent that runs has a row, under the mark of its kind.
+#[test]
+fn issue_280_opencode2_is_listed_as_opencode() {
+    let statuses = [core_status("t1", "opencode2")];
+    let state = SidebarState::default();
+    let sessions = [session(&["t1"])];
+    let (_, lines) = catalog_content("pro-dev", 1, "default", &sessions, &statuses, &state);
+    let [line] = lines.as_slice() else {
+        panic!("one row: {lines:?}")
+    };
+    assert_eq!(line.row.identity.pane, "t1");
+    assert_eq!(line.row.icon, AgentIcon::OpenCode);
+    assert_eq!(line.row.status, SidebarStatus::Working);
+}
+
+/// App Store review 14901286124: agents of every kind and host are in one
+/// list, each with its own mark.
+#[test]
+fn review_14901286124_agents_of_all_kinds_and_hosts_are_in_one_list() {
+    let state = SidebarState::default();
+    let host = |name: &str, apps: [&str; 2]| {
+        let statuses = [core_status("t1", apps[0]), core_status("t2", apps[1])];
+        let sessions = [session(&["t1", "t2"])];
+        let (spaces, lines) = catalog_content(name, 1, "default", &sessions, &statuses, &state);
+        HostEntry::new(name, HerdrKind::Herdr2, HostLink::Connected).with_content(spaces, lines)
+    };
+    let hosts = [
+        host("one", ["codex", "claude"]),
+        host("two", ["agy", "grok"]),
+    ];
+    let listed = agents_list(&hosts)
+        .into_iter()
+        .map(|line| (line.row.identity.host, line.row.icon))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        listed,
+        [
+            ("one".to_owned(), AgentIcon::Codex),
+            ("one".to_owned(), AgentIcon::Claude),
+            ("two".to_owned(), AgentIcon::Antigravity),
+            ("two".to_owned(), AgentIcon::Grok),
+        ]
+    );
 }
 
 /// Herdr's other names (herdrdev/herdr e8d7d97, src/detect/mod.rs:198-228).

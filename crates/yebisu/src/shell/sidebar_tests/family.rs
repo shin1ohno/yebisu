@@ -63,6 +63,53 @@ fn publish(view: &Entity<Smoke>, cx: &mut VisualTestContext, states: [(&str, &st
     settle(view, cx);
 }
 
+/// herdr-app #819: a helper that is done says so, in its own row and under the
+/// agent that started it, whatever that one does.
+#[gpui::test]
+fn issue_819_a_finished_helper_says_done_under_its_working_agent(cx: &mut TestAppContext) {
+    use crate::shell::{
+        herdr2_frame::sidebar::herdr2_hosts,
+        sidebar::{family_rows::families, model::agents_list},
+        sidebar_status::SidebarStatus::{Done, Working},
+    };
+    let (view, _receipts, root, cx) = herdr2(cx, "family-done");
+    publish(&view, cx, [("t1", "working"), ("t2", "done")]);
+    assert!(cx.debug_bounds(HELPER).is_some(), "its row is drawn");
+    view.read_with(cx, |this, _| {
+        let state = &this.shell.sidebar;
+        let hosts = herdr2_hosts(state, &this.terminal, &this.board.hidden_core);
+        let rows = families(&hosts, agents_list(&hosts), "", state);
+        let shown = rows
+            .iter()
+            .map(|row| {
+                let status = row.line.row.status;
+                (
+                    row.line.row.name.as_str(),
+                    row.depth,
+                    status,
+                    status.label(),
+                )
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            shown,
+            [
+                ("agent t1", 0, Working, "Working"),
+                ("agent t2", 1, Done, "Done")
+            ]
+        );
+        assert_eq!(rows[0].helper_status, Some(Done), "the folded parent's dot");
+        // What its own tab's row and the search read.
+        let own = hosts.iter().flat_map(|host| &host.terminals);
+        let own = own
+            .filter(|terminal| terminal.parent.is_some())
+            .map(|terminal| terminal.status)
+            .collect::<Vec<_>>();
+        assert_eq!(own, [Done]);
+    });
+    end_herdr2(&view, cx, &root);
+}
+
 #[gpui::test]
 fn a_helper_is_drawn_under_its_agent_and_folds_away(cx: &mut TestAppContext) {
     let (view, _receipts, root, cx) = herdr2(cx, "family");

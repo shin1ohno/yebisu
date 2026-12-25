@@ -108,14 +108,52 @@ fn runs(terminal: &Terminal) -> Runs {
     }
 }
 
+/// The folder the terminal's program works in; empty when it is not known.
+fn folder(terminal: &Terminal) -> String {
+    let folder = terminal.foreground.as_ref().map(|now| now.cwd.as_str());
+    checked_folder(folder.unwrap_or_default())
+}
+
+/// `folder` as it is remembered: one that is no plain, bounded line is not
+/// known.
+fn checked_folder(folder: &str) -> String {
+    let plain = folder.len() <= MAX_FOLDER && !folder.chars().any(char::is_control);
+    if plain {
+        folder.to_owned()
+    } else {
+        String::new()
+    }
+}
+
+/// What the file keeps of one terminal.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Kept {
+    agent: Agent,
+    pid: i32,
+    folder: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Seen {
     agent: Agent,
     /// The terminal's process while the agent ran in it.
     pid: i32,
+    /// Where the agent worked: its last conversation is that folder's. It is
+    /// compared and shown, never typed.
+    folder: String,
     /// The last list no longer showed it. A stopping server ends its programs
     /// one by one, so one list alone forgets nothing.
     doubted: bool,
+}
+
+impl Seen {
+    fn kept(&self) -> Kept {
+        Kept {
+            agent: self.agent,
+            pid: self.pid,
+            folder: self.folder.clone(),
+        }
+    }
 }
 
 /// What the view shows, apart from the poll's own record so that the UI
@@ -123,6 +161,9 @@ struct Seen {
 #[derive(Debug, Default)]
 struct Shown {
     offers: BTreeMap<String, Agent>,
+    /// The offered terminals whose shell is in another folder than the agent
+    /// was, with the agent's.
+    away: BTreeMap<String, String>,
     /// When the list that showed them came.
     listed: Option<Instant>,
     /// Accepted since the last list: not offered again while it starts.
@@ -147,6 +188,19 @@ impl Offers {
         let listed = shown.listed?;
         let fresh = now.saturating_duration_since(listed) < FRESH;
         shown.offers.get(address).copied().filter(|_| fresh)
+    }
+
+    /// The folder the agent of `address` worked in, when the shell there now
+    /// is in another one: its command would continue something else.
+    pub(crate) fn away(&self, address: &str) -> Option<String> {
+        self.lock().away.get(address).cloned()
+    }
+
+    /// Every terminal with an offer, for the AGENTS rows.
+    pub(crate) fn all(&self) -> BTreeMap<String, Agent> {
+        let shown = self.lock();
+        let listed = shown.listed.filter(|listed| listed.elapsed() < FRESH);
+        listed.map_or_else(BTreeMap::new, |_| shown.offers.clone())
     }
 
     pub(crate) fn is_empty(&self) -> bool {
@@ -184,6 +238,10 @@ pub(crate) struct Place {
 
 /// More terminals than this are not remembered.
 const MAX_SEEN: usize = 256;
+/// The longest folder remembered, and all the folders of one file, in bytes:
+/// the file stays far below what `store::load_resume` reads.
+const MAX_FOLDER: usize = 512;
+const MAX_FOLDERS: usize = 16 * 1024;
 
 /// The status poll's record of agents, one per connection.
 pub(crate) struct Watch {
@@ -191,7 +249,7 @@ pub(crate) struct Watch {
     offers: Offers,
     seen: BTreeMap<String, Seen>,
     /// The record as the file has it.
-    saved: BTreeMap<String, (Agent, i32)>,
+    saved: BTreeMap<String, Kept>,
 }
 
 impl Watch {
@@ -203,10 +261,11 @@ impl Watch {
             .unwrap_or_default();
         let seen = saved
             .iter()
-            .map(|(address, &(agent, pid))| {
+            .map(|(address, kept)| {
                 let seen = Seen {
-                    agent,
-                    pid,
+                    agent: kept.agent,
+                    pid: kept.pid,
+                    folder: kept.folder.clone(),
                     doubted: false,
                 };
                 (address.clone(), seen)
@@ -226,6 +285,7 @@ impl Watch {
             self.seen.remove(&address);
         }
         let mut offers = BTreeMap::new();
+        let mut away = BTreeMap::new();
         let mut listed = BTreeSet::new();
         for terminal in terminals {
             let Some(pid) = terminal.pid else { continue };
@@ -237,6 +297,7 @@ impl Watch {
                         let seen = Seen {
                             agent,
                             pid,
+                            folder: folder(terminal),
                             doubted: false,
                         };
                         self.seen.insert(address.clone(), seen);
@@ -244,7 +305,14 @@ impl Watch {
                 }
                 (Runs::Shell, Some(seen)) if seen.pid != pid => {
                     seen.doubted = false;
-                    offers.insert(address.clone(), seen.agent);
+                    // A program that reports a status is no bare shell.
+                    if terminal.status.is_none() {
+                        offers.insert(address.clone(), seen.agent);
+                        let here = folder(terminal);
+                        if !here.is_empty() && !seen.folder.is_empty() && here != seen.folder {
+                            away.insert(address.clone(), seen.folder.clone());
+                        }
+                    }
                 }
                 // The agent ended by itself, or another program followed it.
                 (Runs::Shell | Runs::Other, Some(seen)) => {
@@ -267,6 +335,7 @@ impl Watch {
         // Accepted while this list was read.
         offers.retain(|address, _| !shown.taken.contains(address));
         shown.offers = offers;
+        shown.away = away;
         shown.listed = Some(Instant::now());
         drop(shown);
         self.save();
@@ -278,7 +347,7 @@ impl Watch {
         let now = self
             .seen
             .iter()
-            .map(|(address, seen)| (address.clone(), (seen.agent, seen.pid)))
+            .map(|(address, seen)| (address.clone(), seen.kept()))
             .collect::<BTreeMap<_, _>>();
         if now == self.saved {
             return;
@@ -289,10 +358,14 @@ impl Watch {
         if self.place.stop.load(Ordering::Acquire) {
             return;
         }
+        let mut room = MAX_FOLDERS;
         let terminals = now
             .iter()
-            .map(|(address, (agent, pid))| {
-                let entry = json!({"agent": agent.name(), "pid": pid});
+            .map(|(address, kept)| {
+                let left = room.checked_sub(kept.folder.len());
+                room = left.unwrap_or(room);
+                let folder = left.map_or("", |_| kept.folder.as_str());
+                let entry = json!({"agent": kept.agent.name(), "pid": kept.pid, "folder": folder});
                 (address.clone(), entry)
             })
             .collect::<serde_json::Map<_, _>>();
@@ -310,7 +383,7 @@ impl Watch {
     }
 }
 
-fn read(value: &Value) -> BTreeMap<String, (Agent, i32)> {
+fn read(value: &Value) -> BTreeMap<String, Kept> {
     let Some(terminals) = value["terminals"].as_object() else {
         return BTreeMap::new();
     };
@@ -320,7 +393,9 @@ fn read(value: &Value) -> BTreeMap<String, (Agent, i32)> {
         .filter_map(|(address, entry)| {
             let agent = Agent::named(entry["agent"].as_str()?)?;
             let pid = i32::try_from(entry["pid"].as_i64()?).ok()?;
-            Some((address.clone(), (agent, pid)))
+            // A record of an older version has no folder.
+            let folder = checked_folder(entry["folder"].as_str().unwrap_or_default());
+            Some((address.clone(), Kept { agent, pid, folder }))
         })
         .collect()
 }
@@ -328,3 +403,7 @@ fn read(value: &Value) -> BTreeMap<String, (Agent, i32)> {
 #[cfg(test)]
 #[path = "resume_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "restarted_agents_tests.rs"]
+mod restarted_agents_tests;

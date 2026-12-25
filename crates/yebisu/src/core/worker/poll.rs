@@ -49,6 +49,10 @@ pub(super) fn drain(
             screen.apply(update);
             changed = true;
         }
+        if let Some(pictures) = terminal.pictures() {
+            screen.pictures = pictures;
+            changed = true;
+        }
     }
     Ok(changed)
 }

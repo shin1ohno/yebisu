@@ -8,7 +8,7 @@ use crate::{
     app::Smoke,
     terminal_links::{
         Refusal, qa,
-        touch::{Card, Phase, Proof},
+        touch::{Card, CardContext, Phase, Proof, ReadFrom},
     },
 };
 use gpui::{
@@ -118,6 +118,14 @@ pub(super) fn show(view: &Entity<Smoke>, cx: &mut VisualTestContext, name: &str)
     hold(cx, at);
     lift(cx, at);
     card(view, cx).unwrap_or_else(|| panic!("{name}: no card"))
+}
+
+/// What a pane's card was read from.
+pub(super) fn pane_context(card: &Card) -> &CardContext {
+    match &card.context {
+        ReadFrom::Pane(context) => context,
+        ReadFrom::Mod(link) => panic!("read from {link:?}"),
+    }
 }
 
 /// Polls as the app's timer does until the card leaves Resolving.
@@ -344,7 +352,7 @@ fn t6_a_preview_replaced_in_the_mailbox_is_refused(cx: &mut TestAppContext) {
         };
         assert!(this.resolve_link(
             &surface,
-            shown.context.cell,
+            pane_context(&shown).cell,
             crate::terminal_links::resolve::Purpose::CommandOpen,
         ));
     });

@@ -36,6 +36,7 @@ pub(crate) mod key_band;
 pub(crate) mod key_hint;
 pub(crate) mod menu_hover;
 pub(crate) mod mod_dock;
+pub(crate) mod mod_links;
 pub(crate) mod mod_panels;
 pub(crate) mod mod_windows;
 pub(crate) mod mods;

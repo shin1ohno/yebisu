@@ -18,12 +18,12 @@ pub(crate) use {look::fill, shape::painted};
 
 use super::{
     Kind, Lists, ModViewState, Pictures, Scene, SceneNode, Selection, Style, TextHit, TextLayout,
-    TextView, notice,
+    TextView, notice, selection::Spot,
 };
 use crate::shell::{style::text::BASE, text_size::TextPoints};
 use gpui::{
-    AnyElement, App, ClipboardItem, Div, FocusHandle, Keystroke, OperatingSystem, Stateful, Window,
-    div, prelude::*, px,
+    AnyElement, App, ClipboardItem, Div, FocusHandle, Keystroke, OperatingSystem, Pixels, Point,
+    Stateful, Window, div, prelude::*, px,
 };
 use std::{cell::Cell, rc::Rc, sync::Arc};
 
@@ -36,8 +36,10 @@ pub(crate) enum Hit {
     Key(String),
     /// A press or drag on the selectable text of node `index`.
     Text(usize, TextHit),
-    /// A tap on a link in a text; the address passed the link check.
-    Link(String),
+    /// What the pointer or a finger does on a link in a text. The owner stops
+    /// the event if it takes the press; otherwise it goes on as on other
+    /// words.
+    Link(LinkAt, LinkPress),
     /// A pointer came over the window, or a finger is used instead.
     Pointer(bool),
     /// The pointer came over node `index`, or left it.
@@ -50,6 +52,40 @@ pub(crate) enum Hit {
     Layout(usize, TextLayout),
     /// Rows came out at another height than expected.
     Resized,
+}
+
+/// A link in a text, under the pointer or a finger.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct LinkAt {
+    /// It passed the link check.
+    pub(crate) url: String,
+    /// What it is drawn as.
+    pub(crate) words: String,
+    pub(crate) at: Point<Pixels>,
+    /// The height of its line.
+    pub(crate) line: Pixels,
+    /// The text node and the place in it a long press selects from, as off a
+    /// link, when the owner shows no card.
+    pub(crate) select: Option<(usize, Spot)>,
+}
+
+impl LinkAt {
+    /// The words, when they are not the address.
+    pub(crate) fn label(&self) -> Option<&str> {
+        Some(self.words.trim()).filter(|words| *words != self.url)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LinkPress {
+    /// The pointer rests on it.
+    Over,
+    /// A tap or click, with whether it carries Command itself.
+    Click(bool),
+    /// A secondary click.
+    Secondary,
+    /// A long press.
+    Hold,
 }
 
 /// The owner's handler; it decides whether a hit becomes an event.

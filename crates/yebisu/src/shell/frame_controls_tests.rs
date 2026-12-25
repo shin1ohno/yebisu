@@ -305,6 +305,21 @@ fn a_native_only_change_redraws_at_the_same_size(cx: &mut TestAppContext) {
     );
 }
 
+/// herdr-app #260: the window goes to full screen, and the header and the rail
+/// give back the room they kept for the controls.
+#[gpui::test]
+fn issue_260_full_screen_gives_back_the_room_for_the_window_controls(cx: &mut TestAppContext) {
+    let (view, cx) = terminal(cx);
+    for (rail, selector) in [(false, "shell-sidebar-toggle"), (true, "rail-item-0")] {
+        let none = painted(&view, cx, NONE, rail, selector);
+        let windowed = painted(&view, cx, CONTROLS, rail, selector);
+        assert_ne!(windowed.origin, none.origin, "{selector}: windowed");
+        set_sample(&view, cx, FULL_SCREEN);
+        platform_insets_changed(cx);
+        assert_eq!(bounds(cx, selector), none, "{selector}: full screen");
+    }
+}
+
 /// A resize redraws with the reach the platform reports at that moment, read
 /// through `platform_window_controls`, not a value kept from an earlier frame.
 #[gpui::test]

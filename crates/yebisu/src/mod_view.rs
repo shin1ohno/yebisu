@@ -22,7 +22,7 @@ mod scene;
 mod selection;
 mod tables;
 
-pub(crate) use draw::{Hit, Route, deliver, slot};
+pub(crate) use draw::{Hit, LinkAt, LinkPress, Route, deliver, slot};
 pub(crate) use events::{EventKind, EventQueue, ModEvent, Origin, TextLayout};
 pub(crate) use fixtures::{Fixture, Session};
 pub(crate) use keep::Place;
@@ -266,7 +266,8 @@ impl ModViewState {
     /// The line drawn while the latest publication is refused.
     pub(crate) fn notice(&self) -> Option<String> {
         let name = self.scene.as_ref().and_then(|scene| scene.source.name());
-        Some(notice::words(name, self.error.as_ref()?))
+        // One refused at first has only its ID, as in the Mods list.
+        Some(notice::words(name.or(Some(&self.id)), self.error.as_ref()?))
     }
 
     /// Routes one hit from the drawn region. Returns whether a tap or key was
@@ -285,7 +286,7 @@ impl ModViewState {
         match hit {
             Hit::Text(index, hit) => self.select(&scene, index, hit),
             // The owner of the region opens it.
-            Hit::Link(_) | Hit::Pointer(_) => false,
+            Hit::Link(..) | Hit::Pointer(_) => false,
             Hit::Resized => true,
             Hit::Hover(index, over) => {
                 let callback = scene.node(index).and_then(|node| node.hover);
@@ -413,6 +414,10 @@ mod field_tests;
 #[cfg(test)]
 #[path = "mod_view/text_tests.rs"]
 mod text_tests;
+
+#[cfg(test)]
+#[path = "mod_view/unseen_tests.rs"]
+mod unseen_tests;
 
 #[cfg(test)]
 #[path = "mod_view/bench_tests.rs"]

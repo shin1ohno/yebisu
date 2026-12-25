@@ -133,6 +133,7 @@ impl Smoke {
             text_scale: self.text_scale.chosen,
             look: self.look.clone(),
             typing_pulse,
+            pictures: self.shell.single_pane.pictures().on(),
         }
     }
     /// The choices the shell keeps. The first load and every edit both take
@@ -144,6 +145,7 @@ impl Smoke {
         self.shell.sidebar.hosts_folded = values.hosts_folded;
         self.shell.close.shells_at_once = !values.ask_idle_shell;
         self.shell.nav_order = values.nav_order;
+        self.shell.single_pane.pictures().set(values.pictures);
         self.shell.key_hint.off = !values.key_hints;
         self.actions.key_style = crate::actions::herdr_keys::Style {
             repeat: values.prefix_repeat,

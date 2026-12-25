@@ -8,6 +8,7 @@
 //! `mod_panels.rs`.
 use super::{
     disconnect::DisconnectFade,
+    mod_links::{ModSurface, region},
     style::{color, metric, text},
     tab_row::icons::Icon,
 };
@@ -17,7 +18,7 @@ use crate::{
     layout::{Rect, Region},
     mod_view::{self, Fixture, Session, load_guard::LoadGuard, wire},
 };
-use gpui::{AnyElement, Context, HitboxBehavior, Role, Window, canvas, div, prelude::*, px, rgb};
+use gpui::{AnyElement, Context, Role, Window, canvas, div, prelude::*, px, rgb};
 use std::{collections::BTreeSet, path::PathBuf, rc::Rc};
 
 /// QA: the fixture publication a running app draws in M2 (`counter`,
@@ -166,14 +167,12 @@ impl Smoke {
         self.shell.mod_view.copy_on_select = self.handoff.copy_on_select;
         let focus = self.shell.mod_view.focus_handle(cx);
         let owner = cx.entity().downgrade();
-        let route: mod_view::Route = Rc::new(move |hit, _, cx| {
+        let route: mod_view::Route = Rc::new(move |hit, window, cx| {
             owner
                 .update(cx, |this, cx| {
-                    if let mod_view::Hit::Link(url) = &hit {
-                        this.open_mod_link(url, cx);
-                        cx.notify();
+                    let Some(hit) = this.mod_link_hit(&ModSurface::Dock, hit, window, cx) else {
                         return;
-                    }
+                    };
                     if matches!(hit, mod_view::Hit::Tap(_) | mod_view::Hit::Key(_)) {
                         let origin = this.viewed_origin();
                         this.shell.mod_view.seen_from(origin);
@@ -184,28 +183,17 @@ impl Smoke {
                 })
                 .ok();
         });
-        let front_layers = self.front_layers.clone();
         let mark = self.mod_load_mark(cx);
+        let dock = div()
+            .id("shell-mod-dock")
+            .debug_selector(|| "shell-mod-dock".into())
+            .absolute()
+            .left(px(rect.x))
+            .top(px(rect.y))
+            .w(px(rect.width))
+            .h(px(rect.height));
         Some(
-            div()
-                .id("shell-mod-dock")
-                .debug_selector(|| "shell-mod-dock".into())
-                .absolute()
-                .left(px(rect.x))
-                .top(px(rect.y))
-                .w(px(rect.width))
-                .h(px(rect.height))
-                // A press, a touch or a scroll here is the mod's alone.
-                .child(
-                    canvas(
-                        move |bounds, window, _| {
-                            front_layers.push(window.insert_hitbox(bounds, HitboxBehavior::Normal));
-                        },
-                        |_, _, _, _| {},
-                    )
-                    .absolute()
-                    .size_full(),
-                )
+            region(dock, ModSurface::Dock, self.front_layers.clone(), cx)
                 .child(mod_view::slot(&self.shell.mod_view, &focus, route))
                 // Painted after the scene: it is safe once this ran.
                 .children(mark)

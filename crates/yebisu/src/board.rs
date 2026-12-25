@@ -263,6 +263,18 @@ impl Smoke {
         self.input_transition(|this| this.select_host_kind_inner(host, kind))
     }
 
+    /// Tells every Herdr 2 worker whether its terminal is the open one.
+    pub(crate) fn tell_shown_core(&self) {
+        for hidden in self.board.hidden_core.values() {
+            if let Some(core) = &hidden.core {
+                core.show(false);
+            }
+        }
+        if let Some(core) = &self.terminal.core {
+            core.show(self.terminal.open);
+        }
+    }
+
     pub(crate) fn terminal_for(&self, host: &str, kind: HerdrKind) -> Option<&TerminalView> {
         if self.terminal.reconnect.target == host && self.terminal.herdr_kind() == kind {
             Some(&self.terminal)
@@ -357,6 +369,7 @@ impl Smoke {
         self.terminal.needs_focus = true;
         self.terminal.restore_keys = true;
         self.board.selection = self.board.selection.wrapping_add(1);
+        self.tell_shown_core();
     }
     /// The app-wide settings a terminal view takes from the one it replaces.
     pub(crate) fn carry_terminal_settings(&self, next: &mut TerminalView) {

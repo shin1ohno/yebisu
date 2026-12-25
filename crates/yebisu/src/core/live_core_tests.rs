@@ -351,6 +351,32 @@ fn live_core_control_d_in_one_pane_keeps_the_session(cx: &mut TestAppContext) {
     });
 }
 
+/// F39: a real core passes a program's picture on, and the answer reaches the
+/// program that printed it.
+#[gpui::test]
+#[ignore = "needs YEBISU_HERDR_CORE_TEST_BINARY"]
+fn live_core_a_picture_is_shown_and_its_answer_arrives(cx: &mut TestAppContext) {
+    let mut sandbox = Sandbox::start();
+    let (view, cx) = split_session(&mut sandbox, cx);
+    survivor_runs(&view, cx);
+    // Past the first paint, in which nothing is answered.
+    std::thread::sleep(Duration::from_millis(400));
+    survivor_runs(&view, cx);
+    let program = "stty raw -echo; \
+        printf '\\033_Ga=T,f=24,s=1,v=1,c=2,r=1,i=7;AAAA\\033\\\\'; \
+        dd bs=1 count=11 2>/dev/null | od -An -c; stty sane\r";
+    type_text(&view, cx, program);
+    wait(&view, cx, "the picture and its answer", |live| {
+        // `od` wraps in half a screen, beside the line between the panes.
+        let text = text(live).replace('│', " ");
+        let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        live.pictures.len() == 1 && words.contains("_ G i = 7 ; O K")
+    });
+    view.update(cx, |this, _| {
+        this.terminal.core.take();
+    });
+}
+
 /// The tabs the worker last listed for the view's own session.
 pub(super) fn tabs(view: &Entity<Smoke>, cx: &mut gpui::VisualTestContext) -> Vec<TabInfo> {
     view.update(cx, |this, _| {

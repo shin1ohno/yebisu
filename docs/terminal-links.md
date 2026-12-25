@@ -11,7 +11,7 @@ This works on Herdr 1 and Herdr 2 panes.
 | A plain `http://` or `https://` address in the text | Opens, exactly as shown |
 | An address that meets a row's edge: it may have been wrapped into the next row, or the line may have ended there (see below) | Herdr 1: opens what Herdr says the address covers, the whole wrapped address shown in the status line (`Opening https://…`). Herdr 2: nothing; `Not opened: the address meets the line edge and may go on · Herdr cannot say where it ends` |
 | An address on the host itself (`http://localhost:5173/a`) | Opens through that host's port forward, or asks for one (`port-forward.md`) |
-| An explicit OSC 8 hyperlink whose target is `http` or `https` | Opens its target, once the person saw it: the pane draws the address itself, or the preview below shows it beside the pointer. Otherwise the link card (below) names it and asks |
+| An explicit OSC 8 hyperlink whose target is `http` or `https` | Opens its target, once the person saw it: the pane draws the address itself, over as many rows as it takes, or the preview below shows it beside the pointer. Otherwise the link card (below) names it and asks |
 | A web address with a user name or password (`https://user@host/`) | Nothing; `Not opened: the address has a user name or password in it` |
 | Another scheme (`mailto:`, `ssh://`, `javascript:` ...), as text or as an OSC 8 target | Nothing; the status line says `Not opened: <scheme>: link · only http and https addresses open` |
 | A file path (`/etc/hosts`, `~/a`, `./b`, `src/c.rs:12`, `c.rs:12:5`, `C:\a.txt`, `\\server\share`) or a `file:` address | Nothing; `Not opened: a file path is on the host · only web addresses open` |
@@ -88,13 +88,37 @@ the terminal only closes the card (neither its press nor its release reaches
 the terminal), a scroll elsewhere closes it and scrolls as usual, Escape only
 closes it, and another key closes it and is typed as usual.
 
+## Links in a mod's text
+
+A link in the text of a mod follows the same rule, in the dock, over the
+terminal and in the mod's own windows (`shell/mod_links.rs`); its words can
+name another address than it has. A plain tap or click opens nothing: it is a
+tap on the mod's text as on any other word, so a box around it that takes taps
+gets it, as a plain tap on a link in a pane is the terminal's. Command and
+press opens the address once the preview below shows it, and shows the card
+otherwise. That is so for words that are the address too, unlike in a pane: a
+mod can cut, cover or fade its own words. Touch and hold, or a secondary click,
+shows the card. An address with a user name or password is refused with the
+same words.
+
+The card has no Copy/Paste…, which is the terminal's edit menu. It is tied to
+the mod's publication: any new one, a refusal, a closed window or panel, or a
+switch to another space closes it, so a mod that publishes often can close a
+card early. The reasons that keep a card off the terminal (Find, a sheet, a
+lost connection and so on) keep it off a mod too; the press then selects the
+word, where the text can be selected, as off a link.
+
+The palette's LINKS ON SCREEN list has no links of mods. It reads the
+terminal's shown frame; a mod's text also holds what is scrolled out of sight.
+
 ## Where a labelled link goes
 
 An OSC 8 hyperlink can be drawn as one address and open another. While
 Command is held and the pointer rests on a link whose text is not its address,
-a small box under the pointer shows the address (at most three rows; it starts
-with the host). It takes no press and no layout room. A finger has no hover,
-so its Command tap on such a link shows the link card instead of opening.
+a small box under the pointer shows the address (at most three rows). It takes
+no press and no layout room. A finger has no hover, so its Command tap on such
+a link shows the link card instead of opening; so does a click on one whose
+address is too long for the box.
 
 ## Links from the keyboard
 
@@ -306,4 +330,6 @@ first row, as an address from its top-left cell stays refused.
 | O7 | Copy Link on an AGENTS row, paste it in Notes, tap it with yebisu in the background: that terminal is in front | | | | 2 | not run |
 | O8 | The same with yebisu closed: it starts, connects as always, then shows the terminal | | | | 2 | not run |
 | O9 | Trackpad: Command held over a labelled link shows its address; a two-finger tap on a link shows the card | | | | 2 | not run |
+| O10 | A build with `YEBISU_MOD_FIXTURE=text`: touch and hold the link in the mod's text, lift, Open: Safari shows the card's address. A tap on the link opens nothing | | | | any | not run |
+| O11 | The same with a trackpad and hardware keyboard: Command held over the link shows its address, Command and click opens it, a two-finger tap shows the card; Command and a finger tap shows the card | | | | any | not run |
 | O6 | A Herdr 1 pane behaves as before (the daemon's `pane.link.resolve`) | | | | 1 | not run |

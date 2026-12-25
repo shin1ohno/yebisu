@@ -93,6 +93,12 @@ pub(crate) const GESTURES: &[Gesture] = &[
     ),
     row(
         MODS,
+        "Touch and hold a link",
+        "Shows where it goes, and Open",
+        "shell/mod_links.rs",
+    ),
+    row(
+        MODS,
         "Drag the title or a corner of a mod's window",
         "Moves or resizes it",
         "shell/mod_windows.rs",

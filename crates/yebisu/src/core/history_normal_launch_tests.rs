@@ -162,7 +162,13 @@ fn normal_worker_creates_no_history_fixture_terminals() -> crate::Result<()> {
             target,
             7,
             (&live, &sessions, &removal),
-            (&worker_stop, &epoch, &column, &worker_ready),
+            (
+                &worker_stop,
+                &epoch,
+                &column,
+                &worker_ready,
+                &AtomicBool::new(true),
+            ),
             (receiver, None, None),
             None,
         )

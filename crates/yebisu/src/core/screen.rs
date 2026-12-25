@@ -1,5 +1,6 @@
 use super::{
     pane_tree::{self, Layout, Node},
+    pictures::Item,
     store::Saved,
 };
 use crate::shell::herdr2_frame::panes::{PaneRect, tree_lines};
@@ -7,6 +8,7 @@ use crate::{
     layout::{PaneMode, herdr2_pane_mode},
     live::Live,
     shell::single_pane::ColumnMetrics,
+    terminal_painter::PlacedReady,
 };
 use sheprd_backend::{FrameData, KeyReporting, ScrollPosition, Size, SurfaceUpdate};
 use sheprd_client::protocol::{
@@ -30,6 +32,8 @@ pub(super) struct Screen {
     pub scroll: Option<ScrollPosition>,
     /// Whether the program reads the mouse, so the wheel reaches it.
     pub mouse_reporting: bool,
+    /// The pictures its program printed, in its own cells.
+    pub pictures: Arc<[Item]>,
 }
 impl Screen {
     pub fn apply(&mut self, update: SurfaceUpdate) {
@@ -105,6 +109,7 @@ impl Screen {
         *self = Self {
             frame: self.frame.take(),
             title: self.title.take(),
+            pictures: std::mem::take(&mut self.pictures),
             ..Self::default()
         };
     }
@@ -552,6 +557,7 @@ pub(super) fn publish_for(
         graphics: Default::default(),
     };
     let mut live = Live::default();
+    live.pictures = pictures(screens, saved, &rects, single);
     // The session's link, not its panes: a pane whose program ended keeps
     // its final screen and the session stays connected (input to that pane
     // is refused above, through `focused_pane_id`).
@@ -593,6 +599,54 @@ pub(super) fn publish_for(
     }
     live.dirty = true;
     live
+}
+
+/// The pictures of the drawn panes, each inside its pane.
+fn pictures(
+    screens: &[Screen],
+    saved: &Saved,
+    rects: &[PaneRect],
+    single: bool,
+) -> Arc<[PlacedReady]> {
+    let mut placed = Vec::new();
+    for (index, ((screen, rect), id)) in screens.iter().zip(rects).zip(&saved.ids).enumerate() {
+        if screen.pictures.is_empty() || (single && index != saved.active) {
+            continue;
+        }
+        let pane_id: Arc<str> = id.as_str().into();
+        for item in screen.pictures.iter() {
+            // Cells to the pane's edge that its terminal lacks stay blank.
+            let (cols, rows) = screen
+                .frame
+                .as_ref()
+                .map_or((0, 0), |frame| (frame.width, frame.height));
+            let clip = item.clip.unwrap_or(SurfaceRect {
+                x: 0,
+                y: 0,
+                width: cols,
+                height: rows,
+            });
+            placed.push(PlacedReady {
+                pane_id: pane_id.clone(),
+                image: item.picture.image.clone(),
+                at: [
+                    f32::from(rect.x) + item.left,
+                    f32::from(rect.y) + item.top,
+                    item.width,
+                    item.height,
+                ],
+                source: item.source,
+                clip: SurfaceRect {
+                    x: rect.x.saturating_add(clip.x),
+                    y: rect.y.saturating_add(clip.y),
+                    width: clip.width.min(rect.cols.saturating_sub(clip.x)),
+                    height: clip.height.min(rect.rows.saturating_sub(clip.y)),
+                },
+                z: item.z,
+            });
+        }
+    }
+    placed.into()
 }
 
 /// Whether a tree has a split inside a split.

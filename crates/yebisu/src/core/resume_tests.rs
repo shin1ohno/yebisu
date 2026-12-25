@@ -39,7 +39,7 @@ fn observe(watch: &mut Watch, terminals: &[Terminal]) {
     for _ in 0..500 {
         watch.observe(terminals);
         let kept = watch.seen.iter();
-        let kept = kept.map(|(at, seen)| (at.clone(), (seen.agent, seen.pid)));
+        let kept = kept.map(|(at, seen)| (at.clone(), seen.kept()));
         if watch.saved == kept.collect() {
             return;
         }
