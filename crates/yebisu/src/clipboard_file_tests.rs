@@ -728,3 +728,31 @@ fn a_picture_alone_stays_exact_where_one_among_files_must_fit() {
         _ => panic!("no files"),
     }
 }
+
+/// The notice keeps the end of a long text only, so a long name is cut in the
+/// middle: what is wrong, the start and the extension all stay.
+#[test]
+fn a_long_name_leaves_room_for_the_reason() {
+    use crate::host_text::excerpt;
+    assert_eq!(short("abcdefgh", 8), "abcdefgh");
+    assert_eq!(short("長bcdefgh報", 8), "長bc…fgh報");
+    let folder = Folder::new();
+    let long = format!("start {} end.pdf", "n".repeat(100));
+    let result = read(&[folder.path(&long)], CORE, &|| true);
+    let Err(error) = result else {
+        panic!("accepted");
+    };
+    let text = excerpt(paste_error(error).as_bytes());
+    assert!(
+        text.starts_with("Paste refused: start nnn") && text.contains("nn end.pdf is not "),
+        "{text}"
+    );
+    let name = |_| Some("長".repeat(39) + ".xyzzy");
+    let types = items(&[&[MARK, "dyn.ah62d4"]]);
+    let files = choose(&types, name, |_| panic!("asked for"));
+    let Some(Err(error)) = files.map(|files| files.read(CORE, &|| true)) else {
+        panic!("accepted");
+    };
+    let text = excerpt(paste_error(error).as_bytes());
+    assert!(text.starts_with("Paste refused: iPadOS ") && text.ends_with("長.xyzzy"));
+}

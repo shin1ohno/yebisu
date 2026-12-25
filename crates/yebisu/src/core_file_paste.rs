@@ -12,11 +12,12 @@
 use crate::{
     Error, Result,
     app::Smoke,
-    clipboard_file::{CANCELLED, Content, File, Files, Limits, extension},
+    clipboard_file::{CANCELLED, Content, File, Files, Limits, extension, short, shown_name},
     core::Upload,
     core_paste_view::paste_error,
     handoff::{CORE_IMAGE_LIMIT, Prepared, pictures::FILE_LIMIT},
     handoff_ticket::PasteTicket,
+    host_text::excerpt,
     shell::compose_sheet::host_files::{HostFile, Put},
 };
 use gpui::Context;
@@ -38,10 +39,16 @@ pub(crate) const SSH_LIMITS: Limits = Limits {
     file: FILE_LIMIT,
 };
 
+/// The most characters of a host's own words beside a name and a count.
+const WHY: usize = 80;
+
 /// `why` the file `name` did not arrive, after `sent` of `files` did. Those
-/// stay on the host, so the person is told of them.
+/// stay on the host, so the person is told of them. All of it fits a notice.
 pub(crate) fn part(why: String, name: &str, sent: usize, files: usize) -> String {
     if files > 1 {
+        let name = shown_name(name);
+        let start: String = why.chars().take(2 * WHY).collect();
+        let why = short(&excerpt(start.as_bytes()), WHY);
         format!("{name}: {why} ({sent} of {files} files sent, none pasted)")
     } else {
         why

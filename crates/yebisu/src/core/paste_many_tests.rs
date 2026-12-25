@@ -84,6 +84,33 @@ fn one_of_ten_files_that_fails_keeps_all_from_the_terminal(cx: &mut TestAppConte
     }
 }
 
+/// What a host says about a file can be long; the name and the count stay.
+#[gpui::test]
+fn a_long_answer_of_the_host_hides_neither_the_file_nor_the_count(cx: &mut TestAppContext) {
+    let folder = Folder::new();
+    let long = format!("start {} end.txt", "n".repeat(100));
+    let paths = [folder.file("a", b"a"), folder.file(&long, b"b")];
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    let probe = Probe::default();
+    let words = format!("\u{1b}[2J\u{202e}no room {}", "x ".repeat(900));
+    let refused = json!({"error":{"code":-32000,"message":words}});
+    probe
+        .lock()
+        .replies
+        .extend([Some(json!({"path":"/a","bytes":1})), Some(refused)]);
+    connect(&view, cx, probe.clone(), Control::default(), "loud-host");
+    copy(cx, &paths);
+    paste(&view, cx);
+    let said = notice(&view, cx);
+    assert!(said.starts_with("start nnn"), "{said}");
+    assert!(said.contains("nn end.txt: no room x"), "{said}");
+    assert!(
+        said.ends_with(" (1 of 2 files sent, none pasted)"),
+        "{said}"
+    );
+    assert!(!said.contains(char::is_control) && !said.contains('\u{202e}'));
+}
+
 /// Between two files and during the last one, for ways that differ: a
 /// selection, another tab, another host, the background, a link that ends
 /// and a program that ends.

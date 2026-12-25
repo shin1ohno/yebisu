@@ -19,6 +19,8 @@ const MOST: usize = 10;
 const NAME_LIMIT: usize = 120;
 /// The name of a file whose own cannot be read.
 const UNNAMED: &str = "pasted-file";
+/// The most characters of a name in a notice, which has room for one line.
+const SHOWN_NAME: usize = 40;
 /// Stands for the name in a refusal, when the clipboard gives none.
 const NO_NAME: &str = "one of the copied items";
 const CHUNK: usize = 256 * 1024;
@@ -106,6 +108,7 @@ pub(crate) enum Refused {
 impl Refused {
     /// What the person reads about the file `name`.
     fn about(self, name: &str) -> Error {
+        let name = shown_name(name);
         match self {
             Self::Stopped => Error::Ssh(CANCELLED.into()),
             #[cfg(any(target_os = "ios", test))]
@@ -119,6 +122,27 @@ impl Refused {
 
 fn refused(why: &str) -> Error {
     Error::Ssh(format!("Paste refused: {why}"))
+}
+
+/// `name` for a notice.
+pub(crate) fn shown_name(name: &str) -> String {
+    short(name, SHOWN_NAME)
+}
+
+/// At most `most` characters of `text`: a long one loses its middle, so that
+/// a name keeps its start and its extension.
+pub(crate) fn short(text: &str, most: usize) -> String {
+    let count = text.chars().count();
+    if count <= most {
+        return text.to_owned();
+    }
+    let end = most / 2;
+    let start = most.saturating_sub(end + 1);
+    let mut chars = text.chars();
+    let mut shown: String = chars.by_ref().take(start).collect();
+    shown.push('…');
+    shown.extend(chars.skip(count - start - end));
+    shown
 }
 
 fn admit_count(count: usize) -> Result<()> {
@@ -455,7 +479,7 @@ impl Files {
             };
             if as_png {
                 file.bytes = pictures::png(file.bytes, most)
-                    .map_err(|reason| refused(&format!("{}: {reason}", file.name)))?;
+                    .map_err(|reason| refused(&format!("{}: {reason}", shown_name(&file.name))))?;
                 if alone {
                     return Ok(Content::Picture(file.bytes));
                 }
