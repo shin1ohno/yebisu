@@ -69,3 +69,29 @@ fn issue_629_a_paste_whose_terminal_is_left_sends_no_more_files(cx: &mut TestApp
     wait(&view, cx, |_| !inputs(&probe).is_empty());
     assert_eq!(inputs(&probe), [b"typed".to_vec()]);
 }
+
+#[gpui::test]
+fn issue_810_a_paste_before_the_terminal_is_ready_says_so(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    let (probe, _copied) = three(cx, &view, "file-not-ready");
+    wait_for(&view, cx, |this, _| input_frame_ready(this));
+    view.update(cx, |this, cx| {
+        let inbox = this.terminal.link.inbox.clone();
+        let _publishing = inbox.lock().unwrap_or_else(|e| e.into_inner());
+        this.terminal.input.ready = false;
+        // A key that waits for the next frame: the paste must not pass it.
+        let stamp = this.handoff.stamp.as_ref();
+        let destination = stamp.unwrap_or_else(|| panic!("stamp")).destination.clone();
+        this.send_terminal(GeneratedInput {
+            destination,
+            event: sheprd_backend::ClientPaneInputEvent::Paste("typed".into()),
+        });
+        assert!(this.terminal.input.holds_back());
+        this.start_paste(false, cx);
+    });
+    assert_eq!(
+        notice(&view, cx),
+        "Paste refused: the terminal is not ready"
+    );
+    assert!(probe.lock().puts.is_empty());
+}
