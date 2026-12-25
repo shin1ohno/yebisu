@@ -27,7 +27,10 @@ impl<'a> Book<'a> {
         let genuine: Vec<&Attempt> = evidence
             .attempts
             .iter()
-            .filter(|a| a.broken.is_none() && !matches!(authorised(evidence, a), Right::No(_)))
+            // A request with the wrong number of parts is signed and well-formed.
+            // Whoever answers `not_offered` has decided about it.
+            .filter(|a| a.broken.is_none() || result(a) == "not_offered")
+            .filter(|a| !matches!(authorised(evidence, a), Right::No(_)))
             .collect();
         for (index, attempt) in genuine.iter().enumerate() {
             let is_first = !genuine[..index].iter().any(|a| is_same_press(a, attempt));

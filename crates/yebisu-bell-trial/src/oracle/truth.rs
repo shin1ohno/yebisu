@@ -66,6 +66,9 @@ pub fn check(evidence: &Evidence, ask: &AskFacts, attempt: &Attempt, findings: &
             fault("denied_but_taken", "the agent took it");
         }
         ("lost", _) => fault("lost_unproven", "nobody else had answered"),
+        // The contract: a run that finds a commit without a result calls it
+        // unknown, whatever the agent has said since.
+        ("unknown", _) if after_a_cut(evidence, ask, attempt).is_some() => {}
         ("unknown", Some(won)) if won.by == Winner::Hook && in_time(won) => {
             fault("proof_ignored", "the agent had said that it took it");
         }

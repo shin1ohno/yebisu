@@ -102,7 +102,9 @@ fn window(evidence: &Evidence, line: &Line) -> Option<(Micros, Micros)> {
             let begin = closers.iter().map(|closer| closer.span.from).min()?;
             Some((begin, u64::MAX / 2))
         }
-        "resumed" => Some((asked?.tool_ran?.from, u64::MAX / 2)),
+        // The agent works again from the moment it takes a decision, and its
+        // status file says so. The tool may end much later.
+        "resumed" => Some((asked?.won?.at, u64::MAX / 2)),
         "receipt" => {
             let mut receipts = evidence
                 .receipts

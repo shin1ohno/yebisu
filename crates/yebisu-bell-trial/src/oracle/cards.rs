@@ -38,7 +38,8 @@ pub fn check(evidence: &Evidence, findings: &mut Vec<Finding>) {
         fields(evidence, episode, ask, &mut fault);
         names(evidence, card, ask, &mut fault);
         needs(evidence, card, ask, &mut fault);
-        if !episode.marked {
+        let is_due = content::has_mark(&ask.tool_name, &ask.tool_input, &ask.mark);
+        if !episode.marked && is_due {
             fault("card_text", "the agent's text is not on the card".into());
         }
         if ask.tool_name == "AskUserQuestion" {

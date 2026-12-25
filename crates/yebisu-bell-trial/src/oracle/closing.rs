@@ -67,7 +67,7 @@ impl Closer<'_> {
             Cause::Unproven | Cause::Stop => &[WITHDRAWN],
             Cause::Expiry => &[EXPIRED],
             // From outside, a hook that is killed because its agent is gone
-            // looks like one that Claude Code ended.
+            // looks like one that Claude Code ended, and the other way round.
             Cause::Gone | Cause::Sweep => &[WITHDRAWN, TERMINAL],
             Cause::Abandoned => &[WITHDRAWN, TERMINAL, EXPIRED],
         }
@@ -76,10 +76,11 @@ impl Closer<'_> {
 
 fn cause_of(how: Terminal) -> Option<Cause> {
     match how {
-        Terminal::Kill | Terminal::ToolRan | Terminal::Started | Terminal::Refuse => {
-            Some(Cause::Terminal)
-        }
-        Terminal::Close => Some(Cause::Gone),
+        Terminal::ToolRan | Terminal::Started | Terminal::Refuse => Some(Cause::Terminal),
+        // Claude Code ends a hook with SIGTERM, and the hook can say so. One that
+        // is killed outright says nothing: whether somebody has answered at the
+        // terminal, or the dialog is still open there, cannot be known.
+        Terminal::Kill | Terminal::Close => Some(Cause::Gone),
         // The dialog can still be open.
         Terminal::NewPrompt => None,
     }
