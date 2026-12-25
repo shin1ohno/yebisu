@@ -39,6 +39,9 @@ memchr = "2"
 # Reads the host of a pressed address as a browser does
 # (terminal_links/localhost.rs); GPUI and the mod wire already build this version.
 url = "2"
+# Inflates images programs print, never past a given size (core/pictures/);
+# the lock file has this version for flate2.
+miniz_oxide = { version = "0.9", default-features = false, features = ["with-alloc"] }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 # The QA layer's pasteboard read-back digest (qa_ax_keys.rs); herdr-ssh already
 # builds this version for every target, so no new crate is compiled.

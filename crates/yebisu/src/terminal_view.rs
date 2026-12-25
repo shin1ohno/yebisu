@@ -328,6 +328,7 @@ impl Smoke {
         for host in pending {
             self.start_herdr1_connection(host, cx);
         }
+        self.tell_shown_core();
         self.poll_hidden(cx);
         self.poll_removed_space(cx);
         self.poll_changed_core(cx);

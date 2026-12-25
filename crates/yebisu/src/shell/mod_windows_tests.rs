@@ -14,6 +14,9 @@ use gpui::{
 use std::time::{Duration, Instant};
 use yebisu_mod_wire::{Argument, Component, Op};
 
+#[path = "mod_windows_tests/names.rs"]
+mod names;
+
 fn terminal(cx: &mut TestAppContext) -> (Entity<Smoke>, &mut VisualTestContext) {
     let (client, _) = mock_peer::connect_quiet().unwrap_or_else(|e| panic!("peer: {e}"));
     let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
@@ -305,6 +308,80 @@ fn two_copies_of_one_mod_have_a_window_each(cx: &mut TestAppContext) {
     view.update(cx, |this, cx| this.switch_mod("notes-1", true, cx));
     cx.run_until_parked();
     assert_eq!(open(&view, cx), [named("notes-2")]);
+}
+
+/// The bar of the mod "Notes" for a window titled `title`, `width` wide.
+fn titled(cx: &mut TestAppContext, title: &str, width: f64) -> (Bounds<Pixels>, String) {
+    named(cx, "Notes", title, width)
+}
+
+/// The place of the name in the bar, and what the window is called.
+fn named(cx: &mut TestAppContext, name: &str, title: &str, width: f64) -> (Bounds<Pixels>, String) {
+    let (view, cx) = terminal(cx);
+    let place = Op::ParamStyle {
+        name: "w".into(),
+        args: vec![Argument::Number(width)],
+    };
+    let docked = vec![with(Component::Text, Some("docked"), &[], vec![])];
+    let nodes = vec![with(Component::Text, Some("in it"), &[], vec![place])];
+    let publish = publication(1, 10, docked)
+        .and_then(|publish| overlay_window(publish, ("notes", title, true), nodes))
+        .unwrap();
+    let scene = Session::named(name).unwrap().adopt(publish);
+    view.update(cx, |this, cx| {
+        this.install_mod_scene(scene);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let bar = drawn(cx, "mod-window-notes-title");
+    let name = drawn(cx, "mod-window-notes-mod");
+    assert_eq!(name.intersect(&bar), name, "the name left the bar");
+    let close = drawn(cx, "mod-window-notes-close");
+    assert!(name.right() <= close.left(), "the name is over Close");
+    let words = cx.debug_bounds("mod-window-notes-words");
+    if let Some(words) = words.filter(|words| words.size.width > px(0.)) {
+        assert!(words.left() > name.right(), "the title is over the name");
+        assert!(words.right() <= close.left(), "the title is over Close");
+    }
+    let spoken = view.read_with(cx, |this, _| this.shell.mod_windows.open[0].spoken());
+    (name, spoken)
+}
+
+#[gpui::test]
+fn a_window_names_its_mod_before_the_mods_own_title(cx: &mut TestAppContext) {
+    let (alone, spoken) = titled(cx, "", 400.);
+    assert_eq!(spoken, "Notes");
+    // Neither its length nor another mod's name in it moves the name.
+    for title in ["Build log", "Changes", &"long title ".repeat(40)] {
+        for width in [400., 160.] {
+            let (name, spoken) = titled(cx, title, width);
+            assert_eq!(name.size, alone.size, "{title}, {width}");
+            assert!(spoken.starts_with("Notes: "), "{spoken}");
+            assert!(spoken.contains(title.get(..7).unwrap()), "{spoken}");
+        }
+    }
+}
+
+/// A long name is cut at Close, which stays in reach.
+#[gpui::test]
+fn a_long_name_leaves_room_for_close(cx: &mut TestAppContext) {
+    named(cx, &"W".repeat(24), "Build log", 160.);
+}
+
+#[gpui::test]
+fn a_title_that_is_the_mods_name_is_said_once(cx: &mut TestAppContext) {
+    for title in ["Notes", " Notes\u{200b}\n", "\u{202e}"] {
+        let (_, spoken) = titled(cx, title, 400.);
+        assert_eq!(spoken, "Notes", "{title:?}");
+    }
+}
+
+/// A mod without a name goes by its ID, as in the Mods list.
+#[test]
+fn a_mod_is_called_the_same_everywhere() {
+    assert_eq!(mod_label(Some("Notes"), "c1"), "Notes");
+    assert_eq!(mod_label(None, "c1"), "c1");
+    assert_eq!(mod_label(Some("\u{202e}"), "c1"), "Mod");
 }
 
 #[gpui::test]

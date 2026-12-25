@@ -120,6 +120,7 @@ pub(crate) use paste::{Render, Upload};
 mod paste_path;
 #[cfg(test)]
 pub(crate) mod paste_test_support;
+mod pictures;
 #[cfg(any(target_os = "ios", test))]
 mod poll;
 pub(crate) mod preview;
@@ -209,6 +210,8 @@ pub(crate) struct Discovery {
 pub(crate) struct Session {
     queue: SyncSender<Queued>,
     input_epoch: Arc<AtomicU64>,
+    /// Whether its terminal is the open one: only then programs get answers.
+    shown: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
     /// Herdr 2's terminal statuses for the sidebar (`status::StatusPoll`).
     statuses: status::StatusMailbox,
@@ -370,6 +373,8 @@ impl Session {
         let stop = Arc::new(AtomicBool::new(false));
         let input_epoch = Arc::new(AtomicU64::new(0));
         let worker_epoch = input_epoch.clone();
+        let shown = Arc::new(AtomicBool::new(false));
+        let worker_shown = shown.clone();
         let shared = inbox.clone();
         let finished = Arc::new(AtomicBool::new(false));
         let completed = finished.clone();
@@ -439,6 +444,7 @@ impl Session {
                         screens.clone(),
                         shared.clone(),
                         stopped.clone(),
+                        column.pictures.clone(),
                     )
                     .inspect_err(|error| tracing::warn!(%error, "Herdr 2 previews"))
                     .ok();
@@ -493,7 +499,7 @@ impl Session {
                         target,
                         generation,
                         (&shared, &worker_sessions, &worker_removal),
-                        (&stopped, &worker_epoch, &column, &writes_ready),
+                        (&stopped, &worker_epoch, &column, &writes_ready, &worker_shown),
                         (receive, doc, statuses),
                         root,
                     )
@@ -526,6 +532,7 @@ impl Session {
         Ok(Self {
             queue,
             input_epoch,
+            shown,
             stop,
             statuses,
             host,

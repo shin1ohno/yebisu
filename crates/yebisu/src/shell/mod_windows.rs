@@ -8,6 +8,8 @@ mod place;
 
 use super::{
     disconnect::DisconnectFade,
+    mod_links::{ModSurface, region},
+    mod_panels::mod_label,
     style::{color, metric, radius, shadow, text},
     text_size::TextPoints as _,
 };
@@ -76,11 +78,27 @@ pub(in crate::shell) struct Showing {
 #[derive(Debug)]
 struct Open {
     key: Key,
-    /// The mod's name, for a window without a title.
+    /// The mod's name, as the Mods list has it.
     name: String,
     window: ModWindow,
     state: ModViewState,
     refused: bool,
+}
+
+impl Open {
+    /// The mod's own words for the window, where they say more than its name.
+    fn title(&self) -> Option<&str> {
+        let title = self.window.title.trim();
+        (!title.is_empty() && title != self.name.trim()).then_some(title)
+    }
+
+    /// What a screen reader calls the window: the mod's name first.
+    fn spoken(&self) -> String {
+        match self.title() {
+            Some(title) => format!("{}: {title}", self.name),
+            None => self.name.clone(),
+        }
+    }
 }
 
 impl ModWindows {
@@ -141,6 +159,13 @@ impl ModWindows {
         self.open.iter().any(|open| open.key.0 == copy)
     }
 
+    /// What window `overlay` of `copy` was drawn from, while it is open.
+    pub(in crate::shell) fn publication(&self, copy: &str, overlay: &str) -> Option<Arc<Scene>> {
+        let mut open = self.open.iter();
+        open.find(|open| open.key.0 == copy && open.key.1 == overlay)?;
+        self.scenes.get(copy)?.upgrade()
+    }
+
     /// Takes the windows that went since the last frame.
     pub(in crate::shell) fn take_gone(&mut self) -> Vec<ModViewState> {
         std::mem::take(&mut self.gone)
@@ -191,7 +216,7 @@ impl ModWindows {
             let mut open = at.map_or_else(
                 || Open {
                     key: key.clone(),
-                    name: mod_view::plain_name(scene.source.name().unwrap_or_default()),
+                    name: String::new(),
                     window: window.clone(),
                     state: ModViewState::default(),
                     refused: false,
@@ -200,6 +225,7 @@ impl ModWindows {
             );
             open.state.install(Ok((*window.view).clone()));
             open.window = window.clone();
+            open.name = mod_label(scene.source.name(), copy);
             let at = at.unwrap_or(self.open.len());
             self.open.insert(at, open);
         }
@@ -316,7 +342,7 @@ impl Smoke {
     }
 
     /// The part of the app's window that nothing of the system covers.
-    fn mod_window_area(&self, window: &Window) -> Rect {
+    pub(crate) fn mod_window_area(&self, window: &Window) -> Rect {
         let viewport = window.viewport_size();
         let insets = self.platform_insets(window);
         let side = |inset: Pixels| f32::from(inset).max(0.);
@@ -331,12 +357,17 @@ impl Smoke {
         )
     }
 
-    fn mod_window_hit(&mut self, key: &Key, hit: mod_view::Hit, cx: &mut Context<Self>) {
-        if let mod_view::Hit::Link(url) = &hit {
-            self.open_mod_link(url, cx);
-            cx.notify();
+    fn mod_window_hit(
+        &mut self,
+        key: &Key,
+        hit: mod_view::Hit,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let surface = ModSurface::Window(key.0.clone(), key.1.clone());
+        let Some(hit) = self.mod_link_hit(&surface, hit, window, cx) else {
             return;
-        }
+        };
         let origin = matches!(hit, mod_view::Hit::Tap(_) | mod_view::Hit::Key(_))
             .then(|| self.viewed_origin());
         let mut open = self.shell.mod_windows.open.iter_mut();
@@ -358,28 +389,60 @@ fn draw(
     front_layers: crate::front_layer::FrontLayers,
     cx: &mut Context<Smoke>,
 ) -> AnyElement {
-    let id = open.key.1.clone();
-    let selector = move |part: &str| {
-        let name = format!("mod-window-{id}{part}");
-        move || name
-    };
     let focus = open.state.focus_handle(cx);
     let (weak, key) = (cx.entity().downgrade(), open.key.clone());
-    let route: mod_view::Route = Rc::new(move |hit, _, cx| {
+    let route: mod_view::Route = Rc::new(move |hit, window, cx| {
         // The view may be gone; nothing to route then.
-        let _ = weak.update(cx, |this, cx| this.mod_window_hit(&key, hit, cx));
+        let _ = weak.update(cx, |this, cx| this.mod_window_hit(&key, hit, window, cx));
     });
-    let title = if open.window.title.is_empty() {
-        open.name.clone()
-    } else {
-        open.window.title.clone()
-    };
+    let bar = title_bar(open, rect, cx);
+    let corner = open.window.resizable;
+    let corner = corner.then(|| resize_corner(open, rect, cx));
+    let frame = div()
+        .id(gpui::ElementId::Name(
+            format!("mod-window-{}-{}", open.key.0, open.key.1).into(),
+        ))
+        .debug_selector(selector(open, ""))
+        .absolute()
+        .left(px(rect.x))
+        .top(px(rect.y))
+        .w(px(rect.width))
+        .h(px(rect.height))
+        .occlude()
+        .flex()
+        .flex_col()
+        .overflow_hidden()
+        .rounded(radius::of(radius::CARD))
+        .border_1()
+        .border_color(rgb(color::SEPARATOR))
+        .bg(rgb(color::BACKGROUND))
+        .shadow(vec![shadow::POPOVER.box_shadow()]);
+    let surface = ModSurface::Window(open.key.0.clone(), open.key.1.clone());
+    region(frame, surface, front_layers, cx)
+        .child(bar)
+        .child(
+            div()
+                .flex_1()
+                .min_h_0()
+                .child(mod_view::slot(&open.state, &focus, route)),
+        )
+        .children(corner)
+        .into_any_element()
+}
+
+/// The debug selector of a part of `open`'s window.
+fn selector(open: &Open, part: &str) -> impl FnOnce() -> String + use<> {
+    let name = format!("mod-window-{}{part}", open.key.1);
+    move || name
+}
+
+fn close_button(open: &Open, cx: &mut Context<Smoke>) -> Stateful<Div> {
     let key = open.key.clone();
-    let close = div()
+    div()
         .id("mod-window-close")
-        .debug_selector(selector("-close"))
+        .debug_selector(selector(open, "-close"))
         .role(Role::Button)
-        .aria_label(format!("Close {title}"))
+        .aria_label(format!("Close {}", open.spoken()))
         .flex_none()
         .h_full()
         .px(px(metric::INSET))
@@ -391,10 +454,16 @@ fn draw(
             this.shell.mod_windows.close(&key);
             cx.stop_propagation();
             cx.notify();
-        }));
-    let bar = div()
+        }))
+}
+
+/// The bar with the mod's name, its own title and Close.
+fn title_bar(open: &Open, rect: Rect, cx: &mut Context<Smoke>) -> Stateful<Div> {
+    div()
         .id("mod-window-title")
-        .debug_selector(selector("-title"))
+        .debug_selector(selector(open, "-title"))
+        .role(Role::Group)
+        .aria_label(open.spoken())
         .flex_none()
         .h(px(metric::TOUCH))
         .w_full()
@@ -409,75 +478,50 @@ fn draw(
                 .pl(px(metric::INSET))
                 .flex()
                 .items_center()
+                .gap(px(metric::INLINE_GAP))
+                // The title is the mod's own, so it only gets the room and
+                // the look that the name leaves.
                 .child(
                     div()
-                        .min_w_0()
+                        .debug_selector(selector(open, "-mod"))
                         .truncate()
                         .text_points(text::NAME)
-                        .child(title),
-                ),
+                        .child(open.name.clone()),
+                )
+                .children(open.title().map(|title| {
+                    div()
+                        .debug_selector(selector(open, "-words"))
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_points(text::SECONDARY)
+                        .text_color(rgb(color::MUTED))
+                        .child(title.to_owned())
+                })),
         )
-        .child(close);
-    let corner = open.window.resizable.then(|| {
-        grip(open.key.clone(), Grip::Corner, rect, cx)
-            .debug_selector(selector("-corner"))
-            .role(Role::Button)
-            .aria_label("Resize")
-            .absolute()
-            .right_0()
-            .bottom_0()
-            .size(px(CORNER))
-            .flex()
-            .items_end()
-            .justify_end()
-            .p(px(metric::TIGHT_GAP))
-            .child(
-                div()
-                    .size(px(metric::DOT))
-                    .border_r_2()
-                    .border_b_2()
-                    .border_color(rgb(color::MUTED)),
-            )
-    });
-    div()
-        .id(gpui::ElementId::Name(
-            format!("mod-window-{}-{}", open.key.0, open.key.1).into(),
-        ))
-        .debug_selector(selector(""))
+        .child(close_button(open, cx))
+}
+
+fn resize_corner(open: &Open, rect: Rect, cx: &mut Context<Smoke>) -> Stateful<Div> {
+    grip(open.key.clone(), Grip::Corner, rect, cx)
+        .debug_selector(selector(open, "-corner"))
+        .role(Role::Button)
+        .aria_label(format!("Resize {}", open.spoken()))
         .absolute()
-        .left(px(rect.x))
-        .top(px(rect.y))
-        .w(px(rect.width))
-        .h(px(rect.height))
-        .occlude()
+        .right_0()
+        .bottom_0()
+        .size(px(CORNER))
         .flex()
-        .flex_col()
-        .overflow_hidden()
-        .rounded(radius::of(radius::CARD))
-        .border_1()
-        .border_color(rgb(color::SEPARATOR))
-        .bg(rgb(color::BACKGROUND))
-        .shadow(vec![shadow::POPOVER.box_shadow()])
-        // A press, a touch or a scroll here never reaches the terminal.
-        .child(
-            canvas(
-                move |bounds, window, _| {
-                    front_layers.push(window.insert_hitbox(bounds, HitboxBehavior::Normal));
-                },
-                |_, _, _, _| {},
-            )
-            .absolute()
-            .size_full(),
-        )
-        .child(bar)
+        .items_end()
+        .justify_end()
+        .p(px(metric::TIGHT_GAP))
         .child(
             div()
-                .flex_1()
-                .min_h_0()
-                .child(mod_view::slot(&open.state, &focus, route)),
+                .size(px(metric::DOT))
+                .border_r_2()
+                .border_b_2()
+                .border_color(rgb(color::MUTED)),
         )
-        .children(corner)
-        .into_any_element()
 }
 
 /// A part of `key`'s window that moves or resizes it.
@@ -567,6 +611,10 @@ fn follow_pointer(cx: &mut Context<Smoke>) -> AnyElement {
     .size_0()
     .into_any_element()
 }
+
+#[cfg(test)]
+#[path = "mod_windows_probe.rs"]
+mod probe;
 
 #[cfg(test)]
 #[path = "mod_windows_tests.rs"]

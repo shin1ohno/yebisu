@@ -1,7 +1,7 @@
 //! A mod's Markdown on the iPad: drawn on the first frame, read as typed
 //! where it is no markup, selected and copied by the person.
 use super::draw_tests::{Host, SLOT_W, SLOT_X, SLOT_Y, frame, host_nodes, ok};
-use super::fixtures::{Session, method, publication, style, with};
+use super::fixtures::{Session, callback, dim, method, publication, style, with};
 use super::markdown::{Body, Document};
 use super::text_tests::{colour, scene};
 use super::*;
@@ -127,13 +127,19 @@ fn issue_1071_html_in_markdown_is_shown_as_typed(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn issue_1071_a_tap_opens_the_link_under_it(cx: &mut TestAppContext) {
+fn issue_1071_a_press_with_command_asks_for_the_link_under_it(cx: &mut TestAppContext) {
     let nodes = column(vec![markdown("see [this](https://e.com/a)", vec![])]);
     let (view, cx) = host_nodes(cx, nodes);
     let text = piece(cx, 0);
-    for at in [text.left() + px(2.), text.right() - px(4.)] {
-        cx.simulate_click(point(at, text.center().y), Modifiers::none());
-        cx.run_until_parked();
+    let command = Modifiers {
+        platform: true,
+        ..Modifiers::none()
+    };
+    for modifiers in [Modifiers::none(), command] {
+        for at in [text.left() + px(2.), text.right() - px(4.)] {
+            cx.simulate_click(point(at, text.center().y), modifiers);
+            cx.run_until_parked();
+        }
     }
     let opened = view.update(cx, |host, _| host.opened.clone());
     assert_eq!(opened, ["https://e.com/a"]);
@@ -478,4 +484,48 @@ fn a_text_views_colour_and_box_are_the_nodes(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     assert_eq!(f32::from(text(cx).top()), SLOT_Y - 100.);
+}
+
+/// A table wider than its view goes on unseen over what is beside it, also
+/// after a scroll. A press there is no press on a link of it.
+#[gpui::test]
+fn a_press_beside_a_text_is_not_on_its_cut_off_link(cx: &mut TestAppContext) {
+    let wide = "m".repeat(40);
+    let link = "[this link](https://e.com/a)";
+    for (row, cell, order) in [
+        (format!("|{wide}|x|\n|-|-|\n|a|{link}|"), 3, [1, 2]),
+        (format!("|x|{wide}|\n|-|-|\n|{link}|a|"), 2, [2, 1]),
+    ] {
+        let mut view = markdown(&row, vec![]);
+        view.ops.push(dim("w", 100.));
+        let beside = vec![dim("w", 200.), dim("h", 200.), callback("on_click", 9)];
+        let nodes = vec![
+            with(Component::HFlex, None, &order, vec![]),
+            view,
+            with(Component::Button, Some("Save"), &[], beside),
+        ];
+        let (view, cx) = host_nodes(cx, nodes);
+        if order == [2, 1] {
+            let position = piece(cx, cell).center();
+            cx.simulate_event(gpui::ScrollEvent {
+                position,
+                delta: gpui::ScrollDelta::Pixels(point(px(-80.), px(0.))),
+                ..Default::default()
+            });
+            cx.run_until_parked();
+        }
+        let hidden = piece(cx, cell);
+        let button = cx
+            .debug_bounds("mod-node-2")
+            .unwrap_or_else(|| panic!("no button"));
+        let at = point(hidden.left() + px(12.), hidden.center().y);
+        assert!(button.contains(&at), "{button:?} is not over {hidden:?}");
+        let command = Modifiers {
+            platform: true,
+            ..Modifiers::none()
+        };
+        cx.simulate_click(at, command);
+        cx.run_until_parked();
+        view.update(cx, |host, _| assert!(host.opened.is_empty(), "{order:?}"));
+    }
 }

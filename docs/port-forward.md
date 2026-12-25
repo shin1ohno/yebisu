@@ -47,6 +47,9 @@ iOS and macOS app. The status line then says `Opens in an RDP app such as
 Windows App.`, since iPadOS reports nothing when no app takes the address. yebisu
 draws no desktop itself; that would be the owner's decision.
 
+A page inside yebisu, beside the terminal, is designed but not built
+(`web-view.md`).
+
 The first-choice local port is the remote port, or the remote port + 10000
 below 1024 (80 → 10080). Another app on the iPad holding it moves the forward
 to a port the system chooses. Forwards are not saved: a new process starts

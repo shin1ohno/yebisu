@@ -21,6 +21,8 @@ mod hover;
 mod list;
 #[path = "terminal_links_tests/localhost.rs"]
 mod localhost;
+#[path = "terminal_links_tests/long.rs"]
+mod long;
 #[path = "terminal_links_tests/marked.rs"]
 mod marked;
 #[path = "terminal_links_tests/menu.rs"]

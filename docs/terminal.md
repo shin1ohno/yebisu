@@ -25,6 +25,24 @@ raw and the pinned emulator drops it. Panes of the drawn tab copy; observers,
 hidden hosts and a closed terminal do not. What arrives while the app is in
 the background is dropped on both generations (`terminal_view/copies.rs`).
 
+On Herdr 2, `core/pictures/` reads the Kitty graphics commands of a program
+and `core/pictures/terminal.rs` runs them between the text before and after
+them. Marks in the emulator's grid carry where a picture is, so a picture goes
+when a program overwrites the first cell of all its rows, which kitty itself
+does not do. Not supported and refused: files and shared memory, animation,
+relative placements. The host keeps no pictures: after an attach they are gone.
+Programs that ask get an answer only from an active viewer whose terminal is
+open: never from an observer, a hidden host or the first paint of an attach. A
+program with two active viewers that both read graphics, such as this iPad and
+a terminal on the computer, is answered by both; that is the program's and the
+host's matter. A pane that is only watched shows pictures as well; when the
+computer gives it another size, the host paints it anew and they are gone.
+Settings › Display, Pictures in Herdr 2 terminals, Off attaches tabs opened from
+then on with the pinned client's own terminal, without any of this.
+Text without pictures gives the pinned emulator's screen, history, modes and
+input (`core/pictures/same_tests.rs`). A read stops carrying out commands after
+30 ms and the next goes on, so that one terminal does not hold up the others.
+
 A program's request for the clipboard (OSC 52 `?`) gets no answer unless the user
 sets Settings > Input > Programs read the clipboard to Allow (off by default).
 Then a Herdr 2 pane that is drawn gets the text, at most four times a second; a
