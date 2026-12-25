@@ -59,16 +59,14 @@ pub(crate) struct InboxState {
     /// A close brought another terminal to the front and the person has not
     /// touched anything since: what it shows was not looked at yet.
     unasked: bool,
+    /// What was in front at that close. While it still is, the close came to
+    /// nothing or was about something else, and the person had chosen it.
+    closing: Option<AgentIdentity>,
     /// GPUI's window was active at its last paint or activation change.
     window_active: bool,
 }
 
 impl InboxState {
-    /// `Smoke::note_close` where only the state is at hand.
-    pub(crate) fn unasked_after_close(&mut self) {
-        self.unasked = true;
-    }
-
     /// The compact layout has a drawer of its own.
     pub(crate) fn close_drawer(&mut self) {
         self.drawer = false;
@@ -232,7 +230,7 @@ impl Smoke {
             || self.shell.inbox.drawer
             || self.search_open();
         if !self.shell.inbox.window_active
-            || self.shell.inbox.unasked
+            || self.brought_unasked()
             || !self.notifications.active
             || covered
             || !terminal.open
@@ -287,6 +285,13 @@ impl Smoke {
     /// The person closed something; the next thing in front was not chosen.
     pub(crate) fn note_close(&mut self) {
         self.shell.inbox.unasked = true;
+        self.shell.inbox.closing = self.pane_in_front();
+    }
+
+    /// Whether a close, and not the person, brought up what is in front.
+    fn brought_unasked(&self) -> bool {
+        let state = &self.shell.inbox;
+        state.unasked && (state.closing.is_none() || state.closing != self.pane_in_front())
     }
 
     /// The person touched the window or pressed a key.

@@ -383,6 +383,32 @@ fn only_a_real_close_leaves_what_is_in_front_unread(cx: &mut TestAppContext) {
     });
 }
 
+/// A close that the host refused, or that was lost with the link, leaves the
+/// agent in front that the person had chosen: it is still looked at.
+#[gpui::test]
+fn a_close_that_did_nothing_keeps_the_agent_in_front_seen(cx: &mut TestAppContext) {
+    let (view, _receipts, cx) = peer::terminal(cx);
+    view.update(cx, |this, _| {
+        this.shell.inbox.note_window(true);
+        let seen = this.viewed_agents();
+        assert!(seen.iter().any(|key| key.pane == "w1:p1"));
+        this.run_action(sheprd_commands::Command::ClosePane)
+            .unwrap_or_else(|error| panic!("{error}"));
+        this.confirm_close()
+            .unwrap_or_else(|error| panic!("{error}"));
+        // The host said no: the same pane stays in front.
+        this.terminal.navigating = None;
+        assert_eq!(this.viewed_agents(), seen);
+        // It did close: the next pane was not chosen.
+        let live = &mut this.terminal.live;
+        let snap = live.snapshot.clone().unwrap_or_else(|| panic!("snapshot"));
+        let mut snap = (*snap).clone();
+        snap.focused_pane_id = Some("w2:p2".into());
+        live.snapshot = Some(Arc::new(snap));
+        assert!(this.viewed_agents().is_empty());
+    });
+}
+
 /// Deleting a host leaves none of its tabs open in the Inbox.
 #[gpui::test]
 fn a_deleted_host_leaves_no_open_tab(cx: &mut TestAppContext) {

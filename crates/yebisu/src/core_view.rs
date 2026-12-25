@@ -337,7 +337,7 @@ impl Smoke {
                 this.shell.peek = None;
             }
             if closes && sent.is_ok() {
-                this.shell.inbox.unasked_after_close();
+                this.note_close();
             }
             // A Herdr 2 switch has no navigation to finish; restore now.
             if sent.is_ok() {
