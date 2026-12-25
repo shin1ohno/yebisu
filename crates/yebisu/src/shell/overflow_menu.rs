@@ -216,6 +216,14 @@ fn menu_entries_for_frame(state: &ChromeState, compact: bool) -> Vec<OverflowEnt
             entry(OverflowItem::NewTab, state.connected, NOT_CONNECTED),
         );
     }
+    if compact && state.kind == HerdrKind::Herdr2 {
+        // Compact has no × on a tab either.
+        items.push(entry(
+            OverflowItem::CloseTab,
+            state.connected,
+            NOT_CONNECTED,
+        ));
+    }
     items
 }
 
@@ -330,6 +338,12 @@ impl Smoke {
                     continue;
                 }
             }
+            // Herdr 1's Close pane, while the tab has another one (F26).
+            if !herdr2 && item == OverflowItem::CloseTab && self.herdr1_tab_split() {
+                let entry = entry(OverflowItem::ClosePane, state.connected, NOT_CONNECTED);
+                let label = OverflowItem::ClosePane.label();
+                rows.push(overflow_row(rows.len(), entry, label, None, None, cx));
+            }
             let label = if item == OverflowItem::Detach {
                 DETACH_LABEL
             } else if item == OverflowItem::ZoomPane && current.as_ref().is_some_and(|t| t.zoomed) {
@@ -371,7 +385,7 @@ impl Smoke {
                         .py(px(metric::MENU_PADDING))
                         .flex()
                         .flex_col()
-                        .rounded(px(radius::POPOVER))
+                        .rounded(radius::of(radius::POPOVER))
                         .shadow(vec![shadow::POPOVER.box_shadow()])
                         .bg(rgb(color::RAISED))
                         .text_color(rgb(color::TEXT))
@@ -411,6 +425,19 @@ impl Smoke {
                 )
                 .into_any_element(),
         )
+    }
+
+    /// Whether Herdr 1's focused tab has two panes or more.
+    fn herdr1_tab_split(&self) -> bool {
+        crate::board::snapshot(&self.terminal.live).is_some_and(|shown| {
+            let tab = shown.focused_tab_id.as_ref();
+            shown
+                .panes
+                .iter()
+                .filter(|pane| Some(&pane.tab_id) == tab)
+                .count()
+                > 1
+        })
     }
 
     fn run_overflow_item(

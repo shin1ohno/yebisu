@@ -24,7 +24,7 @@
     const issues = () => {
       const q = $('iq').value.trim().toLowerCase().split(/\s+/).filter(Boolean), s = $('istate').value, a = $('iarea').value
       const hit = is.filter(i => (!s || i.s === s) && (!a || i.a === a) && q.every(w => `#${i.n ?? ''} ${i.t} ${i.r} ${i.x ?? ''}`.toLowerCase().includes(w)))
-      $('itable').innerHTML = hit.slice(0, shown).map(i => `<tr><td><a href="${i.n ? `https://github.com/herdrdev/herdr-app/issues/${i.n}` : esc(i.u)}">${i.n ? '#' + i.n : esc(i.app)}</a> ${esc(i.t)}<span class="sub">${esc(A[i.a] ?? '')}</span></td><td>${i.s === 'undecided' ? '判定中' : i.s === 'na' ? '対象外' : '該当'}</td><td>${esc(i.r)}${i.x ? `<span class="sub">検査: <code>${esc(i.x)}</code></span>` : ''}</td><td>${mark(S[i.s])}</td></tr>`).join('') || '<tr><td colspan="4">一致する課題はありません。</td></tr>'
+      $('itable').innerHTML = hit.slice(0, shown).map(i => `<tr><td><a href="${i.n ? `https://github.com/herdrdev/herdr-app/issues/${i.n}` : esc(i.u)}">${i.n ? '#' + i.n : esc(i.app)}</a> ${esc(i.t)}<span class="sub">${esc(A[i.a] ?? '')}</span></td><td>${i.s === 'undecided' ? '判定中' : i.s === 'na' ? '対象外' : '該当'}</td><td>${esc(i.r)}${i.x ? `<span class="sub">検査: <code>${esc(i.x)}</code></span>` : ''}</td><td>${mark(S[i.s])}${i.d ? '<span class="sub">実機の確認が残る</span>' : ''}</td></tr>`).join('') || '<tr><td colspan="4">一致する課題はありません。</td></tr>'
       $('imore').hidden = hit.length <= shown
     }
     for (const i of ['iq', 'istate', 'iarea']) $(i).addEventListener('input', () => { shown = 40; issues() })

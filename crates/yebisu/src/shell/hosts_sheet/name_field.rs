@@ -160,7 +160,7 @@ impl Render for NameField {
             .track_focus(&self.focus)
             .h(px(super::view::HOST_CONTROL_HEIGHT))
             .px(px(metric::INSET))
-            .rounded(px(radius::CONTROL))
+            .rounded(radius::of(radius::CONTROL))
             .border_1()
             .border_color(rgb(border(self.active(window))))
             .bg(rgb(color::BACKGROUND))

@@ -158,7 +158,7 @@ impl Smoke {
             .flex()
             .flex_col()
             .gap(px(metric::INLINE_GAP))
-            .rounded(px(radius::POPOVER))
+            .rounded(radius::of(radius::POPOVER))
             .bg(rgb(color::RAISED))
             .text_color(rgb(color::TEXT))
             .shadow(vec![shadow::POPOVER.box_shadow()])

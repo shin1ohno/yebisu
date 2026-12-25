@@ -2,11 +2,11 @@
 //! drawn with everything it says and does not use up the main thread's stack.
 use super::{
     draw_tests::Host,
-    fixtures::{Session, callback, dim, publication, with},
+    fixtures::{Session, callback, dim, publication, with, with_list},
     *,
 };
 use gpui::{Modifiers, TestAppContext, VisualTestContext, px, size};
-use yebisu_mod_wire::{Component, Node};
+use yebisu_mod_wire::{Component, ListKind, ListSizes, Node};
 
 /// The deepest view the renderer accepts holds 256 nodes in one line.
 const BOXES: usize = 250;
@@ -121,4 +121,35 @@ fn issue_2154_only_what_lies_too_deep_moves() {
     assert_eq!(drawn[short], [last, own]);
     assert_eq!(drawn[LEVELS - 1], [LEVELS, last, own]);
     assert!(drawn[LEVELS..short].iter().all(Vec::is_empty));
+}
+
+/// A list where the levels end shows its rows and what is in them, each as
+/// high as it is: the heights the manifest fixed are those of other rows.
+#[gpui::test]
+fn issue_2154_a_list_at_the_last_level_shows_what_its_rows_hold(cx: &mut TestAppContext) {
+    use super::depth::LEVELS;
+    // Boxes down to the list, which has two rows of a box with a text in it.
+    let list = LEVELS - 1;
+    let mut nodes = (1..=list)
+        .map(|child| with(Component::VFlex, None, &[child], vec![]))
+        .collect::<Vec<_>>();
+    nodes.push(with(
+        Component::VirtualList,
+        None,
+        &[list + 1, list + 2],
+        vec![],
+    ));
+    for text in [list + 3, list + 4] {
+        nodes.push(with(Component::VFlex, None, &[text], vec![]));
+    }
+    nodes.extend([text("x"), text("y")]);
+    let publish = publication(1, 1, nodes).and_then(|publish| {
+        let heights = ListSizes::Sizes(vec![5., 5.]);
+        with_list(publish, list, ListKind::Virtual, 2, heights)
+    });
+    let scene = publish.and_then(|publish| Session::new()?.adopt(publish));
+    let (_view, cx) = drawn(cx, scene);
+    let (x, y) = (bounds(cx, list + 3), bounds(cx, list + 4));
+    assert_eq!((x.size.height, y.size.height), (px(20.), px(20.)));
+    assert!(y.top() >= x.bottom(), "one below the other");
 }

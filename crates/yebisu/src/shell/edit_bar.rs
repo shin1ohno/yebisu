@@ -114,7 +114,8 @@ pub(crate) fn paused_typing_status(selecting: bool) -> Option<&'static str> {
 /// The full status line, `Selected 7 characters · ⌘C copies · Typing is
 /// paused until you cancel the selection`, cut to `max_columns` characters:
 /// the copy hint goes first, then the count, and what is left ends in `…`.
-pub(crate) fn selection_status_line(selected_chars: usize, max_columns: usize) -> String {
+/// `copy_key` is false while ⌘C goes to the program and copies nothing.
+fn selection_line(selected_chars: usize, max_columns: usize, copy_key: bool) -> String {
     let unit = if selected_chars == 1 {
         "character"
     } else {
@@ -126,7 +127,7 @@ pub(crate) fn selection_status_line(selected_chars: usize, max_columns: usize) -
         format!("{count} · {PAUSED_TYPING_STATUS}"),
         PAUSED_TYPING_STATUS.to_owned(),
     ];
-    for line in &candidates {
+    for line in candidates.iter().skip(usize::from(!copy_key)) {
         if line.chars().count() <= max_columns {
             return line.clone();
         }
@@ -137,6 +138,11 @@ pub(crate) fn selection_status_line(selected_chars: usize, max_columns: usize) -
         cut.push(ELLIPSIS);
     }
     cut
+}
+
+#[cfg(test)]
+pub(crate) fn selection_status_line(selected_chars: usize, max_columns: usize) -> String {
+    selection_line(selected_chars, max_columns, true)
 }
 
 /// Buttons that fit the bar's row and buttons moved to the `…` menu.
@@ -200,7 +206,8 @@ impl Smoke {
             .as_ref()
             .and_then(|selection| selection.text())
             .map_or(0, |text| text.chars().count());
-        Some(selection_status_line(chars, max_columns))
+        let copy_key = !crate::actions::command_priority_masked(&self.terminal, &self.actions);
+        Some(selection_line(chars, max_columns, copy_key))
     }
 
     pub(crate) fn render_edit_bar(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -250,7 +257,7 @@ impl Smoke {
     pub(crate) fn end_selection(&mut self) {
         self.handoff.passive_highlight = false;
         self.handoff.select_mode = false;
-        self.handoff.cancel();
+        self.handoff.yield_to_touch();
         self.terminal.input.detach();
         self.handoff.selection = None;
         if !self.find_handoff.paused {
@@ -265,7 +272,7 @@ fn edit_bar_surface() -> gpui::Stateful<gpui::Div> {
         .debug_selector(|| "edit-bar".into())
         .flex()
         .bg(rgb(color::RAISED))
-        .rounded(px(radius::EDIT_BAR))
+        .rounded(radius::of(radius::EDIT_BAR))
         .shadow(vec![shadow::EDIT_BAR.box_shadow()])
         .font_weight(weight::MEDIUM)
         .overflow_x_scroll()

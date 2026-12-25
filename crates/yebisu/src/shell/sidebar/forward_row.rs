@@ -72,7 +72,7 @@ impl Smoke {
             .pr(px(PADDING_RIGHT))
             .pl(px(PADDING_LEFT))
             .text_points(text::BASE)
-            .line_height(px(LINE_HEIGHT))
+            .line_height(crate::shell::text_size::line(LINE_HEIGHT))
             .child(
                 div()
                     .flex()
@@ -137,7 +137,9 @@ impl Smoke {
             .id("sidebar-forward-menu")
             .w(px(AGENT_MENU_WIDTH))
             .py(px(metric::MENU_PADDING))
-            .rounded(px(crate::shell::style::radius::POPOVER))
+            .rounded(crate::shell::style::radius::of(
+                crate::shell::style::radius::POPOVER,
+            ))
             .bg(rgb(color::RAISED))
             .text_color(rgb(color::TEXT))
             .shadow(vec![crate::shell::style::shadow::POPOVER.box_shadow()])
@@ -244,7 +246,9 @@ impl Smoke {
                 .px(px(metric::INSET))
                 .flex()
                 .items_center()
-                .rounded(px(crate::shell::style::radius::CONTROL))
+                .rounded(crate::shell::style::radius::of(
+                    crate::shell::style::radius::CONTROL,
+                ))
                 .bg(rgb(MENU_BUTTON_FILL))
                 .text_points(text::BASE)
                 .child(label)

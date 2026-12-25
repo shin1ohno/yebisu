@@ -97,7 +97,7 @@ impl Smoke {
         let busy = self.terminal.input.composition.marked.is_some()
             || self.terminal.navigating.is_some()
             || self.shell.panes.resize.is_some()
-            || self.shell.panes.close.is_some()
+            || self.close_question_open()
             || self.find.is_some()
             || self.native_field_open()
             || self.new_space_open();

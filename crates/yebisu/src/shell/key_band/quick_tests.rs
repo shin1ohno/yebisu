@@ -8,7 +8,10 @@ use super::{
 use crate::{handoff_view::touch_selection_fixture::touch, mock_peer};
 use gpui::{Entity, Pixels, Point, TestAppContext, TouchPhase, VisualTestContext, size};
 use sheprd_client::protocol::{ClientKeyCode, ClientMessage, ClientPaneInputEvent};
-use std::{sync::mpsc::Receiver, time::Duration};
+use std::{
+    sync::mpsc::Receiver,
+    time::{Duration, Instant},
+};
 
 type Replies = Receiver<ClientMessage>;
 
@@ -43,12 +46,20 @@ fn sent(
 ) -> Vec<ClientPaneInputEvent> {
     press_row_key(view, cx, "esc");
     let mut events = Vec::new();
+    let deadline = Instant::now() + Duration::from_secs(10);
     loop {
-        let event = received(replies);
-        if event == down(ClientKeyCode::Esc, 0) {
+        // Input that found the connection's queue full waits for the app's
+        // next poll, which nothing else runs here.
+        view.update(cx, |app, cx| app.poll_terminal(cx));
+        match replies.recv_timeout(Duration::from_millis(20)) {
+            Ok(ClientMessage::ClientShellPaneInput { events: more, .. }) => events.extend(more),
+            Ok(_) => {}
+            Err(_) => assert!(Instant::now() < deadline, "no Escape after {events:?}"),
+        }
+        if events.last() == Some(&down(ClientKeyCode::Esc, 0)) {
+            events.pop();
             return events;
         }
-        events.push(event);
     }
 }
 
@@ -181,12 +192,12 @@ fn the_keys_go_while_find_is_open(cx: &mut TestAppContext) {
     view.update(cx, |app, _| install(app, client));
     wait_for_terminal(&view, cx);
     assert!(cx.debug_bounds("shell-status-keys").is_some());
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(5);
     while !view.update(cx, |app, cx| {
         app.poll_terminal(cx);
         crate::find_view::available(&app.terminal)
     }) {
-        assert!(std::time::Instant::now() < deadline, "no Find");
+        assert!(Instant::now() < deadline, "no Find");
         std::thread::sleep(Duration::from_millis(5));
     }
     view.update_in(cx, |app, window, cx| app.open_find(window, cx));

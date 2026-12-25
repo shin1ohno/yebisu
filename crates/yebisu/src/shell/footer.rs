@@ -198,7 +198,7 @@ fn footer_button(item: FooterItem, cx: &mut Context<Smoke>) -> AnyElement {
             .items_center()
             .gap(px(metric::ROW_GAP))
             .px(px(metric::INLINE_GAP))
-            .rounded(px(radius::CONTROL))
+            .rounded(radius::of(radius::CONTROL))
             .h(px(FOOTER_ROW_HEIGHT))
             .child(Icon::Hosts.draw(color::MUTED))
             .child(HOSTS)

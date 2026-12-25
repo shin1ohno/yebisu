@@ -19,6 +19,11 @@ retained through Disconnected and does not reconnect; Disconnected clears the
 surface and shows the reason; Message retains keyboard-report-all and bounded
 OSC52 UTF-8 clipboard writes. All other messages are explicitly ignored.
 Clipboard side effects have a separate eight-item queue, drained exactly once.
+On Herdr 2, `core/clipboard.rs` reads the same writes from the connection's
+output bytes, under the same limits and queue: herdr-core forwards the escape
+raw and the pinned emulator drops it. Panes of the drawn tab copy; observers,
+hidden hosts and a closed terminal do not. What arrives while the app is in
+the background is dropped on both generations (`terminal_view/copies.rs`).
 
 The displayed snapshot and surface must match both boot and projection
 revision. A metadata-only revision waits while the old coherent pair remains

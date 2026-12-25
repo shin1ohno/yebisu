@@ -279,7 +279,7 @@ fn face() -> Div {
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(radius::CONTROL))
+        .rounded(radius::of(radius::CONTROL))
         .bg(rgb(color::RAISED))
         .text_points(text::SECONDARY)
 }

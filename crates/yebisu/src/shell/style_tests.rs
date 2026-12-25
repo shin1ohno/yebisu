@@ -308,3 +308,31 @@ fn root_draws_unsized_text_at_the_canvas_base(cx: &mut gpui::TestAppContext) {
         16. * phi
     );
 }
+
+/// No region is light while the app has only dark colours. The system's own
+/// parts are pinned to match (`UIUserInterfaceStyle`, test_info_plist.py).
+#[test]
+fn issue_84_every_surface_is_dark_and_its_text_is_readable() {
+    use crate::{
+        theme::Theme,
+        theme_picker::{
+            SUPPORTED,
+            legibility::{READABLE, contrast, luminance},
+        },
+    };
+    let hsla = |color: u32| Hsla::from(gpui::rgb(color));
+    let mut regions = vec![
+        (color::BACKGROUND, color::TEXT),
+        (color::SURFACE, color::TEXT),
+        (color::RAISED, color::TEXT),
+    ];
+    regions.extend(SUPPORTED.iter().map(|palette| {
+        let theme = Theme::from_palette(*palette);
+        (theme.background, theme.foreground)
+    }));
+    for (surface, ink) in regions {
+        let (light, ratio) = (luminance(hsla(surface)), contrast(hsla(surface), hsla(ink)));
+        assert!(light < 0.1, "{surface:06x} is light: {light}");
+        assert!(ratio >= READABLE, "{ink:06x} on {surface:06x}: {ratio}");
+    }
+}

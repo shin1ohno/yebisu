@@ -83,6 +83,59 @@ fn return_is_not_pressed_when_it_is_off_or_the_pane_changed() -> Result<()> {
     Ok(())
 }
 
+/// The app comes back from the background and has a new connection to the
+/// pane that the message was written for.
+#[test]
+fn a_message_that_did_not_leave_follows_its_pane_to_a_new_connection() -> Result<()> {
+    let again = Target {
+        generation: 4,
+        ..target()
+    };
+    let mut out = outbox("ls", 0, true)?;
+    assert_eq!(out.step(1_000, None), Step::Wait);
+    out.follow(&again);
+    assert_eq!(out.step(1_033, Some(&again)), Step::Paste("ls".into()));
+    // The Return belongs to the connection that took the paste.
+    assert!(out.report(ID, 1_040, Report::Pasted));
+    let later = Target {
+        generation: 5,
+        ..target()
+    };
+    out.follow(&later);
+    assert_eq!(
+        out.step(1_040 + RETURN_DELAY_MS, Some(&later)),
+        Step::Finish(Sent::ReturnSkipped)
+    );
+    // Photos that go to the host by themselves survive it too.
+    let mut out = outbox("ls", 1, false)?;
+    assert_eq!(out.step(1_000, Some(&target())), Step::Upload);
+    out.follow(&again);
+    assert_eq!(out.step(1_033, Some(&again)), Step::Wait);
+    assert!(out.report(ID, 1_040, Report::Uploaded(vec!["/p.png".into()])));
+    assert_eq!(
+        out.step(1_050, Some(&again)),
+        Step::Paste("ls /p.png".into())
+    );
+    for other in [
+        Target {
+            boot: "boot-b".into(),
+            ..again.clone()
+        },
+        Target {
+            target: "%2".into(),
+            ..again
+        },
+    ] {
+        let mut out = outbox("ls", 0, true)?;
+        out.follow(&other);
+        assert_eq!(
+            out.step(1_000, Some(&other)),
+            Step::Restore(SendFailure::TargetChanged)
+        );
+    }
+    Ok(())
+}
+
 #[test]
 fn nothing_goes_to_another_pane_boot_or_connection() -> Result<()> {
     for other in [

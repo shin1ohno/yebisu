@@ -62,6 +62,9 @@ pub(crate) struct Handoff {
     pub cancellation: Option<ClipboardImageCancellation>,
     pub held: VecDeque<GeneratedInput>,
     pub refused_tail: bool,
+    /// `preparing` is for a message of the compose sheet, which ends by its
+    /// own rules (shell/compose_sheet/send.rs).
+    pub message: bool,
 }
 impl Handoff {
     pub fn sync(&mut self, stamp: Option<Stamp>) {
@@ -101,12 +104,35 @@ impl Handoff {
         }
         self.serial = self.serial.wrapping_add(1);
         self.preparing = false;
+        self.message = false;
         self.refused_tail = false;
         self.held.clear();
+    }
+    /// A tap or a selection takes the terminal: it ends a paste, but not a
+    /// message of the compose sheet and the keys typed behind it.
+    pub fn yield_to_touch(&mut self) {
+        if self.message {
+            self.touch_owner = None;
+            self.hold = None;
+        } else {
+            self.cancel();
+        }
     }
     pub fn hold(&mut self, event: GeneratedInput) -> bool {
         if self.refused_tail {
             return false;
+        }
+        let bytes = |input: &GeneratedInput| match &input.event {
+            ClientPaneInputEvent::TextCommit(text) => text.len(),
+            _ => 0,
+        };
+        let held: usize = self.held.iter().map(bytes).sum();
+        if held > 0 && held + bytes(&event) > TEXT_LIMIT {
+            self.cancel();
+            return false;
+        }
+        if self.held.len() >= EVENT_LIMIT {
+            self.join_held();
         }
         if self.held.len() >= EVENT_LIMIT {
             self.cancel();
@@ -114,6 +140,22 @@ impl Handoff {
         }
         self.held.push_back(event);
         true
+    }
+
+    /// Makes one event of each run of typed letters for one place. A full
+    /// queue behind a slow paste is nearly always such a run.
+    fn join_held(&mut self) {
+        let mut joined: VecDeque<GeneratedInput> = VecDeque::new();
+        for next in self.held.drain(..) {
+            let taken = joined.back_mut().is_some_and(|last| {
+                last.destination == next.destination
+                    && crate::link::join_typed(&mut last.event, &next.event)
+            });
+            if !taken {
+                joined.push_back(next);
+            }
+        }
+        self.held = joined;
     }
 }
 

@@ -137,6 +137,44 @@ pub(super) fn clearance(insets: &Insets) -> ControlsClearance {
     }
 }
 
+/// What a sidebar on the right keeps clear besides [`ControlsClearance`]: the
+/// two rows have changed sides, so each meets the other's obstacle.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct RightSidebar {
+    /// Padding before the tab row's first item.
+    pub tab_row_leading: f32,
+    /// Padding after the full sidebar's header content.
+    pub header_trailing: f32,
+}
+
+/// `clearance` for a sidebar on the right: the tab row is under the window's
+/// left corner and the sidebar's header under its right one.
+pub(super) fn right_clearance(insets: &Insets) -> (ControlsClearance, RightSidebar) {
+    let left = insets.window_controls.left.max(0.0);
+    let right = insets.window_controls.right.max(0.0);
+    let icons = insets.status_icons.max(0.0);
+    let (tab_row_leading, header_trailing) = if left - right > CONTROLS_MIN_EXCESS {
+        (left, icons)
+    } else if right - left > CONTROLS_MIN_EXCESS {
+        (icons, right)
+    } else {
+        (0.0, 0.0)
+    };
+    let controls = ControlsClearance {
+        rail_top: if header_trailing > 0.0 {
+            SIDEBAR_HEADER_HEIGHT
+        } else {
+            0.0
+        },
+        ..ControlsClearance::default()
+    };
+    let sides = RightSidebar {
+        tab_row_leading,
+        header_trailing,
+    };
+    (controls, sides)
+}
+
 /// The width the status bar's icons take at the top-right of a window that
 /// reaches the screen's top edge, in points, with a gap before the tab row's
 /// last button: 113 pt measured in the owner's external-display screenshot

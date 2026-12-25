@@ -4,6 +4,8 @@ use super::*;
 use fixture::*;
 use gpui::{EntityInputHandler, TestAppContext, TextInputConfiguration, point, px, size};
 
+#[path = "compose_sheet_tests/edges.rs"]
+mod edges;
 #[path = "compose_sheet_tests/field.rs"]
 mod field;
 #[path = "compose_sheet_tests/fixture.rs"]
@@ -12,8 +14,12 @@ mod fixture;
 mod media;
 #[path = "compose_sheet_tests/photos.rs"]
 mod photos;
+#[path = "compose_sheet_tests/room.rs"]
+mod room;
 #[path = "compose_sheet_tests/send.rs"]
 mod send;
+#[path = "compose_sheet_tests/under_way.rs"]
+mod under_way;
 
 #[gpui::test]
 fn one_tap_opens_and_one_tap_sends_a_paste_and_return(cx: &mut TestAppContext) {
@@ -160,6 +166,9 @@ fn a_tap_while_the_pane_changes_opens_the_sheet_for_the_new_pane(cx: &mut TestAp
     until(&view, cx, |this| this.compose_open());
     // An old tap opens nothing.
     cx.simulate_keystrokes("cmd-e");
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(400));
+    cx.run_until_parked();
     view.update(cx, |this, _| this.shell.compose.wanted = Some(0));
     cx.executor()
         .advance_clock(std::time::Duration::from_secs(4));

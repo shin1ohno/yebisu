@@ -108,6 +108,15 @@ impl PortField {
             (false, "enter") => cx.emit(PortEvent::Submit),
             (false, "escape") => cx.emit(PortEvent::Close),
             (true, "a") => self.input.selected = 0..self.input.text.len(),
+            (true, "c" | "x") if !range.is_empty() => {
+                // Digits are one byte and one UTF-16 unit each.
+                let digits = self.input.text[range.clone()].to_owned();
+                cx.write_to_clipboard(ClipboardItem::new_string(digits));
+                if key == "x" {
+                    self.edit(Some(range), "", window, cx);
+                }
+            }
+            (true, "c" | "x") => {}
             (true, "v") => {
                 if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
                     self.edit(None, text.trim(), window, cx);
@@ -216,7 +225,7 @@ impl Render for PortField {
             .w(px(WIDTH))
             .h(px(HEIGHT))
             .px(px(metric::INSET))
-            .rounded(px(radius::CONTROL))
+            .rounded(radius::of(radius::CONTROL))
             .border_1()
             .border_color(rgb(border))
             .bg(rgb(color::BACKGROUND))

@@ -24,6 +24,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "input_hold_tests/w0i1_long_typing.rs"]
+mod w0i1_long_typing;
+
 const OTHER_BOOT: &str = "sh1-420-other-boot";
 
 /// The private Herdr 1 peer's receipts and the app's observation records.

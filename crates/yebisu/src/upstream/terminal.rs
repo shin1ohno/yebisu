@@ -118,9 +118,20 @@ fn is_default(value: u32) -> bool {
     }
 }
 
+/// The bright variant of one of the first eight colours; others stay.
+fn brightened(value: u32) -> u32 {
+    match (value >> 24, value & 255) {
+        (0, 1..=8) | (1, 0..=7) => value + 8,
+        _ => value,
+    }
+}
+
 pub fn cell_colors(cell: &CellData, theme: &Theme) -> (u32, u32) {
     let mut fg = match theme.bold {
         Some(bold) if cell.modifier & BOLD != 0 && is_default(cell.fg) => bold,
+        _ if theme.bold_is_bright && cell.modifier & BOLD != 0 => {
+            color(brightened(cell.fg), theme.foreground, theme)
+        }
         _ => color(cell.fg, theme.foreground, theme),
     };
     let mut bg = color(cell.bg, theme.background, theme);

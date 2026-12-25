@@ -39,6 +39,20 @@ impl Upload {
 }
 
 impl Render {
+    /// Whether the terminal in front is still the one of the paste. A sheet
+    /// that opens starts a new input epoch, so that nothing typed before it
+    /// arrives late. A message was sent on purpose and goes on.
+    fn takes(&self, now: &Destination, then: &Destination) -> bool {
+        match self {
+            Self::Path => now == then,
+            Self::Message(_) => {
+                now.generation == then.generation
+                    && now.boot == then.boot
+                    && now.target == then.target
+            }
+        }
+    }
+
     fn text(&self, paths: &[String]) -> Result<String, PasteError> {
         let unsafe_path = || {
             PasteError::new(
@@ -195,7 +209,9 @@ impl Uploads {
                 }
                 let paths: Vec<String> = puts.into_iter().map(|put| put.path).collect();
                 let text = pending.render.text(&paths)?;
-                if stopped || current != Some(&pending.destination) || address != pending.address {
+                let here =
+                    current.is_some_and(|now| pending.render.takes(now, &pending.destination));
+                if stopped || !here || address != pending.address {
                     return Err(PasteError::changed("Paste cancelled: target changed"));
                 }
                 #[cfg(test)]

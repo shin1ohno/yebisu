@@ -1,5 +1,6 @@
 //! R4: the frame draws the adopted scene at L0's M2 rectangle, adopts off
-//! the UI thread, and routes a tap there back as an event target.
+//! the UI thread, and routes a tap there back as an event target. What a
+//! refusal, a lock and the terminal beside it do is in `mod_dock_tests/`.
 use crate::{
     app::Smoke,
     layout::{M2_RANGE, ModSlot, Rect},
@@ -7,15 +8,52 @@ use crate::{
     mod_view::{EventKind, Fixture},
 };
 use gpui::{Bounds, Entity, Modifiers, Pixels, TestAppContext, VisualTestContext, point, px, size};
+use sheprd_client::{Client, protocol::ClientMessage};
+use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
+
+#[path = "mod_dock_tests/input.rs"]
+mod input;
+#[path = "mod_dock_tests/refusal.rs"]
+mod refusal;
 
 /// A Herdr 1 terminal on the private peer, drawn in the frame at 1376x1032.
 fn terminal(cx: &mut TestAppContext) -> (Entity<Smoke>, &mut VisualTestContext) {
-    let (client, _receipts) = mock_peer::connect_quiet().unwrap_or_else(|e| panic!("peer: {e}"));
+    let peer = mock_peer::connect_quiet();
+    let (view, _receipts, cx) = terminal_on(peer, cx);
+    (view, cx)
+}
+
+/// The same on a peer that answers sizes, with what it receives.
+fn recorded_terminal(
+    cx: &mut TestAppContext,
+) -> (
+    Entity<Smoke>,
+    Receiver<ClientMessage>,
+    &mut VisualTestContext,
+) {
+    terminal_on(mock_peer::connect_recorded(1), cx)
+}
+
+fn terminal_on(
+    peer: crate::Result<(Client, Receiver<ClientMessage>)>,
+    cx: &mut TestAppContext,
+) -> (
+    Entity<Smoke>,
+    Receiver<ClientMessage>,
+    &mut VisualTestContext,
+) {
+    let (client, receipts) = peer.unwrap_or_else(|e| panic!("peer: {e}"));
     let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
     cx.simulate_resize(size(px(1376.), px(1032.)));
+    view.update(cx, |this, _| this.select_host("mod-dock"));
+    connect(&view, client, cx);
+    (view, receipts, cx)
+}
+
+/// Installs `client` as the terminal's link and waits for its first frame.
+fn connect(view: &Entity<Smoke>, client: Client, cx: &mut VisualTestContext) {
     view.update(cx, |this, _| {
-        this.select_host("mod-dock");
         let generation = this.terminal.link.reset();
         this.terminal.link.install(generation, Ok(client));
         this.terminal.open = true;
@@ -32,7 +70,6 @@ fn terminal(cx: &mut TestAppContext) -> (Entity<Smoke>, &mut VisualTestContext) 
         std::thread::sleep(Duration::from_millis(5));
     }
     cx.run_until_parked();
-    (view, cx)
 }
 
 fn redraw(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
@@ -92,24 +129,6 @@ fn r4_a_fixture_is_adopted_off_the_ui_thread_and_requests_m2(cx: &mut TestAppCon
     assert!(drawn);
     redraw(&view, cx);
     assert!(cx.debug_bounds("mod-node-2").is_some());
-}
-
-#[gpui::test]
-fn r4_a_refused_fixture_leaves_m2_empty(cx: &mut TestAppContext) {
-    let (view, cx) = terminal(cx);
-    view.update(cx, |this, cx| this.load_mod_fixture("missing".into(), cx));
-    cx.run_until_parked();
-    redraw(&view, cx);
-    let (region, error) = view.update(cx, |this, _| {
-        (
-            this.shell.fit.mod_regions.m2,
-            this.shell.mod_view.error.clone(),
-        )
-    });
-    assert_eq!(region, ModSlot::Empty);
-    assert!(error.is_some());
-    assert_eq!(m2(&view, cx), None);
-    assert!(cx.debug_bounds("shell-mod-dock").is_none());
 }
 
 #[gpui::test]

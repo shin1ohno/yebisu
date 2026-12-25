@@ -84,6 +84,8 @@ impl Actions {
             .labels(terminal, self.use_server_keybindings, command)
     }
 
+    /// The key to show beside `command`, or `None` when no key runs it: no
+    /// Herdr binding, or a ⌘ key that terminal priority gives to the program.
     pub(crate) fn first_shortcut(
         &self,
         terminal: &TerminalView,
@@ -95,7 +97,7 @@ impl Actions {
                 .into_iter()
                 .next()
         } else {
-            Some(ipad.into())
+            (!command_priority_masked(terminal, self)).then(|| ipad.into())
         }
     }
 }
@@ -579,6 +581,12 @@ impl Smoke {
             // `run_command` runs these.
             Command::IncreaseFontSize | Command::DecreaseFontSize | Command::ResetFontSize => {
                 return Err(crate::Error::PaletteUiContext);
+            }
+            // Asks first (`close_ask.rs`); the answer sends it.
+            Command::CloseTab | Command::ClosePane => {
+                if let Some(asked) = self.ask_close_command(command) {
+                    return asked;
+                }
             }
             Command::ResizeMode if self.terminal.core_mode => {
                 self.toggle_resize_mode();

@@ -82,6 +82,7 @@ pub(super) fn run(
     let (stop, input_epoch, column, writes_ready) = controls;
     let _disconnect = super::paste::Disconnect(backend.clone());
     let mut uploads = super::paste::Uploads::default();
+    let copies = super::clipboard::of(&backend);
     let storage = store::LOCK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -594,10 +595,14 @@ pub(super) fn run(
                 | Command::Orientation
                 | Command::ResizePane(_)
                 | Command::MoveDivider { .. }
-                | Command::ClosePane(_) => {
+                | Command::ClosePane(_)
+                | Command::CloseTerminal(_) => {
                     // Whoever lays the tab out here works here, so it takes the
                     // size. Zoom only changes what this iPad draws.
-                    if !matches!(command.command, Command::ToggleZoom | Command::ClosePane(_)) {
+                    if !matches!(
+                        command.command,
+                        Command::ToggleZoom | Command::ClosePane(_) | Command::CloseTerminal(_)
+                    ) {
                         let room = (size, column.latest());
                         keep::take(&backend, &mut workspace, &mut active, room)?;
                     }
@@ -620,7 +625,10 @@ pub(super) fn run(
                         Command::MoveDivider { path, index, at } => {
                             panes.drag(&mut workspace, (&path, index, at))
                         }
-                        Command::ClosePane(address) => {
+                        Command::CloseTerminal(address) if !panes::drawn(&workspace, &address) => {
+                            panes.close_elsewhere(&mut workspace, &address)
+                        }
+                        Command::ClosePane(address) | Command::CloseTerminal(address) => {
                             match panes.close(&mut workspace, &mut active, &address)? {
                                 Some(done) => done,
                                 // The last pane: Close Tab.
@@ -703,6 +711,8 @@ pub(super) fn run(
             if !qa_drained {
                 changed |= poll::drain(&mut active, &mut pass, &mut epoch)?;
             }
+            // Before a pane whose program just ended leaves the tab.
+            copies.deliver(&saved.ids, inbox);
         }
         #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
         if let Some(qa) = &qa
@@ -820,6 +830,8 @@ pub(super) fn run(
                     publish_sessions(session_list, epoch, &sessions);
                     published_epoch = Some(epoch);
                 }
+                // Not yet taken: the newer view keeps them.
+                live.clipboard = std::mem::take(&mut inbox.clipboard);
                 *inbox = live;
             }
         } else if let Some(error) = command_error

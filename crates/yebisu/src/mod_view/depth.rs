@@ -38,6 +38,15 @@ pub(super) fn flatten(nodes: &mut [SceneNode], root: usize) {
         })
         .collect::<Vec<_>>();
     for (node, children) in nodes.iter_mut().zip(children) {
+        if children == node.children {
+            continue;
+        }
+        if children.is_empty() {
+            // Its rows are drawn beside it: no empty list is left there.
+            node.list = None;
+        } else if let Some(list) = &mut node.list {
+            list.forget_heights();
+        }
         node.children = children;
     }
 }
@@ -58,8 +67,10 @@ fn levels(nodes: &[SceneNode], root: usize) -> Vec<usize> {
         .collect::<Vec<_>>();
     while let Some(index) = ready.pop() {
         // A node that is not in the view gives its children no level.
+        // A list puts each row in a box of its own.
+        let step = 1 + usize::from(nodes[index].list.is_some());
         let next = if index == root || levels[index] > 0 {
-            levels[index] + 1
+            levels[index] + step
         } else {
             0
         };

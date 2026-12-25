@@ -10,11 +10,11 @@ use crate::{
     layout::{M2_RANGE, ModSlot, Rect},
     mod_view::{self, Fixture},
 };
-use gpui::{AnyElement, Context, div, prelude::*, px};
+use gpui::{AnyElement, Context, HitboxBehavior, canvas, div, prelude::*, px};
 use std::rc::Rc;
 
 /// QA: the fixture publication a running app draws in M2 (`counter`,
-/// `status`, `form`, `nested`). There is no line to a runner yet.
+/// `status`, `form`, `nested`, `list`). There is no line to a runner yet.
 pub(crate) const FIXTURE_ENV: &str = "YEBISU_MOD_FIXTURE";
 
 impl Smoke {
@@ -45,26 +45,25 @@ impl Smoke {
         .detach();
     }
 
-    /// The latest scene replaces the previous one. While a scene is drawn the
-    /// region asks for M2 at its default width; a refusal leaves it empty.
+    /// The latest scene replaces the previous one; a refusal keeps it under
+    /// one line that says why. Either way the region asks for M2 at its
+    /// default width, so a mod that fails does not vanish.
     pub(crate) fn install_mod_scene(&mut self, result: mod_view::Result<mod_view::Scene>) {
-        let drawn = result.is_ok();
         self.shell.mod_view.install(result);
-        self.shell.fit.mod_regions.m2 = if drawn {
-            ModSlot::Wants(M2_RANGE.default)
-        } else {
-            ModSlot::Empty
-        };
+        self.shell.fit.mod_regions.m2 = ModSlot::Wants(M2_RANGE.default);
     }
 
-    /// The scene at `rect` (L0's M2), or `None` without a region or scene.
+    /// The scene or its notice at `rect` (L0's M2), or `None` without a region
+    /// or before a first publication.
     pub(crate) fn render_mod_dock(
         &mut self,
         rect: Option<Rect>,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let rect = rect?;
-        let scene = self.shell.mod_view.scene.clone()?;
+        if self.shell.mod_view.scene.is_none() && self.shell.mod_view.error.is_none() {
+            return None;
+        }
         let faded = self.shell.fit.disconnect.fade(self.fit_now()) != DisconnectFade::Visible;
         self.shell.mod_view.faded = faded;
         let focus = self
@@ -82,6 +81,7 @@ impl Smoke {
             })
             .ok();
         });
+        let front_layers = self.front_layers.clone();
         Some(
             div()
                 .id("shell-mod-dock")
@@ -91,7 +91,19 @@ impl Smoke {
                 .top(px(rect.y))
                 .w(px(rect.width))
                 .h(px(rect.height))
-                .child(mod_view::slot(&scene, faded, &focus, route))
+                // The terminal still lies under the region: a press, a
+                // touch or a scroll here is the mod's alone.
+                .child(
+                    canvas(
+                        move |bounds, window, _| {
+                            front_layers.push(window.insert_hitbox(bounds, HitboxBehavior::Normal));
+                        },
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .size_full(),
+                )
+                .child(mod_view::slot(&self.shell.mod_view, &focus, route))
                 .into_any_element(),
         )
     }

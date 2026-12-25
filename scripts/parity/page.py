@@ -35,6 +35,12 @@ def state(item):
     return "untested" if item.get("base") == "handled-untested" else "open"
 
 
+def needs_device(item):
+    """Whether the item's own test specification also asks for a check on a real iPad."""
+    spec = item.get("spec", "").lower()
+    return item.get("level") == "device" or "device check" in spec or "device step" in spec or "real ipad" in spec
+
+
 def rows(issues, reviews):
     """One small record for each issue and review, in Japanese where there is a text."""
     out = []
@@ -46,6 +52,8 @@ def rows(issues, reviews):
         else:
             row["app"] = f"{item['app']} のレビュー"
             row["u"] = f"https://apps.apple.com/{item['store']}/app/id{STORE_IDS[item['app']]}?see-all=reviews"
+        if row["s"] in ("fixed", "tested") and needs_device(item):
+            row["d"] = 1
         if item.get("tests"):
             row["x"] = ", ".join(test.rsplit("::", 1)[-1] for test in item["tests"][:3])
         out.append(row)

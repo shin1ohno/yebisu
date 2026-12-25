@@ -33,6 +33,7 @@ pub(super) fn load(root: &Path) -> Result<Values> {
         notifications: crate::notifications::Policy::decode(value.get("notifications"))?,
         theme: crate::theme_picker::read_local(&value)
             .map_err(|_| Error::Settings("unsupported local theme".into()))?,
+        host_theme: crate::theme_picker::ghostty::read_local(&value),
         font: super::font::TerminalFont::from_json(&value)?,
         compact: boolean("compact")?,
         terminal_priority: boolean("terminal_priority")?,
@@ -41,6 +42,7 @@ pub(super) fn load(root: &Path) -> Result<Values> {
         copy_on_select: optional_boolean("copy_on_select", false)?,
         agent_groups: super::agent_groups::load(&value),
         text_scale: super::text_scale::load(&value),
+        look: super::look::load(root, &value),
         ..Values::default()
     };
     super::input_options::load(&value, &mut values);
@@ -49,6 +51,7 @@ pub(super) fn load(root: &Path) -> Result<Values> {
 
 pub(super) fn save(root: &Path, values: &Values) -> Result<()> {
     values.font.validate()?;
+    super::theme_file::save(root, values.look.imported.as_deref())?;
     let mut document = match fs::File::open(root.join("yebisu-settings.json")) {
         Ok(file) => {
             let mut bytes = Vec::new();
@@ -77,6 +80,9 @@ pub(super) fn save(root: &Path, values: &Values) -> Result<()> {
         super::input_options::save(document, values);
         super::agent_groups::save(document, values.agent_groups);
         super::text_scale::save(document, values.text_scale);
+        values.font.save(document);
+        super::look::save(document, &values.look);
+        crate::theme_picker::ghostty::patch_local(document, &values.host_theme);
     }
     let bytes = serde_json::to_vec(&document)
         .map_err(|_| Error::Settings("invalid local settings".into()))?;

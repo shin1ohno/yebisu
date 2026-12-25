@@ -4,10 +4,12 @@ pub(crate) mod font;
 pub(crate) mod input_options;
 pub(crate) mod key_ops;
 pub(crate) mod key_rows;
+pub(crate) mod look;
 pub(crate) mod sidebar_density;
 pub(crate) mod sidebar_view;
 mod store;
 mod text_scale;
+mod theme_file;
 mod worker;
 
 use crate::Result;
@@ -22,6 +24,7 @@ use worker::{Completion, Request};
 pub(crate) struct Values {
     pub notifications: crate::notifications::Policy,
     pub theme: crate::theme_picker::Palette,
+    pub host_theme: crate::theme_picker::ghostty::HostTheme,
     pub font: font::TerminalFont,
     pub compact: bool,
     pub terminal_priority: bool,
@@ -41,7 +44,10 @@ pub(crate) struct Values {
     pub sidebar_view: sidebar_view::SidebarView,
     pub agent_groups: agent_groups::AgentGroups,
     pub hosts_folded: bool,
+    /// Settings › Sidebar: closing a plain idle shell asks first (F25).
+    pub ask_idle_shell: bool,
     pub text_scale: crate::text_scale::TextScale,
+    pub look: look::Look,
 }
 
 impl Default for Values {
@@ -50,6 +56,7 @@ impl Default for Values {
             notifications: Default::default(),
             font: font::TerminalFont::default(),
             theme: crate::theme_picker::Palette::default(),
+            host_theme: Default::default(),
             compact: false,
             terminal_priority: false,
             board_hidden: false,
@@ -65,7 +72,9 @@ impl Default for Values {
             sidebar_view: sidebar_view::SidebarView::default(),
             agent_groups: Default::default(),
             hosts_folded: false,
+            ask_idle_shell: true,
             text_scale: Default::default(),
+            look: Default::default(),
         }
     }
 }
@@ -75,8 +84,8 @@ impl Default for Values {
 struct Edited {
     notifications: crate::notifications::Edits,
     theme: bool,
-    font_size: bool,
-    font_family: bool,
+    host_theme: bool,
+    font: font::Edits,
     compact: bool,
     terminal_priority: bool,
     board_hidden: bool,
@@ -84,6 +93,7 @@ struct Edited {
     copy_on_select: bool,
     agent_groups: bool,
     text_scale: bool,
+    look: look::Edits,
     // One flag per input_options::FIELDS entry, in that order.
     choices: [bool; input_options::FIELDS.len()],
 }
@@ -91,9 +101,10 @@ struct Edited {
 enum EditIntent {
     Snapshot,
     Density,
-    FontFamily,
+    Font(font::Key),
     SidebarDensity,
     TextScale,
+    Look(look::Key),
 }
 
 /// What the settings sheet shows next to its title.
@@ -164,6 +175,7 @@ impl SettingsHost {
         }
         let mut values = self.draft.clone();
         values.theme = palette;
+        values.host_theme.selected = false;
         self.edit(values);
     }
 
@@ -177,9 +189,9 @@ impl SettingsHost {
         self.edit_values(values, EditIntent::Density);
     }
 
-    // Selecting the displayed default before Loaded still overrides the disk family.
-    pub(crate) fn edit_font_family(&mut self, values: Values) {
-        self.edit_values(values, EditIntent::FontFamily);
+    // Selecting the displayed default before Loaded still overrides the disk value.
+    pub(crate) fn edit_font(&mut self, values: Values, key: font::Key) {
+        self.edit_values(values, EditIntent::Font(key));
     }
 
     // Even the displayed Dense default is explicit when picked before loading.
@@ -192,6 +204,11 @@ impl SettingsHost {
         self.edit_values(values, EditIntent::TextScale);
     }
 
+    // The same for how the app looks: the value shown can be the choice.
+    pub(crate) fn edit_look(&mut self, values: Values, key: look::Key) {
+        self.edit_values(values, EditIntent::Look(key));
+    }
+
     fn edit_values(&mut self, values: Values, intent: EditIntent) {
         if let Err(error) = values.font.validate() {
             self.error = Some(error.to_string());
@@ -202,10 +219,11 @@ impl SettingsHost {
             match intent {
                 EditIntent::Density => {
                     self.edited_before_load.compact = true;
-                    self.edited_before_load.font_size = true;
+                    self.edited_before_load.font.mark(font::Key::Size);
                 }
-                EditIntent::FontFamily => self.edited_before_load.font_family = true,
+                EditIntent::Font(key) => self.edited_before_load.font.mark(key),
                 EditIntent::TextScale => self.edited_before_load.text_scale = true,
+                EditIntent::Look(key) => self.edited_before_load.look.choose(key),
                 EditIntent::Snapshot | EditIntent::SidebarDensity => {}
             }
         }
@@ -215,8 +233,10 @@ impl SettingsHost {
                     .notifications
                     .track(&self.draft.notifications, &values.notifications);
                 self.edited_before_load.theme |= self.draft.theme != values.theme;
-                self.edited_before_load.font_size |= self.draft.font.size != values.font.size;
-                self.edited_before_load.font_family |= self.draft.font.family != values.font.family;
+                self.edited_before_load.host_theme |= self.draft.host_theme != values.host_theme;
+                self.edited_before_load
+                    .font
+                    .track(&self.draft.font, &values.font);
                 self.edited_before_load.compact |= self.draft.compact != values.compact;
                 self.edited_before_load.terminal_priority |=
                     self.draft.terminal_priority != values.terminal_priority;
@@ -224,6 +244,8 @@ impl SettingsHost {
                     self.draft.board_hidden != values.board_hidden;
             }
             if !self.loaded {
+                let look = &mut self.edited_before_load.look;
+                look.track(&self.draft.look, &values.look);
                 self.edited_before_load.drag_select |= self.draft.drag_select != values.drag_select;
                 self.edited_before_load.agent_groups |=
                     self.draft.agent_groups != values.agent_groups;
@@ -269,15 +291,18 @@ impl SettingsHost {
                             self.edited_before_load
                                 .notifications
                                 .merge(&mut self.draft.notifications, values.notifications);
+                            if !self.edited_before_load.host_theme {
+                                self.draft.host_theme = values.host_theme;
+                                // A built-in choice made meanwhile wins, and
+                                // the stored palette stays one tap away.
+                                self.draft.host_theme.selected &= !self.edited_before_load.theme;
+                            }
                             if !self.edited_before_load.theme {
                                 self.draft.theme = values.theme;
                             }
-                            if !self.edited_before_load.font_size {
-                                self.draft.font.size = values.font.size;
-                            }
-                            if !self.edited_before_load.font_family {
-                                self.draft.font.family = values.font.family;
-                            }
+                            self.edited_before_load
+                                .font
+                                .merge(&mut self.draft.font, &values.font);
                             if !self.edited_before_load.compact {
                                 self.draft.compact = values.compact;
                             }
@@ -299,6 +324,8 @@ impl SettingsHost {
                             if !self.edited_before_load.text_scale {
                                 self.draft.text_scale = values.text_scale;
                             }
+                            let look = &self.edited_before_load.look;
+                            look.merge(&mut self.draft.look, &values.look);
                             applied = true;
                         }
                         Err(error) => {
@@ -450,7 +477,13 @@ mod font_tests;
 mod family_tests;
 
 #[cfg(test)]
+mod face_tests;
+
+#[cfg(test)]
 mod notification_tests;
 
 #[cfg(test)]
 mod theme_tests;
+
+#[cfg(test)]
+mod size_tests;
