@@ -353,6 +353,11 @@ fn unavailable_shortcut_adapter_consumes_press_repeat_release_without_wire(
                     .clear();
                 this.input_key_down(&key(false), window, cx);
                 this.input_key_down(&key(true), window, cx);
+            })
+        });
+        crate::input_port::tests::support::repeat_counts(cx);
+        cx.update(|window, cx| {
+            view.update(cx, |this, cx| {
                 this.input_key_up(
                     &KeyUpEvent {
                         keystroke: key(false).keystroke,

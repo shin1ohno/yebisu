@@ -553,6 +553,15 @@ fn t7_inactive_scene(cx: &mut TestAppContext) {
     assert_eq!(cx.opened_url(), None);
 }
 
+/// The search is asked for and waits for a busy reader.
+#[gpui::test]
+fn t7_find(cx: &mut TestAppContext) {
+    revoked_by(cx, "find", |this, _| {
+        this.find_open_retry = Some(this.find_open_target());
+        assert!(this.find_asked());
+    });
+}
+
 #[gpui::test]
 fn t7_sheet(cx: &mut TestAppContext) {
     revoked_by(cx, "sheet", |this, _| this.settings_modal = true);

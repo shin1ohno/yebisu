@@ -27,11 +27,11 @@ use std::{
     sync::{Arc, PoisonError, mpsc::Receiver},
     time::{Duration, Instant},
 };
-use yebisu_input::{Answer, Effect, FieldEvent, FieldId, Item, Mods, Quiet, Stroke};
+use yebisu_input::{Answer, Effect, FieldEvent, FieldId, Item, Mods, Stroke};
 use yebisu_input_lab::{
     app::{App, Link, Name, Surface, Term},
     fresh::Fresh,
-    machine::{Did, Machine, Out},
+    machine::{Did, Machine, Out, Quiet},
     sim::{Event, Sim},
     step::{Key, Step},
     uikit::Timing,
@@ -245,6 +245,12 @@ impl Driver {
             let open = self.update(|this, _, _| Self::real(this, surface));
             assert_eq!(open, wanted, "{surface:?}");
         }
+        let held = app.is_held(Surface::Hosts);
+        self.update(|this, window, cx| {
+            // A sheet gets its cursor before a job can run in it.
+            this.sync_input(Some(window), cx);
+            this.setup.busy = held;
+        });
         let mut live = self.shown.clone();
         match app.link {
             Link::Down => live.apply(ClientEvent::Disconnected {
@@ -411,6 +417,14 @@ impl Machine for Window {
                     .dispatch_event(PlatformInput::KeyDown(event), cx)
                     .propagate
             });
+            if repeat {
+                // It counts a frame later.
+                driver
+                    .cx
+                    .executor()
+                    .advance_clock(Duration::from_millis(16));
+                driver.cx.run_until_parked();
+            }
             let answer = if passed { Answer::Pass } else { Answer::Taken };
             (answer, driver.outs())
         })
@@ -426,14 +440,39 @@ impl Machine for Window {
             driver.outs()
         })
     }
-    fn control_down(&mut self) {
-        with(|driver| {
-            driver.cx.simulate_modifiers_change(Modifiers::control());
-            driver.cx.simulate_modifiers_change(Modifiers::none());
-        });
-    }
     fn drains(&mut self) -> bool {
         with(|driver| driver.update(|this, _, _| this.input_port.core.drains()))
+    }
+    fn tells(&mut self) -> bool {
+        with(|driver| driver.update(|this, _, _| this.input_port.core.tells()))
+    }
+    /// As herdr-uikit asks: the press is in its ledger already.
+    fn holds_press(&self, _: &App) -> bool {
+        with(|driver| {
+            driver.update(|this, window, cx| {
+                let before = this.input_port.view;
+                if let Some(view) = &mut this.input_port.view {
+                    view.keyed += 1;
+                }
+                let marked = this.marked_text_range(window, cx).is_some();
+                this.input_port.view = before;
+                marked
+            })
+        })
+    }
+    fn fill(&mut self, _: &App, of: Surface, field: u8, text: &str, selected: bool) -> bool {
+        let Some(id) = field_id(of, field) else {
+            return false;
+        };
+        with(|driver| {
+            driver.update(|this, _, cx| {
+                this.set_field_text(id, text, cx);
+                if selected {
+                    this.select_in_field(id, 0..usize::MAX, cx);
+                }
+            });
+        });
+        true
     }
     fn ime_press(&mut self, _: &App, alt: bool) -> (bool, Vec<Out>) {
         with(|driver| {
@@ -441,8 +480,20 @@ impl Machine for Window {
                 alt,
                 ..Modifiers::none()
             };
+            // Option is a key in herdr-uikit's ledger, and none in the lab.
+            let option = usize::from(alt);
             driver.cx.simulate_modifiers_change(held);
-            let first = driver.update(|this, window, cx| this.input_ime_press(window, cx));
+            let first = driver.update(|this, window, cx| {
+                if let Some(view) = &mut this.input_port.view {
+                    view.keyed += option;
+                }
+                let first = this.input_ime_press(window, cx);
+                if let Some(view) = &mut this.input_port.view {
+                    view.keyed -= option;
+                }
+                first
+            });
+            driver.cx.simulate_modifiers_change(Modifiers::none());
             (first, driver.outs())
         })
     }
@@ -517,9 +568,9 @@ impl Machine for Window {
             driver.outs()
         })
     }
-    fn quiet(&mut self, _: &App, did: Quiet) -> Vec<Out> {
+    fn quiet(&mut self, _: &App, _: Quiet) -> Vec<Out> {
         with(|driver| {
-            driver.update(|this, window, cx| this.input_quiet(did, window, cx));
+            driver.update(|this, window, cx| this.input_quiet(window, cx));
             driver.outs()
         })
     }
@@ -642,6 +693,16 @@ fn play(
         order.push(step);
         with(|driver| driver.last.clear());
         let (mut ours, mut theirs) = (sim.apply(step), lab.apply(step));
+        // The lab's settings have a field. The window's have none, and a key
+        // that nobody waits for there is not worth a notice.
+        let notice = Event::Refused("input_refused_no_cursor");
+        let settings = sim
+            .app
+            .top()
+            .is_some_and(|top| top.surface == Surface::Settings);
+        if settings && !ours.contains(&notice) {
+            theirs.retain(|event| *event != notice);
+        }
         if sim.paste && lab.paste {
             // The app has text from the clipboard at once.
             ours.extend(sim.apply(Step::PasteReady));

@@ -264,9 +264,14 @@ impl Smoke {
     }
 
     /// Reply hook (`apply_setup_result`): the host is gone from disk.
-    pub(crate) fn hosts_after_delete(&mut self, hosts: &SavedHosts, deleted: &str) {
+    pub(crate) fn hosts_after_delete(
+        &mut self,
+        hosts: &SavedHosts,
+        deleted: &str,
+        cx: &mut Context<Self>,
+    ) {
         if self.host_text().trim() == deleted {
-            self.set_host_text(&hosts.selected);
+            self.set_host_text(&hosts.selected, cx);
         }
         let sheet = &mut self.shell.hosts_sheet;
         sheet.swipes.retain(&hosts.targets);

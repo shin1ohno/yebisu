@@ -7,7 +7,7 @@ use crate::{
     shell::{add_host::AddHostStep, hosts_sheet::view},
 };
 use gpui::{
-    Bounds, Entity, EntityInputHandler, Pixels, Point, ScaledPixels, TestAppContext,
+    Bounds, Context, Entity, EntityInputHandler, Pixels, Point, ScaledPixels, TestAppContext,
     VisualTestContext, size,
 };
 
@@ -134,7 +134,7 @@ fn a_fields_ime_bounds_are_the_painted_carets(cx: &mut TestAppContext) {
     let long = "長い".repeat(120);
     for text in ["", "日本😀a", long.as_str()] {
         view.update(cx, |this, cx| {
-            this.set_host_text(text);
+            this.set_host_text(text, cx);
             cx.notify();
         });
         cx.run_until_parked();
@@ -186,15 +186,15 @@ fn changed_text_has_no_ime_bounds_until_it_is_drawn(cx: &mut TestAppContext) {
     tap(cx, HOST);
     cx.update(|window, cx| {
         view.update(cx, |this, cx| {
-            let mut at = |this: &mut Smoke| {
+            let mut at = |this: &mut Smoke, cx: &mut Context<Smoke>| {
                 (
                     this.bounds_for_range(0..0, Bounds::default(), window, cx),
                     this.character_index_for_point(Point::default(), window, cx),
                 )
             };
-            assert!(at(this).0.is_some());
-            this.set_host_text("me@mini");
-            assert_eq!(at(this), (None, None));
+            assert!(at(this, cx).0.is_some());
+            this.set_host_text("me@mini", cx);
+            assert_eq!(at(this, cx), (None, None));
         })
     });
 }

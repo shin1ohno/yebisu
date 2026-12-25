@@ -266,6 +266,8 @@ fn the_field_takes_a_port_and_return_forwards_it(cx: &mut TestAppContext) {
             this.open_forward_sheet(HOST.into(), window, cx)
         })
     });
+    // A key in the same turn was pressed before the sheet was there.
+    cx.run_until_parked();
     assert_eq!(text(cx).as_deref(), Some(""), "a new sheet starts empty");
     cx.simulate_keystrokes("escape");
     view.read_with(cx, |this, _| assert!(!this.forward_sheet_open()));

@@ -1,5 +1,6 @@
 //! Keys, text and compositions at the terminal.
-use super::support::{Desk, press_keys, terminal};
+use super::support::{Desk, press_keys, repeat_counts, terminal};
+use crate::input_port::world::field::PALETTE;
 use gpui::{EntityInputHandler as _, TestAppContext, px, size};
 
 #[gpui::test]
@@ -83,20 +84,78 @@ fn a_window_too_small_keeps_the_keyboard_and_refuses_aloud(cx: &mut TestAppConte
     assert_eq!(desk.notice(), None, "the next key ends the notice");
 }
 
-/// A dead key goes to UIKit, which types it later than anything the app can
-/// queue (recordings F2 and F3). The app has UIKit deliver it before the core
-/// takes the wait for over.
+/// A letter of an input source comes from UIKit later than anything the app
+/// can queue (recordings F2 and F3). The app has UIKit deliver it before the
+/// core takes the wait for over.
 #[gpui::test]
 fn text_uikit_still_holds_is_delivered_before_the_wait_ends(cx: &mut TestAppContext) {
     let mut desk = terminal(cx);
-    // UIKit holds the text of the press back; the next key overtakes it.
-    desk.uikit_holds("´");
-    desk.dead_key("'");
+    desk.press_for_uikit();
+    // UIKit holds the text of the press back; the next keys overtake it.
+    desk.uikit_holds("あ");
     desk.press("cmd-,");
     desk.press("escape");
     desk.press("a");
-    assert_eq!(desk.received(), ["´", "a"].map(|e| format!("w1:p1:{e}")));
+    assert_eq!(desk.received(), ["あ", "a"].map(|e| format!("w1:p1:{e}")));
     assert!(desk.update(|this, _, _| this.input_port.core.is_idle()));
+}
+
+/// A command that waited opens a field in the block: UIKit is shown its
+/// document in the same block, and the letter behind it goes there. The
+/// palette, as Command-F is a shortcut on Apple systems only.
+#[gpui::test]
+fn a_letter_behind_a_waiting_command_goes_where_it_leads(cx: &mut TestAppContext) {
+    let mut desk = terminal(cx);
+    desk.press_for_uikit();
+    desk.uikit_holds("あ");
+    let view = desk.view.clone();
+    desk.cx.update(|window, cx| {
+        for key in ["cmd-shift-p", "k"] {
+            let keystroke = gpui::Keystroke::parse(key)
+                .unwrap_or_else(|e| panic!("{key}: {e}"))
+                .with_simulated_ime();
+            window.dispatch_keystroke(keystroke, cx);
+        }
+        assert_eq!(view.read(cx).top_surface(), None, "it did not wait");
+    });
+    desk.cx.run_until_parked();
+    let typed = desk.update(|this, _, _| this.field_text(PALETTE).map(str::to_owned));
+    assert_eq!(typed.as_deref(), Some("k"));
+    assert_eq!(desk.received(), ["w1:p1:あ"]);
+}
+
+/// After a stall herdr-uikit's repeat timer fires before the release that
+/// waits behind it is seen: a letter that was down for 60 ms was typed three
+/// times. A repeat counts only if the key is still down a frame later.
+#[gpui::test]
+fn a_repeat_with_its_release_right_behind_it_types_nothing(cx: &mut TestAppContext) {
+    let mut desk = terminal(cx);
+    let send = |desk: &mut Desk<'_>, held: bool| {
+        desk.cx.update(|window, cx| {
+            let keystroke = gpui::Keystroke::parse("a").unwrap_or_else(|e| panic!("{e}"));
+            let event = gpui::PlatformInput::KeyDown(gpui::KeyDownEvent {
+                keystroke: keystroke.clone().with_simulated_ime(),
+                is_held: held,
+                prefer_character_input: false,
+            });
+            window.dispatch_event(event, cx);
+        });
+    };
+    send(&mut desk, false);
+    send(&mut desk, true);
+    desk.up("a");
+    repeat_counts(desk.cx);
+    assert_eq!(desk.received(), ["w1:p1:a"]);
+
+    // Held for real, each repeat counts once.
+    send(&mut desk, false);
+    for _ in 0..2 {
+        send(&mut desk, true);
+        repeat_counts(desk.cx);
+    }
+    desk.up("a");
+    repeat_counts(desk.cx);
+    assert_eq!(desk.received(), ["w1:p1:a", "w1:p1:a", "w1:p1:a"]);
 }
 
 /// UIKit marks no Korean. It inserts a syllable and rewrites it: a selection
@@ -165,14 +224,14 @@ fn an_accent_waits_at_the_cursor_for_the_next_key(cx: &mut TestAppContext) {
         });
     };
     desk.press("$");
-    desk.accent("'", "´");
+    desk.dead_key("´");
     open(&mut desk, "´");
     assert_eq!(desk.received(), ["w1:p1:$"], "it has not been typed");
     desk.press_with_text("e", "é");
     open(&mut desk, "");
-    desk.accent("'", "´");
+    desk.dead_key("´");
     press_keys(&desk.view, desk.cx, "left");
-    desk.accent("'", "´");
+    desk.dead_key("´");
     press_keys(&desk.view, desk.cx, "backspace");
     open(&mut desk, "");
     desk.press("a");

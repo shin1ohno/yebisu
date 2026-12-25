@@ -1,5 +1,5 @@
 //! A person, UIKit and the host around one window.
-use crate::{app::Smoke, input_port::native::View, live::Live, mock_peer};
+use crate::{app::Smoke, core_mock, input_port::native::View, live::Live, mock_peer};
 use gpui::{
     Entity, EntityInputHandler, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton,
     PlatformInput, TestAppContext, VisualTestContext, point, px, size,
@@ -45,6 +45,42 @@ pub(crate) fn terminal_on(
     desk.fit();
     desk.until("the terminal at its size", Smoke::typing_is_live);
     desk
+}
+
+/// What a Herdr 2 terminal gets: the channel and its bytes.
+type Typed = Receiver<(u32, Vec<u8>)>;
+
+/// A window with a Herdr 2 terminal in it. `Desk::received` reads a Herdr 1
+/// wire and is not for this one.
+pub(crate) fn herdr_2(cx: &mut TestAppContext) -> (Desk<'_>, core_mock::Host, Typed) {
+    let host = core_mock::Host::default();
+    let (backend, typed) = host.recorded(false).unwrap_or_else(|e| panic!("peer: {e}"));
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    cx.simulate_resize(size(px(1200.), px(1000.)));
+    cx.update(|window, _| window.activate_window());
+    let (_, wire) = std::sync::mpsc::channel();
+    let mut desk = Desk { view, cx, wire };
+    desk.update(|this, _, cx| {
+        this.select_host("private-core");
+        this.connect_core_using(cx, move |_| Ok(backend));
+    });
+    desk.until("the Herdr 2 terminal", Smoke::typing_is_live);
+    (desk, host, typed)
+}
+
+/// What a Herdr 2 terminal got up to a Control-E.
+pub(crate) fn typed_until_ctrl_e(wire: &Typed) -> String {
+    let mut bytes = Vec::new();
+    loop {
+        let (_, part) = wire
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap_or_else(|e| panic!("wire after {bytes:?}: {e}"));
+        bytes.extend(part);
+        if let Some(end) = bytes.iter().position(|byte| *byte == 5) {
+            bytes.truncate(end);
+            return String::from_utf8_lossy(&bytes).into_owned();
+        }
+    }
 }
 
 /// Gives the window the size in which the terminal has the peer's 80 by 24
@@ -192,39 +228,35 @@ impl Desk<'_> {
             }
         });
         self.cx.run_until_parked();
+        if is_held {
+            repeat_counts(self.cx);
+        }
     }
-    /// A dead key of the layout: it has no text, and UIKit gets it.
+    /// A dead key of a hardware keyboard, with its release. It has no text of
+    /// its own; the key translation puts its accent on the next letter.
     pub(crate) fn dead_key(&mut self, key: &str) {
-        let event = KeyDownEvent {
-            keystroke: Keystroke {
-                key: key.into(),
-                key_char: None,
-                modifiers: Modifiers::default(),
-            },
-            is_held: false,
-            prefer_character_input: false,
-        };
-        self.cx.update(|window, cx| {
-            let result = window.dispatch_event(PlatformInput::KeyDown(event), cx);
-            assert!(result.propagate, "the app typed {key} itself");
-        });
-    }
-    /// A dead key of a hardware keyboard as UIKit handles it: the app is
-    /// asked, UIKit marks the accent inside the press, and the app hears of
-    /// the release.
-    pub(crate) fn accent(&mut self, key: &str, accent: &str) {
-        keys_down(&self.view, self.cx, 1);
-        self.dead_key(key);
-        self.mark(accent);
-        self.release(key);
-    }
-    fn release(&mut self, key: &str) {
         let keystroke = Keystroke {
             key: key.into(),
             key_char: None,
             modifiers: Modifiers::default(),
         };
+        keys_down(&self.view, self.cx, 1);
+        self.cx.update(|window, cx| {
+            let event = KeyDownEvent {
+                keystroke: keystroke.clone(),
+                is_held: false,
+                prefer_character_input: false,
+            };
+            let result = window.dispatch_event(PlatformInput::KeyDown(event), cx);
+            assert!(!result.propagate, "UIKit got {key} and marks its accent");
+        });
         release(&self.view, self.cx, keystroke);
+    }
+    /// A press that UIKit is given first, as its input source composes: its
+    /// text comes later.
+    pub(crate) fn press_for_uikit(&mut self) {
+        let first = self.update(|this, window, cx| this.input_ime_press(window, cx));
+        assert!(first, "the app keeps the letter from the input source");
     }
     /// A press whose text is not what the key types alone, as after a dead
     /// key, when UIKit puts the accent on the letter.
@@ -243,7 +275,12 @@ impl Desk<'_> {
             let result = window.dispatch_event(PlatformInput::KeyDown(event), cx);
             assert!(!result.propagate, "UIKit got {key} for an accent it lost");
         });
-        self.release(key);
+        let keystroke = Keystroke {
+            key: key.into(),
+            key_char: None,
+            modifiers: Modifiers::default(),
+        };
+        release(&self.view, self.cx, keystroke);
     }
     /// Text UIKit has and does not say before the app makes it: the end of a
     /// composition whose place is about to go, or a key it was given.
@@ -404,14 +441,26 @@ pub(crate) fn popup(live: &mut Live, id: Option<&str>) {
 
 /// How many keys of a hardware keyboard UIKit's view knows to be down.
 fn keys_down(view: &Entity<Smoke>, cx: &mut VisualTestContext, keyed: usize) {
-    view.update(cx, |this, _| {
+    let known = view.update(cx, |this, _| {
         this.shell.fit.hardware_keyboard_attached = true;
+        this.input_port.view.is_some()
+    });
+    let set = |this: &mut Smoke, keyed| {
         this.input_port.view = Some(View {
             responder: true,
             keyed,
             complete: true,
         });
-    });
+    };
+    if !known {
+        view.update(cx, |this, cx| {
+            set(this, 0);
+            cx.notify();
+        });
+        cx.run_until_parked(); // the frame that reads it
+    }
+    // The press comes before a frame does.
+    view.update(cx, |this, _| set(this, keyed));
 }
 
 fn release(view: &Entity<Smoke>, cx: &mut VisualTestContext, keystroke: Keystroke) {
@@ -434,6 +483,12 @@ pub(crate) fn press_keys(view: &Entity<Smoke>, cx: &mut VisualTestContext, keys:
         cx.run_until_parked();
         release(view, cx, keystroke);
     }
+}
+
+/// A repeat counts a frame after it came.
+pub(crate) fn repeat_counts(cx: &mut VisualTestContext) {
+    cx.executor().advance_clock(Duration::from_millis(16));
+    cx.run_until_parked();
 }
 
 /// Taps `element`, as a finger does.

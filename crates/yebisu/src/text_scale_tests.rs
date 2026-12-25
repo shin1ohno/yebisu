@@ -303,6 +303,7 @@ fn a_zoom_key_ends_a_composition_and_changes_the_size(cx: &mut TestAppContext) {
             };
             window.dispatch_event(gpui::PlatformInput::KeyDown(event), cx);
         });
+        crate::input_port::tests::support::repeat_counts(cx);
         assert_eq!(shown(&view, cx), 125, "on a Mac: {on_mac}");
     }
 }

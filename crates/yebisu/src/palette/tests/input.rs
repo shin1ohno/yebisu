@@ -334,6 +334,7 @@ fn escape_restores_terminal_for_a_fresh_input(cx: &mut TestAppContext) {
             is_held: true,
             prefer_character_input: false,
         });
+        crate::input_port::tests::support::repeat_counts(cx);
         cx.simulate_event(KeyUpEvent { keystroke: key });
         assert!(view.read_with(cx, |this, _| this.terminal_has_keys()));
         cx.simulate_input("fresh-after-escape");
@@ -446,6 +447,11 @@ fn return_runs_exactly_once(cx: &mut TestAppContext) {
                     window,
                     cx,
                 );
+            })
+        });
+        crate::input_port::tests::support::repeat_counts(cx);
+        cx.update(|window, cx| {
+            view.update(cx, |this, cx| {
                 this.input_key_up(
                     &KeyUpEvent {
                         keystroke: key.clone(),
