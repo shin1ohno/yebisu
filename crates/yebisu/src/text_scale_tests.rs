@@ -283,19 +283,14 @@ fn a_zoom_key_cancels_a_waiting_prefix(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn a_composition_takes_the_key_but_keeps_the_size(cx: &mut TestAppContext) {
+fn a_zoom_key_ends_a_composition_with_its_text(cx: &mut TestAppContext) {
     let (view, cx, wire) = connected(cx, false);
     received(&view, cx, &wire);
     view.update(cx, |this, cx| this.compose("か", cx));
     press(cx, "cmd-=");
-    assert_eq!(shown(&view, cx), 100);
-    view.update(cx, |this, cx| {
-        assert_eq!(this.composed(), "か");
-        this.compose("", cx);
-    });
-    assert_eq!(received(&view, cx, &wire), "");
-    press(cx, "cmd-=");
     assert_eq!(shown(&view, cx), 110);
+    assert!(view.read_with(cx, |this, _| this.composed().is_empty()));
+    assert_eq!(received(&view, cx, &wire), "か");
 }
 
 /// The sizes sent to a Herdr 1 peer since the last call.

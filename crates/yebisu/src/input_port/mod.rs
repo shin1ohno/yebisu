@@ -26,7 +26,7 @@ pub(crate) use field::InputField;
 pub(crate) use world::Surface;
 
 use crate::{app::Smoke, input_target::Target};
-use gpui::{Context, FocusHandle, Window};
+use gpui::{AnyWindowHandle, Context, FocusHandle, Window};
 use std::collections::BTreeMap;
 use yebisu_input::{Core, FieldId, Place};
 
@@ -39,8 +39,9 @@ pub(crate) struct InputPort {
     painted: BTreeMap<FieldId, field_paint::FieldPaint>,
     /// Where the press in a field began, for a drag that selects.
     drag_from: usize,
-    /// What the core asked for while no window was at hand.
+    /// What the core asked for while no window was at hand, and the window.
     later: effects::Effects,
+    window: Option<AnyWindowHandle>,
     keyboard: keyboard::Keyboard,
     #[cfg(any(target_os = "ios", test))]
     keys_down: native::KeysDown,
@@ -67,6 +68,7 @@ impl InputPort {
             painted: BTreeMap::new(),
             drag_from: 0,
             later: effects::Effects::new(),
+            window: None,
             keyboard: keyboard::Keyboard::default(),
             #[cfg(any(target_os = "ios", test))]
             keys_down: native::KeysDown::default(),
@@ -79,10 +81,10 @@ impl InputPort {
 }
 
 impl Smoke {
-    /// Tells the core what is open now. Without a window what the core asks
-    /// for waits for the next event or frame.
+    /// Tells the core what is open now.
     pub(crate) fn sync_input(&mut self, mut window: Option<&mut Window>, cx: &mut Context<Self>) {
         if let Some(window) = window.as_deref_mut() {
+            self.input_port.window = Some(window.window_handle());
             // In order: what waited comes before what is new.
             self.carry_out(effects::Effects::new(), Some(window), cx);
             self.input_port.foreign = self.foreign_field(window, cx).is_some();
@@ -141,9 +143,10 @@ impl Smoke {
         window.request_virtual_keyboard();
     }
 
-    /// The marked text at the terminal, for drawing and for its commands.
+    /// Whether text at the terminal's cursor is still being composed. An open
+    /// Korean syllable is, although UIKit marks none.
     pub(crate) fn composing_at_terminal(&self) -> bool {
-        self.input_port.core.composition().marked().is_some()
+        !self.input_port.core.composition().text().is_empty()
     }
 
     /// Whether `id` shows the cursor.

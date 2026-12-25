@@ -25,6 +25,13 @@ impl Smoke {
         self.actions.key_status = None;
     }
 
+    /// `before`: whether something was composed at the terminal already.
+    fn composition_began(&mut self, before: bool, window: &mut Window) {
+        if !before && self.composing_at_terminal() {
+            self.compose_started_at_bottom(window);
+        }
+    }
+
     /// The marked text of a field changed, which the core has no event for.
     fn marked_in_field(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Place::Field(id) = *self.input_port.core.place() {
@@ -106,8 +113,10 @@ impl EntityInputHandler for Smoke {
         if self.herdr_prefix_context() {
             self.poll_host_keys(cx);
         }
+        let composing = self.composing_at_terminal();
         let effects = self.with_core(|core, keys| core.insert(range, text, keys));
         self.carry_out(effects, Some(window), cx);
+        self.composition_began(composing, window);
         cx.notify();
     }
 
@@ -124,9 +133,7 @@ impl EntityInputHandler for Smoke {
         let composing = self.composing_at_terminal();
         let effects = self.with_core(|core, keys| core.mark(range, text, selected, keys));
         self.carry_out(effects, Some(window), cx);
-        if !composing && self.composing_at_terminal() {
-            self.compose_started_at_bottom(window);
-        }
+        self.composition_began(composing, window);
         self.marked_in_field(window, cx);
         cx.notify();
     }

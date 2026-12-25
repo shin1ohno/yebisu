@@ -188,7 +188,8 @@ fn core_wire_receives_uikit_callbacks_for_all_input_options(cx: &mut TestAppCont
                 ] {
                     let keystroke = Keystroke {
                         key: key.into(),
-                        key_char: Some(key.into()),
+                        // The layout has a character of its own for Option-X.
+                        key_char: Some(if modifiers.alt { "≈" } else { key }.into()),
                         modifiers,
                     };
                     this.input_key_down(
@@ -220,15 +221,17 @@ fn core_wire_receives_uikit_callbacks_for_all_input_options(cx: &mut TestAppCont
                     cx,
                 );
                 this.input_key_up(&KeyUpEvent { keystroke: paste }, window, cx);
+            })
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            view.update(cx, |this, cx| {
                 // The UIKit native Paste selector is routed to this same entry,
                 // independently of Command-as-Control and shortcut priority.
                 this.start_paste(false, cx);
                 assert_eq!(
                     this.input_port.pastes.clipboard_reads,
-                    if bits & 10 == 10 { 1 } else { 2 },
-                    "bits={bits} {:?} {}",
-                    this.input_port.core,
-                    this.terminal.live.status
+                    if bits & 10 == 10 { 1 } else { 2 }
                 );
                 let reads = this.input_port.pastes.clipboard_reads;
                 this.start_paste(true, cx);
@@ -261,6 +264,8 @@ fn core_wire_receives_uikit_callbacks_for_all_input_options(cx: &mut TestAppCont
             } else {
                 b"\x1bx"
             });
+        } else {
+            expected.extend_from_slice("≈".as_bytes());
         }
         if bits & 2 != 0 {
             expected.extend_from_slice(if report {
@@ -384,14 +389,18 @@ fn split_focus_and_reattach_preserve_ids_and_keep_input_with_its_pane(cx: &mut T
             "split must create a distinct terminal"
         );
         assert_eq!(saved.ids[0].as_str(), "t1");
-        cx.update(|window, cx| {
-            view.update(cx, |this, cx| {
-                this.input_port.focus.focus(window, cx);
-                this.terminal.size = None;
-                this.sync_input(None, cx);
-                this.replace_text_in_range(None, "PANE2", window, cx);
-            })
-        });
+        loop {
+            cx.run_until_parked();
+            if view.update(cx, |this, cx| {
+                this.poll_terminal(cx);
+                this.typing_is_live()
+            }) {
+                break;
+            }
+            assert!(Instant::now() < deadline, "no terminal to type into");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        view.update(cx, |this, cx| this.type_text("PANE2", cx));
         assert_eq!(
             receipts
                 .recv_timeout(Duration::from_secs(30))

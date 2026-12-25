@@ -58,6 +58,7 @@ fn receive(
     loop {
         // UIKit paints can request another resize. Pump the normal UI poll so
         // its matching frame releases queued input, as the running app does.
+        cx.run_until_parked();
         view.update(cx, |this, cx| this.poll_terminal(cx));
         if let Ok(receipt) = wire.recv_timeout(Duration::from_millis(5)) {
             return receipt;
@@ -72,6 +73,22 @@ fn receive(
             ))
         );
     }
+}
+
+/// Everything written to channel 1 until `end`, however it was cut.
+fn receive_through(
+    view: &Entity<Smoke>,
+    cx: &mut TestAppContext,
+    wire: &mpsc::Receiver<(u32, Vec<u8>)>,
+    end: &[u8],
+) -> Vec<u8> {
+    let mut all = Vec::new();
+    while !all.ends_with(end) {
+        let (channel, bytes) = receive(view, cx, wire);
+        assert_eq!(channel, 1);
+        all.extend(bytes);
+    }
+    all
 }
 
 #[gpui::test]
@@ -237,9 +254,7 @@ fn pane_exit_in_a_split_closes_it_and_keeps_other_pane_live(cx: &mut TestAppCont
             this.replace_text_in_range(None, "exit\r", window, cx);
         })
     });
-    // Return is a key of its own.
-    assert_eq!(receive(&view, cx, &wire), (1, b"exit".to_vec()));
-    assert_eq!(receive(&view, cx, &wire), (1, b"\r".to_vec()));
+    assert_eq!(receive_through(&view, cx, &wire, b"\r"), b"exit\r");
     // The ended pane closes, as the desktop client closes one in a split;
     // the session and the other pane stay (owner report 2026-11-24).
     wait_frame(&view, cx, |live| {
@@ -307,7 +322,7 @@ fn last_pane_exit_keeps_the_session_connected(cx: &mut TestAppContext) {
             this.replace_text_in_range(None, "exit\r", window, cx);
         })
     });
-    assert_eq!(receive(&view, cx, &wire), (1, b"exit\r".to_vec()));
+    assert_eq!(receive_through(&view, cx, &wire, b"\r"), b"exit\r");
     wait_frame(&view, cx, |live| {
         live.status.contains("ended: 1") && text(live).contains("pane exited")
     });

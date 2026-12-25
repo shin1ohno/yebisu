@@ -46,7 +46,7 @@ fn clipboard_shortcuts_honor_all_command_priority_combinations(cx: &mut TestAppC
                 loop {
                     if view.update(cx, |this, cx| {
                         this.poll_terminal(cx);
-                        this.switch_is_over()
+                        this.switch_is_over() && this.terminal.live.surface.is_some()
                     }) {
                         break;
                     }
@@ -59,12 +59,7 @@ fn clipboard_shortcuts_honor_all_command_priority_combinations(cx: &mut TestAppC
                         this.input_port.focus.focus(window, cx);
                         this.terminal.input.options.command_control = command_control;
                         this.actions.terminal_priority = terminal_priority;
-                        this.terminal
-                            .link
-                            .inbox
-                            .lock()
-                            .unwrap_or_else(|e| e.into_inner())
-                            .keyboard_report_all = true;
+                        this.terminal.live.keyboard_report_all = true;
                         this.terminal.size = None;
                         this.sync_input(None, cx);
                         this.sync_handoff();

@@ -8,7 +8,8 @@ use yebisu_input::{Effect, FieldEvent, FieldId, Item, Phase, Why};
 pub(super) type Effects = Vec<Effect<Target, AppCommand>>;
 
 impl Smoke {
-    /// Carries `effects` out in order. What needs a window waits without one.
+    /// Carries `effects` out in order. Without a window what needs one waits
+    /// for the next event or frame, or for the end of this turn.
     pub(super) fn carry_out(
         &mut self,
         effects: Effects,
@@ -47,6 +48,25 @@ impl Smoke {
                 ) => self.input_port.later.push(effect),
             }
         }
+        if window.is_none() && !self.input_port.later.is_empty() {
+            self.carry_out_later(cx);
+        }
+    }
+
+    fn carry_out_later(&self, cx: &mut Context<Self>) {
+        let Some(window) = self.input_port.window else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            window
+                .update(cx, |_, window, cx| {
+                    this.update(cx, |this, cx| {
+                        this.carry_out(Effects::new(), Some(window), cx);
+                    })
+                })
+                .ok();
+        })
+        .detach();
     }
 
     /// Hands one item to its terminal, shown or not.
@@ -176,9 +196,11 @@ impl Smoke {
             if delivers {
                 super::drain::pending_text(cx);
             }
-            this.update_in(cx, |this, window, cx| {
-                let effects = this.with_core(|core, keys| core.quiet(delivers, keys));
-                this.carry_out(effects, Some(window), cx);
+            cx.update(|window, cx| {
+                this.update(cx, |this, cx| {
+                    let effects = this.with_core(|core, keys| core.quiet(delivers, keys));
+                    this.carry_out(effects, Some(window), cx);
+                })
             })
             .ok();
         })
