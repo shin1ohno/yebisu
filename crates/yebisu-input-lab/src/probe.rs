@@ -55,6 +55,16 @@ impl<M: Machine> Sim<M> {
                 // Typing is refused here, and the keyboard is still up.
                 break;
             }
+            if sim.app.hardware && !sim.uikit.responder {
+                // The first press takes the text view back.
+                run(&mut sim, typed, &mut faults);
+                sim.settle(&mut faults, &run);
+                sim.ghost.tokens.clear();
+                if !sim.uikit.responder && sim.app.cursor().is_some() {
+                    faults.push(Fault::Dead);
+                    break;
+                }
+            }
             let before = sim.letter();
             // A letter that is dropped at once is as dead as one that waits
             // for ever.

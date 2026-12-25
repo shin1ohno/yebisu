@@ -41,4 +41,17 @@ SPECS = (
     Spec("shortcut-does-nothing", "find none 20000 ipad", ("lost",),
          ((PRESS, "                self.hold(&stroke.key, Claim::Spent);\n                out.push(Effect::Run(command, self.place.kind()));\n",
            "                self.hold(&stroke.key, Claim::Spent);\n                let _ = command;\n"),)),
+    # Letters for an input source: it gets them, with a hardware keyboard too.
+    Spec("no-letter-is-ever-composed", "find compose 20000 ipad", ("raw",),
+         ((PRESS, "        self.await_text(None, false);\n        self.ask(&mut out);\n        (true, out)\n", "        (false, out)\n"),)),
+    Spec("a-field-composes-nothing", "find compose 20000 mac", ("raw",),
+         ((PRESS, "            || keys.armed()\n            || !self.latch.is_empty()\n            || !self.late.is_empty()\n",
+           "            || matches!(self.place, Place::Field(_))\n            || keys.armed()\n            || !self.latch.is_empty()\n            || !self.late.is_empty()\n"),)),
+    # The state in which every letter is raw until somebody taps.
+    Spec("raw-after-the-keyboard-was-lost", "find compose,responder 20000 ipad", ("raw", "dead"),
+         ((CORE, "    pub(crate) telling: bool,\n}\n", "    pub(crate) telling: bool,\n    pub(crate) resigned: bool,\n}\n"),
+          (CORE, "            telling: false,\n        }\n", "            telling: false,\n            resigned: false,\n        }\n"),
+          (CORE, "        self.native = native;\n", "        self.native = native;\n        self.resigned |= !native.responder;\n"),
+          (PRESS, "            || keys.armed()\n            || !self.latch.is_empty()\n            || !self.late.is_empty()\n",
+           "            || self.resigned\n            || keys.armed()\n            || !self.latch.is_empty()\n            || !self.late.is_empty()\n"))),
 )

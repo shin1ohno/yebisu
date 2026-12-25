@@ -17,6 +17,9 @@ pub enum Fault {
     Misrouted,
     /// Arrived before something typed earlier.
     Overtaken,
+    /// Typed for the input source and arrived as the plain key: a Latin
+    /// letter in the middle of a Japanese word.
+    Raw,
     /// The program was told of a press and never of its release.
     Stuck,
     /// Typing does nothing until the terminal is tapped, or the software
@@ -25,11 +28,12 @@ pub enum Fault {
 }
 
 impl Fault {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Lost,
         Self::Doubled,
         Self::Misrouted,
         Self::Overtaken,
+        Self::Raw,
         Self::Stuck,
         Self::Dead,
     ];
@@ -39,6 +43,7 @@ impl Fault {
             Self::Doubled => "doubled",
             Self::Misrouted => "misrouted",
             Self::Overtaken => "overtaken",
+            Self::Raw => "raw",
             Self::Stuck => "stuck",
             Self::Dead => "dead",
         }
@@ -79,6 +84,8 @@ pub struct Token {
     /// It was typed with Control, or with Control latched on the key band,
     /// and is to arrive the same way.
     pub control: bool,
+    /// The input source is to have it and has not had it yet.
+    pub composes: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
@@ -146,7 +153,23 @@ impl Ghost {
             spot,
             state,
             control,
+            composes: false,
         });
+    }
+
+    /// The letter typed last is for the input source.
+    pub fn composes(&mut self) {
+        if let Some(token) = self.tokens.last_mut() {
+            token.composes = true;
+        }
+    }
+
+    /// The input source got the letter.
+    pub fn composed(&mut self, char: char) {
+        let waits = |token: &&mut Token| token.what == What::Char(char) && token.composes;
+        if let Some(token) = self.tokens.iter_mut().find(waits) {
+            token.composes = false;
+        }
     }
 
     /// The switch to `term` happened: it is a terminal like any other now.
@@ -218,6 +241,7 @@ impl Ghost {
                     spot,
                     state,
                     control: true,
+                    composes: false,
                 },
             );
         }
@@ -260,6 +284,7 @@ impl Ghost {
                 spot,
                 state: State::Void,
                 control: false,
+                composes: false,
             });
         }
     }
@@ -298,7 +323,9 @@ impl Ghost {
             if overtaken {
                 faults.push(Fault::Overtaken);
             }
-            self.tokens.remove(at);
+            if self.tokens.remove(at).composes {
+                faults.push(Fault::Raw);
+            }
         } else if let Some(at) = self
             .tokens
             .iter()
@@ -372,6 +399,11 @@ impl Ghost {
         }
         for ((surface, field), text) in fields {
             self.check_field(Spot::Field(*surface, *field), text, way, faults);
+        }
+        for token in &mut self.tokens {
+            if token.state == State::Landed && std::mem::take(&mut token.composes) {
+                faults.push(Fault::Raw);
+            }
         }
         let mut kept = Vec::new();
         for token in std::mem::take(&mut self.tokens) {
