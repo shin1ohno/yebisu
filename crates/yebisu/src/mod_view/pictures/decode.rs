@@ -3,6 +3,7 @@
 //! is decoded, and an SVG can name no file.
 use super::{
     Error, Result,
+    measure::is_small,
     resample::{Fit, resample},
 };
 use gpui::{DevicePixels, ParsedSvg, RenderImage, SvgRenderer, SvgSize, size};
@@ -13,6 +14,10 @@ use yebisu_mod_wire::{AssetKind, AssetManifest, limits};
 /// The longest side an SVG is drawn at, in device pixels; larger it is
 /// stretched.
 pub(super) const VECTOR_SIDE: u32 = 2_048;
+
+/// The stack an SVG is read and drawn on. usvg takes several KiB for each
+/// level, and a GCD worker has 512 KiB.
+const VECTOR_STACK: usize = 32 << 20;
 
 /// A picture that can be drawn at any size.
 #[derive(Clone)]
@@ -45,7 +50,13 @@ impl Source {
                 if names_files(bytes) {
                     return Err(Error::Files);
                 }
-                let parsed = vectors.parse_svg(bytes).map_err(|_| Error::Vector)?;
+                let parsed = roomy(|| {
+                    let small = std::str::from_utf8(bytes).is_ok_and(is_small);
+                    if !small {
+                        return Err(Error::Large);
+                    }
+                    vectors.parse_svg(bytes).map_err(|_| Error::Vector)
+                })?;
                 return Ok(Self::Vector(Arc::new(parsed)));
             }
         };
@@ -87,9 +98,10 @@ impl Source {
             Self::Vector(vector) => {
                 let side = |side: u32| DevicePixels(i32::try_from(side).unwrap_or(i32::MAX));
                 let drawn = SvgSize::ExactSize(size(side(fit.width), side(fit.height)));
-                vectors
-                    .render_parsed(vector, drawn)
-                    .map_err(|_| Error::Vector)?
+                roomy(|| {
+                    let image = vectors.render_parsed(vector, drawn);
+                    image.map_err(|_| Error::Vector)
+                })?
             }
         };
         match variant.ink {
@@ -97,6 +109,18 @@ impl Source {
             None => Ok(image),
         }
     }
+}
+
+/// Runs `work` on a thread with a stack for deep SVGs and waits for it.
+fn roomy<T: Send>(work: impl FnOnce() -> Result<T> + Send) -> Result<T> {
+    std::thread::scope(|scope| {
+        let thread = std::thread::Builder::new()
+            .name("mod-svg".into())
+            .stack_size(VECTOR_STACK)
+            .spawn_scoped(scope, work);
+        let thread = thread.map_err(|_| Error::Vector)?;
+        thread.join().map_err(|_| Error::Vector)?
+    })
 }
 
 fn textured(width: u32, height: u32, pixels: Vec<u8>) -> Result<RenderImage> {

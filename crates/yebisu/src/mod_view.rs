@@ -363,6 +363,11 @@ mod picture_tests;
 mod look_tests;
 
 #[cfg(test)]
+#[path = "mod_view/hostile_tests.rs"]
+#[allow(clippy::unwrap_used)]
+mod hostile_tests;
+
+#[cfg(test)]
 #[path = "mod_view/list_tests.rs"]
 mod list_tests;
 

@@ -4,7 +4,7 @@ use crate::mod_view::{
     scene::{Shape, Spot, Step},
 };
 use gpui::{
-    Bounds, Div, Path, PathBuilder, Pixels, Point, Stateful, Window, canvas, point, prelude::*, px,
+    Bounds, Div, Hsla, Path, PathBuilder, Pixels, Point, Stateful, canvas, point, prelude::*, px,
     rgba,
 };
 
@@ -17,55 +17,88 @@ const INSIDE: (Point<f32>, Point<f32>, Point<f32>) = {
 /// The shapes node `index` draws, with their colours: its own, or the ones
 /// it was made of.
 pub(super) fn draw(element: Stateful<Div>, index: usize, scene: &Scene) -> Stateful<Div> {
-    let own = [index];
-    let Some(node) = scene.node(index) else {
-        return element;
-    };
-    let batch = if node.look.batch.is_empty() {
-        own.as_slice()
-    } else {
-        node.look.batch.as_slice()
-    };
-    let shapes: Vec<Shape> = batch
-        .iter()
-        .filter_map(|&index| scene.node(index)?.look.shape.clone())
-        .collect();
+    let shapes = shapes(index, scene);
     let paint = canvas(
         |_, _, _| {},
         move |bounds, _, window, _| {
             let around = window.text_style().color;
-            for shape in &shapes {
-                mesh(shape, bounds, window);
-                let Some(path) = path(shape, bounds) else {
-                    continue;
-                };
-                match shape.color {
-                    Some(color) => window.paint_path(path, rgba(color)),
-                    None => window.paint_path(path, around),
-                }
+            for (path, color) in shapes.iter().flat_map(|it| paths(it, bounds, around)) {
+                window.paint_path(path, color);
             }
         },
     );
     element.child(paint.absolute().inset_0())
 }
 
-/// Paints the triangles of a mesh, neighbours of one colour together.
-fn mesh(shape: &Shape, bounds: Bounds<Pixels>, window: &mut Window) {
-    for alike in shape.mesh.chunk_by(|a, b| a.color == b.color) {
-        let mut path = Path::new(bounds.origin);
-        let mut color = 0;
-        for triangle in alike {
-            color = triangle.color;
-            let corner = |(x, y): (f32, f32)| bounds.origin + point(px(x), px(y));
-            let [a, b, c] = triangle.corners.map(corner);
-            path.push_triangle((a, b, c), INSIDE);
-        }
-        window.paint_path(path, rgba(color));
+fn shapes(index: usize, scene: &Scene) -> Vec<Shape> {
+    let own = [index];
+    let batch = scene.node(index).map(|node| node.look.batch.as_slice());
+    let batch = batch.filter(|batch| !batch.is_empty()).unwrap_or(&own);
+    batch
+        .iter()
+        .filter_map(|&index| scene.node(index)?.look.shape.clone())
+        .collect()
+}
+
+/// The corners and colour of each triangle node `index` paints at the origin.
+#[cfg(test)]
+pub(crate) fn painted(index: usize, scene: &Scene) -> Vec<([(f32, f32); 3], u32)> {
+    let around = gpui::black();
+    let shapes = shapes(index, scene);
+    let paths = shapes
+        .iter()
+        .flat_map(|shape| paths(shape, Bounds::default(), around));
+    paths
+        .flat_map(|(path, color)| {
+            let color = u32::from(gpui::Rgba::from(color));
+            let corners = path.vertices.as_chunks::<3>().0.to_vec();
+            corners.into_iter().map(move |corners| {
+                let corner = |at: gpui::PathVertex<Pixels>| {
+                    (at.xy_position.x.into(), at.xy_position.y.into())
+                };
+                (corners.map(corner), color)
+            })
+        })
+        .collect()
+}
+
+/// What `shape` paints in `bounds`, in order; `around` is the text colour.
+fn paths(shape: &Shape, bounds: Bounds<Pixels>, around: Hsla) -> Vec<(Path<Pixels>, Hsla)> {
+    let mut paths = mesh(shape, bounds);
+    let color = shape.color.map_or(around, |color| rgba(color).into());
+    if !shape.solid.is_empty() {
+        paths.push((filled(&shape.solid, bounds), color));
     }
+    paths.extend(path(shape, bounds).map(|path| (path, color)));
+    paths
+}
+
+/// The triangles of a mesh, neighbours of one colour together.
+fn mesh(shape: &Shape, bounds: Bounds<Pixels>) -> Vec<(Path<Pixels>, Hsla)> {
+    let alike = shape.mesh.chunk_by(|a, b| a.color == b.color);
+    let paths = alike.map(|alike| {
+        let color = alike.first().map_or(0, |triangle| triangle.color);
+        let corners = alike.iter().map(|triangle| &triangle.corners);
+        (filled(corners, bounds), rgba(color).into())
+    });
+    paths.collect()
+}
+
+fn filled<'a>(
+    triangles: impl IntoIterator<Item = &'a [(f32, f32); 3]>,
+    bounds: Bounds<Pixels>,
+) -> Path<Pixels> {
+    let mut path = Path::new(bounds.origin);
+    for corners in triangles {
+        let corner = |(x, y): (f32, f32)| bounds.origin + point(px(x), px(y));
+        let [a, b, c] = corners.map(corner);
+        path.push_triangle((a, b, c), INSIDE);
+    }
+    path
 }
 
 /// `None` for a shape without an area or with a command that has no sense.
-fn path(shape: &Shape, bounds: Bounds<Pixels>) -> Option<Path<Pixels>> {
+pub(crate) fn path(shape: &Shape, bounds: Bounds<Pixels>) -> Option<Path<Pixels>> {
     let size = bounds.size;
     let part = |spot: Spot| {
         point(

@@ -5,6 +5,7 @@
 //! The picture a node showed stays until the next one is decoded, so there is
 //! no blank frame between them, and is given back at once after that.
 mod decode;
+mod measure;
 mod resample;
 
 #[cfg(test)]
@@ -35,8 +36,11 @@ const RENDITIONS: usize = 8;
 /// A rendition of a part ends on a multiple of this, in device pixels, so a
 /// picture that is moved a little needs no new one.
 const TILE: u32 = 256;
-/// The largest rendition: four times the largest iPad screen.
+/// The largest rendition, and all of one view together: four times the
+/// largest iPad screen.
 const RENDITION_PIXELS: u64 = 24_000_000;
+/// The renditions made at once.
+const MAKING: usize = 2;
 
 /// Why a picture is not there.
 #[derive(Debug, thiserror::Error)]
@@ -49,6 +53,8 @@ pub(crate) enum Error {
     Vector,
     #[error("the SVG names a file")]
     Files,
+    #[error("the SVG is nested too deeply or has too many elements")]
+    Large,
     #[error("the picture has another size than its manifest says")]
     Size,
 }
@@ -78,6 +84,8 @@ struct Store {
     entries: BTreeMap<String, Entry>,
     /// Transfers under way.
     loading: usize,
+    /// The pixels of each rendition under way.
+    making: Vec<u64>,
     /// Counts the drawn frames.
     frame: u64,
     /// Textures nothing draws any more.
@@ -114,6 +122,12 @@ struct Rendition {
     image: Arc<RenderImage>,
     /// The last frame that drew it.
     used: u64,
+}
+
+impl Rendition {
+    fn pixels(&self) -> u64 {
+        self.variant.fit.pixels()
+    }
 }
 
 /// A decoded picture, in the sizes the one before it was drawn.
@@ -166,6 +180,7 @@ impl From<Fetch> for Pictures {
             nodes: BTreeMap::new(),
             entries: BTreeMap::new(),
             loading: 0,
+            making: Vec::new(),
             frame: 0,
             gone: Vec::new(),
             fetch,
@@ -189,19 +204,6 @@ impl Pictures {
         }
     }
 
-    /// Lets go of every picture: nothing draws them now. The next frame with
-    /// a scene starts anew.
-    pub(crate) fn release(&self, window: &mut Window) {
-        let mut store = self.0.borrow_mut();
-        store.scene = Weak::new();
-        store.nodes.clear();
-        store.sweep();
-        for image in store.gone.drain(..) {
-            // The only failure is a texture that was never uploaded.
-            let _ = window.drop_image(image);
-        }
-    }
-
     pub(crate) fn shown(&self, node: usize) -> Shown {
         let store = self.0.borrow();
         let Some(held) = store.nodes.get(&node) else {
@@ -222,14 +224,21 @@ impl Pictures {
         self.0.borrow_mut().arrived(digest, decoded);
     }
 
+    /// Lets go of every picture: nothing draws them now. The next frame with
+    /// a scene starts anew.
+    pub(crate) fn release(&self, window: &mut Window) {
+        let mut store = self.0.borrow_mut();
+        store.scene = Weak::new();
+        store.nodes.clear();
+        store.sweep();
+        store.give_back(window);
+    }
+
     /// Asks for the pictures that are not here, as many at once as the wire
     /// allows, and gives back the textures nothing draws any more.
     pub(super) fn load(&self, window: &mut Window, cx: &App) {
         let mut store = self.0.borrow_mut();
-        for image in store.gone.drain(..) {
-            // The only failure is a texture that was never uploaded.
-            let _ = window.drop_image(image);
-        }
+        store.give_back(window);
         let fetch = store.fetch;
         while store.loading < limits::ASSET_TRANSFERS_COPY {
             let Some((digest, asset, variants)) = store.next() else {
@@ -272,7 +281,7 @@ impl Pictures {
         let Some(digest) = store.nodes.get(&node).and_then(|held| held.shown.clone()) else {
             return;
         };
-        let Some(entry) = store.entries.get_mut(&digest) else {
+        let Some(entry) = store.entries.get(&digest) else {
             return;
         };
         let whole = contained(bounds, entry.asset.size());
@@ -295,12 +304,13 @@ impl Pictures {
             return;
         }
         let made = entry.renditions.iter().any(|it| it.variant == variant);
+        let wanted = !made && !entry.working && entry.has_room(frame);
+        let room = wanted && store.make_room(fit.pixels());
+        let Some(entry) = store.entries.get_mut(&digest) else {
+            return;
+        };
         let mut job = None;
-        if !made
-            && !entry.working
-            && entry.has_room(frame)
-            && let State::Ready(source) = &entry.state
-        {
+        if room && let State::Ready(source) = &entry.state {
             job = Some(source.clone());
             entry.working = true;
         }
@@ -317,6 +327,9 @@ impl Pictures {
             && ink.is_none()
         {
             draw(image.clone(), whole, window);
+        }
+        if job.is_some() {
+            store.making.push(fit.pixels());
         }
         drop(store);
         if let Some(source) = job {
@@ -349,6 +362,14 @@ impl Pictures {
         (ready.count(), renditions.sum())
     }
 
+    /// The pixels of all sizes the pictures are kept in.
+    #[cfg(test)]
+    pub(crate) fn pixels(&self) -> u64 {
+        let store = self.0.borrow();
+        let renditions = store.entries.values().flat_map(|entry| &entry.renditions);
+        renditions.map(Rendition::pixels).sum()
+    }
+
     /// The digest of the picture `node` shows.
     #[cfg(test)]
     pub(crate) fn digest(&self, node: usize) -> Option<String> {
@@ -378,7 +399,7 @@ impl Entry {
         let fit = variant.fit;
         let shrinks = fit.width < own.0 || fit.height < own.1;
         let same = (fit.width, fit.height) == own;
-        let huge = u64::from(fit.w) * u64::from(fit.h) > RENDITION_PIXELS;
+        let huge = fit.pixels() > RENDITION_PIXELS;
         let smooth = !shrinks && !variant.pixelated;
         (variant.ink.is_none() && (same || smooth || huge)).then(|| image.clone())
     }
@@ -397,6 +418,37 @@ impl Entry {
 }
 
 impl Store {
+    fn give_back(&mut self, window: &mut Window) {
+        for image in self.gone.drain(..) {
+            // The only failure is a texture that was never uploaded.
+            let _ = window.drop_image(image);
+        }
+    }
+
+    /// Whether a rendition of `pixels` can be made now. The oldest ones that
+    /// this frame and the last did not draw go for it.
+    fn make_room(&mut self, pixels: u64) -> bool {
+        if self.making.len() >= MAKING {
+            return false;
+        }
+        loop {
+            let renditions = self.entries.values().flat_map(|entry| &entry.renditions);
+            let held: u64 = renditions.map(Rendition::pixels).sum();
+            if held + self.making.iter().sum::<u64>() + pixels <= RENDITION_PIXELS {
+                return true;
+            }
+            let frame = self.frame;
+            let oldest = self.entries.values_mut().filter_map(|entry| {
+                let at = entry.idle(frame)?;
+                Some((entry.renditions.get(at)?.used, at, entry))
+            });
+            let Some((_, at, entry)) = oldest.min_by_key(|(used, ..)| *used) else {
+                return false;
+            };
+            self.gone.push(entry.renditions.swap_remove(at).image);
+        }
+    }
+
     fn follow(&mut self, scene: &Arc<Scene>) {
         let mut before = std::mem::take(&mut self.nodes);
         if self.publisher.as_ref() != Some(&scene.source) {
@@ -504,6 +556,13 @@ impl Store {
             return;
         };
         let ready = decoded.is_ok();
+        // It can arrive twice, or fail after it was drawn.
+        let state = std::mem::replace(&mut entry.state, State::Failed);
+        if let State::Ready(Source::Pixels(image)) = state {
+            self.gone.push(image);
+        }
+        let before = entry.renditions.drain(..);
+        self.gone.extend(before.map(|rendition| rendition.image));
         entry.state = match decoded {
             Ok(decoded) => {
                 let used = self.frame;
@@ -520,6 +579,9 @@ impl Store {
             Err(_) => State::Failed,
         };
         for held in self.nodes.values_mut() {
+            if !ready && held.shown.as_deref() == Some(digest) {
+                held.shown = None;
+            }
             let Some(at) = held.wanted.iter().position(|wanted| wanted == digest) else {
                 continue;
             };
@@ -540,6 +602,10 @@ impl Store {
 
     fn made(&mut self, digest: &str, variant: Variant, made: Result<Arc<RenderImage>>) {
         let used = self.frame;
+        let pixels = variant.fit.pixels();
+        if let Some(at) = self.making.iter().position(|it| *it == pixels) {
+            self.making.swap_remove(at);
+        }
         let Some(entry) = self.entries.get_mut(digest) else {
             return;
         };

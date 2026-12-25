@@ -12,8 +12,9 @@ mod shape;
 mod table;
 mod text;
 
+pub(crate) use shape::path;
 #[cfg(test)]
-pub(crate) use look::fill;
+pub(crate) use {look::fill, shape::painted};
 
 use super::{
     Kind, Lists, ModViewState, Pictures, Scene, SceneNode, Selection, Style, TextHit, TextLayout,

@@ -136,12 +136,13 @@ impl Scene {
             entities: entities.map(|entity| (entity.r#ref.id, entity)).collect(),
             budget: Budget::default(),
             assets: &publish.asset_manifests,
-            steps: shape::STEPS,
+            shapes: shape::Limits::default(),
         };
         let mut nodes = view
             .nodes
             .iter()
-            .map(|wire| reader.node(wire))
+            .zip(shape::places(view))
+            .map(|(wire, places)| reader.node(wire, places))
             .collect::<Result<Vec<_>>>()?;
         shape::batches(&mut nodes);
         let mut scene = Self {
@@ -197,11 +198,12 @@ struct Reader<'a> {
     budget: Budget,
     assets: &'a [wire::AssetManifest],
     /// What the shapes may still take.
-    steps: usize,
+    shapes: shape::Limits,
 }
 
 impl Reader<'_> {
-    fn node(&mut self, wire: &wire::Node) -> Result<SceneNode> {
+    /// Reads a node that is drawn in `places` places.
+    fn node(&mut self, wire: &wire::Node, places: usize) -> Result<SceneNode> {
         let kind = kind(wire.component);
         let list = (kind == Kind::List)
             .then(|| List::of(wire, self.generation, self.manifests, &self.entities))
@@ -240,7 +242,7 @@ impl Reader<'_> {
                 applied => applied?,
             }
         }
-        shape::finish(&mut out, &mut self.steps);
+        shape::finish(&mut out, places, &mut self.shapes);
         text.read(wire, &mut out, &mut self.budget);
         if kind == Kind::HoverCard {
             out.trigger = out.trigger.or(out.children.first().copied());

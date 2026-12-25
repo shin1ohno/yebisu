@@ -4,7 +4,7 @@ use crate::{
     mock_peer,
     mod_view::{
         EventKind, Session,
-        fixtures::{callback, dim, overlay_window, publication, with},
+        fixtures::{callback, dim, manifest, overlay_window, picture, publication, with},
         load_guard::LoadGuard,
     },
 };
@@ -331,4 +331,118 @@ fn issue_2093_the_marker_stands_until_a_window_is_drawn(cx: &mut TestAppContext)
     cx.run_until_parked();
     assert_eq!(marks(), 0);
     std::fs::remove_dir_all(&root).ok();
+}
+
+/// Publication `pub_rev` with the window `notes` of `nodes`.
+fn publish_window(
+    view: &Entity<Smoke>,
+    cx: &mut VisualTestContext,
+    pub_rev: u64,
+    title: &str,
+    nodes: Vec<yebisu_mod_wire::Node>,
+) {
+    let docked = vec![with(Component::Text, Some("docked"), &[], vec![])];
+    let publish = publication(pub_rev, pub_rev * 10, docked).unwrap();
+    let mut publish = overlay_window(publish, ("notes", title, true), nodes).unwrap();
+    publish.asset_manifests = vec![manifest("pic").unwrap()];
+    let scene = Session::new().unwrap().adopt(publish);
+    view.update(cx, |this, cx| {
+        this.install_mod_scene(scene);
+        assert_eq!(this.shell.mod_view.error, None);
+        cx.notify();
+    });
+    cx.run_until_parked();
+}
+
+fn press(cx: &mut VisualTestContext, part: &'static str) {
+    let at = drawn(cx, part).center();
+    cx.simulate_click(at, Modifiers::none());
+    cx.run_until_parked();
+}
+
+fn terminal_focused(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> bool {
+    cx.update(|window, cx| view.read(cx).terminal_focus.is_focused(window))
+}
+
+#[gpui::test]
+fn issue_849_a_closed_window_gives_back_its_pictures_and_the_keys(cx: &mut TestAppContext) {
+    let (view, cx) = terminal(cx);
+    let nodes = || {
+        let keys = vec![
+            dim("w", 80.),
+            dim("h", 44.),
+            callback("on_click", 9),
+            callback("on_key_down", 10),
+        ];
+        vec![
+            with(Component::VFlex, None, &[1, 2], vec![]),
+            with(Component::Button, Some("Type"), &[], keys),
+            picture(Component::Image, "pic", vec![dim("size", 50.)]).unwrap(),
+        ]
+    };
+    // Closed by the person, then by the mod.
+    for by_mod in [false, true] {
+        let first = if by_mod { 3 } else { 1 };
+        publish_window(&view, cx, first, "Notes", nodes());
+        cx.update(|window, cx| view.read(cx).terminal_focus.clone().focus(window, cx));
+        let pictures = view.update(cx, |this, _| {
+            this.shell.mod_windows.open[0].state.pictures.clone()
+        });
+        assert_eq!(pictures.held().0, 1);
+        // The dock's own node 1 does not exist, so this is the window's.
+        press(cx, "mod-node-1");
+        assert!(!terminal_focused(&view, cx), "the button takes keys");
+        if by_mod {
+            publish(&view, cx, 4, false);
+        } else {
+            press(cx, "mod-window-notes-close");
+        }
+        assert!(cx.debug_bounds("mod-window-notes").is_none());
+        assert_eq!(pictures.held(), (0, 0));
+        assert!(terminal_focused(&view, cx), "by the mod: {by_mod}");
+        publish(&view, cx, first + 1, false);
+    }
+}
+
+#[gpui::test]
+fn issue_849_a_window_of_a_refused_publication_takes_no_input(cx: &mut TestAppContext) {
+    let (view, cx) = terminal(cx);
+    publish(&view, cx, 1, true);
+    let at = drawn(cx, "mod-window-notes").origin + point(px(20.), px(metric::TOUCH + 20.));
+    let mut clicks = |refused: bool| {
+        view.update(cx, |this, cx| {
+            if refused {
+                this.install_mod_scene(Err(mod_view::Error::NoView));
+            }
+            cx.notify();
+        });
+        cx.run_until_parked();
+        cx.simulate_click(at, Modifiers::none());
+        cx.run_until_parked();
+        view.update(cx, |this, _| {
+            this.shell.mod_windows.open[0].state.events.drain().len()
+        })
+    };
+    assert_eq!(clicks(false), 1);
+    assert_eq!(clicks(true), 0);
+}
+
+#[gpui::test]
+fn issue_849_a_window_of_any_size_can_be_closed(cx: &mut TestAppContext) {
+    let (view, cx) = terminal(cx);
+    let title = "A long\ntitle ".repeat(400);
+    let sizes = [(0.1, -1e6), (1e6, 1e6), (1e6, -1e6), (0.1, 1e6)];
+    for (round, (side, place)) in (0_u64..).zip(sizes) {
+        let place = |name: &str| Op::ParamStyle {
+            name: name.into(),
+            args: vec![Argument::Number(place)],
+        };
+        let root = vec![dim("w", side), dim("h", side), place("left"), place("top")];
+        let nodes = vec![with(Component::Div, None, &[], root)];
+        publish_window(&view, cx, round * 2 + 1, &title, nodes);
+        inside(cx, 1000., 700.);
+        press(cx, "mod-window-notes-close");
+        assert!(cx.debug_bounds("mod-window-notes").is_none(), "{side}");
+        publish(&view, cx, round * 2 + 2, false);
+    }
 }

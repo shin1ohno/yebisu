@@ -14,6 +14,13 @@ pub(crate) struct Fit {
     pub(crate) h: u32,
 }
 
+impl Fit {
+    /// The pixels of the wanted part.
+    pub(crate) fn pixels(&self) -> u64 {
+        u64::from(self.w) * u64::from(self.h)
+    }
+}
+
 /// The source pixels one drawn pixel takes, with how much of each.
 struct Take {
     first: usize,

@@ -255,6 +255,20 @@ fn issue_2056_a_mods_text_and_labels_are_spoken_in_order(cx: &mut TestAppContext
     assert!(bounds(cx, 1).size.height > px(0.));
 }
 
+#[gpui::test]
+fn issue_644_the_box_is_painted_nearly_opaque(cx: &mut TestAppContext) {
+    let ops = vec![
+        tint("#20202040"),
+        dim("backdrop_blur", 8.),
+        dim("size", 50.),
+    ];
+    let scene = adopt(vec![with(Component::Div, None, &[], ops)]).unwrap();
+    let (_view, cx) = host_scene(cx, scene);
+    let quads = cx.update(|window, _| window.painted_quads());
+    let glass = gpui::rgba(0x2020_20E0).into();
+    assert!(quads.iter().any(|quad| quad.background == glass));
+}
+
 #[test]
 fn issue_644_a_box_that_asks_for_a_blur_hides_what_is_behind_it() -> Result<()> {
     let blurred = |ops: Vec<Op>| {
@@ -309,6 +323,15 @@ fn issue_1492_a_thousand_shapes_side_by_side_are_one_drawn_element(cx: &mut Test
     assert_eq!(scene.nodes[0].children, [1_002, 1_001]);
     let order: Vec<usize> = (1..=1_000).collect();
     assert_eq!(scene.nodes[1_002].look.batch, order);
+    // What it paints: every triangle, in order and in its own colour.
+    let painted = draw::painted(1_002, &scene);
+    let shown = |color: u32| u32::from(gpui::Rgba::from(gpui::Hsla::from(gpui::rgba(color))));
+    let expected = (0..1_000).map(|at| {
+        let x = (at % 300) as f32;
+        let corners = [(x, 0.), (x + 9., 0.), (x, 9.)];
+        (corners, shown((color(at) << 8) | 0xFF))
+    });
+    assert!(painted.into_iter().eq(expected));
     let (_view, cx) = host_scene(cx, scene);
     assert_eq!(bounds(cx, 1_002).size.height, px(0.), "it takes no room");
     assert_eq!(bounds(cx, 1_001).top(), bounds(cx, 0).top());
@@ -343,6 +366,10 @@ fn issue_1492_a_mesh_larger_than_the_reports_is_one_node(cx: &mut TestAppContext
     let expected = (0..COUNT as u32).map(|at| ((at + 1) << 8) | 0xFF);
     assert!(drawn.iter().map(|it| it.color).eq(expected), "in order");
     assert_eq!(drawn[1].corners, [(1.25, 0.), (10.25, 0.5), (1.25, -9.)]);
+    let painted = draw::painted(1, &scene).into_iter();
+    let shown = |color: u32| u32::from(gpui::Rgba::from(gpui::Hsla::from(gpui::rgba(color))));
+    let published = drawn.iter().map(|it| (it.corners, shown(it.color)));
+    assert!(painted.eq(published), "all of it is painted");
     let (view, cx) = host_scene(cx, scene);
     assert!(view.update(cx, |host, _| host.state.error.is_none()));
     // Texts that do not belong together draw nothing.
