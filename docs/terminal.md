@@ -25,6 +25,11 @@ raw and the pinned emulator drops it. Panes of the drawn tab copy; observers,
 hidden hosts and a closed terminal do not. What arrives while the app is in
 the background is dropped on both generations (`terminal_view/copies.rs`).
 
+Uncommitted IME text is drawn on the cells it will have once committed, with
+the caret, and the text after the cursor moves aside for it up to the first gap
+that is wide enough. Painting, candidate bounds and hit testing share that
+layout (`terminal_view/composition_cells.rs`).
+
 The displayed snapshot and surface must match both boot and projection
 revision. A metadata-only revision waits while the old coherent pair remains
 visible; a changed input target invalidates it. A future surface waits for its

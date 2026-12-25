@@ -2,6 +2,8 @@
 mod area;
 #[path = "../terminal_view/composition_text.rs"]
 mod composition;
+#[path = "../terminal_view/composition_cells.rs"]
+mod composition_cells;
 #[path = "../terminal_view/cursor.rs"]
 mod cursor;
 mod decorations;
@@ -824,9 +826,9 @@ impl TerminalPainter {
     }
 
     /// Paints an uncommitted IME composition over the cells at the input
-    /// cursor. It is shaped as one line rather than per cell, so it can span
-    /// wide glyphs, and it bypasses the glyph cache since it changes with
-    /// every keystroke. Nothing reaches the pane until the IME commits.
+    /// cursor, on the cells it will have (`compose`). It bypasses the glyph
+    /// cache since it changes with every keystroke. Nothing reaches the pane
+    /// until the IME commits.
     pub fn paint_composition(
         &self,
         text: &str,
@@ -838,14 +840,13 @@ impl TerminalPainter {
         if text.is_empty() {
             return;
         }
-        let line = self.shape(font, 0, &composition::drawn(text), window);
+        let line = self.compose(text, font, window);
         let origin = composition_origin(cursor, line.width, grid);
         let bounds = Bounds::new(origin, size(line.width, px(self.cell_height)));
         let color = rgb(self.theme.foreground);
         // On the baseline of the cells beside it.
-        let metrics = self.line_metrics.unwrap_or((line.ascent, line.descent));
+        let metrics = self.line_metrics;
         let height = px(self.cell_height);
-        let fitted = fit::Fitted::new(&line, origin, line.width, height, metrics);
         // A layer of its own, painted after the frame, keeps it above the
         // cells and the cursor it covers. It clips to the input area, so text
         // wider than a popup never paints over the pane beneath it.
@@ -859,14 +860,14 @@ impl TerminalPainter {
                     ),
                     color,
                 ));
-                if fitted.paint(&line, color, window).is_err() {
+                if line.paint(origin, height, metrics, color, window).is_err() {
                     tracing::warn!(category = "glyph_paint", "IME composition paint failed");
                 }
             });
         });
     }
 
-    /// Hit testing uses the same shaped line and clamped origin as painting.
+    /// Hit testing uses the same layout and clamped origin as painting.
     pub fn composition_index(
         &self,
         text: &str,
@@ -879,7 +880,7 @@ impl TerminalPainter {
         if text.is_empty() || !grid.contains(&point) {
             return None;
         }
-        let line = self.shape(font, 0, &composition::drawn(text), window);
+        let line = self.compose(text, font, window);
         let origin = composition_origin(cursor.origin, line.width, grid);
         if point.y < origin.y || point.y >= origin.y + cursor.size.height {
             return None;
@@ -903,7 +904,7 @@ impl TerminalPainter {
         if text.is_empty() {
             return cursor;
         }
-        let line = self.shape(font, 0, &composition::drawn(text), window);
+        let line = self.compose(text, font, window);
         let origin = composition_origin(cursor.origin, line.width, grid);
         let start = line.x_for_index(byte_index(text, range.start));
         let end = line.x_for_index(byte_index(text, range.end));
