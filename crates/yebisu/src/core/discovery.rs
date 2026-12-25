@@ -62,10 +62,9 @@ pub(super) fn start_discovery(
 
     let stopper = vacate::stopper(&host);
     let woken = Signal::default();
-    let poll = DiscoveryPoll {
-        stop: Arc::clone(&stop),
-        woken: woken.clone(),
-    };
+    // Dropping the guard ends the session, so there is none before the thread
+    // runs: a thread that cannot start costs the poll alone.
+    let (stops, wakes) = (Arc::clone(&stop), woken.clone());
     thread::Builder::new()
         .name("yebisu-core-discovery".into())
         .spawn(crate::wake::inherit(move || {
@@ -118,5 +117,8 @@ pub(super) fn start_discovery(
                 }
             }
         }))
-        .map(|_| poll)
+        .map(|_| DiscoveryPoll {
+            stop: stops,
+            woken: wakes,
+        })
 }
