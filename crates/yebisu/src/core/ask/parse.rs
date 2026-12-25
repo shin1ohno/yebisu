@@ -90,6 +90,8 @@ pub(crate) struct Ask {
     /// The first line that is the program's input line or stands below it,
     /// when it waits for words.
     pub(super) input: Option<usize>,
+    /// What its command may do that cannot be taken back.
+    pub(crate) risk: Option<super::Risk>,
 }
 
 /// What a card of some height shows of a question.
@@ -714,5 +716,6 @@ pub(crate) fn parse(screen: &[String], columns: usize) -> Ask {
     let mut ask = above(&rows, screen, end, true);
     ask.choices = choices;
     ask.hidden |= rows[end..].iter().any(hides);
+    ask.risk = ask.find_risk();
     ask
 }

@@ -375,7 +375,7 @@ impl Ask {
     /// What the command may do that cannot be taken back. A change to a file
     /// is shown itself, and a repository keeps the old one. A prompt of which
     /// not every part is known may hold a command anywhere.
-    pub(crate) fn risk(&self) -> Option<super::Risk> {
+    pub(super) fn find_risk(&self) -> Option<super::Risk> {
         match self.facts() {
             Some(facts) if facts.verb == "Run" => super::risk::of_rows(&facts.subject),
             Some(_) => None,

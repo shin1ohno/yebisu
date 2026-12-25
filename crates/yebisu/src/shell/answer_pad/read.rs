@@ -126,7 +126,7 @@ pub(super) fn of(rows: &[String], columns: usize) -> Question {
     }
     Question {
         facts: ask.facts(),
-        risk: ask.risk(),
+        risk: ask.risk,
         lines: ask.nearest().to_vec(),
         choices: ask.choices,
     }

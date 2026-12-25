@@ -2,7 +2,7 @@
 //! in the terminal's face next to the answers, the rest above it.
 use super::Waiting;
 use crate::{
-    core::ask::{Ask, Facts, Note, Risk, Shown},
+    core::ask::{Facts, Note, Risk, Shown},
     settings_pages::fonts::TERMINAL_FAMILY,
     shell::{
         design::{self, Design, QuestionForm},
@@ -36,7 +36,7 @@ pub(super) fn marked(to: &Waiting) -> Option<Div> {
 
 pub(super) fn risk(to: &Waiting) -> Option<Risk> {
     let read = to.ask.as_ref().filter(|_| design::current().risk_mark);
-    read.and_then(Ask::risk)
+    read.and_then(|ask| ask.risk)
 }
 
 /// What the facts say as lines of text, the most telling first.

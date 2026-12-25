@@ -48,10 +48,19 @@ pub(super) struct Simple {
     pub(super) fed: String,
 }
 
+/// The text comes from a terminal: a program may write any nonsense there. No
+/// person nests commands deeper than this, nor writes more here-documents in
+/// a row.
+const DEPTH: usize = 4;
+
 #[derive(Default)]
 struct Reader {
     text: Vec<char>,
     at: usize,
+    /// How many substitutions this text stands in.
+    depth: usize,
+    /// A bracket that nothing closes was looked for once.
+    unclosed: bool,
     word: String,
     /// Quotes stood in the word.
     quoted: bool,
@@ -65,8 +74,13 @@ struct Reader {
 /// The commands of `line`; those in a substitution stand before the one they
 /// are a part of.
 pub(super) fn commands(line: &str) -> Vec<Simple> {
+    commands_at(line, 0)
+}
+
+fn commands_at(line: &str, depth: usize) -> Vec<Simple> {
     let mut reader = Reader {
         text: line.chars().collect(),
+        depth,
         ..Reader::default()
     };
     while let Some(c) = reader.next() {
@@ -150,7 +164,10 @@ impl Reader {
     }
 
     /// The bracket that closes the one at `open`.
-    fn closing(&self, open: usize) -> Option<usize> {
+    fn closing(&mut self, open: usize) -> Option<usize> {
+        if self.unclosed {
+            return None;
+        }
         let mut depth = 0_usize;
         let mut quote = None;
         let mut at = open;
@@ -167,13 +184,16 @@ impl Reader {
             }
             at += 1;
         }
+        self.unclosed = true;
         None
     }
 
     /// Reads a substitution that goes up to `end` and keeps its text.
     fn inner(&mut self, end: usize) {
         let text: String = self.text[self.at..end].iter().collect();
-        self.all.extend(commands(&text));
+        if self.depth < DEPTH {
+            self.all.extend(commands_at(&text, self.depth + 1));
+        }
         self.word.push_str(&text);
         self.word.push(self.text[end]);
         self.at = end + 1;
@@ -229,7 +249,7 @@ impl Reader {
         let name: String = row[start..start + length].iter().collect();
         let name = name.replace(['\'', '"', '\\'], "");
         self.at += start + length;
-        if !name.is_empty() {
+        if !name.is_empty() && self.documents.len() < DEPTH {
             self.documents.push((name, self.all.len()));
         }
     }

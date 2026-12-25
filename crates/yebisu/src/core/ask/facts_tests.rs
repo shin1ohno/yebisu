@@ -210,7 +210,7 @@ fn a_command_that_holds_the_title_of_its_program_is_shown_whole() {
     assert!(ask.all().lines.iter().any(|line| line == push), "{ask:#?}");
     assert!(!ask.all().is_cut());
     assert_eq!(
-        ask.risk().map(super::super::Risk::words),
+        ask.risk.map(super::super::Risk::words),
         Some("REWRITES HISTORY")
     );
     // Words of the agent above the question only add to it.
@@ -398,7 +398,7 @@ fn the_question_begins_where_its_dialog_begins() {
 
 #[test]
 fn a_mark_is_for_commands_alone() {
-    let risk = |screen| read(screen).risk().map(super::super::Risk::words);
+    let risk = |screen| read(screen).risk.map(super::super::Risk::words);
     assert_eq!(risk(include_str!("prompts/claude-rm.txt")), Some("DELETES"));
     assert_eq!(
         risk(include_str!("prompts/claude-long.txt")),
@@ -425,6 +425,12 @@ fn a_mark_is_for_commands_alone() {
     // Of a question that is shown whole, too.
     let unknown = " Bash command\n   rm -rf dist\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n";
     assert_eq!(risk(unknown), Some("DELETES"));
+    // And of one that has no answers here, since its terminal hides a part.
+    assert_eq!(
+        risk(include_str!("prompts/claude-low.txt")),
+        Some("REWRITES HISTORY")
+    );
+    assert_eq!(risk(include_str!("prompts/codex-low.txt")), Some("DELETES"));
     let edit = include_str!("prompts/claude-edit.txt").replace("make this edit", "make that edit");
     assert_eq!(read(&edit).facts(), None);
     assert_eq!(risk(&edit), None);

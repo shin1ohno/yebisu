@@ -329,21 +329,21 @@ fn matches(pattern: &str, words: &[&str]) -> bool {
     let Some(name) = wanted.next() else {
         return false;
     };
-    let after = |at: usize| {
-        let mut rest = words[at + 1..].iter();
-        let mut wanted = wanted.clone();
-        wanted.all(|any| rest.any(|word| any.split('|').any(|one| stands(one, word))))
+    let Some(at) = words.iter().position(|word| program(word) == name) else {
+        return false;
     };
-    (0..words.len()).any(|at| program(words[at]) == name && after(at))
+    let mut rest = words[at + 1..].iter();
+    wanted.all(|any| rest.any(|word| any.split('|').any(|one| stands(one, word))))
 }
 
 /// What a push does by the way it names its branches: `+main`, `:old` and
 /// `HEAD:main` need no option.
 fn pushes(words: &[&str]) -> Option<Risk> {
-    let at = words
-        .windows(2)
-        .position(|pair| program(pair[0]) == "git" && pair[1] == "push")?;
-    let names = words[at + 2..].iter().filter(|word| !word.starts_with('-'));
+    let git = words.iter().position(|word| program(word) == "git")?;
+    let push = words[git..].iter().position(|word| *word == "push")?;
+    let names = words[git + push + 1..]
+        .iter()
+        .filter(|word| !word.starts_with('-'));
     let of = |name: &&str| {
         let (from, to) = name.rsplit_once(':').unwrap_or(("HEAD", name));
         match to.strip_prefix("refs/heads/").unwrap_or(to) {
@@ -400,7 +400,7 @@ fn deletes_data(text: &str, database: bool) -> bool {
 /// command does, or where the terminal had no room for the next word: all
 /// that can be meant is looked at.
 pub(super) fn of_rows(rows: &[String]) -> Option<Risk> {
-    let read = |broken: &str| of(&shell::join(rows, broken, "\n"));
+    let read = |broken: &str| of(&shell::join(rows, broken, "\n"), 0);
     [read("\n"), read(" "), read("")]
         .into_iter()
         .max()
@@ -418,15 +418,21 @@ struct Flow {
     files: Vec<String>,
 }
 
-/// The worst that `command` may do, by the lists above.
-fn of(command: &str) -> Option<Risk> {
+/// How often a command in quotes may hold another one that is looked at.
+const DEPTH: usize = 3;
+
+/// The worst that `command` may do, by the lists above. It stands in the
+/// quotes of `depth` others.
+fn of(command: &str, depth: usize) -> Option<Risk> {
     let mut flow = Flow::default();
     let commands = commands(command);
-    let risks = commands.iter().map(|command| of_one(command, &mut flow));
+    let risks = commands
+        .iter()
+        .map(|command| of_one(command, &mut flow, depth));
     risks.max().flatten()
 }
 
-fn of_one(command: &Simple, flow: &mut Flow) -> Option<Risk> {
+fn of_one(command: &Simple, flow: &mut Flow, depth: usize) -> Option<Risk> {
     let given: Vec<&str> = command
         .words
         .iter()
@@ -516,6 +522,7 @@ fn of_one(command: &Simple, flow: &mut Flow) -> Option<Risk> {
     }
 
     // A command or code in quotes: `sh -c 'npm ci && npm publish'`.
+    let of = |text: &str| (depth < DEPTH).then(|| of(text, depth + 1)).flatten();
     if here || matches!(head, "doas" | "ssh" | "su") || has(&["ssh", "su"]) {
         for word in command.words.iter().filter(|word| word.phrase) {
             found.extend(of(&word.text));

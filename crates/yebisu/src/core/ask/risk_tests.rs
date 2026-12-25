@@ -16,6 +16,7 @@ fn what_cannot_be_taken_back_is_marked() {
         ("git push --force origin main", Rewrites),
         ("git push -uf origin fix", Rewrites),
         ("git push origin +main", Rewrites),
+        ("git -C ../infra push origin +main", Rewrites),
         ("git push --force-with-lease=main:abc origin", Rewrites),
         ("git push origin HEAD:main", Publishes),
         ("git push origin main", Publishes),
@@ -94,7 +95,7 @@ fn what_cannot_be_taken_back_is_marked() {
         ("kubectl -n ${NS} delete pod api", Deletes),
         ("git push $(git remote) --force", Rewrites),
     ] {
-        assert_eq!(of(command), Some(risk), "{command}");
+        assert_eq!(of(command, 0), Some(risk), "{command}");
     }
 }
 
@@ -129,7 +130,7 @@ fn ordinary_work_is_not_marked() {
         "echo ok > /dev/null",
         "git push origin HEAD:refs/heads/fix",
     ] {
-        assert_eq!(of(command), None, "{command}");
+        assert_eq!(of(command, 0), None, "{command}");
     }
 }
 
@@ -155,7 +156,7 @@ fn a_command_the_terminal_broke_is_read_as_one() {
 
 #[test]
 fn the_worst_of_several_is_named() {
-    assert_eq!(of("npm publish && rm -rf dist"), Some(Deletes));
+    assert_eq!(of("npm publish && rm -rf dist", 0), Some(Deletes));
 }
 
 #[test]
@@ -199,4 +200,26 @@ fn an_apostrophe_hides_no_command() {
     ] {
         assert_eq!(rows(command), None, "{command}");
     }
+}
+
+#[test]
+fn no_text_takes_long_or_breaks_the_reader() {
+    let texts = [
+        "$(".repeat(5_000),
+        "$(".repeat(2_000) + &")".repeat(2_000),
+        "\"$(sh -c \"$(".repeat(500),
+        "sh -c \"$(sh -c '".repeat(40) + &"')\"".repeat(40),
+        "'\"`".repeat(2_000),
+        "git ".repeat(2_000),
+        "cat <<a ".repeat(1_000) + "\nb\nc",
+        "\"\\\"".repeat(2_000),
+        "bash <(curl x) | ".repeat(500),
+    ];
+    let start = std::time::Instant::now();
+    for text in texts {
+        // What it finds does not matter here, only that it ends.
+        let _ = of_rows(&[text.clone(), text]);
+    }
+    let took = start.elapsed();
+    assert!(took < std::time::Duration::from_secs(5), "{took:?}");
 }
