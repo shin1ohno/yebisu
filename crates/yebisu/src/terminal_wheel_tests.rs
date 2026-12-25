@@ -16,6 +16,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "terminal_wheel_tests/click.rs"]
+mod click;
 #[path = "terminal_wheel_tests/coast.rs"]
 mod coast;
 #[path = "terminal_wheel_tests/herdr2.rs"]

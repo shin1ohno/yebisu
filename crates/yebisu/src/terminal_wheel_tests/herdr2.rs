@@ -401,6 +401,34 @@ fn issue_1381_one_wheel_notch_moves_a_herdr2_pane_three_lines(cx: &mut TestAppCo
     assert_eq!(others, ["after-notch"], "{writes:?}");
 }
 
+/// herdr-app #1457 on Herdr 2: the click is written as the reports the
+/// program asked for.
+#[gpui::test]
+fn issue_1457_a_click_is_reported_to_a_herdr2_program(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    cx.simulate_resize(size(px(1200.), px(1000.)));
+    let wire = start(&view, cx, "issue-1457-core-click");
+    pump(&view, cx, |this| this.terminal.input.ready);
+    let pane = view.read_with(cx, |this, _| {
+        focused(this).unwrap_or_else(|| panic!("focus"))
+    });
+    let (channel, _) = typed(&view, cx, &wire, REPORT_MOUSE);
+    pump(&view, cx, |this| {
+        let surface = this.terminal.live.surface.as_ref();
+        surface.is_some_and(|surface| surface.panes[0].mouse_reporting)
+    });
+    typed(&view, cx, &wire, "settled");
+    let at = over(&view, cx, &pane);
+    cx.simulate_click(at, Modifiers::none());
+    let (_, writes) = typed(&view, cx, &wire, "after-click");
+    let sent = writes
+        .iter()
+        .filter(|(written, _)| *written == channel)
+        .map(|(_, bytes)| String::from_utf8_lossy(bytes).into_owned())
+        .collect::<String>();
+    assert_eq!(sent, "\x1b[<0;11;6M\x1b[<0;11;6mafter-click");
+}
+
 /// Moves a pointer with no button down over 100 cells of `pane`.
 fn hover(
     view: &Entity<Smoke>,

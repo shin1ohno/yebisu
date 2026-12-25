@@ -79,8 +79,6 @@ pub(crate) struct TerminalView {
     pub(crate) url_actions: crate::terminal_links::UrlActions,
     /// Wheel and trackpad motion not yet a whole line (issue #137).
     pub(crate) wheel: crate::upstream::wheel::WheelAccumulator,
-    /// A press on a program that reads the mouse (`terminal_tap.rs`).
-    pub(crate) tap: Option<crate::terminal_tap::Press>,
     /// The surface shown and the wheel scrolling drawn between its rows.
     pub(crate) presentation: crate::upstream::presentation::Presentation,
     /// #139: the cursor drawn last, to tell the SDK when it moved.
@@ -690,8 +688,11 @@ impl Smoke {
                                 if this.command_press(event, window, cx) {
                                     return;
                                 }
-                                this.tap_down(event);
+                                // Before `pointer_down`, which ends what
+                                // was selected or composed, and drops clicks.
+                                let click = this.tap_down(event);
                                 this.pointer_down(event, window, cx);
+                                this.handoff.click = click;
                             }
                         }),
                     )
@@ -714,16 +715,15 @@ impl Smoke {
                     .on_mouse_up(
                         gpui::MouseButton::Left,
                         cx.listener(|this, event: &gpui::MouseUpEvent, window, cx| {
-                            if !this.url_card_outside_up() {
+                            if !this.url_card_outside_up() && !this.tap_up(event, window, cx) {
                                 this.selection_up(window, cx);
-                                this.tap_up(event, cx);
                             }
                         }),
                     )
                     .on_mouse_up_out(
                         gpui::MouseButton::Left,
                         cx.listener(|this, _, window, cx| {
-                            this.terminal.tap = None;
+                            this.handoff.click = None;
                             if !this.url_card_outside_up() {
                                 this.selection_up(window, cx);
                             }

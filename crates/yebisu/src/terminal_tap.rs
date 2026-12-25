@@ -1,76 +1,110 @@
 //! A tap, or a click, on a program that reads the mouse presses what is drawn
 //! there: an agent's answer or its confirm mark (App Store review 14733968688).
-//! It still focuses the terminal for typing. A drag selects, a double tap
-//! takes a word, a hold opens the menu and Command opens a link, as on any
-//! other cell; Shift keeps a click from the program, as terminals do. The
-//! click that brings the window or another pane forward only does that: it
-//! must not answer a prompt nobody was looking at (herdr-app #1412).
+//! It still focuses the terminal for typing. A drag selects, a hold opens the
+//! menu and Command opens a link, as on any other cell; Shift keeps a click
+//! from the program, as terminals do. The click that brings the window or
+//! another pane forward only does that: it must not answer a prompt nobody was
+//! looking at (herdr-app #1412).
 use crate::{
     app::Smoke, terminal::InputTarget, terminal_input::Destination, terminal_wheel::pointed_target,
     upstream::wheel::WheelTarget,
 };
-use gpui::{Context, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point};
+use gpui::{
+    Context, Modifiers, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Window,
+};
 use sheprd_client::protocol::{ClientMouseButton, ClientMouseKind};
 
 /// Where a press that may become a tap went down.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Press {
+#[derive(PartialEq)]
+struct Press {
     target: InputTarget,
     cell: (u16, u16),
     generation: u64,
     tab: Option<String>,
 }
 
+/// A press that is a click if it is released where it went down, with the
+/// modifiers held then. Every `Handoff::cancel` drops it.
+pub(crate) struct Click {
+    press: Press,
+    modifiers: Modifiers,
+}
+
 impl Smoke {
-    /// The press landed on the terminal and nothing in front took it. Called
-    /// before `selection_down`: a press that ends a selection or a composition
-    /// does only that.
-    pub(crate) fn tap_down(&mut self, event: &MouseDownEvent) {
-        let ends_selection = self.handoff.blocks_input();
-        let plain = event.click_count < 2 && !event.modifiers.shift && !event.first_mouse;
-        self.terminal.tap = (plain && !ends_selection)
-            .then(|| self.tap_target(event.position))
-            .flatten()
+    /// The click a press may become. Called before `selection_down`: a press
+    /// that ends a selection or a composition does only that. With "Start a
+    /// selection: Double tap" the second press selects; else a quick second
+    /// click is the program's too.
+    pub(crate) fn tap_down(&self, event: &MouseDownEvent) -> Option<Click> {
+        let selects = event.click_count >= 2 && !self.handoff.drag_select;
+        let kept = event.modifiers.shift || event.first_mouse;
+        if selects || kept || self.handoff.blocks_input() {
+            return None;
+        }
+        self.tap_target(event.position)
             .map(|(press, _)| press)
-            .filter(|press| self.has_the_keys(&press.target));
+            .filter(|press| self.has_the_keys(&press.target))
+            .map(|press| Click {
+                press,
+                modifiers: event.modifiers,
+            })
     }
 
     /// A press that left its cell is a drag, also when it comes back.
     pub(crate) fn tap_move(&mut self, event: &MouseMoveEvent) {
-        if self.terminal.tap.is_some()
-            && self.tap_target(event.position).map(|(press, _)| press) != self.terminal.tap
+        if let Some(click) = &self.handoff.click
+            && self
+                .tap_target(event.position)
+                .is_none_or(|(press, _)| press != click.press)
         {
-            self.terminal.tap = None;
+            self.handoff.click = None;
         }
     }
 
-    /// The release: on the pressed cell of the same pane it is a tap.
-    pub(crate) fn tap_up(&mut self, event: &MouseUpEvent, cx: &mut Context<Self>) {
-        let Some(pressed) = self.terminal.tap.take() else {
-            return;
+    /// The release: on the pressed cell of the same pane it is a tap. Returns
+    /// whether it took the release; the terminal then types as after any tap,
+    /// with nothing highlighted and nothing copied.
+    pub(crate) fn tap_up(
+        &mut self,
+        event: &MouseUpEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(click) = self.handoff.click.take() else {
+            return false;
         };
         // A hold or a drag turned the press into a selection.
-        if self.handoff.touch_owner.is_some() || self.handoff.blocks_input() {
-            return;
+        let selected = self
+            .handoff
+            .selection
+            .as_ref()
+            .is_some_and(|selection| selection.anchor != selection.end);
+        if self.handoff.touch_owner.is_some() || selected {
+            return false;
         }
         let Some((_, target)) = self
             .tap_target(event.position)
-            .filter(|(released, _)| *released == pressed)
+            .filter(|(released, _)| *released == click.press)
         else {
-            return;
+            return false;
         };
+        self.input_transition(|this| {
+            this.handoff.selection = None;
+            this.handoff.tap_to_type = false;
+            this.terminal.input.fresh_gesture();
+        });
+        window.request_virtual_keyboard();
         self.refresh_terminal_input();
         self.sync_handoff();
-        if !self.terminal.input.ready || self.terminal.input.holds_size() {
-            return;
-        }
-        let Some(destination) = self.terminal.input.destination.clone() else {
-            return;
-        };
-        if let Err(error) = self.send_tap(&destination, &target, event) {
+        if self.terminal.input.ready
+            && !self.terminal.input.holds_size()
+            && let Some(destination) = self.terminal.input.destination.clone()
+            && let Err(error) = self.send_tap(&destination, &target, click.modifiers)
+        {
             self.terminal.live.status = error.to_string();
         }
         cx.notify();
+        true
     }
 
     /// Whether what is typed goes to `target` already.
@@ -87,10 +121,10 @@ impl Smoke {
         &self,
         destination: &Destination,
         target: &WheelTarget,
-        event: &MouseUpEvent,
+        modifiers: Modifiers,
     ) -> crate::Result<()> {
         let events = [ClientMouseKind::Down, ClientMouseKind::Up]
-            .map(|kind| target.mouse_event(kind(ClientMouseButton::Left), event.modifiers));
+            .map(|kind| target.mouse_event(kind(ClientMouseButton::Left), modifiers));
         self.send_wheel(destination, &target.target, events.into())
     }
 

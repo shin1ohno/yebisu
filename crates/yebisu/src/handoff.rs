@@ -41,6 +41,9 @@ pub(crate) struct Handoff {
     /// A finger held on a terminal cell that may still drag out a range
     /// (handoff_view/hold_selection.rs). Cleared by every `cancel`.
     pub hold: Option<Hold>,
+    /// A press on a program that reads the mouse, until its release
+    /// (terminal_tap.rs). Cleared by every `cancel`.
+    pub click: Option<crate::terminal_tap::Click>,
     pub stamp: Option<Stamp>,
     pub selection: Option<Selection>,
     pub select_mode: bool,
@@ -96,6 +99,7 @@ impl Handoff {
     pub fn cancel(&mut self) {
         self.touch_owner = None;
         self.hold = None;
+        self.click = None;
         if let Some(ticket) = self.core_ticket.take() {
             ticket.cancel();
         }
