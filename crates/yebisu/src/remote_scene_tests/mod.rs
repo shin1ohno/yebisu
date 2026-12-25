@@ -3,6 +3,8 @@
 /// Records what GPUI would draw, and draws it without a GPU.
 pub(super) mod easel;
 mod fingers;
+#[cfg(feature = "gallery-list")]
+mod gallery;
 mod host;
 mod ime;
 mod keyboard;

@@ -217,6 +217,8 @@ fn a_search_is_typed_composed_and_cleared() -> Outcome {
     for text in ["め", "めも"] {
         mark(&mut hall, text)?;
     }
+    let wanted = hall.read(|gallery| gallery.model.shelf.wanted().words.clone())?;
+    assert_eq!(wanted, "");
     hall.settle()?;
     let shown = hall.act(|gallery, window, cx| {
         gallery.search.clone().update(cx, |field, cx| {

@@ -416,8 +416,11 @@ fn settings_can_turn_desktop_windows_off() -> Outcome {
     assert!(!app.act(|this, _, _| this.remote_window_open()));
     app.act(|this, window, cx| this.end_settings_modal(window, cx));
     assert!(app.act(|this, window, _| this.terminal_focus.is_focused(window)));
-    app.act(|this, window, cx| this.open_remote_window(HOST, window, cx));
-    assert!(!app.act(|this, _, _| this.remote_window_open()));
+    let opens = app.act(|this, window, cx| {
+        this.open_remote_window(HOST, window, cx);
+        this.remote_window_open()
+    });
+    assert!(!opens, "not even until the next frame");
     let entry = app.act(|this, _, _| {
         let entries = host_long_press(&this.menu_chrome_state());
         let desktop = MenuItemId::Host(HostMenuItem::DesktopWindow);
