@@ -97,6 +97,18 @@ fn issue_604_a_repaint_that_hides_the_cursor_for_a_moment_is_no_change() -> crat
     };
     let start = Instant::now();
     assert!(pane.print("idle\x1b[2;3H", start));
+    // A whole frame, as after a clear, counts by what it draws as well.
+    let whole = pane.screen.frame.clone();
+    let mut whole = whole.unwrap_or_else(|| panic!("a frame"));
+    let frame = |frame: &sheprd_backend::FrameData| SurfaceUpdate::Frame(frame.clone());
+    assert!(
+        !pane.screen.apply_at(frame(&whole), start),
+        "the same frame"
+    );
+    whole.cells[9].symbol = "x".into();
+    assert!(pane.screen.apply_at(frame(&whole), start), "another one");
+    whole.cells[9].symbol = " ".into();
+    assert!(pane.screen.apply_at(frame(&whole), start));
     for frame in 1..40 {
         let at = start + Duration::from_millis(33) * frame;
         assert!(!pane.print("\x1b[?25l\x1b[1;1Hidle", at), "hidden, {frame}");

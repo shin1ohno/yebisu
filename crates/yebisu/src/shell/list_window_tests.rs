@@ -1,6 +1,14 @@
 //! Issues 212 and 1240: the sidebar builds the rows on screen, not the list.
 use super::*;
-use crate::{app::Smoke, live::Live, settings::sidebar_density::SidebarDensity};
+use crate::{
+    app::Smoke,
+    live::Live,
+    settings::sidebar_density::SidebarDensity,
+    shell::{
+        rename::{RenameAnchor, RenameObject, tests as rename},
+        style::metric,
+    },
+};
 use gpui::{
     Entity, Modifiers, Pixels, Point, ScrollDelta, ScrollEvent, ScrollSource, TestAppContext,
     TouchPhase, VisualTestContext, point, size,
@@ -199,16 +207,19 @@ fn issue_212_the_sidebar_builds_only_the_rows_in_sight(cx: &mut TestAppContext) 
     assert!((1..=40).contains(&drawn), "{drawn} rows of 67");
     assert!(bounds(cx, space_row(0)).is_some());
     let end = offset(&view, cx).1;
-    // The list is as long as all of its rows: 32 + 64 + 25 x 56, the AGENTS
-    // heading and 42 x 44.
     let list = over_list(cx);
     let content = view.read_with(cx, |this, _| {
         f32::from(this.shell.rename.sidebar_scroll.bounds().size.height) + end
     });
-    assert!(
-        content > 32. + 64. + 25. * 56. + 32. + 42. * 44.,
-        "{content}"
-    );
+    // Rows out of sight count as tall as the ones drawn.
+    let tall = |cx: &mut VisualTestContext, name: String| {
+        bounds(cx, name).map_or(0., |row| f32::from(row.size.height))
+    };
+    let host = tall(cx, format!("sidebar-host-{HOST}"));
+    let space = tall(cx, space_row(0));
+    assert!(host > 0. && space > 0., "{host} {space}");
+    let headings = 2. * metric::HEADING_ROW + metric::HEADING_GAP;
+    assert_eq!(content, headings + host + 25. * space + 42. * 44.);
     scroll(cx, 10_000.);
     assert_eq!(offset(&view, cx), (end, end), "the end is reached");
     let shown = agents_drawn(cx, 42);
@@ -300,6 +311,34 @@ fn issue_1240_a_grown_window_shows_rows_down_to_its_edge(cx: &mut TestAppContext
         lowest >= bottom,
         "rows end at {lowest}, the list at {bottom}"
     );
+}
+
+/// A rename started elsewhere (the palette) of a row far out of sight: the
+/// row is built, so its field has a place and the rename is not refused.
+#[gpui::test]
+fn issue_1240_a_row_out_of_sight_can_be_renamed(cx: &mut TestAppContext) {
+    let (view, cx) = window(cx, (1099., 865.), (200, 40));
+    let _field = rename::install_fake(&view, cx);
+    view.update(cx, |this, _| {
+        this.terminal.live.methods = vec!["workspace.rename".into(), "pane.rename".into()];
+    });
+    let space = RenameObject::Space("w150".into());
+    let agent = RenameObject::Pane(pane(30));
+    for (object, anchor, row) in [
+        (space, RenameAnchor::SpaceRow, space_row(150)),
+        (agent, RenameAnchor::AgentRow, agent_row(30)),
+    ] {
+        assert!(bounds(cx, row.clone()).is_none(), "{row} is out of sight");
+        rename::begin(&view, cx, object, anchor);
+        assert_eq!(
+            rename::phase(&view, cx),
+            Some(rename::Phase::Presenting),
+            "{row} has no place for its field"
+        );
+        assert!(bounds(cx, row).is_some());
+        view.update(cx, |this, _| this.shell.rename.session = None);
+        rename::draw(&view, cx);
+    }
 }
 
 #[test]
