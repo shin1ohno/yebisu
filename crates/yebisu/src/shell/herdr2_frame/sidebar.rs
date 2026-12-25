@@ -6,7 +6,7 @@ use crate::{
     shell::{
         HerdrKind,
         sidebar::{
-            SidebarState, display_name,
+            AgentIdentity, SidebarState, display_name,
             model::{HostEntry, HostLink, host_link, order_hosts},
             terminals,
         },
@@ -372,6 +372,13 @@ impl Smoke {
         if session == core.name() {
             self.select_host_kind(host, HerdrKind::Herdr2);
             self.shell.sidebar.reveal_host(host);
+            if let Some(front) = self.pane_in_front() {
+                let looked = address.filter(|_| helper).map(|address| AgentIdentity {
+                    pane: session::pane_identity(session, address),
+                    ..front.clone()
+                });
+                self.shell.sidebar.note_looked(front, looked);
+            }
             if let Some(address) = address.filter(|_| helper) {
                 self.peek_soon(address);
                 return Ok(());

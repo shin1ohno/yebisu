@@ -16,6 +16,7 @@ use crate::{
     shell::{
         HerdrKind,
         sidebar::{
+            cursor::At,
             forward_row::{MIN_HEIGHT, PADDING_LEFT, PADDING_RIGHT},
             model::HostEntry,
         },
@@ -153,11 +154,14 @@ impl Smoke {
         let id = format!("sidebar-machine-{}-{name}", row.host);
         let selector = id.clone();
         let target = row.clone();
+        let cursor = self.cursor_mark(&At::machine(row), cx);
         let line = div()
             .id(gpui::ElementId::Name(id.into()))
             .debug_selector(move || selector.clone())
             .role(Role::Button)
             .aria_label(format!("Open terminal {name} through {host}"))
+            .relative()
+            .children(cursor)
             .flex()
             .flex_none()
             .items_center()

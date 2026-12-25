@@ -18,7 +18,7 @@ use std::{
 pub(crate) mod agent_icon;
 pub(crate) mod agent_menu;
 mod agent_row;
-mod cursor;
+pub(crate) mod cursor;
 pub(crate) mod family_rows;
 pub(crate) mod forward_row;
 pub(crate) mod grouping;
@@ -91,6 +91,8 @@ struct ReceiveOrder {
     /// The agent on screen, and the daemon's boot while its row keeps its
     /// place in Done.
     opened: Option<(AgentIdentity, Option<String>)>,
+    /// The helper that was looked at last from there, in no tab of its own.
+    looked: Option<AgentIdentity>,
     /// Boot of the batch already taken for each connection.
     batches: BTreeMap<(String, HerdrKind), String>,
     counter: u64,
@@ -237,7 +239,23 @@ impl SidebarState {
                 .is_none_or(|(opened, _)| *opened != id)
         {
             order.opened = Some((id, None));
+            order.looked = None;
         }
+    }
+
+    /// The person opened a row: `helper` is only looked at, over `front`.
+    pub(crate) fn note_looked(&self, front: AgentIdentity, helper: Option<AgentIdentity>) {
+        self.note_opened(front);
+        if let Ok(mut order) = self.order.try_borrow_mut() {
+            order.looked = helper;
+        }
+    }
+
+    /// The helper looked at last while `front` is in front.
+    pub(super) fn looked_at(&self, front: &AgentIdentity) -> Option<AgentIdentity> {
+        let order = self.order.try_borrow().ok()?;
+        let (opened, _) = order.opened.as_ref()?;
+        order.looked.clone().filter(|_| opened == front)
     }
 
     /// The status `row` sorts by: one that is Idle only because the person

@@ -103,7 +103,10 @@ impl Smoke {
         // A plain shell below an agent is drawn too, but it is none.
         agents.retain(|line| line.row.status.is_agent());
         let front = self.pane_in_front();
-        let shown = front.and_then(|front| place(&front, &agents, &hosts));
+        // A helper that was only looked at since is where the person is.
+        let looked = front.as_ref().and_then(|f| self.shell.sidebar.looked_at(f));
+        let mut from = looked.iter().chain(&front);
+        let shown = from.find_map(|id| place(id, &agents, &hosts));
         let id = step(&agents, shown, command)?.row.identity.clone();
         let host = hosts
             .iter()

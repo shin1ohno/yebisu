@@ -9,7 +9,10 @@ use crate::{
     settings::sidebar_view::SidebarView,
     shell::{
         HerdrKind,
-        herdr2_frame::sidebar::CoreRow,
+        herdr2_frame::{
+            machine_rows::{MachineTerminal, bounded},
+            sidebar::CoreRow,
+        },
         sidebar_list::{ListRow, ListSpace},
         style::{color, metric},
     },
@@ -19,22 +22,29 @@ use gpui::{Context, IntoElement, Keystroke, div, prelude::*, px, rgb};
 /// A row the keys can be on, as it is drawn.
 enum Stop {
     Space(ListSpace),
+    Machine(MachineTerminal),
     Agent(AgentIdentity),
 }
 
 /// The row the keys are on, by what it is: its parts joined could be read as
 /// another row's.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) enum At {
+pub(in crate::shell) enum At {
     Space {
         host: String,
         kind: HerdrKind,
         id: String,
     },
+    /// A plain terminal of another machine, by its host and pane.
+    Machine(String, String),
     Agent(AgentIdentity),
 }
 
 impl At {
+    pub(in crate::shell) fn machine(row: &MachineTerminal) -> Self {
+        Self::Machine(row.host.clone(), row.pane.clone())
+    }
+
     /// The name of its element.
     pub(super) fn id(&self) -> String {
         match self {
@@ -44,6 +54,9 @@ impl At {
                     HerdrKind::Herdr2 => "sidebar-core-space",
                 };
                 format!("{prefix}-{host}-{id}")
+            }
+            Self::Machine(host, pane) => {
+                format!("sidebar-machine-{host}-{}", pane.escape_default())
             }
             Self::Agent(id) => {
                 let prefix = match id.kind {
@@ -64,6 +77,7 @@ impl Stop {
                 kind: space.kind,
                 id: space.entry.id.clone(),
             },
+            Self::Machine(row) => At::machine(row),
             Self::Agent(id) => At::Agent(id.clone()),
         }
     }
@@ -90,9 +104,10 @@ impl Smoke {
         }
         let query = self.sidebar_filter().to_owned();
         let folded = self.shell.sidebar.hosts_folded && query.trim().is_empty();
-        let rows = self.sidebar_rows(&query).rows.into_iter();
-        let spaces = rows.filter_map(|row| match row {
+        let rows = bounded(self.sidebar_rows(&query).rows).into_iter();
+        let spaces = rows.filter_map(|(row, _)| match row {
             ListRow::Space(space) if !folded => Some(Stop::Space(space)),
+            ListRow::Machine(row) if !folded => Some(Stop::Machine(row)),
             _ => None,
         });
         (spaces.chain(agents).collect(), hosts)
@@ -109,6 +124,8 @@ impl Smoke {
         let (stops, _) = self.stops();
         let current = stops.iter().find(|stop| match stop {
             Stop::Space(space) => space.entry.current,
+            // One that is open has a tab instead of a row.
+            Stop::Machine(_) => false,
             Stop::Agent(id) => self.agent_in_front(id),
         });
         let start = current.or(stops.first()).map(Stop::at);
@@ -185,6 +202,7 @@ impl Smoke {
                 let row = CoreRow::Space(space.entry.id.clone());
                 self.open_herdr2_row(&space.host, &space.boot, space.generation, row, cx)?;
             }
+            Stop::Machine(row) => self.open_machine_terminal(row, cx)?,
             Stop::Agent(id) => {
                 let mut entries = hosts.iter();
                 let host = entries.find(|host| host.host == id.host && host.kind == id.kind);
@@ -236,7 +254,7 @@ impl Smoke {
     }
 
     /// The border over the row the keys are on, which stays in view.
-    pub(super) fn cursor_mark(
+    pub(in crate::shell) fn cursor_mark(
         &self,
         row: &At,
         cx: &mut Context<Self>,

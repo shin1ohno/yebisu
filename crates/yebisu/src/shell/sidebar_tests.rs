@@ -33,6 +33,8 @@ mod machine_color;
 mod menu_regression;
 #[path = "sidebar_tests/order.rs"]
 mod order;
+#[path = "sidebar_tests/ported_rows.rs"]
+mod ported_rows;
 #[path = "sidebar_tests/receive.rs"]
 mod receive;
 #[path = "sidebar_tests/rows.rs"]
