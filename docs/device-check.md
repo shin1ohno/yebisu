@@ -1380,6 +1380,9 @@ reports for a trackpad with a hardware keyboard.
 - [ ] #465: in a shell type a line with Japanese in it, then hold Option and
       click a character with the trackpad. The caret goes there. A click on an
       old row of output changes nothing; in Vim it goes to that row.
+- [ ] With Settings > Input > Start a selection on Double tap, hold Option,
+      double-click inside a word with the trackpad and drag. The selection starts
+      at that character. Without Option it takes whole words.
 
 ## Connection failures (owner, physical iPad)
 

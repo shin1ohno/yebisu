@@ -1,4 +1,5 @@
-//! Settings › Shortcuts and gestures: every touch gesture the app answers. A new gesture
+//! Settings › Shortcuts and gestures: every touch gesture the app answers, and the pointer
+//! gesture that nothing on the screen tells of. A new gesture
 //! gets one row in `GESTURES`; the test fails for a source file that listens
 //! for touches and has no row here.
 
@@ -66,6 +67,12 @@ pub(crate) const GESTURES: &[Gesture] = &[
         "Drag after choosing Select text",
         "Selects text",
         "handoff_view/touch_selection.rs",
+    ),
+    row(
+        TERMINAL,
+        "Double-click and drag with Option held",
+        "Selects from the character pressed, not by word",
+        "terminal_view/selection_shape.rs",
     ),
     row(
         TERMINAL,

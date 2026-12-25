@@ -146,7 +146,9 @@ line, joined where the terminal wrapped it; a pointer drag from either grows by
 the same unit. `:`, `/` and `=` are parts of a word, so `localhost:3000` comes
 whole and no setting is needed. Option + drag with a pointer selects a block, the
 same columns on every row (`terminal_view/selection_shape.rs`); with **Start:
-Double tap** a drag starts no selection, and so none with Option. Control-Shift-C
+Double tap** a drag starts no selection, and so none with Option. There a double
+press and drag with Option held selects from the character pressed, inside a word
+too; without a drag it takes the word, as without Option. Control-Shift-C
 and Control-Insert copy a selection too; without one the program gets them.
 
 A right click on a pane whose Herdr 1 setting sends right clicks to the pane
