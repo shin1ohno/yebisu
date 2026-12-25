@@ -55,6 +55,9 @@ pub(super) struct Question {
 pub(super) enum Stage {
     /// Being understood; nobody has heard of it.
     Studied,
+    /// Understood, behind an earlier one that is not. Questions are told in the
+    /// order in which they were asked.
+    Ready(Box<Study>),
     Open(Box<Open>),
     /// An answer was taken. Whether a terminal still shows the question is
     /// looked up once more; nothing has been sent.
@@ -278,7 +281,7 @@ impl Question {
                 let _ = taken.done.send(HandOver::Unknown);
                 None
             }
-            Stage::Studied | Stage::Over => None,
+            Stage::Studied | Stage::Ready(_) | Stage::Over => None,
         }
     }
 }

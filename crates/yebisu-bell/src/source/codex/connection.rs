@@ -355,23 +355,38 @@ impl Connection {
     }
 
     async fn studied(&mut self, id: &Id, study: Option<Box<Study>>) {
-        let Some(question) = self.questions.get_mut(id) else {
-            return;
-        };
-        if !matches!(question.stage, Stage::Studied) {
-            return;
+        if let Some(question) = self.questions.get_mut(id)
+            && matches!(question.stage, Stage::Studied)
+        {
+            question.stage = study.map_or(Stage::Over, Stage::Ready);
         }
-        let Some(study) = study else {
-            question.stage = Stage::Over;
-            return;
-        };
-        let home = self.threads.get(&question.thread);
-        let folder = home.map(|thread| thread.home.folder.clone());
-        let folder = folder.unwrap_or_default();
-        let (events, open) = study.open(question.episode, question.seen_mono_ms, folder);
-        question.stage = Stage::Open(Box::new(open));
-        for event in events {
-            self.tell(event).await;
+        self.announce().await;
+    }
+
+    /// Tells every question that no earlier one stands in front of.
+    async fn announce(&mut self) {
+        loop {
+            let first = self
+                .questions
+                .values_mut()
+                .filter(|question| matches!(question.stage, Stage::Studied | Stage::Ready(_)))
+                .min_by_key(|question| question.episode);
+            let Some(question) = first else { return };
+            let study = match std::mem::replace(&mut question.stage, Stage::Over) {
+                Stage::Ready(study) => study,
+                other => {
+                    question.stage = other;
+                    return;
+                }
+            };
+            let home = self.threads.get(&question.thread);
+            let folder = home.map(|thread| thread.home.folder.clone());
+            let folder = folder.unwrap_or_default();
+            let (events, open) = study.open(question.episode, question.seen_mono_ms, folder);
+            question.stage = Stage::Open(Box::new(open));
+            for event in events {
+                self.tell(event).await;
+            }
         }
     }
 
@@ -455,6 +470,8 @@ impl Connection {
         if let Some(event) = ended {
             self.tell(event).await;
         }
+        // One that was not told yet may have stood in front of others.
+        self.announce().await;
     }
 
     async fn item_ended(&mut self, thread: &str, item: &str, end: End) {
@@ -499,6 +516,7 @@ impl Connection {
             .await;
         self.questions
             .retain(|_, question| question.thread != thread);
+        self.announce().await;
     }
 
     /// Ends the questions that `over` picks, for every device.

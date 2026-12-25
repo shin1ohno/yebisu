@@ -34,14 +34,9 @@ fn only_what_agrees_with_an_answer_shows_that_it_was_taken() {
     for within in [
         json!({ "networkApprovalContext": { "host": "example.com" } }),
         json!({ "kind": "stdin" }),
-        json!({ "kind": 7, "approvalId": "x" }),
     ] {
         for decision in [&accept, &decline] {
             let hidden = wanted(within.clone(), decision.clone());
-            // `kind` that is no word counts as none, but then it is `Again`.
-            if within["kind"] == 7 {
-                continue;
-            }
             assert_eq!(hidden.judge(End::Ran), None);
             assert_eq!(hidden.judge(End::Declined), None);
             assert_eq!(hidden.after_quiet(), Some(HandOver::Unknown));
