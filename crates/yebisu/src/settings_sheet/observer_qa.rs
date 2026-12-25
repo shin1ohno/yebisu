@@ -24,14 +24,14 @@ impl Smoke {
             .on_click(cx.listener(|this,_,window,cx| {
                 if !this.settings_modal || this.observer.failed || this.observer.phase > 24 { return; }
                 if this.observer.phase > 0 {
-                    if !this.observer.complete() || this.handoff.workers != 0 || this.handoff.preparing { return; }
+                    if !this.observer.complete() || this.input_port.pastes.running != 0 { return; }
                     if !this.observer.end_sent {
                         if !this.observer_marker("end",this.observer.phase) { this.observer.fail(); return; }
                         this.observer.end_sent = true;
                         return; // A subsequent click must see the actual receiver acknowledgment.
                     }
                     if !crate::mock_peer::observer_ack(this.observer.phase) { return; }
-                    if !this.observation.try_record(serde_json::json!({"kind":"p11-peer-barrier","phase":this.observer.phase,"workers":this.handoff.workers,"preparing":this.handoff.preparing})) {
+                    if !this.observation.try_record(serde_json::json!({"kind":"p11-peer-barrier","phase":this.observer.phase,"workers":this.input_port.pastes.running,"preparing":(this.input_port.pastes.running != 0)})) {
                         this.observer.fail(); return;
                     }
                 }
@@ -49,8 +49,8 @@ impl Smoke {
                 let allow = i/8 == 2;
                 let policy = if i/8 == 0 {None} else {Some(NativeEditAvailability{copy:allow,cut:allow,paste:allow,select_all:allow})};
                 // Keep real sheet focus. Some/allow must reach the sheet's actual handler.
-                this.settings_focus.focus(window,cx);
-                let restore = this.native_edit_availability(window).map(crate::edit_menu::Availability::native);
+                this.input_port.focus.focus(window, cx);
+                let restore = this.native_edit_availability().map(crate::edit_menu::Availability::native);
                 if !this.observer_marker("start",this.observer.phase) { this.observer.fail(); return; }
                 this.observer.start(window.window_handle(),&this.observation,action,origin,policy,restore);
                 cx.notify();

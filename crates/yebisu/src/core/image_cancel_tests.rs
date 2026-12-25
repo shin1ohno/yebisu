@@ -1,19 +1,37 @@
+//! What happens around a Herdr 2 image paste on its way: it belongs to the
+//! terminal it was asked for, arrives there once with what was typed after
+//! it, and nowhere else.
 use super::*;
 use crate::core::Command;
-use gpui::AppLifecyclePhase as Phase;
+use gpui::{AppLifecyclePhase as Phase, VisualTestContext};
 
-fn trigger(view: &Entity<Smoke>, cx: &mut gpui::VisualTestContext, mode: usize) {
-    if mode == 0 {
-        cx.update(|window, cx| {
-            view.update(cx, |this, cx| {
+/// What a person does while the paste is on its way. None of it is the end of
+/// the terminal the paste is for.
+const MEANWHILE: [&str; 10] = [
+    "nothing",
+    "select a word",
+    "select on",
+    "select on and off",
+    "palette",
+    "search",
+    "settings",
+    "split",
+    "another host",
+    "another host and back",
+];
+
+fn meanwhile(view: &Entity<Smoke>, cx: &mut VisualTestContext, what: &str) {
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        view.update(cx, |this, cx| match what {
+            "nothing" => {}
+            "select a word" => {
                 let g = this.terminal.geometry;
+                let cell = gpui::point(gpui::px(g.cell_width / 2.), gpui::px(g.cell_height / 2.));
                 this.selection_down(
                     &gpui::MouseDownEvent {
-                        position: g.grid.origin
-                            + gpui::point(
-                                gpui::px(g.cell_width / 2.),
-                                gpui::px(g.cell_height / 2.),
-                            ),
+                        position: g.grid.origin + cell,
                         button: gpui::MouseButton::Left,
                         click_count: 2,
                         modifiers: Default::default(),
@@ -22,63 +40,30 @@ fn trigger(view: &Entity<Smoke>, cx: &mut gpui::VisualTestContext, mode: usize) 
                     window,
                     cx,
                 );
-            })
-        });
-    } else if mode == 3 {
-        for _ in 0..257 {
-            key(view, cx, "overflow");
-        }
-    } else {
-        if mode == 4 {
-            cx.update(|window, _| window.activate_window());
-            cx.run_until_parked();
-        }
-        cx.update(|window, cx| {
-            view.update(cx, |this, cx| match mode {
-                1 => this.toggle_selection(),
-                2 => {
-                    this.toggle_selection();
-                    this.toggle_selection();
-                }
-                4 => {
-                    this.terminal_focus.focus(window, cx);
-                    assert!(this.toggle_palette(window, cx).is_ok());
-                    this.sync_handoff();
-                }
-                5 => {
-                    this.terminal.navigating = Some(crate::board::Navigation {
-                        boot: "c0ffee".into(),
-                        revision: 0,
-                        target: crate::board::Target::Command,
-                        request: "test".into(),
-                    });
-                    this.sync_handoff();
-                }
-                6 => this.core_command(Command::Focus(0)),
-                7 => this.core_command(Command::Split),
-                8 => this.select_host("other-host"),
-                9 => {
-                    this.select_host("other-host");
-                    this.select_host("cancel-host");
-                }
-                _ => panic!("mode"),
-            })
-        });
-    }
-}
-
-/// Issue #138: the sidebar's native search panel opening is a cancel source.
-fn open_search(view: &Entity<Smoke>, cx: &mut gpui::VisualTestContext) {
-    let fake = crate::shell::search::tests::fake::RecordedSearch::default();
-    cx.update(|window, cx| {
-        view.update(cx, |this, cx| {
-            this.shell.search.set_presenter(Box::new(fake));
-            let anchor = this.search_anchor(gpui::point(gpui::px(1.), gpui::px(1.)));
-            this.open_sidebar_search(anchor, window, cx);
-            assert!(this.search_open(), "fixture: the search panel opened");
-        });
+            }
+            "select on" => this.toggle_selection(),
+            "select on and off" => {
+                this.toggle_selection();
+                this.toggle_selection();
+            }
+            "palette" => assert!(this.toggle_palette(window, cx).is_ok()),
+            "search" => {
+                let anchor = this.search_anchor(gpui::point(gpui::px(1.), gpui::px(1.)));
+                this.open_sidebar_search(anchor, window, cx);
+                assert!(this.search_open(), "fixture: the search panel opened");
+            }
+            "settings" => this.begin_settings_modal(window, cx),
+            "split" => this.core_command(Command::Split),
+            "another host" => this.select_host("other-host"),
+            "another host and back" => {
+                this.select_host("other-host");
+                this.select_host("paste-host");
+            }
+            other => panic!("{other}"),
+        })
     });
 }
+
 fn preparation_gate(
     view: &Entity<Smoke>,
     cx: &mut TestAppContext,
@@ -96,87 +81,65 @@ fn preparation_gate(
                 std::task::Poll::Pending
             }
         }));
-    view.update(cx, |this, _| this.handoff.completion_gate = Some(task));
+    view.update(cx, |this, _| {
+        this.input_port.pastes.completion_gate = Some(task)
+    });
     gate
 }
 
 #[gpui::test]
-fn cancellation_sources_fence_preparation_and_waiting_put(cx: &mut TestAppContext) {
-    for preparing in [true, false] {
-        for mode in 0..11 {
+fn a_paste_arrives_once_whatever_the_person_does_meanwhile(cx: &mut TestAppContext) {
+    for stage in ["prepared", "uploaded", "pasted"] {
+        for what in MEANWHILE {
             let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
             let probe = Probe::default();
-            probe.lock().replies.push_back(None);
-            connect(&view, cx, probe.clone(), Control::default(), "cancel-host");
-            let gate = preparing.then(|| preparation_gate(&view, cx));
+            let hooks = Arc::new(TestHooks::default());
+            if stage != "prepared" {
+                probe.lock().replies.push_back(None);
+            }
+            if stage == "pasted" {
+                hooks.before_input.arm();
+            }
+            connect(&view, cx, probe.clone(), Control::default(), "paste-host");
+            view.update(cx, |this, _| {
+                this.input_port.pastes.core_test = Some(hooks.clone())
+            });
+            let gate = (stage == "prepared").then(|| preparation_gate(&view, cx));
             clipboard(cx, false);
             admit(&view, cx, true);
-            if preparing {
-                cx.run_until_parked();
-            } else {
-                wait(&view, cx, |_| probe.lock().puts.len() == 1);
+            key(&view, cx, "after");
+            match stage {
+                "prepared" => cx.run_until_parked(),
+                _ => wait(&view, cx, |_| probe.lock().puts.len() == 1),
             }
-            let serial = view.update(cx, |this, _| this.handoff.serial);
-            if mode == 10 {
-                open_search(&view, cx);
-            } else {
-                trigger(&view, cx, mode);
+            if stage == "pasted" {
+                release(&probe, 0);
+                wait(&view, cx, |_| {
+                    hooks.before_input.reached.load(Ordering::Acquire)
+                });
             }
-            assert_ne!(
-                view.update(cx, |this, _| this.handoff.serial),
-                serial,
-                "cancel source {mode}"
-            );
+            meanwhile(&view, cx, what);
+            assert!(inputs(&probe).is_empty(), "{stage}, {what}: overtaken");
             if let Some(gate) = gate {
                 let mut g = gate.lock().unwrap_or_else(|e| e.into_inner());
                 g.0 = true;
                 if let Some(w) = g.1.take() {
                     w.wake();
                 }
-            } else {
+            } else if stage == "uploaded" {
                 release(&probe, 0);
+            } else {
+                hooks.before_input.resume();
             }
-            wait(&view, cx, |this| this.handoff.workers == 0);
-            assert!(
-                inputs(&probe).is_empty(),
-                "misdelivery preparing={preparing} source={mode}"
-            );
-            assert_eq!(probe.lock().puts.len(), usize::from(!preparing));
+            wait(&view, cx, |_| probe.lock().inputs.len() == 2);
+            let path = if stage == "prepared" {
+                br"/state\ with\ space/paste-0.png".to_vec()
+            } else {
+                b"/released-0.png".to_vec()
+            };
+            assert_eq!(inputs(&probe), [path, b"after".to_vec()], "{stage}, {what}");
+            assert_eq!(probe.lock().puts.len(), 1);
         }
-    }
-}
-
-#[gpui::test]
-fn queued_cancel_preserves_already_released_keys_and_blocks_next_paste(cx: &mut TestAppContext) {
-    for mode in [0, 1, 2, 4] {
-        let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
-        let probe = Probe::default();
-        let control = Control::default();
-        let hooks = Arc::new(TestHooks::default());
-        hooks.before_input.arm();
-        connect(&view, cx, probe.clone(), control.clone(), "cancel-host");
-        view.update(cx, |this, _| this.handoff.core_test = Some(hooks.clone()));
-        clipboard(cx, false);
-        admit(&view, cx, true);
-        key(&view, cx, "one");
-        key(&view, cx, "two");
-        key(&view, cx, "three");
-        wait(&view, cx, |_| {
-            hooks.before_input.reached.load(Ordering::Acquire)
-        });
-        control.read.arm();
-        wait(&view, cx, |_| control.read.reached.load(Ordering::Acquire));
-        hooks.before_input.resume();
-        wait(&view, cx, |this| this.handoff.workers == 0);
-        start(&view, cx, true);
-        assert_eq!(probe.lock().puts.len(), 1);
-        trigger(&view, cx, mode);
-        control.read.resume();
-        wait(&view, cx, |_| probe.lock().inputs.len() == 3);
-        assert_eq!(
-            inputs(&probe),
-            [b"one".to_vec(), b"two".to_vec(), b"three".to_vec()]
-        );
     }
 }
 
@@ -192,94 +155,30 @@ fn assert_reconnected_after_old_completion(
     });
     let new = Probe::default();
     connect(view, cx, new.clone(), Control::default(), "fresh-session");
-    let (serial, generation, status) = view.update(cx, |this, _| {
-        assert_eq!(this.handoff.workers, 1);
-        assert!(this.handoff.held.is_empty());
-        assert!(!this.handoff.preparing);
-        assert!(this.terminal.live.connected);
+    let (generation, status) = view.update(cx, |this, _| {
+        assert_eq!(this.input_port.pastes.running, 1);
+        assert!(!this.typing_waits());
         (
-            this.handoff.serial,
             this.terminal.link.generation,
             this.terminal.live.status.clone(),
         )
     });
-    assert!(inputs(old).is_empty());
-    assert!(inputs(&new).is_empty());
     hooks.ui_completion.resume();
-    wait(view, cx, |this| this.handoff.workers == 0);
+    wait(view, cx, |this| this.input_port.pastes.running == 0);
     view.update(cx, |this, _| {
-        assert_eq!(this.handoff.serial, serial, "old completion changed serial");
         assert_eq!(this.terminal.link.generation, generation);
         assert_eq!(
             this.terminal.live.status, status,
             "old completion changed new status"
         );
-        assert!(this.handoff.held.is_empty());
-        assert!(!this.handoff.preparing);
         assert!(this.terminal.live.connected);
     });
     assert!(inputs(old).is_empty());
     assert!(inputs(&new).is_empty());
-    // Y29 cancelled via Select; leave that input-blocking mode explicitly.
-    view.update(cx, |this, _| {
-        if this.handoff.select_mode {
-            this.toggle_selection();
-        }
-    });
     key(view, cx, "fresh");
     wait(view, cx, |_| new.lock().inputs.len() == 1);
     assert_eq!(inputs(&new), [b"fresh".to_vec()]);
     assert!(inputs(old).is_empty());
-}
-
-#[gpui::test]
-fn partial_cancel_disconnects_and_finished_cancel_does_not_replay(cx: &mut TestAppContext) {
-    for partial in [true, false] {
-        let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
-        let probe = Probe::default();
-        let control = Control::default();
-        let hooks = Arc::new(TestHooks::default());
-        hooks.before_input.arm();
-        if partial {
-            hooks.ui_completion.arm();
-        }
-        connect(&view, cx, probe.clone(), control.clone(), "cancel-host");
-        view.update(cx, |this, _| this.handoff.core_test = Some(hooks.clone()));
-        clipboard(cx, false);
-        admit(&view, cx, true);
-        if partial {
-            key(&view, cx, "old-one");
-            key(&view, cx, "old-two");
-        }
-        wait(&view, cx, |_| {
-            hooks.before_input.reached.load(Ordering::Acquire)
-        });
-        if partial {
-            control.writing.arm();
-            control.write_mode.store(1, Ordering::Release);
-        }
-        hooks.before_input.resume();
-        if partial {
-            wait(&view, cx, |_| {
-                control.writing.reached.load(Ordering::Acquire)
-            });
-        } else {
-            wait(&view, cx, |this| {
-                this.handoff.workers == 0 && probe.lock().inputs.len() == 1
-            });
-        }
-        trigger(&view, cx, 1);
-        if partial {
-            control.writing.resume();
-            wait(&view, cx, |this| {
-                probe.eof.load(Ordering::Acquire) && !this.terminal.live.connected
-            });
-            assert_reconnected_after_old_completion(&view, cx, &probe, &hooks);
-        } else {
-            assert!(!probe.closed.load(Ordering::Acquire));
-            assert_eq!(inputs(&probe).len(), 1);
-        }
-    }
 }
 
 #[gpui::test]
@@ -294,7 +193,9 @@ fn inactive_continues_but_background_closes_even_across_response_race(cx: &mut T
         }
         probe.lock().replies.push_back(None);
         connect(&view, cx, probe.clone(), control.clone(), "lifecycle");
-        view.update(cx, |this, _| this.handoff.core_test = Some(hooks.clone()));
+        view.update(cx, |this, _| {
+            this.input_port.pastes.core_test = Some(hooks.clone())
+        });
         clipboard(cx, false);
         admit(&view, cx, true);
         if mode != 0 {
@@ -327,7 +228,7 @@ fn inactive_continues_but_background_closes_even_across_response_race(cx: &mut T
         }
         if mode == 0 {
             wait(&view, cx, |this| {
-                this.handoff.workers == 0 && probe.lock().inputs.len() == 1
+                this.input_port.pastes.running == 0 && probe.lock().inputs.len() == 1
             });
         } else {
             // Y26 leaves put pending; Y31 has already written and read its reply.
@@ -349,64 +250,44 @@ fn inactive_continues_but_background_closes_even_across_response_race(cx: &mut T
 
 #[gpui::test]
 fn old_completion_cannot_release_the_next_pastes_keys(cx: &mut TestAppContext) {
-    for timeout in [false, true] {
-        let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
-        let probe = Probe::default();
-        probe.lock().replies.extend([None, None]);
-        connect(&view, cx, probe.clone(), Control::default(), "old");
-        let expire = timeout.then(|| {
-            view.update(cx, |this, _| {
-                this.handoff.core_timeout = Some(Duration::ZERO)
-            });
-            crate::core::paste_test_support::defer_outcome_timeout()
-        });
-        clipboard(cx, false);
-        admit(&view, cx, true);
-        wait(&view, cx, |_| probe.lock().puts.len() == 1);
-        if let Some(expire) = expire {
-            expire
-                .send(())
-                .unwrap_or_else(|e| panic!("start timeout: {e}"));
-        } else {
-            trigger(&view, cx, 1);
-            start(&view, cx, true);
-            assert_eq!(probe.lock().puts.len(), 1);
-            release(&probe, 0);
-        }
-        wait(&view, cx, |this| this.handoff.workers == 0);
-        view.update(cx, |this, _| {
-            this.handoff.select_mode = false;
-            this.terminal.input.fresh_gesture();
-            this.handoff.core_timeout = None;
-        });
-        admit(&view, cx, true);
-        wait(&view, cx, |_| probe.lock().puts.len() == 2);
-        key(&view, cx, "second-a");
-        key(&view, cx, "second-b");
-        if timeout {
-            release(&probe, 0);
-        }
-        view.update(cx, |this, _| {
-            assert!(this.handoff.preparing);
-            assert_eq!(this.handoff.held.len(), 2);
-        });
-        release(&probe, 1);
-        wait(&view, cx, |this| {
-            this.handoff.workers == 0 && probe.lock().inputs.len() == 3
-        });
-        assert_eq!(
-            inputs(&probe),
-            [
-                b"/released-1.png".to_vec(),
-                b"second-a".to_vec(),
-                b"second-b".to_vec()
-            ]
-        );
-    }
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    let probe = Probe::default();
+    probe.lock().replies.extend([None, None]);
+    connect(&view, cx, probe.clone(), Control::default(), "old");
+    view.update(cx, |this, _| {
+        this.input_port.pastes.core_timeout = Some(Duration::ZERO)
+    });
+    let expire = crate::core::paste_test_support::defer_outcome_timeout();
+    clipboard(cx, false);
+    admit(&view, cx, true);
+    wait(&view, cx, |_| probe.lock().puts.len() == 1);
+    expire
+        .send(())
+        .unwrap_or_else(|e| panic!("start timeout: {e}"));
+    wait(&view, cx, |this| this.input_port.pastes.running == 0);
+    view.update(cx, |this, _| this.input_port.pastes.core_timeout = None);
+    admit(&view, cx, true);
+    wait(&view, cx, |_| probe.lock().puts.len() == 2);
+    key(&view, cx, "second-a");
+    key(&view, cx, "second-b");
+    release(&probe, 0);
+    assert!(view.update(cx, |this, _| this.typing_waits()));
+    release(&probe, 1);
+    wait(&view, cx, |this| {
+        this.input_port.pastes.running == 0 && probe.lock().inputs.len() == 3
+    });
+    assert_eq!(
+        inputs(&probe),
+        [
+            b"/released-1.png".to_vec(),
+            b"second-a".to_vec(),
+            b"second-b".to_vec()
+        ]
+    );
 }
 
 #[gpui::test]
-fn two_hosts_and_detach_do_not_deliver_old_paths(cx: &mut TestAppContext) {
+fn a_path_reaches_the_host_it_was_uploaded_to_or_none(cx: &mut TestAppContext) {
     for detach in [false, true] {
         let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
         let first = Probe::default();
@@ -421,48 +302,39 @@ fn two_hosts_and_detach_do_not_deliver_old_paths(cx: &mut TestAppContext) {
         let second = Probe::default();
         connect(&view, cx, second.clone(), Control::default(), "second");
         release(&first, 0);
-        wait(&view, cx, |this| this.handoff.workers == 0);
-        assert!(inputs(&first).is_empty());
-        assert!(inputs(&second).is_empty());
-        view.update(cx, |this, _| this.select_host("first"));
+        wait(&view, cx, |this| this.input_port.pastes.running == 0);
         if detach {
             wait(&view, cx, |_| first.closed.load(Ordering::Acquire));
+            assert!(inputs(&first).is_empty());
             let fresh = Probe::default();
             connect(&view, cx, fresh.clone(), Control::default(), "first");
             assert!(inputs(&fresh).is_empty());
-            assert!(inputs(&first).is_empty());
         } else {
-            // The left host stayed connected (owner, 2026-12-06): the next
-            // key is the first thing it receives, so the cancelled paste's
-            // path never reached it.
+            // The host that was left stayed connected (owner, 2026-12-06).
             assert!(!first.closed.load(Ordering::Acquire));
+            view.update(cx, |this, _| this.select_host("first"));
             type_when_ready(&view, cx, "fresh");
-            wait(&view, cx, |_| !first.lock().inputs.is_empty());
-            assert_eq!(inputs(&first), [b"fresh".to_vec()]);
-            assert!(inputs(&second).is_empty());
+            wait(&view, cx, |_| first.lock().inputs.len() == 2);
+            assert_eq!(
+                inputs(&first),
+                [b"/released-0.png".to_vec(), b"fresh".to_vec()]
+            );
         }
+        assert!(inputs(&second).is_empty());
     }
 }
 
-/// Types `text` once the shown terminal is connected and its input stamp
-/// belongs to the current selection.
+/// Types `text` once the shown terminal takes it.
 fn type_when_ready(view: &Entity<Smoke>, cx: &mut TestAppContext, text: &str) {
-    wait_for(view, cx, |this, _| {
-        this.terminal.live.connected
-            && input_frame_ready(this)
-            && this
-                .handoff
-                .stamp
-                .as_ref()
-                .is_some_and(|stamp| stamp.selection == this.board.selection)
+    wait_for(view, cx, |this, cx| {
+        this.sync_input(None, cx);
+        this.terminal.live.connected && input_frame_ready(this)
     });
     key(view, cx, text);
 }
 
 #[gpui::test]
-fn queued_host_switch_keeps_old_connection_without_cross_host_input_or_completion(
-    cx: &mut TestAppContext,
-) {
+fn a_host_that_is_left_gets_the_rest_and_the_next_one_nothing_of_it(cx: &mut TestAppContext) {
     for delayed_completion in [false, true] {
         let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
         let first = Probe::default();
@@ -474,7 +346,7 @@ fn queued_host_switch_keeps_old_connection_without_cross_host_input_or_completio
         }
         connect(&view, cx, first.clone(), control.clone(), "first-queued");
         let finished = view.update(cx, |this, _| {
-            this.handoff.core_test = Some(hooks.clone());
+            this.input_port.pastes.core_test = Some(hooks.clone());
             this.terminal
                 .core
                 .as_ref()
@@ -484,9 +356,9 @@ fn queued_host_switch_keeps_old_connection_without_cross_host_input_or_completio
         });
         clipboard(cx, false);
         admit(&view, cx, true);
-        key(&view, cx, "old-one");
-        key(&view, cx, "old-two");
-        key(&view, cx, "old-three");
+        for text in ["old-one", "old-two", "old-three"] {
+            key(&view, cx, text);
+        }
         wait(&view, cx, |_| {
             hooks.before_input.reached.load(Ordering::Acquire)
         });
@@ -494,15 +366,9 @@ fn queued_host_switch_keeps_old_connection_without_cross_host_input_or_completio
         wait(&view, cx, |_| control.read.reached.load(Ordering::Acquire));
         hooks.before_input.resume();
         wait(&view, cx, |this| {
-            this.handoff
-                .core_ticket
-                .as_ref()
-                .and_then(|ticket| ticket.delivery())
-                == Some(sheprd_core_client::Delivery::Queued)
+            this.input_port.pastes.delivery() == Some(sheprd_core_client::Delivery::Queued)
+                || !delayed_completion && this.input_port.pastes.running == 0
         });
-        if !delayed_completion {
-            wait(&view, cx, |this| this.handoff.workers == 0);
-        }
         let second = Probe::default();
         connect(
             &view,
@@ -511,46 +377,28 @@ fn queued_host_switch_keeps_old_connection_without_cross_host_input_or_completio
             Control::default(),
             "second-queued",
         );
-        let (serial, generation) = view.update(cx, |this, _| {
-            (this.handoff.serial, this.terminal.link.generation)
-        });
-        // The left host stays connected (owner, 2026-12-06).
         control.read.resume();
         if delayed_completion {
             hooks.notification.resume();
         }
-        wait(&view, cx, |this| this.handoff.workers == 0);
+        wait(&view, cx, |_| first.lock().inputs.len() == 4);
         assert!(!finished.load(Ordering::Acquire));
         assert!(!first.eof.load(Ordering::Acquire));
-        assert!(inputs(&first).is_empty());
         assert!(inputs(&second).is_empty());
-        view.update(cx, |this, _| {
-            assert_eq!(this.handoff.serial, serial);
-            assert_eq!(this.terminal.link.generation, generation);
-            assert!(this.handoff.held.is_empty());
-            assert!(this.terminal.live.connected);
-            assert!(!this.handoff.preparing);
-        });
         key(&view, cx, "fresh");
         wait(&view, cx, |_| second.lock().inputs.len() == 1);
-        assert_eq!(inputs(&second), [b"fresh".to_vec()]);
-        // Back on the first host: keys its worker had already handed to the
-        // SDK may arrive there, in order; the cancelled paste's path never.
         view.update(cx, |this, _| this.select_host("first-queued"));
-        type_when_ready(&view, cx, "sentinel");
-        wait(&view, cx, |_| {
-            inputs(&first).last().map(Vec::as_slice) == Some(b"sentinel".as_slice())
-        });
-        let got = inputs(&first);
-        let old = [
-            b"old-one".to_vec(),
-            b"old-two".to_vec(),
-            b"old-three".to_vec(),
-        ];
-        let earlier = &got[..got.len() - 1];
-        assert!(
-            earlier.len() <= old.len() && earlier == &old[..earlier.len()],
-            "first received {got:?}"
+        type_when_ready(&view, cx, "back");
+        wait(&view, cx, |_| first.lock().inputs.len() == 5);
+        assert_eq!(
+            inputs(&first),
+            [
+                br"/state\ with\ space/paste-0.png".as_slice(),
+                b"old-one",
+                b"old-two",
+                b"old-three",
+                b"back"
+            ]
         );
         assert_eq!(inputs(&second), [b"fresh".to_vec()]);
         assert!(view.update(cx, |this, _| {

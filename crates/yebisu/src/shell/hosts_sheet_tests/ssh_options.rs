@@ -6,6 +6,7 @@ use crate::shell::hosts_sheet::jump_lines_view::LineError;
 use crate::{
     Error,
     hosts::{SavedHosts, ssh_options::SshOptions},
+    input_port::{tests::support::retype, world::field},
     setup::Reply,
     shell::add_host::{AddHostStep, Notice},
 };
@@ -51,26 +52,14 @@ fn fake_line(set: &PermitSet) -> Result<String, LineError> {
 }
 
 fn field_text(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> Option<String> {
-    view.update(cx, |this, cx| {
-        this.shell
-            .hosts_sheet
-            .options
-            .as_ref()
-            .map(|field| field.read(cx).text().to_owned())
+    view.update(cx, |this, _| {
+        this.field_text(field::HOST_OPTIONS).map(str::to_owned)
     })
 }
 
 /// Types `text` into the SSH options field and draws a frame.
 fn type_options(view: &Entity<Smoke>, cx: &mut VisualTestContext, text: &str) {
-    let field = view.update(cx, |this, _| this.shell.hosts_sheet.options.clone());
-    let Some(field) = field else {
-        panic!("the SSH options field is drawn");
-    };
-    cx.update(|window, cx| {
-        field.update(cx, |field, _| field.set_text(text.to_owned()));
-        window.refresh();
-    });
-    cx.run_until_parked();
+    retype(view, cx, "host-options-field", text);
 }
 
 fn flow(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> crate::shell::add_host::AddHostFlow {
@@ -183,7 +172,7 @@ fn an_options_edit_is_refused_while_a_scan_runs(cx: &mut TestAppContext) {
     assert_eq!(
         field_text(&view, cx).as_deref(),
         Some(""),
-        "the field is put back"
+        "the field took no text"
     );
     assert_eq!(flow(&view, cx).options_text, "");
     assert!(flow(&view, cx).scanning);

@@ -276,7 +276,7 @@ fn the_edit_sheet_deletes_the_host_it_opened_for(cx: &mut TestAppContext) {
         this.open_hosts(cx);
         this.hosts_open_add(SheetMode::Edit, B, cx);
         // Editing the field does not change which host is deleted.
-        this.setup_input.set_text("dev@elsewhere.local".into());
+        this.set_host_text("dev@elsewhere.local");
     });
     cx.run_until_parked();
     click(cx, "host-edit-delete");

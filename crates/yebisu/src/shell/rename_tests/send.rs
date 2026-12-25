@@ -7,7 +7,6 @@ use crate::shell::rename::{
 #[gpui::test]
 fn shapes(cx: &mut gpui::TestAppContext) {
     let (view, receipts, cx) = terminal(cx);
-    let fake = install_fake(&view, cx);
     renames(&view, &receipts, cx);
     for (object, anchor, expected) in [
         (
@@ -26,8 +25,8 @@ fn shapes(cx: &mut gpui::TestAppContext) {
             r#"pane.rename {"pane_id":"w1:p1","label":"build"}"#,
         ),
     ] {
-        opened(&view, &fake, cx, object, anchor);
-        commit(&fake, cx, "build");
+        opened(&view, cx, object, anchor);
+        commit(&view, cx, "build");
         assert_eq!(
             renames(&view, &receipts, cx),
             [expected],
@@ -39,13 +38,12 @@ fn shapes(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn one_request_per_commit(cx: &mut gpui::TestAppContext) {
     let (view, receipts, cx) = terminal(cx);
-    let fake = install_fake(&view, cx);
     renames(&view, &receipts, cx);
-    opened(&view, &fake, cx, space("w2"), RenameAnchor::SpaceRow);
-    push(&fake, cx, FieldEvent::Committed("  ship\nit  ".into()));
-    // A late second commit (the SDK sends one) changes nothing.
-    push(&fake, cx, FieldEvent::Committed("again".into()));
-    close(&fake, cx, FieldDismiss::Committed, FieldRestored::Text);
+    opened(&view, cx, space("w2"), RenameAnchor::SpaceRow);
+    commit(&view, cx, "  ship it  ");
+    assert_eq!(phase(&view, cx), None, "Return keeps the field");
+    // Another one is the terminal's.
+    cx.simulate_keystrokes("enter");
     assert_eq!(
         renames(&view, &receipts, cx),
         [r#"workspace.rename {"workspace_id":"w2","label":"ship it"}"#]
@@ -55,13 +53,9 @@ fn one_request_per_commit(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn pane_empty_sends_empty_label(cx: &mut gpui::TestAppContext) {
     let (view, receipts, cx) = terminal(cx);
-    let fake = install_fake(&view, cx);
     renames(&view, &receipts, cx);
-    opened(&view, &fake, cx, pane("w1:p1"), RenameAnchor::PaneChip);
-    let request = fake.request();
-    assert!(request.allow_empty, "a pane may be emptied");
-    assert_eq!(request.placeholder, "Automatic name");
-    commit(&fake, cx, "");
+    opened(&view, cx, pane("w1:p1"), RenameAnchor::PaneChip);
+    commit(&view, cx, "");
     assert_eq!(
         renames(&view, &receipts, cx),
         [r#"pane.rename {"pane_id":"w1:p1","label":""}"#]
@@ -71,18 +65,26 @@ fn pane_empty_sends_empty_label(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn tab_space_empty_never_sent(cx: &mut gpui::TestAppContext) {
     let (view, receipts, cx) = terminal(cx);
-    let fake = install_fake(&view, cx);
     renames(&view, &receipts, cx);
     for (object, anchor) in [
         (tab("w1:t1"), RenameAnchor::TabLabel),
         (space("w1"), RenameAnchor::SpaceRow),
     ] {
-        opened(&view, &fake, cx, object, anchor);
-        assert!(
-            !fake.request().allow_empty,
-            "a tab or space is never emptied"
-        );
-        commit(&fake, cx, "   ");
+        opened(&view, cx, object, anchor);
+        let named = typed(&view, cx).is_some_and(|name| !name.is_empty());
+        commit(&view, cx, "   ");
+        if named {
+            assert_eq!(
+                phase(&view, cx),
+                Some(Phase::Open),
+                "an empty name keeps the field"
+            );
+            assert!(cx.debug_bounds("rename-hint").is_some(), "and says why");
+            insert(&view, cx, "x");
+            assert!(cx.debug_bounds("rename-hint").is_none(), "until it has one");
+            cx.simulate_keystrokes("escape");
+        }
+        assert_eq!(phase(&view, cx), None, "it had no name before either");
     }
     assert!(
         renames(&view, &receipts, cx).is_empty(),
@@ -93,15 +95,14 @@ fn tab_space_empty_never_sent(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn unchanged_sends_nothing(cx: &mut gpui::TestAppContext) {
     let (view, receipts, cx) = terminal(cx);
-    let fake = install_fake(&view, cx);
     renames(&view, &receipts, cx);
-    opened(&view, &fake, cx, space("w1"), RenameAnchor::SpaceRow);
+    opened(&view, cx, space("w1"), RenameAnchor::SpaceRow);
     assert_eq!(
-        fake.request().text,
-        "repo",
+        typed(&view, cx).as_deref(),
+        Some("repo"),
         "the field starts with the name"
     );
-    commit(&fake, cx, "repo");
+    commit(&view, cx, "repo");
     assert!(renames(&view, &receipts, cx).is_empty());
 }
 

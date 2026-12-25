@@ -169,17 +169,15 @@ fn space_tab_rename_enabled_when_readable(cx: &mut TestAppContext) {
 #[gpui::test]
 fn rename_space_writes_the_document(cx: &mut TestAppContext) {
     let (view, host, cx, root) = documented(cx);
-    let fake = install_fake(&view, cx);
     let (_, read_version) = host.doc().doc();
-    opened(&view, &fake, cx, build_row(), RenameAnchor::SpaceRow);
+    opened(&view, cx, build_row(), RenameAnchor::SpaceRow);
     assert_eq!(
-        fake.request().text,
-        "Build",
+        typed(&view, cx).as_deref(),
+        Some("Build"),
         "the field starts with the name"
     );
-    assert!(fake.request().allow_empty, "\"\" is the automatic name");
     host.doc().hold_sets();
-    commit(&fake, cx, "ship");
+    commit(&view, cx, "ship");
     wait_until(&view, cx, "the write reaches herdr-core", |_| {
         host.doc().waiting_sets() == 1
     });
@@ -216,11 +214,13 @@ fn rename_space_writes_the_document(cx: &mut TestAppContext) {
 #[gpui::test]
 fn an_empty_name_is_the_automatic_name(cx: &mut TestAppContext) {
     let (view, host, cx, root) = documented(cx);
-    let fake = install_fake(&view, cx);
-    opened(&view, &fake, cx, tab(LOGS), RenameAnchor::TabLabel);
-    assert_eq!(fake.request().text, "logs");
-    assert_eq!(fake.request().placeholder, AUTOMATIC_NAME);
-    commit(&fake, cx, "");
+    opened(&view, cx, tab(LOGS), RenameAnchor::TabLabel);
+    assert_eq!(typed(&view, cx).as_deref(), Some("logs"));
+    cx.simulate_keystrokes("backspace");
+    view.read_with(cx, |this, _| {
+        assert_eq!(this.drawn_in_field(RENAME), Some(AUTOMATIC_NAME));
+    });
+    cx.simulate_keystrokes("enter");
     wait_until(&view, cx, "the tab is named by its position", |this| {
         this.doc_names()
             .is_some_and(|doc| doc.name(&tab(LOGS)).is_empty())
@@ -236,9 +236,8 @@ fn an_empty_name_is_the_automatic_name(cx: &mut TestAppContext) {
 #[gpui::test]
 fn an_unchanged_name_writes_nothing(cx: &mut TestAppContext) {
     let (view, host, cx, root) = documented(cx);
-    let fake = install_fake(&view, cx);
-    opened(&view, &fake, cx, build_row(), RenameAnchor::SpaceRow);
-    commit(&fake, cx, "Build");
+    opened(&view, cx, build_row(), RenameAnchor::SpaceRow);
+    commit(&view, cx, "Build");
     view.update(cx, |this, _| {
         assert!(this.shell.rename.pending.is_none(), "nothing to show");
     });
@@ -338,7 +337,6 @@ fn double_tap_reason_only(cx: &mut TestAppContext) {
     wait(&view, cx, "the Herdr 2 host did not connect", |this| {
         this.terminal.live.connected && !this.row_tabs().is_empty()
     });
-    let fake = install_fake(&view, cx);
     draw(&view, cx);
     let row = view.update(cx, |this, _| {
         this.sidebar_rows("")
@@ -367,6 +365,5 @@ fn double_tap_reason_only(cx: &mut TestAppContext) {
             );
             assert_eq!(this.terminal.live.status, NOT_IN_DOCUMENT, "{selector}");
         });
-        assert_eq!(fake.presents(), 0, "{selector}: the field was presented");
     }
 }

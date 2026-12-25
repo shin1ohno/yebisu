@@ -1,16 +1,13 @@
 //! Simulator QA for sidebar search (test-support Simulator builds only).
 //!
-//! Each frame the magnifier paints, `qa.state.search` carries yebisu's side
-//! of the session (phase, filter, presentation, the revision at open, the
-//! last event and the numbered recent ones) and the SDK's (`herdr_uikit::native_search_state`: which view
-//! is first responder, the field's text, the presentation style). The same
-//! object goes to app.jsonl as a `search-state` record whenever it changes,
-//! so `scripts/ios/search-check.py` can judge a step after the run even when
-//! XCUITest cannot read `qa.state` while the panel is up. While a session
-//! exists the layer asks for frames, so the state keeps being published.
-use super::search::{Phase, Presentation, SearchEvent};
-use crate::{app::Smoke, observation::Observation};
-use gpui::AnyWindowHandle;
+//! Each frame the magnifier paints, `qa.state.search` carries the panel's
+//! state: how it is presented, the filter, the field's text, whether it has
+//! the cursor, the last event and the numbered recent ones. The same object
+//! goes to app.jsonl as a `search-state` record whenever it changes, for
+//! `scripts/ios/search-check.py`. While the panel is open the layer asks for
+//! frames, so the state keeps being published.
+use super::search::Presentation;
+use crate::{app::Smoke, input_port::world::field, observation::Observation};
 use serde_json::{Value, json};
 use std::{cell::RefCell, collections::VecDeque};
 
@@ -18,9 +15,8 @@ use std::{cell::RefCell, collections::VecDeque};
 /// Simulator has no window below 352 pt (issue #138, T-S9).
 pub(crate) const COMPACT_ENV: &str = "YEBISU_QA_SEARCH_COMPACT";
 
-/// How many recent events a record carries. A `Dismissed` and the
-/// `InputRestored` after it can land in one frame, so `last_event` alone
-/// can skip the dismissal.
+/// How many recent events a record carries: two can land in one frame, so
+/// `last_event` alone can skip one.
 const RECENT_EVENTS: usize = 16;
 
 thread_local! {
@@ -38,8 +34,8 @@ pub(crate) fn forced_compact() -> Option<bool> {
     }
 }
 
-pub(crate) fn event(_app: &Smoke, event: &SearchEvent) {
-    let text = format!("{event:?}");
+pub(super) fn event(event: &str) {
+    let text = event.to_owned();
     EVENTS.with_borrow_mut(|(count, recent)| {
         *count += 1;
         recent.push_back(text.clone());
@@ -62,23 +58,20 @@ fn recent_events() -> Value {
     })
 }
 
-/// yebisu's side, taken while rendering the magnifier.
+/// Taken while rendering the magnifier.
 pub(crate) fn snapshot(app: &Smoke) -> Value {
     let session = app.shell.search.session.as_ref();
+    let typed = app.input_port.core.field(field::SEARCH);
     json!({
         "open": session.is_some(),
-        "phase": session.map(|s| match s.phase {
-            Phase::Presenting => "Presenting",
-            Phase::Open => "Open",
-            Phase::Closing => "Closing",
-            Phase::Restoring => "Restoring",
-        }),
         "presentation": session.map(|s| match s.presentation {
             Presentation::Popover => "Popover",
             Presentation::Sheet => "Sheet",
         }),
-        "revision_at_open": session.map(|s| s.revision_at_open),
-        "pending": session.and_then(|s| s.pending).map(|(revision, id)| json!([revision, id])),
+        "field_cursor": app.field_has_cursor(field::SEARCH),
+        "field_text": typed.map(|typed| typed.text()),
+        "field_marked": typed.is_some_and(|typed| typed.marked().is_some()),
+        "message": session.and_then(|s| s.message),
         "filter": app.sidebar_filter(),
         "last_event": LAST_EVENT.with_borrow(Clone::clone),
         "events": recent_events(),
@@ -88,22 +81,8 @@ pub(crate) fn snapshot(app: &Smoke) -> Value {
     })
 }
 
-/// Publishes `mine` with the SDK's state of `window`; called from paint.
-pub(crate) fn publish(window: AnyWindowHandle, mut mine: Value, observation: &Observation) {
-    if let Some(sdk) = herdr_uikit::native_search_state(window) {
-        mine["sdk"] = json!({
-            "phase": sdk.phase,
-            "session": sdk.session,
-            "field_first_responder": sdk.field_first_responder,
-            "gpui_text_first_responder": sdk.gpui_text_first_responder,
-            "gpui_drawing_first_responder": sdk.gpui_drawing_first_responder,
-            "field_text": sdk.field_text,
-            "field_marked": sdk.field_marked,
-            "presentation_style": sdk.presentation_style,
-            "late_drops": sdk.late_drops,
-            "dismissals_begun": sdk.dismissals_begun,
-        });
-    }
+/// Publishes `mine`; called from paint.
+pub(crate) fn publish(mine: Value, observation: &Observation) {
     let open = mine["open"].as_bool().unwrap_or(false);
     crate::qa_ax::report("search", || mine.clone());
     let changed = LAST_RECORD.with_borrow_mut(|last| {

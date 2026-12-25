@@ -141,7 +141,7 @@ impl Smoke {
                     .px(px(metric::INSET))
                     .when(active, |row| row.bg(gpui::Rgba::from(tint::SELECTED)))
                     .child(div().truncate().child(name))
-                    .on_click(cx.listener(move |this, _, window, cx| {
+                    .on_click(cx.listener(move |this, _, _, cx| {
                         if this.terminal.core_mode != core || this.input_modal() {
                             return;
                         }
@@ -156,7 +156,6 @@ impl Smoke {
                             this.terminal.live.status = error.to_string();
                         }
                         this.shell.single_pane.compact.panel = None;
-                        window.dismiss_virtual_keyboard();
                         cx.notify();
                     }))
             });

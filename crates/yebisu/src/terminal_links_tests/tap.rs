@@ -114,10 +114,9 @@ pub(super) fn received(
     cx: &mut VisualTestContext,
     wire: &mpsc::Receiver<ClientMessage>,
 ) -> Vec<ClientPaneInputEvent> {
-    view.update(cx, |this, _| {
+    view.update(cx, |this, cx| {
         this.terminal.size = None;
-        this.refresh_terminal_input();
-        this.flush_terminal();
+        this.sync_input(None, cx);
         this.terminal
             .link
             .handle

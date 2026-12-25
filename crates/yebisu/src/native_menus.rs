@@ -364,23 +364,18 @@ impl Smoke {
         }
     }
 
+    /// Whether the menu bar's commands have a terminal to act on: it has the
+    /// keys, or only the palette is over it.
+    fn menus_apply(&self) -> bool {
+        self.terminal_has_keys() || self.top_surface() == Some(crate::input_port::Surface::Palette)
+    }
+
     pub(crate) fn install_native_menus(&mut self, window: &Window, cx: &mut Context<Self>) {
         #[cfg(all(target_os = "ios", target_abi = "sim"))]
         if self.p12_qa.freeze {
             return;
         }
-        let focused = (self.terminal_focus.is_focused(window)
-            || self
-                .actions
-                .palette
-                .session
-                .as_ref()
-                .is_some_and(|session| session.focus.is_focused(window)))
-            && window.is_window_active()
-            && !self.input_modal()
-            && self.find.is_none()
-            && !self.search_open()
-            && !self.rename_open();
+        let focused = window.is_window_active() && self.menus_apply();
         let sidebar_forced = self.chrome_state().sidebar_forced;
         let terminal_menu = self.native_menus.refresh_in_context(
             &self.terminal,
@@ -524,18 +519,7 @@ impl Smoke {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let focused = (self.terminal_focus.is_focused(window)
-            || self
-                .actions
-                .palette
-                .session
-                .as_ref()
-                .is_some_and(|session| session.focus.is_focused(window)))
-            && window.is_window_active()
-            && !self.input_modal()
-            && self.find.is_none()
-            && !self.search_open()
-            && !self.rename_open();
+        let focused = window.is_window_active() && self.menus_apply();
         #[cfg(all(target_os = "ios", target_abi = "sim"))]
         let receipt = self.p12_menu_begin(&action.name, "native_action", window);
         let result = if action.name == COPY_ONE_LINE {
@@ -571,7 +555,6 @@ impl Smoke {
             self.terminal.live.status = error.to_string();
         }
         cx.stop_propagation();
-        window.notify_text_input_changed(&self.terminal_focus);
         cx.notify();
     }
 }

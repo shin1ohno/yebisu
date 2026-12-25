@@ -26,18 +26,17 @@ impl Smoke {
                 let step=STEP.fetch_add(1,Ordering::Relaxed);
                 if step>0 {
                     let clipboard=cx.read_from_clipboard().and_then(|item|item.text());
-                    this.observation.record(serde_json::json!({"kind":"native-result","case":step-1,"clipboard":clipboard,"preparing":this.handoff.preparing}));
+                    this.observation.record(serde_json::json!({"kind":"native-result","case":step-1,"clipboard":clipboard,"preparing":(this.input_port.pastes.running != 0)}));
                     this.native_marker(format!("native-end-{}",step-1));
                 }
                 if step>=24 { return; }
-                this.terminal_focus.focus(window,cx);
+                this.input_port.focus.focus(window, cx);
                 window.request_virtual_keyboard();
                 this.terminal.input.options.command_control=step/6>=2;
                 this.actions.terminal_priority=(step/6)%2==1;
                 this.handoff.select_mode=false;
                 this.handoff.selection=None;
                 if let Ok(mut inbox)=this.terminal.link.inbox.lock() { inbox.keyboard_report_all=true; }
-                this.refresh_terminal_input();
                 this.sync_handoff();
                 if (step%6==1 || step%6==2 || (step%6==5 && !(this.terminal.input.options.command_control && this.actions.terminal_priority)))
                     && let Some(surface)=&this.terminal.live.surface {
@@ -49,8 +48,8 @@ impl Smoke {
                 let scheduled=if step%6<4 { schedule_selector(action) } else {
                     let origin_none=herdr_uikit::native_edit_action().is_none();
                     let keystroke=gpui::Keystroke {key:if step%6==4 {"v"} else {"c"}.into(),key_char:None,modifiers:gpui::Modifiers {platform:true,..Default::default()}};
-                    this.terminal_key_down(&gpui::KeyDownEvent {keystroke:keystroke.clone(),is_held:false,prefer_character_input:false},window,cx);
-                    this.terminal_key_up(&gpui::KeyUpEvent {keystroke},window,cx);
+                    this.input_key_down(&gpui::KeyDownEvent {keystroke:keystroke.clone(),is_held:false,prefer_character_input:false},window,cx);
+                    this.input_key_up(&gpui::KeyUpEvent {keystroke},window,cx);
                     origin_none
                 };
                 this.observation.record(serde_json::json!({"kind":"native-start","case":step,"action":action,"scheduled":scheduled,"command_control":this.terminal.input.options.command_control,"terminal_priority":this.actions.terminal_priority}));

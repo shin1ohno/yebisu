@@ -246,9 +246,8 @@ pub(super) fn command(view: &Entity<Smoke>, cx: &mut gpui::VisualTestContext, co
 pub(super) fn type_text(view: &Entity<Smoke>, cx: &mut gpui::VisualTestContext, text: &str) {
     cx.update(|window, cx| {
         view.update(cx, |this, cx| {
-            this.terminal_focus.focus(window, cx);
-            this.refresh_terminal_input();
-            this.terminal.input.fresh_gesture();
+            this.input_port.focus.focus(window, cx);
+            this.sync_input(None, cx);
             gpui::EntityInputHandler::replace_text_in_range(this, None, text, window, cx);
         })
     });
@@ -258,9 +257,8 @@ pub(super) fn type_text(view: &Entity<Smoke>, cx: &mut gpui::VisualTestContext, 
 pub(super) fn control_d(view: &Entity<Smoke>, cx: &mut gpui::VisualTestContext) {
     cx.update(|window, cx| {
         view.update(cx, |this, cx| {
-            this.terminal_focus.focus(window, cx);
-            this.refresh_terminal_input();
-            this.terminal.input.fresh_gesture();
+            this.input_port.focus.focus(window, cx);
+            this.sync_input(None, cx);
             let keystroke = Keystroke {
                 key: "d".into(),
                 key_char: Some("d".into()),
@@ -269,7 +267,7 @@ pub(super) fn control_d(view: &Entity<Smoke>, cx: &mut gpui::VisualTestContext) 
                     ..Modifiers::default()
                 },
             };
-            this.terminal_key_down(
+            this.input_key_down(
                 &KeyDownEvent {
                     keystroke: keystroke.clone(),
                     is_held: false,
@@ -278,7 +276,7 @@ pub(super) fn control_d(view: &Entity<Smoke>, cx: &mut gpui::VisualTestContext) 
                 window,
                 cx,
             );
-            this.terminal_key_up(&KeyUpEvent { keystroke }, window, cx);
+            this.input_key_up(&KeyUpEvent { keystroke }, window, cx);
         })
     });
 }

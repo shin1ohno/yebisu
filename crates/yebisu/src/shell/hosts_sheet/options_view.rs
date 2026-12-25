@@ -4,13 +4,14 @@
 //! and the `qa.state` fields (C1.8). The rules live in `AddHostFlow`,
 //! `options_summary` and `jump_rows`; this file only connects and draws them.
 use super::{
+    fields::OPTIONS_PLACEHOLDER,
     jump_rows::{self, JumpLines},
-    options_field::OptionsField,
     options_summary::{self, Summary},
     view::button,
 };
 use crate::{
     app::Smoke,
+    input_port::world::field,
     shell::add_host::{AddHostFlow, AddHostStep, SheetMode},
     shell::style::{color, metric},
 };
@@ -85,21 +86,20 @@ impl Smoke {
 
     /// Feeds the field into the flow and returns the summary of the
     /// options the flow holds. A refused edit puts the flow's text back.
-    pub(super) fn hosts_sync_options(&mut self, cx: &mut Context<Self>) -> Option<Summary> {
+    pub(super) fn hosts_sync_options(&mut self) -> Option<Summary> {
         let saved = options_summary::saved_hosts(&self.setup);
-        let field = self.shell.hosts_sheet.options.clone();
+        let typed = self.field_text(field::HOST_OPTIONS).map(str::to_owned);
         let session = self.shell.hosts_sheet.add.as_mut()?;
-        if let Some(field) = field {
-            let text = field.read(cx).text().to_owned();
+        if let Some(text) = typed {
             let summary = options_summary::summarize(&saved, &session.flow.typed_host, &text);
             if !session.flow.sync_options(&text, summary.options)
                 && session.flow.options_text != text
             {
                 let kept = session.flow.options_text.clone();
-                field.update(cx, |field, _| field.set_text(kept));
+                self.set_field_text(field::HOST_OPTIONS, &kept);
             }
         }
-        let flow = &session.flow;
+        let flow = &self.shell.hosts_sheet.add.as_ref()?.flow;
         Some(options_summary::summarize(
             &saved,
             &flow.typed_host,
@@ -118,20 +118,22 @@ impl Smoke {
 
     /// The SSH options label, field, summary and notes.
     pub(super) fn options_block(
-        &mut self,
+        &self,
         flow: &AddHostFlow,
         summary: &Summary,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let text = flow.options_text.clone();
         let field = self
-            .shell
-            .hosts_sheet
-            .options
-            .get_or_insert_with(|| cx.new(|cx| OptionsField::new(text, cx)))
-            .clone();
-        let enabled = flow.can_edit_host() && !self.setup.busy;
-        field.update(cx, |field, _| field.set_enabled(enabled));
+            .sheet_field(
+                field::HOST_OPTIONS,
+                "host-options-field",
+                OPTIONS_PLACEHOLDER,
+                cx,
+            )
+            .children(crate::qa_ax::mark(
+                crate::qa_ax::ids::HOSTS_OPTIONS_FIELD,
+                "SSH options",
+            ));
         let refused = flow.options.valid().is_none();
         let saved = options_summary::saved_hosts(&self.setup);
         let pin_note = flow

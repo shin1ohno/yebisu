@@ -28,7 +28,7 @@ final class P13QA: XCTestCase {
         app.launchEnvironment["YEBISU_SMOKE_OBSERVE"] = "1"
         app.launch()
         sleep(3)
-        for step in 0..<14 {
+        for step in 0..<13 {
             try tap("P13 Next", app)
             sleep(2)
             let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
@@ -91,10 +91,10 @@ def barriers(records, labels, reason):
     """Each after-close barrier went out only once held input had left.
 
     The probe records `flushed` when it sends the barrier (native_probe.rs
-    barrier_after_flush). A barrier sent while input was still held behind a
-    resize can overtake that input; this names the cause. It does not replace
-    the receiving-wire FIFO check, which still fails an early barrier whatever
-    the record says.
+    barrier_after_flush). A barrier sent while the input core still held input
+    behind a resize can overtake that input; this names the cause. It does not
+    replace the receiving-wire FIFO check, which still fails an early barrier
+    whatever the record says.
     """
     for label in labels:
         rows = [r for r in records if r.get("kind") == "p13-barrier" and r.get("label") == label]
@@ -103,9 +103,9 @@ def barriers(records, labels, reason):
 
 
 def fifo_phases(messages, terminal):
-    """Receiving-wire order: all fresh input lands between the two after-close barriers."""
+    """Receiving-wire order: all fresh input lands between the close and the barrier after it."""
     phase = "search"
-    phase_events = {name: [] for name in ("search", "old-before-close", "old-after-close", "fresh-after-close")}
+    phase_events = {name: [] for name in ("search", "before-close", "after-close")}
     seen = []
     for message in messages:
         if "ClientShellEndpointRequest" in message:
@@ -118,7 +118,7 @@ def fifo_phases(messages, terminal):
             if message["ClientShellPaneInput"].get("pane_id") != "w1:p1":
                 raise ValueError("D5 native callbacks used wrong target")
             phase_events[phase].extend(message["ClientShellPaneInput"]["events"])
-    if seen != ["old-before-close", "old-after-close", "fresh-after-close"] or any(phase_events[p] for p in ("search", "old-before-close", "fresh-after-close")) or phase_events["old-after-close"] != terminal:
+    if seen != ["before-close", "after-close"] or phase_events["search"] or phase_events["after-close"] or phase_events["before-close"] != terminal:
         raise ValueError("D5 receiving FIFO phases contain stale callbacks or lost fresh input")
 
 
@@ -142,16 +142,16 @@ def validate(records, messages):
     if len(closes) != 1 or not closes[0].get("focused") or closes[0].get("active"):
         raise ValueError("close did not restore current terminal focus")
     steps = {r["step"]: r for r in records if r.get("kind") == "p13-step"}
-    if set(steps) != set(range(14)) or not steps[3].get("active") or steps[3].get("marked") is not None:
+    if set(steps) != set(range(13)) or not steps[3].get("active") or steps[3].get("marked") is not None:
         raise ValueError("composition cancellation/step coverage missing")
     cuts = [r for r in records if r.get("kind") == "p13-cut"]
-    if len(cuts) != 2 or {r.get("action") for r in cuts} != {"nativeCut", "commandX"}:
-        raise ValueError("D4 nativeCut/commandX callback coverage missing")
-    for cut in cuts:
-        if (cut.get("text"), cut.get("marked"), cut.get("selected"), cut.get("clipboard")) != ("pre:変中:post", {"start": 4, "end": 6}, [5, 5], "😀"):
-            raise ValueError("D4 Cut deleted unselected marked text or copied outside selection")
+    if [r.get("action") for r in cuts] != ["nativeCut"]:
+        raise ValueError("D4 nativeCut callback coverage missing")
+    cut = cuts[0]
+    if (cut.get("text"), cut.get("marked"), cut.get("selected"), cut.get("clipboard")) != ("pre:変中:post", {"start": 4, "end": 6}, [5, 5], "😀"):
+        raise ValueError("D4 Cut deleted unselected marked text or copied outside selection")
     cancels = [r for r in records if r.get("kind") == "p13-cut-cancel"]
-    if len(cancels) != 2 or {r.get("step") for r in cancels} != {8, 9} or any(r.get("text") != "pre::post" or r.get("marked") is not None for r in cancels) or not all(steps[s].get("active") for s in (8, 9)):
+    if len(cancels) != 1 or cancels[0].get("text") != "pre::post" or cancels[0].get("marked") is not None or not steps[8].get("active"):
         raise ValueError("D4 Escape after Cut failed to cancel or closed search")
     if not any(r.get("kind") == "p13-ime-none" and r.get("text") == "pre:確定:post" and r.get("marked") is None for r in records):
         raise ValueError("D4 IME None contract changed")
@@ -161,14 +161,12 @@ def validate(records, messages):
         raise ValueError("offscreen search never reached receiving pane.scroll")
     terminal = [event for m in messages if "ClientShellPaneInput" in m
                 for event in m["ClientShellPaneInput"]["events"]]
-    if terminal != [{"TextCommit": "P13-fresh"}, {"TextCommit": "P13-fresh"}]:
+    if terminal != [{"TextCommit": "P13-fresh"}] * 2:
         raise ValueError("search leaked terminal bytes or fresh commit count differs: " + repr(terminal))
     probes = [r for r in records if r.get("kind") == "p13-native-close-probe"]
-    if len(probes) != 1 or probes[0].get("settled") is not True or probes[0].get("ready") != [True, True, True] or probes[0].get("paused") is not False or probes[0].get("new") != probes[0].get("old", -2) + 1:
-        raise ValueError("D5 actual native replacement/readiness missing")
-    if not any(r.get("kind") == "p13-native-retirement" and r.get("accepted") is True and (r.get("retired"), r.get("replacement")) == (probes[0]["old"], probes[0]["new"]) for r in records):
-        raise ValueError("D5 correlated native acknowledgement missing")
-    barriers(records, ("old-after-close", "fresh-after-close"), "p13-barrier-before-flush")
+    if len(probes) != 1 or probes[0].get("same_client") is not True or probes[0].get("ready") != [True, True, True]:
+        raise ValueError("D5 the text view was replaced or lost its readiness at close")
+    barriers(records, ("after-close",), "p13-barrier-before-flush")
     fifo_phases(messages, terminal)
     if any("ClientShellPopupInput" in m for m in messages):
         raise ValueError("search leaked popup input")
@@ -221,7 +219,7 @@ def collect(directory, expected_head, query_mode=False, verify_mutant=None):
     (project / "Tests").mkdir(parents=True)
     swift = SWIFT
     if query_mode:
-        swift = swift.replace('app.launchEnvironment["YEBISU_P13_QA"] = "1"', 'app.launchEnvironment["YEBISU_P13_QA"] = "1"\n        app.launchEnvironment["YEBISU_P13_QUERY_QA"] = "1"').replace('0..<14', '0..<1').replace('sleep(2)', 'sleep(12)')
+        swift = swift.replace('app.launchEnvironment["YEBISU_P13_QA"] = "1"', 'app.launchEnvironment["YEBISU_P13_QA"] = "1"\n        app.launchEnvironment["YEBISU_P13_QUERY_QA"] = "1"').replace('0..<13', '0..<1').replace('sleep(2)', 'sleep(12)')
     (project / "Tests/P13QA.swift").write_text(swift)
     (project / "project.yml").write_text(PROJECT)
     run(["xcodegen", "generate", "--spec", str(project / "project.yml"), "--project", str(project)], directory, "generate")

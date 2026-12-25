@@ -174,6 +174,7 @@ impl Host {
                 let mut buffer = [0; 8192];
                 let mut next_channel = 1;
                 let mut channels = std::collections::BTreeMap::new();
+                let mut lines = std::collections::BTreeMap::<u32, Vec<u8>>::new();
                 let mut pending = std::collections::BTreeMap::<usize, Value>::new();
                 #[cfg(test)]
                 let mut pending_doc: Option<Value> = None;
@@ -288,7 +289,14 @@ impl Host {
                             #[cfg(all(target_os = "ios", target_abi = "sim"))]
                             crate::qa_ax::peer::wire(&frame.payload);
                             if channels.contains_key(&frame.channel) {
-                                if frame.payload == b"exit\r" {
+                                // Return comes as a key of its own.
+                                let line = lines.entry(frame.channel).or_default();
+                                line.extend_from_slice(&frame.payload);
+                                let ends = line.ends_with(b"exit\r");
+                                if line.ends_with(b"\r") {
+                                    line.clear();
+                                }
+                                if ends {
                                     server.write_all(&encode(
                                         frame.channel,
                                         Kind::Data,
@@ -603,7 +611,7 @@ pub(crate) fn controlled(
     probe: paste::Probe,
     control: transport::Control,
 ) -> crate::Result<(CoreBackend, Receipts)> {
-    Host::default().with_transport(false, probe, Some(control))
+    Host::default().controlled(probe, control)
 }
 
 #[cfg(test)]
@@ -624,6 +632,15 @@ impl Host {
     /// The opt-in server-history fixture (`core_mock/history.rs`).
     pub(crate) fn history(&self) -> &history::Store {
         &self.history
+    }
+
+    /// `recorded`, on a transport the test can stop.
+    pub(crate) fn controlled(
+        &self,
+        probe: paste::Probe,
+        control: transport::Control,
+    ) -> crate::Result<(CoreBackend, Receipts)> {
+        self.with_transport(false, probe, Some(control))
     }
 
     /// The host's documents, for tests to change and read.

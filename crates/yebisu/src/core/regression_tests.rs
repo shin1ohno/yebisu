@@ -58,6 +58,7 @@ fn receive(
     loop {
         // UIKit paints can request another resize. Pump the normal UI poll so
         // its matching frame releases queued input, as the running app does.
+        cx.run_until_parked();
         view.update(cx, |this, cx| this.poll_terminal(cx));
         if let Ok(receipt) = wire.recv_timeout(Duration::from_millis(5)) {
             return receipt;
@@ -66,12 +67,28 @@ fn receive(
             Instant::now() < deadline,
             "wire timeout: {:?}",
             view.update(cx, |this, _| (
-                this.terminal.input.ready,
+                this.typing_is_live(),
                 this.terminal.size,
                 this.terminal.live.status.clone()
             ))
         );
     }
+}
+
+/// Everything written to channel 1 until `end`, however it was cut.
+fn receive_through(
+    view: &Entity<Smoke>,
+    cx: &mut TestAppContext,
+    wire: &mpsc::Receiver<(u32, Vec<u8>)>,
+    end: &[u8],
+) -> Vec<u8> {
+    let mut all = Vec::new();
+    while !all.ends_with(end) {
+        let (channel, bytes) = receive(view, cx, wire);
+        assert_eq!(channel, 1);
+        all.extend(bytes);
+    }
+    all
 }
 
 #[gpui::test]
@@ -84,10 +101,10 @@ fn hidden_palette_shortcut_keeps_core_text_and_paste_live(cx: &mut TestAppContex
     let deadline = Instant::now() + Duration::from_secs(30);
     while !cx.update(|window, cx| {
         view.update(cx, |this, cx| {
-            this.terminal_focus.focus(window, cx);
+            this.input_port.focus.focus(window, cx);
             this.poll_terminal(cx);
-            this.refresh_terminal_input();
-            this.terminal.input.ready
+            this.sync_input(None, cx);
+            this.typing_is_live()
         })
     }) {
         assert!(
@@ -98,12 +115,11 @@ fn hidden_palette_shortcut_keeps_core_text_and_paste_live(cx: &mut TestAppContex
     }
     cx.update(|window, cx| {
         view.update(cx, |this, cx| {
-            this.terminal_focus.focus(window, cx);
-            this.refresh_terminal_input();
-            this.terminal.input.fresh_gesture();
-            this.refresh_terminal_input();
+            this.input_port.focus.focus(window, cx);
+            this.sync_input(None, cx);
+            this.sync_input(None, cx);
             let keystroke = Keystroke::parse("cmd-shift-p").unwrap_or_else(|e| panic!("key: {e}"));
-            this.terminal_key_down(
+            this.input_key_down(
                 &KeyDownEvent {
                     keystroke: keystroke.clone(),
                     is_held: false,
@@ -112,7 +128,7 @@ fn hidden_palette_shortcut_keeps_core_text_and_paste_live(cx: &mut TestAppContex
                 window,
                 cx,
             );
-            this.terminal_key_up(&KeyUpEvent { keystroke }, window, cx);
+            this.input_key_up(&KeyUpEvent { keystroke }, window, cx);
             assert!(
                 !this.actions.palette.is_open(),
                 "core shortcut opened an invisible palette"
@@ -198,9 +214,8 @@ fn pending_herdr1_navigation_is_discarded_before_first_core_frame(cx: &mut TestA
     });
     cx.update(|window, cx| {
         view.update(cx, |this, cx| {
-            this.terminal_focus.focus(window, cx);
-            this.refresh_terminal_input();
-            this.terminal.input.fresh_gesture();
+            this.input_port.focus.focus(window, cx);
+            this.sync_input(None, cx);
             this.replace_text_in_range(None, "CORE", window, cx);
         })
     });
@@ -234,13 +249,12 @@ fn pane_exit_in_a_split_closes_it_and_keeps_other_pane_live(cx: &mut TestAppCont
     wait_frame(&view, cx, |live| live.status.contains("active 1"));
     cx.update(|window, cx| {
         view.update(cx, |this, cx| {
-            this.terminal_focus.focus(window, cx);
-            this.refresh_terminal_input();
-            this.terminal.input.fresh_gesture();
+            this.input_port.focus.focus(window, cx);
+            this.sync_input(None, cx);
             this.replace_text_in_range(None, "exit\r", window, cx);
         })
     });
-    assert_eq!(receive(&view, cx, &wire), (1, b"exit\r".to_vec()));
+    assert_eq!(receive_through(&view, cx, &wire, b"\r"), b"exit\r");
     // The ended pane closes, as the desktop client closes one in a split;
     // the session and the other pane stay (owner report 2026-11-24).
     wait_frame(&view, cx, |live| {
@@ -280,9 +294,8 @@ fn pane_exit_in_a_split_closes_it_and_keeps_other_pane_live(cx: &mut TestAppCont
     });
     cx.update(|window, cx| {
         view.update(cx, |this, cx| {
-            this.terminal_focus.focus(window, cx);
-            this.refresh_terminal_input();
-            this.terminal.input.fresh_gesture();
+            this.input_port.focus.focus(window, cx);
+            this.sync_input(None, cx);
             this.replace_text_in_range(None, "SURVIVOR", window, cx);
         })
     });
@@ -304,13 +317,12 @@ fn last_pane_exit_keeps_the_session_connected(cx: &mut TestAppContext) {
     let wire = start(&view, cx);
     cx.update(|window, cx| {
         view.update(cx, |this, cx| {
-            this.terminal_focus.focus(window, cx);
-            this.refresh_terminal_input();
-            this.terminal.input.fresh_gesture();
+            this.input_port.focus.focus(window, cx);
+            this.sync_input(None, cx);
             this.replace_text_in_range(None, "exit\r", window, cx);
         })
     });
-    assert_eq!(receive(&view, cx, &wire), (1, b"exit\r".to_vec()));
+    assert_eq!(receive_through(&view, cx, &wire, b"\r"), b"exit\r");
     wait_frame(&view, cx, |live| {
         live.status.contains("ended: 1") && text(live).contains("pane exited")
     });
@@ -399,9 +411,8 @@ fn core_return_after_old_mismatch(cx: &mut TestAppContext, late: bool) {
     });
     cx.update(|window, cx| {
         view.update(cx, |this, cx| {
-            this.terminal_focus.focus(window, cx);
-            this.refresh_terminal_input();
-            this.terminal.input.fresh_gesture();
+            this.input_port.focus.focus(window, cx);
+            this.sync_input(None, cx);
             this.replace_text_in_range(None, "RETURNED", window, cx);
         })
     });
@@ -447,9 +458,8 @@ fn sh1_155_inactive_keeps_core_identity_input_and_paint(cx: &mut TestAppContext)
         });
         cx.update(|window, cx| {
             view.update(cx, |this, cx| {
-                this.terminal_focus.focus(window, cx);
-                this.refresh_terminal_input();
-                this.terminal.input.fresh_gesture();
+                this.input_port.focus.focus(window, cx);
+                this.sync_input(None, cx);
                 this.replace_text_in_range(None, "INACTIVE", window, cx);
             })
         });

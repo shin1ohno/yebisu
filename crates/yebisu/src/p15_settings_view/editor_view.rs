@@ -1,25 +1,26 @@
 //! Appearance controls and the single explicit dispatch route.
-use super::{
-    editor::IoState,
-    field::{FieldEvent, PathField},
-    publication::Fence,
-    settings_root,
-};
+use super::{editor::IoState, publication::Fence, settings_root};
 use crate::{
     app::Smoke,
     host_settings::{
         authority::{Selection, owner},
         service::Service,
     },
+    input_port::{InputField, field::Look, world::field},
     settings_pages::Page,
     settings_sheet::button,
+    shell::style::{color, metric, radius},
 };
-use gpui::{AnyElement, Context, KeyDownEvent, Window, div, prelude::*};
+use gpui::{AnyElement, Context, Window, div, prelude::*, px, rgb};
 use std::time::Instant;
+use yebisu_input::{Field, FieldEvent};
+
+const PATH_PLACEHOLDER: &str = "Absolute file path";
+const PATH_BYTES: usize = 4096;
 
 impl Smoke {
     pub(crate) fn open_host_entry(&mut self, cx: &mut Context<Self>) {
-        self.retire_host_entry(cx);
+        self.retire_host_entry();
         let target = self.terminal.reconnect.target.clone();
         let Some(root) = settings_root() else {
             return;
@@ -30,45 +31,68 @@ impl Smoke {
         self.host_entry_generation = self.terminal.link.generation;
         self.host_entry_connected = self.terminal.live.connected;
         self.host_entry_invalid = false;
-        self.host_entry_marked = false;
         if self.host_entry.open(root, target).is_err() {
             self.host_entry.note_failure();
         }
-        let owner = cx.entity().downgrade();
-        let field = cx.new(|cx| PathField::new(Some(owner), cx));
-        let events = cx.subscribe(&field, |this, source, event, cx| {
-            let current = this
-                .host_entry_field
-                .as_ref()
-                .is_some_and(|field| field.entity_id() == source.entity_id());
-            if !current || !this.host_entry_current() {
-                return;
-            }
-            match event {
-                FieldEvent::Changed(path, marked) => {
-                    this.host_entry_marked = *marked;
-                    let changed = this
-                        .host_entry
-                        .draft
-                        .as_ref()
-                        .is_some_and(|draft| draft.path != *path);
-                    if changed {
-                        this.invalidate_host_entry();
-                        this.host_entry_invalid = this.host_entry.edit_path(path.clone()).is_err();
-                    }
-                }
-                FieldEvent::Invalid => {
-                    this.invalidate_host_entry();
-                    let _ = this.host_entry.reject_input();
-                    this.host_entry_invalid = true;
-                }
-            }
-            cx.notify();
-        });
-        self.host_entry_focus = Some(field.read(cx).focus_handle());
-        self.host_entry_field = Some(field);
-        self.host_entry_subscription = Some(events);
+        // After another host or connection the field can still be there.
+        let path = self.host_entry_path().to_owned();
+        self.set_field_text(field::SETTINGS_PATH, &path);
         cx.notify();
+    }
+
+    /// The path's draft is there to edit.
+    pub(crate) fn host_entry_open(&self) -> bool {
+        self.host_entry.draft.is_some()
+    }
+
+    /// The Settings file path field for the input core, while its draft is
+    /// for this host and connection.
+    pub(crate) fn host_entry_input(&self) -> Option<Field> {
+        self.host_entry_current()
+            .then(|| Field::line(field::SETTINGS_PATH, PATH_BYTES))
+    }
+
+    pub(crate) fn host_entry_path(&self) -> &str {
+        self.host_entry
+            .draft
+            .as_ref()
+            .map_or("", |draft| &draft.path)
+    }
+
+    /// Whether a composition is open in the path; nothing is saved or read
+    /// from half of one.
+    pub(super) fn host_entry_marked(&self) -> bool {
+        self.field_is_composing(field::SETTINGS_PATH)
+    }
+
+    /// What a key did in the path field.
+    pub(crate) fn host_entry_event(&mut self, event: FieldEvent, window: &Window) {
+        if !self.host_entry_current() {
+            return;
+        }
+        match event {
+            FieldEvent::Changed => {
+                let path = self.field_text(field::SETTINGS_PATH).unwrap_or_default();
+                if path != self.host_entry_path() {
+                    let path = path.to_owned();
+                    self.invalidate_host_entry();
+                    self.host_entry_invalid = self.host_entry.edit_path(path).is_err();
+                }
+            }
+            // The field keeps the cursor, so Escape does not close Settings.
+            FieldEvent::Submit(_) | FieldEvent::Cancel => self.lower_keyboard(window),
+            FieldEvent::Up | FieldEvent::Down | FieldEvent::Paste => {}
+        }
+    }
+
+    /// The field refused a text (a line break, or too long): what it still
+    /// shows is not what the person meant to save or read.
+    pub(crate) fn refuse_host_entry_input(&mut self) {
+        if self.host_entry_current() {
+            self.invalidate_host_entry();
+            let _ = self.host_entry.reject_input();
+            self.host_entry_invalid = true;
+        }
     }
 
     pub(super) fn host_entry_current(&self) -> bool {
@@ -85,23 +109,6 @@ impl Smoke {
             })
     }
 
-    pub(crate) fn host_entry_accepts_key(&self, event: &KeyDownEvent, window: &Window) -> bool {
-        let modifiers = event.keystroke.modifiers;
-        self.host_entry_current()
-            && self
-                .host_entry_focus
-                .as_ref()
-                .is_some_and(|focus| focus.is_focused(window))
-            && !modifiers.platform
-            && !modifiers.control
-            && !modifiers.alt
-            && event
-                .keystroke
-                .key_char
-                .as_ref()
-                .is_some_and(|text| !text.is_empty() && text.chars().all(|ch| !ch.is_control()))
-    }
-
     pub(crate) fn reconcile_host_entry(&mut self, cx: &mut Context<Self>) {
         if self.setup.loaded
             && let Some(root) = settings_root()
@@ -112,13 +119,10 @@ impl Smoke {
         let should_open = self.settings_modal
             && self.settings_page == Page::Appearance
             && !self.host_entry_suspended;
-        if self.host_entry_field.is_some() && !self.host_entry_current() {
-            self.retire_host_entry(cx);
+        if self.host_entry_open() && !self.host_entry_current() {
+            self.retire_host_entry();
         }
-        if should_open
-            && self.host_entry_field.is_none()
-            && !self.terminal.reconnect.target.is_empty()
-        {
+        if should_open && !self.host_entry_open() && !self.terminal.reconnect.target.is_empty() {
             self.open_host_entry(cx);
         }
     }
@@ -130,14 +134,8 @@ impl Smoke {
         Service::global().cancel();
     }
 
-    pub(crate) fn retire_host_entry(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn retire_host_entry(&mut self) {
         self.invalidate_host_entry();
-        if let Some(field) = self.host_entry_field.take() {
-            field.update(cx, |field, cx| field.retire(cx));
-        }
-        self.host_entry_subscription = None;
-        self.host_entry_focus = None;
-        self.host_entry_marked = false;
         self.host_entry.retire();
     }
 
@@ -146,13 +144,12 @@ impl Smoke {
             self.host_entry.note_failure();
         }
         if self.host_entry_current() {
-            if let (Some(field), Some(draft)) = (&self.host_entry_field, &self.host_entry.draft)
+            if let Some(draft) = &self.host_entry.draft
                 && !draft.dirty
-                && !self.host_entry_marked
-                && field.read(cx).text() != draft.path
+                && !self.host_entry_marked()
             {
                 let path = draft.path.clone();
-                field.update(cx, |field, cx| field.set_text(path, cx));
+                self.set_field_text(field::SETTINGS_PATH, &path);
             }
             if let Some(identity) = self.host_entry.ready_read.take() {
                 self.dispatch_host_entry_read(identity);
@@ -165,7 +162,7 @@ impl Smoke {
         self.invalidate_host_entry();
         if !self.host_entry_current()
             || !self.terminal.live.connected
-            || self.host_entry_marked
+            || self.host_entry_marked()
             || self.host_entry_invalid
             || !self.host_entry.is_current_approved(&identity)
         {
@@ -197,17 +194,42 @@ impl Smoke {
         );
     }
 
+    fn host_entry_field(&self, cx: &mut Context<Self>) -> AnyElement {
+        let look = Look {
+            // The caret stands alone in the empty field.
+            placeholder: if self.field_has_cursor(field::SETTINGS_PATH) {
+                ""
+            } else {
+                PATH_PLACEHOLDER
+            },
+            ..Look::default()
+        };
+        InputField::new(field::SETTINGS_PATH, "host-settings-path", look)
+            .render(cx)
+            .relative()
+            .h(px(44.))
+            .px(px(metric::INSET))
+            .rounded(px(radius::CONTROL))
+            .border_1()
+            .border_color(rgb(color::RAISED))
+            .bg(rgb(color::BACKGROUND))
+            .children(crate::qa_ax::mark(
+                crate::qa_ax::ids::SETTINGS_HOST_FILE_PATH,
+                "Settings file path",
+            ))
+            .into_any_element()
+    }
+
     pub(super) fn render_host_entry(&self, cx: &mut Context<Self>) -> AnyElement {
         let Some(draft) = self.host_entry.draft.as_ref() else {
             return div().child("No saved host selected").into_any_element();
         };
-        let Some(field) = self.host_entry_field.as_ref() else {
+        if self.field_text(field::SETTINGS_PATH).is_none() {
             return div()
                 .child("Settings file entry unavailable")
                 .into_any_element();
-        };
-        let marked = self.host_entry_marked || field.read(cx).marked();
-        let ready = !marked
+        }
+        let ready = !self.host_entry_marked()
             && !self.host_entry_invalid
             && !matches!(draft.state, IoState::Loading | IoState::Saving)
             && draft.token.as_ref().is_some_and(|token| {
@@ -234,7 +256,7 @@ impl Smoke {
             .flex_col()
             .gap_2()
             .child("Settings file path")
-            .child(field.clone())
+            .child(self.host_entry_field(cx))
             .children(
                 (self.host_entry_invalid || (!draft.path.is_empty() && !valid))
                     .then_some("Invalid file path"),
@@ -266,7 +288,7 @@ impl Smoke {
                         .draft
                         .as_ref()
                         .is_some_and(|draft| draft.approved);
-                    if !approved && this.host_entry_marked {
+                    if !approved && this.host_entry_marked() {
                         return;
                     }
                     this.invalidate_host_entry();
@@ -283,7 +305,7 @@ impl Smoke {
                         label,
                     ))
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        if !can_save || !this.host_entry_current() || this.host_entry_marked {
+                        if !can_save || !this.host_entry_current() || this.host_entry_marked() {
                             return;
                         }
                         this.invalidate_host_entry();
@@ -305,7 +327,7 @@ impl Smoke {
                         "Read again",
                     ))
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        if !can_read || !this.host_entry_current() || this.host_entry_marked {
+                        if !can_read || !this.host_entry_current() || this.host_entry_marked() {
                             return;
                         }
                         this.invalidate_host_entry();
@@ -336,3 +358,7 @@ impl Smoke {
             .into_any_element()
     }
 }
+
+#[cfg(all(test, not(target_os = "ios")))]
+#[path = "field_tests.rs"]
+mod tests;

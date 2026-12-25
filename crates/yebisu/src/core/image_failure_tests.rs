@@ -24,7 +24,7 @@ fn acquisition_failure_never_reserves_or_calls_put(cx: &mut TestAppContext) {
         });
         admit(&view, cx, image_only);
         view.update(cx, |this, _| {
-            assert_eq!(this.handoff.workers, 0);
+            assert_eq!(this.input_port.pastes.running, 0);
             assert_eq!(this.terminal.live.status, "Paste exceeds acquisition limit");
         });
         assert!(probe.lock().puts.is_empty());
@@ -43,14 +43,15 @@ fn queue_full_and_dropped_reply_release_ui_slot(cx: &mut TestAppContext) {
             queue
                 .send(crate::core::Queued {
                     command: Command::Orientation,
-                    input_epoch: 0,
+                    serial: 0,
                 })
                 .unwrap_or_else(|e| panic!("queue:{e}"));
         }
         let old = view.update(cx, |this, _| {
             this.terminal.core.replace(Session {
                 queue,
-                input_epoch: Arc::new(AtomicU64::new(0)),
+                requests: AtomicU64::new(0),
+                refused: Default::default(),
                 stop: Arc::new(AtomicBool::new(false)),
                 statuses: Default::default(),
                 host: this.terminal.reconnect.target.clone(),
@@ -64,10 +65,8 @@ fn queue_full_and_dropped_reply_release_ui_slot(cx: &mut TestAppContext) {
         });
         clipboard(cx, false);
         admit(&view, cx, true);
-        key(&view, cx, "discard");
-        assert_eq!(view.update(cx, |this, _| this.handoff.held.len()), 1);
         if full {
-            wait(&view, cx, |this| this.handoff.workers == 0);
+            wait(&view, cx, |this| this.input_port.pastes.running == 0);
             assert!(matches!(
                 receive.try_recv(),
                 Ok(crate::core::Queued {
@@ -86,7 +85,7 @@ fn queue_full_and_dropped_reply_release_ui_slot(cx: &mut TestAppContext) {
                 Err(mpsc::TryRecvError::Empty) => false,
                 other => panic!("expected PutImage, got {:?}", other.map(|_| ())),
             });
-            wait(&view, cx, |this| this.handoff.workers == 0);
+            wait(&view, cx, |this| this.input_port.pastes.running == 0);
             assert!(
                 matches!(receive.try_recv(), Err(mpsc::TryRecvError::Empty)),
                 "a dropped reply released input into the substitute queue"
@@ -94,13 +93,10 @@ fn queue_full_and_dropped_reply_release_ui_slot(cx: &mut TestAppContext) {
         }
         assert!(probe.lock().puts.is_empty());
         assert!(inputs(&probe).is_empty());
-        view.update(cx, |this, _| {
-            this.terminal.core = old;
-            assert!(this.handoff.held.is_empty());
-        });
+        view.update(cx, |this, _| this.terminal.core = old);
         admit(&view, cx, true);
         wait(&view, cx, |this| {
-            this.handoff.workers == 0 && probe.lock().inputs.len() == 1
+            this.input_port.pastes.running == 0 && probe.lock().inputs.len() == 1
         });
         assert_eq!(probe.lock().puts.len(), 1);
         assert_eq!(
@@ -127,14 +123,14 @@ fn timeout_branches_distinguish_unsent_written_and_partial_final_write(cx: &mut 
         }
         connect(&view, cx, probe.clone(), control.clone(), "timeout");
         view.update(cx, |this, _| {
-            this.handoff.core_test = Some(hooks.clone());
-            this.handoff.core_timeout = Some(Duration::ZERO);
+            this.input_port.pastes.core_test = Some(hooks.clone());
+            this.input_port.pastes.core_timeout = Some(Duration::ZERO);
         });
         let expire = crate::core::paste_test_support::defer_outcome_timeout();
         clipboard(cx, false);
         admit(&view, cx, true);
         key(&view, cx, "held");
-        assert_eq!(view.update(cx, |this, _| this.handoff.held.len()), 1);
+        assert!(view.update(cx, |this, _| this.typing_waits()));
         if mode == 0 {
             wait(&view, cx, |_| probe.lock().puts.len() == 1);
         } else {
@@ -159,12 +155,7 @@ fn timeout_branches_distinguish_unsent_written_and_partial_final_write(cx: &mut 
             };
             wait(&view, cx, |this| {
                 (mode < 3 || control.writing.reached.load(Ordering::Acquire))
-                    && this
-                        .handoff
-                        .core_ticket
-                        .as_ref()
-                        .and_then(|ticket| ticket.delivery())
-                        == Some(delivery)
+                    && this.input_port.pastes.delivery() == Some(delivery)
                     && hooks.notification.reached.load(Ordering::Acquire)
             });
         }
@@ -175,7 +166,7 @@ fn timeout_branches_distinguish_unsent_written_and_partial_final_write(cx: &mut 
         if mode >= 3 {
             control.writing.resume();
         }
-        wait(&view, cx, |this| this.handoff.workers == 0);
+        wait(&view, cx, |this| this.input_port.pastes.running == 0);
         if mode == 1 {
             control.read.resume();
         }
@@ -195,13 +186,15 @@ fn timeout_branches_distinguish_unsent_written_and_partial_final_write(cx: &mut 
                 ],
                 "mode {mode}"
             );
-        } else {
-            assert!(inputs(&probe).is_empty());
-            assert!(view.update(cx, |this, _| this.handoff.held.is_empty()));
-        }
-        if mode == 3 {
+        } else if mode == 3 {
+            // Half of the path is written: the connection ends.
             wait(&view, cx, |_| probe.eof.load(Ordering::Acquire));
+            assert!(inputs(&probe).is_empty());
+        } else {
+            wait(&view, cx, |_| probe.lock().inputs.len() == 1);
+            assert_eq!(inputs(&probe), [b"held".to_vec()], "mode {mode}");
         }
+        assert!(!view.update(cx, |this, _| this.typing_waits()));
     }
 }
 
@@ -226,7 +219,7 @@ fn host_paths_and_bracketed_paste_reach_the_expected_terminal(cx: &mut TestAppCo
             clipboard(cx, false);
             admit(&view, cx, true);
             wait(&view, cx, |this| {
-                this.handoff.workers == 0 && probe.lock().inputs.len() == 1
+                this.input_port.pastes.running == 0 && probe.lock().inputs.len() == 1
             });
             let path = crate::core::paste_path::escape(path).unwrap_or_else(|e| panic!("path:{e}"));
             let expected = if bracketed {
@@ -262,7 +255,7 @@ fn lost_transport_and_ended_terminal_never_paste(cx: &mut TestAppContext) {
         } else {
             probe.close.store(true, Ordering::Release);
         }
-        wait(&view, cx, |this| this.handoff.workers == 0);
+        wait(&view, cx, |this| this.input_port.pastes.running == 0);
         assert!(inputs(&probe).is_empty());
         if !ended {
             wait(&view, cx, |_| probe.closed.load(Ordering::Acquire));
@@ -278,29 +271,32 @@ fn rpc_timeout_discards_late_success_and_allows_next_image(cx: &mut TestAppConte
     connect(&view, cx, probe.clone(), Control::default(), "rpc-timeout");
     clipboard(cx, false);
     admit(&view, cx, true);
-    key(&view, cx, "discard");
+    key(&view, cx, "kept");
     wait(&view, cx, |_| probe.lock().puts.len() == 1);
     let deadline = Instant::now() + Duration::from_secs(16);
     wait(&view, cx, |this| {
         assert!(Instant::now() < deadline, "image RPC did not time out");
-        this.handoff.workers == 0
+        this.input_port.pastes.running == 0
     });
     assert_eq!(
-        view.read_with(cx, |this, _| this.terminal.live.status.clone()),
+        view.read_with(cx, |this, _| this.terminal_status()),
         "Paste failed: host did not answer"
     );
-    assert!(inputs(&probe).is_empty());
+    wait(&view, cx, |_| probe.lock().inputs.len() == 1);
     release(&probe, 0);
     wait(&view, cx, |_| {
         probe.replies_written.load(Ordering::Acquire) == 1
     });
     admit(&view, cx, true);
     wait(&view, cx, |this| {
-        this.handoff.workers == 0 && probe.lock().inputs.len() == 1
+        this.input_port.pastes.running == 0 && probe.lock().inputs.len() == 2
     });
     assert_eq!(
         inputs(&probe),
-        [b"/state\\ with\\ space/paste-1.png".to_vec()]
+        [
+            b"kept".to_vec(),
+            b"/state\\ with\\ space/paste-1.png".to_vec()
+        ]
     );
 }
 
@@ -341,16 +337,16 @@ fn real_socket_write_timeout_closes_connection_and_new_session_can_paste(cx: &mu
     let deadline = Instant::now() + Duration::from_secs(12);
     wait(&view, cx, |this| {
         assert!(Instant::now() < deadline, "socket write did not time out");
-        this.handoff.workers == 0 && !this.terminal.live.connected
+        this.input_port.pastes.running == 0 && !this.terminal.live.connected
     });
     assert!(inputs(&probe).is_empty());
     assert!(probe.lock().puts.is_empty());
     view.update(cx, |this, cx| {
-        assert!(this.handoff.held.is_empty());
+        assert!(!this.typing_waits());
         assert!(!this.terminal.live.connected);
-        let reads = this.handoff.clipboard_reads;
+        let reads = this.input_port.pastes.clipboard_reads;
         this.start_paste(true, cx);
-        assert_eq!(reads, this.handoff.clipboard_reads);
+        assert_eq!(reads, this.input_port.pastes.clipboard_reads);
     });
     probe.before_read.resume();
     wait(&view, cx, |_| probe.closed.load(Ordering::Acquire));
@@ -366,6 +362,6 @@ fn real_socket_write_timeout_closes_connection_and_new_session_can_paste(cx: &mu
     clipboard(cx, false);
     admit(&view, cx, true);
     wait(&view, cx, |this| {
-        this.handoff.workers == 0 && fresh.lock().inputs.len() == 1
+        this.input_port.pastes.running == 0 && fresh.lock().inputs.len() == 1
     });
 }

@@ -211,11 +211,14 @@ extension SmokeQA {
         try requireState(app, [.runningBackground, .runningBackgroundSuspended], "palette app left foreground")
         app.activate()
         try requireState(app, [.runningForeground], "palette app returned to foreground")
-        let foreground = try qa.waitState("backgrounded palette retired", timeout: 30) {
-            $0.active && self.palette($0)["open"] as? Bool == false
+        let foreground = try qa.waitState("palette kept through the background", timeout: 30) {
+            $0.active && self.palette($0)["open"] as? Bool == true
                 && ($0.raw["lifecycle_inactive"] as? Int ?? 0) > (lifecycle.raw["lifecycle_inactive"] as? Int ?? 0)
         }
         events.append(["stage": "foreground", "state": foreground.raw])
+        try qa.press(QAIds.paletteClose, what: "palette closed after background") {
+            self.palette($0)["open"] as? Bool == false
+        }
         try qa.waitState("terminal reconnected and retirement settled after background", timeout: 60) {
             $0.bool("connected") == true && !$0.isNull("input_pane")
                 && self.palette($0)["retirement_pending"] as? Bool == false
@@ -239,7 +242,8 @@ extension SmokeQA {
     func testPaletteHerdr2() throws { try paletteScenario(core: true, prefix: false) }
     func testPaletteHerdr2Prefix() throws { try paletteScenario(core: true, prefix: true) }
 
-    /// Focused diagnostic for the background/reconnect owner transition.
+    /// Focused diagnostic: the palette stays through the background, and the terminal has the keys
+    /// once it is closed and the host is back.
     func testPaletteBackgroundHerdr2() throws {
         continueAfterFailure = false
         let app = XCUIApplication(bundleIdentifier: "com.shin1ohno.yebisu")
@@ -274,7 +278,13 @@ extension SmokeQA {
         try requireState(app, [.runningBackground, .runningBackgroundSuspended], "core left foreground")
         app.activate()
         try requireState(app, [.runningForeground], "core returned to foreground")
-        let ready = try qa.waitState("core retired palette and reconnected", timeout: 60) {
+        try qa.waitState("palette kept through the background", timeout: 30) {
+            $0.active && self.palette($0)["open"] as? Bool == true
+        }
+        try qa.press(QAIds.paletteClose, what: "palette closed after background") {
+            self.palette($0)["open"] as? Bool == false
+        }
+        let ready = try qa.waitState("core reconnected after the palette closed", timeout: 60) {
             $0.active && $0.bool("connected") == true && !$0.isNull("input_pane")
                 && self.palette($0)["open"] as? Bool == false
                 && self.palette($0)["retirement_pending"] as? Bool == false

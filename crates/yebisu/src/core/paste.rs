@@ -1,9 +1,12 @@
-use super::{PasteOutcome, paste_path};
+use super::{
+    PasteOutcome, paste_path,
+    worker::typed::{Drawn, Typed},
+};
 use crate::{
     handoff_ticket::{PasteTicket, Queued},
-    terminal_input::Destination,
+    input_target::Target,
 };
-use sheprd_core_client::{CoreBackend, CoreTerminal, Error, wire::Put};
+use sheprd_core_client::{CoreBackend, Error, wire::Put};
 use std::{
     collections::BTreeMap,
     sync::mpsc::{self, Receiver, Sender, SyncSender},
@@ -17,7 +20,7 @@ impl Drop for Disconnect {
 }
 
 struct Pending {
-    destination: Destination,
+    destination: Target,
     address: String,
     bytes: usize,
     ticket: PasteTicket,
@@ -43,7 +46,7 @@ impl Uploads {
     pub fn start(
         &mut self,
         backend: &CoreBackend,
-        destination: Destination,
+        destination: Target,
         address: String,
         bytes: Vec<u8>,
         ticket: PasteTicket,
@@ -106,13 +109,13 @@ impl Uploads {
             );
         }
     }
-    pub fn drain(
-        &mut self,
-        current: Option<&Destination>,
-        address: &str,
-        terminal: &mut CoreTerminal,
-        stopped: bool,
-    ) {
+    /// Whether a paste on its way needs `address` attached.
+    pub fn wants(&self, address: &str) -> bool {
+        self.pending.values().any(|paste| paste.address == address)
+    }
+    /// Types the path of each finished upload into the terminal its paste
+    /// was started for, focused or not.
+    pub fn drain(&mut self, typed: &mut Typed, (active, saved): Drawn<'_>, stopped: bool) {
         for (serial, result) in self.receive.try_iter() {
             let Some(pending) = self.pending.remove(&serial) else {
                 continue;
@@ -123,7 +126,11 @@ impl Uploads {
                     return Err("Paste failed: unexpected host answer".into());
                 }
                 let path = paste_path::escape(&put.path)?;
-                if stopped || current != Some(&pending.destination) || address != pending.address {
+                if stopped
+                    || typed
+                        .terminal((&mut *active, saved), &pending.destination)
+                        .is_none()
+                {
                     return Err("Paste cancelled: target changed".into());
                 }
                 #[cfg(test)]
@@ -138,8 +145,8 @@ impl Uploads {
                     {
                         return Err(message(Error::Busy));
                     }
-                    terminal
-                        .input_gated(&sheprd_backend::ClientPaneInputEvent::Paste(path))
+                    typed
+                        .paste((&mut *active, saved), &pending.destination, path)
                         .map_err(message)
                 })
             })();
