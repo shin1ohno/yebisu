@@ -13,9 +13,11 @@ use crate::{
         HerdrKind,
         herdr2_frame::{session, sidebar::CoreRow},
         menu_hover::MenuHover as _,
+        same_host::Folds,
         style::{color, metric, radius, shadow, text, tint},
         text_size::TextPoints as _,
     },
+    terminal_view::TerminalView,
 };
 use gpui::{prelude::*, *};
 use std::{
@@ -113,6 +115,20 @@ impl Smoke {
         views.any(|view| view.core.is_some() && view.live.connected)
     }
 
+    /// Another address of the same machine is searched and shows the same
+    /// session, or this one has no connection to miss (herdr-app#1987).
+    fn searched_over_the_lead(&self, folds: &Folds, view: &TerminalView) -> bool {
+        let host = view.reconnect.target.as_str();
+        if !view.live.connected {
+            return folds.covers(host);
+        }
+        let session = |view: &TerminalView| view.core.as_ref().map(|core| core.name().to_owned());
+        let lead = folds.lead(host, view.herdr_kind());
+        lead != host
+            && (self.terminal_for(lead, view.herdr_kind()))
+                .is_some_and(|lead| session(lead) == session(view))
+    }
+
     pub(crate) fn find_everywhere(&mut self, cx: &mut Context<Self>) {
         let query = match &self.find {
             Some(bar) if !bar.search.query.is_empty() => bar.search.query.clone(),
@@ -125,8 +141,12 @@ impl Smoke {
             missed: Vec::new(),
             selected: 0,
         };
+        let folds = self.same_host_folds();
         for view in self.board.terminals(&self.terminal) {
             let host = &view.reconnect.target;
+            if self.searched_over_the_lead(&folds, view) {
+                continue;
+            }
             let name = || self.setup.host_name(host).display().to_owned();
             if !view.live.connected {
                 if !host.is_empty() {
