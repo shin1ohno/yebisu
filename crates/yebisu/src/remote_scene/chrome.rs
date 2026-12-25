@@ -113,6 +113,7 @@ impl RemoteSurface {
             return ("Not connected", color::RED);
         }
         match self.status {
+            Status::Online if self.notice.said.is_some() => ("Window stopped", color::YELLOW),
             Status::Online if self.screen.is_live() => ("Connected", color::GREEN),
             Status::Connecting | Status::Online => ("Connecting", color::YELLOW),
             Status::Stalled { .. } => ("Waiting for the host", color::YELLOW),

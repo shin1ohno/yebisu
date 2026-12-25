@@ -306,7 +306,12 @@ impl RemoteSurface {
         }
         self.status = news.status;
         self.cursor = pointer::cursor(news.cursor.as_deref());
-        for event in self.screen.update(news) {
+        let events = self.screen.update(news);
+        if self.screen.is_live() && self.notice.said_over != self.picture() {
+            // The host goes on after its words.
+            self.notice.said = None;
+        }
+        for event in events {
             self.hear(event, window, cx);
         }
         self.notice.forget_closed();
@@ -418,6 +423,18 @@ impl RemoteSurface {
         crate::qa_ax::report("remote", || serde_json::Value::Null);
     }
 
+    /// Which picture is in front.
+    fn picture(&self) -> Option<(u32, u32)> {
+        let front = self.screen.layers().last()?;
+        Some((front.epoch(), front.frame().id))
+    }
+
+    /// The picture is a memory: the link is lost, or the host has said that it
+    /// shows no newer one.
+    fn stands_still(&self) -> bool {
+        !self.screen.is_live() || self.notice.said.is_some()
+    }
+
     /// Where a window's picture is painted. Everything that has to do with a
     /// place on the picture asks here, so it cannot disagree with the painting.
     fn place_of(&self, win: u32) -> Option<Placement> {
@@ -442,7 +459,7 @@ impl RemoteSurface {
             let (scene, epoch) = (shown.scene(), shown.epoch());
             self.omitted += paint::paint(scene, epoch, &place, &mut self.store, window);
         }
-        if !self.screen.is_live() {
+        if self.stands_still() {
             for shown in layers {
                 let place = paint::bounds_of(Placement::new(&fit, shown.scene()).bounds);
                 let scrim = fill(place, gpui::Hsla::from(tint::POPOVER_SCRIM));

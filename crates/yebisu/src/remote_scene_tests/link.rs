@@ -314,6 +314,37 @@ fn the_words_of_a_host_that_ends_are_shown() -> Outcome {
     Ok(())
 }
 
+/// The host's window ended too often: the link stays open for other things, and
+/// no picture comes until a new client does.
+#[test]
+fn a_window_that_has_stopped_says_so_and_can_be_started_again() -> Outcome {
+    let mut app = app();
+    let mut stage = Stage::new(&mut app)?;
+    let stop = |stage: &mut Stage| -> Outcome {
+        let text = "Herdr's window ended five times.".to_owned();
+        stage.host.say(&HostControl::Error { text })?;
+        stage.until("the words", |this| this.notice.said.is_some())
+    };
+    stop(&mut stage)?;
+    let stopped = Some("The host's window has stopped.".to_owned());
+    assert_eq!(words(&mut stage), stopped);
+    assert!(dimmed(&mut stage), "it is no picture of now");
+    assert_eq!(stage.read(|this| this.status), Status::Online);
+    // It goes on by itself.
+    stage.show(1, 2, Notes::default())?;
+    assert_eq!(words(&mut stage), None);
+    assert!(!dimmed(&mut stage));
+
+    stop(&mut stage)?;
+    click(&mut stage, "remote-retry")?;
+    stage.host = support::arrival(&stage.hosts)?;
+    stage.host.greet()?;
+    stage.show(1, 3, Notes::default())?;
+    assert_eq!(words(&mut stage), None);
+    assert!(!dimmed(&mut stage));
+    Ok(())
+}
+
 /// A window that closes gives everything back.
 #[test]
 fn closing_ends_the_link_and_the_textures() -> Outcome {

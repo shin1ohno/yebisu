@@ -38,8 +38,10 @@ enum Question {
 #[derive(Debug, Default)]
 pub(super) struct Notice {
     questions: VecDeque<Question>,
-    /// The host's own words about why it ends.
+    /// The host's own words about why it ends, or shows nothing new.
     pub(super) said: Option<String>,
+    /// The picture that was in front when it said them.
+    pub(super) said_over: Option<(u32, u32)>,
 }
 
 impl Notice {
@@ -109,6 +111,7 @@ impl RemoteSurface {
             }
             HostControl::Error { text } => {
                 self.notice.said = Some(shortened(&text)).filter(|text| !text.is_empty());
+                self.notice.said_over = self.picture();
                 return;
             }
             HostControl::ClipboardWrite { text } => {
@@ -173,7 +176,13 @@ impl RemoteSurface {
 
     fn retry(&mut self, cx: &mut Context<Self>) {
         if let Some(link) = &self.link {
-            link.retry();
+            if self.status.is_connected() {
+                // A new client makes the host start its window again.
+                link.pause();
+                link.resume();
+            } else {
+                link.retry();
+            }
         }
         cx.notify();
     }
@@ -184,7 +193,9 @@ impl RemoteSurface {
             return Some(("yebisu could not start the connection.".into(), false));
         }
         if self.screen.is_live() {
-            return None;
+            // The link stands, but nothing new comes over it.
+            let stopped = self.notice.said.is_some();
+            return stopped.then(|| ("The host's window has stopped.".into(), true));
         }
         if self.fit.is_none() {
             return Some(("There is no room for the host's window here.".into(), false));

@@ -267,6 +267,8 @@ What it decides:
 - **Questions of the host** are cards above the picture, which takes no input meanwhile: `open_url` (https only, the
   address is shown, and one with characters that hide or reorder others is refused), `clipboard_read`. Four may wait; more
   are answered with no. `clipboard_write` goes to the iPad's clipboard, `notify` to yebisu's own notice.
+- **An `error` on a link that stays open** means that the window has stopped. The picture is dimmed and the host's words
+  are shown with it until a newer picture comes. "Try Again" dials anew, which makes the host start its window again.
 - **Not yet:** choosing files. `pick` is answered with no paths, and the person is told. `open_file`, `clipboard_file`,
   `content` and `sound` are ignored.
 - **Leaving the screen.** While iPadOS lets the links live on, the host hears `visible` off; after that the link ends and
