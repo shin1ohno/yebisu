@@ -448,13 +448,17 @@ impl Predictor {
         let guess = Guess {
             region: &bound.region,
             overlay,
+            parked: self.engine.cursor_on_caret(),
         };
         Some(compose::compose(&mut self.composed, live, guess))
     }
 
+    /// How long the oldest keystroke has waited. A barrier does not count:
+    /// nobody typed it, and no receipt answers one on its own.
     fn waited(&self, now: Instant) -> Option<Duration> {
         let now = now.saturating_duration_since(self.origin?);
-        Some(now.saturating_sub(self.engine.waiting_since()?))
+        let oldest = self.waiting.iter().find(|key| key.typed)?;
+        Some(now.saturating_sub(oldest.at))
     }
 
     /// The characters nobody has confirmed, once the oldest has waited. All
@@ -498,11 +502,10 @@ impl Predictor {
 
     /// How long until the picture changes by time alone, if it does.
     pub(crate) fn next_change(&mut self, now: Instant) -> Option<Duration> {
-        let waited = self.waited(now)?;
         let at = self.at(now);
         let engine = self.engine.deadline().map(|due| due.saturating_sub(at));
         let shown = self.engine.overlay().is_some() || self.receipts;
-        let look = shown.then(|| {
+        let look = self.waited(now).filter(|_| shown).map(|waited| {
             if waited < MARK_AFTER {
                 MARK_AFTER - waited
             } else if waited < STALE_AFTER {

@@ -528,6 +528,25 @@ fn a_receipt_without_a_frame_is_heard() {
     assert_eq!(view.predictor.unconfirmed(view.now), None);
 }
 
+/// Nobody typed a turn of the wheel, and no receipt answers it alone: it is
+/// no stall at the next key, and until then nothing has to be drawn for it.
+#[test]
+fn a_wheel_turn_long_ago_is_no_stall_at_the_next_key() {
+    let mut view = echoing();
+    view.live.received = 1;
+    view.wait(MS);
+    view.predictor.barrier(&view.destination(), view.now);
+    view.wait(100 * MS);
+    let (now, idle) = (view.now, 30_000 * MS);
+    assert_eq!(view.predictor.next_change(now), None, "an idle wakeup");
+    view.wait(idle).text("a");
+    assert_eq!(view.predictor.unconfirmed(view.now), None);
+    // The next key's own wait is still told.
+    view.wait(2_000 * MS);
+    let told = view.predictor.unconfirmed(view.now);
+    assert_eq!(told.map(|told| told.waited), Some(2_000 * MS));
+}
+
 /// The server names a program later than the program draws, often without a
 /// new screen: what is drawn has to go at that moment, not with the next one.
 #[test]
@@ -613,6 +632,38 @@ fn a_drawn_caret_moves_with_the_hidden_cursor() {
         assert_eq!(look(4).1, if herdr1 { 0xff_ffff } else { theme.foreground });
         assert_eq!(look(5).1, theme.background);
     }
+}
+
+/// Claude Code 2.0 parks the hidden cursor below its box: the IME, which
+/// follows that cursor, stays in one place while the box is typed into.
+#[test]
+fn a_cursor_parked_away_from_the_drawn_caret_does_not_jump() {
+    let rule = "─".repeat(usize::from(COLS));
+    let mut view = View::new();
+    let frame = |text: &str, revision| {
+        let mut frame = page(COLS, ROWS, &[&rule, text, &rule], (0, 3));
+        let caret = usize::from(COLS) + text.chars().count();
+        frame.cells[caret].modifier = crate::terminal::REVERSED;
+        frame.cursor = Some(CursorState {
+            x: 0,
+            y: 3,
+            visible: false,
+            shape: 0,
+        });
+        surface(frame, revision)
+    };
+    view.show_surface(frame("> ", 2)).wait(50 * MS).text("x");
+    let mut guessed = 0;
+    let mut text = String::from("> x");
+    for (revision, next) in (3..).zip(["a", "b", "c"]) {
+        view.wait(20 * MS).show_surface(frame(&text, revision));
+        assert_eq!(view.caret(), Some((0, 3)), "confirmed");
+        view.text(next);
+        text.push_str(next);
+        guessed += usize::from(view.row(1) == text);
+        assert_eq!(view.caret(), Some((0, 3)), "guessed");
+    }
+    assert!(guessed > 0, "the box was never guessed in");
 }
 
 #[test]

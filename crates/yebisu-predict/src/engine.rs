@@ -396,6 +396,13 @@ impl Engine {
         oldest.map(|pending| pending.at)
     }
 
+    /// Whether the terminal's own cursor, hidden or not, stands on the caret
+    /// of the last screen. A program may draw its caret and park the cursor
+    /// elsewhere.
+    pub fn cursor_on_caret(&self) -> bool {
+        self.grid.parked
+    }
+
     /// Forgets every pending key and guess, keeping what was learned about
     /// prompts only when `same_program`.
     pub fn reset(&mut self, same_program: bool) {

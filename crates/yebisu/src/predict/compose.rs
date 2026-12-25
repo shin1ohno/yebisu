@@ -19,6 +19,8 @@ pub(super) struct Composed {
 pub(super) struct Guess<'a> {
     pub(super) region: &'a Region,
     pub(super) overlay: &'a Overlay,
+    /// The confirmed frame has its cursor on the caret.
+    pub(super) parked: bool,
 }
 
 /// `base` with the guess in it. A key typed on an unchanged frame rewrites
@@ -81,10 +83,12 @@ fn patch(surface: &mut PaneSurfaceFrame, base: &PaneSurfaceFrame, guess: Guess<'
     for cell in &overlay.cells {
         put(frame, base, guess, cell, &mut touched);
     }
-    // A program that hides the cursor keeps it where it draws its own caret;
-    // it stays hidden and moves along, because the IME is placed by it.
+    // Most programs that hide the cursor keep it where they draw their own
+    // caret; it stays hidden and moves along, because the IME is placed by it.
+    // One that parks it elsewhere keeps the IME there: moving it for a guess
+    // and back for each answer would make the candidates jump.
     if let (Some(cursor), Some((x, y))) = (
-        frame.cursor.as_mut(),
+        frame.cursor.as_mut().filter(|_| guess.parked),
         overlay.caret.and_then(|(x, y)| region.global(x, y)),
     ) {
         (cursor.x, cursor.y) = (x, y);

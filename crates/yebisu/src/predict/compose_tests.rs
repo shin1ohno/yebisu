@@ -44,6 +44,7 @@ impl Desk {
         let guess = Guess {
             region: &self.region,
             overlay: &overlay,
+            parked: true,
         };
         compose(&mut self.cache, &self.base, guess)
     }
