@@ -474,8 +474,20 @@ impl Machine for Window {
                 alt,
                 ..Modifiers::none()
             };
+            // Option is a key in herdr-uikit's ledger, and none in the lab.
+            let option = usize::from(alt);
             driver.cx.simulate_modifiers_change(held);
-            let first = driver.update(|this, window, cx| this.input_ime_press(window, cx));
+            let first = driver.update(|this, window, cx| {
+                if let Some(view) = &mut this.input_port.view {
+                    view.keyed += option;
+                }
+                let first = this.input_ime_press(window, cx);
+                if let Some(view) = &mut this.input_port.view {
+                    view.keyed -= option;
+                }
+                first
+            });
+            driver.cx.simulate_modifiers_change(Modifiers::none());
             (first, driver.outs())
         })
     }
