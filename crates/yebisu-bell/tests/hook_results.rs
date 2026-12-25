@@ -159,6 +159,31 @@ fn a_started_call_ends_its_own_question_only() {
     assert!(one.is_running());
 }
 
+/// The hook is often faster than the line about its call. Until that is there,
+/// an equal call in the transcript can be another question's.
+#[test]
+fn an_earlier_equal_call_does_not_end_a_new_question() {
+    let (state, agent) = (State::new(), Agent::new());
+    let daemon = Daemon::start(state.path());
+    let one = agent.asks(state.path(), "t1", "ls");
+    assert_eq!(daemon.line(), "asked 1 once ls");
+    let ask = agent.event("PermissionRequest", "ls");
+    let mut two = agent.hook(state.path(), &ask);
+    assert_eq!(daemon.line(), "asked 2 once ls");
+    agent.starts("t1");
+    daemon.quiet_for(Duration::from_millis(400));
+    agent.calls("t2", "ls");
+    daemon.quiet_for(Duration::from_millis(1_000));
+    report(
+        &state,
+        &with(agent.event("PostToolUse", "ls"), "tool_use_id", "t1"),
+    );
+    assert_eq!(daemon.line(), "ended 1 AnsweredAtTerminal");
+    one.finish().assert_silent();
+    daemon.quiet_for(Duration::from_millis(400));
+    assert!(two.is_running());
+}
+
 /// Reports name calls that no transcript has explained.
 #[test]
 fn a_late_report_finds_its_question_without_the_transcript() {
