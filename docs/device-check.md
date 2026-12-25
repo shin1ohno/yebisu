@@ -1541,3 +1541,18 @@ iPad and, for the second typist, in the official app on the computer.
 | S2 | At a refused prompt press Ctrl-C and tap Resume again; in fish type a letter first, as its Ctrl-C does nothing on an empty line | It runs |
 | S3 | On the computer type `echo half` without Return; also move the cursor to its start. Tap Resume on the iPad each time | Refused; nothing is added to the line, and the row is still in the menu |
 | S4 | Scroll the terminal back and tap Resume | `Not resumed: scroll down to the prompt first` |
+
+## Pictures on Herdr 2 (F39; owner, physical iPad and a real host; pending)
+
+Host tests print pictures from a private peer and from a real herdr-core
+0.1.13 on Linux, which passes the Kitty graphics commands of a program on and
+takes the size of a cell. They do not show the pictures on an iPad.
+
+| ID | Do | Pass |
+|---|---|---|
+| PI1 | On a Herdr 2 host: `printf 'a\n\033_Ga=T,f=24,s=1,v=1,c=8,r=4,i=1;/wAA\033\\\nb\n'` | A red block of 8 x 4 cells between `a` and `b` |
+| PI2 | Scroll it away with output and back by touch; split the pane, turn the iPad, change the text size | It stays with its line and inside its pane |
+| PI3 | `kitten icat photo.png`, then a file manager with image previews; go through large photos quickly | The picture has its proportions; no empty flash between two; typing stays quick |
+| PI4 | Leave the tab and return; then press a key | The text is back, the picture is not; the status says so until the key |
+| PI5 | Leave a program that prints pictures running for ten minutes, app in front | Memory stays bounded; the app is not ended |
+| PI6 | Settings › Display, Pictures in Herdr 2 terminals: Off; open the tab again and repeat PI1; then On and again | Off: no block, `b` right below `a`; On: as PI1 |
