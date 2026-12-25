@@ -1529,3 +1529,15 @@ a host of its own once both list a terminal of one address with other processes.
 |---|---|---|
 | C1 | On a connected host write `Include config.d/*` first in `~/.ssh/config`, a `Host` there and one in the main file; in Add host tap Look on a saved host… and the host | Both are listed with `SSH config` and the address; `Host *` is not |
 | C2 | Tap a machine whose config has `ProxyJump` to a saved host | Host and SSH options are filled and the host key is read to compare; nothing is trusted |
+
+## Resume at a shared prompt (herdr-app#288, physical iPad)
+
+Run claude in a Herdr 2 terminal, restart the host, open the terminal on the
+iPad and, for the second typist, in the official app on the computer.
+
+| # | Do | Expect |
+|---|---|---|
+| S1 | With bash, zsh and fish, each with its default prompt and with the theme in daily use: … > Resume claude at the empty prompt | `claude --continue` runs. A prompt that yebisu does not know is refused with `Not resumed: clear the terminal's line first` |
+| S2 | At a refused prompt press Ctrl-C and tap Resume again; in fish type a letter first, as its Ctrl-C does nothing on an empty line | It runs |
+| S3 | On the computer type `echo half` without Return; also move the cursor to its start. Tap Resume on the iPad each time | Refused; nothing is added to the line, and the row is still in the menu |
+| S4 | Scroll the terminal back and tap Resume | `Not resumed: scroll down to the prompt first` |
