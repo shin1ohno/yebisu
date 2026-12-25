@@ -38,6 +38,11 @@ class Terminal:
                 "labels": {}, "state": "live", "pid": 4000 + int(self.address[1:]), "title": self.title,
                 "foreground": {"pid": 4000 + int(self.address[1:]), "name": "zsh", "argv": ["zsh"], "cwd": "/tmp"}}
 
+    def text_lines(self):
+        """The screen as lines of text, for a host that sends pictures."""
+        screen = self.history.decode(errors="replace").replace("\x1b[K", "\0").split("\r\n")
+        return [line.rsplit("\r\0", 1)[-1] for line in screen]
+
     def echo(self, data):
         """What the program prints for `data`; it never prints an escape sequence that it was sent."""
         out = b""
@@ -214,7 +219,7 @@ class Machine:
             kind = self.kind_of(command)
             with self.lock:
                 self.commands.append({"t": time.monotonic(), "kind": kind, "command": command[:4000]})
-            if kind == "connect":
+            if kind in self.streams():
                 line.sendall(b'{"stream": true}\n')
                 self._connect(line, rest)
             else:
@@ -235,6 +240,10 @@ class Machine:
             if mark in command:
                 return kind
         return "other"
+
+    def streams(self):
+        """The questions that open a connection instead of being answered."""
+        return ("connect",)
 
     def run(self, kind):
         """The exit status and output a machine with Herdr 2 only gives."""

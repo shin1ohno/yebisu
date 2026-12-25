@@ -88,7 +88,8 @@ def markdown(table):
         if build["error"]:
             lines += [f"- the run ended early: {cell(build['error'])[:600]}", ""]
     names = [cell(build["build"]) for build in table["builds"]]
-    head = ["Scenario", "Language", "Expected"] + [f"{name}: {what}" for name in names for what in ("arrived", "result")]
+    head = ["Scenario", "Language", "Expected"]
+    head += [f"{name}: {what}" for name in names for what in ("arrived", "result")]
     lines += ["| " + " | ".join(head) + " |", "|" + "---|" * len(head)]
     for row in table["rows"]:
         cells = [cell(row["id"]), row["language"], cell(row["expected"])]

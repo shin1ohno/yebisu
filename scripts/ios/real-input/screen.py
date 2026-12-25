@@ -5,7 +5,9 @@ their frame; UIKit's own fields and menus are found in the accessibility tree.
 """
 import time
 
-from bench import BenchError
+from bench import BenchError  # First: it puts the probe's folder on the path.
+from client import ProbeError, SoftTyper
+import layouts
 
 # Surface -> the controls to touch one after the other; "hold:" keeps the finger down for a menu.
 OPEN = {
@@ -38,6 +40,7 @@ FINGER = 1.0  # Seconds until a menu opens under a finger.
 class Screen:
     def __init__(self, bench):
         self.bench = bench
+        self.soft = None
 
     # Finding and touching
 
@@ -126,17 +129,63 @@ class Screen:
         texts = (self.bench.state().get("texts") or {}).get(TEXTS.get(surface, surface)) or []
         return texts[number] if number < len(texts) else None
 
-    # The terminal
+    # The terminal and its menu
 
     def tap_terminal(self):
         self.touch(TERMINAL)
 
+    def hold_terminal(self):
+        self.touch(TERMINAL, hold=FINGER)
+
+    def menu_item(self, label):
+        x, y, width, height = self.element(label)["frame"]
+        self.touch_at(x + width / 2, y + height / 2)
+
+    def allow_paste(self):
+        """The first time iPadOS asks whether the app may read what another app copied; a person allows it."""
+        answer = self.bench.hands.ask("allow", labels=["Allow Paste", "Allow"], limit=1.5)
+        if answer.get("alert"):
+            raise BenchError(f"an alert nobody expected: {answer['alert']}")
+        return bool(answer.get("answered"))
+
+    def dismiss_menu(self):
+        x, y, width, _ = self.frame(TERMINAL)
+        self.touch_at(x + width * 0.8, y + 30)
+
+    # The software keyboard
+
+    def soft_key(self, name, language):
+        """A touch on a key of the software keyboard; its keys are read again whenever the source changed."""
+        if self.soft is None or self.soft.language != language:
+            self.soft = SoftTyper(None)
+            self.soft.language = language
+            self.soft.mode = layouts.SOURCES[language][0]
+            for item in self.tree(keyboard=True):
+                for text in (item["label"], item["id"]):
+                    if text and item["frame"][2] < 700:
+                        self.soft.frames.setdefault(text, item["frame"])
+        key, _ = layouts.key_for(name, language) or (name, False)
+        try:
+            x, y, width, height = self.soft.find(key if key in self.soft.names(key) or len(name) > 1 else name)
+        except ProbeError as error:
+            raise BenchError(str(error)) from error
+        self.touch_at(x + width / 2, y + height / 2)
+
+    def hide_keyboard(self):
+        x, y, width, height = self.element("Hide keyboard", "Dismiss", "dismiss")["frame"]
+        self.touch_at(x + width / 2, y + height / 2)
+
     def shown_terminal(self, state):
         """The host's address of the terminal that is drawn, or None."""
+        if state.get("surface") is None:
+            return None
         core = state.get("core") or {}
         terminals = core.get("terminals") or []
         active = core.get("active") or 0
-        return terminals[active] if state.get("surface") is not None and active < len(terminals) else None
+        if active < len(terminals):
+            return terminals[active]
+        # Herdr 1 names the pane; its fixture gives pane w1:p2 the terminal t2.
+        return str(state.get("pane") or "").replace("w1:p", "t") or None
 
     def switch_tab(self, name):
         self.touch({"A": "qa.input.tab.1", "B": "qa.input.tab.2"}[name])
