@@ -4,6 +4,7 @@ import time
 import layouts
 import received
 from bench import BenchError, say
+from herdr1_host import POPUP
 from keyboard import Keyboard
 from screen import Screen
 from suite import languages_of
@@ -12,6 +13,7 @@ SPACES = {"one": [("work", ["alpha", "beta"])], "two": [("home", ["gamma"])]}
 # After a touch a person looks before typing on.
 LOOK = 0.25
 QUIET = 0.8     # Seconds without a new byte at the host: nothing more is on its way.
+REPORT_ALL = "\x1b[>11u"
 PATIENCE = 6.0  # The longest wait for that, and for a field to show what it should.
 
 
@@ -25,7 +27,7 @@ class Player:
         self.keyboard = Keyboard(bench.keys, self.languages[0], self.pace)
         self.open = []
         self.fields = []
-        self.notes = []
+        self.copied = False  # Another app copied something, so the first paste may be asked about.
         self.step = "launch"
 
     # Before and after
@@ -33,7 +35,7 @@ class Player:
     def terminal(self, name):
         """(machine, address) of a terminal as scenarios name it."""
         return {"A": (self.one, "t1"), "B": (self.one, "t2"), "other": (self.two, "t1"),
-                "popup": (self.one, "popup")}[name]
+                "popup": (self.one, POPUP)}[name]
 
     def name_of(self, machine, address):
         for name in ("A", "B", "other", "popup"):
@@ -127,7 +129,7 @@ class Player:
 
     def do_press(self, name):
         self.keyboard.press(name)
-        self.opened_by_key(name)
+        self.acted_by_key(name)
 
     def do_lift(self, name):
         if not self.keyboard.lift(name):
@@ -135,14 +137,31 @@ class Player:
 
     def do_key(self, name):
         self.keyboard.key(name)
-        self.opened_by_key(name)
+        self.acted_by_key(name)
 
     def do_type(self, text):
         self.keyboard.type(text)
 
-    def opened_by_key(self, name):
+    def acted_by_key(self, name):
         if name.startswith("open:"):
-            self.open.append(name[5:])
+            self.opened(name[5:])
+        elif name in ("paste", "command-v") and self.copied:
+            self.screen.allow_paste()
+
+    def opened(self, surface):
+        self.open.append(surface)
+        if self.pace == "person":
+            self.screen.wait_open(surface)
+            self.look()
+
+    def top(self):
+        """The surface on top: the one opened last that a key has not closed since."""
+        state = self.bench.state()
+        while self.open and not self.screen.is_open(self.open[-1], state):
+            self.open.pop()
+        if not self.open:
+            raise BenchError("nothing is open")
+        return self.open[-1]
 
     def do_switch_source(self, language=None):
         """Control-Space, as a person does it, until the wanted source is in use."""
@@ -162,24 +181,18 @@ class Player:
 
     def do_open(self, surface):
         self.screen.open(surface)
-        self.open.append(surface)
-        if self.pace == "person":
-            self.screen.wait_open(surface)
-            self.look()
+        self.opened(surface)
 
     def do_close(self):
-        if not self.open:
-            raise BenchError("nothing is open")
-        surface = self.open.pop()
+        surface = self.top()
+        self.open.pop()
         self.screen.close(surface)
         if self.pace == "person":
             self.screen.wait_closed(surface)
             self.look()
 
     def do_tap_field(self, number):
-        if not self.open:
-            raise BenchError("nothing is open")
-        self.screen.tap_field(self.open[-1], int(number))
+        self.screen.tap_field(self.top(), int(number))
         self.look()
 
     def do_tap_terminal(self):
@@ -203,6 +216,44 @@ class Player:
 
     def do_clipboard(self, text):
         self.bench.hands.ask("pasteboard", text=text)
+        self.copied = True
+
+    def do_menu(self):
+        """The menu of the terminal, by a finger that stays."""
+        self.screen.hold_terminal()
+        self.look()
+
+    def do_menu_gone(self):
+        self.screen.dismiss_menu()
+        self.look()
+
+    def do_menu_paste(self):
+        self.screen.menu_item("Paste")
+        if self.copied:
+            self.screen.allow_paste()
+        self.look()
+
+    # The software keyboard
+
+    def do_soft(self, text):
+        for letter in text:
+            self.screen.soft_key(letter, self.keyboard.language)
+
+    def do_soft_return(self):
+        self.screen.soft_key("return", self.keyboard.language)
+
+    def do_soft_delete(self):
+        self.screen.soft_key("delete", self.keyboard.language)
+
+    def do_soft_space(self):
+        self.screen.soft_key("space", self.keyboard.language)
+
+    def do_band_control(self):
+        self.screen.touch("qa.keyband.ctrl")
+        self.look()
+
+    def do_hide_keyboard(self):
+        self.screen.hide_keyboard()
 
     # The host
 
@@ -224,6 +275,24 @@ class Player:
     def do_output(self, text):
         self.one.print("t1", text)
 
+    def do_report_all(self):
+        """The program asks to be told of every key and its release (the kitty keyboard protocol)."""
+        self.one.print("t1", REPORT_ALL)
+
+    def do_remote_focus(self, name):
+        self.one.focus(self.terminal(name)[1])
+        if self.pace == "person" and not self.one.holding:
+            self.bench.wait(f"terminal {name} is on the screen", lambda state: self.shows(name, state))
+            self.look()
+
+    def do_popup(self):
+        self.one.set_popup(True)
+        self.look()
+
+    def do_popup_gone(self):
+        self.one.set_popup(False)
+        self.look()
+
     # The app as a whole
 
     def do_background(self):
@@ -234,6 +303,12 @@ class Player:
         self.bench.hands.ask("activate")
         self.bench.wait("the app is in front again", lambda state: bool(state.get("active")))
 
+    def do_resize(self):
+        """The iPad is turned; the host hears of the new size and draws again."""
+        self.bench.hands.ask("turn")
+        if self.pace == "person":
+            time.sleep(1.5)
+
     # Time
 
     def do_wait(self, milliseconds):
@@ -243,12 +318,17 @@ class Player:
         self.settle()
 
 
+def pair_for(scenario, machines):
+    """The two hosts of a scenario: the first has the Herdr it asks for, the second is the other host."""
+    return machines[scenario.get("host", "herdr2")], machines["other"]
+
+
 def play(bench, machines, log, scenario):
     """One result: `pass`, `fail` with what went wrong, or `blocked` when the bench could not carry it out."""
     started = time.monotonic()
-    player = Player(bench, machines, log, scenario)
+    player = Player(bench, pair_for(scenario, machines), log, scenario)
     result = {"id": scenario["id"], "language": languages_of(scenario)[0], "surface": scenario["surface"],
-              "pace": player.pace}
+              "pace": player.pace, "host": player.one.kind}
     try:
         player.prepare()
         player.play()
@@ -263,6 +343,6 @@ def play(bench, machines, log, scenario):
             player.finish()
         except BenchError as error:
             say("after", scenario["id"], error)
-    result.update({"arrived": player.arrived(), "fields": player.fields,
+    result.update({"at": player.step, "arrived": player.arrived(), "fields": player.fields,
                    "seconds": round(time.monotonic() - started, 1)})
     return result

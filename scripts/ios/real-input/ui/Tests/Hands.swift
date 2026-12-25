@@ -56,6 +56,10 @@ final class Hands: XCTestCase {
         case "home":
             XCUIDevice.shared.press(.home)
             return [:]
+        case "turn":
+            let now = XCUIDevice.shared.orientation
+            XCUIDevice.shared.orientation = now == .portrait ? .landscapeLeft : .portrait
+            return ["portrait": now != .portrait]
         case "state":
             // One element, one query: the app is typing meanwhile.
             let element = app.descendants(matching: .any).matching(identifier: "qa.state").firstMatch
@@ -73,6 +77,22 @@ final class Hands: XCTestCase {
         case "pasteboard":
             UIPasteboard.general.string = command["text"] as? String ?? ""
             return [:]
+        case "allow":
+            // The question the system asks over the app, for example before it hands over another app's copy.
+            let labels = command["labels"] as? [String] ?? []
+            let end = Date().addingTimeInterval(command["limit"] as? Double ?? 1.5)
+            repeat {
+                for root in [springboard, app] {
+                    let alert = root.alerts.firstMatch
+                    guard alert.exists else { continue }
+                    for label in labels where alert.buttons[label].exists {
+                        alert.buttons[label].tap()
+                        return ["answered": label]
+                    }
+                    return ["answered": "", "alert": alert.label]
+                }
+            } while Date() < end
+            return ["answered": NSNull()]
         case "tree":
             return tree(command["springboard"] as? Bool == true ? springboard : app,
                         keyboardOnly: command["keyboard"] as? Bool ?? false)

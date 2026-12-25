@@ -15,7 +15,7 @@ import time
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 PROBE = HERE.parent / "uikit-probe"
-sys.path.insert(0, str(PROBE))
+sys.path.append(str(PROBE))  # Last: the probe has a run.py too.
 from client import HidTyper, Line, MODIFIERS, ProbeError, usage  # noqa: E402
 
 BUNDLE = "com.shin1ohno.yebisu"
@@ -188,6 +188,16 @@ class Bench:
     def shot(self, name):
         run("xcrun", "simctl", "io", self.device, "screenshot", self.out / f"{name}.png", check=False,
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    def keep_screen(self, name):
+        """What was on the screen when a scenario did not pass: a picture, `qa.state` and the accessibility tree."""
+        self.shot(name)
+        try:
+            seen = {"state": self.state(), "tree": self.hands.ask("tree").get("elements"),
+                    "system": self.hands.ask("tree", springboard=True).get("elements")}
+        except (BenchError, ValueError) as error:
+            seen = {"error": str(error)}
+        (self.out / f"{name}.json").write_text(json.dumps(seen, ensure_ascii=False, indent=0) + "\n")
 
     def close(self):
         if self.keys:

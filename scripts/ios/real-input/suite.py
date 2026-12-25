@@ -33,14 +33,15 @@ STEPS = {
     "switch-source": "language",
     # The software keyboard.
     "soft": "letters", "soft-return": None, "soft-delete": None, "soft-space": None, "hide-keyboard": None,
+    "band-control": None,
     # Touches.
     "open": "surface", "close": None, "tap-field": "number", "tap-terminal": None, "menu": None, "menu-gone": None,
     "menu-paste": None, "switch-tab": "tab", "switch-host": None, "clipboard": "text",
     # The host.
     "drop": None, "redial": None, "hold-frames": None, "frame": None, "remote-focus": "tab", "popup": None,
-    "popup-gone": None, "output": "text",
-    # The app as a whole.
-    "background": None, "foreground": None,
+    "popup-gone": None, "output": "text", "report-all": None,
+    # The app as a whole. `resize` turns the iPad, as nothing else changes the size of its window here.
+    "background": None, "foreground": None, "resize": None,
     # Time.
     "wait": "number", "settle": None,
 }
@@ -51,10 +52,9 @@ BY_ITSELF = {
     "accept-twice": "UIKit does that by itself", "abandon": "press:escape", "turn": "UIKit does that by itself",
     "told": "the app does that by itself", "acquire": "UIKit does that by itself",
     "resign": "UIKit does that by itself", "dictate": "the Simulator has no dictation",
-    "band-control": "no scenario drives the key band yet", "band-escape": "no scenario drives the key band yet",
+    "band-escape": "the key band's Escape has no QA identifier; use press:escape",
     "paste-ready": "a paste is ready by itself", "paste-failed": "no scenario can make a paste fail yet",
     "answer": "the host answers by itself; hold-frames keeps the frame back", "answer-failed": "not a host event here",
-    "resize": "no scenario resizes the window yet", "report-all": "no scenario drives it yet",
     "soft-letter": "soft:LETTER",
 }
 SCENARIO_KEYS = {"id", "about", "language", "surface", "host", "start", "pace", "steps", "expect"}

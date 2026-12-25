@@ -1,5 +1,5 @@
 {
-  "suite": "scripts/ios/real-input/suites/first.json",
+  "suite": "scripts/ios/real-input/suites/public.json",
   "builds": {"old": "2c5fd08"},
   "only": ""
 }

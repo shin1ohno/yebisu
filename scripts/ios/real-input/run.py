@@ -20,6 +20,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from bench import Bench, BenchError, say  # noqa: E402
 from fixture_host import Log, Machine, check_tools  # noqa: E402
+from herdr1_host import Herdr1Machine  # noqa: E402
 import play  # noqa: E402
 from sshd import SshdError  # noqa: E402
 import suite as suites  # noqa: E402
@@ -45,6 +46,12 @@ class Report:
         self.path.write_text(json.dumps(self.body, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
 
 
+def never_started(results):
+    """Whether the last three scenarios did not get past the launch: the next one would not either."""
+    return len(results) >= 3 and all(result["verdict"] == "blocked" and result["at"] == "launch"
+                                     for result in results[-3:])
+
+
 def play_one(bench, machines, log, scenario, trace):
     """The scenario's result. One that did not pass is played once more: a stall of a shared machine must not look
     like a fault of the app, and a fault that comes only sometimes must not look like none."""
@@ -58,7 +65,7 @@ def play_one(bench, machines, log, scenario, trace):
         say(f"{result['verdict'].upper():7} {scenario['id']} ({result['seconds']} s)", *result["problems"])
         if result["verdict"] == "pass":
             break
-        bench.shot(f"{scenario['id']}-{number}")
+        bench.keep_screen(f"{scenario['id']}-{number}")
     first, last = tries[0], tries[-1]
     if len(tries) == 1 or {first["verdict"], last["verdict"]} == {"fail"}:
         return first
@@ -99,11 +106,12 @@ def main():
         "format": 1, "build": args.build, "commit": args.commit, "suite": suite["name"],
         "run": os.environ.get("GITHUB_RUN_ID"), "error": None})
     report.write()
-    bench, log, machines = Bench(out), Log(), []
+    bench, log, machines = Bench(out), Log(), {}
     try:
         bench.build()
-        for name in ("qa-one", "qa-two"):
-            machines.append(Machine(name, play.SPACES[name.removeprefix("qa-")], log))
+        for role, made, name in (("herdr2", Machine, "one"), ("herdr1", Herdr1Machine, "one"),
+                                 ("other", Machine, "two")):
+            machines[role] = made(f"qa-{name}", play.SPACES[name], log)
         bench.boot(args.app)
         report.body["runtime"] = bench.runtime
         bench.serve()
@@ -112,14 +120,16 @@ def main():
                 report.body["error"] = f"out of time: {len(scenarios) - number} of {len(scenarios)} not played"
                 break
             report.add(play_one(bench, machines, log, scenario, out / "host.jsonl"))
+            if never_started(report.body["scenarios"]):
+                raise BenchError("the app did not get ready for three scenarios in a row")
     except (BenchError, SshdError, subprocess.CalledProcessError, OSError) as error:
         report.body["error"] = f"{type(error).__name__}: {error}"
     finally:
         report.write()
         (out / "commands.json").write_text(json.dumps(
-            {machine.name: machine.commands for machine in machines}, indent=1) + "\n")
-        for machine in machines:
-            shutil.copy(machine.work / "sshd.log", out / f"{machine.name}-sshd.log")
+            {role: machine.commands for role, machine in machines.items()}, indent=1) + "\n")
+        for role, machine in machines.items():
+            shutil.copy(machine.work / "sshd.log", out / f"{role}-sshd.log")
             machine.close()
         bench.close()
     if report.body["error"]:
