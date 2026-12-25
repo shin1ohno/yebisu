@@ -344,7 +344,7 @@ impl Judge {
         match call.word {
             Word::See(responder, keys) => {
                 if keys.get() > self.keys_down {
-                    if core.holds_press() {
+                    if core.composes() {
                         // UIKit has it, and the app is not asked.
                         self.busy = true;
                         self.pending += 1;

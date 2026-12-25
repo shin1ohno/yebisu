@@ -336,8 +336,10 @@ impl<K: Keep<Term> + Clone + Eq + Hash + Send> Machine for Fresh<K> {
     fn tells(&mut self) -> bool {
         self.core.tells()
     }
+    /// While herdr-uikit asks where a press goes, the app answers that nothing
+    /// is marked, so the core hears of every key.
     fn holds_press(&self, _: &App) -> bool {
-        self.core.holds_press()
+        false
     }
     fn composes(&self, _: &App) -> bool {
         self.core.composes()

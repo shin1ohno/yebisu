@@ -248,6 +248,7 @@ fn a_letter_held_after_a_dead_key_repeats_without_the_accent() {
 fn an_accent_does_not_overtake_what_waits() {
     let mut pad = Pad::new();
     assert!(pad.core.ime_press(false, &mut NoKeys).0);
+    pad.core.key_up::<()>("k");
     pad.press("enter", None);
     pad.dead();
     pad.press("left", None);

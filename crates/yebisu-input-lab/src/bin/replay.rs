@@ -3,8 +3,10 @@
 //! Plays one order, step names as in `web::step`, and prints what arrived,
 //! what went wrong and what the state says after each step. With
 //! YEBISU_LAB_STATE set it prints the whole state of the input code too.
+//! YEBISU_LAB_TONGUE=pinyin or zhuyin composes in Chinese.
 use yebisu_input_lab::{
-    app::App, fresh::Fresh, legacy::Legacy, machine::Machine, sim::Sim, uikit::Timing, web,
+    app::App, fresh::Fresh, legacy::Legacy, machine::Machine, sim::Sim, step::Tongue,
+    uikit::Timing, web,
 };
 
 fn main() {
@@ -26,7 +28,15 @@ fn main() {
 }
 
 fn play<M: Machine + std::fmt::Debug>(timing: Timing, steps: &[String]) {
-    let mut sim = Sim::<M>::new(App::default(), timing);
+    let app = App {
+        tongue: match std::env::var("YEBISU_LAB_TONGUE").as_deref() {
+            Ok("pinyin") => Tongue::Pinyin,
+            Ok("zhuyin") => Tongue::Zhuyin,
+            _ => Tongue::Japanese,
+        },
+        ..App::default()
+    };
+    let mut sim = Sim::<M>::new(app, timing);
     for name in steps {
         let Some(step) = web::step(name) else {
             eprintln!("no step {name}");
