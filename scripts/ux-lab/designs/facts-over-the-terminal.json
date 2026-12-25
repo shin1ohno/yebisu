@@ -1,0 +1,5 @@
+{
+ "role": "idea",
+ "about": "All questions as a page over the terminal, each by what decides it, with its answers; the terminal comes back with the last answer.",
+ "design": {"inbox": "main", "answer_on_card": true, "button_height": 56, "oldest_first": true, "question_form": "facts", "question_lines": 0, "question_size": 15, "labels": "whole", "risk_mark": true, "alert": "sound_and_flash", "status_events": true}
+}
