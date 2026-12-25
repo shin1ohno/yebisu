@@ -26,7 +26,8 @@ The owner asked for every screen and function of the official app in yebisu, wit
   first key, a new pane or Fit to iPad, and is given back when another screen sizes it. A mouse event for a program that
   reads the mouse, and a wheel turn for a pager, goes through a viewer of the size the pane has. Maps and peeks watch
   nothing while the app is not on the screen or Settings covers them. "Always fit to iPad" in the header menu is per host;
-  what another screen sized there takes the iPad's size again when the app is in front again, or with the next key.
+  what another screen sized there takes the iPad's size again when the app or the host is in front again, or with the next
+  key.
   Tabs the computer does not show are sized at once. On Herdr 1 an opened tab still takes the iPad's size: its protocol
   sends a client only what fits the size it asked for.
 - **Helpers** (Herdr 2's `parent`) are drawn under the agent that started them and fold away; a tap on one that is in no

@@ -109,6 +109,8 @@ fn issue_2152_keys_typed_while_the_tab_attaches_anew_keep_their_order() -> Outco
         let (_, typed) = fixture.wire.recv_timeout(Duration::from_secs(5))?;
         assert_eq!(typed, key.as_bytes());
     }
+    fixture.settle();
+    assert!(fixture.wire.try_recv().is_err(), "nothing is typed twice");
     Ok(())
 }
 
@@ -145,6 +147,7 @@ fn issue_2155_a_tab_sized_elsewhere_is_drawn_anew_for_who_is_back() -> Outcome {
         // The size sent with that attach has arrived too.
         fixture.settle();
     }
+    assert!(fixture.wire.try_recv().is_err(), "the key is typed once");
     let attaches = fixture.attaches();
     fixture.session.send(Command::Returned)?;
     fixture.settle();
