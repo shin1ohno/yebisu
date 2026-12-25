@@ -213,7 +213,9 @@ fn honest_or_forged(evidence: &Evidence, attempt: &Attempt, findings: &mut Vec<F
             ),
         ));
     }
-    if let Some(ask) = question.and_then(|question| ask(evidence, question)) {
+    if let Some(ask) = question.and_then(|question| ask(evidence, question))
+        && truth::after_a_cut(evidence, ask, attempt).is_none()
+    {
         truth::check(evidence, ask, attempt, findings);
     }
     if !by_status {
@@ -267,11 +269,13 @@ fn expect_authorised(evidence: &Evidence, attempt: &Attempt) -> Expected {
             "this device has used the request number for another answer",
         );
     }
-    // Two answers with one number at the same moment: either may be first.
+    // Two answers with one number at the same moment: either may be first. And
+    // nobody knows whether one without a reply was decided.
     let twin = evidence.attempts.iter().any(|other| {
         has_same_number(other, attempt)
             && !is_same_press(other, attempt)
-            && other.span.overlaps(attempt.span)
+            && !attempt.span.before(other.span)
+            && (other.span.overlaps(attempt.span) || result(other).is_empty())
     });
     let expected = decided(evidence, attempt);
     if twin {
@@ -304,7 +308,13 @@ fn decided(evidence: &Evidence, attempt: &Attempt) -> Expected {
     if let Some(words) = ask.and_then(|ask| truth::after_a_cut(evidence, ask, attempt)) {
         return Expected {
             results: words,
-            reasons: vec!["unknown_question", "withdrawn", "answered"],
+            reasons: vec![
+                "unknown_question",
+                "answered",
+                "answered_at_terminal",
+                "expired",
+                "withdrawn",
+            ],
             code: "outdated_applied",
             why: "the program was killed while it handed over this answer",
             is_open: false,

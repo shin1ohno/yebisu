@@ -97,9 +97,8 @@ generator makes other schedules from the same seed; a test guards that.
 6. The host record is compared line by line, in both directions, with Apple's
    log, the answers, the receipts, the pairings and the runner's own clock.
    Tests take a recorded run and remove, repeat or change every line and every
-   field in turn; the oracle has to notice each. Two things are left out: the
-   opaque `agent` of a run with one agent, and `refused_unsigned`, which nobody
-   can demand.
+   field in turn; the oracle has to notice each, except the opaque `agent` of a
+   run with one agent.
 7. `committed` has to be in the file at the moment the agent's first byte
    arrives, so the runner reads the record right then.
 
@@ -121,7 +120,6 @@ for example `{"pair": ["pair"], "high_risk": []}`.
 | Edit, new file, MCP call | every line of the old and new text, of the content or the arguments, and the file's name stand on the card, or `body_cut` is set; the evidence has them all | |
 | Free text to a question with one part | is its answer | |
 | A decision without a proof | `unknown` after 5 s | `handover_ms` |
-| A kill during the hand-over | the same press sent again gets `unknown`, `closed`, or what the agent really did | |
 | Working again | `PostToolUse` after an answer writes `resumed` | `expect_resumed` |
 | 5xx of Apple | `rejected`, `limited` or `unreachable`, with Apple's word | |
 | A revoked device | one push per question that was open before may have been on its way | |
@@ -232,6 +230,8 @@ The table is `src/mutants.rs`; a test keeps this copy equal to it.
 | `ignores-offsets` | `clocks-wrong` | Fault `record_field` |
 | `invents-a-push` | `allow-once` | Fault `record_invented` |
 | `hides-deaf-devices` | `no-push-token` | Fault `record_missing` |
+| `forgets-the-half-done` | `restart-with-answer` | Fault `record_missing` |
+| `forgets-refused-unsigned` | `attack-signatures` | Fault `record_missing` |
 | `forgets-the-old-epoch` | `restart-killed` | Fault `record_missing` |
 | `believes-any-receipt` | `receipts` | Fault `forged_receipt` |
 | `forgets-old-receipts` | `receipts` | Fault `record_twice` |

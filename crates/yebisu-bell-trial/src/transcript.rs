@@ -142,7 +142,9 @@ fn result(call: Call<'_>, denial: Option<&str>) -> Value {
 /// `2026-12-24T10:46:33.912Z`.
 pub fn iso(ms: u64) -> String {
     let (mut days, rest) = (ms / 86_400_000, ms % 86_400_000);
-    let is_leap = |year: u64| year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let is_leap = |year: u64| {
+        year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400))
+    };
     let mut year = 1970;
     while days >= 365 + u64::from(is_leap(year)) {
         days -= 365 + u64::from(is_leap(year));

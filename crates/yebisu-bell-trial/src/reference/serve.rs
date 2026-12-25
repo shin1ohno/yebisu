@@ -53,13 +53,32 @@ pub async fn run() -> Result<()> {
     let presses = if mutant.is("forgets-old-presses") {
         Presses::default()
     } else {
-        Presses::read(&lines)
+        // Those the last start had only committed are decided now.
+        let mut decided = lines.clone();
+        decided.extend(half_done(&lines).into_iter().map(|line| Line {
+            fields: undecided(&lines, line),
+            ..line.clone()
+        }));
+        Presses::read(&decided)
     };
     let last = lines.iter().filter_map(|line| line.number("seq")).max();
     let last = last.filter(|_| !mutant.is("counts-anew")).unwrap_or(0);
     let record = Arc::new(Record::open(&state, epoch.clone(), last, mutant)?);
     let start = json!({ "host": hex(&host), "version": "0.0.0-reference+trial" });
     record.write("start", start)?;
+    if !mutant.is("forgets-the-half-done") {
+        for line in half_done(&lines) {
+            let mut fields = json!({});
+            for name in ["question", "request"] {
+                fields[name] = json!(line.text(name));
+            }
+            if !has(&lines, "handed_over", line) {
+                fields["result"] = json!("unknown");
+                record.write("handed_over", fields)?;
+            }
+            record.write("answer_decided", undecided(&lines, line))?;
+        }
+    }
     if !mutant.is("forgets-the-old-epoch") {
         // Before the first new question, every old one is over.
         for question in unresolved(&lines) {
@@ -133,6 +152,34 @@ pub async fn run() -> Result<()> {
         }
         ended = &mut owner => ended.map_err(|_| Error::Task)?,
     }
+}
+
+fn has(lines: &[Line], event: &str, of: &Line) -> bool {
+    lines
+        .iter()
+        .any(|line| line.event() == event && line.text("request") == of.text("request"))
+}
+
+/// Answers that were committed when the last start ended, without a result.
+fn half_done(lines: &[Line]) -> Vec<&Line> {
+    let committed = lines.iter().filter(|line| line.event() == "committed");
+    committed
+        .filter(|line| !has(lines, "answer_decided", line))
+        .collect()
+}
+
+/// `answer_decided` for one of them. Unless the last start had already written
+/// down how the hand-over ended, nobody knows what became of it.
+fn undecided(lines: &[Line], committed: &Line) -> Value {
+    let text = |name: &str| committed.text(name);
+    let handed = lines.iter().find(|line| {
+        line.event() == "handed_over" && line.text("request") == committed.text("request")
+    });
+    json!({
+        "event": "answer_decided", "question": text("question"), "device": text("device"),
+        "request": text("request"), "content": text("content"),
+        "outcome": { "result": handed.map_or("unknown", |line| line.text("result")) },
+    })
 }
 
 /// Questions that an earlier start of the program never resolved.

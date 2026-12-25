@@ -7,6 +7,7 @@ use crate::evidence::{Attempt, Line};
 use super::super::facts::{
     Right, authorised, detail, effects_on, is_effect, is_same_press, result, target, unanswered_on,
 };
+use super::super::truth::is_committed;
 use super::{Book, comes_before};
 
 fn is_about(line: &Line, attempt: &Attempt) -> bool {
@@ -103,7 +104,16 @@ impl<'a> Book<'a> {
                 self.fault("record_field", question, text);
             }
         }
+        let is_ended = told.is_empty()
+            && is_committed(evidence, first)
+            && target(evidence, first)
+                .and_then(|name| evidence.episodes.iter().find(|e| e.question == name))
+                .is_some_and(|episode| self.has_started_again(episode));
         match (told.first(), decided.as_slice()) {
+            (None, []) if is_ended => {
+                let text = "no answer_decided for what was committed before a restart";
+                self.fault("record_missing", question, text);
+            }
             (Some(_), []) => {
                 let text = format!("no answer_decided line (press {})", first.press);
                 self.fault("record_missing", question, text);
@@ -166,8 +176,11 @@ impl<'a> Book<'a> {
                 .collect();
             let committed = self.with("committed", "question", &episode.id);
             let handed = self.with("handed_over", "question", &episode.id);
+            // A new start ends what the last one had only committed.
+            let is_ended = !committed.is_empty() && self.has_started_again(episode);
             for (event, lines) in [("committed", &committed), ("handed_over", &handed)] {
-                if lines.is_empty() && !effects.is_empty() && open.is_empty() {
+                let is_due = !effects.is_empty() && open.is_empty() || is_ended;
+                if lines.is_empty() && is_due {
                     self.fault("record_missing", question, format!("no {event} line"));
                 }
                 if lines.len() > 1 {
