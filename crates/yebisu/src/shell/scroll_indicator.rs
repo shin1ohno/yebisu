@@ -47,6 +47,18 @@ pub(crate) fn visible(moved: Instant, now: Instant) -> bool {
     now.saturating_duration_since(moved) < VISIBLE
 }
 
+/// `ScrollIndicator::contain`, for a list that shows no thumb.
+pub(crate) fn contained(
+    handle: &ScrollHandle,
+) -> impl Fn(&ScrollEvent, &mut Window, &mut App) + use<> {
+    let handle = handle.clone();
+    move |_, _, cx| {
+        if handle.max_offset().y > px(0.) {
+            cx.stop_propagation();
+        }
+    }
+}
+
 /// A list's scroll offset and when it changed to it.
 type Seen = (Point<Pixels>, Instant);
 
@@ -77,12 +89,7 @@ impl ScrollIndicator {
     /// A list with more than it shows keeps the swipe, at its ends too; a
     /// list that shows everything leaves it to the view around it.
     pub(crate) fn contain(&self) -> impl Fn(&ScrollEvent, &mut Window, &mut App) + use<> {
-        let handle = self.handle.clone();
-        move |_, _, cx| {
-            if handle.max_offset().y > px(0.) {
-                cx.stop_propagation();
-            }
-        }
+        contained(&self.handle)
     }
 
     /// The thumb painted last, if one was showing.

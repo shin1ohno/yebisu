@@ -411,6 +411,7 @@ impl PagedCensus {
             scroll: visible.scroll,
             mouse_reporting: visible.mouse_reporting,
             pictures: visible.pictures.clone(),
+            cursor: Default::default(),
         };
         scroll_terminal(terminal, true, u16::MAX)?;
         Ok(Self {

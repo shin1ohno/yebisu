@@ -2,17 +2,20 @@ mod caret_click;
 mod clipboard_reads;
 pub(crate) mod copies;
 mod core_size;
+mod cursor_blink;
 mod empty_state;
 #[cfg(all(target_os = "ios", target_abi = "sim"))]
 mod input_mode_qa;
 mod kept_selection;
 mod loading;
+pub(crate) mod off_screen;
 mod own_size;
 mod pane_names;
 mod pointer_selection;
 pub(crate) mod retained;
 pub(crate) mod second_press;
 pub(crate) mod selection_shape;
+pub(crate) mod settle;
 mod surface;
 pub(crate) mod typing_pulse;
 
@@ -52,6 +55,10 @@ pub(crate) struct TerminalView {
     pub(crate) core_size: Option<core_size::CoreSize>,
     /// Last focus report, scoped to the connection generation and server boot.
     pub(crate) surface_focus: Option<(u64, String, bool)>,
+    /// The Herdr 2 connection told that this view is drawn (`off_screen.rs`).
+    pub(crate) looked: Option<u64>,
+    /// What the last size sent was measured for (`off_screen.rs`).
+    pub(crate) fitted: Option<off_screen::Fitted>,
     pub(crate) surface_reclaim: Option<surface::Reclaim>,
     /// The last frame, drawn while the link is dialed again after
     /// Background (`retained.rs`).
@@ -62,6 +69,7 @@ pub(crate) struct TerminalView {
     pub geometry: crate::input_geometry::InputGeometry,
     /// The cell at the font's own size, while the tab is drawn smaller.
     pub(crate) own_size: own_size::OwnSize,
+    pub(crate) blink: cursor_blink::CursorBlink,
     pub(crate) canvas_bounds: Option<gpui::Bounds<gpui::Pixels>>,
     /// Where each pane's name was painted last, on its border and above it.
     pub(crate) name_bounds: Vec<(String, gpui::Bounds<gpui::Pixels>)>,
@@ -237,9 +245,13 @@ impl Smoke {
         #[cfg(test)]
         let test_client = terminal.test_client.take();
         let hops = crate::shell::hosts_sheet::saved_chain(&self.setup, &target);
+        let options = self.first_options();
+        #[cfg(test)]
+        let dialed = self.shell.settle.dialed.clone();
         let work = cx.background_executor().spawn(async move {
             #[cfg(test)]
             if let Some(client) = test_client {
+                let _ = dialed.set(options);
                 return Ok(client);
             }
             #[cfg(all(target_os = "ios", target_abi = "sim"))]
@@ -273,7 +285,7 @@ impl Smoke {
                     target: target.clone(),
                     session: "default".into(),
                 },
-                ConnectOptions::default(),
+                options,
             )
             .map_err(routed)
             .inspect(|_| crate::settings::key_memory::accepted(&target))
@@ -357,6 +369,18 @@ impl Smoke {
             }
             return;
         }
+        self.thumb_follow();
+        self.take_shown_output(cx);
+        self.poll_second_press(cx);
+        self.poll_loading(std::time::Instant::now(), cx);
+    }
+
+    /// Takes the newest state of the terminal on screen: every poll, and in
+    /// between when its link says there is one (`output_wake.rs`).
+    pub(crate) fn take_shown_output(&mut self, cx: &mut Context<Self>) {
+        if self.terminal.reconnect.suspended || !self.terminal.open {
+            return;
+        }
         self.settle_copies();
         self.settle_clipboard_reads();
         if let Some(mut live) = self.terminal.link.take_update() {
@@ -365,6 +389,8 @@ impl Smoke {
             self.terminal
                 .input
                 .sync(&live, self.terminal.link.generation, self.terminal.size);
+            let earlier = std::mem::take(&mut self.terminal.live.notifications);
+            live.notifications.follow(earlier);
             self.terminal.live = live;
             self.terminal.drawn = None;
             self.terminal.note_listed();
@@ -376,8 +402,6 @@ impl Smoke {
         } else if self.terminal.input.stalled() {
             self.flush_terminal();
         }
-        self.poll_second_press(cx);
-        self.poll_loading(std::time::Instant::now(), cx);
     }
     pub(crate) fn terminal_paint_callback(
         &self,
@@ -396,6 +420,7 @@ impl Smoke {
             let (current, moved) = entity.update(cx,|this,cx| {
                     if !this.terminal.open || this.board.selection != selection || !this.terminal.link.current(generation) { return (false, false); }
                     this.shell.inbox.note_window(window.is_window_active());
+                    let held = this.hold_resize(window, cx);
                     let (font_size,line_height) = this.terminal_font_metrics(window);
                     let face = this.terminal.font.face();
                     let search_highlights = this.find_highlights();
@@ -406,10 +431,13 @@ impl Smoke {
                     let owns_text = !this.settings_modal && this.terminal_owns_text_input();
                     let keys_elsewhere = this.keys_elsewhere(window, cx);
                     let cursor_active = window.is_window_active() && this.terminal_focus.is_focused(window);
+                    let lit = this.cursor_lit(cursor_active, cx);
                     let theme = this.terminal_theme();
                     let ground = theme.background;
+                    let look = this.terminal_look;
                     let terminal = &mut this.terminal;
                     let (font_size, line_height) = terminal.drawn_font(bounds, (font_size, line_height), &face, window);
+                    terminal.painter.set_look(look, lit);
                     terminal.painter.set_appearance(font_size,line_height,theme);
                     terminal.painter.set_face_options(terminal.font.options());
                     terminal.painter.keys_elsewhere = keys_elsewhere;
@@ -437,11 +465,14 @@ impl Smoke {
                         && viewport.height >= gpui::px(own_height)
                     {
                         let resized = terminal.size != Some(options);
-                        // A step of the app zoom sends one size, once the last step settled.
+                        // A step of the app zoom or a moving window edge sends one size, once it settled.
                         // The Changes view only looks: its hidden keyboard resizes nothing.
-                        let held = this.text_scale.holds_resize() || this.shell.changes.is_open();
-                        if exact && (terminal.size.is_none() || !held) {
+                        let looks = this.text_scale.holds_resize() || this.shell.changes.is_open();
+                        if exact && (!terminal.sized() || !(held || looks)) {
                             terminal.resize_if_ready(options);
+                        }
+                        if !held {
+                            terminal.show_core();
                         }
                         if let Some((snapshot, surface)) = shown.as_ref()
                             && terminal.size == Some(options)
@@ -470,7 +501,10 @@ impl Smoke {
                         this.sh1_152_advance_e1_text(window, cx);
                     } else if let Some(frame) = retained.as_ref() {
                         terminal.paint_retained(frame, ground, &face, bounds, window, cx);
+                    } else {
+                        terminal.painter.release_images(window);
                     }
+                    this.fit_hidden_terminals();
                     (true, moved)
                 });
             if !current {
@@ -492,6 +526,7 @@ impl Smoke {
         window: &mut gpui::Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        self.listen_to_shown_output(window);
         if self.terminal.needs_focus && self.find.is_none() && !self.input_modal() {
             self.terminal_focus.focus(window, cx);
             self.terminal.needs_focus = false;
@@ -690,7 +725,9 @@ impl Smoke {
                                 if this.command_press(event, window, cx) {
                                     return;
                                 }
-                                this.pointer_down(event, window, cx);
+                                if !this.thumb_down(event) {
+                                    this.terminal_press(event, window, cx);
+                                }
                             }
                         }),
                     )
@@ -702,6 +739,7 @@ impl Smoke {
                     )
                     .on_mouse_move(cx.listener(|this, event, _, cx| {
                         this.link_hover_move(event, cx);
+                        this.tap_move(event);
                         this.pointer_moved(event, cx)
                     }))
                     .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
@@ -711,8 +749,8 @@ impl Smoke {
                     }))
                     .on_mouse_up(
                         gpui::MouseButton::Left,
-                        cx.listener(|this, event, window, cx| {
-                            if !this.url_card_outside_up() {
+                        cx.listener(|this, event: &gpui::MouseUpEvent, window, cx| {
+                            if !this.url_card_outside_up() && !this.tap_up(event, window, cx) {
                                 this.selection_up(window, cx);
                                 this.second_press_released();
                                 this.caret_click(event, cx);
@@ -722,6 +760,7 @@ impl Smoke {
                     .on_mouse_up_out(
                         gpui::MouseButton::Left,
                         cx.listener(|this, event, window, cx| {
+                            this.handoff.click = None;
                             if !this.url_card_outside_up() {
                                 this.selection_up(window, cx);
                                 this.second_press_released();
@@ -763,6 +802,9 @@ impl Smoke {
 #[path = "terminal_view_tests/design.rs"]
 mod design_tests;
 
+#[cfg(test)]
+#[path = "terminal_view_tests/host_theme.rs"]
+mod host_theme_tests;
 #[cfg(test)]
 #[path = "terminal_view_tests/loading.rs"]
 mod loading_tests;

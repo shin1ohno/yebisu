@@ -12,7 +12,8 @@ fn sent(
         this.refresh_terminal_input();
         this.flush_terminal();
     });
-    cx.run_until_parked();
+    // A window on its way asks for no size before it rests.
+    crate::terminal_view::settle::settled(cx);
     let messages = drain(wire, Duration::from_millis(300));
     let count = |test: fn(&ClientMessage) -> bool| messages.iter().filter(|m| test(m)).count();
     (

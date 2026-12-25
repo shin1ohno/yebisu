@@ -12,6 +12,7 @@ use super::{
     herdr2_frame::machine_rows::MachineTerminal,
     same_host::Folds,
     sidebar::{
+        AGENT_ROW_HEIGHT, HOST_ROW_HEIGHT, SPACE_ROW_HEIGHT, SidebarState, forward_row,
         model::{HostEntry, HostLink, OfflineReason, SpaceEntry},
         view::SidebarTap,
     },
@@ -115,6 +116,15 @@ pub(crate) struct ListSpace {
 }
 
 impl ListSpace {
+    /// The row's element ID.
+    pub(crate) fn row_id(&self) -> String {
+        let prefix = match self.kind {
+            HerdrKind::Herdr1 => "sidebar-space",
+            HerdrKind::Herdr2 => "sidebar-core-space",
+        };
+        format!("{prefix}-{}-{}", self.host, self.entry.id)
+    }
+
     /// The tap this row sends: its space on the connection it was drawn
     /// from, as the Herdr 1 space row sends today (`sidebar::view`).
     pub(crate) fn tap(&self) -> SidebarTap {
@@ -136,6 +146,25 @@ pub(crate) enum ListRow {
     Machine(MachineTerminal),
     /// A named group of the host's spaces (#1136), its members after it.
     Group(super::space_groups::ListGroup),
+}
+
+impl ListRow {
+    /// How tall the sidebar draws the row (`list_window`).
+    pub(super) fn height(&self, state: &SidebarState) -> f32 {
+        match self {
+            Self::Host(_) => state.sidebar_row_height(HOST_ROW_HEIGHT),
+            Self::Space(_) => state.sidebar_row_height(SPACE_ROW_HEIGHT),
+            Self::Group(_) => state.sidebar_row_height(AGENT_ROW_HEIGHT),
+            // An ended one says why on a second line.
+            Self::Forward(forward) => match forward.state {
+                crate::forwards::State::Ended(_) => {
+                    2. * (forward_row::LINE_HEIGHT + forward_row::PADDING_VERTICAL)
+                }
+                _ => forward_row::MIN_HEIGHT,
+            },
+            Self::Machine(_) => forward_row::MIN_HEIGHT,
+        }
+    }
 }
 
 /// A port forward of a host (issue 140): drawn under its host row, before

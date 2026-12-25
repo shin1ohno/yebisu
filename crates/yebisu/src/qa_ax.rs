@@ -20,6 +20,9 @@ use gpui::AnyElement;
 
 #[path = "qa_ax_core.rs"]
 pub(crate) mod core;
+#[cfg(any(all(target_os = "ios", target_abi = "sim"), test))]
+#[path = "qa_ax_fonts.rs"]
+mod fonts;
 #[path = "qa_ax_ids.rs"]
 pub(crate) mod ids;
 #[cfg(any(all(target_os = "ios", target_abi = "sim"), test))]

@@ -30,8 +30,12 @@ pub(crate) enum Command {
     Resize(Size),
     /// Fit to iPad: the drawn tab takes this iPad's size (`keep.rs`).
     TakeSize,
-    /// The app, or this host in it, is in front again (`keep.rs`).
+    /// The app, its window or this host is in front again (`keep.rs`).
     Returned,
+    /// The size this view would be drawn at, while another host is on screen.
+    Refit(Size),
+    /// The view is on screen from now on (`worker/view.rs`).
+    Show,
     Split,
     SplitInDirection(bool),
     NewTab,

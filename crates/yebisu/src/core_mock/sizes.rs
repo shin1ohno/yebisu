@@ -23,6 +23,9 @@ struct State {
     now: BTreeMap<String, (u16, u16)>,
     #[cfg(test)]
     sent: Vec<Sent>,
+    /// The terminals keep their sizes whatever a client asks for.
+    #[cfg(test)]
+    kept: bool,
 }
 
 /// Shared by every connection of a [`super::Host`].
@@ -46,7 +49,13 @@ impl Store {
     /// An active viewer asked for `size`.
     pub(super) fn ask(&self, terminal: &str, size: (u16, u16), attach: bool) {
         let mut state = self.lock();
-        state.now.insert(terminal.to_owned(), size);
+        #[cfg(test)]
+        let kept = state.kept;
+        #[cfg(not(test))]
+        let kept = false;
+        if !kept {
+            state.now.insert(terminal.to_owned(), size);
+        }
         #[cfg(test)]
         state.sent.push(Sent {
             terminal: terminal.to_owned(),
@@ -63,6 +72,12 @@ impl Store {
         let mut sent = self.lock().sent.clone();
         sent.retain(|sent| sent.terminal == terminal);
         sent
+    }
+
+    /// From now on only `set` changes a size.
+    #[cfg(test)]
+    pub(crate) fn keep(&self) {
+        self.lock().kept = true;
     }
 
     /// Forgets what was asked for; the terminals keep their sizes.

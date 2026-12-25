@@ -4,6 +4,7 @@ use super::{PictureTerminal, board::Board, marks, terminal};
 use crate::{
     core::{observer::Observer, screen::Screen},
     core_mock::{Host, paste::Probe},
+    live::cursor_hold::HOLD,
 };
 use sheprd_backend::{
     Backend as _, ClientMouseKind, ClientMousePosition, ClientPaneInputEvent, FrameData,
@@ -383,6 +384,12 @@ impl<T: Terminal<Error = sheprd_core_client::Error>> Shown<T> {
         }
     }
 
+    /// Draws the program's own cursor: one just hidden is drawn on for a
+    /// moment, which counts from when each of the two read it.
+    fn settle(&mut self) {
+        self.screen.hide_held_cursor(Instant::now() + HOLD);
+    }
+
     fn picture(&self) -> String {
         self.screen.frame.as_ref().map(picture).unwrap_or_default()
     }
@@ -456,6 +463,8 @@ fn compare<T: Terminal<Error = sheprd_core_client::Error>>(
             pinned.read();
             ours.read();
         }
+        pinned.settle();
+        ours.settle();
         assert_eq!(pinned.state(), ours.state(), "{at}");
         assert_eq!(pinned.bells > 0, ours.bells > 0, "{at}");
         let sized =
@@ -490,6 +499,8 @@ fn compare<T: Terminal<Error = sheprd_core_client::Error>>(
         }
         assert_eq!(typed(&probes[0]), typed(&probes[1]), "{at}");
         assert_eq!(pinned.picture(), ours.picture(), "{at}, typed");
+        pinned.settle();
+        ours.settle();
         assert_eq!(pinned.state(), ours.state(), "{at}, typed");
         let down = wheel(ClientMouseKind::ScrollDown, u16::MAX);
         if pinned.screen.scroll.is_some_and(|scroll| scroll.offset > 0) {

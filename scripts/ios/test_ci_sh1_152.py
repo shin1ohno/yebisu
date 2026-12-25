@@ -266,6 +266,8 @@ UNRELATED = {
                 "Simulator launch with a YEBISU_ variable holds links, so no edit-menu check reaches it",
     "mod_view": "#238 E-1 spike: draws a mod scene in M2 only when YEBISU_MOD_FIXTURE is set (shell/mod_dock.rs), "
                 "which no edit-menu check sets",
+    "motion": "draws what moves over the app (a working agent's ring, a mod's loops); without a slot, as in every edit-menu "
+              "check, it only passes the app through",
     "native_menus_qa": "P12 native menu QA scene (YEBISU_P12_QA), called from app.rs",
     "network_path": "outside the checks: the route lookup of the auto-redial (core_redial.rs), whose policy is off on a "
                     "QA launch",
@@ -288,6 +290,8 @@ UNRELATED = {
                          "reads and changes nothing that the edit menu uses",
     "terminal_links": "L66 Command + press on a link; it returns at once unless Command is held, which no edit-menu "
                       "check does. Its hook is in terminal_view.rs, which the pattern matches",
+    "terminal_tap": "presses a program's button; it sends nothing unless the pane reports the mouse, which no "
+                    "edit-menu fixture's pane does",
     "tunnel_end": "ends a tunnel with the SDK teardown receipt: called from core.rs when a link is dropped and from host_settings",
     "upstream": "referenced only by settings_pages/INTEGRATION.md",
     "window_title": "the window's fixed name for the app switcher and the text-entry element's label; decides no selection, edit or menu",
@@ -409,7 +413,7 @@ class PathFilterTests(unittest.TestCase):
             "crates/yebisu/src/native_menus.rs", "crates/yebisu/src/native_edit_qa.rs", "crates/yebisu/src/native_observer_qa.rs",
             "crates/yebisu/src/terminal_controls.rs", "crates/yebisu/src/terminal_input.rs", "crates/yebisu/src/terminal_view.rs",
             "crates/yebisu/src/input.rs", "crates/yebisu/src/input_geometry.rs",
-            "crates/yebisu/src/mock_peer.rs", "crates/yebisu/src/core_mock.rs", "crates/yebisu/src/core_view.rs", "crates/yebisu/src/core_paste_view.rs",
+            "crates/yebisu/src/mock_peer.rs", "crates/yebisu/src/core_mock.rs", "crates/yebisu/src/output_wake.rs", "crates/yebisu/src/core_view.rs", "crates/yebisu/src/core_paste_view.rs",
             "crates/yebisu/src/observation.rs", "crates/yebisu/src/observation/tests.rs",
             # Issue #142 stage 2: its subscriber feeds the input receipts every check reads through qa.state.
             "crates/yebisu/src/diagnostics.rs",

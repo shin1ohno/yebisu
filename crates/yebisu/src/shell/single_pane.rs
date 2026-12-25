@@ -349,7 +349,7 @@ impl ColumnMetrics {
 
     /// The cells of one terminal over the whole column, as paint asks for;
     /// `None` until the column and the font were measured.
-    fn whole(&self) -> Option<TerminalSize> {
+    pub(crate) fn whole(&self) -> Option<TerminalSize> {
         if self.cell_width <= 0. || self.cell_height <= 0. {
             return None;
         }
@@ -396,6 +396,8 @@ pub(crate) struct Mailbox {
     viewport: Arc<Mutex<Option<TerminalSize>>>,
     /// Settings › Display, Pictures in Herdr 2 terminals; shared as well.
     pub(crate) pictures: Switch,
+    /// The connection is made in the background; nobody looks at it yet.
+    unseen: bool,
 }
 
 impl Mailbox {
@@ -410,6 +412,7 @@ impl Mailbox {
             column: Arc::new(Mutex::new(None)),
             viewport: Arc::new(Mutex::new(None)),
             pictures: Switch::default(),
+            unseen: false,
         }
     }
 
@@ -420,7 +423,18 @@ impl Mailbox {
             column: self.column.clone(),
             viewport: Arc::new(Mutex::new(last)),
             pictures: self.pictures.clone(),
+            unseen: self.unseen,
         }
+    }
+
+    /// The same for a connection whose view is not on screen.
+    pub(crate) fn unseen(mut self) -> Self {
+        self.unseen = true;
+        self
+    }
+
+    pub(crate) fn is_unseen(&self) -> bool {
+        self.unseen
     }
 
     /// The view asked for `size`.
@@ -473,6 +487,11 @@ impl Smoke {
             return;
         }
         self.shell.single_pane.waiting_for_width = false;
+        // The panes follow the size the terminal is sent, not each frame of a
+        // moving window edge.
+        if self.shell.settle.holds() {
+            return;
+        }
         if self.terminal.core_mode {
             let (cell_width, cell_height) = self.terminal.own_cell();
             self.publish_core_column(ColumnMetrics {

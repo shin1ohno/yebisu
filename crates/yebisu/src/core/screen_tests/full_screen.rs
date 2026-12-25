@@ -32,7 +32,7 @@ fn composed<'a>(chunks: impl Iterator<Item = &'a [u8]>) -> crate::Result<PaneSur
         match emulator.take_damage() {
             Damage::Full(frame) => screen.apply(SurfaceUpdate::Frame(frame)),
             Damage::Rows { rows, cursor } => screen.apply(SurfaceUpdate::Rows { cursor, rows }),
-        }
+        };
     }
     let one = [screen];
     let live = publish_for(&one, &saved(0, false)?, size(100, 30)?, (1, 1, 0), None);

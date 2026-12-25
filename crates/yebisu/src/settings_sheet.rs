@@ -220,3 +220,7 @@ mod close_keys_tests;
 #[cfg(test)]
 #[path = "settings_sheet/tests/look_choices.rs"]
 mod look_choices_tests;
+
+#[cfg(test)]
+#[path = "settings_sheet/tests/feel.rs"]
+mod feel_tests;

@@ -2,6 +2,16 @@
 use super::*;
 use sheprd_client::protocol::SurfaceGraphicsTarget;
 
+/// `geometry` on whole points.
+fn geometry(
+    placement: &SurfaceGraphicsPlacement,
+    origin: gpui::Point<Pixels>,
+    cell: (f32, f32),
+    grid: Bounds<Pixels>,
+) -> Option<ImageGeometry> {
+    super::geometry(placement, origin, cell, grid, |at| at)
+}
+
 fn key(format: SurfaceGraphicsFormat, width: u32, height: u32) -> SurfaceGraphicsAssetKey {
     let channels = match format {
         SurfaceGraphicsFormat::Rgb => 3,
@@ -210,11 +220,12 @@ fn textures_are_released_when_idle_or_over_budget() {
     assert!(cache.entries.contains_key(&2) && !cache.entries.contains_key(&1));
     assert_eq!(cache.bytes, 4);
 
-    // Over budget, the least recently used goes first; this paint's stay.
+    // Over budget, the least recently used goes first; this frame's stay.
     // Each texture is charged a quarter of the budget without allocating it.
     let mut cache = ImageCache::default();
     let quarter = MAX_TEXTURE_BYTES / 4;
     for serial in 0..5 {
+        cache.begin_frame();
         cache.begin(start);
         ready(&mut cache, serial, 1, start);
         let entry = cache.entries.get_mut(&serial).unwrap();
@@ -284,4 +295,66 @@ fn issue_560_panes_that_share_a_full_set_do_not_take_turns_decoding() {
         decodes.push(started);
     }
     assert_eq!(decodes, [MAX_ENTRIES, 0, 0, 0]);
+}
+
+/// The same with few but large pictures: three panes of two each, together
+/// over the byte budget. What does not fit waits; nothing shown is given up.
+#[test]
+fn issue_22_panes_over_the_byte_budget_do_not_take_turns_decoding() {
+    let mut cache = ImageCache::default();
+    let now = Instant::now();
+    let quarter = MAX_TEXTURE_BYTES / 4;
+    let mut decodes = Vec::new();
+    for _ in 0..4 {
+        cache.begin_frame();
+        let mut started = 0;
+        for pane in 0..3_u64 {
+            assert!(cache.begin(now).is_empty(), "a picture on screen is gone");
+            for serial in pane * 2..(pane + 1) * 2 {
+                if matches!(cache.lookup(serial, now), Lookup::Decode) {
+                    started += 1;
+                    cache.finish(serial, Ok(Arc::new(texture(RgbaImage::new(1, 1)))));
+                    // Charged a quarter of the budget without allocating it.
+                    if let Some(entry) = cache.entries.get_mut(&serial) {
+                        cache.bytes += quarter - entry.bytes;
+                        entry.bytes = quarter;
+                    }
+                }
+            }
+        }
+        decodes.push(started);
+    }
+    assert_eq!(decodes, [4, 0, 0, 0]);
+    // Once the first pane goes, the pictures that waited get its room.
+    for _ in 0..3 {
+        cache.begin_frame();
+        cache.begin(now);
+        for serial in 2..6 {
+            if matches!(cache.lookup(serial, now), Lookup::Decode) {
+                cache.finish(serial, Ok(Arc::new(texture(RgbaImage::new(1, 1)))));
+            }
+        }
+    }
+    assert!((2..6).all(|serial| matches!(cache.lookup(serial, now), Lookup::Ready(_))));
+}
+
+/// A picture this app read itself (Herdr 2) is in no set of the daemon's: the
+/// end of a paint leaves it, or each frame would send its pixels again.
+#[test]
+fn a_picture_this_app_read_stays_until_nothing_shows_it() {
+    let mut cache = ImageCache::default();
+    let now = Instant::now();
+    let image = ReadyImage::new(RgbaImage::new(1, 1), (1, 1));
+    for _ in 0..3 {
+        cache.begin_frame();
+        assert!(cache.begin(now).is_empty());
+        cache.own(&image, now);
+        assert!(cache.release_left(&SurfaceImages::default()).is_empty());
+    }
+    assert_eq!((cache.entries.len(), cache.bytes), (1, 4));
+    for _ in 0..3 {
+        cache.begin_frame();
+    }
+    assert_eq!(cache.begin(now + IDLE).len(), 1, "idle");
+    assert_eq!((cache.entries.len(), cache.bytes), (0, 0));
 }

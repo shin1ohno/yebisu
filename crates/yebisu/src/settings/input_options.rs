@@ -174,6 +174,8 @@ pub(crate) const FIELDS: &[&Field] = &[
     &COMMAND_KEY,
     &CANDIDATES,
     &RETURN_POLICY,
+    &super::feel::PAGE_KEYS,
+    &super::feel::TERMINAL_TAP,
     &super::sidebar_density::SIDEBAR_DENSITY,
     &super::sidebar_view::SIDEBAR_VIEW,
     &super::sidebar_view::HOSTS_SECTION,
@@ -188,6 +190,10 @@ pub(crate) const FIELDS: &[&Field] = &[
     &VIM_MOVES,
     &CONTROL_J,
     &CLIPBOARD_READS,
+    &super::terminal_look::CURSOR_BLINK,
+    &super::terminal_look::TERMINAL_TEXT,
+    &super::sidebar_look::OPEN_SIDEBAR,
+    &super::sidebar_look::WORKING_AGENTS,
 ];
 
 /// Reads every field of `document` into `values`.

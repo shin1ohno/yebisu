@@ -81,14 +81,14 @@ impl Geometry {
         })
     }
 
-    fn fit(self, shows_pager: bool, find: bool) -> TerminalFit {
+    fn fit(self, shows_pager: bool, find: bool, keys: bool) -> TerminalFit {
         let y = self.top
             + TOP_BAR
             + RULE
             + if shows_pager { metric::TOUCH } else { 0.0 }
             + if find { FIND_BAR_HEIGHT } else { 0.0 };
-        let height =
-            (self.height - (y - self.top) - STATUS_BAR_HEIGHT - RULE - ROW_HEIGHT).max(0.0);
+        let below = STATUS_BAR_HEIGHT + RULE + if keys { ROW_HEIGHT } else { 0.0 };
+        let height = (self.height - (y - self.top) - below).max(0.0);
         if self.width >= TERMINAL_MIN_WIDTH && height >= TERMINAL_MIN_HEIGHT {
             TerminalFit::Fits(Rect::new(self.left, y, self.width, height))
         } else {
@@ -134,7 +134,7 @@ impl Smoke {
     pub(crate) fn terminal_font_setting(&self, window: &Window) -> (f32, f32) {
         let font = &self.terminal.font;
         if font.size.is_none() && self.compact_window_at(window) {
-            (text::BASE, TERMINAL_LINE_HEIGHT)
+            (text::BASE, TERMINAL_LINE_HEIGHT * font.line_height)
         } else {
             font.metrics(self.terminal.compact)
         }
@@ -154,20 +154,25 @@ impl Smoke {
     }
 
     /// The terminal's fit in a compact window of `size`; `None` for a wider
-    /// one. Counts the pager's row whether or not it shows, so the app zoom
-    /// this decides does not change with the number of panes.
+    /// one. Counts the pager's row and the keys whether or not they show, so
+    /// the app zoom this decides does not change with the number of panes or
+    /// a hardware keyboard.
     pub(crate) fn compact_fit_for(
         &self,
         size: Size,
         insets: &gpui::WindowInsets,
     ) -> Option<TerminalFit> {
-        Geometry::new(size, insets).map(|geometry| geometry.fit(true, self.find.is_some()))
+        Geometry::new(size, insets).map(|geometry| geometry.fit(true, self.find.is_some(), true))
     }
 
     pub(crate) fn compact_terminal_fit(&mut self, window: &Window) -> Option<TerminalFit> {
         let geometry = self.compact_geometry(window)?;
         let pager = self.pager();
-        let fit = geometry.fit(pager.is_some(), self.find.is_some());
+        let fit = geometry.fit(
+            pager.is_some(),
+            self.find.is_some(),
+            self.compact_keys_shown(),
+        );
         // A Core catalog can change on its worker while this frame is drawn.
         self.shell.single_pane.compact.pager = pager;
         Some(fit)
@@ -208,7 +213,9 @@ impl Smoke {
         let withdrawn = self.withdrawn_mod_regions(window);
         let status = self.render_compact_status(geometry.width, &withdrawn, window, cx);
         let panel = match self.shell.single_pane.compact.panel {
-            Some(Panel::Sidebar) => Some(self.render_compact_sidebar(geometry.width, cx)),
+            Some(Panel::Sidebar) => {
+                Some(self.render_compact_sidebar((geometry.width, geometry.height), cx))
+            }
             Some(Panel::Tabs) => {
                 let menu = self.render_tab_menu(false, cx);
                 Some(
@@ -262,7 +269,7 @@ impl Smoke {
                     .children(self.render_qa_strip(cx))
                     .child(rule())
                     .child(status)
-                    .child(self.render_compact_keys(cx))
+                    .children(self.render_compact_keys(cx))
                     .children(panel)
                     .children(self.render_overflow_backdrop(cx))
                     .children(overflow),
@@ -435,7 +442,17 @@ impl Smoke {
         (status_line(&model), model.accessibility_label)
     }
 
-    fn render_compact_keys(&self, cx: &mut Context<Self>) -> AnyElement {
+    /// As in the regular layout, a hardware keyboard has the keys itself, and
+    /// a short window needs the row for the terminal.
+    fn compact_keys_shown(&self) -> bool {
+        !self.hardware_keyboard_attached()
+    }
+
+    fn render_compact_keys(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        self.compact_keys_shown().then(|| self.compact_keys(cx))
+    }
+
+    fn compact_keys(&self, cx: &mut Context<Self>) -> AnyElement {
         div()
             .flex_none()
             .h(px(ROW_HEIGHT))
