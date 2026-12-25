@@ -264,3 +264,35 @@ fn a_watched_tab_of_one_column_keeps_the_session() -> Outcome {
     assert_eq!(fixture.typed()?, ("t1".to_owned(), b"a".to_vec()));
     Ok(())
 }
+
+/// A photo takes a while to reach the host. The computer's window changes
+/// meanwhile, and the path is still typed where it was sent.
+#[test]
+fn a_photo_on_its_way_keeps_the_tab_it_is_for() -> Outcome {
+    let host = host()?;
+    let probe = Probe::default();
+    probe.lock().replies.push_back(None);
+    let fixture = Fixture::with(host, "edge-photo", (true, THERE), probe.clone())?;
+    let ticket = crate::handoff_ticket::PasteTicket::new(1);
+    let (reply, answers) = sync_channel(1);
+    let live = fixture.live();
+    fixture.session.send(Command::PutImage {
+        destination: crate::terminal_input::destination(&live, 1).ok_or("a pane")?,
+        ticket,
+        upload: crate::core::Upload::image(vec![1, 2, 3]),
+        reply,
+    })?;
+    wait("the photo on its way", || probe.lock().puts.len() == 1);
+    fixture.host.viewers().size_elsewhere("t1", THERE);
+    fixture.settle();
+    let put = serde_json::json!({"path": "/state/paste-0.png", "bytes": 3});
+    probe.lock().releases.push((0, put));
+    answers.recv_timeout(Duration::from_secs(5))?.result?;
+    assert_eq!(
+        fixture.typed()?,
+        ("t1".to_owned(), b"/state/paste-0.png".to_vec())
+    );
+    // Then the computer gets its size back as ever.
+    wait("the computer's size", || fixture.live().watching);
+    Ok(())
+}
