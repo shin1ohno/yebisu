@@ -18,6 +18,7 @@ use std::{sync::Arc, time::Duration};
 use yebisu_bell_core::{
     answer::Answer,
     card::Card,
+    desk::Outcome,
     id::{QuestionId, RequestId},
     receipt::ReceiptBatch,
 };
@@ -140,11 +141,16 @@ pub(super) async fn answer(
             // goes on like this is slowed down.
             let refusal = app.unsigned(peer);
             if refusal != Refusal::UNAUTHORIZED {
+                app.strangers.another();
                 return Err(refusal);
             }
             refused
         }
     };
+    // These have no line of their own in the record.
+    if matches!(outcome, Outcome::Unauthorized | Outcome::Malformed) {
+        app.strangers.another();
+    }
     let mut parts = serde_json::to_value(outcome).unwrap_or_default();
     json(
         &Decided {

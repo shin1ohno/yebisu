@@ -137,7 +137,6 @@ impl App {
 
     /// Counts an envelope nobody paired has signed, and says so.
     pub(super) fn unsigned(&self, peer: Peer) -> Refusal {
-        self.strangers.another();
         match self.auth.unsigned(peer.0) {
             Ok(()) => Refusal::UNAUTHORIZED,
             Err(limited) => limited.into(),

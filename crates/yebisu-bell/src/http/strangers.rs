@@ -1,5 +1,6 @@
-//! How many envelopes came that no paired device had signed. Whoever reaches the
-//! port can send them, so the record gets their number and not a line for each.
+//! How many answers came that no paired device had signed, or that were none.
+//! Whoever reaches the port can send them, so the record gets their number and
+//! not a line for each.
 
 use crate::hub::SharedRecord;
 use std::{
