@@ -246,6 +246,12 @@ fn the_name_comes_from_the_item_or_the_type() {
     assert_eq!(name(Some("請求書"), "/t/file.pdf"), "請求書.pdf");
     assert_eq!(name(Some("v1.2 notes"), "/t/file.txt"), "v1.2 notes.txt");
     assert_eq!(name(Some("photo.JPG"), "/t/file.jpeg"), "photo.JPG");
+    // What follows the last point of a version or a date is no extension.
+    assert_eq!(name(Some("report v1.2"), "/t/file.pdf"), "report v1.2.pdf");
+    assert_eq!(name(Some("2026.12.25"), "/t/file.csv"), "2026.12.25.csv");
+    assert_eq!(name(Some("backup.001"), "/t/file.001"), "backup.001");
+    assert_eq!(name(Some("song.mp3"), "/t/file.mpga"), "song.mp3");
+    assert_eq!(name(Some("v1.2"), "/t/file"), "v1.2");
     assert_eq!(name(Some("Makefile"), "/t/Makefile"), "Makefile");
     assert_eq!(name(Some("../b"), "/t/file"), "b");
     assert_eq!(name(None, "/t/file.pdf"), "pasted-file.pdf");

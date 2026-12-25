@@ -160,11 +160,16 @@ fn clean_name(name: &str) -> String {
 }
 
 /// The name of a file that came as `path`: its `own`, which can lack the
-/// extension that the system gave to its copy.
+/// extension that the system gave to its copy. Digits after the last point
+/// are of a version or a date, unless the copy ends in them too.
 fn full_name(own: Option<&str>, path: &Path) -> String {
     let name = clean_name(own.unwrap_or(UNNAMED));
-    match (extension(Path::new(&name)), extension(path)) {
-        (None, Some(extension)) => clean_name(&format!("{name}.{extension}")),
+    let digits = |text: &String| text.bytes().all(|byte| byte.is_ascii_digit());
+    let own = extension(Path::new(&name));
+    match extension(path) {
+        Some(copy) if own.as_ref().is_none_or(|own| digits(own) && *own != copy) => {
+            clean_name(&format!("{name}.{copy}"))
+        }
         _ => name,
     }
 }
