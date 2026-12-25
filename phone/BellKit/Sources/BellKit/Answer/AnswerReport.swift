@@ -98,6 +98,7 @@ public struct AnswerReport: Hashable, Sendable {
         case .needsUnlock: "ロックを解除してからもう一度回答してください。"
         case .needsApp: "この回答はアプリで行ってください。"
         case .needsEvidence: "全文を表示してからもう一度回答してください。"
+        case .justChanged: "質問が変わった直後に押されたため、回答していません。内容を確認して、もう一度押してください。"
         case .declined: "本人確認が完了しませんでした。"
         case .keyUnavailable: "鍵を使えません。iPhoneのロックを一度解除してください。"
         }

@@ -39,7 +39,8 @@ A target's texts are in its `Strings.swift`; permission questions are in `projec
 - One process writes the inbox: the app, through `HubSession`. The extension adds a push with
   `QuestionStore.add`, readers use `QuestionStore.current(keys:)`.
 - The Live Activity shows a button that picks or allows only beside the whole text of its
-  question: nobody can scroll there. `FleetSubject` measures that.
+  question: nobody can scroll there. `FleetSubject` measures that. Each button carries since when
+  its question is there (`ActivitySight`), and a press within the first second is not sent.
 - The watch app sends with `sendMessageData` and nothing else. The other ways of
   WatchConnectivity deliver later, and an answer must not. After a lost reply only the same
   envelope may go out again.

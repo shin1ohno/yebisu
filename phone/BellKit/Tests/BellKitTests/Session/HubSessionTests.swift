@@ -62,6 +62,29 @@ struct HubSessionTests {
         return AnswerDesk.Press(try #require(card.answer(picking: deny.id)), for: card, on: surface, gate: .none, push: push)
     }
 
+    /// Nothing leaves the device for a button whose question had just appeared.
+    @Test func anActivityPressNeedsAQuestionThatWasThere() async throws {
+        let (session, tap, _) = try await session(.list)
+        try await time.run {
+            let item = try #require(await session.look().inbox.open.first { $0.card?.choices.contains { $0.effect == .deny } == true })
+            let deny = try press(item, on: .activity)
+            let nowMs = time.pace.wallMs()
+            let pressed = { (shownFor: UInt64) in
+                let since = ActivitySight.Since(question: item.question, drawnMs: nowMs - shownFor, madeMs: nowMs - shownFor)
+                return AnswerDesk.Press(
+                    deny.content, for: deny.card, on: .activity, gate: .unlockedDevice,
+                    activity: ActivityPress(since: since, atMs: nowMs, launchedMs: 0)
+                )
+            }
+            #expect(await session.answers.answer(deny).end == .unsigned(.justChanged))
+            #expect(await session.answers.answer(pressed(400)).end == .unsigned(.justChanged))
+            #expect(tap.count("/v1/answer") == 0)
+            #expect(await session.snapshot.inbox.item(item.question)?.standing == .open)
+            #expect(await session.answers.answer(pressed(4_000)).end == .decided(.applied))
+            #expect(tap.count("/v1/answer") == 1)
+        }
+    }
+
     @Test func anAppInFrontFollowsTheHub() async throws {
         let (session, tap, stores) = try await session(.list)
         try await time.run {
@@ -214,7 +237,11 @@ struct HubSessionTests {
         let card = try #require(item.card)
         let allow = try #require(card.answer(picking: "c1"))
         for surface in [Surface.notice, .activity] {
-            let press = AnswerDesk.Press(allow, for: card, on: surface, gate: .unlockedDevice, push: byte(4))
+            let since = ActivitySight.Since(question: card.question, drawnMs: 0, madeMs: 0)
+            let press = AnswerDesk.Press(
+                allow, for: card, on: surface, gate: .unlockedDevice, push: byte(4),
+                activity: ActivityPress(since: since, atMs: time.pace.wallMs(), launchedMs: 0)
+            )
             let report = try await time.run { await session.answers.answer(press) }
             #expect(report.end == .unsigned(.needsApp))
         }

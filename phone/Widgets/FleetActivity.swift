@@ -9,10 +9,10 @@ import WidgetKit
 struct FleetActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: FleetAttributes.self) { context in
-            let fleet = FleetView.now(context)
-            FleetBanner(fleet: fleet).widgetURL(fleet.link)
+            let (fleet, since) = FleetView.now(context)
+            FleetBanner(fleet: fleet, since: since).widgetURL(fleet.link)
         } dynamicIsland: { context in
-            let fleet = FleetView.now(context)
+            let (fleet, since) = FleetView.now(context)
             return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
                     Count(fleet.counts.waiting, of: .waiting).padding(.leading, 4)
@@ -21,7 +21,7 @@ struct FleetActivity: Widget {
                     Count(fleet.counts.working, of: .working).padding(.trailing, 4)
                 }
                 DynamicIslandExpandedRegion(.bottom) {
-                    FleetSubject(fleet: fleet, place: .island)
+                    FleetSubject(fleet: fleet, since: since, place: .island)
                 }
             } compactLeading: {
                 Count(fleet.counts.waiting, of: .waiting)
@@ -41,17 +41,26 @@ struct FleetActivity: Widget {
 extension FleetView {
     /// What to draw now. It also works in the process that draws on a locked phone,
     /// which can read the files of the App Group but not the keychain.
-    static func now(_ context: ActivityViewContext<FleetAttributes>) -> Self {
+    ///
+    /// The second value says since when the question is there, for its buttons.
+    static func now(_ context: ActivityViewContext<FleetAttributes>) -> (Self, ActivitySight.Since?) {
         let stores = try? AppGroup.stores()
         let paired = try? stores?.hub.load()
         let clock = paired.flatMap { stores?.hub.clock(for: $0.device) }
-        return .of(
+        let nowMs = Pace.system.wallMs()
+        let view = Self.of(
             context.state, keys: SealKeys.all(), isStale: context.isStale,
-            hubNowMs: clock?.hubMs(atDevice: Pace.system.wallMs()),
+            hubNowMs: clock?.hubMs(atDevice: nowMs),
             ended: { question in
                 if case .ended = stores?.ledger.standing(of: question) { true } else { false }
             }
         )
+        let shown: QuestionId? = if case let .card(card) = view.subject { card.question } else { nil }
+        let madeMs = view.detail?.nowMs ?? 0
+        guard let sight = stores?.sight else {
+            return (view, shown.map { ActivitySight.Since(question: $0, drawnMs: nowMs, madeMs: madeMs) })
+        }
+        return (view, sight.see(shown, madeMs: madeMs, nowMs: nowMs))
     }
 
     /// The page that a tap opens.
@@ -63,12 +72,13 @@ extension FleetView {
 /// The activity on the Lock Screen, and in the small size on the watch.
 private struct FleetBanner: View {
     let fleet: FleetView
+    let since: ActivitySight.Since?
     @Environment(\.activityFamily) private var family
 
     var body: some View {
         switch family {
         case .small: FleetGlance(fleet: fleet)
-        default: FleetSubject(fleet: fleet, place: .lockScreen).padding(14)
+        default: FleetSubject(fleet: fleet, since: since, place: .lockScreen).padding(14)
         }
     }
 }

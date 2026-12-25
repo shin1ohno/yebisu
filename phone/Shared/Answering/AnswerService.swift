@@ -80,6 +80,11 @@ enum AnswerService {
     }
 }
 
+/// When this process of the app began. `YebisuPhoneApp` asks for it first of all.
+enum Launch {
+    static let atMs = Pace.system.wallMs()
+}
+
 /// Keeps iOS from stopping the app while something important is on its way.
 @MainActor
 final class BackgroundTime {

@@ -17,10 +17,13 @@ public actor AnswerDesk {
         public let evidence: Evidence?
         /// The push whose notice was pressed, when it was a notice.
         public let push: PushId?
+        /// When it was pressed, for a button of the Live Activity. Without it such a
+        /// press is refused.
+        public let activity: ActivityPress?
 
         public init(
             _ content: AnswerContent, for card: Card, on surface: Surface, gate: Gate, evidence: Evidence? = nil,
-            push: PushId? = nil
+            push: PushId? = nil, activity: ActivityPress? = nil
         ) {
             self.content = content
             self.card = card
@@ -28,6 +31,7 @@ public actor AnswerDesk {
             self.gate = gate
             self.evidence = evidence
             self.push = push
+            self.activity = activity
         }
     }
 
@@ -61,7 +65,14 @@ public actor AnswerDesk {
     /// nothing and learns the end of the first: only one can count, and it would
     /// be a matter of luck which.
     public func answer(_ press: Press) async -> AnswerReport {
-        await alone(press.card.question) { await $0.send(press) }
+        if press.surface == .activity {
+            let known = await client.clock
+            let clock = known ?? stores.hub.clock(for: client.device)
+            guard press.activity?.isSettled(for: press.card.question, clock: clock) == true else {
+                return AnswerReport(.unsigned(.justChanged))
+            }
+        }
+        return await alone(press.card.question) { await $0.send(press) }
     }
 
     /// Asks once more what became of an answer whose end nobody knows, by sending

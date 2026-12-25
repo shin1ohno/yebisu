@@ -16,21 +16,31 @@ struct AnswerIntent: LiveActivityIntent {
 
     @Parameter(title: "質問") var card: String
     @Parameter(title: "回答") var choice: String
+    /// Since when the activity shows this question (`ActivitySight`).
+    @Parameter(title: "表示") var since: String
 
     init() {}
 
     /// `nil` when the card cannot be carried; then there is no button.
-    init?(_ choice: CardChoice, for card: Card) {
-        guard let json = try? BoundedJSON.encode(card) else { return nil }
+    init?(_ choice: CardChoice, for card: Card, since: ActivitySight.Since) {
+        guard let json = try? BoundedJSON.encode(card), let shown = try? BoundedJSON.encode(since) else { return nil }
         self.init()
         self.card = String(decoding: json, as: UTF8.self)
         self.choice = choice.id
+        self.since = String(decoding: shown, as: UTF8.self)
     }
 
     func perform() async throws -> some IntentResult {
         #if !WIDGET_EXTENSION
+        // First of all, because opening the hub's session takes time.
+        let press = ActivityPress(
+            since: try? BoundedJSON.decode(ActivitySight.Since.self, from: Data(since.utf8)),
+            atMs: Pace.system.wallMs(), launchedMs: Launch.atMs
+        )
         if let card = try? BoundedJSON.decode(Card.self, from: Data(card.utf8)), let answer = card.answer(picking: choice) {
-            await AnswerService.answer(AnswerDesk.Press(answer, for: card, on: .activity, gate: .unlockedDevice))
+            await AnswerService.answer(
+                AnswerDesk.Press(answer, for: card, on: .activity, gate: .unlockedDevice, activity: press)
+            )
         }
         #endif
         return .result()

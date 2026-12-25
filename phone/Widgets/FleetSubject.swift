@@ -20,6 +20,7 @@ struct FleetSubject: View {
     }
 
     let fleet: FleetView
+    let since: ActivitySight.Since?
     let place: Place
     @Environment(\.redactionReasons) private var redactions
 
@@ -30,8 +31,8 @@ struct FleetSubject: View {
             numbers
         } else {
             switch fleet.subject {
-            case let .card(card): FleetQuestion(text: CardText(card), card: card, fleet: fleet, place: place)
-            case let .brief(brief): FleetQuestion(text: CardText(brief), card: nil, fleet: fleet, place: place)
+            case let .card(card): FleetQuestion(text: CardText(card), card: card, fleet: fleet, since: since, place: place)
+            case let .brief(brief): FleetQuestion(text: CardText(brief), card: nil, fleet: fleet, since: nil, place: place)
             case .numbers: numbers
             }
         }
@@ -59,6 +60,7 @@ private struct FleetQuestion: View {
     /// `nil` when only the start of the question is known.
     let card: Card?
     let fleet: FleetView
+    let since: ActivitySight.Since?
     let place: FleetSubject.Place
 
     var body: some View {
@@ -79,7 +81,7 @@ private struct FleetQuestion: View {
             if !text.question.isEmpty { Text(verbatim: text.question).font(.caption) }
             if !text.body.isEmpty { Text(verbatim: text.body).font(.footnote.monospaced()) }
             if let note = fleet.note { Text(note.message).font(.caption2).foregroundStyle(.secondary) }
-            AnswerButtons(buttons: fleet.buttons, card: card)
+            AnswerButtons(buttons: fleet.buttons, card: card, since: since)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -91,7 +93,7 @@ private struct FleetQuestion: View {
             Text(verbatim: [text.question, text.body].filter { !$0.isEmpty }.joined(separator: "\n"))
                 .font(.footnote)
                 .lineLimit(place.cutLines)
-            AnswerButtons(buttons: fleet.buttonsBesideCutText + [.open], card: card)
+            AnswerButtons(buttons: fleet.buttonsBesideCutText + [.open], card: card, since: since)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -116,6 +118,7 @@ private struct FleetQuestion: View {
 private struct AnswerButtons: View {
     let buttons: [Offers.Button]
     let card: Card?
+    let since: ActivitySight.Since?
 
     var body: some View {
         if !buttons.isEmpty {
@@ -134,7 +137,7 @@ private struct AnswerButtons: View {
         ForEach(Array(buttons.enumerated()), id: \.offset) { _, button in
             switch button {
             case let .choice(choice):
-                if let card, let intent = AnswerIntent(choice, for: card) {
+                if let card, let since, let intent = AnswerIntent(choice, for: card, since: since) {
                     Button(intent: intent) { label(choice.label) }
                         .buttonStyle(.borderedProminent)
                         .tint(choice.effect.allows ? Color.orange : Color.gray)
