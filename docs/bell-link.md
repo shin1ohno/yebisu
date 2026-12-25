@@ -1,0 +1,121 @@
+# The link between a satellite and its hub (C-BELL v1)
+
+What the two programs say to each other. Who decides what, and why, is in
+[bell-contract.md](bell-contract.md), "Hub and satellites"; how to join a host is
+in [bell.md](bell.md), "Another host".
+
+## The join code
+
+`yebisu-bell link new` on the hub shows it, `yebisu-bell join CODE` on the other
+host uses it. It is one word without a character a shell takes for itself, works
+once and for ten minutes, and `link new` names the host that used it.
+
+```text
+yb1.base64url(token(32) || fingerprint(32) || "HOST:PORT HOST:PORT ...")
+```
+
+`fingerprint` is the SHA-256 of the hub's certificate authority. The satellite
+trusts nothing else for this connection, and the certificate must also name the
+address that was dialled.
+
+## Frames
+
+The satellite sends `GET /v1/link` with `Upgrade: yebisu-bell-link`. After `101`
+both sides send frames: a length of 4 bytes, big-endian, and that much JSON. Both
+ends are this program, so there is no WebSocket. The length is checked before
+anything is read:
+
+| From | At most |
+|---|---|
+| satellite, before it has proved itself | 4 KiB |
+| hub | 256 KiB |
+| satellite | 4 MiB |
+
+```text
+hub        {"v":1,"hub","nonce"}
+satellite  {"v":1,"host","identity","signature","name","join"?}
+hub        {"at","say":{"welcome":KNOWN}}  or  {"at","say":{"refused":WORD}}
+satellite  {"event":{"n":1,"event":{"snapshot":{"name","epoch","cards","agents"}}}}
+           {"event":{"n":2,"event":{"asked":{"card","held_ms"}}}}, also closed, agents
+hub        {"at","say":{"known":KNOWN}}
+hub        {"at","say":{"ask":{"id","ask":{"answer":ENVELOPE}}}}, also evidence,
+           changes, screen, input
+satellite  {"reply":{"id","reply":{"decided":OUTCOME}}}, also evidence, changes,
+           screen, "typed", failed
+satellite  {"lines":[{"seq","at_ms","ago_ms","event"}, ...]}
+hub        {"at","say":{"took":SEQ}}
+hub        {"at","say":"alive"}
+satellite  "alive"
+
+KNOWN      {"name","addresses":["https://HOST:PORT"],"devices":[DEVICE]}
+DEVICE     {"device","name","kind","keys","enrolled_by"?,"voucher"?}
+voucher    {"nonce","name","seal","signature"}
+```
+
+- `signature` is over `framed("yebisu-bell-link-v1", hub, host, nonce)` with the
+  identity key whose hash is `host`. The nonce is new for every connection.
+- With `join`, the base64url of the token, the hub enters the host into its list,
+  sends the welcome and closes. The satellite stores its hub and dials again.
+- Refusals: `bad_proof`, `not_linked`, `no_such_code`, `full`, `failed`,
+  `other_version`.
+- `n` counts from 1 in every connection. A gap, an event before the snapshot, a
+  reply that does not fit its request, or anything that cannot be read closes the
+  link. The next one starts with a snapshot, which is cheaper than to guess what
+  was missed.
+
+## Time
+
+- Each side speaks at least every 4 seconds and gives the link up after 12 silent
+  ones, so both know a dead link within 15.
+- `at` is how long the hub has been running, its sleep included. The satellite
+  compares it with its own and so knows how long a message was on its way,
+  whatever the two wall clocks say. A message that took more than 6 seconds longer
+  than the quickest of late ends the link: what a sleeping host or a dead network
+  held back is never applied late.
+- After a break the satellite dials again at once, then after 0.1 to 4 seconds; a
+  hub that does not know it, every 20.
+
+## Answers
+
+- What never left is `host_unreachable`: it was not and will not be applied.
+- When the link breaks after an answer has left, the hub sends the same envelope
+  over the next connection, if that stands within 6 seconds of the press. The
+  satellite decides a press once and tells every copy the same, so this learns the
+  result, or completes it while the person still waits. Later than that, the
+  result is `unknown`.
+- A hub that was restarted remembers from its record which presses it had received
+  and not seen decided. While their host is away it answers 504 `undecided`, never
+  `host_unreachable`.
+- Nothing else is sent twice, and nothing waits for a link.
+
+## Devices
+
+The hub sends its list of devices before any answer, and again before the next
+answer whenever it changes. The list alone gives no right. On a satellite the
+answers of a device count when the hub lists it and
+
+- it was on the list when the owner joined this host; `join` prints those; or
+- the hub had none then, and it is the first one that came later. This happens
+  once; or
+- the owner ran `yebisu-bell devices accept DEVICE` on this host; or
+- it is a watch, and its `voucher` is the signature with which one of these phones
+  enrolled it (`POST /v1/devices/watch`).
+
+A device that leaves the list loses its right for good, and a voucher with it; the
+hub cannot bring either back. Without a link no device counts, so a satellite that
+was away hears of a revocation before it takes the next answer. Any other device
+gets `unauthorized`, and `yebisu-bell status` on the satellite names it.
+
+**Typing** from the app into a terminal is not signed by the device; the hub alone
+sees the proof of presence. A satellite refuses `input` unless its own
+`config.toml` has `[link] typing = true`.
+
+## Lines for the hub's record
+
+The satellite sends its `wait`, `resolved` and `resumed` lines, at most 64 at a
+time, the next ones after `took`. The hub writes each once, with the same question
+and the satellite's host. `ago_ms` says how old a line is, so the hub puts the times
+of a `wait` on its own clock. A line stays at the satellite until the hub has it,
+also over restarts of either; of more than 4,096 the oldest are given up. The end
+of a question that came while the link was down has the time at which the hub heard
+of it.
