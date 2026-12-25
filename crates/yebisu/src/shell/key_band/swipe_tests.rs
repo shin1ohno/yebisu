@@ -6,7 +6,10 @@ use super::{
     tests::{set_insets, wait_for_terminal},
     *,
 };
-use crate::handoff_view::touch_selection_fixture::touch;
+use crate::{
+    handoff_view::touch_selection_fixture::touch,
+    shell::swipe::touch::{flick, frames},
+};
 use gpui::{Entity, Pixels, Point, TestAppContext, TouchPhase, VisualTestContext};
 use sheprd_client::protocol::{ClientKeyCode, ClientPaneInputEvent};
 use std::time::Duration;
@@ -168,4 +171,116 @@ fn a_swipe_works_over_the_keyboard_and_ends_with_the_app(cx: &mut TestAppContext
         app.lifecycle(gpui::AppLifecyclePhase::Active, cx);
     });
     assert_eq!(sent(&view, cx, &replies), []);
+}
+
+/// A flick up to an answer and a tap on Enter right after it: the tap is no
+/// stop for a coast that nobody sees.
+#[gpui::test]
+fn a_tap_right_after_a_flick_is_not_lost(cx: &mut TestAppContext) {
+    for width in [1376., 340.] {
+        let (view, cx, replies) = bare(cx, width);
+        choose(&view, cx, ON);
+        for (x, y) in [(0., -90.), (90., 0.)] {
+            let from = bounds(cx, "shell-terminal").center();
+            flick(cx, from, x, y, |_| {});
+            frames(cx, 2);
+            let enter = bounds(cx, "status-key-enter").center();
+            tap(cx, enter);
+            let sent = sent(&view, cx, &replies);
+            let last = sent.last();
+            assert_eq!(last, Some(&arrow(ClientKeyCode::Enter)), "{width} {x} {y}");
+        }
+    }
+}
+
+/// Something opens over the terminal while a finger holds a swipe there, for
+/// example Settings from a hardware keyboard. The lift lands on that, and the
+/// arrow must not go on without the finger.
+#[gpui::test]
+fn a_held_swipe_ends_with_a_lift_on_what_covers_it(cx: &mut TestAppContext) {
+    type Step = fn(&mut Smoke, &mut Window, &mut Context<Smoke>);
+    let covers: [(&str, Step, Step); 2] = [
+        (
+            "Settings",
+            Smoke::begin_settings_modal,
+            Smoke::end_settings_modal,
+        ),
+        (
+            "the menu",
+            |app, _, _| app.shell.frame.overflow_open = true,
+            |app, _, _| app.shell.frame.overflow_open = false,
+        ),
+    ];
+    for (name, cover, uncover) in covers {
+        let (view, cx, replies) = bare(cx, 340.);
+        choose(&view, cx, ON);
+        let step = |cx: &mut VisualTestContext, step: Step| {
+            view.update_in(cx, |app, window, cx| {
+                step(app, window, cx);
+                cx.notify();
+            });
+            cx.run_until_parked();
+        };
+        let at = swipe(cx, (0., -60.));
+        wait(cx, 510);
+        assert_eq!(arrived(&view, cx, &replies), arrow(ClientKeyCode::Up));
+        step(cx, cover);
+        lift(cx, at);
+        wait(cx, 2000);
+        step(cx, uncover);
+        wait(cx, 2000);
+        assert_eq!(sent(&view, cx, &replies), [], "{name}");
+    }
+}
+
+/// The chips of the status bar, this mode's and a waiting prefix's, take
+/// neither a key nor a button off the window. Only Shortcuts, which is in the
+/// … menu too, gives way to Enter.
+#[gpui::test]
+fn the_chips_leave_the_keys_on_the_window(cx: &mut TestAppContext) {
+    for width in [320., 340., 375., 430., 507., 600., 700., 820., 1376.] {
+        let (view, cx, _replies) = bare(cx, width);
+        for (swipes, prefix) in [(true, false), (false, true), (true, true)] {
+            view.update_in(cx, |app, window, cx| {
+                app.shell.frame.swipe_arrows = swipes;
+                app.actions.herdr_prefix = true;
+                app.actions.host_keys.clear_press();
+                if prefix {
+                    app.press_key(Action::Prefix, true, window, cx);
+                }
+                cx.notify();
+            });
+            cx.run_until_parked();
+            let case = format!("{width}: swipes {swipes}, prefix {prefix}");
+            assert_eq!(cx.debug_bounds(CHIP).is_some(), swipes, "{case}");
+            assert_eq!(
+                cx.debug_bounds("prefix-pending").is_some(),
+                prefix,
+                "{case}"
+            );
+            for id in [
+                CHIP,
+                "prefix-pending",
+                "shell-status-keys",
+                "status-key-enter",
+                "shell-compose",
+                "shell-status-shortcuts",
+            ] {
+                let Some(at) = cx.debug_bounds(id) else {
+                    assert!(id != "status-key-enter", "{case}: no Enter");
+                    continue;
+                };
+                // A prefix waits for a moment and may cover Shortcuts' edge.
+                let right = if prefix && id == "shell-status-shortcuts" {
+                    at.left() + px(44.)
+                } else {
+                    at.right()
+                };
+                assert!(
+                    at.left() >= px(0.) && right <= px(width),
+                    "{case}: {id} {at:?}"
+                );
+            }
+        }
+    }
 }
