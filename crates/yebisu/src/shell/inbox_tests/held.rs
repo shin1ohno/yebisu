@@ -6,7 +6,7 @@ use crate::{
     shell::{
         inbox::{actions::AgentTarget, tabs},
         search::tests as peer,
-        sidebar::tests::agent_menu::{end_herdr2, herdr2},
+        sidebar::tests::agent_menu::{end_herdr2, herdr2, wait_for},
     },
 };
 use serde_json::json;
@@ -70,6 +70,45 @@ fn no_banner_stands_for_the_agent_in_front(cx: &mut TestAppContext) {
         assert_eq!(look(cx, looks), !looks);
         assert!(!look(cx, true), "the person looks at it now");
     }
+}
+
+/// The same for what Herdr 2 posts to the system.
+#[gpui::test]
+fn nothing_is_posted_for_the_agent_in_front(cx: &mut TestAppContext) {
+    let (view, _receipts, root, cx) = herdr2(cx, "inbox-system-front");
+    tick(&view, cx);
+    seen::focus_t2(&view, cx);
+    wait_for(&view, cx, "t2 looked at", |this| {
+        this.viewed_agents()
+            .iter()
+            .any(|key| key.pane.ends_with("t2"))
+    });
+    toast(&view, cx, 30);
+    let mut told = Vec::new();
+    for looks in [true, false] {
+        view.update(cx, |this, _| {
+            this.notifications.policy.route = Route::System;
+        });
+        for state in ["working", "blocked"] {
+            // Nobody looked at it yet when it asks.
+            view.update(cx, |this, _| this.shell.inbox.unasked = true);
+            let status = json!({"app": "claude", "state": state, "title": "agent t2"});
+            report(&view, cx, status);
+        }
+        // The app's own timer may poll as soon as the delay is over.
+        view.update(cx, |this, _| this.shell.inbox.unasked = !looks);
+        cx.executor().advance_clock(Duration::from_secs(31));
+        told.push(view.update(cx, |this, cx| {
+            this.shell.inbox.note_window(true);
+            let viewed = this.viewed_agents();
+            assert_eq!(viewed.iter().any(|key| key.pane.ends_with("t2")), looks);
+            this.poll_inbox(cx);
+            this.collect_notifications(cx);
+            this.notifications.sent.len()
+        }));
+    }
+    end_herdr2(&view, cx, &root);
+    assert_eq!(told, [0, 1]);
 }
 
 /// A host that was away for a moment: the agent still waits, so it is told.

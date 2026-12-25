@@ -91,7 +91,7 @@ fn open_in_a_menu_closes_the_compact_drawer(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("shell-compact-sidebar").is_none());
 }
 
-fn focus_t2(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
+pub(super) fn focus_t2(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
     view.update(cx, |this, _| {
         this.terminal.open = true;
         this.try_core_command(crate::core::Command::FocusAddress("t2".into()))

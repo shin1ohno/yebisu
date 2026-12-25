@@ -207,11 +207,14 @@ diagnostics and documented limits, not behaviour defects.
 - Delivery Off, Mute and Quiet hours draw nothing over the terminal, whatever became of the event; the settings page
   keeps the reason. The same holds for the permission query and for submissions that went well.
 - "Tell me: needs you only" turns finished agents off alone.
-- A pane chimes for the same reason once in 30 seconds. One worker plays, one sound waits, the rest are refused.
+- A pane chimes for the same reason once in 30 seconds; only a sound that was played counts. One worker plays, one sound waits, the rest are refused.
 - A toast's edge tells its kind and has at least 3:1 against the terminal's background (`notification_view/style.rs`).
 - Notifications of one topic within three seconds are one, with a count and one sound. The system takes one request at
   a time, so they wait in an outbox (`notification_view/outbox.rs`) instead of being refused as Busy.
 - "Needs you: after N seconds" holds the news and tells it only when the agent still waits.
+  A closed pane, a reconnect to the same daemon and another setting do not end the wait; an agent that ended does, and
+  so does the person who has the agent in front when the time is over.
+- News that lost its target (a closed pane, another daemon) is taken back alone, without a word over the terminal.
 - An agent is muted from its row's menu (kept on this iPad) or by the terminal label `herdr.mute` on Herdr 2.
 - The app icon's badge is the number of agents in the Inbox's Needs you and Done groups. It is off by default, because
   iPadOS asks before it allows one, and it keeps its last number in the background.
