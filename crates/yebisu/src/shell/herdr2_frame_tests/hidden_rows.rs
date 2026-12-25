@@ -148,6 +148,12 @@ fn issue_497_a_space_of_an_unreachable_host_can_be_put_away(cx: &mut TestAppCont
             std::slice::from_ref(&a),
             "the reconnect undid it"
         );
+        // Nor do the space keys go to a row that is put away.
+        let refused = view.update(cx, |this, cx| {
+            this.jump(sheprd_commands::Command::WorkspaceNumber(2), cx)
+        });
+        let refused = refused.err().map(|error| error.to_string());
+        assert!(refused.is_some_and(|text| text.contains("No space 2; 1 here")));
         // An agent there still says that it needs the user.
         let agents = view.update(cx, |this, _| {
             let core = this.terminal.core.as_ref();

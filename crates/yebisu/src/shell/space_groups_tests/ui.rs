@@ -111,6 +111,30 @@ fn issue_1136_a_space_is_grouped_named_folded_and_ungrouped(cx: &mut TestAppCont
     );
 }
 
+/// The space keys count the rows as they stand: a group's spaces where the
+/// group stands, and none that is folded away.
+#[gpui::test]
+fn issue_53_the_space_keys_follow_the_groups(cx: &mut TestAppContext) {
+    let (view, _receipts, cx) = grouped(cx);
+    let go = |cx: &mut VisualTestContext, number| {
+        view.update(cx, |this, cx| {
+            this.terminal.navigating = None;
+            let refused = this.jump(sheprd_commands::Command::WorkspaceNumber(number), cx);
+            let target = this.terminal.navigating.take().map(|to| to.target);
+            (refused.err().map(|error| error.to_string()), target)
+        })
+    };
+    assert!(center(cx, W2).y < center(cx, W1).y);
+    assert_eq!(go(cx, 1), (None, Some(Target::Space("w2".into()))));
+    tap(cx, WORK);
+    assert!(!painted(cx, W2) && painted(cx, W1), "folded");
+    let (refused, target) = go(cx, 2);
+    assert!(
+        refused.is_some_and(|text| text.contains("No space 2; 1 here")) && target.is_none(),
+        "a space nobody sees has no number"
+    );
+}
+
 fn shape_of(rows: &[ListRow]) -> Vec<String> {
     super::shape(rows)
 }

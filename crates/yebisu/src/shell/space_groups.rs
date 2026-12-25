@@ -259,6 +259,18 @@ impl SpaceGroups {
         rows::arrange(rows, book, tucked, filtered)
     }
 
+    /// The spaces of `rows` that `arrange` draws, in its order.
+    pub(in crate::shell) fn drawn_order(&self, rows: Vec<ListRow>) -> Vec<ListSpace> {
+        let tucked = self.tucked.as_ref().map(|(id, _)| *id);
+        rows::arrange(rows, &self.book.borrow(), tucked, false)
+            .into_iter()
+            .filter_map(|row| match row {
+                ListRow::Space(space) => Some(space),
+                _ => None,
+            })
+            .collect()
+    }
+
     /// A tap on a group's row that was drawn `open`. Folding the group of
     /// the current space leaves that one row.
     fn toggle(&mut self, id: u64, open: bool) {

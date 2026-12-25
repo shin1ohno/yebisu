@@ -6,7 +6,8 @@
 use super::{
     HerdrKind,
     herdr2_frame::{session::split_pane_identity, sidebar::CoreRow},
-    sidebar::{AgentIdentity, view::SidebarTap},
+    sidebar::{AgentIdentity, model::HostEntry, view::SidebarTap},
+    sidebar_list::{ListRow, ListSpace, merge},
 };
 use crate::{app::Smoke, board::snapshot};
 use gpui::Context;
@@ -120,11 +121,12 @@ impl Smoke {
             .iter()
             .find(|host| host.host == *target && host.kind == kind)
             .ok_or_else(|| unavailable(command, "space", 0))?;
-        let current = host.spaces.iter().position(|space| space.current);
-        let space = place(command, current, host.spaces.len())
-            .and_then(|at| host.spaces.get(at))
-            .ok_or_else(|| unavailable(command, "space", host.spaces.len()))?;
-        let (name, id) = (host.host.clone(), space.id.clone());
+        let spaces = self.drawn_spaces(host);
+        let current = spaces.iter().position(|space| space.entry.current);
+        let space = place(command, current, spaces.len())
+            .and_then(|at| spaces.get(at))
+            .ok_or_else(|| unavailable(command, "space", spaces.len()))?;
+        let (name, id) = (host.host.clone(), space.entry.id.clone());
         match kind {
             HerdrKind::Herdr1 => self.sidebar_tap(SidebarTap::Space {
                 host: name,
@@ -136,6 +138,20 @@ impl Smoke {
                 self.open_herdr2_row(&name, &host.boot, host.generation, CoreRow::Space(id), cx)
             }
         }
+    }
+
+    /// The spaces of `host` as its rows stand, its groups first: without the
+    /// ones hidden on this iPad or folded away.
+    fn drawn_spaces(&self, host: &HostEntry) -> Vec<ListSpace> {
+        let mut rows = merge(std::slice::from_ref(host), &self.setup);
+        rows.retain(|row| match row {
+            ListRow::Space(space) => {
+                space.kind != HerdrKind::Herdr2
+                    || !(self.shell.hidden_spaces).hides(&space.host, &space.entry.id)
+            }
+            _ => true,
+        });
+        self.shell.sidebar.groups.drawn_order(rows)
     }
 
     /// The jump a key asked for; what stops it stays until the next key.
