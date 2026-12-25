@@ -76,8 +76,7 @@ impl Smoke {
                         .core_ticket
                         .as_ref()
                         .is_none_or(|ticket| ticket.is_finished()),
-                // D3 has no terminal Select All implementation.
-                select_all: false,
+                select_all: focused && self.edit_menu.offers_all && self.shown_text().is_some(),
             }
         })
     }
@@ -525,7 +524,8 @@ impl Smoke {
         }
         if !event.is_held
             && !matches!(route, Route::Replay)
-            && self.paste_for_control_v(&event.keystroke, cx)
+            && (self.copy_for_pc_chord(&event.keystroke, cx)
+                || self.paste_for_control_v(&event.keystroke, cx))
         {
             self.actions.consumed.insert(event.keystroke.key.clone());
             cx.stop_propagation();

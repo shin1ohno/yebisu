@@ -10,6 +10,7 @@ mod own_size;
 mod pane_names;
 mod pointer_selection;
 pub(crate) mod retained;
+mod selection_shape;
 mod surface;
 
 use crate::{
@@ -61,6 +62,8 @@ pub(crate) struct TerminalView {
     pub(crate) name_bounds: Vec<(String, gpui::Bounds<gpui::Pixels>)>,
     /// Where a tap may leave its one-cell highlight.
     pub(crate) tap_cell: pointer_selection::TapCell,
+    /// What a double, triple or Option press made of the selection.
+    pub(crate) shape: selection_shape::Shape,
     pub(crate) kept_selection: kept_selection::KeptSelection,
     pub(crate) caret_press: caret_click::CaretPress,
     pub show_options: bool,
@@ -434,7 +437,7 @@ impl Smoke {
                     input_mode_qa::report(terminal, &face, window);
                     if let Some((snapshot, surface)) = shown.as_ref() {
                         let mut highlights = this.handoff.selection.as_ref()
-                            .map(|selection| selection.surface_highlights(surface))
+                            .map(|selection| terminal.shape.highlights(selection, surface))
                             .unwrap_or_default();
                         highlights.extend(search_highlights);
                         let chip = this.shell.rename.chip(&snapshot.boot_id);
@@ -677,7 +680,7 @@ impl Smoke {
                     )
                     .on_mouse_move(cx.listener(|this, event, _, cx| {
                         this.link_hover_move(event, cx);
-                        this.selection_move(event, cx)
+                        this.pointer_moved(event, cx)
                     }))
                     .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                         if !hovered {

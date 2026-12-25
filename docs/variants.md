@@ -147,8 +147,8 @@ layout/motion remains P11; no speculative visual alternatives are added in P10.
 No new feel variant was found. Native Copy is enabled only for a nonempty terminal
 selection; Paste is enabled for a focused, ready destination when no paste worker
 is active, regardless of software/hardware keyboard mode. This is correctness
-state, not a new preference. Cut keeps D3 copy-only semantics and Select All
-remains unavailable because the terminal has no such operation.
+state, not a new preference. Cut keeps D3 copy-only semantics. Select All was
+unavailable; since issue 2100 an open edit menu offers it.
 
 ## SH1-152
 

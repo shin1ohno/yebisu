@@ -23,6 +23,14 @@ fn tapped(
     (view, cx, wire)
 }
 
+/// The cell between two words, or the whole line.
+fn taken(taps: usize) -> Range {
+    match taps {
+        2 => ((10, 5), (10, 5), false),
+        _ => ((0, 5), (16, 5), false),
+    }
+}
+
 fn tap(view: &Entity<Smoke>, cx: &mut VisualTestContext, taps: usize) {
     let at = cell(view, cx, 10, 5);
     for _ in 0..taps {
@@ -31,7 +39,7 @@ fn tap(view: &Entity<Smoke>, cx: &mut VisualTestContext, taps: usize) {
         touch(cx, 90, TouchPhase::Ended, at);
     }
     cx.run_until_parked();
-    assert_eq!(range(view, cx), Some(((10, 5), (10, 5), false)));
+    assert_eq!(range(view, cx), Some(taken(taps)));
 }
 
 #[gpui::test]
@@ -91,7 +99,7 @@ fn issue_1524_a_secondary_click_after_a_triple_tap_opens_the_edit_bar(cx: &mut T
     ] {
         assert!(cx.debug_bounds(item).is_some(), "{item} is not drawn");
     }
-    assert_eq!(range(&view, cx), Some(((10, 5), (10, 5), false)));
+    assert_eq!(range(&view, cx), Some(taken(3)));
     assert_eq!(selected(&view, cx), text);
     assert_eq!(received(&view, cx, &wire), []);
 }

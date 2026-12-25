@@ -13,7 +13,7 @@
 //! and the panes run elsewhere, so those are refused here.
 use crate::terminal::{HIDDEN, in_rect};
 use sheprd_client::protocol::{CellData, FrameData, PaneSurfaceFrame};
-use std::ops::Range;
+use std::ops::{Range, RangeInclusive};
 
 mod hover;
 pub(crate) mod localhost;
@@ -146,6 +146,20 @@ fn pane_area(
         rect.x..rect.x.saturating_add(rect.width),
         rect.y..rect.y.saturating_add(rect.height),
     ))
+}
+
+/// The columns of the pane at frame cell (`column`, `row`) and the rows of the
+/// line there, joined where the terminal wrapped it; `marked` as for
+/// `pane_link_at`.
+pub(crate) fn pane_line_at(
+    surface: &PaneSurfaceFrame,
+    column: u16,
+    row: u16,
+    marked: bool,
+) -> Option<(Range<u16>, RangeInclusive<u16>)> {
+    let (columns, rows) = pane_area(surface, column, row)?;
+    let area = wrap::Area::new(&surface.frame, columns.clone(), rows, marked);
+    Some((columns, area.line(row)))
 }
 
 /// The link of either kind, explicit or read from the text, at frame cell

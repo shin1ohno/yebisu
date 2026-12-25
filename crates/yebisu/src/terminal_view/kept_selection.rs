@@ -35,6 +35,9 @@ impl Smoke {
             self.keep_selection();
         }
         self.handoff.sync(stamp);
+        if self.handoff.selection.is_none() && self.terminal.kept_selection.0.is_none() {
+            self.terminal.shape = Default::default();
+        }
         let Some(stamp) = &self.handoff.stamp else {
             return;
         };

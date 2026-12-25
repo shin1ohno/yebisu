@@ -71,9 +71,8 @@ impl Smoke {
     }
     fn copy_selection_with(&mut self, join_wrapped: bool, cx: &mut Context<Self>) {
         self.sync_handoff();
-        if let Some(text) = self.copyable_selection().and_then(|selection| {
-            selection.surface_text(self.terminal.live.surface.as_ref()?, join_wrapped)
-        }) {
+        let selection = self.copyable_selection();
+        if let Some(text) = selection.and_then(|s| self.selection_text(s, join_wrapped)) {
             #[cfg(test)]
             {
                 self.handoff.clipboard_writes += 1;

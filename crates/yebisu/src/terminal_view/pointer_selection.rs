@@ -17,8 +17,10 @@ impl Smoke {
         cx: &mut Context<Self>,
     ) {
         self.caret_press(event);
+        self.terminal.shape = Default::default();
         if !self.extend_selection(event, window, cx) {
             self.selection_down(event, window, cx);
+            self.shape_selection(event);
         }
         let selection = self.handoff.selection.as_ref();
         self.terminal.tap_cell = TapCell(
