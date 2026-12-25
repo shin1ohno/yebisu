@@ -4,9 +4,13 @@
 mod support;
 
 use std::time::{Duration, Instant};
-use support::{Events, Folder, herdr1::Herdr1, settings, start};
+use support::{
+    Events, Folder,
+    herdr1::{Herdr1, PANE},
+    settings, start,
+};
 use yebisu_bell::source::{
-    AgentKey, Channel, Episode, Observed, SourceEvent, SourceName,
+    AgentKey, Channel, Episode, Observed, SourceEvent, SourceName, claude_adapter,
     herdr::{HerdrSource, Settings},
 };
 use yebisu_bell_core::{
@@ -419,4 +423,41 @@ fn the_default_settings_are_those_of_the_decision_record() {
     let settings = Settings::default();
     assert_eq!(settings.grace, Duration::from_millis(1_500));
     assert_eq!(settings.lifetime, Duration::from_secs(1_440 * 60));
+}
+
+/// The hook of an agent has asked for it, and then its pane is moved: the same
+/// dialog under another name is no new question. With the real Herdr, and its
+/// replacement, this is in `herdr_live`.
+#[tokio::test]
+async fn a_moved_pane_stays_with_the_source_that_asked_for_it() {
+    let (_folder, server, source, mut events) = setup().await;
+    let locate = claude_adapter::locate(source.locator(), source.claims());
+    let env = [
+        ("HERDR_SOCKET_PATH", server.socket.display().to_string()),
+        ("HERDR_PANE_ID", PANE.to_owned()),
+    ];
+    let env = env.map(|(name, value)| (name.to_owned(), value)).into();
+    let mut found = locate(env, None).await.unwrap();
+    server.go("blocked");
+    until(&mut events, AgentState::Waiting).await;
+
+    {
+        let mut state = server.state();
+        let name = serde_json::json!("w9:p4");
+        state.snapshot["result"]["snapshot"]["agents"][0]["pane_id"] = name.clone();
+        // The name that the agent was started with leads there.
+        state.pane["result"]["pane"]["pane_id"] = name;
+    }
+    server.send("{\"event\":\"pane_moved\",\"data\":{}}");
+    let moves = found.moves.as_mut().unwrap();
+    let moved = tokio::time::timeout(Duration::from_secs(5), moves.changed()).await;
+    moved.unwrap().unwrap();
+    let now = moves.borrow_and_update().clone();
+    assert!(matches!(&now, AgentKey::Herdr { pane, .. } if pane == "w9:p4"));
+    // Far longer than the time that a source has for its claim.
+    let more = events.during(Duration::from_secs(3)).await;
+    assert!(more.iter().all(|event| asked(event).is_none()), "{more:?}");
+    // Without the hook, the agent is asked about as any other.
+    drop(found);
+    assert_eq!(events.find(asked).await.0.1, now);
 }

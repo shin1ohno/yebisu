@@ -48,8 +48,12 @@ def arguments(line: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--directory", type=Path, help="where to make the temporary directory")
     parser.add_argument("--keep", action="store_true", help="keep the directory also after a good run")
     parser.add_argument("--results", type=Path, help="write the page docs/bell-test-results.md to this file")
+    parser.add_argument("--trial", action="append", default=[], metavar="NAME=FILE",
+                        help="adds to that page a run of yebisu-bell-trial, from its --json FILE")
     parser.add_argument("--inside", action="store_true", help=argparse.SUPPRESS)
     options = parser.parse_args(line)
+    if any("=" not in run for run in options.trial):
+        parser.error("--trial needs NAME=FILE")
     options.cases = [case for case in options.cases.split(",") if case]
     unknown = set(options.cases) - set(CASES)
     if unknown:
@@ -83,7 +87,9 @@ def outside(options: argparse.Namespace) -> int:
         return 2
     said = json.loads(found.read_text())
     if options.results:
-        options.results.write_text(results.page(about(options, seed, said["versions"]), said["result"]))
+        named = (run.split("=", 1) for run in options.trial)
+        trials = {name: json.loads(Path(file).read_text()) for name, file in named}
+        options.results.write_text(results.page(about(options, seed, said["versions"]), said["result"], trials))
     if code == 0 and not options.keep:
         shutil.rmtree(run)
     return code

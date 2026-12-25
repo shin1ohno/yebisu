@@ -326,6 +326,13 @@ class ResultsTest(unittest.TestCase):
         self.assertIn("| Answer leaves the phone -> its result is at the model | 1 | 51 | 51 | 51 |", text)
         self.assertIn("told about late answers:\n\n- none\n", text)
         self.assertTrue(text.endswith("\n") and not text.endswith("\n\n"))
+        self.assertNotIn("Made-up schedules", text)
+
+    def test_the_page_with_runs_of_the_other_runner(self):
+        about = {"date": "2026-12-25", "commands": ["run --seed 1"], "versions": {"Herdr": "herdr 0.9.5"}}
+        run = {"pass": 50, "fault": 2, "wrong": 1, "could_not_run": 0, "questions": 120, "answers": 200}
+        text = results.page(about, self.summary([self.row(1)], self.record(1)), {"built-in": run})
+        self.assertIn("| built-in | 53 | 50 | 2 | 1 | 0 | 120 | 200 |", text)
 
 
 if __name__ == "__main__":

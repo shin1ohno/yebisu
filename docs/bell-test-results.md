@@ -21,8 +21,8 @@ YEBISU_E2E_CLAUDE=/path/to/claude python3 scripts/bell/e2e.py \
 | Herdr | herdr 0.9.5 |
 | yebisu-bell | yebisu-bell 0.1.1 |
 | Linux | 6.18.44-fc-v5705 |
-| Machine | 4 processors, load 8.6 over the last 5 minutes |
-| Commit of the scripts | 31e6411 |
+| Machine | 4 processors, load 1.0 over the last 5 minutes |
+| Commit of the scripts | 80246e3, changed |
 
 ## Answers
 
@@ -49,16 +49,16 @@ tool wrote or left alone, not by what yebisu-bell says about itself.
 
 | Milliseconds | n | median | p95 | longest |
 | --- | ---: | ---: | ---: | ---: |
-| The model's question complete -> push at Apple's stand-in | 389 | 42 | 142 | 201 |
-| Question drawn at the terminal -> push at Apple's stand-in | 221 | -60 | 44 | 137 |
-| Answer leaves the phone -> its result is at the model | 294 | 54 | 91 | 143 |
-| Answer in the host record -> its result is at the model | 295 | 52 | 90 | 139 |
-| Answer leaves the phone -> the phone knows the outcome | 354 | 141 | 190 | 221 |
-| Enter at the terminal -> the phone's notice is withdrawn | 20 | 104 | 129 | 178 |
+| The model's question complete -> push at Apple's stand-in | 389 | 32 | 134 | 172 |
+| Question drawn at the terminal -> push at Apple's stand-in | 221 | -71 | 37 | 117 |
+| Answer leaves the phone -> its result is at the model | 294 | 43 | 66 | 80 |
+| Answer in the host record -> its result is at the model | 295 | 42 | 64 | 75 |
+| Answer leaves the phone -> the phone knows the outcome | 354 | 136 | 164 | 189 |
+| Enter at the terminal -> the phone's notice is withdrawn | 20 | 65 | 83 | 87 |
 
 - They run from the last byte of the model's message, from the last look at the screen
   that did not show the dialog yet, and from the first byte of the phone's request on an
-  open connection. A look took 1.4 ms, at most 9.6 ms in 95 of 100 cases.
+  open connection. A look took 1.1 ms, at most 1.5 ms in 95 of 100 cases.
 - A result is at the model after the tool has run, so the small command is included.
 - A negative time means that the push was first. The first question after typing is left
   out there, because Claude Code holds its dialog back for half a second after a key.
@@ -98,14 +98,15 @@ tool wrote or left alone, not by what yebisu-bell says about itself.
 Races, terminal and phone within 40 ms:
 
 - device won, phone told applied: 20
-- terminal won, phone told lost: 20
+- terminal won, phone told closed: 1
+- terminal won, phone told lost: 19
 
 What the phone was told about late answers:
 
 - closed answered: 27
-- closed answered_at_terminal: 29
+- closed answered_at_terminal: 30
 - closed unknown_question: 3
-- lost: 3
+- lost: 2
 
 `lost` means that yebisu-bell had not heard of the terminal's answer yet, but then saw that
 the agent took that one.
