@@ -111,7 +111,10 @@ impl TerminalView {
     /// terminal's selection, which stays at 0..0. One count per report.
     pub(crate) fn notify_cursor_moved(&mut self, window: &gpui::Window) {
         self.input_indicator.reported();
-        window.invalidate_character_coordinates();
+        let report = gpui::Window::invalidate_character_coordinates;
+        #[cfg(test)]
+        let report = crate::input_indicator::tests::observe(report);
+        report(window);
     }
 
     pub(crate) fn resize_if_ready(&mut self, options: ConnectOptions) {
