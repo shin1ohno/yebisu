@@ -95,7 +95,7 @@ impl Smoke {
         // (settings_sheet/tests.rs, sh1_156_tap_tests.rs). A detach alone no
         // longer invents a discard (SH1-156 D1).
         self.terminal.input.fence();
-        self.handoff.sync(None);
+        self.cover_selection();
         self.handoff.cancel();
         self.handoff.select_mode = false;
         self.terminal.needs_focus = false;

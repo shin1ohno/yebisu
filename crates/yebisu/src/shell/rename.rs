@@ -522,7 +522,7 @@ impl Smoke {
             events: None,
         });
         // Registered first: `sync_handoff` now yields no stamp.
-        self.handoff.sync(None);
+        self.cover_selection();
         self.handoff.cancel();
         self.handoff.select_mode = false;
     }

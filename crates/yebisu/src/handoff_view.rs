@@ -37,7 +37,7 @@ impl Smoke {
         } else {
             None
         };
-        self.handoff.sync(stamp);
+        self.sync_stamp(stamp);
         let touch_dragging = self.handoff.touch_owner.is_some();
         let Some(selection) = self.handoff.selection.as_mut() else {
             return;

@@ -183,6 +183,7 @@ pub(crate) enum Hold {
     Selecting,
 }
 
+#[derive(Clone)]
 pub(crate) struct Selection {
     pub frame: Arc<FrameData>,
     pub anchor: (u16, u16),

@@ -215,7 +215,7 @@ impl Smoke {
             this.terminal.needs_focus = false;
             this.actions.palette.retire();
             this.actions.consumed.clear();
-            this.handoff.sync(None);
+            this.cover_selection();
             this.handoff.cancel();
             this.handoff.select_mode = false;
             let mut chooser = Chooser::new(hosts);

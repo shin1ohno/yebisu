@@ -3,6 +3,7 @@ mod core_size;
 mod empty_state;
 #[cfg(all(target_os = "ios", target_abi = "sim"))]
 mod input_mode_qa;
+mod kept_selection;
 mod loading;
 mod own_size;
 mod pane_names;
@@ -59,6 +60,7 @@ pub(crate) struct TerminalView {
     pub(crate) name_bounds: Vec<(String, gpui::Bounds<gpui::Pixels>)>,
     /// Where a tap may leave its one-cell highlight.
     pub(crate) tap_cell: pointer_selection::TapCell,
+    pub(crate) kept_selection: kept_selection::KeptSelection,
     pub show_options: bool,
     pub needs_focus: bool,
     /// A switch (host, tab, space, pane) or navigation finished: the next
