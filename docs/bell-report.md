@@ -59,6 +59,11 @@ The wait begins at `seen_ms`, when the agent's question was first seen, and not
 when the line was written. If `seen_ms` is after the line, or more than a day
 before it, it cannot be a time on the same clock, and the line's time is used.
 
+Somebody at the agent's terminal gets a head start (`present_delay_seconds`).
+The wait line then has `held_ms`, and every time of the question counts from
+that much later: from the moment the devices were to be told. A held question
+that ended before is not needed (`ended_before_sent`).
+
 ## Which devices get a row
 
 Every device that was paired and not revoked when the question was asked.
