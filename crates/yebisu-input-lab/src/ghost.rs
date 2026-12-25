@@ -114,6 +114,8 @@ pub struct Ghost {
     /// Fields in which an arrow moved the caret: what is typed next stands
     /// anywhere.
     pub moved: Vec<Spot>,
+    /// A field whose text is selected: what is typed next takes its place.
+    pub selected: Vec<Spot>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -159,6 +161,8 @@ pub fn name(key: &str) -> &'static str {
         "escape" => "escape",
         "backspace" => "backspace",
         "left" => "left",
+        "tab" => "tab",
+        "f1" => "f1",
         "e" => "e",
         "c" => "c",
         _ => "other",
@@ -175,6 +179,17 @@ impl Ghost {
     }
 
     pub fn typed_with(&mut self, what: What, spot: Option<Spot>, control: bool) {
+        let replaces = matches!(what, What::Char(_) | What::Erase);
+        if let Some(at) = self.selected.iter().position(|one| Some(*one) == spot)
+            && replaces
+        {
+            self.selected.remove(at);
+            for token in &mut self.tokens {
+                if token.spot == spot {
+                    token.state = State::Void;
+                }
+            }
+        }
         let state = if spot.is_some() {
             State::Open
         } else {
@@ -241,6 +256,13 @@ impl Ghost {
             // Nobody pressed a key for it, or once only.
             None => faults.push(Fault::Doubled),
         }
+        if let Did::Focus(surface, field) = did {
+            let spot = Spot::Field(surface, field);
+            let shown = |token: &Token| token.spot == Some(spot) && token.state == State::Landed;
+            if self.tokens.iter().any(shown) && !self.selected.contains(&spot) {
+                self.selected.push(spot);
+            }
+        }
     }
 
     /// A surface closed. What was typed there goes with it, also when the same
@@ -253,6 +275,7 @@ impl Ghost {
             }
         }
         self.moved.retain(|spot| !of(spot));
+        self.selected.retain(|spot| !of(spot));
         self.due.retain(|due| !due.spot.as_ref().is_some_and(of));
     }
 

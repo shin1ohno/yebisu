@@ -17,6 +17,10 @@ pub enum Key {
     Arrow,
     /// Control-C: stops the program, and a composition.
     Interrupt,
+    /// A key for the program; in a surface it goes to the next field.
+    Tab,
+    /// F1: a key for the program that no field has a use for.
+    Function,
     /// Control-A: a control key with no meaning to the app.
     Control,
     /// The app's shortcut for a surface.
@@ -133,6 +137,8 @@ impl Step {
             Self::Press(Key::Escape) => "key-escape",
             Self::Press(Key::Delete) => "key-delete",
             Self::Press(Key::Arrow) => "key-arrow",
+            Self::Press(Key::Tab) => "key-tab",
+            Self::Press(Key::Function) => "key-function",
             Self::Press(Key::Interrupt) => "key-interrupt",
             Self::Press(Key::Control) => "key-control",
             Self::Press(Key::Open(_)) => "key-shortcut",

@@ -66,7 +66,14 @@ impl<M: Machine> Sim<M> {
                 self.expect(Did::Cancel(surface, field), cursor);
             }
             (Some(Spot::Field(..)), "backspace") => self.ghost.typed(What::Erase, cursor),
+            (Some(Spot::Field(surface, field)), "tab") => {
+                let count = surface.fields();
+                if count > 1 {
+                    self.expect(Did::Focus(surface, (field + 1) % count), cursor);
+                }
+            }
             (Some(spot @ Spot::Field(..)), "left") => {
+                self.ghost.selected.retain(|selected| *selected != spot);
                 if !self.ghost.moved.contains(&spot) {
                     self.ghost.moved.push(spot);
                 }
@@ -171,7 +178,8 @@ impl<M: Machine> Sim<M> {
                 let name = crate::ghost::name(&stroke.key);
                 self.expect_key(name, cursor, control || key == Key::Control);
             }
-            Key::Return | Key::Escape | Key::Delete | Key::Arrow if app_marked => {}
+            Key::Return | Key::Escape | Key::Delete | Key::Arrow | Key::Tab | Key::Function
+                if app_marked => {}
             // So they are when the letter before them is only on its way.
             Key::Return if !coming.is_empty() => {}
             Key::Escape if !coming.is_empty() => self.ghost.void(&coming),
@@ -194,6 +202,8 @@ impl<M: Machine> Sim<M> {
             }
             Key::Delete => self.expect_key("backspace", cursor, control),
             Key::Arrow => self.expect_key("left", cursor, control),
+            Key::Tab => self.expect_key("tab", cursor, control),
+            Key::Function => self.expect_key("f1", cursor, control),
             Key::Interrupt => {
                 // In a field it says nothing about the composition.
                 if !waits && at_terminal {
@@ -416,7 +426,12 @@ impl<M: Machine> Sim<M> {
         match key {
             Key::Arrow | Key::Delete => true,
             // A field and its surface hear of these once.
-            Key::Return | Key::Escape | Key::Control | Key::Interrupt => {
+            Key::Return
+            | Key::Escape
+            | Key::Tab
+            | Key::Function
+            | Key::Control
+            | Key::Interrupt => {
                 matches!(cursor, Some(Spot::Terminal(_) | Spot::Switch(_)))
             }
             _ => false,

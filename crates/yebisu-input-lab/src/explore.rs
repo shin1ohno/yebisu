@@ -23,6 +23,8 @@ pub enum Group {
     Held,
     /// Return, Escape, Delete, arrows, Control chords.
     Keys,
+    /// Tab and a function key.
+    Others,
     /// The program asks for key releases from the start, and can change its
     /// mind.
     Releases,
@@ -48,9 +50,10 @@ pub enum Group {
 }
 
 impl Group {
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 15] = [
         Self::Held,
         Self::Keys,
+        Self::Others,
         Self::Releases,
         Self::Accent,
         Self::Compose,
@@ -76,6 +79,7 @@ impl Group {
                 | Key::Interrupt
                 | Key::Control,
             ) => Self::Keys,
+            Step::Press(Key::Tab | Key::Function) => Self::Others,
             Step::ReportAll => Self::Releases,
             Step::Press(Key::Accent) => Self::Accent,
             Step::SwitchSource

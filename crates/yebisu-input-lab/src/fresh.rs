@@ -181,6 +181,21 @@ impl Fresh {
     }
 }
 
+impl Fresh {
+    /// Tab went to another field of the surface on top: the app is to know.
+    fn tabbed(&self, app: &App, mut outs: Vec<Out>) -> Vec<Out> {
+        if let Some(top) = app.top()
+            && let Place::Field(id) = self.core.place()
+            && let Some((surface, field)) = place(*id)
+            && surface == top.surface
+            && top.cursor != Some(field)
+        {
+            outs.push(Out::Did(Did::Focus(surface, field)));
+        }
+        outs
+    }
+}
+
 impl Machine for Fresh {
     fn new(app: &App, timing: Timing) -> Self {
         let mut core = Core::default();
@@ -219,7 +234,8 @@ impl Machine for Fresh {
 
     fn key_down(&mut self, app: &App, stroke: &Stroke, repeat: bool) -> (Answer, Vec<Out>) {
         let (answer, effects) = self.core.key_down(stroke, repeat, &mut Self::keys(app));
-        (answer, self.outs(effects))
+        let outs = self.outs(effects);
+        (answer, self.tabbed(app, outs))
     }
     fn key_up(&mut self, _: &App, key: &str) -> Vec<Out> {
         let effects = self.core.key_up(key);
@@ -267,11 +283,13 @@ impl Machine for Fresh {
             .then(|| self.core.document().and_then(|document| document.marked()))
             .flatten();
         let effects = self.core.insert(range, text, &mut Self::keys(app));
-        self.outs(effects)
+        let outs = self.outs(effects);
+        self.tabbed(app, outs)
     }
     fn mark(&mut self, app: &App, text: &str) -> Vec<Out> {
         let effects = self.core.mark(None, text, None, &mut Self::keys(app));
-        self.outs(effects)
+        let outs = self.outs(effects);
+        self.tabbed(app, outs)
     }
     fn band_control(&mut self, _: &App) -> Vec<Out> {
         self.core.toggle_latch(Mods::CONTROL);
@@ -291,7 +309,8 @@ impl Machine for Fresh {
     }
     fn quiet(&mut self, app: &App, did: Quiet) -> Vec<Out> {
         let effects = self.core.quiet(did, &mut Self::keys(app));
-        self.outs(effects)
+        let outs = self.outs(effects);
+        self.tabbed(app, outs)
     }
     fn told(&mut self, _: &App) -> Vec<Out> {
         Vec::new()

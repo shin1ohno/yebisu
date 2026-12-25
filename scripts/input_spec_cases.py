@@ -86,4 +86,17 @@ SPECS = (
          ((PRESS, '            "v" if command && !repeat => Some(FieldEvent::Paste),\n', '            "v" if command && !repeat => None,\n'),)),
     Spec("a-paste-behind-a-composition-is-lost", "find paste,compose 20000 ipad", ("lost",),
          ((PRESS, "                || stroke.mods.has(Mods::COMMAND)\n", ""),)),
+    # Tab and a function key.
+    Spec("tab-stays-in-its-field", "hosts others 20000 ipad", ("lost",),
+         ((PRESS, "                self.next_field(id, mods.has(Mods::SHIFT), out);\n", ""),)),
+    Spec("tab-in-a-field-goes-to-the-terminal", "find others 20000 ipad", ("doubled",),
+         ((PRESS, "                Place::Field(id) => self.press_field(id, stroke, may_pass, out),\n",
+           "                Place::Field(id) => match self.world.dest.clone() {\n"
+           '                    crate::world::Dest::Live(target) if stroke.key == "tab" => {\n'
+           "                        self.press_terminal(Slot::Known(target), stroke, latched, may_pass, out)\n                    }\n"
+           "                    _ => self.press_field(id, stroke, may_pass, out),\n                },\n"),)),
+    Spec("a-function-key-is-lost", "find others 20000 ipad", ("lost",),
+         ((PRESS, "        let alt_key = option_is_alt && stroke.mods.has(Mods::ALT);\n        if may_pass",
+           '        if stroke.key == "f1" {\n            return Answer::Taken;\n        }\n'
+           "        let alt_key = option_is_alt && stroke.mods.has(Mods::ALT);\n        if may_pass"),)),
 )

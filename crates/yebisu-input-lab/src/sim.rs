@@ -7,7 +7,7 @@ use crate::{
     app::{App, Link, Name, Open, Spot, Surface},
     ghost::{Fault, Ghost, State, Way, What},
     letters::{Letters, marked},
-    machine::{Machine, Out, Replaced},
+    machine::{Did, Machine, Out, Replaced},
     step::{Key, Reset, Source, Step},
     uikit::{Job, Timing, UiKit},
 };
@@ -47,6 +47,8 @@ pub fn stroke(key: Key, char: char) -> Stroke {
         Key::Escape => Stroke::new("escape", Mods::NONE),
         Key::Delete => Stroke::new("backspace", Mods::NONE),
         Key::Arrow => Stroke::new("left", Mods::NONE),
+        Key::Tab => Stroke::new("tab", Mods::NONE),
+        Key::Function => Stroke::new("f1", Mods::NONE),
         Key::Interrupt => Stroke::new("c", Mods::CONTROL),
         Key::Control => Stroke::new("e", Mods::CONTROL),
         Key::Open(Surface::Find) => Stroke::new("f", Mods::COMMAND),
@@ -537,7 +539,15 @@ impl<M: Machine> Sim<M> {
                     self.ghost.sent(&self.app, term, &item, faults);
                     events.push(Event::Arrived(term, item));
                 }
-                Out::Did(did) => self.ghost.did(did, faults),
+                Out::Did(did) => {
+                    self.ghost.did(did, faults);
+                    if let Did::Focus(surface, field) = did
+                        && let Some(top) = self.app.open.last_mut()
+                        && top.surface == surface
+                    {
+                        top.cursor = Some(field);
+                    }
+                }
                 Out::Open(surface) => {
                     self.change(Step::TapOpen(surface));
                     let out = self.input.app_changed(&self.app, Step::TapOpen(surface));

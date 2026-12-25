@@ -189,6 +189,8 @@ impl<M: Machine> Sim<M> {
                     Key::Escape,
                     Key::Delete,
                     Key::Arrow,
+                    Key::Tab,
+                    Key::Function,
                     Key::Interrupt,
                     Key::Control,
                 ];
