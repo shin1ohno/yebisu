@@ -164,3 +164,6 @@ fn started(status: &Status) {
 fn config(state: &StateDir) -> Result<Config> {
     Config::load(state)
 }
+
+#[cfg(test)]
+mod tests;

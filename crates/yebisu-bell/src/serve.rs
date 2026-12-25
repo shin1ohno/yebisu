@@ -18,7 +18,7 @@ mod engine;
 mod status;
 
 pub use announce::{Reach, Refused};
-pub use ask_test::Told;
+pub use ask_test::{Answered, Told, Trace};
 pub use status::{DeviceStatus, PushKey, Status};
 
 use crate::{
