@@ -203,15 +203,20 @@ impl Selection {
         self.spans_in(0..self.frame.width)
     }
 
-    /// Whether `frame` still shows this selection: the same size, and the
-    /// same cells in every selected span. Output elsewhere (a status line, a
-    /// spinner, the cursor) does not move the text the selection covers.
-    pub fn shown_in(&self, frame: &FrameData) -> bool {
+    /// The spans inside the pane or popup of `surface` the selection is in.
+    pub fn surface_spans(&self, surface: &PaneSurfaceFrame) -> Vec<(u16, Range<u16>)> {
+        self.spans_in(self.surface_columns(surface))
+    }
+
+    /// Whether `frame` still shows this selection, whose cells are `spans`:
+    /// the same size, and the same cells in every span. Output elsewhere (a
+    /// status line, a spinner, the cursor) does not move the text covered.
+    pub fn shown_at(&self, frame: &FrameData, spans: Vec<(u16, Range<u16>)>) -> bool {
         if frame.width != self.frame.width || frame.height != self.frame.height {
             return false;
         }
         let width = usize::from(frame.width);
-        self.spans().into_iter().all(|(row, columns)| {
+        spans.into_iter().all(|(row, columns)| {
             let start = usize::from(row) * width;
             let cells = start + usize::from(columns.start)..start + usize::from(columns.end);
             match (frame.cells.get(cells.clone()), self.frame.cells.get(cells)) {
@@ -219,6 +224,11 @@ impl Selection {
                 _ => false,
             }
         })
+    }
+
+    #[cfg(test)]
+    pub fn shown_in(&self, frame: &FrameData) -> bool {
+        self.shown_at(frame, self.spans())
     }
 
     fn spans_in(&self, columns: Range<u16>) -> Vec<(u16, Range<u16>)> {

@@ -117,6 +117,7 @@ impl Smoke {
             this.handoff.tap_to_type = false;
             this.terminal.input.detach();
             this.terminal_focus.focus(window, cx);
+            this.terminal.shape = Default::default();
             this.handoff.selection = Some(Selection {
                 frame: Arc::new(frame),
                 anchor: held,

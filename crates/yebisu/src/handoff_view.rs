@@ -42,19 +42,17 @@ impl Smoke {
         let Some(selection) = self.handoff.selection.as_mut() else {
             return;
         };
-        let frame = self.terminal.live.surface.as_ref().map(|surface| {
-            surface
-                .popup
-                .as_ref()
-                .map(|p| &p.frame)
-                .unwrap_or(&surface.frame)
+        let shape = self.terminal.shape;
+        let shown = self.terminal.live.surface.as_ref().map(|surface| {
+            let popup = surface.popup.as_ref();
+            (popup.map_or(&surface.frame, |p| &p.frame), surface)
         });
-        match frame {
-            Some(frame) if frame == selection.frame.as_ref() => {}
+        match shown {
+            Some((frame, _)) if frame == selection.frame.as_ref() => {}
             // Keep an established (or pointer) selection when output elsewhere
             // leaves its cells unchanged, while dropping an active touch-drag
             // stream on any frame change.
-            Some(frame) if !touch_dragging && selection.shown_in(frame) => {
+            Some((frame, surface)) if !touch_dragging && shape.shown_in(selection, surface) => {
                 selection.frame = std::sync::Arc::new(frame.clone());
             }
             _ => {

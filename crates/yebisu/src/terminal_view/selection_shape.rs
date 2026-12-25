@@ -147,6 +147,22 @@ impl Shape {
         self == Self::Block(selection.anchor)
     }
 
+    /// Whether `surface` still shows `selection`, a wide character at a
+    /// block's edge included. What else its rows show, such as the next pane,
+    /// does not matter.
+    pub(crate) fn shown_in(self, selection: &Selection, surface: &PaneSurfaceFrame) -> bool {
+        let spans = if self.is_block(selection) {
+            block(selection)
+        } else {
+            selection.surface_spans(surface)
+        };
+        let frame = surface
+            .popup
+            .as_ref()
+            .map_or(&surface.frame, |popup| &popup.frame);
+        selection.shown_at(frame, spans)
+    }
+
     /// The cells drawn as selected.
     pub(super) fn highlights(
         self,
@@ -229,8 +245,8 @@ fn block_text(selection: &Selection) -> Option<String> {
 }
 
 impl Smoke {
-    /// After a press started a selection: what its click count or Option
-    /// makes of it.
+    /// After a press: what its click count or Option makes of the selection
+    /// it started. One that started none left the last as it was.
     pub(super) fn shape_selection(&mut self, event: &MouseDownEvent) {
         let marked = self.terminal.core_mode;
         let (Some(selection), Some(surface)) =
@@ -246,7 +262,7 @@ impl Smoke {
             0 | 1 if event.modifiers.alt && event.modifiers.number_of_modifiers() == 1 => {
                 Shape::Block(cell)
             }
-            0 | 1 => return,
+            0 | 1 => Shape::Cells,
             2 => Shape::Words(cell, cell),
             _ => Shape::Lines(cell, cell),
         };
@@ -371,3 +387,7 @@ impl Smoke {
 #[cfg(test)]
 #[path = "selection_shape_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "selection_shape_review_tests.rs"]
+mod review_tests;

@@ -16,16 +16,16 @@ use gpui::{
 use sheprd_client::protocol::{CellData, FrameData, PaneSurfaceFrame, SurfaceRect};
 use std::{cell::RefCell, rc::Rc, sync::Arc};
 
-const PLAIN: Modifiers = Modifiers {
+pub(super) const PLAIN: Modifiers = Modifiers {
     control: false,
     alt: false,
     shift: false,
     platform: false,
     function: false,
 };
-const OPTION: Modifiers = Modifiers { alt: true, ..PLAIN };
+pub(super) const OPTION: Modifiers = Modifiers { alt: true, ..PLAIN };
 
-fn show(
+pub(super) fn show(
     view: &Entity<Smoke>,
     cx: &mut VisualTestContext,
     edit: impl FnOnce(&mut PaneSurfaceFrame),
@@ -48,7 +48,7 @@ fn show(
 }
 
 /// Writes `text` over row `row` from `column` on, up to the frame's edge.
-fn write(surface: &mut PaneSurfaceFrame, (column, row): (u16, u16), text: &str) {
+pub(super) fn write(surface: &mut PaneSurfaceFrame, (column, row): (u16, u16), text: &str) {
     let width = usize::from(surface.frame.width);
     let start = usize::from(row) * width;
     let cells = &mut surface.frame.cells[start + usize::from(column)..start + width];
@@ -57,14 +57,14 @@ fn write(surface: &mut PaneSurfaceFrame, (column, row): (u16, u16), text: &str) 
     }
 }
 
-fn blank(surface: &mut PaneSurfaceFrame) {
+pub(super) fn blank(surface: &mut PaneSurfaceFrame) {
     for cell in &mut surface.frame.cells {
         (cell.symbol, cell.skip, cell.hyperlink) = (" ".into(), false, None);
     }
 }
 
 /// A connected terminal showing `rows` from column 0, blank elsewhere.
-fn showing<'a>(
+pub(super) fn showing<'a>(
     cx: &'a mut TestAppContext,
     host: &str,
     rows: &[(u16, &str)],
@@ -100,7 +100,7 @@ fn up(cx: &mut VisualTestContext, at: Point<Pixels>, clicks: usize) {
 }
 
 /// `count` clicks at `at`, as a pointer or GPUI's tap recognizer counts them.
-fn click(cx: &mut VisualTestContext, at: Point<Pixels>, count: usize) {
+pub(super) fn click(cx: &mut VisualTestContext, at: Point<Pixels>, count: usize) {
     for clicks in 1..=count {
         down(cx, at, clicks);
         up(cx, at, clicks);
@@ -360,8 +360,8 @@ fn issue_1343_an_option_drag_copies_a_column(cx: &mut TestAppContext) {
     assert!(text.starts_with("one b "), "{text:?}");
 }
 
-type Seen = Rc<RefCell<Option<Availability>>>;
-struct Menu(Seen);
+pub(super) type Seen = Rc<RefCell<Option<Availability>>>;
+pub(super) struct Menu(pub(super) Seen);
 impl MenuPresenter for Menu {
     fn publish(&mut self, _: AnyWindowHandle, availability: Option<Availability>) {
         *self.0.borrow_mut() = availability;
