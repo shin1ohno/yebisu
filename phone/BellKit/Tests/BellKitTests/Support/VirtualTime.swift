@@ -89,6 +89,8 @@ final class VirtualTime: Sendable {
             await withTaskGroup(of: Void.self) { group in
                 for _ in 0..<4 { group.addTask(priority: .low) { await Task.yield() } }
             }
+            // Tests of screens run there, all of them on one thread.
+            await MainActor.run {}
             try? await Task.sleep(for: .milliseconds(1))
         }
     }

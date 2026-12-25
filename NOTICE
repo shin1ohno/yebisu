@@ -141,3 +141,4 @@ phone/) contains code copied and adapted from Sheprd
 Penso): push sealing and sending, device pairing, the private certificate
 authority, and the iOS notification, widget and watch parts. PROVENANCE.tsv
 lists every copied or modeled file and whether it was changed.
+The phone app's terminal and changes pages are adapted from the same revision.
