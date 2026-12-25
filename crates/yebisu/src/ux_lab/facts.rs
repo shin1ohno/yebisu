@@ -169,6 +169,29 @@ fn the_dock_steps_aside_while_its_owner_writes() {
 
 #[test]
 #[ignore = "UX lab"]
+fn what_takes_a_tap_comes_before_what_takes_words() {
+    let words = Question {
+        kind: "question".into(),
+        options: Vec::new(),
+        screen: vec![String::new(), "● Which Node version should CI use?".into()],
+        text: Some("22".into()),
+        ..run("", None)
+    };
+    let tap = || vec![run("cargo test", Some("cargo test"))];
+    let mut screen = at_work(dock(), vec![vec![words], tap(), tap()]);
+    for agent in ["t3", "t4"] {
+        press(
+            &mut screen,
+            &format!("attention-answer-studio-{agent}-1"),
+            1.0,
+        );
+    }
+    assert!(says(&mut screen, "Which Node version"));
+    assert!(!names(&mut screen, "attention-reply-studio-t2").is_empty());
+}
+
+#[test]
+#[ignore = "UX lab"]
 fn the_dock_asks_what_the_terminal_above_it_asks() {
     let mut screen = at_work(dock(), three());
     press(&mut screen, "sidebar-core-agent-studio-t4", 1.0);

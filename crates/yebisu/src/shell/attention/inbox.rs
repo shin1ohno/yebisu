@@ -327,7 +327,12 @@ impl Smoke {
         let shown = cards
             .iter()
             .position(|card| asks(card) && self.shows_agent(card.id()));
-        let next = shown.or_else(|| cards.iter().position(asks));
+        // First what takes a tap, then what takes the keyboard: it comes up
+        // once and not between two taps.
+        let quick = |card: &CardOf| asks(card) && !(facts && wants_words(card));
+        let next = shown
+            .or_else(|| cards.iter().position(quick))
+            .or_else(|| cards.iter().position(asks));
         let card = cards.get(next.unwrap_or(0))?;
         let gap = metric::INLINE_GAP;
         let id = card.id().clone();
