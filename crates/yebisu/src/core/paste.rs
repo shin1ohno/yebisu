@@ -1,18 +1,18 @@
-use super::{PasteOutcome, paste_path};
+use super::{Backend, PasteOutcome, paste_path, signal::Signal, terminal::CoreTerminal};
 use crate::{
     handoff_ticket::{PasteTicket, Queued},
     terminal_input::Destination,
 };
-use sheprd_core_client::{CoreBackend, CoreTerminal, Error, wire::Put};
+use sheprd_core_client::{Error, Method, wire::Put};
 use std::{
     collections::BTreeMap,
     sync::mpsc::{self, Receiver, Sender, SyncSender},
 };
 
-pub(super) struct Disconnect(pub CoreBackend);
+pub(super) struct Disconnect(pub Backend);
 impl Drop for Disconnect {
     fn drop(&mut self) {
-        self.0.core().disconnect();
+        self.0.disconnect();
     }
 }
 
@@ -28,38 +28,33 @@ pub(super) struct Uploads {
     pending: BTreeMap<u64, Pending>,
     send: Sender<(u64, Result<Put, Error>)>,
     receive: Receiver<(u64, Result<Put, Error>)>,
+    /// Raised with each answer: the worker's, which drains them.
+    worker: Signal,
 }
-impl Default for Uploads {
-    fn default() -> Self {
+impl Uploads {
+    pub fn new(worker: Signal) -> Self {
         let (send, receive) = mpsc::channel();
         Self {
             pending: BTreeMap::new(),
             send,
             receive,
+            worker,
         }
     }
-}
-impl Uploads {
     pub fn start(
         &mut self,
-        backend: &CoreBackend,
+        backend: &Backend,
         destination: Destination,
         address: String,
         bytes: Vec<u8>,
         ticket: PasteTicket,
         reply: SyncSender<PasteOutcome>,
     ) {
-        if !ticket.pending() || backend.core().is_lost() {
+        if !ticket.pending() || backend.is_lost() {
             reject(ticket, reply, "Paste cancelled: target changed");
             return;
         }
-        if !backend
-            .core()
-            .hello()
-            .methods
-            .iter()
-            .any(|method| method == "terminal.put")
-        {
+        if !backend.offers(Method::TerminalPut) {
             reject(ticket, reply, "Host core lacks terminal.put");
             return;
         }
@@ -75,26 +70,27 @@ impl Uploads {
             },
         );
         let backend = backend.clone();
-        let send = self.send.clone();
+        let (send, worker) = (self.send.clone(), self.worker.clone());
         let spawned = std::thread::Builder::new()
             .name("yebisu-put".into())
             .spawn(move || {
-                let result = if ticket.pending() && !backend.core().is_lost() {
+                let result = if ticket.pending() && !backend.is_lost() {
                     #[cfg(test)]
                     if ticket
                         .test
                         .put_busy
                         .load(std::sync::atomic::Ordering::Acquire)
                     {
-                        return {
-                            let _ = send.send((serial, Err(Error::Busy)));
-                        };
+                        let _ = send.send((serial, Err(Error::Busy)));
+                        worker.raise();
+                        return;
                     }
-                    backend.core().put(&address, "paste.png", &bytes)
+                    backend.put(&address, "paste.png", &bytes)
                 } else {
                     Err(Error::Lost)
                 };
                 let _ = send.send((serial, result));
+                worker.raise();
             });
         if let Err(error) = spawned
             && let Some(pending) = self.pending.remove(&serial)

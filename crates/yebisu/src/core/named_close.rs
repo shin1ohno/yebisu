@@ -6,7 +6,7 @@
 //! closes. No other stop path is added here.
 //!
 //! The view asks first from the status poll's busy terminals, which may be a
-//! second old (`status.rs`). The worker takes a fresh list before it ends
+//! moment old (`status.rs`). The worker takes a fresh list before it ends
 //! anything: a terminal that runs a program or an agent and was not in the
 //! question refuses the close, so nothing the user was not asked about ends.
 //! `default` is never closed this way.
@@ -18,11 +18,8 @@
 //! live terminal it was not told of is there. A server the poll has seen for
 //! less than `vacate::GRACE` is not closed: another client may have just
 //! created it.
-use super::{running, vacate};
-use sheprd_core_client::{
-    CoreBackend,
-    wire::{Terminal, TerminalState},
-};
+use super::{Backend, running, vacate};
+use sheprd_core_client::wire::{Terminal, TerminalState};
 use std::{collections::BTreeMap, time::Instant};
 
 /// Why a close is refused: something started running since the question.
@@ -55,16 +52,12 @@ pub(super) fn plan(
 
 /// Ends the live terminals of the session `name` that `backend` serves.
 /// Blocking: the worker thread only.
-pub(super) fn end_terminals(
-    backend: &CoreBackend,
-    name: &str,
-    asked: &[String],
-) -> crate::Result<()> {
-    let list = backend.core().list(false)?;
+pub(super) fn end_terminals(backend: &Backend, name: &str, asked: &[String]) -> crate::Result<()> {
+    let list = backend.list(false)?;
     let ending = plan(name, asked, &list.terminals)?;
     let mut failed = 0;
     for address in &ending {
-        if let Err(error) = backend.core().kill(address) {
+        if let Err(error) = backend.kill(address) {
             tracing::warn!(%error, %name, "Herdr 2 Close Space kill");
             failed += 1;
         }
@@ -199,7 +192,7 @@ pub(super) fn spawn_close_listed(
     {
         std::thread::Builder::new()
             .name("yebisu-core-close".into())
-            .spawn(move || {
+            .spawn(crate::wake::inherit(move || {
                 let result = close_listed(&lists, root.as_deref(), &host, &space, &stop);
                 if let Err(error) = &result {
                     tracing::warn!(%error, space = %space.0, "Herdr 2 Close Space");
@@ -215,7 +208,7 @@ pub(super) fn spawn_close_listed(
                     }
                     live.dirty = true;
                 }
-            })
+            }))
             .map(drop)
             .map_err(|error| crate::Error::Ssh(format!("Close Space: {error}")))
     }

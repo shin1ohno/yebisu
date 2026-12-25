@@ -1,0 +1,4 @@
+#!/bin/bash
+printf '\e[?2004h'
+for ((i = 0; i < ${1:-4}; i++)); do read -r -p "menu> " x; echo "ok, ${#x}"; done
+read -r -s -p "menu> " x; echo; printf '\e[?2004l'; echo "ok, ${#x}"

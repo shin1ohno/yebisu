@@ -9,13 +9,30 @@ use crate::{
     app::Smoke,
     host_settings::{
         authority::{Selection, owner},
+        display::Display,
         service::Service,
     },
     settings_pages::Page,
     settings_sheet::button,
 };
 use gpui::{AnyElement, Context, KeyDownEvent, Window, div, prelude::*};
-use std::time::Instant;
+use std::time::{Duration, Instant};
+
+/// How long an unsubmitted revocation waits before it is tried again.
+const REVOCATION_RETRY: Duration = Duration::from_secs(1);
+
+/// What the page shows, as `render_host_entry` and `render_p15_settings`
+/// draw it.
+#[derive(PartialEq)]
+pub(crate) struct Shown {
+    path: String,
+    approved: bool,
+    state: IoState,
+    has_token: bool,
+    can_read: bool,
+    denied: bool,
+    file: Display,
+}
 
 impl Smoke {
     pub(crate) fn open_host_entry(&mut self, cx: &mut Context<Self>) {
@@ -157,8 +174,45 @@ impl Smoke {
             if let Some(identity) = self.host_entry.ready_read.take() {
                 self.dispatch_host_entry_read(identity);
             }
+        }
+        // A frame only for a page that would show something else: the loop
+        // runs again after every notify, so one each pass would never rest.
+        let shown = self.host_entry_shown_now();
+        if self.host_entry_shown != shown {
+            self.host_entry_shown = shown;
             cx.notify();
         }
+    }
+
+    /// What the open page shows of the entry and of the file's read; None
+    /// while it is closed or belongs to another connection.
+    fn host_entry_shown_now(&self) -> Option<Shown> {
+        if !self.host_entry_current() {
+            return None;
+        }
+        let draft = self.host_entry.draft.as_ref()?;
+        Some(Shown {
+            path: draft.path.clone(),
+            approved: draft.approved,
+            state: draft.state,
+            has_token: draft.token.is_some(),
+            can_read: self.host_entry.is_current_approved(&draft.identity),
+            denied: self.host_entry.is_denied(),
+            file: self.host_settings_status().1,
+        })
+    }
+
+    /// When `poll_host_entry` has something to do that nothing raises.
+    pub(crate) fn host_entry_deadline(&self, now: Instant) -> Option<Instant> {
+        let read = self
+            .host_entry_current()
+            .then(|| Service::global().deadline())
+            .flatten();
+        let revocation = self
+            .host_entry
+            .revocation_waits()
+            .then(|| now + REVOCATION_RETRY);
+        read.into_iter().chain(revocation).min()
     }
 
     fn dispatch_host_entry_read(&mut self, identity: super::worker::Identity) {

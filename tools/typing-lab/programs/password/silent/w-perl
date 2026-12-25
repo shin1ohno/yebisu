@@ -1,0 +1,2 @@
+$| = 1; for my $i (1 .. $ARGV[0]) { print "Question $i\n> "; <STDIN>; }
+print "Say friend and enter\n> "; system "stty -echo"; my $x = <STDIN>; system "stty echo"; print "\n", length($x) - 1, " characters\n";

@@ -225,6 +225,12 @@ impl Observation {
         observation
     }
 
+    /// Whether anything takes the records. Ask before building a large one
+    /// for every frame or publication.
+    pub(crate) fn enabled(&self) -> bool {
+        self.sender.is_some()
+    }
+
     pub(crate) fn record(&self, value: Value) {
         let _ = self.try_record(value);
     }

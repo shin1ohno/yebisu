@@ -1,9 +1,9 @@
 //! The census deadline measures stalls: it restarts on every accepted page.
 use super::{PagedCensus, ScanPhase};
 use crate::core::screen::Screen;
+use crate::core::{Backend, terminal::CoreTerminal};
 use crate::core_mock::Host;
-use sheprd_backend::{Backend as _, Role, Size, Terminal as _, TerminalId};
-use sheprd_core_client::{CoreBackend, CoreTerminal};
+use sheprd_backend::{Size, Terminal as _, TerminalId};
 use std::time::{Duration, Instant};
 
 /// The mock host and its backend must outlive the attached terminal.
@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 struct Fixture {
     terminal: CoreTerminal,
     visible: Screen,
-    _backend: CoreBackend,
+    _backend: Backend,
     _host: Host,
 }
 
@@ -20,8 +20,7 @@ fn fixture() -> crate::Result<Fixture> {
     let host = Host::default();
     host.history().enable(100_000);
     let (backend, _) = host.recorded(false)?;
-    let mut terminal =
-        backend.attach(&TerminalId::new("t1")?, Size::new(120, 40)?, Role::Active)?;
+    let mut terminal = backend.attach(&TerminalId::new("t1")?, Size::new(120, 40)?)?;
     host.history().print("t1", 1_000);
     let mut visible = Screen::default();
     let deadline = Instant::now() + Duration::from_secs(30);

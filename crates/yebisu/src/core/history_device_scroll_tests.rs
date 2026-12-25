@@ -408,7 +408,7 @@ fn worker_reattaches_retained_fixture_and_closes_after_reconnect_census() -> cra
             (&live, &sessions, &removal),
             (&stopped, &epoch, &column, &ready),
             (receive, None),
-            None,
+            Default::default(),
         );
         crate::history_device::set_test_active(None);
         result
@@ -461,7 +461,6 @@ fn expired_reconnect_cleans_only_the_owned_fixture() -> crate::Result<()> {
     host.history().enable(100_000);
     let (backend, _) = host.recorded(false)?;
     let before = backend
-        .core()
         .list(false)?
         .terminals
         .into_iter()
@@ -487,7 +486,6 @@ fn expired_reconnect_cleans_only_the_owned_fixture() -> crate::Result<()> {
     assert!(arm_reconnect(&qa.launch_id)?);
     expire_reconnect_for_test(&qa.launch_id, Instant::now() + RECONNECT_LIMIT);
     let after = backend
-        .core()
         .list(false)?
         .terminals
         .into_iter()

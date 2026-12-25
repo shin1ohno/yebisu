@@ -3,9 +3,8 @@
 //! the connection's worker sets once it has seen the link fail; a link that
 //! went silent while the app was suspended has not failed yet, so the return
 //! asks it something and waits at most [`DEADLINE`] (adversarial review 13).
-use super::Session;
+use super::{Backend, Session};
 use crate::hosts::mutants::{Mutant, mutated};
-use sheprd_core_client::CoreBackend;
 use std::{
     sync::{Arc, OnceLock},
     time::Duration,
@@ -15,7 +14,7 @@ use std::{
 pub(crate) const DEADLINE: Duration = Duration::from_secs(3);
 
 /// The connection a session's worker dialed, once it has.
-pub(crate) type Connection = Arc<OnceLock<CoreBackend>>;
+pub(crate) type Connection = Arc<OnceLock<Backend>>;
 
 /// One request in flight. The thread that waits for it ends with the
 /// request: at the core's own call timeout at the latest.
@@ -42,14 +41,14 @@ impl Session {
         let backend = self.connection.get()?.clone();
         let answer = Arc::new(OnceLock::new());
         if mutated(Mutant::LivenessReadsFlag) {
-            let _ = answer.set(!backend.core().is_lost());
+            let _ = answer.set(!backend.is_lost());
             return Some(Probe { answer });
         }
         let written = Arc::clone(&answer);
         let spawned = std::thread::Builder::new()
             .name("yebisu-core-liveness".into())
             .spawn(move || {
-                let _ = written.set(backend.core().list(false).is_ok());
+                let _ = written.set(backend.list(false).is_ok());
             });
         if spawned.is_err() {
             let _ = answer.set(false);

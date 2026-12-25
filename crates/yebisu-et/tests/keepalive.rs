@@ -83,6 +83,22 @@ fn a_probe_near_the_deadline_gets_its_full_wait() {
     assert_eq!(clock.poll(after(start, 7_950)), Due::Wait);
 }
 
+/// Whoever sleeps until the clock's next deadline must not sleep past the
+/// probe's.
+#[test]
+fn the_next_deadline_is_the_probes_when_it_comes_first() {
+    let start = Instant::now();
+    let mut clock = KeepAlive::new(KEEP_ALIVE_INTERVAL);
+    clock.start(start);
+    assert_eq!(clock.deadline(), Some(after(start, 5_000)));
+    clock.probed(after(start, 1_000), Duration::from_secs(3));
+    assert_eq!(clock.deadline(), Some(after(start, 4_000)));
+    clock.received(after(start, 1_050));
+    assert_eq!(clock.deadline(), Some(after(start, 6_050)));
+    clock.probed(after(start, 5_000), Duration::from_secs(3));
+    assert_eq!(clock.deadline(), Some(after(start, 6_050)));
+}
+
 #[test]
 fn a_stopped_clock_never_fires() {
     let start = Instant::now();

@@ -104,6 +104,7 @@ impl Smoke {
             command_control,
             caret_anchor,
             reconnect_automatic,
+            typing_at_once: self.typing.at_once,
             sidebar_density: self.shell.sidebar.density,
             text_scale: self.text_scale.chosen,
         }
@@ -158,6 +159,7 @@ impl Smoke {
         let Some(host) = &mut self.settings else {
             return;
         };
+        let ready = host.ready();
         host.edit(values);
         if host.keys.poll(std::time::Instant::now()) {
             cx.notify();
@@ -175,11 +177,30 @@ impl Smoke {
             self.handoff.copy_on_select = host.draft.copy_on_select;
             self.shell.sidebar.density = host.draft.sidebar_density;
             self.text_scale.chosen = host.draft.text_scale;
+            self.typing.at_once = host.draft.typing_at_once;
             self.adopt_input_settings(&values);
+            cx.notify();
+        }
+        // The sheet's state line goes from "Saving" to "Saved" and back.
+        if self
+            .settings
+            .as_ref()
+            .is_some_and(|host| host.ready() != ready)
+        {
             cx.notify();
         }
         let error = self.settings.as_ref().and_then(|host| host.error.clone());
         self.update_settings_error(error, cx);
+    }
+    /// When `poll_settings` has something to do that nothing raises.
+    pub(crate) fn settings_deadline(&self) -> Option<std::time::Instant> {
+        let device_key = self.settings.as_ref().and_then(|host| host.keys.deadline());
+        self.actions
+            .host_keys
+            .deadline()
+            .into_iter()
+            .chain(device_key)
+            .min()
     }
     fn update_settings_error(&mut self, error: Option<String>, cx: &mut gpui::Context<Self>) {
         if self.settings_error != error {
@@ -325,6 +346,7 @@ impl Smoke {
         self.handoff.copy_on_select = values.copy_on_select;
         self.shell.sidebar.density = values.sidebar_density;
         self.text_scale.chosen = values.text_scale;
+        self.typing.at_once = values.typing_at_once;
         self.adopt_input_settings(&values);
         if let Some(host) = &mut self.settings {
             host.edit(values);

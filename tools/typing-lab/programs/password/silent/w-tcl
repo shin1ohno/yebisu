@@ -1,0 +1,3 @@
+for {set i 0} {$i < [lindex $argv 0]} {incr i} { puts "Question $i"; puts -nonewline "% "; flush stdout; gets stdin }
+puts "Say friend and enter"; puts -nonewline "% "; flush stdout; exec stty -echo <@stdin; gets stdin x; exec stty echo <@stdin
+puts "\n[string length $x] characters"

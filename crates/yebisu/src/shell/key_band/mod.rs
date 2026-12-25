@@ -493,6 +493,7 @@ impl Smoke {
         if !self.terminal_focus.is_focused(window) || self.shell.fit.too_small.is_some() {
             return;
         }
+        self.typing.text_arrived();
         self.input_transition(|app| {
             app.refresh_terminal_input();
             app.sync_handoff();

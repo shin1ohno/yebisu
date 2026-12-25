@@ -8,6 +8,7 @@
 //! latest `herdr-app` document; its drawn tabs come back from the next read.
 use super::{active::Active, active_layout_mut};
 use crate::core::{
+    Backend,
     doc_tabs::DocTabs,
     ended,
     herdr_doc::Intent,
@@ -17,8 +18,7 @@ use crate::core::{
     store::{Saved, Workspace},
 };
 use crate::shell::single_pane::ColumnMetrics;
-use sheprd_backend::{Backend as _, Role, Size, Terminal as _};
-use sheprd_core_client::CoreBackend;
+use sheprd_backend::{Size, Terminal as _};
 
 /// Why a change of a document layout yebisu cannot edit is refused.
 pub(crate) const PROTECTED: &str = "This tab's herdr-app layout can't be changed on the iPad";
@@ -43,7 +43,7 @@ pub(super) enum Done {
 
 /// What every pane command needs from the worker.
 pub(super) struct Panes<'a> {
-    pub(super) backend: &'a CoreBackend,
+    pub(super) backend: &'a Backend,
     pub(super) doc: &'a DocTabs,
     pub(super) writer: Option<&'a DocWriter>,
     pub(super) size: Size,
@@ -104,7 +104,7 @@ impl Panes<'_> {
             .copied()
             .flatten()
             .unwrap_or(self.size);
-        let terminal = self.backend.attach(&info.id, initial, Role::Active)?;
+        let terminal = self.backend.attach(&info.id, initial)?;
         *saved = next;
         active.terminals.insert(saved.active, terminal);
         active.screens.insert(saved.active, Screen::default());
@@ -153,7 +153,7 @@ impl Panes<'_> {
         if saved.ids.len() == 1 {
             return Ok(None);
         }
-        if let Err(error) = self.backend.kill(&saved.ids[index]) {
+        if let Err(error) = self.backend.kill(saved.ids[index].as_str()) {
             return Ok(Some(Done::Refused(format!(
                 "Could not close Herdr 2 pane: {error}"
             ))));
@@ -283,7 +283,7 @@ impl Panes<'_> {
 /// Close Tab: every pane's terminal ends; a pane whose kill fails stays.
 /// True when the layout changed (the caller saves it).
 pub(super) fn close_tab(
-    backend: &CoreBackend,
+    backend: &Backend,
     workspace: &mut Workspace,
     active: &mut Active,
     (id, size, column): (&str, Size, Option<ColumnMetrics>),
@@ -296,7 +296,7 @@ pub(super) fn close_tab(
     let saved = &mut workspace.tabs[index].layout;
     let count = saved.ids.len();
     let focused = saved.ids.get(saved.active).cloned();
-    saved.retain(|pane| match backend.kill(pane) {
+    saved.retain(|pane| match backend.kill(pane.as_str()) {
         Ok(()) => false,
         Err(failure) => {
             *error = Some(format!("Could not close Herdr 2 tab: {failure}"));

@@ -1,12 +1,15 @@
 use super::{
     pane_tree::{self, Layout, Node},
     store::Saved,
+    terminal::Modes,
 };
 use crate::shell::herdr2_frame::panes::{PaneRect, tree_lines};
 use crate::{
     layout::{PaneMode, herdr2_pane_mode},
-    live::Live,
+    live::{Live, TypingHint},
     shell::single_pane::ColumnMetrics,
+    terminal::InputTarget,
+    terminal_input::Destination,
 };
 use sheprd_backend::{FrameData, KeyReporting, ScrollPosition, Size, SurfaceUpdate};
 use sheprd_client::protocol::{
@@ -25,6 +28,9 @@ pub(super) struct Screen {
     pub scroll: Option<ScrollPosition>,
     /// Whether the program reads the mouse, so the wheel reaches it.
     pub mouse_reporting: bool,
+    /// The modes this very screen was drawn under; `None` before the first
+    /// paint.
+    pub modes: Option<Modes>,
 }
 impl Screen {
     pub fn apply(&mut self, update: SurfaceUpdate) {
@@ -194,6 +200,36 @@ pub(super) fn publish(
 ) -> Live {
     publish_for(screens, saved, size, (generation, revision, epoch), column)
 }
+/// Where input goes while `screens` are drawn: `terminal_input::destination`
+/// of what `publish` would compose, without composing it.
+pub(super) fn destination(
+    screens: &[Screen],
+    saved: &Saved,
+    generation: u64,
+    epoch: u64,
+) -> Option<Destination> {
+    if !connected(screens) || screens.get(saved.active)?.ended {
+        return None;
+    }
+    Some(Destination {
+        generation,
+        epoch,
+        boot: boot(generation),
+        target: InputTarget::Pane(saved.ids.get(saved.active)?.as_str().to_owned()),
+    })
+}
+
+/// The session's link, not its panes: a pane whose program ended keeps its
+/// final screen and the session stays connected (input to that pane is
+/// refused, through `focused_pane_id`).
+fn connected(screens: &[Screen]) -> bool {
+    screens.iter().any(|s| s.frame.is_some() || s.ended)
+}
+
+fn boot(generation: u64) -> String {
+    format!("core-{generation}")
+}
+
 /// `publish` for an explicit column measurement. A column too narrow for the
 /// panes draws only `saved.active`, over the whole size.
 pub(super) fn publish_for(
@@ -223,14 +259,10 @@ pub(super) fn publish_for(
         skip: false,
         hyperlink: None,
     };
-    let mut frame = FrameData {
-        width: size.cols(),
-        height: size.rows(),
-        cells: vec![blank; usize::from(size.cols()) * usize::from(size.rows())],
-        cursor: None,
-        hyperlinks: vec![],
-        graphics: vec![],
-    };
+    // Each publication composes every cell, an echo's too: only the cells no
+    // pane covers become blanks, at the end.
+    let mut cells = vec![None; usize::from(size.cols()) * usize::from(size.rows())];
+    let (mut cursor, mut hyperlinks) = (None, Vec::new());
     // One rect per pane (L8), or the whole frame for the one drawn pane.
     let rects = if single {
         vec![
@@ -248,7 +280,8 @@ pub(super) fn publish_for(
     if !single {
         for line in tree_lines(&arranged.layout.dividers, saved.active) {
             let at = usize::from(line.y) * usize::from(size.cols()) + usize::from(line.x);
-            if let Some(cell) = frame.cells.get_mut(at) {
+            if let Some(slot) = cells.get_mut(at) {
+                let cell = slot.get_or_insert_with(|| blank.clone());
                 cell.symbol = line.symbol.into();
                 cell.fg = line.fg;
             }
@@ -268,8 +301,8 @@ pub(super) fn publish_for(
         // Each terminal numbers its hyperlinks into its own table; the
         // merged frame keeps one table, so this pane's links move past the
         // ones before it (L66). A cell naming no entry links nothing.
-        let links = u32::try_from(frame.hyperlinks.len()).unwrap_or(u32::MAX);
-        frame.hyperlinks.extend(source.hyperlinks.iter().cloned());
+        let links = u32::try_from(hyperlinks.len()).unwrap_or(u32::MAX);
+        hyperlinks.extend(source.hyperlinks.iter().cloned());
         let relink = |link: Option<u32>| {
             link.filter(|&index| (index as usize) < source.hyperlinks.len())
                 .and_then(|index| index.checked_add(links))
@@ -291,9 +324,8 @@ pub(super) fn publish_for(
                 {
                     let mut cell = cell.clone();
                     cell.hyperlink = relink(cell.hyperlink);
-                    frame.cells
-                        [usize::from(y + row) * usize::from(size.cols()) + usize::from(x + col)] =
-                        cell;
+                    cells[usize::from(y + row) * usize::from(size.cols()) + usize::from(x + col)] =
+                        Some(cell);
                 }
             }
         }
@@ -304,19 +336,31 @@ pub(super) fn publish_for(
         if source.width != rect.cols {
             for row in 0..rect.rows.min(size.rows().saturating_sub(y)) {
                 let at = usize::from(y + row) * usize::from(size.cols()) + usize::from(x);
-                if let Some(cell) = frame.cells.get_mut(at) {
-                    cell.modifier |= crate::terminal_links::UNMARKED;
+                if let Some(slot) = cells.get_mut(at) {
+                    slot.get_or_insert_with(|| blank.clone()).modifier |=
+                        crate::terminal_links::UNMARKED;
                 }
             }
         }
         if index == saved.active && !screen.ended {
-            frame.cursor = source.cursor.clone().map(|mut cursor| {
+            cursor = source.cursor.clone().map(|mut cursor| {
                 cursor.x += x;
                 cursor.y += y;
                 cursor
             });
         }
     }
+    let frame = FrameData {
+        width: size.cols(),
+        height: size.rows(),
+        cells: cells
+            .into_iter()
+            .map(|cell| cell.unwrap_or_else(|| blank.clone()))
+            .collect(),
+        cursor,
+        hyperlinks,
+        graphics: vec![],
+    };
     crate::qa_ax::core::layout(screens.len(), saved.active, saved.vertical, &saved.ids);
     crate::qa_ax::core::tree(|| {
         serde_json::json!({
@@ -327,7 +371,7 @@ pub(super) fn publish_for(
             "rects": rects.iter().map(|r| [r.x, r.y, r.cols, r.rows]).collect::<Vec<_>>(),
         })
     });
-    let boot = format!("core-{generation}");
+    let boot = boot(generation);
     let id = saved
         .ids
         .get(saved.active)
@@ -420,13 +464,16 @@ pub(super) fn publish_for(
         graphics: Default::default(),
     };
     let mut live = Live::default();
-    // The session's link, not its panes: a pane whose program ended keeps
-    // its final screen and the session stays connected (input to that pane
-    // is refused above, through `focused_pane_id`).
-    live.connected = screens.iter().any(|s| s.frame.is_some() || s.ended);
+    live.connected = connected(screens);
     live.input_epoch = epoch;
     live.snapshot = Some(Arc::new(snapshot));
     live.surface = Some(Arc::new(surface));
+    let modes = screens.get(saved.active).and_then(|screen| screen.modes);
+    live.typing = TypingHint {
+        program: None,
+        bracketed_paste: modes.map(|modes| modes.bracketed_paste),
+        alternate_screen: modes.map(|modes| modes.alternate_screen),
+    };
     live.keyboard_report_all = screens
         .get(saved.active)
         .is_some_and(|s| s.keys.every_key || s.keys.releases);

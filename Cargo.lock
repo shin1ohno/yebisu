@@ -1125,7 +1125,7 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
- "windows 0.61.3",
+ "windows 0.62.2",
 ]
 
 [[package]]
@@ -2682,7 +2682,7 @@ dependencies = [
  "js-sys",
  "log",
  "wasm-bindgen",
- "windows-core 0.61.2",
+ "windows-core 0.62.2",
 ]
 
 [[package]]
@@ -6429,6 +6429,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d245f478577f809a851594d02313b640fb437e0bb33866753cff937863096954"
 
 [[package]]
+name = "unicode-linebreak"
+version = "0.1.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3b09c83c3c29d37506a3e260c08c03743a6bb66a9cd432c6934ab501a190571f"
+
+[[package]]
 name = "unicode-properties"
 version = "0.1.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7373,8 +7379,10 @@ dependencies = [
  "objc2-foundation",
  "objc2-ui-kit",
  "p256",
+ "prost",
  "raw-window-handle",
  "rodio",
+ "rustix",
  "serde_json",
  "sha2 0.11.1",
  "sheprd-backend",
@@ -7391,6 +7399,7 @@ dependencies = [
  "yebisu-et",
  "yebisu-mod-renderer",
  "yebisu-mod-wire",
+ "yebisu-predict",
 ]
 
 [[package]]
@@ -7400,6 +7409,7 @@ dependencies = [
  "blake2",
  "crypto_secretbox",
  "prost",
+ "rustix",
  "thiserror 2.0.21",
  "zeroize",
 ]
@@ -7422,6 +7432,38 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "url",
+]
+
+[[package]]
+name = "yebisu-predict"
+version = "0.1.1"
+dependencies = [
+ "sheprd-backend",
+ "sheprd-terminal",
+ "thiserror 2.0.21",
+ "unicode-linebreak",
+ "unicode-segmentation",
+ "unicode-width",
+]
+
+[[package]]
+name = "yebisu-typing-lab"
+version = "0.1.1"
+dependencies = [
+ "base64 0.23.1",
+ "regex",
+ "rustc-hash",
+ "rustix",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "sheprd-backend",
+ "sheprd-client",
+ "sheprd-core-client",
+ "sheprd-terminal",
+ "thiserror 2.0.21",
+ "unicode-width",
+ "yebisu-predict",
 ]
 
 [[package]]

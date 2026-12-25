@@ -2,8 +2,7 @@
 use super::screen::Screen;
 use crate::core_mock::Host;
 use sheprd_backend::{
-    Backend as _, ClientMouseKind, ClientMousePosition, ClientPaneInputEvent, Role, Size,
-    Terminal as _, TerminalId,
+    ClientMouseKind, ClientMousePosition, ClientPaneInputEvent, Size, Terminal as _, TerminalId,
 };
 use std::{
     process::Command,
@@ -133,7 +132,6 @@ fn exact_pty_bytes_are_retained_by_the_fork_backend() -> crate::Result<()> {
         let mut terminal = backend.attach(
             &TerminalId::new("t1")?,
             Size::new(cols as u16, height as u16)?,
-            Role::Active,
         )?;
         let mut screen = Screen::default();
         let deadline = Instant::now() + Duration::from_secs(360);

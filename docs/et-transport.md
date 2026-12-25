@@ -33,6 +33,7 @@ The modules are listed bottom up. Each module uses only the modules above it.
 | `crypto` | E1a | Per-direction XSalsa20-Poly1305 and the handshake proofs |
 | `handshake`, `backed` | E1b | Challenge handshake, sequence and catchup recovery |
 | `session`, `stream`, `keepalive`, `bootstrap` | E1c | `EtStream`, liveness, start-up over SSH |
+| `wake`, `bell` | E1c | What the stream's worker and its reader wait on |
 
 Errors are the crate root `Error` and `Result` (thiserror, R:AGENTS.md:6-7).
 No variant carries key material, a client id, a proof or decrypted bytes. On
@@ -40,8 +41,9 @@ an established connection every error is a loss: the caller drops the
 connection and either reconnects or falls back to SSH.
 
 New third-party dependencies are `prost` (hand-derived messages, no build
-script and no protoc) and `crypto_secretbox` (owner decision D8). `blake2` and
-`zeroize` were already in Cargo.lock.
+script and no protoc) and `crypto_secretbox` (owner decision D8). `blake2`,
+`zeroize` and `rustix` (poll(2) without unsafe code) were already in
+Cargo.lock.
 
 ## Wire facts the crate relies on
 
@@ -109,10 +111,11 @@ script and no protoc) and `crypto_secretbox` (owner decision D8). `blake2` and
 
 - `EtStream` meets the requirements of `Core::over`
   (F:sheprd-core-client/src/connection.rs:138-147).
-- A read returns `TimedOut` about every 10 ms, also while disconnected. Core
+- A read without output returns `TimedOut`, also while disconnected. Core
   treats that kind as waiting (F:sheprd-core-client/src/connection.rs:378-383).
   A read returns EOF only when the session has ended and its output has been
-  read.
+  read. When it returns `TimedOut` was amended on 2026-12-24 ("When a read
+  returns" below). W0 had frozen it at about every 10 ms.
 - A write goes into a bounded resend buffer: 256 KiB of input not yet sealed
   (`session::INPUT_LIMIT`), then the backup. When the buffer is full, the write
   waits at most 5 s and then returns `TimedOut`
@@ -125,6 +128,51 @@ script and no protoc) and `crypto_secretbox` (owner decision D8). `blake2` and
   stream. It goes to a separate 64 KiB buffer that drops its oldest bytes, and
   is used only for the detail of a loss reason.
 - Errors are the crate root thiserror `Error` and `Result`.
+
+### When a read returns (amended 2026-12-24)
+
+W0 took over the 10 ms that `Core::over` asks for
+(F:sheprd-core-client/src/connection.rs:142-143). Core has one thread for both
+directions, which writes what is queued only between two reads, so a key
+waited for the end of a read there, and then for the end of another one in the
+worker of this crate, which read its socket the same way. On localhost that
+was 13 ms on average and 22 ms at the 95th percentile, before the network. The
+owner's typing-latency brief of 2026-12-24 asks for a path that does not look
+for work at fixed intervals. The 10 ms were only ever there to end the read,
+and this crate owns that read, so it now ends when there is a reason:
+
+- **At once** after `EtHandle::nudge()`, after a write, and after a dial that
+  failed.
+  - A nudge is sticky. One that comes between Core's last look at its queue
+    and the read returns that read. Nudges count once until a read returns.
+    Queue first, then nudge.
+  - The read after a write returns because Core writes at most 64 queued
+    frames before it reads (F:sheprd-core-client/src/connection.rs:47-48), and
+    one nudge may stand for more.
+  - The read after a failed dial returns because the app's stream sees a
+    refusal only between two reads (Y:et/transport.rs, `Carrying`).
+- **After `Timing::poll`, still 10 ms**, while the caller has never nudged, or
+  while a guard of `EtHandle::lively()` lives. `Core::call` queues its request
+  and waits for the answer inside one function, so its caller cannot nudge in
+  between and holds a guard instead. Guards count. yebisu drops it when the
+  request's frame is out (Y:core/stream.rs, `Calls`), so that the wait for the
+  answer, a round trip, is a sleep.
+- **After `Timing::idle`**, 1 s here and 2 s in yebisu (Y:et/client.rs), in
+  every other case. Whatever is queued without a nudge or a guard waits up to
+  that long.
+
+A caller that nudges therefore nudges after everything Core's thread is to
+act on, which the app's seam lists (Y:et/seam.rs, `Link::nudge`). A caller
+that never does gets the contract of W0.
+
+The worker has no interval of its own any more. It waits in poll(2) for its
+socket, for the session's next deadline (`Session::next_deadline`: handshake,
+keep-alive or probe) or the next dial, and for a pipe that a write, a
+`check_now()`, a `kill()`, the drop of the stream and a read that makes room
+in a full output ring. While the output is full, the socket is not part of
+that wait, because poll(2) reports a closed peer whatever it is asked for. No
+clock, bound or error changed. An idle stream wakes its two threads 1.4 times
+a second together, where it was about 220 times.
 
 ### Liveness
 
@@ -471,6 +519,15 @@ expect.
   `wire.rs`, `proto.rs`, `crypto.rs`, `handshake.rs`, `backed.rs`,
   `keepalive.rs`, `session.rs`, `stream.rs` and `bootstrap.rs`. They run under
   `just test` (`cargo test --workspace`).
+- Five more hold the event-driven stream to its contract. `deadlines.rs` looks
+  at a session only at its own deadlines, in simulated time, also through
+  random cuts, silences and stalled readers. `nudge.rs` checks when a read
+  returns. `latency.rs` measures key to socket and socket to read
+  (`--nocapture` prints them) and fails on a median that a poll would give.
+  `idle.rs` counts both threads' wakeups in Linux's /proc. `cuts.rs` types
+  over localhost for 12 s while the link is cut, torn in mid-packet or silent,
+  and compares both directions byte for byte. `YEBISU_ET_CUTS_SECONDS` runs it
+  longer and `YEBISU_ET_CUTS_SEED` with other decisions.
 - `tests/support/fake_server.rs` is a fake etserver: the server side of the
   handshake, recovery and session, with hostile answers on demand. Its proofs
   are built from CryptoHandler.cpp's message layout, apart from the crate's

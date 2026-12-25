@@ -52,8 +52,43 @@ pub(crate) trait Watch: Send + Sync {
     fn may_reconnect(&self) -> bool;
 }
 
+/// Keeps a session's reads short until it is dropped ([`Link::lively`]).
+#[must_use = "the session is lively only while this lives"]
+pub(crate) struct Lively {
+    _guard: Option<Box<dyn Send + Sync>>,
+}
+
+impl Lively {
+    /// `guard` ends what it holds when it is dropped.
+    pub(crate) fn new(guard: impl Send + Sync + 'static) -> Self {
+        Self {
+            _guard: Some(Box::new(guard)),
+        }
+    }
+}
+
 /// The control of a running session.
 pub(crate) trait Link: Send + Sync {
+    /// Returns the core's current read of the stream, or its next one, at
+    /// once, so that the core's thread writes what was just queued for it.
+    /// Never waits, so the UI thread may call it. Queue first, then nudge,
+    /// after everything the core's thread is to act on:
+    ///
+    /// - input, a resize, a focus change and a detach of an `Attachment`;
+    /// - a read of an `Attachment` or a `Subscription` that took bytes, since
+    ///   it queues their credit, without which output stops at 256 KiB;
+    /// - `Core::disconnect` and the drop of a `Core`, which only set a flag.
+    ///
+    /// Until the first nudge the core's reads return every 10 ms; from then
+    /// on whatever is not nudged waits up to 2 s (`client.rs`, `IDLE`). The
+    /// default does nothing: a fake has no read to return.
+    fn nudge(&self) {}
+    /// Until the guard is dropped, the core's reads return every 10 ms: for
+    /// a call that queues its request and waits for the answer inside
+    /// `Core` (`Core::call`), so that its caller cannot nudge in between.
+    fn lively(&self) -> Lively {
+        Lively { _guard: None }
+    }
     /// Sends one KEEP_ALIVE and reports whether an authenticated answer came
     /// within 3 s (C-ET liveness). Blocks: called on a worker only.
     fn check_now(&self) -> bool;

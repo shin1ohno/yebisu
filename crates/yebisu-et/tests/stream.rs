@@ -4,22 +4,18 @@
 
 #[path = "support/fake_server.rs"]
 mod fake_server;
+#[path = "support/streams.rs"]
+mod streams;
 
 use std::io::{ErrorKind, Read, Write};
-use std::net::TcpStream;
 use std::sync::atomic::Ordering;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use fake_server::{CLIENT_ID, FakeServer, PASSKEY, Served, serve};
-use yebisu_et::proto::InitialPayload;
-use yebisu_et::secret::{ClientId, Passkey};
-use yebisu_et::session::{INPUT_LIMIT, Session, Status, Timing};
-use yebisu_et::stream::{self, Dial, EtHandle, EtStream};
-
-type TestResult = Result<(), Box<dyn std::error::Error>>;
-
-const LIMIT: Duration = Duration::from_secs(10);
+use fake_server::{FakeServer, Served, serve};
+use streams::{LIMIT, TestResult, eventually, open as open_with, overfill};
+use yebisu_et::session::{INPUT_LIMIT, Status, Timing};
+use yebisu_et::stream::{EtHandle, EtStream};
 
 fn timing() -> Timing {
     Timing {
@@ -29,34 +25,12 @@ fn timing() -> Timing {
         retry: Duration::from_millis(50),
         write_wait: Duration::from_millis(300),
         poll: Duration::from_millis(10),
+        idle: Duration::from_secs(1),
     }
 }
 
 fn open(served: &Served) -> Result<(EtStream, EtHandle), Box<dyn std::error::Error>> {
-    let session = Session::new(
-        ClientId::from_ascii(CLIENT_ID)?,
-        Passkey::from_ascii(PASSKEY)?,
-        InitialPayload::pipe("hc connect".to_owned(), 3600),
-        timing(),
-    )?;
-    let address = served.address;
-    let dial: Dial = Box::new(move || TcpStream::connect(address));
-    let (stream, handle) = stream::spawn(session, dial, timing())?;
-    if !eventually(|| handle.status() == Status::Connected) {
-        return Err("the stream never connected".into());
-    }
-    Ok((stream, handle))
-}
-
-fn eventually(condition: impl Fn() -> bool) -> bool {
-    let deadline = Instant::now() + LIMIT;
-    while Instant::now() < deadline {
-        if condition() {
-            return true;
-        }
-        thread::sleep(Duration::from_millis(5));
-    }
-    condition()
+    open_with(served, timing())
 }
 
 /// Reads until `length` bytes or EOF, through the `TimedOut` reads.
@@ -186,6 +160,67 @@ fn a_write_waits_then_fails_while_the_link_is_stalled() -> TestResult {
     served.control.stall.store(false, Ordering::SeqCst);
     assert!(eventually(|| handle.status() == Status::Connected));
     assert!(eventually(|| input_of(&served).len() == INPUT_LIMIT));
+    Ok(())
+}
+
+/// Production clocks: nothing here may wait for a keep-alive.
+fn calm() -> Timing {
+    Timing::default()
+}
+
+/// While the output is full the worker leaves the socket alone. The read
+/// that makes room again must tell it, or the rest waits for a keep-alive.
+#[test]
+fn a_full_output_flows_on_once_it_is_read() -> TestResult {
+    let served = serve(FakeServer::new()?)?;
+    let (mut stream, handle) = open_with(&served, calm())?;
+    let total = overfill(&served, &handle)?;
+    let start = Instant::now();
+    assert_eq!(read_exactly(&mut stream, total)?.len(), total);
+    assert!(start.elapsed() < Duration::from_secs(2));
+    assert_eq!(handle.losses(), 0);
+    Ok(())
+}
+
+/// The socket closes while the output is full: that is only noticed once the
+/// output is read, and then nothing is lost.
+#[test]
+fn a_full_output_hides_a_closed_socket() -> TestResult {
+    let served = serve(FakeServer::new()?)?;
+    let (mut stream, handle) = open_with(&served, calm())?;
+    let total = overfill(&served, &handle)?;
+    served.control.cut.store(true, Ordering::SeqCst);
+    thread::sleep(Duration::from_millis(300));
+    assert_eq!(handle.losses(), 0);
+    assert_eq!(read_exactly(&mut stream, total)?.len(), total);
+    assert!(eventually(|| handle.losses() == 1));
+    assert!(eventually(|| handle.status() == Status::Connected));
+    Ok(())
+}
+
+/// Neither waits for the worker's next deadline.
+#[test]
+fn a_check_and_a_kill_are_sent_at_once() -> TestResult {
+    let served = serve(FakeServer::new()?)?;
+    let (_stream, handle) = open_with(&served, calm())?;
+    let start = Instant::now();
+    assert!(handle.check_now());
+    assert!(handle.kill());
+    assert!(start.elapsed() < Duration::from_secs(1));
+    Ok(())
+}
+
+#[test]
+fn a_dropped_stream_closes_its_socket_at_once() -> TestResult {
+    let served = serve(FakeServer::new()?)?;
+    let (stream, handle) = open_with(&served, calm())?;
+    let start = Instant::now();
+    drop(stream);
+    assert!(eventually(|| served
+        .lock()
+        .is_ok_and(|fake| !fake.connected())));
+    assert!(start.elapsed() < Duration::from_secs(1));
+    assert_eq!(handle.status(), Status::Ended);
     Ok(())
 }
 

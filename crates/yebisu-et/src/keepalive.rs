@@ -71,9 +71,10 @@ impl KeepAlive {
         self.waiting || self.probe.is_some()
     }
 
-    /// When the clock next needs attention.
+    /// When the clock next needs attention: at its own deadline, or when an
+    /// extra probe counts as unanswered, whichever comes first.
     pub fn deadline(&self) -> Option<Instant> {
-        self.deadline
+        self.deadline.into_iter().chain(self.probe).min()
     }
 
     /// An authenticated packet arrived: the link is alive

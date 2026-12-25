@@ -278,7 +278,7 @@ fn scroll_input_to_selection(cx: &mut VisualTestContext) {
         .unwrap_or_else(|| panic!("missing Input scroll anchor"));
     cx.simulate_event(ScrollEvent {
         position: anchor.center(),
-        delta: ScrollDelta::Pixels(point(px(0.), px(-230.))),
+        delta: ScrollDelta::Pixels(point(px(0.), px(-340.))),
         ..ScrollEvent::default()
     });
     cx.run_until_parked();
@@ -326,7 +326,7 @@ fn p11_sheet_smaller_keyboard_toggles_and_retry_press_their_own_fields(cx: &mut 
     ] {
         press(cx, page);
         for &choice in rows {
-            if choice == choices::Choice::StartSelection {
+            if choice == choices::Choice::TypingAtOnce {
                 scroll_input_to_selection(cx);
             }
             let before = view.read_with(cx, |this, _| this.settings_values());

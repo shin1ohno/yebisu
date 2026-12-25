@@ -1,0 +1,4 @@
+" No syntax colors and no bracket marks: vim's own scripts for them take
+" seconds at the start and a tenth of one per key on this emulated processor.
+set nocompatible encoding=utf-8 ttimeout ttimeoutlen=50 nomodeline
+set ruler showcmd backspace=indent,eol,start noswapfile viminfo= mouse=

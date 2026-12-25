@@ -217,6 +217,11 @@ impl Coordinator {
         }
         Ok(())
     }
+    /// Whether a revocation waits for `poll` to submit it again: its worker
+    /// did not start or refused it, and nothing raises when it would now.
+    pub(super) fn revocation_waits(&self) -> bool {
+        self.flight.is_none() && self.pending_revoke.is_some()
+    }
     pub(super) fn poll(&mut self) -> Result<()> {
         let Some(worker) = self.worker.as_ref() else {
             return self.kick();

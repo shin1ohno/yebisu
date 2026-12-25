@@ -1,0 +1,15 @@
+#!/usr/bin/env python3
+import os, sys, termios, tty
+old = termios.tcgetattr(0); tty.setraw(0)
+def line(show):
+    os.write(1, b"ask> "); n = 0
+    while (c := os.read(0, 1)) not in b"\r\n\x03":
+        if c == b"\x7f":
+            if n: n -= 1; show and os.write(1, b"\b \b")
+        else: n += 1; show and os.write(1, c)
+    os.write(1, b"\r\n"); return n
+try:
+    for i in range(int(sys.argv[1])): line(True)
+    n = line(False)
+finally: termios.tcsetattr(0, termios.TCSADRAIN, old)
+print(n, "characters")

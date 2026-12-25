@@ -793,7 +793,7 @@ fn every_intent_passes_the_check_on_every_fixture() -> Outcome {
 
 // The mock core: herdr-core's document semantics through the real client.
 
-fn connect(host: &Host) -> Result<sheprd_core_client::CoreBackend, Box<dyn std::error::Error>> {
+fn connect(host: &Host) -> Result<crate::core::Backend, Box<dyn std::error::Error>> {
     Ok(host.recorded(false)?.0)
 }
 
@@ -806,7 +806,7 @@ fn refused_kind(error: CoreError) -> Option<String> {
 
 /// Notices until one matches, or none within the bound.
 fn notice(
-    subscription: &mut sheprd_core_client::Subscription,
+    subscription: &mut crate::core::backend::Subscription,
     within: Duration,
     want: impl Fn(&Notice) -> bool,
 ) -> Result<Option<Notice>, Box<dyn std::error::Error>> {
@@ -826,7 +826,7 @@ fn notice(
 #[test]
 fn mock_unwritten_document_is_null_at_version_zero() -> Outcome {
     let host = Host::default();
-    let doc = connect(&host)?.core().doc_get(NAME)?;
+    let doc = connect(&host)?.doc_get(NAME)?;
     assert_eq!((doc.value, doc.version), (Value::Null, 0));
     Ok(())
 }
@@ -836,8 +836,8 @@ fn mock_doc_set_checks_the_version() -> Outcome {
     let host = Host::default();
     let backend = connect(&host)?;
     let first = json!({"spaces": []});
-    assert_eq!(backend.core().doc_set(NAME, &first, 0)?, 1);
-    let stale = backend.core().doc_set(NAME, &json!({"x": 1}), 0);
+    assert_eq!(backend.doc_set(NAME, &first, 0)?, 1);
+    let stale = backend.doc_set(NAME, &json!({"x": 1}), 0);
     assert_eq!(
         stale.map_err(refused_kind).err(),
         Some(Some("conflict".into()))
@@ -852,7 +852,7 @@ fn mock_refuses_more_than_one_mib() -> Outcome {
     let host = Host::default();
     let backend = connect(&host)?;
     let large = json!({"x": "x".repeat(MAX_BYTES)});
-    let refused = backend.core().doc_set(NAME, &large, 0);
+    let refused = backend.doc_set(NAME, &large, 0);
     assert_eq!(
         refused.map_err(refused_kind).err(),
         Some(Some("invalid_params".into()))
@@ -867,9 +867,9 @@ fn mock_round_trip_is_byte_identical_for_every_fixture() -> Outcome {
         let host = Host::default();
         let version = host.doc().set_silent(original.clone());
         let backend = connect(&host)?;
-        let read = backend.core().doc_get(NAME)?;
+        let read = backend.doc_get(NAME)?;
         assert_eq!(read.version, version, "{name}");
-        backend.core().doc_set(NAME, &read.value, read.version)?;
+        backend.doc_set(NAME, &read.value, read.version)?;
         let (stored, _) = host.doc().doc();
         assert_eq!(
             serde_json::to_vec(&stored)?,
@@ -885,7 +885,7 @@ fn mock_events_follow_writes() -> Outcome {
     let host = Host::default();
     // Dropping a connection ends its streams, so the reader is kept.
     let reader = connect(&host)?;
-    let mut events = reader.core().subscribe()?;
+    let mut events = reader.subscribe()?;
     let writer = connect(&host)?;
     let bound = Duration::from_secs(5);
     let doc = |version: u64| {
@@ -894,7 +894,7 @@ fn mock_events_follow_writes() -> Outcome {
                 if name == NAME && *v == version)
         }
     };
-    writer.core().doc_set(NAME, &json!({"spaces": []}), 0)?;
+    writer.doc_set(NAME, &json!({"spaces": []}), 0)?;
     assert!(notice(&mut events, bound, doc(1))?.is_some());
     host.doc().set_external(json!({"spaces": [{"id": "spx"}]}));
     assert!(notice(&mut events, bound, doc(2))?.is_some());
@@ -907,7 +907,7 @@ fn mock_events_follow_writes() -> Outcome {
     host.doc().missed();
     let missed = notice(&mut events, bound, |n| matches!(n, Notice::Missed { .. }))?;
     assert!(missed.is_some());
-    assert_eq!(writer.core().doc_get(NAME)?.version, 3);
+    assert_eq!(writer.doc_get(NAME)?.version, 3);
     Ok(())
 }
 
@@ -918,17 +918,17 @@ fn mock_conflict_next_is_another_app_writing_first() -> Outcome {
     host.doc().conflict_next(1);
     let backend = connect(&host)?;
     let mine = json!({"spaces": [{"id": "spa"}]});
-    let refused = backend.core().doc_set(NAME, &mine, 1);
+    let refused = backend.doc_set(NAME, &mine, 1);
     assert_eq!(
         refused.map_err(refused_kind).err(),
         Some(Some("conflict".into()))
     );
-    let latest = backend.core().doc_get(NAME)?;
+    let latest = backend.doc_get(NAME)?;
     assert_eq!(
         (latest.value.clone(), latest.version),
         (json!({"spaces": [], "external": 1}), 2)
     );
-    assert_eq!(backend.core().doc_set(NAME, &mine, latest.version)?, 3);
+    assert_eq!(backend.doc_set(NAME, &mine, latest.version)?, 3);
     assert_eq!(host.doc().sets().len(), 2);
     Ok(())
 }
@@ -942,7 +942,7 @@ fn mock_run_records_labels() -> Outcome {
         ("herdr.tab", "tba"),
         ("herdr.seen", "0"),
     ]);
-    let terminal = backend.core().run(&Run {
+    let terminal = backend.run(&Run {
         keep: true,
         labels: labels.clone(),
         ..Run::default()
@@ -952,7 +952,7 @@ fn mock_run_records_labels() -> Outcome {
         .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
         .collect();
     assert_eq!(terminal.labels, want);
-    let listed = backend.core().list(true)?;
+    let listed = backend.list(true)?;
     let found = listed
         .terminals
         .iter()

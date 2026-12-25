@@ -1,14 +1,13 @@
 //! Existing tab commands kept separate from the worker loop.
 use super::{Active, DocTabs, ListedTerminal, Workspace, label, new_tab, spawn_tab};
-use crate::core::{Observations, SessionInfo, TabInfo, sort_sessions, store};
+use crate::core::{Backend, Observations, SessionInfo, TabInfo, sort_sessions, store};
 use crate::shell::single_pane::ColumnMetrics;
 use sheprd_backend::Size;
-use sheprd_core_client::CoreBackend;
 use sheprd_core_client::wire::TerminalState;
 use std::path::Path;
 
 pub(super) fn create(
-    backend: &CoreBackend,
+    backend: &Backend,
     workspace: &mut Workspace,
     size: Size,
     column: Option<ColumnMetrics>,
@@ -19,7 +18,7 @@ pub(super) fn create(
 }
 
 pub(super) fn select(
-    backend: &CoreBackend,
+    backend: &Backend,
     workspace: &mut Workspace,
     doc: &mut DocTabs,
     id: &str,
@@ -38,7 +37,7 @@ pub(super) fn select(
 }
 
 pub(super) fn focus_address(
-    backend: &CoreBackend,
+    backend: &Backend,
     workspace: &mut Workspace,
     doc: &mut DocTabs,
     active: &mut Active,
@@ -57,7 +56,7 @@ pub(super) fn focus_address(
             active.focus(saved, pane)?;
         }
     } else {
-        let available = backend.core().list(false)?.terminals;
+        let available = backend.list(false)?.terminals;
         if !focus_existing_or_create(workspace, address, &available) {
             return Ok(false);
         }

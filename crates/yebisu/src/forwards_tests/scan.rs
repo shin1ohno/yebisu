@@ -86,3 +86,13 @@ fn a_failed_scan_keeps_the_chips() {
     thread::sleep(Duration::from_millis(200));
     assert_eq!(scanner.take(), None);
 }
+
+#[test]
+fn a_scan_raises_once_its_answer_is_there() {
+    let wake = crate::wake::tests::installed();
+    let run: scan::Run = Arc::new(|_, _| Ok(b"L 127.0.0.1:3000\n".to_vec()));
+    let scanner = Scanner::start(HOST.into(), run);
+    crate::wake::tests::wait_raised(&wake);
+    let taken = scanner.as_ref().and_then(Scanner::take);
+    assert_eq!(taken, Some(Some(vec![3000])));
+}

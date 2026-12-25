@@ -20,7 +20,7 @@ pub(crate) struct TerminalView {
     pub core: Option<crate::core::Session>,
     pub core_mode: bool,
     #[cfg(test)]
-    pub core_test_backend: Option<sheprd_core_client::CoreBackend>,
+    pub core_test_backend: Option<crate::core::Backend>,
     #[cfg(test)]
     pub test_client: Option<sheprd_client::Client>,
     pub reconnect: crate::reconnect::Reconnect,
@@ -38,6 +38,8 @@ pub(crate) struct TerminalView {
     pub(crate) retained: Option<retained::RetainedFrame>,
     pub input: crate::terminal_input::TerminalInput,
     pub geometry: crate::input_geometry::InputGeometry,
+    /// What was typed and not confirmed yet, drawn over `live` only.
+    pub(crate) predict: crate::predict::Predictor,
     pub(crate) canvas_bounds: Option<gpui::Bounds<gpui::Pixels>>,
     pub show_options: bool,
     pub needs_focus: bool,
@@ -62,6 +64,8 @@ pub(crate) struct TerminalView {
     pub(crate) listed: crate::shell::herdr2_frame::sidebar::Listed,
     /// Attempts to dial this Herdr 2 view again since its link ended.
     pub(crate) redial: crate::core_redial::Redial,
+    /// The link was over at the last poll (`note_ended_link`).
+    pub(crate) link_over: bool,
     /// Opened by `launch_restore/auto_connect.rs`, not by the user, until the
     /// user selects it: it is dialed only while its server answers and is
     /// not written to the launch record.
@@ -98,6 +102,17 @@ impl TerminalView {
                 Err(e) => self.live.status = e.to_string(),
             }
         }
+    }
+    /// Whether the link ended since the last call. Its thread says so only
+    /// after it left the reason in the mailbox, and that reason may be drawn
+    /// by then, as a link still connecting (shell/frame.rs).
+    pub(crate) fn note_ended_link(&mut self) -> bool {
+        let over = match &self.core {
+            Some(core) => core.finished(),
+            None => self.link.drained.load(std::sync::atomic::Ordering::Acquire),
+        };
+        let before = std::mem::replace(&mut self.link_over, over);
+        over && !before
     }
     pub(crate) fn restore_stop_reason(&mut self) {
         self.live.version_mismatch = self.link.stop_reason.clone();
@@ -267,6 +282,9 @@ impl Smoke {
         for host in pending {
             self.start_herdr1_connection(host, cx);
         }
+        if self.terminal.note_ended_link() {
+            cx.notify();
+        }
         self.poll_hidden(cx);
         self.poll_removed_space(cx);
         self.poll_core_redial(cx);
@@ -308,6 +326,13 @@ impl Smoke {
             cx.notify();
         }
     }
+    /// When `poll_terminal` has something to do that nothing raises.
+    pub(crate) fn terminal_deadline(&self) -> Option<std::time::Instant> {
+        self.link_resolve_deadline()
+            .into_iter()
+            .chain(self.core_redial_deadline())
+            .min()
+    }
     pub(crate) fn terminal_paint_callback(
         &self,
         cx: &Context<Self>,
@@ -328,9 +353,12 @@ impl Smoke {
                     let face = font(this.terminal.font.family.clone());
                     let search_highlights = this.find_highlights();
                     let search_highlight_count = search_highlights.len();
-                    let search_receipt = this.find.as_ref().map(|bar|serde_json::json!({"query":bar.search.query,"state":format!("{:?}",bar.search.state),"result_revision":bar.search.result.as_ref().map(|r|r.content_revision),"current":bar.search.result.as_ref().and_then(|r|r.current),"pane":bar.search.scope.pane}));
+                    // The receipts are for QA; a frame a key waits for builds none.
+                    let observed = this.observation.enabled();
+                    let search_receipt = this.find.as_ref().filter(|_|observed).map(|bar|serde_json::json!({"query":bar.search.query,"state":format!("{:?}",bar.search.state),"result_revision":bar.search.result.as_ref().map(|r|r.content_revision),"current":bar.search.result.as_ref().and_then(|r|r.current),"pane":bar.search.scope.pane}));
                     // #139: GPUI can report the caret only when bounds_for_range answers.
                     let owns_text = !this.settings_modal && this.terminal_owns_text_input();
+                    let (predict_blocked, now) = (this.prediction_blocked(), this.typing.now());
                     let terminal = &mut this.terminal;
                     terminal.painter.set_appearance(font_size,line_height,Theme::from_palette(this.local_theme));
                     let cell_width = terminal.painter.cell_width(&face,window,cx);
@@ -363,11 +391,13 @@ impl Smoke {
                         }
                     }
                     terminal.input.sync(&terminal.live, generation, terminal.size);
+                    terminal.sync_prediction(predict_blocked, now);
+                    let drawn = terminal.drawn_surface();
                     // A move while bounds_for_range cannot answer is not recorded, so
                     // the next frame that can answer reports it.
                     let moved = owns_text
                         && terminal.input.destination.is_some()
-                        && terminal.input_indicator.moved(terminal.geometry.cursor(terminal.live.surface.as_deref()));
+                        && terminal.input_indicator.moved(terminal.geometry.cursor(drawn.as_deref()));
                     #[cfg(all(target_os = "ios", target_abi = "sim"))]
                     input_mode_qa::report(terminal, &face, window);
                     if let Some((snapshot, surface)) = shown.as_ref() {
@@ -375,15 +405,19 @@ impl Smoke {
                             .map(|selection| selection.surface_highlights(surface))
                             .unwrap_or_default();
                         highlights.extend(search_highlights);
+                        highlights.extend(terminal.predict.marks(now));
                         let chip = this.shell.rename.chip(&snapshot.boot_id);
-                        terminal.paint_surface((snapshot, surface), &panes, &highlights, &face, &chip, window, cx);
+                        terminal.paint_surface((snapshot, drawn.as_ref().unwrap_or(surface)), &panes, &highlights, &face, &chip, window, cx);
                         terminal.paint_link_hover(surface, &panes, window);
-                        this.observation.record(serde_json::json!({"kind":"terminal","p13_search":search_receipt,"p13_highlights":search_highlight_count,"settings_modal":this.settings_modal,"theme":this.local_theme.key(),"image_assets":terminal.live.surface_images.len(),"image_placements":surface.graphics.placements.len(),"host":terminal.reconnect.target,"pane":snapshot.focused_pane_id,"tab":snapshot.focused_tab_id,"tab_count":snapshot.tabs.iter().filter(|t|Some(&t.workspace_id)==snapshot.focused_workspace_id.as_ref()).count(),"pane_count":snapshot.panes.iter().filter(|p|Some(&p.tab_id)==snapshot.focused_tab_id.as_ref()).count(),"surface_marker":surface.frame.cells.first().map(|c|c.symbol.as_str()),"input_pane":terminal.input.destination.as_ref().and_then(|d|match &d.target { crate::terminal::InputTarget::Pane(id)=>Some(id), _=>None }),"generation":generation,"select_mode":this.handoff.select_mode,"selection_blocks_input":this.handoff.blocks_input(),"text_input_paused":terminal.input.requires_gesture(),"input_ready":terminal.input.ready,"boot":snapshot.boot_id,"projection":snapshot.revision,"surface":surface.surface_revision,"cols":surface.frame.width,"rows":surface.frame.height,"compact":compact,"cell_size":[options.cell_width_px,options.cell_height_px],"font_size":font_size,"line_height":line_height,"font_family":terminal.font.family,"marked":terminal.input.composition.text,"selected":[terminal.input.composition.selected.start,terminal.input.composition.selected.end],"viewport":[f32::from(bounds.size.width),f32::from(bounds.size.height)]}));
+                        if observed {
+                            this.observation.record(serde_json::json!({"kind":"terminal","p13_search":search_receipt,"p13_highlights":search_highlight_count,"settings_modal":this.settings_modal,"theme":this.local_theme.key(),"image_assets":terminal.live.surface_images.len(),"image_placements":surface.graphics.placements.len(),"host":terminal.reconnect.target,"pane":snapshot.focused_pane_id,"tab":snapshot.focused_tab_id,"tab_count":snapshot.tabs.iter().filter(|t|Some(&t.workspace_id)==snapshot.focused_workspace_id.as_ref()).count(),"pane_count":snapshot.panes.iter().filter(|p|Some(&p.tab_id)==snapshot.focused_tab_id.as_ref()).count(),"surface_marker":surface.frame.cells.first().map(|c|c.symbol.as_str()),"input_pane":terminal.input.destination.as_ref().and_then(|d|match &d.target { crate::terminal::InputTarget::Pane(id)=>Some(id), _=>None }),"generation":generation,"select_mode":this.handoff.select_mode,"selection_blocks_input":this.handoff.blocks_input(),"text_input_paused":terminal.input.requires_gesture(),"input_ready":terminal.input.ready,"boot":snapshot.boot_id,"projection":snapshot.revision,"surface":surface.surface_revision,"cols":surface.frame.width,"rows":surface.frame.height,"compact":compact,"cell_size":[options.cell_width_px,options.cell_height_px],"font_size":font_size,"line_height":line_height,"font_family":terminal.font.family,"marked":terminal.input.composition.text,"selected":[terminal.input.composition.selected.start,terminal.input.composition.selected.end],"viewport":[f32::from(bounds.size.width),f32::from(bounds.size.height)]}));
+                        }
                         #[cfg(all(target_os = "ios", target_abi = "sim"))]
                         this.sh1_152_advance_e1_text(window, cx);
                     } else if let Some(frame) = retained.as_ref() {
                         terminal.paint_retained(frame, &face, bounds, window, cx);
                     }
+                    this.prediction_painted(cx);
                     (true, moved)
                 });
             if !current {

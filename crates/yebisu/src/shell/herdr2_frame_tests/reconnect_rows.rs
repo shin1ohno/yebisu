@@ -14,7 +14,7 @@ use std::{
 
 const HOST: &str = "private-core";
 
-fn backend() -> sheprd_core_client::CoreBackend {
+fn backend() -> crate::core::Backend {
     crate::core_mock::recorded(false)
         .unwrap_or_else(|e| panic!("peer: {e}"))
         .0

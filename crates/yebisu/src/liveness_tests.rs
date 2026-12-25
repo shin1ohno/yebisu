@@ -6,6 +6,7 @@
 //! link is kept. Review B1: a hidden view auto-connect opened is dialed
 //! again too, once its server answers; NC: `SilentSessionKept`.
 use super::TICK;
+use crate::core::Backend;
 use crate::{
     app::Smoke,
     core::liveness::DEADLINE,
@@ -15,7 +16,6 @@ use crate::{
     terminal_view::TerminalView,
 };
 use gpui::{AppLifecyclePhase, Entity, TestAppContext};
-use sheprd_core_client::CoreBackend;
 use std::{
     collections::BTreeSet,
     sync::{Arc, atomic::Ordering},
@@ -27,7 +27,7 @@ type Row = Result<(), String>;
 const HOST: &str = "liveness-core";
 const HIDDEN: &str = "liveness-hidden";
 
-fn backend() -> Result<CoreBackend, String> {
+fn backend() -> Result<Backend, String> {
     core_mock::recorded(false)
         .map(|(backend, _)| backend)
         .map_err(|e| format!("peer: {e}"))
@@ -63,7 +63,7 @@ fn connected(
     view: &Entity<Smoke>,
     cx: &mut TestAppContext,
     control: Control,
-) -> Result<CoreBackend, String> {
+) -> Result<Backend, String> {
     let (core, _) =
         core_mock::controlled(Probe::default(), control).map_err(|e| format!("peer: {e}"))?;
     let dialed = core.clone();
@@ -112,11 +112,11 @@ fn pass_the_deadline(cx: &mut TestAppContext) {
 /// Stops `core`'s reader at its next read, which a request of its own
 /// wakes: the core is not lost, it only stops answering. That request is
 /// answered once the reader resumes.
-fn stop_reader(core: &CoreBackend, control: &Control) -> Row {
+fn stop_reader(core: &Backend, control: &Control) -> Row {
     control.read.arm();
     let asker = core.clone();
     std::thread::spawn(move || {
-        let _ = asker.core().list(false);
+        let _ = asker.list(false);
     });
     let stopped = Instant::now() + Duration::from_secs(5);
     while !control.read.reached.load(Ordering::Acquire) {
@@ -135,7 +135,7 @@ fn silent_link(cx: &mut TestAppContext) -> Row {
     let core = connected(&view, cx, control.clone())?;
     stop_reader(&core, &control)?;
     let row = (|| {
-        if core.core().is_lost() {
+        if core.is_lost() {
             return Err("the stopped core already counts as lost".to_owned());
         }
         let before = leave_and_return(&view, cx)?;
@@ -212,7 +212,7 @@ fn hidden_connected(
     view: &Entity<Smoke>,
     cx: &mut TestAppContext,
     control: Control,
-) -> Result<CoreBackend, String> {
+) -> Result<Backend, String> {
     let (core, _) =
         core_mock::controlled(Probe::default(), control).map_err(|e| format!("peer: {e}"))?;
     let dialed = core.clone();
@@ -246,7 +246,7 @@ fn silent_hidden_link(cx: &mut TestAppContext) -> Row {
     let core = hidden_connected(&view, cx, control.clone())?;
     stop_reader(&core, &control)?;
     let row = (|| {
-        if core.core().is_lost() {
+        if core.is_lost() {
             return Err("the stopped core already counts as lost".to_owned());
         }
         let next = backend()?;

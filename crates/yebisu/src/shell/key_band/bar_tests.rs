@@ -173,7 +173,9 @@ fn the_bars_command_latch_runs_the_shortcut_a_hardware_chord_runs(cx: &mut TestA
             app.controlled_text_retirement();
         }
     });
-    cx.run_until_parked();
+    // The draw after the close asks the peer's thread for the size again, so
+    // the terminal is ready once that answer is in, not once GPUI is idle.
+    wait_for_terminal(&view, cx);
     cx.update(|window, cx| {
         view.read_with(cx, |app, _| {
             assert!(

@@ -246,6 +246,14 @@ fn release(gate: &Gate) {
     }
 }
 
+/// The peer answered the size of the drawn window. Until then a Paste is
+/// refused: the frame on the screen is not the one it would go to.
+fn answered(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
+    wait(view, cx, "no frame of the window's size", |this| {
+        this.terminal.input.ready
+    });
+}
+
 fn start_paste(view: &Entity<Smoke>, cx: &mut VisualTestContext, text: &str) {
     cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.into()));
     let view = view.clone();
@@ -269,6 +277,7 @@ fn paste_prepared_before_open_dropped(cx: &mut TestAppContext) {
     let (view, receipts, cx) = terminal(cx);
     let fake = install_fake(&view, cx);
     let gate = completion_gate(&view, cx);
+    answered(&view, cx);
     start_paste(&view, cx, "prepared-before-open");
     assert_eq!(
         view.read_with(cx, |this, _| this.handoff.workers),
@@ -315,6 +324,7 @@ fn paste_started_while_open_sends_nothing(cx: &mut TestAppContext) {
 fn paste_sent_before_open_once(cx: &mut TestAppContext) {
     let (view, receipts, cx) = terminal(cx);
     let fake = install_fake(&view, cx);
+    answered(&view, cx);
     start_paste(&view, cx, "sent-before-open");
     wait(&view, cx, "the Paste worker did not finish", |this| {
         this.handoff.workers == 0

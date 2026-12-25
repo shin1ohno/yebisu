@@ -1,0 +1,40 @@
+[package]
+name = "yebisu-typing-page"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+rust-version = "1.99"
+publish = false
+description = "The app's terminal core and predicted echo engine, compiled for the typing page"
+
+# Its own workspace: the page is a tool, not a part of the app's build.
+[workspace]
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[lints.rust]
+unsafe_code = "deny"
+unused_qualifications = "deny"
+
+[lints.clippy]
+expect_used = "deny"
+unwrap_used = "deny"
+
+[dependencies]
+# keep-sorted start
+alacritty_terminal = { version = "0.26.0", default-features = false }
+serde_json = "1"
+sheprd-backend = { git = "https://github.com/shin1ohno/herdr-gpui", rev = "23a1c60596547623b9cd06d712ae5790bb50fd8a" }
+sheprd-terminal = { git = "https://github.com/shin1ohno/herdr-gpui", rev = "23a1c60596547623b9cd06d712ae5790bb50fd8a" }
+thiserror = "2"
+wasm-bindgen = "=0.2.128"
+yebisu-predict = { path = "../../../../crates/yebisu-predict", features = ["herdr"] }
+# keep-sorted end
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = "debuginfo"

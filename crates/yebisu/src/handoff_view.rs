@@ -24,6 +24,7 @@ impl Smoke {
             && !self.native_field_open()
         {
             let Ok(live) = self.terminal.link.inbox.try_lock() else {
+                crate::wake::retry();
                 return;
             };
             crate::terminal_input::destination(&live, self.terminal.link.generation).map(
@@ -216,6 +217,9 @@ impl Smoke {
                 match result {
                     Ok(()) => {
                         this.terminal.live.status = "Paste queued".into();
+                        if let Some(stamp) = this.handoff.stamp.clone() {
+                            this.input_bypassed(&stamp.destination);
+                        }
                         let held = std::mem::take(&mut this.handoff.held);
                         for event in held {
                             this.send_terminal(event);
