@@ -33,6 +33,7 @@ use crate::{
     clock::{SharedClock, SystemClock},
     config::{Config, Identity, Role},
     control::{Side, Socket},
+    descriptors,
     devices::Devices,
     http::{self, Server},
     hub::Hub,
@@ -113,10 +114,17 @@ pub(crate) fn sender(state: &StateDir, config: &Config) -> Result<Option<Sender>
         .transpose()
 }
 
-/// The limits per address, which a test runner cannot keep to: all its devices
-/// and all its attackers have one address, and they wait for nothing.
-fn limits(config: &Config) -> http::Limits {
+/// As many connections as this program has file `descriptors` for. The limits
+/// per address are ones a test runner cannot keep to: all its devices and all
+/// its attackers have one address, and they wait for nothing.
+fn limits(config: &Config, descriptors: usize) -> http::Limits {
     let real = http::Limits::default();
+    let connections = descriptors::for_devices(descriptors, real.connections);
+    let real = http::Limits {
+        connections,
+        connections_per_address: real.connections_per_address.min(connections * 3 / 4),
+        ..real
+    };
     if config.trial.is_none() {
         return real;
     }
@@ -215,6 +223,7 @@ pub async fn run(
         Ok((state, config))
     })
     .await?;
+    let descriptors = descriptors::raise();
     if config.role == Role::Satellite {
         return satellite::run(state, config, stop, ready).await;
     }
@@ -222,7 +231,8 @@ pub async fn run(
     let record = opened.record.clone();
     let mut engine = Engine::start(&mut opened).await?;
     let mut front = JoinSet::new();
-    let ended = serve(opened, &mut engine, &mut front, stop, ready).await;
+    let limits = limits(&opened.config, descriptors);
+    let ended = serve(opened, limits, &mut engine, &mut front, stop, ready).await;
     engine.end().await;
     if let Ok(Some(program)) = &ended {
         program.server.settle().await;
@@ -256,6 +266,7 @@ async fn blocking<T: Send + 'static>(
 /// until the engine has ended.
 async fn serve(
     opened: Opened,
+    limits: http::Limits,
     engine: &mut Engine,
     front: &mut JoinSet<Error>,
     stop: impl Future<Output = ()>,
@@ -282,7 +293,7 @@ async fn serve(
         devices: opened.devices.clone(),
         record: Arc::new(opened.record.clone()),
         clock: opened.clock.clone(),
-        limits: limits(&opened.config),
+        limits,
         extra: engine.door.router(),
     })
     .await?;

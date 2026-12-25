@@ -4,6 +4,7 @@ use super::{Checked, MAX_REQUEST, Reply, Request, SOCKET, Verdict};
 use crate::{
     Error, Result,
     auth::Stage,
+    descriptors::is_short,
     link::CODE_LIFETIME,
     paths,
     paths::StateDir,
@@ -88,6 +89,7 @@ impl Socket {
                     failures = 0;
                     commands.spawn(serve(shared.clone(), stream));
                 }
+                Err(error) if is_short(&error) => tokio::time::sleep(PAUSE).await,
                 Err(_) if failures < FAILURES => {
                     failures += 1;
                     tokio::time::sleep(PAUSE).await;

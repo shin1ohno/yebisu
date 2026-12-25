@@ -11,8 +11,8 @@ use program_support::{Host, Running};
 use serde_json::{Value, json};
 use std::{
     fs,
-    net::TcpListener,
-    os::unix::fs::PermissionsExt as _,
+    net::{TcpListener, TcpStream},
+    os::unix::{fs::PermissionsExt as _, net::UnixStream},
     path::Path,
     process::{Child, Command, Stdio},
     time::Duration,
@@ -155,6 +155,43 @@ fn a_push_key_that_cannot_be_used_does_not_stop_the_program() {
 }
 
 /// `yebisu-bell pair`, and a phone that uses the code.
+/// Strangers take every connection there is while the program has as few file
+/// descriptors as launchd gives, and may not have more.
+#[test]
+fn a_crowd_at_the_port_takes_nothing_from_the_hooks() {
+    let host = Host::new(HERE);
+    let plain = host.command(["serve"]);
+    let mut limited = Command::new("/bin/sh");
+    limited
+        .args(["-c", "ulimit -n 256; exec \"$0\" serve"])
+        .arg(plain.get_program())
+        .env_clear()
+        .envs(
+            plain
+                .get_envs()
+                .filter_map(|(name, value)| Some((name, value?))),
+        )
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut running = Running::of(limited.spawn().unwrap());
+    assert!(running.line().contains("runs as"));
+    let address = host.json("status").0["addresses"][0].clone();
+    let address = address.as_str().unwrap().strip_prefix("https://").unwrap();
+    let connect = |_| TcpStream::connect(address).unwrap();
+    let crowd: Vec<TcpStream> = (0..600).map(connect).collect();
+    std::thread::sleep(Duration::from_millis(500));
+    // As many hooks as may connect at once, and the commands, still get in.
+    let socket = host.state().join("bell.sock");
+    let hook = |_| UnixStream::connect(&socket).unwrap();
+    let hooks: Vec<UnixStream> = (0..128).map(hook).collect();
+    for _ in 0..3 {
+        assert_eq!(host.json("status").0["running"], true);
+    }
+    drop((crowd, hooks));
+    running.signal("TERM");
+    assert!(running.ended().1);
+}
+
 async fn claim(host: &Host, seed: u8) -> (Running, Phone, String) {
     let mut command = host.command(["pair", "--json"]);
     let mut pair = Running::of(command.stdin(Stdio::piped()).spawn().unwrap());
