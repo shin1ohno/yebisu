@@ -293,10 +293,8 @@ fn topmost(notes: &Notes, scale: f32, at: Point) -> Option<(usize, &Region)> {
         x >= left && x < right && y >= top && y < bottom
     };
     let pressable = CLICK | PRESS | Kinds::DRAG;
-    let regions = notes.regions.iter().enumerate();
-    regions
-        .filter(|(_, region)| region.kinds.has_any(pressable) && inside(region.area))
-        .last()
+    let mut regions = notes.regions.iter().enumerate();
+    regions.rfind(|(_, region)| region.kinds.has_any(pressable) && inside(region.area))
 }
 
 #[test]

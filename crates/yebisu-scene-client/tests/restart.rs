@@ -6,7 +6,7 @@ use std::sync::atomic::Ordering;
 
 use support::{
     Network, Outcome, VIEWPORT, arrival, connected, connected_with, eventually, one_ping, picture,
-    quick, shade,
+    quick,
 };
 use yebisu_scene_client::{Error, Status};
 use yebisu_scene_wire::{ClientControl, ClientMessage, HostControl, Notes, Viewport};

@@ -12,7 +12,7 @@ use std::{
 
 use support::{
     Host, Network, Outcome, PATIENCE, VIEWPORT, arrival, connected, connected_with, eventually,
-    one_ping, picture, quick, shade,
+    one_ping, picture, quick,
 };
 use yebisu_scene_client::{Error, Fault, MAX_WAITING_EVENTS, MAX_WAITING_INPUT, Status, Timing};
 use yebisu_scene_wire::{
