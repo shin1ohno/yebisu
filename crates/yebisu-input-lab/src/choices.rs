@@ -355,7 +355,7 @@ impl<M: Machine> Sim<M> {
             return false;
         }
         // A letter UIKit types does not repeat outside a composition
-        // (docs/uikit-facts.md F21).
+        // (docs/uikit-facts.md F37).
         let korean = self.uikit.source == Source::Syllables;
         if (self.uikit.timing == Timing::Pad || korean)
             && self.uikit.source != Source::Composing
