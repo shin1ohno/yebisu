@@ -27,7 +27,7 @@ const CHIP: &str = "Swipe: arrows ✕";
 const CHIP_NAME: &str = "Swipes send arrow keys. Tap to scroll again";
 
 impl Smoke {
-    pub(in crate::shell) fn toggle_swipe_arrows(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn toggle_swipe_arrows(&mut self, cx: &mut Context<Self>) {
         self.shell.frame.swipe_arrows ^= true;
         self.release_arrow_key(cx);
         cx.notify();
