@@ -1,7 +1,7 @@
-use super::*;
+use super::{super::fold, *};
 
-/// Reads lines as the marks of one terminal: `$ ` starts a command, `= 3 1`
-/// folds three of which one failed.
+/// Reads lines as the marks of one terminal: `$ ` starts a command, and `= `
+/// stands before a line that folds some.
 fn tally(lines: &[&str]) -> Tally {
     let mut tally = Tally::default();
     lines
@@ -19,9 +19,8 @@ fn feed(tally: &mut Tally, terminal: u8, line: &str, at: usize) {
         return;
     }
     if let Some(folded) = line.strip_prefix("= ") {
-        let mut counts = folded.split(' ').filter_map(|word| word.parse().ok());
-        let (ran, failed) = (counts.next(), counts.next());
-        tally.folded(uid, ran.unwrap_or(0), failed.unwrap_or(0), at);
+        let fold = fold::read(folded).unwrap_or_else(|| panic!("{folded}"));
+        tally.folded(uid, &fold, at);
         return;
     }
     let detail = runs::detail(line);
@@ -81,7 +80,13 @@ fn a_later_run_makes_an_earlier_failure_good() {
     assert!(fails(&[BUILT, FAIL, RERUN, BUILT]));
     assert!(fails(&[BROKEN]));
     assert!(!fails(&[BROKEN, BUILT]));
-    assert!(!fails(&["$ cargo test", BROKEN, "$ cargo test", BUILT, PASS]));
+    assert!(!fails(&[
+        "$ cargo test",
+        BROKEN,
+        "$ cargo test",
+        BUILT,
+        PASS
+    ]));
     // The same command twice may be one line to the extractor.
     assert!(!fails(&["$ cargo test", FAIL, RERUN, PASS]));
 }
@@ -92,10 +97,21 @@ fn another_run_does_not() {
     for lines in [
         &["$ pytest -q", PYTEST_RED, "$ npx vitest run", VITEST_OK][..],
         &["$ cargo test", BROKEN, "$ pytest", PYTEST_OK],
-        &["$ cargo test --workspace", FAIL, RERUN, "$ cargo test -p helpers", PASS],
+        &[
+            "$ cargo test --workspace",
+            FAIL,
+            RERUN,
+            "$ cargo test -p helpers",
+            PASS,
+        ],
         &["$ cargo test", FAIL, RERUN, "$ cargo test filtre", NONE],
         // One command with two runs: the second does not repeat the first.
-        &["$ cargo test -p a; cargo test -p b", FAIL, "error: test failed, to rerun pass `-p a --lib`", PASS],
+        &[
+            "$ cargo test -p a; cargo test -p b",
+            FAIL,
+            "error: test failed, to rerun pass `-p a --lib`",
+            PASS,
+        ],
         // Without the commands the numbers tell: these are not all of them.
         &[PYTEST_RED, "3 passed in 0.10s"],
     ] {
@@ -103,9 +119,28 @@ fn another_run_does_not() {
     }
     // But whatever ran the same tests does.
     for lines in [
-        &["$ pytest -q", PYTEST_RED, "$ npx vitest run", VITEST_OK, "$ pytest", PYTEST_OK][..],
-        &["$ cargo test", FAIL, "error: test failed, to rerun pass `-p a --lib`", "$ cargo test -p a", PASS],
-        &["$ make test", PYTEST_RED, "make: *** [Makefile:3: test] Error 1", "$ make test", PYTEST_OK],
+        &[
+            "$ pytest -q",
+            PYTEST_RED,
+            "$ npx vitest run",
+            VITEST_OK,
+            "$ pytest",
+            PYTEST_OK,
+        ][..],
+        &[
+            "$ cargo test",
+            FAIL,
+            "error: test failed, to rerun pass `-p a --lib`",
+            "$ cargo test -p a",
+            PASS,
+        ],
+        &[
+            "$ make test",
+            PYTEST_RED,
+            "make: *** [Makefile:3: test] Error 1",
+            "$ make test",
+            PYTEST_OK,
+        ],
         &["$ cargo test", FAIL, RERUN, "$ just check", PASS],
     ] {
         assert!(!fails(lines), "{lines:?}");
@@ -166,28 +201,56 @@ fn a_run_without_a_result_is_told() {
 /// Claude Code folds the output away and leaves how many commands failed.
 #[test]
 fn folded_commands_tell_by_their_exit_codes() {
-    let red = tally(&["$ cargo test --offline", "$ git commit -am Fix", "= 2 2"]);
+    let red = tally(&[
+        "$ cargo test --offline",
+        "$ git commit -am Fix",
+        "= Ran 2 shell commands · 2 failed",
+    ]);
     let run = failing(&red);
     assert_eq!((run.tool, run.line, run.passed), ("cargo", 2, None));
     let again = tally(&[
         "$ cargo test --offline",
-        "= 1 1",
+        "= Ran 1 shell command · 1 failed",
         "$ cargo test --offline",
         "$ git commit -am Fix",
-        "= 2 2",
+        "= Ran 2 shell commands · 2 failed",
     ]);
     assert_eq!((failing(&again).line, failing(&again).again), (4, None));
-    let green = tally(&["$ cargo test", FAIL, RERUN, "$ cargo test", "= 2 0"]);
+    let green = tally(&[
+        "$ cargo test",
+        FAIL,
+        RERUN,
+        "$ cargo test",
+        "= Ran 2 shell commands",
+    ]);
     assert!(green.failing().next().is_none());
     assert!(green.passing().is_some_and(|run| run.passed.is_none()));
     // Nobody can tell which of the two failed, or what `tail` hides.
-    let mixed = tally(&["$ cargo test", "$ git commit -am Fix", "= 2 1"]);
+    let mixed = tally(&[
+        "$ cargo test",
+        "$ git commit -am Fix",
+        "= Ran 2 shell commands · 1 failed",
+    ]);
     assert!(mixed.failing().next().is_none() && mixed.passing().is_none());
     for command in ["$ cargo test | tail", "$ cargo test; git status"] {
-        assert!(tally(&[command, "= 1 0"]).passing().is_none(), "{command}");
+        assert!(
+            tally(&[command, "= Ran 1 shell command"])
+                .passing()
+                .is_none(),
+            "{command}"
+        );
     }
     // What was seen counts more than the fold.
-    assert!(tally(&["$ cargo test && git push", PASS, "= 1 1"]).failing().next().is_none());
+    assert!(
+        tally(&[
+            "$ cargo test && git push",
+            PASS,
+            "= Ran 1 shell command · 1 failed"
+        ])
+        .failing()
+        .next()
+        .is_none()
+    );
 }
 
 /// Two commands of one agent run side by side, each in its own terminal.
@@ -216,15 +279,52 @@ fn a_run_of_no_test_is_no_result() {
     let none = tally(&["$ cargo test filtre", NONE]);
     assert!(none.passing().is_none());
     assert!(none.nothing_ran().is_some());
+    // It makes nothing good, neither in its own task nor in the one before.
+    let red = tally(&["$ cargo test", FAIL]);
+    assert!(!none.mends(&red));
+    let filtered = tally(&["$ cargo test", FAIL, "$ cargo test", NONE]);
+    assert!(filtered.failing().next().is_some());
     let some = tally(&["$ cargo test", PASS, NONE]);
     assert!(some.nothing_ran().is_none());
     assert_eq!(some.passing().map(|run| run.passed), Some(Some(5)));
 }
 
+/// The line names the commit and counts the others; a file it read is no
+/// command of the count.
+#[test]
+fn a_fold_that_names_the_commit() {
+    for (command, line) in [
+        (
+            "$ git commit -am Fix",
+            "= Committed 1a2b3c4, ran 1 shell command · 1 failed",
+        ),
+        (
+            "$ gh pr create --fill",
+            "= Created PR #89, ran 1 shell command · 1 failed",
+        ),
+        (
+            "$ cat src/lib.rs",
+            "= Read 1 file, ran 1 shell command · 1 failed",
+        ),
+    ] {
+        let red = tally(&["$ cargo test", command, line]);
+        assert_eq!(failing(&red).tool, "cargo", "{line}");
+        let well = line.trim_end_matches(" · 1 failed");
+        let green = tally(&["$ cargo test", command, well]);
+        assert!(green.failing().next().is_none(), "{well}");
+        assert!(green.passing().is_some(), "{well}");
+    }
+}
+
 /// All of them passed earlier; then one was run alone.
 #[test]
 fn the_widest_run_is_the_one_to_show() {
-    let tally = tally(&["$ cargo test", PASS, "$ cargo test one", "test result: ok. 1 passed; 0 failed; 4 filtered out"]);
+    let tally = tally(&[
+        "$ cargo test",
+        PASS,
+        "$ cargo test one",
+        "test result: ok. 1 passed; 0 failed; 4 filtered out",
+    ]);
     assert_eq!(tally.passing().map(|run| run.line), Some(1));
 }
 

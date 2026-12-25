@@ -3,7 +3,7 @@
 //! grow at once.
 
 use super::{
-    Line,
+    Line, cells,
     row::{Row, frames},
 };
 use crate::model::{Moment, Place};
@@ -33,6 +33,8 @@ pub(super) struct Item {
     pub row: Arc<Row>,
     pub place: Place,
     pub until: Moment,
+    /// Its columns are not read one by one: a table on the normal screen.
+    pub table: bool,
 }
 
 struct Chain {
@@ -183,7 +185,7 @@ impl Chain {
 
     fn leave(self, sink: &mut impl FnMut(Line)) {
         let mut waiting: Option<(Line, bool)> = None;
-        for (item, joins) in self.items.into_iter().zip(self.joins) {
+        for (item, &joins) in self.items.iter().zip(&self.joins) {
             // A program can wrap between a half-width letter and its voiced
             // mark. Search looks at each line alone, so they share one.
             let text = item.row.text.trim_start_matches(frames);
@@ -220,6 +222,7 @@ impl Chain {
         if let Some((line, _)) = waiting {
             sink(line);
         }
+        cells::leave(&self.items, &self.joins, sink);
     }
 }
 

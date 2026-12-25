@@ -128,10 +128,7 @@ fn a_message_longer_than_the_screen() {
     let glance = glance(&format!(
         "{rows}  Two tests still fail. Should I fix them now?\n\n✻ Worked for 3m 12s\n\n────────────\n❯ \n────────────"
     ));
-    assert_eq!(
-        question(&glance).as_deref(),
-        Some("Should I fix them now?")
-    );
+    assert_eq!(question(&glance).as_deref(), Some("Should I fix them now?"));
     assert_eq!(not_done(&glance), Some("Two tests still fail."));
     assert_eq!(glance.summary(""), Some("Two tests still fail."));
     // Output of a program is not a message.
@@ -228,6 +225,9 @@ fn codex() {
     );
     assert_eq!(done.summary(""), Some("The parser keeps short words now."));
     assert_eq!(done.asks, None);
+    // Below an instruction stands what became of it, not a footer.
+    let limit = glance("› Fix the parser\n\n■ You've hit your usage limit. Try again at 3:05 PM.");
+    assert!(limit.trouble.is_some_and(|trouble| trouble.limit));
 }
 
 #[test]
@@ -267,6 +267,18 @@ fn a_tool_at_work_is_not_a_closing_message() {
     assert!(glance.closing.is_empty() && glance.busy);
 }
 
+/// What it announced before a group of commands is not what it said after it.
+#[test]
+fn a_folded_group_is_no_closing_message() {
+    let announced =
+        glance("● I'll run the tests first.\n\n  Committed 5179a47, ran 1 shell command");
+    assert!(announced.closing.is_empty(), "{:?}", announced.closing);
+    let described = glance("● Running the tests · 2s");
+    assert!(described.closing.is_empty());
+    let said = glance("● Running the tests twice showed no failure.");
+    assert_eq!(said.closing.len(), 1);
+}
+
 #[test]
 fn the_next_task_hides_what_came_after_it() {
     let rows = screen(
@@ -276,7 +288,10 @@ fn the_next_task_hides_what_came_after_it() {
         Glance::before_next(&rows, 80).summary(""),
         Some("Midnight works: Next(23) is 0.")
     );
-    assert_eq!(Glance::of(&rows, 80).summary(""), Some("Looking at the clock."));
+    assert_eq!(
+        Glance::of(&rows, 80).summary(""),
+        Some("Looking at the clock.")
+    );
 }
 
 #[test]
@@ -365,7 +380,32 @@ fn the_error_a_program_ended_with() {
         glance("sent 3 bytes\nnight$ ").last.as_deref(),
         Some("sent 3 bytes")
     );
-    assert_eq!(glance("Uploading 100%").last.as_deref(), Some("Uploading 100%"));
+    assert_eq!(
+        glance("Uploading 100%").last.as_deref(),
+        Some("Uploading 100%")
+    );
+}
+
+/// A prompt can look like anything, so only what stood there before tells
+/// whose error it is.
+#[test]
+fn an_error_of_the_command_before() {
+    let error = "Error: deploy failed: 502 from web";
+    let before = "➜ app deploy\nError: deploy failed: 502 from web\n➜ app sync";
+    for (now, new) in [
+        (format!("{before}\nsent 9 bytes\n➜ app"), false),
+        (format!("{before}\n{error}\n➜ app"), true),
+        // Scrolled, and cleared.
+        ("➜ app sync\none\ntwo\n➜ app".to_owned(), false),
+        (format!("three\n{error}\n➜ app"), true),
+    ] {
+        assert_eq!(is_new(&screen(before), &screen(&now), error), new, "{now}");
+    }
+    // The bar went on since the program was seen.
+    let bar = format!("{error}\n➜ app sync\n 10%");
+    let done = format!("{error}\n➜ app sync\n100%");
+    assert!(!is_new(&screen(&bar), &screen(&done), error));
+    assert!(is_new(&[], &screen(error), error));
 }
 
 #[test]

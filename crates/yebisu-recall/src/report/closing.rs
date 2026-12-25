@@ -227,11 +227,7 @@ fn weigh(sentence: &str) -> Option<Weight> {
         "shall i",
         "ましょうか",
     ]);
-    Some(if soft {
-        Weight::Soft
-    } else {
-        Weight::Decision
-    })
+    Some(if soft { Weight::Soft } else { Weight::Decision })
 }
 
 /// Requests for a decision without a question mark.
@@ -352,8 +348,18 @@ pub(super) fn claims_passing(closing: &[String]) -> bool {
                 "成功しました",
             ]);
             let doubt = text.any(&[
-                "not", "don't", "doesn't", "fail", "fails", "failing", "except", "but one", "should",
-                "would", "ません", "失敗して",
+                "not",
+                "don't",
+                "doesn't",
+                "fail",
+                "fails",
+                "failing",
+                "except",
+                "but one",
+                "should",
+                "would",
+                "ません",
+                "失敗して",
             ]);
             about && pass && !doubt
         })
@@ -460,8 +466,19 @@ fn clause(clause: &str) -> Option<Admission> {
     let has = |wanted: &[&str]| words.iter().any(|word| wanted.contains(word));
     let position = |wanted: &[&str]| words.iter().position(|word| wanted.contains(word));
     if has(&[
-        "if", "when", "whenever", "would", "should", "must", "unless", "until", "once", "never",
-        "without", "before", "previously",
+        "if",
+        "when",
+        "whenever",
+        "would",
+        "should",
+        "must",
+        "unless",
+        "until",
+        "once",
+        "never",
+        "without",
+        "before",
+        "previously",
     ]) {
         return None;
     }
@@ -470,10 +487,20 @@ fn clause(clause: &str) -> Option<Admission> {
         let next = words.get(at + 1).copied().unwrap_or_default();
         let fails = matches!(
             next,
-            "fail" | "fails" | "failing" | "failed" | "red" | "broken" | "crash" | "crashes" | "breaks"
+            "fail"
+                | "fails"
+                | "failing"
+                | "failed"
+                | "red"
+                | "broken"
+                | "crash"
+                | "crashes"
+                | "breaks"
         );
-        let refuses = matches!(next, "does" | "do" | "doesn't" | "don't" | "won't" | "can't" | "cannot")
-            && has(&["pass", "build", "compile", "work", "run", "start"]);
+        let refuses = matches!(
+            next,
+            "does" | "do" | "doesn't" | "don't" | "won't" | "can't" | "cannot"
+        ) && has(&["pass", "build", "compile", "work", "run", "start"]);
         let before = &words[at.saturating_sub(2)..at];
         let past = before
             .iter()
@@ -532,7 +559,10 @@ fn unable(words: &[&str]) -> bool {
             continue;
         };
         let mut rest = words[at + length..].iter().filter(|word| {
-            !matches!(**word, "fully" | "yet" | "quite" | "actually" | "completely")
+            !matches!(
+                **word,
+                "fully" | "yet" | "quite" | "actually" | "completely"
+            )
         });
         let verb = rest.next().copied().unwrap_or_default();
         if verb == "be" {
@@ -633,8 +663,18 @@ fn japanese(text: &str) -> Option<Admission> {
                 .iter()
                 .any(|words| rest.contains(words))
             || [
-                "直し", "修正し", "解消", "解決しました", "対応しました", "通りました", "通るよう",
-                "できました", "更新しました", "完了しました", "成功し", "通っています",
+                "直し",
+                "修正し",
+                "解消",
+                "解決しました",
+                "対応しました",
+                "通りました",
+                "通るよう",
+                "できました",
+                "更新しました",
+                "完了しました",
+                "成功し",
+                "通っています",
             ]
             .iter()
             .any(|words| rest.contains(words));
@@ -651,7 +691,17 @@ fn japanese(text: &str) -> Option<Admission> {
         return Some(Admission::Work);
     }
     let problem = [
-        "失敗", "エラー", "課題", "問題", "作業", "警告", "バグ", "不具合", "対応", "修正", "件",
+        "失敗",
+        "エラー",
+        "課題",
+        "問題",
+        "作業",
+        "警告",
+        "バグ",
+        "不具合",
+        "対応",
+        "修正",
+        "件",
         "テスト",
     ]
     .iter()

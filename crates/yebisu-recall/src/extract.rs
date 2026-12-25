@@ -15,8 +15,10 @@
 //! - [`past`]: what was written;
 //! - [`news`]: what is shown again, and not only drawn again;
 //! - [`credit`]: what may be written although nobody had time to read it;
-//! - [`chain`]: written rows on their way out, neighbours together.
+//! - [`chain`]: written rows on their way out, neighbours together;
+//! - [`cells`]: sentences inside the columns of a table.
 
+mod cells;
 mod chain;
 mod credit;
 mod news;
@@ -212,7 +214,7 @@ impl Extractor {
     fn leave(&mut self, now: Moment, all: bool, sink: &mut impl FnMut(Line)) {
         if self.chains.due(now) || all {
             // Lines still on the screen were seen until now.
-            for shown in &self.shown[1..] {
+            for shown in &self.shown[self.top..] {
                 if let Some(link) = shown.link {
                     self.chains.stood(link, self.looked);
                 }
@@ -283,10 +285,7 @@ impl Extractor {
         let lines = read(&self.tap, &mut panes, &self.prints, now);
         self.panes = panes;
         let rows = lines.len();
-        let prints: Vec<u64> = lines
-            .iter()
-            .map(|(line, _)| self.prints.of(line))
-            .collect();
+        let prints: Vec<u64> = lines.iter().map(|(line, _)| self.prints.of(line)).collect();
         let passing = self.tap.observer();
         if passing.is_empty()
             && prints
@@ -317,6 +316,7 @@ impl Extractor {
                         shown.born = self.last;
                         shown.stand = Stand::new(&shown.row.folded, self.looked);
                     }
+                    shown.until = (at < top).then(|| shown.until.unwrap_or(self.looked));
                     shown.growing &= now.since(shown.born.at) < GROWN_MS;
                     shown
                 }
@@ -331,7 +331,9 @@ impl Extractor {
         let passing = self.tap.observer_mut();
         for (at, passed) in (kept..).zip(passing.passed.drain(..)) {
             if pairs.old_of[at].is_none() {
-                new[at] = Shown::new(Arc::new(passed.row), passed.place, passed.place.at);
+                let place = passed.place;
+                new[at] = Shown::new(Arc::new(passed.row), place, place.at);
+                new[at].until = Some(place.at);
             }
         }
         for (at, spare) in (top..).zip(spares) {
@@ -359,6 +361,9 @@ impl Extractor {
             scrolled: self.scrolled,
         };
         self.news.judge(&look, &mut self.past, &mut new);
+        for shown in &mut new {
+            shown.table = !look.alternate;
+        }
         self.write_gone(&old, &pairs, &mut new, now);
         self.write_lost(&old, &new, &lost, now);
         self.pass(&mut new, top, now);
@@ -394,6 +399,8 @@ impl Extractor {
         let mut joined: Option<Joined> = None;
         // Rows to write, and whether each is one of many wordings of a spot.
         let mut gone: Vec<(usize, bool)> = Vec::new();
+        // Written ones that leave an unwritten row behind.
+        let mut above: Vec<usize> = Vec::new();
         for (at, row) in old.iter().enumerate().skip(1) {
             if pairs.new_of[at].is_some() || row.row.is_blank() {
                 continue;
@@ -431,6 +438,10 @@ impl Extractor {
             if let Some(link) = row.link {
                 self.chains.stood(link, self.looked);
             }
+            if row.written && row.link.is_some() {
+                let below = pairs.new_of.get(at + 1).copied().flatten();
+                above.extend(below.filter(|below| !new[*below].is_done()).map(|_| at));
+            }
             if row.written || row.spare {
                 continue;
             }
@@ -460,10 +471,13 @@ impl Extractor {
                 new[heir].stand.write_before(self.looked);
             }
         }
-        if gone.is_empty() {
+        if gone.is_empty() && above.is_empty() {
             return;
         }
         let mut old = old.to_vec();
+        for at in above {
+            self.part(&mut old, at, pairs, new, now);
+        }
         let mut from = 0;
         while let Some(&(first, restless)) = gone.get(from) {
             // Rows that stood together are written together.
@@ -479,22 +493,39 @@ impl Extractor {
             for at in rows.clone() {
                 self.write_row(&mut old, at, self.looked, now);
             }
-            // The row that stood below goes on where this one ended.
-            let next = rows.end;
-            let Some(below) = pairs.new_of.get(next).copied().flatten() else {
-                continue;
-            };
-            if new[below].written {
-                continue;
-            }
-            if goes_on(&old, next - 1) {
-                self.repeat_below(&mut old, next, self.looked, now);
-                new[below].written = true;
-                new[below].link = old[next].link;
-            } else {
-                new[below].follows = old[next - 1].link;
-            }
+            self.part(&mut old, rows.end - 1, pairs, new, now);
         }
+    }
+
+    /// A written row left the screen and the one below it stays: that one goes
+    /// on where this one ended.
+    fn part(
+        &mut self,
+        old: &mut [Shown],
+        at: usize,
+        pairs: &Pairs,
+        new: &mut [Shown],
+        now: Moment,
+    ) {
+        let next = at + 1;
+        let Some(below) = pairs.new_of.get(next).copied().flatten() else {
+            return;
+        };
+        if new[below].written {
+            return;
+        }
+        if !goes_on(old, at) {
+            new[below].follows = old[at].link;
+            return;
+        }
+        // Together with the row above it, as long as that is known.
+        self.recognise(old, next);
+        if !old[next].is_done() {
+            self.write_row(old, next, self.looked, now);
+        }
+        new[below].written = old[next].written;
+        new[below].link = old[next].link;
+        new[below].found = old[next].found;
     }
 
     /// Writes states that no look saw, erased in the moment they were drawn:
@@ -518,12 +549,10 @@ impl Extractor {
         shapes.sort_unstable();
         for group in lost {
             let mut group: Vec<Shown> = std::iter::once(Shown::default())
-                .chain(
-                    group.iter().map(|passed| {
-                        let row = Arc::new(passed.row.clone());
-                        Shown::new(row, passed.place, passed.place.at)
-                    }),
-                )
+                .chain(group.iter().map(|passed| {
+                    let row = Arc::new(passed.row.clone());
+                    Shown::new(row, passed.place, passed.place.at)
+                }))
                 .collect();
             for at in 1..group.len() {
                 let row = &group[at].row;
@@ -730,5 +759,20 @@ fn read<'a>(
 }
 
 #[cfg(test)]
+mod play;
+
+#[cfg(test)]
 #[path = "extract_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "extract/tables_tests.rs"]
+mod tables_tests;
+
+#[cfg(test)]
+#[path = "extract/again_tests.rs"]
+mod again_tests;
+
+#[cfg(test)]
+#[path = "extract/bounds_tests.rs"]
+mod bounds_tests;

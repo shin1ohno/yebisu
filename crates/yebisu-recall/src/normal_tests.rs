@@ -49,8 +49,14 @@ fn frames_gutters_and_spinners_do_not_matter() {
 #[test]
 fn a_command_is_found_wherever_a_program_wrapped_it() {
     for (rows, typed) in [
-        ("cat a.txt | grep -v tests |\nwc -l", "grep -v tests | wc -l"),
-        ("cat a.txt | grep -v tests\n| wc -l", "grep -v tests | wc -l"),
+        (
+            "cat a.txt | grep -v tests |\nwc -l",
+            "grep -v tests | wc -l",
+        ),
+        (
+            "cat a.txt | grep -v tests\n| wc -l",
+            "grep -v tests | wc -l",
+        ),
         ("writes its text to the\n> /tmp/out", "to the > /tmp/out"),
         ("cargo test 2>\n&1 | tee log", "test 2>&1 | tee"),
         ("does not exist ||\ntrue", "exist || true"),

@@ -187,10 +187,8 @@ fn cluster(text: &str, at: usize, signs: bool, out: &mut impl Sink) -> usize {
         if extends(c) && !based {
             continue;
         }
-        based = !is_decoration(c)
-            && !c.is_whitespace()
-            && !c.is_control()
-            && (signs || !is_sign(c));
+        based =
+            !is_decoration(c) && !c.is_whitespace() && !c.is_control() && (signs || !is_sign(c));
         if based {
             out.push(c, at..end);
         }

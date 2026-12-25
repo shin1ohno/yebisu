@@ -17,7 +17,9 @@ const MAX_HELD: usize = 2 << 20;
 
 const ESC: u8 = 0x1b;
 const BEGIN_UPDATE: &[u8] = b"\x1b[?2026h";
-const END_UPDATE: &[u8] = b"\x1b[?2026l";
+pub(crate) const END_UPDATE: &[u8] = b"\x1b[?2026l";
+/// Ends a sequence without any effect.
+const CANCEL: &[u8] = b"\x18";
 
 /// Updates are held here, not in `vte`, so the parser never waits.
 #[derive(Default)]
@@ -30,11 +32,6 @@ impl Timeout for Immediately {
         false
     }
 }
-
-/// Takes a character the parser must remember and no screen should show.
-struct Blind;
-
-impl Handler for Blind {}
 
 /// The states of `vte` 0.15's parser.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -151,20 +148,6 @@ impl Stream {
         }
     }
 
-    /// Makes `CSI b` repeat `character`, or nothing. Only between sequences.
-    pub(super) fn set_preceding(&mut self, character: Option<char>) {
-        if self.state != State::Ground || !self.pending.is_empty() {
-            return;
-        }
-        // The parser keeps the character for ever, so another one starts.
-        self.parser = Processor::new();
-        if let Some(character) = character {
-            let mut utf8 = [0; 4];
-            let bytes = character.encode_utf8(&mut utf8).as_bytes();
-            self.parser.advance(&mut Blind, bytes);
-        }
-    }
-
     pub(super) fn feed<O: Observer>(&mut self, tap: &mut Tap<O>, bytes: &[u8]) {
         let mut rest = bytes;
         while !rest.is_empty() {
@@ -271,7 +254,7 @@ impl Stream {
         for chunk in text.utf8_chunks() {
             self.valid(tap, chunk.valid());
             if !chunk.invalid().is_empty() {
-                self.print(tap, "\u{fffd}", chunk.invalid().len());
+                print(tap, '\u{fffd}', chunk.invalid().len());
             }
         }
     }
@@ -282,30 +265,15 @@ impl Stream {
             return;
         }
         let mut utf8 = [0; 4];
-        let mut characters = text.chars().peekable();
-        while let Some(character) = characters.next() {
-            let encoded = character.encode_utf8(&mut utf8);
-            // The parser must see the last character of a run: `CSI b` asks
-            // it, not the screen. For the others the shorter way is the same.
-            let printed = !character.is_control();
-            if printed && characters.peek().is_some_and(|next| !next.is_control()) {
-                begin(tap);
-                Handler::input(tap, character);
+        for character in text.chars() {
+            if character.is_control() {
+                let encoded = character.encode_utf8(&mut utf8).as_bytes();
+                self.parser.advance(tap, encoded);
                 advance(tap, encoded.len());
             } else {
-                self.print(tap, encoded, encoded.len());
+                print(tap, character, character.len_utf8());
             }
         }
-    }
-
-    /// One character through the parser, which began at the current offset.
-    fn print<O: Observer>(&mut self, tap: &mut Tap<O>, character: &str, len: usize) {
-        begin(tap);
-        self.parser.advance(tap, character.as_bytes());
-        if let Some(origins) = &mut tap.origins {
-            origins.printing = None;
-        }
-        advance(tap, len);
     }
 
     /// The bytes of one sequence, up to its end or the end of the input.
@@ -326,7 +294,22 @@ impl Stream {
                 was.next(byte)
             };
             if self.state == State::Ground {
-                self.parser.advance(tap, &bytes[from..=at]);
+                let own = matches!(byte, b'a' | b'b' | b'e');
+                if let Some(numbers) = own.then(|| numbers(&self.pending)).flatten() {
+                    self.parser.advance(tap, &bytes[from..at]);
+                    self.parser.advance(tap, CANCEL);
+                    if let Some(count) = only_number(numbers) {
+                        match byte {
+                            // The parser would do it character by character.
+                            b'b' => tap.repeat(count.max(1)),
+                            // It makes other movements of these two.
+                            b'a' => tap.shift(0, count),
+                            _ => tap.shift(count, 0),
+                        }
+                    }
+                } else {
+                    self.parser.advance(tap, &bytes[from..=at]);
+                }
                 advance(tap, at + 1);
                 self.pending.push(byte);
                 let begins = self.holds && begins_update(&self.pending);
@@ -362,11 +345,10 @@ impl Stream {
     }
 }
 
-/// The next printed character begins at the current offset.
-fn begin<O: Observer>(tap: &mut Tap<O>) {
-    if let Some(origins) = &mut tap.origins {
-        origins.printing = Some(origins.applied);
-    }
+/// Prints one character that `bytes` bytes stand for, from the current offset.
+fn print<O: Observer>(tap: &mut Tap<O>, character: char, bytes: usize) {
+    Handler::input(tap, character);
+    advance(tap, bytes);
 }
 
 fn advance<O: Observer>(tap: &mut Tap<O>, bytes: usize) {
@@ -389,6 +371,25 @@ fn whole_characters(text: &[u8]) -> usize {
         }
     }
     text.len()
+}
+
+/// The numbers of a control sequence that has nothing else before its end.
+fn numbers(sequence: &[u8]) -> Option<&[u8]> {
+    let numbers = sequence.strip_prefix(b"\x1b[")?;
+    let plain = |byte: &u8| matches!(byte, b'0'..=b'9' | b';' | b':');
+    numbers.iter().all(plain).then_some(numbers)
+}
+
+/// 1 without a number. With several of them the core does nothing.
+fn only_number(numbers: &[u8]) -> Option<usize> {
+    if numbers.is_empty() {
+        return Some(1);
+    }
+    let number = numbers.iter().try_fold(0_u16, |number, byte| {
+        let digit = byte.is_ascii_digit().then(|| u16::from(byte - b'0'))?;
+        Some(number.saturating_mul(10).saturating_add(digit))
+    });
+    number.map(usize::from)
 }
 
 /// Whether `sequence` is a private mode set that names mode 2026.

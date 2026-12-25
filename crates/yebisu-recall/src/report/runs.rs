@@ -62,11 +62,6 @@ impl Summary {
         }
     }
 
-    /// Nothing ran: a filter that matches no test proves nothing.
-    pub fn is_empty(&self) -> bool {
-        self.kind == Kind::Tests && self.ok && self.passed == Some(0)
-    }
-
     fn verdict(mut self, ok: bool) -> Self {
         self.ok = ok;
         self
@@ -381,8 +376,7 @@ pub(super) fn detail(line: &str) -> Option<Detail> {
             .split_whitespace()
             .next()
             .unwrap_or_default();
-        return (path.contains('/') || path.contains('.'))
-            .then(|| Detail::Path(path.to_owned()));
+        return (path.contains('/') || path.contains('.')).then(|| Detail::Path(path.to_owned()));
     }
     None
 }

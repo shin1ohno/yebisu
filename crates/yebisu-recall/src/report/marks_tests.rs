@@ -210,10 +210,7 @@ fn a_command_goes_on_in_the_next_row() {
         "      -p a --lib)+",
         "  ⎿  12 passed in 0.10s",
     ]);
-    assert_eq!(
-        broken[0],
-        ran("cd crates/recall && cargo test -p a --lib")
-    );
+    assert_eq!(broken[0], ran("cd crates/recall && cargo test -p a --lib"));
     // What stands below a whole one is its output.
     let whole = agent(&["  ⎿  $ cargo test+", "     running 3 tests"]);
     assert_eq!(whole, [ran("cargo test")]);
@@ -221,17 +218,92 @@ fn a_command_goes_on_in_the_next_row() {
 
 #[test]
 fn folded_output_leaves_its_counts() {
+    let fold = |ran, failed| Fold {
+        ran,
+        failed,
+        ..Fold::default()
+    };
     assert_eq!(
         agent(&[
             "  Ran 3 shell commands · 2 failed",
             "  Ran 1 shell command",
             "● Ran 12 tests",
         ])[..2],
-        [
-            What::Folded { ran: 3, failed: 2 },
-            What::Folded { ran: 1, failed: 0 }
-        ]
+        [What::Folded(fold(3, 2)), What::Folded(fold(1, 0)),]
     );
+}
+
+/// Recorded with Claude Code 2.1.358: what it folds away is named by its id.
+#[test]
+fn a_fold_names_commits_and_requests() {
+    let made = |rows: &[&str]| -> Vec<(String, String)> {
+        let marks = agent(rows).into_iter();
+        marks
+            .filter_map(|what| match what {
+                What::Commit {
+                    id,
+                    subject,
+                    amends,
+                } => Some((format!("{id}{}", if amends { "!" } else { "" }), subject)),
+                What::PullRequest { url, merged } => {
+                    Some((url, if merged { "merged" } else { "" }.to_owned()))
+                }
+                _ => None,
+            })
+            .collect()
+    };
+    let pair = |one: &str, other: &str| (one.to_owned(), other.to_owned());
+    let (one, two) = ("  ⎿  $ git commit -am One", "  ⎿  $ git commit -am Two");
+    assert_eq!(
+        made(&[
+            one,
+            two,
+            "  Committed 599e53e, b85eec5, ran 1 shell command · 1 failed"
+        ]),
+        [pair("599e53e", "One"), pair("b85eec5", "Two")]
+    );
+    // One of the two failed, and nobody can tell which.
+    assert_eq!(
+        made(&[
+            one,
+            two,
+            "  Committed 599e53e, ran 1 shell command · 1 failed"
+        ]),
+        [pair("599e53e", "")]
+    );
+    // Told to be quiet, git gives no id: it is counted among the others.
+    let quiet = "  ⎿  $ git commit -qam Quiet";
+    assert_eq!(
+        made(&[one, quiet, "  Committed 599e53e, ran 1 shell command"]),
+        [pair("599e53e", "One"), pair("", "Quiet")]
+    );
+    assert_eq!(made(&[quiet, "  Ran 1 shell command · 1 failed"]), []);
+    assert_eq!(
+        made(&[
+            "  ⎿  $ git commit --amend -m Again",
+            "  Amended commit 352cf66"
+        ]),
+        [pair("352cf66!", "Again")]
+    );
+    assert_eq!(
+        made(&["  Created PR #89, ran 1 shell command", "  Merged PR #89"]),
+        [pair("#89", ""), pair("#89", "merged")]
+    );
+}
+
+/// `● Running the tests` are the agent's words about a command below it.
+#[test]
+fn a_description_is_no_command() {
+    let marks = agent(&[
+        "● Running the tests+",
+        "  ⎿  $ cargo test",
+        "● Running the tests · 2s",
+        "● Running the tests again",
+        "  Ran 2 shell commands · 2 failed",
+    ]);
+    assert_eq!(marks[0], ran("cargo test"));
+    assert!(matches!(&marks[1..], [What::Folded(fold)] if (fold.ran, fold.failed) == (2, 2)));
+    assert_eq!(agent(&["• Running cargo test"]), [ran("cargo test")]);
 }
 
 /// An agent's words are claims; a program's output is a result.
@@ -354,10 +426,7 @@ fn closing_words_can_name_a_commit() {
         named_commit("Committed as `1a2b3c4` on main."),
         Some("1a2b3c4")
     );
-    assert_eq!(
-        named_commit("コミットは 1a2b3c4 です。"),
-        Some("1a2b3c4")
-    );
+    assert_eq!(named_commit("コミットは 1a2b3c4 です。"), Some("1a2b3c4"));
     // Neither a word of hex letters nor a number is an id.
     assert_eq!(named_commit("The commit defaced 1234567 rows."), None);
 }

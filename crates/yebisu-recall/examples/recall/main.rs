@@ -5,15 +5,20 @@
 //! MODULES is a node_modules directory with @xterm/headless and
 //! @xterm/addon-unicode11; recordings come from record.py. For each recording
 //! the other emulator tells what was on the screen at random moments. Random
-//! phrases of those screens are searched in the extracted lines, and the place
-//! of a random hit is opened again in the other emulator.
+//! phrases of those screens are searched in the extracted lines as a person types
+//! them, and the place of a random hit is opened again in the other emulator.
+//! Then every text that stood for 100 ms is looked for, see [`every`].
+//!
+//! RECALL_SHOW=N prints N misses of each sort, RECALL_DUMP=DIR writes the lines.
 
 mod capture;
+mod every;
 mod phrases;
 
 use capture::{Capture, Oracle, Screen};
-use phrases::{Dice, Kind, panes, pick};
-use std::{collections::BTreeMap, error::Error, path::Path, time::Instant};
+use every::{Every, every};
+use phrases::{Dice, Kind, columns, panes, pick};
+use std::{collections::BTreeMap, error::Error, ops::Range, path::Path, time::Instant};
 use yebisu_recall::{
     extract::{Extractor, Line},
     model::{Entry, Event, Moment, TerminalUid},
@@ -53,6 +58,7 @@ type Rate = (usize, usize);
 #[derive(Default)]
 struct Score {
     found: BTreeMap<(Kind, &'static str), Rate>,
+    every: Every,
     places: Rate,
     /// Hits on output that was never still, so no place can show it.
     ran_through: usize,
@@ -73,6 +79,7 @@ impl Score {
             rate.0 += hits;
             rate.1 += tries;
         }
+        self.every.add(other.every);
         self.places.0 += other.places.0;
         self.places.1 += other.places.1;
         self.ran_through += other.ran_through;
@@ -89,13 +96,14 @@ impl Score {
     fn print(&self) {
         for ((kind, sample), rate) in &self.found {
             println!(
-                "  {:<5} {sample:<6} {}",
+                "  {:<6} {sample:<6} {}",
                 format!("{kind:?}"),
                 percent(*rate)
             );
         }
+        self.every.print();
         println!(
-            "  places       {}, {} more ran through",
+            "  places        {}, {} more ran through",
             percent(self.places),
             self.ran_through
         );
@@ -161,14 +169,29 @@ impl Book {
         }
     }
 
+    /// The lines that a stretch of the text runs across.
+    fn lines(&self, found: Range<usize>) -> &[Line] {
+        let line = |at: usize| self.starts.partition_point(|start| *start <= at);
+        let first = line(found.start).saturating_sub(1);
+        let last = line(found.end.saturating_sub(1));
+        self.lines.get(first..last).unwrap_or(&[])
+    }
+
+    /// From when and until when a stretch of the text can be seen.
+    fn span(&self, found: Range<usize>) -> (u64, u64) {
+        let lines = self.lines(found);
+        let from = lines.iter().map(|line| line.place.at.0).max();
+        let until = lines.iter().map(|line| line.until.0).min();
+        (from.unwrap_or(0), until.unwrap_or(0))
+    }
+
     /// One of the hits, as the lines it runs across.
     fn find(&self, phrase: &str, dice: &mut Dice) -> Option<&[Line]> {
         let hits: Vec<usize> = memchr::memmem::find_iter(self.text.as_bytes(), phrase.as_bytes())
             .take(200)
             .collect();
         let at = *hits.get(dice.roll(hits.len()))?;
-        let line = |at: usize| self.starts.partition_point(|start| *start <= at) - 1;
-        self.lines.get(line(at)..=line(at + phrase.len() - 1))
+        Some(self.lines(at..at + phrase.len()))
     }
 }
 
@@ -190,10 +213,12 @@ fn folded(text: &str) -> String {
     out
 }
 
-/// The folded words of a screen, and of each pane if it has several.
+/// The folded words of a screen, of each pane if it has several, and of the
+/// cells of tables.
 fn words(screen: &Screen) -> String {
     let mut out = String::new();
-    for part in std::iter::once(screen.clone()).chain(panes(screen)) {
+    let whole = std::iter::once(screen.clone());
+    for part in whole.chain(panes(screen)).chain(columns(screen)) {
         part.rows.iter().for_each(|row| fold(row.text(), &mut out));
         out.push('\n');
     }
@@ -278,10 +303,14 @@ fn score(path: &Path, oracle: &Oracle) -> Result<Score, Box<dyn Error>> {
         .filter_map(|screen| Some(((screen.moment?, "core"), screen)));
     for ((moment, sample), screen) in moments.iter().copied().zip(&screens).chain(told) {
         let panes = panes(screen);
-        for kind in [Kind::Line, Kind::Line, Kind::Wrap, Kind::Next] {
+        for kind in [Kind::Line, Kind::Line, Kind::Across, Kind::Wrap, Kind::Next] {
             for japanese in [true, false] {
                 for _ in 0..PHRASES {
-                    let screen = &panes[dice.roll(panes.len())];
+                    let screen = match kind {
+                        Kind::Across if panes.len() < 2 => continue,
+                        Kind::Across => screen,
+                        _ => &panes[dice.roll(panes.len())],
+                    };
                     let Some(phrase) = pick(screen, kind, japanese, &mut dice) else {
                         continue;
                     };
@@ -331,20 +360,26 @@ fn score(path: &Path, oracle: &Oracle) -> Result<Score, Box<dyn Error>> {
             println!("  place {record}: {query:?} in {line:?}");
         }
     }
+    score.every = every(path, &capture, &book, oracle)?;
     println!("== {}", capture.name);
     score.print();
+    for miss in score.every.missed.iter().take(show) {
+        println!("  never {miss}");
+    }
+    for text in score.every.elsewhere.iter().take(show) {
+        println!("  elsewhere {text}");
+    }
     let mut reasons: BTreeMap<String, usize> = BTreeMap::new();
+    // Each reason replays the recording. Misses of the other kinds are many,
+    // and mostly nobody reads such a phrase.
+    missed.retain(|(_, kind, _)| matches!(kind, Kind::Line | Kind::Wrap));
     for (moment, kind, phrase) in &missed {
-        *reasons
-            .entry(reason(&capture, *moment, &folded(phrase)))
-            .or_default() += 1;
+        let reason = reason(&capture, *moment, &folded(phrase));
         if shown < 2 * show {
             shown += 1;
-            println!(
-                "  miss {moment} {kind:?} {phrase:?} {}",
-                reason(&capture, *moment, &folded(phrase))
-            );
+            println!("  miss {moment} {kind:?} {phrase:?} {reason}");
         }
+        *reasons.entry(reason).or_default() += 1;
     }
     println!("  reasons {reasons:?}");
     Ok(score)
@@ -414,6 +449,7 @@ fn reason(capture: &Capture, moment: u64, query: &str) -> String {
     )
 }
 
+/// Names a time that something stood.
 fn bucket(ms: u64) -> String {
     let bound = [20, 50, 100, 200, 1000]
         .into_iter()

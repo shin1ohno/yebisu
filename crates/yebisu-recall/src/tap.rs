@@ -13,14 +13,21 @@
 //!
 //! Its input is hostile: any bytes, in any pieces, at any size. What a piece
 //! boundary cuts apart is put together again, so the same bytes give the same
-//! state however they arrive. Memory is bounded by the size of the screen.
+//! state however they arrive. Memory is bounded by the size of the screen: 24
+//! bytes for a cell, and up to 250 if a program gives it 30 combining marks.
+//! No byte costs more than writing every cell about once, which is what the
+//! core does as well.
 
 mod handler;
 #[cfg(test)]
 pub(crate) mod noise;
+mod repeat;
+#[cfg(test)]
+pub(crate) mod state;
 mod stream;
 
 pub(crate) use handler::{columns, is_blank};
+pub(crate) use stream::END_UPDATE;
 
 use alacritty_terminal::{
     Term,
@@ -48,8 +55,6 @@ const MAX_MARKS: usize = 30;
 const MAX_TITLE: usize = 4096;
 /// Titles a program can save (XTWINOPS 22); the oldest goes first.
 const MAX_TITLES: usize = 32;
-/// Bytes of a hyperlink's address; a longer one is not a link.
-const MAX_LINK: usize = 2048;
 
 /// Why rows are about to lose their content.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -125,6 +130,13 @@ impl Dims {
     }
 }
 
+/// The size a screen gets that is asked to have this one.
+pub(crate) fn fitting_size(cols: u16, rows: u16) -> (u16, u16) {
+    let dims = Dims::new(cols, rows);
+    // Sides are at most `MAX_SIDE`.
+    (dims.cols as u16, dims.rows as u16)
+}
+
 impl Dimensions for Dims {
     fn total_lines(&self) -> usize {
         self.rows
@@ -181,11 +193,9 @@ impl Shadow {
 /// Which character drew which cell; see [`Tap::with_origins`].
 #[derive(Default)]
 struct Origins {
-    /// Bytes applied before the character now being printed.
+    /// Bytes applied; a character begins there while it is being printed.
     applied: u64,
-    /// Where that character began; `None` when `CSI b` repeats an older one.
-    printing: Option<u64>,
-    /// Where the last printed character began.
+    /// Where the character began that `CSI b` would repeat.
     preceding: u64,
 }
 
@@ -203,18 +213,55 @@ pub fn origin(cell: &Cell) -> Option<u64> {
     Some(offset_and_pen(high, low).0)
 }
 
-/// The top one of the 48 bits says that the pen had colours of its own.
-const COLOURED: u64 = 1 << 47;
-
-fn offset_and_pen(high: Rgb, low: Rgb) -> (u64, bool) {
-    let [a, b, c, d, e, f] = [high.r, high.g, high.b, low.r, low.g, low.b];
-    let bits = u64::from_be_bytes([0, 0, a, b, c, d, e, f]);
-    (bits & !COLOURED, bits & COLOURED != 0)
+/// Which colours of its own the pen had, for what depends on that: `Term`
+/// wraps a coloured blank to the next row and drops a plain one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Pen {
+    fg: bool,
+    bg: bool,
 }
 
-/// The two colours that hold an offset: 47 bits, 140 terabytes of output.
-fn marks(offset: u64, coloured: bool) -> (Color, Color) {
-    let bits = offset & (COLOURED - 1) | if coloured { COLOURED } else { 0 };
+impl Pen {
+    /// The top two of the 48 bits of an origin.
+    const FG: u64 = 1 << 47;
+    const BG: u64 = 1 << 46;
+
+    fn of(fg: Color, bg: Color) -> Self {
+        Self {
+            fg: fg != PLAIN_FG,
+            bg: bg != PLAIN_BG,
+        }
+    }
+
+    /// The pen that drew a cell which has an origin.
+    fn in_mark(cell: &Cell) -> Self {
+        match (cell.fg, cell.bg) {
+            (Color::Spec(high), Color::Spec(low)) => offset_and_pen(high, low).1,
+            (fg, bg) => Self::of(fg, bg),
+        }
+    }
+
+    /// A background for a cell without an origin. Which colour it was is not
+    /// kept, and nobody asks a tap with origins for it.
+    fn background(self) -> Color {
+        if self.bg { Color::Indexed(0) } else { PLAIN_BG }
+    }
+}
+
+fn offset_and_pen(high: Rgb, low: Rgb) -> (u64, Pen) {
+    let [a, b, c, d, e, f] = [high.r, high.g, high.b, low.r, low.g, low.b];
+    let bits = u64::from_be_bytes([0, 0, a, b, c, d, e, f]);
+    let pen = Pen {
+        fg: bits & Pen::FG != 0,
+        bg: bits & Pen::BG != 0,
+    };
+    (bits & (Pen::BG - 1), pen)
+}
+
+/// The two colours that hold an offset: 46 bits, 70 terabytes of output.
+fn marks(offset: u64, pen: Pen) -> (Color, Color) {
+    let flag = |set: bool, bit: u64| if set { bit } else { 0 };
+    let bits = offset & (Pen::BG - 1) | flag(pen.fg, Pen::FG) | flag(pen.bg, Pen::BG);
     let [_, _, a, b, c, d, e, f] = bits.to_be_bytes();
     (
         Color::Spec(Rgb { r: a, g: b, b: c }),
@@ -243,6 +290,9 @@ pub struct Tap<O: Observer> {
     jumps: u64,
     /// Row and `jumps` of the last [`Op::Overwrite`].
     reported: (i32, u64),
+    /// Characters and blocks of rows printed: what a few bytes can cost.
+    #[cfg(test)]
+    printed: usize,
 }
 
 impl<O: Observer> Tap<O> {
@@ -263,6 +313,8 @@ impl<O: Observer> Tap<O> {
             stream: Some(Box::default()),
             jumps: 1,
             reported: (0, 0),
+            #[cfg(test)]
+            printed: 0,
         }
     }
 
@@ -372,10 +424,12 @@ impl<O: Observer> Tap<O> {
         }
         self.tell(Op::Resize, 0..self.lines());
         if self.origins.is_some() {
+            let forget =
+                |grid: &mut Grid<Cell>| forget_blank_origins(grid, -(grid.history_size() as i32));
             if self.alternate() {
-                self.patch_primary(forget_blank_origins);
+                self.patch_primary(forget);
             } else {
-                forget_blank_origins(self.term.grid_mut());
+                forget(self.term.grid_mut());
             }
         }
         let old_cols = self.cols();
@@ -387,7 +441,6 @@ impl<O: Observer> Tap<O> {
         };
         self.term.resize(dims);
         self.trimmed = false;
-        self.mark_rows_used();
         let shadow = &mut self.shadow;
         if dims.cols != old_cols {
             shadow.tabs.truncate(dims.cols);
@@ -405,6 +458,9 @@ impl<O: Observer> Tap<O> {
             point.line = (point.line + pulled).min(Line(dims.rows as i32 - 1));
             point.column = point.column.min(Column(dims.cols - 1));
         }
+        // After that: it looks at the primary screen, and then a cursor that
+        // `Grid::resize` has moved is mirrored as well.
+        self.mark_rows_used();
         self.jumps += 1;
     }
 
@@ -535,10 +591,8 @@ impl<O: Observer> Tap<O> {
     }
 
     pub(crate) fn set_preceding(&mut self, preceding: Option<char>) {
-        self.shadow.preceding = preceding;
-        if let Some(stream) = &mut self.stream {
-            stream.set_preceding(preceding);
-        }
+        // A mark takes no place, and nothing can be repeated in none.
+        self.shadow.preceding = preceding.filter(|character| columns(*character) > 0);
     }
 
     fn lines(&self) -> i32 {
@@ -578,20 +632,21 @@ impl<O: Observer> Tap<O> {
 /// primary screen is cut, `Term` wraps coloured cells and drops blank ones.
 /// Trailing blanks give their origin up first, so that rows end up where they
 /// do without origins.
-fn forget_blank_origins(grid: &mut Grid<Cell>) {
-    for line in -(grid.history_size() as i32)..grid.screen_lines() as i32 {
-        let row = &mut grid[Line(line)];
-        for at in (0..row.len()).rev() {
-            let mut cell = row[Column(at)].clone();
-            if let (Color::Spec(high), Color::Spec(low)) = (cell.fg, cell.bg)
-                && !offset_and_pen(high, low).1
-            {
+fn forget_blank_origins(grid: &mut Grid<Cell>, first: i32) {
+    let plain = Pen::of(PLAIN_FG, PLAIN_BG);
+    for line in first..grid.screen_lines() as i32 {
+        for at in (0..grid.columns()).rev() {
+            let mut cell = grid[Line(line)][Column(at)].clone();
+            let marked = origin(&cell).is_some() && Pen::in_mark(&cell) == plain;
+            if marked {
                 (cell.fg, cell.bg) = (PLAIN_FG, PLAIN_BG);
             }
             if !cell.is_empty() {
                 break;
             }
-            row[Column(at)] = cell;
+            if marked {
+                grid[Line(line)][Column(at)] = cell;
+            }
         }
     }
 }

@@ -14,7 +14,10 @@ use super::{
     source::Source,
     supervision::{self, Helper},
     tasks::{self, Cut, Task},
-    verdict::{self, Judged},
+    verdict::{
+        self, Judged,
+        credit::{Credit, Requests},
+    },
     words,
 };
 use crate::{
@@ -86,15 +89,17 @@ pub(super) fn night(source: &mut impl Source, from: Moment, to: Moment) -> Resul
     let mut screens = Screens::new(source);
     // What a supervisor repeats of its helper's work is not a second commit.
     let mut commits: HashSet<u32> = HashSet::new();
-    let mut requests: HashSet<String> = HashSet::new();
+    let mut requests = Requests::default();
     for at in in_order(&all) {
         for row in rows(&all, at, &mut screens) {
             match row {
-                Some((mut row, names)) => {
+                Some((mut row, credit)) => {
                     let before = (commits.len(), requests.len());
-                    commits.extend(names.0);
-                    requests.extend(names.1);
-                    row.commits = count(commits.len() - before.0).saturating_add(names.2);
+                    commits.extend(credit.commits);
+                    for name in &credit.requests {
+                        requests.add(name);
+                    }
+                    row.commits = count(commits.len() - before.0).saturating_add(credit.unnamed);
                     row.pull_requests = count(requests.len() - before.1);
                     report.counts.row(&row);
                     report.rows.push(row);
@@ -324,15 +329,12 @@ fn in_order(all: &[Read]) -> Vec<usize> {
     order
 }
 
-/// Commits and pull requests; the last is how many commits have no id.
-type Names = (Vec<u32>, Vec<String>, u32);
-
 /// The rows of one terminal; `None` for one whose evidence did not replay.
 fn rows(
     all: &[Read],
     at: usize,
     screens: &mut Screens<'_, impl Source>,
-) -> Vec<Option<(Row, Names)>> {
+) -> Vec<Option<(Row, Credit)>> {
     let read = &all[at];
     let tasks = &read.cut.tasks;
     let mut rows = Vec::with_capacity(tasks.len());
@@ -368,7 +370,7 @@ fn row(
     shared: bool,
     judged: Judged,
     screens: &mut Screens<'_, impl Source>,
-) -> Option<(Row, Names)> {
+) -> Option<(Row, Credit)> {
     let record = &read.history.known.record;
     let (name, named_by) = naming::task(
         record,
@@ -409,10 +411,7 @@ fn row(
         pull_requests: 0,
         facts,
     };
-    Some((
-        row,
-        (judged.commits, judged.pull_requests, judged.unnamed),
-    ))
+    Some((row, judged.credit))
 }
 
 /// The terminals this one supervises. A server or a build that it started is

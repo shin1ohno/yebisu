@@ -65,7 +65,9 @@ pub(super) fn fit(report: &mut Report) {
     let over = |row: &Row| matches!(row.outcome, Outcome::Finished | Outcome::Ended);
     for keep in [MANY, 0] {
         shorten(report, |report| drop_last(&mut report.rows, keep, over));
-        shorten(report, |report| drop_last(&mut report.lanes, keep, |_| true));
+        shorten(report, |report| {
+            drop_last(&mut report.lanes, keep, |_| true)
+        });
         shorten(report, |report| {
             drop_last(&mut report.supervisors, keep, |_| true)
         });

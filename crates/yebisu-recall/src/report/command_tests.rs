@@ -19,10 +19,7 @@ fn runs_are_known_by_program_and_subcommand() {
         ("cargo test", tests("cargo")),
         ("cargo +nightly test -p a", tests("cargo")),
         ("RUST_BACKTRACE=1 cargo test 2>&1 | tail -5", tests("cargo")),
-        (
-            "cd app && timeout 60 cargo nextest run",
-            tests("cargo"),
-        ),
+        ("cd app && timeout 60 cargo nextest run", tests("cargo")),
         (
             "python3 scripts/guarded.py cargo test --locked",
             tests("cargo"),
@@ -34,10 +31,7 @@ fn runs_are_known_by_program_and_subcommand() {
         ("yarn test:unit", tests("node")),
         ("go test ./...", tests("go")),
         ("bash -lc 'cd x && go test ./...'", tests("go")),
-        (
-            "hc run --bg --cwd /srv -- cargo test",
-            tests("cargo"),
-        ),
+        ("hc run --bg --cwd /srv -- cargo test", tests("cargo")),
         ("just check", vec![(Kind::Tests, None)]),
         ("make", vec![(Kind::Build, None)]),
         ("./check.sh", vec![(Kind::Tests, None)]),
@@ -166,9 +160,34 @@ fn any_line_is_read_without_harm() {
     let long = "a ".repeat(100_000);
     let quotes = "\"$(".repeat(3_000);
     for line in [
-        "", "'", "\"", "\\", "&", "|", "||", "&&", ";;", "<<", "<", ">", "cd", "cd ..", "npm",
-        "git", "hc run", "uv run", "env", "timeout", "python3", "bash -c", "cargo test -p", "日本",
-        "日本語'", &deep, &long, &quotes,
+        "",
+        "'",
+        "\"",
+        "\\",
+        "&",
+        "|",
+        "||",
+        "&&",
+        ";;",
+        "<<",
+        "<",
+        ">",
+        "cd",
+        "cd ..",
+        "npm",
+        "git",
+        "hc run",
+        "uv run",
+        "env",
+        "timeout",
+        "python3",
+        "bash -c",
+        "cargo test -p",
+        "日本",
+        "日本語'",
+        &deep,
+        &long,
+        &quotes,
     ] {
         let read = command(line);
         assert!(read.starts.len() <= MAX_STEPS, "{}", line.len());

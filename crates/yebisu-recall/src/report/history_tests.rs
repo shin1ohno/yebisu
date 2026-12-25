@@ -165,7 +165,12 @@ fn long_messages_are_not_kept() {
             .map(|word| word.chars().count())
             .sum::<usize>()
     };
-    assert!(history.programs.iter().all(|one| words(one) <= MAX_ARGUMENTS * MAX_WORDS));
+    assert!(
+        history
+            .programs
+            .iter()
+            .all(|one| words(one) <= MAX_ARGUMENTS * MAX_WORDS)
+    );
 }
 
 /// A program that flickers all night: the list stays short, the state at any
@@ -174,12 +179,22 @@ fn long_messages_are_not_kept() {
 fn a_flood_of_changes_is_thinned_and_not_cut_off() {
     let states = ["working", "done"];
     let mut entries: Vec<(u64, u64, Event)> = (0..3 * MAX_CHANGES as u64)
-        .map(|at| (2_000 + at * 5, at, status(states[at as usize % 2], at.to_string())))
+        .map(|at| {
+            (
+                2_000 + at * 5,
+                at,
+                status(states[at as usize % 2], at.to_string()),
+            )
+        })
         .collect();
     let end = 2_000 + entries.len() as u64 * 5;
     entries.push((end, end, status("blocked", "npm publish".to_owned())));
     let history = history(&entries);
-    assert!(history.changes.len() < MAX_CHANGES, "{}", history.changes.len());
+    assert!(
+        history.changes.len() < MAX_CHANGES,
+        "{}",
+        history.changes.len()
+    );
     let last = history.changes.last().and_then(|one| one.status.as_deref());
     assert_eq!(last.map(|one| one.state.as_str()), Some("blocked"));
     let places: Vec<Moment> = history.changes.iter().map(|one| one.place.at).collect();
@@ -195,7 +210,11 @@ fn repetitions_are_not_kept() {
     for at in 0..100_u64 {
         let turn = ["✳", "⠂", "⠐"][at as usize % 3];
         entries.push((2_000 + at, 2 * at, status("working", String::new())));
-        entries.push((2_000 + at, 2 * at + 1, Event::Title(format!("{turn} Fix it"))));
+        entries.push((
+            2_000 + at,
+            2 * at + 1,
+            Event::Title(format!("{turn} Fix it")),
+        ));
     }
     let history = history(&entries);
     assert_eq!((history.changes.len(), history.titles.len()), (1, 1));

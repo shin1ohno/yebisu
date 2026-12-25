@@ -86,8 +86,7 @@ impl Panes {
         look.split(whole, 0, false);
         self.seen = look.seen;
         self.proven = look.proven;
-        self.proven
-            .retain(|(_, seen)| now.since(*seen) < GONE_MS);
+        self.proven.retain(|(_, seen)| now.since(*seen) < GONE_MS);
         look.panes
     }
 
@@ -200,11 +199,12 @@ impl Look<'_> {
             .iter()
             .find(|old| old.line == *line && old.part == *part)
             .is_some_and(|old| {
-                old.prints != prints && [(0, 1), (2, 3)].into_iter().any(|(left, right)| {
-                    let left = Motion::new(&old.prints[left], &prints[left], blank);
-                    let right = Motion::new(&old.prints[right], &prints[right], blank);
-                    left.differs(&right)
-                })
+                old.prints != prints
+                    && [(0, 1), (2, 3)].into_iter().any(|(left, right)| {
+                        let left = Motion::new(&old.prints[left], &prints[left], blank);
+                        let right = Motion::new(&old.prints[right], &prints[right], blank);
+                        left.differs(&right)
+                    })
             });
         if proven {
             self.proven.push((line.clone(), self.now));
@@ -291,7 +291,7 @@ fn is_plain(c: char) -> bool {
 fn is_border(grid: &Grid<Cell>, part: &Part, line: &Part) -> bool {
     let col = &line.cols;
     let char_at = |at: usize| row(grid, at, col).first().map_or(' ', |cell| cell.c);
-    let meets = |at: usize| matches!(char_at(at), '\u{2500}'..='\u{257f}');
+    let meets = |at: usize| matches!(char_at(at), '\u{2500}'..='\u{257f}' | '+');
     let plain = line.rows.clone().filter(|at| is_plain(char_at(*at)));
     plain.count() * 5 >= line.rows.len() * 4
         && (line.rows.start <= part.rows.start + 1 || meets(line.rows.start - 1))

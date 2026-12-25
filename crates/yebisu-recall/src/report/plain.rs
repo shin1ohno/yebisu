@@ -190,7 +190,10 @@ impl Page<'_> {
             match (by, quote) {
                 (By::Status, None) => writeln!(out, " ({at}, by its own report)")?,
                 (By::Status, Some(quote)) => {
-                    writeln!(out, " ({at}, by its own report; on the screen: \"{quote}\")")?;
+                    writeln!(
+                        out,
+                        " ({at}, by its own report; on the screen: \"{quote}\")"
+                    )?;
                 }
                 (By::Screen, Some(quote)) => writeln!(out, " ({at}: \"{quote}\")")?,
                 (_, Some(quote)) => writeln!(out, " ({at}; on the screen: \"{quote}\")")?,

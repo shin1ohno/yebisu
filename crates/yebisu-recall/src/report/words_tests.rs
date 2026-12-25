@@ -101,10 +101,18 @@ fn quotes_and_names_hold_only_what_can_be_read() {
 
 #[test]
 fn a_line_was_broken_where_the_next_word_had_no_room() {
-    assert!(wrapped("the lexer reads numbers with a", "sign and more", 40));
+    assert!(wrapped(
+        "the lexer reads numbers with a",
+        "sign and more",
+        40
+    ));
     assert!(!wrapped("Changes", "parser.rs keeps words", 40));
     // Japanese breaks anywhere, so only the room counts.
-    assert!(wrapped("読み込みは三倍の速さになり、古い記録も", "読めます。", 44));
+    assert!(wrapped(
+        "読み込みは三倍の速さになり、古い記録も",
+        "読めます。",
+        44
+    ));
     assert!(!wrapped("終わりました。", "次は索引です。", 44));
     // Nobody knows the width: rows of one paragraph belong together.
     assert!(wrapped("a", "b", 0));

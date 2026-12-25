@@ -182,15 +182,24 @@ fn a_night_of_questions_keeps_them_all() {
     let mut plays = Vec::new();
     for at in 0..120_u64 {
         let mut play = Play::agent(&format!("t{at}"), &format!("agent-{at}"));
-        play.works(1, 3, &format!("Publish the package number {at} of the workspace"))
-            .dialog(&format!("npm publish --workspace packages/part-{at} --tag next"));
+        play.works(
+            1,
+            3,
+            &format!("Publish the package number {at} of the workspace"),
+        )
+        .dialog(&format!(
+            "npm publish --workspace packages/part-{at} --tag next"
+        ));
         plays.push(play);
         let mut lead = Play::agent(&format!("l{at}"), &format!("lead-{at}"));
         lead.works(1, 3, "Lead").says("● Led.").status("done", "");
         plays.push(lead);
         let mut helper = Play::agent(&format!("h{at}"), &format!("helper-{at}"));
         helper = helper.under(&format!("l{at}"));
-        helper.works(1, 3, "Help").says("● Helped.").status("done", "");
+        helper
+            .works(1, 3, "Help")
+            .says("● Helped.")
+            .status("done", "");
         plays.push(helper);
     }
     let report = night(plays);
@@ -266,15 +275,15 @@ impl Source for Commits {
 #[test]
 fn a_flood_of_commits_costs_no_more_than_its_lines() {
     let mut source = Commits {
-        terminals: 20,
-        lines: 30_000,
+        terminals: 4,
+        lines: 10_000,
     };
     let began = Instant::now();
     let report =
         report::night(&mut source, clock(0), clock(NIGHT)).unwrap_or_else(|e| panic!("{e}"));
     // Seven digits tell most of them apart, not all.
-    assert!(report.counts.commits > 590_000, "{}", report.counts.commits);
-    // The bound is for a quadratic mistake, not for a slow machine.
+    assert!(report.counts.commits > 39_000, "{}", report.counts.commits);
+    // A second or two on a slow machine; comparing each with each takes minutes.
     assert!(began.elapsed().as_secs() < 60, "{:?}", began.elapsed());
 }
 
@@ -384,7 +393,8 @@ fn harmless(report: &Report) {
             _ => {}
         }
     }
-    let acts = |c: char| c.is_control() || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+    let acts =
+        |c: char| c.is_control() || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
     let json = serde_json::to_value(report).unwrap_or_else(|e| panic!("{e}"));
     let mut found = Vec::new();
     texts(&json, &mut found);

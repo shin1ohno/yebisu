@@ -1,11 +1,12 @@
 use super::*;
 use crate::{
     event_code::Cursor,
-    model::{GapCause, HostId, Record, TerminalUid},
+    model::{GapCause, HostId, Record, Status, TerminalUid},
     screen::Frame,
-    segment::{Builder, digest},
-    tap::noise::Noise,
+    segment::{Builder, Head, digest, read_head},
+    tap::noise::{Noise, seeds},
 };
+use std::collections::BTreeSet;
 
 const START: Moment = Moment(1_700_000_000_000);
 
@@ -96,9 +97,33 @@ impl Recorder {
 
     fn finish(mut self) -> (Vec<Arc<Segment>>, Log) {
         self.files.push(ok(self.builder.finish(1)));
-        let decode = |file: &Vec<u8>| Arc::new(ok(Segment::decode(file)));
+        let decode = |file: &Vec<u8>| Arc::new(ok(Segment::decode(&spoiled(file))));
         (self.files.iter().map(decode).collect(), self.events)
     }
+}
+
+/// A status that does not read in the finished segment.
+fn bad_entry() -> Event {
+    Event::Status(Some(Box::new(Status {
+        msg: SPOIL.into(),
+        ..Status::default()
+    })))
+}
+
+const SPOIL: &str = "spoil this";
+
+/// Breaks the content of every [`bad_entry`] and leaves its frame as it is.
+fn spoiled(file: &[u8]) -> Vec<u8> {
+    let (_, at) = ok(read_head(file));
+    let mut body = ok(zstd::stream::decode_all(&file[at..]));
+    let places: Vec<_> = memchr::memmem::find_iter(&body, SPOIL).collect();
+    if places.is_empty() {
+        return file.to_vec();
+    }
+    for place in places {
+        body[place] = 0xff;
+    }
+    [&file[..at], &ok(zstd::bulk::compress(&body, 1))].concat()
 }
 
 /// The recording played from its beginning, without keyframes or seeking.
@@ -119,13 +144,9 @@ fn line(player: &Player<impl Source>) -> String {
     player.screen().text().swap_remove(0)
 }
 
-/// `YEBISU_SEEDS=from+count` plays others, for a long run.
 #[test]
 fn every_moment_is_what_was_shown_then() {
-    let range = std::env::var("YEBISU_SEEDS").unwrap_or_default();
-    let (from, count) = range.split_once('+').unwrap_or(("0", "8"));
-    let number = |text: &str| text.parse::<u64>().unwrap_or(0);
-    for seed in number(from)..number(from) + number(count) {
+    for seed in seeds(8) {
         let mut noise = Noise(seed);
         let size = (2 + noise.below(30), 1 + noise.below(8));
         let (mut cols, mut rows) = size;
@@ -252,7 +273,7 @@ fn a_viewer_can_skip_what_is_idle() {
         .collect();
     assert_eq!(
         idle,
-        [(1000, 60_000), (60_000, 150_000), (150_100, 200_000)]
+        [(1000, 60_000), (60_000, 150_000), (150_250, 200_000)]
     );
 }
 
@@ -342,10 +363,17 @@ fn a_recording_without_its_beginning_says_so() {
     assert_eq!(line(&player), "a", "the first keyframe");
 }
 
-/// Fails for one segment until it is told not to.
+/// Fails for some segments until it is told not to.
 struct Broken {
     inner: Loaded,
-    broken: Option<usize>,
+    broken: BTreeSet<usize>,
+}
+
+fn broken(segments: &[Arc<Segment>], broken: &[usize]) -> Player<Broken> {
+    ok(Player::new(Broken {
+        inner: Loaded::new(segments.iter().map(Arc::clone)),
+        broken: broken.iter().copied().collect(),
+    }))
 }
 
 impl Source for Broken {
@@ -354,7 +382,7 @@ impl Source for Broken {
     }
 
     fn segment(&mut self, index: usize) -> Result<Arc<Segment>> {
-        if self.broken == Some(index) {
+        if self.broken.contains(&index) {
             return Err(Error::Invalid("sealed block"));
         }
         self.inner.segment(index)
@@ -363,11 +391,7 @@ impl Source for Broken {
 
 #[test]
 fn a_segment_that_does_not_read_is_damage_until_it_does() {
-    let source = Broken {
-        inner: Loaded::new(four()),
-        broken: Some(2),
-    };
-    let mut player = ok(Player::new(source));
+    let mut player = broken(&four(), &[2]);
     assert_eq!(player.damages(), []);
     player.advance(START.plus(15_000));
     assert_eq!(player.damage(), Some(&player.damages()[0]));
@@ -382,7 +406,7 @@ fn a_segment_that_does_not_read_is_damage_until_it_does() {
     let known: Vec<_> = player.activity(4).iter().map(|part| part.known).collect();
     assert_eq!(known.iter().filter(|k| **k == Known::Damaged).count(), 2);
 
-    player.source_mut().broken = None;
+    player.source_mut().broken.clear();
     player.seek(START.plus(20_000));
     player.advance(START.plus(21_000));
     assert_eq!((player.damages(), line(&player)), (&[][..], "abc".into()));
@@ -447,4 +471,371 @@ fn sources_that_make_no_sense() {
         Player::new(Loaded::new(segments)).is_err(),
         "twice the same"
     );
+}
+
+/// Whether [`Player::seek_place`] says that it is there, and what it shows.
+fn at_place(player: &mut Player<Broken>, at: u64, seq: u64) -> (bool, String, bool) {
+    let uid = TerminalUid([7; 16]);
+    let at = START.plus(at);
+    let there = player.seek_place(Place { uid, at, seq });
+    (there, line(player), player.damage().is_some())
+}
+
+/// Evidence stands or falls with this answer: `true` for an entry that was
+/// jumped over would show another screen as proof.
+#[test]
+fn a_place_that_does_not_read_is_not_there() {
+    let segments = four();
+    let seqs: Vec<u64> = (segments.iter())
+        .map(|segment| segment.head().first.seq + 3)
+        .collect();
+    let mut player = broken(&segments, &[2]);
+    let mut show = |at, seq| at_place(&mut player, at, seq);
+    // The next segment begins at that moment, with the screen after it.
+    assert_eq!(show(21_000, seqs[2]), (false, "abc".into(), false));
+    assert_eq!(show(20_500, seqs[2]), (false, "ab".into(), true));
+    // There, and something after it in the same millisecond may be lost.
+    assert_eq!(show(11_000, seqs[1]), (true, "ab".into(), true));
+    assert_eq!(show(31_000, seqs[3]), (true, "abcd".into(), false));
+    assert_eq!(show(31_000, seqs[3] + 1), (false, "abcd".into(), false));
+
+    // The same inside a segment, where a keyframe makes up for it.
+    let mut recorder = Recorder::new(10, 2);
+    recorder.push(1000, output("a"));
+    let bad = recorder.push(2000, bad_entry());
+    let after = recorder.push(3000, output("b"));
+    recorder.key(START.plus(4000));
+    let last = recorder.push(5000, output("c"));
+    let mut player = broken(&recorder.finish().0, &[]);
+    let mut show = |at, seq| at_place(&mut player, at, seq);
+    assert_eq!(show(1000, bad - 1), (true, "a".into(), true));
+    assert_eq!(show(2000, bad), (false, "a".into(), true));
+    assert_eq!(show(3000, after), (false, "a".into(), true));
+    assert_eq!(show(4000, last - 1), (true, "ab".into(), false));
+    assert_eq!(show(5000, last), (true, "abc".into(), false));
+    let damage = Damage {
+        kind: DamageKind::Unreadable,
+        from: START.plus(1000),
+        to: START.plus(4000),
+        seqs: bad..last - 1,
+    };
+    assert_eq!(player.damages(), [damage]);
+}
+
+/// Hours of silence follow a segment that does not read. The recorder begins a
+/// segment with the next event, so its first keyframe is late.
+#[test]
+fn an_old_screen_is_never_shown_as_the_present_one() {
+    let mut recorder = Recorder::new(10, 2);
+    recorder.push(1000, output("a"));
+    recorder.cut(1000);
+    recorder.push(2000, output("b"));
+    recorder.cut(3_600_000);
+    recorder.push(3_600_000, output("c"));
+    let (segments, _) = recorder.finish();
+    let mut player = broken(&segments, &[1]);
+    player.advance(START.plus(1500));
+    assert_eq!(
+        (line(&player), player.damage().is_some()),
+        ("a".into(), true)
+    );
+    let played = player.advance(START.plus(1_800_000));
+    assert!(played.changed);
+    assert_eq!((line(&player), player.damage()), ("ab".into(), None));
+}
+
+/// Going to a moment and jumping there shows the same, whatever is lost; and
+/// where nothing is, it is what was on the screen.
+#[test]
+fn damage_looks_the_same_from_everywhere() {
+    for seed in seeds(40) {
+        let mut noise = Noise(seed);
+        let size = ((2 + noise.below(30)) as u16, (1 + noise.below(8)) as u16);
+        let mut recorder = Recorder::new(size.0, size.1);
+        let mut at = 0;
+        for _ in 0..60 {
+            at += [0, 3, 40, 160, 700, 2500][noise.below(6)];
+            recorder.screen.pass(START.plus(at));
+            let settled = recorder.screen.due().is_none();
+            match noise.below(20) {
+                0..=2 if settled => recorder.cut(at),
+                3..=4 if settled => recorder.key(START.plus(at)),
+                5 => {
+                    recorder.push(at, bad_entry());
+                }
+                _ => {
+                    let bytes = noise.stream(size.0.into(), size.1.into(), 3);
+                    recorder.push(at, Event::Output(bytes));
+                }
+            }
+        }
+        let (mut segments, events) = recorder.finish();
+        let mut lost = Vec::new();
+        for index in (0..segments.len()).rev() {
+            match noise.below(6) {
+                // Nobody can tell that the last one is missing.
+                0 if index + 1 < segments.len() => {
+                    segments.remove(index);
+                }
+                1 => lost.push(index),
+                _ => {}
+            }
+        }
+        // Those that were removed later moved the others.
+        lost.retain(|index| *index < segments.len());
+
+        let (mut foot, mut jumps) = (broken(&segments, &lost), broken(&segments, &lost));
+        let mut at = foot.span().from;
+        while at < foot.span().to {
+            at = at
+                .plus([1, 20, 149, 700, 3000][noise.below(5)])
+                .min(foot.span().to);
+            foot.advance(at);
+            let mut fresh = broken(&segments, &lost);
+            for player in [&mut jumps, &mut fresh] {
+                player.seek(at);
+                let when = format!("seed {seed} at {}, lost {lost:?}", at.since(START));
+                assert_eq!(player.screen().frame(), foot.screen().frame(), "{when}");
+                assert_eq!(player.damage(), foot.damage(), "{when}");
+            }
+            let back = foot.damages().iter().map(|damage| damage.to);
+            // An update that was still open when the damage ended shows early.
+            let settled = back.filter(|to| *to <= at).all(|to| at.since(to) > 150);
+            if settled && foot.damage().is_none() {
+                let frame = plainly(&events, size, at);
+                assert_eq!(foot.screen().frame(), frame, "seed {seed} at {at:?}");
+            }
+            // Somewhere else, for the next jump.
+            let to = noise.below(foot.span().ms() as usize + 1) as u64;
+            jumps.seek(foot.span().from.plus(to));
+        }
+    }
+}
+
+/// An update that nobody ended shows after 150 ms, in the silence before the
+/// next segment's keyframe: only the segment before knows.
+#[test]
+fn a_late_update_shows_in_time_between_two_segments() {
+    let mut recorder = Recorder::new(10, 2);
+    recorder.push(1000, output("a\x1b[?2026hb"));
+    recorder.cut(5000);
+    let (segments, _) = recorder.finish();
+    let mut player = player(segments);
+    for (at, text) in [(1100, "a"), (1149, "a"), (1150, "ab"), (4999, "ab")] {
+        player.seek(START.plus(at));
+        assert_eq!(line(&player), text, "{at}");
+    }
+}
+
+/// The audit of a terminal's last line reports a gap from its beginning, in the
+/// last segment of all.
+#[test]
+fn a_gap_that_is_not_known_yet_is_not_denied() {
+    let mut recorder = Recorder::new(10, 2);
+    recorder.push(1000, output("a"));
+    recorder.cut(5000);
+    recorder.push(6000, output("b"));
+    recorder.cut(9000);
+    recorder.push(9500, output("c"));
+    let gap = |from, to| Gap {
+        cause: GapCause::Unexplained,
+        from: START.plus(from),
+        to: START.plus(to),
+        lines: None,
+    };
+    recorder.push(10_000, Event::Gap(gap(2000, 5500)));
+    recorder.push(20_000, Event::Turn(1));
+    let (segments, _) = recorder.finish();
+    let known = |player: &Player<_>| -> Vec<Known> {
+        player.activity(4).iter().map(|part| part.known).collect()
+    };
+    let idle = |player: &Player<_>| -> Vec<(u64, u64)> {
+        (player.idle(1000).iter())
+            .map(|stretch| (stretch.from.since(START), stretch.to.since(START)))
+            .collect()
+    };
+    let mut player = broken(&segments, &[]);
+    player.seek(START.plus(5200));
+    assert_eq!((player.gap(), player.gaps_known()), (None, false));
+    assert!(!known(&player).contains(&Known::Counted));
+    while player.survey_next() {}
+    assert_eq!(player.gap(), Some(&gap(2000, 5500)));
+    assert!(player.gaps_known());
+    let all = [Known::Gap, Known::Gap, Known::Counted, Known::Counted];
+    assert_eq!(known(&player), all);
+    // A viewer that skips what is idle must not skip the loss.
+    let quiet = [(0, 1000), (1000, 2000), (6000, 9500), (9500, 20_000)];
+    assert_eq!(idle(&player), quiet);
+
+    // One segment that does not read may have told of any gap before it.
+    let mut player = broken(&segments, &[1]);
+    while player.survey_next() {}
+    assert!(!player.gaps_known());
+    let first = [Known::Damaged, Known::Damaged];
+    assert_eq!(known(&player)[..2], first);
+    player.seek(START.plus(9200));
+    assert!(player.gaps_known());
+}
+
+/// Between two stops the picture stands still, and in no idle stretch does it
+/// change: sizes, late updates and all.
+#[test]
+fn nothing_changes_between_two_stops() {
+    for seed in seeds(40) {
+        let mut noise = Noise(seed);
+        let some = |noise: &mut Noise| ((2 + noise.below(30)) as u16, (1 + noise.below(8)) as u16);
+        let size = some(&mut noise);
+        let mut recorder = Recorder::new(size.0, size.1);
+        let mut at = 0;
+        for _ in 0..40 {
+            at += [0, 3, 40, 160, 700, 2500][noise.below(6)];
+            recorder.screen.pass(START.plus(at));
+            let settled = recorder.screen.due().is_none();
+            match noise.below(20) {
+                0 if settled => recorder.cut(at),
+                1 if settled => recorder.key(START.plus(at)),
+                2 => {
+                    let (cols, rows) = some(&mut noise);
+                    recorder.push(at, Event::Size { cols, rows });
+                }
+                3 => {
+                    // Open for longer than an update may be, or cut in two.
+                    recorder.push(at, output("\x1b[?20"));
+                    recorder.push(at, output("26hx"));
+                }
+                _ => {
+                    let bytes = noise.stream(20, 5, 3);
+                    recorder.push(at, Event::Output(bytes));
+                }
+            }
+        }
+        recorder.push(at + 1000, Event::Turn(1));
+        let (segments, events) = recorder.finish();
+        let mut player = player(segments);
+        let same = |from: Moment, to: Moment, what: &str| {
+            let (before, after) = (plainly(&events, size, from), plainly(&events, size, to));
+            assert_eq!(before, after, "{what}: seed {seed}, {from:?} to {to:?}");
+        };
+        loop {
+            let from = player.now();
+            let next = player.next_change();
+            let before = next.map_or(player.span().to, |next| Moment(next.0 - 1));
+            same(from, before.max(from), "next change");
+            let Some(next) = next else {
+                break;
+            };
+            assert!(next > from);
+            player.advance(next);
+        }
+        while player.survey_next() {}
+        for quiet in player.idle(500) {
+            same(quiet.from, Moment(quiet.to.0 - 1), "idle");
+        }
+    }
+}
+
+/// Seven kilobytes can hold twenty million entries.
+#[test]
+fn many_small_entries_are_not_held_at_once() {
+    let mut recorder = Recorder::new(10, 2);
+    for at in 0..50_000 {
+        recorder.push(at / 50, Event::Turn(at));
+    }
+    recorder.push(2000, output("a"));
+    let (segments, _) = recorder.finish();
+    let mut player = player(segments);
+    let mut turns = 0;
+    for at in [0, 1, 2, 90, 91, 500, 501, 999, 1500, 2000] {
+        player.advance(START.plus(at));
+        assert!(player.reel.ahead.len() <= 4096);
+        let expected = (at * 50 + 49).min(49_999);
+        assert_eq!(player.facts().turns, expected, "at {at}");
+        assert!(expected >= turns);
+        turns = expected;
+    }
+    assert_eq!(line(&player), "a");
+    player.seek(START.plus(500));
+    assert_eq!(player.next_change(), Some(START.plus(2000)));
+}
+
+/// What is kept for each segment does not grow with what it holds.
+#[test]
+fn a_look_at_a_segment_stays_small() {
+    let mut recorder = Recorder::new(10, 2);
+    let gap = |at| Gap {
+        cause: GapCause::FellBehind,
+        from: START.plus(at),
+        to: START.plus(at + 1),
+        lines: Some(1),
+    };
+    for at in (0..20_000_000).step_by(1000) {
+        recorder.push(at, output("a"));
+        if at >= 10_000_000 {
+            recorder.push(at, Event::Gap(gap(at)));
+        }
+    }
+    let (segments, _) = recorder.finish();
+    let mut player = player(segments);
+    while player.survey_next() {}
+    let early = player.idle(0);
+    let early = early
+        .iter()
+        .filter(|quiet| quiet.to < START.plus(10_000_000));
+    assert!(early.count() <= 4096 / 2);
+    assert_eq!(player.gaps().count(), 4096);
+    // The last one covers those that found no place.
+    assert_eq!(
+        player.gaps().last().map(|gap| gap.to),
+        Some(gap(19_999_000).to)
+    );
+}
+
+/// A head that was read without its body is only a claim.
+#[test]
+fn heads_can_claim_any_number_of_bytes() {
+    struct Heads(Vec<Head>);
+    impl Source for Heads {
+        fn heads(&self) -> &[Head] {
+            &self.0
+        }
+        fn segment(&mut self, _: usize) -> Result<Arc<Segment>> {
+            Err(Error::Invalid("not fetched"))
+        }
+    }
+    let mut heads: Vec<_> = (four().iter())
+        .map(|segment| segment.head().clone())
+        .collect();
+    for head in &mut heads {
+        head.raw_bytes = u64::MAX;
+    }
+    let player = ok(Player::new(Heads(heads)));
+    assert_eq!(player.activity(1)[0].bytes, u64::MAX);
+    assert_eq!(player.activity(5).len(), 5);
+}
+
+/// Of the facts before a keyframe only those of one segment are kept, and it
+/// does not matter which one was looked at last.
+#[test]
+fn facts_before_a_keyframe_belong_to_its_segment() {
+    let mut recorder = Recorder::new(10, 2);
+    for (at, title) in [(1000, "one"), (11_000, "two"), (21_000, "three")] {
+        if at > 1000 {
+            recorder.cut(at);
+        }
+        recorder.push(at, Event::Title(title.into()));
+        recorder.key(START.plus(at + 1000));
+        recorder.push(at + 2000, output("x"));
+    }
+    let (segments, _) = recorder.finish();
+    let mut player = player(segments);
+    while player.survey_next() {}
+    for (at, title) in [
+        (2500, "one"),
+        (22_500, "three"),
+        (12_500, "two"),
+        (2500, "one"),
+    ] {
+        player.seek(START.plus(at));
+        assert_eq!(player.facts().title.as_deref(), Some(title));
+    }
 }

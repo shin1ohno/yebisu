@@ -5,7 +5,7 @@
 
 use super::{
     closing::{self, Admission, Question},
-    runs,
+    fold, runs,
     words::{self, Bullet, bare, bullet, choice, is_item, is_question, is_rule, split_column},
 };
 
@@ -154,12 +154,15 @@ fn input_box(rows: &[&str]) -> Option<usize> {
     if let Some(at) = prompts.clone().find(framed) {
         return Some(at - 1);
     }
-    // Codex leaves a blank row and a footer below. A shell's prompt has none.
+    // Codex leaves a blank row and an indented footer below. A shell's prompt
+    // has none, and below an instruction stands what the agent did with it.
     let at = prompts.next()?;
+    let footer = |row: &&str| row.trim().is_empty() || row.starts_with("  ");
     let codex = rows[at].trim_start().starts_with('›')
         && !is_choice(bullet(rows[at]).1)
         && rows.get(at + 1).is_none_or(|row| row.trim().is_empty())
-        && rows.len() - at <= 4;
+        && rows.len() - at <= 4
+        && rows[at + 1..].iter().all(footer);
     codex.then_some(at)
 }
 
@@ -291,7 +294,7 @@ fn closing(body: &[&str], cols: usize) -> (Vec<String>, usize) {
     for at in (0..body.len()).rev().take(CLOSING_ROWS) {
         let (kind, text) = bullet(body[at]);
         match kind {
-            Some(Bullet::Message) if is_call(text, body.get(at + 1).copied()) => {
+            Some(Bullet::Message) if is_call(body[at], body.get(at + 1).copied()) => {
                 return (Vec::new(), at);
             }
             Some(Bullet::Message) => {
@@ -301,9 +304,7 @@ fn closing(body: &[&str], cols: usize) -> (Vec<String>, usize) {
             // Whatever an answer says, it is not the agent's message.
             Some(Bullet::Answer) => return (Vec::new(), at),
             Some(Bullet::Prompt) if !text.is_empty() => return (Vec::new(), at + 1),
-            _ if text.starts_with("Ran ") && text.contains(" command") => {
-                return (Vec::new(), at + 1);
-            }
+            None if fold::read(text).is_some() => return (Vec::new(), at + 1),
             _ => {}
         }
     }
@@ -370,7 +371,8 @@ fn without_start(body: &[&str]) -> Option<usize> {
 }
 
 /// Whether a marked row is a tool at work rather than words.
-fn is_call(text: &str, next: Option<&str>) -> bool {
+fn is_call(row: &str, next: Option<&str>) -> bool {
+    let (_, text) = bullet(row);
     let word = text.split(' ').next().unwrap_or_default();
     let named = text.split_once('(').is_some_and(|(name, _)| {
         !name.is_empty()
@@ -378,18 +380,22 @@ fn is_call(text: &str, next: Option<&str>) -> bool {
                 .chars()
                 .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | ':' | '.'))
     });
+    // Claude Code writes `● Running the tests · 2s`, but its closing words may
+    // begin like that as well.
+    let sentence = !words::is_codex(row) && text.ends_with(['.', '?', '!', '。', '？', '！']);
     named
-        || matches!(
-            word,
-            "Ran"
-                | "Running"
-                | "Explored"
-                | "Exploring"
-                | "Edited"
-                | "Waited"
-                | "Called"
-                | "Working"
-        )
+        || !sentence
+            && matches!(
+                word,
+                "Ran"
+                    | "Running"
+                    | "Explored"
+                    | "Exploring"
+                    | "Edited"
+                    | "Waited"
+                    | "Called"
+                    | "Working"
+            )
         || next.is_some_and(|row| bullet(row).0 == Some(Bullet::Answer))
 }
 
@@ -564,9 +570,37 @@ fn failed(body: &[&str]) -> Option<String> {
         .filter(|text| !text.is_empty() && !is_prompt(text))
         .take(1 + AFTER_ERROR)
         // Above a prompt with a command stands the output of another one.
-        .take_while(|text| !holds_a_command(text))
+        .take_while(|text| begins_an_error(text) || !holds_a_command(text))
         .find(|text| begins_an_error(text))
         .map(words::quote)
+}
+
+/// Rows by which a screen is found again in a later one.
+const TAIL: usize = 3;
+
+/// Whether a row came after the screen `before`. Prompts look like anything,
+/// so an error may stand there from the command before this one.
+pub(super) fn is_new(before: &[String], screen: &[String], said: &str) -> bool {
+    let rows = |screen: &[String]| -> Vec<String> {
+        let rows = screen.iter().map(|row| row.trim_end());
+        rows.filter(|row| !row.is_empty())
+            .map(str::to_owned)
+            .collect()
+    };
+    let (before, now) = (rows(before), rows(screen));
+    // The last row may have gone on since, such as a prompt or a progress bar.
+    let below = (0..2)
+        .filter_map(|cut| before.get(..before.len().checked_sub(cut)?))
+        .map(|before| &before[before.len().saturating_sub(TAIL)..])
+        .filter(|tail| !tail.is_empty())
+        .find_map(|tail| {
+            let at = now.windows(tail.len()).rposition(|rows| rows == tail)?;
+            Some(at + tail.len())
+        })
+        .unwrap_or(0);
+    now[below..]
+        .iter()
+        .any(|row| words::quote(bare(row)) == said)
 }
 
 /// `night$`, `user@host ~ %`: a shell's prompt with nothing typed.

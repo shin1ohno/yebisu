@@ -1,12 +1,24 @@
 //! Pseudo-random terminal output for tests: what programs send, what they
 //! should not send, and plain bytes, from a seed that repeats it.
 
-use std::io::Write;
+use std::{io::Write, ops::Range};
+
+/// `count` seeds from 0, or those of `YEBISU_SEEDS=from+count` for a long run.
+pub(crate) fn seeds(count: u64) -> Range<u64> {
+    let range = std::env::var("YEBISU_SEEDS").unwrap_or_default();
+    match range.split_once('+') {
+        Some((from, count)) => {
+            let number = |text: &str| text.parse().unwrap_or(0);
+            number(from)..number(from) + number(count)
+        }
+        None => 0..count,
+    }
+}
 
 /// SplitMix64.
 pub(crate) struct Noise(pub u64);
 
-const WORDS: [&str; 30] = [
+const WORDS: [&str; 36] = [
     "the ",
     "error: ",
     "Compiling ",
@@ -37,6 +49,12 @@ const WORDS: [&str; 30] = [
     "🇯🇵",
     "、",
     "Ａ",
+    "각",
+    "\u{ad}",
+    "\u{200b}",
+    "\u{1160}",
+    "\u{85}",
+    "\u{9b}7m",
 ];
 const SGR: [u16; 23] = [
     0, 1, 2, 3, 4, 7, 8, 9, 21, 22, 23, 24, 27, 28, 29, 31, 39, 42, 49, 59, 93, 104, 5,
@@ -48,11 +66,39 @@ const MODES: [u16; 21] = [
 const CONTROLS: [&str; 9] = [
     "\r\n", "\n", "\r", "\x08", "\t", "\r\n\r\n", "\x0b", "\x07", "\t\t",
 ];
-const ESCAPES: [&str; 28] = [
-    "\x1b7", "\x1b8", "\x1b[s", "\x1b[u", "\x1bM", "\x1bD", "\x1bE", "\x1bH", "\x1b[g", "\x1b[3g",
-    "\x1b(0", "\x1b(B", "\x1b)0", "\x1b)B", "\x0e", "\x0f", "lqqqk", "\x1b*0", "\x1b[4h",
-    "\x1b[4l", "\x1b[20h", "\x1b[20l", "\x1b=", "\x1b>", "\x1b[>1u", "\x1b[<u", "\x1b[22t",
+const ESCAPES: [&str; 32] = [
+    "\x1b7",
+    "\x1b8",
+    "\x1b[s",
+    "\x1b[u",
+    "\x1bM",
+    "\x1bD",
+    "\x1bE",
+    "\x1bH",
+    "\x1b[g",
+    "\x1b[3g",
+    "\x1b(0",
+    "\x1b(B",
+    "\x1b)0",
+    "\x1b)B",
+    "\x0e",
+    "\x0f",
+    "lqqqk",
+    "\x1b*0",
+    "\x1b[4h",
+    "\x1b[4l",
+    "\x1b[20h",
+    "\x1b[20l",
+    "\x1b=",
+    "\x1b>",
+    "\x1b[>1u",
+    "\x1b[<u",
+    "\x1b[22t",
     "\x1b[23t",
+    "\x1b[!p",
+    "\x1b[22J",
+    "\x1b[3g\x1b[9Z",
+    "\x1b[?5W",
 ];
 const STRINGS: [&str; 9] = [
     "\x1b]2;題名 a;b\x07",
@@ -115,7 +161,7 @@ impl Noise {
             }
             57..=67 => self.attributes(out),
             68..=81 => {
-                let finals = b"ABCDEFGIJKLMPSTXZ@bd`ae";
+                let finals = b"ABCDEFGIJKLMPSTXZ@bbd`ae";
                 let last = char::from(finals[self.below(finals.len())]);
                 let side = match last {
                     'J' | 'K' => 3,
@@ -146,6 +192,7 @@ impl Noise {
                 out.extend(self.pick(&["\x1bc", "\x1b#8"]));
                 Ok(())
             }
+            98 => self.anything(cols.max(rows), out),
             _ => {
                 for _ in 0..self.below(6) {
                     out.push(self.next() as u8);
@@ -154,6 +201,25 @@ impl Noise {
             }
         };
         written.unwrap_or_else(|error| panic!("writing to a vector: {error}"));
+    }
+
+    /// Any control sequence that the grammar allows.
+    fn anything(&mut self, side: usize, out: &mut Vec<u8>) -> std::io::Result<()> {
+        out.extend(b"\x1b[");
+        if self.chance(25) {
+            out.push(b"?>=<"[self.below(4)]);
+        }
+        for at in 0..self.below(4) {
+            if at > 0 {
+                out.push(if self.chance(15) { b':' } else { b';' });
+            }
+            write!(out, "{}", self.position(side))?;
+        }
+        if self.chance(10) {
+            out.push(b" $!\"'\n\x18"[self.below(7)]);
+        }
+        out.push(0x40 + self.below(63) as u8);
+        Ok(())
     }
 
     fn attributes(&mut self, out: &mut Vec<u8>) -> std::io::Result<()> {

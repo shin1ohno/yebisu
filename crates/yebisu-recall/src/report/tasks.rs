@@ -209,7 +209,12 @@ fn turns(history: &History) -> Vec<Turn> {
                     }
                     None => continue,
                 };
-                let title = title.map(str::to_owned).or(turn.title.clone());
+                let title = title.map(str::to_owned);
+                // A program at rest may go by its own name again.
+                let title = match word {
+                    Word::Done => title.or_else(|| turn.title.clone()),
+                    _ => turn.title.clone().or(title),
+                };
                 let left = (word == Word::Gone).then_some(before);
                 turns.push(Turn {
                     left,
@@ -331,7 +336,7 @@ fn asked(inside: &[usize], marks: &[Mark]) -> bool {
         .rev()
         .find_map(|at| match marks[*at].what {
             What::Asked => Some(true),
-            What::Command(_) | What::Run(_) | What::Folded { .. } => Some(false),
+            What::Command(_) | What::Run(_) | What::Folded(_) => Some(false),
             _ => None,
         })
         .unwrap_or(false)
@@ -403,7 +408,7 @@ fn count(tally: &mut Tally, marks: &[Mark], at: usize) {
         What::Command(command) => tally.command(uid, command, at),
         What::Run(summary) => tally.push(uid, summary, at),
         What::Failed(detail) => tally.detail(uid, detail),
-        What::Folded { ran, failed } => tally.folded(uid, *ran, *failed, at),
+        What::Folded(fold) => tally.folded(uid, fold, at),
         _ => {}
     }
 }
@@ -413,13 +418,10 @@ fn whole(history: &History, marks: &[Mark]) -> Task {
     let record = &history.known.record;
     let command = naming::command(&record.argv);
     let agent = naming::is_agent(&record.argv);
-    let run = Arc::new(Command::of(
-        &record.argv,
-        command.clone(),
-        &record.cwd,
-        &record.cwd,
-    ));
-    let run = Some(run).filter(|_| !agent && !command.is_empty());
+    let run = (!agent && !command.is_empty()).then(|| {
+        let line = command.clone();
+        Arc::new(Command::of(&record.argv, line, &record.cwd, &record.cwd))
+    });
     let all: Vec<usize> = (0..marks.len()).collect();
     let first = history.first();
     Task {

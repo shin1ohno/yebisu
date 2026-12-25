@@ -64,13 +64,19 @@ fn a_recorder_that_died_knows_nothing_after_it() {
     let minute = |at: Option<Moment>| at.map(|at| at.0 / MINUTE);
     for task in ["Write the docs", "sync", "Publish", "Measure"] {
         let row = row(&report, task);
-        assert_eq!(minute(row.unknown_since), Some(clock(180).0 / MINUTE), "{task}");
+        assert_eq!(
+            minute(row.unknown_since),
+            Some(clock(180).0 / MINUTE),
+            "{task}"
+        );
     }
     let counts = &report.counts;
     assert_eq!((counts.working, counts.unknown, counts.waits), (0, 3, 1));
     let silent = |task: &str| {
         let facts = &row(&report, task).facts;
-        facts.iter().any(|one| matches!(one.fact, Fact::Silent { .. }))
+        facts
+            .iter()
+            .any(|one| matches!(one.fact, Fact::Silent { .. }))
     };
     assert!(!silent("Write the docs") && !silent("sync"));
     // Eighty recorded minutes without a change.
@@ -135,7 +141,9 @@ fn the_history_of_the_day_is_not_the_nights_work() {
     let mut daily = Play::new("t1", Some("daily"), &["claude"], 0);
     daily.tape.entries.pop();
     let old: String = (0..5)
-        .map(|at| format!("● Bash(git commit -am Step)\r\n  ⎿  [main 1a2b3c{at}] Step {at}\r\n\r\n"))
+        .map(|at| {
+            format!("● Bash(git commit -am Step)\r\n  ⎿  [main 1a2b3c{at}] Step {at}\r\n\r\n")
+        })
         .collect();
     let old = format!("{old}● Bash(pytest)\r\n  ⎿  2 failed, 3 passed in 0.10s\r\n\r\n");
     daily

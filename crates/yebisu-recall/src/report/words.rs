@@ -140,6 +140,11 @@ pub(super) fn bullet(row: &str) -> (Option<Bullet>, &str) {
     }
 }
 
+/// Codex marks its rows with another dot than Claude Code.
+pub(super) fn is_codex(row: &str) -> bool {
+    row.trim_start().starts_with('•')
+}
+
 /// The text of a row behind any gutter.
 pub(super) fn bare(row: &str) -> &str {
     bullet(main_column(row)).1

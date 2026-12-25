@@ -1,74 +1,12 @@
-use super::{patch::plain_state, *};
-use crate::{model::PaintReason, tap::noise::Noise};
-use alacritty_terminal::grid::{Cursor, Dimensions, Grid};
-
-/// Every cell and cursor in full, and what `Tap` mirrors.
-#[derive(Debug, PartialEq)]
-struct State {
-    primary: Vec<String>,
-    alternate: Option<Vec<String>>,
-    mirrored: String,
-    mode: TermMode,
-    style: String,
-    colors: Vec<String>,
-    unfinished: Vec<u8>,
-}
-
-fn cell(cell: &Cell) -> String {
-    format!(
-        "{:?} {:?} {:?} {:?} {:?} {:?} {:?}",
-        cell.c,
-        cell.fg,
-        cell.bg,
-        cell.flags,
-        cell.zerowidth().unwrap_or(&[]),
-        cell.underline_color(),
-        cell.hyperlink().map(|link| link.uri().to_owned()),
-    )
-}
-
-fn cursor(name: &str, cursor: &Cursor<Cell>) -> String {
-    format!(
-        "{name} {:?} {} {} {:?}",
-        cursor.point,
-        cursor.input_needs_wrap,
-        cell(&cursor.template),
-        cursor.charsets
-    )
-}
-
-fn grid(grid: &Grid<Cell>) -> Vec<String> {
-    let mut state = vec![
-        cursor("cursor", &grid.cursor),
-        cursor("saved", &grid.saved_cursor),
-    ];
-    for line in -(grid.history_size() as i32)..grid.screen_lines() as i32 {
-        let cells = grid[Line(line)][..].iter().map(cell).collect::<Vec<_>>();
-        state.push(format!("{line}: {}", cells.join("|")));
-    }
-    state
-}
-
-fn state(screen: &mut Screen) -> State {
-    let tap = &mut screen.tap;
-    let alternate = tap.alternate().then(|| grid(tap.grid()));
-    let mut primary = tap.with_primary(grid);
-    let shadow = tap.shadow();
-    if alternate.is_none() {
-        primary.push(cursor("hidden", &shadow.alt_saved));
-    }
-    State {
-        primary,
-        alternate,
-        mirrored: format!("{:?}", plain_state(shadow)),
-        mode: *tap.term().mode(),
-        style: format!("{:?}", tap.term().cursor_style()),
-        colors: (0..269)
-            .map(|index| format!("{:?}", tap.term().colors()[index]))
-            .collect(),
-        unfinished: tap.unfinished(),
-    }
-}
+use super::{keyframe::write_within, *};
+use crate::{
+    model::PaintReason,
+    tap::{
+        noise::{Noise, seeds},
+        state,
+    },
+};
+use alacritty_terminal::vte::ansi::Rgb;
 
 fn restored(screen: &mut Screen) -> Screen {
     let bytes = screen.keyframe();
@@ -81,19 +19,7 @@ fn restored(screen: &mut Screen) -> Screen {
 }
 
 fn assert_same(a: &mut Screen, b: &mut Screen, when: &str) {
-    let (a, b) = (state(a), state(b));
-    if a == b {
-        return;
-    }
-    for (a, b) in a.primary.iter().zip(&b.primary) {
-        assert_eq!(a, b, "primary {when}");
-    }
-    if let (Some(a), Some(b)) = (&a.alternate, &b.alternate) {
-        for (a, b) in a.iter().zip(b) {
-            assert_eq!(a, b, "alternate {when}");
-        }
-    }
-    assert_eq!(a, b, "{when}");
+    state::assert_same(&mut a.tap, &mut b.tap, when);
 }
 
 /// Plays random output with a keyframe in the middle, and compares every
@@ -138,34 +64,83 @@ fn survives(seed: u64) {
     }
 }
 
-/// `YEBISU_SEEDS=from+count` plays others, for a long run.
 #[test]
 fn a_keyframe_anywhere_changes_nothing_after_it() {
-    let range = std::env::var("YEBISU_SEEDS").unwrap_or_default();
-    let (from, count) = range.split_once('+').unwrap_or(("0", "200"));
-    let number = |text: &str| text.parse::<u64>().unwrap_or(0);
-    (number(from)..number(from) + number(count)).for_each(survives);
+    seeds(200).for_each(survives);
 }
 
-/// 400,000 cells, each in colours of its own, are more than an entry holds.
+/// Fills a screen with cells of which each has colours of its own, some of them
+/// wide. Printing a million of them takes a test half a minute.
+fn colourful(cols: u16, rows: u16) -> Screen {
+    let mut screen = Screen::with_history(cols, rows, 0);
+    screen.apply(&Event::Output(b"shell\x1b[?1049h\x1b[3;4H".to_vec()));
+    let mut noise = Noise(1);
+    for line in 0..i32::from(rows) {
+        let row = &mut screen.tap.grid_mut()[Line(line)];
+        for column in (0..usize::from(cols) - 1).step_by(2) {
+            let [r, g, b, x, y, z, letter, wide] = noise.next().to_le_bytes();
+            let (fg, bg) = (Rgb { r, g, b }, Rgb { r: x, g: y, b: z });
+            let cell = |c: char, flags: Flags| Cell {
+                c,
+                fg: PenColor::Spec(fg),
+                bg: PenColor::Spec(bg),
+                flags,
+                extra: None,
+            };
+            let letter = char::from(b'a' + letter % 26);
+            let (first, second) = if wide % 4 == 0 {
+                (
+                    cell('日', Flags::WIDE_CHAR),
+                    cell(' ', Flags::WIDE_CHAR_SPACER),
+                )
+            } else {
+                (cell(letter, Flags::empty()), cell('x', Flags::BOLD))
+            };
+            row[Column(column)] = first;
+            row[Column(column + 1)] = second;
+        }
+    }
+    screen
+}
+
+const HEADER: &[u8] = b"\x1b_yebisu-keyframe;";
+
 #[test]
 fn a_keyframe_always_fits_an_entry() {
-    let (cols, rows) = (1000, 400);
-    let mut screen = Screen::with_history(cols, rows, 0);
-    let mut noise = Noise(1);
-    let mut bytes = Vec::new();
-    for _ in 0..usize::from(cols) * usize::from(rows) - 1 {
-        let [r, g, b, x, y, z, ..] = noise.next().to_le_bytes();
-        let letter = char::from(b'a' + r % 26);
-        bytes.extend(format!("\x1b[38;2;{r};{g};{b};48;2;{x};{y};{z}m{letter}").bytes());
-    }
-    screen.apply(&Event::Output(bytes));
+    let mut screen = colourful(1000, 1000);
     let bytes = screen.keyframe();
-    assert!(bytes.len() < crate::model::MAX_PAYLOAD);
-    let mut copy = Screen::with_history(cols, rows, 0);
+    assert!(bytes.len() < 16 << 20, "{} bytes", bytes.len());
+    assert!(!bytes.starts_with(HEADER), "it should not have fitted");
+    let mut copy = Screen::with_history(1000, 1000, 0);
     let reason = PaintReason::Keyframe;
     copy.apply(&Event::Paint { reason, bytes });
     assert_eq!(copy.text(), screen.text());
+    assert_eq!(copy.frame().cursor, screen.frame().cursor);
+    assert!(copy.alternate());
+    copy.apply(&Event::Output(b"\x1b[?1049l".to_vec()));
+    assert_eq!(copy.text()[0], "shell");
+}
+
+/// The limit holds for the drawing, for the patch and for the output that has
+/// not ended; just above what everything takes, everything is kept.
+#[test]
+fn a_keyframe_keeps_to_its_limit() {
+    let mut screen = colourful(40, 10);
+    // Halves of wide characters: a patch for every row.
+    let halves = "\x1b[1;1H日\x08\x1b[P".repeat(3) + "\x1b[?2026hwaits";
+    screen.apply(&Event::Output(halves.into_bytes()));
+    let whole = screen.keyframe();
+    assert!(whole.starts_with(HEADER));
+    for limit in (0..whole.len()).step_by(97) {
+        let bytes = write_within(&mut screen.tap, limit);
+        assert!(!bytes.starts_with(HEADER), "{limit} of {}", whole.len());
+        let mut copy = Screen::with_history(40, 10, 0);
+        let reason = PaintReason::Keyframe;
+        copy.apply(&Event::Paint { reason, bytes });
+        assert_eq!(copy.text(), screen.text());
+        assert!(copy.sync_pending());
+    }
+    assert_eq!(write_within(&mut screen.tap, whole.len()), whole);
 }
 
 /// A file can hold any keyframe. Whatever it says, nothing breaks.
@@ -179,6 +154,7 @@ fn a_keyframe_from_a_stranger() {
         r#"{"drawn":0,"hidden":{"rows":[[1,[[10,{"t":"\u001b","f":0,"b":0,"s":1}]]]]},"shown":{}}"#,
         r#"{"drawn":99999999999,"shown":{}}"#,
         r#"{"drawn":0,"preceding":"\u0301","shown":{},"titles":{"now":null,"saved":[null,"a"]}}"#,
+        r#"{"drawn":0,"shown":{"rows":[[0,[[10,{"t":"x","f":0,"b":0,"s":0,"l":"http://a"}]]]]}}"#,
         "not json",
     ];
     for patch in patches {
@@ -196,6 +172,37 @@ fn a_keyframe_from_a_stranger() {
             restored(&mut screen);
         }
     }
+}
+
+/// Deleting characters moves the mark of a wrapped row away from the edge,
+/// where a viewer would join two rows by it.
+#[test]
+fn only_the_last_cell_says_that_a_row_goes_on() {
+    let mut screen = Screen::new(5, 3);
+    screen.apply(&Event::Output(b"abcdefg".to_vec()));
+    let wraps = |screen: &Screen| -> Vec<usize> {
+        let cells = screen.frame().cells;
+        let marked = |cell: &CellView| cell.flags.contains(Style::WRAPS);
+        (0..cells.len()).filter(|at| marked(&cells[*at])).collect()
+    };
+    assert_eq!(wraps(&screen), [4]);
+    screen.apply(&Event::Output(b"\x1b[1;1H\x1b[2P".to_vec()));
+    assert_eq!((screen.text()[0].as_str(), wraps(&screen)), ("cde", vec![]));
+}
+
+/// 2 KB for each cell, which nobody ever saw.
+#[test]
+fn the_address_of_a_link_is_not_kept() {
+    let mut screen = Screen::new(10, 3);
+    let link = format!(
+        "\x1b]8;;http://{}\x1b\\link\x1b]8;;\x1b\\",
+        "a".repeat(1900)
+    );
+    screen.apply(&Event::Output(link.into_bytes()));
+    assert_eq!(screen.text()[0], "link");
+    let cells = &screen.tap.grid()[Line(0)][..];
+    assert!(cells.iter().all(|cell| cell.extra.is_none()));
+    assert!(screen.keyframe().len() < 500);
 }
 
 #[test]

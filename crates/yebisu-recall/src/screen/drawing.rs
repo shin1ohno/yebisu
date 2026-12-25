@@ -9,7 +9,7 @@ use alacritty_terminal::{
     index::Line,
     term::{
         TermMode,
-        cell::{Cell, Flags, Hyperlink},
+        cell::{Cell, Flags},
     },
     vte::ansi::{CharsetIndex, Color, CursorShape, NamedColor, StandardCharset},
 };
@@ -74,7 +74,6 @@ struct Pen {
     bg: Color,
     flags: Flags,
     underline: Option<Color>,
-    link: Option<Hyperlink>,
 }
 
 impl Pen {
@@ -83,7 +82,6 @@ impl Pen {
         bg: BG,
         flags: Flags::empty(),
         underline: None,
-        link: None,
     };
 
     fn of(cell: &Cell) -> Self {
@@ -92,27 +90,36 @@ impl Pen {
             bg: cell.bg,
             flags: cell.flags & PEN_FLAGS,
             underline: cell.underline_color(),
-            link: cell.hyperlink(),
         }
     }
 }
 
-/// How much of a screen to draw. A screen of a size that no window has can be
-/// larger than one entry of a recording may be.
+/// How much of a screen to draw.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Detail {
+enum Detail {
     Everything,
-    /// Without history, colours, links and combining marks.
     Text,
 }
 
-/// Draws `tap` from nothing.
-pub(super) fn draw<O: Observer>(tap: &mut Tap<O>, detail: Detail) -> Vec<u8> {
+/// Draws `tap` from nothing, or gives up after about `limit` bytes.
+pub(super) fn everything<O: Observer>(tap: &mut Tap<O>, limit: usize) -> Option<Vec<u8>> {
+    let bytes = draw(tap, Detail::Everything, limit);
+    (bytes.len() <= limit).then_some(bytes)
+}
+
+/// The same without history, colours and combining marks. A screen of a size
+/// that no window has can be larger than one entry of a recording may be.
+pub(super) fn text<O: Observer>(tap: &mut Tap<O>) -> Vec<u8> {
+    draw(tap, Detail::Text, usize::MAX)
+}
+
+fn draw<O: Observer>(tap: &mut Tap<O>, detail: Detail, limit: usize) -> Vec<u8> {
     let mut out = Drawing {
         bytes: Vec::new(),
         pen: Pen::PLAIN,
         charsets: [StandardCharset::Ascii; 4],
         detail,
+        limit,
     };
     out.palette(tap);
     if let Some(title) = tap.title() {
@@ -147,6 +154,8 @@ struct Drawing {
     pen: Pen,
     charsets: [StandardCharset; 4],
     detail: Detail,
+    /// Above this the drawing is of no use: no more rows are added.
+    limit: usize,
 }
 
 impl Drawing {
@@ -191,10 +200,6 @@ impl Drawing {
         }
         if pen == self.pen {
             return;
-        }
-        if pen.link != self.pen.link {
-            let address = pen.link.as_ref().map_or("", |link| link.uri());
-            self.put(format_args!("\x1b]8;;{address}\x1b\\"));
         }
         // From nothing every time: shorter forms save little once compressed.
         self.text("\x1b[");
@@ -249,6 +254,9 @@ impl Drawing {
             }
         }
         for line in -(history as i32)..=last {
+            if self.bytes.len() > self.limit {
+                return;
+            }
             self.row(&grid[Line(line)][..], line == last);
         }
     }

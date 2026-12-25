@@ -90,6 +90,21 @@ fn what_needs_nobody_goes_first() {
     }
 }
 
+/// What waits for a person is the last to go, whatever else the night is full of.
+#[test]
+fn questions_outlive_everything_else() {
+    for other in [Outcome::Working, Outcome::Stopped, Outcome::Failed] {
+        let mut report = full(60, 400);
+        for row in &mut report.rows[60..] {
+            row.outcome = other;
+        }
+        fit(&mut report);
+        assert!(is_small(&report));
+        assert_eq!(left(&report, Outcome::Waits), 60, "{other:?}");
+        assert!(left(&report, other) < 400, "{other:?}");
+    }
+}
+
 /// Hundreds of supervisors do not leave the page without a single row.
 #[test]
 fn a_few_of_each_kind_stay() {
@@ -97,7 +112,11 @@ fn a_few_of_each_kind_stay() {
     report.supervisors = supervisors(400);
     fit(&mut report);
     assert!(is_small(&report));
-    let kept = (report.rows.len(), report.lanes.len(), report.supervisors.len());
+    let kept = (
+        report.rows.len(),
+        report.lanes.len(),
+        report.supervisors.len(),
+    );
     assert!(kept.0 >= 40 && kept.1 >= 40 && kept.2 >= 40, "{kept:?}");
 }
 

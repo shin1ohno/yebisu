@@ -12,7 +12,7 @@ use std::ops::Range;
 /// ends a long update can scroll tens of thousands of rows; more than this is
 /// a program that fills screens to waste memory.
 pub(super) const MAX_ROWS: usize = 1 << 16;
-const MAX_BYTES: usize = 16 << 20;
+pub(super) const MAX_BYTES: usize = 16 << 20;
 /// Rows of screens that were erased before a look saw them.
 pub(super) const MAX_LOST: usize = 4096;
 
@@ -95,11 +95,22 @@ impl Passing {
     }
 
     fn lose(&mut self, rows: Range<i32>, grid: &Grid<Cell>) {
+        let finished = self.finished;
         self.disturb(&rows);
         if self.lost.iter().map(Vec::len).sum::<usize>() >= MAX_LOST {
             return;
         }
-        let group: Vec<Passed> = rows.map_while(|line| self.read(line, grid)).collect();
+        let mut group: Vec<Passed> = Vec::with_capacity(rows.len());
+        for line in rows {
+            let Some(mut passed) = self.read(line, grid) else {
+                break;
+            };
+            // It came and went with these bytes.
+            if usize::try_from(line).is_ok_and(|line| line >= finished) {
+                passed.place = self.during;
+            }
+            group.push(passed);
+        }
         if group.iter().any(|passed| !passed.row.is_blank()) {
             self.lost.push(group);
         }

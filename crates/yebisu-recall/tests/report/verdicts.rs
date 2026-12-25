@@ -80,6 +80,57 @@ fn done_but_red_whatever_else_passed() {
     )));
 }
 
+/// Claude Code 2.1.358 as it was recorded: a description above each command,
+/// and one line at the end in place of all output.
+#[test]
+fn a_group_that_was_folded_away() {
+    let play = |name: &str, commands: &[(&str, &str)], fold: &str| {
+        let mut play = agent(name);
+        play.works(1, 20, name)
+            .says("● I'll run the tests first.\n");
+        for (about, command) in commands {
+            play.says(&format!("● {about}\n  ⎿  $ {command}\n"))
+                .says(&format!("● {about} · 2s\n"));
+        }
+        play.says(&format!("  {fold}\n"))
+            .done("Short words are kept now and all 4 tests pass.");
+        play
+    };
+    let tests = ("Running the tests", "cargo test --offline");
+    let commit = ("Committing the fix", "git commit -am 'Keep short words'");
+    let request = ("Opening it", "gh pr create --fill");
+    let report = night(vec![
+        play("claim", &[tests, tests], "Ran 2 shell commands · 2 failed"),
+        play(
+            "fix",
+            &[tests, tests, commit],
+            "Committed 5179a47, ran 2 shell commands · 1 failed",
+        ),
+        play(
+            "red",
+            &[tests, commit, request],
+            "Committed 5179a48, created PR #89, ran 1 shell command · 1 failed",
+        ),
+    ]);
+    outcomes(
+        &report,
+        &[
+            ("claim", Outcome::Failed),
+            ("fix", Outcome::Finished),
+            ("red", Outcome::Failed),
+        ],
+    );
+    let fix = row(&report, "fix");
+    assert_eq!((fix.commits, fix.pull_requests), (1, 0));
+    assert!(has(fix, |fact| *fact
+        == Fact::Commit {
+            id: "5179a47".to_owned(),
+            subject: "Keep short words".to_owned()
+        }));
+    let red = row(&report, "red");
+    assert_eq!((red.commits, red.pull_requests), (1, 1));
+}
+
 /// It ran the tests once more, nobody saw how that went, and it says that they
 /// pass: the reader gets all of it, and an agent that says nothing is red.
 #[test]
@@ -102,7 +153,10 @@ fn a_run_whose_result_nobody_saw() {
     );
     for task in ["claims", "silent"] {
         let row = row(&report, task);
-        assert!(has(row, |fact| matches!(fact, Fact::Tests { ok: false, .. })));
+        assert!(has(row, |fact| matches!(
+            fact,
+            Fact::Tests { ok: false, .. }
+        )));
         assert!(has(row, |fact| matches!(fact, Fact::RanAgain { .. })));
     }
 }
@@ -129,9 +183,15 @@ fn words_about_failures_that_are_over() {
     let report = night(vec![
         dates,
         known,
-        turn("login", "まだ失敗していた2件のテストを直し、全件通りました。"),
+        turn(
+            "login",
+            "まだ失敗していた2件のテストを直し、全件通りました。",
+        ),
         turn("cart", "計算を書き直しました。テストが2件落ちています。"),
-        turn("screens", "設定画面は終わりました。残りの3画面は未対応です。"),
+        turn(
+            "screens",
+            "設定画面は終わりました。残りの3画面は未対応です。",
+        ),
         turn("stuck", "権限がないため、証明書は更新できませんでした。"),
     ]);
     outcomes(
@@ -163,7 +223,10 @@ fn a_filter_that_matches_no_test() {
     assert_eq!(row.outcome, Outcome::Finished);
     assert!(has(row, |fact| matches!(
         fact,
-        Fact::Tests { passed: Some(0), .. }
+        Fact::Tests {
+            passed: Some(0),
+            ..
+        }
     )));
     assert!(report::plain::render(&report, 0).contains("cargo ran no test at all"));
 }
@@ -172,9 +235,7 @@ fn a_filter_that_matches_no_test() {
 fn questions_anywhere_in_the_closing_words() {
     let turn = |name: &str, words: &str| {
         let mut play = agent(name);
-        play.works(1, 20, name)
-            .bash("cargo test", PASS)
-            .done(words);
+        play.works(1, 20, name).bash("cargo test", PASS).done(words);
         play
     };
     let report = night(vec![
@@ -182,7 +243,10 @@ fn questions_anywhere_in_the_closing_words() {
             "database",
             "I compared both engines.\n\nWhich database should I use?\n\n- SQLite: one file, no server\n- Postgres: many writers",
         ),
-        turn("merge", "メニューを直しました。mainにマージしてよいですか。"),
+        turn(
+            "merge",
+            "メニューを直しました。mainにマージしてよいですか。",
+        ),
         turn(
             "cleanup",
             "The old table is unused. Should I delete it? I will wait for your answer.",
@@ -232,7 +296,9 @@ fn limits_are_those_of_agents() {
     let mut server = Play::new("t1", Some("server"), &["node", "server.js"], 0);
     server
         .at(1)
-        .says("Rate limit: 100 requests per minute and key\nlistening on http://localhost:3000");
+        .says("Rate limit: 100 requests per minute and key")
+        // The notice of an agent, in the log of a program that goes on.
+        .says("API Error: 429 from upstream, retried\nlistening on http://localhost:3000");
     let mut desk = Play::new("t2", Some("desk"), &["-zsh"], 0);
     desk.runs(&["-zsh"])
         .at(5)
@@ -249,8 +315,8 @@ fn limits_are_those_of_agents() {
         &report,
         &[
             ("server", Outcome::Working),
-            ("python3 fetch.py", Outcome::Ended),
-            ("Fix it", Outcome::Failed),
+            ("desk", Outcome::Ended),
+            ("codex", Outcome::Failed),
         ],
     );
     // One row of output is one quote.
@@ -349,13 +415,23 @@ fn credit_goes_to_who_made_it() {
     let mut request = agent("request");
     request
         .works(1, 20, "request")
-        .bash("gh pr create --fill", "https://github.com/example/app/pull/89")
+        .bash(
+            "gh pr create --fill",
+            "https://github.com/example/app/pull/89",
+        )
         .bash(
             "gh pr merge 89 --squash",
             "✓ Squashed and merged pull request example/app#89 (Footer)",
         )
         .done("I opened https://github.com/example/app/pull/89 and merged it.");
+    // Claude Code tells its number, and the agent its address.
+    let mut number = agent("number");
+    number
+        .works(1, 20, "number")
+        .says("  ⎿  $ gh pr create --fill\n\n  Created PR #90\n")
+        .done("I opened https://github.com/example/app/pull/90 for it.");
     let report = night(vec![
+        number,
         turn(
             "review",
             "The regression came in with commit 4f2a9c1. I changed nothing.",
@@ -378,7 +454,12 @@ fn credit_goes_to_who_made_it() {
     assert_eq!(made("amend"), (1, 0));
     // Its address and gh's short name are one request.
     assert_eq!(made("request"), (0, 1));
-    assert_eq!((report.counts.commits, report.counts.pull_requests), (2, 1));
+    assert_eq!(made("number"), (0, 1));
+    assert!(has(row(&report, "number"), |fact| matches!(
+        fact,
+        Fact::PullRequest { url, .. } if url.ends_with("/pull/90")
+    )));
+    assert_eq!((report.counts.commits, report.counts.pull_requests), (2, 2));
 }
 
 /// A supervisor repeats what its helper did; that is not a second commit.
@@ -403,10 +484,41 @@ fn a_helper_has_no_parent_younger_than_itself() {
     let mut helper = Play::agent("t2", "helper").under("t1");
     helper.works(1, 100, "helper").done("Helped.");
     let mut younger = Play::new("t1", Some("younger"), &["claude"], 200);
-    younger.status("idle", "").works(200, 220, "younger").done("Done with it.");
+    younger
+        .status("idle", "")
+        .works(200, 220, "younger")
+        .done("Done with it.");
     let report = night(vec![helper, younger]);
     assert_eq!(row(&report, "helper").under, None);
     assert!(report.supervisors.is_empty());
+}
+
+#[test]
+fn a_task_keeps_its_title_when_the_agent_rests() {
+    let mut watch = agent("watch");
+    watch
+        .works(1, 20, "Check the backups")
+        .report("error", None, "exit code 3", "Check the backups")
+        .at(60)
+        .report("idle", None, "", "watch");
+    let report = night(vec![watch]);
+    outcomes(&report, &[("Check the backups", Outcome::Failed)]);
+}
+
+#[test]
+fn an_idle_turn_without_a_word_was_not_stopped_by_anybody() {
+    let mut quiet = agent("quiet");
+    quiet.works(1, 20, "quiet").status("idle", "");
+    let mut cut = agent("cut");
+    cut.works(1, 20, "cut")
+        .says("  ⎿  Interrupted by user\r\n")
+        .status("idle", "");
+    let report = night(vec![quiet, cut]);
+    outcomes(
+        &report,
+        &[("quiet", Outcome::Ended), ("cut", Outcome::Stopped)],
+    );
+    assert_eq!(reason(row(&report, "quiet")), &Fact::Idle);
 }
 
 #[test]
@@ -421,7 +533,10 @@ fn a_program_that_was_closed_was_not_done() {
         .ends(Some(0), None, "exited");
     // It was given one task on its command line, and ends with it.
     let mut batch = Play::new("t3", Some("batch"), &["claude", "-p", "Say hi"], 0);
-    batch.works(1, 5, "batch").says("Hi.").ends(Some(0), None, "exited");
+    batch
+        .works(1, 5, "batch")
+        .says("Hi.")
+        .ends(Some(0), None, "exited");
     let mut rested = agent("rested");
     rested
         .works(1, 20, "rested")
@@ -442,7 +557,7 @@ fn a_program_that_was_closed_was_not_done() {
             ("deploy", Outcome::Stopped),
             ("batch", Outcome::Finished),
             ("rested", Outcome::Finished),
-            ("Fix it", Outcome::Stopped),
+            ("codex", Outcome::Stopped),
         ],
     );
     let deploy = row(&report, "deploy");
@@ -476,7 +591,10 @@ fn the_second_of_two_dialogs() {
     );
     let place = statement(row, 0).evidence.place;
     let screen = report::Source::screen(&mut source, place).unwrap_or_default();
-    assert!(screen.iter().any(|line| line.contains("npm publish")), "{screen:?}");
+    assert!(
+        screen.iter().any(|line| line.contains("npm publish")),
+        "{screen:?}"
+    );
 }
 
 /// A fact in the program's words is proved by these words or by its report,
@@ -550,6 +668,8 @@ fn programs_a_person_sat_in_are_no_tasks() {
         .says("Error: deploy failed: 502 from web")
         .runs(&["-zsh"])
         .at(70)
+        // The error above is not that of this command, whatever the prompt.
+        .says("➜ app rsync -a a b")
         .runs(&["rsync", "-a", "a", "b"])
         .at(90)
         .says("total size is 9  speedup is 0.00")

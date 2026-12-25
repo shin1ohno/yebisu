@@ -6,10 +6,7 @@
 //!
 //! A terminal ignores the first part and shows the drawing.
 
-use super::{
-    drawing::{self, Detail},
-    patch::Patch,
-};
+use super::{drawing, patch::Patch};
 use crate::{
     model::{MAX_PAYLOAD, PaintReason},
     tap::{Observer, Tap},
@@ -24,24 +21,29 @@ const END: &[u8] = b"\x1b\\";
 const MAX_BYTES: usize = MAX_PAYLOAD - 1024;
 
 pub(super) fn write<O: Observer>(tap: &mut Tap<O>) -> Vec<u8> {
-    let bytes = exact(tap);
-    if bytes.len() <= MAX_BYTES {
-        return bytes;
-    }
-    // At most a million cells of four bytes and little between them.
-    [drawing::draw(tap, Detail::Text), tap.unfinished()].concat()
+    write_within(tap, MAX_BYTES)
 }
 
-fn exact<O: Observer>(tap: &mut Tap<O>) -> Vec<u8> {
-    let drawing = drawing::draw(tap, Detail::Everything);
+/// The text alone if everything takes more than `limit` bytes.
+pub(super) fn write_within<O: Observer>(tap: &mut Tap<O>, limit: usize) -> Vec<u8> {
+    exact(tap, limit).unwrap_or_else(|| {
+        // At most a million cells of four bytes and little between them.
+        [drawing::text(tap), tap.unfinished()].concat()
+    })
+}
+
+/// `None` above `limit`; what it takes to find out stays near that as well.
+fn exact<O: Observer>(tap: &mut Tap<O>, limit: usize) -> Option<Vec<u8>> {
+    let drawing = drawing::everything(tap, limit)?;
     let mut copy = tap.like();
     copy.feed(&drawing);
-    let mut patch = Patch::between(tap, &mut copy);
+    let mut patch = Patch::between(tap, &mut copy, limit)?;
+    drop(copy);
     patch.drawn = drawing.len();
     // JSON escapes every control character, so nothing in it ends the string.
-    // Writing it fails only for types this has not.
-    let patch = serde_json::to_vec(&patch).unwrap_or_default();
-    [START, &patch, END, &drawing, &tap.unfinished()].concat()
+    let patch = serde_json::to_vec(&patch).ok()?;
+    let bytes = [START, &patch, END, &drawing, &tap.unfinished()].concat();
+    (bytes.len() <= limit).then_some(bytes)
 }
 
 impl<O: Observer> Tap<O> {

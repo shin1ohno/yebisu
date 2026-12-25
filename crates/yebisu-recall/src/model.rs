@@ -215,8 +215,8 @@ pub struct Gap {
     pub cause: GapCause,
     pub from: Moment,
     pub to: Moment,
-    /// Lines known to be lost; `Some(0)` means the history replayed after the
-    /// interruption covers it whole, `None` that nobody can tell.
+    /// Lines known to be lost; `Some(0)` means that certainly nothing was
+    /// printed meanwhile, `None` that nobody can tell.
     pub lines: Option<u64>,
 }
 

@@ -8,6 +8,7 @@
 use super::{
     closing,
     command::{Command, Commits},
+    fold::{self, Fold},
     runs::{self, Summary},
     scope::Detail,
     words::{self, Bullet},
@@ -47,13 +48,15 @@ pub(super) struct Mark {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum What {
     Commit {
-        /// Empty when git's answer was folded away.
+        /// Empty when nothing showed it.
         id: String,
+        /// Empty when nobody can tell which of several commits this was.
         subject: String,
         /// It took the place of the commit before it.
         amends: bool,
     },
     PullRequest {
+        /// Its address, gh's `owner/project#12`, or `#12` alone.
         url: String,
         merged: bool,
     },
@@ -61,10 +64,7 @@ pub(super) enum What {
     /// The name of something that a run says has failed.
     Failed(Detail),
     /// `Ran 3 shell commands · 1 failed`: their output is folded away.
-    Folded {
-        ran: u32,
-        failed: u32,
-    },
+    Folded(Fold),
     /// An agent, or a person at a shell, started this command.
     Command(Arc<Command>),
     Instruction(String),
@@ -77,7 +77,7 @@ impl What {
     fn is_plenty(&self) -> bool {
         matches!(
             self,
-            Self::Run(_) | Self::Failed(_) | Self::Folded { .. } | Self::Command(_) | Self::Asked
+            Self::Run(_) | Self::Failed(_) | Self::Folded(_) | Self::Command(_) | Self::Asked
         )
     }
 }
@@ -155,7 +155,7 @@ impl Reader<'_> {
                 note_end(lines, at)
             };
         }
-        if let Some(shown) = command(bullet, text, agent) {
+        if let Some(shown) = command(row, agent) {
             let whole = command_text(shown, bullet, &lines[at..], self.writer.cols);
             let command = Arc::new(Command::read(&whole, self.writer.cwd));
             self.now = Some(Arc::clone(&command));
@@ -183,24 +183,10 @@ impl Reader<'_> {
         if self.is_old(line) {
             return next;
         }
-        if agent && let Some((ran, failed)) = folded(text) {
+        if agent && let Some((fold, whole)) = fold::at(&lines[at..]) {
             self.now = None;
             self.prose = None;
-            self.push(line, text, What::Folded { ran, failed });
-            // They all succeeded, so what was to be committed is.
-            for (shown, quote, commits) in std::mem::take(&mut self.commits) {
-                if failed == 0 && commits.proven {
-                    let what = What::Commit {
-                        id: String::new(),
-                        subject: commits.subject,
-                        amends: commits.amends,
-                    };
-                    self.push(line, &quote, what);
-                    if let Some(mark) = self.marks.last_mut() {
-                        mark.shown = Some(shown);
-                    }
-                }
-            }
+            self.folded(line, &whole, fold);
             return next;
         }
         if agent {
@@ -220,6 +206,52 @@ impl Reader<'_> {
             self.output(lines, at, text);
         }
         next
+    }
+
+    /// The end of a group of commands, whose output is gone from the screen.
+    fn folded(&mut self, line: &Line, whole: &str, fold: Fold) {
+        let pending = std::mem::take(&mut self.commits);
+        let (quiet, loud): (Vec<_>, Vec<_>) =
+            pending.into_iter().partition(|(.., commits)| commits.quiet);
+        // A commit that failed is not named, and then nobody can tell which
+        // message belongs to which id.
+        let each = loud.len() == fold.commits.len();
+        for (at, (id, amends)) in fold.commits.iter().enumerate() {
+            let made = loud.get(at).filter(|_| each);
+            let what = What::Commit {
+                id: id.clone(),
+                subject: made.map_or_else(String::new, |(.., made)| made.subject.clone()),
+                amends: *amends,
+            };
+            self.push(line, whole, what);
+        }
+        for (number, merged) in &fold.requests {
+            let what = What::PullRequest {
+                url: format!("#{number}"),
+                merged: *merged,
+            };
+            self.push(line, whole, what);
+        }
+        // All of them succeeded, so what was to be committed is.
+        let unnamed = if fold.commits.is_empty() {
+            loud
+        } else {
+            Vec::new()
+        };
+        for (shown, quote, commits) in unnamed.into_iter().chain(quiet) {
+            if fold.failed == 0 && commits.proven {
+                let what = What::Commit {
+                    id: String::new(),
+                    subject: commits.subject,
+                    amends: commits.amends,
+                };
+                self.push(line, &quote, what);
+                if let Some(mark) = self.marks.last_mut() {
+                    mark.shown = Some(shown);
+                }
+            }
+        }
+        self.push(line, whole, What::Folded(fold));
     }
 
     /// A row of what an agent says.
@@ -345,17 +377,6 @@ fn clipped(text: &str) -> String {
     words::clip(text, MAX_WORDS).to_owned()
 }
 
-/// `Ran 3 shell commands · 1 failed`, as Claude Code folds a group of them.
-fn folded(text: &str) -> Option<(u32, u32)> {
-    let (counted, rest) = text.split_once(" shell command")?;
-    let (verb, number) = counted.rsplit_once(' ')?;
-    if !verb.ends_with("Ran") && !verb.ends_with("ran") {
-        return None;
-    }
-    let failed = words::count_before(&rest.replace('·', ","), "failed").unwrap_or(0);
-    Some((number.parse().ok()?, failed))
-}
-
 /// A command with the rows below it, when the program broke it over several.
 fn command_text(shown: &str, bullet: Option<Bullet>, lines: &[Line], cols: u16) -> String {
     let mut whole = shown.to_owned();
@@ -438,21 +459,22 @@ fn from_parent(note: &str, parent: Option<&str>) -> Option<String> {
 }
 
 /// A command that an agent shows before running it.
-fn command(bullet: Option<Bullet>, text: &str, agent: bool) -> Option<&str> {
+fn command(row: &str, agent: bool) -> Option<&str> {
     if !agent {
         return None;
     }
-    match bullet {
+    match words::bullet(row) {
         // Claude Code: `⎿  $ cargo test`, and earlier `⏺ Bash(cargo test)`.
-        Some(Bullet::Answer) => text.strip_prefix("$ "),
-        Some(Bullet::Message) => text
-            .strip_prefix("Bash(")
-            .map(|rest| rest.strip_suffix(')').unwrap_or(rest))
-            // Codex: `• Ran cargo test`.
-            .or_else(|| text.strip_prefix("Ran "))
+        (Some(Bullet::Answer), text) => text.strip_prefix("$ "),
+        // Codex: `• Ran cargo test`. Claude Code writes `● Running the tests`,
+        // which describes a command in the words of the agent.
+        (Some(Bullet::Message), text) if words::is_codex(row) => text
+            .strip_prefix("Ran ")
             .or_else(|| text.strip_prefix("Running "))
-            // `Running 2 shell commands…` stands above them.
-            .filter(|command| !command.ends_with(['.', '…']) && folded(text).is_none()),
+            .filter(|command| !command.ends_with(['.', '…'])),
+        (Some(Bullet::Message), text) => text
+            .strip_prefix("Bash(")
+            .map(|rest| rest.strip_suffix(')').unwrap_or(rest)),
         _ => None,
     }
 }

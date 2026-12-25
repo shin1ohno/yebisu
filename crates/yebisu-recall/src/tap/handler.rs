@@ -2,19 +2,19 @@
 //! something, mirrored when `Term` hides its effect, and forwarded.
 
 use super::{
-    MAX_LINK, MAX_MARKS, MAX_TITLE, MAX_TITLES, Observer, Op, PLAIN_BG, PLAIN_FG, Tap, default_tab,
-    forget_blank_origins, marks,
+    MAX_MARKS, MAX_TITLE, MAX_TITLES, Observer, Op, PLAIN_FG, Pen, Tap, default_tab,
+    forget_blank_origins, marks, origin,
 };
 use alacritty_terminal::{
-    grid::{Cursor, Dimensions},
+    grid::{Cursor, Dimensions, GridCell},
     index::{Column, Line, Point},
     term::{
         TermMode,
         cell::{Cell, Flags},
     },
     vte::ansi::{
-        Attr, CharsetIndex, ClearMode, CursorShape, CursorStyle, Handler, Hyperlink, LineClearMode,
-        Mode, NamedMode, NamedPrivateMode, PrivateMode, Rgb, StandardCharset, TabulationClearMode,
+        Attr, CharsetIndex, ClearMode, CursorShape, CursorStyle, Handler, LineClearMode, Mode,
+        NamedMode, NamedPrivateMode, PrivateMode, Rgb, StandardCharset, TabulationClearMode,
     },
 };
 use unicode_width::UnicodeWidthChar;
@@ -28,7 +28,7 @@ const SAVED_CURSOR: PrivateMode = PrivateMode::Unknown(1048);
 
 impl<O: Observer> Tap<O> {
     /// Rows about to leave through the top of `origin..region.end`.
-    fn up(&mut self, op: Op, origin: i32, count: usize) {
+    pub(super) fn up(&mut self, op: Op, origin: i32, count: usize) {
         let region = self.region();
         let count = count.min((region.end - region.start).max(0) as usize) as i32;
         // `Grid::scroll_up` keeps rows only when they leave from row 0.
@@ -56,14 +56,14 @@ impl<O: Observer> Tap<O> {
     }
 
     /// Whether printing `width` columns now goes to the next line first.
-    fn wraps(&self, width: usize) -> bool {
+    pub(super) fn wraps(&self, width: usize) -> bool {
         let cursor = &self.term().grid().cursor;
         self.term().mode().contains(TermMode::LINE_WRAP)
             && (cursor.input_needs_wrap || (width == 2 && cursor.point.column + 1 >= self.cols()))
     }
 
     /// Whether printing `new` on this cell loses something.
-    fn doomed(&self, line: i32, column: usize, new: char) -> bool {
+    pub(super) fn doomed(&self, line: i32, column: usize, new: char) -> bool {
         let grid = self.term.grid();
         if column >= grid.columns() {
             return false;
@@ -80,7 +80,7 @@ impl<O: Observer> Tap<O> {
     /// Whether printing on this cell blanks the one to its left, which the
     /// same run may just have written: `Term` takes it for the other half of
     /// a wide character, also when an insertion or an erase parted the two.
-    fn takes_left(&self, line: i32, column: usize) -> bool {
+    pub(super) fn takes_left(&self, line: i32, column: usize) -> bool {
         let row = &self.term.grid()[Line(line)];
         let flags = row[Column(column)].flags;
         if flags.contains(Flags::WIDE_CHAR_SPACER) {
@@ -133,12 +133,12 @@ impl<O: Observer> Tap<O> {
         false
     }
 
-    fn cursor(&self) -> (i32, usize) {
+    pub(super) fn cursor(&self) -> (i32, usize) {
         let point = self.term.grid().cursor.point;
         (point.line.0, point.column.0)
     }
 
-    fn overwrite(&mut self, line: i32) {
+    pub(super) fn overwrite(&mut self, line: i32) {
         if (line, self.jumps) != self.reported {
             self.reported = (line, self.jumps);
             self.tell(Op::Overwrite, line..line + 1);
@@ -180,6 +180,32 @@ impl<O: Observer> Tap<O> {
         Handler::unset_mode(&mut self.term, NamedMode::Insert.into());
     }
 
+    /// Prints one character that takes a place of its own.
+    pub(super) fn put(&mut self, new: char, width: usize) {
+        #[cfg(test)]
+        {
+            self.printed += 1;
+        }
+        if width == 2 && !self.wraps(2) && self.cursor().1 + 1 >= self.cols() {
+            // Without wrapping, a wide character does not go over the edge,
+            // and nothing else happens. `Term` would break the line later.
+            return;
+        }
+        let scrolls = self.before_input(new, width);
+        let inserts = self.term.mode().contains(TermMode::INSERT);
+        if inserts {
+            self.make_room(width);
+        }
+        if self.origins.is_some() {
+            self.input_with_origin(new, width, scrolls);
+        } else {
+            self.print(new, width);
+        }
+        if inserts {
+            Handler::set_mode(&mut self.term, NamedMode::Insert.into());
+        }
+    }
+
     /// Prints a character as wide as the core has it.
     fn print(&mut self, new: char, width: usize) {
         if new.width() == Some(width) {
@@ -187,35 +213,26 @@ impl<O: Observer> Tap<O> {
             return;
         }
         // `Term` measures for itself, so another one takes the place first.
-        let (_, column) = self.cursor();
-        let column = match self.wraps(width) {
-            true => Some(0),
-            // Without wrapping, a wide character does not go over the edge.
-            false => Some(column).filter(|column| column + width <= self.cols()),
+        let column = if self.wraps(width) {
+            0
+        } else {
+            self.cursor().1
         };
         let stand_in = if width == 2 { '\u{3000}' } else { ' ' };
         Handler::input(&mut self.term, stand_in);
-        if let Some(column) = column {
-            let grid = self.term.grid_mut();
-            let line = grid.cursor.point.line;
-            grid[line][Column(column)].c = new;
-        }
+        let grid = self.term.grid_mut();
+        let line = grid.cursor.point.line;
+        grid[line][Column(column)].c = new;
     }
 
     /// Prints with the character's offset in place of the pen's colours.
     fn input_with_origin(&mut self, new: char, width: usize, scrolls: bool) {
-        let offset = match &mut self.origins {
-            Some(origins) => {
-                if let Some(offset) = origins.printing.take() {
-                    origins.preceding = offset;
-                }
-                origins.preceding
-            }
-            None => return,
+        let Some(offset) = self.origins.as_ref().map(|origins| origins.preceding) else {
+            return;
         };
         let template = &mut self.term.grid_mut().cursor.template;
         let pen = (template.fg, template.bg);
-        (template.fg, template.bg) = marks(offset, pen != (PLAIN_FG, PLAIN_BG));
+        (template.fg, template.bg) = marks(offset, Pen::of(pen.0, pen.1));
         self.print(new, width);
         let grid = self.term.grid_mut();
         (grid.cursor.template.fg, grid.cursor.template.bg) = pen;
@@ -267,6 +284,8 @@ impl<O: Observer> Tap<O> {
         }
         if mode != ALTERNATE {
             grid.cursor = cursor;
+            // The core clears the alternate screen first, but for mode 47.
+            grid.cursor.input_needs_wrap &= mode != ALTERNATE_1047;
         } else if shadow.shares_cursor {
             grid.cursor = grid.saved_cursor.clone();
         }
@@ -277,7 +296,8 @@ impl<O: Observer> Tap<O> {
     /// `CSI ! p`, which the parser does not know: settings that surprise the
     /// next program, but neither the screen nor the cursor's place.
     pub(super) fn soft_reset(&mut self) {
-        let point = self.term.grid().cursor.point;
+        let cursor = &self.term.grid().cursor;
+        let (point, wraps) = (cursor.point, cursor.input_needs_wrap);
         self.jumps += 1;
         Handler::unset_private_mode(&mut self.term, NamedPrivateMode::Origin.into());
         self.set_scrolling_region(1, None);
@@ -291,19 +311,45 @@ impl<O: Observer> Tap<O> {
         grid.saved_cursor = Cursor::default();
         grid.cursor = Cursor::default();
         grid.cursor.point = point;
+        grid.cursor.input_needs_wrap = wraps;
     }
 
-    /// `CSI 22 J`, which the parser does not know either: the screen moves
-    /// into the history and is blank.
+    /// `CSI 22 J`, which the parser does not know either: the rows down to the
+    /// last one in use move into the history, and the cursor goes with them.
     pub(super) fn scroll_away(&mut self) {
-        if self.alternate() {
-            return self.clear_screen(ClearMode::All);
+        let (line, column) = self.cursor();
+        if self.origins.is_some() {
+            forget_blank_origins(self.term.grid_mut(), 0);
         }
-        self.screen_changes(Op::Scrollback);
-        self.stay();
-        // What `Term` does for the usual `CSI 2 J`.
-        forget_blank_origins(self.term.grid_mut());
-        Handler::clear_screen(&mut self.term, ClearMode::All);
+        let grid = self.term.grid();
+        let used = |line: &i32| !grid[Line(*line)][..].iter().all(GridCell::is_empty);
+        let moved = (0..self.lines())
+            .rev()
+            .find(used)
+            .map_or(0, |last| last + 1);
+        if self.alternate() {
+            self.clear_screen(ClearMode::All);
+        } else {
+            self.screen_changes(Op::Scrollback);
+            let all = Line(0)..Line(self.lines());
+            let grid = self.term.grid_mut();
+            grid.scroll_up(&all, moved as usize);
+            grid.reset_region(..);
+        }
+        if line < moved {
+            self.place_cursor(0, 0);
+        } else {
+            self.place_cursor(line - moved, column);
+        }
+    }
+
+    /// `CSI a` and `CSI e`: right and down, over the edges of the scroll
+    /// region. `goto` counts from the region in origin mode; so does the core
+    /// here, although the cursor's own place already counts from it.
+    pub(super) fn shift(&mut self, lines: usize, columns: usize) {
+        let (line, column) = self.cursor();
+        let line = line.saturating_add(lines as i32);
+        Handler::goto(self, line, column.saturating_add(columns));
     }
 
     /// The next character goes to the cursor's own cell, not to the next row.
@@ -314,7 +360,7 @@ impl<O: Observer> Tap<O> {
     /// Blanks both halves of a wide character that lies on both sides of the
     /// edge before `column`, in the cursor's row. `Term` would keep one half,
     /// and with it a character that nobody sees any more.
-    fn part(&mut self, column: usize) {
+    pub(super) fn part(&mut self, column: usize) {
         if column == 0 || column >= self.cols() {
             return;
         }
@@ -325,7 +371,13 @@ impl<O: Observer> Tap<O> {
             && row[halves[1]].flags.contains(Flags::WIDE_CHAR_SPACER)
         {
             for half in halves {
-                row[half] = row[half].bg.into();
+                let cell = &row[half];
+                // With origins, the colours in the cell are not the program's.
+                let marked = self.origins.is_some() && origin(cell).is_some();
+                row[half] = match marked {
+                    true => Pen::in_mark(cell).background().into(),
+                    false => cell.bg.into(),
+                };
             }
         }
     }
@@ -366,13 +418,6 @@ impl<O: Observer> Tap<O> {
 
 impl<O: Observer> Handler for Tap<O> {
     fn input(&mut self, c: char) {
-        // Inside a sequence this is `CSI b`: the parser repeats whatever came
-        // last, the core the last character that took a place of its own.
-        let c = match self.shadow.preceding {
-            Some(preceding) if self.in_sequence => preceding,
-            None if self.in_sequence => return,
-            _ => c,
-        };
         let width = columns(c);
         if width == 0 {
             if self.mark_fits() {
@@ -381,19 +426,12 @@ impl<O: Observer> Handler for Tap<O> {
             return;
         }
         self.shadow.preceding = Some(c);
-        let scrolls = self.before_input(c, width);
-        let inserts = self.term.mode().contains(TermMode::INSERT);
-        if inserts {
-            self.make_room(width);
+        if let Some(origins) = &mut self.origins {
+            // Also of a character that finds no room now: it can be repeated
+            // where there is some.
+            origins.preceding = origins.applied;
         }
-        if self.origins.is_some() {
-            self.input_with_origin(c, width, scrolls);
-        } else {
-            self.print(c, width);
-        }
-        if inserts {
-            Handler::set_mode(&mut self.term, NamedMode::Insert.into());
-        }
+        self.put(c, width);
     }
 
     fn linefeed(&mut self) {
@@ -424,9 +462,10 @@ impl<O: Observer> Handler for Tap<O> {
         let start = self.region().start;
         if self.cursor_line() == start {
             self.down(Op::ScrollLost, start, 1);
+        } else {
+            self.stay();
         }
         self.jumps += 1;
-        self.stay();
         Handler::reverse_index(&mut self.term);
     }
 
@@ -481,7 +520,9 @@ impl<O: Observer> Handler for Tap<O> {
 
     fn clear_screen(&mut self, mode: ClearMode) {
         let (line, column) = self.cursor();
-        self.stay();
+        if !matches!(mode, ClearMode::Saved) {
+            self.stay();
+        }
         match mode {
             ClearMode::All => {
                 self.screen_changes(Op::ClearAll);
@@ -677,18 +718,6 @@ impl<O: Observer> Handler for Tap<O> {
         }
     }
 
-    fn set_hyperlink(&mut self, link: Option<Hyperlink>) {
-        // An id groups cells under a mouse; `Term` numbers links without one
-        // per process, which would make equal screens differ.
-        let link = link
-            .filter(|link| link.uri.len() <= MAX_LINK)
-            .map(|link| Hyperlink {
-                id: Some(String::new()),
-                uri: link.uri,
-            });
-        Handler::set_hyperlink(&mut self.term, link);
-    }
-
     fn terminal_attribute(&mut self, attribute: Attr) {
         Handler::terminal_attribute(&mut self.term, attribute);
     }
@@ -736,7 +765,17 @@ impl<O: Observer> Handler for Tap<O> {
 
     fn move_backward_tabs(&mut self, count: u16) {
         self.jumps += 1;
-        Handler::move_backward_tabs(&mut self.term, count);
+        // `Term` never gets to the first column without a tab there, and looks
+        // through the row `count` times on its way.
+        let mut column = self.cursor().1;
+        for _ in 0..count {
+            let tabs = &self.shadow.tabs[..column];
+            column = tabs.iter().rposition(|tab| *tab).unwrap_or(0);
+            if column == 0 {
+                break;
+            }
+        }
+        self.term.grid_mut().cursor.point.column = Column(column);
     }
 
     fn move_forward_tabs(&mut self, count: u16) {
@@ -799,8 +838,9 @@ impl<O: Observer> Handler for Tap<O> {
         Handler::reset_color(&mut self.term, index);
     }
 
-    // Queries, the clipboard, the bell, the mouse pointer and keyboard modes
-    // have no effect on what a screen shows: the trait's own empty methods.
+    // Queries, the clipboard, the bell, the mouse pointer, keyboard modes and
+    // the addresses of links have no effect on what a screen shows: the trait's
+    // own empty methods. An address can be 2 KB for each cell.
 }
 
 /// How many columns herdr-core gives a character. Letters of flags are wide

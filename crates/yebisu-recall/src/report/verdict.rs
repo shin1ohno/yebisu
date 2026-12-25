@@ -5,13 +5,15 @@
 //! was not recorded is never filled in: an open task whose recording stops is
 //! known up to there, and an end seen after a gap may be as old as the gap.
 
+pub(super) mod credit;
+
 use super::{
     By, Fact, Outcome,
     check::{Draft, Screens},
     closing::{self, Admission, Weight},
     glance::{self, Glance},
     history::{End, History},
-    marks::{self, Mark, What},
+    marks::{Mark, What},
     naming,
     runs::{self, Kind},
     source::Source,
@@ -20,7 +22,7 @@ use super::{
     words,
 };
 use crate::model::{Moment, Place, Status};
-use std::collections::{HashMap, HashSet};
+use credit::Credit;
 
 /// Work without a change on the screen for this long is worth a mention.
 const SILENT_MS: u64 = 30 * 60_000;
@@ -35,8 +37,6 @@ const AFTER_GAP_MS: u64 = 10_000;
 const BLUR_MS: u64 = 60_000;
 /// Statements of one row.
 const MAX_FACTS: usize = 6;
-/// Commits and pull requests named in one row.
-const NAMED: usize = 2;
 /// Failures named in one row.
 const FAILURES: usize = 2;
 
@@ -46,11 +46,7 @@ pub(super) struct Judged {
     pub not_before: Option<Moment>,
     pub unknown_since: Option<Moment>,
     pub facts: Vec<Draft>,
-    /// Commits by [`commit_key`], pull requests by [`request_key`].
-    pub commits: Vec<u32>,
-    pub pull_requests: Vec<String>,
-    /// Commits whose id was not on the screen.
-    pub unnamed: u32,
+    pub credit: Credit,
 }
 
 /// What a verdict looks at.
@@ -82,16 +78,19 @@ pub(super) fn judge(
     let ended = history.ended.as_ref().filter(|_| task.last);
     let (at, queued) = last_screen(history, task, next, ended);
     let cols = history.width_at(at.at);
-    let glance = screens
-        .at(at)
-        .map(|screen| {
-            if queued {
-                Glance::before_next(&screen, cols)
-            } else {
-                Glance::of(&screen, cols)
-            }
-        })
-        .unwrap_or_default();
+    let screen = screens.at(at);
+    let mut glance = match &screen {
+        Some(screen) if queued => Glance::before_next(screen, cols),
+        Some(screen) => Glance::of(screen, cols),
+        None => Glance::default(),
+    };
+    // Under a shell the error may be that of the command before.
+    if let (Some(_), Some(said), Some(screen)) = (&task.program, &glance.failed, &screen)
+        && let Some(before) = screens.at(task.from)
+        && !glance::is_new(&before, screen, said)
+    {
+        glance.failed = None;
+    }
     let reported = !matches!(task.end, Ending::Returned | Ending::Silent);
     let mut case = Case {
         history,
@@ -108,7 +107,7 @@ pub(super) fn judge(
         facts: Vec::new(),
     };
     let outcome = case.outcome(ended);
-    let (commits, pull_requests, unnamed) = case.achievements(outcome);
+    let credit = case.achievements(outcome);
     let until = case.until(outcome, ended);
     // It may have come about while nothing was recorded.
     let not_before = blind
@@ -131,9 +130,7 @@ pub(super) fn judge(
         not_before,
         unknown_since,
         facts,
-        commits,
-        pull_requests,
-        unnamed,
+        credit,
     }
 }
 
@@ -232,10 +229,7 @@ impl Case<'_> {
                 .history
                 .shown_before(self.history.to)
                 .map_or(self.task.until, |place| place.at),
-            _ => self
-                .task
-                .ended_at
-                .map_or(self.task.until, |place| place.at),
+            _ => self.task.ended_at.map_or(self.task.until, |place| place.at),
         }
     }
 
@@ -264,7 +258,9 @@ impl Case<'_> {
     fn blocked(&mut self, status: &Status) {
         let said = words::quote(&status.msg);
         // `approve Bash: npm publish`: the dialog shows what follows the colon.
-        let wanted = said.split_once(": ").map_or(said.as_str(), |(_, what)| what);
+        let wanted = said
+            .split_once(": ")
+            .map_or(said.as_str(), |(_, what)| what);
         let ask = self.glance.asks.clone();
         // The program's message says what it wants; without one the dialog does.
         let fact = match &ask {
@@ -284,9 +280,11 @@ impl Case<'_> {
             .map_or(self.at, |place| self.history.settled(place, None));
         let mut draft = Draft::new(fact);
         if let Some(ask) = &ask {
-            draft = draft
-                .shown_with(asked, &ask.question, wanted)
-                .shown_with(self.at, &ask.question, wanted);
+            draft = draft.shown_with(asked, &ask.question, wanted).shown_with(
+                self.at,
+                &ask.question,
+                wanted,
+            );
         }
         if !wanted.is_empty() {
             draft = draft.shown(asked, wanted).shown(self.at, wanted);
@@ -428,7 +426,8 @@ impl Case<'_> {
             };
             let draft = Draft::new(Fact::Idle).by(by, self.reported_at(), None);
             self.facts.push(draft);
-            return Outcome::Stopped;
+            // Nothing says that somebody or something stopped it.
+            return Outcome::Ended;
         }
         if !self.closing("") && done {
             let draft = Draft::new(Fact::Done).by(By::Status, self.reported_at(), None);
@@ -694,184 +693,6 @@ impl Case<'_> {
         }
         draft.shown(self.at, &mark.quote)
     }
-
-    /// Whether anything shows that the work came to something.
-    fn achieved(&self) -> bool {
-        let tally = &self.task.tally;
-        tally.passing().is_some()
-            || tally.built().is_some()
-            || self
-                .task_marks()
-                .any(|mark| matches!(mark.what, What::Commit { .. } | What::PullRequest { .. }))
-            || self.claims().next().is_some()
-    }
-
-    fn task_marks(&self) -> impl Iterator<Item = &Mark> {
-        self.task.marks.iter().filter_map(|at| self.marks.get(*at))
-    }
-
-    /// Commits and pull requests that the closing words claim as their own.
-    /// One that is only mentioned was made by somebody else.
-    fn claims(&self) -> impl Iterator<Item = (Fact, String)> {
-        self.glance
-            .closing
-            .iter()
-            .flat_map(|paragraph| words::sentences(paragraph))
-            .flat_map(|sentence| {
-                let commit = marks::named_commit(sentence)
-                    .filter(|_| closing::commits(sentence))
-                    .map(|id| Fact::Commit {
-                        id: id.to_owned(),
-                        subject: String::new(),
-                    });
-                let request = marks::pull_request(sentence)
-                    .filter(|_| closing::opens(sentence))
-                    .map(|url| Fact::PullRequest { url, merged: false });
-                [commit, request]
-                    .into_iter()
-                    .flatten()
-                    .map(move |fact| (fact, words::quote(sentence)))
-            })
-    }
-
-    /// Adds what the task brought about, the newest first, and returns all of
-    /// its commits and pull requests.
-    fn achievements(&mut self, outcome: Outcome) -> (Vec<u32>, Vec<String>, u32) {
-        let mut commits: Vec<(Option<u32>, Named<'_>)> = Vec::new();
-        let mut known: HashSet<u32> = HashSet::new();
-        let mut requests: Vec<(String, Named<'_>)> = Vec::new();
-        let mut index: HashMap<String, usize> = HashMap::new();
-        for mark in self.task_marks() {
-            match &mark.what {
-                What::Commit { id, amends, .. } => {
-                    // The commit before it is gone, unless another task made it.
-                    let same = |(_, one): &mut (Option<u32>, Named<'_>)| {
-                        one.mark
-                            .is_some_and(|one| one.place.uid == mark.place.uid)
-                    };
-                    if *amends && let Some((old, _)) = commits.pop_if(same) {
-                        old.map(|old| known.remove(&old));
-                    }
-                    let key = (!id.is_empty()).then(|| commit_key(id));
-                    if key.is_none_or(|key| known.insert(key)) {
-                        commits.push((key, Named::of(mark)));
-                    }
-                }
-                What::PullRequest { url, merged } => {
-                    let key = request_key(url);
-                    match index.get(&key).and_then(|at| requests.get_mut(*at)) {
-                        Some((_, one)) if *merged => one.merged = Some(mark),
-                        Some(_) => {}
-                        None => {
-                            index.insert(key.clone(), requests.len());
-                            requests.push((key, Named::of(mark)));
-                        }
-                    }
-                }
-                _ => {}
-            }
-        }
-        let claims: Vec<(Fact, String)> = self.claims().collect();
-        for (fact, quote) in &claims {
-            let named = Named {
-                mark: None,
-                merged: None,
-                claim: Some((fact, quote)),
-            };
-            match fact {
-                Fact::Commit { id, .. } if known.insert(commit_key(id)) => {
-                    // It is most likely the one whose id nobody saw yet.
-                    let unnamed = commits.iter_mut().rev().find(|(key, _)| key.is_none());
-                    let one = (Some(commit_key(id)), named);
-                    match unnamed {
-                        Some(commit) => *commit = one,
-                        None => commits.push(one),
-                    }
-                }
-                Fact::PullRequest { url, .. } if !index.contains_key(&request_key(url)) => {
-                    index.insert(request_key(url), requests.len());
-                    requests.push((request_key(url), named));
-                }
-                _ => {}
-            }
-        }
-        let newest = |list: &mut dyn DoubleEndedIterator<Item = &Named<'_>>| -> Vec<Draft> {
-            list.rev()
-                .take(NAMED)
-                .map(|named| self.named(named))
-                .collect()
-        };
-        let mut facts = newest(&mut requests.iter().map(|(_, named)| named));
-        facts.extend(newest(&mut commits.iter().map(|(_, named)| named)));
-        let tally = &self.task.tally;
-        let passing = tally.passing().and_then(|run| self.result(run));
-        let built = tally
-            .built()
-            .filter(|_| passing.is_none() && outcome == Outcome::Finished)
-            .and_then(|run| self.result(run));
-        facts.extend(passing);
-        facts.extend(built);
-        let ids: Vec<u32> = commits.iter().filter_map(|(key, _)| *key).collect();
-        let unnamed = u32::try_from(commits.len() - ids.len()).unwrap_or(u32::MAX);
-        let keys = requests.into_iter().map(|(key, _)| key).collect();
-        self.facts.extend(facts);
-        if self.facts.is_empty() {
-            self.gave_back();
-        }
-        (ids, keys, unnamed)
-    }
-
-    /// The statement about one commit or pull request.
-    fn named(&self, named: &Named<'_>) -> Draft {
-        if let Some((fact, quote)) = named.claim {
-            return Draft::new(fact.clone())
-                .shown(self.at, quote)
-                .shown(self.drawn(), quote);
-        }
-        let fact = |what: Option<&What>, merged: bool| match what {
-            Some(What::Commit { id, subject, .. }) => Fact::Commit {
-                id: id.clone(),
-                subject: subject.clone(),
-            },
-            Some(What::PullRequest { url, .. }) => Fact::PullRequest {
-                url: url.clone(),
-                merged,
-            },
-            _ => Fact::Other,
-        };
-        let what = named.mark.map(|mark| &mark.what);
-        let merged = named
-            .merged
-            .or(named.mark.filter(|_| is_merged(what)));
-        match (merged, named.mark) {
-            (Some(mark), _) => self.marked(fact(what, true), mark),
-            (None, Some(mark)) => self.marked(fact(what, false), mark),
-            (None, None) => Draft::new(Fact::Other),
-        }
-    }
-}
-
-fn is_merged(what: Option<&What>) -> bool {
-    matches!(what, Some(What::PullRequest { merged: true, .. }))
-}
-
-/// A commit or a pull request, by the line or the sentence that names it.
-#[derive(Clone, Copy)]
-struct Named<'a> {
-    mark: Option<&'a Mark>,
-    /// The line that says that it was merged.
-    merged: Option<&'a Mark>,
-    claim: Option<(&'a Fact, &'a String)>,
-}
-
-impl<'a> Named<'a> {
-    fn of(mark: &'a Mark) -> Self {
-        Self {
-            mark: Some(mark),
-            merged: None,
-            claim: None,
-        }
-    }
 }
 
 enum Failures {
@@ -889,31 +710,3 @@ impl Failures {
         }
     }
 }
-
-/// A commit by the first seven digits of its id, the shortest that git prints.
-/// It shortens an id differently from one command to the next.
-pub(super) fn commit_key(id: &str) -> u32 {
-    id.get(..7)
-        .and_then(|start| u32::from_str_radix(start, 16).ok())
-        .unwrap_or_default()
-}
-
-/// `https://github.com/a/b/pull/12` and gh's `a/b#12` are the same.
-pub(super) fn request_key(name: &str) -> String {
-    let parts = name
-        .rsplit_once('#')
-        .or_else(|| name.split_once("/pull/"))
-        .or_else(|| name.split_once("/-/merge_requests/"))
-        .or_else(|| name.split_once("/merge_requests/"));
-    let Some((repository, number)) = parts else {
-        return name.to_owned();
-    };
-    let mut path = repository.rsplit('/');
-    let project = path.next().unwrap_or_default();
-    let owner = path.next().unwrap_or_default();
-    format!("{owner}/{project}#{number}").to_lowercase()
-}
-
-#[cfg(test)]
-#[path = "verdict_tests.rs"]
-mod tests;

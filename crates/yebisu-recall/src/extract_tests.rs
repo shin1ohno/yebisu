@@ -1,75 +1,5 @@
-use super::{Extractor, Line};
-use crate::{
-    model::{Entry, Event, Moment, PaintReason, TerminalUid},
-    normal::fold,
-};
-
-/// Plays a program: each step is bytes and the time they stood.
-struct Play {
-    extractor: Extractor,
-    lines: Vec<Line>,
-    now: u64,
-    seq: u64,
-}
-
-impl Play {
-    fn new(cols: u16, rows: u16) -> Self {
-        let mut play = Self {
-            extractor: Extractor::new(TerminalUid([1; 16])),
-            lines: Vec::new(),
-            now: 1_000_000,
-            seq: 0,
-        };
-        play.event(Event::Size { cols, rows }, 0);
-        play
-    }
-
-    fn event(&mut self, event: Event, stood: u64) -> &mut Self {
-        let entry = Entry {
-            at: Moment(self.now),
-            seq: self.seq,
-            event,
-        };
-        self.seq += 1;
-        self.now += stood;
-        let lines = &mut self.lines;
-        self.extractor.feed(&entry, &mut |line| lines.push(line));
-        self
-    }
-
-    fn show(&mut self, bytes: impl AsRef<[u8]>, stood: u64) -> &mut Self {
-        self.event(Event::Output(bytes.as_ref().to_vec()), stood)
-    }
-
-    fn end(&mut self) -> &[Line] {
-        let lines = &mut self.lines;
-        self.extractor
-            .flush(Moment(self.now), &mut |line| lines.push(line));
-        &self.lines
-    }
-
-    fn texts(&mut self) -> Vec<String> {
-        self.end().iter().map(|line| line.text.clone()).collect()
-    }
-
-    /// The folded text as search joins it.
-    fn book(&mut self) -> String {
-        let mut book = String::new();
-        for line in self.end() {
-            fold(&line.text, &mut book);
-            if !line.joins_next {
-                book.push('\n');
-            }
-        }
-        book
-    }
-}
-
-fn folded(text: &str) -> String {
-    let mut out = String::new();
-    fold(text, &mut out);
-    out
-}
+use super::play::{Dice, Play, folded};
+use crate::model::{Event, PaintReason};
 
 #[test]
 fn plain_output_is_written_once_and_in_order() {
@@ -214,18 +144,6 @@ fn flushing_in_between_repeats_nothing() {
     play.show("three\r\n", 100);
     play.end();
     assert_eq!(play.texts(), ["one", "two", "three"]);
-}
-
-/// A small deterministic generator: tests need no crate for it.
-struct Dice(u64);
-
-impl Dice {
-    fn roll(&mut self, sides: usize) -> usize {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        (self.0 >> 11) as usize % sides
-    }
 }
 
 /// Pieces of output, most of which a well-behaved program never writes.

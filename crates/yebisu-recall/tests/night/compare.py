@@ -34,8 +34,7 @@ def differences(truth, report):
         if row.get("commits", 0) != len(task["commits"]):
             yield f"{name}: {len(task['commits'])} commits, reported {row.get('commits', 0)}"
         for commit in task["commits"]:
-            # Claude Code shows no commit id; then only the number counts.
-            if commit not in text and not task.get("folded"):
+            if commit not in text:
                 yield f"{name}: commit {commit} is not named"
         for key, field in (("tests_passed", "passed"), ("tests_failed", "failed")):
             if key in task and all(one[field] != task[key] for one in facts(row, "tests")):

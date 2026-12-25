@@ -191,7 +191,10 @@ fn names_of_what_failed() {
         ),
         ("FAILED to connect", None),
         ("--- FAIL: TestNext (0.00s)", test("TestNext")),
-        ("FAIL\texample.invalid/clock\t0.003s", path("example.invalid/clock")),
+        (
+            "FAIL\texample.invalid/clock\t0.003s",
+            path("example.invalid/clock"),
+        ),
         ("FAIL src/a.test.ts", path("src/a.test.ts")),
         ("FAIL", None),
         (
@@ -211,7 +214,7 @@ fn names_of_what_failed() {
 /// `cargo test filtre` passes and proves nothing.
 #[test]
 fn a_run_of_no_test_is_known_as_one() {
-    assert!(read("test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 14 filtered out; finished in 0.00s").is_empty());
-    assert!(!read("13 passed in 0.04s").is_empty());
-    assert!(!read("ok  \texample.invalid/clock\t(cached)").is_empty());
+    assert_eq!(read("test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 14 filtered out; finished in 0.00s").passed, Some(0));
+    assert_eq!(read("13 passed in 0.04s").passed, Some(13));
+    assert_eq!(read("ok  \texample.invalid/clock\t(cached)").passed, None);
 }

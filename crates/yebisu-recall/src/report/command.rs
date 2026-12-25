@@ -43,6 +43,8 @@ pub(super) struct Commits {
     pub subject: String,
     /// When the whole command succeeded, the commit was made.
     pub proven: bool,
+    /// Git is told to say nothing about it.
+    pub quiet: bool,
 }
 
 /// One run of tests, or one build.
@@ -146,6 +148,7 @@ impl Command {
                         amends: rest.iter().any(|word| word == "--amend"),
                         subject: subject(rest),
                         proven,
+                        quiet: is_quiet(rest),
                     });
                 }
                 Purpose::Opens => {
@@ -244,9 +247,7 @@ fn split(line: &str) -> Vec<Step> {
     while let Some(c) = chars.next() {
         match c {
             '\\' => out.text().extend(chars.next().filter(|next| *next != '\n')),
-            '\'' => out
-                .text()
-                .extend(chars.by_ref().take_while(|c| *c != '\'')),
+            '\'' => out.text().extend(chars.by_ref().take_while(|c| *c != '\'')),
             '"' => quoted(&mut chars, out.text()),
             '#' if out.word.is_none() => while chars.next_if(|c| *c != '\n').is_some() {},
             // `2>&1`, `> file`: neither the sign nor the file is an argument.
@@ -604,6 +605,18 @@ fn subject(words: &[String]) -> String {
         }
     }
     String::new()
+}
+
+/// `git commit -q`, or `-qam`: git prints no id then.
+fn is_quiet(words: &[String]) -> bool {
+    words.iter().any(|word| {
+        word == "--quiet"
+            || word.strip_prefix('-').is_some_and(|letters| {
+                // `-m`'s value may follow its letter.
+                let flags = letters.split('m').next().unwrap_or_default();
+                !flags.starts_with('-') && flags.contains('q')
+            })
+    })
 }
 
 /// Git's subcommand, behind `-C dir` and `-c name=value`.

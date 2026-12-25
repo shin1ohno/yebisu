@@ -146,11 +146,13 @@ impl<'a, S: Source> Screens<'a, S> {
     /// Whether the event at the place says something else than the fact.
     fn contradicted(&mut self, fact: &Fact, place: Place) -> bool {
         let mut wrong = false;
-        let read = self.source.entries(place.uid, place.at, place.at, &mut |entry| {
-            if entry.seq == place.seq {
-                wrong = !agrees(fact, &entry.event);
-            }
-        });
+        let read = self
+            .source
+            .entries(place.uid, place.at, place.at, &mut |entry| {
+                if entry.seq == place.seq {
+                    wrong = !agrees(fact, &entry.event);
+                }
+            });
         wrong || read.is_err()
     }
 }
@@ -159,12 +161,9 @@ impl<'a, S: Source> Screens<'a, S> {
 /// nothing about it.
 fn agrees(fact: &Fact, event: &Event) -> bool {
     match (fact, event) {
-        (
-            Fact::Exited { code } | Fact::Closed { code },
-            Event::Ended {
-                code: recorded, ..
-            },
-        ) => *recorded == Some(*code),
+        (Fact::Exited { code } | Fact::Closed { code }, Event::Ended { code: recorded, .. }) => {
+            *recorded == Some(*code)
+        }
         (
             Fact::Ended { signal, reason },
             Event::Ended {
@@ -173,11 +172,9 @@ fn agrees(fact: &Fact, event: &Event) -> bool {
                 ..
             },
         ) => signal == recorded && *reason == words::quote(word),
-        (Fact::Blocked { said, .. }, Event::Status(status)) => {
-            status.as_deref().is_some_and(|status| {
-                status.state == "blocked" && *said == words::quote(&status.msg)
-            })
-        }
+        (Fact::Blocked { said, .. }, Event::Status(status)) => status
+            .as_deref()
+            .is_some_and(|status| status.state == "blocked" && *said == words::quote(&status.msg)),
         (Fact::Error { said } | Fact::Limit { said }, Event::Status(status)) => status
             .as_deref()
             .is_some_and(|status| *said == words::quote(&status.msg)),
@@ -268,3 +265,7 @@ fn uncount(report: &mut Report, row: &Row) {
     counts.commits = counts.commits.saturating_sub(row.commits);
     counts.pull_requests = counts.pull_requests.saturating_sub(row.pull_requests);
 }
+
+#[cfg(test)]
+#[path = "check_tests.rs"]
+mod tests;

@@ -1,18 +1,10 @@
-use super::{noise::Noise, *};
-use alacritty_terminal::grid::Grid;
+use super::{
+    noise::{Noise, seeds},
+    state::{assert_same, state},
+    *,
+};
+use alacritty_terminal::{grid::Grid, index::Point};
 use std::collections::HashSet;
-
-/// `count` seeds from 0, or those of `YEBISU_SEEDS=from+count` for a long run.
-fn seeds(count: u64) -> Range<u64> {
-    let range = std::env::var("YEBISU_SEEDS").unwrap_or_default();
-    match range.split_once('+') {
-        Some((from, count)) => {
-            let number = |text: &str| text.parse().unwrap_or(0);
-            number(from)..number(from) + number(count)
-        }
-        None => 0..count,
-    }
-}
 
 fn text(grid: &Grid<Cell>, first: i32) -> Vec<String> {
     (first..grid.screen_lines() as i32)
@@ -148,33 +140,77 @@ fn nothing_disappears_unreported() {
     }
 }
 
-/// Everything about a grid that shows, colours included.
-fn picture(tap: &Tap<Nothing>) -> String {
-    let grid = tap.grid();
-    let mut out = format!("{:?} {}", grid.cursor.point, grid.cursor.input_needs_wrap);
-    for line in -(grid.history_size() as i32)..grid.screen_lines() as i32 {
-        for cell in &grid[Line(line)][..] {
-            out.push_str(&format!("{:?}{:?}{:?}", cell.c, cell.fg, cell.flags));
-        }
-    }
-    out
-}
-
 #[test]
 fn pieces_do_not_matter() {
     for seed in seeds(60) {
         let mut noise = Noise(seed);
         let (cols, rows) = (1 + noise.below(30), 1 + noise.below(10));
-        let bytes = noise.stream(cols, rows, 100);
         let make = || Tap::new(cols as u16, rows as u16, 50, Nothing).holding_updates();
         let (mut whole, mut cut) = (make(), make());
-        whole.feed(&bytes);
-        for piece in noise.pieces(&bytes, 7) {
-            cut.feed(piece);
+        for step in 0..4 {
+            let bytes = noise.stream(cols, rows, 30);
+            whole.feed(&bytes);
+            for piece in noise.pieces(&bytes, 7) {
+                cut.feed(piece);
+            }
+            assert_same(&mut whole, &mut cut, &format!("seed {seed} step {step}"));
         }
-        assert_eq!(whole.unfinished(), cut.unfinished(), "seed {seed}");
-        assert_eq!(picture(&whole), picture(&cut), "seed {seed}");
-        assert_eq!(whole.shadow, cut.shadow, "seed {seed}");
+    }
+}
+
+/// `CSI 300 b` gives what 300 times `CSI b` gives: on any screen, in any mode.
+#[test]
+fn repeating_at_once_is_repeating_one_by_one() {
+    for seed in seeds(150) {
+        let mut noise = Noise(seed);
+        let (cols, rows) = (2 + noise.below(20), 1 + noise.below(6));
+        // Rows, more than fit on the screen and in its history.
+        let (history, longest) = (noise.below(8), cols * 40);
+        let make = || Tap::new(cols as u16, rows as u16, history, Nothing);
+        let (mut once, mut often) = (make(), make());
+        for step in 0..12 {
+            let mut bytes = noise.stream(cols, rows, 6);
+            // Ends whatever is open, and prints something.
+            bytes.extend(b"\x18");
+            for (percent, setting) in [(20, "\x1b[4h"), (20, "\x1b[?7l"), (30, "\x1b[?7h")] {
+                if noise.chance(percent) {
+                    bytes.extend(setting.as_bytes());
+                }
+            }
+            bytes.extend(if noise.chance(40) { "日" } else { "x" }.as_bytes());
+            let count = 1 + noise.below(longest);
+            once.feed(&[&bytes, format!("\x1b[{count}b").as_bytes()].concat());
+            often.feed(&[bytes, b"\x1b[b".repeat(count)].concat());
+            let when = format!("seed {seed} step {step}: {count} times on {cols}x{rows}");
+            assert_same(&mut once, &mut often, &when);
+        }
+    }
+}
+
+/// A few bytes can ask for 65535 characters. They are written in rows, and no
+/// more of them than there is room for.
+#[test]
+fn a_few_bytes_do_not_print_for_long() {
+    let settings = [
+        ("", 300),
+        ("\x1b[4h", 300),
+        ("\x1b[?7l", 300),
+        ("\x1b[2;5r\x1b[5H", 300),
+        // Below the region nothing scrolls, and rows are written one by one.
+        ("\x1b[1;5r\x1b[9H", 700),
+    ];
+    for (setting, most) in settings {
+        for character in ["x", "日"] {
+            for (cols, rows) in [(200, 120), (2, 1)] {
+                let mut tap = Tap::new(cols, rows, 200, Seen::default());
+                tap.feed(setting.as_bytes());
+                let before = tap.printed;
+                tap.feed(format!("{character}\x1b[65535b").as_bytes());
+                let printed = tap.printed - before;
+                let when = format!("{setting:?} {character} {cols}");
+                assert!(printed <= most, "{when}: {printed}");
+            }
+        }
     }
 }
 
@@ -183,6 +219,7 @@ fn pieces_do_not_matter() {
 #[test]
 fn it_behaves_as_the_core_does() {
     let full = "f".repeat(20);
+    let crowd = "e".repeat(19);
     let cases = [
         // Half of a wide character never stays.
         ("が\x08\x1b[K", vec![""]),
@@ -219,6 +256,19 @@ fn it_behaves_as_the_core_does() {
         ("🇯🇵x", vec!["🇯🇵x"]),
         ("a \u{301}b", vec!["a b"]),
         ("\x1b[3g\x1b[?5W\tx", vec!["        x"]),
+        // Without tabs, back to the first column; on, to the last one.
+        ("abc\x1b[3g\x1b[Zx", vec!["xbc"]),
+        ("\x1b[3g\x1b[9Ix", vec!["                   x"]),
+        // `CSI b` has one number, and 0 is 1. With two, nothing happens.
+        ("x\x1b[0b\x1b[2;3b\x1b[2:3b\x1b[?2by", vec!["xxy"]),
+        ("abcd日e\x1b[Hx\x1b[4b", vec!["xxxxx e"]),
+        ("e\x1b[?7l\x1b[18bが\x1b[?7h\x1b[2b", vec![&crowd, "がが"]),
+        // Down and right are not kept inside the scroll region, and 0 is 0.
+        ("\x1b[1;2r\x1b[2;1H\x1b[2ex", vec!["", "", "", "x"]),
+        ("a\x1b[0ab\x1b[2ac\x1b[0ed", vec!["ab  cd"]),
+        ("a\r\nb\x1b[22Jx", vec!["x"]),
+        ("a\x1b[4;3H\x1b[22Jx", vec!["", "", "  x"]),
+        ("\x1b[4;3H\x1b[22Jx", vec!["", "", "", "  x"]),
     ];
     for (bytes, expected) in cases {
         let mut tap = Tap::new(20, 6, 10, Nothing);
@@ -229,11 +279,61 @@ fn it_behaves_as_the_core_does() {
         }
         assert_eq!(rows, expected, "{bytes:?}");
     }
+    // After a full row the next character goes to the next one. What forgets
+    // that, and what does not:
+    let next_row = [
+        "",
+        "\x1b[!p",
+        "\x1b[3J",
+        "\x1bM",
+        "\x1b[T",
+        "\x1b[S",
+        "\x1b7\x1b8",
+        "\x1b[?47h\x1b[?47l",
+        "\x1b[?1047h\x1b[?47l",
+        "\x1b[?1049h\x1b[?1049l",
+        "\x1b[?7l\x1b[?7h",
+    ];
+    let same_row = [
+        "\x1b[K",
+        "\x1b[J",
+        "\x1b[1J",
+        "\x1b[2J",
+        "\x1b[X",
+        "\x1b[P",
+        "\x1b[@",
+        "\x1b[C",
+        "\x1b[A",
+        "\x1b[?1047h\x1b[?1047l",
+        "\x1b[?47h\x1b[?1047l",
+        "\x1b[20G",
+        "\x1b[a",
+    ];
+    let cases = (next_row.map(|bytes| (bytes, (1, 1))).into_iter())
+        .chain(same_row.map(|bytes| (bytes, (0, 19))));
+    for (bytes, (line, column)) in cases {
+        let mut tap = Tap::new(20, 6, 10, Nothing);
+        tap.feed(format!("{full}{bytes}x").as_bytes());
+        let place = Point::new(Line(line), Column(column));
+        assert_eq!(tap.grid().cursor.point, place, "{bytes:?}");
+    }
+    // Without wrapping, a wide character does not go over the edge, and it
+    // does not make the next one wrap.
+    let mut tap = Tap::new(20, 6, 10, Nothing);
+    tap.feed(format!("\x1b[?7l{crowd}が\x1b[?7hz").as_bytes());
+    assert_eq!(
+        text(tap.grid(), 0)[..2],
+        [format!("{crowd}z"), String::new()]
+    );
+
     let mut tap = Tap::new(20, 6, 10, Nothing);
     tap.feed(b"r1\r\nr2\x1b[2J");
     assert_eq!(tap.grid().history_size(), 0, "erased, not scrolled away");
     tap.feed(b"\x1b[Hr3\x1b[22J");
     assert_eq!(text(tap.grid(), -1)[..2], ["r3", ""]);
+    // Nothing on it: nothing moves.
+    tap.feed(b"\x1b[22J");
+    assert_eq!(tap.grid().history_size(), 1);
 
     let mut tap = Tap::new(20, 6, 10, Nothing);
     tap.feed("🇯🇵a\u{ad}b".as_bytes());
@@ -252,7 +352,7 @@ fn origins_point_at_the_character() {
         let mut plain = Tap::new(cols as u16, rows as u16, 50, Nothing);
         let mut tap = Tap::new(cols as u16, rows as u16, 50, Nothing).with_origins();
         let mut bytes = Vec::new();
-        for _ in 0..8 {
+        for step in 0..12 {
             let more = noise.stream(cols, rows, 20);
             for piece in noise.pieces(&more, 40) {
                 tap.feed(piece);
@@ -260,21 +360,76 @@ fn origins_point_at_the_character() {
             plain.feed(&more);
             bytes.extend(more);
             check_origins(&tap, &bytes, seed);
-            assert_eq!(
-                text(tap.grid(), 0),
-                text(plain.grid(), 0),
-                "text with and without origins, seed {seed}"
-            );
-            if noise.chance(20) {
+            assert_same_text(&tap, &plain, &format!("seed {seed} step {step}"));
+            if noise.chance(50) {
                 (cols, rows) = (2 + noise.below(30), 1 + noise.below(10));
                 tap.resize(cols as u16, rows as u16);
                 plain.resize(cols as u16, rows as u16);
                 check_origins(&tap, &bytes, seed);
+                assert_same_text(&tap, &plain, &format!("seed {seed} step {step}, resized"));
             }
         }
         // What waits is counted once it is applied.
         let waiting = tap.stream.as_ref().map_or(0, |stream| stream.partial());
         assert_eq!(tap.position() + waiting, bytes.len() as u64, "seed {seed}");
+    }
+}
+
+/// Nor does one that found no room lend its place in the output to another.
+#[test]
+fn a_repeated_character_has_its_own_origin() {
+    let bytes = "\x1b[?7labcdが\x1b[H\x1b[2b".as_bytes();
+    let mut tap = Tap::new(5, 2, 0, Nothing).with_origins();
+    tap.feed(bytes);
+    let row = &tap.grid()[Line(0)];
+    let drawn = [0, 2, 4].map(|column| (row[Column(column)].c, origin(&row[Column(column)])));
+    // `ESC [ ? 7 l` and four letters.
+    assert_eq!(drawn, [('が', Some(9)), ('が', Some(9)), (' ', None)]);
+}
+
+/// The history that a taller screen pulls in moves the saved cursor with it,
+/// once, whether or not anybody looked at the hidden screen before.
+#[test]
+fn a_resize_moves_the_hidden_saved_cursor_once() {
+    for look in [false, true] {
+        let mut tap = Tap::new(17, 2, 50, Nothing);
+        // Three rows, of which one is in the history. Joining them again moves
+        // the cursor away from the place that was saved.
+        tap.feed(format!("{}\x1b[H\x1b7\x1b[?47h", "x".repeat(42)).as_bytes());
+        if look {
+            tap.with_primary(|_| ());
+        }
+        tap.resize(18, 6);
+        tap.feed(b"\x1b[?1049l");
+        let place = Point::new(Line(1), Column(0));
+        assert_eq!(tap.grid().cursor.point, place, "{look}");
+    }
+}
+
+/// Rows end up where they do without origins, those in the history as well.
+fn assert_same_text(tap: &Tap<Nothing>, plain: &Tap<Nothing>, when: &str) {
+    let all = |tap: &Tap<Nothing>| text(tap.grid(), -(tap.grid().history_size() as i32));
+    assert_eq!(all(tap), all(plain), "{when}");
+    assert_eq!(tap.grid().cursor.point, plain.grid().cursor.point, "{when}");
+}
+
+/// What `Term` does with a blank depends on its colours, and with origins the
+/// colours are something else: half a wide character erased, then cut off.
+#[test]
+fn a_blank_without_an_origin_wraps_as_it_would_without_origins() {
+    for pen in ["", "\x1b[31m", "\x1b[44m", "\x1b[31;44m"] {
+        for erase in ["\x1b[K", "\x1b[X", "\x1b[P", "\x1b[@", "\x1b[J"] {
+            for width in 2..12 {
+                let make = || Tap::new(20, 4, 20, Nothing);
+                let (mut tap, mut plain) = (make().with_origins(), make());
+                let bytes = format!("{pen}0074 、 「\x1b[1;10H\x1b[m{erase}\x1b[4;1H");
+                for tap in [&mut tap, &mut plain] {
+                    tap.feed(bytes.as_bytes());
+                    tap.resize(width, 9);
+                }
+                assert_same_text(&tap, &plain, &format!("{bytes:?} at {width}"));
+            }
+        }
     }
 }
 
@@ -327,15 +482,18 @@ fn an_origin_is_the_first_byte_of_its_character() {
 
 #[test]
 fn offsets_survive_the_colours_that_hold_them() {
-    let offsets = [0, 1, 0xff, 0x1_0000, 0xfeed_beef, (1 << 47) - 1];
-    for (offset, coloured) in offsets.into_iter().zip([true, false].into_iter().cycle()) {
-        let (fg, bg) = marks(offset, coloured);
-        let cell = Cell {
-            fg,
-            bg,
-            ..Cell::default()
-        };
-        assert_eq!(origin(&cell), Some(offset));
+    let sides = [false, true];
+    let pens = sides.map(|fg| sides.map(|bg| Pen { fg, bg })).concat();
+    for offset in [0, 1, 0xff, 0x1_0000, 0xfeed_beef, (1 << 46) - 1] {
+        for pen in &pens {
+            let (fg, bg) = marks(offset, *pen);
+            let cell = Cell {
+                fg,
+                bg,
+                ..Cell::default()
+            };
+            assert_eq!((origin(&cell), Pen::in_mark(&cell)), (Some(offset), *pen));
+        }
     }
 }
 
@@ -376,7 +534,8 @@ fn any_size_and_any_bytes() {
             tap.with_primary(|_| ());
         }
         tap.restart();
-        assert!(text(tap.grid(), 0).iter().all(String::is_empty));
+        let mut blank = tap.like().holding_updates();
+        assert_eq!(state(&mut tap), state(&mut blank), "seed {seed}");
     }
 }
 
@@ -400,7 +559,7 @@ fn endless_sequences_do_not_fill_the_memory() {
         assert!(tap.unfinished().len() <= 8 << 10, "{start:?}");
         tap.feed(b"\x1b\\\x1b[mok");
         assert_eq!(text(tap.grid(), 0)[0], "ok");
-        assert!(tap.title().is_none_or(|title| title.len() <= MAX_TITLE));
+        assert!(tap.title().is_none_or(|title| title.len() <= 4096));
     }
 }
 
@@ -410,12 +569,30 @@ fn a_cell_and_the_title_stack_stay_small() {
     tap.feed(b"e");
     tap.feed("\u{301}".repeat(100_000).as_bytes());
     let marks = tap.grid()[Line(0)][Column(0)].zerowidth();
-    assert_eq!(marks.map(<[char]>::len), Some(MAX_MARKS));
+    assert_eq!(marks.map(<[char]>::len), Some(30));
     for _ in 0..5000 {
         // Keyboard modes without end make the bare emulator panic.
         tap.feed(b"\x1b[22t\x1b[>1u");
     }
-    assert_eq!(tap.shadow().titles.len(), MAX_TITLES);
+    assert_eq!(tap.shadow().titles.len(), 32);
+}
+
+/// `Term` allocates 1000 rows when the first one scrolls away: 5 MB at 200
+/// columns, for each terminal.
+#[test]
+fn rows_that_nobody_needs_are_given_back() {
+    let rows = |tap: &Tap<Nothing>| format!("{:?}", tap.grid()).matches("Row {").count();
+    let mut tap = Tap::new(4, 3, 5, Nothing);
+    tap.feed(b"\n\n\n\n");
+    assert!(rows(&tap) > 500, "this test sees them");
+    tap.feed(b"\n\n\n\n\n\n");
+    assert_eq!(rows(&tap), 8);
+    tap.resize(4, 4);
+    tap.feed(b"\n\n\n\n\n\n\n");
+    assert_eq!(rows(&tap), 9);
+    // The alternate screen has no history and needs none.
+    tap.feed(b"\x1b[?1049h\n\n\n\n\n\n\n\x1b[?1049l");
+    assert_eq!(rows(&tap), 9);
 }
 
 #[test]

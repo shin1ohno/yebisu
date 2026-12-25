@@ -24,8 +24,8 @@ const FLICKER_MS: u64 = 250;
 const AWAY_MS: u64 = 10_000;
 /// How often the same words come back as news, and the time after which they
 /// may once more: a sign that blinks all night is not worth a line each time.
-const RETURNS: u64 = 32;
-const RETURN_MS: u64 = 10_000;
+pub(super) const RETURNS: u64 = 32;
+pub(super) const RETURN_MS: u64 = 10_000;
 /// The lowest row in use counts for this long after it was cleared: a program
 /// that draws in two steps leaves its rows empty in between.
 const LOWEST_MS: u64 = 1_000;
@@ -147,7 +147,8 @@ impl News {
             let before = self.frame_before.get(&words).copied().unwrap_or(0);
             fresh && known > 0 && !self.frame_before.is_empty() && before < count
         };
-        let news = more || (back() && !self.came_back(words) && self.returns.spend(words, look.now));
+        let news =
+            more || (back() && !self.came_back(words) && self.returns.spend(words, look.now));
         if news {
             *row = Shown {
                 news: true,

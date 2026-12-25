@@ -33,7 +33,7 @@ pub(super) struct Row {
 /// Fingerprints of rows. The key is random, so no program can write two rows
 /// that look the same to the extractor and different to a person.
 #[derive(Debug, Clone)]
-pub(super) struct Prints(u64);
+pub(super) struct Prints(pub u64);
 
 impl Prints {
     pub fn new() -> Self {
@@ -198,6 +198,17 @@ pub(super) enum Flow {
     Wraps,
 }
 
+/// Cells that a row needs to hold the next word too.
+fn needed(right: usize, word: usize, edge: usize) -> usize {
+    // A word longer than a row is broken where the row ends.
+    right + 1 + word.min(edge / 2) + usize::from(SLACK)
+}
+
+/// Whether text that ends at `right` has no room for the next word.
+pub(super) fn is_full(right: usize, word: usize, edge: usize) -> bool {
+    needed(right, word, edge) > edge
+}
+
 /// How the text of `rows[at]` goes on in the row below it. A wrong answer that
 /// joins too much costs a repeated row; one that joins too little can lose a
 /// phrase that runs across.
@@ -212,16 +223,15 @@ pub(super) fn flow<'a>(rows: impl Fn(usize) -> Option<&'a Row>, at: usize) -> Fl
         return Flow::Ends;
     }
     let edge = row.edge.min(below.edge);
-    // A word longer than a row is broken where the row ends.
-    let needed = row.right + 1 + below.word.min(edge / 2) + SLACK;
-    if needed > edge {
+    if is_full(row.right.into(), below.word.into(), edge.into()) {
         return Flow::Full;
     }
+    let needed = needed(row.right.into(), below.word.into(), edge.into());
     let around = [at.checked_sub(1), Some(at), Some(at + 1), Some(at + 2)];
     let widest = around
         .into_iter()
         .filter_map(|at| rows(at?))
-        .map(|row| row.right)
+        .map(|row| usize::from(row.right))
         .max();
     if widest.is_some_and(|widest| needed > widest) {
         Flow::May

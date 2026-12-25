@@ -168,10 +168,16 @@ impl Reader {
                 let known = history.changes.iter().rev().take(4);
                 let known = known.map(|change| &change.status).collect::<Vec<_>>();
                 // Saying the same again changes nothing.
-                if known.first().is_some_and(|last| last.as_deref() == status.as_ref()) {
+                if known
+                    .first()
+                    .is_some_and(|last| last.as_deref() == status.as_ref())
+                {
                     return;
                 }
-                let same = known.into_iter().flatten().find(|one| Some(&***one) == status.as_ref());
+                let same = known
+                    .into_iter()
+                    .flatten()
+                    .find(|one| Some(&***one) == status.as_ref());
                 let status = same.cloned().or_else(|| status.map(Rc::new));
                 history.changes.push(Change {
                     place,
@@ -297,7 +303,9 @@ fn thin<T>(list: &mut Vec<T>, at: impl Fn(&T) -> Moment) {
     let slices: Vec<u64> = list[..=half].iter().map(|one| at(one).0 / slice).collect();
     let mut index = 0;
     list.retain(|_| {
-        let keep = slices.get(index + 1).is_none_or(|next| slices[index] != *next);
+        let keep = slices
+            .get(index + 1)
+            .is_none_or(|next| slices[index] != *next);
         index += 1;
         keep
     });

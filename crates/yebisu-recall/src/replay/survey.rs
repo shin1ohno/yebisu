@@ -1,20 +1,20 @@
 //! When a terminal was busy, from one look at each segment.
 
-use super::{
-    Damage, DamageKind,
-    facts::{Fact, is_fact},
-    is_visible,
-};
+use super::{Damage, DamageKind, Facts, reel::stretch, sight::Sight};
 use crate::{
+    event_code::Cursor,
     model::{Event, Gap, Moment},
     segment::{Head, Segment},
 };
 
 /// Changes closer together than this are one stretch of activity.
 const QUIET_MS: u64 = 1000;
-/// Points and quiet stretches kept for one segment, which lasts 10 minutes. A
-/// segment that claims to last longer gets coarser ones.
+/// Points for one segment, which lasts 10 minutes. A segment that claims to
+/// last longer gets coarser ones. No more quiet stretches than that fit in it.
 const MAX_POINTS: u64 = 4096;
+/// Gaps told apart in one segment. If there are more, the last one is made to
+/// cover the rest: too much rather than too little.
+const MAX_GAPS: usize = 4096;
 
 /// A stretch of recorded time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -32,9 +32,12 @@ impl Stretch {
 /// How a part of a recording is known.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, PartialOrd, Ord)]
 pub enum Known {
-    /// Every entry was counted.
+    /// Every entry was counted, and nothing reports a loss.
     #[default]
     Counted,
+    /// Every entry was counted. A gap is reported when it is over, or when the
+    /// terminal ends, and not all later segments could be read yet.
+    Provisional,
     /// From the distance of the keyframes; the segment was not read yet.
     Estimated,
     /// The recorder reported a possible loss in it.
@@ -60,89 +63,162 @@ struct Point {
     changes: u32,
 }
 
+/// What a segment said before one of its later keyframes.
+#[derive(Debug, Clone, Default)]
+pub(super) struct Before {
+    pub size: Option<(u16, u16)>,
+    pub facts: Facts,
+}
+
 /// What one look at a segment tells.
 #[derive(Debug, Default)]
 pub(super) struct Survey {
+    /// Whether the segment was there when it was last asked for.
+    pub reads: bool,
     /// Whether every entry read.
-    whole: bool,
+    pub whole: bool,
     start: Moment,
     /// Milliseconds that one point covers.
     step: u64,
     points: Vec<Point>,
     first: Option<Moment>,
-    last: Option<Moment>,
+    /// Since when the screen stands still at the end.
+    still: Option<Moment>,
     quiet: Vec<Stretch>,
+    /// The first size and when it was said, and the last one.
+    opening: Option<(Moment, (u16, u16))>,
+    closing: Option<(u16, u16)>,
     pub gaps: Vec<Gap>,
-    pub facts: Vec<Fact>,
+}
+
+/// One look at a segment. Only the survey is kept for every segment: facts can
+/// be as long as the segment is.
+pub(super) struct Look {
+    pub survey: Survey,
+    /// For each keyframe; the first one has nothing before it.
+    pub before: Vec<Before>,
+    /// Entries whose frame is right and whose content is not, each time up to
+    /// the next keyframe.
+    pub damages: Vec<Damage>,
 }
 
 impl Survey {
-    /// The damage is entries whose frame is right and whose content is not.
-    pub fn of(segment: &Segment) -> (Self, Option<Damage>) {
+    pub fn of(segment: &Segment) -> Look {
         let head = segment.head();
         let lasts = head.last.at.since(head.first.at);
         let step = QUIET_MS.max(lasts / MAX_POINTS + 1);
         let mut survey = Self {
+            reads: true,
             start: head.first.at,
             step,
             points: vec![Point::default(); (lasts / step + 1) as usize],
             ..Self::default()
         };
-        let mut read = head.first;
-        for entry in segment.entries() {
-            let Ok(entry) = entry else {
-                let damage = Damage {
+        let (mut before, mut damages) = (Vec::new(), Vec::new());
+        let (mut read, mut sight, mut facts) = (head.first, Sight::default(), Facts::default());
+        for key in 0..head.keys.len() {
+            before.push(Before {
+                size: sight.size(),
+                facts: facts.clone(),
+            });
+            for entry in stretch(segment, key, read.seq) {
+                (read.at, read.seq) = (entry.at, entry.seq + 1);
+                if let Some(event) = entry.event {
+                    survey.take(entry.at, event, &mut sight, &mut facts);
+                }
+            }
+            let next = head.keys.get(key + 1);
+            let end = next.map_or(head.last, |next| Cursor {
+                at: next.at,
+                seq: next.seq,
+            });
+            if read.seq != end.seq {
+                damages.push(Damage {
                     kind: DamageKind::Unreadable,
                     from: read.at,
-                    to: head.last.at,
-                    seqs: read.seq..head.last.seq,
-                };
-                return (survey, Some(damage));
-            };
-            (read.at, read.seq) = (entry.at, entry.seq + 1);
-            if is_visible(&entry) {
-                let bytes = match &entry.event {
-                    Some(Event::Output(bytes) | Event::Paint { bytes, .. }) => bytes.len(),
-                    _ => 0,
-                };
-                survey.change(entry.at, bytes);
-            } else if let Some(event) = entry.event.filter(is_fact) {
-                if let Event::Gap(gap) = &event {
-                    survey.gaps.push(*gap);
-                }
-                survey.facts.push(Fact {
-                    at: entry.at,
-                    seq: entry.seq,
-                    event,
+                    to: end.at,
+                    seqs: read.seq..end.seq,
                 });
+                read = end;
             }
         }
-        survey.whole = true;
-        (survey, None)
+        survey.closing = sight.size();
+        survey.whole = damages.is_empty();
+        Look {
+            survey,
+            before,
+            damages,
+        }
     }
 
-    fn change(&mut self, at: Moment, bytes: usize) {
+    fn take(&mut self, at: Moment, event: Event, sight: &mut Sight, facts: &mut Facts) {
+        let bytes = match &event {
+            Event::Output(bytes) | Event::Paint { bytes, .. } => bytes.len(),
+            _ => 0,
+        };
+        if sight.changes(&event) {
+            self.change(at, bytes, sight.still_from(at, &event));
+        }
+        if self.opening.is_none() {
+            self.opening = sight.size().map(|size| (at, size));
+        }
+        if let Event::Gap(gap) = event {
+            self.gap(gap);
+        }
+        facts.note(at, event);
+    }
+
+    fn change(&mut self, at: Moment, bytes: usize, still: Moment) {
         let point = (at.since(self.start) / self.step) as usize;
         if let Some(point) = self.points.get_mut(point) {
-            point.bytes = point
-                .bytes
-                .saturating_add(u32::try_from(bytes).unwrap_or(u32::MAX));
-            point.changes += 1;
+            let bytes = u32::try_from(bytes).unwrap_or(u32::MAX);
+            point.bytes = point.bytes.saturating_add(bytes);
+            point.changes = point.changes.saturating_add(1);
         }
-        let since = *self.last.get_or_insert(at);
         self.first.get_or_insert(at);
-        if at.since(since) >= self.step && (self.quiet.len() as u64) < MAX_POINTS {
+        if let Some(since) = self.still.filter(|since| at.since(*since) >= self.step) {
             self.quiet.push(Stretch {
                 from: since,
                 to: at,
             });
         }
-        self.last = Some(at);
+        self.still = Some(still);
     }
 
-    pub fn first_change(&self) -> Option<Moment> {
-        self.first
+    fn gap(&mut self, gap: Gap) {
+        if self.gaps.len() < MAX_GAPS {
+            self.gaps.push(gap);
+        } else if let Some(last) = self.gaps.last_mut() {
+            last.from = last.from.min(gap.from);
+            last.to = last.to.max(gap.to);
+            last.lines = None;
+        }
     }
+
+    /// The first change for a screen that had this size before, which becomes
+    /// the one after the segment.
+    pub fn first_change(&self, size: &mut (u16, u16)) -> Option<Moment> {
+        let before = *size;
+        *size = self.closing.unwrap_or(before);
+        let resized = self.opening.filter(|(_, size)| *size != before);
+        resized.map(|(at, _)| at).or(self.first)
+    }
+}
+
+/// Since when it is certain that every gap is known: every segment after that
+/// was read whole, and none is missing. `None` for never.
+pub(super) fn gaps_known_from(heads: &[Head], surveys: &[Option<Survey>]) -> Option<Moment> {
+    let mut known = None;
+    let mut next: Option<&Head> = None;
+    for (head, survey) in heads.iter().zip(surveys).rev() {
+        let joined = next.is_none_or(|next| next.first.seq == head.last.seq);
+        if !joined || !survey.as_ref().is_some_and(|survey| survey.whole) {
+            break;
+        }
+        known = Some(head.first.at);
+        next = Some(head);
+    }
+    known
 }
 
 pub(super) fn activity(
@@ -159,13 +235,17 @@ pub(super) fn activity(
     if buckets == 0 {
         return line.parts;
     }
+    match gaps_known_from(heads, surveys) {
+        Some(from) if from <= span.from => {}
+        from => line.mark(span.from, from.unwrap_or(span.to), Known::Provisional),
+    }
     for (head, survey) in heads.iter().zip(surveys) {
         match survey {
             Some(survey) => {
                 for (at, point) in (0_u64..).zip(&survey.points) {
                     let from = survey.start.plus(at * survey.step);
                     if let Some(part) = line.at(from) {
-                        part.bytes += u64::from(point.bytes);
+                        part.bytes = part.bytes.saturating_add(u64::from(point.bytes));
                         part.changes = part.changes.saturating_add(point.changes);
                     }
                 }
@@ -199,82 +279,113 @@ impl Line {
         self.parts.get_mut(index)
     }
 
+    /// The parts that the stretch touches.
+    fn between(&mut self, from: Moment, to: Moment) -> &mut [Activity] {
+        let end = self.index(to).saturating_add(1).min(self.parts.len());
+        let start = self.index(from).min(end);
+        &mut self.parts[start..end]
+    }
+
     fn mark(&mut self, from: Moment, to: Moment, known: Known) {
-        let (first, last) = (self.index(from), self.index(to));
-        for part in self
-            .parts
-            .iter_mut()
-            .take(last.saturating_add(1))
-            .skip(first)
-        {
+        for part in self.between(from, to) {
             part.known = part.known.max(known);
         }
     }
 
     /// Spreads a segment's bytes evenly between its keyframes, which follow
-    /// each other at equal amounts of output.
+    /// each other at equal amounts of output. The head is only a claim: any
+    /// number can be in it.
     fn estimate(&mut self, head: &Head) {
         self.mark(head.first.at, head.last.at, Known::Estimated);
         let keys = head.keys.len().max(1) as u64;
         let ends = head.keys.iter().skip(1).map(|key| key.at);
         let mut from = head.keys.first().map_or(head.first.at, |key| key.at);
         for to in ends.chain([head.last.at]) {
-            let (first, last) = (self.index(from), self.index(to));
-            let count = (last.saturating_sub(first) + 1) as u64;
-            for part in self
-                .parts
-                .iter_mut()
-                .take(last.saturating_add(1))
-                .skip(first)
-            {
-                part.bytes += head.raw_bytes / keys / count;
+            let parts = self.between(from, to);
+            let each = head.raw_bytes / keys / parts.len().max(1) as u64;
+            for part in parts {
+                part.bytes = part.bytes.saturating_add(each);
             }
             from = to;
         }
     }
 }
 
+/// Stretches in which nothing changed and nothing may be lost; `gaps` are in
+/// the order of their start.
 pub(super) fn idle(
     span: Stretch,
     ms: u64,
     heads: &[Head],
     surveys: &[Option<Survey>],
+    gaps: &[Gap],
 ) -> Vec<Stretch> {
-    let mut found = Vec::new();
+    let mut still = Vec::new();
     let mut note = |from: Moment, to: Moment| {
-        if to.since(from) >= ms.max(1) {
-            found.push(Stretch { from, to });
+        if from < to {
+            still.push(Stretch { from, to });
         }
     };
     // Nothing changed since then, as far as anybody can tell.
     let mut since = span.from;
+    let mut size = None;
     let mut end = heads.first().map(|head| head.first);
     for (head, survey) in heads.iter().zip(surveys) {
         if let Some(end) = end.filter(|end| end.seq != head.first.seq) {
             // Nobody knows what happened in the hole.
             note(since, end.at);
-            since = head.first.at;
+            (since, size) = (head.first.at, None);
         }
         end = Some(head.last);
-        match survey {
-            Some(survey) if survey.whole => {
-                if let (Some(first), Some(last)) = (survey.first, survey.last) {
-                    note(since, first);
-                    survey
-                        .quiet
-                        .iter()
-                        .for_each(|quiet| note(quiet.from, quiet.to));
-                    since = last;
-                }
-            }
-            // Not read, and the terminal sent nothing in it.
-            None if head.raw_bytes == 0 => {}
-            _ => {
-                note(since, head.first.at);
-                since = head.last.at;
-            }
+        let Some(survey) = survey.as_ref().filter(|survey| survey.whole) else {
+            note(since, head.first.at);
+            (since, size) = (head.last.at, None);
+            continue;
+        };
+        if let Some((at, opening)) = survey.opening
+            && size.is_some_and(|size| size != opening)
+        {
+            note(since, at);
+            since = at;
+        }
+        size = survey.closing;
+        if let (Some(first), Some(last)) = (survey.first, survey.still) {
+            note(since, first);
+            let quiet = survey.quiet.iter();
+            quiet.for_each(|quiet| note(quiet.from, quiet.to));
+            since = last;
         }
     }
     note(since, span.to);
-    found
+    let mut idle = without(&still, gaps);
+    idle.retain(|stretch| stretch.ms() >= ms.max(1));
+    idle
+}
+
+/// What the gaps leave of the stretches; both are in order.
+fn without(stretches: &[Stretch], gaps: &[Gap]) -> Vec<Stretch> {
+    let mut left = Vec::new();
+    let mut next = 0;
+    // The end of the gaps that began before the place looked at.
+    let mut covered = Moment::default();
+    for stretch in stretches {
+        let mut from = stretch.from;
+        while let Some(gap) = gaps.get(next).filter(|gap| gap.from < stretch.to) {
+            from = from.max(covered);
+            if from < gap.from {
+                left.push(Stretch { from, to: gap.from });
+                from = gap.from;
+            }
+            covered = covered.max(gap.to);
+            next += 1;
+        }
+        from = from.max(covered);
+        if from < stretch.to {
+            left.push(Stretch {
+                from,
+                to: stretch.to,
+            });
+        }
+    }
+    left
 }

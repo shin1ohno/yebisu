@@ -87,8 +87,18 @@ fn a_run_of_what_had_failed_mends() {
         ("pytest", &api, "pytest -k test_name", true),
         ("pytest", &api, "pytest tests/test_db.py", false),
         ("go test ./...", &clock, "go test ./clock", true),
-        ("go test ./...", &clock, "go test ./clock -run '^TestNext$'", true),
-        ("go test ./...", &clock, "go test ./... -run TestOther", false),
+        (
+            "go test ./...",
+            &clock,
+            "go test ./clock -run '^TestNext$'",
+            true,
+        ),
+        (
+            "go test ./...",
+            &clock,
+            "go test ./... -run TestOther",
+            false,
+        ),
         ("go test ./...", &clock, "cd clock && go test ./...", true),
         ("go test ./...", &clock, "cd zone && go test ./...", false),
     ] {

@@ -18,7 +18,7 @@ def on_disk(task):
     """What a real agent left behind in its project, whatever it says."""
     folder = task.pop("folder")
     log = subprocess.check_output(["git", "-C", folder, "log", "--format=%h"], text=True).split()
-    task.update(commits=log[:-1][::-1], folded=True)
+    task.update(commits=log[:-1][::-1])
     tests = subprocess.run(["cargo", "test", "--offline"], cwd=folder, capture_output=True, check=False)
     if task["outcome"] in ("finished", "failed") and (tests.returncode == 0) != (task["outcome"] == "finished"):
         raise SystemExit(f"{task['terminal']}: expected {task['outcome']}, but its tests end with {tests.returncode}")
@@ -98,7 +98,7 @@ def ask(found):
             yield f"Why did {name} not go on?", task["said"]
         if task.get("why") == "exit":
             yield f"With which exit code did {name} end?", task["code"]
-        if task["outcome"] == "finished" and task["commits"] and not task.get("folded"):
+        if task["outcome"] == "finished" and task["commits"]:
             yield f"Which commit came out of {name}?", task["commits"][-1]
         if task.get("tests_passed"):
             yield f"How many tests passed in {name}?", task["tests_passed"]

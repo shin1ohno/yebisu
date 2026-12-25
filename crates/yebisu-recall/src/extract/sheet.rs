@@ -22,6 +22,8 @@ pub(super) struct Shown {
     pub row: Arc<Row>,
     /// The first look that saw it.
     pub born: Place,
+    /// Until when it was on the screen, if it waits above it now.
+    pub until: Option<Moment>,
     /// Since when its letters stand together.
     pub stand: Stand,
     pub written: bool,
@@ -36,6 +38,8 @@ pub(super) struct Shown {
     /// It is part of a whole row that is read as well, and no text runs from
     /// or into it: not to be written on its own.
     pub spare: bool,
+    /// It stands on the normal screen, where columns are not read by themselves.
+    pub table: bool,
     /// How often this spot was reworded, other than by growing.
     pub changes: u8,
     /// It took the place of other words.
@@ -66,12 +70,14 @@ impl Shown {
             stand: Stand::new(&row.folded, since),
             row,
             born,
+            until: None,
             written: false,
             link: None,
             found: None,
             news: false,
             counted: false,
             spare: false,
+            table: false,
             changes: 0,
             fluid: false,
             growing: false,
@@ -89,7 +95,8 @@ impl Shown {
         Item {
             row: self.row.clone(),
             place: self.born,
-            until: until.max(self.born.at),
+            until: self.until.unwrap_or(until).max(self.born.at),
+            table: self.table,
         }
     }
 }

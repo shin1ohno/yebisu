@@ -24,6 +24,7 @@ mod check;
 mod closing;
 mod command;
 mod fit;
+mod fold;
 mod glance;
 mod history;
 mod lanes;
@@ -294,11 +295,14 @@ pub enum Fact {
     RanAgain {
         command: String,
     },
-    /// `id` is empty when no screen showed it.
+    /// `id` is empty when no screen showed it, and `subject` when nobody can
+    /// tell which of several messages it had.
     Commit {
         id: String,
         subject: String,
     },
+    /// `url` is its address, or what was shown in place of it: gh's
+    /// `owner/project#12`, or the `#12` that Claude Code leaves.
     PullRequest {
         url: String,
         merged: bool,

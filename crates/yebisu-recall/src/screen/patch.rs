@@ -9,13 +9,15 @@ use crate::tap::{Observer, Tap, columns};
 use alacritty_terminal::{
     grid::{Cursor, Dimensions, Grid},
     index::{Column, Line},
-    term::cell::{Cell, Flags, Hyperlink},
+    term::cell::{Cell, Flags},
     vte::ansi::{CharsetIndex, Color, NamedColor, Rgb, StandardCharset},
 };
 use serde::{Deserialize, Serialize};
 
 /// Text of one cell: a character and its marks.
 const MAX_CELL_TEXT: usize = 256;
+/// Bytes of the shortest [`Run`] as JSON, with the comma after it.
+const MIN_RUN: usize = 36;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -75,8 +77,6 @@ struct Form {
     flags: u16,
     #[serde(rename = "u", default, skip_serializing_if = "Option::is_none")]
     underline: Option<u32>,
-    #[serde(rename = "l", default, skip_serializing_if = "Option::is_none")]
-    link: Option<String>,
 }
 
 /// A cursor: where it is and what it prints with.
@@ -152,7 +152,6 @@ impl Form {
             bg: color_code(cell.bg),
             flags: cell.flags.bits(),
             underline: cell.underline_color().map(color_code),
-            link: cell.hyperlink().map(|link| link.uri().to_owned()),
         }
     }
 
@@ -181,9 +180,6 @@ impl Form {
         }
         if let Some(code) = self.underline {
             cell.set_underline_color(Some(color(code, NamedColor::Foreground)));
-        }
-        if let Some(address) = &self.link {
-            cell.set_hyperlink(Some(Hyperlink::new(Some(""), address.clone())));
         }
         cell
     }
@@ -227,23 +223,27 @@ fn same(a: &Cell, b: &Cell) -> bool {
     (a.c, a.fg, a.bg, a.flags) == (b.c, b.fg, b.bg, b.flags)
         && (a.extra == b.extra
             || (a.zerowidth().unwrap_or(&[]) == b.zerowidth().unwrap_or(&[])
-                && a.underline_color() == b.underline_color()
-                && a.hyperlink() == b.hyperlink()))
+                && a.underline_color() == b.underline_color()))
 }
 
 impl Side {
-    fn between(want: &Grid<Cell>, have: &Grid<Cell>) -> Self {
+    /// `None` if it is longer than the `room` that is left.
+    fn between(want: &Grid<Cell>, have: &Grid<Cell>, room: &mut usize) -> Option<Self> {
         let first = -(want.history_size().min(have.history_size()) as i32);
-        let rows = (first..want.screen_lines() as i32).filter_map(|line| {
+        let mut rows = Vec::new();
+        for line in first..want.screen_lines() as i32 {
             let (want, have) = (&want[Line(line)][..], &have[Line(line)][..]);
-            let differs = want.iter().zip(have).any(|(a, b)| !same(a, b));
-            differs.then(|| (line, runs(want)))
-        });
-        Self {
-            rows: rows.collect(),
+            if want.iter().zip(have).any(|(a, b)| !same(a, b)) {
+                let runs = runs(want);
+                *room = room.checked_sub(runs.len() * MIN_RUN)?;
+                rows.push((line, runs));
+            }
+        }
+        Some(Self {
+            rows,
             cursor: Place::change(&want.cursor, &have.cursor),
             saved: Place::change(&want.saved_cursor, &have.saved_cursor),
-        }
+        })
     }
 
     fn apply(&self, grid: &mut Grid<Cell>) {
@@ -288,16 +288,27 @@ fn runs(cells: &[Cell]) -> Vec<Run> {
 
 impl Patch {
     /// What turns `have`, which applied the drawing of `want`, into `want`.
-    pub fn between<A: Observer, B: Observer>(want: &mut Tap<A>, have: &mut Tap<B>) -> Self {
+    /// `None` if that takes more than `limit` bytes.
+    pub fn between<A: Observer, B: Observer>(
+        want: &mut Tap<A>,
+        have: &mut Tap<B>,
+        limit: usize,
+    ) -> Option<Self> {
+        let mut room = limit;
         let alternate = want.alternate();
-        let hidden = alternate
-            .then(|| want.with_primary(|want| have.with_primary(|have| Side::between(want, have))));
+        let hidden = match alternate {
+            true => Some(want.with_primary(|want| {
+                have.with_primary(|have| Side::between(want, have, &mut room))
+            })?),
+            false => None,
+        };
+        let shown = Side::between(want.grid(), have.grid(), &mut room)?;
         let (now, was) = (want.shadow(), have.shadow());
         let titles = (&now.title, &now.titles) != (&was.title, &was.titles);
-        Self {
+        Some(Self {
             drawn: 0,
             hidden: hidden.filter(|side| *side != Side::default()),
-            shown: Side::between(want.grid(), have.grid()),
+            shown,
             alternate_saved: (!alternate)
                 .then(|| Place::change(&now.alt_saved, &was.alt_saved))
                 .flatten(),
@@ -307,7 +318,7 @@ impl Patch {
                 now: now.title.clone(),
                 saved: now.titles.clone(),
             }),
-        }
+        })
     }
 
     pub fn apply<O: Observer>(&self, tap: &mut Tap<O>) {
@@ -325,19 +336,4 @@ impl Patch {
         }
         tap.set_preceding(self.preceding);
     }
-}
-
-/// Everything that a drawing with its patch must bring back, for tests: the
-/// parts of the mirrored state that are compared as they are.
-#[cfg(test)]
-pub(super) fn plain_state(shadow: &crate::tap::Shadow) -> impl PartialEq + std::fmt::Debug + use<> {
-    (
-        shadow.region.clone(),
-        shadow.tabs.clone(),
-        shadow.charset,
-        shadow.title.clone(),
-        shadow.titles.clone(),
-        shadow.preceding,
-        shadow.shares_cursor,
-    )
 }

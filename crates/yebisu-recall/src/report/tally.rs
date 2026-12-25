@@ -3,6 +3,7 @@
 
 use super::{
     command::Command,
+    fold::Fold,
     runs::{self, Kind, Summary},
     scope::{Detail, Failure, Scope},
 };
@@ -172,9 +173,7 @@ impl Tally {
         };
         let failed_already = |run: &Run| run.command == command;
         // `make: *** [test] Error 1` repeats what the tests said before it.
-        if !summary.ok
-            && runs::is_wrapper(summary.tool)
-            && self.failing.iter().any(failed_already)
+        if !summary.ok && runs::is_wrapper(summary.tool) && self.failing.iter().any(failed_already)
         {
             return;
         }
@@ -201,19 +200,36 @@ impl Tally {
                 names.iter().for_each(|name| failure.add(name));
             }
         }
-        self.settle(run, summary.is_empty());
+        self.settle(run);
     }
 
     /// `Ran 3 shell commands · 1 failed`: all that is left of their output.
     /// Exit codes prove a result as well as a summary does.
-    pub fn folded(&mut self, uid: TerminalUid, ran: u32, failed: u32, line: usize) {
+    pub fn folded(&mut self, uid: TerminalUid, fold: &Fold, line: usize) {
         let writer = writer(&mut self.writers, uid);
-        let group = std::mem::take(&mut writer.group);
-        let skip = group.len().saturating_sub(ran as usize);
+        let mut group = std::mem::take(&mut writer.group);
+        let failed = fold.failed;
         // With some that failed and some that did not, nobody can tell which.
-        if failed > 0 && failed < ran {
+        if failed > 0 && failed != fold.ran {
             return;
         }
+        // Those that the line names, or counts apart, are not among the ones
+        // that ran. All of them succeeded when none failed.
+        if failed > 0 {
+            group.retain(|now| {
+                let named = !fold.commits.is_empty() && now.command.commits.is_some()
+                    || !fold.requests.is_empty() && now.command.opens
+                    || fold.shows && now.command.shows_only;
+                !named
+            });
+        }
+        let counted = match fold.ran as usize {
+            ran if failed > 0 => ran,
+            // How many files it read is not how many commands did that.
+            _ if fold.shows => group.len(),
+            ran => ran + fold.commits.len() + fold.requests.len(),
+        };
+        let skip = group.len().saturating_sub(counted);
         for now in group.into_iter().skip(skip).filter(|now| !now.seen) {
             for start in &now.command.starts {
                 let ok = failed == 0;
@@ -239,7 +255,7 @@ impl Tally {
                 if !ok {
                     run.failures.push(Failure::new(scope));
                 }
-                self.settle(run, false);
+                self.settle(run);
             }
         }
     }
@@ -274,11 +290,9 @@ impl Tally {
     }
 
     /// Puts a run away, and takes out of the failures what it changes.
-    fn settle(&mut self, run: Run, empty: bool) {
+    fn settle(&mut self, run: Run) {
         if run.ok {
-            if !(empty && run.ran_nothing()) {
-                self.failing.retain_mut(|failed| !run.mends(failed));
-            }
+            self.failing.retain_mut(|failed| !run.mends(failed));
             // The newest result of the same tests is the one that counts.
             self.passing
                 .retain(|other| !(other.is_like(&run) && other.scopes == run.scopes));
@@ -432,9 +446,8 @@ impl Run {
         // `cargo test -p a; cargo test -p b`: the second run does not repeat
         // the first. A single run that shows another result was started again;
         // a command that looks just like the one before may not be a new line.
-        let same_command = self.scopes.len() > 1
-            && self.command.is_some()
-            && self.command == failed.command;
+        let same_command =
+            self.scopes.len() > 1 && self.command.is_some() && self.command == failed.command;
         let related = runs::family(self.tool) == runs::family(failed.tool)
             // Tests that pass show that what failed to build before does now.
             && (self.kind == failed.kind || failed.kind == Kind::Build);
