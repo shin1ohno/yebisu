@@ -88,7 +88,9 @@ fn listing(answer: Result<Vec<String>, String>) -> Result<Listing, String> {
 fn short(path: &str, home: &str) -> String {
     let rest = path.strip_prefix(home).filter(|_| home.len() > 1);
     let rest = rest.filter(|rest| rest.is_empty() || rest.starts_with('/'));
-    one_line(&rest.map_or_else(|| path.to_owned(), |rest| format!("~{rest}")))
+    let path = rest.map_or_else(|| path.to_owned(), |rest| format!("~{rest}"));
+    // Whole: the path field asks for it again as it reads.
+    path.replace(char::is_control, " ")
 }
 
 fn join(path: &str, name: &str) -> String {
@@ -159,6 +161,25 @@ impl Smoke {
             let path = field.read(cx).text().trim().to_owned();
             self.list_folder(path, cx);
         }
+    }
+
+    /// A path typed but not read yet: Create reads it first, so the folder
+    /// that is used is one the sheet has shown. True when it did.
+    pub(super) fn list_unread(&mut self, cx: &mut Context<Self>) -> bool {
+        let chooser = self.shell.herdr2.new_space.as_ref();
+        let unread = chooser.map(|chooser| &chooser.folders).filter(|folders| {
+            let field = folders.path.as_ref().filter(|_| folders.opened);
+            field.is_some_and(|field| {
+                let typed = field.read(cx).text().trim().to_owned();
+                let at = folders.at.as_ref();
+                !typed.is_empty() && at.is_none_or(|at| typed != short(&at.path, &at.home))
+            })
+        });
+        let unread = unread.is_some();
+        if unread {
+            self.list_typed(cx);
+        }
+        unread
     }
 
     /// The folders of the spaces `host` has, the first ones.

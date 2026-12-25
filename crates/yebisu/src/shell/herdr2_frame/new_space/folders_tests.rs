@@ -164,6 +164,46 @@ fn issue_1901_a_new_space_takes_a_recent_or_a_typed_folder(cx: &mut TestAppConte
     });
 }
 
+/// Create after a path was typed without Return: that folder is read and
+/// shown first, and nothing starts in the one shown before.
+#[gpui::test]
+fn issue_1901_a_typed_folder_is_shown_before_a_space_starts_in_it(cx: &mut TestAppContext) {
+    let (shared, fake, cx) = open(
+        cx,
+        "typed",
+        vec![
+            ok("/home/u", &["src"]),
+            Ok(b"error\0No such file or directory\0".to_vec()),
+            ok("/srv/app", &[]),
+        ],
+    );
+    click(cx, "new-space-folder-0");
+    let kind = |cx: &mut VisualTestContext, text: &str| {
+        shared.view.update(cx, |this, cx| {
+            let chooser = this.shell.herdr2.new_space.as_ref();
+            let field = chooser.and_then(|chooser| chooser.folders.path.clone());
+            let field = field.unwrap_or_else(|| panic!("no path field"));
+            field.update(cx, |field, _| field.set_text(text.into()));
+        });
+        redraw(cx);
+    };
+    let spaces = |shared: &Shared| shared.doc()["spaces"].as_array().map(Vec::len);
+    kind(cx, "/srv/ap");
+    click(cx, "new-space-create-0");
+    let gone = Some("No such file or directory".to_owned());
+    assert_eq!(shown(&shared, cx).2, gone, "the sheet stays and says why");
+    kind(cx, "/srv/app");
+    click(cx, "new-space-create-0");
+    assert_eq!(shown(&shared, cx).0.as_deref(), Some("/srv/app"));
+    assert!(shared.host.doc().runs().is_empty());
+    assert_eq!(spaces(&shared), Some(1));
+    click(cx, "new-space-create-0");
+    shared.until(cx, "the space", |_| spaces(&shared) == Some(2));
+    assert_eq!(shared.doc()["spaces"][1]["folder"], json!("/srv/app"));
+    let asked = fake.lock().map(|fake| fake.1.len());
+    assert_eq!(asked.ok(), Some(3));
+}
+
 /// The script on a real shell.
 #[test]
 fn issue_1260_the_host_lists_its_folders() {
@@ -201,6 +241,8 @@ fn paths_are_shown_and_followed_as_a_person_reads_them() {
     assert_eq!(short("/home/u/src", "/home/u"), "~/src");
     assert_eq!(short("/home/user", "/home/u"), "/home/user");
     assert_eq!(short("/etc", "/"), "/etc");
+    let long = format!("/srv/{}", "deep/".repeat(60));
+    assert_eq!(short(&long, "/home/u"), long);
     assert_eq!(parent("/home/u").as_deref(), Some("/home"));
     assert_eq!(parent("/home").as_deref(), Some("/"));
     assert_eq!(parent("/"), None);

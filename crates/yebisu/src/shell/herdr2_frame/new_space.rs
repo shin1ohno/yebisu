@@ -352,6 +352,10 @@ impl Smoke {
             cx.notify();
             return;
         }
+        if kind == HerdrKind::Herdr2 && self.list_unread(cx) {
+            cx.notify();
+            return;
+        }
         let asked = self.shell.herdr2.new_space.take();
         self.close_new_space(window, cx);
         self.start_asked_space(asked, host, kind, cx);
