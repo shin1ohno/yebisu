@@ -1,11 +1,12 @@
 //! What happens to a block, and to Select All, once something else goes on:
 //! output beside them, a press that selects nothing, a finger, a cover.
-use super::tests::{OPTION, PLAIN, Seen, blank, click, show, showing, write};
+use super::tests::{Menu, OPTION, PLAIN, Seen, blank, click, show, showing, write};
 use crate::{
     app::Smoke,
-    edit_menu::MenuToken,
+    edit_menu::{EditAction, MenuToken},
     handoff_view::touch_selection_fixture::{
-        Wire, clipboard, connected, drag as finger, pump, range, ready, select_on, touch,
+        PANE, Wire, clipboard, connected, drag as finger, pump, range, ready, received, select_on,
+        touch,
     },
 };
 use gpui::{
@@ -343,6 +344,49 @@ fn issue_1221_a_line_cut_by_the_top_and_the_last_column(cx: &mut TestAppContext)
     let empty = at(&view, cx, (9, 6));
     click(cx, empty, 3);
     assert_eq!(range(&view, cx), Some(((0, 6), (0, 6), false)));
+}
+
+#[gpui::test]
+fn issue_2100_select_all_is_the_pressed_panes_and_outlives_the_others_output(
+    cx: &mut TestAppContext,
+) {
+    let (view, cx, wire) = split(cx, "select-all-pane");
+    show(&view, cx, |surface| {
+        for (row, _) in TABLE {
+            write(surface, (0, row), &" ".repeat(30));
+        }
+    });
+    let seen = Seen::default();
+    view.update(cx, |this, _| {
+        assert_eq!(
+            this.terminal
+                .live
+                .surface
+                .as_ref()
+                .map(|s| s.panes[0].pane_id.clone()),
+            Some(PANE.into())
+        );
+        this.edit_menu.presenter = Box::new(Menu(seen.clone()));
+    });
+    let press = at(&view, cx, (40, 10));
+    cx.simulate_mouse_down(press, MouseButton::Right, PLAIN);
+    assert!(
+        seen.borrow().is_some_and(|a| a.select_all),
+        "only the focused pane is empty"
+    );
+    cx.update(|window, cx| {
+        view.update(cx, |this, cx| {
+            let token = Some(MenuToken::Recorded(1));
+            this.native_menu_action(EditAction::SelectAll, token, window, cx);
+        })
+    });
+    assert_eq!(range(&view, cx), Some(((31, 0), (35, 5), false)));
+    // The focused pane goes on printing.
+    show(&view, cx, |surface| write(surface, (0, 4), "output"));
+    let text = copied(&view, cx).unwrap_or_default();
+    let rows: Vec<_> = text.lines().map(str::trim_end).collect();
+    assert_eq!(rows, ["", "", "", "right", "right", "right"]);
+    assert_eq!(received(&view, cx, &wire), []);
 }
 
 #[gpui::test]

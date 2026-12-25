@@ -213,8 +213,9 @@ impl Smoke {
         self.terminal_focus.focus(window, cx);
         self.dismiss_edit_menu(window);
         self.edit_menu.offers_all = true;
-        self.publish_native_edits(window);
+        // First: Select All is offered for the pressed pane's text.
         self.edit_menu.pressed = self.unfocused_pane_at(at);
+        self.publish_native_edits(window);
         let presented = self.edit_menu.presenter.present(window.window_handle(), at);
         self.edit_menu.offers_all = presented.is_some();
         let token = presented?;
