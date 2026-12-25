@@ -1,7 +1,9 @@
 # yebisu-bell: answering agents while the app is closed
 
 Decision record and operating description. The bytes and rules are in
-[bell-contract.md](bell-contract.md).
+[bell-contract.md](bell-contract.md), the HTTPS calls of the devices in
+[bell-api.md](bell-api.md), the comparison of a week in
+[bell-report.md](bell-report.md).
 
 ## Decision
 
@@ -27,13 +29,13 @@ the open iPad app. What is new:
 
 | Party | Before | Now |
 |---|---|---|
-| Apple | nothing | that yebisu sent a push, when, how large, to which device; the fixed text "エージェントが待っています"; numbers of waiting, working and finished agents |
+| Apple | nothing | that yebisu sent a push, when, how large, to which device, and which pushes are about the same question; the fixed texts "エージェントが待っています" and "更新があります"; numbers of waiting, working and finished agents |
 | Hub host | its own agents | questions, commands and results of all linked hosts |
 | Other hosts | their own agents | unchanged; also the public keys of the owner's devices |
 | Phone, iPad, watch | nothing while closed | questions, commands, diffs; terminals when the owner opens them |
 | Someone holding the locked phone | nothing | the question's text if the owner lets iOS show previews on the Lock Screen |
 
-Question text is sealed to each device's key before it leaves the hub.
+Question text is sealed to each device's key before it leaves the hub for Apple.
 
 ### Why these choices
 
@@ -46,6 +48,12 @@ Question text is sealed to each device's key before it leaves the hub.
 - **A waiting hook instead of typed keys for Claude Code**: the answer goes to
   the output of the one process that asked. It cannot reach another question.
   Keys typed into a terminal reach whatever has the focus at that moment.
+- **Applied only with proof**: an answer counts as applied only when the agent's
+  own records say so. A hook that has printed an answer may have lost against a
+  key at the terminal, and then the devices say so.
+- **The terminal comes first**: Claude Code draws its dialog beside the waiting
+  hook. A question that would be hidden by waiting, such as that of a subagent,
+  is held only while nobody is at that terminal.
 - **Copied, not linked, server parts**: the fork's phone server is private to
   its crate and starts the whole other application. Copies are listed in
   `PROVENANCE.tsv`.
@@ -54,12 +62,15 @@ Question text is sealed to each device's key before it leaves the hub.
 
 | Threat | What stops it | What remains |
 |---|---|---|
-| Lost or stolen phone, locked | allowing needs an unlocked device; dangerous calls need Face ID in the app | it can deny, and pick options of an agent's own question; revoke it with `yebisu-bell revoke` |
+| Lost or stolen phone, locked | allowing needs an unlocked device; dangerous calls need Face ID in the app | it can deny, and pick options of an agent's own question; `yebisu-bell revoke` ends its rights and those of the watches it enrolled |
+| Somebody between phone and hub while pairing | the code pins the hub's certificate authority; the six digits cover all keys and are typed at the hub | none known |
+| Stranger who reaches the hub's port | nothing about agents is told without a session, and nothing is done without a signature; tries per address are limited; refused envelopes are counted, not recorded | from behind the owner's own address it can use up that address's connections |
 | Forged push | it does not open with the device's key, or its digest is wrong; the cover shows no text and no buttons | an attacker with the APNs key and a device token can make a cover appear |
 | Replayed answer | request numbers and single-use questions | none known |
-| Answer to an old or replaced question | question identifier, digest, epoch, one owner task per host | keys typed by the `screen` channel, which is off by default |
+| Answer to an old or replaced question | question identifier, digest, epoch, one owner task per host | keys that a person types into a terminal in the open app; they need Face ID and are no answer to a question |
 | Stolen push key file | it can send covers, not read or answer | revoke the key at Apple |
-| Malicious repository or terminal text | text is cleaned, cut and labelled as the agent's; it is never markup, a link or a command | a person can still be persuaded by honest-looking text |
+| Malicious repository or terminal text | text is cleaned, cut and labelled as the agent's; it is never markup, a link or a command; a call whose end is out of sight needs Face ID in the app | a person can still be persuaded by honest-looking text |
+| Dangerous call that no rule recognises | rules raise the need for what they know and for what they cannot read | they help against slips and are no security boundary; a script file is not opened |
 | A key pressed at the terminal just after a device answered | nothing: it reaches the agent's next question, as it does without yebisu-bell whenever a question changes under a person's hands | glance at the terminal before typing when a phone may have answered |
 | Another program of the same user on a host | nothing: it can already type into every terminal of that user | use a separate user for agents you do not trust |
 | Compromised hub | satellites check each signature themselves | it can hide questions, and see their text |
@@ -71,43 +82,53 @@ Files, in `$YEBISU_BELL_STATE`, else `$XDG_STATE_HOME/yebisu-bell`, else
 
 | File | Content |
 |---|---|
-| `config.toml` | role, name, listening address, policy |
+| `config.toml` | role, name, listening address, policy; without it every default applies |
 | `identity.key` | this origin's P-256 key; its public half is the host identifier |
 | `tls/` | the hub's own certificate authority and certificates |
 | `devices.json` | paired devices: public keys, push tokens, times |
-| `apns/AuthKey.p8`, `apns/config.json` | the owner's push key, only on the hub |
+| `apns/AuthKey.p8` | the owner's push key, only on the hub |
+| `apns/config.json` | `{"key_id":"ABC1234567","team_id":"ABC1234567","topic":"com.shin1ohno.yebisu.phone"}` |
 | `record/*.jsonl` | the host record; never question text |
 | `bell.sock`, `control.sock` | private sockets for hooks and for the commands below |
 
 ```toml
 role = "hub"                    # or "satellite"
-name = "pro-dev"
-listen = "0.0.0.0:7444"         # hub only
+name = "pro-dev"                # else the system's own name
+listen = "0.0.0.0:7444"         # the default; hub only, a satellite must not have it
 
 [policy]
 allow = "unlocked"              # "locked", "unlocked" or "presence"
-lifetime_minutes = 1440
-screen_channel = false          # typing answers into terminals
-high_risk = []                  # extra patterns; the built-in ones always apply
-
+lifetime_minutes = 1440         # 1 to 10080
 subagents = "away"              # hold a subagent's question: "away", "always" or "never"
-turn_end = "questions"          # notify when a turn ends: "questions", "always" or "never"
-present_delay_seconds = 20      # wait this long while somebody is at the terminal
+turn_end = "questions"          # a turn that ends is a question: "questions", "always" or "never"
+present_delay_seconds = 20      # 0 to 600; wait this long while somebody is at the terminal
+high_risk = []                  # at most 64 patterns of 256 bytes, added to the built-in ones
+screen_channel = false          # typing answers into terminals; reserved, no source does it
 
 [trial]                         # test runner only; `status` says so loudly
-apns_endpoint = "http://127.0.0.1:9000"
+apns_endpoint = "http://127.0.0.1:9000"  # this machine only
+lifetime_ms = 5000              # optional, in place of lifetime_minutes
 ```
+
+A word the program does not know is an error, so a typing mistake cannot leave a
+weaker policy in force. A `high_risk` pattern matches when its text occurs in
+the call; `*` stands for anything in between, and case and the amount of white
+space do not matter. The built-in rules know calls that delete in bulk, use
+another user's rights, discard work, write to disks, devices or outside the
+agent's folder, change access rights, touch keys, install something that runs
+later, deploy, publish, delete data of a database, change the system, or leave
+the sandbox. What they cannot read counts as risky, too.
 
 | Command | Purpose |
 |---|---|
 | `yebisu-bell serve` | run in the foreground |
 | `yebisu-bell service install`, `uninstall` | systemd user unit or launch agent |
 | `yebisu-bell hooks install`, `uninstall`, `status` | the entries in Claude Code's user settings |
-| `yebisu-bell pair` | show the QR code, then confirm the six digits |
+| `yebisu-bell pair` | show the QR code, then take the six digits that the device shows |
 | `yebisu-bell devices`, `revoke DEVICE` | list, remove |
 | `yebisu-bell link new`, `join CODE` | connect another host to the hub |
 | `yebisu-bell apns check` | ask Apple whether the key, team and topic are accepted |
-| `yebisu-bell ask-test` | a harmless question through the whole path |
+| `yebisu-bell ask-test` | a harmless question through the whole path; the report leaves it out |
 | `yebisu-bell status`, `report [--since DATE] [--json]` | health; the one-by-one comparison |
 
 Every command that prints for people has `--json` for programs.
