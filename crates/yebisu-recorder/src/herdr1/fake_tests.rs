@@ -264,11 +264,13 @@ impl Fake {
     pub fn say(&self, event: &Value) {
         let mut followers = Vec::new();
         for _ in 0..400 {
-            let streams = &self.world().followers;
-            followers = streams
-                .iter()
-                .filter_map(|one| one.try_clone().ok())
-                .collect();
+            // The guard goes before the sleep: whoever sleeps with it shuts out
+            // the server's thread, which has the follower to add.
+            followers = {
+                let world = self.world();
+                let streams = world.followers.iter();
+                streams.filter_map(|one| one.try_clone().ok()).collect()
+            };
             if !followers.is_empty() {
                 break;
             }
