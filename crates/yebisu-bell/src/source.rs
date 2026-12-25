@@ -91,6 +91,8 @@ pub enum SourceEvent {
         /// When the source first saw it, on the monotonic clock.
         seen_mono_ms: u64,
         lifetime_ms: u64,
+        /// Somebody has just used the agent's terminal and probably sees it.
+        attended: bool,
     },
     /// The episode ended without a device.
     Ended {

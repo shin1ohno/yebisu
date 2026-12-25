@@ -340,6 +340,7 @@ impl Setup {
             recovered,
             roster: roster_now,
             lifetime: Duration::from_secs(24 * 60 * 60),
+            hold: Duration::from_secs(20),
             stop: stop_now,
             limits: self.limits,
         };
@@ -437,7 +438,7 @@ impl Rig {
         self.send(asked(source, episode, agent, ask, Channel::Once(channel)))
             .await;
         match self.event().await {
-            OriginEvent::Asked(card) => Question {
+            OriginEvent::Asked { card, .. } => Question {
                 card: *card,
                 episode,
                 answer,
@@ -501,6 +502,7 @@ pub fn asked(
         channel,
         seen_mono_ms: 1_000,
         lifetime_ms: HOUR,
+        attended: false,
     }
 }
 

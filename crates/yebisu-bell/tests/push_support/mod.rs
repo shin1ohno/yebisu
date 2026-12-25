@@ -343,7 +343,10 @@ impl Setup {
 
 impl Hub {
     pub async fn ask(&self, number: u16) {
-        self.pushes.asked(card(number)).await.unwrap();
+        self.pushes
+            .asked(card(number), Duration::ZERO)
+            .await
+            .unwrap();
     }
 
     pub async fn close(&self, number: u16) {

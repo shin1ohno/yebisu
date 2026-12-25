@@ -17,8 +17,14 @@ async fn a_question_reaches_every_device_and_its_end_replaces_it() {
     let apple = Apple::start(|_| ok()).await;
     let hub = Setup::of((1..=3).map(device).collect()).start(&apple);
     let asked = card(1);
-    hub.pushes.asked(asked.clone()).await.unwrap();
-    hub.pushes.asked(asked.clone()).await.unwrap();
+    hub.pushes
+        .asked(asked.clone(), Duration::ZERO)
+        .await
+        .unwrap();
+    hub.pushes
+        .asked(asked.clone(), Duration::ZERO)
+        .await
+        .unwrap();
     let seen = apple.count(3).await;
     let mut tokens: Vec<_> = seen.iter().map(|push| push.token.clone()).collect();
     tokens.sort();
@@ -441,4 +447,33 @@ async fn nothing_secret_leaves_the_payload() {
     for hidden in tokens.iter().chain([&jwt, &seal, &SECRET_TITLE.to_owned()]) {
         assert!(!printed.contains(hidden.as_str()), "{hidden}");
     }
+}
+
+/// Somebody is at the terminal. Only what they leave open reaches a device.
+#[tokio::test]
+async fn a_held_question_waits_and_is_not_told_when_it_ends_first() {
+    let apple = Apple::start(|_| ok()).await;
+    let hub = Setup::of(vec![device(1)]).start(&apple);
+    let held = Duration::from_millis(400);
+    let ask = |number| hub.pushes.asked(card(number), held);
+    let began = Instant::now();
+    ask(1).await.unwrap();
+    ask(2).await.unwrap();
+    hub.close(1).await;
+    // Another one gets through meanwhile, which is no reason to hurry.
+    hub.ask(3).await;
+    let seen = apple.count(2).await;
+    assert!(began.elapsed() >= held);
+    let told: Vec<_> = seen.iter().map(|push| push.text("question")).collect();
+    assert_eq!(told, [question(3).to_string(), question(2).to_string()]);
+    let attempts = hub.record.until(|attempts| attempts.len() == 3).await;
+    let never = attempts
+        .iter()
+        .find(|one| one.question == Some(question(1)));
+    let never = never.unwrap();
+    assert_eq!((never.attempt, never.status), (0, PushStatus::Skipped));
+    assert_eq!(never.reason.as_deref(), Some("closed"));
+    // A closed question that was told is taken back as always.
+    hub.close(2).await;
+    assert!(apple.count(3).await[2].is("gone"));
 }

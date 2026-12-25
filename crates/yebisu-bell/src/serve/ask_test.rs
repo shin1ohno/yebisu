@@ -80,6 +80,7 @@ impl Program {
             channel: Channel::Once(channel),
             seen_mono_ms: asked_mono_ms,
             lifetime_ms: LIFETIME_MS,
+            attended: false,
         };
         let stopped = |_| Error::Stopped("the origin");
         self.sources.send(event).await.map_err(stopped)?;

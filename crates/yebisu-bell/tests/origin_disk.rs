@@ -334,6 +334,6 @@ async fn the_origin_ends_with_its_last_handle() {
     drop(std::mem::replace(&mut rig.origin, unused));
     soon(rig.task).await.unwrap().unwrap();
     while let Ok(event) = rig.events.try_recv() {
-        assert!(!matches!(event, OriginEvent::Asked(_)));
+        assert!(!matches!(event, OriginEvent::Asked { .. }));
     }
 }

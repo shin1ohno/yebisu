@@ -93,6 +93,7 @@ impl Engine {
             recovered,
             roster,
             lifetime: opened.config.lifetime(),
+            hold: Duration::from_secs(opened.config.policy.present_delay_seconds.into()),
             stop,
             limits: origin::task::Limits::default(),
         };

@@ -4,18 +4,21 @@
 
 mod origin_support;
 
-use origin_support::{FakeTerminals, HOUR, Rig, Setup, approval, is_missing, pane, soon, take};
+use origin_support::{
+    FakeTerminals, HOUR, Rig, Setup, approval, asked, events, is_missing, pane, soon, take,
+};
 use std::{path::PathBuf, time::Duration};
 use yebisu_bell::{
     Error,
     origin::{Input, OriginEvent, task::Limits, terminal::Place},
-    source::{AgentKey, Observed, SourceEvent, SourceName},
+    source::{AgentKey, Channel, Observed, SourceEvent, SourceName},
 };
 use yebisu_bell_core::{
     ask::MAX_EVIDENCE,
     desk::{Closed, HandOver, Outcome},
     fleet::{Agent, AgentState},
     framed::sha256,
+    record::Event,
     trust::Level,
 };
 
@@ -97,12 +100,12 @@ async fn a_hub_that_falls_behind_gets_the_newest_state() {
     for number in 0..6 {
         let episode = rig.episode();
         let (channel, answer) = tokio::sync::oneshot::channel();
-        rig.send(origin_support::asked(
+        rig.send(asked(
             SourceName::Codex,
             episode,
             None,
             approval(&format!("command {number}")),
-            yebisu_bell::source::Channel::Once(channel),
+            Channel::Once(channel),
         ))
         .await;
         held.push((episode, answer));
@@ -120,7 +123,9 @@ async fn a_hub_that_falls_behind_gets_the_newest_state() {
     }
     let (cards, _) = rig.snapshot().await;
     assert!(cards.is_empty());
-    assert!(matches!(rig.event().await, OriginEvent::Asked(card) if card.body == "command 0"));
+    assert!(
+        matches!(rig.event().await, OriginEvent::Asked { card, .. } if card.body == "command 0")
+    );
     let (cards, agents) = rig.snapshot().await;
     let bodies: Vec<&str> = cards.iter().map(|card| card.body.as_str()).collect();
     let expected = [0, 2, 3, 4, 5].map(|number| format!("command {number}"));
@@ -336,4 +341,40 @@ async fn a_stuck_terminal_delays_no_answer() {
         }
     };
     soon(free).await;
+}
+
+/// The person at the terminal gets a head start, and the record says so.
+#[tokio::test]
+async fn a_question_beside_a_person_is_held_for_a_while() {
+    let mut rig = Rig::start();
+    rig.snapshot().await;
+    for attended in [false, true] {
+        let episode = rig.episode();
+        let (channel, _answer) = tokio::sync::oneshot::channel();
+        let channel = Channel::Once(channel);
+        let mut event = asked(
+            SourceName::ClaudeHook,
+            episode,
+            None,
+            approval("ls"),
+            channel,
+        );
+        if let SourceEvent::Asked { attended: flag, .. } = &mut event {
+            *flag = attended;
+        }
+        rig.send(event).await;
+        let OriginEvent::Asked { held_ms, .. } = rig.event().await else {
+            panic!("not asked");
+        };
+        assert_eq!(held_ms, if attended { 20_000 } else { 0 });
+    }
+    let (temp, _) = rig.end().await;
+    let held: Vec<u64> = events(&temp.state())
+        .iter()
+        .filter_map(|event| match event {
+            Event::Wait { held_ms, .. } => Some(*held_ms),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(held, [0, 20_000]);
 }

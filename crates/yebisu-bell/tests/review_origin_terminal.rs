@@ -102,6 +102,7 @@ async fn start(lost: &'static str, panics: bool) -> Typing {
         recovered,
         roster,
         lifetime: Duration::from_secs(60),
+        hold: Duration::from_secs(20),
         stop: stop_now,
         limits: Limits::default(),
     };

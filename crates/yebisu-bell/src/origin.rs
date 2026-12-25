@@ -151,7 +151,12 @@ pub enum OriginEvent {
         cards: Vec<Card>,
         agents: Vec<Agent>,
     },
-    Asked(Box<Card>),
+    Asked {
+        card: Box<Card>,
+        /// Somebody was at the terminal: the devices are to be told only this
+        /// much later, if the question is still open then.
+        held_ms: u64,
+    },
     Closed {
         question: QuestionId,
         reason: Closed,
@@ -159,6 +164,16 @@ pub enum OriginEvent {
         by: Option<(DeviceId, RequestId)>,
     },
     Agents(Vec<Agent>),
+}
+
+impl OriginEvent {
+    /// A question that the devices hear of at once.
+    pub fn asked(card: Card) -> Self {
+        Self::Asked {
+            card: Box::new(card),
+            held_ms: 0,
+        }
+    }
 }
 
 /// A way to one origin, local or linked.

@@ -69,7 +69,7 @@ async fn the_timer_ends_a_question_that_nobody_touches() {
         *lifetime_ms = 1_000;
     }
     rig.send(event).await;
-    assert!(matches!(rig.event().await, OriginEvent::Asked(_)));
+    assert!(matches!(rig.event().await, OriginEvent::Asked { .. }));
     // The task sleeps for one real second; until then the clock moves on.
     rig.clock.advance(1_000);
     let (_, reason, _) = rig.closed().await;
@@ -262,7 +262,7 @@ async fn an_episode_used_twice_ends_its_first_question() {
     rig.send(again).await;
     let expected = (first.card.question, Closed::Withdrawn, None);
     assert_eq!(rig.closed().await, expected);
-    assert!(matches!(rig.event().await, OriginEvent::Asked(card) if card.body == "two"));
+    assert!(matches!(rig.event().await, OriginEvent::Asked { card, .. } if card.body == "two"));
     // Sources count for themselves: the same number elsewhere is another one.
     rig.send(SourceEvent::Ended {
         source: SourceName::Codex,
@@ -301,7 +301,7 @@ async fn a_question_without_a_channel_offers_nothing() {
         Channel::TerminalOnly,
     );
     rig.send(event).await;
-    let OriginEvent::Asked(card) = rig.event().await else {
+    let OriginEvent::Asked { card, .. } = rig.event().await else {
         panic!("not asked");
     };
     assert_eq!(card.reply, Reply::None);

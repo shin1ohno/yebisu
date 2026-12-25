@@ -339,6 +339,8 @@ impl Waits {
             channel: Channel::TerminalOnly,
             seen_mono_ms,
             lifetime_ms: self.timing.lifetime_ms,
+            // Neither server says when its terminal was used last.
+            attended: false,
         })
     }
 }

@@ -105,21 +105,28 @@ pub(super) struct Queue {
 }
 
 impl Queue {
-    /// Puts a new question in line. False when there is no room.
-    pub(super) fn ask(&mut self, card: Arc<Card>) -> bool {
+    /// Puts a new question in line, now or when it is `due`. False when there is
+    /// no room.
+    pub(super) fn ask(&mut self, card: Arc<Card>, due: Option<Instant>) -> bool {
         if self.entries.contains_key(&card.question) {
             return true;
         }
         if self.entries.len() >= MAX_NOTICES {
             return false;
         }
-        self.line.push_back(card.question);
+        let phase = match due {
+            Some(due) => Phase::Later { due, outage: false },
+            None => {
+                self.line.push_back(card.question);
+                Phase::InLine
+            }
+        };
         self.entries.insert(
             card.question,
             Entry {
                 card,
                 closed: None,
-                phase: Phase::InLine,
+                phase,
                 tried: false,
                 reached: false,
                 round: 0,
@@ -241,7 +248,9 @@ impl Queue {
     /// What is on its way to the old one comes back as [`Again::Anew`].
     pub(super) fn token_changed(&mut self) {
         self.requeue(|entry| {
-            !entry.reached && matches!(entry.phase, Phase::Later { .. } | Phase::AtRest)
+            entry.tried
+                && !entry.reached
+                && matches!(entry.phase, Phase::Later { .. } | Phase::AtRest)
         });
     }
 

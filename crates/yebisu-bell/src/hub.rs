@@ -67,7 +67,11 @@ pub type SharedRecord = Arc<dyn HubRecord>;
 /// name one the devices already know.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HubEvent {
-    Asked(Box<Card>),
+    Asked {
+        card: Box<Card>,
+        /// How much later than now the devices are to be alerted.
+        held: Duration,
+    },
     Closed {
         host: HostId,
         question: QuestionId,
@@ -75,6 +79,16 @@ pub enum HubEvent {
         /// The press that closed it, when a device did.
         by: Option<(DeviceId, RequestId)>,
     },
+}
+
+impl HubEvent {
+    /// A question that the devices hear of at once.
+    pub fn asked(card: Card) -> Self {
+        Self::Asked {
+            card: Box::new(card),
+            held: Duration::ZERO,
+        }
+    }
 }
 
 struct Inner {

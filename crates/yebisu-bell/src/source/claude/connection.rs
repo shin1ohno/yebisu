@@ -245,9 +245,15 @@ async fn ask(
     let Ok(Some(Question { ask, answer })) = understood else {
         return;
     };
+    // A client that waits instead of a dialog waits because nobody is there.
+    let hidden = matches!(&held, Some((_, _, Some(_))));
+    let (place, attended) = tokio::join!(terminal(&shared, &hello, session), async {
+        !hidden && attended(&hello).await
+    });
     let kept = Kept {
         episode: page.episode(),
-        place: terminal(&shared, &hello, session).await,
+        place,
+        attended,
         folder,
         ask,
         page,
@@ -285,6 +291,17 @@ async fn holding(
         }
     };
     Some(Some(Hidden { until_back }))
+}
+
+/// Whether somebody has just used the terminal of the agent.
+async fn attended(hello: &Hello<Box<RawValue>>) -> bool {
+    let Some(agent) = hello.agent() else {
+        return false;
+    };
+    match Terminal::of(agent).await {
+        Some(terminal) => terminal.is_attended().await,
+        None => false,
+    }
 }
 
 /// The terminal the agent runs in, as the other sources name it.

@@ -165,7 +165,10 @@ async fn first_questions(devices: u8, questions: u16) -> Told {
     let (hub, _devices) = start(setup, near);
     let began = Instant::now();
     for number in 1..=questions {
-        hub.pushes.asked(card(number)).await.unwrap();
+        hub.pushes
+            .asked(card(number), Duration::ZERO)
+            .await
+            .unwrap();
     }
     let all = usize::from(devices) * usize::from(questions);
     let taken = eventually(|| {
@@ -215,11 +218,11 @@ async fn the_first_questions_on_a_new_connection_arrive_in_seconds() {
 async fn a_question_that_ended_before_its_request_left_is_not_told() {
     let apple = Strict::start(Duration::from_millis(1_000)).await;
     let (hub, _devices) = start(Setup::of(vec![device(1)]), apple.address);
-    hub.pushes.asked(card(1)).await.unwrap();
+    hub.pushes.asked(card(1), Duration::ZERO).await.unwrap();
     eventually(|| (!apple.taken().is_empty()).then_some(())).await;
     // The limit is known by now, so this one waits inside the client.
     rest(200).await;
-    hub.pushes.asked(card(2)).await.unwrap();
+    hub.pushes.asked(card(2), Duration::ZERO).await.unwrap();
     rest(200).await;
     assert_eq!(apple.taken().len(), 1);
     let ended = Instant::now();

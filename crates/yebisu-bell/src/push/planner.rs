@@ -160,7 +160,7 @@ impl<R: PushRecord, B: PushBodies> Planner<R, B> {
     fn event(&mut self, event: PushEvent) {
         let now = Instant::now();
         match event {
-            PushEvent::Asked(card) => {
+            PushEvent::Asked { card, held } => {
                 if self.open.iter().any(|open| open.question == card.question) {
                     return;
                 }
@@ -169,10 +169,11 @@ impl<R: PushRecord, B: PushBodies> Planner<R, B> {
                     self.open.push(card.clone());
                 }
                 let quiet = room && self.replaces(&card, now);
+                let due = (!held.is_zero()).then(|| now + held);
                 let mut untold = Vec::new();
                 for line in self.lines.values_mut() {
                     line.activity.question_changed(true, now, &self.ways.pace);
-                    if quiet || !(room && line.queue.ask(card.clone())) {
+                    if quiet || !(room && line.queue.ask(card.clone(), due)) {
                         untold.push(line.device.device);
                     }
                 }

@@ -2,7 +2,7 @@
 //! judged here.
 
 use super::{
-    clock::{At, Claim, Clocks},
+    clock::{At, Claim, Clocks, bounded},
     device::{Device, devices},
     input::{Record, Role},
     line::question_of,
@@ -18,7 +18,9 @@ use std::collections::{BTreeMap, HashMap};
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Wait<'a> {
     pub at: At,
-    /// How long before the line the source had seen it.
+    /// How long before the line the devices could have been told: since the
+    /// source had seen it, or later when somebody was at the terminal. Every
+    /// time of the report counts from there.
     pub lead_ms: i64,
     /// Written by the hub about another host: that host's record is not here.
     pub copy: bool,
@@ -172,12 +174,13 @@ impl<'a> Index<'a> {
                 answerable,
                 seen_ms,
                 expires_ms: _,
+                held_ms,
             } => {
                 let home = self.hosts.get(at.record).copied().flatten();
                 let copy = home.is_some_and(|home| home != *host);
                 let wait = Wait {
                     at,
-                    lead_ms: lead(at.wall, *seen_ms),
+                    lead_ms: lead(at.wall, *seen_ms) - bounded(*held_ms),
                     copy,
                     host: *host,
                     agent,
@@ -345,7 +348,7 @@ impl<'a> Index<'a> {
 /// wall clock; a value after the line, or more than a day before it, cannot be
 /// and is not used.
 fn lead(wall: i64, seen_ms: u64) -> i64 {
-    let lead = wall - super::clock::bounded(seen_ms);
+    let lead = wall - bounded(seen_ms);
     if (0..=86_400_000).contains(&lead) {
         lead
     } else {

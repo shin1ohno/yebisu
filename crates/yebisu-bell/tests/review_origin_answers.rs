@@ -45,7 +45,7 @@ async fn ask(rig: &mut Rig, disk: &mut mpsc::Receiver<Append>, ms: u64) -> Quest
     rig.send(event).await;
     write(disk).await;
     match rig.event().await {
-        OriginEvent::Asked(card) => Question {
+        OriginEvent::Asked { card, .. } => Question {
             card: *card,
             episode,
             answer,

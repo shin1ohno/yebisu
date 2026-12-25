@@ -262,7 +262,7 @@ async fn listen(
                 }
                 open = now;
             }
-            OriginEvent::Asked(card) => {
+            OriginEvent::Asked { card, .. } => {
                 assert!(!ended.contains(&card.question));
                 assert!(open.insert(card.question), "asked twice");
                 let _ = cards.send(*card);

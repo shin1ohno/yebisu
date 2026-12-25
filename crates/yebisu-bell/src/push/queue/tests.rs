@@ -53,10 +53,10 @@ fn next(queue: &mut Queue) -> Option<Notice> {
 fn asks_leave_in_order_and_side_by_side_up_to_the_limit() {
     let mut queue = Queue::default();
     for number in 1..=4 {
-        assert!(queue.ask(card(number)));
+        assert!(queue.ask(card(number), None));
     }
     // The same question twice is one notice.
-    assert!(queue.ask(card(1)));
+    assert!(queue.ask(card(1), None));
     for number in 1..=3 {
         let next = queue.next(3).unwrap();
         assert_eq!(next.question, card(number).question);
@@ -72,7 +72,7 @@ fn asks_leave_in_order_and_side_by_side_up_to_the_limit() {
 fn the_end_waits_for_the_question() {
     let (mut queue, pace) = (Queue::default(), Pace::default());
     let card = card(1);
-    queue.ask(card.clone());
+    queue.ask(card.clone(), None);
     let Next { question, stop, .. } = queue.next(8).unwrap();
     assert!(!stop.is_requested());
     assert_eq!(queue.close(&question, Closed::Answered), Closing::Settled);
@@ -91,8 +91,8 @@ fn the_end_waits_for_the_question() {
 #[test]
 fn a_question_that_closed_in_line_is_reported_and_never_sent() {
     let mut queue = Queue::default();
-    queue.ask(card(1));
-    queue.ask(card(2));
+    queue.ask(card(1), None);
+    queue.ask(card(2), None);
     assert_eq!(
         queue.close(&card(1).question, Closed::AnsweredAtTerminal),
         Closing::NeverSent(card(1))
@@ -110,7 +110,7 @@ fn a_device_that_never_had_the_question_is_not_told_its_end() {
     for end in [LOST, REFUSED] {
         // Closed after the last attempt.
         let (mut queue, pace) = (Queue::default(), Pace::default());
-        queue.ask(card(1));
+        queue.ask(card(1), None);
         next(&mut queue);
         queue.finish(&card(1).question, end, Instant::now(), &pace);
         assert_eq!(
@@ -119,7 +119,7 @@ fn a_device_that_never_had_the_question_is_not_told_its_end() {
         );
         assert!(queue.entries.is_empty());
         // Closed before it.
-        queue.ask(card(2));
+        queue.ask(card(2), None);
         next(&mut queue);
         queue.close(&card(2).question, Closed::Expired);
         queue.finish(&card(2).question, end, Instant::now(), &pace);
@@ -131,7 +131,7 @@ fn a_device_that_never_had_the_question_is_not_told_its_end() {
 fn rounds_get_longer_and_then_repeat() {
     let (mut queue, pace) = (Queue::default(), Pace::default());
     let mut now = Instant::now();
-    queue.ask(card(1));
+    queue.ask(card(1), None);
     for (round, pause) in [15, 30, 60, 60, 60].into_iter().enumerate() {
         let next = queue.next(8).unwrap();
         assert_eq!(next.notice, Notice::Ask(card(1)));
@@ -154,7 +154,7 @@ fn rounds_get_longer_and_then_repeat() {
 fn the_end_of_a_question_is_given_up_after_some_rounds() {
     let (mut queue, pace) = (Queue::default(), Pace::default());
     let mut now = Instant::now();
-    queue.ask(card(1));
+    queue.ask(card(1), None);
     next(&mut queue);
     queue.finish(&card(1).question, SENT, now, &pace);
     queue.close(&card(1).question, Closed::Answered);
@@ -173,7 +173,7 @@ fn the_end_of_a_question_is_given_up_after_some_rounds() {
 fn a_new_token_gets_what_the_old_one_never_brought() {
     let (mut queue, pace) = (Queue::default(), Pace::default());
     for number in 1..=3 {
-        queue.ask(card(number));
+        queue.ask(card(number), None);
         next(&mut queue);
     }
     let now = Instant::now();
@@ -190,7 +190,7 @@ fn a_new_token_gets_what_the_old_one_never_brought() {
 fn what_failed_at_a_replaced_token_goes_to_the_new_one_at_once() {
     let (mut queue, pace) = (Queue::default(), Pace::default());
     let now = Instant::now();
-    queue.ask(card(1));
+    queue.ask(card(1), None);
     // After a failed round, so that the new token gets all attempts again.
     next(&mut queue);
     queue.finish(&card(1).question, LOST, now, &pace);
@@ -218,7 +218,7 @@ fn the_end_of_an_outage_ends_its_pauses_and_no_others() {
     let (mut queue, pace) = (Queue::default(), Pace::default());
     let now = Instant::now();
     for (number, end) in [(1, LOST), (2, LIMITED), (3, LOST), (4, REFUSED)] {
-        queue.ask(card(number));
+        queue.ask(card(number), None);
         next(&mut queue);
         queue.finish(&card(number).question, end, now, &pace);
     }
@@ -242,9 +242,9 @@ fn a_full_queue_says_so() {
         let mut bytes = [0; 16];
         bytes[..8].copy_from_slice(&number.to_be_bytes());
         other.question = QuestionId::from_bytes(bytes);
-        assert!(queue.ask(Arc::new(other)));
+        assert!(queue.ask(Arc::new(other), None));
     }
-    assert!(!queue.ask(card(1)));
+    assert!(!queue.ask(card(1), None));
 }
 
 /// Small and repeatable; quality does not matter here.
@@ -323,7 +323,7 @@ fn no_schedule_leaves_an_old_question_or_reorders_one() {
                 2 | 3 => {
                     if asked < 40 {
                         asked += 1;
-                        queue.ask(card(asked));
+                        queue.ask(card(asked), None);
                     }
                 }
                 _ => {

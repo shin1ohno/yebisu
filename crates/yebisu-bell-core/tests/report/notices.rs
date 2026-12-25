@@ -453,6 +453,32 @@ fn a_question_that_takes_the_place_of_another_needs_no_notice() {
     assert_eq!(row.push_reason.as_deref(), Some("replaces"));
 }
 
+/// Somebody was at the terminal, so the devices were to be told 20 s later.
+/// That is when their time starts.
+#[test]
+fn a_held_question_counts_from_the_moment_the_devices_are_due() {
+    let mut book = Book::hub();
+    book.held = 20_000;
+    book.wait(10_000, 1)
+        .ask(30_010, 1, 1, PHONE)
+        .received(31_500, 1, 1, PHONE)
+        .terminal(60_000, 1);
+    let row = book.row(1);
+    assert_eq!(row.class, Class::Arrived);
+    assert_eq!(row.notice.unwrap().ms, 1_500);
+
+    let mut book = Book::hub();
+    book.held = 20_000;
+    book.wait(10_000, 1)
+        .kept(25_000, 1, 1, PHONE, PushStatus::Skipped, "closed")
+        .terminal(25_000, 1);
+    let row = book.row(1);
+    assert_eq!(
+        judged(&row),
+        (Class::NotNeeded, Some(Reason::EndedBeforeSent))
+    );
+}
+
 #[test]
 fn a_restart_ends_the_questions_of_the_run_before() {
     let mut book = Book::hub();

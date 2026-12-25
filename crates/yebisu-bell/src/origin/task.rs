@@ -52,6 +52,9 @@ pub struct OriginParts {
     pub roster: Roster,
     /// The longest a question may stay open; a source may ask for less.
     pub lifetime: Duration,
+    /// How much later the devices are told of a question while somebody is at
+    /// its terminal.
+    pub hold: Duration,
     /// Turns true when the program ends. A dropped sender does not end it.
     pub stop: watch::Receiver<bool>,
     pub limits: Limits,
@@ -116,6 +119,7 @@ pub fn spawn(
         clock: parts.clock,
         roster: parts.roster,
         lifetime_ms: millis(parts.lifetime),
+        hold_ms: millis(parts.hold),
         limits: parts.limits,
         desk: Desk::new(),
         journal: Journal::new(parts.record),
@@ -140,6 +144,7 @@ pub(super) struct Owner {
     pub(super) clock: SharedClock,
     pub(super) roster: Roster,
     lifetime_ms: u64,
+    hold_ms: u64,
     pub(super) limits: Limits,
     pub(super) desk: Desk,
     pub(super) journal: Journal,
@@ -171,6 +176,7 @@ struct Asked {
     channel: Channel,
     seen_mono_ms: u64,
     lifetime_ms: u64,
+    attended: bool,
 }
 
 impl Owner {
@@ -277,6 +283,7 @@ impl Owner {
                 channel,
                 seen_mono_ms,
                 lifetime_ms,
+                attended,
             } => {
                 let asked = Asked {
                     source,
@@ -286,6 +293,7 @@ impl Owner {
                     channel,
                     seen_mono_ms,
                     lifetime_ms,
+                    attended,
                 };
                 self.asked(asked).await;
             }
@@ -356,6 +364,7 @@ impl Owner {
             evidence,
             answerable,
         } = admitted;
+        let held_ms = if asked.attended { self.hold_ms } else { 0 };
         let wait = Event::Wait {
             question,
             host: self.host,
@@ -365,6 +374,7 @@ impl Owner {
             answerable,
             seen_ms: asked_ms,
             expires_ms: card.expires_ms,
+            held_ms,
         };
         // Without this line the question stays at the terminal, as if this
         // program were not installed: dropping the channel says so.
@@ -397,7 +407,8 @@ impl Owner {
             resumed: false,
             abandoned: false,
         });
-        self.outbox.send(OriginEvent::Asked(Box::new(card)));
+        let card = Box::new(card);
+        self.outbox.send(OriginEvent::Asked { card, held_ms });
         self.merge_agents();
     }
 

@@ -5,7 +5,7 @@ use crate::{
     Error, Result,
     origin::{OriginEvent, OriginHandle},
 };
-use std::collections::VecDeque;
+use std::{collections::VecDeque, time::Duration};
 use yebisu_bell_core::{
     card::{Card, MAX_NAME},
     desk::{Closed, MAX_OPEN, Outcome},
@@ -16,6 +16,9 @@ use yebisu_bell_core::{
 
 /// Ended questions a device can still learn about.
 const RECENT: usize = 32;
+/// The longest a linked host may keep a question from the devices; the same limit
+/// as for the setting of this host.
+const LONGEST_HOLD: Duration = Duration::from_secs(10 * 60);
 /// The longest agent identifier; it is part of a request path.
 pub(crate) const MAX_AGENT_ID: usize = 256;
 
@@ -217,7 +220,7 @@ impl Fleet {
                 let asked = cards
                     .iter()
                     .filter(|card| before.iter().all(|old| old.question != card.question))
-                    .map(|card| HubEvent::Asked(Box::new(card.clone())));
+                    .map(|card| HubEvent::asked(card.clone()));
                 let asked: Vec<HubEvent> = asked.collect();
                 member.view = Some(View {
                     name: text::cut(&text::clean_line(&name), MAX_NAME).0,
@@ -232,7 +235,7 @@ impl Fleet {
                 }
                 self.note_link(host);
             }
-            OriginEvent::Asked(card) => {
+            OriginEvent::Asked { card, held_ms } => {
                 if !genuine(&card, host) || foreign(std::slice::from_ref(&*card)) {
                     return None;
                 }
@@ -243,7 +246,8 @@ impl Fleet {
                         return None;
                     }
                     view.cards.push((*card).clone());
-                    self.news.push_back(HubEvent::Asked(card));
+                    let held = Duration::from_millis(held_ms).min(LONGEST_HOLD);
+                    self.news.push_back(HubEvent::Asked { card, held });
                 }
             }
             OriginEvent::Closed {

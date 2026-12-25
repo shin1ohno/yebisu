@@ -68,6 +68,8 @@ pub struct Book {
     pub source: &'static str,
     pub answerable: bool,
     pub lifetime: u64,
+    /// Somebody is at the terminal of the next questions.
+    pub held: u64,
 }
 
 impl Book {
@@ -105,6 +107,7 @@ impl Book {
             source: "claude_hook",
             answerable: true,
             lifetime: 24 * HOUR,
+            held: 0,
         }
     }
 
@@ -166,6 +169,7 @@ impl Book {
             answerable: self.answerable,
             seen_ms: self.wall(at) - self.lead,
             expires_ms: self.wall(at) + self.lifetime,
+            held_ms: self.held,
         };
         self.event(at, wait)
     }

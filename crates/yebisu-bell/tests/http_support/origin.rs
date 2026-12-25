@@ -145,7 +145,7 @@ impl Origin {
             .unwrap()
             .open(card.clone(), u64::MAX)
             .unwrap();
-        let asked = OriginEvent::Asked(Box::new(card.clone()));
+        let asked = OriginEvent::asked(card.clone());
         self.events.send(asked).await.unwrap();
         card
     }

@@ -51,6 +51,12 @@ impl Terminal {
         Some(SystemTime::now().duration_since(read).unwrap_or_default())
     }
 
+    /// Whether a key was pressed a moment ago. Unlike the opposite of
+    /// [`Self::is_left`], not when the terminal does not say.
+    pub async fn is_attended(&self) -> bool {
+        self.idle().await.is_some_and(|idle| idle < AWAY)
+    }
+
     pub async fn is_left(&self) -> bool {
         self.idle().await.is_some_and(|idle| idle >= AWAY)
     }

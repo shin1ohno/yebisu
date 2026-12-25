@@ -251,7 +251,7 @@ async fn a_linked_host_speaks_only_for_itself() {
         stolen
     }] {
         let origin = Origin::attach(&rig.hub, liar, "liar", rig.devices.roster()).await;
-        let asked = OriginEvent::Asked(Box::new(card));
+        let asked = OriginEvent::asked(card);
         origin.events.send(asked).await.unwrap();
         eventually("it is cut off", || origin.events.is_closed()).await;
         let state = rig.hub.state().borrow().clone();
@@ -283,8 +283,8 @@ async fn a_new_snapshot_replaces_what_a_host_said_before() {
     assert_eq!(
         events,
         [
-            HubEvent::Asked(Box::new(old.clone())),
-            HubEvent::Asked(Box::new(new.clone())),
+            HubEvent::asked(old.clone()),
+            HubEvent::asked(new.clone()),
             HubEvent::Closed {
                 host: rig.origin.host,
                 question: old.question,

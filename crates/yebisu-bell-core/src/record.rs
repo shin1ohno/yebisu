@@ -93,6 +93,10 @@ pub enum Event {
         answerable: bool,
         seen_ms: u64,
         expires_ms: u64,
+        /// Somebody was at the terminal, so the devices were to be told only
+        /// this much later. Left out when it is zero.
+        #[serde(default, skip_serializing_if = "is_zero")]
+        held_ms: u64,
     },
     PushSent {
         push: PushId,
@@ -181,6 +185,10 @@ pub enum Event {
     LinkDown {
         host: HostId,
     },
+}
+
+fn is_zero(ms: &u64) -> bool {
+    *ms == 0
 }
 
 /// [`HandOver`] as it is written.

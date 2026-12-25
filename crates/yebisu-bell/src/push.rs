@@ -57,7 +57,12 @@ const NEWS: usize = 64;
 #[derive(Clone, Debug)]
 pub enum PushEvent {
     /// A question opened. The same question twice is told once.
-    Asked(Arc<Card>),
+    Asked {
+        card: Arc<Card>,
+        /// Somebody is at the terminal: the devices are alerted this much later,
+        /// if the question is still open then.
+        held: Duration,
+    },
     Closed {
         question: QuestionId,
         reason: Closed,
@@ -141,8 +146,8 @@ pub struct Pushes {
 }
 
 impl Pushes {
-    pub async fn asked(&self, card: Arc<Card>) -> Result<()> {
-        self.send(PushEvent::Asked(card)).await
+    pub async fn asked(&self, card: Arc<Card>, held: Duration) -> Result<()> {
+        self.send(PushEvent::Asked { card, held }).await
     }
 
     pub async fn closed(&self, question: QuestionId, reason: Closed) -> Result<()> {

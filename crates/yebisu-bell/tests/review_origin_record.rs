@@ -37,6 +37,7 @@ fn wait(seed: u8) -> Event {
         answerable: true,
         seen_ms: WALL,
         expires_ms: WALL + 1,
+        held_ms: 0,
     }
 }
 

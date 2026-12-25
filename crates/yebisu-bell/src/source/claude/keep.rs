@@ -43,6 +43,8 @@ pub(super) struct Kept {
     pub page: Page,
     pub watch: Watch,
     pub seen_mono_ms: u64,
+    /// Somebody has just used the terminal where the dialog is drawn.
+    pub attended: bool,
 }
 
 /// The parts that outlive the announcement.
@@ -84,6 +86,7 @@ impl Open {
             channel,
             seen_mono_ms: kept.seen_mono_ms,
             lifetime_ms,
+            attended: kept.attended,
         };
         shared.context.events.send(asked).await.ok()?;
         if let Some(folder) = kept.folder.clone() {
@@ -245,6 +248,8 @@ async fn hand_to_terminal(mut open: Open, ask: Ask, seen_mono_ms: u64) {
         page: open.page,
         watch: open.watch,
         seen_mono_ms,
+        // Coming back is why the dialog is there now.
+        attended: true,
     };
     terminal_only(shared, kept).await;
 }

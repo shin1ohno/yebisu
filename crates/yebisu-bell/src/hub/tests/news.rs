@@ -66,7 +66,7 @@ async fn a_question_starts_before_it_ends_however_fast_links_change() {
             drop(old);
             // The end of the round: this question replaces nothing any more.
             let last = card(ROUNDS + round);
-            new.send(OriginEvent::Asked(Box::new(last))).await.unwrap();
+            new.send(OriginEvent::asked(last)).await.unwrap();
             drop(new);
         }
         connect(&hub, asks(vec![card(u16::MAX)])).await
@@ -74,8 +74,12 @@ async fn a_question_starts_before_it_ends_however_fast_links_change() {
     let mut told: HashMap<QuestionId, Vec<bool>> = HashMap::new();
     loop {
         match bench.events.recv().await {
-            Some(HubEvent::Asked(card)) if card.question == self::card(u16::MAX).question => break,
-            Some(HubEvent::Asked(card)) => told.entry(card.question).or_default().push(true),
+            Some(HubEvent::Asked { card, .. })
+                if card.question == self::card(u16::MAX).question =>
+            {
+                break;
+            }
+            Some(HubEvent::Asked { card, .. }) => told.entry(card.question).or_default().push(true),
             Some(HubEvent::Closed { question, .. }) => {
                 told.entry(question).or_default().push(false);
             }
@@ -143,7 +147,7 @@ async fn a_hanging_record_does_not_delay_the_news() {
     let (hub, mut events) = Hub::new(HOST, roster, record.clone(), SystemClock::shared());
     for number in 0..700 {
         let link = connect(&hub, asks(vec![card(number)])).await;
-        while !matches!(events.recv().await, Some(HubEvent::Asked(_))) {}
+        while !matches!(events.recv().await, Some(HubEvent::Asked { .. })) {}
         drop(link);
         settle().await;
     }
@@ -171,7 +175,7 @@ async fn a_slow_consumer_holds_the_origins_back() {
                 reason: Closed::Expired,
                 by: None,
             };
-            link.send(OriginEvent::Asked(Box::new(card))).await.unwrap();
+            link.send(OriginEvent::asked(card)).await.unwrap();
             link.send(closed).await.unwrap();
             counter.fetch_add(2, Ordering::SeqCst);
         }
@@ -184,7 +188,7 @@ async fn a_slow_consumer_holds_the_origins_back() {
     assert!(before < 1_100, "{before} of 6000 events");
     for number in 0..QUESTIONS {
         let asked = bench.events.recv().await;
-        assert_eq!(asked, Some(HubEvent::Asked(Box::new(card(number)))));
+        assert_eq!(asked, Some(HubEvent::asked(card(number))));
         let closed = bench.events.recv().await;
         assert!(matches!(closed, Some(HubEvent::Closed { .. })));
     }

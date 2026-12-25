@@ -142,7 +142,7 @@ async fn unlinking_a_host_ends_its_questions() {
     let (events, receiver) = mpsc::channel(4);
     hub.attach(handle, receiver).unwrap();
     events.send(snapshot(vec![card.clone()])).await.unwrap();
-    assert_eq!(news.recv().await, Some(HubEvent::Asked(Box::new(card))));
+    assert_eq!(news.recv().await, Some(HubEvent::asked(card)));
     hub.detach(&SATELLITE);
     assert!(hub.state().borrow().cards.is_empty());
     drop(events);
@@ -228,7 +228,7 @@ async fn the_end_of_a_question_comes_after_its_start() {
     drop((first, second));
     let mut told = Vec::new();
     while let Ok(event) = news.try_recv() {
-        told.push(matches!(event, HubEvent::Asked(_)));
+        told.push(matches!(event, HubEvent::Asked { .. }));
     }
     assert_ne!(
         told.last(),
@@ -291,7 +291,7 @@ async fn a_flapping_link_rings_once() {
     }
     let mut asked = 0;
     while let Ok(event) = rig.events.try_recv() {
-        asked += usize::from(matches!(event, HubEvent::Asked(_)));
+        asked += usize::from(matches!(event, HubEvent::Asked { .. }));
     }
     assert_eq!(asked, 1);
 }

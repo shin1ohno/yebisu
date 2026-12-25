@@ -24,6 +24,7 @@ pub use status::{DeviceStatus, PushKey, Status};
 use crate::{
     Error, Result,
     apns::{self, Endpoint, Sender, Timing},
+    auth::{self, Rate},
     clock::{SharedClock, SystemClock},
     config::{Config, Identity, Role},
     control::Socket,
@@ -111,6 +112,29 @@ pub(crate) fn sender(state: &StateDir, config: &Config) -> Result<Option<Sender>
         .transpose()
 }
 
+/// The limits per address, which a test runner cannot keep to: all its devices
+/// and all its attackers have one address, and they wait for nothing.
+fn limits(config: &Config) -> http::Limits {
+    let real = http::Limits::default();
+    if config.trial.is_none() {
+        return real;
+    }
+    let plenty = Rate {
+        burst: 10_000,
+        refill_ms: 1,
+    };
+    http::Limits {
+        auth: auth::Limits {
+            claims: plenty,
+            challenges: plenty,
+            unsigned: plenty,
+            ..real.auth
+        },
+        connections_per_address: real.connections,
+        ..real
+    }
+}
+
 /// What the commands reach through `control.sock`.
 pub(crate) struct Program {
     pub(crate) state: StateDir,
@@ -184,7 +208,7 @@ async fn serve(
         devices: opened.devices.clone(),
         record: Arc::new(opened.record.clone()),
         clock: opened.clock.clone(),
-        limits: http::Limits::default(),
+        limits: limits(&opened.config),
         extra: axum::Router::new(),
     })
     .await?;
