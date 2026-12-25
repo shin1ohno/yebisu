@@ -453,6 +453,7 @@ impl Smoke {
         // #238 E-1 spike: the mod scene at L0's M2 rectangle.
         let dock = self.render_mod_dock(layout.m2, cx);
         let inbox = self.render_inbox_drawer(&layout, window, cx);
+        let drawer = self.render_sidebar_drawer(&layout, window, cx);
         div()
             .id("shell-frame")
             .size_full()
@@ -469,6 +470,7 @@ impl Smoke {
                 let pager = self.render_pane_pager(cx);
                 frame.child(key_band::render_pager_band(band.height, pager))
             })
+            .children(drawer)
             .into_any_element()
     }
 
@@ -491,7 +493,7 @@ impl Smoke {
     }
 
     /// The sidebar column, or `None` when it draws nothing.
-    fn render_sidebar_column(
+    pub(in crate::shell) fn render_sidebar_column(
         &mut self,
         layout: &Layout,
         cx: &mut Context<Self>,

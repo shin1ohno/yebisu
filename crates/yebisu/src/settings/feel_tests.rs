@@ -7,6 +7,7 @@ use std::fs;
 const NEW: &[&Field] = &[
     &super::PAGE_KEYS,
     &super::TERMINAL_TAP,
+    &crate::settings::sidebar_look::OPEN_SIDEBAR,
     &crate::settings::sidebar_look::WORKING_AGENTS,
 ];
 

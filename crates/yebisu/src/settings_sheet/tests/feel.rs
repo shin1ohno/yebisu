@@ -1,4 +1,5 @@
-//! The Input page sets how terminals answer a scroll and a tap.
+//! The Input page sets how terminals answer a scroll, a key and a tap, and the
+//! Sidebar page how the sidebar opens and marks its working agents.
 use crate::{app::Smoke, settings::SettingsHost};
 use gpui::{TestAppContext, VisualTestContext, px, size};
 use std::time::{Duration, Instant};
@@ -61,6 +62,19 @@ fn input_page_sets_the_scroll_speed_and_the_tap(cx: &mut TestAppContext) {
     assert_eq!(stored["terminal_scroll_speed"], 0.5);
     assert_eq!(stored["page_keys"], "scroll");
     assert_eq!(stored["terminal_tap"], "hide-keyboard");
+    press(cx, "settings-page-sidebar");
+    press(cx, "settings-open-sidebar-1");
+    press(cx, "settings-working-agents-1");
+    settle(cx);
+    expected.sidebar_look.opens_over = true;
+    expected.sidebar_look.working_turns = true;
+    view.read_with(cx, |this, _| assert_eq!(this.settings_values(), expected));
+    let bytes =
+        std::fs::read(root.join("yebisu-settings.json")).unwrap_or_else(|error| panic!("{error}"));
+    let stored: serde_json::Value =
+        serde_json::from_slice(&bytes).unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(stored["open_sidebar"], "over");
+    assert_eq!(stored["working_agents"], "turning");
     drop(view);
     std::fs::remove_dir_all(root).unwrap_or_else(|error| panic!("{error}"));
 }

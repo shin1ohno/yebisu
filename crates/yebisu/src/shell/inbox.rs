@@ -219,6 +219,7 @@ impl Smoke {
             || self.shell.fit.mods_open
             || self.compact_panel_open()
             || self.shell.inbox.drawer
+            || self.sidebar_drawer_open()
             || self.search_open();
         if !self.shell.inbox.window_active
             || self.shell.inbox.unasked

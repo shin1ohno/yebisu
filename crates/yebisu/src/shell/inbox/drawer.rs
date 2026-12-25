@@ -22,6 +22,7 @@ impl Smoke {
     /// An agent or a space was opened from a list over the terminal: show it.
     pub(crate) fn close_list_over_terminal(&mut self) {
         self.shell.inbox.drawer = false;
+        self.close_sidebar_drawer();
         self.close_compact_panel();
     }
 
