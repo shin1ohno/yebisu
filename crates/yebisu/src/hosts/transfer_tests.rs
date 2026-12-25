@@ -130,6 +130,23 @@ fn review_10988304163_a_list_that_is_not_one_is_refused_whole() -> Result<()> {
         );
         assert_eq!(b.store().load_hosts()?, before);
     }
+    // The reason quotes the text: one short line without controls.
+    let jump = format!("\\u001b[31m\\u202e\\n{}", "j".repeat(4000));
+    let quoted = format!(
+        r#"{{"kind":"yebisu-hosts","version":1,"targets":["a@a.example"],"ssh_options":{{"a@a.example":{{"jumps":["{jump}"]}}}}}}"#
+    );
+    let Err(refused) = b.store().import(&quoted) else {
+        panic!("a jump that is no host was taken");
+    };
+    let said = refused.to_string();
+    assert!(said.ends_with("is not a saved host."), "{said}");
+    assert!(said.len() < 256, "{} bytes", said.len());
+    assert!(!said.contains(|c: char| c.is_control() || c == '\u{202e}'));
+    // Nor does a name look like another.
+    let named = r#"{"kind":"yebisu-hosts","version":1,"targets":["a@a.example"],"names":{"a@a.example":"\u202eved-orp\u200b"}}"#;
+    let (saved, _) = Root::new("transfer-name")?.store().import(named)?;
+    let name = saved.names.get("a@a.example").map(String::as_str);
+    assert_eq!(name, Some("ved-orp"));
     // An empty list is one.
     assert_eq!(b.store().import(&list(""))?, (before, added(0, 0, 0)));
     let empty = Root::new("transfer-empty")?;

@@ -4,7 +4,7 @@
 //! again on the other. The text may come from anywhere, so it is read like
 //! typed input, adds hosts only, and never makes one trusted.
 use super::{MAX_SAVED_HOSTS, SavedHosts, Store, routes};
-use crate::{Error, Result};
+use crate::{Error, Result, host_text::excerpt};
 use herdr_ssh::{PinName, Target};
 
 /// Says what the text is, and that it is not the saved-hosts file.
@@ -77,10 +77,20 @@ fn read(text: &str) -> Result<SavedHosts> {
     // The file's rule: a list selects one of its hosts.
     let first = value["targets"][0].clone();
     value["selected"] = if first.is_string() { first } else { "".into() };
-    SavedHosts::decode(value.to_string().as_bytes()).map_err(|error| match error {
-        Error::Storage(error) => unreadable(&error.to_string()),
-        error => unreadable(&error.to_string()),
-    })
+    let mut hosts = SavedHosts::decode(value.to_string().as_bytes()).map_err(|error| {
+        // It may quote the text.
+        let reason = match error {
+            Error::Storage(error) => error.to_string(),
+            error => error.to_string(),
+        };
+        unreadable(excerpt(reason.as_bytes()).trim_end_matches('.'))
+    })?;
+    // A name is only shown: without marks that make it look like another.
+    hosts.names.retain(|_, name| {
+        *name = excerpt(name.as_bytes());
+        !name.is_empty()
+    });
+    Ok(hosts)
 }
 
 fn same(a: &str, b: &str) -> bool {
