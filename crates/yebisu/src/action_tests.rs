@@ -38,9 +38,7 @@ fn catalog_uses_upstream_names_defaults_and_availability() {
     for action in catalog(&t) {
         assert!(!action.label.starts_with("commands-"));
         assert!(!action.label.contains('$'));
-        if !agents::is_agent_command(action.info.command) {
-            assert_eq!(action.shortcuts, action.info.default_shortcuts());
-        }
+        assert_eq!(action.shortcuts, action.info.default_shortcuts());
     }
     assert_eq!(
         shortcut(&t, &Actions::default(), &bound("cmd-t")),
