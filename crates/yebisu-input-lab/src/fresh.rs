@@ -135,7 +135,14 @@ fn world(app: &App, step: Option<Step>, arrival: Arrival) -> World<Term> {
         layers: app.open.iter().map(layer).collect(),
         dest,
         answers: answers.into_iter().collect(),
-        waits: app.older.map(request).into_iter().collect(),
+        // A window that is too small shows no cursor, but the host still
+        // answers.
+        waits: app
+            .older
+            .into_iter()
+            .chain(app.asked.filter(|_| app.small && app.link == Link::Up))
+            .map(request)
+            .collect(),
         reach: [Name::A, Name::B, Name::Popup, Name::Other]
             .into_iter()
             .map(|name| app.term(name))

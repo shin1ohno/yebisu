@@ -177,7 +177,11 @@ impl<T: Clone + PartialEq> Core<T> {
         self.end_ended(&mut out);
         let text = self.without_old(text);
         let marked = self.is_marked();
-        if marked && is_shorter(text, self.front_text()) {
+        let deletes = self.coming.front() == Some(&Coming::Delete);
+        if marked && text == self.front_text() {
+            // Only its candidates are new (F16).
+        } else if marked && (deletes || is_shorter(text, self.front_text())) {
+            // What it makes of the rest can be written in another way.
             self.pop_delete();
         } else {
             self.idle_deletes(keys, &mut out);
