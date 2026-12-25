@@ -25,7 +25,7 @@ const MAX_FILE: usize = 64 * 1024;
 const IDENTITY: &str = "identity.key";
 const DEFAULT_PORT: u16 = 7444;
 /// Longer than a week and nobody remembers what the question was about.
-const MAX_LIFETIME_MINUTES: u32 = 7 * 24 * 60;
+pub(crate) const MAX_LIFETIME_MINUTES: u32 = 7 * 24 * 60;
 /// Somebody who is at the terminal answers there. A longer wait would only
 /// keep the question from somebody who has left.
 const MAX_PRESENT_DELAY_SECONDS: u32 = 10 * 60;

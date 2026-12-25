@@ -92,7 +92,8 @@ pub(super) fn unlink(state: &StateDir, wanted: Option<&str>, out: &Out) -> Resul
     let reply = match control(state, &request)? {
         Some(mut client) => client.reply()?,
         None if wanted.is_none() => {
-            Membership::load(state)?.leave()?;
+            let name = config(state)?.name;
+            Membership::load(state, &name)?.leave()?;
             Reply::Unlinked {}
         }
         None => return Err(NOT_RUNNING),
@@ -168,9 +169,9 @@ fn join_here(state: &StateDir, code: &str) -> Result<Reply> {
         }
     }
     let identity = Identity::load_or_create(state)?;
-    let membership = Arc::new(Membership::load(state)?);
+    let membership = Arc::new(Membership::load(state, &config.name)?);
     let clock = SystemClock::shared();
-    let joining = membership.join(&identity, &config.name, code, &*clock);
+    let joining = membership.join(&identity, code, &*clock);
     let (joined, devices) = runtime()?.block_on(joining)?;
     if undecided {
         state.create_private(CONFIG, SATELLITE)?;

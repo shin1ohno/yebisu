@@ -40,6 +40,9 @@ pub struct Linked {
     #[serde(flatten)]
     pub satellite: Satellite,
     pub connected: bool,
+    /// It asked so much that it is kept out for some minutes.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub out: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -85,6 +88,16 @@ fn names(hosts: &[Satellite]) -> Arc<BTreeSet<HostId>> {
 /// A name for a list; the other host chose it.
 pub(super) fn plain(name: &str) -> String {
     text::cut(&text::clean_line(name), MAX_NAME).0
+}
+
+/// Whether a person would take two names for the same one: the owner answers
+/// questions by the name of the host that asks.
+fn same_name(one: &str, other: &str) -> bool {
+    let letters = |name: &str| -> String {
+        let letters = name.chars().filter(|letter| letter.is_alphanumeric());
+        letters.flat_map(char::to_lowercase).collect()
+    };
+    one == other || letters(one) == letters(other)
 }
 
 impl Book {
@@ -149,8 +162,13 @@ impl Book {
     }
 
     /// Enters a host that has proved its identity and brings the token of the
-    /// open code. The first try uses the code up. Blocks on the disk.
-    pub(super) fn enter(&self, token: &[u8; SECRET], new: Satellite) -> Result<(), Why> {
+    /// open code. The first one uses the code up. Blocks on the disk.
+    pub(super) fn enter(
+        &self,
+        token: &[u8; SECRET],
+        new: Satellite,
+        hub_name: &str,
+    ) -> Result<(), Why> {
         let again = {
             let mut live = lock(&self.live);
             let now = live.age.now(&*self.clock);
@@ -158,6 +176,13 @@ impl Book {
             let right = |code: &Open| code.token == sha256(token) && now < code.until_ms;
             if !live.code.as_ref().is_some_and(right) {
                 return Err(Why::NoSuchCode);
+            }
+            let is_free = |name: &str| !same_name(name, &new.name);
+            let mut others = live.hosts.iter().filter(|known| known.host != new.host);
+            let free = is_free(hub_name) && others.all(|known| is_free(&known.name));
+            if new.name.is_empty() || !free {
+                // The code stays, for another try under another name.
+                return Err(Why::NameTaken);
             }
             live.code = None;
             let again = live.hosts.iter().any(|known| known.host == new.host);
@@ -198,12 +223,11 @@ impl Book {
         self.save()
     }
 
-    /// Keeps the name a host calls itself now. For lists only.
-    pub(super) fn rename(&self, host: &HostId, name: &str) {
-        let mut live = lock(&self.live);
-        if let Some(known) = live.hosts.iter_mut().find(|known| &known.host == host) {
-            known.name = plain(name);
-        }
+    /// The name under which the owner let a host in.
+    pub(super) fn name(&self, host: &HostId) -> Option<String> {
+        let live = lock(&self.live);
+        let known = live.hosts.iter().find(|known| &known.host == host)?;
+        Some(known.name.clone())
     }
 
     fn publish(&self) {

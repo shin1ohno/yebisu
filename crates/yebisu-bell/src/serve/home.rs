@@ -40,6 +40,8 @@ pub(super) struct Home {
 pub(super) struct HomeParts<'a> {
     pub(super) state: &'a StateDir,
     pub(super) config: &'a Config,
+    /// What this host is called on its cards.
+    pub(super) name: watch::Receiver<String>,
     pub(super) identity: &'a Identity,
     pub(super) clock: SharedClock,
     pub(super) record: RecordHandle,
@@ -75,7 +77,7 @@ impl Home {
         let (end, stop) = watch::channel(false);
         let origin = OriginParts {
             host: parts.identity.host(),
-            name: config.name.clone(),
+            name: parts.name,
             version: config.version(),
             clock,
             record: parts.record,

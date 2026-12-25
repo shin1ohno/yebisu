@@ -6,7 +6,7 @@ pub mod client;
 pub mod device;
 pub mod origin;
 
-pub use client::{Client, Connection, Reply};
+pub use client::{Client, Reply};
 pub use device::Phone;
 pub use origin::Origin;
 

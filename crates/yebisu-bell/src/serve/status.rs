@@ -150,6 +150,7 @@ impl Program {
             .into_iter()
             .map(|satellite| Linked {
                 connected: connected(satellite.host),
+                out: self.hub.is_out(&satellite.host),
                 satellite,
             })
             .collect();

@@ -337,7 +337,7 @@ impl Setup {
         let terminals = Arc::new(self.terminals);
         let parts = OriginParts {
             host: HOST,
-            name: "pro-dev".to_owned(),
+            name: watch::channel("pro-dev".to_owned()).1,
             version: "0.0.0-test".to_owned(),
             clock: self.clock.clone(),
             record,

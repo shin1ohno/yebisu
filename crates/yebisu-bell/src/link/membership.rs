@@ -59,6 +59,9 @@ pub struct Joined {
     v: u8,
     pub hub: HostId,
     pub hub_name: String,
+    /// What the hub's owner knows this host as. Nothing else is shown there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    called: Option<String>,
     /// SHA-256 of its certificate authority.
     fingerprint: [u8; 32],
     /// What the hub says now.
@@ -128,6 +131,9 @@ pub(crate) struct Membership {
     /// Held while writing, so the last writer writes the newest state.
     disk: Mutex<()>,
     roster: watch::Sender<Arc<HashMap<DeviceId, DeviceKeys>>>,
+    /// The name in this host's own configuration, and the one it goes by.
+    own_name: String,
+    name: watch::Sender<String>,
     /// Counts joins and leaves.
     changes: watch::Sender<u64>,
 }
@@ -138,7 +144,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 impl Membership {
     /// Blocks on the disk.
-    pub(crate) fn load(state: &StateDir) -> Result<Self> {
+    pub(crate) fn load(state: &StateDir, own_name: &str) -> Result<Self> {
         let joined = match state.read(FILE, MAX_FILE)? {
             None => None,
             Some(bytes) => {
@@ -150,8 +156,11 @@ impl Membership {
                 Some(joined)
             }
         };
+        let called = joined.as_ref().and_then(|joined| joined.called.clone());
         Ok(Self {
             state: state.clone(),
+            own_name: own_name.to_owned(),
+            name: watch::Sender::new(called.unwrap_or_else(|| own_name.to_owned())),
             live: Mutex::new(Live {
                 joined,
                 ..Live::default()
@@ -171,6 +180,11 @@ impl Membership {
         self.roster.subscribe()
     }
 
+    /// What this host is called on its cards.
+    pub(crate) fn name(&self) -> watch::Receiver<String> {
+        self.name.subscribe()
+    }
+
     pub(crate) fn changes(&self) -> watch::Receiver<u64> {
         self.changes.subscribe()
     }
@@ -179,7 +193,6 @@ impl Membership {
     pub(crate) async fn join(
         self: &Arc<Self>,
         identity: &Identity,
-        name: &str,
         code: &str,
         clock: &dyn Clock,
     ) -> Result<(Joined, Vec<HubDevice>)> {
@@ -191,7 +204,7 @@ impl Membership {
         };
         let caller = Caller {
             identity,
-            name,
+            name: &self.own_name,
             join: Some(&code.token),
         };
         let line = dial(&to, &caller, clock, &mut Age::new(clock)).await?;
@@ -204,6 +217,7 @@ impl Membership {
             v: 1,
             hub: line.hub,
             hub_name: book::plain(&line.known.name),
+            called: line.known.called.map(|name| book::plain(&name)),
             fingerprint: code.fingerprint,
             addresses: reachable(line.known.addresses),
             first: code.addresses,
@@ -258,6 +272,9 @@ impl Membership {
         *listed = usable(known.devices);
         *online = true;
         joined.hub_name = book::plain(&known.name);
+        if let Some(called) = known.called {
+            joined.called = Some(book::plain(&called));
+        }
         let addresses = reachable(known.addresses);
         if !addresses.is_empty() {
             joined.addresses = addresses;
@@ -276,14 +293,7 @@ impl Membership {
             joined.awaits_first = false;
             joined.accept(first);
         }
-        let vouched = joined.vouched(listed);
-        for nonce in std::mem::replace(&mut joined.vouched, vouched) {
-            if !joined.vouched.contains(&nonce) {
-                joined.gone.push(nonce);
-            }
-        }
-        let many = joined.gone.len().saturating_sub(MAX_GONE);
-        joined.gone.drain(..many);
+        joined.look_at_vouchers(listed);
         let changed = *joined != before;
         self.publish(&live);
         News { changed, accepted }
@@ -297,6 +307,14 @@ impl Membership {
     }
 
     fn publish(&self, live: &Live) {
+        let called = live.joined.as_ref();
+        let called = called.and_then(|joined| joined.called.as_ref());
+        let name = called.unwrap_or(&self.own_name);
+        self.name.send_if_modified(|current| {
+            let changed = current != name;
+            current.clone_from(name);
+            changed
+        });
         let mut roster = HashMap::new();
         if let (true, Some(joined)) = (live.online, &live.joined) {
             let counts = live.listed.iter().filter(|listed| joined.trusts(listed));
@@ -338,13 +356,16 @@ impl Membership {
             else {
                 return Err(Error::NotFound("hub: this host is not joined to one"));
             };
-            let listed = listed.iter().find(|listed| &listed.device == device);
-            let listed = listed.ok_or(Error::NotFound("device"))?;
-            joined.accept(listed);
+            let one = listed.iter().find(|listed| &listed.device == device);
+            let one = one.ok_or(Error::NotFound("device"))?;
+            joined.accept(one);
             let accepted = Accepted {
-                device: listed.device,
-                kind: listed.kind,
+                device: one.device,
+                kind: one.kind,
             };
+            // Its watches count from now on, too. The hub says nothing new for
+            // that, and may say nothing for weeks.
+            joined.look_at_vouchers(listed);
             self.publish(&live);
             accepted
         };
@@ -423,6 +444,18 @@ impl Joined {
                 .voucher
                 .as_ref()
                 .is_some_and(|voucher| self.vouched.contains(&voucher.nonce))
+    }
+
+    /// Finds the vouchers that count now. One that no longer does is gone.
+    fn look_at_vouchers(&mut self, listed: &[Listed]) {
+        let vouched = self.vouched(listed);
+        for nonce in std::mem::replace(&mut self.vouched, vouched) {
+            if !self.vouched.contains(&nonce) {
+                self.gone.push(nonce);
+            }
+        }
+        let many = self.gone.len().saturating_sub(MAX_GONE);
+        self.gone.drain(..many);
     }
 
     /// The vouchers on the hub's list that a phone trusted here has signed.

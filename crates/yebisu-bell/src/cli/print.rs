@@ -65,7 +65,10 @@ pub(super) fn links(links: &[Linked]) -> String {
     let mut out = String::new();
     for link in links {
         let known = &link.satellite;
-        let state = if link.connected {
+        let state = if link.out {
+            "KEPT OUT for some minutes: it asked more questions than agents can. If nobody \
+             there can explain that, run `yebisu-bell unlink` with its name"
+        } else if link.connected {
             "connected"
         } else {
             "NOT CONNECTED: its questions reach no device"

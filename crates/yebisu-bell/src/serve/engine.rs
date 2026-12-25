@@ -86,6 +86,7 @@ impl Engine {
         let (home, origin, events) = Home::start(HomeParts {
             state: &opened.state,
             config: &opened.config,
+            name: tokio::sync::watch::channel(opened.config.name.clone()).1,
             identity: &opened.identity,
             clock,
             record: opened.record.clone(),

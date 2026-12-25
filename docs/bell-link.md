@@ -47,7 +47,7 @@ hub        {"at","say":{"took":SEQ}}
 hub        {"at","say":"alive"}
 satellite  "alive"
 
-KNOWN      {"name","addresses":["https://HOST:PORT"],"devices":[DEVICE]}
+KNOWN      {"name","called"?,"addresses":["https://HOST:PORT"],"devices":[DEVICE]}
 DEVICE     {"device","name","kind","keys","enrolled_by"?,"voucher"?}
 voucher    {"nonce","name","seal","signature"}
 ```
@@ -56,12 +56,30 @@ voucher    {"nonce","name","seal","signature"}
   identity key whose hash is `host`. The nonce is new for every connection.
 - With `join`, the base64url of the token, the hub enters the host into its list,
   sends the welcome and closes. The satellite stores its hub and dials again.
-- Refusals: `bad_proof`, `not_linked`, `no_such_code`, `full`, `failed`,
-  `other_version`.
+- Refusals: `bad_proof`, `not_linked`, `no_such_code`, `name_taken`, `full`,
+  `failed`, `other_version`.
 - `n` counts from 1 in every connection. A gap, an event before the snapshot, a
   reply that does not fit its request, or anything that cannot be read closes the
   link. The next one starts with a snapshot, which is cheaper than to guess what
   was missed.
+
+## What a satellite may cause
+
+A satellite can be taken over, or have a fault. Whatever it sends, the questions
+of the other hosts still reach the devices:
+
+- **Name.** A host has the name it joined with; the hub sends it back as `called`,
+  and the satellite uses it on its cards. A name that the hub or another host has,
+  in other letters or not, is refused at the join, and the code stays usable. The
+  name in a snapshot counts for nothing, and a card with another one is left out.
+  Another name takes another `link new` and `join`.
+- **Questions.** 1,024 at once and 600 an hour more; written down are 4,096 and as
+  many an hour, because a host that was away brings what happened there. Who asks
+  more is cut off and kept out for ten minutes, and `yebisu-bell links` says so.
+- **Room.** When `GET /v1/state` has to leave something out, the host that got the
+  least so far is next, for questions and for agents. Questions are in the order
+  of `asked_ms`, but none counts as older than a week or as newer than the moment
+  the hub heard of it.
 
 ## Time
 

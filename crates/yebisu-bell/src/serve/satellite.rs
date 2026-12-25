@@ -49,14 +49,14 @@ struct Opened {
 
 impl Opened {
     /// Blocks on the disk.
-    fn open(state: &StateDir, clock: &SharedClock) -> Result<Self> {
+    fn open(state: &StateDir, clock: &SharedClock, name: &str) -> Result<Self> {
         let (record, mut recovered) = record::open(state, clock.clone(), random::epoch()?)?;
         record.copies().begin(std::mem::take(&mut recovered.lines));
         Ok(Self {
             identity: Identity::load_or_create(state)?,
             record,
             recovered,
-            membership: Arc::new(Membership::load(state)?),
+            membership: Arc::new(Membership::load(state, name)?),
         })
     }
 }
@@ -71,12 +71,14 @@ pub(super) async fn run(
     let clock = SystemClock::shared();
     let opened = {
         let (state, clock) = (state.clone(), clock.clone());
-        blocking(move || Opened::open(&state, &clock)).await?
+        let name = config.name.clone();
+        blocking(move || Opened::open(&state, &clock, &name)).await?
     };
     let record = opened.record.clone();
     let (mut home, origin, events) = Home::start(HomeParts {
         state: &state,
         config: &config,
+        name: opened.membership.name(),
         identity: &opened.identity,
         clock: clock.clone(),
         record: record.clone(),
@@ -86,7 +88,7 @@ pub(super) async fn run(
     let (status, hub) = watch::channel(HubLink::default());
     let (shown, local) = watch::channel(Local::default());
     let link = Link {
-        name: config.name.clone(),
+        name: opened.membership.name(),
         identity: opened.identity.clone(),
         clock: clock.clone(),
         membership: opened.membership.clone(),
@@ -157,7 +159,7 @@ impl Outpost {
             v: 1,
             running: true,
             version: self.config.version(),
-            name: self.config.name.clone(),
+            name: self.membership.name().borrow().clone(),
             host: self.identity.host(),
             trial: self.config.trial.is_some(),
             started_ms: self.started_ms,
@@ -192,9 +194,8 @@ impl Outpost {
     }
 
     pub(crate) async fn join(&self, code: &str) -> Result<(Joined, Vec<HubDevice>)> {
-        let name = &self.config.name;
         self.membership
-            .join(&self.identity, name, code, &*self.clock)
+            .join(&self.identity, code, &*self.clock)
             .await
     }
 

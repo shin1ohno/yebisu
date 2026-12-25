@@ -95,7 +95,7 @@ async fn start(lost: &'static str, panics: bool) -> Typing {
     };
     let parts = OriginParts {
         host: HOST,
-        name: "h".to_owned(),
+        name: watch::channel("h".to_owned()).1,
         version: "0.0.0-test".to_owned(),
         clock,
         record,

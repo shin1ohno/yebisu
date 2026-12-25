@@ -42,7 +42,8 @@ const MAX_FOLDER: usize = 4_096;
 /// Everything one origin needs.
 pub struct OriginParts {
     pub host: HostId,
-    pub name: String,
+    /// This host's name on its cards.
+    pub name: watch::Receiver<String>,
     /// What the `start` line says; see [`crate::config::Config::version`].
     pub version: String,
     pub clock: SharedClock,
@@ -138,7 +139,7 @@ pub fn spawn(
 
 pub(super) struct Owner {
     pub(super) host: HostId,
-    name: String,
+    name: watch::Receiver<String>,
     version: String,
     epoch: Epoch,
     pub(super) clock: SharedClock,
@@ -358,10 +359,11 @@ impl Owner {
             Channel::Once(channel) => Some(channel),
             Channel::TerminalOnly => None,
         };
+        let name = self.name.borrow().clone();
         let stamp = Stamp {
             question,
             host: self.host,
-            host_name: &self.name,
+            host_name: &name,
             asked_ms,
             expires_ms: wall.saturating_add(lifetime),
         };
@@ -594,7 +596,7 @@ impl Owner {
     fn send_due(&mut self) {
         let event = match self.outbox.take_due() {
             Some(Due::Snapshot) => OriginEvent::Snapshot {
-                name: self.name.clone(),
+                name: self.name.borrow().clone(),
                 epoch: self.epoch,
                 // Also one that is being handed over: its end is still to come.
                 cards: self

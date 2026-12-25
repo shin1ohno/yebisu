@@ -6,7 +6,7 @@
 mod http_support;
 
 use axum::{Extension, routing::get};
-use http_support::{Client, Connection, Rig, roomy};
+use http_support::{Client, Rig, client::Connection, roomy};
 use serde_json::json;
 use std::{net::SocketAddr, time::Duration};
 use tokio::net::TcpStream;

@@ -79,7 +79,7 @@ Question text is sealed to each device's key before it leaves the hub for Apple.
 |---|---|---|
 | Lost or stolen phone, locked | allowing needs an unlocked device; dangerous calls need Face ID in the app | it can deny, and pick options of an agent's own question; `yebisu-bell revoke` ends its rights and those of the watches it enrolled |
 | Somebody between phone and hub while pairing | the code pins the hub's certificate authority; the six digits cover all keys and are typed at the hub | none known |
-| Stranger who reaches the hub's port | nothing about agents is told without a session, and nothing is done without a signature; tries per address are limited; refused envelopes are counted, not recorded | from behind the owner's own address it can use up that address's connections |
+| Stranger who reaches the hub's port | nothing about agents is told without a session, and nothing is done without a signature; tries per address are limited; refused envelopes are counted, not recorded; a full server ends connections of strangers first, and one device keeps 16 at most and none once it is revoked | from behind the owner's own address it can use up that address's connections |
 | Forged push | it does not open with the device's key, or its digest is wrong; the cover shows no text and no buttons | an attacker with the APNs key and a device token can make a cover appear |
 | Replayed answer | request numbers and single-use questions | none known |
 | Answer to an old or replaced question | question identifier, digest, epoch, one owner task per host | keys that a person types into a terminal in the open app; they need Face ID and are no answer to a question |
@@ -89,7 +89,7 @@ Question text is sealed to each device's key before it leaves the hub for Apple.
 | A key pressed at the terminal just after a device answered | nothing: it reaches the agent's next question, as it does without yebisu-bell whenever a question changes under a person's hands | glance at the terminal before typing when a phone may have answered |
 | Another program of the same user on a host | nothing: it can already type into every terminal of that user | use a separate user for agents you do not trust |
 | Compromised hub | satellites check each signature themselves, against the devices the owner accepted on that host; it cannot add one, bring a revoked one back, or type into their terminals | it can hide questions, see their text and terminals, hold back a genuine answer and deliver it later while the question is still open, and keep quiet about a revoked device; `yebisu-bell unlink` on the satellite ends all of it |
-| Compromised satellite | it speaks for itself only | it can show made-up questions of its own, and it sees the public keys of the devices |
+| Compromised satellite | it speaks for itself only, under the name it joined with; how much it may ask and write is limited, and it cannot push others out of what the devices see | it can show made-up questions of its own, and it sees the public keys of the devices |
 | Somebody sees a join code | it works once, for ten minutes, and `link new` names who used it | whoever is faster joins as a host; `yebisu-bell unlink HOST` |
 
 ## Operating it
@@ -176,7 +176,7 @@ Every command that prints for people has `--json` for programs.
 
 A satellite dials the hub and listens nowhere. It needs no push key and no
 pairing. When a device is paired later, run `yebisu-bell devices accept` on each satellite;
-the watch of an accepted phone needs nothing, and neither does the first device of
+the watches of an accepted phone need nothing, and neither does the first device of
 a hub that had none.
 
 On macOS a launch agent may need "Local Network" in the privacy settings before

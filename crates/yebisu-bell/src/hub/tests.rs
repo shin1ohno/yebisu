@@ -17,6 +17,7 @@ use yebisu_bell_core::{
 };
 
 mod answers;
+mod linked;
 mod news;
 
 const HOST: HostId = HostId::from_bytes([7; 32]);

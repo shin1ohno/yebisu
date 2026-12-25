@@ -59,7 +59,8 @@ pub enum HubLink {
 }
 
 pub(crate) struct Link {
-    pub(crate) name: String,
+    /// The name this host goes by.
+    pub(crate) name: watch::Receiver<String>,
     pub(crate) identity: Identity,
     pub(crate) clock: SharedClock,
     pub(crate) membership: Arc<Membership>,
@@ -153,7 +154,8 @@ impl Link {
         age: &mut Age,
         failures: usize,
     ) -> Woken {
-        let (identity, name, clock) = (&self.identity, &self.name, &self.clock);
+        let name = self.name.borrow().clone();
+        let (identity, name, clock) = (&self.identity, &name, &self.clock);
         let only = self.dial.map(|address| vec![format!("https://{address}")]);
         let dialling = async {
             let Some(joined) = joined else {
