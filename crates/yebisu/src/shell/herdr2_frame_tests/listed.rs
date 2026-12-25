@@ -487,8 +487,9 @@ fn the_next_program_in_the_shell_is_not_the_agent_that_quit() {
     };
     let agent = |app: &str, word| (Some(app.to_owned()), word);
     let none = (None, "No status");
-    // Its first report comes before the list names it.
+    // Its first report comes some lists before its name does.
     let own = json!({"app": "mine", "state": "idle"});
+    assert_eq!(list(&own, &["zsh"]), none);
     assert_eq!(list(&own, &["zsh"]), none);
     assert_eq!(list(&own, &["mine"]), agent("mine", "Idle"));
     assert_eq!(list(&working, &["opencode"]), agent("opencode", "Working"));
