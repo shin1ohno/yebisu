@@ -158,6 +158,23 @@ fn every_remote_script_runs_the_same_from_real_login_shells() {
     }
 }
 
+/// An old csh stops at a word of 8 KiB ("Word too long"), which the listing
+/// script passes; the parts come out joined, wherever they were cut.
+#[test]
+fn issue_240_a_long_script_is_sent_in_words_an_old_csh_takes() {
+    let text = "a\\b'c!d\u{3042}".repeat(2_500);
+    let script = format!("printf %s '{}'", text.replace('\'', r"'\''"));
+    let words = login_shell(&command(&script)).unwrap_or_else(|e| panic!("parse error: {e}"));
+    assert!(words.len() > 6 && words.iter().all(|word| word.len() < 8_000));
+    let home = Home::new("long");
+    let sent = run(&words, &home.0);
+    assert!(sent.status.success());
+    assert!(
+        String::from_utf8_lossy(&sent.stdout) == text,
+        "not the text"
+    );
+}
+
 #[test]
 fn issue_240_every_remote_script_starts_from_any_login_shell() {
     let home = Home::new("all");

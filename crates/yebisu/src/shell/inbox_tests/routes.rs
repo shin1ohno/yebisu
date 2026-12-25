@@ -97,6 +97,31 @@ fn issue_1987_an_agent_read_over_one_address_is_read_over_the_other(cx: &mut Tes
     }
 }
 
+/// The person deletes the address that leads; the machine stays saved.
+#[gpui::test]
+fn issue_1987_deleting_one_address_forgets_nothing_that_was_read(cx: &mut TestAppContext) {
+    let (view, cx) = saved(cx, K1);
+    for host in [WAN, LAN] {
+        let two = [
+            agent("w1:p1", "One", AgentStatus::Done, 2),
+            agent("w1:p2", "Two", AgentStatus::Working, 3),
+        ];
+        says(&view, cx, host, &two);
+    }
+    view.update(cx, |this, cx| {
+        let key = super::super::feed::daemon_key(LAN, "w1:p1");
+        let effects = this.shell.inbox.model.mark_read(&key);
+        this.run_inbox_effects(effects, cx);
+        this.forget_host_connections(LAN, cx);
+        this.setup.hosts = vec![WAN.into()];
+        this.poll_inbox(cx);
+        let marks = this.shell.inbox.model.marks().iter();
+        let hosts = marks.map(|mark| mark.key.host.as_str()).collect::<Vec<_>>();
+        assert_eq!(hosts, [WAN]);
+    });
+    assert_eq!(rows(&view, cx), ["Working: Two", "Idle: One"]);
+}
+
 #[gpui::test]
 fn issue_1987_a_host_with_another_key_keeps_its_own_agents(cx: &mut TestAppContext) {
     let (view, cx) = saved(cx, K2);

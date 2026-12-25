@@ -101,6 +101,10 @@ pub(super) fn ask(
         running: true,
         ..Known::default()
     };
+    // A Cancel while its files were read: this check would dial it again.
+    if stop.load(Ordering::Acquire) {
+        return known;
+    }
     match session.map_or(Ok(()), |name| running_only::admit(&asker.host, name)) {
         Ok(()) => {}
         Err(crate::Error::SpaceNotRunning { .. }) => {

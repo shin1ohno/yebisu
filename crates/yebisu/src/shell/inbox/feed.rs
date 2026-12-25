@@ -22,6 +22,7 @@ use crate::{
     },
     terminal_view::TerminalView,
 };
+use gpui::Context;
 use std::collections::{BTreeMap, BTreeSet};
 use yebisu_parity::inbox::{AgentKey, Batch, Blocker, Effect, Herdr, Report, Word};
 
@@ -68,10 +69,7 @@ pub(super) fn key(id: &AgentIdentity) -> AgentKey {
 pub(super) fn identity(key: &AgentKey) -> AgentIdentity {
     AgentIdentity {
         host: saved_host(&key.host).to_owned(),
-        kind: match key.herdr {
-            Herdr::One => HerdrKind::Herdr1,
-            Herdr::Two => HerdrKind::Herdr2,
-        },
+        kind: kind(key.herdr),
         pane: key.pane.clone(),
     }
 }
@@ -106,15 +104,18 @@ fn describe(report: &mut Report, status: Option<&CoreStatus>) {
     }
 }
 
+fn kind(herdr: Herdr) -> HerdrKind {
+    match herdr {
+        Herdr::One => HerdrKind::Herdr1,
+        Herdr::Two => HerdrKind::Herdr2,
+    }
+}
+
 impl InboxState {
     /// Leaves one list of a machine that is connected under two addresses
     /// (herdr-app#1987), and moves what is known of its agents to the address
     /// that leads now, with the banners that open them.
     fn follow_routes(&mut self, folds: &Folds, batches: &mut Vec<Batch>) -> Vec<Effect> {
-        let kind = |herdr| match herdr {
-            Herdr::One => HerdrKind::Herdr1,
-            Herdr::Two => HerdrKind::Herdr2,
-        };
         batches.retain(|batch| folds.lists(saved_host(&batch.host), kind(batch.herdr)));
         let mut effects = Vec::new();
         for batch in &*batches {
@@ -131,6 +132,28 @@ impl InboxState {
 }
 
 impl Smoke {
+    /// `host` is about to be deleted. A machine that stays saved under another
+    /// address keeps what was read there.
+    pub(crate) fn hand_inbox_on(&mut self, host: &str, cx: &mut Context<Self>) {
+        let folds = self.same_host_folds();
+        let state = &mut self.shell.inbox;
+        let marks = state.model.marks().iter();
+        let marks = marks.map(|m| (m.key.host.clone(), m.key.herdr, m.epoch.clone()));
+        let live = state.live.iter();
+        let live = live.map(|((list, herdr), epoch)| (list.clone(), *herdr, epoch.clone()));
+        let lists = marks.chain(live).collect::<BTreeSet<_>>();
+        let mut effects = Vec::new();
+        for (list, herdr, epoch) in lists.iter().filter(|(list, ..)| saved_host(list) == host) {
+            if let Some(route) = folds.routes(host, kind(*herdr)).next() {
+                let to = format!("{route}{}", &list[host.len()..]);
+                effects.extend(state.model.hand_over(list, &to, *herdr, epoch));
+                state.banners.hand_over(list, &to, *herdr, epoch);
+                state.dirty.set(true);
+            }
+        }
+        self.run_inbox_effects(effects, cx);
+    }
+
     /// Reads every connected host's agents into the model. A list that is
     /// not here now has no rows until it is back.
     pub(super) fn read_hosts(&mut self, now_ms: u64, viewed: &BTreeSet<AgentKey>) -> Vec<Effect> {
@@ -248,6 +271,9 @@ impl Smoke {
                         }
                         let mut report = self.report(core_key(&host.host, &session, address), line);
                         let status = statuses.iter().find(|entry| entry.address == address);
+                        // The row of an agent that ended with its host is the
+                        // sidebar's own (`resume_offer.rs`): nothing finished.
+                        status?.status.as_ref()?;
                         describe(&mut report, status);
                         Some(report)
                     })
