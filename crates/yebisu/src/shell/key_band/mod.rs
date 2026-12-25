@@ -547,8 +547,14 @@ impl Smoke {
                 }
                 Action::Prefix => {
                     app.shell.frame.key_band.clear();
-                    if let Some(prefix) = app.actions.host_keys.prefix_keystroke(&app.terminal) {
-                        app.dispatch_chord(prefix, window, cx);
+                    match app.actions.host_keys.prefix_keystroke(&app.terminal) {
+                        // Not through the focus: a Control-J there can be
+                        // the input method's.
+                        Some(prefix) if prefix.modifiers.control => {
+                            app.press_chord(&prefix.key, prefix.modifiers, window, cx);
+                        }
+                        Some(prefix) => app.dispatch_chord(prefix, window, cx),
+                        None => {}
                     }
                 }
                 Action::Paste => {
