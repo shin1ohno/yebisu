@@ -350,7 +350,8 @@ impl Smoke {
                         .connect_named_core(host, super::HERDR2_SESSION.into(), None, cx)
                         .is_ok();
                 if started
-                    && let Err(error) = self.try_core_command(crate::core::Command::NewDocSpace(ticket))
+                    && let Err(error) =
+                        self.try_core_command(crate::core::Command::NewDocSpace(ticket))
                 {
                     self.terminal.live.status = error.to_string();
                 }

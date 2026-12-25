@@ -4,12 +4,12 @@ use super::{
     Book, Group, MAX_GROUPS, MAX_MEMBERS, clean_name,
     identity::{MAX_TEXT, Mark, Member, Seen},
 };
-use crate::{Error, Result, app::Smoke};
+use crate::{Error, Result, app::Smoke, persist};
 use gpui::Context;
 use serde_json::{Value, json};
 use std::{
     fs::{self, File},
-    io::{ErrorKind, Read, Write},
+    io::{ErrorKind, Read},
     path::{Path, PathBuf},
 };
 
@@ -142,7 +142,7 @@ impl Book {
                 if fs::symlink_metadata(&aside)
                     .is_err_and(|error| error.kind() == ErrorKind::NotFound)
                 {
-                    fs::rename(root.join(FILE), aside)?;
+                    persist::set_aside_as(&root.join(FILE), &aside)?;
                     break;
                 }
             }
@@ -172,20 +172,8 @@ impl Book {
         if bytes.len() as u64 > MAX_FILE {
             return Err(invalid());
         }
-        fs::create_dir_all(root)?;
-        let pending = root.join(PENDING);
-        let result = (|| -> Result<()> {
-            let mut file = File::create(&pending)?;
-            file.write_all(&bytes)?;
-            file.sync_all()?;
-            fs::rename(&pending, root.join(FILE))?;
-            File::open(root)?.sync_all()?;
-            Ok(())
-        })();
-        if result.is_err() {
-            let _ = fs::remove_file(pending);
-        }
-        result
+        persist::write_atomic(root, FILE, PENDING, &bytes)?;
+        Ok(())
     }
 }
 

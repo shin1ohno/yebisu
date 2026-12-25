@@ -272,6 +272,7 @@ fn issue_1899_new_tab_with_no_space_open_starts_a_shared_space_on_herdr2() {
     use crate::core::{Command as CoreCommand, DocCatalog, DocRows, DocSpace};
     let doc = |state| {
         Some(DocCatalog {
+            made: None,
             state,
             selected: None,
             local: Vec::new(),

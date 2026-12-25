@@ -379,7 +379,7 @@ impl Smoke {
                     .max_h(px(MAX_HEIGHT))
                     .overflow_y_scroll()
                     .occlude()
-                    .rounded(px(radius::POPOVER))
+                    .rounded(radius::of(radius::POPOVER))
                     .bg(rgb(color::RAISED))
                     .text_color(rgb(color::TEXT))
                     .shadow(vec![shadow::POPOVER.box_shadow()])

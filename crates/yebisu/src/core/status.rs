@@ -443,7 +443,7 @@ impl StatusMailbox {
     /// Publishes one list as the poll does.
     #[cfg(test)]
     pub(crate) fn publish_list(&self, terminals: &[Terminal]) {
-        let statuses = self.note(terminals);
+        let statuses = self.note(Instant::now(), terminals, ("", ""));
         self.publish(statuses);
     }
 

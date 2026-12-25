@@ -55,6 +55,7 @@ fn shape(rows: &[ListRow]) -> Vec<String> {
         ListRow::Host(_) => "host".into(),
         ListRow::Space(space) => space.entry.id.clone(),
         ListRow::Forward(forward) => format!("forward {}", forward.remote),
+        ListRow::Machine(row) => format!("machine {}", row.name()),
         ListRow::Group(group) => format!(
             "{} {} {:?} {:?}",
             if group.open { "v" } else { ">" },
@@ -152,6 +153,23 @@ fn issue_1136_folding_around_the_current_space_keeps_its_row() {
     );
     groups.toggle(id, false);
     assert_eq!(groups.arrange(rows("b", "w3"), None).len(), 5);
+}
+
+/// A terminal on another machine stays after every space of its host.
+#[test]
+fn issue_1136_machine_rows_stay_after_the_spaces() {
+    let (mut groups, _) = work(vec![space("b", "w1"), space("b", "w2")]);
+    let machine = crate::shell::herdr2_frame::machine_rows::MachineTerminal {
+        host: HOST.into(),
+        boot: "b".into(),
+        generation: 1,
+        machine: "box".into(),
+        pane: "default\0box/t7".into(),
+    };
+    let mut rows = rows("b", "w3");
+    rows.push(ListRow::Machine(machine));
+    let shown = shape(&groups.arrange(rows, None));
+    assert_eq!(shown[2..], ["w3", "machine box/t7"], "{shown:?}");
 }
 
 #[test]

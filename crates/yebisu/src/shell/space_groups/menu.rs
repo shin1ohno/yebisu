@@ -252,7 +252,7 @@ impl Smoke {
             .py_1()
             .flex()
             .flex_col()
-            .rounded(px(radius::EDIT_BAR))
+            .rounded(radius::of(radius::EDIT_BAR))
             .bg(rgb(color::RAISED))
             .text_color(rgb(color::TEXT))
             .occlude()

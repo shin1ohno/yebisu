@@ -51,6 +51,13 @@ pub(super) fn arrange(
                 groups = book.groups(host.name.destination());
                 out.push(ListRow::Host(host));
             }
+            // Terminals on other machines stand after the host's spaces.
+            ListRow::Machine(row) => {
+                let spaces = std::mem::take(&mut spaces);
+                place(&mut out, groups, spaces, tucked, open_all);
+                groups = &[];
+                out.push(ListRow::Machine(row));
+            }
             row => out.push(row),
         }
     }

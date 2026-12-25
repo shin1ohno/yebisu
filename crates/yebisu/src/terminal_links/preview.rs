@@ -52,7 +52,7 @@ impl Smoke {
             .bg(rgb(color::RAISED))
             .text_color(rgb(color::TEXT))
             .text_points(text::SECONDARY)
-            .rounded(px(radius::CONTROL))
+            .rounded(radius::of(radius::CONTROL))
             .shadow(vec![shadow::POPOVER.box_shadow()])
             .whitespace_normal()
             .line_clamp(MAX_LINES)

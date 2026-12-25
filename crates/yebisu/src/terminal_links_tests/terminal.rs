@@ -70,7 +70,12 @@ fn show(view: &Entity<Smoke>, cx: &mut VisualTestContext, text: &str, live: &[(&
         for (index, ch) in text.chars().enumerate() {
             surface.frame.cells[row + 1 + index].symbol = ch.to_string();
         }
-        this.terminal.live.surface = Some(Arc::new(surface));
+        let surface = Arc::new(surface);
+        // A poll takes the newest frame again: it must have the text too.
+        if let Ok(mut live) = this.terminal.link.inbox.lock() {
+            live.surface = Some(surface.clone());
+        }
+        this.terminal.live.surface = Some(surface);
         cx.notify();
     });
     cx.run_until_parked();
