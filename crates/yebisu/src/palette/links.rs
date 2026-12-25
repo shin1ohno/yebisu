@@ -57,7 +57,7 @@ impl Smoke {
         };
         self.actions.consumed.insert("enter".into());
         self.close_palette_for(window, cx, "link");
-        self.open_web_link(&link.url, None, cx);
+        self.open_web_link(&link.url, None, link.machine.as_deref(), cx);
     }
 
     /// The link rows for `query`, under their heading when it is empty.
@@ -86,7 +86,10 @@ impl Smoke {
                         .into_any_element(),
                 );
             }
-            let address = drawn(&link.url);
+            let address = match &link.machine {
+                Some(machine) => format!("{} · {machine}", drawn(&link.url)),
+                None => drawn(&link.url),
+            };
             rows.push(
                 div()
                     .id(("palette-link", usize::from(index)))
