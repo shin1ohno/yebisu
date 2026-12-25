@@ -935,6 +935,23 @@ source and the paths, not of real IME behavior.
 | D17 | Disconnect a host, then tap its result | The panel stays and shows "This space is no longer available." |
 
 
+## Remote windows — owner, physical iPad, a host with yebisu-modhost
+
+Not run yet. The host tests and the Simulator check cover painting, the way of input and the terminal behind
+the window; they prove none of the rows below (docs/remote-scene.md).
+
+| # | Action | Expected |
+|---|---|---|
+| RW1 | Open a host without yebisu-modhost | "yebisu-modhost is not installed on this host." and Try Again; Close leads back to the terminal |
+| RW2 | Open a host with it; tap, scroll, fling a long list to its end and tap at once | Sharp text and icons; the tap after the end of the fling is a tap |
+| RW3 | Drag a divider, a slider and a card of a board; rest a finger and lift it | They follow the finger; the menu opens |
+| RW4 | Software keyboard, Japanese kana and romaji in a text field | The composition and the candidates are at the caret; the text arrives once |
+| RW5 | Magic Keyboard: arrows held, Command shortcuts, romaji in a field, Control-Space | The host's window reacts; the input source changes; yebisu's own shortcuts do nothing |
+| RW6 | Trackpad: hover, two fingers, right click | Tooltips and the pointer's shape as on a desktop |
+| RW7 | Switch the network off and on; leave for an hour and return | The last picture dimmed, then live again without a tap |
+| RW8 | Stage Manager: change the window's size; split and float the keyboard | The picture follows once the size stands still; a floating keyboard covers it |
+| RW9 | Leave a spinner and a terminal with output running for ten minutes | No stutter; memory and temperature stay as with a terminal |
+
 ## #277 — the terminal's bottom inset with a split keyboard (owner, physical iPad mini)
 
 A split keyboard is full width and Undocked, a little above the screen's bottom edge (in the

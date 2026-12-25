@@ -179,8 +179,8 @@ impl Store {
         self.image(epoch, id, look, size, || {
             let mut bytes = tile.bytes().to_vec();
             if opacity < u8::MAX {
-                for pixel in bytes.chunks_exact_mut(4) {
-                    pixel[3] = scaled(pixel[3], opacity);
+                for [.., alpha] in bytes.as_chunks_mut::<4>().0 {
+                    *alpha = scaled(*alpha, opacity);
                 }
             }
             bytes

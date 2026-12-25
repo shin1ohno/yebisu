@@ -142,7 +142,11 @@ impl PlatformHeadlessRenderer for Easel {
                             .collect();
                         let ink = solid(&path.color);
                         sheet.each(edges(path.bounds), clip, |x, y| {
-                            let inside = corners.chunks_exact(3).any(|it| in_triangle(it, x, y));
+                            let inside = corners
+                                .as_chunks::<3>()
+                                .0
+                                .iter()
+                                .any(|it| in_triangle(it, x, y));
                             (ink, if inside { 1.0 } else { 0.0 })
                         });
                     }
@@ -178,10 +182,7 @@ fn solid(background: &Background) -> [f32; 4] {
     background.as_solid().map_or([1.0, 0.0, 1.0, 1.0], unit)
 }
 
-fn in_triangle(corners: &[[f32; 2]], x: f32, y: f32) -> bool {
-    let [a, b, c] = corners else {
-        return false;
-    };
+fn in_triangle([a, b, c]: &[[f32; 2]; 3], x: f32, y: f32) -> bool {
     let side = |p: &[f32; 2], q: &[f32; 2]| (q[0] - p[0]) * (y - p[1]) - (q[1] - p[1]) * (x - p[0]);
     let sides = [side(a, b), side(b, c), side(c, a)];
     sides.iter().all(|side| *side >= 0.0) || sides.iter().all(|side| *side <= 0.0)

@@ -226,6 +226,43 @@ bar hears raw presses, and mods build sliders, boards and dividers from raw pres
 - Another window, a lost link and leaving the surface let go of all of them. Only what is down on a hardware keyboard
   is still down in the next window.
 
+## The surface in yebisu
+
+`crates/yebisu/src/remote_scene` paints and listens, `shell/remote_window.rs` puts it in place of the terminal's screen.
+What it decides:
+
+- **Painting.** GPUI 0.3.12 draws the operations through its public calls, each group in a layer of its own, clips a
+  quarter pixel inside the edge so that rounding never adds a pixel. Its tests paint recorded frames both ways and
+  allow one step of a colour channel.
+- **Masks.** GPUI has no public call for a tinted mask. A mask becomes a small picture for each colour, with the
+  coverage in its alpha: exact, and it can be let go of, which an SVG sprite cannot. A recorded session of herdr-app
+  needs 743 such pictures for 460 masks, 0.9 MB, at most 615 in one frame; two gallery layouts 849 and 921. Turned masks
+  are sampled on the CPU and have a budget of their own, because a spinner needs a new one for every picture. All
+  textures together may take 96 MiB; what does not fit is left out of the picture, not the picture.
+- **Outlines** are filled on the UI thread, at most 16,384 segments for one picture; the rest comes with the next one.
+- **Size.** The room below yebisu's bar and above the key row and a docked keyboard. The host is asked for another size
+  once it has been the same for 150 ms. A floating keyboard changes nothing.
+- **Fling.** The iPad computes momentum. After `scroll_edge` a step goes to an empty scroll container behind the
+  picture, which cannot move either, and GPUI ends the fling.
+- **Compositions** are painted at the caret of the picture on the screen, and candidate windows are placed from what
+  was painted. Where the host names no caret, the place is the lower left corner of the window.
+- **Keys.** While the surface has the focus, every key goes to the host, yebisu's own shortcuts too; Control-Space
+  stays the system's. Command-V and the paste key of the row send `paste` with the iPad's clipboard. A sheet of yebisu
+  above the surface has the keys until it closes. The terminal behind it gets none, and has them again afterwards.
+- **Questions of the host** are cards above the picture, which takes no input meanwhile: `open_url` (https only, the
+  address is shown), `clipboard_read`. Four may wait; more are answered with no. `clipboard_write` goes to the iPad's
+  clipboard, `notify` to yebisu's own notice.
+- **Not yet:** choosing files. `pick` is answered with no paths, and the person is told. `open_file`, `clipboard_file`,
+  `content` and `sound` are ignored.
+- **Leaving the screen.** While iPadOS lets the links live on, the host hears `visible` off; after that the link ends and
+  the last picture stays, dimmed. On the return the link is dialled at once.
+- **The host's program** is looked for by name, then in `~/.local/bin`, `~/.cargo/bin`, `/opt/homebrew/bin` and
+  `/usr/local/bin`. Exit status 127 means that there is none, and yebisu says so; it never installs it.
+
+`YEBISU_REMOTE_SCENE_QA=<file>` in a Simulator build plays a recording from a stand-in host inside the app
+(`remote_scene/replay.rs`). `cargo run -p yebisu-scene-wire --example record-scene -- <out.scene> <out.json>` makes one
+from the fixture, and `just ios-remote-scene` runs the check.
+
 ## Limits the receiver enforces
 
 A whole message is validated before any of it is used. A violation drops the message and sends `RESYNC`; three

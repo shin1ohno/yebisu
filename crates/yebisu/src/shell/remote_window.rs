@@ -26,11 +26,14 @@ pub(crate) struct Open {
     _events: Subscription,
 }
 
+/// Makes what dials a host.
+type Dialler = Box<dyn Fn(&str) -> Dial>;
+
 #[derive(Default)]
 pub(crate) struct RemoteWindowState {
     open: Option<Open>,
     /// What dials instead of SSH; tests set their own.
-    pub(crate) dial: Option<Box<dyn Fn(&str) -> Dial>>,
+    pub(crate) dial: Option<Dialler>,
     /// Everything this module did, so a test can see that it does nothing.
     #[cfg(test)]
     pub(crate) work: usize,
@@ -149,7 +152,8 @@ impl Smoke {
         }
         let around = self.remote_window_around(window);
         let changed = surface.update(cx, |surface, cx| surface.set_around(around, window, cx));
-        if changed {
+        // The marks of the Simulator's checks are collected while painting.
+        if changed || crate::qa_ax::enabled() {
             return Some(surface.into_any_element());
         }
         // Output of the terminal behind it draws this screen again and again;

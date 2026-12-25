@@ -393,6 +393,7 @@ impl RemoteSurface {
         self.listening = None;
         self.link = None;
         self.store.clear(window);
+        crate::qa_ax::report("remote", || serde_json::Value::Null);
     }
 
     /// Where a window's picture is painted. Everything that has to do with a
@@ -438,6 +439,21 @@ impl RemoteSurface {
             window.invalidate_character_coordinates();
         }
         self.report(start.elapsed());
+    }
+
+    /// The Simulator's checks press the picture by this name.
+    fn picture_mark(&self) -> Option<gpui::Div> {
+        let mark = crate::qa_ax::mark(crate::qa_ax::ids::REMOTE_PICTURE, "Picture")?;
+        let front = self.screen.layers().first()?;
+        let place = Placement::new(self.fit.as_ref()?, front.scene()).bounds;
+        let place = paint::bounds_of(place);
+        let own = div()
+            .absolute()
+            .left(place.origin.x)
+            .top(place.origin.y)
+            .w(place.size.width)
+            .h(place.size.height);
+        Some(own.child(mark))
     }
 
     /// For the Simulator's checks.
@@ -508,7 +524,8 @@ impl Render for RemoteSurface {
             .absolute()
             .size_full()
             .overflow_scroll()
-            .child(div().size_full().child(picture));
+            .child(div().size_full().child(picture))
+            .children(self.picture_mark());
         div()
             .id("remote-window")
             .debug_selector(|| "remote-window".into())

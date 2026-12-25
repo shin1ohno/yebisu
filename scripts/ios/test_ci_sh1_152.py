@@ -271,6 +271,8 @@ UNRELATED = {
     "p11_observer": "outside the checks: P11 responder observer, called from app.rs and terminal_controls.rs callbacks",
     "p15_settings_view": "unreferenced",
     "reconnect": "outside the checks: reconnect policy, called from terminal_view.rs",
+    "remote_scene": "outside the checks: a host's window in place of the terminal (shell/remote_window.rs, which the pattern "
+                    "matches); a Simulator launch opens one only with YEBISU_REMOTE_SCENE_QA, which no edit-menu check sets",
     "settings_spike": "referenced only by settings_pages/INTEGRATION.md",
     "setup": "outside the checks: pairing setup, called from app.rs",
     "split_keyboard_qa": "#277 Simulator QA, called from app.rs: splits the keyboard only with YEBISU_QA_SPLIT_INSET, "

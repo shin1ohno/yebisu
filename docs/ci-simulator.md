@@ -696,6 +696,25 @@ and `Documents/p4-peer.jsonl`, copied once the app was terminated.
 - CI matches these files in the `edit-menu` path filter but does not run the check (owner
   decision Q2); `just ios-search` runs it locally.
 
+### Remote window (`just ios-remote-scene`)
+
+`scripts/ios/remote-scene-check.py` (docs/remote-scene.md) makes a recording of three real frames from
+the fixture of `yebisu-scene-wire`, builds the Simulator app and runs `SmokeQA/testRemoteScene` in
+landscape. `YEBISU_REMOTE_SCENE_QA` names the recording; the app plays it from a stand-in host in its
+own process, over the wire-peer terminal of `YEBISU_TERMINAL_QA`. Controls are pressed by QA identifier
+and confirmed through `qa.state`'s `remote`.
+
+- Cases: R1 the first picture is live and nothing of it was left out; R2 a tap shows the next picture and
+  the press is where the finger was; R3 a held arrow goes down, repeats and goes up; R4 Control armed for
+  one tap; R5 the software keyboard by hand and one letter as a key; R6 live again after Home; R7 Close
+  shows the terminal; R8 the terminal heard nothing meanwhile; R9 the colours of the first two
+  screenshots at the points where the recording says what they must be (text, icons and pictures are not
+  compared there; the host tests compare whole frames).
+- The verdicts come from the test's `REMOTE_OBS` lines, two screenshots, `Documents/p0-smoke.jsonl`
+  (`remote-input`) and `Documents/p4-peer.jsonl`.
+- Not shown here: SSH, a real host, a link with delay, real IME, a hardware keyboard, the speed of an iPad.
+- No CI job runs it yet.
+
 ### AGENTS row menu (`scripts/ios/agent-menu-check.py`)
 
 `scripts/ios/agent-menu-check.py` (SH1-347) builds the Simulator app with `test-support` (S1

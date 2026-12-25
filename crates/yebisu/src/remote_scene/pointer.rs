@@ -560,7 +560,7 @@ impl RemoteSurface {
         let cancelled = event.touch_phase == TouchPhase::Cancelled;
         let over = !scroll.phased || (ends && (!finger || scroll.lifted || cancelled));
         scroll.lifted |= ends;
-        self.pointer.scroll = Some(scroll).filter(|_| !over);
+        self.pointer.scroll = (!over).then_some(scroll);
     }
 
     fn scroll_by(&self, scroll: &Scroll, [dx, dy]: [f32; 2], phase: Phase) {

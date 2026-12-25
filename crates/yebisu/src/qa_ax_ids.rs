@@ -696,6 +696,7 @@ pub(crate) const SIDEBAR_HOST_ENTRY_BETA: &str = "qa.sidebar.host.entry-beta";
 
 /// A remote window (remote_scene/): its bar, the key row and the note about a
 /// lost link.
+pub(crate) const REMOTE_PICTURE: &str = "qa.remote.picture";
 pub(crate) const REMOTE_CLOSE: &str = "qa.remote.close";
 pub(crate) const REMOTE_RETRY: &str = "qa.remote.retry";
 pub(crate) const REMOTE_KEY_ESCAPE: &str = "qa.remote.key.escape";

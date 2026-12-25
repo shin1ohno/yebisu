@@ -93,6 +93,10 @@ ios-input-mode:
 ios-search:
     python3 scripts/guarded.py python3 scripts/ios/search-check.py --out target/ios-search --label local
 
+# A remote window that plays a recording of real frames (docs/remote-scene.md).
+ios-remote-scene:
+    python3 scripts/guarded.py python3 scripts/ios/remote-scene-check.py --out target/ios-remote-scene --label local
+
 # Close the window and open it again, twice, as a Mac does (docs/mac-check.md).
 ios-reopen:
     python3 scripts/guarded.py python3 scripts/ios/reopen-check.py
