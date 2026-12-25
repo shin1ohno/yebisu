@@ -5,6 +5,7 @@ mod error;
 mod hosts;
 #[cfg(any(target_os = "ios", test))]
 mod keys;
+#[cfg(any(target_os = "ios", test))]
 mod layout;
 // Option E (#238) E-1 spike: mod regions drawn from yebisu-mod-renderer. The
 // line to the runner is not built yet, so its sending half is unused there.
