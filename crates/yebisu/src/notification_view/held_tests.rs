@@ -115,7 +115,8 @@ fn a_held_alert_survives_a_reconnect_to_the_same_daemon(cx: &mut TestAppContext)
 /// Another volume or corner does not lose an alert that is held; Mute does.
 #[gpui::test]
 fn a_held_alert_survives_a_change_of_another_setting(cx: &mut TestAppContext) {
-    let changes: [(fn(&mut Policy), bool); 3] = [
+    type Change = fn(&mut Policy);
+    let changes: [(Change, bool); 3] = [
         (|policy| policy.volume = 75, true),
         (|policy| policy.corner = Corner::TopLeft, true),
         (|policy| policy.muted = true, false),

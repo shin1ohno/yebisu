@@ -55,7 +55,7 @@ pub(crate) fn entries<'a>(
         .map(|row| {
             let key = tab(row)?;
             inside.entry(key.clone()).or_default().push(row);
-            Some(key).filter(|_| folds(row.group))
+            folds(row.group).then_some(key)
         })
         .collect::<Vec<_>>()
         .into_iter();
