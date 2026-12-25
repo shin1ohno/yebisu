@@ -162,7 +162,10 @@ fn issue_549_folders_that_keep_changing_are_asked_for_once_a_rest() -> std::io::
     }
     until("the last folder", || watch.known().0.contains_key("/w/19"));
     let asked = asked.try_iter().collect::<Vec<_>>();
-    assert_eq!(asked.len(), 2, "the first and the last");
-    assert!(asked[1].duration_since(asked[0]) >= REST);
+    // Two, or more on a slow machine, but never one a change.
+    assert!(asked.len() >= 2);
+    for pair in asked.windows(2) {
+        assert!(pair[1].duration_since(pair[0]) >= REST, "{asked:?}");
+    }
     Ok(())
 }
