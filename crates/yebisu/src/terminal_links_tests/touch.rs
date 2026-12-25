@@ -128,6 +128,13 @@ pub(super) fn pane_context(card: &Card) -> &CardContext {
     }
 }
 
+pub(super) fn pane_context_mut(card: &mut Card) -> &mut CardContext {
+    match &mut card.context {
+        ReadFrom::Pane(context) => context,
+        ReadFrom::Mod(link) => panic!("read from {link:?}"),
+    }
+}
+
 /// Polls as the app's timer does until the card leaves Resolving.
 pub(super) fn settle_card(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
     let deadline = Instant::now() + Duration::from_secs(6);

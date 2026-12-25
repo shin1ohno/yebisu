@@ -3,7 +3,7 @@ use super::{
     copy::core_text,
     core_open,
     tap::{command, press},
-    touch::{card, hold, lift, tap_button},
+    touch::{card, hold, lift, pane_context_mut, tap_button},
 };
 use crate::{
     app::Smoke,
@@ -193,7 +193,7 @@ fn issue_958_only_the_panes_own_saved_host_is_read(cx: &mut TestAppContext) {
         let hosts = std::mem::take(&mut this.setup.hosts);
         assert!(this.host_file(&card).is_err(), "not saved");
         this.setup.hosts = hosts;
-        if let Some((pane, ..)) = &mut card.context.pane {
+        if let Some((pane, ..)) = &mut pane_context_mut(&mut card).pane {
             *pane = "box/t7".into();
         }
         assert!(this.host_file(&card).is_err(), "another machine");
@@ -261,7 +261,7 @@ fn issue_958_a_plain_address_of_another_machine_asks_first(cx: &mut TestAppConte
     shown.path = None;
     let shows = shown.file_problem();
     assert!(shows.is_some_and(|why| why.contains("do not show")));
-    if let Some(link) = &mut shown.context.link {
+    if let Some(link) = &mut pane_context_mut(&mut shown).link {
         link.unproven = true;
     }
     let uncertain = shown.file_problem();
