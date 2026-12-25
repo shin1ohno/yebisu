@@ -79,8 +79,14 @@ impl Sink for Tapes {
         let last = some_cursor(&tape);
         let known = Known {
             last,
-            at: last.at,
             ..tape.known()
+        };
+        let heard = fs::read_to_string(self.path(uid, "heard")).unwrap_or_default();
+        let known = Known {
+            at: heard
+                .parse()
+                .map_or(Moment(last.at.0.saturating_sub(1000)), Moment),
+            ..known
         };
         // Cut off what a kill left half written.
         let file = ok(OpenOptions::new().write(true).open(&path));
@@ -105,6 +111,13 @@ impl Sink for Tapes {
         let mut bytes = Vec::new();
         cursor.write(at, &event, &mut bytes)?;
         file.write_all(&bytes).map_err(Error::io("tape"))
+    }
+
+    fn heard(&mut self, uid: TerminalUid, until: Moment) {
+        // Every event is in its file at once, so this holds after a kill.
+        let new = self.path(uid, "heard.new");
+        ok(fs::write(&new, until.0.to_string()));
+        ok(fs::rename(new, self.path(uid, "heard")));
     }
 
     fn ended(&mut self, uid: TerminalUid) -> Result<()> {

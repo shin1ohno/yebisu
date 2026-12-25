@@ -30,6 +30,10 @@ replay_days = 30
 # Beyond this the oldest replay is removed first, then the oldest text.
 max_gb = 50
 
+# Whether the session records of Claude Code and Codex on this host become part
+# of the search, the past ones and the new ones: masked, and only read.
+import = false
+
 # Terminals of which nothing is recorded. `*` stands for any characters.
 [exclude]
 # A directory and everything in it: "~/private"
@@ -48,6 +52,7 @@ pub struct Config {
     pub text_days: u32,
     pub replay_days: u32,
     pub max_gb: f64,
+    pub import: bool,
     pub exclude: Exclude,
 }
 
@@ -57,6 +62,7 @@ impl Default for Config {
             text_days: 400,
             replay_days: 30,
             max_gb: 50.0,
+            import: false,
             exclude: Exclude::default(),
         }
     }

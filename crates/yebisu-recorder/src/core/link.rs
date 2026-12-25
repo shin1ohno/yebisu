@@ -35,6 +35,13 @@ const OBSERVERS_RESIZE: Version = Version(0, 1, 13);
 /// The first one that lets only a typing viewer claim the size.
 const TYPING_CLAIMS: Version = Version(0, 1, 23);
 
+/// Whether a core of this version sends in the way that [`super::hearing`] rests
+/// on. I have read these; of any other nothing is concluded, and a gap starts at
+/// the last output that was read.
+fn sends_as_known(version: Version) -> bool {
+    matches!(version, Version(0, 1, 10..=13 | 23))
+}
+
 /// A stream on one of the connections made so far.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct Channel {
@@ -68,8 +75,18 @@ pub(crate) enum Reading {
 pub(crate) enum Ask {
     Status,
     Subscribe,
-    Attach { address: String, opening: Opening },
-    Read { address: String, reading: Reading },
+    Attach {
+        address: String,
+        opening: Opening,
+        /// No later than when it was asked for.
+        asked: Moment,
+    },
+    Read {
+        address: String,
+        reading: Reading,
+    },
+    /// Nothing: that it is answered is what counts, see [`super::hearing`].
+    Word,
 }
 
 /// A core this recorder is connected to.
@@ -113,6 +130,11 @@ impl Core {
         self.features.iter().any(|offered| offered == feature)
     }
 
+    /// Whether it can be told until when a stream was heard.
+    pub fn is_heard(&self) -> bool {
+        self.version.is_some_and(sends_as_known)
+    }
+
     /// Whether an observer may join the terminal of this size and leave it, in
     /// whatever way, without a change of its size. `applied`: a moment at which
     /// this core gave the terminal the size of its typing viewer, or the
@@ -144,7 +166,14 @@ impl Core {
     }
 
     /// Asks for a terminal's stream, with up to `history` rows before its screen.
-    pub fn attach(&self, address: &str, history: u32, opening: Opening) -> Result<()> {
+    /// `asked`: a moment that is not after now.
+    pub fn attach(
+        &self,
+        address: &str,
+        history: u32,
+        opening: Opening,
+        asked: Moment,
+    ) -> Result<()> {
         let mut params = json!({
             "terminal": address, "observe": true, "cols": 0, "rows": 0, "history": history,
         });
@@ -154,6 +183,7 @@ impl Core {
         let ask = Ask::Attach {
             address: address.to_owned(),
             opening,
+            asked,
         };
         self.link.call("terminal.attach", &params, ask)
     }

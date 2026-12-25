@@ -4,15 +4,19 @@ printer.py COPY COUNT WIDTH LINES_PER_WRITE PAUSE_MS [--go FILE] [--linger SECON
            [--style plain|rich|cells|frames]
 
 rich: a thousand bytes of colour changes before each line.
-cells: behind each line 180 characters, each in a colour of its own.
+cells: behind each line 180 characters, each in a colour of its own, and no two
+lines with the same: a row of a wrapped line that looks like any other could be
+taken for the place where a recording ends, and then rows are recorded twice.
 frames: each write wipes screen and history and draws its lines in place,
 without a line feed; at rest the same small frame stands there.
 
 The copy is written before the terminal gets the same lines, so that it is
-whole even when the terminal is slow or lost.
+whole even when the terminal is slow or lost. COPY.times says when: the number of
+the first line of each write, and the milliseconds since 1970 just before it.
 """
 import argparse
 import os
+import random
 import signal
 import sys
 import time
@@ -31,8 +35,11 @@ def drawn(style, text, first):
         return b"".join(b"\x1b[32m\x1b[39m" * 100 + line + b"\n" for line in lines)
     if style == "frames":
         return WIPE + b"".join(b"\x1b[%d;1H" % row + line for row, line in enumerate(lines, 1))
-    cells = [b"".join(b"\x1b[38;2;%d;%d;%dm%c" % (n % 256, n >> 8 & 255, c, 97 + c % 26) for c in range(180))
-             for n in range(first, first + len(lines))]
+    cells = []
+    for n in range(first, first + len(lines)):
+        letters = random.Random(n).choices(range(97, 123), k=180)
+        cells.append(b"".join(b"\x1b[38;2;%d;%d;%dm%c" % (n % 256, n >> 8 & 255, c, letter)
+                              for c, letter in enumerate(letters)))
     return b"".join(line + row + b"\x1b[0m\n" for line, row in zip(lines, cells))
 
 
@@ -60,6 +67,7 @@ def main():
     while options.go and not os.path.exists(options.go):
         time.sleep(0.005)
     copy = os.open(options.copy, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    times = os.open(options.copy + ".times", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     letters = "abcdefghijklmnopqrstuvwxyz" * 20
     due = time.monotonic()
     for first in range(1, options.count + 1, options.lines):
@@ -68,6 +76,7 @@ def main():
             f"L{n:09d} {letters[n % 26:n % 26 + options.width - 12]}\n" for n in range(first, last)
         ).encode()
         os.write(copy, text)
+        os.write(times, b"%d %d\n" % (first, time.time() * 1000))
         view = memoryview(drawn(options.style, text, first))
         while view:
             view = view[os.write(1, view):]

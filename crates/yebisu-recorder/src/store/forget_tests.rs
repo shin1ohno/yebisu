@@ -259,8 +259,8 @@ fn text_that_comes_too_late_is_not_stored() {
     let (store, _) = three(&bench);
     ok(store.forget(uid(2)));
     let covers = [1, 2].map(|of| Cover {
-        uid: uid(of),
         segments: Some((0, 0)),
+        ..Cover::new(uid(of))
     });
     let late = store
         .texts()

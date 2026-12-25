@@ -16,9 +16,7 @@ fn taken(tap: &mut Tap<Watch>) -> Vec<String> {
 }
 
 fn settled(tap: &mut Tap<Watch>) -> Vec<String> {
-    let mut watch = std::mem::take(tap.observer_mut());
-    watch.settle(tap.grid(), 0);
-    *tap.observer_mut() = watch;
+    tap.show(|watch, grid, marks| watch.settle(Screen { grid, marks }, 0));
     taken(tap)
 }
 
@@ -75,17 +73,20 @@ fn a_lost_row_takes_its_neighbours_along() {
 #[test]
 fn the_cursor_is_found_in_the_text() {
     let mut tap = tap(10, 3);
-    let place = |tap: &Tap<Watch>| {
-        let (page, rows) = tap.observer().picture(tap.grid(), 0)?;
-        cursor_in(&page, &rows, tap.grid())
+    let place = |tap: &mut Tap<Watch>| {
+        tap.show(|watch, grid, marks| {
+            let screen = Screen { grid, marks };
+            let rows = watch.waiting_rows(screen, 0)?;
+            cursor_in(&watch.picture(rows.clone(), screen), &rows, grid)
+        })
     };
     tap.feed("a\r\n日本x".as_bytes());
-    assert_eq!(place(&tap), Some("a日本x".len()));
+    assert_eq!(place(&mut tap), Some("a日本x".len()));
     tap.feed(b"\x1b[3D");
-    assert_eq!(place(&tap), Some("a日".len()));
+    assert_eq!(place(&mut tap), Some("a日".len()));
     // Between the halves of a character it is nowhere.
     tap.feed(b"\x1b[1D");
-    assert_eq!(place(&tap), None);
+    assert_eq!(place(&mut tap), None);
     tap.feed(b"\r0123456789");
-    assert_eq!(place(&tap), Some(11));
+    assert_eq!(place(&mut tap), Some(11));
 }

@@ -36,6 +36,8 @@ pub(crate) enum Item {
         at: Moment,
         address: String,
         opening: Opening,
+        /// No later than when it was asked for.
+        asked: Moment,
         result: Result<Box<Attached>, Refusal>,
     },
     Read {
@@ -67,6 +69,12 @@ pub(crate) enum Item {
         at: Moment,
         channel: Channel,
     },
+    /// Of each of these streams everything has been read that the core had passed
+    /// on before the moment.
+    Heard {
+        at: Moment,
+        streams: Vec<(Channel, Moment)>,
+    },
     /// The reader itself was held up since `from`, and output has piled up: what
     /// comes now may have been printed at any time since.
     Away {
@@ -95,6 +103,7 @@ impl Item {
             | Self::Size { at, .. }
             | Self::Closed { at, .. }
             | Self::Dropped { at, .. }
+            | Self::Heard { at, .. }
             | Self::Clock { at, .. }
             | Self::Down { at } => Some(*at),
             Self::Away { .. } => None,

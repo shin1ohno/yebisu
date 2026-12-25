@@ -2,18 +2,19 @@
 //! writes them or not.
 
 use super::{
-    Listing, Meta, aside, disk,
+    Listing, Meta, aside, disk, heard,
     live::{self, Content},
     meta,
     root::Root,
     tape::load,
-    text::TextFile,
+    text::{self, TextFile, TextInfo},
 };
 use crate::{
     Error, Result,
     journal::{self, Line},
 };
 use std::{
+    collections::HashMap,
     fs::{self, File, Metadata},
     io::ErrorKind,
     os::unix::fs::MetadataExt,
@@ -22,6 +23,7 @@ use std::{
 use yebisu_recall::{
     model::{HostId, Moment, TerminalUid},
     sealed::{Key, Opened},
+    segment::Segment,
     sync::FileName,
 };
 
@@ -81,6 +83,16 @@ impl Recorded {
     /// A closed segment as it was built.
     pub fn segment(&self, index: u32) -> Result<Vec<u8>> {
         meta::read_segment(&self.folder, &self.key, self.uid, index)
+    }
+
+    /// The same, unpacked and checked.
+    pub fn decoded(&self, index: u32) -> Result<Segment> {
+        Ok(Segment::decode(&self.segment(index)?)?)
+    }
+
+    /// The numbers of the closed segments there are by now.
+    pub fn segments_now(&self) -> Result<Vec<u32>> {
+        meta::segments(&self.folder).map_err(Error::io("a terminal's folder"))
     }
 
     /// What is recorded after the closed segments, as a segment of its own, and
@@ -225,6 +237,14 @@ impl Reader {
     /// A terminal whose record does not read can still be forgotten.
     fn find_damaged(&self, text: &str, mut found: Vec<TerminalUid>) -> Result<TerminalUid> {
         found.extend(aside::all(&self.root)?.iter().map(|aside| aside.uid));
+        // Of some only the text is left, and session records are nothing else.
+        let texts = self.texts()?;
+        found.extend(
+            texts
+                .iter()
+                .flat_map(|info| &info.covers)
+                .map(|cover| cover.uid),
+        );
         found.retain(|uid| text.len() >= 4 && uid.to_string().starts_with(text));
         found.sort_unstable();
         found.dedup();
@@ -318,10 +338,29 @@ impl Reader {
         Ok(count)
     }
 
+    /// The heads of all index files that read, the oldest first.
+    pub fn texts(&self) -> Result<Vec<TextInfo>> {
+        text::list(&self.root)
+    }
+
+    /// Opens an index file.
+    pub fn text(&self, id: u64) -> Result<TextFile> {
+        TextFile::open(&self.root, id)
+    }
+
     /// Bytes of what was put aside because it did not read.
     pub fn aside_bytes(&self) -> u64 {
         let asides = aside::all(&self.root).unwrap_or_default();
         asides.iter().map(aside::Aside::size).sum()
+    }
+
+    /// Until when each terminal was certainly heard: all it showed before is
+    /// recorded or declared. After that nothing is known yet, whether the recorder
+    /// still runs or not. Terminals that ended are not in it, nor any of which
+    /// nothing was proven so far. The file is at most ten seconds old while a
+    /// recorder runs.
+    pub fn heard(&self) -> HashMap<TerminalUid, Moment> {
+        heard::moments(&self.root.file(heard::NAME))
     }
 
     /// When the recorder last said that it lives.

@@ -122,6 +122,7 @@ impl Pane {
             from,
             to: when.at,
             cleared: !gone || when.ordinary,
+            said: false,
         };
         Ok(Found {
             aside: Some(aside),
@@ -268,7 +269,7 @@ impl Pane {
         } else if !same {
             // Of the time between them, the other screen is recorded.
             Found {
-                gap: Some(aside.gap()),
+                gap: aside.unsaid(),
                 ..found.lost_since(shown.at)
             }
         } else if shown.ran || when.reads > 1 {
@@ -334,6 +335,8 @@ impl Pane {
                 from: before.since,
                 to: when.at,
                 cleared: false,
+                // It is in the gap of the interruption.
+                said: true,
             });
             let place = match met {
                 Met::Perhaps { place, .. } => place,

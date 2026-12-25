@@ -25,6 +25,7 @@ struct Shelf {
     events: Arc<Mutex<Vec<(Moment, Event)>>>,
     known: Option<Known>,
     ended: Arc<Mutex<u32>>,
+    heard: Arc<Mutex<Vec<u64>>>,
 }
 
 impl Sink for Shelf {
@@ -38,6 +39,10 @@ impl Sink for Shelf {
         let mut events = self.events.lock().unwrap_or_else(PoisonError::into_inner);
         events.push((at, event));
         Ok(())
+    }
+    fn heard(&mut self, _: TerminalUid, until: Moment) {
+        let mut heard = self.heard.lock().unwrap_or_else(PoisonError::into_inner);
+        heard.push(until.0);
     }
     fn ended(&mut self, _: TerminalUid) -> Result<()> {
         *self.ended.lock().unwrap_or_else(PoisonError::into_inner) += 1;
@@ -180,6 +185,7 @@ impl Play {
         }));
         self.worker.work(Item::Attached {
             at: Moment(at),
+            asked: Moment(at),
             address: "t1".to_owned(),
             opening,
             result,
@@ -187,15 +193,35 @@ impl Play {
         self.data(at, self.channel, paint);
     }
 
+    /// Output, and the proof that there was no more of it by then.
     fn data(&mut self, at: u64, number: u32, bytes: &[u8]) {
+        self.more(at, number, bytes);
+        self.prove(at, number);
+        self.prove(at, number);
+    }
+
+    /// Output of which nobody knows whether it was all.
+    fn more(&mut self, at: u64, number: u32, bytes: &[u8]) {
         self.worker.work(Item::Data {
             at: Moment(at),
-            channel: Channel {
-                generation: self.worker.generation,
-                number,
-            },
+            channel: self.on(number),
             bytes: bytes.to_vec(),
         });
+    }
+
+    /// Everything on the stream up to a moment was read.
+    fn prove(&mut self, at: u64, number: u32) {
+        self.worker.work(Item::Heard {
+            at: Moment(at),
+            streams: vec![(self.on(number), Moment(at))],
+        });
+    }
+
+    fn on(&self, number: u32) -> Channel {
+        Channel {
+            generation: self.worker.generation,
+            number,
+        }
     }
 
     fn close(&mut self, at: u64, end: End) {
@@ -370,7 +396,7 @@ fn a_last_screen_that_differs_is_a_gap_and_a_new_drawing() {
             differed: 3
         }
     );
-    assert_eq!(events[2], gap(GapCause::Unexplained, 1001, 1500, None));
+    assert_eq!(events[2], gap(GapCause::Unexplained, 995, 1500, None));
     assert!(matches!(&events[3], Event::Paint { bytes, .. } if bytes.ends_with(b"something else")));
 }
 
@@ -438,7 +464,7 @@ fn a_full_screen_program_leaves_no_proof() {
     let screen = format!("\x1b[?1049h{}", lines(0..50));
     play.attach(1401, Opening::First, &paint("", &screen));
     let events = play.events();
-    assert_eq!(events[1], gap(GapCause::CoreRestarted, 1300, 1401, None));
+    assert_eq!(events[1], gap(GapCause::CoreRestarted, 1100, 1401, None));
 }
 
 #[test]
@@ -521,7 +547,7 @@ fn a_terminal_that_is_gone_after_an_interruption_ends_with_a_gap() {
     // The other core's one is recorded once it was drawn.
     play.attach(1401, Opening::First, &paint("", "of another"));
     let events = play.events();
-    assert_eq!(events[1], gap(GapCause::LinkLost, 1300, 1400, None));
+    assert_eq!(events[1], gap(GapCause::LinkLost, 1100, 1400, None));
     assert!(matches!(&events[3], Event::Ended { reason, .. } if reason == "removed"));
     // The same address on the other core is another terminal.
     assert!(matches!(&events[4], Event::Record(record) if record.core == "another core"));
@@ -569,7 +595,7 @@ fn a_screen_that_differs_is_an_unexplained_gap() {
         matches!(events[1], Event::Compared { differed: 10, .. }),
         "another count"
     );
-    assert_eq!(events[2], gap(GapCause::Unexplained, 1001, 5000, None));
+    assert_eq!(events[2], gap(GapCause::Unexplained, 995, 5000, None));
     assert!(matches!(
         events[3],
         Event::Paint {
@@ -608,6 +634,7 @@ fn resized(play: &mut Play, mode: &str, theirs: &str) -> Vec<Event> {
     }));
     play.worker.work(Item::Attached {
         at: Moment(1300),
+        asked: Moment(1300),
         address: "t1".to_owned(),
         opening: Opening::Check,
         result,
@@ -679,6 +706,7 @@ fn what_a_full_disk_refused_is_declared_and_said_again() {
     (listed.cols, listed.rows, listed.title) = (100, 30, "meanwhile".to_owned());
     play.worker.work(Item::Attached {
         at: Moment(1300),
+        asked: Moment(1300),
         address: "t1".to_owned(),
         opening: Opening::Again,
         result: Ok(Box::new(Attached {
@@ -714,7 +742,7 @@ fn an_interruption_that_is_open_at_the_end_is_declared() {
     worker.run();
     let events = shelf.events.lock().unwrap_or_else(PoisonError::into_inner);
     let (_, last) = &events[events.len() - 1];
-    assert_eq!(*last, gap(GapCause::LinkLost, 1300, 5000, None));
+    assert_eq!(*last, gap(GapCause::LinkLost, 1100, 5000, None));
 }
 
 #[test]
@@ -724,6 +752,7 @@ fn a_terminal_that_nobody_saw_is_declared() {
     let refused = |kind: &str| Refusal(kind.to_owned());
     play.worker.work(Item::Attached {
         at: Moment(1001),
+        asked: Moment(1001),
         address: "t1".to_owned(),
         opening: Opening::First,
         result: Err(refused("not_found")),
@@ -784,5 +813,7 @@ fn a_kept_terminal_that_got_a_new_program_unseen_goes_on() {
 
 #[path = "aside_tests.rs"]
 mod aside;
+#[path = "heard_tests.rs"]
+mod heard;
 #[path = "losses_tests.rs"]
 mod losses;

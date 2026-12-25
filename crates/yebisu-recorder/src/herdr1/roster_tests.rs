@@ -27,6 +27,8 @@ struct Store {
     order: Vec<TerminalUid>,
     known: BTreeMap<TerminalUid, Known>,
     ended: Vec<TerminalUid>,
+    /// Until when, and how many events there were.
+    heard: Vec<(TerminalUid, Moment, usize)>,
     refuse: usize,
     /// How often it was asked what it knows.
     asked: usize,
@@ -57,6 +59,11 @@ impl Sink for Memory {
         }
         store.events.entry(uid).or_default().push(event);
         Ok(())
+    }
+    fn heard(&mut self, uid: TerminalUid, until: Moment) {
+        let mut store = self.lock();
+        let events = store.events.get(&uid).map_or(0, Vec::len);
+        store.heard.push((uid, until, events));
     }
     fn ended(&mut self, uid: TerminalUid) -> crate::Result<()> {
         self.lock().ended.push(uid);
@@ -331,6 +338,57 @@ fn a_known_recording_goes_on() {
         causes(&bench.events(0)),
         [(GapCause::RecorderDown, Some(0))]
     );
+}
+
+/// A look says that everything before it is recorded, also one that finds nothing
+/// new, but not one whose events the sink refused.
+#[test]
+fn the_sink_hears_until_when_a_pane_was_read() {
+    let mut bench = Bench::new(vec![pane()]);
+    bench.round();
+    let mut begun = bench.wall.load(Ordering::Relaxed);
+    for look in 0..3 {
+        begun = bench.wall.fetch_add(60_000, Ordering::Relaxed) + 60_000;
+        if look == 1 {
+            bench.fake.world().pane().print("one more");
+        }
+        bench.round();
+        let heard = bench.memory.lock().heard.last().map(|heard| heard.1);
+        let late = (begun - 1_000).abs_diff(heard.unwrap_or_default().0);
+        assert!(late < 100, "{look}: {heard:?} is not {begun}");
+    }
+    bench.wall.fetch_add(60_000, Ordering::Relaxed);
+    bench.fake.world().pane().print("refused");
+    bench.memory.lock().refuse = 1;
+    bench.round();
+    let heard = bench.memory.lock().heard.last().map(|heard| heard.1);
+    assert!(heard.is_some_and(|heard| heard.0 < begun), "{heard:?}");
+}
+
+#[test]
+fn a_known_recording_goes_on_where_it_was_heard_last() {
+    let from = |last: u64, at: u64| {
+        let mut bench = Bench::new(vec![pane()]);
+        let uid = TerminalUid::new(HostId([1; 16]), "herdr1:default", ID, Moment(MADE));
+        let mut known = Known {
+            at: Moment(MADE + at),
+            tail: vec!["something else".to_owned()],
+            ..Known::default()
+        };
+        known.last.at = Moment(MADE + last);
+        bench.memory.lock().known.insert(uid, known);
+        bench.round();
+        let events = bench.events(0);
+        let gap = events.iter().find_map(|event| match event {
+            Event::Gap(gap) => Some(gap.from.0 - MADE),
+            _ => None,
+        });
+        gap.unwrap_or_else(|| panic!("no gap in {events:?}"))
+    };
+    assert_eq!(from(10_000, 50_000), 50_000);
+    // Its last event was written some time after the look that found it.
+    assert_eq!(from(10_000, 9_000), 6_000);
+    assert_eq!(from(10_000, 3_000), 3_000);
 }
 
 #[test]

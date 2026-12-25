@@ -165,9 +165,22 @@ pub(super) fn is_uuid(value: &str) -> bool {
         })
 }
 
+const TOKEN: [bool; 256] = {
+    let mut token = [false; 256];
+    let mut at = 0;
+    while at < 256 {
+        let byte = at as u8;
+        token[at] =
+            byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'/' | b'=' | b'_' | b'.' | b'-');
+        at += 1;
+    }
+    token
+};
+
 /// A character of base64, of its URL form, or of a token.
+#[inline]
 pub(super) fn is_token_byte(byte: u8) -> bool {
-    byte.is_ascii_alphanumeric() || b"+/=_.-".contains(&byte)
+    TOKEN[usize::from(byte)]
 }
 
 /// Bytes that `text` is base64 of, in either alphabet; `None` if it is not.

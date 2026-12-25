@@ -6,6 +6,15 @@ fn output(text: &[u8]) -> Event {
     Event::Output(text.to_vec())
 }
 
+/// Takes an event in that the masker has read.
+fn push(held: &mut Held, at: Moment, event: Event) -> u64 {
+    let start = held.push(at, event);
+    if held.unread().is_some() {
+        held.read_next();
+    }
+    start
+}
+
 fn all(held: &mut Held) -> Vec<u8> {
     let mut out = Vec::new();
     while let Some((_, event)) = held.pop() {
@@ -20,7 +29,7 @@ fn all(held: &mut Held) -> Vec<u8> {
 fn covers_keep_length_and_width() {
     let text = "aéパ👩·e\u{301}\u{200b}\u{e0100}█z";
     let mut held = Held::default();
-    held.push(Moment(1), output(text.as_bytes()));
+    push(&mut held, Moment(1), output(text.as_bytes()));
     assert!(held.shows(0, "aé"));
     // Marks are not in the text of a cell, but they go with it.
     assert!(held.cover(0, "aéパ👩·e█"));
@@ -38,9 +47,9 @@ fn a_character_cut_between_events_is_covered_whole() {
     let bytes = "xパy".as_bytes();
     for cut in 1..bytes.len() {
         let mut held = Held::default();
-        held.push(Moment(1), output(&bytes[..cut]));
-        held.push(Moment(2), Event::Turn(1));
-        held.push(Moment(3), output(&bytes[cut..]));
+        push(&mut held, Moment(1), output(&bytes[..cut]));
+        push(&mut held, Moment(2), Event::Turn(1));
+        push(&mut held, Moment(3), output(&bytes[cut..]));
         assert!(held.cover(1, "パ"));
         assert_eq!(all(&mut held), "x＊y".as_bytes(), "cut at {cut}");
     }
@@ -49,8 +58,8 @@ fn a_character_cut_between_events_is_covered_whole() {
 #[test]
 fn what_is_released_stays_and_the_rest_is_covered() {
     let mut held = Held::default();
-    held.push(Moment(1), output(b"key: ab"));
-    held.push(Moment(2), output("cパd".as_bytes()));
+    push(&mut held, Moment(1), output(b"key: ab"));
+    push(&mut held, Moment(2), output("cパd".as_bytes()));
     assert_eq!(held.front(), Some((Moment(1), 7)));
     assert!(held.pop().is_some());
     assert_eq!(held.start(), 7);
@@ -63,7 +72,7 @@ fn what_is_released_stays_and_the_rest_is_covered() {
 #[test]
 fn broken_bytes_are_covered_as_they_show() {
     let mut held = Held::default();
-    held.push(Moment(1), output(b"a\xffb\xe3\x83c\xf0"));
+    push(&mut held, Moment(1), output(b"a\xffb\xe3\x83c\xf0"));
     assert!(held.cover(0, "a\u{fffd}b\u{fffd}c\u{fffd}"));
     assert_eq!(all(&mut held), "***·**".as_bytes());
 }
@@ -71,8 +80,9 @@ fn broken_bytes_are_covered_as_they_show() {
 #[test]
 fn a_row_of_a_code_loses_its_lengths_and_colours() {
     let mut held = Held::default();
-    held.push(Moment(1), output(b"go\r\n\x1b[40m  \x1b[4"));
-    held.push(
+    push(&mut held, Moment(1), output(b"go\r\n\x1b[40m  \x1b[4"));
+    push(
+        &mut held,
         Moment(2),
         output("7m█\x1b[3X\x1b[3C \x1b[0m\r\nend".as_bytes()),
     );
@@ -92,7 +102,7 @@ fn words_of_facts_have_bytes_of_their_own() {
         Event::Title("run abc".to_owned()),
         b"run abc\n".to_vec(),
     );
-    held.push(Moment(2), output(b"abc"));
+    push(&mut held, Moment(2), output(b"abc"));
     assert!(held.cover(start + 4, "abc"));
     assert_eq!(
         held.pop(),
@@ -107,7 +117,7 @@ fn every_fact_finds_its_own_words() {
     let mut held = Held::default();
     let mut starts = Vec::new();
     for at in 0..9 {
-        held.push(Moment(at), output(b"x"));
+        push(&mut held, Moment(at), output(b"x"));
         let words = format!("fact {at}\n");
         let event = Event::Title(format!("fact {at}"));
         starts.push(held.push_words(Moment(at), event, words.into_bytes()));
@@ -128,4 +138,18 @@ fn every_fact_finds_its_own_words() {
     assert_eq!(titles[0], "fact *");
     assert_eq!(titles[1], "fact 4");
     assert_eq!(titles[5], "******");
+}
+
+#[test]
+fn what_was_not_read_yet_stays_as_it_is() {
+    let mut held = Held::default();
+    held.push(Moment(1), output(b"abc"));
+    held.push(Moment(2), output("\u{301}def".as_bytes()));
+    assert_eq!((held.unread(), held.unread_bytes()), (Some(0), 8));
+    held.read_next();
+    // The mark sits on the last letter, but nobody has seen it.
+    assert!(held.cover(0, "abcdef"));
+    held.read_next();
+    assert_eq!((held.unread(), held.unread_bytes()), (None, 0));
+    assert_eq!(all(&mut held), "***\u{301}def".as_bytes());
 }

@@ -358,6 +358,28 @@ pub(super) fn typed() -> impl Iterator<Item = &'static str> {
         .copied()
 }
 
+/// Each of the patterns above needs one of these, or letters of another script.
+pub(super) const TYPED_WORDS: &[&str] = &[
+    // keep-sorted start
+    "auth",
+    "contrase",
+    "cookie",
+    "credential",
+    "dsn",
+    "kennwort",
+    "key",
+    "otp",
+    "pass",
+    "pat",
+    "pin",
+    "private",
+    "pw",
+    "secret",
+    "senha",
+    "token",
+    // keep-sorted end
+];
+
 /// Whether an unfinished value counts something instead: `tokens: 12.5k`.
 pub(super) fn is_count(value: &str) -> bool {
     value

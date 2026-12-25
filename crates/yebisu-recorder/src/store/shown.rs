@@ -3,6 +3,8 @@
 //!
 //! An emulator with its history takes more than a megabyte. Most terminals of a
 //! night are quiet, so theirs is replaced by the drawing that makes it again.
+//! Nobody asks what is shown for minutes on end, so output waits here until it is
+//! worth waking the emulator: drawing much at once costs half as much.
 
 use alacritty_terminal::{grid::Dimensions, index::Line};
 use yebisu_recall::{
@@ -11,13 +13,20 @@ use yebisu_recall::{
     tap::{Nothing, Tap, row_text},
 };
 
+/// What waits to be drawn, at most, with [`EACH`] for every event.
+const WAITING: usize = 64 << 10;
+const EACH: usize = 64;
+
 pub(super) struct Shown {
     /// The emulator, unless it rests.
     screen: Option<Box<TimedScreen>>,
     /// Its size and the drawing that makes it again while it does.
     resting: (u16, u16, Vec<u8>),
-    /// When it was last fed, by the steady clock.
-    pub fed: Moment,
+    /// Output that came since and is not drawn yet, and what it takes.
+    waiting: Vec<(Moment, Event)>,
+    weight: usize,
+    /// When the emulator last had something to do, by the steady clock.
+    pub drawn: Moment,
 }
 
 impl Shown {
@@ -25,7 +34,9 @@ impl Shown {
         Self {
             screen: Some(Box::new(TimedScreen::new(cols, rows))),
             resting: (cols, rows, Vec::new()),
-            fed: Moment(0),
+            waiting: Vec::new(),
+            weight: 0,
+            drawn: Moment(0),
         }
     }
 
@@ -35,7 +46,7 @@ impl Shown {
 
     /// Gives the emulator back until something is drawn again.
     pub fn rest(&mut self) {
-        if !self.is_settled() {
+        if !self.is_awake() || !self.is_settled() {
             return;
         }
         if let Some(mut screen) = self.screen.take() {
@@ -54,6 +65,15 @@ impl Shown {
         })
     }
 
+    /// Draws what waits.
+    fn catch_up(&mut self) {
+        let waiting = std::mem::take(&mut self.waiting);
+        self.weight = 0;
+        for (at, event) in &waiting {
+            self.wake(*at).apply(*at, event);
+        }
+    }
+
     /// The screen at the end of `entries`, which start as a segment does.
     pub fn after(entries: &[Entry]) -> Self {
         let mut shown = Self::new(80, 24);
@@ -68,16 +88,32 @@ impl Shown {
         shown
     }
 
-    pub fn feed(&mut self, at: Moment, event: &Event) {
-        // Most other events draw nothing.
-        if self.is_awake()
-            || matches!(
-                event,
-                Event::Output(_) | Event::Paint { .. } | Event::Size { .. }
-            )
-        {
-            self.wake(at).apply(at, event);
+    /// Takes an event that is recorded. The answer is whether the emulator had
+    /// something to do.
+    pub fn feed(&mut self, at: Moment, event: &Event) -> bool {
+        match event {
+            Event::Output(bytes) => {
+                self.weight += bytes.len() + EACH;
+                self.waiting.push((at, event.clone()));
+                if self.weight < WAITING {
+                    return false;
+                }
+                self.catch_up();
+            }
+            Event::Paint { .. } | Event::Size { .. } => {
+                self.catch_up();
+                self.wake(at).apply(at, event);
+            }
+            // The others draw nothing, but an update can end with the time.
+            _ => {
+                if self.is_awake() || !self.waiting.is_empty() {
+                    self.weight += EACH;
+                    self.waiting.push((at, Event::Paused));
+                }
+                return false;
+            }
         }
+        true
     }
 
     pub fn size(&self) -> (u16, u16) {
@@ -89,12 +125,14 @@ impl Shown {
 
     /// Whether no synchronized update is under way: a drawing made during one
     /// makes a player wait for its end anew.
-    pub fn is_settled(&self) -> bool {
+    pub fn is_settled(&mut self) -> bool {
+        self.catch_up();
         let screen = self.screen.as_ref();
         screen.is_none_or(|screen| screen.due().is_none())
     }
 
     fn drawing(&mut self) -> Vec<u8> {
+        self.catch_up();
         match &mut self.screen {
             Some(screen) => screen.keyframe(),
             None => self.resting.2.clone(),

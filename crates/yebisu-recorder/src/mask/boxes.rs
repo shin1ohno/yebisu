@@ -12,6 +12,14 @@ use unicode_width::UnicodeWidthChar;
 /// Columns next to each other in which values are put together.
 const MAX_LANES: usize = 64;
 
+/// Columns that a character takes; most are ASCII.
+fn width_of(character: char) -> usize {
+    match character {
+        ' '..='~' => 1,
+        _ => character.width().unwrap_or(0),
+    }
+}
+
 /// Text between two frames, or a frame and the edge of the screen.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Piece {
@@ -46,11 +54,18 @@ fn frames_near(page: &Page, row: usize) -> Vec<usize> {
             if corner || is_frame(character) {
                 columns.push(column);
             }
-            column += character.width().unwrap_or(0);
+            column += width_of(character);
         }
     }
     columns.sort_unstable();
     columns
+}
+
+/// The ASCII at the start of `text` up to a bar: a column for each byte.
+fn plain(text: &str) -> &str {
+    let is_plain = |byte: &u8| matches!(byte, b' '..=b'~') && *byte != b'|';
+    let end = text.bytes().position(|byte| !is_plain(&byte));
+    &text[..end.unwrap_or(text.len())]
 }
 
 /// The pieces of one row, left to right.
@@ -85,9 +100,34 @@ pub(super) fn pieces(page: &Page, row: usize, out: &mut Vec<Piece>) {
     };
     let (mut lane, mut outer, mut column) = (0, 0, 0);
     let mut open: Option<Piece> = None;
-    for (at, character) in text.char_indices() {
-        let at = place.start + at;
-        let width = character.width().unwrap_or(0);
+    let mut from = 0;
+    while let Some(character) = text[from..].chars().next() {
+        let at = place.start + from;
+        let plain = plain(&text[from..]);
+        if !plain.is_empty() {
+            let shown = plain.trim_start_matches(' ');
+            let blanks = plain.len() - shown.len();
+            let shown = shown.trim_end_matches(' ').len();
+            if shown > 0 {
+                let piece = open.get_or_insert_with(|| Piece {
+                    row,
+                    text: at + blanks..at,
+                    lane,
+                    outer,
+                    first: lane == outer,
+                    last: true,
+                    end: 0,
+                    frame: None,
+                });
+                piece.text.end = at + blanks + shown;
+                piece.end = column + blanks + shown;
+            }
+            column += plain.len();
+            from += plain.len();
+            continue;
+        }
+        from += character.len_utf8();
+        let width = width_of(character);
         let drawn = is_drawn_frame(character);
         if drawn || (character == '|' && bars.binary_search(&column).is_ok()) {
             if let Some(mut piece) = open.take() {
@@ -125,6 +165,28 @@ pub(super) fn pieces(page: &Page, row: usize, out: &mut Vec<Piece>) {
     out.extend(open);
 }
 
+/// The one piece of a row without any frame, for whoever does not ask where it
+/// ends. `None` if the row is blank or has frames.
+fn unframed(page: &Page, row: usize) -> Option<Piece> {
+    let place = page.rows.get(row)?;
+    let text = &page.text[place.range()];
+    let shown = text.trim_start();
+    if shown.is_empty() || (place.framed && text.contains(is_frame)) {
+        return None;
+    }
+    let start = place.start + text.len() - shown.len();
+    Some(Piece {
+        row,
+        text: start..start + shown.trim_end().len(),
+        lane: 0,
+        outer: 0,
+        first: true,
+        last: true,
+        end: 0,
+        frame: None,
+    })
+}
+
 /// A piece of a row as a person sees it: what frames or wide gaps separate.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Cell {
@@ -141,18 +203,31 @@ pub(super) struct Cell {
 pub(super) fn cells(text: &str) -> Vec<Cell> {
     let mut cells: Vec<Cell> = Vec::new();
     let (mut column, mut blanks) = (0, 2);
-    for (at, character) in text.char_indices() {
-        let width = if character.is_ascii() {
-            1
-        } else {
-            character.width().unwrap_or(0)
-        };
+    let mut from = 0;
+    while let Some(character) = text[from..].chars().next() {
+        let at = from;
+        if character == ' ' {
+            // Wide gaps are what makes a table.
+            let gap = text.as_bytes()[from..].iter();
+            let gap = gap.take_while(|byte| **byte == b' ').count();
+            blanks += gap;
+            column += gap;
+            from += gap;
+            continue;
+        }
+        // A word of ASCII in one go.
+        let word = text.as_bytes()[from..].iter();
+        let word = word.take_while(|byte| matches!(byte, b'!'..=b'~') && **byte != b'|');
+        let word = word.count();
+        let length = word.max(character.len_utf8());
+        let width = if word > 0 { word } else { width_of(character) };
+        from += length;
         if is_frame(character) {
             blanks = 2;
         } else if character.is_whitespace() {
             blanks += width;
         } else {
-            let end = at + character.len_utf8();
+            let end = at + length;
             match cells.last_mut() {
                 Some(cell) if blanks < 2 => {
                     cell.bytes.end = end;
@@ -181,9 +256,18 @@ pub(super) fn cells(text: &str) -> Vec<Cell> {
 /// two of `rows` that follow each other, both are cut there.
 pub(super) fn columns(page: &Page, rows: Range<usize>) -> Vec<Piece> {
     let mut out: Vec<Piece> = Vec::new();
+    // From one row above the first one to one below the last one.
+    let from = rows.start.saturating_sub(1);
+    let gaps = page.rows.iter().take(rows.end + 2).skip(from);
+    let gaps: Vec<bool> = gaps
+        .map(|row| page.text[row.range()].trim().contains("  "))
+        .collect();
+    if !gaps.windows(2).any(|pair| pair[0] && pair[1]) {
+        return out; // nothing to be parted from
+    }
     let has_gap = |row: usize| {
-        let text = page.rows.get(row).map_or("", |row| &page.text[row.range()]);
-        text.trim().contains("  ")
+        let gap = row.checked_sub(from).and_then(|at| gaps.get(at));
+        gap.copied().unwrap_or(false)
     };
     let cells_of = |row: usize| {
         let near = has_gap(row) && (has_gap(row + 1) || (row > 0 && has_gap(row - 1)));
@@ -302,7 +386,8 @@ impl Chain {
 
 /// Bytes a token can have, or a web address with a password in it.
 fn is_value_byte(byte: u8) -> bool {
-    shape::is_token_byte(byte) || b":@~%&?$!*#".contains(&byte)
+    let sign = |byte| matches!(byte, b':' | b'@' | b'~' | b'%' | b'&' | b'?' | b'$');
+    shape::is_token_byte(byte) || sign(byte) || matches!(byte, b'!' | b'*' | b'#')
 }
 
 /// The start of `text` that can be the rest of a value, or enough of it to see
@@ -333,42 +418,16 @@ struct Link {
     full: bool,
 }
 
-/// Pieces of neighbouring rows in the same lane that could be one value.
-pub(super) fn chains(page: &Page, pieces: &[Piece]) -> Vec<Chain> {
-    let edges = edges(pieces);
-    // Which piece goes on from which; few do.
-    let mut links: Vec<(usize, usize, Link)> = Vec::new();
-    let (mut above, mut at) = (0..0, 0);
-    while let Some(first) = pieces.get(at) {
-        let row = first.row;
-        let same = pieces[at..].iter().take_while(|piece| piece.row == row);
-        let now = at..at + same.count();
-        if above
-            .clone()
-            .next()
-            .is_some_and(|above| pieces[above].row + 1 == row)
-        {
-            for below in now.clone() {
-                let piece = &pieces[below];
-                let mut near = above.clone().filter(|above| {
-                    let above = &pieces[*above];
-                    // What stands behind a pipe goes on at the edge of the pane.
-                    let behind = piece.first && above.last && above.lane != above.outer;
-                    // Bars that do not stand below each other are pipes.
-                    let inside = above.last || above.frame == piece.frame;
-                    (above.lane == piece.lane && inside) || (behind && above.outer == piece.outer)
-                });
-                links.extend(near.find_map(|above| {
-                    let link = joins(page, &pieces[above], piece, edges[above])?;
-                    Some((above, below, link))
-                }));
-            }
-        }
-        at = now.end;
-        above = now;
+/// Pieces of neighbouring rows in the same lane that could be one value. `may`
+/// says of which rows a value could go on from the one above.
+pub(super) fn chains(page: &Page, pieces: &[Piece], may: impl Fn(usize) -> bool) -> Vec<Chain> {
+    // Most of the time none could, whatever the edges were.
+    if links(page, pieces, &may, |_| 0).is_empty() {
+        return Vec::new();
     }
+    let edges = edges(pieces);
     let mut chains: Vec<(usize, Chain)> = Vec::new();
-    for (above, below, link) in links {
+    for (above, below, link) in links(page, pieces, &may, |piece| edges[piece]) {
         // A chain ends at the row above or was finished before; the last ones
         // are the ones that can go on.
         let open = chains.iter_mut().rev().take(MAX_LANES);
@@ -385,6 +444,87 @@ pub(super) fn chains(page: &Page, pieces: &[Piece]) -> Vec<Chain> {
         }
     }
     chains.into_iter().map(|(_, chain)| chain).collect()
+}
+
+/// Which piece goes on from which, where `edge` is the last column of each.
+fn links(
+    page: &Page,
+    pieces: &[Piece],
+    may: impl Fn(usize) -> bool,
+    edge: impl Fn(usize) -> usize,
+) -> Vec<(usize, usize, Link)> {
+    let mut links: Vec<(usize, usize, Link)> = Vec::new();
+    let (mut above, mut at) = (0..0, 0);
+    while let Some(first) = pieces.get(at) {
+        let row = first.row;
+        let same = pieces[at..].iter().take_while(|piece| piece.row == row);
+        let now = at..at + same.count();
+        if above
+            .clone()
+            .next()
+            .is_some_and(|above| pieces[above].row + 1 == row)
+            && may(row)
+        {
+            for below in now.clone() {
+                let piece = &pieces[below];
+                let mut near = above.clone().filter(|above| {
+                    let above = &pieces[*above];
+                    // What stands behind a pipe goes on at the edge of the pane.
+                    let behind = piece.first && above.last && above.lane != above.outer;
+                    // Bars that do not stand below each other are pipes.
+                    let inside = above.last || above.frame == piece.frame;
+                    (above.lane == piece.lane && inside) || (behind && above.outer == piece.outer)
+                });
+                links.extend(near.find_map(|above| {
+                    let link = joins(page, &pieces[above], piece, edge(above))?;
+                    Some((above, below, link))
+                }));
+            }
+        }
+        at = now.end;
+        above = now;
+    }
+    links
+}
+
+/// Looks at rows that follow each other, one pair after another.
+#[derive(Default)]
+pub(super) struct Pairs {
+    /// The pieces of the last lower row, which is the next upper one.
+    row: Option<usize>,
+    above: Vec<Piece>,
+    below: Vec<Piece>,
+}
+
+impl Pairs {
+    /// Whether a value could go on from `row` to the next one if their column
+    /// ended wherever that helps. If not, no chain has both.
+    pub fn may_join(&mut self, page: &Page, row: usize) -> bool {
+        let is_blank = |row: usize| {
+            let place = page.rows.get(row);
+            place.is_none_or(|place| page.text[place.range()].trim_start().is_empty())
+        };
+        if is_blank(row) || is_blank(row + 1) {
+            return false;
+        }
+        if let (Some(above), Some(below)) = (unframed(page, row), unframed(page, row + 1)) {
+            return joins(page, &above, &below, 0).is_some();
+        }
+        if self.row != Some(row) {
+            self.above.clear();
+            pieces(page, row, &mut self.above);
+        }
+        self.below.clear();
+        pieces(page, row + 1, &mut self.below);
+        let mut above = self.above.iter();
+        let may = above.any(|above| {
+            let mut below = self.below.iter();
+            below.any(|below| joins(page, above, below, 0).is_some())
+        });
+        std::mem::swap(&mut self.above, &mut self.below);
+        self.row = Some(row + 1);
+        may
+    }
 }
 
 /// Signs that programs put around the rows of one text: a comment's `#`, the

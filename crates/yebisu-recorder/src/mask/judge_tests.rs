@@ -9,7 +9,13 @@ fn judged(rows: &[&str]) -> Vec<(&'static str, Vec<String>)> {
     for (at, row) in rows.iter().enumerate() {
         page.push_text(row, at as u64 * 1_000);
     }
-    let verdict = judge(&page, &rules, &Scanner::default(), &Before::default());
+    let verdict = judge(
+        &page,
+        &rules,
+        &Scanner::default(),
+        &Before::default(),
+        &mut Clean::default(),
+    );
     let texts = |find: &Find| {
         find.places
             .iter()
@@ -93,7 +99,15 @@ fn a_word_next_to_a_value_is_no_part_of_it() {
     let mut page = Page::default();
     page.push_text(&format!("│ {token} │"), 0);
     page.push_text("│ Compiling the rest        │", 1_000);
-    for find in judge(&page, &rules, &Scanner::default(), &Before::default()).finds {
+    for find in judge(
+        &page,
+        &rules,
+        &Scanner::default(),
+        &Before::default(),
+        &mut Clean::default(),
+    )
+    .finds
+    {
         assert!(
             find.lessons
                 .iter()

@@ -7,12 +7,13 @@ use super::{
     terminal::{Desk, Stream, Tracked},
 };
 use crate::core::{
+    hearing::allow,
     link::{Channel, Opening},
     paint::Piece,
     wire::{Attached, Refusal},
 };
 use std::time::{Duration, Instant};
-use yebisu_recall::model::{Event, Gap, GapCause, PaintReason};
+use yebisu_recall::model::{Event, Gap, GapCause, Moment, PaintReason};
 
 /// Output goes to both streams in one step, so after a silence both have the
 /// same, and also when this much output is the same on both. A comparison that
@@ -34,6 +35,8 @@ const OVERDUE: Duration = Duration::from_secs(30);
 
 pub(super) struct Second {
     since: Instant,
+    /// The core drew after this.
+    asked: Moment,
     stream: Option<Stream>,
     size: (u16, u16),
     /// The core's drawing and what came after it.
@@ -88,9 +91,11 @@ impl Tracked {
             self.paused = Some(Instant::now() + PAUSE);
             return;
         };
-        if core.attach(&self.address, 0, Opening::Check).is_ok() {
+        let opening = Opening::Check;
+        if core.attach(&self.address, 0, opening, desk.at).is_ok() {
             self.second = Some(Second {
                 since: Instant::now(),
+                asked: desk.at,
                 stream: None,
                 size: self.size,
                 paint: Vec::new(),
@@ -112,7 +117,8 @@ impl Tracked {
             (Some(second), Some(channel), Ok(attached))
                 if second.stream.is_none() && size(&attached) == second.size =>
             {
-                let stream = Stream::new(channel, attached.size_control, desk.at);
+                let asked = second.asked;
+                let stream = Stream::new(channel, attached.size_control, asked, desk.at);
                 second.stream = Some(stream);
             }
             // It came too late, or in the middle of a change of size.
@@ -236,13 +242,15 @@ impl Tracked {
             return;
         }
         let bytes = [&second.paint[..], &second.fresh].concat();
+        // What differs later came after the core drew this.
+        let drawn = allow(second.asked);
         self.drop_second(desk);
         desk.count(|c| &c.compared);
         let at = desk.at;
         if differed == 0 {
             self.put(desk, Event::Compared { rows, differed });
             self.touched = false;
-            self.verified = at;
+            self.verified = drawn;
             self.checked = Instant::now();
             return;
         }
@@ -267,7 +275,7 @@ impl Tracked {
             PaintReason::AttachedAgain
         };
         if self.put(desk, Event::Paint { reason, bytes }) {
-            self.redrawn(theirs, at);
+            self.redrawn(theirs, drawn);
         }
     }
 }

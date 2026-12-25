@@ -44,10 +44,10 @@ fn recorded(installed: &Installed, address: &str) -> (HashSet<String>, Vec<Gap>)
             match some(entry.event, "known event") {
                 Event::Output(bytes) => text.extend(bytes),
                 Event::Paint { bytes, .. } => {
-                    // A paint starts on a new screen.
+                    // A paint starts on a new screen. One that is long goes on in
+                    // the output behind it, in the middle of a line.
                     text.push(b'\n');
                     text.extend(bytes);
-                    text.push(b'\n');
                 }
                 Event::Gap(gap) if gap.lines != Some(0) => holes.push(gap),
                 _ => {}

@@ -141,11 +141,14 @@ pub(super) struct Aside {
     /// It was cleared. Only a program that draws it again, and was seen in
     /// the middle of that, brings it back.
     pub(super) cleared: bool,
+    /// The gap is in the recording.
+    pub(super) said: bool,
 }
 
 impl Aside {
-    pub(super) fn gap(&self) -> Gap {
-        gap(GapCause::FellBehind, self.from, self.to)
+    /// The time in which it went: lines may have come before that no look saw.
+    pub(super) fn unsaid(&self) -> Option<Gap> {
+        (!self.said).then(|| gap(GapCause::FellBehind, self.from, self.to))
     }
 
     /// Whether a screen shows nothing but a part of it: the program was seen
@@ -349,6 +352,29 @@ impl Pane {
         let stretch = self.now.stretch.as_ref().and_then(Stretch::unsaid);
         let sure = self.sure_until(at);
         stretch.map_or(sure, |from| sure.min(from))
+    }
+
+    /// Until when everything it showed is in the recording, or declared there.
+    pub fn heard(&self) -> Option<Moment> {
+        let until = self.unsaid_from(self.now.shown.as_ref()?.at);
+        let aside = self.now.aside.as_ref().and_then(Aside::unsaid);
+        Some(aside.map_or(until, |gap| until.min(gap.from)))
+    }
+
+    /// Whether lines were lost when a full-screen program began shows when it
+    /// ends. One that runs for long is not waited for: until then a crash would
+    /// put all of its time into a gap.
+    pub fn say_aside(&self, at: Moment) -> Option<Step> {
+        const LONG: u64 = 600_000;
+        let mut now = self.now.clone();
+        let aside = now.aside.as_mut()?;
+        let gap = aside.unsaid().filter(|gap| at.since(gap.to) >= LONG)?;
+        aside.said = true;
+        let end = NextEnd::Same;
+        Some(Step {
+            events: told([gap]),
+            next: Next { end, now },
+        })
     }
 
     /// The owner excludes the pane from here on. Nothing that is shown until
@@ -707,7 +733,7 @@ impl Pane {
         let mut now = self.now.clone();
         let cleared = now.aside.take_if(|aside| aside.cleared);
         let gaps = stretch::end(&mut now.stretch).into_iter();
-        let events = told(gaps.chain(cleared.map(|aside| aside.gap())));
+        let events = told(gaps.chain(cleared.and_then(|aside| aside.unsaid())));
         let end = NextEnd::Same;
         let next = Next { end, now };
         (!events.is_empty()).then_some(Step { events, next })
@@ -743,7 +769,7 @@ impl Pane {
 
     /// What waits, for more output or for a history to come back.
     fn settle(&mut self) -> Vec<Gap> {
-        let aside = self.now.aside.take().map(|aside| aside.gap());
+        let aside = self.now.aside.take().and_then(|aside| aside.unsaid());
         let gaps = stretch::end(&mut self.now.stretch).into_iter();
         gaps.chain(aside).collect()
     }

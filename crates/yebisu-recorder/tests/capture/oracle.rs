@@ -28,6 +28,65 @@ pub struct Verdict {
     pub late: usize,
     /// Lines recorded otherwise than printed.
     pub wrong: usize,
+    /// The numbers of those that are nowhere.
+    pub missing: Vec<usize>,
+}
+
+/// How well the gaps fit what was lost, by the program's own clock.
+#[derive(Debug, Default)]
+pub struct Fit {
+    /// Lost lines that were printed when no gap says so, and the most
+    /// milliseconds one lies outside of them all. The first must be 0.
+    pub untimely: usize,
+    pub off: u64,
+    /// For each open gap that cost lines, in milliseconds: how long before the
+    /// first one it begins, and how long after the last one it ends.
+    pub before: Vec<u64>,
+    pub after: Vec<u64>,
+    /// How wide those are that cost none. The one of a terminal that was attached
+    /// late is in none of these.
+    pub needless: Vec<u64>,
+}
+
+/// Holds the gaps against the moments at which the lost lines were printed.
+pub fn fit(tape: &Tape, print: &Print, verdict: &Verdict) -> Fit {
+    let times = ok(fs::read_to_string(print.copy.with_added_extension("times")));
+    let times: Vec<(usize, u64)> = times
+        .lines()
+        .filter_map(|line| {
+            let (first, at) = line.split_once(' ')?;
+            Some((first.parse().ok()?, at.parse().ok()?))
+        })
+        .collect();
+    let printed = |line: &usize| {
+        let write = times.partition_point(|(first, _)| first <= line);
+        times[write.saturating_sub(1)].1
+    };
+    let lost: Vec<u64> = verdict.missing.iter().map(printed).collect();
+    let gaps = tape.holes();
+    let mut fit = Fit::default();
+    for at in &lost {
+        let off = gaps.iter().map(|gap| {
+            let early = gap.from.0.saturating_sub(*at);
+            early.max(at.saturating_sub(gap.to.0))
+        });
+        let off = off.min().unwrap_or(u64::MAX);
+        fit.untimely += usize::from(off > 0);
+        fit.off = fit.off.max(off);
+    }
+    for gap in gaps.iter().filter(|gap| tape.late() != Some(**gap)) {
+        let inside = lost
+            .iter()
+            .filter(|at| (gap.from.0..=gap.to.0).contains(*at));
+        match (inside.clone().min(), inside.max()) {
+            (Some(first), Some(last)) => {
+                fit.before.push(first - gap.from.0);
+                fit.after.push(gap.to.0 - last);
+            }
+            _ => fit.needless.push(gap.to.since(gap.from)),
+        }
+    }
+    fit
 }
 
 impl fmt::Display for Verdict {
@@ -108,8 +167,11 @@ fn weigh(tape: &Tape, copy: &[u8]) -> Verdict {
         spoken = *is_paint && (spoken || open_gap.contains(&at));
         let mut found = numbered(run, &copy);
         verdict.wrong += found.wrong;
-        if let Some((number, bytes)) = std::mem::replace(&mut begun, found.begun) {
-            if !is_paint && run.starts_with(&copy[number - 1].trim_ascii_end()[bytes..]) {
+        // Another drawing takes the place of a line that was half drawn: it has the
+        // whole line, or that counts as lost.
+        let half = std::mem::replace(&mut begun, found.begun);
+        if let Some((number, bytes)) = half.filter(|_| !is_paint) {
+            if run.starts_with(&copy[number - 1].trim_ascii_end()[bytes..]) {
                 found.lines.insert(0, number);
             } else {
                 verdict.wrong += 1;
@@ -145,7 +207,8 @@ fn weigh(tape: &Tape, copy: &[u8]) -> Verdict {
     if last < copy.len() && !declared {
         verdict.undeclared += copy.len() - last;
     }
-    verdict.lost = seen[1..].iter().filter(|seen| !**seen).count();
+    verdict.missing = (1..seen.len()).filter(|line| !seen[*line]).collect();
+    verdict.lost = verdict.missing.len();
     verdict
 }
 
@@ -289,6 +352,15 @@ pub fn accuse() {
         let after = [rest, &lines(50..101)].concat().into_bytes();
         vec![output(1..40), gap(Some(0)), screen, Event::Output(after)]
     };
+    let mut twice = cut(20, "");
+    twice.insert(3, paint(1..1, 30..51));
+    twice.truncate(4);
+    twice.push(output(51..101));
+    assert_eq!(
+        verdict(twice),
+        (0, 0, 0, 0),
+        "drawn again before the line ended"
+    );
     for at in [1, 5, 20] {
         assert_eq!(
             verdict(cut(at, &line(49)[at..])),

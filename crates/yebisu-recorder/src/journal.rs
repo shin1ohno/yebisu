@@ -14,7 +14,7 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{HashSet, VecDeque},
+    collections::{BTreeMap, HashMap, HashSet, VecDeque},
     fs::File,
     io::{self, BufRead, BufReader, ErrorKind, Read},
     os::unix::fs::FileExt,
@@ -32,6 +32,8 @@ const MUCH: u64 = 16 << 20;
 /// Lines of each [`Worth`] that are kept: some years of an ordinary host. A
 /// series of crashes or a hostile program makes more, and then the oldest go.
 const MAX_LINES: usize = 100_000;
+/// Terminals in one [`Fact::Heard`]; more would not fit into a line.
+pub(crate) const MOST_HEARD: usize = 1_000;
 /// Lines that wait for a disk that takes nothing. The oldest go first: the
 /// recordings themselves say what was lost.
 const MAX_WAITING: usize = 10_000;
@@ -42,6 +44,11 @@ const MAX_WAITING: usize = 10_000;
 pub enum Fact {
     Started {
         version: String,
+    },
+    /// Until when terminals were certainly heard, as the recorder found it when it
+    /// started: the gaps of this start begin there. Not every terminal is in it.
+    Heard {
+        until: BTreeMap<TerminalUid, Moment>,
     },
     /// Every event up to `whole` is safe on the disk, in every terminal.
     Alive {
@@ -101,6 +108,14 @@ pub enum Fact {
     },
     /// The clock is right again, or has held for long enough.
     ClockTrusted,
+    /// What an import could not take in: places that could not be looked at,
+    /// records that went before they were read to their end, and records that do
+    /// not open. Written when one of the numbers changes.
+    NotImported {
+        unseen: u64,
+        lost: u64,
+        unreadable: u64,
+    },
     /// The disk refuses to take anything, or takes it again.
     Storage {
         works: bool,
@@ -139,6 +154,7 @@ impl Fact {
         match self {
             Self::Forgotten { .. } => Worth::Always,
             Self::Started { .. }
+            | Self::Heard { .. }
             | Self::Alive { .. }
             | Self::Stopped { .. }
             | Self::Slept { .. }
@@ -151,7 +167,22 @@ impl Fact {
     /// Whether it is about a terminal that was forgotten, and is not the line
     /// that says so.
     fn is_trace(&self, forgotten: &HashSet<TerminalUid>) -> bool {
+        if let Self::Heard { until } = self {
+            return until.keys().any(|uid| forgotten.contains(uid));
+        }
         self.worth() != Worth::Always && self.uid().is_some_and(|uid| forgotten.contains(&uid))
+    }
+
+    /// It without what it says of forgotten terminals; `None` when that is all.
+    fn without(&self, forgotten: &HashSet<TerminalUid>) -> Option<Self> {
+        match self {
+            Self::Heard { until } => {
+                let mut until = until.clone();
+                until.retain(|uid, _| !forgotten.contains(uid));
+                (!until.is_empty()).then_some(Self::Heard { until })
+            }
+            fact => (!fact.is_trace(forgotten)).then(|| fact.clone()),
+        }
     }
 }
 
@@ -225,9 +256,7 @@ struct Gist {
 
 impl Gist {
     fn push(&mut self, line: Line) {
-        let is_started = |line: &&Line| matches!(line.fact, Fact::Started { .. });
-        let before = self.lines.len().saturating_sub(2);
-        let said = match line.fact {
+        let spare = match line.fact {
             Fact::Omitted { lines } => {
                 self.omitted += lines;
                 return;
@@ -236,16 +265,15 @@ impl Gist {
             Fact::Alive { .. } => self
                 .lines
                 .last()
-                .is_some_and(|last| matches!(last.fact, Fact::Alive { .. })),
+                .is_some_and(|last| matches!(last.fact, Fact::Alive { .. }))
+                .into(),
             // Of starts that led to nothing the first and the last do.
-            Fact::Started { .. } => self.lines[before..].iter().filter(is_started).count() == 2,
-            _ => false,
+            Fact::Started { .. } => self.idle_start(),
+            _ => 0,
         };
-        if said {
-            self.lines.pop();
-            self.lives -= 1;
-            self.spare += 1;
-        }
+        self.lines.truncate(self.lines.len() - spare);
+        self.lives -= spare;
+        self.spare += spare;
         match line.fact.worth() {
             Worth::Always => {}
             Worth::Life => self.lives += 1,
@@ -254,6 +282,17 @@ impl Gist {
         self.lines.push(line);
         if self.lives >= 2 * MAX_LINES || self.notes >= 2 * MAX_LINES {
             self.trim();
+        }
+    }
+
+    /// The lines of the last start, if it led to nothing, like the one before.
+    fn idle_start(&self) -> usize {
+        let is_started = |line: &Line| matches!(line.fact, Fact::Started { .. });
+        let belongs = |line: &&Line| is_started(line) || matches!(line.fact, Fact::Heard { .. });
+        let mut last = self.lines.iter().rev().take_while(belongs);
+        match last.position(is_started) {
+            Some(lines) if last.any(is_started) => lines + 1,
+            _ => 0,
         }
     }
 
@@ -304,15 +343,20 @@ pub fn whole_until(lines: &[Line]) -> Moment {
 
 /// Every time without a recorder, and every sleep, in order.
 pub fn outages(lines: &[Line]) -> Vec<Outage> {
-    let mut found = Vec::new();
+    let mut found: Vec<Outage> = Vec::new();
     let mut whole: Option<Moment> = None;
+    // As the last outage began by the last sign of life alone.
+    let mut dated: Option<Moment> = None;
     for line in lines {
-        match line.fact {
+        let is_said = matches!(line.fact, Fact::Started { .. } | Fact::Heard { .. });
+        dated = dated.filter(|_| is_said);
+        match &line.fact {
             Fact::Started { .. } => {
                 // One that was killed before its first sign of life knew
                 // nothing for sure but its start.
                 // Nor can a clock that was set back since say how long it took.
-                if let Some(from) = whole.filter(|from| *from < line.at) {
+                dated = whole.filter(|from| *from < line.at);
+                if let Some(from) = dated {
                     found.push(Outage {
                         from,
                         to: line.at,
@@ -321,12 +365,42 @@ pub fn outages(lines: &[Line]) -> Vec<Outage> {
                 }
                 whole = whole.or(Some(line.at));
             }
-            Fact::Alive { whole: until } | Fact::Stopped { whole: until } => whole = Some(until),
+            // Every terminal that was listened to after that sign was heard until
+            // then; the others have a gap of their own.
+            Fact::Heard { until } => {
+                if let (Some(dated), Some(outage)) = (dated, found.last_mut()) {
+                    let later = until.values().filter(|until| **until > dated).min();
+                    if let Some(later) = later.map(|later| (*later).min(outage.to)) {
+                        let first = outage.from == dated;
+                        outage.from = if first { later } else { outage.from.min(later) };
+                    }
+                }
+            }
+            Fact::Alive { whole: until } | Fact::Stopped { whole: until } => whole = Some(*until),
             Fact::Slept { from, to } => found.push(Outage {
-                from,
-                to,
+                from: *from,
+                to: *to,
                 slept: true,
             }),
+            _ => {}
+        }
+    }
+    found
+}
+
+/// Until when terminals were certainly heard before each start, by its moment.
+pub fn proofs(lines: &[Line]) -> HashMap<Moment, HashMap<TerminalUid, Moment>> {
+    let mut found: HashMap<Moment, HashMap<_, _>> = HashMap::new();
+    let mut start = None;
+    for line in lines {
+        match &line.fact {
+            Fact::Started { .. } => start = Some(line.at),
+            Fact::Heard { until } => {
+                if let Some(start) = start {
+                    let proofs = found.entry(start).or_default();
+                    proofs.extend(until.iter().map(|(uid, until)| (*uid, *until)));
+                }
+            }
             _ => {}
         }
     }
@@ -411,9 +485,9 @@ impl Journal {
     /// Adds a line and makes it last. While the disk refuses, the line waits for
     /// the next one. False says so.
     pub fn add(&mut self, at: Moment, fact: Fact) -> bool {
-        if fact.is_trace(&self.forgotten) {
+        let Some(fact) = fact.without(&self.forgotten) else {
             return true;
-        }
+        };
         self.spare += usize::from(matches!(fact, Fact::Alive { .. }));
         if self.waiting.len() >= MAX_WAITING {
             let least = |line: &Line| line.fact.worth() != Worth::Always;
@@ -435,7 +509,14 @@ impl Journal {
     /// while the disk does not have the line.
     pub fn forget(&mut self, at: Moment, uid: TerminalUid) -> bool {
         if self.forgotten.insert(uid) {
-            self.waiting.retain(|line| line.fact.uid() != Some(uid));
+            let forgotten = &self.forgotten;
+            self.waiting.retain_mut(|line| {
+                let rest = line.fact.without(forgotten);
+                rest.is_some_and(|rest| {
+                    line.fact = rest;
+                    true
+                })
+            });
             let fact = Fact::Forgotten { uid };
             self.waiting.push_back(Line { at, fact });
         } else if self.waiting.is_empty() {
@@ -488,11 +569,13 @@ impl Journal {
     }
 
     fn write_anew(&mut self, lines: &[Line]) -> Result<()> {
-        let forgotten = &self.forgotten;
-        let kept = |line: &&Line| !line.fact.is_trace(forgotten);
+        let kept = |line: &Line| {
+            let fact = line.fact.without(&self.forgotten)?;
+            Some(Line { at: line.at, fact })
+        };
         let mut bytes = Vec::new();
-        for line in lines.iter().filter(kept) {
-            serde_json::to_writer(&mut bytes, line)
+        for line in lines.iter().filter_map(kept) {
+            serde_json::to_writer(&mut bytes, &line)
                 .map_err(|error| Error::io("the journal")(error.into()))?;
             bytes.push(b'\n');
         }

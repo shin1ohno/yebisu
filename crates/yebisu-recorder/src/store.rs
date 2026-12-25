@@ -4,6 +4,7 @@
 //! - [`root`]: the folder, its keys and the right to write to it;
 //! - `disk`: files that are whole after a crash;
 //! - `tape`, `live`, `shown`, `meta`: one terminal while it is recorded;
+//! - `heard`: until when each was certainly heard;
 //! - `aside`: what does not read, out of the way;
 //! - `catalog`: what the iPad can fetch;
 //! - [`text`]: search index files, made elsewhere and kept here;
@@ -13,7 +14,8 @@
 //! - [`reader`], [`verify`]: reading, by any number of processes.
 //!
 //! Locks are taken in this order: the list of tapes, one tape, the catalog, the
-//! journal. No thread holds two tapes. The right to add an index file is taken
+//! journal; what was heard comes after a tape and before the journal. No thread
+//! holds two tapes. The right to add an index file is taken
 //! before the catalog and never with a tape.
 //!
 //! The wall clock dates what is recorded, and it can be set back or be wrong. How
@@ -24,6 +26,7 @@ mod belief;
 mod catalog;
 pub(crate) mod disk;
 mod forget;
+mod heard;
 mod keep;
 mod live;
 mod meta;
@@ -39,7 +42,7 @@ pub mod verify;
 pub use catalog::Listing;
 pub use disk::{Disk, Plain};
 pub use meta::Meta;
-pub use text::{Cover, TextInfo, TextSink, Texts};
+pub use text::{Closed, Cover, Index, TextFile, TextInfo, TextSink, Texts};
 
 use crate::{
     Error, Result,
@@ -51,6 +54,7 @@ use crate::{
 };
 use belief::Belief;
 use catalog::Catalog;
+use heard::Heard;
 use root::{Lock, Root};
 use rustix::time::{ClockId, clock_gettime};
 use std::{
@@ -115,6 +119,7 @@ pub(crate) struct Shared {
     putting: Mutex<()>,
     catalog: Mutex<Catalog>,
     journal: Mutex<Journal>,
+    heard: Mutex<Heard>,
 }
 
 impl Shared {
@@ -256,6 +261,10 @@ impl Store {
             around.clock.clone(),
         )?;
         let whole_before = journal::whole_until(&lines);
+        let heard = {
+            let (now, steady) = ((around.clock)(), (around.steady)());
+            Heard::open(root.file(heard::NAME), now, steady)
+        };
         let newest = catalog.listing().files().map(|file| file.to).max();
         let store = Self {
             cx: Shared {
@@ -278,6 +287,7 @@ impl Store {
                 putting: Mutex::default(),
                 catalog: Mutex::new(catalog),
                 journal: Mutex::new(journal),
+                heard: Mutex::new(heard),
             },
             tapes: Mutex::default(),
             shelving: Mutex::default(),
@@ -340,6 +350,17 @@ impl Store {
         self.cx.note(Fact::Started {
             version: version.to_owned(),
         });
+        // What the gaps of this start rest on: the file will be written anew.
+        let claims = lock(&self.cx.heard).claims().clone();
+        let mut until: Vec<_> = claims
+            .iter()
+            .map(|(uid, claim)| (*uid, claim.until))
+            .collect();
+        until.sort_unstable();
+        for some in until.chunks(journal::MOST_HEARD) {
+            let until = some.iter().copied().collect();
+            self.cx.note(Fact::Heard { until });
+        }
         let doubts = lock(&self.belief).start(self.cx.now(), self.cx.steady());
         if let Some(fact) = doubts {
             self.cx.note(fact);
@@ -540,8 +561,27 @@ impl Store {
         })
     }
 
+    pub fn is_forgotten(&self, uid: TerminalUid) -> bool {
+        lock(&self.forgotten).contains(&uid)
+    }
+
+    /// Everything that was forgotten, as far as the journal goes.
+    pub fn forgotten(&self) -> HashSet<TerminalUid> {
+        lock(&self.forgotten).clone()
+    }
+
     pub fn texts(&self) -> Texts<'_> {
         Texts::new(&self.cx)
+    }
+
+    /// Something of every file that is in the list.
+    pub fn listed<T, C: FromIterator<T>>(&self, take: impl FnMut(&FileInfo) -> Option<T>) -> C {
+        self.cx
+            .catalog()
+            .listing()
+            .files()
+            .filter_map(take)
+            .collect()
     }
 
     // What time brings about.
@@ -563,6 +603,7 @@ impl Store {
         }
         self.rest();
         self.sync(files);
+        self.keep_heard(false);
         if !over.is_empty() {
             lock(&self.tapes).retain(|uid, _| !over.contains(uid));
         }
@@ -628,6 +669,8 @@ impl Store {
                 let _ = tape.lost_sight(&self.cx, now);
             }
             drop(tape);
+            // From here on the recording itself says it.
+            let _ = self.cx.claims_nothing(uid);
             lock(&self.tapes).remove(&uid);
         }
     }
@@ -691,6 +734,7 @@ impl Store {
     pub fn stop(&self, from: Moment) {
         self.look_at_clock();
         let whole = self.settle(from.plus(ON_THE_WAY), true);
+        self.keep_heard(true);
         self.cx.note(Fact::Stopped { whole });
     }
 
@@ -723,6 +767,13 @@ impl Store {
         act(&mut tape, &self.cx, self.cx.now())
     }
 
+    /// Closes the unfinished segment of a terminal before its time, for somebody
+    /// who waits for its file.
+    pub fn close_early(&self, uid: TerminalUid) -> Result<()> {
+        let tape = lock(&self.tapes).get(&uid).cloned();
+        tape.map_or(Ok(()), |tape| lock(&tape).close_early(&self.cx))
+    }
+
     /// Terminals in memory, for the status: identity, record, and whether it is
     /// paused or excluded.
     pub fn open_terminals(&self) -> Vec<Open> {
@@ -736,6 +787,7 @@ impl Store {
                     record: tape.meta.record.clone(),
                     from: tape.meta.first,
                     to: tape.stored(),
+                    heard: tape.heard_until(),
                     seen: tape.seen,
                     paused: tape.is_paused(),
                     excluded: tape.is_excluded(),
@@ -760,6 +812,11 @@ impl Store {
         let asides = aside::all(&self.cx.root).unwrap_or_default();
         let aside: u64 = asides.iter().map(aside::Aside::size).sum();
         listed + live.sum::<u64>() + aside
+    }
+
+    /// Writes a line into the journal.
+    pub fn note(&self, fact: Fact) {
+        self.cx.note(fact);
     }
 
     pub fn is_storage_working(&self) -> bool {
@@ -799,6 +856,8 @@ pub struct Open {
     pub from: Moment,
     /// Until when its recording can be read.
     pub to: Moment,
+    /// Until when it was certainly heard: a crash now would cost nothing before.
+    pub heard: Moment,
     /// The capture follows it now.
     pub seen: bool,
     pub paused: bool,
@@ -848,6 +907,12 @@ impl Sink for Recording {
             return Err(Error::NotKept);
         }
         tape.append(&self.store.cx, at, event)
+    }
+
+    fn heard(&mut self, uid: TerminalUid, until: Moment) {
+        if let Some(tape) = self.open.get(&uid) {
+            lock(tape).heard(until);
+        }
     }
 
     fn ended(&mut self, uid: TerminalUid) -> Result<()> {

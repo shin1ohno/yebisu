@@ -155,7 +155,12 @@ fn a_recorder_that_goes_on_is_not_said_to_be_gone() {
     let store = bench.store();
     let end = control::Stop::default();
     let status = || Ok(Status::default());
-    let listener = ok(control::Listener::start(store.clone(), end.clone(), status));
+    let listener = ok(control::Listener::start(
+        store.clone(),
+        end.clone(),
+        std::sync::Arc::default(),
+        status,
+    ));
     let recorder = thread::spawn(move || {
         while !end.load(std::sync::atomic::Ordering::Relaxed) {
             thread::sleep(Duration::from_millis(10));

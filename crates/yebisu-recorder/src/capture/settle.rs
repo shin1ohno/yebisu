@@ -61,9 +61,10 @@ impl Tracked {
         let mut screen = Screen::new(self.size.0, self.size.1);
         screen.feed(paint);
         let drawing = Drawing::read(paint);
+        let sure = self.sure();
         let lost = self.lost.get_or_insert(Lost {
             cause: GapCause::LinkLost,
-            ..Lost::unseen(self.last)
+            ..Lost::unseen(sure)
         });
         let mut theirs = Text::default();
         if lost.tail.is_some() || lost.drawn.is_some() {
@@ -86,7 +87,8 @@ impl Tracked {
         let paints = interrupted.into_iter().chain([paint]);
         if self.close(desk, account.gap, paints).is_some() {
             self.is_painted(account.count);
-            self.redrawn(screen, desk.at);
+            self.redrawn(screen, self.sure());
+            self.pass_on(desk);
             // One comparison comes in any case. It says that the terminal was
             // still watched after its last output, without which the next
             // recorder cannot tell whether there was more.
@@ -102,12 +104,13 @@ impl Tracked {
         drawing: &Drawing<'_>,
         theirs: &Text,
     ) -> Account {
-        let to = desk.at;
+        // As late as its event, also when the clock was set back.
+        let to = desk.at.max(self.last);
         // Rows above the cursor have ended, each in a line feed or in a wrap.
         let ended = drawing.history() + screen.cursor();
         let (cause, from, tail) = match &self.lost {
             Some(lost) => (lost.cause, lost.from.min(to), lost.tail.as_ref()),
-            None => (GapCause::LinkLost, self.last.min(to), None),
+            None => (GapCause::LinkLost, self.sure().min(to), None),
         };
         let gap = |lines| Gap {
             cause,
@@ -225,13 +228,14 @@ impl Tracked {
     /// Declares an interruption that goes on: up to now nobody will ever know
     /// what it has cost. False when that was not kept.
     pub fn so_far(&mut self, desk: &mut Desk<'_>, paint: Option<Event>) -> bool {
+        let to = desk.at.max(self.last);
         let Some(lost) = &mut self.lost else {
             return true;
         };
         let gap = Gap {
             cause: lost.cause,
-            from: lost.from.min(desk.at),
-            to: desk.at,
+            from: lost.from.min(to),
+            to,
             lines: None,
         };
         let drawn = lost.drawn.take().map(|bytes| Event::Paint {
@@ -243,6 +247,9 @@ impl Tracked {
         let Some(lost) = self.close(desk, Some(gap), drawn.into_iter().chain(paint)) else {
             return false;
         };
+        // All that came before is declared now.
+        self.heard.set(self.last);
+        self.pass_on(desk);
         self.lost = Some(Lost {
             from: self.last,
             ..lost

@@ -2,24 +2,25 @@
 //! drew each character. The rules read pages, never the emulator, so what was
 //! on the screen can be judged after it is gone.
 
-use super::plain::colour;
+use super::{plain::colour, sight::Sight};
 use alacritty_terminal::term::cell::{Cell, Flags};
 use std::ops::Range;
 use unicode_width::UnicodeWidthChar;
-use yebisu_recall::tap;
 
 /// The origin of a cell that no byte drew.
-const NOWHERE: u64 = u64::MAX;
+pub(super) const NOWHERE: u64 = u64::MAX;
 /// Rows and bytes that a page hands on to the next one, at most.
 const MAX_TAIL_ROWS: usize = 128;
 const MAX_TAIL_BYTES: usize = 16 << 10;
+/// Bytes a row counts for.
+const ROW: usize = 24;
 
 /// From byte `at` of the text on, each character was drawn by the byte that
 /// follows the one before it, starting at `origin`.
 #[derive(Debug, Clone, Copy)]
-struct Run {
-    at: usize,
-    origin: u64,
+pub(super) struct Run {
+    pub at: usize,
+    pub origin: u64,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -30,11 +31,20 @@ pub(super) struct Row {
     pub wraps: bool,
     /// Has block characters, which can be a QR code.
     pub blocks: bool,
+    /// It can have frames.
+    pub framed: bool,
+    /// Of its text; 0 if nobody asked for it.
+    pub hash: u64,
 }
 
 impl Row {
     pub fn range(&self) -> Range<usize> {
         self.start..self.end
+    }
+
+    fn add_to(key: u64, row: &Self) -> u64 {
+        let kind = u64::from(row.wraps) << 1 | u64::from(row.blocks);
+        mix(mix(key, row.hash), kind)
     }
 }
 
@@ -63,44 +73,18 @@ pub(super) struct Page {
     pub prose: bool,
 }
 
-/// What tells this row apart from any other one: which bytes drew it. `None`
-/// for a row that nothing is printed on.
-pub(super) fn fingerprint(cells: &[Cell], blanks: bool) -> Option<(u64, u64)> {
-    let end = content_end(cells, blanks);
-    let mix = |hash: u64, value: u64| {
-        (hash ^ value)
-            .wrapping_mul(0x9e37_79b9_7f4a_7c15)
-            .rotate_left(29)
-    };
-    let (mut hash, mut expected, mut newest) = (1, NOWHERE, None);
-    for cell in &cells[..end] {
-        if is_spacer(cell) {
-            continue;
-        }
-        let Some(origin) = tap::origin(cell) else {
-            // The run ends here. Without its length the row would look judged
-            // when it grows up to text that stands further to the right.
-            if expected != NOWHERE {
-                hash = mix(hash, expected);
-            }
-            expected = NOWHERE;
-            continue;
-        };
-        if origin != expected {
-            hash = mix(mix(hash, expected), origin);
-        }
-        newest = newest.max(Some(origin));
-        expected = origin + cell.c.len_utf8() as u64;
-    }
-    newest.map(|newest| (mix(mix(hash, expected), end as u64).max(1), newest))
+pub(super) fn mix(hash: u64, value: u64) -> u64 {
+    (hash ^ value)
+        .wrapping_mul(0x9e37_79b9_7f4a_7c15)
+        .rotate_left(29)
 }
 
-fn is_spacer(cell: &Cell) -> bool {
+pub(super) fn is_spacer(cell: &Cell) -> bool {
     cell.flags
         .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
 }
 
-fn is_blank(cell: &Cell) -> bool {
+pub(super) fn is_blank(cell: &Cell) -> bool {
     matches!(cell.c, ' ' | '\t')
 }
 
@@ -110,27 +94,11 @@ pub(super) fn wraps(cells: &[Cell]) -> bool {
         .is_some_and(|cell| cell.flags.contains(Flags::WRAPLINE))
 }
 
-/// Whether nothing is shown on a row.
-pub(super) fn is_empty(cells: &[Cell]) -> bool {
-    cells.iter().all(is_blank)
-}
-
 /// Characters that nobody sees. One inside a value must not part it.
-fn is_invisible(character: char) -> bool {
+pub(super) fn is_invisible(character: char) -> bool {
     matches!(character,
         '\u{ad}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}'
         | '\u{2060}'..='\u{206f}' | '\u{feff}')
-}
-
-/// Where a row ends; with `blanks`, printed ones at its end count.
-fn content_end(cells: &[Cell], blanks: bool) -> usize {
-    if wraps(cells) {
-        return cells.len();
-    }
-    cells
-        .iter()
-        .rposition(|cell| !is_blank(cell) || (blanks && tap::origin(cell).is_some()))
-        .map_or(0, |at| at + 1)
 }
 
 /// Characters that frame text; a value broken inside a box has them on both
@@ -142,23 +110,25 @@ pub(super) fn is_frame(character: char) -> bool {
 /// Frames that are nothing else. The ASCII bar is also a pipe, and a sign in
 /// passwords.
 pub(super) fn is_drawn_frame(character: char) -> bool {
-    matches!(
-        character,
-        '│' | '┃'
-            | '║'
-            | '┆'
-            | '┇'
-            | '┊'
-            | '┋'
-            | '╎'
-            | '╏'
-            | '▏'
-            | '▎'
-            | '▍'
-            | '▌'
-            | '▐'
-            | '▕'
-    )
+    // Nearly every character ends here.
+    ('│'..='▕').contains(&character)
+        && matches!(
+            character,
+            '│' | '┃'
+                | '║'
+                | '┆'
+                | '┇'
+                | '┊'
+                | '┋'
+                | '╎'
+                | '╏'
+                | '▏'
+                | '▎'
+                | '▍'
+                | '▌'
+                | '▐'
+                | '▕'
+        )
 }
 
 /// Blanks, and the marks some programs put before the first row of a text.
@@ -167,9 +137,14 @@ fn is_margin(character: char) -> bool {
 }
 
 /// A character that pictures are made of; `#` where there are no others.
-fn is_block(character: char) -> bool {
+pub(super) fn is_block(character: char) -> bool {
     matches!(character, '\u{2580}'..='\u{259f}' | '#')
 }
+
+/// Characters of a piece that could be the middle of a value, and blocks in a
+/// row that could be one of a QR code.
+const DENSE: usize = 8;
+pub(super) const MANY_BLOCKS: usize = 10;
 
 /// Whether a row could be the middle of a value that a program broke itself:
 /// between two of its frames there is one piece without blanks. Rows of a QR
@@ -178,7 +153,7 @@ pub(super) fn is_dense(row: impl Iterator<Item = char>) -> bool {
     let (mut blocks, mut length, mut ended, mut broken) = (0, 0, false, false);
     for character in row {
         if is_frame(character) {
-            if length >= 8 && !broken {
+            if length >= DENSE && !broken {
                 return true;
             }
             (length, ended, broken) = (0, false, false);
@@ -190,7 +165,31 @@ pub(super) fn is_dense(row: impl Iterator<Item = char>) -> bool {
             blocks += usize::from(is_block(character));
         }
     }
-    (length >= 8 && !broken) || blocks >= 10
+    (length >= DENSE && !broken) || blocks >= MANY_BLOCKS
+}
+
+/// The same for a row without that many blocks, and without characters that
+/// nobody sees. `framed` says whether it can have frames.
+pub(super) fn has_dense_part(text: &str, framed: bool) -> bool {
+    let is_one = |part: &str| {
+        let word = part.trim_matches(is_margin);
+        word.len() >= DENSE
+            && !word.contains(is_margin)
+            && (word.is_ascii() || word.chars().count() >= DENSE)
+    };
+    if framed {
+        text.split(is_frame).any(is_one)
+    } else {
+        is_one(text)
+    }
+}
+
+/// The same for text without characters that nobody sees.
+fn is_dense_text(text: &str) -> bool {
+    if !text.is_ascii() || text.contains('#') {
+        return is_dense(text.chars());
+    }
+    has_dense_part(text, true)
 }
 
 impl Page {
@@ -202,61 +201,75 @@ impl Page {
         }
     }
 
-    /// An empty page with room for `rows` rows of a screen.
-    pub fn with_room(rows: usize) -> Self {
+    /// Makes room for more: rows, runs and bytes.
+    pub fn reserve(&mut self, (rows, runs, bytes): (usize, usize, usize)) {
+        self.rows.reserve_exact(rows);
+        self.runs.reserve_exact(runs);
+        self.text.reserve_exact(bytes);
+    }
+
+    /// An empty page in the memory of this one.
+    pub fn emptied(mut self) -> Self {
+        self.text.clear();
+        self.rows.clear();
+        self.runs.clear();
         Self {
-            text: String::with_capacity(rows * 96),
-            rows: Vec::with_capacity(rows),
-            runs: Vec::with_capacity(rows * 4),
+            text: self.text,
+            rows: self.rows,
+            runs: self.runs,
             ..Self::default()
         }
     }
 
+    /// Stands for everything the rules see of this page, if its rows were
+    /// hashed. The brightness of its colours is not in it.
+    pub fn key(&self) -> Option<u64> {
+        let known = !self.prose && self.rows.iter().all(|row| row.hash != 0);
+        let start = u64::from(self.goes_on) << 1 | u64::from(self.full_screen);
+        known.then(|| self.rows.iter().fold(start, Row::add_to))
+    }
+
+    /// The same for some of its rows.
+    pub fn key_of(&self, rows: &Range<usize>) -> Option<u64> {
+        let rows = self.rows.get(rows.clone())?;
+        let known = rows.iter().all(|row| row.hash != 0);
+        known.then(|| rows.iter().fold(4, Row::add_to))
+    }
+
+    /// Bytes this page has room for.
+    pub fn room(&self) -> usize {
+        self.text.capacity()
+            + self.rows.capacity() * size_of::<Row>()
+            + self.runs.capacity() * size_of::<Run>()
+    }
+
     /// Bytes this page takes, nearly.
     pub fn weight(&self) -> usize {
-        self.text.len() + self.rows.len() * size_of::<Row>() + self.runs.len() * size_of::<Run>()
+        self.text.len() + self.rows.len() * ROW + self.runs.len() * size_of::<Run>()
     }
 
     /// Adds a row of the screen. `base` turns the emulator's offsets into
-    /// those of the recording. `blanks` keeps printed blanks at the end of the
-    /// row, which can be the bright half of a picture.
-    pub fn push_row(&mut self, cells: &[Cell], base: u64, blanks: bool) {
+    /// those of the recording.
+    pub fn push_row(&mut self, row: &Sight, base: u64) {
         let start = self.text.len();
-        let wraps = wraps(cells);
-        let cells = &cells[..content_end(cells, blanks)];
-        self.text.reserve(cells.len());
-        // The origin that goes on from the last character; a row begins anew.
-        let mut expected = None;
-        let mut blocks = 0;
-        for cell in cells {
-            if is_spacer(cell) || is_invisible(cell.c) {
-                continue;
-            }
-            let origin = tap::origin(cell);
-            if expected != Some(origin) {
-                self.end_run(expected.flatten(), base);
-                let origin = origin.map_or(NOWHERE, |origin| origin + base);
-                self.runs.push(Run {
-                    at: self.text.len(),
-                    origin,
-                });
-                if origin != NOWHERE {
-                    self.widen(origin, origin);
-                }
-            }
-            let character = if cell.c == '\t' { ' ' } else { cell.c };
-            self.text.push(character);
-            if character == '#' || !character.is_ascii() {
-                blocks += usize::from(is_block(character));
-            }
-            expected = Some(origin.map(|origin| origin + character.len_utf8() as u64));
+        self.text.push_str(&row.text);
+        self.runs.extend(row.runs.iter().map(|run| Run {
+            at: start + run.at,
+            origin: match run.origin {
+                NOWHERE => NOWHERE,
+                origin => origin + base,
+            },
+        }));
+        if let Some((oldest, newest)) = row.bounds {
+            self.widen(oldest + base, newest + base);
         }
-        self.end_run(expected.flatten(), base);
         self.rows.push(Row {
             start,
             end: self.text.len(),
-            wraps,
-            blocks: blocks >= 10,
+            wraps: row.wraps,
+            blocks: row.blocks,
+            framed: row.is_framed,
+            hash: row.hash,
         });
     }
 
@@ -265,6 +278,7 @@ impl Page {
     /// the emulator, but for the breaks at the edge of the screen.
     pub fn push_line(&mut self, line: &str, origin: u64, blanks: bool) {
         let start = self.text.len();
+        let first = self.runs.len();
         let mut at = 0;
         while let Some(rest) = line.get(at..).filter(|rest| !rest.is_empty()) {
             if let Some(length) = colour(rest.as_bytes()) {
@@ -278,15 +292,20 @@ impl Page {
         if !blanks {
             let end = start + self.text[start..].trim_end_matches(' ').len();
             self.text.truncate(end);
+            // Runs that began in what is gone would be taken for the next row.
+            let kept = self.runs[first..].partition_point(|run| run.at < end);
+            self.runs.truncate(first + kept);
         }
         let text = &self.text[start..];
         let drawn = !text.is_ascii() || text.contains('#');
-        let blocks = drawn && text.chars().filter(|c| is_block(*c)).count() >= 10;
+        let blocks = drawn && text.chars().filter(|c| is_block(*c)).count() >= MANY_BLOCKS;
         self.rows.push(Row {
             start,
             end: self.text.len(),
             wraps: false,
             blocks,
+            framed: true,
+            hash: 0,
         });
     }
 
@@ -318,12 +337,6 @@ impl Page {
             }
             // Marks without a width have no cell.
             at += next.len_utf8();
-        }
-    }
-
-    fn end_run(&mut self, next: Option<u64>, base: u64) {
-        if let Some(next) = next {
-            self.newest = self.newest.max(next + base);
         }
     }
 
@@ -359,6 +372,8 @@ impl Page {
             end: self.text.len(),
             wraps: false,
             blocks: false,
+            framed: true,
+            hash: 0,
         });
     }
 
@@ -375,6 +390,7 @@ impl Page {
         self.text.push_str(text);
         if let Some(row) = self.rows.last_mut() {
             row.end = self.text.len();
+            row.hash = 0;
         }
     }
 
@@ -427,14 +443,14 @@ impl Page {
             }
             let goes_on = row.wraps
                 || row.blocks
-                || is_dense(self.text[row.range()].chars())
+                || is_dense_text(&self.text[row.range()])
                 || (from > 1 && self.rows[from - 2].wraps);
             from -= 1;
             if !goes_on {
                 break;
             }
         }
-        let mut tail = Self::with_room(self.rows.len() - from);
+        let mut tail = Self::default();
         tail.append(self, from..self.rows.len());
         tail.tighten();
         tail

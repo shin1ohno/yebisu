@@ -6,6 +6,7 @@ use super::{
     read::Columns,
     tape::Tape,
 };
+use crate::{capture::Known, core::hearing::allow};
 use std::{
     collections::BTreeMap,
     time::{Duration, Instant},
@@ -63,6 +64,8 @@ pub struct Held {
     refused: Option<Instant>,
     /// The moment of the last event the sink took.
     kept: Moment,
+    /// Until when it is heard, as the sink knows it.
+    vouched: Moment,
     /// How often the clock had stepped back when the last event was written.
     steps: u64,
     quiet: u32,
@@ -93,6 +96,7 @@ impl Held {
             unsaid: None,
             refused: None,
             kept: Moment(0),
+            vouched: Moment(0),
             steps: 0,
             quiet: 0,
             failures: 0,
@@ -137,6 +141,22 @@ impl Held {
             self.pane.keep(step.next);
         }
         kept
+    }
+
+    /// Tells the sink until when the pane was heard, about once in a second.
+    pub fn vouch(&mut self, tape: &mut Tape) {
+        const STEP: u64 = 1_000;
+        let at = tape.now();
+        if let Some(step) = self.pane.say_aside(at).filter(|_| self.is_open()) {
+            self.take(tape, at, step);
+        }
+        let until = self.pane.heard().filter(|_| self.begun && self.is_open());
+        if let Some(until) = until.map(allow)
+            && until.since(self.vouched) >= STEP
+        {
+            self.vouched = until;
+            tape.heard(self.uid, until);
+        }
     }
 
     /// Takes the pane up again when the pause after a refusal is over.
@@ -258,14 +278,15 @@ impl Held {
         let at = tape.now();
         // What the sink refused is not in the recording, and the next run
         // starts from its last event.
-        let events = if self.pane.is_read(since) && self.refused.is_none() {
-            self.pane.part()
-        } else {
-            told(self.pane.close(cause, at))
+        let read = self.pane.read_at().filter(|_| self.refused.is_none());
+        let (events, until) = match read.filter(|_| self.pane.is_read(since)) {
+            Some(read) => (self.pane.part(), allow(read)),
+            // What was not read is declared up to now.
+            None => (told(self.pane.close(cause, at)), at),
         };
         self.refused = None;
-        for event in events {
-            self.write(tape, at, event);
+        if events.into_iter().all(|event| self.write(tape, at, event)) {
+            tape.heard(self.uid, until);
         }
     }
 
@@ -377,7 +398,18 @@ pub fn foreground(program: &Program) -> Option<Foreground> {
     })
 }
 
-/// Until when a pane was surely read whose last event is from `last`.
+/// Until when a pane was surely read of which an earlier run left this.
+pub fn known_until(known: &Known) -> Moment {
+    let last = known.last.at;
+    if known.at > last {
+        known.at
+    } else {
+        known.at.min(read_until(last))
+    }
+}
+
+/// The same for one of which nothing is known but that its last event is from
+/// `last`.
 pub fn read_until(last: Moment) -> Moment {
     Moment(last.0.saturating_sub(LATE))
 }

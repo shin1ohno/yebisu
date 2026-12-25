@@ -6,11 +6,13 @@
 //! [`MAX_WAITING`] is kept in memory, and beyond that events are refused and
 //! the recording says so as soon as it can.
 
+mod cut;
 mod hold;
 pub(super) mod load;
 
 use super::{
     Shared, aside, disk,
+    heard::{Claim, Claims},
     live::{self, Content, Live, Mark, Saved, Start},
     meta::{self, Meta},
     shown::Shown,
@@ -21,6 +23,7 @@ use crate::{
     journal::Fact,
     mask::{Masker, RULES},
 };
+use cut::Cutter;
 use hold::Hold;
 use std::{
     collections::VecDeque,
@@ -31,7 +34,7 @@ use std::{
 };
 use yebisu_recall::{
     event_code::Cursor,
-    model::{Event, Gap, GapCause, Moment, Record, TerminalUid},
+    model::{Event, Gap, GapCause, Moment, PaintReason, Record, TerminalUid},
     sealed::{Key, seal},
     segment::{LEVEL, digest},
     sync::{FileInfo, FileName},
@@ -52,8 +55,6 @@ const MAX_WAITING_ALL: usize = 64 << 20;
 const RETRY: Duration = Duration::from_secs(1);
 /// The same when everything is saved, and only the segment could not be made.
 const RETRY_CLOSE: Duration = Duration::from_secs(30);
-/// Output is cut into events of this size at most.
-const PIECE: usize = 1 << 20;
 /// A screen on which nothing was drawn for this long rests.
 pub(super) const QUIET: u64 = 10_000;
 
@@ -86,6 +87,7 @@ pub(super) struct Tape {
     /// The last time given to the masker.
     pushed: Moment,
     masked: u64,
+    cutter: Cutter,
     live: Option<Live>,
     /// When its segment was begun or taken up, by the steady clock.
     opened: Moment,
@@ -104,6 +106,7 @@ pub(super) struct Tape {
     retry: Option<Instant>,
     /// The unfinished segment may not be on the disk.
     doubtful: bool,
+    heard: Claims,
     /// No event will follow.
     ending: bool,
     /// Nothing is left to do for it.
@@ -141,6 +144,7 @@ impl Tape {
             at_home: false,
             named: meta.record.clone(),
             doubtful: false,
+            heard: Claims::default(),
             ending: false,
             over: meta.ended,
             meta,
@@ -150,6 +154,7 @@ impl Tape {
             held: VecDeque::new(),
             pushed: Moment(0),
             masked: 0,
+            cutter: Cutter::default(),
             live: None,
             opened: cx.steady(),
             hold,
@@ -184,20 +189,24 @@ impl Tape {
         }
         self.meta_stale |= std::mem::take(&mut self.meta.lost);
         let last = self.cursor();
+        let at = self.heard.until(last.at);
         if self.hold.is_none() {
-            self.incur(last.at);
+            self.incur(at);
         }
         let (cols, rows) = self.shown.size();
         Known {
             last,
-            // The journal knows that the recorder lived on, but not whether it
-            // was still connected to this terminal's core.
-            at: last.at,
+            at,
             tail: self.shown.tail(),
             cols,
             rows,
             ended: self.meta.ended || self.forgotten,
         }
+    }
+
+    /// Whether anything was recorded after the last closed segment.
+    pub fn has_live(&self) -> bool {
+        self.live.is_some()
     }
 
     pub fn is_paused(&self) -> bool {
@@ -206,6 +215,35 @@ impl Tape {
 
     pub fn is_excluded(&self) -> bool {
         self.excluded
+    }
+
+    /// Everything up to `until` is in the events given so far, or declared.
+    pub fn heard(&mut self, until: Moment) {
+        let is_kept = self.hold.is_none() && self.dropped.is_none() && !self.owes_refusal;
+        if is_kept && !self.is_over() {
+            let last = self.held.back().copied();
+            self.heard.add(until, last.unwrap_or(self.cursor().at));
+        }
+    }
+
+    /// The same, as far as no crash can take any of it. Only between two syncs.
+    pub fn claim(&mut self) -> Claim {
+        let torn = self.live.as_ref().is_some_and(Live::is_torn);
+        // While a gap or its drawing is owed nothing is saved.
+        if self.owes.is_none() && !self.doubtful && !torn {
+            let safe = self.live.as_ref().map_or(self.meta.seq, Live::synced);
+            self.heard.settle(self.unsafe_from(), safe);
+        }
+        self.heard.sure()
+    }
+
+    pub fn heard_until(&self) -> Moment {
+        self.heard.sure().until
+    }
+
+    /// Nothing more will be recorded of it.
+    pub fn is_over(&self) -> bool {
+        self.over || self.forgotten
     }
 
     /// The oldest event that a crash now could take, if there is one.
@@ -241,7 +279,6 @@ impl Tape {
         self.masker
             .get_or_insert_with(|| Masker::new(cx.rules.clone(), cols, rows))
             .push(now, event);
-        self.shown.fed = cx.steady();
         self.release(cx, now)
     }
 
@@ -367,10 +404,12 @@ impl Tape {
             self.weigh(cx);
         }
         self.dropped.get_or_insert(self.cursor().at);
+        self.heard.void();
         self.unmask();
     }
 
     fn unmask(&mut self) {
+        self.cutter = Cutter::default();
         self.masker = None;
         self.held.clear();
         self.masked = 0;
@@ -396,9 +435,17 @@ impl Tape {
                 }
             }
             Event::Size { cols, rows } if (cols, rows) == self.shown.size() => Ok(()),
-            Event::Output(bytes) if bytes.len() > PIECE => bytes
-                .chunks(PIECE)
-                .try_for_each(|piece| self.push(cx, at, &Event::Output(piece.to_vec()))),
+            Event::Output(bytes) => self.push_parts(cx, at, bytes, Event::Output),
+            Event::Paint { reason, bytes } => {
+                // It begins with nothing, whatever came before.
+                self.cutter = Cutter::default();
+                if reason == PaintReason::Redrawn {
+                    // A screen alone.
+                    self.cutter.cut(&bytes, self.shown.size());
+                    return self.push(cx, at, &Event::Paint { reason, bytes });
+                }
+                self.push_parts(cx, at, bytes, |bytes| Event::Paint { reason, bytes })
+            }
             Event::Gap(gap) => {
                 self.push(cx, at, &event)?;
                 if gap.lines != Some(0) && gap.cause != GapCause::Paused {
@@ -408,6 +455,30 @@ impl Tape {
             }
             _ => self.push(cx, at, &event),
         }
+    }
+
+    /// Adds output in parts that hold less than a screen of lines, each an event of
+    /// the same moment. The history before a drawing is such output, too: nobody
+    /// could look at it otherwise.
+    fn push_parts(
+        &mut self,
+        cx: &Shared,
+        at: Moment,
+        mut bytes: Vec<u8>,
+        first: impl FnOnce(Vec<u8>) -> Event,
+    ) -> Result<()> {
+        let ends = self.cutter.cut(&bytes, self.shown.size());
+        let rest = match ends.as_slice() {
+            [first, _, ..] => bytes.split_off(*first),
+            _ => Vec::new(),
+        };
+        self.push(cx, at, &first(bytes))?;
+        let start = ends.first().copied().unwrap_or(0);
+        for (from, to) in ends.iter().zip(ends.iter().skip(1)) {
+            let part = rest[from - start..to - start].to_vec();
+            self.push(cx, at, &Event::Output(part))?;
+        }
+        Ok(())
     }
 
     fn push(&mut self, cx: &Shared, at: Moment, event: &Event) -> Result<()> {
@@ -423,7 +494,10 @@ impl Tape {
             return Err(Error::NotKept);
         };
         live.push(at, event)?;
-        self.shown.feed(at, event);
+        if self.shown.feed(at, event) {
+            self.shown.drawn = cx.steady();
+        }
+        self.meta.stands.note(event);
         if live.wants_keyframe() && !live.is_full() && self.shown.is_settled() {
             // Without it the segment is only slower to look into.
             let _ = live.push(at, &self.shown.keyframe());
@@ -472,6 +546,9 @@ impl Tape {
         live.push(at, &Event::Record(Box::new(self.meta.record.clone())))?;
         live.push(at, &Event::Size { cols, rows })?;
         live.push(at, &self.shown.keyframe())?;
+        for event in self.meta.stands.events() {
+            live.push(at, &event)?;
+        }
         self.live = Some(live);
         self.opened = cx.steady();
         self.weigh(cx);
@@ -597,6 +674,18 @@ impl Tape {
         // A new one takes its place, and a start removes it.
         let _ = disk::remove(&path);
         saved
+    }
+
+    /// Closes the segment before its time, for somebody who waits for its file.
+    /// One that was begun a moment ago would not be worth a file.
+    pub fn close_early(&mut self, cx: &Shared) -> Result<()> {
+        const YOUNG: u64 = 20_000;
+        let began = self.live.as_ref().and_then(|live| live.began);
+        let is_old = began.is_some_and(|began| cx.now().since(began) >= YOUNG);
+        if !is_old || self.over || self.forgotten {
+            return Ok(());
+        }
+        self.try_to(cx, Self::close)
     }
 
     /// `live` does not read back, or no segment can be made of it. It is put aside
@@ -748,10 +837,11 @@ impl Tape {
         self.live.as_mut()?.sync()
     }
 
-    /// Since when nothing was drawn on a screen that takes much memory.
+    /// Since when nothing was drawn on a screen that takes much memory. Output
+    /// can wait to be drawn, and the screen rests meanwhile.
     pub fn quiet_since(&self) -> Option<Moment> {
         let held = self.hold.as_ref().is_some_and(Hold::is_awake);
-        (self.shown.is_awake() || held).then_some(self.shown.fed)
+        (self.shown.is_awake() || held).then_some(self.shown.drawn)
     }
 
     /// Gives back the memory of its screens until something is drawn again.
@@ -805,7 +895,7 @@ impl Tape {
 
     /// Says that nobody has seen the terminal since the recorder started.
     pub fn lost_sight(&mut self, cx: &Shared, now: Moment) -> Result<()> {
-        let from = self.cursor().at;
+        let from = self.heard.until(self.cursor().at);
         let gap = Gap {
             cause: if cx.booted.is_some_and(|booted| booted > from) {
                 GapCause::HostDown
@@ -850,3 +940,7 @@ impl Tape {
         self.weigh(cx);
     }
 }
+
+#[cfg(test)]
+#[path = "tape_tests.rs"]
+mod tests;

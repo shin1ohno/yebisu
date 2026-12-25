@@ -171,6 +171,35 @@ fn a_full_screen_program_hides_the_history_and_gives_it_back() {
     assert_eq!(gaps(&events), [old, new]);
 }
 
+/// Until it is known what the start of a full-screen program cost, nothing after
+/// it can be vouched for; so before long that is said, once.
+#[test]
+fn a_full_screen_program_that_goes_on_does_not_hold_the_word_back() {
+    let mut pane = Pane::new(Moment(20));
+    look(&mut pane, &lines(0, 30), 1_000);
+    assert_eq!(pane.heard(), Some(Moment(1_000)));
+    let editor: Vec<String> = (0..8).map(|n| format!("editor {n}")).collect();
+    look(&mut pane, &editor, 2_000);
+    look(&mut pane, &editor, 500_000);
+    assert_eq!(
+        pane.heard(),
+        Some(Moment(1_000)),
+        "lines may have run through"
+    );
+    assert!(pane.say_aside(Moment(500_000)).is_none());
+    let step = pane.say_aside(Moment(700_000));
+    let step = step.unwrap_or_else(|| panic!("it was not said"));
+    let lost = gap(GapCause::FellBehind, 1_000, 2_001, None);
+    assert_eq!(gaps(&step.events), [lost]);
+    pane.keep(step.next);
+    assert_eq!(pane.heard(), Some(Moment(500_000)));
+    assert!(pane.say_aside(Moment(900_000)).is_none());
+    // Neither its end nor another history says it again.
+    let events = look(&mut pane, &lines(900, 930), 900_000);
+    let new = gap(GapCause::FellBehind, 500_000, 900_001, None);
+    assert_eq!(gaps(&events), [new]);
+}
+
 #[test]
 fn a_cleared_history_is_told_when_the_program_rests() {
     let mut pane = Pane::new(Moment(20));
@@ -209,6 +238,7 @@ fn a_history_behind_a_full_screen_program_survives_a_new_start() {
     let mut pane = Pane::found(before, kept);
     let events = look(&mut pane, &editor[..7], 100);
     assert_eq!(gaps(&events), [gap(GapCause::RecorderDown, 50, 101, None)]);
+    assert_eq!(pane.heard(), Some(Moment(100)), "that gap says all of it");
     // The program ends: only what follows the recorded lines is new.
     let mut now = history;
     now.extend(lines(500, 520));

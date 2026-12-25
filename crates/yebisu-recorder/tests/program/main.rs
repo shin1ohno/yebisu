@@ -12,6 +12,7 @@
 mod host;
 mod installed;
 mod soak;
+mod widths;
 
 use host::{Client, Host, Plan, binary, ok, some, until};
 use installed::{Installed, Watcher};

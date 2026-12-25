@@ -254,7 +254,7 @@ impl Tracked {
             && self.screen.is_some()
         {
             let to = desk.at;
-            let from = self.last.min(to);
+            let from = self.sure().min(to);
             let down = desk.shared.booted.is_some_and(|booted| booted > from);
             let gap = Gap {
                 cause: if down {

@@ -128,16 +128,25 @@ fn nofollow() -> i32 {
 /// Puts `bytes` into `path` so that a reader, or a crash, finds either the old
 /// file or the whole new one.
 pub(crate) fn replace(disk: &dyn Disk, path: &Path, bytes: &[u8]) -> io::Result<()> {
+    replace_with(disk, path, |put| put(bytes))
+}
+
+/// [`replace`] with what `write` puts, piece by piece.
+pub(crate) fn replace_with<E: From<io::Error>>(
+    disk: &dyn Disk,
+    path: &Path,
+    write: impl FnOnce(&mut dyn FnMut(&[u8]) -> io::Result<()>) -> Result<(), E>,
+) -> Result<(), E> {
     let new = unfinished(path);
-    let written = create(&new).and_then(|file| {
-        disk.write(&file, bytes)?;
+    let written = create(&new).map_err(E::from).and_then(|file| {
+        write(&mut |bytes| disk.write(&file, bytes))?;
         disk.sync(&file)?;
         step();
         Ok(())
     });
+    let named = || fs::rename(&new, path).and_then(|()| sync_folder_of(path));
     written
-        .and_then(|()| fs::rename(&new, path))
-        .and_then(|()| sync_folder_of(path))
+        .and_then(|()| named().map_err(E::from))
         .inspect_err(|_| {
             // What is left of it would only take room.
             let _ = fs::remove_file(&new);

@@ -33,6 +33,9 @@ pub enum Error {
     /// The masking rules could not be made ready; nothing is recorded then.
     #[error(transparent)]
     Mask(#[from] crate::mask::Error),
+    /// Session records could not be read, or what was read of them not kept.
+    #[error(transparent)]
+    Import(#[from] crate::import::Error),
     /// The store took no more, or this event came after one it did not take.
     #[error("the recording was not kept")]
     NotKept,

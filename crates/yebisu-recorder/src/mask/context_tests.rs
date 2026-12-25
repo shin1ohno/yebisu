@@ -14,7 +14,7 @@ fn values(rows: &[&str]) -> Vec<String> {
         })
         .collect();
     let mut found = Vec::new();
-    find(&page, &named, &mut found);
+    find(&page, &named, &mut Clean::default(), &mut found);
     found
         .into_iter()
         .map(|range| page.text[range].to_owned())

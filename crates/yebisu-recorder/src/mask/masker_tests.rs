@@ -229,3 +229,33 @@ fn nothing_leaks_at_every_pause() {
         paused(rules, scenario, usize::MAX)
     });
 }
+
+/// Its emulator rests while nothing comes; what stood on the screen still gives
+/// a value away that is drawn behind it.
+#[test]
+fn a_masker_that_rested_knows_its_screen() {
+    let mut masker = Masker::new(rules(), 60, 12);
+    let mut out = Vec::new();
+    let mut keep = |_, event| {
+        if let Event::Output(bytes) = event {
+            out.extend(bytes);
+        }
+    };
+    let writes = [
+        (0, "\x1b[3;1Hsome words\x1b[5;1Hpassword: \x1b[?25l"),
+        (30_000, "\x1b[1;1Htop\x1b[5;11HZt4Wn9Lm3Rc6\x1b[7;1Hrest"),
+    ];
+    for (at, text) in writes {
+        assert_eq!(masker.resting.is_some(), at > 0);
+        masker.push(Moment(at), Event::Output(text.as_bytes().to_vec()));
+        for passed in 0..60 {
+            masker.poll(Moment(at + passed * 250), &mut keep);
+        }
+    }
+    assert_eq!(masker.weight(), 0);
+    let out = String::from_utf8_lossy(&out);
+    assert!(
+        out.ends_with("\x1b[5;11H************\x1b[7;1Hrest"),
+        "{out:?}"
+    );
+}

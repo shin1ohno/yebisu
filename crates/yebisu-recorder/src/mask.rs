@@ -10,16 +10,18 @@
 //! - `rules`, `r1`, `t1`, `vendors`, `labels`, `cli`, `ja`: which texts are
 //!   secrets;
 //! - `taint`: values found before, in pieces;
-//! - `watch`, `page`: rows as text with the origin of every character;
+//! - `sight`, `watch`, `page`: rows as text with the origin of every character;
 //! - `plain`: long output without the detour over the screen;
 //! - `judge`, `boxes`, `keys`, `context`, `decode`, `qr`: the rules applied to
 //!   a page;
+//! - `clean`: what does not have to be judged again;
 //! - `scan`, `facts`: titles, links, clipboards, arguments;
 //! - `held`: the events that wait;
 //! - `text`: imported texts, which wait for nothing;
 //! - [`leak`]: proof, for tests, that nothing survived.
 
 mod boxes;
+mod clean;
 mod cli;
 mod context;
 mod decode;
@@ -34,10 +36,12 @@ pub mod leak;
 mod page;
 mod plain;
 mod qr;
+mod quiet;
 mod r1;
 mod rules;
 mod scan;
 mod shape;
+mod sight;
 mod t1;
 mod taint;
 mod text;
@@ -47,6 +51,7 @@ mod watch;
 pub use error::{Error, Result};
 pub use rules::{RULES, Rules};
 
+use clean::Clean;
 use held::Held;
 use judge::{Open, Verdict};
 use keys::Before;
@@ -59,10 +64,10 @@ use std::{
     sync::Arc,
 };
 use taint::{Draft, Echo};
-use watch::Watch;
+use watch::{Screen, Watch};
 use yebisu_recall::{
     model::{Event, Moment},
-    tap::Tap,
+    tap::{Resting, Tap},
 };
 use zeroize::Zeroizing;
 
@@ -72,6 +77,8 @@ const SETTLE_MS: u64 = 1_400;
 /// How long output waits for the end of a value that has begun: ten seconds
 /// with the pace below and a poll every 250 ms.
 const HOLD_MS: u64 = 9_250;
+/// How long nothing may come before the emulator rests.
+const REST_MS: u64 = 10_000;
 /// The least time between two looks at the whole screen.
 const PACE_MS: u64 = 500;
 /// Bytes that may wait. From `CROWDED` on, output that has left the screen is
@@ -80,6 +87,9 @@ const CROWDED: usize = 4 << 20;
 const FULL: usize = 24 << 20;
 /// Bytes of output between two looks when it comes faster than the pace.
 const LOOK: usize = 256 << 10;
+/// Bytes that wait to be read, at most. They make pages of eight times as much, so
+/// from half of `CROWDED` on nothing waits: the rest is released in time.
+const UNREAD: u64 = 64 << 10;
 /// Bytes given to the emulator between two looks at what it reported.
 const SLICE: usize = 16 << 10;
 /// How often waiting pages are searched again because the last search found
@@ -129,8 +139,14 @@ struct Judged {
 pub struct Masker {
     rules: Arc<Rules>,
     tap: Tap<Watch>,
+    /// The same while nothing comes, and `tap` stands in for it: its cells take
+    /// more memory than everything else of a terminal.
+    resting: Option<Box<Resting<Watch>>>,
+    /// The moment of the last event.
+    heard: Moment,
     scanner: Scanner,
     held: Held,
+    clean: Clean,
     judged: VecDeque<Judged>,
     judged_bytes: usize,
     drafts: VecDeque<Draft>,
@@ -182,8 +198,11 @@ impl Masker {
         Self {
             rules,
             tap: Tap::new(cols, rows, 0, Watch::default()).with_origins(),
+            resting: None,
+            heard: Moment(0),
             scanner: Scanner::default(),
             held: Held::default(),
+            clean: Clean::default(),
             judged: VecDeque::new(),
             judged_bytes: 0,
             drafts: VecDeque::new(),
@@ -218,13 +237,26 @@ impl Masker {
 
     /// Takes the next event. Moments never step back.
     pub fn push(&mut self, at: Moment, mut event: Event) {
+        self.heard = at;
         match event {
-            Event::Output(_) => {
-                let start = self.held.push(at, event);
-                self.read(start);
+            Event::Output(bytes) => {
+                self.unseen += bytes.len();
+                self.held.push(at, Event::Output(bytes));
+                // Drawing much at once costs less, and nobody looks at the
+                // screen before the next poll that has something to do.
+                if self.held.unread_bytes() >= UNREAD || self.weight() > CROWDED / 2 {
+                    self.catch_up();
+                }
             }
             Event::Paint { .. } => {
+                self.catch_up();
+                self.wake();
                 let start = self.held.push(at, event);
+                // Read at once, below: what it replaces is judged now.
+                let length = self.held.unread_bytes();
+                if length > 0 {
+                    self.held.read_next();
+                }
                 self.tap.restart();
                 let mut said = Said::default();
                 self.scanner.restart(start, &mut said);
@@ -234,17 +266,21 @@ impl Masker {
                 self.ends_whole = true;
                 let base = start - self.tap.position();
                 self.tap.observer_mut().restart(base);
-                self.read(start);
+                self.unseen += length as usize;
+                self.read_event(start);
             }
             Event::Size { cols, rows } => {
+                self.catch_up();
+                self.wake();
                 self.held.push(at, event);
                 // A smaller screen loses what the next letters belong to.
-                let line = self.tap.observer().line_here(self.tap.grid());
+                let line = self.see(|watch, screen| watch.line_here(screen));
                 self.cut = line.text.ends_with(is_token).then_some(line);
                 self.tap.resize(cols, rows);
                 self.judge_ready();
             }
             _ => {
+                self.catch_up();
                 let words = facts::take_out(&mut event);
                 if words.trim().is_empty() {
                     self.held.push(at, event);
@@ -267,6 +303,9 @@ impl Masker {
     /// ends in the beginning of a secret after 10 at the latest.
     pub fn poll(&mut self, now: Moment, out: &mut impl FnMut(Moment, Event)) {
         let Some((at, _)) = self.held.front() else {
+            if self.resting.is_none() && now >= self.heard.plus(REST_MS) {
+                self.rest();
+            }
             return;
         };
         let weight = self.weight();
@@ -282,12 +321,13 @@ impl Masker {
         }
         self.settled = Some(now);
         self.unseen = 0;
+        self.catch_up();
         self.settle();
         let mut open = self.unfinished();
         let mut wait_from = self.waits_from(&open);
         let shown = if crowded {
             let since = self.held.start();
-            self.tap.observer().oldest_shown(self.tap.grid(), since)
+            self.see(|watch, screen| watch.oldest_shown(screen, since))
         } else {
             0
         };
@@ -317,6 +357,7 @@ impl Masker {
     /// Releases everything: the terminal ended, or the recorder stops. What
     /// could still have grown into a secret is covered.
     pub fn finish(&mut self, out: &mut impl FnMut(Moment, Event)) {
+        self.catch_up();
         self.settle();
         let open = self.unfinished();
         self.give_up(open);
@@ -326,14 +367,42 @@ impl Masker {
         self.forget();
     }
 
-    /// Reads the last event, whose first byte is byte `start`.
-    fn read(&mut self, start: u64) {
+    /// Gives back what only a screen that changes needs.
+    fn rest(&mut self) {
+        self.tap.observer_mut().rest();
+        let stand_in = Tap::new(1, 1, 0, Watch::default());
+        let tap = std::mem::replace(&mut self.tap, stand_in);
+        self.resting = Some(Box::new(tap.rest()));
+        self.clean = Clean::default();
+        self.slice = Vec::new();
+    }
+
+    fn wake(&mut self) {
+        if let Some(resting) = self.resting.take() {
+            self.tap = resting.wake();
+        }
+    }
+
+    /// Reads the output that came since the last time.
+    fn catch_up(&mut self) {
+        if self.held.unread().is_some() {
+            self.wake();
+        }
+        while let Some(start) = self.held.unread() {
+            self.held.read_next();
+            self.read_event(start);
+        }
+    }
+
+    /// Reads the event whose first byte is byte `start`.
+    fn read_event(&mut self, start: u64) {
         let mut at = 0;
         let mut slice = std::mem::take(&mut self.slice);
         loop {
             at += self.read_lines(start, at);
             slice.clear();
-            let rest = self.held.last_output().and_then(|bytes| bytes.get(at..));
+            let rest = self.held.output_at(start);
+            let rest = rest.and_then(|bytes| bytes.get(at..));
             slice.extend(rest.unwrap_or_default().iter().take(SLICE));
             if slice.is_empty() {
                 break;
@@ -341,7 +410,6 @@ impl Masker {
             self.feed(&slice, start + at as u64);
             at += slice.len();
         }
-        self.unseen += at;
         self.slice = slice;
     }
 
@@ -407,12 +475,19 @@ impl Masker {
     fn judge(&mut self, page: Page, drawn: bool) {
         self.key.on_a_page = self.key_pages > 0 && page.full_screen;
         let memory = self.rules.memory().generation();
-        let verdict = judge::judge(&page, &self.rules, &self.scanner, &self.key);
+        let verdict = judge::judge(
+            &page,
+            &self.rules,
+            &self.scanner,
+            &self.key,
+            &mut self.clean,
+        );
         if !page.prose {
             self.follow_key(&verdict);
         }
         self.apply(&page, verdict);
         if self.held.is_past(page.newest) {
+            self.tap.observer_mut().recycle(page);
             return;
         }
         self.judged_bytes += page.weight();
@@ -540,20 +615,28 @@ impl Masker {
     /// Judges what the screen shows now.
     fn look_at_screen(&mut self) {
         let since = self.held.start();
-        let mut watch = std::mem::take(self.tap.observer_mut());
-        watch.settle(self.tap.grid(), since);
-        *self.tap.observer_mut() = watch;
+        self.see(|watch, screen| watch.settle(screen, since));
         self.judge_ready();
+    }
+
+    fn see<R>(&mut self, look: impl FnOnce(&mut Watch, Screen<'_>) -> R) -> R {
+        self.tap
+            .show(|watch, grid, marks| look(watch, Screen { grid, marks }))
     }
 
     /// Judges the screen, and looks again at what it showed.
     fn settle(&mut self) {
+        self.wake();
         self.look_at_screen();
         let mut judged = std::mem::take(&mut self.judged);
         for _ in 0..PASSES {
             let known = (self.drafts_known, self.rules.memory().generation());
+            let mut now = known;
             for page in &mut judged {
-                self.look_again(page);
+                if (page.drafts, page.memory) != now {
+                    self.look_again(page);
+                    now = (self.drafts_known, self.rules.memory().generation());
+                }
             }
             if known == (self.drafts_known, self.rules.memory().generation()) {
                 break;
@@ -564,15 +647,34 @@ impl Masker {
 
     /// Values on the screen that may have only begun, and the bytes of them
     /// and of their drafts that wait.
-    fn unfinished(&self) -> Vec<Waiting> {
-        let grid = self.tap.grid();
+    fn unfinished(&mut self) -> Vec<Waiting> {
         let since = self.held.start();
-        let Some((page, rows)) = self.tap.observer().picture(grid, since) else {
+        let clean = &mut self.clean;
+        let rules = &self.rules;
+        let found = self.tap.show(|watch, grid, marks| {
+            let screen = Screen { grid, marks };
+            let rows = watch.waiting_rows(screen, since)?;
+            // Most rows were looked at before, and nothing began in them.
+            let keys = watch.open_keys(rows.clone(), screen);
+            let closed: Vec<bool> = keys.iter().map(|key| clean.has(*key)).collect();
+            if closed.iter().all(|closed| *closed) {
+                return None;
+            }
+            let page = watch.picture(rows.clone(), screen);
+            let cursor = watch::cursor_in(&page, &rows, grid);
+            let open = judge::unfinished(&page, rules, cursor, &closed);
+            for (rows, key) in page.lines().zip(keys) {
+                let line = page.bytes_of(&rows);
+                if !open.iter().any(|open| line.contains(&open.place.start)) {
+                    clean.add(key);
+                }
+            }
+            Some((page, open))
+        });
+        let Some((page, open)) = found else {
             return Vec::new();
         };
-        let cursor = watch::cursor_in(&page, &rows, grid);
-        judge::unfinished(&page, &self.rules, cursor)
-            .into_iter()
+        open.into_iter()
             .filter_map(|open| self.waiting(&page, open))
             .collect()
     }
@@ -634,9 +736,14 @@ impl Masker {
 
     /// Drops what is only needed while bytes wait.
     fn forget(&mut self) {
-        let held = &self.held;
-        self.judged
-            .retain(|judged| !held.is_past(judged.page.newest));
+        let (held, watch) = (&self.held, self.tap.observer_mut());
+        self.judged.retain_mut(|judged| {
+            let past = held.is_past(judged.page.newest);
+            if past {
+                watch.recycle(std::mem::take(&mut judged.page));
+            }
+            !past
+        });
         self.judged_bytes = self.judged.iter().map(|judged| judged.page.weight()).sum();
         self.scanner.forget(self.held.start());
     }

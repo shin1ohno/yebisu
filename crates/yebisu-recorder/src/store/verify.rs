@@ -24,6 +24,13 @@ const SLACK: u64 = 1_000;
 /// How long the recorder takes to declare a terminal it does not see any more.
 const DECLARED: u64 = UNSEEN + 5 * 60 * 1000;
 
+/// What the journal says of the recorders there were.
+struct Lives {
+    outages: Vec<Outage>,
+    /// [`journal::proofs`].
+    proofs: HashMap<Moment, HashMap<TerminalUid, Moment>>,
+}
+
 /// What was found out about one terminal.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Checked {
@@ -71,7 +78,10 @@ pub struct Summary {
 /// Checks every terminal, and hands each result over as it is found.
 pub fn verify(reader: &mut Reader, each: &mut dyn FnMut(&Checked)) -> Result<Summary> {
     let journal = reader.journal()?;
-    let outages = journal::outages(&journal);
+    let lives = Lives {
+        outages: journal::outages(&journal),
+        proofs: journal::proofs(&journal),
+    };
     let last = journal.last().map(|line| line.at).unwrap_or_default();
     let listed: HashMap<FileName, [u8; 32]> = reader
         .listing()?
@@ -79,7 +89,7 @@ pub fn verify(reader: &mut Reader, each: &mut dyn FnMut(&Checked)) -> Result<Sum
         .map(|file| (file.name.clone(), file.sha256))
         .collect();
     let mut summary = Summary {
-        outages: outages.iter().filter(|outage| !outage.slept).count() as u32,
+        outages: lives.outages.iter().filter(|outage| !outage.slept).count() as u32,
         found_before: journal
             .iter()
             .filter(|line| matches!(line.fact, Fact::Damaged { .. } | Fact::DamagedText { .. }))
@@ -105,7 +115,7 @@ pub fn verify(reader: &mut Reader, each: &mut dyn FnMut(&Checked)) -> Result<Sum
     }
     let (terminals, damaged) = reader.terminals()?;
     let checks = terminals.iter().filter_map(|terminal| {
-        let found = check(terminal, &outages, last, &listed);
+        let found = check(terminal, &lives, last, &listed);
         if found.problems.is_empty() {
             return Some(found);
         }
@@ -113,7 +123,7 @@ pub fn verify(reader: &mut Reader, each: &mut dyn FnMut(&Checked)) -> Result<Sum
         match reader.terminal(terminal.uid) {
             Ok(None) => None,
             Ok(Some(now)) if now.meta.kept_from != terminal.meta.kept_from => {
-                Some(check(&now, &outages, last, &listed))
+                Some(check(&now, &lives, last, &listed))
             }
             _ => Some(found),
         }
@@ -216,7 +226,7 @@ enum Kind {
 
 fn check(
     terminal: &Recorded,
-    outages: &[Outage],
+    lives: &Lives,
     now: Moment,
     listed: &HashMap<FileName, [u8; 32]>,
 ) -> Checked {
@@ -238,7 +248,7 @@ fn check(
         ..Checked::default()
     };
     let mut walk = Walk {
-        around: vec![(None, false); outages.len()],
+        around: vec![(None, false); lives.outages.len()],
         ..Walk::default()
     };
     let mut before: Option<([u8; 32], Moment, u64)> = None;
@@ -318,7 +328,7 @@ fn check(
         found.to = head.last.at;
         found.raw_bytes += head.raw_bytes;
         found.masked += head.masked;
-        walk.segment(&segment, index, outages, &mut found);
+        walk.segment(&segment, index, &lives.outages, &mut found);
     }
     if expected < meta.next {
         found.problems.push(format!(
@@ -328,7 +338,7 @@ fn check(
     }
     found.gaps = walk.gaps.iter().filter(|gap| gap.lines != Some(0)).count() as u32;
     found.covered = walk.gaps.len() as u32 - found.gaps;
-    walk.declares(terminal, outages, now, &mut found);
+    walk.declares(terminal, lives, now, &mut found);
     found
 }
 
@@ -370,7 +380,8 @@ impl Walk {
     }
 
     /// Whether every time without a recorder is in a gap of the recording.
-    fn declares(&self, terminal: &Recorded, outages: &[Outage], now: Moment, found: &mut Checked) {
+    fn declares(&self, terminal: &Recorded, lives: &Lives, now: Moment, found: &mut Checked) {
+        let Lives { outages, proofs } = lives;
         let meta = &terminal.meta;
         for (outage, (last, after)) in outages.iter().zip(&self.around) {
             let Some((last, kind)) = last.filter(|_| !outage.slept) else {
@@ -380,7 +391,12 @@ impl Walk {
             if matches!(kind, Kind::Ended | Kind::Paused) {
                 continue;
             }
-            let from = outage.from.max(last).plus(SLACK);
+            // The gap begins where the recorder that came then found a proof that
+            // the terminal was heard.
+            let proof = proofs
+                .get(&outage.to)
+                .and_then(|all| all.get(&terminal.uid));
+            let from = proof.copied().unwrap_or(outage.from).max(last).plus(SLACK);
             let declared = self
                 .gaps
                 .iter()

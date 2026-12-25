@@ -2,10 +2,11 @@
 
 use crate::{
     host::{Client, Host, Plan, Print, binary, ok, until},
-    oracle::{Verdict, is_exact, judge},
+    oracle::{Verdict, fit, is_exact, judge},
     recorder::{Inside, Outside, ended},
     tape::Tape,
 };
+use serde_json::json;
 use std::{
     process::Command,
     sync::{
@@ -13,7 +14,7 @@ use std::{
         atomic::{AtomicU64, Ordering},
     },
     thread,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use yebisu_recall::model::{Event, Gap, GapCause, Moment, PaintReason};
 
@@ -24,8 +25,13 @@ fn now() -> u64 {
 
 fn report(name: &str, tape: &Tape, print: &Print) -> Verdict {
     let verdict = judge(tape, print);
-    println!("{name}: {verdict} {:?}", tape.gaps());
-    assert_eq!(verdict.undeclared, 0, "{name}: {verdict}");
+    let fit = fit(tape, print, &verdict);
+    println!("{name}: {verdict} {:?} {fit:?}", tape.gaps());
+    assert_eq!(
+        (verdict.undeclared, fit.untimely),
+        (0, 0),
+        "{name}: {verdict}"
+    );
     assert_eq!(
         (verdict.repeated, verdict.wrong),
         (0, 0),
@@ -126,14 +132,49 @@ fn disturbed(host: &Host, client: &mut Client, disturb: impl FnOnce(&Print)) -> 
     print
 }
 
+/// Nothing was printed for a long time, and the recorder knows that it was not.
+#[test]
+fn a_gap_begins_where_the_terminal_was_heard_last_and_not_at_its_last_output() {
+    const QUIET: Duration = Duration::from_secs(15);
+    let Some(binary) = binary() else { return };
+    let host = Host::start(binary);
+    let recorder = Outside::start(&host);
+    let mut client = Client::new(&host);
+    let line = "echo hello; sleep 1000";
+    let address = client.run(&["sh".into(), "-c".into(), line.into()], &json!({}));
+    thread::sleep(QUIET);
+    let killed = now();
+    recorder.kill();
+    let recorder = Outside::start(&host);
+    thread::sleep(QUIET);
+    let restarted = now();
+    host.hc(&["server", "restart"]);
+    thread::sleep(Duration::from_secs(3));
+    let tape = Tape::of(&recorder.tapes, &address);
+    recorder.kill();
+    println!("{killed} {restarted} {:?}", tape.gaps());
+    for (cause, at) in [
+        (GapCause::RecorderDown, killed),
+        (GapCause::CoreRestarted, restarted),
+    ] {
+        let gap = tape.gaps().into_iter().find(|gap| gap.cause == cause);
+        let from = gap.unwrap_or_else(|| panic!("no {cause:?}")).from.0;
+        // Some of it is for a busy host.
+        assert!(from < at && at - from < 8_000, "{cause:?}: {from} {at}");
+    }
+}
+
 #[test]
 fn a_core_that_restarts_costs_no_line() {
     let Some(binary) = binary() else { return };
     let host = Host::start(binary);
     let recorder = Inside::start(&host);
     let mut client = Client::new(&host);
+    let mut took = Duration::ZERO;
     let print = disturbed(&host, &mut client, |_| {
+        let since = Instant::now();
         host.hc(&["server", "restart"]);
+        took = since.elapsed();
     });
     let tapes = recorder.finish(1);
     let tape = Tape::of(&tapes, &print.address);
@@ -149,7 +190,7 @@ fn a_core_that_restarts_costs_no_line() {
     // 640 KB/s are ten lines a millisecond, and the core keeps 2800. On a busy
     // host a restart now and then takes three seconds, with a recorder or
     // without: the new core gives up because the old one still holds the lock.
-    if gaps[0].to.since(gaps[0].from) < 250 {
+    if took < Duration::from_millis(250) {
         assert_eq!(verdict.lost, 0);
     }
 }

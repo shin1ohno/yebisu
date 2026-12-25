@@ -1,6 +1,12 @@
 //! The rules, compiled once for all terminals, and what they have found so far.
 
-use super::{Error, Result, context, page::is_drawn_frame, r1, t1, taint::Memory, vendors};
+use super::{
+    Error, Result, context,
+    page::is_drawn_frame,
+    r1, t1,
+    taint::{self, Memory},
+    vendors,
+};
 use aho_corasick::{AhoCorasick, AhoCorasickBuilder, AhoCorasickKind, MatchKind};
 use ccs_redact::Redactor;
 use regex::{Captures, Regex};
@@ -60,6 +66,8 @@ pub struct Rules {
     key: Zeroizing<Vec<u8>>,
     redactor: Redactor,
     anchors: AhoCorasick,
+    /// Bytes before a line that can tell what an anchor in it means.
+    reach: usize,
     /// The rules that each anchor asks for, anywhere and at the start of a
     /// word only.
     wants: Vec<(Wants, Wants)>,
@@ -73,6 +81,8 @@ pub struct Rules {
     unfinished: Vec<Regex>,
     address: [Regex; 1],
     typed: Vec<Regex>,
+    /// Words of which each of these has one, but for those in other scripts.
+    typed_words: AhoCorasick,
     memory: RwLock<Memory>,
 }
 
@@ -171,12 +181,15 @@ impl Rules {
             .kind(Some(AhoCorasickKind::DFA))
             .build(&patterns)
             .map_err(|_| Error::Anchors)?;
+        // With the escape before a word, as in `%20`.
+        let reach = patterns.iter().map(String::len).max().unwrap_or(0) + 3;
         let growing = vendors::unfinished();
         let growing = [growing.as_str()].into_iter();
         Ok(Self {
             key: Zeroizing::new(key.to_vec()),
             redactor: Redactor::new(),
             anchors,
+            reach: reach.max(taint::WINDOW),
             wants,
             labelled: compile("labelled", r1::LABELLED)?,
             ours,
@@ -190,6 +203,11 @@ impl Rules {
             typed: t1::typed()
                 .map(|pattern| compile("typed", pattern))
                 .collect::<Result<_>>()?,
+            typed_words: AhoCorasickBuilder::new()
+                .ascii_case_insensitive(true)
+                .kind(Some(AhoCorasickKind::DFA))
+                .build(t1::TYPED_WORDS)
+                .map_err(|_| Error::Anchors)?,
             memory: RwLock::new(Memory::new(key)),
         })
     }
@@ -226,6 +244,12 @@ impl Rules {
     #[cfg(test)]
     pub(super) fn forget_values(&self) {
         *self.memory_mut() = Memory::new(&self.key);
+    }
+
+    /// How much of the text before a line matters for the anchors that end in it,
+    /// and for the fragments of known values.
+    pub(super) fn reach(&self) -> usize {
+        self.reach
     }
 
     /// Calls `found` with the end of every anchor in `text` and the rules it
@@ -314,6 +338,28 @@ impl Rules {
         }
     }
 
+    /// Whether one of the rules on labels that are being typed can match.
+    fn may_be_typed(&self, line: &str) -> bool {
+        self.typed_words.is_match(line)
+            || (!line.is_ascii() && line.chars().any(|c| !c.is_ascii() && c.is_alphabetic()))
+    }
+
+    /// Whether an anchor in `text` ends behind byte `from`.
+    pub(super) fn has_anchor(&self, text: &str, from: usize) -> bool {
+        // Nearly every text has none, and then the faster search is enough.
+        let mut hits = self
+            .anchors
+            .is_match(text)
+            .then(|| self.anchors.find_overlapping_iter(text))
+            .into_iter()
+            .flatten();
+        hits.any(|hit| {
+            let (anywhere, start) = self.wants[hit.pattern().as_usize()];
+            hit.end() > from
+                && (anywhere != 0 || (start != 0 && is_start(&text.as_bytes()[..hit.start()])))
+        }) || vendors::dotted(text).any(|end| end > from)
+    }
+
     /// The value at the end of `line` that may only have begun, and whether it
     /// surely is a secret. `typed` says that the cursor stands right behind it.
     pub(super) fn unfinished(&self, line: &str, typed: bool) -> Option<(Range<usize>, bool)> {
@@ -323,8 +369,11 @@ impl Rules {
                 .filter_map(|pattern| first_group(&pattern.captures(line)?));
             found.find(|range| !range.is_empty())
         };
-        let labelled =
-            || value(&self.typed).filter(|range| typed && !t1::is_count(&line[range.clone()]));
+        let labelled = || {
+            let may = typed && self.may_be_typed(line);
+            let found = may.then(|| value(&self.typed)).flatten();
+            found.filter(|range| !t1::is_count(&line[range.clone()]))
+        };
         // Nearly every line ends in a word that nothing begins with.
         let word = line.rfind([' ', '"', '\'', '=']).map_or(0, |at| at + 1);
         let mut begins = false;

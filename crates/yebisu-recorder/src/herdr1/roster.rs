@@ -121,7 +121,7 @@ impl Session {
         let pane = if let Some(known) = known {
             let before = Before {
                 cause: GapCause::RecorderDown,
-                since: held::read_until(known.at.max(known.last.at)).max(since),
+                since: held::known_until(&known).max(since),
                 again: true,
             };
             Pane::found(before, known.tail)

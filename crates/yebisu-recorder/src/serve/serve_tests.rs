@@ -134,10 +134,10 @@ fn what_cannot_be_answered_is_refused_and_the_next_request_is_not() {
     assert_eq!(pad.refusal(&get(1, u64::MAX, 1)), Refusal::NotFound);
     assert_eq!(pad.refusal(&get(1, 0, MAX_GET + 1)), Refusal::Limits);
     let report = Ask::Report {
-        from: Moment(1),
-        to: Moment(2),
+        from: Moment(2),
+        to: Moment(1),
     };
-    assert_eq!(pad.refusal(&report), Refusal::Unavailable);
+    assert_eq!(pad.refusal(&report), Refusal::Limits);
     ok(pad
         .stream
         .write_all(&ok(sync::frame(Kind::Ask, b"{\"dance\":{}}"))));
@@ -147,6 +147,26 @@ fn what_cannot_be_answered_is_refused_and_the_next_request_is_not() {
     };
     assert_eq!(ok(sync::read_tell(&payload)), malformed);
     assert_eq!(pad.ask(&get(1, 0, 4)).1, b"YRSG");
+}
+
+/// The report is made here, of what is recorded right now.
+#[test]
+fn an_ipad_gets_the_report() {
+    let bench = Bench::new();
+    let _store = recorded(&bench);
+    let (mut pad, _server) = Pad::connect(&bench, PATIENT);
+    pad.tell(&Ask::Hello { version: VERSION });
+    let ask = Ask::Report {
+        from: Moment(0),
+        to: Moment(bench.now().0 + 60_000),
+    };
+    let Tell::Report(report) = pad.tell(&ask) else {
+        panic!("no report");
+    };
+    let report: yebisu_recall::report::Report =
+        serde_json::from_value(report).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!((report.counts.terminals, report.lanes.len()), (2, 2));
+    assert_eq!(report.dropped, 0);
 }
 
 #[test]

@@ -1,6 +1,7 @@
 //! Whole texts that never were on a screen: imported session records.
 
 use super::{
+    clean::Clean,
     held::substitute,
     judge::{Verdict, judge},
     keys::Before,
@@ -29,7 +30,13 @@ impl Rules {
             }
             offset += line.len() as u64;
         }
-        let Verdict { finds, .. } = judge(&page, self, &Scanner::default(), &Before::default());
+        let Verdict { finds, .. } = judge(
+            &page,
+            self,
+            &Scanner::default(),
+            &Before::default(),
+            &mut Clean::default(),
+        );
         if finds.is_empty() {
             return text.to_owned();
         }

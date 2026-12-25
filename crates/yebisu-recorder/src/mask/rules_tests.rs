@@ -138,3 +138,80 @@ fn findings_that_overlap_are_one() {
     ];
     assert_eq!(merged(found), expected);
 }
+
+/// The words that stand for the patterns leave none of their matches out.
+#[test]
+fn whatever_is_being_typed_has_one_of_the_words() {
+    let rules = Rules::load(b"k").unwrap_or_else(|e| panic!("{e}"));
+    let mut lines: Vec<String> = crate::mask::scenarios::all()
+        .iter()
+        .flat_map(|scenario| {
+            let text = String::from_utf8_lossy(&scenario.writes.concat()).into_owned();
+            text.lines().map(str::to_owned).collect::<Vec<_>>()
+        })
+        .collect();
+    for label in [
+        "API Key",
+        "wifi pw",
+        "pwd",
+        "Client Secret",
+        "license key",
+        "x-token",
+        "private_x",
+        "DB_DSN",
+        "X_PIN",
+        "MY_OTP",
+        "SOME_PAT",
+        "Authorization: Bearer",
+        "set -gx MY_COOKIE",
+        "setenv A_CREDENTIAL",
+        "kennwort",
+        "contraseña",
+        "senha",
+        "пароль",
+        "密码",
+        "비밀번호",
+        "パスワード",
+        "ハスワート",
+        "APIキー",
+        "合言葉",
+        "--api-key",
+        "--access-key",
+        "mot de passe",
+    ] {
+        for sign in [": ", "=", " is ", " "] {
+            lines.push(format!("{label}{sign}Zt4Wn9Lm"));
+            lines.push(format!("{}{sign}Zt4Wn9Lm", label.to_uppercase()));
+        }
+    }
+    let mut typed = 0;
+    for line in &lines {
+        for end in (0..=line.len()).filter(|end| line.is_char_boundary(*end)) {
+            let line = &line[..end];
+            if rules.typed.iter().any(|pattern| pattern.is_match(line)) {
+                assert!(rules.may_be_typed(line), "{line:?}");
+                typed += 1;
+            }
+        }
+    }
+    assert!(typed > 1_000, "{typed}");
+}
+
+#[test]
+fn an_anchor_is_there_or_not() {
+    let rules = Rules::load(b"k").unwrap_or_else(|e| panic!("{e}"));
+    for line in [
+        "nothing at all",
+        "a token",
+        "xghp_ab",
+        "%20ghp_ab",
+        "a.bcdefg.h",
+        "",
+    ] {
+        for from in 0..=line.len() {
+            let mut found = false;
+            rules.anchors(line, |end, _| found |= end > from);
+            assert_eq!(rules.has_anchor(line, from), found, "{line:?} from {from}");
+        }
+    }
+}

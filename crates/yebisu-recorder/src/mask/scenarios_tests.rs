@@ -99,7 +99,7 @@ impl Scenario {
     }
 }
 
-pub(super) fn all() -> Vec<Scenario> {
+pub(in crate::mask) fn all() -> Vec<Scenario> {
     let mut list = List(Vec::new());
     whole(&mut list);
     broken(&mut list);

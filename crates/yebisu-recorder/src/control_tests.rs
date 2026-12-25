@@ -83,7 +83,12 @@ fn the_reason_of_a_refusal_survives_the_socket() {
     store.tick();
     let end = Stop::default();
     let status = || Ok(Status::default());
-    let listener = ok(Listener::start(store.clone(), end.clone(), status));
+    let listener = ok(Listener::start(
+        store.clone(),
+        end.clone(),
+        Arc::default(),
+        status,
+    ));
     let ask = |action, of| command(bench.root(), action, uid(of));
     assert!(matches!(ask(Action::Forget, 9), Err(Error::NoSuchTerminal)));
     assert!(matches!(ask(Action::Pause, 1), Err(Error::Refused(_))));
@@ -93,4 +98,28 @@ fn the_reason_of_a_refusal_survives_the_socket() {
     assert!(end.load(Ordering::Relaxed));
     listener.stop();
     assert!(!ok(ask_to_stop(&bench.path())));
+}
+
+/// A command without a recorder rewrites the text that others share with the
+/// terminal it forgets.
+#[test]
+fn forgetting_without_a_recorder_spares_the_others() {
+    let bench = Bench::new();
+    let store = bench.indexed();
+    for of in [1, 2] {
+        let mut hand = Hand::new(&bench, &store, uid(of));
+        hand.begin();
+        hand.print("words\r\n");
+        hand.end();
+    }
+    store.tick();
+    assert_eq!(ok(store.feed_text(9)), 2);
+    crate::text::merge::merge_all(&store);
+    drop(Arc::into_inner(store));
+    assert!(ok(command(bench.root(), Action::Forget, uid(1))));
+    let texts = ok(bench.reader().texts());
+    let covers = texts.iter().flat_map(|info| &info.covers);
+    let left: Vec<TerminalUid> = covers.map(|cover| cover.uid).collect();
+    assert_eq!(left, [uid(2)]);
+    assert!(!ok(is_going(&bench.reader(), uid(1))));
 }

@@ -2,10 +2,12 @@
 
 use super::{
     boxes::{self, Piece},
+    clean::{self, Clean, Question},
     context, decode,
     keys::{self, Before},
     page::{Page, is_frame},
     qr::{self, CodeRow},
+    quiet::{Quiet, Voice},
     rules::{CONTEXT, KEY_BLOCK, Rules, Shape, Span, Wants},
     scan::{COLOURFUL, Scanner},
     shape,
@@ -42,6 +44,14 @@ pub(super) struct Verdict {
     pub key_lead: Option<String>,
     /// Lines of a private key are on this page.
     pub key_lines: bool,
+}
+
+impl Verdict {
+    /// The rules have nothing to say about the page.
+    fn is_empty(&self) -> bool {
+        let key = self.key_open.is_some() || self.key_lead.is_some() || self.key_lines;
+        self.finds.is_empty() && self.codes.is_empty() && !key
+    }
 }
 
 impl Find {
@@ -113,13 +123,52 @@ fn lessons(kind: &'static str, shape: Shape, value: &str) -> Vec<(Zeroizing<Stri
 }
 
 /// Judges `page`. `before` says whether a private key began on an earlier one.
-pub(super) fn judge(page: &Page, rules: &Rules, scanner: &Scanner, before: &Before) -> Verdict {
+/// What the rules have nothing to say about is remembered in `clean`.
+pub(super) fn judge(
+    page: &Page,
+    rules: &Rules,
+    scanner: &Scanner,
+    before: &Before,
+    clean: &mut Clean,
+) -> Verdict {
+    let known = rules.memory().generation();
+    let key = page.key().filter(|_| before.is_nothing());
+    let key = key.map(|key| clean::key(Question::Page, key, known));
+    // The brightness of blanks is not in the key.
+    let picture = !page.prose && has_picture(page, scanner);
+    if key.is_some_and(|key| clean.has(key)) && !picture {
+        return Verdict::default();
+    }
+    let verdict = judge_anew(page, rules, scanner, before, clean, picture);
+    if let Some(key) = key.filter(|_| verdict.is_empty()) {
+        clean.add(key);
+    }
+    verdict
+}
+
+fn judge_anew(
+    page: &Page,
+    rules: &Rules,
+    scanner: &Scanner,
+    before: &Before,
+    clean: &mut Clean,
+    picture: bool,
+) -> Verdict {
     let mut verdict = Verdict::default();
-    let named = lines(page, rules, &mut verdict);
+    let quiet = if page.key().is_some() {
+        let known = rules.memory().generation();
+        Quiet::of(page, rules, clean, known)
+    } else {
+        Quiet::nothing(page)
+    };
+    if quiet.is_all() && before.is_nothing() && !picture {
+        return verdict;
+    }
+    let named = lines(page, rules, clean, &quiet, &mut verdict);
     let key_block = named.key_block;
-    other_readings(page, rules, &mut verdict);
+    other_readings(page, rules, clean, &quiet, &mut verdict);
     let mut known = Vec::new();
-    rules.memory().find(&page.text, |range, key_line| {
+    let mut fragment = |range: Range<usize>, key_line| {
         let line = page.line_around(&range);
         let whole = shape::with_rest(&page.text, &line, range.clone(), key_line);
         if key_line {
@@ -136,27 +185,36 @@ pub(super) fn judge(page: &Page, rules: &Rules, scanner: &Scanner, before: &Befo
             key_line,
             ..Find::known(KNOWN, whole)
         });
-    });
+    };
+    for (part, _) in quiet.parts(page, rules.reach(), |voice| *voice != Voice::Quiet) {
+        rules
+            .memory()
+            .find(&page.text[part.clone()], |range, key_line| {
+                fragment(part.start + range.start..part.start + range.end, key_line);
+            });
+    }
     if page.prose {
         return verdict;
     }
+    let asks_for_keys = key_block || !before.is_nothing() || !known.is_empty();
     let mut pieces = Vec::new();
-    for row in 0..page.rows.len() {
-        boxes::pieces(page, row, &mut pieces);
+    if quiet.has_joins() || asks_for_keys {
+        for row in 0..page.rows.len() {
+            boxes::pieces(page, row, &mut pieces);
+        }
+        broken(page, rules, &pieces, |row| quiet.joins(row), &mut verdict);
     }
-    broken(page, rules, &pieces, &mut verdict);
     if !named.asked.is_empty() {
         // A value in a column begins in a row that some rule asked for.
         let end = (named.asked.end + REST_ROWS).min(page.rows.len());
-        let columns = boxes::columns(page, named.asked.start..end);
-        broken(page, rules, &columns, &mut verdict);
+        in_columns(page, rules, named.asked.start..end, clean, &mut verdict);
     }
     let mut below = Vec::new();
-    context::find(page, &named.rows, &mut below);
+    context::find(page, &named.rows, clean, &mut below);
     for place in below {
         verdict.finds.push(named_elsewhere(page, place));
     }
-    if key_block || before.on_a_page || before.lead.is_some() || !known.is_empty() {
+    if asks_for_keys {
         let keys = keys::find(page, &pieces, before, &known);
         verdict.key_open = keys.open;
         verdict.key_lead = keys.lead;
@@ -172,7 +230,7 @@ pub(super) fn judge(page: &Page, rules: &Rules, scanner: &Scanner, before: &Befo
             });
         }
     }
-    if has_picture(page, scanner) {
+    if picture {
         verdict.codes = qr::find(page, |at| {
             let origin = page.stretches(at..at + 1).next();
             scanner.shade_at(origin.map_or(0, |stretch| stretch.origin))
@@ -185,6 +243,9 @@ pub(super) fn judge(page: &Page, rules: &Rules, scanner: &Scanner, before: &Befo
 /// blanks: the least a corner of a QR code needs.
 fn has_picture(page: &Page, scanner: &Scanner) -> bool {
     let coloured = scanner.paper_changes(page.oldest..page.newest) >= COLOURFUL;
+    if !coloured && !page.rows.iter().any(|row| row.blocks) {
+        return false; // nearly every page
+    }
     let mut together = 0;
     page.rows.iter().any(|row| {
         let drawn = row.blocks || {
@@ -212,18 +273,37 @@ struct Named {
 }
 
 /// Values inside one line.
-fn lines(page: &Page, rules: &Rules, verdict: &mut Verdict) -> Named {
+fn lines(
+    page: &Page,
+    rules: &Rules,
+    clean: &mut Clean,
+    quiet: &Quiet,
+    verdict: &mut Verdict,
+) -> Named {
     // Which rules each line asks for; most lines ask for none.
     let mut asked: Vec<(usize, Wants)> = Vec::new();
     let mut named = Named::default();
-    rules.anchors(&page.text, |end, wants| {
-        named.key_block |= wants & KEY_BLOCK != 0;
-        let row = page.rows.partition_point(|row| row.end < end);
-        match asked.last_mut() {
-            Some((last, all)) if *last == row => *all |= wants,
-            _ => asked.push((row, wants)),
+    for (rows, voice) in quiet.lines() {
+        if let Voice::Asks(wants @ 1..) = voice {
+            named.key_block |= wants & KEY_BLOCK != 0;
+            asked.push((rows.start, *wants));
         }
-    });
+    }
+    let is_new = |voice: &Voice| matches!(voice, Voice::New(_));
+    for (part, start) in quiet.parts(page, rules.reach(), is_new) {
+        rules.anchors(&page.text[part.clone()], |end, wants| {
+            let end = part.start + end;
+            if end <= start && start > 0 {
+                return; // of a line that is quiet
+            }
+            named.key_block |= wants & KEY_BLOCK != 0;
+            let row = page.rows.partition_point(|row| row.end < end);
+            match asked.last_mut() {
+                Some((last, all)) if *last == row => *all |= wants,
+                _ => asked.push((row, wants)),
+            }
+        });
+    }
     // Not every kind of anchor is found from top to bottom.
     asked.sort_by_key(|(row, _)| *row);
     let context = asked.iter().filter(|(_, wants)| wants & CONTEXT != 0);
@@ -234,16 +314,32 @@ fn lines(page: &Page, rules: &Rules, verdict: &mut Verdict) -> Named {
     }
     let mut asked = asked.into_iter().peekable();
     let mut column = Column::default();
-    for rows in page.lines() {
-        let bytes = page.bytes_of(&rows);
+    for (rows, voice) in quiet.lines() {
+        if *voice == Voice::Quiet {
+            column.end(&mut |place| verdict.finds.push(alone(page, place)));
+            continue;
+        }
+        let bytes = page.bytes_of(rows);
         let line = &page.text[bytes.clone()];
         let mut wants = 0;
         while let Some((_, all)) = asked.next_if(|(row, _)| *row < rows.end) {
             wants |= all;
         }
+        if let Voice::New(Some(key)) = voice {
+            clean.keep_wants(*key, wants);
+        }
         let shift = |range: &Range<usize>| bytes.start + range.start..bytes.start + range.end;
-        if wants != 0 {
-            for span in rules.spans(line, wants) {
+        let key = page.key_of(rows).filter(|_| wants != 0);
+        let key = key.map(|key| {
+            let wants = clean::both(wants as u64, (wants >> 64) as u64);
+            clean::key(Question::Line, key, wants)
+        });
+        if wants != 0 && !key.is_some_and(|key| clean.has(key)) {
+            let spans = rules.spans(line, wants);
+            if let Some(key) = key.filter(|_| spans.is_empty()) {
+                clean.add(key);
+            }
+            for span in spans {
                 let place = shift(&span.range);
                 let value = &line[span.range.clone()];
                 verdict
@@ -272,8 +368,15 @@ fn lines(page: &Page, rules: &Rules, verdict: &mut Verdict) -> Named {
 
 /// Values that show when a line is read in another way: percent-encoded, in
 /// base64, as a dump.
-fn other_readings(page: &Page, rules: &Rules, verdict: &mut Verdict) {
-    let mut look = |reading: &decode::Reading, shift: usize| {
+fn other_readings(
+    page: &Page,
+    rules: &Rules,
+    clean: &mut Clean,
+    quiet: &Quiet,
+    verdict: &mut Verdict,
+) {
+    let known = rules.memory().generation();
+    let look = |reading: &decode::Reading, shift: usize, verdict: &mut Verdict| {
         let line = reading.text.as_str();
         for span in rules.spans_of(line) {
             let places = reading.places(&span.range, shift);
@@ -292,14 +395,22 @@ fn other_readings(page: &Page, rules: &Rules, verdict: &mut Verdict) {
             });
         });
     };
-    for rows in page.lines() {
-        let bytes = page.bytes_of(&rows);
+    for (rows, _) in quiet.lines().filter(|(_, voice)| *voice != Voice::Quiet) {
+        let key = page.key_of(rows);
+        let key = key.map(|key| clean::key(Question::Reading, key, known));
+        if key.is_some_and(|key| clean.has(key)) {
+            continue;
+        }
+        let (bytes, before) = (page.bytes_of(rows), verdict.finds.len());
         decode::each(&page.text[bytes.clone()], |reading| {
-            look(&reading, bytes.start);
+            look(&reading, bytes.start, verdict);
         });
+        if let Some(key) = key.filter(|_| verdict.finds.len() == before) {
+            clean.add(key);
+        }
     }
     for dump in decode::dumps(page) {
-        look(&dump, 0);
+        look(&dump, 0, verdict);
     }
 }
 
@@ -358,9 +469,41 @@ fn named_elsewhere(page: &Page, place: Range<usize>) -> Find {
     }
 }
 
+/// Values that a program broke over the rows of a column which only blanks set
+/// apart.
+fn in_columns(
+    page: &Page,
+    rules: &Rules,
+    rows: Range<usize>,
+    clean: &mut Clean,
+    verdict: &mut Verdict,
+) {
+    // Whether a row has columns, two more rows on each side tell.
+    let first = rows.start.saturating_sub(2);
+    let last = (rows.end + 2).min(page.rows.len());
+    let about = clean::both((rows.start - first) as u64, (last - rows.end) as u64);
+    let key = page.key_of(&(first..last));
+    let key = key.map(|key| clean::key(Question::Columns, key, about));
+    if key.is_some_and(|key| clean.has(key)) {
+        return;
+    }
+    let before = verdict.finds.len();
+    let columns = boxes::columns(page, rows);
+    broken(page, rules, &columns, |_| true, verdict);
+    if let Some(key) = key.filter(|_| verdict.finds.len() == before) {
+        clean.add(key);
+    }
+}
+
 /// Values that a program broke over rows.
-fn broken(page: &Page, rules: &Rules, pieces: &[Piece], verdict: &mut Verdict) {
-    for chain in boxes::chains(page, pieces) {
+fn broken(
+    page: &Page,
+    rules: &Rules,
+    pieces: &[Piece],
+    may: impl Fn(usize) -> bool,
+    verdict: &mut Verdict,
+) {
+    for chain in boxes::chains(page, pieces, may) {
         for span in rules.spans_of(&chain.text) {
             let Some(full) = chain.crosses(&span.range) else {
                 continue; // found on its own row
@@ -393,8 +536,14 @@ pub(super) struct Open {
 
 /// Looks at the ends of the lines of `page`. `cursor` is the position in the
 /// text right before the cursor. A value ends where its line ends, at the
-/// cursor, or before a gap: a clock at the right does not finish it.
-pub(super) fn unfinished(page: &Page, rules: &Rules, cursor: Option<usize>) -> Vec<Open> {
+/// cursor, or before a gap: a clock at the right does not finish it. Lines that
+/// `closed` knows are left out.
+pub(super) fn unfinished(
+    page: &Page,
+    rules: &Rules,
+    cursor: Option<usize>,
+    closed: &[bool],
+) -> Vec<Open> {
     let mut open = Vec::new();
     let mut check = |place: Range<usize>| {
         let text = &page.text[place.clone()];
@@ -429,7 +578,10 @@ pub(super) fn unfinished(page: &Page, rules: &Rules, cursor: Option<usize>) -> V
         check(place);
     };
     let mut pieces = Vec::new();
-    for rows in page.lines() {
+    for (at, rows) in page.lines().enumerate() {
+        if closed.get(at) == Some(&true) {
+            continue;
+        }
         if rows.len() > 1 {
             let bytes = page.bytes_of(&rows);
             let text = page.text[bytes.clone()].trim_end_matches(|c: char| c == ' ' || is_frame(c));

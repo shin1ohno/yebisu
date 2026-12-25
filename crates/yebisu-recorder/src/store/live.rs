@@ -298,6 +298,8 @@ pub(super) struct Live {
     masked: u64,
     /// The first moment that a crash of the host could still take back.
     unsynced: Option<(Moment, Instant)>,
+    /// The number of the first entry that it could.
+    synced: u64,
 }
 
 /// Where [`Live::back_to`] goes back to.
@@ -338,6 +340,7 @@ impl Live {
             oldest: None,
             masked: 0,
             unsynced: None,
+            synced: start.seq,
         }
     }
 
@@ -552,6 +555,7 @@ impl Live {
             self.pending.clear();
             self.oldest = None;
             self.unsynced = None;
+            self.synced = self.synced.min(self.cursor.seq);
         }
         self.written = Some(Written {
             file,
@@ -565,7 +569,14 @@ impl Live {
     /// The file to sync, if anything was written since the last time.
     pub fn sync(&mut self) -> Option<Arc<File>> {
         let written = self.written.as_ref()?;
-        self.unsynced.take().map(|_| written.file.clone())
+        self.unsynced.take()?;
+        self.synced = self.written_to.seq;
+        Some(written.file.clone())
+    }
+
+    /// So many entries are safe, unless a sync has failed since.
+    pub fn synced(&self) -> u64 {
+        self.synced
     }
 
     pub fn unsynced_since(&self) -> Option<Instant> {

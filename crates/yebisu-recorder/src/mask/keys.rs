@@ -212,6 +212,13 @@ pub(super) struct Before {
     pub lead: Option<String>,
 }
 
+impl Before {
+    /// Nothing is open.
+    pub fn is_nothing(&self) -> bool {
+        !self.on_a_page && self.lead.is_none()
+    }
+}
+
 /// What a page has of private keys.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct Keys {

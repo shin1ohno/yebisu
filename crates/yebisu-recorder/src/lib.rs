@@ -6,6 +6,8 @@
 //! - [`mask`]: no secret value leaves this process;
 //! - [`store`]: segments, keys and indexes on disk;
 //! - [`import`]: session records of the agents' own programs;
+//! - [`text`]: what was shown and what was imported, as search index files;
+//! - [`night`]: the report's view of the store, and any screen again;
 //! - [`serve`]: the iPad's side of the wire;
 //! - [`journal`]: the recorder's own life;
 //! - [`cli`], [`control`], [`config`], [`service`]: commands, settings, and running
@@ -24,8 +26,10 @@ pub mod herdr1;
 pub mod import;
 pub mod journal;
 pub mod mask;
+pub mod night;
 pub mod serve;
 pub mod service;
 pub mod store;
+pub mod text;
 
 pub use error::{Error, Result};

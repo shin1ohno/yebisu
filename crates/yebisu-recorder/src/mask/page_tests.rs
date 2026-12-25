@@ -9,7 +9,9 @@ fn page(cols: u16, rows: u16, bytes: &[u8]) -> Page {
     tap.feed(bytes);
     let mut page = Page::default();
     for line in 0..i32::from(rows) {
-        page.push_row(&tap.grid()[Line(line)][..], 1_000, false);
+        let mut row = Sight::default();
+        row.look(&tap.grid()[Line(line)][..], usize::MAX, false);
+        page.push_row(&row, 1_000);
     }
     page
 }
@@ -80,7 +82,9 @@ fn a_fingerprint_changes_with_every_letter() {
     let mark = |bytes: &[u8]| {
         let mut tap = Tap::new(20, 1, 0, Nothing).with_origins();
         tap.feed(bytes);
-        fingerprint(&tap.grid()[Line(0)][..], false).map(|(mark, _)| mark)
+        let mut row = Sight::default();
+        row.look(&tap.grid()[Line(0)][..], usize::MAX, false);
+        row.fingerprint.map(|(mark, _)| mark)
     };
     assert_eq!(mark(b""), None);
     let marks = [

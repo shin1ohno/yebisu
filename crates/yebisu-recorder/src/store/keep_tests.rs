@@ -37,8 +37,8 @@ fn days(bench: &Bench, store: &Arc<Store>, count: u32) {
         store.tick();
         let span = (Moment(bench.now().0 - DAY), bench.now());
         let cover = Cover {
-            uid: uid(1),
             segments: Some((day, day)),
+            ..Cover::new(uid(1))
         };
         ok(store.texts().put(span, vec![cover], &[7; 1000], Vec::new()));
     }

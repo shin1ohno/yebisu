@@ -6,16 +6,17 @@
 use super::{
     discover::{self, Session},
     frame::{self, Splitter},
+    hearing::{BEAT, Hearing},
     link::{ALL_HISTORY, Ask, Channel, Core, Link, Opening},
     queue::{Item, Queue},
-    wire::{self, Change, Hello, Notice, Snapshot, Terminal},
+    wire::{self, Attached, Change, Hello, Notice, Snapshot, Terminal},
 };
 use crate::{Error, Result, capture::Shared};
 use serde::de::DeserializeOwned;
 use std::{
     cell::Cell,
     collections::{HashMap, HashSet},
-    io::Write,
+    io::{ErrorKind, Write},
     os::unix::net::UnixStream,
     path::PathBuf,
     sync::{Arc, Mutex, PoisonError, atomic::Ordering},
@@ -120,6 +121,7 @@ impl Reader {
             line: Vec::new(),
             dropped: HashSet::new(),
             credit: HashMap::new(),
+            hearing: Hearing::new(WORTH as usize, Instant::now()),
             at: self.shared.now(),
         };
         let ended = open.read(&mut stream, &mut split);
@@ -160,7 +162,10 @@ impl Reader {
         if !hello.framed {
             return Err(Error::Protocol("greeting"));
         }
-        stream.set_read_timeout(None).map_err(Error::io(SOCKET))?;
+        // In a quiet one the next question has to be asked all the same.
+        stream
+            .set_read_timeout(Some(BEAT))
+            .map_err(Error::io(SOCKET))?;
         Ok(hello)
     }
 }
@@ -180,6 +185,7 @@ struct Open<'a> {
     dropped: HashSet<u32>,
     /// What each stream has brought since it was last given credit.
     credit: HashMap<u32, u32>,
+    hearing: Hearing,
     /// The moment of what is being worked through: when the core was last heard.
     at: Moment,
 }
@@ -197,18 +203,60 @@ impl Open<'_> {
             while let Some(frame) = split.frame()? {
                 match frame.kind {
                     frame::DATA if frame.channel == 0 => self.answer(frame.payload)?,
-                    frame::DATA => self.data(frame.channel, frame.payload)?,
-                    frame::CLOSE => self.close(frame.channel, frame.payload)?,
-                    frame::SIZE_CONTROL => self.size(frame.channel, frame.payload)?,
-                    _ => {}
+                    frame::DATA => {
+                        self.hearing
+                            .stream(frame.channel, Some(frame.payload.len()));
+                        self.data(frame.channel, frame.payload)?;
+                    }
+                    frame::CLOSE => {
+                        self.hearing.other();
+                        self.close(frame.channel, frame.payload)?;
+                    }
+                    frame::SIZE_CONTROL => {
+                        self.hearing.stream(frame.channel, None);
+                        self.size(frame.channel, frame.payload)?;
+                    }
+                    _ => self.hearing.other(),
                 }
             }
             self.give()?;
-            brought = split.fill(stream).unwrap_or(0);
-            if brought == 0 {
-                return Err(Error::Disconnected);
-            }
+            self.hear()?;
+            brought = match split.fill(stream) {
+                Ok(0) => return Err(Error::Disconnected),
+                Ok(brought) => brought,
+                // Nothing came for a while.
+                Err(error)
+                    if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) =>
+                {
+                    0
+                }
+                Err(_) => return Err(Error::Disconnected),
+            };
         }
+    }
+
+    /// Tells the worker until when streams were heard, and asks what tells more.
+    /// Every credit that is due has been given.
+    fn hear(&mut self) -> Result<()> {
+        let streams = self.hearing.take();
+        if !streams.is_empty() {
+            let channel = |(number, until)| (self.channel(number), until);
+            let streams = streams.into_iter().map(channel).collect();
+            let at = self.at;
+            // Without room for it the next one will do.
+            let _ = self.push(Item::Heard { at, streams }, 0);
+        }
+        let Some(core) = self.core.as_ref().filter(|core| core.is_heard()) else {
+            return Ok(());
+        };
+        let now = Instant::now();
+        if self.hearing.is_due(now) {
+            // The clock first: what is passed on in between counts as unheard.
+            self.hearing.ask(now, self.reader.shared.now());
+            let nothing = serde_json::json!({});
+            core.link.call("server.status", &nothing, Ask::Word)?;
+        }
+        Ok(())
     }
 
     fn give(&mut self) -> Result<()> {
@@ -302,6 +350,7 @@ impl Open<'_> {
         }
         self.dropped.remove(&number);
         self.credit.remove(&number);
+        self.hearing.close(number);
         let end = (!reason.is_empty())
             .then(|| wire::parse(reason, "end of a stream"))
             .transpose()?;
@@ -377,14 +426,20 @@ impl Open<'_> {
         if !(self.reader.shared.wanted)(&record) || !core.welcomes(terminal) {
             return Ok(());
         }
-        core.attach(&terminal.address, ALL_HISTORY, Opening::First)
+        core.attach(&terminal.address, ALL_HISTORY, Opening::First, self.at)
     }
 
     fn answer(&mut self, message: &[u8]) -> Result<()> {
-        let Some(reply) = wire::reply(message)? else {
+        let reply = wire::reply(message)?;
+        let ask = reply
+            .as_ref()
+            .and_then(|reply| self.link()?.answered(reply.id));
+        if matches!(ask, Some(Ask::Word)) {
+            self.hearing.answer();
             return Ok(());
-        };
-        let Some(ask) = self.link().and_then(|link| link.answered(reply.id)) else {
+        }
+        self.hearing.other();
+        let (Some(reply), Some(ask)) = (reply, ask) else {
             return Ok(());
         };
         let at = self.at;
@@ -430,12 +485,21 @@ impl Open<'_> {
                     self.attach(&core, terminal)?;
                 }
             }
-            Ask::Attach { address, opening } => {
-                let result = read(result, "attach")?;
+            Ask::Attach {
+                address,
+                opening,
+                asked,
+            } => {
+                let result: Result<Box<Attached>, _> = read(result, "attach")?;
+                // The one that only compares is over in a moment.
+                if let (Ok(attached), Opening::First | Opening::Again) = (&result, opening) {
+                    self.hearing.open(attached.channel, attached.size_control);
+                }
                 let item = Item::Attached {
                     at,
                     address,
                     opening,
+                    asked,
                     result,
                 };
                 self.push(item, message.len())?;
@@ -450,6 +514,7 @@ impl Open<'_> {
                 };
                 self.push(item, message.len())?;
             }
+            Ask::Word => {}
         }
         Ok(())
     }

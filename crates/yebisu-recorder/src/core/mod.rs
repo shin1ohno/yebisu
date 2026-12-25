@@ -6,6 +6,7 @@
 pub(crate) mod connection;
 pub(crate) mod discover;
 pub mod frame;
+pub(crate) mod hearing;
 pub(crate) mod link;
 pub mod paint;
 pub(crate) mod queue;

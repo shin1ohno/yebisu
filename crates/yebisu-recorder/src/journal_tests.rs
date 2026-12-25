@@ -265,3 +265,46 @@ fn a_clock_that_was_set_back_makes_no_outage() {
     ];
     assert_eq!(outages(&lines), [outage(198, 300, false)]);
 }
+
+fn heard(at: u64, until: &[(u8, u64)]) -> Line {
+    let until = until.iter().map(|(number, at)| (uid(*number), Moment(*at)));
+    let until = until.collect();
+    line(at, Fact::Heard { until })
+}
+
+/// The signs of life come every half minute, the proofs every ten seconds.
+#[test]
+fn a_proof_after_the_last_sign_of_life_shortens_the_outage() {
+    let lines = [
+        started(100),
+        alive(130),
+        started(300),
+        // The core of the third was away; the fourth went on for longest.
+        heard(301, &[(1, 145), (2, 150), (3, 90)]),
+        heard(301, &[(4, 142), (5, 160)]),
+        alive(330),
+        started(400),
+        heard(401, &[(1, 200)]),
+    ];
+    assert_eq!(
+        outages(&lines),
+        [outage(142, 300, false), outage(328, 400, false)]
+    );
+    let proofs = proofs(&lines);
+    assert_eq!(proofs[&Moment(300)].len(), 5);
+    assert_eq!(proofs[&Moment(300)][&uid(4)], Moment(142));
+}
+
+#[test]
+fn starts_that_lead_to_nothing_do_not_pile_up_with_their_proofs() {
+    let mut gist = Gist::default();
+    gist.push(alive(90));
+    for at in 0..50 {
+        gist.push(started(100 + at));
+        gist.push(heard(100 + at, &[(1, 90)]));
+    }
+    assert_eq!(gist.lines.len(), 5);
+    assert_eq!(gist.lives, 5);
+    let lines = gist.lines();
+    assert_eq!((lines[1].at, lines[3].at), (Moment(100), Moment(149)));
+}

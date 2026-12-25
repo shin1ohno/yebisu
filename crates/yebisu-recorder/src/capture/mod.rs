@@ -14,6 +14,7 @@
 mod aside;
 mod ending;
 mod facts;
+mod heard;
 mod overlap;
 mod screen;
 mod second;
@@ -69,6 +70,9 @@ pub trait Sink: Send {
     /// What is already recorded of a terminal; `None` when nothing is.
     fn known(&mut self, uid: TerminalUid) -> Result<Option<Known>>;
     fn append(&mut self, uid: TerminalUid, at: Moment, event: Event) -> Result<()>;
+    /// What the terminal showed before `until` is in the events given so far, or
+    /// they say that it may be missing. Said about once in a second.
+    fn heard(&mut self, _uid: TerminalUid, _until: Moment) {}
     /// No event will follow: the terminal has ended for good.
     fn ended(&mut self, uid: TerminalUid) -> Result<()>;
 }
@@ -77,9 +81,9 @@ pub trait Sink: Send {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Known {
     pub last: Cursor,
-    /// Until when the terminal was surely being recorded. The moment of its
-    /// last event is always right; that the recorder lived on does not mean
-    /// that it was still connected to this terminal's core.
+    /// The latest moment of [`Sink::heard`] that the recording still holds to;
+    /// from there on something may be missing. Without one it is a second before
+    /// the last event.
     pub at: Moment,
     /// The last lines as recorded, masked, oldest first, and then the screen.
     pub tail: Vec<String>,

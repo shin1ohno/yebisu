@@ -5,7 +5,7 @@
 //! A file is `head as JSON, content`, sealed as a whole with the recorder's key.
 //! The head names every terminal whose text is in the content.
 
-use super::{Shared, Store, disk, lock};
+use super::{Shared, Store, disk, live, lock, meta, root::Root};
 use crate::{Error, Result, journal::Fact};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -13,12 +13,14 @@ use std::{
     fs::{self, File},
     io::ErrorKind,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 use yebisu_recall::{
     Error as Damage,
     codec::{Reader, Writer},
-    model::{Moment, TerminalUid},
-    sealed::{Opened, seal},
+    index::{Cache, IndexFile, Sealed},
+    model::{Moment, Record, TerminalUid},
+    sealed::{Opened, seal_to},
     segment::{Segment, digest},
     sync::{Change, FileInfo, FileName},
 };
@@ -30,17 +32,29 @@ const MAX_CONTENT: usize = 1 << 30;
 /// How long a segment that the sink refused waits, at first and at most.
 const PAUSE: u64 = 60 * 1000;
 const MAX_PAUSE: u64 = 60 * PAUSE;
+/// After this time nothing can follow a segment that belongs before: the masks
+/// have let go of it, and the store has saved it.
+const SETTLED: u64 = 20 * 1000;
+
+/// A segment that was closed.
+pub struct Closed<'a> {
+    pub segment: &'a Segment,
+    /// Nothing followed it for [`SETTLED`]: what is on the screen may stay there
+    /// for days, and nobody knows whether anything will ever follow.
+    pub is_last: bool,
+}
 
 /// Makes index files out of segments. The daemon has one once the index exists.
 pub trait TextSink: Send {
     /// Takes in a segment that was closed. Every segment comes at least once: one
     /// that no file covers comes again after a restart, and one that was refused
     /// with an error comes again after a while. Its replay is kept until then.
-    fn closed(&mut self, segment: &Segment, texts: &Texts<'_>) -> Result<()>;
+    /// The segments of a terminal come in their order.
+    fn closed(&mut self, closed: &Closed<'_>, texts: &Texts<'_>) -> Result<()>;
 
-    /// The content of a file without the text of a terminal; `None` when nothing
-    /// else is in it.
-    fn without(&mut self, uid: TerminalUid, content: &[u8]) -> Result<Option<Vec<u8>>>;
+    /// The content of a file without the text of some terminals; `None` when
+    /// nothing else is in it.
+    fn without(&mut self, uids: &[TerminalUid], file: TextFile) -> Result<Option<Vec<u8>>>;
 }
 
 /// A terminal whose text is in a file.
@@ -50,6 +64,44 @@ pub struct Cover {
     /// The first and the last segment it was made from; `None` for text that
     /// came from elsewhere.
     pub segments: Option<(u32, u32)>,
+    /// The first and the last place in a session record that the text is from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bytes: Option<(u64, u64)>,
+    /// Until when the screen was taken to stand still after the last segment, if
+    /// its last lines were handed out for that reason.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<Moment>,
+    /// The terminal as it was last known: its text is kept longer than its
+    /// recording.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub record: Option<Box<Record>>,
+}
+
+impl Cover {
+    pub fn new(uid: TerminalUid) -> Self {
+        Self {
+            uid,
+            segments: None,
+            bytes: None,
+            until: None,
+            record: None,
+        }
+    }
+
+    /// Takes in the cover of text that follows this one's.
+    pub fn join(&mut self, later: Self) {
+        self.segments = joined(self.segments, later.segments);
+        self.bytes = joined(self.bytes, later.bytes);
+        self.until = later.until;
+        self.record = later.record.or(self.record.take());
+    }
+}
+
+fn joined<T>(before: Option<(T, T)>, after: Option<(T, T)>) -> Option<(T, T)> {
+    match (before, after) {
+        (Some((first, _)), Some((_, last))) => Some((first, last)),
+        (one, other) => one.or(other),
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -102,14 +154,17 @@ impl<'a> Texts<'a> {
         if head.len() > MAX_HEAD || content.len() > MAX_CONTENT {
             return Err(Damage::Invalid("size of an index file").into());
         }
-        let mut plain = Vec::with_capacity(head.len() + content.len() + 8);
+        let mut plain = Vec::with_capacity(head.len() + 8);
         plain.bytes(&head);
-        plain.extend_from_slice(content);
-        let sealed = seal(self.cx.root.key(), &label(info.id), &plain)?;
-        drop(plain);
         let path = self.cx.root.texts().join(info.name());
-        disk::replace(&*self.cx.disk, &path, &sealed).map_err(Error::io("an index file"))?;
-        drop(sealed);
+        disk::replace_with(&*self.cx.disk, &path, |put| {
+            let label = label(info.id);
+            seal_to(self.cx.root.key(), &label, &[&plain, content], put)
+        })
+        .map_err(|error| match error {
+            Damage::Io(source) => Error::io("an index file")(source),
+            other => other.into(),
+        })?;
         let gone = info
             .replaces
             .iter()
@@ -122,11 +177,19 @@ impl<'a> Texts<'a> {
             to,
         });
         let mut catalog = self.cx.catalog();
-        let mut covers = info.covers.iter();
-        if covers.any(|cover| catalog.listing().is_forgotten(cover.uid)) {
+        let listing = catalog.listing();
+        let forgotten = |cover: &Cover| listing.is_forgotten(cover.uid);
+        let refusal = if info.covers.iter().any(forgotten) {
+            Some(Error::NoSuchTerminal)
+        } else {
+            // One that was rewritten or removed meanwhile: this one has its old text.
+            let is_there = |id: &u64| listing.has(&FileName::Index { id: *id });
+            (!info.replaces.iter().all(is_there)).then_some(Error::NotKept)
+        };
+        if let Some(refusal) = refusal {
             drop(catalog);
             disk::remove(&path).map_err(Error::io("an index file"))?;
-            return Err(Error::NoSuchTerminal);
+            return Err(refusal);
         }
         catalog.change([added].into_iter().chain(gone));
         drop(catalog);
@@ -139,18 +202,30 @@ impl<'a> Texts<'a> {
 
     /// The head of every file that reads, the oldest first.
     pub fn list(&self) -> Result<Vec<TextInfo>> {
-        let mut found = Vec::new();
-        for (id, _) in files(&self.cx.root.texts())? {
-            // One that does not read must not stop the others; `verify` says it.
-            found.extend(TextFile::open(&self.cx.root, id).map(|file| file.info).ok());
+        list(&self.cx.root)
+    }
+
+    /// Opens a file to search it or to read its lines.
+    pub fn open(&self, id: u64, cache: &Arc<Cache>) -> Result<(TextInfo, Index)> {
+        TextFile::open(&self.cx.root, id)?.index(cache)
+    }
+
+    /// A closed segment; `None` when it went.
+    pub fn segment(&self, uid: TerminalUid, index: u32) -> Result<Option<Segment>> {
+        match read_segment(self.cx, uid, index) {
+            Ok(segment) => Ok(Some(segment)),
+            Err(Error::NoSuchTerminal) => Ok(None),
+            Err(Error::Io { source, .. }) if source.kind() == ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error),
         }
-        found.sort_by_key(|info| (info.to, info.id));
-        Ok(found)
+    }
+
+    pub fn is_forgotten(&self, uid: TerminalUid) -> bool {
+        self.cx.catalog().listing().is_forgotten(uid)
     }
 
     pub fn read(&self, id: u64) -> Result<Vec<u8>> {
-        let file = TextFile::open(&self.cx.root, id)?;
-        file.read(0, usize::try_from(file.len()).unwrap_or(usize::MAX))
+        TextFile::open(&self.cx.root, id)?.read_all()
     }
 
     pub(super) fn has(&self, id: u64) -> bool {
@@ -158,7 +233,7 @@ impl<'a> Texts<'a> {
     }
 
     /// The list first: a file that is listed and missing was lost.
-    pub(super) fn remove(&self, id: u64) -> Result<()> {
+    pub fn remove(&self, id: u64) -> Result<()> {
         self.cx
             .catalog()
             .change([Change::Gone(FileName::Index { id })]);
@@ -171,6 +246,25 @@ impl<'a> Texts<'a> {
             None => Ok(()),
         }
     }
+}
+
+/// The head of every index file that reads, the oldest first.
+pub(crate) fn list(root: &Root) -> Result<Vec<TextInfo>> {
+    let mut found = Vec::new();
+    for (id, _) in files(&root.texts())? {
+        // One that does not read must not stop the others; `verify` says it.
+        found.extend(TextFile::open(root, id).map(|file| file.info).ok());
+    }
+    found.sort_by_key(|info| (info.to, info.id));
+    Ok(found)
+}
+
+fn read_segment(cx: &Shared, uid: TerminalUid, index: u32) -> Result<Segment> {
+    let folder = cx.root.terminal(uid);
+    let key = meta::load_key(&folder, cx.root.key(), uid)?;
+    let key = key.ok_or(Error::NoSuchTerminal)?;
+    let plain = meta::read_segment(&folder, &key, uid, index)?;
+    Ok(Segment::decode(&plain)?)
 }
 
 fn label(id: u64) -> String {
@@ -204,8 +298,11 @@ fn path(folder: &Path, id: u64) -> Result<Option<PathBuf>> {
     Ok(files.find(|(of, _)| *of == id).map(|(_, path)| path))
 }
 
+/// An index file, open for searching. Only what is asked for is read.
+pub type Index = IndexFile<Sealed<File>>;
+
 /// An index file, open for reading any part of its content.
-pub(super) struct TextFile {
+pub struct TextFile {
     pub info: TextInfo,
     path: PathBuf,
     file: Opened<File>,
@@ -213,7 +310,7 @@ pub(super) struct TextFile {
 }
 
 impl TextFile {
-    pub fn open(root: &super::root::Root, id: u64) -> Result<Self> {
+    pub(crate) fn open(root: &Root, id: u64) -> Result<Self> {
         const WHAT: &str = "an index file";
         let path =
             path(&root.texts(), id)?.ok_or_else(|| Error::io(WHAT)(ErrorKind::NotFound.into()))?;
@@ -242,16 +339,31 @@ impl TextFile {
         })
     }
 
-    pub fn path(&self) -> &Path {
+    pub(super) fn path(&self) -> &Path {
         &self.path
     }
 
+    /// The content, for an index. `cache` holds what was unsealed last.
+    pub fn source(self, cache: &Arc<Cache>) -> Result<(TextInfo, Sealed<File>)> {
+        let source = Sealed::new(self.file, self.start, cache.clone())?;
+        Ok((self.info, source))
+    }
+
+    pub fn index(self, cache: &Arc<Cache>) -> Result<(TextInfo, Index)> {
+        let (info, source) = self.source(cache)?;
+        Ok((info, IndexFile::open(source)?))
+    }
+
+    pub fn read_all(&self) -> Result<Vec<u8>> {
+        self.read(0, usize::try_from(self.len()).unwrap_or(usize::MAX))
+    }
+
     /// Bytes of the content.
-    pub fn len(&self) -> u64 {
+    pub(super) fn len(&self) -> u64 {
         self.file.len() - self.start
     }
 
-    pub fn read(&self, offset: u64, len: usize) -> Result<Vec<u8>> {
+    pub(super) fn read(&self, offset: u64, len: usize) -> Result<Vec<u8>> {
         let offset = offset
             .checked_add(self.start)
             .ok_or(Damage::Truncated("index file"))?;
@@ -323,26 +435,53 @@ impl Store {
             None => given.insert(self.covered()?),
         };
         let now = self.cx.steady();
-        let segments: Vec<(TerminalUid, u32)> = {
+        let mut waiting: Vec<(FileName, Moment)> = {
             let catalog = self.cx.catalog();
-            let files = catalog
-                .listing()
-                .files()
-                .filter_map(|file| match file.name {
-                    FileName::Segment { uid, index } => Some((uid, index)),
-                    FileName::Index { .. } => None,
-                });
-            files
-                .filter(|segment| !given.contains(segment))
-                .filter(|segment| refused.get(segment).is_none_or(|one| one.again <= now))
-                .take(most)
-                .collect()
+            let files = catalog.listing().files();
+            let segments = files.filter(|file| match file.name {
+                FileName::Segment { uid, index } => !given.contains(&(uid, index)),
+                FileName::Index { .. } => false,
+            });
+            segments.map(|file| (file.name.clone(), file.to)).collect()
         };
+        waiting.sort_unstable();
+        let mut segments = Vec::new();
+        // What a segment writes depends on the one before it.
+        let mut stopped = None;
+        for (name, to) in waiting {
+            let FileName::Segment { uid, index } = name else {
+                continue;
+            };
+            let waits = |one: &Refused| one.again > now;
+            if stopped == Some(uid) {
+                continue;
+            } else if refused.get(&(uid, index)).is_some_and(waits) {
+                stopped = Some(uid);
+                continue;
+            }
+            let is_last = !self.is_followed(uid, index);
+            let is_young = self.cx.now().since(to) < SETTLED;
+            if is_last && is_young && !self.has_ended(uid) {
+                stopped = Some(uid);
+                continue;
+            }
+            // Text that was read before and lost: the next one took it that nothing
+            // was left over here.
+            let is_last = is_last || given.contains(&(uid, index + 1));
+            segments.push((uid, index, is_last));
+            if segments.len() == most {
+                break;
+            }
+        }
         let mut taken = 0;
         let mut trouble = None;
-        for name in segments {
-            let (uid, index) = name;
-            let segment = match self.segment(uid, index) {
+        let mut stopped = HashSet::new();
+        for (uid, index, is_last) in segments {
+            let name = (uid, index);
+            if stopped.contains(&uid) {
+                continue;
+            }
+            let segment = match read_segment(&self.cx, uid, index) {
                 Ok(segment) => segment,
                 // Removed or forgotten in the meantime, or damaged.
                 Err(error) => {
@@ -354,7 +493,12 @@ impl Store {
                     continue;
                 }
             };
-            if let Err(error) = sink.closed(&segment, &self.texts()) {
+            let closed = Closed {
+                segment: &segment,
+                is_last,
+            };
+            if let Err(error) = sink.closed(&closed, &self.texts()) {
+                stopped.insert(uid);
                 let before = refused.get(&name).map_or(PAUSE / 2, |one| one.pause);
                 let pause = (before * 2).min(MAX_PAUSE);
                 let again = now.plus(pause);
@@ -369,12 +513,27 @@ impl Store {
         trouble.map_or(Ok(taken), Err)
     }
 
-    fn segment(&self, uid: TerminalUid, index: u32) -> Result<Segment> {
+    /// Whether nothing can follow the segments there are.
+    fn has_ended(&self, uid: TerminalUid) -> bool {
+        let open = lock(&self.tapes).get(&uid).cloned();
+        match open {
+            Some(tape) => lock(&tape).over,
+            None => self.load_meta(uid).is_some_and(|meta| meta.ended),
+        }
+    }
+
+    /// Whether something was recorded after a closed segment.
+    fn is_followed(&self, uid: TerminalUid, index: u32) -> bool {
         let folder = self.cx.root.terminal(uid);
-        let key = super::meta::load_key(&folder, self.cx.root.key(), uid)?;
-        let key = key.ok_or(Error::NoSuchTerminal)?;
-        let plain = super::meta::read_segment(&folder, &key, uid, index)?;
-        Ok(Segment::decode(&plain)?)
+        if folder.join(meta::segment_name(index + 1)).exists() {
+            return true;
+        }
+        let open = lock(&self.tapes).get(&uid).cloned();
+        match open {
+            // While it closes a segment, this waits for it.
+            Some(tape) => lock(&tape).has_live(),
+            None => live::path(&folder).exists(),
+        }
     }
 
     pub(super) fn has_text(&self, uid: TerminalUid) -> Result<bool> {
@@ -424,22 +583,13 @@ impl Store {
         going.sort_unstable();
         going.dedup();
         info.covers.retain(|cover| !going.contains(&cover.uid));
-        let len = usize::try_from(file.len()).unwrap_or(usize::MAX);
-        let rest = match (&mut feed.sink, file.read(0, len)) {
-            (None, _) | (_, Err(Error::Recall(_))) => None,
-            (_, Err(error)) => return Err(error),
-            (Some(sink), Ok(content)) => {
-                let mut rest = Some(content);
-                for of in going {
-                    rest = match rest.map(|content| sink.without(of, &content)) {
-                        None => None,
-                        // Damaged inside: it cannot be shown to be free of it.
-                        Some(Err(Error::Recall(_))) => None,
-                        Some(other) => other?,
-                    };
-                }
-                rest
-            }
+        let rest = match &mut feed.sink {
+            None => None,
+            Some(sink) => match sink.without(&going, file) {
+                // Damaged inside: it cannot be shown to be free of it.
+                Err(Error::Recall(_)) => None,
+                rest => rest?,
+            },
         };
         match rest {
             Some(rest) => {

@@ -3,6 +3,7 @@
 
 use super::{
     boxes::cells,
+    clean::{self, Clean, Question},
     page::Page,
     shape,
     t1::{is_mixed, is_no_remark},
@@ -91,7 +92,7 @@ struct Rows<'a> {
 }
 
 /// Adds the values that the rows `named`, which have an anchor, give away.
-pub(super) fn find(page: &Page, named: &[usize], found: &mut Vec<Range<usize>>) {
+pub(super) fn find(page: &Page, named: &[usize], clean: &mut Clean, found: &mut Vec<Range<usize>>) {
     let mut rows = Rows { page, found };
     let mut done = 0;
     for row in named {
@@ -99,11 +100,33 @@ pub(super) fn find(page: &Page, named: &[usize], found: &mut Vec<Range<usize>>) 
         if *row < done {
             continue;
         }
+        let key = page.key_of(&(*row..*row + 1));
+        let key = key.map(|key| clean::key(Question::Names, key, 0));
+        if key.is_some_and(|key| clean.has(key)) {
+            continue;
+        }
+        if !names_anything(rows.text(*row)) {
+            if let Some(key) = key {
+                clean.add(key);
+            }
+            continue;
+        }
         rows.below_label(*row);
         rows.after_maker(*row);
         rows.after_id(*row);
         done = rows.secret_of_kubernetes(*row).max(rows.column(*row));
     }
+}
+
+/// Whether one of the ways below finds a reason in `text`, the row itself, to
+/// look at other rows.
+fn names_anything(text: &str) -> bool {
+    let cells = cells(text);
+    let mut cells = cells.iter().map(|cell| &text[cell.bytes.clone()]);
+    cells.any(|cell| names_what_follows(cell) || is_label(cell))
+        || MAKERS.iter().any(|maker| text.contains(maker))
+        || ["AKIA", "ASIA"].iter().any(|id| text.contains(id))
+        || matches!(text.trim(), "data:" | "stringData:")
 }
 
 fn is_label(text: &str) -> bool {

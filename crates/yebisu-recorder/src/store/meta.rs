@@ -12,7 +12,7 @@ use std::{
 use yebisu_recall::{
     Error as Damage,
     event_code::Cursor,
-    model::{MAX_ITEMS, MAX_TEXT, Moment, Record, TerminalUid},
+    model::{Event, Foreground, MAX_ITEMS, MAX_TEXT, Moment, Record, Status, TerminalUid},
     sealed::{Key, Opened, seal},
     segment::MAX_BODY,
 };
@@ -44,6 +44,39 @@ pub struct Meta {
     pub paused: Option<Moment>,
     /// The recording says that nobody has seen the terminal since.
     pub lost: bool,
+    pub stands: Stands,
+}
+
+/// What holds of a terminal beside its screen. Every segment says it again at
+/// its start, so that nobody has to read the ones before it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Stands {
+    status: Option<Box<Status>>,
+    title: Option<String>,
+    foreground: Option<Box<Foreground>>,
+}
+
+impl Stands {
+    pub(super) fn note(&mut self, event: &Event) {
+        match event {
+            Event::Status(status) => self.status.clone_from(status),
+            Event::Title(title) => self.title = Some(title.clone()),
+            Event::Foreground(program) => self.foreground.clone_from(program),
+            _ => {}
+        }
+    }
+
+    pub(super) fn events(&self) -> impl Iterator<Item = Event> {
+        let status = self
+            .status
+            .clone()
+            .map(|status| Event::Status(Some(status)));
+        let program = self.foreground.clone();
+        let program = program.map(|program| Event::Foreground(Some(program)));
+        let title = self.title.clone().map(Event::Title);
+        [status, title, program].into_iter().flatten()
+    }
 }
 
 impl Meta {

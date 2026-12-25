@@ -1,20 +1,20 @@
 //! The daemon: puts the capture, the masks and the store together, and gives
 //! signs of life.
 
-use super::complain;
+use super::{background, complain};
 use crate::{
     Error, Result,
     capture::{self, Capture, Clock, Wanted},
     config::Config,
-    control::{self, Listener, Running},
+    control::{self, Desk, Listener, Running},
     herdr1,
     mask::Rules,
     store::{Store, Surroundings, root::Root},
+    text::Indexer,
 };
 use rustix::time::{ClockId, clock_gettime};
 use signal_hook::consts::{SIGINT, SIGTERM};
 use std::{
-    collections::BTreeMap,
     sync::{
         Arc, Mutex, PoisonError,
         atomic::{AtomicBool, Ordering},
@@ -29,11 +29,8 @@ const TICK: Duration = Duration::from_millis(200);
 /// dated well.
 const FIRST_BEAT: Duration = Duration::from_secs(5);
 const BEAT: Duration = Duration::from_secs(30);
-/// Looking for what is too old, and for segments that are not searchable yet.
-const HOUSE: Duration = Duration::from_secs(5);
-const KEEP: Duration = Duration::from_secs(600);
-/// Segments taken into the search index at one time.
-const TEXTS: usize = 16;
+/// How long the search index and the import may take to end.
+const LEAVE: Duration = Duration::from_secs(2);
 
 pub fn run(root: Root) -> Result<()> {
     // Early, so that a stop during the start is not a crash.
@@ -51,9 +48,10 @@ pub fn run(root: Root) -> Result<()> {
         root,
         lock,
         &config,
-        rules,
+        rules.clone(),
         Surroundings::real(clock.clone()),
     )?;
+    store.set_text_sink(Box::new(Indexer::default()));
     let store = Arc::new(store);
     let since = control::now();
     store.begin(env!("CARGO_PKG_VERSION"))?;
@@ -80,32 +78,61 @@ pub fn run(root: Root) -> Result<()> {
         since,
         ..Running::default()
     }));
+    let desk = Arc::new(Desk::default());
     let status = {
         let (store, config, running) = (store.clone(), config.clone(), running.clone());
+        let desk = desk.clone();
         move || {
-            let running = running
+            let mut running = running
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .clone();
+            let progress = desk.progress.lock();
+            running.import = progress.unwrap_or_else(PoisonError::into_inner).clone();
             control::status(&store, &config, running, control::now())
         }
     };
     // Recording matters more than being asked about it.
-    let listener = Listener::start(store.clone(), stop.clone(), status)
+    let listener = Listener::start(store.clone(), stop.clone(), desk.clone(), status)
         .inspect_err(|error| complain(&format!("no status and no commands: {error}")))
         .ok();
+    let start = |name: &str, work: Box<dyn FnOnce() + Send>| {
+        let thread = thread::Builder::new().name(name.to_owned());
+        thread.spawn(work).map_err(Error::io("recorder thread"))
+    };
+    let is_ready = Arc::new(AtomicBool::new(false));
     let house = {
+        let (store, config) = (store.clone(), config.clone());
+        let (is_ready, stop) = (is_ready.clone(), stop.clone());
+        start(
+            "house",
+            Box::new(move || background::keep_house(&store, &config, &is_ready, &stop)),
+        )?
+    };
+    let index = {
         let (store, stop) = (store.clone(), stop.clone());
-        thread::Builder::new()
-            .name("house".to_owned())
-            .spawn(move || keep_house(&store, &config, &stop))
-            .map_err(Error::io("recorder thread"))?
+        start(
+            "index",
+            Box::new(move || background::index(&store, &is_ready, &stop)),
+        )?
+    };
+    let import = {
+        let (store, stop) = (store.clone(), stop.clone());
+        start(
+            "import",
+            Box::new(move || background::take_in(&store, &config, &rules, &desk, &stop)),
+        )?
     };
     complain("recording");
 
     let mut beat = Instant::now() + FIRST_BEAT;
     let mut sleep = Sleep::now();
-    while !stop.load(Ordering::Relaxed) && capture.is_running() {
+    // Each of the two is started again by nobody but the service manager.
+    let runs = || {
+        let old = old.as_ref();
+        capture.is_running() && old.is_none_or(herdr1::Watch::is_running)
+    };
+    while !stop.load(Ordering::Relaxed) && runs() {
         thread::sleep(TICK);
         if let Some((from, to)) = sleep.look() {
             store.slept(from, to);
@@ -118,10 +145,7 @@ pub fn run(root: Root) -> Result<()> {
         let mut running = running.lock().unwrap_or_else(PoisonError::into_inner);
         running.capture = capture.stats().into();
         if let Some(old) = &old {
-            let health = old.health().into_iter();
-            running.herdr1 = health
-                .map(|(name, health)| (name, health.problem))
-                .collect();
+            running.herdr1 = old.health();
         }
     }
 
@@ -131,6 +155,12 @@ pub fn run(root: Root) -> Result<()> {
     let captured = captured.and(old.map_or(Ok(()), herdr1::Watch::stop));
     // A panic there was already printed, and it writes nothing by itself.
     let _ = house.join();
+    // These may be in the middle of a file that takes half a minute. It ends with
+    // this process, and the next start does it again.
+    let patience = Instant::now() + LEAVE;
+    while !(index.is_finished() && import.is_finished()) && Instant::now() < patience {
+        thread::sleep(TICK);
+    }
     store.stop(from);
     if let Some(listener) = listener {
         listener.stop();
@@ -138,37 +168,6 @@ pub fn run(root: Root) -> Result<()> {
     complain("stopped");
     // The service manager starts it again after an error.
     captured
-}
-
-fn keep_house(store: &Store, config: &Config, stop: &AtomicBool) {
-    let mut last = BTreeMap::new();
-    // What stays wrong is said once, not every few seconds.
-    let mut tell = |what: &'static str, result: Result<()>| {
-        let why = result.err().map(|error| error.to_string());
-        if let Some(why) = why
-            .as_ref()
-            .filter(|why| last.get(what) != Some(&Some((*why).clone())))
-        {
-            complain(&format!("{what}: {why}"));
-        }
-        last.insert(what, why);
-    };
-    tell("looking through the recordings", store.compare());
-    let mut keep = Instant::now() + Duration::from_secs(60);
-    let mut next = Instant::now() + HOUSE;
-    while !stop.load(Ordering::Relaxed) {
-        thread::sleep(TICK);
-        if next > Instant::now() {
-            continue;
-        }
-        next = Instant::now() + HOUSE;
-        tell("a forgotten recording", store.finish_forgetting());
-        tell("the search index", store.feed_text(TEXTS).map(drop));
-        if keep <= Instant::now() {
-            keep = Instant::now() + KEEP;
-            tell("removing old recordings", store.keep(config));
-        }
-    }
 }
 
 /// Notices that the host slept: one of its clocks goes on then, another does not.

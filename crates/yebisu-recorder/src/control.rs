@@ -6,6 +6,7 @@ use crate::{
     Error, Result,
     capture::{Clock, Stats},
     config::Config,
+    herdr1::Health as Health1,
     journal::{self, Line},
     mask::Rules,
     store::{
@@ -13,6 +14,7 @@ use crate::{
         reader::Reader,
         root::{Lock, Root},
     },
+    text::{Indexer, records},
 };
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use serde::{Deserialize, Serialize};
@@ -26,11 +28,11 @@ use std::{
     },
     path::{Path, PathBuf},
     sync::{
-        Arc,
+        Arc, Mutex, PoisonError,
         atomic::{AtomicBool, Ordering},
     },
     thread::{self, JoinHandle},
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use yebisu_recall::{
     model::{Gap, GapCause, Moment, TerminalUid},
@@ -57,6 +59,13 @@ pub enum Request {
         action: Action,
         uid: TerminalUid,
     },
+    /// Close the unfinished segments of these terminals: somebody waits for their
+    /// files.
+    Close {
+        uids: Vec<TerminalUid>,
+    },
+    /// Take in the session records now, whatever the settings say.
+    Import,
     /// The recorder ends, as if the service manager had said so.
     Stop,
 }
@@ -83,6 +92,8 @@ pub struct Status {
     pub health: Health,
     pub host: String,
     pub version: String,
+    /// The process that records.
+    pub pid: Option<u32>,
     /// When this recorder started.
     pub since: Moment,
     /// False while the disk takes nothing.
@@ -90,6 +101,8 @@ pub struct Status {
     pub capture: Capture,
     /// Servers of Herdr 1, and why one is not recorded.
     pub herdr1: BTreeMap<String, Option<String>>,
+    pub herdr1_losses: BTreeMap<String, Herdr1>,
+    pub import: Progress,
     pub open: Vec<TerminalStatus>,
     /// Losses of the last 24 hours, by their cause.
     pub losses: BTreeMap<String, u32>,
@@ -107,6 +120,9 @@ pub struct Capture {
     pub dropped: u64,
     pub compared: u64,
     pub differed: u64,
+    pub unaudited: u64,
+    /// Terminals of which only the screen is read now and then.
+    pub aside: u64,
     pub refused: u64,
     pub confused: u64,
 }
@@ -122,8 +138,34 @@ impl From<Stats> for Capture {
             dropped: stats.dropped,
             compared: stats.compared,
             differed: stats.differed,
+            unaudited: stats.unaudited,
+            aside: stats.aside,
             refused: stats.refused,
             confused: stats.confused,
+        }
+    }
+}
+
+/// What may be missing from a server of Herdr 1 without a gap that says so, and
+/// what cost a gap in all its panes.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Herdr1 {
+    pub panes: usize,
+    /// Events that were not kept.
+    pub refused: u64,
+    /// Times when a pane may have come and gone unseen.
+    pub unheard: u64,
+    pub restarts: u32,
+}
+
+impl From<&Health1> for Herdr1 {
+    fn from(health: &Health1) -> Self {
+        Self {
+            panes: health.panes,
+            refused: health.refused,
+            unheard: health.unheard,
+            restarts: health.restarts,
         }
     }
 }
@@ -147,8 +189,37 @@ pub struct TerminalStatus {
 pub struct Running {
     pub since: Moment,
     pub capture: Capture,
-    pub herdr1: BTreeMap<String, Option<String>>,
+    pub herdr1: BTreeMap<String, Health1>,
+    pub import: Progress,
 }
+
+/// How far the import of session records is.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Progress {
+    pub is_running: bool,
+    /// Record files there are, and how many of them something was read from.
+    pub files: u64,
+    pub read: u64,
+    pub lines: u64,
+    /// Bytes of these lines.
+    pub text: u64,
+    pub unwanted: u64,
+    pub unreadable: u64,
+    pub unseen: u64,
+    pub lost: u64,
+    pub problem: Option<String>,
+}
+
+/// Where the import hears that somebody wants it now, and says how far it is.
+#[derive(Debug, Default)]
+pub struct Desk {
+    pub is_asked: AtomicBool,
+    pub progress: Mutex<Progress>,
+}
+
+/// Paused terminals that are named, not only counted.
+const MANY: usize = 1_000;
 
 /// The status of a running recorder.
 pub fn status(store: &Store, config: &Config, running: Running, now: Moment) -> Result<Status> {
@@ -173,8 +244,11 @@ pub fn status(store: &Store, config: &Config, running: Running, now: Moment) -> 
         })
         .collect();
     let losses = losses(&journal, now);
+    let paused = open.iter().filter(|terminal| terminal.state == "paused");
+    let paused_terminals = paused.map(|terminal| terminal.uid).take(MANY).collect();
     Ok(Status {
         health: Health {
+            paused_terminals,
             recording: true,
             alive_at: Some(now),
             terminals: count(&open, |_| true),
@@ -185,10 +259,21 @@ pub fn status(store: &Store, config: &Config, running: Running, now: Moment) -> 
         },
         host: store.root().host().to_string(),
         version: env!("CARGO_PKG_VERSION").to_owned(),
+        pid: Some(std::process::id()),
         since: running.since,
         storage_works: store.is_storage_working(),
         capture: running.capture,
-        herdr1: running.herdr1,
+        import: running.import,
+        herdr1_losses: running
+            .herdr1
+            .iter()
+            .map(|(name, health)| (name.clone(), health.into()))
+            .collect(),
+        herdr1: running
+            .herdr1
+            .into_iter()
+            .map(|(name, health)| (name, health.problem))
+            .collect(),
         open,
         losses,
     })
@@ -219,18 +304,20 @@ fn status_of_files(reader: &mut Reader, now: Moment) -> Result<Status> {
     let journal = reader.journal()?;
     let limit = Config::load(reader.root()).map_or(0, |config| config.max_bytes());
     let (terminals, _) = reader.terminals()?;
-    let open = terminals
+    let paused: Vec<TerminalUid> = terminals
         .iter()
-        .filter(|terminal| !terminal.meta.ended && !terminal.meta.lost);
+        .filter(|terminal| !terminal.meta.ended && !terminal.meta.lost)
+        .filter(|terminal| terminal.meta.paused.is_some())
+        .map(|terminal| terminal.uid)
+        .collect();
     let losses = losses(&journal, now);
     Ok(Status {
         health: Health {
             recording: false,
             alive_at: journal.last().map(|line| line.at),
             terminals: 0,
-            paused: open
-                .filter(|terminal| terminal.meta.paused.is_some())
-                .count() as u32,
+            paused: u32::try_from(paused.len()).unwrap_or(u32::MAX),
+            paused_terminals: paused.into_iter().take(MANY).collect(),
             gaps_today: losses.values().sum(),
             stored_bytes: terminals
                 .iter()
@@ -250,8 +337,22 @@ fn act(store: &Store, action: Action, uid: TerminalUid) -> Result<bool> {
     match action {
         Action::Pause => store.pause(uid).map(|()| true),
         Action::Resume => store.resume(uid).map(|()| true),
-        Action::Forget => store.forget(uid),
+        Action::Forget => records::forget(store, uid, Store::forget),
     }
+}
+
+/// [`act`] in a recorder that goes on: whoever asks does not wait for the text of
+/// a year to be written anew.
+fn act_soon(store: &Store, action: Action, uid: TerminalUid) -> Result<bool> {
+    if action != Action::Forget {
+        return act(store, action, uid);
+    }
+    let changed = records::forget(store, uid, Store::forget_soon)?;
+    let start = Instant::now();
+    while changed && store.is_unfinished(uid) && start.elapsed() < PATIENCE / 2 {
+        thread::sleep(Duration::from_millis(50));
+    }
+    Ok(changed)
 }
 
 /// Ends the recorder.
@@ -266,10 +367,11 @@ pub struct Listener {
 
 impl Listener {
     /// `status` is asked for every time. `end` is set when somebody wants the
-    /// recorder to stop.
+    /// recorder to stop, and `desk` hears when somebody wants an import.
     pub fn start(
         store: Arc<Store>,
         end: Stop,
+        desk: Arc<Desk>,
         status: impl Fn() -> Result<Status> + Send + 'static,
     ) -> Result<Self> {
         const WHAT: &str = "the control socket";
@@ -289,7 +391,7 @@ impl Listener {
                 // One after the other: they are short, and the owner's.
                 while let Ok((stream, _)) = listener.accept() {
                     // Whoever hung up does not hear about it.
-                    let _ = answer(&store, &end, &status, stream);
+                    let _ = answer(&store, &end, &desk, &status, stream);
                 }
             }
         };
@@ -311,6 +413,7 @@ impl Listener {
 fn answer(
     store: &Store,
     end: &AtomicBool,
+    desk: &Desk,
     status: &impl Fn() -> Result<Status>,
     mut stream: UnixStream,
 ) -> std::io::Result<()> {
@@ -318,7 +421,21 @@ fn answer(
     let reply = match hear::<Request>(&stream, MAX_REQUEST) {
         Ok(Request::Status) => status().map(|status| Reply::Status(Box::new(status))),
         Ok(Request::Act { action, uid }) => {
-            act(store, action, uid).map(|changed| Reply::Done { changed })
+            act_soon(store, action, uid).map(|changed| Reply::Done { changed })
+        }
+        Ok(Request::Import) => {
+            let mut progress = desk.progress.lock().unwrap_or_else(PoisonError::into_inner);
+            // Said at once, so that nobody takes the last import for this one.
+            progress.is_running = true;
+            desk.is_asked.store(true, Ordering::Relaxed);
+            Ok(Reply::Done { changed: true })
+        }
+        Ok(Request::Close { uids }) => {
+            // What does not work comes with the next segment.
+            let closed = uids.into_iter().map(|uid| store.close_early(uid));
+            Ok(Reply::Done {
+                changed: closed.fold(true, |all, one| all & one.is_ok()),
+            })
         }
         Ok(Request::Stop) => {
             end.store(true, Ordering::Relaxed);
@@ -400,7 +517,33 @@ fn open(root: Root, lock: Lock, action: Action, clock: Clock) -> Result<Store> {
         (Config::load(&root)?, Rules::load(root.mask_key())?)
     };
     let around = Surroundings::real(clock);
-    Store::open(root, lock, &config, Arc::new(rules), around)
+    let store = Store::open(root, lock, &config, Arc::new(rules), around)?;
+    // Without it whole files would go, with the text of others in them.
+    store.set_text_sink(Box::new(Indexer::default()));
+    Ok(store)
+}
+
+/// Asks the running recorder to take in the session records. False when none
+/// answers.
+pub fn ask_to_import(root: &Path) -> Result<bool> {
+    match ask(root, &Request::Import)? {
+        Some(Reply::Refused(why)) => Err(Error::refused(why)),
+        reply => Ok(matches!(reply, Some(Reply::Done { .. }))),
+    }
+}
+
+/// Whether text of a forgotten terminal is still in a file.
+pub fn is_going(reader: &Reader, uid: TerminalUid) -> Result<bool> {
+    let texts = reader.texts()?;
+    let mut covers = texts.iter().flat_map(|info| &info.covers);
+    Ok(covers.any(|cover| cover.uid == uid))
+}
+
+/// Asks the running recorder to close the unfinished segments of these terminals.
+/// False when none answers, or one could not be closed.
+pub fn ask_to_close(root: &Path, uids: Vec<TerminalUid>) -> Result<bool> {
+    let reply = ask(root, &Request::Close { uids })?;
+    Ok(matches!(reply, Some(Reply::Done { changed: true })))
 }
 
 /// Asks the recorder of the folder at `root` to end. False when none answers.

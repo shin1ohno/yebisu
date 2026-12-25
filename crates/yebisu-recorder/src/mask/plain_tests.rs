@@ -32,6 +32,7 @@ fn masked(rules: &Arc<Rules>, text: &str, size: usize, short_way: bool) -> (Stri
         masker.push(Moment(at as u64), Event::Output(piece.to_vec()));
         masker.poll(Moment(at as u64), &mut keep);
     }
+    masker.catch_up();
     let grid = masker.tap.grid();
     let screen = (0..12).map(|line| {
         let mut row = String::new();
@@ -60,6 +61,10 @@ fn log(secrets: bool) -> String {
             _ => format!("test number_{line} ... \x1b[32mok\x1b[m\r\n"),
         };
         if secrets && line % 500 == 250 {
+            // Blanks at the end that a colour begins in are no part of the row,
+            // and must not be taken for the start of the next one.
+            text += &format!("removed \x1b[41m   \x1b[m  \r\n{GH}\r\n");
+            text += "removed  \x1b[41m  \x1b[m\r\n日本語の行\r\n";
             text += &format!("key {GH}\r\n{}\x1b[1m{}\x1b[0m\r\n", &ANT[..20], &ANT[20..]);
             text += &format!("│ {} │\r\n│ {:<30} │\r\n", &ANT[..30], &ANT[30..]);
             text += &format!(
@@ -100,6 +105,7 @@ fn only_whole_lines_that_scroll_take_it() {
     let skipped = |before: &str, text: &str| {
         let mut masker = Masker::new(rules(), 60, 12);
         masker.push(Moment(0), Event::Output(before.as_bytes().to_vec()));
+        masker.catch_up();
         let start = masker
             .held
             .push(Moment(1), Event::Output(text.as_bytes().to_vec()));

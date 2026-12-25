@@ -70,7 +70,8 @@ impl Picture {
     /// cells high and as many columns wide.
     fn square(&self, x: usize, y: usize, scale: usize) -> bool {
         let edge = self.at(x, y);
-        if edge == TEXT {
+        // The first cell inside the edge tells most areas apart that are even.
+        if edge == TEXT || self.at(x + scale, y + scale) != 1 - edge {
             return false;
         }
         (0..SQUARE).all(|row| {

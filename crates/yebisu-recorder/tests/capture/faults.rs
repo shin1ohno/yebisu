@@ -4,13 +4,14 @@
 
 use crate::{
     host::{Client, Host, Plan, Print, binary, ok, until},
-    oracle::judge,
+    oracle::{fit, judge},
     recorder::Outside,
     tape::Tape,
 };
 use serde_json::json;
 use std::{
-    env,
+    env, fs,
+    path::PathBuf,
     process::Command,
     thread,
     time::{Duration, Instant},
@@ -51,6 +52,26 @@ fn failed(client: &mut Client, recorder: &Outside, print: &Print) {
     for entry in tape.entries.iter().rev().take(6) {
         let event = format!("{:?}", entry.event);
         println!("  {} {} {:.200}", entry.at.0, entry.seq, event);
+    }
+}
+
+/// Leaves what was printed and what was recorded in `YEBISU_TEST_KEEP`.
+fn keep(recorder: &Outside, print: &Print) {
+    let Some(to) = env::var_os("YEBISU_TEST_KEEP").map(PathBuf::from) else {
+        return;
+    };
+    ok(fs::create_dir_all(&to));
+    ok(fs::copy(
+        &print.copy,
+        to.join(format!("{}.copy", print.address)),
+    ));
+    for entry in ok(fs::read_dir(&recorder.tapes)).flatten() {
+        let path = entry.path();
+        let is_tape = path.extension().is_some_and(|kind| kind == "tape");
+        let is_it = |tape: Tape| tape.record().is_some_and(|r| r.address == print.address);
+        if is_tape && is_it(Tape::read(&path)) {
+            ok(fs::copy(&path, to.join(format!("{}.tape", print.address))));
+        }
     }
 }
 
@@ -165,6 +186,8 @@ fn faults_at_random() {
     let mut total = [0; 8];
     let mut causes = std::collections::BTreeMap::<GapCause, (usize, usize)>::new();
     let mut faulty = open().len();
+    let (mut before, mut after, mut needless_ms) = (Vec::new(), Vec::new(), Vec::new());
+    let mut off = 0;
     for print in &prints {
         let tape = Tape::of(&recorder.tapes, &print.address);
         let v = judge(&tape, print);
@@ -176,15 +199,23 @@ fn faults_at_random() {
                 count.1 += 1;
             }
         }
-        if (v.undeclared, v.repeated, v.wrong) != (0, 0, 0) {
+        let fit = fit(&tape, print, &v);
+        off = off.max(fit.off);
+        if (v.undeclared, v.repeated, v.wrong, fit.untimely) != (0, 0, 0, 0) {
             faulty += 1;
             println!(
-                "{}: {v} {:?} {:?}",
+                "{}: {v}, {} outside of the gaps by {} ms {:?} {:?}",
                 print.address,
+                fit.untimely,
+                fit.off,
                 tape.gaps(),
                 tape.paints()
             );
+            keep(&recorder, print);
         }
+        before.extend(fit.before);
+        after.extend(fit.after);
+        needless_ms.extend(fit.needless);
         let needless = usize::from(v.lost == 0 && v.holes > 0);
         let counts = [
             v.printed,
@@ -220,5 +251,19 @@ fn faults_at_random() {
         faults.len(),
     );
     println!("gaps by cause (covered, open): {causes:?}");
+    println!("a loss is off by {off} ms at most; open gaps, in ms:");
+    for (name, mut times) in [
+        ("from the start to the first loss", before),
+        ("from the last loss to the end", after),
+        ("those without a loss", needless_ms),
+    ] {
+        times.sort_unstable();
+        let at = |part: usize| times.get(times.len() * part / 100).or(times.last());
+        let of = [at(50), at(90), times.last()].map(|ms| ms.copied().unwrap_or(0));
+        println!(
+            "  {name}: {} gaps, median, 90% and most {of:?}",
+            times.len()
+        );
+    }
     assert_eq!(faulty, 0);
 }

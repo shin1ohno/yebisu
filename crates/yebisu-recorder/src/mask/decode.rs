@@ -89,9 +89,25 @@ fn is_readable(byte: u8) -> bool {
     matches!(byte, b' '..=b'~' | b'\n' | b'\r' | b'\t')
 }
 
+/// Whether `line` has a long run of letters, or any other sign of another
+/// reading.
+fn may_differ(line: &str) -> bool {
+    let (mut length, mut longest, mut classes) = (0, 0, 0);
+    for byte in line.bytes() {
+        let class = CLASSES[usize::from(byte)];
+        length = if class == LETTER { length + 1 } else { 0 };
+        longest = longest.max(length);
+        classes |= class;
+    }
+    longest >= MIN_RUN || classes & (ESCAPE | WIDTH | MARK) != 0
+}
+
 /// Calls `found` with every other reading of `line` that says something. Most
 /// lines have none, and one look at each byte tells.
 pub(super) fn each(line: &str, mut found: impl FnMut(Reading)) {
+    if !may_differ(line) {
+        return;
+    }
     let (mut length, mut classes) = (0, 0);
     for (at, byte) in line.bytes().chain(*b" ").enumerate() {
         let class = CLASSES[usize::from(byte)];
@@ -140,7 +156,9 @@ fn unescaped(line: &str) -> Option<Reading> {
         (b'\\', Some(b'u')) if line.get(at + 2..at + 4) == Some("00") => Some((hex(at + 4, 2)?, 6)),
         _ => None,
     };
-    let first = (0..bytes.len()).find(|at| escape(*at).is_some())?;
+    let signs = bytes.iter().enumerate();
+    let mut signs = signs.filter(|(_, byte)| matches!(byte, b'%' | b'\\'));
+    let (first, _) = signs.find(|(at, _)| escape(*at).is_some())?;
     let mut out = Vec::with_capacity(bytes.len());
     let mut from = Vec::with_capacity(bytes.len());
     out.extend_from_slice(&bytes[..first]);
@@ -288,6 +306,12 @@ pub(super) fn dumps(page: &Page) -> Vec<Reading> {
             }
         })
         .collect()
+}
+
+/// Whether a row looks like one of a dump.
+pub(super) fn is_dumped(page: &Page, row: usize) -> bool {
+    let row = page.rows.get(row);
+    row.is_some_and(|row| dumped(&page.text[row.range()], row.start).is_some())
 }
 
 struct Dumped {

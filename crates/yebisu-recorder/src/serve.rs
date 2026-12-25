@@ -11,6 +11,7 @@ pub use pipe::{IDLE, Pipe};
 
 use crate::{
     Error, Result, control,
+    night::{self, Night},
     store::{reader::Reader, root::Root},
 };
 use yebisu_recall::{
@@ -88,8 +89,14 @@ impl Server {
             Ask::Control { action, uid } => Root::open(self.reader.root().path())
                 .and_then(|root| control::command(root, action, uid))
                 .map(|_| Tell::Controlled { uid, action }),
-            // Until the report is computed here.
-            Ask::Report { .. } | Ask::Get { .. } => Err(Error::NotKept),
+            Ask::Report { from, to } if to < from => {
+                return Tell::Refused {
+                    why: Refusal::Limits,
+                };
+            }
+            Ask::Report { from, to } => self.report(from, to),
+            // Answered with bytes, not here.
+            Ask::Get { .. } => Err(Error::NotKept),
         };
         told.unwrap_or_else(|error| Tell::Refused {
             why: match error {
@@ -98,6 +105,22 @@ impl Server {
                 _ => Refusal::Unavailable,
             },
         })
+    }
+
+    /// The same report as the command line prints. The iPad opens the places in it
+    /// from files, so segments that are not finished yet are closed when it
+    /// points into them: the list it asks for next has them.
+    fn report(&mut self, from: Moment, to: Moment) -> Result<Tell> {
+        let path = self.reader.root().path().to_owned();
+        let mut night = Night::open(Reader::new(Root::open(&path)?), control::now())?;
+        let (report, unfinished) = night.report(from, to)?;
+        if !unfinished.is_empty() {
+            // Without a recorder they stay as they are, and the report is right.
+            let _ = control::ask_to_close(&path, unfinished);
+        }
+        let report = serde_json::to_value(report);
+        let report = report.map_err(|_| yebisu_recall::Error::Invalid("report"))?;
+        Ok(Tell::Report(report))
     }
 
     fn hello(&mut self) -> Result<Vec<u8>> {
@@ -110,10 +133,7 @@ impl Server {
         Tell::Hello {
             version: VERSION,
             host: self.reader.root().host(),
-            name: rustix::system::uname()
-                .nodename()
-                .to_string_lossy()
-                .into_owned(),
+            name: night::host_name(),
             recorder: env!("CARGO_PKG_VERSION").to_owned(),
             now: Moment(control::now().0),
             health: health.unwrap_or_else(|_| Health::default()),

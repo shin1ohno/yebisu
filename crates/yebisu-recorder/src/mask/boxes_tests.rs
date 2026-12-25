@@ -13,7 +13,7 @@ fn page(rows: &[&str]) -> (Page, Vec<Piece>) {
 
 fn joined(rows: &[&str]) -> Vec<String> {
     let (page, pieces) = page(rows);
-    chains(&page, &pieces)
+    chains(&page, &pieces, |_| true)
         .into_iter()
         .map(|chain| chain.text)
         .collect()
@@ -81,7 +81,7 @@ fn a_range_of_a_chain_goes_back_to_the_page() {
         "│ Qw7Er6Ty5Ui4Op │",
         "│ 3As ok         │",
     ]);
-    let chains = chains(&page, &pieces);
+    let chains = chains(&page, &pieces, |_| true);
     let chain = &chains[0];
     assert_eq!(chain.crosses(&(0..5)), None);
     assert_eq!(chain.crosses(&(4..31)), Some(true));

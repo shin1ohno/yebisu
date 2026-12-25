@@ -168,8 +168,18 @@ impl Worker {
                 at,
                 address,
                 opening,
+                asked,
                 result,
-            } => self.attached(at, &address, opening, result),
+            } => self.attached(at, &address, opening, asked, result),
+            Item::Heard { at, streams } => {
+                for (channel, until) in streams {
+                    self.on(
+                        channel,
+                        |terminal, desk| terminal.prove(desk, channel, until),
+                        at,
+                    );
+                }
+            }
             Item::Read {
                 at,
                 address,
@@ -216,7 +226,7 @@ impl Worker {
                 self.streams.clear();
                 self.reads.open = 0;
                 for terminal in self.terminals.values_mut() {
-                    terminal.down(desk!(self, at), at);
+                    terminal.down(desk!(self, at));
                 }
             }
         }
@@ -250,6 +260,7 @@ impl Worker {
         at: Moment,
         address: &str,
         opening: Opening,
+        asked: Moment,
         result: Result<Box<Attached>, Refusal>,
     ) {
         let generation = self.generation;
@@ -270,7 +281,9 @@ impl Worker {
         self.with(
             address,
             |terminal, desk| match opening {
-                Opening::First | Opening::Again => terminal.attached(desk, generation, result),
+                Opening::First | Opening::Again => {
+                    terminal.attached(desk, generation, asked, result);
+                }
                 Opening::Check => terminal.attached_second(desk, channel, result),
             },
             at,

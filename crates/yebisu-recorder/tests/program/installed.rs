@@ -107,7 +107,7 @@ impl Installed {
         some(one["uid"].as_str(), "uid").to_owned()
     }
 
-    fn pid(&self) -> Option<String> {
+    pub fn pid(&self) -> Option<String> {
         let pid = fs::read_to_string(self.host.path("home/pid")).ok()?;
         Some(pid.trim().to_owned())
     }

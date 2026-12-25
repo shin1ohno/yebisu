@@ -17,6 +17,14 @@ impl Store {
     /// Doing it twice does no more; false says so. After an error the rest goes
     /// as soon as the disk allows it.
     pub fn forget(&self, uid: TerminalUid) -> Result<bool> {
+        let known = self.begin_forgetting(uid)?;
+        let had = self.finish(uid)?;
+        Ok(had || !known)
+    }
+
+    /// From here on nothing is written about it. Returns whether that was so
+    /// before.
+    fn begin_forgetting(&self, uid: TerminalUid) -> Result<bool> {
         // First, so that a tape that appears from here on is not written on.
         let known = !lock(&self.forgotten).insert(uid);
         let open = lock(&self.tapes).get(&uid).cloned();
@@ -28,8 +36,33 @@ impl Store {
             lock(&tape).forget(&self.cx);
         }
         lock(&self.unfinished).insert(uid);
-        let had = self.finish(uid)?;
-        Ok(had || !known)
+        Ok(known)
+    }
+
+    /// Remembers that nothing of this identity is wanted, whether or not there is
+    /// anything of it.
+    pub fn bar(&self, uid: TerminalUid) -> Result<()> {
+        if lock(&self.forgotten).insert(uid) {
+            self.destroy(uid)?;
+        }
+        Ok(())
+    }
+
+    /// [`Self::forget`] without the text in index files, which can take minutes.
+    /// [`Self::finish_forgetting`] goes on with that.
+    pub fn forget_soon(&self, uid: TerminalUid) -> Result<bool> {
+        self.begin_forgetting(uid)?;
+        let had = self.destroy(uid)?;
+        if had || self.has_text(uid)? {
+            return Ok(true);
+        }
+        lock(&self.unfinished).remove(&uid);
+        Ok(false)
+    }
+
+    /// Whether something of a forgotten terminal is still there.
+    pub fn is_unfinished(&self, uid: TerminalUid) -> bool {
+        lock(&self.unfinished).contains(&uid)
     }
 
     /// Whether the terminal has a folder, or had one that was put aside.
@@ -60,6 +93,7 @@ impl Store {
         // What can still be read is not forgotten.
         trouble.over(())?;
         let mut trouble = Trouble::default();
+        trouble.note(self.cx.claims_nothing(uid).map_err(Error::io(WHAT)));
         let noted = self.cx.note_forgotten(uid);
         trouble.note(self.cx.catalog().forget(uid));
         for aside in asides {

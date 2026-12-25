@@ -2,12 +2,12 @@
 
 use crate::{
     Error, Result,
-    control::Status,
+    control::{Progress, Status},
     store::verify::{Checked, Summary},
 };
 use serde::Serialize;
 use std::fmt::Write;
-use yebisu_recall::model::Moment;
+use yebisu_recall::{index::Hit, model::Moment};
 
 const DAY: u64 = 86_400_000;
 
@@ -99,6 +99,22 @@ pub fn status(status: &Status, now: Moment) -> String {
             let _ = writeln!(out, "not recorded: {server}: {problem}");
         }
     }
+    if status.capture.aside > 0 {
+        let _ = writeln!(
+            out,
+            "{} terminals are only looked at now and then, for a viewer would change their size",
+            status.capture.aside
+        );
+    }
+    for (server, losses) in &status.herdr1_losses {
+        if losses.unheard > 0 {
+            let _ = writeln!(
+                out,
+                "{server}: {} times a pane may have come and gone unseen",
+                losses.unheard
+            );
+        }
+    }
     for terminal in &status.open {
         let _ = writeln!(
             out,
@@ -117,8 +133,46 @@ pub fn status(status: &Status, now: Moment) -> String {
     out
 }
 
+/// A line that was found, for a person.
+pub fn hit(hit: &Hit, name: &str) -> String {
+    let (before, after) = (hit.cut.0, hit.cut.1);
+    let text = hit.text.replace('\n', " / ");
+    format!(
+        "{}  {} {}  {}\n    {}{}{}",
+        time(hit.rank.at),
+        hit.rank.uid,
+        hit.rank.seq,
+        plain(name),
+        if before { "…" } else { "" },
+        plain(&text),
+        if after { "…" } else { "" },
+    )
+}
+
+/// What an import read, or would read.
+pub fn import(progress: &Progress, dry_run: bool) -> String {
+    let mut out = format!(
+        "{} session records, {} of them {}: {} lines, {} of text",
+        progress.files,
+        progress.read,
+        if dry_run { "to be read" } else { "read" },
+        progress.lines,
+        size(progress.text),
+    );
+    for (count, what) in [
+        (progress.unwanted, "are excluded by config.toml"),
+        (progress.unreadable, "do not open or read to their end"),
+        (progress.unseen, "places could not be looked at"),
+    ] {
+        if count > 0 {
+            let _ = write!(out, "\n{count} {what}");
+        }
+    }
+    out
+}
+
 /// A name without anything that a terminal obeys.
-fn plain(text: &str) -> String {
+pub fn plain(text: &str) -> String {
     text.chars().filter(|c| !c.is_control()).collect()
 }
 

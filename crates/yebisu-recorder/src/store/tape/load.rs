@@ -56,6 +56,9 @@ impl Tape {
             stale |= meta.record != *record;
             meta.record = record.clone();
         }
+        for entry in content.iter().flat_map(|content| &content.entries) {
+            meta.stands.note(&entry.event);
+        }
         let live = content
             .map(|content| Live::resume(&path, content))
             .transpose()?;
@@ -63,6 +66,8 @@ impl Tape {
         tape.at_home = true;
         tape.meta_stale = stale;
         tape.live = live;
+        let entries = tape.cursor().seq;
+        tape.heard.recall(cx.claim(uid), entries);
         if tape.live.as_ref().is_some_and(|live| live.waiting() > 0) {
             // What was read of a damaged file. Until it is saved, a start finds the
             // damaged one again.
@@ -116,6 +121,9 @@ fn join_segments(
                         _ => None,
                     });
                 meta.record = record.unwrap_or_default();
+                for entry in segment.entries().map_while(Result::ok) {
+                    entry.event.iter().for_each(|event| meta.stands.note(event));
+                }
             }
             Err(Error::Io { what, source }) => return Err(Error::Io { what, source }),
             Err(_) => cx.damaged(uid, Some(index)),

@@ -208,6 +208,9 @@ impl Session {
             Ok(()) => (self.silent, self.failed) = (None, 0),
             Err(error) => self.unanswered(error, started),
         }
+        for held in self.panes.values_mut() {
+            held.vouch(&mut self.tape);
+        }
         let (_, after) = self.api.cost();
         let rest = self.pay(after.saturating_sub(before), started.elapsed());
         // A server that restarts is back in a second; one that is gone or

@@ -1,6 +1,9 @@
 //! The command line. It prints what a person asked for, one thing per line, and
 //! never what a terminal showed.
 
+mod ask;
+mod background;
+mod clock;
 mod parse;
 mod print;
 mod run;
@@ -59,6 +62,11 @@ fn perform(command: Command) -> Result<bool> {
         Command::Act { action, terminal } => act(action, &terminal)?,
         Command::Verify { json } => return check(json),
         Command::Export { terminal, to } => export(&terminal, &to)?,
+        Command::Report { from, to, json } => ask::report(from, to, json)?,
+        Command::Search { words, limit, json } => ask::search(&words, limit, json)?,
+        Command::Screen { terminal, at, seq } => return ask::screen(&terminal, at, seq),
+        Command::Terminals { from, to, json } => ask::terminals(from, to, json)?,
+        Command::Import { dry_run } => ask::import(dry_run)?,
     }
     Ok(true)
 }
@@ -68,6 +76,12 @@ fn act(action: Action, terminal: &str) -> Result<()> {
     let uid = reader.find(terminal)?;
     // Only who has the right to write can tell that nothing of it is left.
     let changed = control::command(root()?, action, uid)?;
+    if action == Action::Forget && changed && control::is_going(&reader, uid)? {
+        say(&format!(
+            "{uid} is forgotten: its key and files are gone, and its text goes within minutes"
+        ));
+        return Ok(());
+    }
     say(&match (action, changed) {
         (Action::Pause, _) => format!("{uid} is paused; nothing it shows is recorded"),
         (Action::Resume, _) => format!("{uid} is recorded again, from what is on its screen now"),

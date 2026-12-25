@@ -51,7 +51,9 @@ fn a_recording_is_followed_from_its_last_keyframe() {
     let first = shown.keyframe();
     let size = Event::Size { cols: 30, rows: 3 };
     let events = [first, output("one\r\n"), size, output("two\r\n")];
-    events.iter().for_each(|event| shown.feed(Moment(1), event));
+    for event in &events {
+        shown.feed(Moment(1), event);
+    }
     let key = shown.keyframe();
     let entries: Vec<Entry> = events
         .into_iter()
@@ -87,7 +89,8 @@ fn a_screen_that_rested_goes_on_as_before() {
         assert_eq!(rested.size(), other.size());
         assert_eq!(rested.keyframe(), other.keyframe(), "after {step:?}");
         assert_eq!(rested.tail(), other.tail());
-        // A fact draws nothing.
+        // Whoever asked woke it, if output waited. A fact draws nothing.
+        rested.rest();
         rested.feed(at, &Event::Title("title".to_owned()));
         assert!(!rested.is_awake());
     }
@@ -103,4 +106,43 @@ fn an_update_under_way_keeps_the_screen_awake() {
     shown.rest();
     assert!(!shown.is_awake());
     assert_eq!(shown.tail()[0], "half whole");
+}
+
+/// Output waits until there is enough of it, and nobody can tell.
+#[test]
+fn drawing_later_draws_the_same() {
+    let mut late = Shown::new(20, 4);
+    let mut other = Shown::new(20, 4);
+    let mut drew = 0;
+    for at in 0..40_u64 {
+        let event = match at % 10 {
+            7 => Event::Title("title".to_owned()),
+            8 => Event::Size {
+                cols: 20 + at as u16,
+                rows: 5,
+            },
+            // One of these ends with the time alone.
+            _ => output(&format!("\x1b[?2026h{}", lines(200))),
+        };
+        drew += usize::from(late.feed(Moment(at * 100), &event));
+        other.feed(Moment(at * 100), &event);
+        other.is_settled();
+        assert_eq!(late.size(), other.size());
+        if at % 9 == 0 {
+            late.rest();
+        }
+    }
+    assert!((4..20).contains(&drew), "{drew}");
+    assert_eq!(late.keyframe(), other.keyframe());
+}
+
+#[test]
+fn a_resting_screen_does_not_wake_for_a_few_words() {
+    let mut shown = Shown::new(20, 4);
+    shown.feed(Moment(1), &output("one\r\n"));
+    shown.rest();
+    assert!(!shown.is_awake());
+    assert!(!shown.feed(Moment(2), &output("two\r\n")));
+    assert!(!shown.is_awake());
+    assert_eq!(shown.tail()[..2], ["one", "two"]);
 }

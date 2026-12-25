@@ -61,6 +61,8 @@ struct Witness {
     excludes: bool,
     /// The last look was kept.
     kept: bool,
+    /// Between two looks, in milliseconds.
+    pause: u64,
 }
 
 fn name(number: usize) -> String {
@@ -99,6 +101,7 @@ impl Witness {
             looks: Vec::new(),
             excludes: seed.is_multiple_of(2),
             kept: true,
+            pause: 0,
         }
     }
 
@@ -239,6 +242,7 @@ impl Witness {
 
     fn look(&mut self) {
         self.round += 1;
+        self.bench.wall.fetch_add(self.pause, Ordering::Relaxed);
         let look = (self.now(), self.there.clone());
         // A sink that is full for a moment.
         if self.random.below(12) == 0 {
@@ -284,6 +288,44 @@ impl Witness {
     fn all(&self) -> Vec<Event> {
         let all = 0..self.bench.terminals();
         all.flat_map(|at| self.bench.events(at)).collect()
+    }
+
+    /// Lines that went before the recorder said that all was recorded or declared
+    /// up to then, and were neither: by the moment it said that for.
+    fn hushed(&self) -> BTreeMap<Moment, Vec<usize>> {
+        let mut found = BTreeMap::new();
+        let store = self.bench.memory.lock();
+        // Each of them reads all of the events before it, so some have to do.
+        for (uid, until, events) in store.heard.iter().rev().step_by(4) {
+            let events = &store.events[uid][..*events];
+            let lines = self.missing(events).into_iter();
+            let gone = lines.filter(|line| self.lines[*line].until < *until);
+            let gone: Vec<usize> = gone.collect();
+            if gone.len() > UNSAID {
+                found.insert(*until, gone);
+            }
+        }
+        found
+    }
+
+    /// Lines that these events neither hold nor declare, though they could.
+    fn missing(&self, events: &[Event]) -> Vec<usize> {
+        let recorded = numbers(events);
+        let gaps = events.iter().filter_map(|event| match event {
+            Event::Gap(gap) => Some(*gap),
+            _ => None,
+        });
+        let gaps: Vec<Gap> = gaps.collect();
+        let is_missing = |(at, line): &(usize, &Seen)| {
+            let declared = gaps.iter().any(|gap| {
+                let speaks = gap.lines != Some(0) || line.front;
+                speaks && gap.from <= line.until && line.from <= gap.to
+            });
+            let is_silent = !declared && !line.excluded && !recorded.contains(at);
+            is_silent && !self.is_past_finding(line)
+        };
+        let lines = self.lines.iter().enumerate().filter(is_missing);
+        lines.map(|(at, _)| at).collect()
     }
 
     fn judge(&self) -> Verdict {
@@ -362,5 +404,31 @@ fn each_line_is_recorded_or_in_a_gap_whatever_a_program_does() {
             failures.push(format!("seed {seed}: {verdict:?}"));
         }
     }
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
+/// The same with time between the looks, for what is said about the time until
+/// which the pane was heard: a crash right after it must cost nothing before.
+#[test]
+fn whenever_a_pane_is_said_to_be_heard_everything_before_is_recorded_or_declared() {
+    let (mut failures, mut said) = (Vec::new(), 0);
+    for seed in seeds() {
+        let mut witness = Witness::new(seed * 104_729);
+        witness.excludes = false;
+        witness.pause = 3_000;
+        for _ in 0..40 {
+            for _ in 0..=witness.random.below(3) {
+                witness.act();
+            }
+            witness.look();
+        }
+        witness.bench.session.stop();
+        said += witness.bench.memory.lock().heard.len();
+        let hushed = witness.hushed();
+        if !hushed.is_empty() {
+            failures.push(format!("seed {seed}: {hushed:?}"));
+        }
+    }
+    assert!(said > 100, "{said}");
     assert!(failures.is_empty(), "{failures:#?}");
 }

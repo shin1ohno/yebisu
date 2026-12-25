@@ -120,6 +120,12 @@ pub fn install(dry_run: bool) -> Result<()> {
         "settings    config.toml there: {} days of text, {} days of replay, at most {} GB",
         settings.text_days, settings.replay_days, settings.max_gb
     ));
+    say(if settings.import {
+        "sessions    past and new records of Claude Code and Codex become searchable, masked"
+    } else {
+        "sessions    records of Claude Code and Codex are not read; `import = true` in config.toml \
+         makes them searchable, masked, and `yebisu-recorder import --dry-run` says how much it is"
+    });
     let since = control::now();
     if cfg!(target_os = "macos") {
         launchd::start(&places)?;

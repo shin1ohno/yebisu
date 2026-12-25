@@ -183,6 +183,12 @@ impl Screen {
         self.drawn().mode().contains(TermMode::ALT_SCREEN)
     }
 
+    /// Whether the core may scroll the program to read its history: only one that
+    /// has the whole screen and takes the wheel.
+    pub fn is_scrollable(&mut self) -> bool {
+        self.is_full_screen() && self.term.mode().intersects(TermMode::MOUSE_MODE)
+    }
+
     /// The cursor's row on the screen.
     pub fn cursor(&mut self) -> usize {
         usize::try_from(self.drawn().grid().cursor.point.line.0).unwrap_or(0)

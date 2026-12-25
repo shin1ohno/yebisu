@@ -1,14 +1,18 @@
 //! Takes a page of every row before the emulator forgets it, once.
 
-use super::page::{self, Page, fingerprint, is_dense};
+use super::{
+    clean::{self, Question},
+    page::{Page, mix},
+    sight::{Sight, Sights},
+};
 use alacritty_terminal::{
     grid::{Dimensions, Grid},
     index::Line,
-    term::cell::{Cell, Flags},
+    term::cell::Cell,
 };
 use std::ops::Range;
 use unicode_width::UnicodeWidthChar;
-use yebisu_recall::tap::{Observer, Op, origin};
+use yebisu_recall::tap::{Marks, Observer, Op, origin};
 
 /// Rows and bytes after which rows that scrolled away become a page.
 const PAGE_ROWS: usize = 256;
@@ -21,6 +25,8 @@ const MAX_REACH: i32 = 100;
 const BUSY: usize = 256 << 10;
 const BUSY_TIMES: usize = 8;
 const SEEN: usize = 1 << 11;
+/// Bytes of pages kept for their memory.
+const MAX_SPARE: usize = 256 << 10;
 /// Blank rows that do not part a label from its value, or the first line of a
 /// key from the next.
 const BLANKS: i32 = 2;
@@ -35,28 +41,34 @@ pub(super) struct Watch {
     judged: usize,
     /// With them, whether they were on the screen when they were taken.
     ready: Vec<(Page, bool)>,
+    /// Pages that nobody needs any more, for their memory.
+    spare: Vec<Page>,
+    /// Bytes they have room for.
+    spare_bytes: usize,
     /// Bytes of pages made, and of output read, since the last look.
     made: usize,
     pub fed: usize,
     /// Fingerprints of rows that were judged with their neighbours.
     seen: Vec<u64>,
+    /// The rows as they were last looked at.
+    sights: Sights,
     /// Colours change so often that blanks can be a picture.
     pub blanks: bool,
     /// The alternate screen shows; it has no rows above it.
     alternate: bool,
 }
 
-fn cells(grid: &Grid<Cell>, line: i32) -> &[Cell] {
-    &grid[Line(line)][..]
+/// The screen as it is now.
+#[derive(Clone, Copy)]
+pub(super) struct Screen<'a> {
+    pub grid: &'a Grid<Cell>,
+    pub marks: &'a Marks,
 }
 
-fn dense(grid: &Grid<Cell>, line: i32) -> bool {
-    is_dense(
-        cells(grid, line)
-            .iter()
-            .filter(|cell| !cell.flags.contains(Flags::WIDE_CHAR_SPACER))
-            .map(|cell| cell.c),
-    )
+impl Screen<'_> {
+    fn rows(&self) -> i32 {
+        self.grid.screen_lines() as i32
+    }
 }
 
 impl Watch {
@@ -75,17 +87,37 @@ impl Watch {
         self.scrolled = tail;
     }
 
+    /// Forgets what can be found out again.
+    pub fn rest(&mut self) {
+        self.sights = Sights::default();
+        self.spare = Vec::new();
+        self.spare_bytes = 0;
+    }
+
+    /// Takes a page back that is not needed any more.
+    pub fn recycle(&mut self, page: Page) {
+        let room = page.room();
+        if self.spare_bytes + room <= MAX_SPARE {
+            self.spare_bytes += room;
+            self.spare.push(page.emptied());
+        }
+    }
+
     /// The last rows down to the cursor, as far as what follows can belong to
     /// them.
-    pub fn last_rows(&self, grid: &Grid<Cell>) -> Page {
-        let last = grid.cursor.point.line.0;
-        self.take(0..last, grid).tail()
+    pub fn last_rows(&mut self, screen: Screen<'_>) -> Page {
+        let last = screen.grid.cursor.point.line.0;
+        self.take(0..last, screen).tail()
     }
 
     /// The line that the cursor stands in, and what belongs to it.
-    pub fn line_here(&self, grid: &Grid<Cell>) -> Page {
-        let line = grid.cursor.point.line.0;
-        self.take(0..line + 1, grid).tail()
+    pub fn line_here(&mut self, screen: Screen<'_>) -> Page {
+        let line = screen.grid.cursor.point.line.0;
+        self.take(0..line + 1, screen).tail()
+    }
+
+    fn row(&mut self, line: i32, screen: Screen<'_>) -> &Sight {
+        self.sights.at(line, screen.grid, screen.marks, self.blanks)
     }
 
     fn is_seen(&mut self, mark: u64) -> bool {
@@ -98,20 +130,23 @@ impl Watch {
 
     /// Whether `line` shows something that was not judged yet, drawn by a byte
     /// from `since` on. From now on it counts as judged.
-    fn is_fresh(&mut self, line: i32, grid: &Grid<Cell>, since: u64) -> bool {
-        fingerprint(cells(grid, line), self.blanks)
-            .is_some_and(|(mark, newest)| newest + self.base >= since && !self.is_seen(mark))
+    fn is_fresh(&mut self, line: i32, screen: Screen<'_>, since: u64) -> bool {
+        let base = self.base;
+        self.row(line, screen)
+            .fingerprint
+            .is_some_and(|(mark, newest)| newest + base >= since && !self.is_seen(mark))
     }
 
     /// The same without counting it as judged.
-    fn looks_fresh(&self, line: i32, grid: &Grid<Cell>) -> bool {
-        fingerprint(cells(grid, line), self.blanks)
+    fn looks_fresh(&mut self, line: i32, screen: Screen<'_>) -> bool {
+        self.row(line, screen)
+            .fingerprint
             .is_some_and(|(mark, _)| self.seen.get(mark as usize % SEEN) != Some(&mark))
     }
 
     /// `rows` and those around them that can share a value with them.
-    fn reach(&self, rows: Range<i32>, grid: &Grid<Cell>) -> Range<i32> {
-        let last = grid.screen_lines() as i32;
+    fn reach(&mut self, rows: Range<i32>, screen: Screen<'_>) -> Range<i32> {
+        let last = screen.rows();
         let limit = if self.made > BUSY + BUSY_TIMES * self.fed {
             1
         } else {
@@ -122,16 +157,17 @@ impl Watch {
         let mut blanks = 0;
         while top > 0 && rows.start - top < limit {
             top -= 1;
-            if blanks < BLANKS && page::is_empty(cells(grid, top)) {
+            let row = self.row(top, screen);
+            if blanks < BLANKS && row.is_empty {
                 blanks += 1;
-            } else if !(page::wraps(cells(grid, top)) || dense(grid, top)) {
+            } else if !(row.wraps || row.is_dense) {
                 break;
             }
         }
         while bottom < last && bottom - rows.end < limit {
             bottom += 1;
-            let ends = !page::wraps(cells(grid, bottom - 1)) && !dense(grid, bottom - 1);
-            if ends {
+            let row = self.row(bottom - 1, screen);
+            if !row.wraps && !row.is_dense {
                 break;
             }
         }
@@ -139,23 +175,33 @@ impl Watch {
     }
 
     /// Counts the rows of a page as judged whose neighbours are on it too.
-    fn judged_within(&mut self, reach: &Range<i32>, grid: &Grid<Cell>) {
+    fn judged_within(&mut self, reach: &Range<i32>, screen: Screen<'_>) {
         let first = if reach.start > 0 { reach.start + 1 } else { 0 };
-        let bottom = reach.end >= grid.screen_lines() as i32;
+        let bottom = reach.end >= screen.rows();
         let last = if bottom { reach.end } else { reach.end - 1 };
         for line in first..last {
-            self.is_fresh(line, grid, 0);
+            self.is_fresh(line, screen, 0);
         }
     }
 
-    fn take(&self, rows: Range<i32>, grid: &Grid<Cell>) -> Page {
-        let mut page = Page::with_room(rows.len());
-        if rows.start == 0 && !self.alternate && !self.scrolled.rows.is_empty() {
-            page = self.scrolled.tail();
-        }
+    fn take(&mut self, rows: Range<i32>, screen: Screen<'_>) -> Page {
+        let mut page = if rows.start == 0 && !self.alternate && !self.scrolled.rows.is_empty() {
+            self.scrolled.tail()
+        } else {
+            let page = self.spare.pop().unwrap_or_default();
+            self.spare_bytes -= page.room();
+            page
+        };
         page.full_screen = self.alternate;
+        let base = self.base;
+        let mut room = (rows.len(), 0, 0);
+        for line in rows.clone() {
+            let row = self.row(line, screen);
+            room = (room.0, room.1 + row.runs.len(), room.2 + row.text.len());
+        }
+        page.reserve(room);
         for line in rows {
-            page.push_row(cells(grid, line), self.base, self.blanks);
+            page.push_row(self.row(line, screen), base);
         }
         page
     }
@@ -184,27 +230,29 @@ impl Watch {
 
     /// Takes everything that is not judged yet, on the screen too. Bytes
     /// before `since` are gone; rows made of them do not matter.
-    pub fn settle(&mut self, grid: &Grid<Cell>, since: u64) {
+    pub fn settle(&mut self, screen: Screen<'_>, since: u64) {
         (self.made, self.fed) = (0, 0);
         self.turn();
-        let rows = grid.screen_lines() as i32;
+        let rows = screen.rows();
         let mut line = 0;
         while line < rows {
-            if self.is_fresh(line, grid, since) {
+            if self.is_fresh(line, screen, since) {
                 let mut end = line + 1;
                 // Rows drawn together are judged together, blank ones between
                 // them too.
                 loop {
-                    let blank = |line: &i32| page::is_empty(cells(grid, *line));
-                    let next = end + (end..rows.min(end + BLANKS)).take_while(blank).count() as i32;
-                    if next >= rows || !self.is_fresh(next, grid, since) {
+                    let mut next = end;
+                    while next < rows.min(end + BLANKS) && self.row(next, screen).is_empty {
+                        next += 1;
+                    }
+                    if next >= rows || !self.is_fresh(next, screen, since) {
                         break;
                     }
                     end = next + 1;
                 }
-                let reach = self.reach(line..end, grid);
-                self.judged_within(&reach, grid);
-                let page = self.take(reach, grid);
+                let reach = self.reach(line..end, screen);
+                self.judged_within(&reach, screen);
+                let page = self.take(reach, screen);
                 self.keep(page, true);
                 line = end;
             }
@@ -214,14 +262,14 @@ impl Watch {
 
     /// The oldest waiting byte that a visible row, or one that can still go
     /// on, was drawn with.
-    pub fn oldest_shown(&self, grid: &Grid<Cell>, since: u64) -> u64 {
+    pub fn oldest_shown(&self, screen: Screen<'_>, since: u64) -> u64 {
         let mut oldest = if self.scrolled.newest > since {
             self.scrolled.oldest.max(since)
         } else {
             u64::MAX
         };
-        for line in 0..grid.screen_lines() as i32 {
-            for cell in cells(grid, line) {
+        for line in 0..screen.rows() {
+            for cell in &screen.grid[Line(line)][..] {
                 if let Some(origin) = origin(cell) {
                     let origin = origin + self.base;
                     if origin >= since {
@@ -233,25 +281,73 @@ impl Watch {
         oldest
     }
 
-    /// The rows of the screen that have waiting bytes, as one page, and the
-    /// number of rows before the first one of the screen.
-    pub fn picture(&self, grid: &Grid<Cell>, since: u64) -> Option<(Page, Range<i32>)> {
-        let waits = |line: &i32| {
-            fingerprint(cells(grid, *line), false)
-                .is_some_and(|(_, newest)| newest + self.base >= since)
+    /// The rows of the screen from the first to the last one that has waiting
+    /// bytes, whole lines.
+    pub fn waiting_rows(&mut self, screen: Screen<'_>, since: u64) -> Option<Range<i32>> {
+        let base = self.base;
+        let mut waits = |line: &i32| {
+            let newest = self.row(*line, screen).newest_ink;
+            newest.is_some_and(|newest| newest + base >= since)
         };
-        let rows = grid.screen_lines() as i32;
-        let first = (0..rows).find(waits)?;
+        let rows = screen.rows();
+        let first = (0..rows).find(&mut waits)?;
         let last = (first..rows).rev().find(waits)?;
         let mut from = first;
-        while from > 0 && page::wraps(cells(grid, from - 1)) {
+        while from > 0 && self.row(from - 1, screen).wraps {
             from -= 1;
         }
-        let mut page = Page::default();
-        for line in from..last + 1 {
-            page.push_row(cells(grid, line), self.base, self.blanks);
+        Some(from..last + 1)
+    }
+
+    /// Stands for everything that [`judge::unfinished`](super::judge::unfinished)
+    /// sees of each line in `rows`.
+    pub fn open_keys(&mut self, rows: Range<i32>, screen: Screen<'_>) -> Vec<u64> {
+        let cursor = &screen.grid.cursor;
+        let point = cursor.point;
+        let column = point.column.0 as u64 + 1 + u64::from(cursor.input_needs_wrap);
+        // At the start of a row the cursor stands right behind the row above.
+        let mut typed = point.line.0;
+        if column == 1 && rows.contains(&typed) {
+            typed -= 1;
+            while rows.contains(&typed) && self.row(typed, screen).text.is_empty() {
+                typed -= 1;
+            }
         }
-        Some((page, from..last + 1))
+        let mut keys = Vec::with_capacity(rows.len());
+        let mut line = (0, 0);
+        for at in rows.clone() {
+            let row = self.row(at, screen);
+            let (wraps, bar) = (row.wraps, row.has_bar);
+            line = (mix(line.0, row.hash), mix(line.1, u64::from(wraps)));
+            if point.line.0 == at || typed == at {
+                line.1 = mix(line.1, column);
+            }
+            if bar {
+                // Whether it is a frame the rows next to it tell.
+                for near in [at - 1, at + 1] {
+                    let near = rows.contains(&near).then(|| self.row(near, screen).hash);
+                    line.1 = mix(line.1, near.unwrap_or(1));
+                }
+            }
+            if !wraps {
+                keys.push(clean::key(Question::Open, line.0, line.1));
+                line = (0, 0);
+            }
+        }
+        if line != (0, 0) {
+            keys.push(clean::key(Question::Open, line.0, line.1));
+        }
+        keys
+    }
+
+    /// `rows` of the screen and nothing else.
+    pub fn picture(&mut self, rows: Range<i32>, screen: Screen<'_>) -> Page {
+        let mut page = Page::default();
+        let base = self.base;
+        for line in rows {
+            page.push_row(self.row(line, screen), base);
+        }
+        page
     }
 }
 
@@ -279,15 +375,20 @@ pub(super) fn cursor_in(page: &Page, rows: &Range<i32>, grid: &Grid<Cell>) -> Op
 
 impl Observer for Watch {
     const OVERWRITE: bool = true;
+    const MARKS: bool = true;
 
-    fn before(&mut self, op: Op, rows: Range<i32>, grid: &Grid<Cell>) {
+    fn before(&mut self, _: Op, _: Range<i32>, _: &Grid<Cell>) {}
+
+    fn before_marked(&mut self, op: Op, rows: Range<i32>, grid: &Grid<Cell>, marks: &Marks) {
+        let screen = Screen { grid, marks };
         match op {
             // This emulator keeps no history; every row was taken as it left.
             Op::ClearSaved => return,
             Op::Scrollback => {
+                let base = self.base;
                 for line in rows {
-                    self.scrolled
-                        .push_row(cells(grid, line), self.base, self.blanks);
+                    let row = self.sights.at(line, grid, marks, self.blanks);
+                    self.scrolled.push_row(row, base);
                 }
                 let fresh = self.scrolled.rows.len() - self.judged;
                 if fresh >= PAGE_ROWS || self.scrolled.text.len() >= PAGE_BYTES {
@@ -297,17 +398,17 @@ impl Observer for Watch {
             }
             _ => {}
         }
-        let rows = rows.start.max(0)..rows.end.min(grid.screen_lines() as i32);
+        let rows = rows.start.max(0)..rows.end.min(screen.rows());
         let mut fresh = false;
         for line in rows.clone() {
-            fresh |= self.is_fresh(line, grid, 0);
+            fresh |= self.is_fresh(line, screen, 0);
         }
         // A row that was judged takes its meaning along: what goes on from it
         // in the next one has to be judged while both are here.
-        let reach = self.reach(rows, grid);
-        if fresh || reach.clone().any(|line| self.looks_fresh(line, grid)) {
-            self.judged_within(&reach, grid);
-            let page = self.take(reach, grid);
+        let reach = self.reach(rows, screen);
+        if fresh || reach.clone().any(|line| self.looks_fresh(line, screen)) {
+            self.judged_within(&reach, screen);
+            let page = self.take(reach, screen);
             self.keep(page, true);
         }
         match op {

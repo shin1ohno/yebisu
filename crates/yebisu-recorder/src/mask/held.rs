@@ -46,8 +46,10 @@ pub(super) struct Held {
     taken: u64,
     /// Offset and number of each item that has words, in order.
     worded: VecDeque<(u64, u64)>,
-    /// Offset after the last byte of output.
+    /// Offset after the last byte of output, and after the last one that was
+    /// read.
     end: u64,
+    read: u64,
     facts_end: u64,
     /// Bytes that become something else, or nothing, when they are released.
     cuts: BTreeMap<u64, (u64, Vec<u8>)>,
@@ -93,9 +95,29 @@ impl Held {
         self.weight + self.cuts.len() * 48
     }
 
-    /// The bytes of the youngest event.
-    pub fn last_output(&self) -> Option<&[u8]> {
-        self.items.back().map(Item::output)
+    /// The bytes of the output that begins at `start`.
+    pub fn output_at(&self, start: u64) -> Option<&[u8]> {
+        // Events without output begin where the next one does.
+        let next = self.items.partition_point(|item| item.start <= start);
+        let item = self.items.get(next.checked_sub(1)?)?;
+        (item.start == start).then(|| item.output())
+    }
+
+    /// The first byte of output that was not read yet, if there is one.
+    pub fn unread(&self) -> Option<u64> {
+        (self.read < self.end).then_some(self.read)
+    }
+
+    /// Bytes of output that were not read yet.
+    pub fn unread_bytes(&self) -> u64 {
+        self.end - self.read
+    }
+
+    /// The output that begins at the first unread byte is being read. What
+    /// comes after it stays as it is until then: nobody knows what it draws.
+    pub fn read_next(&mut self) {
+        let length = self.output_at(self.read).map_or(0, <[u8]>::len);
+        self.read += length.max(1) as u64;
     }
 
     /// Offset of the oldest byte of output that still waits.
@@ -199,6 +221,9 @@ impl Held {
             let (index, at) = self.words(offset)?;
             let (_, words) = self.items.get(index)?.words.as_ref()?;
             return words.get(at).copied();
+        }
+        if offset >= self.read {
+            return None;
         }
         let item = self.items.get(self.index(offset)?)?;
         let at = usize::try_from(offset.checked_sub(item.start)?).ok()?;

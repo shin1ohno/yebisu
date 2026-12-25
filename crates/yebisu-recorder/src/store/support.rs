@@ -2,7 +2,7 @@
 //! disk that do as they are told.
 
 use super::{
-    Cover, Disk, Store, Surroundings, TextSink, Texts,
+    Closed, Cover, Disk, Store, Surroundings, TextFile, TextSink, Texts,
     reader::Reader,
     root::Root,
     verify::{Checked, verify},
@@ -174,13 +174,18 @@ impl Bench {
 
     /// The same with somebody who makes index files.
     pub fn store_with(&self, sink: Words) -> Arc<Store> {
-        self.start(Some(sink))
+        self.start(Some(Box::new(sink)))
     }
 
-    fn start(&self, sink: Option<Words>) -> Arc<Store> {
+    /// The same with the real index.
+    pub fn indexed(&self) -> Arc<Store> {
+        self.start(Some(Box::<crate::text::Indexer>::default()))
+    }
+
+    fn start(&self, sink: Option<Box<dyn TextSink>>) -> Arc<Store> {
         let store = self.stopped();
         if let Some(sink) = sink {
-            store.set_text_sink(Box::new(sink));
+            store.set_text_sink(sink);
         }
         ok(store.begin("test"));
         ok(store.compare());
@@ -298,23 +303,23 @@ pub struct Words {
 }
 
 impl TextSink for Words {
-    fn closed(&mut self, segment: &Segment, texts: &Texts<'_>) -> crate::Result<()> {
-        let head = segment.head();
+    fn closed(&mut self, closed: &Closed<'_>, texts: &Texts<'_>) -> crate::Result<()> {
+        let head = closed.segment.head();
         if self.refuses == Some((head.uid, head.index)) {
             return Err(crate::Error::NotKept);
         }
         let cover = Cover {
-            uid: head.uid,
             segments: Some((head.index, head.index)),
+            ..Cover::new(head.uid)
         };
         let content = [head.uid.0[0]; 9];
         let span = (head.first.at, head.last.at);
         texts.put(span, vec![cover], &content, Vec::new()).map(drop)
     }
 
-    fn without(&mut self, uid: TerminalUid, content: &[u8]) -> crate::Result<Option<Vec<u8>>> {
-        let mut rest = content.to_vec();
-        rest.retain(|byte| *byte != uid.0[0]);
+    fn without(&mut self, uids: &[TerminalUid], file: TextFile) -> crate::Result<Option<Vec<u8>>> {
+        let mut rest = file.read_all()?;
+        rest.retain(|byte| uids.iter().all(|uid| *byte != uid.0[0]));
         Ok((!rest.is_empty()).then_some(rest))
     }
 }

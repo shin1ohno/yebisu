@@ -18,6 +18,11 @@ fn screen(events: impl IntoIterator<Item = Event>) -> Vec<String> {
     screen.text()
 }
 
+/// Where a gap begins when nothing is known but the moment of the last event.
+fn before(last: Moment) -> Moment {
+    Moment(last.0 - 1_000)
+}
+
 #[test]
 fn what_is_given_is_read_back_masked_and_sealed() {
     let bench = Bench::new();
@@ -163,7 +168,7 @@ fn a_restart_goes_on_in_the_same_segment() {
     let store = bench.store();
     let mut hand = Hand::new(&bench, &store, uid(1));
     let known = some(hand.begin());
-    assert_eq!(known.at, last);
+    assert_eq!((known.last.at, known.at), (last, before(last)));
     assert_eq!((known.cols, known.rows, known.ended), (40, 5, false));
     // The history, and then the screen as it was, its last row blank.
     assert_eq!(known.tail.len(), 31);
@@ -172,7 +177,7 @@ fn a_restart_goes_on_in_the_same_segment() {
     hand.print("after\r\n");
     hand.end();
     let gaps = bench.gaps(uid(1));
-    assert_eq!((gaps[0].from, gaps[0].to), (last, started));
+    assert_eq!((gaps[0].from, gaps[0].to), (before(last), started));
     assert_eq!(bench.segments(uid(1)).len(), 1);
     assert_eq!(bench.problems(), [""; 0]);
     let again = ok(Hand::new(&bench, &store, uid(1)).sink.known(uid(1)));
@@ -431,7 +436,10 @@ fn a_pause_without_a_recorder_covers_the_time_without_it() {
     ok(store.resume(uid(1)));
     hand.end();
     let gaps = bench.gaps(uid(1));
-    assert_eq!((gaps[0].cause, gaps[0].from), (GapCause::Paused, last));
+    assert_eq!(
+        (gaps[0].cause, gaps[0].from),
+        (GapCause::Paused, before(last))
+    );
     assert_eq!(bench.problems(), [""; 0]);
 }
 
@@ -523,7 +531,7 @@ fn a_terminal_nobody_sees_again_gets_a_gap() {
         bench.gaps(uid(2)),
         [Gap {
             cause: GapCause::HostDown,
-            from: last,
+            from: before(last),
             to: now,
             lines: None
         }]
@@ -582,7 +590,7 @@ fn a_kill_costs_what_came_after_the_last_sign_of_life_at_most() {
     bench.pass(MINUTE);
     let store = bench.store();
     let known: Known = some(Hand::new(&bench, &store, uid(1)).begin());
-    assert_eq!(known.at, kept);
+    assert_eq!((known.last.at, known.at), (kept, before(kept)));
     assert_eq!(bench.output(uid(1)), "kept\r\n");
 }
 
@@ -608,7 +616,7 @@ fn the_status_says_until_when_a_recording_can_be_read() {
     ok(hand.give(Event::Title("after".to_owned())));
     bench.pass(3_000);
     store.beat();
-    assert_eq!((told(&store), read()), (known.at, known.at));
+    assert_eq!((told(&store), read()), (known.last.at, known.last.at));
     ok(hand.give(Event::Gap(Gap {
         cause: GapCause::RecorderDown,
         from: known.at,
@@ -641,7 +649,10 @@ fn a_recorder_that_never_gets_far_leaves_no_hole() {
         let store = bench.store();
         let mut hand = Hand::new(&bench, &store, uid(1));
         let known = some(ok(hand.sink.known(uid(1))));
-        assert_eq!((known.at, known.tail[0].as_str()), (last, "$ first"));
+        assert_eq!(
+            (known.at, known.tail[0].as_str()),
+            (before(last), "$ first")
+        );
         // Facts come first, then the gap, and a drawing that waits for longer.
         let mut named = record("t1");
         named.name = Some(format!("run-{run}"));
@@ -667,7 +678,7 @@ fn a_recorder_that_never_gets_far_leaves_no_hole() {
     hand.begin();
     hand.end();
     assert_eq!(bench.gaps(uid(1)).len(), 1);
-    assert_eq!(bench.gaps(uid(1))[0].from, last);
+    assert_eq!(bench.gaps(uid(1))[0].from, before(last));
     assert_eq!(bench.problems(), [""; 0]);
 }
 
@@ -780,7 +791,7 @@ fn a_clock_that_is_set_back_holds_nothing_up() {
     bench.pass(MINUTE);
     let store = bench.store();
     let mut hand = Hand::new(&bench, &store, uid(1));
-    assert_eq!(some(hand.begin()).at, last);
+    assert_eq!(some(hand.begin()).last.at, last);
     hand.end();
     assert_eq!(bench.output(uid(1)), wanted);
     assert_eq!(bench.problems(), [""; 0]);

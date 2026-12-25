@@ -63,7 +63,7 @@ impl Masker {
             return 0;
         }
         let rows = self.tap.rows();
-        let Some(rest) = self.held.last_output().and_then(|bytes| bytes.get(at..)) else {
+        let Some(rest) = self.held.output_at(start).and_then(|bytes| bytes.get(at..)) else {
             return 0;
         };
         if rest.len() < MIN_SKIP {
@@ -86,7 +86,7 @@ impl Masker {
         let text = String::from_utf8_lossy(&rest[skipped.clone()]).into_owned();
         self.feed(&head, start + at as u64);
         self.look_at_screen();
-        let mut page = self.tap.observer().last_rows(self.tap.grid());
+        let mut page = self.see(|watch, screen| watch.last_rows(screen));
         let mut judged = page.rows.len();
         let mut offset = start + (at + skipped.start) as u64;
         // The scanner knows the colours of a QR code, and has to go on.

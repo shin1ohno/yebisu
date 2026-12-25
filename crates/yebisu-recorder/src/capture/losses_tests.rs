@@ -56,7 +56,7 @@ fn an_overlap_is_no_proof_when_the_terminal_was_written_to() {
         play.begin();
         play.data(1100, 1, lines(0..200).as_bytes());
         let events = restarted(&mut play, &after);
-        assert_eq!(events[0], gap(GapCause::CoreRestarted, 1300, 1401, None));
+        assert_eq!(events[0], gap(GapCause::CoreRestarted, 1100, 1401, None));
     }
 }
 
@@ -146,7 +146,7 @@ fn nothing_stands_before_the_gap_of_an_open_interruption() {
     assert_eq!(play.events(), []);
     play.attach(1410, Opening::First, &paint("", "after it"));
     let events = play.events();
-    assert_eq!(events[0], gap(GapCause::CoreRestarted, 1300, 1410, None));
+    assert_eq!(events[0], gap(GapCause::CoreRestarted, 1100, 1410, None));
     assert!(matches!(events[1], Event::Paint { .. }));
     let said = [
         Event::Title("meanwhile".to_owned()),
@@ -173,7 +173,7 @@ fn what_waits_behind_an_interruption_does_not_pile_up() {
     let found = gaps(&events);
     assert!(found.iter().all(|gap| gap.lines.is_none()));
     let joined = found.windows(2).all(|two| two[0].to >= two[1].from);
-    assert!(found[0].from == Moment(1300) && joined, "{found:?}");
+    assert!(found[0].from == Moment(1001) && joined, "{found:?}");
 }
 
 #[test]
@@ -311,7 +311,7 @@ fn text_read_after_the_end_of_a_known_terminal_leaves_a_doubt() {
     });
     play.read(1401, Reading::Leftover, lines(0..260).trim_end());
     let events = play.events();
-    assert_eq!(events[0], gap(GapCause::CoreRestarted, 1300, 1350, None));
+    assert_eq!(events[0], gap(GapCause::CoreRestarted, 1100, 1350, None));
     let Event::Paint { bytes, .. } = &events[1] else {
         panic!("{:?}", events[1])
     };

@@ -73,6 +73,11 @@ impl Tape {
         kept
     }
 
+    /// Everything the terminal showed before `until` is in the events so far.
+    pub fn heard(&mut self, uid: TerminalUid, until: Moment) {
+        self.sink.heard(uid, until);
+    }
+
     pub fn ended(&mut self, uid: TerminalUid) {
         if self.sink.ended(uid).is_err() {
             self.refused += 1;

@@ -62,6 +62,8 @@ fn what_is_heard_of_it_leads_to_another_look() {
     play.worker.tick();
     glance(&mut play, 2010, "a screen");
     play.events();
+    let heard = play.shelf.heard.lock().map(|heard| heard.clone());
+    assert_eq!(heard.unwrap_or_default(), [2010], "all of it is declared");
     play.asked();
     assert_eq!(look(&mut play), "", "not before two seconds are over");
     play.notice(2100, "t1", Change::Turn(1));
