@@ -760,3 +760,52 @@ fn issue_1883_a_document_tab_closed_here_stays_closed_until_it_is_opened() {
         [pair("1", &["t1"]), pair("logs", &["box/t7"])]
     );
 }
+
+/// herdr-app#447: spaces and tabs that another app makes, before or after the
+/// drawn ones, never move this iPad's choice.
+#[test]
+fn issue_447_what_another_app_adds_leaves_the_chosen_space_and_tab() {
+    let tab = |id: &str, terminal: &str| {
+        serde_json::json!({"id": id, "name": "", "root": {"id": id, "type": "row", "children": [
+            {"id": format!("p-{terminal}"), "type": "block", "content": {"terminal": terminal}}
+        ]}})
+    };
+    let mut workspace = Workspace::default();
+    let mut doc = DocTabs::default();
+    let mut value = fixture!("two-spaces");
+    let live = ["t1", "t2", "t30", "t40", "t41", "t42"];
+    doc.take(snapshot(&value, &live), &mut workspace);
+    // The second tab: a move to the first one is seen too.
+    workspace.active = 1;
+    doc.note_tab(&mut workspace);
+    let chosen = |workspace: &Workspace| {
+        let tab = workspace.tabs.get(workspace.active);
+        (
+            workspace.doc_view.space.clone(),
+            tab.map(|tab| tab.id.clone()),
+        )
+    };
+    let before = chosen(&workspace);
+    assert_eq!(before.0.as_deref(), Some(B1));
+
+    let add = |value: &mut Value, path: &str, at: usize, item: Value| {
+        let list = value.pointer_mut(path).and_then(Value::as_array_mut);
+        list.unwrap_or_else(|| panic!("{path}")).insert(at, item);
+    };
+    let third = serde_json::json!({"id": "spcc", "name": "Third", "tabs": [tab("tbcc", "t40")]});
+    // At the front, where a choice kept by its place would now point.
+    add(&mut value, "/spaces", 0, third);
+    add(&mut value, "/spaces/2/tabs", 1, tab("tbdd", "t41"));
+    doc.take(snapshot(&value, &live), &mut workspace);
+    assert_eq!(chosen(&workspace), before, "a new space took the screen");
+    assert_eq!(
+        drawn(&workspace),
+        [pair("1", &["t1"]), pair("logs", &["t2"])]
+    );
+
+    add(&mut value, "/spaces/1/tabs", 0, tab("tbee", "t42"));
+    doc.take(snapshot(&value, &live), &mut workspace);
+    assert_eq!(chosen(&workspace), before, "a new tab took the screen");
+    assert_eq!(workspace.tabs.len(), 3);
+    assert_eq!(workspace.active, 2);
+}

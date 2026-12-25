@@ -45,6 +45,30 @@ fn a_swipe_left_sends_one_esc_to_the_unfocused_agent(cx: &mut TestAppContext) {
     assert!(peer::sent(&view, &receipts, cx).is_empty());
 }
 
+/// App Store review 1457604151: an ordinary gesture never types. A finger that
+/// scrolls the list from a row and drifts left sends that agent nothing.
+#[gpui::test]
+fn review_1457604151_a_scroll_that_drifts_left_sends_no_esc(cx: &mut TestAppContext) {
+    const ROW: &str = "sidebar-agent-A-w1:p1";
+    let (view, receipts, cx) = peer::terminal(cx);
+    // Low enough that the list has something to scroll.
+    cx.simulate_resize(size(px(1200.), px(440.)));
+    tick(&view, cx);
+    let top =
+        |cx: &mut VisualTestContext| cx.debug_bounds("sidebar-list").unwrap_or_default().top();
+    let before = top(cx);
+    // As long as a swipe that sends Esc, but more up and down than sideways.
+    for (dy, moves) in [(-200., true), (200., false)] {
+        swipe(cx, ROW, -60., dy);
+        assert_eq!(top(cx) < before, moves, "the list scrolled by {dy}");
+        view.read_with(cx, |this, _| {
+            assert!(this.shell.inbox.swipes.open_row().is_none(), "{dy}");
+        });
+        let sent = peer::sent(&view, &receipts, cx);
+        assert!(sent.is_empty(), "{sent:?}");
+    }
+}
+
 /// The menu item does the same as the swipe.
 #[gpui::test]
 fn the_menus_send_esc_reaches_the_same_agent(cx: &mut TestAppContext) {

@@ -465,3 +465,29 @@ fn issue_1582_a_hover_sends_a_herdr1_pane_nothing(cx: &mut TestAppContext) {
 
 #[path = "herdr2_click.rs"]
 mod click;
+
+/// herdr-app #659, #2070: a pager or an editor draws on the alternate screen,
+/// which has no history. The swipe reaches it as arrow keys, one a row.
+#[gpui::test]
+fn issue_659_a_swipe_over_a_herdr2_pager_sends_it_arrow_keys(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    cx.simulate_resize(size(px(1200.), px(1000.)));
+    let wire = start(&view, cx, "issue-659-pager");
+    pump(&view, cx, |this| this.terminal.input.ready);
+    let pane = view.read_with(cx, |this, _| {
+        focused(this).unwrap_or_else(|| panic!("focus"))
+    });
+    let (channel, _) = typed(&view, cx, &wire, "\x1b[?1049h");
+    typed(&view, cx, &wire, "settled");
+    for (rows, arrow) in [(3., "\x1b[A"), (-2., "\x1b[B")] {
+        wheel(&view, cx, &pane, rows);
+        let (_, writes) = typed(&view, cx, &wire, "after-wheel");
+        let sent = writes
+            .iter()
+            .filter(|(written, _)| *written == channel)
+            .map(|(_, bytes)| String::from_utf8_lossy(bytes))
+            .collect::<String>();
+        let arrows = arrow.repeat(rows.abs() as usize);
+        assert_eq!(sent, format!("{arrows}after-wheel"), "{writes:?}");
+    }
+}

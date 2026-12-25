@@ -220,3 +220,21 @@ fn the_latch_survives_on_the_bar_and_ends_with_the_keyboard(cx: &mut TestAppCont
     set_insets(&view, cx, 498., true);
     assert!(!view.read_with(cx, |app, _| app.shell.frame.key_band.is_armed()));
 }
+
+/// App Store review 8465547869: nano's Save (Control-O) and Exit (Control-X)
+/// from the software keyboard, with the bar's ctrl before each letter.
+#[gpui::test]
+fn review_8465547869_nano_saves_and_exits_from_the_software_keyboard(cx: &mut TestAppContext) {
+    let (view, cx, replies) = docked_terminal(cx);
+    for letter in ['o', 'x'] {
+        press(&view, cx, "ctrl");
+        cx.simulate_input(&letter.to_string());
+        assert_eq!(received(&replies), down(ClientKeyCode::Char(letter), 2));
+        // One letter spends ctrl: the next is text for the editor.
+        cx.simulate_input(&letter.to_string());
+        assert_eq!(
+            received(&replies),
+            ClientPaneInputEvent::TextCommit(letter.to_string())
+        );
+    }
+}

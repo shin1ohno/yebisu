@@ -276,3 +276,46 @@ fn other_schemes_and_paths_open_nothing_and_say_why(cx: &mut TestAppContext) {
     assert_eq!(cx.opened_url(), None);
     assert_eq!(received(&view, cx, &wire), [], "a refused press sent input");
 }
+
+/// Points the fixture's explicit hyperlink at `target`, drawn as before.
+fn point_osc8_at(view: &Entity<Smoke>, cx: &mut VisualTestContext, target: &str) {
+    view.update(cx, |this, _| {
+        let Some(shown) = this.terminal.live.surface.as_ref() else {
+            panic!("surface");
+        };
+        let mut surface = (**shown).clone();
+        let links = &mut surface.frame.hyperlinks;
+        let Some(link) = links.iter_mut().find(|link| *link == qa::OSC8) else {
+            panic!("fixture hyperlink");
+        };
+        *link = target.into();
+        this.terminal.live.surface = Some(Arc::new(surface));
+    });
+    cx.run_until_parked();
+}
+
+/// #1453, #1859: a program's `file:` link and a path name files of the host.
+/// A Command press on either opens nothing here and says where the file is.
+#[gpui::test]
+fn issue_1453_a_file_of_the_host_is_never_opened_here(cx: &mut TestAppContext) {
+    let (view, cx, wire) = connected(cx);
+    for file in [None, Some("file:///home/user/project/file.txt")] {
+        // The fixture's target is found by its own address, so before the edit.
+        let at = target(&view, cx, if file.is_some() { "osc8" } else { "path" });
+        if let Some(file) = file {
+            point_osc8_at(&view, cx, file);
+        }
+        view.update(cx, |this, _| this.terminal.live.status.clear());
+        press(cx, at, command());
+        settle_open(&view, cx, 0);
+        assert_eq!(cx.opened_url(), None, "{file:?}");
+        view.update(cx, |this, _| {
+            assert_eq!(
+                this.terminal_status(),
+                "Not opened: a file path is on the host · only web addresses open",
+                "{file:?}"
+            );
+        });
+    }
+    assert_eq!(received(&view, cx, &wire), [], "a refused press sent input");
+}

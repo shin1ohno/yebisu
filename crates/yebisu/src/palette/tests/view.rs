@@ -314,3 +314,31 @@ fn review_8293375600_typing_telnet_and_an_address_opens_its_tab(cx: &mut TestApp
         }
     }
 }
+
+/// #1308: a prefix chord is painted as its two strokes, `ctrl+b w`, never
+/// split at another place.
+#[gpui::test]
+fn issue_1308_a_prefix_chord_is_painted_as_two_strokes(cx: &mut TestAppContext) {
+    for core in [false, true] {
+        let (view, cx, _wire) = super::support::connected(cx, core);
+        view.update(cx, |this, _| {
+            this.actions.herdr_prefix = true;
+            this.actions.host_keys.set_test_config(
+                &this.terminal,
+                "[keys]\nprefix = 'ctrl+b'\nsplit_vertical = 'prefix+w'",
+            );
+        });
+        cx.simulate_keystrokes("cmd-shift-p");
+        cx.run_until_parked();
+        let row = cx.debug_bounds("palette-row-split_right");
+        let keycap = cx.debug_bounds("palette-keycap-split_right-ctrl+b w");
+        let (Some(row), Some(keycap)) = (row, keycap) else {
+            panic!("Herdr 2 {core}: row {row:?}, keycap {keycap:?}");
+        };
+        assert!(row.contains(&keycap.center()), "Herdr 2: {core}");
+        for part in ["ctrl", "ctrl+b", "w", "b w"] {
+            let selector: &'static str = format!("palette-keycap-split_right-{part}").leak();
+            assert!(cx.debug_bounds(selector).is_none(), "{part} alone");
+        }
+    }
+}

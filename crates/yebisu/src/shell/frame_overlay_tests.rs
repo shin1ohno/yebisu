@@ -266,6 +266,8 @@ fn drawn_overflow_menu_uses_its_column_insets(cx: &mut TestAppContext) {
 
 #[path = "frame_overlay_tests/idle_redraw.rs"]
 mod idle_redraw;
+#[path = "frame_overlay_tests/plain_tab.rs"]
+mod plain_tab;
 #[path = "frame_overlay_tests/wave1_follow_up.rs"]
 mod wave1_follow_up;
 
