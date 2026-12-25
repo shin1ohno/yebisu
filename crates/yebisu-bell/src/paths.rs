@@ -160,6 +160,16 @@ impl StateDir {
         self.sync()
     }
 
+    /// Removes a file; one that is not there is fine.
+    pub(crate) fn remove(&self, name: &str) -> Result<()> {
+        let path = self.child(name)?;
+        match fs::remove_file(&path) {
+            Ok(()) => self.sync(),
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(failed("remove", &path)(error)),
+        }
+    }
+
     /// Writes a file that must not exist yet. Returns `false`, and changes
     /// nothing, when another process was first.
     pub fn create_private(&self, name: &str, bytes: &[u8]) -> Result<bool> {

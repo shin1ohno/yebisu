@@ -3,6 +3,7 @@
 use crate::{
     control::Checked,
     hooks_install,
+    link::{HubDevice, HubLink, Linked},
     serve::{DeviceStatus, PushKey, Reach, Status, Told},
     service::Outcome,
 };
@@ -31,11 +32,97 @@ pub(super) fn started(status: &Status) -> String {
         out.push_str(TRIAL);
     }
     push_key(&mut out, &status.push_key);
+    if status.hub == Some(HubLink::NotJoined) {
+        out.push_str(NOT_JOINED);
+    }
+    out
+}
+
+const NOT_JOINED: &str = "hub            NONE: run `yebisu-bell link new` on the hub and \
+                          `yebisu-bell join` here\n";
+
+fn hub(out: &mut String, status: &Status) {
+    let since = |ms: &u64| ago(status.now_ms, *ms);
+    match &status.hub {
+        None => {}
+        Some(HubLink::NotJoined) => out.push_str(NOT_JOINED),
+        Some(HubLink::Connected { hub, since_ms }) => {
+            line!(out, "hub            {hub}, connected {}", since(since_ms));
+        }
+        Some(HubLink::Down { hub, since_ms, why }) => {
+            line!(
+                out,
+                "hub            {hub}, NOT CONNECTED since {}: {why}. Agents ask at their \
+                 terminals only",
+                since(since_ms)
+            );
+        }
+    }
+}
+
+pub(super) fn links(links: &[Linked]) -> String {
+    let mut out = String::new();
+    for link in links {
+        let known = &link.satellite;
+        let state = if link.connected {
+            "connected"
+        } else {
+            "NOT CONNECTED: its questions reach no device"
+        };
+        line!(
+            out,
+            "linked host    {} ({}): {state}",
+            known.name,
+            known.host
+        );
+    }
+    out
+}
+
+pub(super) fn hub_devices(devices: &[HubDevice]) -> String {
+    let mut out = String::new();
+    for device in devices {
+        let accepted = if device.accepted {
+            "its answers count here"
+        } else {
+            "NOT ACCEPTED here; if it is yours, run `yebisu-bell devices accept` with this \
+             identifier"
+        };
+        let (id, name, kind) = (device.device, &device.name, device.kind.name());
+        line!(out, "{id}  {name} ({kind}): {accepted}");
+    }
+    out
+}
+
+pub(super) fn joined(hub: &str, devices: &[HubDevice], running: bool) -> String {
+    let mut out = format!("Joined {hub}.\n");
+    if devices.is_empty() {
+        out.push_str(
+            "No device is paired there yet. The first one will be accepted here by itself.\n",
+        );
+    } else {
+        out.push_str("From now on these devices may answer for this host:\n");
+        for device in devices {
+            let first: String = device.device.to_string().chars().take(8).collect();
+            line!(out, "  {first}  {} ({})", device.name, device.kind.name());
+        }
+        out.push_str(
+            "If one of them is not yours, run `yebisu-bell unlink` now. One that is paired later \
+             has to be\naccepted here: `yebisu-bell devices accept`.\n",
+        );
+    }
+    if !running {
+        out.push_str(
+            "Start the program with `yebisu-bell service install`, and let agents call it with \
+             `yebisu-bell hooks install`.\n",
+        );
+    }
     out
 }
 
 fn push_key(out: &mut String, key: &PushKey) {
     match key {
+        PushKey::AtHub => {}
         PushKey::Missing => {
             line!(out, "push key       missing: a closed app hears nothing");
         }
@@ -99,7 +186,12 @@ pub(super) fn status(status: &Status, hooks: Option<&hooks_install::Status>) -> 
         agents.finished,
         status.open
     );
-    out.push_str(&devices(&status.devices));
+    hub(&mut out, status);
+    out.push_str(&hub_devices(&status.unaccepted));
+    if status.hub.is_none() {
+        out.push_str(&links(&status.links));
+        out.push_str(&devices(&status.devices));
+    }
     out
 }
 
@@ -158,7 +250,10 @@ pub(super) fn told(told: &Told) -> String {
         None => out.push_str("Nobody answered in time.\n"),
     }
     if told.devices.is_empty() {
-        out.push_str("No device was told: none is paired.\n");
+        out.push_str(&match &told.hub {
+            Some(hub) => format!("The devices were told by {hub}, which has the details.\n"),
+            None => "No device was told: none is paired.\n".to_owned(),
+        });
     }
     for device in &told.devices {
         let apple = match (device.apple, device.apple_after_ms) {

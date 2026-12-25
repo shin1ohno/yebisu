@@ -50,6 +50,10 @@ pub struct Config {
     /// The phone-facing address; `None` on a satellite.
     pub listen: Option<SocketAddr>,
     pub policy: Policy,
+    /// On a satellite: whether its hub may type into the terminals here. The
+    /// person at the app proves presence to the hub alone, so whoever has the
+    /// hub could then run anything on this host.
+    pub typing: bool,
     pub trial: Option<Trial>,
 }
 
@@ -61,6 +65,8 @@ pub struct Trial {
     /// In place of `lifetime_minutes`: nobody wants to test an expiry by the
     /// minute.
     pub lifetime: Option<Duration>,
+    /// On a satellite: the only way to its hub, so a test can cut it.
+    pub dial: Option<SocketAddr>,
 }
 
 #[derive(Deserialize)]
@@ -71,7 +77,14 @@ struct File {
     name: Option<String>,
     listen: Option<SocketAddr>,
     policy: Policy,
+    link: Option<FileLink>,
     trial: Option<FileTrial>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FileLink {
+    typing: bool,
 }
 
 #[derive(Deserialize)]
@@ -79,6 +92,7 @@ struct File {
 struct FileTrial {
     apns_endpoint: String,
     lifetime_ms: Option<u64>,
+    dial: Option<SocketAddr>,
 }
 
 impl Config {
@@ -129,6 +143,9 @@ impl Config {
                 return Err("listen: a satellite does not listen; it dials the hub".to_owned());
             }
         };
+        if file.role == Role::Hub && file.link.is_some() {
+            return Err("link: only a satellite has a hub that could type".to_owned());
+        }
         let name = match file.name {
             Some(name) => checked_name(name)?,
             None => host_name(),
@@ -159,6 +176,7 @@ impl Config {
             name,
             listen,
             policy,
+            typing: file.link.is_some_and(|link| link.typing),
             trial: file.trial.map(checked_trial).transpose()?,
         })
     }
@@ -196,6 +214,7 @@ fn checked_trial(trial: FileTrial) -> std::result::Result<Trial, String> {
     Ok(Trial {
         apns_endpoint: trial.apns_endpoint.trim_end_matches('/').to_owned(),
         lifetime: trial.lifetime_ms.map(Duration::from_millis),
+        dial: trial.dial,
     })
 }
 

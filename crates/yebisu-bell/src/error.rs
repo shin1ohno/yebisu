@@ -42,6 +42,9 @@ pub enum Error {
     /// A terminal server of this host did not do what was asked.
     #[error(transparent)]
     Herdr(#[from] crate::herdr::Error),
+    /// The link to another host, or what that host said.
+    #[error(transparent)]
+    Link(#[from] crate::link::Error),
     /// Git could not tell what changed.
     #[error(transparent)]
     Changes(#[from] crate::changes::Error),

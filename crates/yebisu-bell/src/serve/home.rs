@@ -1,0 +1,107 @@
+//! This host's own agents, the same on a hub and on a satellite: the origin and
+//! its sources.
+
+use crate::{
+    HostTerminals, Result,
+    clock::SharedClock,
+    config::{Config, Identity},
+    origin::{
+        self, OriginEvent, OriginHandle, Roster,
+        task::{OriginParts, millis},
+    },
+    paths::StateDir,
+    record::{RecordHandle, Recovered},
+    source::{
+        SourceEvent,
+        claude::{Context, Listener},
+        claude_adapter::{self, ClaudeAdapter},
+        herdr::{HerdrSource, Settings},
+    },
+};
+use std::{sync::Arc, time::Duration};
+use tokio::{
+    sync::{mpsc, watch},
+    task::JoinHandle,
+};
+
+/// For the owner task to end: longer than it waits for hand-overs itself.
+const ORIGIN_ENDS: Duration = Duration::from_millis(2_500);
+
+pub(super) struct Home {
+    pub(super) sources: mpsc::Sender<SourceEvent>,
+    herdr: HerdrSource,
+    end: watch::Sender<bool>,
+    pub(super) deciding: JoinHandle<Result<()>>,
+}
+
+pub(super) struct HomeParts<'a> {
+    pub(super) config: &'a Config,
+    pub(super) identity: &'a Identity,
+    pub(super) clock: SharedClock,
+    pub(super) record: RecordHandle,
+    pub(super) recovered: Recovered,
+    /// The devices whose answers count here.
+    pub(super) roster: Roster,
+}
+
+impl Home {
+    /// Starts the origin. Its events are for the hub, wherever that is.
+    pub(super) fn start(parts: HomeParts<'_>) -> (Self, OriginHandle, mpsc::Receiver<OriginEvent>) {
+        let (config, clock) = (parts.config, parts.clock);
+        let (sources, source_events) = mpsc::channel(origin::task::SOURCE_EVENTS);
+        let settings = Settings {
+            lifetime: config.lifetime(),
+            ..Settings::default()
+        };
+        let herdr = HerdrSource::start(settings, clock.clone(), sources.clone());
+        let (end, stop) = watch::channel(false);
+        let origin = OriginParts {
+            host: parts.identity.host(),
+            name: config.name.clone(),
+            version: config.version(),
+            clock,
+            record: parts.record,
+            recovered: parts.recovered,
+            roster: parts.roster,
+            lifetime: config.lifetime(),
+            hold: Duration::from_secs(config.policy.present_delay_seconds.into()),
+            stop,
+            limits: origin::task::Limits::default(),
+        };
+        let terminals = Arc::new(HostTerminals(herdr.terminals()));
+        let (handle, events, deciding) = origin::task::spawn(origin, source_events, terminals);
+        let home = Self {
+            sources,
+            herdr,
+            end,
+            deciding,
+        };
+        (home, handle, events)
+    }
+
+    /// Lets Claude Code's hooks in.
+    pub(super) async fn hooks(
+        &self,
+        state: &StateDir,
+        config: &Config,
+        clock: SharedClock,
+    ) -> Result<impl Future<Output = Result<()>> + Send + use<>> {
+        let listener = Listener::bind(state.path()).await?;
+        let policy = &config.policy;
+        Ok(listener.serve(Context {
+            events: self.sources.clone(),
+            clock,
+            adapter: Arc::new(ClaudeAdapter(policy.clone())),
+            locate: claude_adapter::locate(self.herdr.locator(), self.herdr.claims()),
+            subagents: policy.subagents.into(),
+            lifetime_ms: millis(config.lifetime()),
+        }))
+    }
+
+    /// Withdraws what is open. An answer that was already accepted still
+    /// reaches its agent, as long as its source goes on.
+    pub(super) async fn end(&mut self) {
+        let _ = self.end.send(true);
+        super::engine::finish(&mut self.deciding, ORIGIN_ENDS).await;
+    }
+}

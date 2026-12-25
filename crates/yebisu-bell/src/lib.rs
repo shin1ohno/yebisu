@@ -19,7 +19,7 @@
 //! - `hub`: devices, pushes and the phone-facing server;
 //! - [`serve`]: starts all of this in order and ends it; [`control`]: how the
 //!   commands reach it; [`cli`], [`service`], [`hooks_install`]: the commands;
-//! - `link`: the same origin interface over the network, for other hosts;
+//! - [`link`]: the same origin interface over the network, for other hosts;
 //! - [`record`]: the host record, written by one thread for every task;
 //! - [`config`], [`paths`], [`random`]: the owner's settings, the private state
 //!   directory and this host's identity, and fresh identifiers.
@@ -40,6 +40,7 @@ pub mod hooks_install;
 pub mod http;
 pub mod hub;
 mod joints;
+pub mod link;
 pub mod origin;
 pub mod paths;
 pub mod push;

@@ -15,12 +15,12 @@ mod pairing;
 mod qr;
 mod session;
 
+pub(crate) use age::Age;
 pub use pairing::{Claim, ClaimState, Claimant, MATCHING_LABEL, Stage};
 pub use qr::PairingCode;
 pub use session::{Challenge, Session, SignedIn};
 
-use crate::{clock::SharedClock, origin::Roster, random};
-use age::Age;
+use crate::{clock::SharedClock, devices::Voucher, origin::Roster, random};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use limits::RateLimiter;
 use pairing::Pairings;
@@ -159,6 +159,28 @@ impl Purpose<'_> {
                 .bytes(&seal.point()),
         }
         .finish()
+    }
+}
+
+impl Voucher {
+    /// Whether `phone`, whose presence key this is, vouched at `hub` for the
+    /// watch with this everyday key.
+    pub(crate) fn holds(
+        &self,
+        hub: &HostId,
+        phone: &DeviceId,
+        presence: &PublicKey,
+        everyday: &PublicKey,
+    ) -> bool {
+        let purpose = Purpose::Watch {
+            name: &self.name,
+            everyday,
+            seal: &self.seal,
+        };
+        decode::<SECRET>(&self.nonce).is_some_and(|nonce| {
+            let signed = purpose.signed_bytes(hub, phone, &nonce);
+            presence.verify(&signed, &self.signature).is_ok()
+        })
     }
 }
 
@@ -306,7 +328,12 @@ impl Auth {
 
     /// Checks one signed challenge and returns who signed it. The challenge is
     /// used up whatever the outcome.
-    fn prove(&self, challenge: &str, signature: &str, purpose: Purpose<'_>) -> Result<DeviceId> {
+    fn prove(
+        &self,
+        challenge: &str,
+        signature: &str,
+        purpose: Purpose<'_>,
+    ) -> Result<(DeviceId, [u8; SECRET])> {
         let pending = self
             .lock()
             .sessions
@@ -322,11 +349,11 @@ impl Auth {
         let signed = purpose.signed_bytes(&self.hub, &pending.device, &pending.nonce);
         key.verify(&signed, signature)
             .map_err(|_| Error::Unauthorized)?;
-        Ok(pending.device)
+        Ok((pending.device, pending.nonce))
     }
 
     pub fn sign_in(&self, challenge: &str, signature: &str) -> Result<SignedIn> {
-        let device = self.prove(challenge, signature, Purpose::SignIn)?;
+        let (device, _) = self.prove(challenge, signature, Purpose::SignIn)?;
         let token = random::bytes()?;
         self.lock().sessions.start(device, &token, self.now());
         Ok(SignedIn::new(device, &token, self.clock.wall_ms()))
@@ -343,7 +370,8 @@ impl Auth {
 
     /// Lets `session` type into terminals for a while. Returns until when.
     pub fn elevate(&self, session: &Session, challenge: &str, signature: &str) -> Result<u64> {
-        self.same_device(session, self.prove(challenge, signature, Purpose::Elevate)?)?;
+        let (signer, _) = self.prove(challenge, signature, Purpose::Elevate)?;
+        self.same_device(session, signer)?;
         let left = self
             .lock()
             .sessions
@@ -364,13 +392,20 @@ impl Auth {
         challenge: &str,
         signature: &str,
         watch: &Claimant,
-    ) -> Result<()> {
+    ) -> Result<Voucher> {
         let purpose = Purpose::Watch {
             name: &watch.name,
             everyday: &watch.keys.everyday,
             seal: &watch.seal,
         };
-        self.same_device(session, self.prove(challenge, signature, purpose)?)
+        let (signer, nonce) = self.prove(challenge, signature, purpose)?;
+        self.same_device(session, signer)?;
+        Ok(Voucher {
+            nonce: encode(&nonce),
+            name: watch.name.clone(),
+            seal: watch.seal.clone(),
+            signature: signature.to_owned(),
+        })
     }
 
     fn same_device(&self, session: &Session, signer: DeviceId) -> Result<()> {
@@ -409,7 +444,7 @@ pub(crate) fn encode(bytes: &[u8]) -> String {
 
 /// Decodes base64url without padding into exactly `N` bytes, refusing another
 /// length before decoding, so a request cannot make it allocate.
-fn decode<const N: usize>(text: &str) -> Option<[u8; N]> {
+pub(crate) fn decode<const N: usize>(text: &str) -> Option<[u8; N]> {
     if Some(text.len()) != base64::encoded_len(N, false) {
         return None;
     }

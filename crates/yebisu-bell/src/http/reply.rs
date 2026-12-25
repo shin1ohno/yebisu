@@ -2,7 +2,7 @@
 //! and whatever failed: `{"v":1,"error":"word"}`. A word never says more than
 //! the caller already proved it may know.
 
-use crate::{Error, auth};
+use crate::{Error, auth, link};
 use axum::{
     body::Body,
     http::{
@@ -76,11 +76,16 @@ impl From<Error> for Refusal {
             Error::Busy | Error::Stopped(_) => Self::new(Http::SERVICE_UNAVAILABLE, "busy"),
             Error::Undecided => Self::new(Http::GATEWAY_TIMEOUT, "undecided"),
             // The terminal server or Git of the host answered badly or not at all.
-            Error::Herdr(_) => Self::new(Http::BAD_GATEWAY, "terminal_unavailable"),
-            Error::Changes(_) => Self::new(Http::BAD_GATEWAY, "changes_unavailable"),
+            Error::Herdr(_) | Error::Link(link::Error::FarTerminal) => {
+                Self::new(Http::BAD_GATEWAY, "terminal_unavailable")
+            }
+            Error::Changes(_) | Error::Link(link::Error::FarChanges) => {
+                Self::new(Http::BAD_GATEWAY, "changes_unavailable")
+            }
             Error::Certificates(_)
             | Error::Command { .. }
             | Error::File { .. }
+            | Error::Link(_)
             | Error::Listen { .. }
             | Error::Program(_)
             | Error::PushKey(_)

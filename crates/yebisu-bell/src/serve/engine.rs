@@ -5,27 +5,23 @@
 use super::{
     Opened,
     announce::{self, Health},
+    home::{Home, HomeParts},
 };
 use crate::{
-    Error, HostTerminals, Result,
+    Error, Result,
     clock::SharedClock,
     hub::{Hub, SharedRecord},
-    origin::{self, task::OriginParts},
+    link::{Door, DoorParts},
     push::{self, Notices, Pace},
-    source::{
-        SourceEvent,
-        herdr::{HerdrSource, Settings},
-    },
 };
 use std::{future::Future, sync::Arc, time::Duration};
 use tokio::{
-    sync::{mpsc, oneshot, watch},
+    sync::oneshot,
     task::{JoinError, JoinHandle},
     time::timeout,
 };
+use yebisu_bell_core::fleet::Host;
 
-/// For the owner task to end: longer than it waits for hand-overs itself.
-const ORIGIN_ENDS: Duration = Duration::from_millis(2_500);
 /// For the news of the end to pass through the hub, and meanwhile for the
 /// devices whose answers were decided last to read the reply.
 const HUB_ENDS: Duration = Duration::from_millis(300);
@@ -35,11 +31,10 @@ const PUSHES_END: Duration = Duration::from_millis(1_200);
 
 pub(super) struct Engine {
     pub(super) hub: Hub,
-    pub(super) sources: mpsc::Sender<SourceEvent>,
-    pub(super) herdr: HerdrSource,
+    pub(super) home: Home,
+    /// For the hosts that join this hub.
+    pub(super) door: Door,
     pub(super) health: Arc<Health>,
-    end_origin: watch::Sender<bool>,
-    deciding: JoinHandle<Result<()>>,
     end_news: oneshot::Sender<()>,
     announcing: JoinHandle<Result<()>>,
     pushing: JoinHandle<()>,
@@ -49,7 +44,7 @@ impl Engine {
     pub(super) async fn start(opened: &mut Opened) -> Result<Self> {
         let host = opened.identity.host();
         let clock: SharedClock = opened.clock.clone();
-        let recovered = std::mem::take(&mut opened.recovered);
+        let mut recovered = std::mem::take(&mut opened.recovered);
         let record: SharedRecord = Arc::new(opened.record.clone());
         let roster = opened.devices.roster();
         let (hub, news) = Hub::new(host, roster.clone(), record, clock.clone());
@@ -59,8 +54,19 @@ impl Engine {
         hub.remember_answers(
             decided.map(|press| (press.device, press.request, press.content, press.outcome)),
         );
+        hub.remember_undecided(std::mem::take(&mut recovered.undecided));
         let receipts = recovered.receipts.iter().copied();
         hub.remember_receipts(receipts).await;
+
+        let door = Door::new(DoorParts {
+            name: opened.config.name.clone(),
+            hub: hub.clone(),
+            devices: opened.devices.clone(),
+            book: opened.book.clone(),
+            record: Arc::new(opened.record.clone()),
+            copied: std::mem::take(&mut recovered.copied),
+            clock: clock.clone(),
+        });
 
         let running = push::start(
             opened.sender.clone(),
@@ -77,36 +83,20 @@ impl Engine {
         let announced = announce::announce(news, hub.state(), running.pushes, news_end);
         let announcing = tokio::spawn(announced);
 
-        let (sources, source_events) = mpsc::channel(origin::task::SOURCE_EVENTS);
-        let settings = Settings {
-            lifetime: opened.config.lifetime(),
-            ..Settings::default()
-        };
-        let herdr = HerdrSource::start(settings, clock.clone(), sources.clone());
-        let (end_origin, stop) = watch::channel(false);
-        let parts = OriginParts {
-            host,
-            name: opened.config.name.clone(),
-            version: opened.config.version(),
+        let (home, origin, events) = Home::start(HomeParts {
+            config: &opened.config,
+            identity: &opened.identity,
             clock,
             record: opened.record.clone(),
             recovered,
             roster,
-            lifetime: opened.config.lifetime(),
-            hold: Duration::from_secs(opened.config.policy.present_delay_seconds.into()),
-            stop,
-            limits: origin::task::Limits::default(),
-        };
-        let terminals = Arc::new(HostTerminals(herdr.terminals()));
-        let (origin, events, deciding) = origin::task::spawn(parts, source_events, terminals);
+        });
         hub.attach(origin, events)?;
         Ok(Self {
             hub,
-            sources,
-            herdr,
+            home,
+            door,
             health,
-            end_origin,
-            deciding,
             end_news,
             announcing,
             pushing: running.task,
@@ -116,19 +106,20 @@ impl Engine {
     /// Ends with the error of the first part that stops by itself.
     pub(super) async fn failed(&mut self) -> Error {
         tokio::select! {
-            ended = &mut self.deciding => gone("the origin", ended),
+            ended = &mut self.home.deciding => gone("the origin", ended),
             ended = &mut self.announcing => gone("the announcer", ended),
             _ = &mut self.pushing => Error::Stopped("the push planner"),
         }
     }
 
-    /// Withdraws what is open and tells the devices. An answer that was already
-    /// accepted still reaches its agent, as long as its source goes on.
+    /// Withdraws this host's questions and tells the devices. Those of linked
+    /// hosts stay: they are still open, and the next run hears of them again.
     pub(super) async fn end(mut self) {
-        let _ = self.end_origin.send(true);
-        finish(&mut self.deciding, ORIGIN_ENDS).await;
+        self.home.end().await;
         let mut hosts = self.hub.state();
-        let gone = hosts.wait_for(|state| state.hosts.iter().all(|host| !host.reachable));
+        let here = self.hub.host();
+        let ended = |host: &Host| host.host != here || !host.reachable;
+        let gone = hosts.wait_for(|state| state.hosts.iter().all(ended));
         let _ = timeout(HUB_ENDS, gone).await;
         let _ = self.end_news.send(());
         finish(&mut self.announcing, HUB_ENDS).await;
@@ -137,7 +128,7 @@ impl Engine {
 }
 
 /// A finished task must not be polled again.
-async fn finish<T>(task: &mut JoinHandle<T>, limit: Duration) {
+pub(super) async fn finish<T>(task: &mut JoinHandle<T>, limit: Duration) {
     if !task.is_finished() && timeout(limit, &mut *task).await.is_err() {
         task.abort();
     }

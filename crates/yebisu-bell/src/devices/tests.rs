@@ -26,6 +26,7 @@ fn phone(seed: u8) -> NewDevice {
         },
         seal: public(seed + 50),
         enrolled_by: None,
+        voucher: None,
     }
 }
 

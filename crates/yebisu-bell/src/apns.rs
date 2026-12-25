@@ -15,6 +15,7 @@ mod push;
 mod reply;
 mod send;
 
+pub(crate) use connect::race;
 pub use connect::{Endpoint, Timing};
 pub use push::{MAX_COLLAPSE_ID, MAX_PAYLOAD, Priority, Push, PushType};
 pub use reply::{Cause, Reply, Verdict};

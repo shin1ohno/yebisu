@@ -1,16 +1,22 @@
 //! What earlier runs left behind. Questions never survive a restart, so every
-//! wait that is still open in the record ends with the start of the next run.
+//! wait of this host that is still open in the record ends with the start of the
+//! next run. A hub's record also has copies of its satellites' waits; those are
+//! not its own to end.
 
 use crate::hub::{REMEMBERED_RECEIPTS, ReceiptKey};
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use yebisu_bell_core::{
     desk::{Closed, Outcome},
-    id::{DeviceId, Digest, QuestionId, RequestId},
-    record::{EndedBy, Event, Handed},
+    id::{DeviceId, Digest, HostId, QuestionId, RequestId},
+    record::{EndedBy, Event, Handed, Line},
 };
 
 /// Decisions given back to the desk; it does not remember more.
 const MAX_DECIDED: usize = 4_096;
+/// Lines of this host that its hub may still lack.
+pub(super) const MAX_LINES: usize = 4_096;
+/// Questions of other hosts whose copies are remembered.
+pub(crate) const MAX_COPIED: usize = 65_536;
 
 /// A press that was decided before, so its retry gets the same result.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -22,20 +28,38 @@ pub struct Decided {
     pub outcome: Outcome,
 }
 
+/// Which lines about a question of another host this record already has.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Copied {
+    pub question: QuestionId,
+    pub host: HostId,
+    pub resolved: bool,
+    pub resumed: bool,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Recovered {
     /// Oldest first.
     pub decided: Vec<Decided>,
+    /// Presses that were received and not decided, oldest first. A hub may have
+    /// passed them on to a satellite.
+    pub undecided: Vec<(DeviceId, RequestId)>,
     /// The lines that end every wait of earlier runs, to be written before the
     /// first question of this run.
     pub closing: Vec<Event>,
     /// The newest receipts, oldest first. Devices repeat those whose
     /// acknowledgement got lost.
     pub receipts: Vec<ReceiptKey>,
+    /// What a hub has copied from its satellites, oldest first.
+    pub copied: Vec<Copied>,
+    /// The newest lines about this host's own questions, oldest first. A
+    /// satellite brings its hub those that are missing there.
+    pub lines: Vec<Line>,
 }
 
 #[derive(Default)]
 struct Unfinished {
+    host: Option<HostId>,
     committed: Option<(DeviceId, RequestId, String)>,
     handed: Option<Handed>,
     decided: bool,
@@ -44,16 +68,73 @@ struct Unfinished {
 /// Follows the lines of earlier runs, oldest first.
 #[derive(Default)]
 pub(super) struct Recovery {
+    /// The host whose record this is, from the last `start` line.
+    home: Option<HostId>,
     open: BTreeMap<QuestionId, Unfinished>,
     decided: VecDeque<Decided>,
+    undecided: VecDeque<(DeviceId, RequestId)>,
     receipts: VecDeque<ReceiptKey>,
+    asked: Asked,
+    lines: VecDeque<Line>,
+}
+
+/// Questions and their hosts, oldest first.
+#[derive(Default)]
+struct Asked {
+    by: HashMap<QuestionId, Copied>,
+    order: VecDeque<QuestionId>,
+}
+
+impl Asked {
+    fn add(&mut self, question: QuestionId, host: HostId) {
+        let copied = Copied {
+            question,
+            host,
+            resolved: false,
+            resumed: false,
+        };
+        if self.by.insert(question, copied).is_none() {
+            self.order.push_back(question);
+        }
+        while self.order.len() > MAX_COPIED {
+            if let Some(oldest) = self.order.pop_front() {
+                self.by.remove(&oldest);
+            }
+        }
+    }
 }
 
 impl Recovery {
-    pub(super) fn take(&mut self, event: &Event) {
-        match event {
-            Event::Wait { question, .. } => {
-                self.open.insert(*question, Unfinished::default());
+    /// Whether the record has said whose it is.
+    pub(super) fn knows_home(&self) -> bool {
+        self.home.is_some()
+    }
+
+    pub(super) fn home(&mut self, host: HostId) {
+        self.home = Some(host);
+    }
+
+    pub(super) fn take(&mut self, line: &Line) {
+        if is_copied(&line.event) {
+            self.lines.push_back(line.clone());
+            if self.lines.len() > MAX_LINES {
+                self.lines.pop_front();
+            }
+        }
+        match &line.event {
+            Event::Start { host, .. } => self.home(*host),
+            Event::Wait { question, host, .. } => {
+                let open = Unfinished {
+                    host: Some(*host),
+                    ..Unfinished::default()
+                };
+                self.open.insert(*question, open);
+                self.asked.add(*question, *host);
+            }
+            Event::Resumed { question } => {
+                if let Some(asked) = self.asked.by.get_mut(question) {
+                    asked.resumed = true;
+                }
             }
             Event::Committed {
                 question,
@@ -76,6 +157,14 @@ impl Recovery {
                     wait.handed = Some(*result);
                 }
             }
+            Event::AnswerReceived {
+                device, request, ..
+            } => {
+                self.undecided.push_back((*device, *request));
+                if self.undecided.len() > MAX_DECIDED {
+                    self.undecided.pop_front();
+                }
+            }
             Event::AnswerDecided {
                 question,
                 device,
@@ -83,6 +172,8 @@ impl Recovery {
                 content,
                 outcome,
             } => {
+                self.undecided
+                    .retain(|(by, press)| (by, press) != (device, request));
                 self.remember(*device, *request, content, *outcome);
                 if let Some(wait) = self.open.get_mut(question)
                     && let Some((by, press, _)) = &wait.committed
@@ -92,6 +183,9 @@ impl Recovery {
             }
             Event::Resolved { question, .. } => {
                 self.open.remove(question);
+                if let Some(asked) = self.asked.by.get_mut(question) {
+                    asked.resolved = true;
+                }
             }
             Event::Receipt {
                 push, device, seen, ..
@@ -124,7 +218,12 @@ impl Recovery {
 
     pub(super) fn finish(mut self) -> Recovered {
         let mut closing = Vec::new();
+        let home = self.home;
+        let foreign = |host: Option<HostId>| host.is_some() && home.is_some() && host != home;
         for (question, wait) in std::mem::take(&mut self.open) {
+            if foreign(wait.host) {
+                continue;
+            }
             let mut result = None;
             if let Some((device, request, content)) = wait.committed {
                 // The run ended between the commit and the result. The agent
@@ -161,11 +260,45 @@ impl Recovery {
                 reason,
             });
         }
+        let asked = &self.asked;
+        let copied: Vec<Copied> = asked
+            .order
+            .iter()
+            .filter_map(|question| asked.by.get(question))
+            .filter(|copied| foreign(Some(copied.host)))
+            .copied()
+            .collect();
+        // Those that a hub copied are not this host's to report again.
+        let own = |line: &Line| {
+            let question = question_of(&line.event);
+            let asked = question.and_then(|question| asked.by.get(&question));
+            asked.is_none_or(|asked| !foreign(Some(asked.host)))
+        };
+        let lines = std::mem::take(&mut self.lines);
+        let lines = lines.into_iter().filter(own).collect();
         Recovered {
             decided: self.decided.into(),
+            undecided: self.undecided.into(),
             closing,
             receipts: self.receipts.into(),
+            copied,
+            lines,
         }
+    }
+}
+
+/// The lines a hub has too: when a question began, how it ended, and when its
+/// agent went on.
+pub(super) fn is_copied(event: &Event) -> bool {
+    question_of(event).is_some()
+}
+
+pub(crate) fn question_of(event: &Event) -> Option<QuestionId> {
+    match event {
+        Event::Wait { question, .. }
+        | Event::Resolved { question, .. }
+        | Event::Resumed { question } => Some(*question),
+        _ => None,
     }
 }
 

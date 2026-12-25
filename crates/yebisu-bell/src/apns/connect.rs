@@ -205,7 +205,7 @@ pub(super) async fn speak(
 /// The first address that answers wins. The next one starts after `stagger`,
 /// or at once when one fails, so a black-holed IPv6 route costs a moment and
 /// not the whole attempt.
-pub(super) async fn race<T, Dialing>(
+pub(crate) async fn race<T, Dialing>(
     addresses: Vec<SocketAddr>,
     stagger: Duration,
     dial: impl Fn(SocketAddr) -> Dialing,

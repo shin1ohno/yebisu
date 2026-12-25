@@ -6,6 +6,7 @@
 //! or writes files is done here.
 
 mod args;
+mod link;
 mod local;
 mod pair;
 mod print;
@@ -109,9 +110,11 @@ fn within(state: &StateDir, command: Command, out: &Out) -> Result<bool> {
         Command::ApnsCheck => remote::apns_check(state, out),
         Command::AskTest => remote::ask_test(state, out),
         Command::Status => remote::status(state, out),
-        Command::LinkNew | Command::Join { .. } => Err(Error::Unsupported(
-            "this version cannot connect hosts yet; run a hub on each host",
-        )),
+        Command::LinkNew => link::new(state, out),
+        Command::Links => link::list(state, out),
+        Command::Unlink { host } => link::unlink(state, host.as_deref(), out),
+        Command::Join { code } => link::join(state, &code, out),
+        Command::Accept { device } => link::accept(state, &device, out),
     }
 }
 

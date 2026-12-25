@@ -1,4 +1,4 @@
-//! Time for lifetimes: how long this hub has been running, its sleep included.
+//! Time for lifetimes: how long this program has been running, its sleep included.
 
 use crate::clock::Clock;
 
@@ -11,14 +11,14 @@ const SLEEP_MS: u64 = 1_000;
 /// a right last longer. So time never goes back here, and a jump of the wall
 /// clock ahead can only end something too early.
 #[derive(Debug)]
-pub(super) struct Age {
+pub(crate) struct Age {
     mono_ms: u64,
     wall_ms: u64,
     age_ms: u64,
 }
 
 impl Age {
-    pub(super) fn new(clock: &dyn Clock) -> Self {
+    pub(crate) fn new(clock: &dyn Clock) -> Self {
         Self {
             mono_ms: clock.mono_ms(),
             wall_ms: clock.wall_ms(),
@@ -26,7 +26,7 @@ impl Age {
         }
     }
 
-    pub(super) fn now(&mut self, clock: &dyn Clock) -> u64 {
+    pub(crate) fn now(&mut self, clock: &dyn Clock) -> u64 {
         let (mono_ms, wall_ms) = (clock.mono_ms(), clock.wall_ms());
         let awake = mono_ms.saturating_sub(self.mono_ms);
         let ahead = wall_ms.saturating_sub(self.wall_ms).saturating_sub(awake);

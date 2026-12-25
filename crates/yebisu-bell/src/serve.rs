@@ -7,7 +7,9 @@
 //! while the hook clients and the server are still there: an answer that was
 //! accepted has to reach its agent, and its device the result.
 //!
-//! - `engine`: the origin, its sources, the hub and the push side;
+//! - `home`: the origin and its sources, on every host;
+//! - `engine`: that, the hub and the push side;
+//! - `satellite`: the program of a host that has its hub elsewhere;
 //! - `announce`: from the hub to the push side, and what Apple says back;
 //! - `ask_test`: the harmless question of `yebisu-bell ask-test`;
 //! - `status`: what the program says about itself.
@@ -15,10 +17,13 @@
 mod announce;
 mod ask_test;
 mod engine;
+mod home;
+mod satellite;
 mod status;
 
 pub use announce::{Reach, Refused};
 pub use ask_test::{Answered, Told, Trace};
+pub(crate) use satellite::Outpost;
 pub use status::{DeviceStatus, PushKey, Status};
 
 use crate::{
@@ -27,24 +32,22 @@ use crate::{
     auth::{self, Rate},
     clock::{SharedClock, SystemClock},
     config::{Config, Identity, Role},
-    control::Socket,
+    control::{Side, Socket},
     devices::Devices,
     http::{self, Server},
     hub::Hub,
-    origin::task::millis,
+    link::{Book, JoinCode},
     paths::StateDir,
     random,
     record::{self, RecordHandle, Recovered},
-    source::{
-        SourceEvent,
-        claude::{Context, Listener},
-        claude_adapter::{self, ClaudeAdapter},
-    },
+    source::SourceEvent,
 };
 use announce::Health;
+use ask_test::{Asked, Tester};
 use engine::{Engine, gone, until};
 use std::{future::Future, sync::Arc};
 use tokio::{sync::mpsc, task::JoinSet};
+use yebisu_bell_core::id::HostId;
 
 /// What the disk holds at the start.
 struct Opened {
@@ -55,23 +58,19 @@ struct Opened {
     record: RecordHandle,
     recovered: Recovered,
     devices: Arc<Devices>,
+    book: Arc<Book>,
     key: PushKey,
     sender: Option<Arc<Sender>>,
 }
 
 impl Opened {
     /// Blocks on the disk.
-    fn open(state: StateDir) -> Result<Self> {
-        let config = Config::load(&state)?;
-        if config.role == Role::Satellite {
-            return Err(Error::Unsupported(
-                "role = \"satellite\": this version cannot connect to a hub yet",
-            ));
-        }
+    fn open(state: StateDir, config: Config) -> Result<Self> {
         let clock = SystemClock::shared();
         let (record, recovered) = record::open(&state, clock.clone(), random::epoch()?)?;
         let identity = Identity::load_or_create(&state)?;
         let devices = Arc::new(Devices::load(state.path())?);
+        let book = Arc::new(Book::load(&state, clock.clone())?);
         let (key, sender) = push_key(&state, &config);
         Ok(Self {
             state,
@@ -81,6 +80,7 @@ impl Opened {
             record,
             recovered,
             devices,
+            book,
             key,
             sender,
         })
@@ -143,12 +143,57 @@ pub(crate) struct Program {
     pub(crate) record: RecordHandle,
     pub(crate) devices: Arc<Devices>,
     pub(crate) hub: Hub,
+    pub(crate) book: Arc<Book>,
     pub(crate) server: Server,
     pub(crate) sources: mpsc::Sender<SourceEvent>,
     pub(crate) sender: Option<Arc<Sender>>,
     key: PushKey,
     health: Arc<Health>,
     started_ms: u64,
+}
+
+impl Program {
+    /// Opens a join code for another host.
+    pub(crate) fn join_code(&self) -> Result<String> {
+        let addresses = self.server.addresses().borrow().to_vec();
+        if addresses.is_empty() {
+            return Err(auth::Error::NoAddress.into());
+        }
+        let code = JoinCode {
+            token: self.book.open()?,
+            fingerprint: self.server.fingerprint(),
+            addresses,
+        };
+        Ok(code.encode())
+    }
+
+    /// Takes a linked host out. Its questions end here at once, and its
+    /// connection with them.
+    pub(crate) async fn unlink(&self, host: HostId) -> Result<()> {
+        let book = Arc::clone(&self.book);
+        let removed = blocking(move || book.remove(&host)).await;
+        self.hub.detach(&host);
+        removed
+    }
+
+    fn tester(&self) -> Tester<'_> {
+        Tester {
+            state: &self.state,
+            clock: &self.clock,
+            sources: &self.sources,
+        }
+    }
+
+    pub(crate) async fn ask_test(&self) -> Result<Asked> {
+        let opened = ask_test::opened(self.hub.state(), |state| &state.cards);
+        self.tester().ask(opened).await
+    }
+
+    pub(crate) async fn test_over(&self, asked: Asked) -> Result<Told> {
+        let devices = self.devices.list().into_iter();
+        let names = devices.map(|device| (device.device, device.name));
+        self.tester().over(asked, names.collect(), None).await
+    }
 }
 
 /// Runs until `stop` ends, or until a part fails without which the program would
@@ -158,9 +203,15 @@ pub async fn run(
     stop: impl Future<Output = ()>,
     ready: impl FnOnce(&Status),
 ) -> Result<()> {
-    let mut opened = tokio::task::spawn_blocking(move || Opened::open(state))
-        .await
-        .map_err(|_| Error::Stopped("the start"))??;
+    let (state, config) = blocking(move || {
+        let config = Config::load(&state)?;
+        Ok((state, config))
+    })
+    .await?;
+    if config.role == Role::Satellite {
+        return satellite::run(state, config, stop, ready).await;
+    }
+    let mut opened = blocking(move || Opened::open(state, config)).await?;
     let record = opened.record.clone();
     let mut engine = Engine::start(&mut opened).await?;
     let mut front = JoinSet::new();
@@ -175,6 +226,14 @@ pub async fn run(
     ended.map(drop).and(finished)
 }
 
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T> + Send + 'static,
+) -> Result<T> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|_| Error::Stopped("the start"))?
+}
+
 /// Opens the ways in, and waits. Returns the program so that its server lives
 /// until the engine has ended.
 async fn serve(
@@ -185,17 +244,10 @@ async fn serve(
     ready: impl FnOnce(&Status),
 ) -> Result<Option<Arc<Program>>> {
     let started_ms = opened.clock.wall_ms();
-    let listener = Listener::bind(opened.state.path()).await?;
-    let policy = &opened.config.policy;
-    let context = Context {
-        events: engine.sources.clone(),
-        clock: opened.clock.clone(),
-        adapter: Arc::new(ClaudeAdapter(policy.clone())),
-        locate: claude_adapter::locate(engine.herdr.locator(), engine.herdr.claims()),
-        subagents: policy.subagents.into(),
-        lifetime_ms: millis(opened.config.lifetime()),
-    };
-    let hooks = listener.serve(context);
+    let hooks = engine
+        .home
+        .hooks(&opened.state, &opened.config, opened.clock.clone())
+        .await?;
     front.spawn(async move { gone("the hook listener", Ok(hooks.await)) });
 
     // Before the server: a command that comes as soon as the server answers has
@@ -212,9 +264,10 @@ async fn serve(
         record: Arc::new(opened.record.clone()),
         clock: opened.clock.clone(),
         limits: limits(&opened.config),
-        extra: axum::Router::new(),
+        extra: engine.door.router(),
     })
     .await?;
+    engine.door.open(server.addresses());
     let program = Arc::new(Program {
         state: opened.state,
         config: opened.config,
@@ -222,15 +275,16 @@ async fn serve(
         record: opened.record,
         devices: opened.devices,
         hub: engine.hub.clone(),
+        book: opened.book,
         server,
-        sources: engine.sources.clone(),
+        sources: engine.home.sources.clone(),
         sender: opened.sender,
         key: opened.key,
         health: engine.health.clone(),
         started_ms,
     });
     ready(&program.status());
-    let commands = socket.serve(program.clone());
+    let commands = socket.serve(Side::Hub(program.clone()));
     front.spawn(async move { gone("the control socket", Ok(commands.await)) });
 
     let failed = async {

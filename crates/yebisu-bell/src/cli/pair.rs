@@ -16,7 +16,7 @@ pub(super) fn run(state: &StateDir, address: Option<String>, out: &Out) -> Resul
         if out.json(&reply)? {
             // For programs too the digits come from whoever reads the device.
         } else {
-            show(&reply, out)?;
+            show(state, &reply, out)?;
         }
         match reply {
             Reply::Code { .. } => {}
@@ -30,7 +30,7 @@ pub(super) fn run(state: &StateDir, address: Option<String>, out: &Out) -> Resul
     }
 }
 
-fn show(reply: &Reply, out: &Out) -> Result<()> {
+fn show(state: &StateDir, reply: &Reply, out: &Out) -> Result<()> {
     match reply {
         Reply::Code {
             link,
@@ -46,7 +46,10 @@ fn show(reply: &Reply, out: &Out) -> Result<()> {
             "\n{name} ({kind}) wants to pair and shows six digits.\n\
              Type them here, or press Enter to refuse: "
         )),
-        Reply::Paired { device } => out.text(&format!("Paired. Its identifier is {device}\n")),
+        Reply::Paired { device } => {
+            out.text(&format!("Paired. Its identifier is {device}\n"))?;
+            out.text(&super::link::not_accepting(state)?)
+        }
         _ => Err(Error::Stopped("the pairing")),
     }
 }

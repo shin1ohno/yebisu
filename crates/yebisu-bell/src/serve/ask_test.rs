@@ -2,18 +2,22 @@
 //! real one: the desk, the record, Apple, the devices, the answer and back. Only
 //! its source is marked, and the report leaves that source out.
 
-use super::Program;
 use crate::{
     Error, Result,
+    clock::SharedClock,
+    paths::StateDir,
     record::{self, Item},
     source::{Channel, Episode, HandOff, SourceEvent, SourceName},
 };
 use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, time::Duration};
-use tokio::{sync::oneshot, time::timeout};
+use tokio::{
+    sync::{mpsc, oneshot, watch},
+    time::timeout,
+};
 use yebisu_bell_core::{
     ask::Ask,
-    card::{Choice, Effect, Kind, Part, Reply},
+    card::{Card, Choice, Effect, Kind, Part, Reply},
     desk::HandOver,
     id::{DeviceId, QuestionId},
     record::{Event, PushPurpose, PushStatus, Seen},
@@ -36,6 +40,9 @@ pub struct Told {
     /// `None` when nobody answered.
     pub answered: Option<Answered>,
     pub devices: Vec<Trace>,
+    /// On a satellite: the hub that told the devices. Only its record says how.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hub: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -66,9 +73,34 @@ pub(crate) struct Asked {
     answer: oneshot::Receiver<HandOff>,
 }
 
-impl Program {
-    /// Asks. One test at a time, which the caller sees to.
-    pub(crate) async fn ask_test(&self) -> Result<Asked> {
+/// What a test needs of the running program.
+pub(super) struct Tester<'a> {
+    pub(super) state: &'a StateDir,
+    pub(super) clock: &'a SharedClock,
+    pub(super) sources: &'a mpsc::Sender<SourceEvent>,
+}
+
+/// The test question among the open ones, as soon as it is there.
+pub(super) async fn opened<T>(
+    mut state: watch::Receiver<T>,
+    cards: impl Fn(&T) -> &[Card],
+) -> Result<QuestionId> {
+    let test = |state: &T| {
+        let card = cards(state).iter().find(|card| card.agent == AGENT)?;
+        Some(card.question)
+    };
+    let state = state.wait_for(|state| test(state).is_some()).await;
+    let state = state.map_err(|_| Error::Stopped("the hub"))?;
+    test(&state).ok_or(Error::Undecided)
+}
+
+impl Tester<'_> {
+    /// Asks. One test at a time, which the caller sees to. `opened` resolves
+    /// when the question is open.
+    pub(super) async fn ask(
+        &self,
+        opened: impl Future<Output = Result<QuestionId>>,
+    ) -> Result<Asked> {
         let (channel, answer) = oneshot::channel();
         let asked_mono_ms = self.clock.mono_ms();
         let event = SourceEvent::Asked {
@@ -84,14 +116,9 @@ impl Program {
         };
         let stopped = |_| Error::Stopped("the origin");
         self.sources.send(event).await.map_err(stopped)?;
-        let mut state = self.hub.state();
-        let opened = state.wait_for(|state| state.cards.iter().any(|card| card.agent == AGENT));
-        let state = timeout(OPENS, opened)
+        let question = timeout(OPENS, opened)
             .await
-            .map_err(|_| Error::Undecided)?
-            .map_err(|_| Error::Stopped("the hub"))?;
-        let card = state.cards.iter().find(|card| card.agent == AGENT);
-        let question = card.ok_or(Error::Undecided)?.question;
+            .map_err(|_| Error::Undecided)??;
         Ok(Asked {
             question,
             asked_mono_ms,
@@ -100,7 +127,13 @@ impl Program {
     }
 
     /// Waits for the answer, then reads from the record how long everything took.
-    pub(crate) async fn test_over(&self, asked: Asked) -> Result<Told> {
+    /// `names` are the devices; `hub` is the one that told them, on a satellite.
+    pub(super) async fn over(
+        &self,
+        asked: Asked,
+        names: HashMap<DeviceId, String>,
+        hub: Option<String>,
+    ) -> Result<Told> {
         let answered = match asked.answer.await {
             Ok(hand_off) => {
                 let commit = &hand_off.commit;
@@ -129,12 +162,6 @@ impl Program {
         let traces = tokio::task::spawn_blocking(move || trace(record::read(&state)?, question))
             .await
             .map_err(|_| Error::Stopped("a blocking task"))??;
-        let names: HashMap<_, _> = self
-            .devices
-            .list()
-            .into_iter()
-            .map(|device| (device.device, device.name))
-            .collect();
         let devices = traces
             .into_iter()
             .map(|(device, trace)| Trace {
@@ -149,6 +176,7 @@ impl Program {
             question,
             answered,
             devices,
+            hub,
         })
     }
 }

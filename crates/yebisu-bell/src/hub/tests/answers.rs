@@ -243,6 +243,38 @@ async fn a_refusal_of_an_earlier_run_still_counts() {
     assert!(lines(&after.record).is_empty());
 }
 
+/// The hub was killed right after it had passed an answer on. Its next run finds
+/// the link down, and must not say that the press failed: it may have been
+/// applied.
+#[tokio::test(start_paused = true)]
+async fn a_press_of_a_killed_hub_is_not_called_refused() {
+    let (before, after) = (bench(), bench());
+    let press = answer_to(SATELLITE, 1);
+    let mut link = Link::up(&before.hub).await;
+    let _lost = send(&before.hub, press.clone());
+    let _held = link.asked().await;
+    let read = before
+        .record
+        .all()
+        .into_iter()
+        .filter_map(|line| match line {
+            Event::AnswerReceived {
+                device, request, ..
+            } => Some((device, request)),
+            _ => None,
+        });
+    after.hub.remember_undecided(read);
+    let away = after.hub.answer(press.clone()).await;
+    assert!(matches!(away, Err(Error::Undecided)), "{away:?}");
+    let mut link = Link::up(&after.hub).await;
+    let again = send(&after.hub, press);
+    link.asked().await.send(Outcome::Applied).unwrap();
+    assert_eq!(again.await.unwrap().unwrap(), Outcome::Applied);
+    settle().await;
+    // It was received by the run before.
+    assert_eq!(lines(&after.record), [Some(Outcome::Applied)]);
+}
+
 /// This host's origin writes its own lines into the same record. Only what
 /// never reached it is left to the hub.
 #[tokio::test(start_paused = true)]
