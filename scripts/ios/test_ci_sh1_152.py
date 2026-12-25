@@ -254,6 +254,7 @@ UNRELATED = {
                      "no edit-menu check opens that page or reads a host file",
     "host_text": "outside the checks: what a remote command printed, as one line of an SSH failure text; the edit-menu "
                  "checks run on in-process mock peers, which start no remote command",
+    "host_files": "outside the checks: reads files of a host after a tap (parity #958, #91); no edit-menu check taps one",
     "hosts": "outside the checks: host list, called from terminal_view.rs",
     "input_indicator": "#139: tells the SDK the cursor cell moved (invalidate_character_coordinates); decides no "
                        "selection, edit or menu. Its call site is in terminal_view.rs, which the pattern matches",

@@ -32,8 +32,6 @@ impl Smoke {
     fn copy_finished_selection(&mut self, cx: &mut Context<Self>) -> bool {
         self.copy_selection(cx);
         // As `copy_selection` reads it: a block is not the text between its ends.
-        self.handoff.clear_after_copy
-            && (self.handoff.selection.as_ref())
-                .is_some_and(|selection| self.selection_text(selection, false).is_some())
+        self.handoff.clear_after_copy && self.selected_text(false).is_some()
     }
 }

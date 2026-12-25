@@ -300,3 +300,27 @@ fn review_11353167347_a_file_that_is_not_there_is_named_and_nothing_is_sent(
     });
     assert_eq!((names(&probe).len(), inputs(&probe).len()), (1, 1));
 }
+
+/// The bytes go to the host once and its path is typed, never the iPad's.
+#[gpui::test]
+fn issue_259_a_copied_pdf_is_the_hosts_path_and_never_the_ipads(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    let probe = Probe::default();
+    probe.lock().replies.push_back(None);
+    connect(&view, cx, probe.clone(), Control::default(), "file-pdf");
+    let bytes = vec![b'%'; 1200];
+    let copied = Copied::new(cx, "report v1.pdf", &bytes);
+    admit(&view, cx, false);
+    wait(&view, cx, |_| probe.lock().puts.len() == 1);
+    assert_eq!(probe.lock().puts[0]["bytes"], json!(bytes));
+    let answer = json!({"path":"/state/report v1.pdf","bytes":1200});
+    probe.lock().releases.push((0, answer));
+    wait(&view, cx, |this| {
+        this.handoff.workers == 0 && !probe.lock().inputs.is_empty()
+    });
+    assert_eq!(inputs(&probe), [br"/state/report\ v1.pdf".to_vec()]);
+    let state = probe.lock();
+    assert_eq!(state.puts.len(), 1);
+    let own = copied.0.to_string_lossy().into_owned();
+    assert!(!format!("{:?}", state.puts[0]["request"]).contains(&own));
+}

@@ -5,12 +5,18 @@ use crate::{
 };
 use gpui::{AnyElement, ClipboardItem, Context, Window, div, prelude::*, rgb};
 
+#[path = "handoff_view/copy_mode.rs"]
+pub(crate) mod copy_mode;
 #[path = "handoff_view/copy_on_lift.rs"]
 mod copy_on_lift;
 #[path = "handoff_view/hold_selection.rs"]
 mod hold_selection;
+#[path = "handoff_view/long_selection.rs"]
+pub(crate) mod long_selection;
 #[path = "handoff_view/pane_tap.rs"]
 mod pane_tap;
+#[path = "handoff_view/select_all.rs"]
+pub(crate) mod select_all;
 #[path = "handoff_view/touch_selection.rs"]
 pub(crate) mod touch_selection;
 #[cfg(any(test, all(target_os = "ios", target_abi = "sim")))]
@@ -42,6 +48,9 @@ impl Smoke {
             None
         };
         self.sync_stamp(stamp);
+        if self.sync_copy_mode() || self.sync_long_selection() {
+            return;
+        }
         let touch_dragging = self.handoff.touch_owner.is_some();
         let Some(selection) = self.handoff.selection.as_mut() else {
             return;
@@ -71,10 +80,20 @@ impl Smoke {
     pub(crate) fn copy_selection_as_one_line(&mut self, cx: &mut Context<Self>) {
         self.copy_selection_with(true, cx);
     }
-    fn copy_selection_with(&mut self, join_wrapped: bool, cx: &mut Context<Self>) {
+    /// Whether there was something to copy.
+    pub(super) fn copy_selection_with(
+        &mut self,
+        join_wrapped: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
         self.sync_handoff();
-        let selection = self.copyable_selection();
-        if let Some(text) = selection.and_then(|s| self.selection_text(s, join_wrapped)) {
+        if let Some(asked) = self.copy_unseen(join_wrapped, cx) {
+            cx.notify();
+            return asked;
+        }
+        let text = self.selected_text(join_wrapped);
+        let copied = text.is_some();
+        if let Some(text) = text {
             #[cfg(test)]
             {
                 self.handoff.clipboard_writes += 1;
@@ -83,8 +102,11 @@ impl Smoke {
             #[cfg(any(test, all(target_os = "ios", target_abi = "sim")))]
             touch_selection_qa::record_copy(cx);
             self.terminal.live.status = "Selection copied".into();
+        } else if let Some(long) = &self.handoff.long {
+            self.terminal.live.status = long.refusal().into();
         }
         cx.notify();
+        copied
     }
     pub(crate) fn start_paste(&mut self, image_only: bool, cx: &mut Context<Self>) {
         self.input_transition(|this| {
@@ -117,6 +139,7 @@ impl Smoke {
             cx.notify();
             return;
         }
+        self.handoff.copy_mode = None;
         self.handoff.selection = None;
         self.handoff.select_mode = false;
         self.terminal.input.discard();
@@ -355,6 +378,7 @@ impl Smoke {
                 dragging: true,
             });
         } else {
+            self.handoff.copy_mode = None;
             self.handoff.selection = None;
             if !self.find_handoff.paused {
                 self.terminal.input.fresh_gesture();
@@ -397,7 +421,12 @@ impl Smoke {
             && selection.dragging
             && let Some(cell) = cell
         {
-            selection.end = cell;
+            if !self.stretch_to(cell)
+                && let Some(selection) = &mut self.handoff.selection
+            {
+                selection.end = cell;
+            }
+            self.selection_edge(position, cell, cx);
             cx.notify();
         }
     }
@@ -413,7 +442,10 @@ impl Smoke {
             return;
         }
         selection.dragging = false;
-        let single = selection.anchor == selection.end;
+        let single = selection.anchor == selection.end && self.handoff.long.is_none();
+        if let Some(long) = &mut self.handoff.long {
+            long.rest();
+        }
         let cell = selection.anchor;
         if tap && single && !self.handoff.select_mode {
             // SH1-156: a tap must not leave a selection that blocks typing.

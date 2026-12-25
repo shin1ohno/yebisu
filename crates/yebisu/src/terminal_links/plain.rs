@@ -54,7 +54,7 @@ pub(super) fn copyable(value: &str) -> bool {
 /// Characters that draw nothing or turn the text around them, so an address
 /// with one reads differently from what it is: zero-width characters, the
 /// marks that set the writing direction, and letters and signs that are blank.
-pub(super) fn unseen(c: char) -> bool {
+pub(crate) fn unseen(c: char) -> bool {
     matches!(
         c,
         '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{180e}'

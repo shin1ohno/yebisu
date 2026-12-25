@@ -11,6 +11,8 @@ use unicode_width::UnicodeWidthChar;
 mod copy;
 #[path = "terminal_links_tests/core_open.rs"]
 mod core_open;
+#[path = "terminal_links_tests/file.rs"]
+mod file;
 #[path = "terminal_links_tests/file_position.rs"]
 mod file_position;
 #[path = "terminal_links_tests/gates.rs"]

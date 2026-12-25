@@ -396,6 +396,7 @@ pub(super) fn run(
                 }
                 Command::Find(ask) => finder.ask(&backend, ask),
                 Command::FindAll(ask) => super::find_all::start(&backend, ask),
+                Command::ReadAll(ask) => super::read_all::start(&backend, ask),
                 #[cfg(test)]
                 Command::PauseInput(gate) => gate.wait()?,
                 #[cfg(test)]

@@ -272,7 +272,7 @@ impl Smoke {
                 EditAction::Paste if token.is_some() => self.paste_from_menu(cx),
                 EditAction::Paste => self.start_paste(false, cx),
                 EditAction::Copy | EditAction::Cut => self.copy_selection(cx),
-                EditAction::SelectAll => self.select_shown(cx),
+                EditAction::SelectAll => self.select_all(window, cx),
             }
         } else if token.is_some() {
             self.dismiss_edit_menu(window);

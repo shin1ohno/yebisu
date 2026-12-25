@@ -17,6 +17,7 @@ mod surface;
 pub(crate) mod typing_pulse;
 
 pub(crate) use clipboard_reads::ClipboardReads;
+pub(crate) use selection_shape::{Shape, block_text};
 
 use crate::{
     app::Smoke, link::Link, live::Live, settings_pages::toolbar_sync::ToolbarSetting,
@@ -68,7 +69,9 @@ pub(crate) struct TerminalView {
     /// Where a tap may leave its one-cell highlight.
     pub(crate) tap_cell: pointer_selection::TapCell,
     /// What a double, triple or Option press made of the selection.
-    pub(crate) shape: selection_shape::Shape,
+    pub(crate) shape: Shape,
+    /// Copy mode was asked for and has not begun.
+    pub(crate) copy_mode_asked: Option<std::time::Instant>,
     pub(crate) kept_selection: kept_selection::KeptSelection,
     pub(crate) caret_press: caret_click::CaretPress,
     pub show_options: bool,
@@ -461,6 +464,7 @@ impl Smoke {
                         let mut highlights = this.handoff.selection.as_ref()
                             .map(|selection| terminal.shape.highlights(selection, surface))
                             .unwrap_or_default();
+                        highlights.extend(this.handoff.copy_mode.as_ref().and_then(|mode| mode.cursor(surface)));
                         highlights.extend(search_highlights);
                         let chip = this.shell.rename.chip(&snapshot.boot_id);
                         terminal.paint_surface((snapshot, surface), &panes, &highlights, &face, &chip, window, cx);

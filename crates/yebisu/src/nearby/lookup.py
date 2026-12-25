@@ -178,9 +178,14 @@ def machines():
             continue
         listed = result.get("machines") if isinstance(result, dict) else result
         for machine in listed if isinstance(listed, list) else []:
-            host = machine.get("host") if isinstance(machine, dict) else None
-            if isinstance(host, str) and TARGET.fullmatch(host):
-                report["machines"].append(host)
+            # `target` is how ssh reaches it there; `host` is only what the
+            # machine calls itself. One reached by a command (`via`) stays out:
+            # its target is that command.
+            if not isinstance(machine, dict) or machine.get("via") is not False:
+                continue
+            target = machine.get("target")
+            if isinstance(target, str) and TARGET.fullmatch(target):
+                report["machines"].append(target)
                 if not fits():
                     report["machines"].pop()
                     report["cut"] = True

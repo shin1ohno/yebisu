@@ -13,6 +13,7 @@ pub(crate) struct Live {
     pub notifications: crate::notifications::Inbox,
     pub connected: bool,
     pub search: crate::find::adapter::Mailbox,
+    pub read_all: Option<crate::handoff_view::select_all::Ticket>,
     /// Preserves target changes even when the latest-state mailbox skips a frame.
     pub input_epoch: u64,
     /// Herdr 2: the tab is drawn at the size it has on the computer.
@@ -110,6 +111,7 @@ impl Live {
             } => {
                 crate::find::adapter::receive(self, &request_id, &response);
                 crate::terminal_links::resolve::receive(self, &request_id, &response);
+                crate::handoff_view::select_all::receive(self, &request_id, &response);
                 if let Some(id) = crate::shell::space_groups::created_space(&response) {
                     self.created_space = Some((request_id.clone(), id));
                 }
@@ -221,6 +223,7 @@ impl Live {
     /// navigation slots, and the status text.
     fn reject_command(&mut self, request_id: Option<String>, reason: String) {
         crate::terminal_links::resolve::reject(self, request_id.as_deref());
+        crate::handoff_view::select_all::reject(self, request_id.as_deref());
         if self
             .search
             .ticket

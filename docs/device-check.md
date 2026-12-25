@@ -499,7 +499,8 @@ large-image acceptance. No physical checks above have been marked complete.
 3. In each combination of **Command: Ctrl / Local** and **Shortcuts: App / Terminal
    priority**, use native Paste and Copy. Paste must send clipboard text once;
    Copy must copy the selection. Neither may send Ctrl-V/C. Native Cut copies the
-   selection; native Select All outside an edit menu does nothing. Physical Command-C/V still follow
+   selection; native Select All in an edit menu, and Command-A with Command: Local, take the
+   terminal with its history. Physical Command-C/V still follow
    the precedence rules above.
 4. An explicit Paste or Select-off ends the old composition. Any commit UIKit
    delivers afterward is accepted as new input, including a late prior commit.
@@ -661,7 +662,8 @@ is part of this check.
    Open the command palette, switch target, disconnect, or background before
    choosing Paste: no old-destination input, no replay on return. Refocus the
    terminal and confirm fresh Paste works.
-4. Cut retains D3 copy-only semantics; Select All is offered only while an edit menu is open.
+4. Cut retains D3 copy-only semantics; Select All, offered only while an edit menu is open,
+   takes the terminal with its history (parity #871).
    Setup fields retain the SDK default policy. Long-press UI itself (SH1-152)
    remains outside this task; it can reuse the standard selectors and policy.
 5. On a quiet terminal, begin a large image paste, then select cells before

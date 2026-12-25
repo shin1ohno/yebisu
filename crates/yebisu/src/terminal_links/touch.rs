@@ -67,6 +67,8 @@ pub(crate) struct Card {
     pub(crate) destination: Option<String>,
     /// The path a refused file link names on the pane's host (`copy.rs`).
     pub(crate) path: Option<String>,
+    /// Another machine than the pane's host that a file link names.
+    pub(crate) machine: Option<String>,
     pub(crate) context: ReadFrom,
 }
 
@@ -332,10 +334,20 @@ impl Smoke {
                 unproven: true,
                 ..
             }) => (Proof::Resolving, None),
-            Some(Link {
-                target: Target::Refused(refusal),
-                ..
-            }) => (Proof::Refused(refusal.clone()), None),
+            // A path is shown as the card's target; its own text when it differs.
+            Some(
+                link @ Link {
+                    target: Target::Refused(refusal),
+                    ..
+                },
+            ) => {
+                let file = *refusal == Refusal::Path;
+                let shown = file.then(|| label(&surface, link, context.hyperlink));
+                let shown = shown
+                    .flatten()
+                    .filter(|text| destination.as_ref() != Some(text));
+                (Proof::Refused(refusal.clone()), shown)
+            }
             Some(Link {
                 target: Target::Terminal(address),
                 ..
@@ -351,6 +363,9 @@ impl Smoke {
             held,
             proof,
             label,
+            machine: destination
+                .as_deref()
+                .and_then(|text| super::file::other_machine_named(text, &context.host)),
             destination,
             path,
             context: ReadFrom::Pane(Box::new(context)),
@@ -393,6 +408,7 @@ impl Smoke {
             label: link.label().map(str::to_owned),
             destination: Some(link.url.clone()),
             path: None,
+            machine: None,
             context: ReadFrom::Mod(read),
         };
         self.show_url_card(card, cx);

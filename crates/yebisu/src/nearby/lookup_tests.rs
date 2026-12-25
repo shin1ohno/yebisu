@@ -134,8 +134,11 @@ fn a_look_lists_the_machines_of_a_running_herdr() {
         for line in BufReader::new(&stream).lines().map_while(Result::ok) {
             let request: Value = serde_json::from_str(&line).unwrap_or_default();
             let machines = serde_json::json!([
-                {"id": "m1", "name": "lab", "host": "sam@lab.example"},
-                {"id": "m2", "host": "secret-tool --token hunter2"}, 7]);
+                {"id": "m1", "name": "lab", "host": "vm", "target": "sam@lab.example",
+                 "via": false, "state": "connected", "temporary": false},
+                {"id": "m2", "name": "box", "host": "vm", "target": "secret-tool --token hunter2",
+                 "via": true},
+                {"id": "m3", "name": "one", "host": "vm", "target": "hunter2", "via": true}, 7]);
             let result = serde_json::json!({"machines": machines, "core": {"id": "c"}});
             let answer = serde_json::json!({"id": request["id"], "result": result});
             let _ = (&stream).write_all(format!("{answer}\n").as_bytes());
@@ -149,6 +152,85 @@ fn a_look_lists_the_machines_of_a_running_herdr() {
     assert!(!String::from_utf8_lossy(&output).contains("hunter2"));
     let found = answered("me@studio.example", "studio", &output);
     assert_eq!(targets(&found), ["Herdr lab.example sam@lab.example"]);
+}
+
+/// The same with real cores of Herdr 2, each in a home of its own: one that
+/// knows a machine over ssh and one over a command, and one that knows none.
+/// Opt in as `core/live_core_tests.rs` says.
+#[test]
+#[ignore = "needs YEBISU_HERDR_CORE_TEST_BINARY, a herdr-core"]
+fn live_core_names_the_machines_it_reaches_with_ssh() {
+    let binary = std::env::var("YEBISU_HERDR_CORE_TEST_BINARY")
+        .unwrap_or_else(|_| panic!("YEBISU_HERDR_CORE_TEST_BINARY is not set"));
+    let core = |home: &Home| {
+        let mut command = Command::new(&binary);
+        let at = |name: &str| home.0.join(name);
+        command
+            .env_clear()
+            .env("HOME", &home.0)
+            .env("SHELL", "/bin/sh")
+            .env("PATH", format!("{}:/usr/bin:/bin", at("bin").display()))
+            .env("XDG_CONFIG_HOME", at("config"))
+            .env("XDG_RUNTIME_DIR", at("run"))
+            .env("XDG_STATE_HOME", at("state"));
+        command
+    };
+    let [knows, lab, bare] = ["knows", "lab", "bare"].map(|name| Home::new(&format!("c{name}")));
+    // What ssh does with its last argument, on a machine that is this one
+    // with another home.
+    lab.program(
+        "herdr-core",
+        &format!("#!/bin/sh\nexec '{binary}' \"$@\"\n"),
+    );
+    let there = lab.0.display();
+    let reach = format!(
+        "#!/bin/sh\nfor last; do :; done\nexec env -i HOME={there} PATH={there}/bin:/usr/bin:/bin \\\n  \
+         XDG_CONFIG_HOME={there}/config XDG_RUNTIME_DIR={there}/run \\\n  \
+         XDG_STATE_HOME={there}/state sh -c \"$last\"\n"
+    );
+    knows.program("ssh", &reach);
+    for home in [&knows, &lab, &bare] {
+        for folder in ["config", "run", "state"] {
+            std::fs::create_dir_all(home.0.join(folder)).unwrap_or_else(|e| panic!("{e}"));
+        }
+    }
+    let mut servers = [&knows, &bare].map(|home| {
+        let child = core(home)
+            .arg("serve")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn();
+        child.unwrap_or_else(|e| panic!("serve: {e}"))
+    });
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    for home in [&knows, &bare] {
+        let socket = home.0.join("run/herdr-core/default.sock");
+        while std::os::unix::net::UnixStream::connect(&socket).is_err() {
+            assert!(std::time::Instant::now() < deadline, "no core");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+    let added = core(&knows)
+        .args(["machine", "add", "sam@lab.example", "--json"])
+        .output()
+        .unwrap_or_else(|e| panic!("{e}"));
+    let found = answered("me@studio.example", "studio", &knows.look());
+    let none = answered("me@studio.example", "studio", &bare.look());
+    for home in [&knows, &bare, &lab] {
+        let _ = core(home).args(["server", "stop"]).output();
+    }
+    for server in &mut servers {
+        let _ = server.wait();
+    }
+    assert!(
+        added.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&added.stdout),
+        String::from_utf8_lossy(&added.stderr)
+    );
+    assert_eq!(targets(&found), ["Herdr lab.example sam@lab.example"]);
+    assert!(none.candidates.is_empty(), "{none:?}");
 }
 
 #[test]

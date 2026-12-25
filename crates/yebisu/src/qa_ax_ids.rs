@@ -53,6 +53,7 @@ pub(crate) const PALETTE_ROW_RESIZE_DOWN: &str = "qa.palette.row.resize-down";
 pub(crate) const PALETTE_ROW_WORKSPACE: &str = "qa.palette.row.workspace";
 pub(crate) const PALETTE_ROW_RENAME_WORKSPACE: &str = "qa.palette.row.rename-workspace";
 pub(crate) const PALETTE_ROW_FIND: &str = "qa.palette.row.find";
+pub(crate) const PALETTE_ROW_COPY_MODE: &str = "qa.palette.row.copy-mode";
 pub(crate) const PALETTE_ROW_TOGGLE_SIDEBAR: &str = "qa.palette.row.toggle-sidebar";
 pub(crate) const PALETTE_ROW_ZOOM_IN: &str = "qa.palette.row.zoom-in";
 pub(crate) const PALETTE_ROW_ZOOM_OUT: &str = "qa.palette.row.zoom-out";
@@ -735,6 +736,8 @@ pub(crate) const HOST_MENU_FORWARD: &str = "qa.host-menu.forward";
 /// Cancel buttons.
 pub(crate) const URL_CARD: &str = "qa.url-card";
 pub(crate) const URL_CARD_OPEN: &str = "qa.url-card.open";
+/// Show File on the card.
+pub(crate) const URL_CARD_FILE: &str = "qa.url-card.file";
 pub(crate) const URL_CARD_GO: &str = "qa.url-card.go";
 pub(crate) const URL_CARD_COPY: &str = "qa.url-card.copy";
 pub(crate) const URL_CARD_COPY_PASTE: &str = "qa.url-card.copy-paste";
@@ -750,6 +753,13 @@ pub(crate) const OFFLINE_DOC_SPACE_FIRST: &str = "qa.sidebar.offline-doc-first";
     allow(dead_code)
 )]
 pub(crate) const OFFLINE_DOC_SPACE_SECOND: &str = "qa.sidebar.offline-doc-second";
+/// The files sheet (shell/files_sheet/view.rs).
+pub(crate) const FILES_BACK: &str = "qa.files.back";
+pub(crate) const FILES_CLOSE: &str = "qa.files.close";
+pub(crate) const FILES_COPY: &str = "qa.files.copy";
+pub(crate) const FILES_FORMATTED: &str = "qa.files.formatted";
+pub(crate) const FILES_REFRESH: &str = "qa.files.refresh";
+pub(crate) const FILES_SOURCE: &str = "qa.files.source";
 /// Settings host-file entry controls.
 pub(crate) const SETTINGS_HOST_FILE_PATH: &str = "qa.settings.host-file.path";
 pub(crate) const SETTINGS_HOST_FILE_APPROVAL: &str = "qa.settings.host-file.approval";

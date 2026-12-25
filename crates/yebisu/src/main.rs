@@ -101,6 +101,9 @@ mod launch_restore;
 
 #[cfg(any(target_os = "ios", test))]
 mod forwards;
+// Read-only files and changes of the connected host (docs/host-files.md).
+#[cfg(any(target_os = "ios", test))]
+mod host_files;
 
 #[cfg(any(target_os = "ios", test))]
 mod keep_awake;

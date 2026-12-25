@@ -68,7 +68,7 @@ impl Card {
 pub(super) fn path(text: &str, folder: Option<&str>) -> Option<String> {
     let path = match plain::scheme(text) {
         Some(scheme) if scheme.eq_ignore_ascii_case("file") => file_address(text)?,
-        _ => without_position(text).to_owned(),
+        _ => position(text).0.to_owned(),
     };
     let path = match folder.filter(|folder| folder.starts_with('/')) {
         Some(folder) if !path.starts_with(['/', '~']) && !plain::windows_path(&path) => {
@@ -81,6 +81,46 @@ pub(super) fn path(text: &str, folder: Option<&str>) -> Option<String> {
         _ => path,
     };
     (!path.is_empty() && path.len() <= MAX_PATH_BYTES && all_shown(&path)).then_some(path)
+}
+
+/// The line `text` names after its path: `a.rs:12` and `a.rs:12:3` say 12.
+pub(super) fn line(text: &str) -> Option<usize> {
+    position(text).1
+}
+
+/// The machine a `file:` address names, when it names one: `ls --hyperlink`
+/// writes the computer it runs on, which `ssh` in the pane can change.
+pub(super) fn machine(text: &str) -> Option<String> {
+    let scheme = plain::scheme(text)?;
+    let rest = text.get(scheme.len() + 1..)?.strip_prefix("//")?;
+    let host = percent_decoded(&rest[..rest.find('/')?])?;
+    let named = scheme.eq_ignore_ascii_case("file") && !host.is_empty();
+    named.then_some(host)
+}
+
+/// `text` without the line after it, and that line: `a.rs:12:3`, `a.rs#L12`,
+/// and `#12` after a `file:` address.
+fn position(text: &str) -> (&str, Option<usize>) {
+    if let Some((path, mark)) = text.rsplit_once('#')
+        && !path.is_empty()
+    {
+        let file = plain::scheme(text).is_some_and(|s| s.eq_ignore_ascii_case("file"));
+        // `#L12-L20` and `#L12C3` begin at line 12.
+        let from = |mark: &'_ str| mark.find(['-', 'C']).unwrap_or(mark.len());
+        let number = mark
+            .strip_prefix('L')
+            .map(|mark| &mark[..from(mark)])
+            .or(file.then_some(mark));
+        let number = number.filter(|n| n.bytes().all(|b| b.is_ascii_digit()));
+        if let Some(line) = number.and_then(|number| number.parse().ok()) {
+            return (path, Some(line));
+        }
+    }
+    let path = without_position(text);
+    let line = text
+        .strip_prefix(path)
+        .and_then(|rest| rest.split(':').nth(1));
+    (path, line.and_then(|line| line.parse().ok()))
 }
 
 /// Whether every character of `text` shows, blanks included.
@@ -108,7 +148,7 @@ fn without_position(text: &str) -> &str {
 
 /// The path of a `file:` address, its percent escapes read.
 fn file_address(text: &str) -> Option<String> {
-    let rest = text.split_once(':')?.1;
+    let rest = position(text).0.split_once(':')?.1;
     let path = match rest.strip_prefix("//") {
         // The host names the machine the pane is on, or nothing.
         Some(rest) => &rest[rest.find('/')?..],
@@ -148,13 +188,7 @@ impl Smoke {
     /// started in. `None` when the host did not say.
     pub(super) fn link_folder(&self, context: &CardContext) -> Option<String> {
         let pane = context.pane.as_ref().map(|(pane, ..)| pane.as_str());
-        if self.terminal.core_mode {
-            return self.terminal.core.as_ref()?.terminals().folder(pane?);
-        }
-        let snapshot = self.terminal.live.snapshot.as_ref()?;
-        let pane = pane.or(snapshot.focused_pane_id.as_deref())?;
-        let pane = snapshot.panes.iter().find(|p| p.pane_id == pane)?;
-        pane.foreground_cwd.clone().or_else(|| pane.cwd.clone())
+        self.pane_files(pane).ok().flatten()
     }
 
     /// Copy Link or Copy Path, for the card `token` named when it was drawn:

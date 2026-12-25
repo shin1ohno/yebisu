@@ -2,6 +2,7 @@
 use super::{
     Entry, Owner, PaletteSession,
     field::{Event, Field},
+    host_files,
     model::{BrowseRow, Panel, Selection, browse, rank_matches},
 };
 use crate::{
@@ -427,6 +428,18 @@ impl Smoke {
             self.open_palette_link(index, window, cx);
             return;
         }
+        if selected == Selection::Files {
+            self.actions.consumed.insert("enter".into());
+            match self.run_palette_files(window, cx) {
+                Ok(()) => self.actions.palette.last_close = Some("command"),
+                Err(reason) => {
+                    if let Some(session) = self.actions.palette.session.as_mut() {
+                        session.notice = Some(reason);
+                    }
+                }
+            }
+            return;
+        }
         let Selection::Command(command) = selected else {
             if let Selection::MissingTabs(number) = selected {
                 let rows = self.palette_catalog();
@@ -557,7 +570,8 @@ pub(super) fn selections(rows: &[Action], query: &str) -> Vec<Selection> {
         let commands = rank_matches(rows, query)
             .into_iter()
             .map(|index| Selection::Command(rows[index].info.command));
-        return telnet.into_iter().chain(commands).collect();
+        let files = host_files::found(query).then_some(Selection::Files);
+        return telnet.into_iter().chain(commands).chain(files).collect();
     }
     browse(rows)
         .into_iter()

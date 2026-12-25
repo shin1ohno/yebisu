@@ -97,6 +97,8 @@ pub(crate) mod kin;
 #[cfg(test)]
 mod leftover_space_tests;
 #[cfg(all(test, unix))]
+mod live_core_reading_tests;
+#[cfg(all(test, unix))]
 mod live_core_tests;
 pub(crate) mod liveness;
 #[cfg_attr(not(target_os = "ios"), allow(dead_code))]
@@ -128,6 +130,7 @@ pub(crate) mod preview;
 pub(crate) mod publication_probe;
 #[cfg(test)]
 mod quit_tests;
+pub(crate) mod read_all;
 #[cfg(test)]
 mod regression_tests;
 #[cfg(any(target_os = "ios", test))]

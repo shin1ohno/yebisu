@@ -525,7 +525,8 @@ impl Smoke {
                 || self.hosts_sheet_modal()
                 || self.forward_sheet_open()
                 || self.compose_open()
-                || self.changes_open(),
+                || self.changes_open()
+                || self.files_sheet_open(),
             host_selected: !self.terminal.reconnect.target.is_empty(),
             ..ChromeState::default()
         }

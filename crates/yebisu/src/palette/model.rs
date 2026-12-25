@@ -18,6 +18,8 @@ pub(crate) enum Selection {
     Panel(usize),
     /// A link on the screen, by its place in the session's list.
     Link(u16),
+    /// The folder of the focused terminal (`host_files.rs`).
+    Files,
 }
 
 /// A mod's panel in the palette: it opens or closes like a command.
@@ -68,10 +70,11 @@ fn browse_order(command: Command) -> Option<(u8, u8)> {
         Workspace => (2, 0),
         RenameWorkspace => (2, 1),
         Find => (2, 2),
-        ToggleSidebar => (2, 3),
-        IncreaseFontSize => (2, 4),
-        DecreaseFontSize => (2, 5),
-        ResetFontSize => (2, 6),
+        CopyMode => (2, 3),
+        ToggleSidebar => (2, 4),
+        IncreaseFontSize => (2, 5),
+        DecreaseFontSize => (2, 6),
+        ResetFontSize => (2, 7),
         _ => return None,
     })
 }

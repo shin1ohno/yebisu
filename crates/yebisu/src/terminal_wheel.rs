@@ -19,7 +19,10 @@ pub(crate) const DEFAULT_SMOOTH_SCROLL: bool = true;
 
 use sheprd_client::{
     Method,
-    protocol::{ClientMouseKind, ClientMousePosition, ClientPaneInputEvent, PaneSurfaceFrame},
+    protocol::{
+        ClientMouseKind, ClientMousePosition, ClientPaneInputEvent, PaneSurfaceFrame,
+        PaneSurfacePane,
+    },
 };
 
 impl Smoke {
@@ -31,6 +34,7 @@ impl Smoke {
         canvas(
             |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
             move |_, hitbox, window, _| {
+                let (dragged, dragged_from) = (entity.clone(), hitbox.clone());
                 window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
                     // An occluding sheet or popover in front takes the scroll.
                     if phase != DispatchPhase::Bubble || !hitbox.should_handle_scroll(window) {
@@ -38,6 +42,7 @@ impl Smoke {
                     }
                     let _ = entity.update(cx, |this, cx| this.terminal_wheel(event, window, cx));
                 });
+                Smoke::follow_drag_outside(dragged, dragged_from, window);
             },
         )
         .absolute()
@@ -205,6 +210,20 @@ impl Smoke {
     /// reads neither the mouse nor the alternate screen: a program would read
     /// it as reports or arrow keys. Returns whether a request was made.
     pub(crate) fn scroll_to_bottom(&mut self, pane_id: &str) -> bool {
+        self.scroll_history(pane_id, 0)
+    }
+
+    /// Whether `scroll_history` can move `pane`.
+    pub(crate) fn scrolls_history(&self, pane: &PaneSurfacePane) -> bool {
+        let reads_wheel = pane.mouse_reporting || pane.alternate_screen_active;
+        let asks = self.terminal.core.is_none()
+            && Method::PaneScroll.advertised_in(&self.terminal.live.methods);
+        pane.scroll.is_some() && (asks || !reads_wheel)
+    }
+
+    /// Scrolls `pane_id` to `wanted` rows above its bottom, by the ways of
+    /// `scroll_to_bottom`.
+    pub(crate) fn scroll_history(&mut self, pane_id: &str, wanted: u64) -> bool {
         let Some(destination) = self.terminal.input.destination.clone() else {
             return false;
         };
@@ -217,16 +236,20 @@ impl Smoke {
         let Some(offset) = pane
             .scroll
             .map(|scroll| scroll.offset_from_bottom)
-            .filter(|offset| *offset > 0)
+            .filter(|offset| *offset != wanted)
         else {
             return false;
         };
         let wheel = |offset: u64| ClientPaneInputEvent::Mouse {
-            kind: ClientMouseKind::ScrollDown,
+            kind: if offset > wanted {
+                ClientMouseKind::ScrollDown
+            } else {
+                ClientMouseKind::ScrollUp
+            },
             position: ClientMousePosition::Cell { column: 0, row: 0 },
             geometry: None,
             modifiers: 0,
-            lines: u16::try_from(offset).unwrap_or(u16::MAX),
+            lines: u16::try_from(offset.abs_diff(wanted)).unwrap_or(u16::MAX),
         };
         let reads_wheel = pane.mouse_reporting || pane.alternate_screen_active;
         let result = if let Some(core) = &self.terminal.core {
@@ -247,7 +270,7 @@ impl Smoke {
                 .request(
                     &destination.boot,
                     Method::PaneScroll,
-                    serde_json::json!({"pane_id": pane_id, "offset_from_bottom": 0}),
+                    serde_json::json!({"pane_id": pane_id, "offset_from_bottom": wanted}),
                 )
                 .map(drop)
                 .map_err(|error| crate::Error::Ssh(error.to_string()))
