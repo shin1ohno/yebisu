@@ -276,7 +276,7 @@ impl StatusMailbox {
 
     /// Remembers the agents of the lists to come at `place`. Before the poll
     /// starts, on the connection's own thread: it reads the last record.
-    pub(super) fn watch_agents(&self, place: super::resume::Place) {
+    pub(crate) fn watch_agents(&self, place: super::resume::Place) {
         let watch = super::resume::Watch::open(place, self.offers.clone());
         *self.agents.lock().unwrap_or_else(PoisonError::into_inner) = Some(watch);
     }

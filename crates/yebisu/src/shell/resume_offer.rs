@@ -2,19 +2,23 @@
 //!
 //! The offer is the first row of the … menu while the focused pane has one,
 //! and one line in the status bar says so once per pane. Nothing is typed
-//! until the row is tapped, and then only at an empty prompt (`prompt`).
+//! until the row is tapped, and then only at an empty prompt (`prompt`). The
+//! agent keeps a row in AGENTS while it has an offer; a tap there opens its
+//! pane.
 mod prompt;
 
 use crate::{
     app::Smoke,
-    core::resume::Agent,
+    core::resume::{Agent, Offers},
     live::Live,
+    shell::herdr2_frame::{CoreStatus, session::one_line},
     terminal::InputTarget,
     terminal_input::{self, Destination, GeneratedInput},
 };
 use gpui::{Context, KeyDownEvent, Keystroke, Modifiers};
 use prompt::{Line, Prompts, Refused};
 use sheprd_client::protocol::{ClientKeyCode, ClientKeyKind, ClientPaneInputEvent};
+use sheprd_core_client::wire::{Status, StatusState};
 use std::{collections::BTreeSet, time::Instant};
 
 /// The panes of one connection whose offer the status bar has announced.
@@ -98,6 +102,28 @@ fn drawn_line(live: &Live, pane: &str, at: &Destination) -> Result<Line, Refused
     let same = terminal_input::destination(live, at.generation).as_ref() == Some(at);
     let surface = live.surface.as_ref().filter(|_| same);
     Line::read(surface.ok_or(Refused::Stale)?, pane)
+}
+
+/// `statuses` for the sidebar: a terminal with an offer reports nothing any
+/// more, so its row would be gone. It is listed under Unknown, the last
+/// group, in yebisu's own words. The inbox and the notifications read the
+/// host's own statuses and never see it.
+pub(crate) fn with_ended(mut statuses: Vec<CoreStatus>, offers: &Offers) -> Vec<CoreStatus> {
+    let ended = offers.all();
+    if ended.is_empty() {
+        return statuses;
+    }
+    for entry in statuses.iter_mut().filter(|entry| entry.status.is_none()) {
+        entry.status = ended.get(&entry.address).map(|agent| Status {
+            app: agent.name().to_owned(),
+            kind: None,
+            msg: String::new(),
+            progress: None,
+            state: StatusState::Other,
+            title: format!("{} ended, open to resume", agent.name()),
+        });
+    }
+    statuses
 }
 
 impl Smoke {
@@ -224,13 +250,22 @@ impl Smoke {
             self.terminal.live.status = "Not resumed: tap the terminal first".into();
             return;
         }
+        let core = self.terminal.core.as_ref();
+        if let Some(folder) = core.and_then(|core| core.resume_offers().away(&pane)) {
+            // The command continues the last conversation of the shell's folder.
+            self.terminal.live.status = format!(
+                "Not resumed: go to its folder first · {}",
+                one_line(&folder)
+            );
+            return;
+        }
         let destination = input.destination.as_ref().ok_or(Refused::Stale);
         if let Err(refused) = destination.and_then(|at| self.at_empty_prompt(&pane, at)) {
             self.terminal.live.status = refused.to_string();
             return;
         }
-        let agent = self.terminal.core.as_ref();
-        let Some(agent) = agent.and_then(|core| core.resume_offers().take(&pane)) else {
+        let core = self.terminal.core.as_ref();
+        let Some(agent) = core.and_then(|core| core.resume_offers().take(&pane)) else {
             return;
         };
         if let Some(command) = self.terminal.input.commit(agent.command()) {

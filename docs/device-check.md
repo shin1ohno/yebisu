@@ -1574,6 +1574,7 @@ a host of its own once both list a terminal of one address with other processes.
 | W4 | Let an agent finish in the background, both connected, notifications on | One notification |
 | W5 | Save the same Mac with another user | Two host rows |
 | W6 | Read one finished agent in the Inbox, leave another unread, then turn Wi-Fi off and on | Each agent stands once; the read one stays read and the unread one unread over either address; a banner's tap opens the agent over the address that is connected |
+| W7 | With both connected, read one finished agent and delete the address on screen | The agent stays, read, under the other address; no banner comes again |
 
 ## Machines of a connected host's SSH config (herdr-app#586, physical iPad)
 
@@ -1608,3 +1609,11 @@ takes the size of a cell. They do not show the pictures on an iPad.
 | PI4 | Leave the tab and return; then press a key | The text is back, the picture is not; the status says so until the key |
 | PI5 | Leave a program that prints pictures running for ten minutes, app in front | Memory stays bounded; the app is not ended |
 | PI6 | Settings › Display, Pictures in Herdr 2 terminals: Off; open the tab again and repeat PI1; then On and again | Off: no block, `b` right below `a`; On: as PI1 |
+
+## An agent that a host restart ended (herdr-app#99, physical iPad)
+
+| # | Do | Expect |
+|---|---|---|
+| R1 | Herdr 2: run `claude` in a project's folder in a tab, wait 5 s, restart the host's computer, connect again | The tab is a shell. AGENTS has `claude ended, open to resume` under Unknown, and nothing was typed |
+| R2 | Tap that row, then … › Resume claude | `claude --continue` runs once and the conversation goes on; the row is the agent's own again |
+| R3 | As R1, but `cd /` in the shell before Resume | Nothing is typed; the status line names the project's folder. After `cd` to it Resume works |
