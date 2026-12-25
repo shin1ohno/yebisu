@@ -485,6 +485,16 @@ impl<R: PushRecord, B: PushBodies> Planner<R, B> {
             }
         }
         let (device, token) = (ticket.device.device, ticket.token);
+        if delivered.reply.verdict == Verdict::Accepted
+            && let Some(line) = self.lines.get_mut(&device)
+            && line.refused.contains(&token)
+            && self
+                .news
+                .try_send(PushNews::TakenAgain { device, token })
+                .is_ok()
+        {
+            line.refused.remove(&token);
+        }
         let reason = delivered.reply.reason.clone();
         // The owner of the list would take news about a replaced token for news
         // about its successor.
@@ -507,7 +517,16 @@ impl<R: PushRecord, B: PushBodies> Planner<R, B> {
                 works_in,
             },
             (TokenFate::Unclear, Some(_)) => PushNews::TokenUnclear { device, token },
-            (TokenFate::Alive, _) if delivered.is_refusal() => PushNews::Refused { reason },
+            (TokenFate::Alive, line) if delivered.is_refusal() => {
+                if let Some(line) = line {
+                    line.refused.insert(token);
+                }
+                PushNews::Refused {
+                    device,
+                    token,
+                    reason,
+                }
+            }
             _ => return,
         };
         // Nobody listening is no reason to stop; the record has it.

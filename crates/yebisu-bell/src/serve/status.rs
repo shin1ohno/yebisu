@@ -89,7 +89,8 @@ pub struct Status {
     #[serde(default)]
     pub without_room: u64,
     pub push_key: PushKey,
-    /// Apple's last refusal of the pushes themselves in this run.
+    /// Apple's last refusal of the pushes themselves in this run, until it takes
+    /// one again.
     pub push_refused: Option<Refused>,
     pub devices: Vec<DeviceStatus>,
     /// Open questions on all hosts.
@@ -148,7 +149,7 @@ impl Program {
             unreadable: unreadable(&self.terminals, self.clock.wall_ms()),
             without_room: self.signs.without_room(),
             push_key: self.key.clone(),
-            push_refused: self.health.refused(),
+            push_refused: self.health.refused(&self.devices.list()),
             devices: self.listed(),
             open: state.cards.len(),
             agents: counts.fold(Counts::default(), Counts::plus),

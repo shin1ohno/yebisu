@@ -6,7 +6,10 @@ use super::{
     queue::Queue,
 };
 use crate::apns::{DeviceToken, Host};
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 use tokio::time::Instant;
 
 /// A token and the registration it came from: what Apple called dead, until the
@@ -36,6 +39,8 @@ pub(super) struct Line {
     pub(super) queue: Queue,
     pub(super) activity: Activity,
     dead: HashMap<TokenKind, Registered>,
+    /// Where Apple refused the last push itself.
+    pub(super) refused: HashSet<TokenKind>,
 }
 
 impl Line {
@@ -48,6 +53,7 @@ impl Line {
             queue: Queue::default(),
             activity: Activity::default(),
             dead: HashMap::new(),
+            refused: HashSet::new(),
         }
     }
 

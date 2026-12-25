@@ -91,7 +91,13 @@ pub enum PushNews {
     /// device should register again: opening the app does that.
     TokenUnclear { device: DeviceId, token: TokenKind },
     /// Apple refuses the pushes themselves: key, team, topic or this host's clock.
-    Refused { reason: Option<String> },
+    Refused {
+        device: DeviceId,
+        token: TokenKind,
+        reason: Option<String>,
+    },
+    /// Apple takes such pushes again.
+    TakenAgain { device: DeviceId, token: TokenKind },
 }
 
 /// Limits and rhythm. Tests shorten them.
