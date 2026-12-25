@@ -84,6 +84,33 @@ fn one_of_ten_files_that_fails_keeps_all_from_the_terminal(cx: &mut TestAppConte
     }
 }
 
+/// The host stored less than it was sent, for example on a full disk. The
+/// person learns which file it was, and no other follows it.
+#[gpui::test]
+fn the_first_file_that_the_host_cut_is_the_last_one_sent(cx: &mut TestAppContext) {
+    let folder = Folder::new();
+    let paths = [
+        folder.file("a.txt", b"a"),
+        folder.file("b.txt", b"bb"),
+        folder.file("c.txt", b"c"),
+    ];
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    let probe = Probe::default();
+    probe.lock().replies.extend([
+        Some(json!({"path":"/a","bytes":1})),
+        Some(json!({"path":"/b","bytes":1})),
+    ]);
+    connect(&view, cx, probe.clone(), Control::default(), "cut-host");
+    copy(cx, &paths);
+    paste(&view, cx);
+    assert!(inputs(&probe).is_empty());
+    assert_eq!(
+        notice(&view, cx),
+        "b.txt: Paste failed: unexpected host answer (1 of 3 files sent, none pasted)"
+    );
+    assert_eq!(sent(&probe), ["a.txt", "b.txt"]);
+}
+
 /// Two copied files can have one name, and a TIFF becomes a PNG beside one of
 /// its name. When the host has them at one path, one of them is lost.
 #[gpui::test]

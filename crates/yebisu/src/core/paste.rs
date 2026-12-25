@@ -15,6 +15,8 @@ use std::{
 };
 use yebisu_parity::compose::{SendFailure, Template};
 
+const BAD_ANSWER: &str = "Paste failed: unexpected host answer";
+
 /// Files for the host and the one paste that follows them.
 pub(crate) struct Upload {
     /// Each name and its bytes, in the order of the paths.
@@ -89,7 +91,6 @@ impl Drop for Disconnect {
 struct Pending {
     destination: Destination,
     address: String,
-    sizes: Vec<usize>,
     render: Render,
     ticket: PasteTicket,
     reply: SyncSender<PasteOutcome>,
@@ -150,7 +151,6 @@ impl Uploads {
             Pending {
                 destination,
                 address: address.clone(),
-                sizes: files.iter().map(|(_, bytes)| bytes.len()).collect(),
                 render,
                 ticket: ticket.clone(),
                 reply,
@@ -176,7 +176,8 @@ impl Uploads {
                             let _ = send.send((serial, Err(failed(Error::Busy))));
                         };
                     }
-                    // One after another, and none after a cancelled paste.
+                    // One after another, and none after a cancelled paste or
+                    // one that the host cut.
                     files
                         .iter()
                         .enumerate()
@@ -185,8 +186,13 @@ impl Uploads {
                                 return Err(failed(Error::Lost));
                             }
                             let put = backend.core().put(&address, name, bytes);
-                            put.map_err(|error| {
-                                let mut error = failed(error);
+                            let whole = put.map_err(failed).and_then(|put| {
+                                let whole = put.bytes == bytes.len();
+                                whole.then_some(put).ok_or_else(|| {
+                                    PasteError::new(SendFailure::BadAnswer, BAD_ANSWER)
+                                })
+                            });
+                            whole.map_err(|mut error| {
                                 error.text = part(error.text, name, sent, files.len());
                                 error
                             })
@@ -221,12 +227,6 @@ impl Uploads {
             };
             let result = (|| -> Result<Queued, PasteError> {
                 let puts = result?;
-                if !puts.iter().map(|put| put.bytes).eq(pending.sizes) {
-                    return Err(PasteError::new(
-                        SendFailure::BadAnswer,
-                        "Paste failed: unexpected host answer",
-                    ));
-                }
                 let paths: Vec<String> = puts.into_iter().map(|put| put.path).collect();
                 let text = pending.render.text(&paths)?;
                 let here =
@@ -306,7 +306,7 @@ pub(super) fn message(error: Error) -> String {
         Error::Busy => "Paste failed: connection busy".into(),
         Error::Lost => "Paste failed: connection lost".into(),
         Error::Timeout(_) => "Paste failed: host did not answer".into(),
-        Error::Invalid(_, _) => "Paste failed: unexpected host answer".into(),
+        Error::Invalid(_, _) => BAD_ANSWER.into(),
         Error::Refused { kind, message, .. } => {
             if kind
                 .as_deref()
